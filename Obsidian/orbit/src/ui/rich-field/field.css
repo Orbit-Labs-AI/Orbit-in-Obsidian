@@ -5,7 +5,7 @@
     /* A soft ground and one line below it, which takes the accent while one writes. */
     border: 1px solid transparent;
     border-radius: min(var(--input-radius), var(--radius-m));
-    background: linear-gradient(var(--orbit-line-below), var(--orbit-line-below)) 0 100% / 100% var(--orbit-line-high) no-repeat padding-box, var(--orbit-near, var(--background-modifier-form-field)) padding-box;
+    background: linear-gradient(var(--orbit-line-below) 0 0) 0 100% / 100% var(--orbit-line-high) no-repeat padding-box, var(--orbit-near, var(--background-modifier-form-field)) padding-box;
     --orbit-line-below: var(--orbit-edge, var(--background-modifier-border-hover));
     --orbit-line-high: 1px;
   }
@@ -39,9 +39,6 @@
       text-autospace: normal;
     }
   }
-  .orbit-field .cm-gutters {
-    display: none !important;
-  }
   .orbit-field .markdown-source-view.mod-cm6 .cm-sizer {
     margin: 0 !important;
     padding: 0 !important;
@@ -59,15 +56,13 @@
     overflow: hidden !important;
   }
   .orbit-field[data-shape="short"] .cm-content {
-    min-height: calc(3lh + 14px) !important;
+    min-height: calc(var(--orbit-field-min, 3lh) + 14px) !important;
   }
   .orbit-field[data-shape="short"] .cm-scroller {
     max-height: var(--orbit-field-max, min(45vh, 360px)) !important;
   }
   .orbit-field[data-shape="long"] {
-    display: flex;
     flex: 1 1 auto;
-    flex-direction: column;
     min-height: 8em;
     overflow: hidden;
   }
@@ -87,21 +82,14 @@
     padding: 7px 10px;
     border-top: 1px dashed var(--background-modifier-border);
   }
-  .orbit-field-drawn:empty {
-    display: none;
-  }
   .orbit-field.is-locked {
     opacity: 0.6;
     transition: opacity 150ms 250ms;
   }
   .orbit-suggest-way {
-    display: flex;
-    align-items: center;
     gap: 4px;
     padding: 6px 10px;
     border-bottom: 1px solid var(--background-modifier-border);
-    color: var(--text-muted);
-    font-size: var(--font-ui-small);
     cursor: pointer;
   }
   .orbit-suggest-way::before {
@@ -116,13 +104,12 @@
     display: flex !important;
     align-items: center !important;
   }
-  .orbit-suggest-button {
-    flex: none;
-    margin-inline-start: auto;
-  }
   /* Beside the edge of a phone a list would shrink and break its names; with a width of its own Obsidian moves it into the window. */
   .is-mobile .suggestion-container:has(.orbit-suggest-button) {
     min-width: min(340px, calc(100vw - 24px));
+  }
+  .is-mobile .orbit-suggest-way {
+    min-height: 44px;
   }
   .is-mobile .orbit-suggest-button {
     min-width: 44px;
@@ -131,6 +118,7 @@
   .orbit-shown.markdown-rendered {
     --orbit-field-line: calc(var(--font-ui-medium) * var(--line-height-normal));
     --orbit-field-gap: 1;
+    --orbit-field-table: 16px;
     min-width: 0;
     max-width: 100%;
     padding: 0 !important;
@@ -148,9 +136,6 @@
   }
   .orbit-shown.markdown-rendered > * + :is(p, ul, ol, table, pre, blockquote, div, hr, h1, h2, h3, h4, h5, h6) {
     margin-block-start: calc(var(--orbit-field-gap, 1) * var(--orbit-field-line)) !important;
-  }
-  .orbit-shown.markdown-rendered {
-    --orbit-field-table: 16px;
   }
   .orbit-shown.markdown-rendered > table:is(table) {
     margin-block: var(--orbit-field-table) !important;
@@ -228,8 +213,8 @@
   }
   .orbit-text:hover:not(.is-edited),
   .orbit-note-pick-action:hover,
-  .orbit-note-mark-line[data-orbit-tone="resolved"],
-  .orbit-note-mark-line[data-orbit-tone="muted"] {
+  button.orbit-note-mark-badge:hover,
+  .orbit-note-mark-line:is([data-orbit-tone="resolved"], [data-orbit-tone="muted"]) {
     background: var(--background-modifier-hover);
   }
   .orbit-text:focus-visible:not([data-quiet-focus]),
@@ -250,22 +235,58 @@
     min-height: 0;
     overflow: hidden auto;
   }
+  /* One place to write: the words, what is said about sending them, and the press that sends share one edge. */
   .orbit-composer {
     display: flex;
     flex-direction: column;
     min-width: 0;
+    border: 1px solid var(--orbit-edge, var(--background-modifier-border-hover));
+    border-radius: calc(var(--orbit-round, var(--radius-m)) + 3px);
+    background: var(--background-modifier-form-field);
+  }
+  .orbit-composer:has(.orbit-field:focus-within) {
+    border-color: var(--background-modifier-border-focus);
+  }
+  .orbit-composer .orbit-field {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .orbit-composer .orbit-field .cm-content {
+    padding: 9px 12px 4px !important;
+  }
+  .orbit-composer .orbit-field[data-shape="short"] .cm-content {
+    min-height: calc(1lh + 13px) !important;
+  }
+  .orbit-composer > .orbit-field {
+    border: 0;
+    border-block-end: 1px solid var(--orbit-line-below);
+    border-radius: 0;
+    background: none;
   }
   .orbit-composer:has(> .orbit-field[data-shape="long"]) {
     flex: 1 1 auto;
     min-height: 0;
+  }
+  .orbit-composer > .orbit-writing-bar,
+  .orbit-composer > .orbit-composer-strip {
+    margin-top: 0;
+    padding: 4px 12px;
   }
   .orbit-composer-foot {
     display: flex;
     align-items: center;
     justify-content: flex-end;
     flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 8px;
+    gap: 4px 8px;
+    padding: 2px 6px 6px;
+  }
+  @media (hover: none) {
+    .orbit-composer-foot > button:not(.mod-cta) {
+      min-inline-size: var(--orbit-target);
+      min-block-size: var(--orbit-target);
+    }
   }
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta {
     min-block-size: var(--orbit-target, var(--input-height, 30px)) !important;
@@ -292,29 +313,24 @@
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled,
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled:is(:hover, :active) {
     opacity: 1 !important;
-    background: var(--orbit-near, var(--background-modifier-hover)) !important;
+    background: transparent !important;
     color: var(--orbit-soft, var(--text-muted)) !important;
     box-shadow: none !important;
     cursor: default !important;
   }
   .orbit-writing-bar {
-    display: flex;
-    align-items: center;
     gap: 8px;
     margin-top: 6px;
-    color: var(--text-muted);
-    font-size: var(--font-ui-small);
     flex-wrap: wrap;
-  }
-  .orbit-writing-bar.is-empty {
-    display: none;
   }
   .orbit-writing-bar .orbit-shown {
     flex: 1 0 100%;
     max-height: 30vh;
     overflow-y: auto;
-    border: 1px dashed var(--background-modifier-border);
-    border-radius: var(--radius-m);
+    border: 0;
+    background: var(--orbit-near);
+    border-radius: var(--orbit-round);
+    padding: 8px 12px;
   }
   .orbit-composer-strip {
     display: flex;
@@ -330,7 +346,6 @@
   }
   .orbit-pick-chip {
     border-radius: var(--radius-s);
-    background: var(--background-modifier-hover);
     color: var(--link-color);
   }
   .orbit-note-pick-action {
@@ -394,29 +409,29 @@
     text-decoration: none;
     color: var(--link-color);
   }
-  .orbit-note-mark-line {
+  .orbit-note-mark-line,
+  .orbit-note-mark-widget {
     border-radius: var(--radius-s);
     background: color-mix(in srgb, var(--interactive-accent) 9%, transparent);
   }
-  .orbit-note-mark-line[data-orbit-tone="warn"] {
+  .orbit-note-mark-line[data-orbit-tone="warn"],
+  .orbit-note-mark-widget[data-orbit-tone="warn"] {
     background: color-mix(in srgb, var(--text-warning) 10%, transparent);
   }
   .orbit-note-mark-line[data-orbit-tone="muted"] {
     outline: 1px dotted var(--text-faint);
     outline-offset: -1px;
   }
-  .orbit-note-mark-line[data-orbit-tone="active"] {
+  .orbit-note-mark-line[data-orbit-tone="active"],
+  .orbit-note-mark-widget[data-orbit-tone="active"] {
     background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
   }
   .orbit-note-mark-widget {
-    border-radius: var(--radius-s);
-    background: color-mix(in srgb, var(--interactive-accent) 9%, transparent);
     outline: 1px solid color-mix(in srgb, var(--interactive-accent) 45%, transparent);
     outline-offset: -1px;
     cursor: pointer;
   }
   .orbit-note-mark-widget[data-orbit-tone="warn"] {
-    background: color-mix(in srgb, var(--text-warning) 10%, transparent);
     outline-style: dashed;
     outline-color: var(--text-warning);
   }
@@ -431,28 +446,29 @@
     outline-color: var(--text-faint);
   }
   .orbit-note-mark-widget[data-orbit-tone="active"] {
-    background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
     outline-color: var(--interactive-accent);
+  }
+  /* A link keeps its own look; what is said about the note behind it stands after it. */
+  .orbit-note-mark.orbit-link-state {
+    background: none;
+    text-decoration: none;
+    cursor: inherit;
   }
   .orbit-note-mark-badge {
     position: relative;
-    display: inline-block !important;
-    height: auto !important;
+    display: inline-block;
     margin-inline-start: 4px;
-    padding: 0 6px !important;
-    border: 1px solid var(--background-modifier-border);
-    border-radius: var(--button-radius);
-    background: var(--background-primary);
-    color: var(--text-muted);
+    padding: 0 4px;
+    border-radius: var(--radius-s);
+    color: var(--orbit-soft);
     font-family: var(--font-interface);
-    font-size: min(var(--font-ui-smaller), 0.75em) !important;
+    font-size: min(var(--font-ui-smaller), 0.75em);
     line-height: var(--line-height-normal);
     vertical-align: baseline;
-    cursor: pointer;
   }
   .orbit-note-mark-badge-icon svg {
-    width: 1em !important;
-    height: 1em !important;
+    inline-size: 1em;
+    block-size: 1em;
     vertical-align: -0.125em;
     margin-inline-end: 0.25em;
   }
@@ -462,10 +478,13 @@
   .orbit-note-mark-badge[data-orbit-label]::after {
     content: attr(data-orbit-text) / attr(data-orbit-label);
   }
-  .orbit-note-mark-badge:hover {
-    border-color: var(--background-modifier-border-hover);
-    background: var(--background-modifier-hover);
-    color: var(--text-normal);
+  /* What can be pressed is flat, sign and word in the accent; what only states a fact stays quiet. */
+  button.orbit-note-mark-badge {
+    color: var(--orbit-here);
+    cursor: pointer;
+  }
+  button.orbit-note-mark-badge:focus-visible {
+    outline-color: var(--orbit-focus);
   }
   /* No frame and no ground: what stands here belongs to the text above it, and an answer that grows here will be text itself. */
   .orbit-note-panel {

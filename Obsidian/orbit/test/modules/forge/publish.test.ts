@@ -1,16 +1,117 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { authModule } from "../../../src/contracts/auth.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
+import { identityModule } from "../../../src/contracts/identity.ts";
 import { connection, forgeModule, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
 import type { Account } from "../../../src/contracts/forge-act.ts";
 import { checkNote, listPublished, publishNote, recordPublication } from "../../../src/contracts/forge-publish.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { net, secrets, type Secrets } from "../../../src/contracts/services.ts";
+import { net, secrets, surroundings, type Secrets } from "../../../src/contracts/services.ts";
 import { files, offer, Orbit, type FileInfo, type Files } from "../../../src/kernel/index.ts";
 import { keyOf } from "../../../src/modules/forge/once.ts";
+import { fields } from "../../../src/contracts/editor.ts";
+import { openPublishWindow } from "../../../src/modules/forge/publish/window.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
 import { FakeGitHub, repo, response } from "./fake-github.ts";
+
+for (const phone of [false, true]) test(`publish preview on ${phone ? "phone" : "desktop"} names the enterprise host, reveals converted links and confirms replacement`, async t => {
+  const dom = domHost();
+  t.after(dom.dispose);
+  const target = "git.example.org/" + repo;
+  const plan = {
+    as: "pull", account: { host: "git.example.org", login: "alice" }, base: "main", repository: repo,
+    title: "Guide", text: "**read** the guide", repositories: [repo], pulls: [], stops: [], sum: "one",
+    taken: [{ kind: "vault-link", what: ["Private reference"] }], ticked: { keep: [], notes: [], along: [] },
+    files: [{ to: "Guide.md", there: "something else", bytes: 60 }], into: { number: 8, changedThere: true },
+    sameAs: { number: 8 }, left: { branch: "previous", sameWords: true },
+  };
+  const ui = { here: dom.ground, host: dom.host, stay: () => ({ call: async () => ({ out: plan }) }) };
+  const editor = () => ({ show(el: HTMLElement, options: { text: string; external: boolean }) {
+    assert.deepEqual(options, { text: plan.text, external: true });
+    el.textContent = "rendered guide";
+    return { unload() {} };
+  } });
+  const ctx = { has: () => true, use: (service: unknown) => service === fields ? editor : service === surroundings ? { form: phone ? "phone" : "computer" } : ui };
+  openPublishWindow(ctx as never, {} as never, { path: "Guide.md" });
+  const body = dom.win.document.body;
+  const buttons = () => [...body.querySelectorAll("button")];
+  const settle = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve(); dom.flushFrames(); } };
+  await settle();
+  assert.deepEqual(dom.errors.map(String), []);
+  assert.match(body.textContent!, /rendered guide/);
+  assert.ok(body.textContent!.includes(target + "#8"));
+  assert.equal(buttons().some(b => b.textContent === "Options"), phone);
+  assert.match(body.textContent!, /plain text on GitHub/);
+  assert.doesNotMatch(body.textContent!, /Last publish stopped|Somebody changed/);
+  const publish = buttons().find(b => b.textContent?.includes("Publish to " + target))!;
+  assert.equal(publish.getAttribute("aria-disabled"), "true");
+  assert.match(publish.textContent!, /Confirm replacing/);
+  buttons().find(b => b.textContent === "Markdown")!.click();
+  await settle();
+  assert.equal(body.querySelector("pre")?.textContent, plan.text);
+  buttons().find(b => b.textContent?.includes("View list"))!.click();
+  await settle();
+  assert.match(body.textContent!, /Private reference/);
+  assert.match(body.textContent!, /plain text on GitHub/);
+  buttons().find(b => b.textContent?.includes("Files to send"))!.click();
+  await settle();
+  assert.match(body.textContent!, /Replaces existing/);
+  assert.doesNotMatch(body.textContent!, /something else/);
+  assert.deepEqual(dom.errors.map(String), []);
+});
+
+test("publish window keeps its folds when a property, a file and an embedded note can be ticked", async t => {
+  const dom = domHost();
+  t.after(dom.dispose);
+  const asked: { ticked?: { keep: string[]; along: string[]; notes: string[] } }[] = [];
+  const plan = {
+    as: "pull", account: { host: "github.com", login: "alice" }, base: "main", repository: repo,
+    title: "Guide", text: "read the guide", repositories: [repo], pulls: [], stops: [], sum: "one",
+    taken: [
+      { kind: "property", what: ["author", "status"] },
+      { kind: "attachment", what: ["picture.png"] },
+      { kind: "embed", what: ["Other.md"] },
+      { kind: "vault-link", what: ["Private reference"] },
+    ],
+    ticked: { keep: [], notes: [], along: [] },
+    files: [{ to: "Guide.md", there: "nothing", bytes: 60 }],
+  };
+  const ui = { here: dom.ground, host: dom.host, stay: () => ({ call: async (_op: unknown, input: { ticked?: typeof plan.ticked }) => { asked.push(input); return { out: plan }; } }) };
+  const editor = () => ({ show(el: HTMLElement) { el.textContent = "rendered guide"; return { unload() {} }; } });
+  const ctx = { has: () => true, use: (service: unknown) => service === fields ? editor : service === surroundings ? { form: "computer" } : ui };
+  openPublishWindow(ctx as never, {} as never, { path: "Guide.md" });
+  const body = dom.win.document.body;
+  const buttons = () => [...body.querySelectorAll("button")];
+  const settle = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve(); dom.flushFrames(); } };
+  const box = (label: string) => [...body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find(one => one.closest("label")?.textContent?.includes(label));
+  const open = async (fold: string) => { buttons().find(b => b.textContent?.includes(fold))!.click(); await settle(); };
+  await settle();
+  await open("Properties");
+  for (const label of ["Include property author", "Include property status"]) assert.ok(box(label), label + " stands in the opened fold");
+  box("Include property author")!.click();
+  await settle();
+  assert.equal(box("Include property author")!.checked, true);
+  assert.deepEqual(asked.at(-1)?.ticked, { keep: ["author"], along: [], notes: [] });
+  await open("Images and attachments");
+  box("Include file picture.png")!.click();
+  await settle();
+  assert.deepEqual(asked.at(-1)?.ticked, { keep: ["author"], along: ["picture.png"], notes: [] });
+  await open("Embedded notes");
+  box("Include note Other.md")!.click();
+  await settle();
+  assert.deepEqual(asked.at(-1)?.ticked, { keep: ["author"], along: ["picture.png"], notes: ["Other.md"] });
+  assert.doesNotMatch(body.textContent!, /could not be shown/);
+  await open("Files to send");
+  assert.deepEqual(dom.errors.map(String), []);
+  assert.match(body.textContent!, /Guide\.md · 60 B/);
+  buttons().find(b => b.textContent?.includes("View list"))!.click();
+  await settle();
+  assert.match(body.textContent!, /Private reference/);
+  assert.deepEqual(dom.errors.map(String), []);
+});
 
 class MemoryVault implements Files {
   readonly data = new Map<string, Uint8Array>();
@@ -54,7 +155,7 @@ class MemoryVault implements Files {
 async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new FakeGitHub()) {
   const world = new World();
   const vault = new MemoryVault();
-  const mods = [...taskModules, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
+  const mods = [...taskModules, { of: authModule, load: () => import("../../../src/modules/auth/index.ts") }, { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") }, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
   const device = new Device(world, mods, "alice");
   const secretStore = new Map<string, string>();
   const sec: Secrets = {
@@ -78,13 +179,13 @@ async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new F
   stop();
   await world.finish(entry!.change("synthetic-first-entry", device.orbit.me, device.orbit.press()));
   const account = (): Account => {
-    const row = device.orbit.me.get(connection, "connection:github")!;
+    const row = [...device.orbit.me.all(connection)][0]!;
     return { host: row.host ?? "github.com", login: "alice", connection: row.revision };
   };
   return { fake, world, vault, device, me: () => device.orbit.me, press: () => device.orbit.press(), account, async crash() { device.cut("power"); await open(false); } };
 }
 
-test("publish guard blocks private notes, embedded private notes, in-review notes, read-only repos, changed sums and agents", { tags: ["forge.publish-guard", "forge.no-agent-posts"] }, async t => {
+test("publish guard blocks private notes, embedded private notes, in-review notes, read-only repos, changed sums and agents", { tags: ["forge.publish-guard", "forge.no-agent-posts", "access.card-publish"] }, async t => {
   const { fake, world, vault, device, me, press, account } = await desk(t, "team");
   vault.put("Private/secret.md", "# Secret");
   vault.put("guide.md", "---\norbit_review_status: waiting\n---\n# Guide\nBody");
@@ -165,12 +266,13 @@ test("publish as PR creates one commit, resumes cleanly across a dropped PR repl
 
 test("publish as issue creates and updates the same issue, flags changedThere, and keeps both concurrent records", { tags: ["forge.publish-issue", "forge.publish-record"] }, async t => {
   const { fake, world, vault, me, press, account } = await desk(t, "solo");
-  vault.put("bug.md", "# Bug Report\nSteps to reproduce");
+  vault.put("bug.md", "# Bug Report\nSteps to reproduce with [[Internal Note|internal guide]] and [other](other.md).");
   const { out: { file } } = await world.finish(me().call(ensureFile, { path: "bug.md" }));
 
   const p1 = (await world.finish(me().call(checkNote, { path: "bug.md", as: "issue" }))).out;
   assert.equal(p1.title, "Bug Report");
-  assert.equal(p1.text, "Steps to reproduce");
+  assert.equal(p1.text, "Steps to reproduce with internal guide and other.");
+  assert.ok(!p1.text.includes("[[") && !p1.text.includes("other.md"));
 
   const created = await world.finish(me().call(publishNote, {
     account: account(), file, path: "bug.md", as: "issue", repository: repo, title: p1.title, sum: p1.sum,
@@ -185,11 +287,174 @@ test("publish as issue creates and updates the same issue, flags changedThere, a
   await world.finish(me().call(publishNote, {
     account: account(), file, path: "bug.md", as: "issue", repository: repo, into: created.out.number, title: p2.title, sum: p2.sum,
   }, { key: "iss-2", press: press() }));
-  assert.equal(fake.items.find(i => i.number === created.out.number)!.body, "Steps to reproduce");
+  assert.equal(fake.items.find(i => i.number === created.out.number)!.body, "Steps to reproduce with internal guide and other.");
 
   await world.finish(me().call(recordPublication, {
     file, path: "bug.md", host: "github.com", repository: repo, as: "issue", number: 99, login: "bob", sum: "abc".padEnd(64, "0"),
   }));
   const all = (await world.finish(me().call(listPublished, {}))).out.published;
   assert.equal(all.length, 2);
+
+  vault.put("resume.md", "# Resume Note\nSame words for resume.");
+  const { out: { file: rFile } } = await world.finish(me().call(ensureFile, { path: "resume.md" }));
+  const rPlan = (await world.finish(me().call(checkNote, { path: "resume.md", as: "pull" }))).out;
+  fake.intercept = (url, _, ans) => {
+    if (url.pathname.endsWith("/pulls") && ans.status === 201) return response(503);
+    if (url.pathname.endsWith("/pulls") && ans.status === 200) return response(200, []);
+    return ans;
+  };
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), file: rFile, path: "resume.md", as: "pull", repository: repo,
+    to: rPlan.files[0]!.to, title: rPlan.title, sum: rPlan.sum,
+  }, { key: "initial-window-key", press: press() })), { code: "unsure" });
+  delete fake.intercept;
+  const commitsBefore = fake.requests.filter(r => r.path.endsWith("/git/commits") && r.method === "POST").length;
+  const afterFail = (await world.finish(me().call(checkNote, { path: "resume.md", as: "pull" }))).out;
+  assert.ok(afterFail.left?.attempt);
+  assert.equal(afterFail.left?.sameWords, true);
+  assert.ok(afterFail.left?.branch);
+  const resumed = await world.finish(me().call(publishNote, {
+    account: account(), file: rFile, path: "resume.md", as: "pull", repository: repo,
+    to: afterFail.files[0]!.to, title: afterFail.title, sum: afterFail.sum,
+  }, { key: afterFail.left!.attempt, press: press() }));
+  assert.equal(resumed.out.as, "pull");
+  const commitsAfter = fake.requests.filter(r => r.path.endsWith("/git/commits") && r.method === "POST").length;
+  assert.equal(commitsAfter, commitsBefore);
+  const afterDone = (await world.finish(me().call(checkNote, { path: "resume.md", as: "pull" }))).out;
+  assert.equal(afterDone.left, null);
+});
+
+test("publish rejects traversal/non-md target paths, Orbit-Ob notes, 404 repos, missing base ref cleanly, and scopes left attempts per account", { tags: ["forge.publish-guard", "forge.publish-resume"] }, async t => {
+  const { fake, world, vault, device, me, press, account } = await desk(t, "team");
+  vault.put("Orbit-Ob/internal.md", "# Internal");
+  vault.put("clean.md", "# Clean\nBody text");
+
+  const orbitPlan = (await world.finish(me().call(checkNote, { path: "Orbit-Ob/internal.md" }))).out;
+  assert.ok(orbitPlan.stops.includes("stays-here"));
+
+  const travPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull", to: "../.github/workflows/evil.yml" }))).out;
+  assert.ok(travPlan.stops.includes("no-destination"));
+
+  const nonMdPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull", to: "docs/no-ext" }))).out;
+  assert.ok(nonMdPlan.stops.includes("no-destination"));
+
+  const badRepoPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull", repository: "evil/other" }))).out;
+  assert.ok(badRepoPlan.stops.includes("no-destination"));
+  assert.equal(badRepoPlan.repository, null);
+
+  const okPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull" }))).out;
+  assert.deepEqual(okPlan.stops, []);
+  fake.intercept = (url, _, ans) => {
+    if (url.pathname.includes("/git/ref/heads/")) return response(200, { object: {} });
+    return ans;
+  };
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), file: okPlan.file, path: "clean.md", as: "pull", repository: repo,
+    to: okPlan.files[0]!.to, title: okPlan.title, sum: okPlan.sum,
+  }, { key: "missing-base-sha", press: press() })), { code: "missing" });
+
+  fake.intercept = (url, _, ans) => {
+    if (url.pathname === `/repos/${repo}`) return response(404, { message: "Not Found" });
+    return ans;
+  };
+  const missingRepoPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull" }))).out;
+  assert.ok(missingRepoPlan.stops.includes("read-only"));
+
+  fake.intercept = (url, _, ans) => {
+    if (url.pathname.endsWith("/pulls") && ans.status === 201) return response(503);
+    if (url.pathname.endsWith("/pulls") && ans.status === 200) return response(200, []);
+    return ans;
+  };
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), file: okPlan.file, path: "clean.md", as: "pull", repository: repo,
+    to: okPlan.files[0]!.to, title: okPlan.title, sum: okPlan.sum,
+  }, { key: "alice-left", press: press() })), { code: "unsure" });
+  delete fake.intercept;
+  const aliceLeft = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull" }))).out;
+  assert.ok(aliceLeft.left?.attempt);
+
+  let entry: { change: (t: string | null, c: typeof device.orbit.me, p: ReturnType<typeof device.orbit.press>) => Promise<unknown> } | undefined;
+  const stop = me().items(gitHubEntry, all => { entry = all[0]?.code; });
+  await world.run();
+  stop();
+  const firstSwitch = await world.finish(entry!.change("synthetic-second-entry", me(), press())) as { ticket?: number };
+  assert.ok(firstSwitch.ticket);
+  await world.finish(entry!.change({ accept: firstSwitch.ticket } as never, me(), press()));
+  const bobPlan = (await world.finish(me().call(checkNote, { path: "clean.md", as: "pull" }))).out;
+  assert.equal(bobPlan.left, null);
+});
+
+test("risk-forge-astra #15613 blockers: no private filename GET, sanitized PR title/body with Q19 warning, host-scoped prior, remote issue edit sum, and tree-matched resume", { tags: ["forge.publish-guard", "forge.publish-pr", "forge.publish-issue", "forge.publish-resume", "forge.publish-record"] }, async t => {
+  const { fake, world, vault, me, press, account } = await desk(t, "solo");
+  vault.put("Private/secret-salary.md", "# Confidential");
+  vault.put("note.md", "# Launch\nClean body.");
+  const { out: { file } } = await world.finish(me().call(ensureFile, { path: "note.md" }));
+
+  const reqsBeforePrivate = fake.requests.length;
+  const privPlan = (await world.finish(me().call(checkNote, { path: "Private/secret-salary.md", as: "pull" }))).out;
+  assert.ok(privPlan.stops.includes("stays-here"));
+  const privateReqs = fake.requests.slice(reqsBeforePrivate);
+  assert.equal(privateReqs.some(r => r.path.toLowerCase().includes("secret-salary")), false, "blocked private preview must never send filename in GET");
+
+  const linkPlan = (await world.finish(me().call(checkNote, {
+    path: "note.md", as: "pull",
+    title: "Release [[Private/secret-salary|Q4 plan]]",
+    message: "Context [[Private/secret-salary|hidden]] and ![[Private/secret-salary]]",
+  }))).out;
+  assert.equal(linkPlan.title.includes("[["), false, "PR title must not keep raw wikilinks");
+  assert.equal(linkPlan.message.includes("[["), false, "PR message must not keep raw wikilinks");
+  assert.equal(linkPlan.message.includes("secret-salary"), false, "PR message must not leak raw private target path");
+  assert.ok(linkPlan.taken.some(row => row.kind === "vault-link"), "PR title/body internal links must produce a Q19 taken warning");
+  assert.ok(linkPlan.taken.some(row => row.kind === "embed"), "PR body embeds must produce a taken warning");
+
+  await world.finish(me().call(recordPublication, {
+    file, path: "note.md", host: "ghe.example.com", repository: repo, as: "issue", number: 1, login: "alice", sum: "a".repeat(64),
+  }));
+  const ghPlan = (await world.finish(me().call(checkNote, { path: "note.md", as: "issue" }))).out;
+  assert.equal(ghPlan.into, null, "GHES prior must not target github.com #1");
+
+  fake.items[0]!.body = "First remote edit by Bob";
+  fake.items[0]!.updated_at = "2026-12-29T10:00:00Z";
+  const remotePlan1 = (await world.finish(me().call(checkNote, { path: "note.md", as: "issue", into: 1 }))).out;
+  fake.items[0]!.body = "Second distinct remote edit by Carol";
+  fake.items[0]!.updated_at = "2026-12-29T10:05:00Z";
+  const remotePlan2 = (await world.finish(me().call(checkNote, { path: "note.md", as: "issue", into: 1 }))).out;
+  assert.notEqual(remotePlan1.sum, remotePlan2.sum, "distinct remote issue edits must yield distinct confirmation sums");
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), file, path: "note.md", as: "issue", repository: repo, into: 1, title: remotePlan1.title, sum: remotePlan1.sum,
+  }, { key: "stale-issue-edit", press: press() })), { code: "changed" });
+
+  const oldPlan = (await world.finish(me().call(checkNote, { path: "note.md", as: "pull", to: "docs/old.md" }))).out;
+  fake.intercept = (url, _, ans) => {
+    if (url.pathname.endsWith("/pulls") && ans.status === 201) return response(503);
+    if (url.pathname.endsWith("/pulls") && ans.status === 200) return response(200, []);
+    return ans;
+  };
+  await assert.rejects(world.finish(me().call(publishNote, {
+    account: account(), file, path: "note.md", as: "pull", repository: repo,
+    to: "docs/old.md", title: oldPlan.title, sum: oldPlan.sum,
+  }, { key: "lost-old-path", press: press() })), { code: "unsure" });
+  delete fake.intercept;
+
+  const newPlan = (await world.finish(me().call(checkNote, {
+    path: "note.md", as: "pull", to: "docs/new.md",
+    title: "Release [[Private/secret-salary|Q4 plan]]",
+    message: "Notes [[Private/secret-salary|hidden]] and ![[Private/secret-salary]]",
+  }))).out;
+  assert.equal(newPlan.left?.sameWords, false, "changed target path must not claim sameWords reuse of old Git tree");
+  const movedRes = await world.finish(me().call(publishNote, {
+    account: account(), file, path: "note.md", as: "pull", repository: repo,
+    to: "docs/new.md", title: newPlan.title, message: newPlan.message, sum: newPlan.sum,
+  }, { key: "publish-new-path", press: press() }));
+  assert.equal(movedRes.out.as, "pull");
+  const prHeadSha = String((fake.pulls.get(movedRes.out.number)?.head as { sha?: string } | undefined)?.sha ?? "");
+  const prCommit = fake.git.get("/git/commits/" + prHeadSha);
+  const prTree = fake.git.get("/git/trees/" + String(prCommit?.tree ?? ""));
+  const actualPaths = Array.isArray(prTree?.tree) ? prTree.tree.map(entry => String((entry as { path?: string }).path ?? "")) : [];
+  assert.deepEqual(actualPaths, ["docs/new.md"], "PR head commit tree must contain docs/new.md, not docs/old.md");
+  const createdPr = fake.items.find(item => item.number === movedRes.out.number);
+  assert.ok(createdPr);
+  assert.equal(createdPr.title.includes("[["), false);
+  assert.equal((createdPr.body ?? "").includes("[["), false);
+  assert.equal((createdPr.body ?? "").includes("secret-salary"), false);
 });

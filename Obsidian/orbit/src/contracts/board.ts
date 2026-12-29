@@ -1,8 +1,10 @@
 import { collection, command, contract, either, files, flag, give, json, key, list, maybe, named, number, one, operation, orNull, point, shape, text, view, way, whole, writes } from "../kernel/index.ts"
 import type { Draw, Key, Language, Look, Of, Rec, Revision, Stay, Stop, Type } from "../kernel/index.ts"
+import { kinds as componentKinds } from "./component.ts"
 import { detailModule, noRoom, type Act, type Line, type Mark } from "./detail.ts"
 import { oldKinds, oldWriter } from "./old-records.ts"
-import { GITHUB_LOGIN, personOfLogin } from "./identity.ts"
+import { touching } from "./access-touches.ts"
+import { cardLines, GITHUB_LOGIN, personOfLogin } from "./identity.ts"
 import { projects } from "./project.ts"
 import { clipboard } from "./services.ts"
 import { assignee, assignTask, limits as taskLimits, moveTask, priorities, reopenTask, statuses, submitTask, taskFields, taskModule, tasks, updateTask } from "./task.ts"
@@ -452,7 +454,7 @@ export const listBoard = operation({
   id: "board.list", feature: "board.list", does: "read", agent: "may",
   name: { zh: "读取看板", en: "Read the board" },
   what: { zh: "给出一个视图里的分组、条目和数量，与屏幕上看到的一致。", en: "The groups, items and counts of a view, exactly as a person sees them." },
-  input: shape({ of: kindOf, start, view: maybe(boardView), limit: maybe(whole(1, boardLimits.page, { zh: "最多几条；分组和数量总是完整的", en: "At most so many items; heads and counts are always whole" })), after: maybe(text(2_600)) }),
+  input: shape({ of: kindOf, start, view: maybe(boardView), shared: maybe(flag({ zh: "只包含共享记录，排除私密任务和私密项目", en: "Shared records only, excluding private tasks and projects" })), limit: maybe(whole(1, boardLimits.page, { zh: "最多几条；分组和数量总是完整的", en: "At most so many items; heads and counts are always whole" })), after: maybe(text(2_600)) }),
   output: shape({
     rows: list(row, 5_000), ...totals,
     hidden: shape({ done: whole(0, 1e6), canceled: whole(0, 1e6), archived: whole(0, 1e6), search: whole(0, 1e6), filters: named(whole(0, 1e6), boardLimits.filters) }),
@@ -494,7 +496,7 @@ export const createMemberNote = operation({
   name: { zh: "生成个人看板笔记", en: "Create personal board note" },
   what: { zh: "为团队成员生成一篇包含看板链接与公开待办任务的笔记；绝不包含私密任务，从不覆盖已有文件。", en: "Creates a note with a board link and open shared tasks for a team member; excludes private tasks and never overwrites existing files." },
   input: shape({
-    person: text(80, { zh: "成员标识", en: "Member identity" }),
+    person: text(80, { zh: "成员编号", en: "Member identity" }),
     name: maybe(text(120, { zh: "显示名称", en: "Display name" })),
     folder: maybe(text(400, { zh: "目标文件夹", en: "Target folder" })),
   }),
@@ -513,7 +515,6 @@ export const boardMain = view({ id: "board.main", feature: "board.open", name: {
 
 export const toBuild = {
   "board-notes": { takes: { "board.open": { path: maybe(text(1_100, { zh: "只看与这篇笔记或这个文件夹有关的任务，写它在仓库中的路径", en: "Only the tasks about this note, or the notes of this folder, by its path in the vault" })) } } },
-  "board-kinds": { points: [kinds, boardPage], gives: [give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} })] },
 } as const
 
 const oldBoardKeys = new Set(["task", "decision", "choice", "review", "member", "panel", "tab"])
@@ -537,20 +538,36 @@ export const boardLink = way("link", openBoard, {
   },
 })
 
+export const tasksBlockKind = give(componentKinds, {
+  id: "board.tasks-block", feature: "component.kinds", order: 45,
+  data: {
+    name: "tasks", icon: "list", words: { zh: "任务", en: "Tasks" },
+    when: { zh: "一列会自己更新的任务，可以直接勾完成。", en: "A list of tasks that keeps itself up to date, with check boxes that work." },
+    examples: [
+      { zh: "tasks: 我没做完的\nassignee: me", en: "tasks: My open tasks\nassignee: me" },
+      { zh: "tasks: 本周要交的\ndue: this week\ngroup: status", en: "tasks: Due this week\ndue: this week\ngroup: status" },
+    ],
+  },
+})
+
 export const boardModule = contract({
   id: "board", name: { zh: "看板", en: "Board" }, what: { zh: "把任务显示为今天、列表、表格和分列。", en: "Tasks as Today, list, table and columns." },
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
-  points: [boardLayouts],
+  points: [kinds, boardLayouts, boardPage],
   operations: { copyViewLink, createMemberNote, createView, deleteOwnView, deleteView, importTeamViews: oldViewWriter.team, importSoloViews: oldViewWriter.solo, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
   gives: [
+    give(cardLines, { id: "board.card", feature: "identity.member-card", data: { opens: openBoard } }),
+    touching(createMemberNote, ({ folder }) => [{ does: "create", path: folder ?? "" }]),
     boardLink,
     boardMain,
     give(oldKinds, { id: "board.old-views", feature: "board.shared-views", data: { feature: "board.shared-views" } }),
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
+    give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} }),
     command(refreshBoard, { icon: "refresh-cw", replaces: ["personal/orbit-board/command/refresh-board", "team/orbit-board/command/refresh-board"] }),
     way("menu", refreshBoard, { id: "board.refresh-menu", at: "board", icon: "refresh-cw" }),
     way("ribbon", openBoard, { id: "board.ribbon", icon: "square-kanban" }),
+    tasksBlockKind,
   ],
   labels: refusals,
   skill: {

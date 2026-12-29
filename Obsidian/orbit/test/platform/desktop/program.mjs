@@ -25,8 +25,15 @@ switch (name) {
   case "environment":
     process.exitCode = value && process.env.LANG !== value ? 2 : Number(Object.hasOwn(process.env, "ORBIT_SYNTHETIC_PARENT_ONLY"));
     break;
+  case "--version": process.stdout.write("1.12.0\n"); break;
   case "inspect": process.stdout.write(JSON.stringify({ args: process.argv.slice(3), env: Object.keys(process.env) })); break;
   case "pipe": process.stdin.pipe(process.stdout); break;
+  case "split": {
+    const words = Buffer.from("错误：没有登录");
+    process.stderr.write(words.subarray(0, 4));
+    setTimeout(() => process.stderr.write(words.subarray(4)), 60);
+    break;
+  }
   case "exit": break;
   case "leave": helper("hold", ["ignore", "inherit", "ignore"]).unref(); break;
   case "fast": {

@@ -63,24 +63,51 @@ async function shared() {
   await pageSays(say("这里的修改都已发出", "Your changes are out"));
   await call("config.update", { set: { "sync.git": false }, for: "device" });
   await git(other, "pull", "-q", "--rebase", "origin", "main");
-  await writeFile(join(other, "table.csv"), "a,b\n1,4\n");
+  await writeFile(join(other, "table.csv"), "a,b\n1,3\n");
   await git(other, "commit", "-qam", "theirs");
   await git(other, "push", "-q", "origin", "main");
   await mkdir(join(session.vault, "Private"));
   await writeFile(join(session.vault, "Private", "Diary.md"), "mine\n");
-  await writeFile(join(session.vault, "table.csv"), "a,b\n1,3\n");
+  await writeFile(join(session.vault, "table.csv"), "a,b\n1,4\n");
   await call("config.update", { set: { "sync.git": true }, for: "device" });
   await pageSays(say("立即同步", "Sync now"));
   await hand.press("sync now", say("立即同步", "Sync now"));
-  await pageSays(say("两边都改了这个文件", "Both sides changed it"));
+  const review = say("核对 1 处冲突", "Review 1 conflict");
+  await pageSays(review);
   await barSays(say("1 项等你决定", "1 for you to decide"));
   assert.equal((await bar())!.tone, "attention");
   await pageSays(say("1 个文件只留在这台设备上", "1 file only on this device"));
   assert.equal(await hand.run(() => document.querySelector<HTMLElement>(".orbit-page")!.innerText.includes("Private/Diary.md")), false, "what stays here on purpose is one word until somebody opens it");
   await pictures("held");
-  await hand.press("take the other one", say("采用另一个版本", "Use the other version"));
+  await hand.press("review the conflict", review);
+  const reason = say("两边都修改了同一处，请选择要保留的版本。", "Both sides changed the same passage. Choose the version to keep.");
+  const keep = say("保留文件当前内容", "Keep what is in the file"), otherVersion = say("采用另一个版本", "Use the other version");
+  await hand.until("compare table.csv", reason => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes(reason), reason);
+  await hand.picture("compare");
+  assert.equal(await readFile(join(session.vault, "table.csv"), "utf8"), "a,b\n1,3\n", "the join put the remote edit in the file");
+  const choices = await hand.run(reason => {
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const text = dialog.innerText;
+    const explanation = text.indexOf(reason);
+    return {
+      file: text.includes("table.csv"),
+      versions: [...dialog.querySelectorAll<HTMLElement>(".orbit-pair-half")].map(half => ({
+        explanationFirst: explanation >= 0 && explanation < text.indexOf(half.innerText),
+        heading: half.querySelector<HTMLElement>(".orbit-pair-head")?.innerText.trim(),
+        edit: half.querySelector<HTMLElement>(".orbit-diff-text")?.innerText.trim(),
+        buttons: [...half.querySelectorAll<HTMLButtonElement>(".orbit-action-row button:enabled")]
+          .filter(button => button.getClientRects().length).map(button => button.innerText.trim()),
+      })),
+    };
+  }, reason);
+  assert.deepEqual(choices, { file: true, versions: [
+    { explanationFirst: true, heading: say("文件当前内容", "In the file now"), edit: "1,3", buttons: [keep] },
+    { explanationFirst: true, heading: say("另一个版本", "Other version"), edit: "1,4", buttons: [otherVersion] },
+  ] });
+  await hand.press("take the other one", otherVersion);
   await hand.until("nothing waits for a person", words => !document.querySelector<HTMLElement>('.orbit-status-item[data-status-id="sync.status-item"]')!.innerText.includes(words), say("等你决定", "to decide"));
-  assert.equal(await run("cat", [join(session.vault, "table.csv")]).then(({ stdout }) => stdout), "a,b\n1,4\n");
+  assert.equal((await call("sync.status", {})).conflicts, 0);
+  assert.equal(await readFile(join(session.vault, "table.csv"), "utf8"), "a,b\n1,4\n");
 
   await rm(server, { recursive: true });
   await hand.press("sync now", say("立即同步", "Sync now"));

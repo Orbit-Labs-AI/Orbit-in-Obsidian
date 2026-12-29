@@ -19,9 +19,13 @@ function start(unlock?: Promise<void>) {
   let revision = 1, sync = () => {};
   const session = new Session({
     work, signal: stop.signal, now: () => world.now, me: "ada", device: "here",
-    get: () => ({ revision }), live: (_: unknown, __: unknown, changed: () => void) => { sync = changed; },
+    workspace: { kind: "solo" }, has: (service: unknown) => service === net || service === secrets,
+    setting: (setting: { normal: unknown }) => setting.normal, settings() {}, hear() {}, defer() {}, items: () => () => {},
+    get: () => ({ revision, cleared: 0, active: {
+      base: "https://api.github.com", login: "alice", id: 101, since: new Date(world.now).toISOString(), source: "auto", method: "token", temporary: false,
+    } }), live: (_: unknown, __: unknown, changed: () => void) => { sync = changed; },
     use: (service: unknown) => service === net ? fake.controller.service : service === secrets ? {
-      get: async () => { await unlock; return JSON.stringify([1, "alice", "synthetic-first-entry"]); },
+      get: async () => { await unlock; return JSON.stringify({ revision: 1, base: "https://api.github.com", login: "alice", id: 101, token: "synthetic-first-entry" }); },
       set: async (_: string, value: string | null) => { if (value === null) changes.push("forget"); },
     } : assert.fail(),
     emit: () => {},

@@ -2,7 +2,9 @@ import { createElement } from "preact";
 import type { Example } from "../../../../src/ui/component.ts";
 import type { Life } from "../../../../src/ui/life.ts";
 import { inLanguage, type Words } from "../../../../src/ui/words.ts";
+import { sentence } from "../../../../src/ui/parts/sentence-pattern/sentence-pattern.ts";
 import { Thread, type ThreadBody, type ThreadComposer, type ThreadEntry } from "../../../../src/ui/parts/thread/thread.ts";
+import { UnfoldingAction } from "../../../../src/ui/parts/unfolding-action/unfolding-action.ts";
 
 const nothing = () => {};
 
@@ -40,6 +42,13 @@ function sampleComposer(placeholder: Words, lang: "zh" | "en"): ThreadComposer {
     },
   };
 }
+
+const uses: NonNullable<ThreadEntry["actions"]> = [
+  { id: "insert", icon: "file-text", label: ["放进笔记", "Put into the note"], onPress: nothing },
+  { id: "copy", icon: "copy", label: ["复制", "Copy"], onPress: nothing },
+  { id: "comment", icon: "message-square", label: ["发表为评论", "As a comment"], onPress: nothing },
+  { id: "note", icon: "plus", label: ["新建笔记", "New note"], onPress: nothing },
+];
 
 const guideEntries: readonly ThreadEntry[] = [
   {
@@ -144,6 +153,20 @@ export const examples: readonly Example[] = [
     }),
   },
   {
+    name: ["与 Agent 一问一答：最后一次问答在最前面看到，操作在回答下面一行", "Question and answer with an agent: the last answer is seen first, its acts in one line below"],
+    shows: ["questions"],
+    draw: ground => createElement(Thread, {
+      label: ["停泊费的对话", "Chat about the harbour fee"], look: "exchange",
+      entries: [
+        { id: "q1", author: { name: "我", kind: "me" }, body: prose("停泊费是怎么算的？") },
+        { id: "a1", author: { name: "AlphainO", kind: "agent" }, body: prose("按船长计算，每米每晚 4 克朗；超过 12 米的部分减半。"), actions: uses },
+        { id: "q2", author: { name: "我", kind: "me" }, body: prose("涨潮的时候会贵多少？") },
+        { id: "a2", author: { name: "AlphainO", kind: "agent" }, body: prose("笔记里没有写数字。\n\n2025 年的收费表列出低潮 40 克朗、高潮 55 克朗，大约贵三分之一。"), actions: uses },
+      ],
+      composer: sampleComposer(["继续问", "Ask on"], ground.host.language.value),
+    }),
+  },
+  {
     name: ["一段讨论指向三处原文：没变、改过、找不到", "One thread on three passages: the same, changed, lost"],
     shows: ["passages"],
     draw: () => createElement(Thread, {
@@ -167,6 +190,17 @@ export const examples: readonly Example[] = [
         starters: [{ label: ["核对本章数据口径", "Check chapter measurement units"], onPick: nothing }],
       },
       composer: sampleComposer(["开始讨论…", "Start thread…"], ground.host.language.value),
+    }),
+  },
+  {
+    name: ["关于整篇笔记的讨论，同一行的末尾可以去看全部讨论", "About a whole note, with the way to all threads at the end of the same line"],
+    shows: ["exchange"],
+    draw: ground => createElement(Thread, {
+      label: ["第三章讨论", "Chapter 3 thread"],
+      says: sentence(["关于整篇笔记", "About the whole note"], {}, "side"),
+      aside: createElement(UnfoldingAction, { icon: "messages-square", words: "shown", toward: "start", label: ["全部讨论", "All threads"], onPress: nothing }),
+      entries: guideEntries.slice(1, 2),
+      composer: sampleComposer(["回复讨论…", "Reply to thread…"], ground.host.language.value),
     }),
   },
 ];

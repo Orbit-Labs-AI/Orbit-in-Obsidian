@@ -6,7 +6,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/architecture.zh-CN-dark.svg">
-  <img src="assets/architecture.zh-CN-light.svg" alt="Orbit in Obsidian 代码分层与 scripts/policy.ts 强制检查的依赖方向">
+  <img src="assets/architecture.zh-CN-light.svg" alt="Orbit in Obsidian 代码分层。scripts/policy.ts 定义导入规则，运行 npm run check:boundaries 时由 scripts/boundaries.ts 检查。">
 </picture>
 
 ## 目录分层
@@ -33,7 +33,7 @@
 - 禁止模块间直接导入：`npm run check:boundaries` 会拒绝任何从一个模块目录指向另一个模块目录的导入。共享逻辑应放入 `src/contracts/`、`src/shared/`、`src/ui/` 或通过声明的扩展点提供。
 - 库文件读取须经隐私检查器：直接调用 Obsidian 读取方法（`vault.read`、`vault.cachedRead`、`vault.readBinary`、`vault.adapter.read`、`vault.adapter.readBinary`）仅允许出现在 `Obsidian/orbit/scripts/policy.ts` 列出的读取器中。
 - 隔离桌面端依赖：Node.js 内置模块与 Electron 模块只允许出现在 `src/platform/desktop/`，并由 `src/platform/` 动态导入，以便移动端类型检查（`Obsidian/orbit/tsconfig.mobile.json`）排除 Node 类型。
-- 构建体积与第三方声明：`npm run build` 默认输出到 `Obsidian/orbit/dist/`，可用 `--out <dir>` 指定其他目录。运行 `npm run check:budgets`，检查 `manifest.json`、`main.js` 和 `styles.css` 是否符合 `Obsidian/orbit/scripts/build.ts` 中的体积限制。运行 `npm run check:notices` 校验 `THIRD_PARTY_NOTICES.txt`。
+- 构建体积与第三方声明：`npm run build` 默认输出到 `Obsidian/orbit/dist/`，可用 `--out <dir>` 指定其他目录。运行 `npm run check:budgets`，构建 `manifest.json`、`main.js` 和 `styles.css`，拒绝其他产物，并列出各部分的体积。运行 `npm run check:notices` 校验 `THIRD_PARTY_NOTICES.txt`。
 
 ## 相关文档
 

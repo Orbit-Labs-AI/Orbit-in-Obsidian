@@ -1,10 +1,10 @@
-import { key, one, point, shape, text, whole, type Key, type Look, type Of } from "../kernel/index.ts";
+import { flag, key, list, maybe, number, one, point, shape, text, whole, type Key, type Look, type Of } from "../kernel/index.ts";
 import type { Blocked, Terms } from "./model.ts";
 
 export const accountStates = ["ready", "missing", "unchecked", "refused"] as const;
 export const accountFacts = shape({
   account: key("account", { zh: "哪个账号；移除之后，同一个编号和版本不会再给别的密钥", en: "Which account; once removed, its key and revision together never stand for another key" }),
-  provider: text(80), label: text(60), method: one(["api-key"]), state: one(accountStates),
+  provider: text(80), label: text(60), method: one(["api-key", "none"]), state: one(accountStates),
   revision: whole(1, Number.MAX_SAFE_INTEGER, { zh: "背后的密钥一变就换成更大的、从未用过的数", en: "Whenever the key behind it changes, a higher number that was never used" }),
 });
 export type AccountFacts = Of<typeof accountFacts>;
@@ -22,11 +22,38 @@ export const supplies = point<SupplyRole, Supply>({
   id: "model.supplies", feature: "model.why-not", name: { zh: "模型的账号和用量来源", en: "Where models get their accounts and usage from" },
 });
 
+const count = whole(0, Number.MAX_SAFE_INTEGER), dollars = number(0, Number.MAX_SAFE_INTEGER), called = text(200);
+const rates = { input: dollars, output: dollars, cacheRead: dollars, cacheWrite: dollars };
+const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const chatModel = shape({
+  id: called, name: called, provider: called, api: called, input: list(one(["text", "image"]), 2),
+  reasoning: flag(), supportedThinkingLevels: list(one(levels), levels.length), contextWindow: count, maxTokens: count,
+  cost: shape({ ...rates, imageOutput: maybe(dollars), tiers: maybe(list(shape({ ...rates, inputTokensAbove: count }), 20)) }),
+  inputLimits: maybe(shape({ maxRequestBytes: maybe(count), images: maybe(shape({ maxPerMessage: maybe(count), maxPerRequest: maybe(count) })) })),
+});
+/** A model as the host knows it. Its address, and all that only Pi needs, stays in the worker. */
+export type ChatModel = Of<typeof chatModel>;
+export type ThinkingLevel = ChatModel["supportedThinkingLevels"][number];
+/** What the worker says when it is asked for its models. */
+export const listing = shape({
+  kind: one(["catalogue"]),
+  snapshot: shape({ revision: count, providers: list(shape({ id: called, name: called, models: list(chatModel, 2_000) }), 100) }),
+  missing: list(called, 100),
+});
+export type Listing = Of<typeof listing>;
+export type Catalogue = Listing["snapshot"];
+
 export type WorkerModelApi =
   | "google-generative-ai"
   | "anthropic-messages"
   | "openai-responses"
-  | "openai-completions";
+  | "openai-completions"
+  | "mistral-conversations";
+
+/** What search asks a model: one question and one answer in JSON, without a worker in between. */
+export type ServerSearchApi = "openai-embeddings" | "rerank" | "typesafe-system-one";
+export type SearchModelApi = ServerSearchApi | "google-embeddings" | "google-decisions";
+export type ModelApi = WorkerModelApi | SearchModelApi;
 
 export type WorkerModelMethod = "api-key" | "plan" | "none";
 
@@ -36,6 +63,8 @@ export type ModelRoute = {
   readonly level: string | null;
   readonly longest: number;
   readonly method: WorkerModelMethod;
+  /** A model on a server of the person's own, which no catalogue describes: how many tokens it reads at once. */
+  readonly own?: { readonly window: number };
 };
 
 export type HostRefusalReason =
@@ -151,10 +180,14 @@ export interface ModelAnswer {
   take(event: WorkerModelSend | WorkerStreamRead | WorkerModelUsed | { readonly kind: "abort"; readonly exchangeId: string }, last?: LastBody): void;
   close(): Promise<void>;
 }
-export interface ModelWanted { readonly model?: string | undefined; readonly level?: string | undefined }
+/** What a model is asked for: to answer, to find by meaning, or to put in order what was found. */
+export type Work = "answers" | "vectors" | "ranking";
+/** Without `work` it is an answer. */
+export interface ModelWanted { readonly work?: Work | undefined; readonly model?: string | undefined; readonly level?: string | undefined }
 export interface ModelDoor {
   terms(wanted: ModelWanted, signal: AbortSignal): Promise<Terms>;
   open(answer: ModelWanted & {
+    readonly pictures?: number;
     readonly request: Key<"request">;
     readonly seal: string;
     readonly signal: AbortSignal;

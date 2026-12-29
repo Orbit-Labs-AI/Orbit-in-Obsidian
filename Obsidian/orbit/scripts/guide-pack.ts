@@ -1,13 +1,72 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { gzipSync } from "node:zlib";
-import { guideOwners, type GuideBody, type GuideMeta, type GuidePageMeta, type GuidePageText, type PackedGuide } from "../src/shared/guide/book.ts";
+
+export function packBytes(source: string) {
+  const compressed = gzipSync(source, { level: 9 });
+  const pairs = Math.ceil(compressed.length * 8 / 13);
+  const alphabet = Array.from({ length: 94 }, (_, i) => i + 33).filter(code => code !== 34 && code !== 39 && code !== 92);
+  const header = 2 + alphabet.length;
+  if (header + 2 * pairs >= 4 * Math.ceil(compressed.length / 3)) return compressed.toString("base64");
+  const packed = Buffer.alloc(header + 2 * pairs);
+  packed[0] = 126;
+  packed[1] = 48 + Math.floor(pairs * 13 / 8) - compressed.length;
+  packed.set(alphabet, 2);
+  let value = 0, bits = 0, offset = header;
+  for (const byte of compressed) {
+    value |= byte << bits;
+    bits += 8;
+    if (bits >= 13) {
+      const pair = value & 8191;
+      packed[offset++] = alphabet[pair % 91]!;
+      packed[offset++] = alphabet[Math.floor(pair / 91)]!;
+      value >>>= 13;
+      bits -= 13;
+    }
+  }
+  if (bits) {
+    packed[offset++] = alphabet[value % 91]!;
+    packed[offset] = alphabet[Math.floor(value / 91)]!;
+  }
+  return packed.toString("ascii");
+}
+import {
+  guideOwners,
+  type GuideBody, type GuideMeta, type GuideOwner, type GuideOwners, type GuidePageMeta, type GuidePageText,
+  type PackedFeatureGroup, type PackedGuide, type PackedOwnerGroup,
+} from "../src/shared/guide/book.ts";
 import type { PagesBook } from "./docs/types.ts";
 
 const IMAGE_REF = /!\[[^\]]*\]\(([^)\s]+\.svg)\)/gi;
 
-function compressJson(value: unknown): string {
-  return gzipSync(Buffer.from(JSON.stringify(value), "utf8"), { level: 9 }).toString("base64");
+export function packGuideOwners(owners: GuideOwners): PackedGuide["owners"] {
+  const ids = new Map<GuideOwner, number>();
+  const groups: [...PackedFeatureGroup][] = [];
+  for (const [feature, links] of Object.entries(owners)) {
+    const prefix = feature.slice(0, feature.indexOf(".") + 1);
+    if (groups.at(-1)?.[0] !== prefix) groups.push([prefix]);
+    const refs = links.map(link => {
+      if (!ids.has(link)) ids.set(link, ids.size);
+      return ids.get(link)!;
+    });
+    groups.at(-1)!.push([feature.slice(prefix.length), ...refs]);
+  }
+  const table: [...PackedOwnerGroup][] = [];
+  for (const [page, section, audience] of ids.keys()) {
+    const last = table.at(-1);
+    if (last && last[0] === page && last[1] === audience) last.push(section);
+    else table.push([page, audience, section]);
+  }
+  return { table, groups };
+}
+
+function encodeGuide(meta: GuideMeta, body: GuideBody): PackedGuide {
+  return {
+    v: 1,
+    owners: packGuideOwners(guideOwners(meta)),
+    meta: packBytes(JSON.stringify(meta)),
+    body: packBytes(JSON.stringify(body)),
+  };
 }
 
 function normalizeNewlines(text: string): string {
@@ -23,7 +82,7 @@ export function emptyPackedGuide(): PackedGuide {
     written: [],
   };
   const body: GuideBody = { pages: {}, drawings: {} };
-  return { v: 1, owners: {}, meta: compressJson(meta), body: compressJson(body) };
+  return encodeGuide(meta, body);
 }
 
 export function packGuide(repoRoot: string, options: { readonly usage?: boolean } = {}): PackedGuide {
@@ -94,13 +153,7 @@ export function packGuide(repoRoot: string, options: { readonly usage?: boolean 
     written,
   };
 
-  const body: GuideBody = { pages: pagesText, drawings };
-  return {
-    v: 1,
-    owners: guideOwners(meta),
-    meta: compressJson(meta),
-    body: compressJson(body),
-  };
+  return encodeGuide(meta, { pages: pagesText, drawings });
 }
 
 if (import.meta.main) {

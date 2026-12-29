@@ -1,4 +1,8 @@
 @layer orbit.parts {
+  .orbit-person-mark-name {
+    color: var(--orbit-ink);
+  }
+
   .orbit-person-mark-seal {
     display: inline-grid;
     place-items: center;
@@ -11,6 +15,11 @@
     font-weight: 500;
     line-height: 1;
     vertical-align: 0.08em;
+  }
+
+  .orbit-person-mark-seal[data-hue] {
+    --orbit-person-hue: 0;
+    background: color-mix(in srgb, hsl(from var(--orbit-here) calc(var(--orbit-person-hue) * 1deg) s l) 28%, var(--orbit-ground));
   }
 
   .orbit-person-mark[data-kind="me"] > .orbit-person-mark-seal {

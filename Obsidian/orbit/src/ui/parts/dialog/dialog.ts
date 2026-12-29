@@ -57,7 +57,7 @@ export function sideBySide(first: Box, wanted: number, room: Box): readonly [Box
 
 /** The control one left from. The head is drawn anew for each page, so there it is the one that looks and reads the same. */
 const standing = (left: HTMLElement, within: Element) => left.isConnected ? left
-  : [...within.querySelectorAll<HTMLElement>(left.localName)].find(one => one.className === left.className && one.textContent === left.textContent && one.getAttribute("aria-labelledby") === left.getAttribute("aria-labelledby"));
+  : [...within.querySelectorAll<HTMLElement>(left.localName)].find(one => one.className === left.className && one.textContent === left.textContent && one.ariaLabel === left.ariaLabel && one.getAttribute("aria-labelledby") === left.getAttribute("aria-labelledby"));
 
 const isKept = (value: unknown): value is Kept => typeof value === "object" && value !== null
   && ["dx", "top"].every(name => Number.isFinite((value as Record<string, unknown>)[name])) && ["width", "height"].every(name => { const size = (value as Record<string, unknown>)[name]; return size === null || Number.isFinite(size); });
@@ -114,16 +114,16 @@ export const Dialog = component({
   const room = state(roomOf(win.peek())), letter = state(16), page = computed(() => layer.hands.value.form === "phone");
   const middle = (at: Box) => at.left + at.width / 2;
   const box = state<Box>({ left: 0, top: 0, width: kept?.width ?? WIDTH_PX[width], height: 0 });
-  /** `still` holds the height while the matters change in a window that was as high as its first one. */
-  const height = state(kept?.height ?? null), still = state<number | null>(null), tall = computed(() => height.value ?? still.value), ownHeight = state(0), placed = state(false);
+  /** `still` is how high the window was when another matter came over its first one: while they change it gets no lower, and higher for one that needs more. */
+  const height = state(kept?.height ?? null), still = state<number | null>(null), ownHeight = state(0), placed = state(false);
   let moved = Boolean(kept), sized = kept !== null && kept.width !== null;
   const least = () => ({ width: Math.min(LEAST.width, room.peek().width), height: Math.min(LEAST.height, room.peek().height) });
   /** Where it stands while another one stands beside it. */
   const lent = state<Box | null>(null);
   const seen = computed(() => {
     const roomNow = room.value, maxW = Math.max(0, roomNow.width - 2 * EDGE_PX), maxH = Math.max(0, roomNow.height - 2 * EDGE_PX);
-    const wantH = tall.value ?? Math.min(ownHeight.value, maxH);
-    return fit({ ...lent.value ?? box.value, height: wantH }, roomNow, { width: Math.min(LEAST.width, maxW), height: tall.value === null ? 0 : Math.min(LEAST.height, maxH) }, EDGE_PX);
+    const wantH = height.value ?? Math.min(Math.max(still.value ?? 0, ownHeight.value), maxH);
+    return fit({ ...lent.value ?? box.value, height: wantH }, roomNow, { width: Math.min(LEAST.width, maxW), height: height.value === null ? 0 : Math.min(LEAST.height, maxH) }, EDGE_PX);
   });
 
   const remember = () => {
@@ -154,6 +154,7 @@ export const Dialog = component({
     if (!frame.current) return;
     ownHeight.value = frame.current.offsetHeight;
     around.value = matters.current!.getBoundingClientRect().top - head.current!.getBoundingClientRect().top + (foot.current?.offsetHeight ?? 0);
+    if (ownHeight.value > box.peek().height + 24) look();
   };
   /** A title can wrap otherwise beside the bar of the other layout. So that neither calls for the other, what made it short counts until something else is shown or the width changes. */
   let short = false, carried: number | null = null, reason = 0, about = "";
@@ -242,9 +243,9 @@ export const Dialog = component({
 
   let armed = false;
   return ({ title, news, foot: actions, heading: drawn, tools, back, pages }) => {
-    if (pages.length > 1 && tall.peek() === null && frame.current) still.value = frame.current.offsetHeight;
+    if (pages.length > 1 && height.peek() === null && still.peek() === null && frame.current) still.value = frame.current.offsetHeight;
     const { left, top, width: wide } = page.value ? sheetIn(room.value, room.value.height, true) : seen.value;
-    const high = page.value ? room.value.height : tall.value === null ? null : seen.value.height;
+    const high = page.value ? room.value.height : height.value === null ? null : seen.value.height;
     const maxH = Math.max(0, room.value.height - 2 * EDGE_PX);
     const most = high ?? clamp(room.value.top + room.value.height - EDGE_PX - top, Math.min(LEAST.height, maxH), maxH);
     const now = JSON.stringify([wide, title, pages.at(-1)!.key, news.map(({ key }) => key)]);
@@ -257,7 +258,7 @@ export const Dialog = component({
     }
     layer.step = back?.onPress ?? null;
     const first = news.find(({ answers }) => answers), leads = back !== undefined;
-    const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
+    const style = { left: px(left), top: px(top), width: px(wide), height: high === null ? "auto" : px(high), minHeight: high === null && still.value !== null ? px(Math.min(still.value, most)) : undefined, maxHeight: px(most), visibility: placed.value ? "visible" : "hidden" };
     return [
       (layer.first || !layer.paired) && createElement("div", { ...ui.at("cover"), key: "cover", onPointerDown: () => { armed = true; }, onClick: () => { if (armed) layer.outside(); } }),
       createElement("section", { ...ui.at(undefined, { page: page.value, short, tablet: layer.hands.value.form === "tablet", "pull-surface": true }), key: "frame", ref: frame, style, onPointerDownCapture: () => layer.use(), onFocusInCapture: () => layer.use() },

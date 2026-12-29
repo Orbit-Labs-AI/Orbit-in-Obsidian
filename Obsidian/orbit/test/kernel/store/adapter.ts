@@ -21,7 +21,7 @@ const mounted = (path: string) => path.replace(/^log\//, logRoot);
 type Hooks = { follow: (act: Act) => Promise<void> };
 function probe(h: Hooks, id: string): Module {
   return {
-    of: { id, words: { en: id, zh: id }, follows: { notify: { fact: created, from: "everywhere" } } },
+    of: { id, name: { en: id, zh: id }, follows: { notify: { event: created, runs: "everywhere", feature: "task.create" } } },
     load: async () => ({ default: () => ({ follows: { notify: ({ act }) => h.follow(act) } }) }),
   };
 }
@@ -95,10 +95,12 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
     return match;
   };
   const speaker = (name?: string): Speaker => name ? orbit.as({ person, agent: { id: name } }, "tool") : me;
+  const revised = (id: string): Options => { const row = all().get(id); return row ? { expect: row.$.revision } : {}; };
+  const pressed = (agent?: string): Options => agent ? {} : { press: orbit.press() };
   const all = () => store.table(tasks);
   const discussion = () => store.table(comments);
   return {
-    store, disk, local, clock, person, files, file, receive, load, loadTasks: () => store.load(tasks),
+    store, me, disk, local, clock, person, files, file, receive, load, loadTasks: () => store.load(tasks),
     id: store.device, problems: orbit.problems, status: () => store.check(), counts: () => orbit.count(),
     still: () => orbit.still(), save: () => store.saveNow(), close: () => orbit.close(), pack: () => store.log.tidy(),
     start: (module: string) => orbit.part(module).start(), enabled: (module: string) => orbit.part(module).on,
@@ -117,9 +119,9 @@ export async function open(seed: number, setup: Setup = {}, preload = true) {
     edit: (id: string, patch: Partial<Pick<Task, "status" | "title" | "people" | "waitsFor" | "body">>, opt?: Options, agent?: string) =>
       speaker(agent).call(changeTask, { id, ...patch }, opt),
     move: (id: string, parent: string) => me.call(moveBranch, { id, parent }),
-    erase: (id: string) => me.call(deleteTask, { id }),
-    accept: (id: string, agent?: string) => speaker(agent).call(acceptTask, { id }),
-    undo: (act: string, agent?: string) => speaker(agent).call(undo, { act }),
+    erase: (id: string) => me.call(deleteTask, { id }, revised(id)),
+    accept: (id: string, agent?: string) => speaker(agent).call(acceptTask, { id }, pressed(agent)),
+    undo: (act: string, agent?: string) => speaker(agent).call(undo, { act }, pressed(agent)),
     post: (text: string, answers?: string, opt?: Options, agent?: string) =>
       speaker(agent).call(postComment, { on: "note", text, ...(privateProof && { private: true }), ...(answers && { answers }) }, opt),
     react: (id: string, mood: string) => me.call(reactToComment, { id, mood }),

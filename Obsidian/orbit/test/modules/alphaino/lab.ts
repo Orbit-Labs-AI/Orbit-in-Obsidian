@@ -5,7 +5,8 @@ import { commentModule, commentOf, comments, createComment, threads, type Commen
 import { contextModule, packer, type ContextPacket } from "../../../src/contracts/context.ts";
 import { registeredFiles } from "../../../src/contracts/document.ts";
 import { modelDoor } from "../../../src/contracts/door.ts";
-import { requests } from "../../../src/contracts/agent.ts";
+import { isActive, requests } from "../../../src/contracts/agent.ts";
+import { createProject, projectModule, type ProjectKey } from "../../../src/contracts/project.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { workers } from "../../../src/contracts/services.ts";
 import { contract, files, give, implement, offer, pages, type FileInfo, type Files, type Key, type Module } from "../../../src/kernel/index.ts";
@@ -17,8 +18,6 @@ import { Bench, instruction } from "../agent/bench.ts";
 import type { MemoryPages } from "../docmodel/pages.ts";
 import { doorPart, StandInDoor } from "./door.ts";
 
-/** Without the module of tasks the agent could not check whether a task is private, and would read nothing of what is said on it. */
-const ABOUT = "project:labels" as Key;
 function vaultOf(notes: MemoryPages): Files {
   const info = (path: string): FileInfo => ({ path, bytes: notes.files.get(path)!.length, changed: 1, folder: false });
   return {
@@ -56,6 +55,7 @@ export class Lab extends Bench {
   constructor({ worker, packet, notes, more = [] }: { worker?: FakeWorkerBehavior; packet?: () => ContextPacket; notes?: MemoryPages; more?: readonly Module[] } = {}) {
     const door = new StandInDoor();
     super({ programs: 0, more: [
+      ...more.some(one => one.of.id === projectModule.id) ? [] : [{ of: projectModule, load: () => import("../../../src/modules/project/index.ts") }],
       { of: alphainoModule, load: () => import("../../../src/modules/alphaino/index.ts") },
       { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: (on, eye) => on.startsWith("file:") && eye.get(registeredFiles, on as Key<"file">)?.$.private ? "private" : "shared" }) }) },
       packet ? packetPart(packet, [packer]) : { of: contextModule, load: () => import("../../../src/modules/context/index.ts") },
@@ -107,8 +107,10 @@ export class Lab extends Bench {
     return this;
   }
 
+  #project?: ProjectKey;
   async question(text = instruction.words, key = "asked"): Promise<CommentKey> {
-    return (await this.soon(this.orbit.me.call(createComment, { on: { item: ABOUT }, text, comment: commentOf(key) }))).out.comment;
+    this.#project ??= (await this.soon(this.orbit.me.call(createProject, { name: "Labels" }))).out.project;
+    return (await this.soon(this.orbit.me.call(createComment, { on: { item: this.#project }, text, comment: commentOf(key) }))).out.comment;
   }
   #port: ReturnType<Bench["port"]> | undefined;
   override port() { return this.#port ??= super.port(); }
@@ -124,7 +126,7 @@ export class Lab extends Bench {
     }
   }
   state({ ask }: NewRequest) { const row = this.row(ask.request); return [row?.state, row?.why ?? null]; }
-  ends(sent: NewRequest, ms?: number) { return this.until("the end of the request", () => !["working", "publishing"].includes(this.row(sent.ask.request)?.state ?? "working"), ms); }
+  ends(sent: NewRequest, ms?: number) { return this.until("the end of the request", () => !isActive(this.row(sent.ask.request)?.state ?? "waiting"), ms); }
   said() { return [...this.orbit.me.all(comments)].filter(one => one.$.made.by?.agent).map(one => ({ text: one.said.text, by: one.$.made.by!.agent!, thread: one.thread })); }
   kept({ ask }: NewRequest) { return this.orbit.me.get(answers, ask.request); }
 }

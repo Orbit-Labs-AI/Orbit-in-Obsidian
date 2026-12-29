@@ -73,6 +73,8 @@ export const SettingItemRow = component({
     name: s.words(),
     beside: s.optional(s.words()),
     waits: s.preset(s.flag(), false),
+    /** What somebody compares with another screen, large enough to be read from there. */
+    code: s.optional(s.text()),
     /** Sentences below it, such as what is still to be done. */
     notes: s.preset(s.own<readonly Words[]>(), []),
     children: s.optional(s.slot()),
@@ -81,7 +83,7 @@ export const SettingItemRow = component({
   role: "group",
   keys: [],
   states: { rest: ["平时", "At rest"] },
-}, ui => ({ id, icon, name, beside, waits, notes, children }) =>
+}, ui => ({ id, icon, name, beside, waits, code, notes, children }) =>
   createElement("div", { ...ui.at(undefined, { waits, id }), role: "group", "aria-labelledby": ui.id("name"), tabIndex: id === undefined ? undefined : -1 },
     icon && createElement("span", ui.at("icon"), createElement(Icon, { name: icon })),
     createElement("div", ui.at("body"),
@@ -89,7 +91,19 @@ export const SettingItemRow = component({
         createElement("span", { ...ui.at("name"), id: ui.id("name") }, ui.say(name)),
         beside && createElement("span", ui.at("beside", { waits }), ui.say(beside))),
       children && createElement("div", ui.at("acts"), children),
+      code && createElement("p", ui.at("code"), code),
       notes.map((note, index) => createElement("p", { ...ui.at("note"), key: index }, ui.say(note))))));
+
+export const SettingGroup = component({
+  id: "setting-group",
+  name: ["设置分组", "Settings group"],
+  purpose: ["同一类的几行放在一个名字下面，不加框，也不折叠。", "Rows of one kind below their name, without a frame and never folded."],
+  props: { name: s.words(), children: s.optional(s.slot()) },
+  words: {},
+  role: "group",
+  keys: [],
+  states: { rest: ["平时", "At rest"] },
+}, ui => ({ name, children }) => createElement("section", { ...ui.at(), "aria-labelledby": ui.id("name") }, createElement("h3", { ...ui.at("name"), id: ui.id("name") }, ui.say(name)), children));
 
 export const SettingListEditor = component({
   id: "setting-list-editor",

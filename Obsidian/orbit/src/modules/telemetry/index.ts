@@ -51,14 +51,19 @@ class Sender {
     context.hear(leaving, () => this.#flush());
   }
 
+  #disclosed() {
+    return this.#context.get(start, "here")?.told.includes(send.id) === true;
+  }
+
   #enabled() {
-    const choice = this.#context.setting(send);
-    return isOn(typeof choice === "boolean" ? { value: choice, locked: false } : choice);
+    if (!this.#disclosed()) return false;
+    const choice = this.#context.explain(send);
+    return isOn(choice) && (choice.from === "person" || choice.from === "device");
   }
 
   #canSend() {
     const c = this.#context;
-    return this.#on && !c.signal.aborted && this.#enabled() && c.get(start, "here")?.told.includes(send.id)
+    return this.#on && !c.signal.aborted && this.#enabled()
       && c.has(surroundings) && c.use(surroundings).online && c.has(net) && c.use(net).online;
   }
 

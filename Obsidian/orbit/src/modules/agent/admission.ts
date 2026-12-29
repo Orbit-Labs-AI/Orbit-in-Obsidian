@@ -1,7 +1,10 @@
-import { BUILT_IN, cannot, isActive, reasons, requests, standsAs, type Permit, type Terms } from "../../contracts/agent.ts";
+import { BUILT_IN, canDeliver, cannot, isActive, reasons, requests, standsAs, type Permit, type Terms } from "../../contracts/agent.ts";
+import { isTeamTurn, limits } from "../../contracts/alphaino.ts";
 import { comments } from "../../contracts/comment.ts";
 import { isWhole, type Ask, type asked, type Handle, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { Refusal, type Key, type Look, type Of, type Tx } from "../../kernel/index.ts";
+import { holdsSecret } from "../../shared/secret.ts";
+import { localDay } from "../../shared/day.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 
 const SHOWN = 500;
@@ -13,24 +16,32 @@ export function checked({ ask, until }: { ask: Of<typeof asked>; until: string }
   return { ask, until };
 }
 
-export function admit(request: NewRequest, me: string, session: string, now: number, look: Pick<Look, "by" | "get" | "all">, permit?: Permit): void {
+export function admit(request: NewRequest, me: string, session: string, now: number, look: Pick<Look, "by" | "get" | "all">, permit?: Permit, knownAgent: (agent: string) => boolean = agent => agent === BUILT_IN, dailyLimit = 0): void {
   const { ask, until } = request, had = look.get(requests, ask.request);
   if (look.by.person !== me || ask.asker !== (permit?.from.person ?? me) || (!permit && (ask.to.person !== me || ask.wish.at))) throw cannot("not-trusted");
   if (permit && (look.by.agent || !permit.valid())) throw cannot("rule");
-  if (ask.to.agent !== BUILT_IN) throw cannot("no-home");
+  const source = itemOf(ask.about[0]);
+  if (source && isTeamTurn(source) && (permit || look.by.agent || ask.to.agent !== BUILT_IN || ask.answer !== "reply" ||
+    ask.about.length !== 1 || ask.names.length || ask.about[0].words || holdsSecret(ask.words))) throw cannot("rule");
+  if (!knownAgent(ask.to.agent) || permit && !canDeliver(ask.to.agent, permit.from.person === me && ask.to.person === me)) throw cannot("no-home");
   if (had) throw cannot(standsAs(had, request) === "over" ? "over" : "reused");
   if (isPast(until, now)) throw cannot("over");
-  for (const row of look.all(requests)) if (row.session === session && isActive(row.state)) {
+  const day = permit && permit.from.person !== me ? localDay(now) : null;
+  let active = 0, received = 0;
+  for (const row of look.all(requests)) {
+    if (day && row.from && row.from.person !== me && (!row.$.made.at || localDay(Date.parse(row.$.made.at)) === day)) received++;
+    if (row.session !== session || !isActive(row.state)) continue;
     if (permit) throw new Refusal("busy", reasons.busy);
-    throw cannot("limit");
+    if (++active > limits.waiting) throw cannot("limit");
   }
+  if (day && received >= dailyLimit) throw cannot("day-limit");
 }
 
 /** Which requests have lost their details by this. */
 export function trim(tx: Tx): readonly RequestKey[] {
   const old = [...tx.all(requests)].toSorted((a, b) => (b.$?.made.n ?? Infinity) - (a.$?.made.n ?? Infinity)).slice(SHOWN)
-    .filter(({ state, on, terms, answer }) => !isActive(state) && (on.length || terms || answer)).map(({ request }) => request);
-  for (const request of old) tx.change(requests, request, { on: [], terms: null, answer: null });
+    .filter(({ state, on, to, terms, answer }) => !isActive(state) && (on.length || to || terms || answer)).map(({ request }) => request);
+  for (const request of old) tx.change(requests, request, { on: [], to: null, terms: null, answer: null });
   return old;
 }
 
@@ -45,8 +56,9 @@ function itemOf({ on }: Handle): Key | undefined {
 }
 export const itemsOf = ({ ask }: NewRequest): readonly Key[] => [...new Set(ask.about.flatMap(handle => itemOf(handle) ?? []))];
 /** Where the answer will stand: only at a private place may the run see what is private. A comment that isn't posted yet will stand where the next handle says. */
-export function placeOf({ about: [first, second] }: Ask, look: Pick<Look, "get">, permit?: Permit): Key | undefined {
+export function placeOf({ about: [first, second] }: Ask, look: Pick<Look, "get">, permit?: Permit): Key | "own-chat" | undefined {
   if (permit) return undefined;
   const at = itemOf(first);
+  if (at?.startsWith("turn:")) return isTeamTurn(at) ? undefined : "own-chat";
   return second && at?.startsWith("comment:") && !look.get(comments, at as Key<"comment">) ? itemOf(second) : at;
 }

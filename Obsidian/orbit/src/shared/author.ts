@@ -2,7 +2,7 @@ import type { IdentityReads } from "../contracts/identity.ts";
 
 export interface Author {
   readonly person: string;
-  readonly agent?: { readonly id: string; readonly model?: string; readonly session?: string };
+  readonly agent?: { readonly id: string; readonly program?: string; readonly model?: string; readonly session?: string };
 }
 
 export interface Stamped {
@@ -16,7 +16,8 @@ export type AuthorWords = readonly [zh: string, en: string];
 
 export type AuthorRef = {
   readonly person: string;
-  readonly agent?: string | { readonly id: string; readonly model?: string; readonly session?: string } | null | undefined;
+  readonly agent?: string | { readonly id: string; readonly program?: string; readonly model?: string; readonly session?: string } | null | undefined;
+  readonly program?: string | null | undefined;
   readonly model?: string | null | undefined;
   readonly device?: string | null | undefined;
   readonly old?: unknown;
@@ -44,9 +45,11 @@ export interface NamedAuthor {
   readonly kind: "me" | "person" | "agent";
   readonly name: AuthorWords;
   readonly behalf?: AuthorWords | undefined;
+  readonly program?: string | undefined;
   readonly model?: string | undefined;
   readonly you: boolean;
   readonly otherDevice: boolean;
+  readonly hue?: number | undefined;
 }
 
 export function authorOf(stamp: Stamped | null | undefined): Author | null {
@@ -69,6 +72,17 @@ export function sameAuthor(stamp: Stamped | null | undefined, by: Pick<Author, "
   return !by.agent || known.agent?.id === by.agent.id;
 }
 
+const AGENT_TEXT_MAX = 40;
+const AGENT_TEXT_REFUSED = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}@\u{FF20}\u{FE6B}]/u;
+const AGENT_TEXT_SPACES = /\p{Zs}+/gu;
+
+export function validAgentText(value: unknown): string | null {
+  if (typeof value !== "string" || AGENT_TEXT_REFUSED.test(value)) return null;
+  const text = value.normalize("NFC").replace(AGENT_TEXT_SPACES, " ").trim();
+  const len = [...text].length;
+  return len >= 1 && len <= AGENT_TEXT_MAX && !AGENT_TEXT_REFUSED.test(text) ? text : null;
+}
+
 const HEX_ID = /^[0-9a-f]{16,}$/i;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ED25519_KEY = /^[A-Za-z0-9_-]{43}$/;
@@ -88,7 +102,7 @@ export function isOpaqueId(
 }
 
 const ME_WORDS: AuthorWords = ["我", "Me"];
-const OTHER_DEVICE_WORDS: AuthorWords = ["我（另一台设备）", "Me, on another device"];
+export const OTHER_DEVICE_WORDS: AuthorWords = ["我（另一台设备）", "Me, on another device"];
 const UNKNOWN_TEAM_WORDS: AuthorWords = ["尚未识别的人", "Somebody not known yet"];
 const UNKNOWN_SOLO_WORDS: AuthorWords = ["作者未知", "Author unknown"];
 const AGENT_WORDS: AuthorWords = ["Agent", "Agent"];
@@ -133,6 +147,7 @@ const resolveAgentWords = (
   if (bylineName && !isOpaqueId(bylineName, isOld ? [person, stamp.device] : [...rawIds, agentId])) {
     return [bylineName, bylineName];
   }
+  if (isOld && !context.identity && !isOpaqueId(agentId, [person, stamp.device])) return [agentId, agentId];
   if (context.identity) {
     if ((person === context.me || mine) && context.identity.localAgents) {
       const local = context.identity.localAgents().find(one => one.id === agentId)?.name?.trim() ?? "";
@@ -166,13 +181,14 @@ const normalizeInput = (
     let agent: Author["agent"];
     if (typeof input.agent === "string") {
       const id = input.agent.trim();
-      if (id) agent = { id, ...(input.model ? { model: input.model } : {}) };
+      if (id) agent = { id, ...(input.program ? { program: input.program } : {}), ...(input.model ? { model: input.model } : {}) };
     } else if (input.agent) {
       const id = input.agent.id.trim();
       if (!id) return null;
       agent = {
         ...input.agent,
         id,
+        ...(input.program && !input.agent.program ? { program: input.program } : {}),
         ...(input.model && !input.agent.model ? { model: input.model } : {}),
       };
     }
@@ -209,7 +225,11 @@ export function nameAuthor(input: AuthorInput, context: AuthorContext): NamedAut
   let otherDevice = false;
   let personName: AuthorWords;
 
-  if (line !== null) {
+  const personal = by.person === "me" && typeof old === "object" && old !== null && "from" in old &&
+    typeof old.from === "string" && old.from.split("/")[0] === "personal";
+  if (personal && context.workspace === "solo" && !line?.person) {
+    personName = ME_WORDS;
+  } else if (line !== null) {
     if (isOld) {
       mine = line.you || Boolean(line.agent?.mine) || line.person === context.me;
       if (mine) {
@@ -257,10 +277,7 @@ export function nameAuthor(input: AuthorInput, context: AuthorContext): NamedAut
       }
     }
   } else if (isOld) {
-    const from = typeof old === "object" && old !== null && "from" in old && typeof (old as { from?: unknown }).from === "string"
-      ? (old as { from: string }).from
-      : "";
-    if (by.person === "me" && from.split("/")[0] === "personal") {
+    if (personal) {
       personName = PERSONAL_OLD_WORDS;
     } else {
       const stripped = by.person.startsWith("gh-") ? by.person.slice(3) : by.person.startsWith("old:") ? by.person.slice(4) : "";
@@ -281,12 +298,14 @@ export function nameAuthor(input: AuthorInput, context: AuthorContext): NamedAut
 
   if (by.agent) {
     const agentName = resolveAgentWords(by.agent.id, line?.agent?.name, stamp, by.person, mine, isOld, context, rawIds);
-    const model = line?.agent?.model ?? by.agent.model ?? undefined;
+    const program = validAgentText(line?.agent?.program) ?? validAgentText(by.agent.program) ?? undefined;
+    const model = validAgentText(line?.agent?.model) ?? validAgentText(by.agent.model) ?? undefined;
     const showBehalf = !mine && context.workspace === "team";
     return {
       kind: "agent",
       name: agentName,
       ...(showBehalf ? { behalf: personName } : {}),
+      ...(program ? { program } : {}),
       ...(model ? { model } : {}),
       you: false,
       otherDevice,
@@ -294,7 +313,7 @@ export function nameAuthor(input: AuthorInput, context: AuthorContext): NamedAut
   }
 
   const kind = you || (context.workspace === "solo" && otherDevice) ? "me" : "person";
-  return { kind, name: personName, you, otherDevice };
+  return { kind, name: personName, you, otherDevice, ...(line?.hue !== undefined ? { hue: line.hue } : {}) };
 }
 
 export function agentLabel(owner: AuthorWords, name: AuthorWords): AuthorWords {
@@ -310,8 +329,8 @@ export function agentLabel(owner: AuthorWords, name: AuthorWords): AuthorWords {
 }
 
 export function authorLabel(named: NamedAuthor): AuthorWords {
-  if (named.kind === "agent" && named.behalf) {
-    return agentLabel(named.behalf, named.name);
-  }
-  return named.name;
+  if (named.kind !== "agent") return named.name;
+  const label = named.behalf ? agentLabel(named.behalf, named.name) : named.name;
+  const model = named.model?.trim();
+  return model ? [`${label[0]} · ${model}`, `${label[1]} · ${model}`] : label;
 }

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createQuestion } from "../../../src/contracts/alphaino.ts";
 import { keyEntry, type KeyEntry } from "../../../src/contracts/auth.ts";
 import { choose, chooseAccount, createConsent, exchanges, status } from "../../../src/contracts/model.ts";
 import type { Net } from "../../../src/contracts/services.ts";
 import { sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
+import { updateSettings } from "../../../src/kernel/index.ts";
 import { receiveRequest, requests, stopRequest } from "../../../src/contracts/agent.ts";
 import { below, commentOf, comments, createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { allow, evidence, letters, publish, remember, send, stop } from "../../../src/contracts/delivery.ts";
@@ -13,10 +15,12 @@ import { unlinkRecords, updateAgent } from "../../../src/contracts/identity.ts";
 import { asking, digestOf, sendings, TRIGGER, type Asker } from "../../../src/contracts/mention.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
 import { verify } from "../../../src/modules/delivery/proof.ts";
+import { sendFrom } from "../../../src/modules/mention/box.ts";
 import { startOn } from "../../../src/modules/comment/window/sending.ts";
 import type { Row } from "../../../src/modules/mention/list.ts";
 import { inlay, state } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
+import { about } from "../alphaino/harbour.ts";
 import { Lab } from "../alphaino/lab.ts";
 import { agent, Mac, note, pair, text } from "./pair.ts";
 
@@ -351,7 +355,7 @@ test("the comment picker offers Alice’s named Mac and the press covers the dis
   assert.ok(row, "Alice is missing from Bob’s list");
   const name = list.text(row, query)!.trim(), words = name + " please check this table";
   const pick = { text: name, value: list.value!(row)!, id: "first", trigger: TRIGGER, from: 0, to: name.length };
-  const write = (terms = asker.terms(), key = "sending") => startOn(stay, note, () => {}, { asker, press: () => ({ terms, press: bob.orbit.press() }), fileOf: async () => note, now: () => bob.clock.now() })
+  const write = (terms = asker.terms(), key = "sending") => startOn(stay, note, () => {}, { fileOf: async () => note, bind: field => sendFrom(stay, field, { asker, signal: stay.signal, press: () => ({ terms, press: bob.orbit.press() }), fileOf: async () => note, now: () => bob.clock.now() }) })
     .send(words, { key, picks: [pick], lapsed: [], base: undefined, action: "send", question: "none" });
   assert.ok("failed" in await write(), "nothing leaves before the terms were visible");
   const line = ui.win.document.createElement("div");
@@ -426,6 +430,36 @@ async function finishTask(alice: Mac, bob: Mac, ask: ReturnType<Mac["ask"]>["ask
   const result = await alice.state(ask.request);
   return result;
 }
+
+test("private instructions reach only the owner's chat, not shared comments or teammate replies", { tags: ["alphaino.instructions", "alphaino.program", "delivery.reach"] }, async t => {
+  const marker = "OWNER_ONLY_INSTRUCTIONS";
+  const settings = { for: "person", set: { "alphaino.instructions": marker } } as const;
+  const local = await new Lab().open();
+  t.after(() => local.device.close());
+  const begin = t.mock.method(local.answering, "begin");
+  await local.soon(local.orbit.me.call(updateSettings, settings));
+  const words = "Check my totals.";
+  const { turn } = (await local.soon(local.orbit.me.call(createQuestion, { words }))).out;
+  const chat = await local.send(local.request({ key: turn, words, about: [about(turn)] }));
+  await local.ends(chat);
+  const shared = await local.ask();
+  await local.ends(shared);
+  assert.deepEqual(local.state(shared), ["answered", null]);
+  assert.deepEqual(begin.mock.calls.map(call => call.arguments[1]?.hasPrivate), [true, false]);
+
+  const remote = new Lab();
+  const { alice, bob } = await pair(t, undefined, remote);
+  const reply = t.mock.method(alice.answers, "begin");
+  await alice.orbit.me.call(updateSettings, settings);
+  const { ask } = await askOnTask(alice, bob);
+  assert.equal((await finishTask(alice, bob, ask)).state, "answered");
+  assert.equal(reply.mock.calls[0]?.arguments[1]?.hasPrivate, false);
+  assert.deepEqual({
+    chat: local.door.sent[0]!.event.body.includes(marker),
+    shared: local.door.sent[1]!.event.body.includes(marker),
+    remote: remote.door.sent[0]!.event.body.includes(marker),
+  }, { chat: true, shared: false, remote: false });
+});
 
 for (const withdraw of [false, true]) test("the real worker answers a shared task reply unless the owner's rule changes in the last wait: " + withdraw, { tags: ["delivery.proof", "agent.rules", "alphaino.program"] }, async t => {
   const lab = new Lab();

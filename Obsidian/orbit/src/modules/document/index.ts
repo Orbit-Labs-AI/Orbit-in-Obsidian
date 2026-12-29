@@ -1,3 +1,4 @@
+import { oldFiles } from "./old.ts";
 import {
   checkNote,
   documentModule,
@@ -7,7 +8,7 @@ import {
   getFile,
   pagePrivacy,
   registerChanged,
-  registeredFiles,
+  registeredFiles, oldFileWriter,
   saveSnapshot,
   updateRegister,
   vaultIgnores,
@@ -354,7 +355,11 @@ export default implement(documentModule, async context => {
     return key && awaitingFile(key) ? key : undefined;
   };
 
+  const startupMoves: RegisterChange["moved"][number][] = [];
   const register: FileRegister = {
+    startupMoves(eye) {
+      return startupMoves.filter(({ key, from, to }) => register.privacy(from, eye) === "shared" && register.privacy(to, eye) === "shared" && eye.get(registeredFiles, key)?.path === to);
+    },
     privacy(path, eye) {
       const scope = privacy(path);
       if (scope === "unknown") return scope;
@@ -487,6 +492,10 @@ export default implement(documentModule, async context => {
       const plan = revision === startupRevision
         ? startupPlan
         : planStartupReconciliation(index, snapshot, vault, context.device);
+      for (const { from, to } of plan.moved) {
+        const key = index.keyOf(from);
+        if (key) startupMoves.push({ key, from, to });
+      }
       await applyPlan(plan, speaker);
     });
   } else if (snapshotDirty) {
@@ -555,7 +564,7 @@ export default implement(documentModule, async context => {
     }
   };
 
-  const creation = newNotes(context, noteScope, register);
+  const creation = newNotes(context, noteScope, register, path => privacy(path) === "shared" && !guard?.excluded(path));
   return {
     guard: {
       may: () => ({ yes: true }),
@@ -563,6 +572,7 @@ export default implement(documentModule, async context => {
     },
     operations: {
       ...creation.operations,
+      importFiles: oldFileWriter.take, importSoloFiles: oldFileWriter.take,
       ensureFile(tx, { path }) {
         const clean = assertValidPath(path), mine = requireScope(clean);
         if (mine && !tx.readPrivate()) throw new Refusal("private", ensureFile.refuses!.private!);
@@ -864,7 +874,9 @@ export default implement(documentModule, async context => {
       },
     },
     gives: {
+      "document.old": oldFiles,
       "document.new": async (screen, stay) => (await import("./dialog.ts")).drawNewNote(context)(screen, stay),
+      "document.birth": creation.birth,
       "document.notes": creation.receive,
       "document.privacy": {
         classify(target, path) {

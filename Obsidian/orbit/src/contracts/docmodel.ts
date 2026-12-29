@@ -1,5 +1,7 @@
 import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, signal, text, whole, writes } from "../kernel/index.ts";
-import type { Caller, Of, Operation, Origin, Words } from "../kernel/index.ts";
+import type { Caller, Eye, Of, Operation, Origin, Words } from "../kernel/index.ts";
+
+import { touching } from "./access-touches.ts";
 
 const PLACE = 2_000;
 const TEXT = 1_000_000;
@@ -9,6 +11,12 @@ const noteAt = text(1_100, {
   en: "The note: its path in the vault, such as Projects/Delta.md, or its lasting key (file:…)",
   zh: "哪篇笔记：在仓库中的路径，如 Projects/Delta.md，或持久编号（file:…）",
 });
+/** The path that a name of a note stands for: without the brackets of a link, and with its ending. A lasting key stays as it is. */
+export function notePath(asked: string): string {
+  if (asked.startsWith("file:")) return asked;
+  const path = asked.trim().replace(/^\[\[|\]\]$/g, "").replaceAll("\\", "/").replace(/^\.?\/+/, "").normalize("NFC");
+  return /\.md$/i.test(path) ? path : path + ".md";
+}
 const place = (says: Words) => text(PLACE, says);
 const version = (says: Words = { en: "Which text of the note this answer was made from; pass it on as `since`", zh: "这次回答依据的笔记版本，写入时作为 since 传回" }) => text(40, says);
 
@@ -147,6 +155,12 @@ const receipt = one({
   pending: { en: "Written into the text, not known to be in the file", zh: "已写入正文，尚未确认存入文件" },
   saved: { en: "Known to have been in the file", zh: "已确认存入文件" },
 }, { en: "How far it got", zh: "写到哪一步" });
+
+export const notePatched = signal<{
+  readonly file: string;
+  readonly version: string;
+  readonly ranges: readonly { readonly from: number; readonly to: number }[];
+}>("docmodel.patched");
 
 export const incompleteRead = {
   en: "only part of this block or section was shown. Read it alone with docmodel.get and a larger budget, or use words for text you have seen.",
@@ -332,6 +346,7 @@ export const growingAnswers = point<Record<never, never>, GrowingAnswers>({
 
 /** A note as it reads at this moment, with what is typed and not saved yet. Line ends are LF, and every offset counts in `text`. */
 export interface NoteText {
+  readonly raw?: string;
   readonly path: string;
   readonly version: string;
   readonly text: string;
@@ -347,6 +362,7 @@ export interface ManagedWork<Input = unknown> {
 }
 export type ManagedReceipt = NoteWritten & { readonly rawBack?: readonly NoteChange[] | undefined };
 export interface ManagedWrite {
+  readonly dryRun?: boolean;
   readonly rawBack?: ManagedReceipt["rawBack"];
   /** Path of the note or its lasting key. */
   readonly file: string;
@@ -358,6 +374,7 @@ export interface ManagedWrite {
   make(now: NoteText): readonly NoteChange[];
 }
 export interface ManagedCreate {
+  readonly raw?: string;
   /** Path in the vault, with `.md`. Missing folders are made. */
   readonly path: string;
   readonly key?: string | undefined;
@@ -371,7 +388,7 @@ export interface ManagedCreate {
  * Regions of other modules can be neither changed nor made.
  */
 export interface ManagedNotes {
-  read(request: { readonly file: string }, turn: Caller): Promise<NoteText>;
+  read(request: { readonly file: string; readonly snapshot?: boolean }, turn: Caller): Promise<NoteText>;
   write<Input>(request: ManagedWrite, work: ManagedWork<Input>): Promise<ManagedReceipt>;
   /** Refused with `exists` if a note stands there by now. The whole text is asked for as an `insert` of docmodel.patch. `back` is empty: nothing here deletes a note. */
   create<Input>(request: ManagedCreate, work: ManagedWork<Input>): Promise<NoteWritten>;
@@ -385,8 +402,8 @@ export const managedNotes = point<Record<never, never>, (notes: ManagedNotes) =>
 });
 
 export interface NoteRegion { readonly from: number; readonly to: number }
-/** Parts of a note that a module writes by itself. Whoever else would touch them is told which operation to use. */
-export const noteRegions = point<{ readonly use: string }, (text: string) => Iterable<NoteRegion>>({
+/** Parts of a note that a module writes by itself. Whoever else would touch them is told which operation to use. `sealed`: nobody else may make one either, because it says what only this module may say. */
+export const noteRegions = point<{ readonly use: string; readonly sealed?: true }, (text: string) => Iterable<NoteRegion>>({
   id: "docmodel.region",
   feature: "docmodel.managed-regions",
   name: { en: "Part of a note that a module keeps", zh: "由模块维护的笔记区域" },
@@ -399,6 +416,7 @@ export interface NoteMoments {
   of(path: string): unknown;
   /** The whole text as this caller may read it, with what isn't saved yet. */
   readonly read: ManagedNotes["read"];
+  readAs(request: { readonly file: string }, eye: Eye): Promise<Pick<NoteText, "path" | "version" | "text">>;
 }
 export const noteMoments = point<Record<never, never>, NoteMoments>({
   id: "docmodel.moments", feature: "docmodel.read-by-places", name: { zh: "笔记此刻的状态", en: "What a note is at this moment" },
@@ -433,6 +451,10 @@ export const docmodelModule = contract({
   gives: [
     give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} }),
     give(noteMoments, { id: "docmodel.moment", feature: "docmodel.read-by-places", data: {} }),
+    touching(patchNote, ({ file, edits }) => {
+      const puts = edits?.flatMap(edit => edit.do === "insert" ? [edit.text ?? ""] : []);
+      return [{ does: "edit", path: notePath(file), ...(puts?.length && puts.length === edits.length && { puts }) }];
+    }),
   ],
   skill: {
     en: "To change a note: docmodel.get-outline if it is long, docmodel.get for the part you need, then docmodel.patch with `since` = the version you read and `at` = the places you were given. Copy places, never make them up. Prefer `words` for a small change. If it is refused, nothing was written: the refusal gives the fresh version, place and text, so decide again with these and call once more. Never retype a whole note to change a part of it.",

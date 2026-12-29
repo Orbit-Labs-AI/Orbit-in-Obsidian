@@ -99,28 +99,28 @@ test("changing destination, route api, cached read price or tier step invalidate
   notStrictEqual(otherHost.notice, base.notice);
   strictEqual(withheld(otherHost, yes(base))?.why, "consent");
 
-  const otherApi = termsOf({ ...basePlan, handle: { ...basePlan.handle, api: "openai-responses" } }, month);
+  const otherApi = termsOf({ ...basePlan, model: { ...basePlan.model, api: "openai-responses" } }, month);
   strictEqual(otherApi.disclosure.en, base.disclosure.en);
   notStrictEqual(otherApi.notice, base.notice);
   strictEqual(withheld(otherApi, yes(base))?.why, "consent");
 
-  const otherCacheRead = termsOf({ ...basePlan, handle: { ...basePlan.handle, cost: { ...basePlan.handle.cost, cacheRead: basePlan.handle.cost.cacheRead + 0.5 } } }, month);
+  const otherCacheRead = termsOf({ ...basePlan, model: { ...basePlan.model, cost: { ...basePlan.model.cost, cacheRead: basePlan.model.cost.cacheRead + 0.5 } } }, month);
   strictEqual(otherCacheRead.disclosure.en, base.disclosure.en);
   notStrictEqual(otherCacheRead.notice, base.notice);
   strictEqual(withheld(otherCacheRead, yes(base))?.why, "consent");
 
-  const tieredModel = catalogue.providers.flatMap(p => p.models.map(m => ({ p, m }))).find(({ m }) => m.type === "chat" && m.cost.tiers?.length)!;
+  const tieredModel = catalogue.providers.flatMap(p => p.models.map(m => ({ p, m }))).find(({ m }) => m.cost.tiers?.length)!;
   const tieredAccount = { ...work, provider: tieredModel.p.id };
-  const tieredPlan = selection(facts({ accounts: [tieredAccount], payers: [{ provider: tieredModel.p.id, account: tieredAccount.account, label: tieredAccount.label }] })).plan({ model: `${tieredModel.p.id}/${tieredModel.m.id}`, level: tieredModel.m.type === "chat" ? tieredModel.m.supportedThinkingLevels[0] : undefined });
+  const tieredPlan = selection(facts({ accounts: [tieredAccount], payers: [{ provider: tieredModel.p.id, account: tieredAccount.account, label: tieredAccount.label }] })).plan({ model: `${tieredModel.p.id}/${tieredModel.m.id}`, level: tieredModel.m.supportedThinkingLevels[0] });
   if ("why" in tieredPlan) throw new Error(tieredPlan.says.en);
   const tieredBase = termsOf(tieredPlan, month);
   const movedStep = termsOf({
     ...tieredPlan,
-    handle: {
-      ...tieredPlan.handle,
+    model: {
+      ...tieredPlan.model,
       cost: {
-        ...tieredPlan.handle.cost,
-        tiers: tieredPlan.handle.cost.tiers!.map((tier, index) => index === 0 ? { ...tier, inputTokensAbove: tier.inputTokensAbove + 10_000 } : tier),
+        ...tieredPlan.model.cost,
+        tiers: tieredPlan.model.cost.tiers!.map((tier, index) => index === 0 ? { ...tier, inputTokensAbove: tier.inputTokensAbove + 10_000 } : tier),
       },
     },
   }, month);
@@ -134,9 +134,17 @@ test("the words name recipient, address, payer and the highest price in both lan
   for (const text of [disclosure.zh, disclosure.en]) for (const part of ["Anthropic", "api.anthropic.com/v1/messages", "Claude Opus 5.6", "Work key", String(dearest.written)]) ok(text.includes(part), part);
   match(disclosure.en, /Each token is a small piece of text\..*\$/);
   match(disclosure.zh, /每个 Token 是一小段文字。.*美元/);
+});
+
+test("unpriced hosted models do not add to the estimate but still stop at the monthly limit", { tags: ["model.disclosure", "model.cost-limit"] }, () => {
   const google = { accounts: [{ ...work, provider: "google" }], payers: [{ provider: "google", account: work.account, label: work.label }] };
-  match(terms(google, { model: "google/gemma-4-31b-it", level: "high" }).disclosure.en, /knows no price/);
-  match(terms(google, { model: "google/gemma-4-31b-it", level: "high" }).disclosure.en, /improve its products/);
+  const at = (used: number) => terms(google, { model: "google/gemma-4-31b-it", level: "high" }, { limit: 3, used });
+  const full = at(3_000_000);
+  match(full.disclosure.en, /improve its products/);
+  match(full.disclosure.en, /not included in the monthly estimate.*reaches your limit.*stops sending/);
+  match(full.disclosure.zh, /不计入每月估算.*达到每月限额后.*停止.*发送/);
+  strictEqual(withheld(at(2_999_999), yes(full)), null);
+  strictEqual(withheld(full, yes(full))?.why, "month-limit");
 });
 
 test("changed and unreadable usage messages give plain next steps in both languages", { tags: ["model.disclosure", "model.cost-limit"] }, () => {

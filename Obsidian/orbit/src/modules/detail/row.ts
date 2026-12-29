@@ -63,6 +63,7 @@ export function buildFactRow(
   whereProp: Property | null,
   lines: readonly Line[] = [],
   lineWords?: (line: Line) => Words,
+  extra: readonly Property[] = [],
 ): { readonly child: Child; readonly attached: ReadonlySet<string> } {
   const { fields, workspace, compact, language, factsLabel } = host;
   const values = host.values();
@@ -99,9 +100,11 @@ export function buildFactRow(
   };
 
   const properties: Property[] = [];
+  let addedExtra = false;
   for (const fieldName of ordered) {
     if (fieldName === "state") {
       if (stateProp) properties.push(stateProp);
+      if (extra.length) { properties.push(...extra); addedExtra = true; }
       continue;
     }
     if (fieldName === "where") {
@@ -172,6 +175,7 @@ export function buildFactRow(
     }
   }
 
+  if (!addedExtra && extra.length) properties.unshift(...extra);
   if (zhRow.quiet || enRow.quiet) {
     properties.push({
       id: "quiet",

@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
 import { GitError, GitProcess } from "./process.ts";
+import { provePrivateFolder } from "./private.ts";
 import { IndexLock } from "./index-lock.ts";
 import { oid, pathOf } from "./format.ts";
 import { blobId, diff, objects, tree, type ObjectSpec, type Page } from "./objects.ts";
@@ -132,6 +133,7 @@ class Repository extends Recorder {
   }
 
   get stats() { return { ...this.#git.stats }; }
+  privateFolderProof(signal: AbortSignal) { return provePrivateFolder(this.#git, signal); }
   get shallow() { return this.#git.shallow; }
 
   async head(signal?: AbortSignal) {

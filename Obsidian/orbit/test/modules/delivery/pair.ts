@@ -60,21 +60,21 @@ export class Mac {
     const sample: Module = { of, load: async () => ({ default: implement(of, () => ({ gives: { "sample.driver": this.program } })) }) };
     const front: Screens | undefined = this.ui && {
       host: this.ui.host, here: this.ui.ground, note: state(null), lines: () => [],
-      notes: { picked: () => null, text: async () => null, show: async () => { throw new Error("unexpected note"); } },
+      notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => { throw new Error("unexpected note"); } },
       stay: signal => this.orbit.stay(this.orbit.me, signal), pressed: () => this.orbit.press(),
       open: async () => { throw new Error("unexpected window"); },
       again: () => { throw new Error("unexpected redraw request"); },
     };
     this.orbit = await Orbit.open({
-      disk: this.disk, local: this.local, clock: this.clock, device: { id: this.host.id },
+      disk: this.disk, local: this.local, clock: this.clock, device: { id: this.host.id }, privacy: { tell() {} },
       random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.random(36)]).join(""), hash: async input => hash(input),
     }, [
-      ...modules.filter(({ of }) => of === identityModule || of === agentModule || of === delivery?.of || front && of === mentionModule),
-      ...this.tasks ? modules.filter(({ of }) => ["access", "detail", "editor", "project", "task"].includes(of.id)) : [],
+      ...modules.filter(({ of }) => of.id === "access" || of.id === identityModule.id || of === agentModule || of === delivery?.of || front && of.id === mentionModule.id),
+      ...this.tasks ? modules.filter(({ of }) => ["anchor", "detail", "editor", "project", "task"].includes(of.id)) : [],
       { of: commentModule, load: async () => ({ default: createCommentModule({
         privacy: (target, eye) => target === note || this.tasks && target.startsWith("task:") && eye.get(tasks, target as `task:${string}`)?.$.private === false ? "shared" : "private",
       }) }) },
-      ...this.worker ? this.worker.device.modules.filter(({ of }) => of !== agentModule && of !== commentModule && (!this.provider || of.id !== "standindoor")) : [sample],
+      ...this.worker ? this.worker.device.modules.filter(({ of }) => of !== agentModule && of !== commentModule && (!this.tasks || of.id !== "project") && (!this.provider || of.id !== "standindoor")) : [sample],
       ...this.provider ? modules.filter(({ of }) => of.id === "auth" || of.id === "model") : [],
     ], { environment: { device: "computer" }, workspace: { kind: this.kind, name: "Tables" }, language: "en", person: this.person,
       services: [...this.provider ? [offer(net, this.provider.net), offer(secrets, this.provider.secrets), modelHost(this.provider.signal, "computer")] : [], ...front ? [offer(screens, front)] : [], ...this.worker ? [offer(workers, this.worker.workers.service)] : [], offer(thisDevice, this.host), offer(identitySeed, { name: this.name ?? this.person + " Mac", called: this.called ?? this.person, form: "computer" })] });

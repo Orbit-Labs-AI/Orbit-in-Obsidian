@@ -18,23 +18,23 @@ import { linesOf, map } from "../../server/telemetry/kit.ts";
 
 const day = 86_400_000, mark = "MARK-PRIVATE-秘密", version = "0.1.0-dev.91";
 const words = { en: "Test", zh: "测试" };
-const read = operation({ name: "trial.read", words, does: "read", input: shape({}) });
-const fail = operation({ name: "trial.fail", words, does: "read", input: shape({ title: text(200) }) });
-const trial = contract({ id: "trial", words, operations: { fail, read } });
+const read = operation({ id: "trial.read", name: words, what: words, feature: "telemetry.send", does: "read", agent: "may", input: shape({}) });
+const fail = operation({ id: "trial.fail", name: words, what: words, feature: "telemetry.send", does: "read", agent: "may", input: shape({ title: text(200) }) });
+const trial = contract({ id: "trial", name: words, operations: { fail, read } });
 const parts: Module[] = [
   ...modules,
-  { of: config, load: async () => ({ default: implement(config, () => ({ operations: { beginStart: begun, finishStart: finished, open: () => {}, revertAppearance: () => {}, saveAppearanceState: () => {}, shareObsidian: () => ({ path: "", removed: [] }) }, gives: { "config.revert-appearance": () => {}, "config.shared": () => {} } })) }) },
+  { of: config, load: async () => ({ default: implement(config, () => ({ operations: { beginStart: begun, finishStart: finished, open: () => {}, revertAppearance: () => {}, saveAppearanceState: () => {}, shareObsidian: () => ({ path: "", removed: [] }) }, gives: { "config.setting-rows": { explain() { throw new Error("Unexpected setting explanation"); }, draw() { throw new Error("Unexpected settings view"); } }, "config.revert-appearance": () => {}, "config.shared": () => {} } })) }) },
   { of: trial, load: async () => ({ default: implement(trial, () => ({ operations: {
-    read: { do: () => {} },
-    fail: { do: (_, { title }) => {
+    read: () => {},
+    fail: ({ title }) => {
       const method = { [title]() { throw new TypeError(title); } };
       method[title]!();
-    } },
+    },
   } })) }) },
 ];
 type Pending = { request: NetOpening; signal: AbortSignal; answer(status: number): void };
 
-async function device(t: TestContext, endpoint = server(t), network?: Net) {
+async function device(t: TestContext, endpoint = server(t), network?: Net, workspaceKind: "solo" | "team" = "solo") {
   const remote = await endpoint, to = "http://127.0.0.1:" + remote.port;
   const world = new World();
   const mac = new Device(world, [], mark);
@@ -56,7 +56,7 @@ async function device(t: TestContext, endpoint = server(t), network?: Net) {
     const enabled = withUsage(installed, { version: v, to });
     if (!(await remote.store.builds()).has(v)) await remote.store.addBuild(JSON.stringify(usageBuild(installed, v)), map);
     orbit = await run(Orbit.open(mac.host(), enabled, {
-      workspace: { kind: "solo", name: mark }, person: mark, services: [
+      workspace: { kind: workspaceKind, name: mark }, person: mark, services: [
         ...mac.setup().services ?? [],
         offer(surroundings, env),
         offer(net, network ?? {
@@ -82,7 +82,11 @@ async function device(t: TestContext, endpoint = server(t), network?: Net) {
     for (let step = 0; step < 13 && calls.length === before; step++) await tick(5_000);
     if (calls.length > before) ok(!calls.at(-1)!.signal.aborted);
   }
-  const tell = () => run(orbit.me.call(finishStart, { settings: [send.id] }));
+  const tell = async (optIn = true) => {
+    await run(orbit.me.call(beginStart, { settings: [send.id] }));
+    await run(orbit.me.call(finishStart, { settings: [send.id] }));
+    if (optIn) await change(true);
+  };
   const change = (value: boolean) => run(orbit.me.call(updateSettings, { for: "person", set: { [send.id]: value } }));
   async function receive(call: Pending) {
     const { request } = call;
@@ -104,14 +108,70 @@ async function device(t: TestContext, endpoint = server(t), network?: Net) {
 }
 
 
+test("telemetry is strictly opt-in and neither counts nor sends without actual displayed-page disclosure and explicit opt-in", { tags: ["telemetry.send", "telemetry.sent"] }, async t => {
+  strictEqual(send.normal, false);
+  const d = await device(t);
+  await d.run(d.orbit.me.call(read, {}));
+  await d.advance();
+  strictEqual(d.calls.length, 0);
+  deepStrictEqual(d.saved()?.days ?? [], []);
+
+  await d.run(d.orbit.me.call(finishStart, { settings: [send.id] }));
+  await d.change(true);
+  await d.run(d.orbit.me.call(read, {}));
+  await d.advance();
+  strictEqual(d.calls.length, 0);
+  deepStrictEqual(d.saved()?.days ?? [], []);
+
+  await d.change(false);
+  await d.run(d.orbit.me.call(beginStart, { settings: [send.id] }));
+  const agent = d.orbit.as({ person: mark, agent: { id: "helper" } }, "agent");
+  await rejects(d.run(agent.call(finishStart, { settings: [send.id] })), { code: "person-only" });
+
+  await d.run(d.orbit.me.call(finishStart, { settings: [send.id] }));
+  await d.run(d.orbit.me.call(read, {}));
+  await d.advance();
+  strictEqual(d.calls.length, 0);
+  deepStrictEqual(d.saved()?.days ?? [], []);
+
+  await d.change(true);
+  await d.run(d.orbit.me.call(read, {}));
+  await d.advance();
+  strictEqual(d.calls.length, 1);
+
+  const team = await device(t, server(t), undefined, "team");
+  await team.run(team.orbit.me.call(beginStart, { settings: [send.id] }));
+  await team.run(team.orbit.me.call(finishStart, { settings: [send.id] }));
+  await team.run(team.orbit.me.call(updateSettings, { for: "team", set: { [send.id]: true } }));
+  strictEqual(team.orbit.me.explain(send).from, "team");
+  strictEqual(team.orbit.me.explain(send).value, true);
+  await team.run(team.orbit.me.call(read, {}));
+  await team.advance();
+  await team.advance();
+  strictEqual(team.calls.length, 0);
+  deepStrictEqual(team.saved()?.days ?? [], []);
+
+  await team.run(team.orbit.me.call(updateSettings, { for: "person", set: { [send.id]: true } }));
+  await team.run(team.orbit.me.call(read, {}));
+  await team.advance();
+  strictEqual(team.calls.length, 1);
+
+  await team.run(team.orbit.me.call(updateSettings, { for: "team", lock: true, set: { [send.id]: false } }));
+  ok(team.calls[0]!.signal.aborted);
+  await team.advance();
+  strictEqual(team.calls.length, 1);
+});
+
 test("only the page that showed this switch permits a request, and switching off aborts it for good", { tags: ["telemetry.send", "telemetry.sent"] }, async t => {
   const d = await device(t);
+  await d.run(d.orbit.me.call(beginStart, { settings: ["another.setting"] }));
   await d.run(d.orbit.me.call(finishStart, { settings: ["another.setting"] }));
   await d.run(d.orbit.me.call(beginStart, { settings: [send.id] }));
   await d.advance();
   strictEqual(d.calls.length, 0);
   d.online(false);
-  await d.tell();
+  await d.run(d.orbit.me.call(finishStart, { settings: [send.id] }));
+  await d.change(true);
   await d.advance();
   strictEqual(d.calls.length, 0);
   d.online(true);

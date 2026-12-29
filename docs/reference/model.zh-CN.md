@@ -49,20 +49,51 @@
 
 ## 操作
 
+### 检查自己的模型服务 (`model.check-server`)
+
+问这个服务有哪些模型并记下来，不发送任何笔记内容，也不产生费用。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 外部操作 |
+| 权限 | 仅限本人；依赖服务 `net` |
+| 所属功能 | `model.own-server` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | 是 | 哪个模型服务 |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `models` | `integer (0..200)` | 是 | — |
+| `trouble` | `enum: unreachable \| refused \| no-list \| null` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `gone` | 这台设备上没有这个模型服务了。 |
+| `no-key` | 请先为这个服务填写密钥。 |
+
 ### 选择模型 (`model.choose`)
 
-选定这台设备回答时用的模型和思考档位。内容要等你同意后才会发送。
+选定这台设备回答、按意思查找或排列搜索结果时用的模型。内容要等你同意后才会发送。
 
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 写入 |
-| 权限 | 本人或智能体；依赖服务 `workers`、`surroundings` |
+| 权限 | 本人或 Agent；依赖服务 `workers`、`surroundings` |
 | 所属功能 | `model.choose` |
 
 #### 输入
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
+| `work` | `enum: answers \| vectors \| ranking` | 否 | 用来做什么，不写就是回答 |
 | `model` | `string (<= 200) \| null` | 是 | 哪个模型，如 anthropic/claude-opus-5-6 |
 | `level` | `string (<= 20)` | 否 | 思考档位，必须是这个模型提供的 |
 
@@ -108,7 +139,7 @@
 
 ### 同意把内容发给服务商 (`model.create-consent`)
 
-在这台设备上同意：经这个账号把内容发给这个模型，去向和价格如所读。
+在这台设备上同意：为这项工作经这个账号把内容发给这个模型，去向和价格如所读。
 
 | 属性 | 值 |
 | --- | --- |
@@ -120,6 +151,7 @@
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
+| `work` | `enum: answers \| vectors \| ranking` | 否 | 用来做什么，不写就是回答 |
 | `account` | `key(account)` | 是 | 哪个账号 |
 | `model` | `string (<= 200)` | 是 | 哪个模型，如 anthropic/claude-opus-5-6 |
 | `notice` | `string (<= 80)` | 是 | 所读说明的编号 |
@@ -135,6 +167,39 @@
 | `changed` | 去向、账号、密钥或价格刚刚变了，请再看一遍。 |
 | `unready` | 模型目录现在读不到。 |
 
+### 添加自己的模型服务 (`model.create-server`)
+
+添加一个自己填写地址的模型服务，如这台电脑上的 Ollama。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 仅限本人；依赖服务 `surroundings` |
+| 所属功能 | `model.own-server` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `address` | `string (<= 400)` | 是 | 地址，如 http://localhost:11434 或 https://models.example.org/v1 |
+| `name` | `string (<= 60)` | 否 | 自己认得的名字，不写就按地址取 |
+| `keyed` | `boolean` | 否 | 是否需要 API 密钥 |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | 是 | 哪个模型服务 |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `address` | 这不是一个能用的地址。请写成 http://localhost:11434 或 https://models.example.org/v1。 |
+| `http` | 互联网上的地址必须以 https 开头；http 只能用于这台电脑或自己的网络。 |
+| `not-on-phone` | 请在电脑上添加自己的模型服务。 |
+| `too-many` | 模型服务太多了，请先移除不用的。 |
+
 ### 不再把内容发给服务商 (`model.delete-consent`)
 
 收回这台设备对这个账号的所有同意。
@@ -142,7 +207,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 写入 |
-| 权限 | 本人或智能体 |
+| 权限 | 本人或 Agent |
 | 所属功能 | `model.disclosure` |
 
 #### 输入
@@ -155,20 +220,48 @@
 
 无返回值。
 
+### 移除自己的模型服务 (`model.delete-server`)
+
+只从 Orbit 移除，那个程序照常运行。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 仅限本人 |
+| 所属功能 | `model.own-server` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | 是 | 哪个模型服务 |
+
+#### 返回
+
+无返回值。
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `gone` | 这台设备上没有这个模型服务了。 |
+| `has-key` | 请先移除它的密钥，再移除这个服务。 |
+
 ### 列出模型 (`model.list`)
 
-列出能回答问题的模型、各自的思考档位和价格，以及用不了的原因。
+列出能做这项工作的模型、各自的思考档位和价格，以及用不了的原因。
 
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `workers`、`surroundings` |
+| 权限 | 本人或 Agent；依赖服务 `workers`、`surroundings` |
 | 所属功能 | `model.choose` |
 
 #### 输入
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
+| `work` | `enum: answers \| vectors \| ranking` | 否 | 用来做什么，不写就是回答 |
 | `find` | `string (<= 80)` | 否 | 名字里的字 |
 
 #### 返回
@@ -195,7 +288,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体 |
+| 权限 | 本人或 Agent |
 | 所属功能 | `model.account-in-use` |
 
 #### 输入
@@ -228,7 +321,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `workers`、`surroundings` |
+| 权限 | 本人或 Agent；依赖服务 `workers`、`surroundings` |
 | 所属功能 | `model.usage` |
 
 #### 输入
@@ -252,6 +345,102 @@
 }
 ```
 
+### 查看本地搜索模型 (`model.local-info`)
+
+只查看本机的运行程序、模型大小和可用空间，不联网。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或智能体；依赖服务 `localEmbeddings` |
+| 所属功能 | `model.search-models` |
+
+#### 输入
+
+无输入参数。
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `supported` | `boolean` | 是 | — |
+| `storageBlocked` | `boolean` | 否 | 本机无法在库外安全存放模型文件 |
+| `free` | `integer (>= 0)` | 是 | — |
+| `bytes` | `integer (>= 0)` | 是 | — |
+| `sha` | `string (<= 64)` | 是 | — |
+
+#### 示例
+
+```json
+{
+  "input": {}
+}
+```
+
+### 管理本地搜索模型 (`model.manage-local`)
+
+查看 EmbeddingGemma 2 的许可和大小，确认后下载并启用，或移除本机的模型文件。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 外部操作 |
+| 权限 | 仅限本人；依赖服务 `localEmbeddings` |
+| 所属功能 | `model.search-models` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `action` | `enum: review \| install \| remove` | 是 | — |
+| `ticket` | `string (<= 80)` | 否 | 下载确认编号，或要移除的文件的 SHA-256 |
+
+#### 返回
+
+`object | null`
+
+#### 示例
+
+```json
+{
+  "input": {
+    "action": "review"
+  }
+}
+```
+
+### 保存模型服务检查结果 (`model.record-server-check`)
+
+仅由 Orbit 在这台设备上保存刚刚查询到的模型列表或检查结果。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 仅限本人 |
+| 所属功能 | `model.own-server` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | 是 | 哪个模型服务 |
+| `revision` | `integer (>= 1)` | 是 | — |
+| `models` | `array<object> (<= 200)` | 否 | — |
+| `trouble` | `enum: unreachable \| refused \| no-list` | 否 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `models` | `integer (0..200)` | 是 | — |
+| `trouble` | `enum: unreachable \| refused \| no-list \| null` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `gone` | 这台设备上没有这个模型服务了。 |
+| `not-allowed` | 只有 Orbit 能保存检查结果。 |
+
 ### 为一次请求预留额度 (`model.reserve-request`)
 
 发送之前再核对一遍条件，并按最高可能的长度和费用记下这次请求。
@@ -259,7 +448,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 静默本机写入 |
-| 权限 | 本人或智能体；依赖服务 `net`、`workers`、`surroundings` |
+| 权限 | 本人或 Agent；依赖服务 `net`、`workers`、`surroundings` |
 | 所属功能 | `model.cost-limit` |
 
 #### 输入
@@ -268,17 +457,18 @@
 | --- | --- | --- | --- |
 | `request` | `key(request)` | 是 | — |
 | `exchange` | `string (<= 200)` | 是 | 哪一次发送 |
+| `work` | `enum: answers \| vectors \| ranking` | 否 | 用来做什么，不写就是回答 |
 | `model` | `string (<= 200)` | 是 | 哪个模型，如 anthropic/claude-opus-5-6 |
 | `level` | `string (<= 20)` | 否 | 思考档位，必须是这个模型提供的 |
 | `seal` | `string (<= 80)` | 是 | — |
 | `bytes` | `integer (>= 1)` | 是 | 请求有多少字节 |
-| `asked` | `integer (>= 1)` | 是 | 请求最多想写多少 Token |
+| `asked` | `integer (>= 0)` | 是 | 请求最多想写多少 Token；0 表示不写文字 |
 
 #### 返回
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `longest` | `integer (>= 1)` | 是 | — |
+| `longest` | `integer (>= 0)` | 是 | — |
 
 #### 拒绝情况
 
@@ -296,7 +486,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 静默本机写入 |
-| 权限 | 本人或智能体 |
+| 权限 | 本人或 Agent |
 | 所属功能 | `model.usage` |
 
 #### 输入
@@ -327,13 +517,14 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体；依赖服务 `workers`、`surroundings` |
+| 权限 | 本人或 Agent；依赖服务 `workers`、`surroundings` |
 | 所属功能 | `model.why-not` |
 
 #### 输入
 
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
+| `work` | `enum: answers \| vectors \| ranking` | 否 | 用来做什么，不写就是回答 |
 | `model` | `string (<= 200)` | 否 | 哪个模型，如 anthropic/claude-opus-5-6 |
 | `level` | `string (<= 20)` | 否 | 思考档位，必须是这个模型提供的 |
 | `pictures` | `integer (0..100000)` | 否 | 一条消息带几张图片 |
@@ -355,3 +546,35 @@
   "input": {}
 }
 ```
+
+### 修改自己的模型服务 (`model.update-server`)
+
+修改名字、地址、是否需要密钥或里面的模型。换了地址就要重新同意。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 仅限本人 |
+| 所属功能 | `model.own-server` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | 是 | 哪个模型服务 |
+| `name` | `string (<= 60)` | 否 | 自己认得的名字，不写就按地址取 |
+| `address` | `string (<= 400)` | 否 | 地址，如 http://localhost:11434 或 https://models.example.org/v1 |
+| `keyed` | `boolean` | 否 | — |
+| `models` | `array<object> (<= 200)` | 否 | — |
+
+#### 返回
+
+无返回值。
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `address` | 这不是一个能用的地址。请写成 http://localhost:11434 或 https://models.example.org/v1。 |
+| `gone` | 这台设备上没有这个模型服务了。 |
+| `http` | 互联网上的地址必须以 https 开头；http 只能用于这台电脑或自己的网络。 |

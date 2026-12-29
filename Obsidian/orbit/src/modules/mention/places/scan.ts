@@ -1,7 +1,8 @@
-import { sha256, type Address, type Name } from "../../../contracts/mention.ts";
+import { sha256Url } from "../../../kernel/index.ts";
+import type { Address, Name } from "../../../contracts/mention.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { placeOf, spotOf, type FileKey } from "../../../shared/markdown/place.ts";
-import type { Block } from "../../../shared/markdown/tree.ts";
+import type { Block, MarkdownTree } from "../../../shared/markdown/tree.ts";
 import { nowhere, read, type Names } from "../names.ts";
 
 export interface Entry {
@@ -12,9 +13,10 @@ export interface Entry {
   readonly inherited: readonly Address[];
 }
 
-export function scan(text: string, path: string, roster: Names): readonly Entry[] {
+export function scan(input: string | MarkdownTree, path: string, roster: Names): readonly Entry[] {
+  const text = typeof input === "string" ? input : input.text;
   if (!/@|obsidian:\/\/orbit\?/.test(text)) return [];
-  const tree = parse(text), grouped = new Map<Block, Name[]>();
+  const tree = typeof input === "string" ? parse(text) : input, grouped = new Map<Block, Name[]>();
   const items = new Set<Block>();
   for (const name of read(tree, roster, nowhere).names) {
     if (name.quoted) continue;
@@ -49,7 +51,7 @@ export function scan(text: string, path: string, roster: Names): readonly Entry[
     const names = direct.filter(one => one.to <= start + words.length).slice(0, 1000)
       .map(({ from, to, target }) => ({ from: from - start, to: to - start, target }));
     const at = placeOf(tree, "" as FileKey, spotOf([block]));
-    result.push({ id: "mention:" + sha256(JSON.stringify([path, at])), at, words, names, inherited });
+    result.push({ id: "mention:" + sha256Url(JSON.stringify([path, at])), at, words, names, inherited });
   }
   return result;
 }

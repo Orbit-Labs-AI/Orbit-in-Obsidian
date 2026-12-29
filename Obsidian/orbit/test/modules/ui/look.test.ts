@@ -120,7 +120,7 @@ test("whichever step fails, everything is as before and the person hears why", {
       const { code, says } = await one.refused("orbit");
       assert.equal(code, "failed");
       assert.match(says.en, /nothing has changed/);
-      assert.match(says.zh, /什么都没有改变/);
+      assert.match(says.zh, /原有设置保持不变/);
       assert.deepEqual(one.obsidian.state(), before, `${name}, step ${at}`);
       await one.set("orbit");
       assert.equal(one.obsidian.shown, carried["theme.css"], "it goes on once there is room again");
@@ -233,7 +233,7 @@ test("a theme picked in Obsidian holds, and the way back leads to the one that w
   assert.equal(one.obsidian.shown, "/* Things */");
 });
 
-test("the settings say what the window wears, whoever changed it, and mark Orbit's look only where nothing was chosen", { tags: ["ui.look"] }, async () => {
+test("the settings say what the window wears, whoever changed it, and never mark Orbit's look unasked", { tags: ["ui.look"] }, async () => {
   const shown = async (one: Awaited<ReturnType<typeof device>>) => {
     const seen: (readonly Line[])[] = [];
     let part!: { load(): Promise<unknown> };
@@ -244,9 +244,10 @@ test("the settings say what the window wears, whoever changed it, and mark Orbit
     await one.world.run();
     return { now: () => says(seen.at(-1)!), times: () => seen.length, stop };
   };
+  assert.equal((lookPart.data as { readonly first?: number }).first, undefined);
   const plain = await device(), row = await shown(plain);
   const seen = () => row.now().map(({ says, offer }) => [says, offer]);
-  assert.deepEqual(seen(), [[register.says.plain, "orbit"]]);
+  assert.deepEqual(seen(), [[register.says.plain, undefined]]);
   assert.deepEqual(row.now()[0]!.choose!.map(({ sample, caption }) => [sample, caption]), [["now", register.captions.plain], [samples.light, register.captions.orbit]]);
   assert.deepEqual(lookPart.name, register.name);
   plain.turnDark();

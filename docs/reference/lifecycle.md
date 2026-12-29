@@ -167,7 +167,7 @@ Shows where files and folders go, which linked records can go along, what stays 
 | `attachments` | `array<object> (<= 5000)` | No | Missing while it isn’t known what other notes use |
 | `links` | `integer (0..10000000)` | No | How many other notes link here |
 | `goes` | `enum: archive \| vault \| system \| gone \| back` | No | — |
-| `uncopied` | `integer (0..10000000)` | No | Files too large for a copy, which only the trash can bring back |
+| `uncopied` | `integer (0..10000000)` | No | Files without a local copy after deletion |
 
 #### Refusals
 
@@ -185,6 +185,98 @@ Shows where files and folders go, which linked records can go along, what stays 
   }
 }
 ```
+
+### Import from an older store: Archivings and deletions (`lifecycle.import-moves`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `lifecycle.restore` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: Archivings and deletions (`lifecycle.import-moves-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `lifecycle.restore` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import from an older store: What became of an archiving or deletion (`lifecycle.import-outcomes`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `lifecycle.restore` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: What became of an archiving or deletion (`lifecycle.import-outcomes-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `lifecycle.restore` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
 
 ### List what is out of order (`lifecycle.list-finds`)
 

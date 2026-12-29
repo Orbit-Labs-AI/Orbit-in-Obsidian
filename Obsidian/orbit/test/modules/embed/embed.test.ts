@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { detailModule, items as detailItems, parts as detailParts } from "../../../src/contracts/detail.ts";
+import { componentModule, kinds } from "../../../src/contracts/component.ts";
+import { decisionBlockKind } from "../../../src/contracts/decision.ts";
+import { taskBlockKind } from "../../../src/contracts/task.ts";
+import { decisionKindCode } from "../../../src/modules/decision/blocks.ts";
+import { taskKindCode } from "../../../src/modules/task/blocks.ts";
+import { read } from "../../../src/shared/block/read.ts";
+import { act, detailModule, items as detailItems, parts as detailParts } from "../../../src/contracts/detail.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule, noteMarks, type NoteMark, type NoteMarkHost, type NoteMarksCode } from "../../../src/contracts/editor.ts";
@@ -22,26 +28,21 @@ class EmbedDevice extends Device {
   ]);
 
   constructor(world: World) {
+    const linked = <K extends string>(kind: K, zh: string, en: string, icon: string) => give(linkedKinds, {
+      id: `fakeembed.${kind}` as const,
+      feature: "embed.link",
+      data: { kind, name: { zh, en }, icon, opens: item => act(openHere, { path: item }, []) },
+    });
     const fakeKinds = contract({
       id: "fakeembed",
       name: { zh: "测试条目", en: "Fake items" },
       what: { zh: "测试", en: "Test" },
       gives: [
-        give(linkedKinds, {
-          id: "fakeembed.task",
-          feature: "embed.link",
-          data: { kind: "task", name: { zh: "任务", en: "Task" }, icon: "check", opens: item => ({ by: openHere, input: { path: item } } as never) },
-        }),
-        give(linkedKinds, {
-          id: "fakeembed.decision",
-          feature: "embed.link",
-          data: { kind: "decision", name: { zh: "决策", en: "Decision" }, icon: "scale", opens: item => ({ by: openHere, input: { path: item } } as never) },
-        }),
-        give(linkedKinds, {
-          id: "fakeembed.project",
-          feature: "embed.link",
-          data: { kind: "project", name: { zh: "项目", en: "Project" }, icon: "folder", opens: item => ({ by: openHere, input: { path: item } } as never) },
-        }),
+        give(kinds, { id: "fakeembed.task-block", feature: "embed.block", data: taskBlockKind.data }),
+        give(kinds, { id: "fakeembed.decision-block", feature: "embed.block", data: decisionBlockKind.data }),
+        linked("task", "任务", "Task", "check"),
+        linked("decision", "决策", "Decision", "scale"),
+        linked("project", "项目", "Project", "folder"),
       ],
     });
     const fakeMod: Module = {
@@ -57,6 +58,8 @@ class EmbedDevice extends Device {
           };
           return {
             gives: {
+              "fakeembed.task-block": taskKindCode,
+              "fakeembed.decision-block": decisionKindCode,
               "fakeembed.task": { watch },
               "fakeembed.decision": { watch },
               "fakeembed.project": { watch },
@@ -71,6 +74,7 @@ class EmbedDevice extends Device {
       { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
       { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
       { of: embedModule, load: () => import("../../../src/modules/embed/index.ts") },
+      { of: componentModule, load: () => import("../../../src/modules/component/index.ts") },
       fakeMod,
     ], "ada");
   }
@@ -127,7 +131,8 @@ test("embed.list and embed.get resolve live items, cards, blocks and unknown ite
     '[Pick harbour](obsidian://orbit?decision=d1 "card")',
     "",
     "```orbit",
-    "item: task:t1",
+    "task: Ship release",
+    "id: task:t1",
     "```",
     "",
   ].join("\n");
@@ -147,7 +152,7 @@ test("embed.list and embed.get resolve live items, cards, blocks and unknown ite
   assert.equal(gotCard.markdown, '[Ship release](obsidian://orbit?task=t1 "card")');
 
   const { out: gotBlock } = await dev.world.finish(dev.orbit.me.call(getLink, { item: "decision:d1" as Key, as: "block" }));
-  assert.ok(gotBlock.markdown.includes("item: decision:d1"));
+  checkBlock(gotBlock.markdown, "decision:d1", "Pick harbour");
 
   await assert.rejects(
     () => dev.world.finish(dev.orbit.me.call(getLink, { item: "project:p1" as Key, as: "block" })),
@@ -173,7 +178,7 @@ test("embed.update switches link/card/block on standalone lines and refuses inli
   assert.ok(dev.pages.files.get("Notes.md")!.includes('[Pick harbour](obsidian://orbit?decision=d1 "card")'));
 
   await dev.world.finish(dev.orbit.me.call(updateLink, { file: "Notes.md", at: asCard.at, item: aloneItem.item, as: "block" }));
-  assert.ok(dev.pages.files.get("Notes.md")!.includes("item: decision:d1"));
+  checkBlock(dev.pages.files.get("Notes.md")!, "decision:d1", "Pick harbour");
 
   await assert.rejects(
     () => dev.world.finish(dev.orbit.me.call(openHere, { path: "Notes.md" })),
@@ -245,4 +250,67 @@ test("embed.update-titles refreshes old titles while keeping custom wording, and
   assert.equal(marksSeen.at(-1)?.length, 2);
   stopMarks();
   void detailItems;
+});
+
+const realKinds = [{ ...taskBlockKind.data, ...taskKindCode }, { ...decisionBlockKind.data, ...decisionKindCode }];
+
+function checkBlock(markdown: string, item: Key, title: string) {
+  const tree = parse(markdown);
+  const code = [...tree.blocks()].find(block => block.kind === "code" && block.info === "orbit");
+  assert.ok(code);
+  const body = tree.source(code).split("\n").slice(1, -1).join("\n");
+  const result = read(body, { kinds: realKinds, workspace: "team", acts: () => [], act: () => null });
+  assert.deepEqual(result.findings, []);
+  assert.equal(result.kind?.name, item.split(":")[0]);
+  assert.equal(result.values["id"], item);
+  assert.equal(result.title, title.replace(/\n/g, " "));
+}
+
+for (const [item, prefix] of [["task:t1", ""], ["decision:d1", "- "], ["task:t1", "> "]] as const) {
+  test(`an item at “${prefix}” keeps its words, neighbours and undo steps through card, block and link`, { tags: ["embed.form", "embed.block"] }, async t => {
+    const file = "Notes.md";
+    const title = 'Ship: "Now" `draft` [one] 🚢\nNext';
+    const link = writeItemMarkdown(item, title);
+    const note = `[Other](obsidian://orbit?task=t1)\n\n${prefix}${link}\n\nEnd`;
+    const dev = await openEmbed({ [file]: note });
+    t.after(() => dev.close());
+    dev.state.get(item)!.title = title;
+    const pane = dev.pages.open(file);
+    const list = async () => (await dev.world.finish(dev.orbit.me.call(listItems, { file }))).out.items;
+    let at = (await list())[1]!.at;
+    const before: string[] = [];
+    for (const as of ["card", "block", "link"] as const) {
+      before.push(pane.text);
+      at = (await dev.world.finish(dev.orbit.me.call(updateLink, { file, item, at, as }))).out.at;
+      const items = await list();
+      assert.equal(items.length, 2);
+      assert.equal(items[1]!.as, as);
+      assert.equal(items[1]!.at, at);
+      assert.ok(pane.text.startsWith(note.slice(0, note.indexOf(link))));
+      assert.ok(pane.text.endsWith("\n\nEnd"));
+      if (as === "block") checkBlock(pane.text, item, title);
+    }
+    assert.equal(pane.text, note);
+    for (const text of before.reverse()) {
+      pane.undo();
+      assert.equal(pane.text, text);
+    }
+  });
+}
+
+test("a block-only note follows a rename without changing neighbouring code or losing its quote", { tags: ["embed.titles", "embed.places"] }, async t => {
+  const item = "task:t1", file = "Names.md";
+  const note = "> ```orbit\n> task: Old\n> id: task:t1\n> ```\n\n```orbit\ntask: Manual\nid: task:t1\n# Leave this alone\n```";
+  const dev = await openEmbed({ [file]: note });
+  t.after(() => dev.close());
+  assert.equal((await dev.world.finish(dev.orbit.me.call(listPlaces, { item }))).out.places[0]?.path, file);
+  assert.equal((await dev.world.finish(dev.orbit.me.call(updateTitles, { file }))).out.changed, 1);
+  assert.equal(dev.pages.files.get(file), note.replace("Old", "Ship release"));
+});
+
+test("a review without a declared block kind cannot be made a live block", { tags: ["embed.block"] }, async t => {
+  const dev = await openEmbed({});
+  t.after(() => dev.close());
+  await assert.rejects(dev.world.finish(dev.orbit.me.call(getLink, { item: "review:r1", as: "block" })),
+    (error: unknown) => error instanceof Refusal && error.code === "no-block");
 });

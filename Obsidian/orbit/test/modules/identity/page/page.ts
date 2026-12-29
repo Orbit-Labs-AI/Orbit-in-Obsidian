@@ -1,5 +1,5 @@
 import {
-  confirmDevice, identityModule, identityReads, identitySeed, linkRecords, listDevices, removeDevice, renewDevice, thisDevice, trustDevice, updateAgent,
+  confirmDevice, createMember, identityModule, identityReads, identitySeed, join, linkRecords, listDevices, removeDevice, renewDevice, thisDevice, trustDevice, updateAgent, updateMember,
 } from "../../../../src/contracts/identity.ts";
 import { offer, Orbit, views, type Disk, type Draw, type Operation } from "../../../../src/kernel/index.ts";
 import { device, person, type ThisDevice } from "../../../../src/platform/host/device.ts";
@@ -20,6 +20,7 @@ function memory() {
   };
   return { files, disk, tell() { (changed as (() => void) | undefined)?.(); }, set onWrite(next: typeof hold) { hold = next; } };
 }
+const inTeam = new URLSearchParams(location.search).has("team");
 const pause = (ms = 4) => new Promise<void>(done => { setTimeout(done, ms); });
 
 class Dev {
@@ -48,7 +49,7 @@ class Dev {
       random: length => Array.from(crypto.getRandomValues(new Uint8Array(length)), one => "abcdefghijklmnopqrstuvwxyz0123456789"[one % 36]).join(""),
       hash: async text => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))), one => one.toString(16).padStart(2, "0")).join(""),
     }, [{ of: identityModule, load: () => import("../../../../src/modules/identity/index.ts") }], {
-      person: id, language: this.language, workspace: { kind: "solo", name: "Harbour" },
+      person: id, language: this.language, workspace: { kind: inTeam ? "team" : "solo", name: "Harbour" },
       services: [offer(thisDevice, this.key), offer(identitySeed, { name: this.name, form: this.form, called: "" }), ...this.services],
     });
     await this.orbit.caughtUp();
@@ -71,7 +72,7 @@ export async function start() {
   };
   wear(asked.get("theme") ?? "orbit-light");
   const pressed = (event: unknown) => (event as Event | undefined)?.isTrusted ? mac.orbit.press() : undefined;
-  const mac = new Dev("Mac", language, [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, text: async () => null, show: async () => "shown" as const }, open: async () => {}, lines: () => [], stay: signal => mac.orbit.stay(mac.orbit.me, signal), again: module => retry(mac.orbit, module), pressed })]);
+  const mac = new Dev("Mac", language, [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => "shown" as const }, open: async () => {}, lines: () => [], stay: signal => mac.orbit.stay(mac.orbit.me, signal), again: module => retry(mac.orbit, module), pressed })]);
   await mac.open();
   const others = new Map<string, Dev>(), all = () => [mac, ...others.values()];
   const the = (name: string) => name === "Mac" ? mac : others.get(name)!;
@@ -87,7 +88,7 @@ export async function start() {
       }
     }
   };
-  const does = { trust: trustDevice, remove: removeDevice, confirm: confirmDevice, link: linkRecords, renew: renewDevice, agent: updateAgent } as const;
+  const does = { add: createMember, change: updateMember, join, trust: trustDevice, remove: removeDevice, confirm: confirmDevice, link: linkRecords, renew: renewDevice, agent: updateAgent } as const;
 
   let view: AbortController | undefined;
   const show = async (input?: object) => {

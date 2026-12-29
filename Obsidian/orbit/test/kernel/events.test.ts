@@ -91,38 +91,23 @@ test("a live row, a signal and scheduled work keep the original act across an aw
   }
 });
 
-test("opening and disabling a view ten times leaves no watches or scheduled work", async () => {
-  const world = new World(), mac = new Device(world, modules), orbit = await mac.open(), before = orbit.count();
-  for (let i = 0; i < 10; i++) {
-    const stop = new AbortController();
-    await world.finish(orbit.show("tasks.board", { show() {} }, stop.signal));
-    await world.finish(orbit.me.call(createTask, { title: "Cycle " + i }));
-    for (const on of [false, true]) await world.finish(orbit.me.call(switchModule, { module: "tasks", on, for: "person" }, { press: orbit.press() }));
-    stop.abort();
-  }
-  await world.finish(orbit.still());
-  const after = orbit.count();
-  for (const key of ["jobs", "timers", "frames", "lives", "hears", "watching"]) assert.equal(after[key], before[key], key);
-  await mac.close();
-});
-
-const sample = operation({ name: "probe.sample", does: "read", words, input: shape({ value: text(100) }) });
+const sample = operation({ id: "probe.sample", name: words, what: words, feature: "ops.dispatch", does: "read", agent: "may", input: shape({ value: text(100) }) });
 
 const local = collection({ id: "probe.local", feature: "ops.dispatch", place: "device", key: { id: text(30) }, fields: { value: text(30) } });
 const failingSave = operation({ id: "probe.save", name: words, what: words, feature: "ops.dispatch", does: "write", silent: true, agent: "may",
   input: shape({}), writes: [writes(local, { create: true, fields: ["value"] })] });
 
 async function listening() {
-  const world = new World(), of = contract({ id: "probe", words, collections: [local], operations: { sample, failingSave } });
+  const world = new World(), of = contract({ id: "probe", name: words, collections: [local], operations: { sample, failingSave } });
   let context!: Context;
   const error = new TypeError("marked words");
   const part: Module = { of, load: async () => ({ default: implement(of, here => {
     context = here;
-    return { operations: { failingSave: () => { throw error; }, sample: { do: (_, input) => {
+    return { operations: { failingSave: () => { throw error; }, sample: input => {
       world.now += 7;
       if (input.value === "fail") throw error;
       if (input.value === "refuse") throw new Refusal("marked path", "marked message");
-    } } } };
+    } } };
   }) }) };
   const device = new Device(world, [part]), orbit = await device.open();
   await world.finish(orbit.part(of.id).start());

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
-import { gzipSync } from "node:zlib";
-import { packGuide } from "../../../../scripts/guide-pack.ts";
+import { emptyPackedGuide, packBytes, packGuide, packGuideOwners } from "../../../../scripts/guide-pack.ts";
+import { packedGuideOwners } from "../../../../src/ui/guide-pack.ts";
 import {
   guideCommand,
   guideFeature,
@@ -62,7 +62,7 @@ function fakeScreens(language: "zh" | "en" = "en"): { readonly service: Screens;
     pressed: () => undefined,
     here: {} as any,
     note: state(null),
-    notes: { picked: () => null, text: async () => null, show: async () => {} },
+    notes: { picked: () => null, cursor: () => null, text: async () => null, show: async () => {} },
     again: () => {},
     open: async (what, input) => { opened.push({ what, input }); },
     lines: () => [],
@@ -255,9 +255,9 @@ test("system.guide-reader: settings groups carry features for How this works whi
     assert.equal(soloHelp.find(commentsAdvGroup!.features!), null, "unowned advanced feature group hides How this works");
 
     assert.deepEqual(guideUnpackCounts(), { meta: 0, body: 0 }, "settings must not unpack guide data");
-    const owners = { ...packed.owners };
+    const owners = { ...packedGuideOwners() };
     delete owners["inbox.open"];
-    setGuidePackForTest({ ...packed, owners });
+    setGuidePackForTest({ ...packed, owners: packGuideOwners(owners) });
     assert.equal(soloHelp.find(["inbox.open"]), null, "an omitted page has no help link");
     const meta = await loadGuideMeta();
     assert.equal(soloHelp.find([meta.plain[0]!]), null, "plain feature hides How this works");
@@ -291,7 +291,7 @@ test("system.guide-reader: SVG theme CSS scoping binds dark styles to Obsidian .
   assert.equal(noDark.includes(".theme-dark"), false);
 });
 
-test("system.guide-reader: gzip + base64 pack round-trip works through Web DecompressionStream for synthetic team data", {
+test("system.guide-reader: small guide data uses the shared base64 fallback through Web DecompressionStream", {
   tags: ["system.guide-reader"],
 }, async () => {
   const rawMeta = {
@@ -302,8 +302,10 @@ test("system.guide-reader: gzip + base64 pack round-trip works through Web Decom
     written: ["start"],
   };
   const rawBody = { pages: { start: { en: "# Start\n\nHello", zh: "# 开始\n\n你好" } }, drawings: {} };
-  const encode = (v: unknown) => gzipSync(Buffer.from(JSON.stringify(v), "utf8"), { level: 9 }).toString("base64");
-  setGuidePackForTest({ v: 1, owners: {}, meta: encode(rawMeta), body: encode(rawBody) });
+  const metaPack = packBytes(JSON.stringify(rawMeta));
+  const bodyPack = packBytes(JSON.stringify(rawBody));
+  assert.ok(!metaPack.startsWith("~") && !bodyPack.startsWith("~"));
+  setGuidePackForTest({ ...emptyPackedGuide(), meta: metaPack, body: bodyPack });
   try {
     assert.deepEqual(guideUnpackCounts(), { meta: 0, body: 0 });
     const meta = await loadGuideMeta();

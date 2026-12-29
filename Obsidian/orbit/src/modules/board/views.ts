@@ -2,7 +2,10 @@ import {
   createView, deleteView, layouts, openBoard, ownViews, updateView, viewFields, views,
   type BoardView, type Filter, type Name, type OwnSavedView, type SavedView, type ViewField, type ViewKey,
 } from "../../contracts/board.ts"
+import { projects } from "../../contracts/project.ts"
+import { tasks } from "../../contracts/task.ts"
 import { Refusal, type By, type Look, type Tx } from "../../kernel/index.ts"
+import { privateWords } from "../../shared/private.ts"
 import { identities } from "../../shared/held.ts"
 import { forWorkspace, stripSearch } from "./looks.ts"
 
@@ -66,18 +69,29 @@ export const unsupportedIn = ({ layout, swimlane, checkboxes }: BoardView, guest
 const isMaker = (row: SavedView, by: By, { workspace, me, device }: ViewContext) => workspace === "solo" ? by.person === me : !!row.$.made.by && by.person === identities(workspace, me, device)(row.$.made.by.person, row.$.made)
 const isShared = (row: Saved) => "shared" in row && row.shared
 export const mayChange = (row: Saved, by: By, context: ViewContext) => "owner" in row ? row.owner === by.person : isMaker(row, by, context)
-export function savedViews(look: Look, context: ViewContext, of = "task"): { readonly own: readonly Saved[]; readonly shared: readonly SavedView[] } {
-  const all = [...look.all(views)].filter(row => row.of === of)
+export function savedViews(look: Look, context: ViewContext, of = "task", includeOwn = true): { readonly own: readonly Saved[]; readonly shared: readonly SavedView[] } {
+  const all = [...look.all(views, includeOwn ? undefined : "shared")].filter(row => row.of === of)
   if (context.workspace === "solo") return { own: all, shared: [] }
-  return { own: [...[...look.all(ownViews)].filter(row => row.of === of && row.owner === look.by.person), ...all.filter(row => row.$.private && isMaker(row, look.by, context))], shared: all.filter(row => !row.$.private && row.shared) }
+  const own = includeOwn
+    ? [...[...look.all(ownViews)].filter(row => row.of === of && row.owner === look.by.person), ...all.filter(row => row.$.private && isMaker(row, look.by, context))]
+    : []
+  return { own, shared: all.filter(row => !row.$.private && row.shared) }
 }
-export const savedView = (look: Look, context: ViewContext, key: string): Saved | undefined => {
-  const { own, shared } = savedViews(look, context)
+export const savedView = (look: Look, context: ViewContext, key: string, of = "task", includeOwn = true): Saved | undefined => {
+  const { own, shared } = savedViews(look, context, of, includeOwn)
   return [...own, ...shared].find(row => row.view === key)
 }
 
-/** The one place that knows how the board begins, for the screen, a visit, an agent and a note. */
-export function startOf(look: Look, context: ViewContext, { start, view, person }: { readonly start?: string | undefined; readonly view?: BoardView | undefined; readonly person?: string | undefined }): { readonly start: string; readonly view: BoardView; readonly saved?: Saved } | null {
+export function startOf(look: Look, context: ViewContext, { start, view, person }: { readonly start?: string | undefined; readonly view?: BoardView | undefined; readonly person?: string | undefined }, of = "task", kindData?: { readonly name: Name; readonly views: Readonly<Record<string, BoardView>> }): { readonly start: string; readonly view: BoardView; readonly saved?: Saved } | null {
+  if (of !== "task") {
+    const defStart = of + ":all"
+    const id = start ?? defStart
+    const saved = id === defStart ? undefined : savedView(look, context, id, of)
+    if (id !== defStart && !saved) return null
+    const extra = view ? Object.fromEntries(Object.entries(view).filter(([, value]) => value !== undefined)) as BoardView : {}
+    void kindData
+    return { start: id, view: saved ? { ...viewOf(saved), ...extra } : extra, ...saved && { saved } }
+  }
   const member = context.workspace === "team" ? person : undefined
   const raw = start ?? (member ? "all" : view?.layout === "today" ? "today" : "all")
   const id = member && raw === "today" ? "all" : raw
@@ -92,64 +106,116 @@ export function startOf(look: Look, context: ViewContext, { start, view, person 
     ...saved && { saved },
   }
 }
-export function ofTasks(of = "task") { if (of !== "task") throw new Refusal("no-kind", openBoard.refuses!["no-kind"]!) }
+export function ofTasks(of = "task", known?: ReadonlySet<string>) { if (of !== "task" && !known?.has(of)) throw new Refusal("no-kind", openBoard.refuses!["no-kind"]!) }
+
+function stripPrivateFilters(look: Look, view: BoardView | null): BoardView | null {
+  if (!view?.filters) return view
+  const hidden = (of: typeof tasks | typeof projects, value: string) => {
+    const row = look.get(of, value as never)
+    return row?.$.private === true || (!row && look.fate(of, value as never) === "deleted")
+  }
+  const isPrivateKey = (value: unknown) => typeof value === "string" && (
+    value.startsWith("task:") && hidden(tasks, value) ||
+    value.startsWith("project:") && hidden(projects, value)
+  )
+  const clean = (entry: Filter): Filter | null => {
+    if (Array.isArray(entry)) {
+      const kept = entry.filter(one => !isPrivateKey(one))
+      return kept.length ? kept : null
+    }
+    if ("not" in entry) {
+      const kept = entry.not.filter(one => !isPrivateKey(one))
+      return kept.length ? { not: kept } : null
+    }
+    return entry
+  }
+  const next: Record<string, Filter> = {}
+  for (const [key, entry] of Object.entries(view.filters)) {
+    const kept = clean(entry)
+    if (kept !== null) next[key] = kept
+  }
+  return Object.keys(next).length ? { ...view, filters: next } : (({ filters: _drop, ...rest }) => rest)(view)
+}
 
 export function viewLinkInput(
   look: Look,
   context: ViewContext,
   input: { readonly of?: string | undefined; readonly start?: string | undefined; readonly view?: BoardView | undefined },
+  known?: ReadonlySet<string>,
 ): { readonly of?: string; readonly start?: string; readonly view?: BoardView } {
-  ofTasks(input.of)
+  ofTasks(input.of, known)
+  const kind = input.of ?? "task"
   const of = input.of !== undefined ? { of: input.of } : {}
-  const clean = input.view ? stripSearch(forWorkspace(input.view, context.workspace)) : null
-  if (clean?.layout === "today") return { ...of, start: "today" }
+  if (input.start !== undefined) {
+    const chosen = savedView(look, context, input.start, kind)
+    if (chosen && (chosen.$.private || context.workspace === "team" && !isShared(chosen))) throw new Refusal("private", privateWords.noLink)
+  }
+  const clean = stripPrivateFilters(look, input.view ? stripSearch(kind === "task" ? forWorkspace(input.view, context.workspace) : input.view) : null)
+  if (kind === "task" && clean?.layout === "today") return { ...of, start: "today" }
   if (input.start !== undefined) {
     if (!clean) return { ...of, start: input.start }
-    const saved = savedView(look, context, input.start)
+    const saved = savedView(look, context, input.start, kind)
     if (saved) {
-      const savedClean = stripSearch(viewOf(saved)) ?? LIST
+      const savedClean = stripPrivateFilters(look, stripSearch(viewOf(saved))) ?? LIST
       if (changedBetween(savedClean, clean).size === 0) return { ...of, start: input.start }
-      return { ...of, view: stripSearch(forWorkspace({ ...savedClean, ...clean }, context.workspace)) ?? clean }
+      return { ...of, view: stripPrivateFilters(look, stripSearch(kind === "task" ? forWorkspace({ ...savedClean, ...clean }, context.workspace) : { ...savedClean, ...clean })) ?? clean }
     }
-    const built = builtins(context.workspace).find(one => one.start === input.start)
+    const built = kind === "task" ? builtins(context.workspace).find(one => one.start === input.start) : undefined
     if (built) {
       if (changedBetween(built.view, clean).size === 0) return { ...of, start: input.start }
       return { ...of, view: stripSearch(forWorkspace({ ...built.view, ...clean }, context.workspace)) ?? clean }
     }
     return { ...of, start: input.start, view: clean }
   }
-  return clean ? { ...of, view: clean } : { ...of, start: "all" }
+  return clean ? { ...of, view: clean } : { ...of, start: kind === "task" ? "all" : kind + ":all" }
 }
 
-export function listViewsOf(look: Look, context: ViewContext, say: (name: Name) => string) {
-  const { own, shared } = savedViews(look, context), of = "task"
+export function listViewsOf(look: Look, context: ViewContext, say: (name: Name) => string, of = "task", kindData?: { readonly name: Name; readonly views: Readonly<Record<string, BoardView>> }) {
+  const { own, shared } = savedViews(look, context, of, look.readPrivate())
+  const ownBuiltins = of === "task"
+    ? builtins(context.workspace).map(({ start, name, view }) => ({ start, name: say(name), of, shared: false, mine: false, view }))
+    : [{ start: of + ":all", name: say(kindData?.name ?? { zh: of, en: of }), of, shared: false, mine: false, view: kindData?.views.list ?? LIST }]
   return [
-    ...builtins(context.workspace).map(({ start, name, view }) => ({ start, name: say(name), of, shared: false, mine: false, view })),
+    ...ownBuiltins,
     ...[...own, ...shared].map(row => ({ start: row.view, name: row.name, of, shared: isShared(row), mine: mayChange(row, look.by, context), view: viewOf(row) })),
   ]
 }
 
 const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase()
-function named(tx: Tx, context: ViewContext, name: string, shared: boolean, except?: ViewKey): string {
-  const trimmed = name.trim(), wanted = fold(trimmed), found = savedViews(tx, context)
+function named(tx: Tx, context: ViewContext, name: string, shared: boolean, except?: ViewKey, of = "task"): string {
+  const trimmed = name.trim(), wanted = fold(trimmed), found = savedViews(tx, context, of)
   if (!trimmed) throw new Refusal("unnamed", createView.refuses!.unnamed!)
-  if ((shared ? found.shared : found.own).some(row => row.view !== except && fold(row.name) === wanted) || Object.values(BUILTINS).some(({ name }) => [name.zh, name.en].some(one => fold(one) === wanted))) throw new Refusal("taken", createView.refuses!.taken!)
+  if ((shared ? found.shared : found.own).some(row => row.view !== except && fold(row.name) === wanted) || (of === "task" && Object.values(BUILTINS).some(({ name }) => [name.zh, name.en].some(one => fold(one) === wanted)))) throw new Refusal("taken", createView.refuses!.taken!)
   return trimmed
 }
 
-/** Today is a page of its own that is always there; a view saved with it by an older build opens as a list. */
 function noToday({ layout }: BoardView) { if (layout === "today") throw new Refusal("today", createView.refuses!.today!) }
 
-export function createSavedView(tx: Tx, context: ViewContext, { name, of, view, shared = false }: { readonly name: string; readonly of?: string | undefined; readonly view: BoardView; readonly shared?: boolean | undefined }): { readonly view: ViewKey } {
-  ofTasks(of)
+export function createSavedView(tx: Tx, context: ViewContext, { name, of, view, shared = false }: { readonly name: string; readonly of?: string | undefined; readonly view: BoardView; readonly shared?: boolean | undefined }, known?: ReadonlySet<string>): { readonly view: ViewKey } {
+  ofTasks(of, known)
   noToday(view)
   if (context.workspace === "solo" && shared) throw new Refusal("not-shared", createView.refuses!["not-shared"]!)
-  const fields = { ...recordOf(view), name: named(tx, context, name, shared), of: "task" }
+  const kind = of ?? "task"
+  const fields = { ...recordOf(view), name: named(tx, context, name, shared, undefined, kind), of: kind }
   return { view: context.workspace === "team" && !shared ? tx.create(ownViews, { ...fields, owner: tx.by.person }) : tx.create(views, { ...fields, shared }) }
 }
 
+function savedViewByKey(look: Look, context: ViewContext, key: ViewKey): Saved | undefined {
+  const shared = look.get(views, key)
+  if (shared) {
+    if (context.workspace === "solo") return shared
+    if (shared.$.private) return isMaker(shared, look.by, context) ? shared : undefined
+    if (shared.shared) return shared
+  }
+  if (context.workspace === "team") {
+    const own = look.get(ownViews, key)
+    if (own && own.owner === look.by.person) return own
+  }
+  return undefined
+}
+
 function changeable(tx: Tx, context: ViewContext, key: ViewKey, operation: typeof updateView | typeof deleteView): Saved {
-  const row = savedView(tx, context, key)
+  const row = savedViewByKey(tx, context, key)
   if (!row) throw new Refusal("missing", operation.refuses!["missing"]!)
   if (!mayChange(row, tx.by, context)) throw new Refusal("not-yours", operation.refuses!["not-yours"]!)
   return row
@@ -163,7 +229,7 @@ export function updateSavedView(tx: Tx, context: ViewContext, { view: key, name,
   const patch = {
     ...Object.fromEntries(viewFields.flatMap(field => field === "filters" ? [] : clear.includes(field) ? [[field, null]] : set[field] !== undefined ? [[field, all[field]]] : [])),
     ...(gone.length || set.filters) && { filters: { ...Object.fromEntries(gone.map(field => [field, null])), ...set.filters } },
-    ...name !== undefined && { name: named(tx, context, name, isShared(row), key) },
+    ...name !== undefined && { name: named(tx, context, name, isShared(row), key, row.of) },
   }
   if (Object.keys(patch).length) tx.change("owner" in row ? ownViews : views, key, patch)
   return { view: key }

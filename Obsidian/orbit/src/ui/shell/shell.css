@@ -1,20 +1,48 @@
 @layer orbit.parts {
-  .orbit-view:focus {
+  .orbit-selection-action {
+    position: fixed;
+    z-index: var(--layer-popover);
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .orbit-selection-action .orbit-button {
+    min-block-size: 44px;
+  }
+
+  .orbit-note-frame {
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: 1;
+    border-radius: var(--orbit-round);
+    outline: 2px solid var(--orbit-here);
+    background: color-mix(in srgb, var(--orbit-here) 8%, transparent);
+    pointer-events: none;
+  }
+
+  .orbit-note-frame[hidden] {
+    display: none;
+  }
+
+  .orbit-note-strip {
+    position: relative;
+    z-index: 2;
+    flex: none;
+    background: var(--orbit-ground);
+    padding: 4px 16px;
+    border-block-end: 1px solid var(--orbit-line);
     outline: none;
   }
 
-  .orbit-view {
-    position: relative;
+  .orbit-note-strip > orbit-root {
+    display: block;
+    block-size: auto;
   }
-
   .orbit-picture {
-    position: absolute;
     inset: 0;
     z-index: 1;
-    display: flex;
-    flex-direction: column;
     overflow: hidden;
-    background: var(--orbit-ground);
   }
 
   .orbit-picture-bar {
@@ -26,20 +54,6 @@
     min-block-size: 0;
     overflow: hidden;
     pointer-events: none;
-  }
-
-  .orbit-picture-box {
-    border-radius: var(--orbit-round);
-    background: var(--orbit-near);
-  }
-
-  .orbit-picture-live {
-    block-size: 100%;
-    inline-size: 100%;
-  }
-
-  .workspace-leaf-content:has(> .view-content.orbit-view .orbit-page) > .view-header > .view-header-title-container {
-    visibility: hidden;
   }
 
   ::highlight(orbit-place) {

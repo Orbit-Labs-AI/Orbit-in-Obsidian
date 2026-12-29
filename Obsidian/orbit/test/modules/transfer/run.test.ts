@@ -51,21 +51,53 @@ test("an explicit import preserves the source, retries once per record and keeps
   deepStrictEqual([...source.values()], ["我的记录", "not a record"]);
 });
 
-test("a mixed vault reads Personal notification data only for the recognized source, never from arbitrary plugin paths", { tags: ["transfer.personal-device-id"] }, async t => {
-  const teamId = "99999999-9999-9999-9999-999999999999", soloId = "88888888-8888-8888-8888-888888888888";
-  const here: Record<string, string> = { "local-orbit-identity-device": teamId, "local-orbit-personal-device": soloId };
+test("a damaged draft does not hide a readable neighbour in this vault or import another account", { tags: ["transfer.plugin-takeover"] }, t => {
+  const entries = { "here-orbit-ui-draft:bad": "{", "here-orbit-ui-draft:ok": '{"text":"untouched"}',
+    "other-orbit-ui-draft:notice": '{"text":"other vault"}', "here-orbit-decisions-drafts:ada2": '{"version":1}' };
   const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   t.after(() => {
     if (saved) Object.defineProperty(globalThis, "localStorage", saved);
     else Reflect.deleteProperty(globalThis, "localStorage");
   });
-  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { ...here, getItem: (name: string) => JSON.stringify(here[name]) } });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { ...entries, getItem: (key: keyof typeof entries) => entries[key] } });
+  const app = { appId: "here", vault: { configDir: ".obsidian", adapter: {} } } as unknown as Parameters<typeof legacyVault>[0];
+  const [, [, provider]] = legacyVault(app, () => ({ me: "gh-ada", team: true }));
+  const device = provider as import("../../../src/contracts/old-records.ts").OldDevice;
+  deepStrictEqual({ ...device.entries("orbit-ui-draft:") }, { "orbit-ui-draft:bad": undefined, "orbit-ui-draft:ok": { text: "untouched" } });
+  deepStrictEqual(Object.keys(device.entries("orbit-decisions-drafts:ada")), []);
+});
+
+test("the old reader never scans Orbit-Ob notes, even in a mixed vault with an old Personal store", { tags: ["transfer.import-records"] }, async () => {
+  const files = new Map([
+    ["Orbit/store.json", JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" })],
+    ["Collaboration/store.json", JSON.stringify({ schema: 1, layout: 2 })],
+    ["Orbit/任务.md", "previous"], ["Plan.md", "notes"],
+    ["Orbit-Ob/README.md", "current"], ["Orbit-Ob/Tasks.md", "current tasks"],
+    ["ORBIT-OB/private/Plan.md", "private"], ["Config/plugins/notes.md", "not a note"],
+  ]);
+  const app = { vault: { configDir: "Config", getFiles: () => [...files.keys()].map(path => ({ path })), adapter: {
+    stat: async (path: string) => files.has(path) ? { type: "file", size: files.get(path)!.length } : null,
+    read: async (path: string) => files.get(path), exists: async (path: string) => files.has(path),
+  } } } as unknown as Parameters<typeof legacyVault>[0];
+  const [[, provider]] = legacyVault(app, () => ({ me: "gh-ada", team: true }));
+  const source = await (provider as OldVersion).records(new AbortController().signal);
+  const paths: string[] = [];
+  for await (const path of source!.host.paths()) paths.push(path);
+  deepStrictEqual(paths, ["Collaboration/store.json", "Orbit/任务.md", "Plan.md"]);
+  equal(await source!.host.read("Orbit/任务.md"), "previous");
+  await rejects(source!.host.read("Orbit-Ob/Tasks.md"), { code: "forbidden" });
+  await rejects(source!.host.read("Config/plugins/notes.md"), { code: "forbidden" });
+});
+
+test("a mixed vault reads Personal notification data only for the recognized source, never from arbitrary plugin paths", { tags: ["transfer.personal-device-id"] }, async () => {
+  const teamId = "99999999-9999-9999-9999-999999999999", soloId = "88888888-8888-8888-8888-888888888888";
+  const here: Record<string, string> = { "orbit-identity-device": teamId, "orbit-personal-device": soloId };
   const files = new Map([
     ["Orbit/store.json", JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" })],
     ["Collaboration/store.json", JSON.stringify({ schema: 1, layout: 2 })],
     [".obsidian/plugins/orbit-notify/data.json", "earlier-notices"],
   ]);
-  const app = { appId: "local", vault: { configDir: ".obsidian", adapter: {
+  const app = { loadLocalStorage: (key: string) => here[key], vault: { configDir: ".obsidian", adapter: {
     stat: async (path: string) => files.has(path) ? { type: "file", size: files.get(path)!.length } : null,
     read: async (path: string) => files.get(path), exists: async (path: string) => files.has(path),
   } } } as unknown as Parameters<typeof legacyVault>[0];
@@ -74,6 +106,8 @@ test("a mixed vault reads Personal notification data only for the recognized sou
   const mixed = (await source.records(new AbortController().signal))!.host.device!;
   equal(mixed.edition, "mixed");
   deepStrictEqual(mixed.ids, [teamId, soloId]);
+  const devices = async () => (await source.devices()).map(({ device, login }) => [device, login]);
+  deepStrictEqual(await devices(), [[teamId, "ada"], [soloId, null]]);
   await rejects(mixed.file("orbit-sync", "device.json"), { code: "forbidden" });
   await rejects(mixed.file("orbit-sync", "../signers-pin.json"), { code: "forbidden" });
   equal(await mixed.file("orbit-notify", "data.json"), "earlier-notices");
@@ -82,6 +116,7 @@ test("a mixed vault reads Personal notification data only for the recognized sou
   files.delete("Orbit/store.json");
   const team = (await source.records(new AbortController().signal))!.host.device!;
   deepStrictEqual(team.ids, [teamId]);
+  deepStrictEqual(await devices(), [[teamId, "ada"]]);
   await rejects(team.file("orbit-notify", "data.json"), { code: "forbidden" });
 });
 
@@ -89,6 +124,8 @@ test("old move chains follow the original document, not the new note at its form
   const files = new Map([["A", "B", "one"], ["B", "C", "one"], ["A", "D", "two"]].map(([from, to, doc], index) =>
     [`Collaboration/log/documents/${index}.json`, JSON.stringify({ schema: 1, id: String(index), documentId: doc,
       event: "moved", path: from + ".md", to: to + ".md", by: "mira", at: `2026-09-0${index + 2}T10:00:00Z` })]));
+  const original = files.get("Collaboration/log/documents/0.json")!;
+  files.set("Collaboration/documents/0.json", JSON.stringify(JSON.parse(original), null, 2));
   const trail = trackMoves({ paths: () => files.keys(), read: async path => files.get(path) });
   const paths = [];
   for await (const path of trail.paths()) paths.push(path);
@@ -98,7 +135,8 @@ test("old move chains follow the original document, not the new note at its form
   const host = { paths: () => files.keys(), read: async (path: string) => files.get(path) };
   const scans = await sources({
     ...host, ...trackMoves(host), workspace: "team", maintainer: true, roster: [], settled: async () => true, pause: async () => {},
-    person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : null,
+    progress() {}, report() {},
+    person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : path === "A.md" ? "file:reused" as const : null,
   }, "mixed", [one], () => {}, async () => {});
   const { input } = scans[0]!.source(one);
   equal(input.person("me"), "gh-me");

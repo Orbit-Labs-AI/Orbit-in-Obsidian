@@ -1,10 +1,11 @@
+import { oldMoves, oldOutcomes } from "./old.ts";
 import { digest, files, filesChanged, implement, Refusal, type Eye, type Files, type Item, type Origin, type Tx } from "../../kernel/index.ts";
 import { syncBoundary, syncModule, withSyncHold } from "../../contracts/sync.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
 import {
   archiveDialog, archiveNote, copied, deleteDialog, deleteNote, lifecycleModule, listFinds, moves,
-  outcomes, restoreDialog, retryMove, type Away, type Confirmation,
+  outcomes, oldMoveWriter, oldOutcomeWriter, restoreDialog, retryMove, type Away, type Confirmation,
 } from "../../contracts/lifecycle.ts";
 import { pathRules, reference, type PathRule, type References } from "../../contracts/reference.ts";
 import { screens, toast } from "../../ui/index.ts";
@@ -16,7 +17,7 @@ import { waitingForItems, wakeInbox } from "./waiting.ts";
 import { changed, planAction, type PlanDeps } from "./plan.ts";
 import { performMove, type OutcomeEntry } from "./move.ts";
 import { pathKey } from "./attachments.ts";
-import { bringBackOnUndo, confirmRestore, restoreOnFileReturn, runPendingRestore, type BackDeps } from "./back.ts";
+import { approvedReturn, bringBackOnUndo, confirmRestore, restoreOnFileReturn, runPendingRestore, type BackDeps } from "./back.ts";
 import { watchOwnWays } from "./ask.ts";
 import { drawCare } from "./care.ts";
 
@@ -75,6 +76,8 @@ export default implement(lifecycleModule, async context => {
   context.defer(watchOwnWays(context));
 
   const boundary = watchPoint(context, syncBoundary);
+  const reservations = new Map<string, () => void>();
+  context.defer(() => { for (const release of reservations.values()) release(); });
   const confirm = (action: Away) => ({
     async look(input: Confirmation, eye: Eye) {
       if (context.isOn(syncModule)) {
@@ -130,7 +133,10 @@ export default implement(lifecycleModule, async context => {
           along,
           taken: i === 0 ? takenIds : [],
         }, plan.private ? { private: true } : undefined);
-        tx.onSaved(() => boundary.now?.pending(ticket));
+        tx.onSaved(() => {
+          const release = boundary.now?.pending(ticket);
+          if (release) reservations.set(ticket, release);
+        });
         tickets.push(ticket);
       }
       return { tickets: tickets as (typeof moves.key.ticket extends import("../../kernel/index.ts").Type<infer K> ? K : never)[] };
@@ -148,6 +154,7 @@ export default implement(lifecycleModule, async context => {
       });
     },
     gives: {
+      "lifecycle.old": oldMoves(path => proof(context.use(files), path)), "lifecycle.old-outcomes": oldOutcomes,
       "lifecycle.waiting": waitingForItems(check),
       "lifecycle.archive-dialog": async (screen, stay) => (await import("./dialog.ts")).show("archive", screen, stay),
       "lifecycle.delete-dialog": async (screen, stay) => (await import("./dialog.ts")).show("delete", screen, stay),
@@ -158,9 +165,11 @@ export default implement(lifecycleModule, async context => {
       "lifecycle.link-marks": createLinkMarks(context, register),
     },
     operations: {
+      importMoves: oldMoveWriter.take, importSoloMoves: oldMoveWriter.take,
+      importOutcomes: oldOutcomeWriter.take, importSoloOutcomes: oldOutcomeWriter.take,
       listFinds: (input, eye) => report(check, input, eye),
       listMoves: historyPage,
-      retryMove: retry,
+      retryMove: (tx, input) => retry(context, tx, input),
       settle: settleItems(check),
       impact: async (input, eye) => (await planAction(planDeps, input, eye)).answer,
       archiveNote: confirm("archive"),
@@ -206,7 +215,9 @@ export default implement(lifecycleModule, async context => {
       receipt(tx, { ticket }) {
         const outcome = results.get(ticket);
         const liveMove = tx.get(moves, ticket) ?? tx.deleted(moves, ticket);
-        if (!outcome || !liveMove || liveMove.$.made.device !== context.device) throw changed();
+        if (!outcome || !liveMove || (liveMove.$.made.old
+          ? !approvedReturn(context, tx.wrote(outcomes, ticket, "returning"))
+          : liveMove.$.made.device !== context.device)) throw changed();
         const existing = tx.get(outcomes, ticket);
         if (existing) {
           const added = outcome.back ? outcome.back.filter(p => !existing.back.includes(p)) : [];
@@ -239,11 +250,16 @@ export default implement(lifecycleModule, async context => {
     follows: {
       async move(event, caller) {
         if (event.by.person !== context.me || (event.operation !== archiveNote.id && event.operation !== deleteNote.id)) return;
-        const row = event.now();
-        if (!row || row.$.made.act !== event.act.act) return;
-        if (row.path !== event.set.path || row.evidence !== event.set.evidence || row.action !== event.set.action) throw changed();
-        await withSyncHold(context, caller, row.ticket, row.action === "delete" ? deleteNote.name : archiveNote.name,
-          () => performMove({ context, register, proof, results }, row, caller));
+        try {
+          const row = event.now();
+          if (!row || row.$.made.act !== event.act.act) return;
+          if (row.path !== event.set.path || row.evidence !== event.set.evidence || row.action !== event.set.action) throw changed();
+          await withSyncHold(context, caller, row.ticket, row.action === "delete" ? deleteNote.name : archiveNote.name,
+            () => performMove({ context, register, proof, results }, row, caller));
+        } finally {
+          reservations.get(event.record)?.();
+          reservations.delete(event.record);
+        }
       },
       async again(event, caller) {
         if (event.now()?.state !== "retrying") return;

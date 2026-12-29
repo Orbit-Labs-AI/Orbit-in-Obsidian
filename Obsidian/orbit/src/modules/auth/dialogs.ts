@@ -1,8 +1,8 @@
 import {
-  accounts, checkAccount, deleteAccount, listAccounts, listWays, updateAccount, type AccountKey, type AccountLine, type Blocked, type Connected, type ConnectWay, type KeyEntry, type Pressed,
+  checkAccount, deleteAccount, listAccounts, listWays, updateAccount, type AccountKey, type AccountLine, type Blocked, type Connected, type ConnectWay, type KeyEntry, type Pressed,
 } from "../../contracts/auth.ts";
 import { Refusal, type Draw, type Screen, type Speaker, type Stay, type Words } from "../../kernel/index.ts";
-import { AlertBar, asWritten, Button, component, Disclosure, h, mount, pair, PlainField, s, Segmented, SettingIntro, SettingSheet, state, UnfoldingAction, type Child } from "../../ui/index.ts";
+import { AlertBar, asWritten, Button, component, Disclosure, h, mount, pair, PlainField, s, Segmented, SettingIntro, SettingSheet, state, UnfoldingAction, type Child, type Life } from "../../ui/index.ts";
 import { ownerOf, providerAt } from "./providers.ts";
 
 const failed: Blocked = { why: "failed", says: { zh: "没有完成，可以再试一次。", en: "That did not work. You can try again." } };
@@ -31,7 +31,7 @@ function acting(ui: { readonly ground: { report(error: unknown): void } }, { scr
   return { act, trouble };
 }
 
-const onEnter = (ui: { readonly life: { on(target: EventTarget, type: string, hear: (event: any) => void): unknown } }, { el }: Screen, run: (event: Event) => void): void => {
+const onEnter = (ui: { readonly life: Life }, { el }: Screen, run: (event: Event) => void): void => {
   ui.life.on(el, "keydown", (event: KeyboardEvent) => { if (event.key === "Enter" && !event.isComposing && (event.target as HTMLElement).matches("input")) run(event); });
 };
 
@@ -81,6 +81,7 @@ const EnterKey = component({
   onEnter(ui, screen, send);
   return () => {
     const one = kept.value.find(line => line.account === account.value), at = one?.provider ?? provider.value, name = one?.providerName ?? nameOf(at);
+    const keys = providerAt(at)?.keys;
     const plan = ways.value.find(way => way.provider === at && way.method === "plan" && way.blocked), again = trouble.value && account.value && waits.has(trouble.value.why) ? account.value : null;
     return h(SettingSheet, { act: h(Button, { label: account.value ? ["保存并检查", "Save and check"] : ["连接", "Connect"], tone: "main", blocked: missing(), onPress: ({ event }) => send(event) }) },
       one ? h(SettingIntro, { text: [`${name} 的账号“${one.label}”。保存新密钥后，原密钥将立即失效。`, `Account “${one.label}” at ${name}. The current key stops being used as soon as a new key is saved.`] })
@@ -95,7 +96,7 @@ const EnterKey = component({
           `The key stays in the keychain of this device, never in the vault, isn't synced, and goes to ${name} alone. Connecting checks it once, which costs nothing. Your questions and what is read for them go to ${name} too, and this account pays; the terms are shown before anything is sent for the first time.`]
         : ["密钥只存进这台设备的钥匙串，不写进仓库，也不会同步。", "The key is kept only in the keychain of this device, never in the vault, and is not synced."] }),
       Boolean(at) && h(Disclosure, { label: ["没有密钥，或想用订阅", "No key yet, or a subscription instead"], place: "auth.connect", folds: [{ id: "help", says: ["没有密钥，或想用订阅？", "No key yet, or a subscription instead?"], draw: () => [
-        h(UnfoldingAction, { icon: "external-link", label: [`到 ${name} 的网站新建密钥`, `Make a key on the website of ${name}`], words: "shown", onPress: () => { ui.ground.win.peek().open(providerAt(at)!.keys, "_blank"); } }),
+        !!keys && h(UnfoldingAction, { icon: "external-link", label: [`到 ${name} 的网站新建密钥`, `Make a key on the website of ${name}`], words: "shown", onPress: () => { ui.ground.win.peek().open(keys, "_blank", "noopener,noreferrer"); } }),
         plan?.blocked && h(SettingIntro, { text: pair(plan.blocked.says) }),
         h(SettingIntro, { text: ["检查密钥看不出账号里还有没有余额。", "A check can't show whether the account has credit."] }),
       ] }] }),
@@ -110,7 +111,10 @@ const EnterKey = component({
 /** What a dialog about one account shows. It closes when the account has gone. */
 const aboutOne = (ui: { readonly life: { own(end: () => void): unknown } }, { screen, stay }: { readonly screen: Screen; readonly stay: Stay }) => {
   const { account } = screen.input as { readonly account: AccountKey }, one = state<{ readonly label: string; readonly provider: string } | null>(null);
-  ui.life.own(stay.live(accounts, { where: row => row.key === account }, ([row]) => { if (row) one.value = row; else screen.close(); }));
+  ui.life.own(stay.answer(listAccounts, {}, answer => {
+    const row = answer.accounts.find(row => row.account === account);
+    if (row) one.value = row; else screen.close();
+  }));
   return { account, one };
 };
 

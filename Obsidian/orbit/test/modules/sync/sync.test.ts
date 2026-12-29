@@ -5,8 +5,8 @@ import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test, type TestContext } from "node:test";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
 import {
-  chooseDevice, syncDevice, syncHold, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
-  followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
+  chooseDevice, syncBoundary, type SyncBoundary, syncDevice, syncHold, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
+  followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, takeHeld, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../../src/contracts/sync.ts";
 import { offer, Refusal, updateSettings, type Operation } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -47,7 +47,7 @@ class Road implements Transport {
   }
   place(path: string) { return this.files.has(path) ? { at: "held-back" as const, why: this.files.get(path)! } : null; }
   enabled = false;
-  use(enabled: boolean) { this.enabled = enabled; }
+  use(...choice: Parameters<Transport["use"]>) { this.enabled = choice[0]; }
   nudge() {}
   suspended = false;
   rounds = 0;
@@ -145,6 +145,19 @@ test("a branch needs a decision once and both actions name only the head shown",
   strictEqual((await call(syncStatus, {})).ownCommits, null);
 });
 
+test("a held edit can only be replaced with the other version and a changed version stops the batch", { tags: ["access.held-actions", "access.conflict-right"] }, async t => {
+  const { road, call } = await open(t);
+  road.files.set("a.md", "rights").set("b.md", "rights").set("c.md", "rights");
+  road.versions.set("a.md", "first").set("b.md", "first").set("c.md", "first");
+  const { files } = await call(syncHeld, {});
+  deepStrictEqual(files[0]!.actions, ["take"]);
+  deepStrictEqual(await call(syncChoose, { path: "a.md", version: "first", action: "send" }), { accepted: false });
+  road.versions.set("b.md", "later");
+  const taken = await call(takeHeld, { files: files.map(({ path, version }) => ({ path, version })) });
+  deepStrictEqual(taken, { done: 1, stopped: "b.md" });
+  deepStrictEqual(road.chosen, ["take a.md"]);
+});
+
 test("what somebody keeps on this device on purpose is never called out of step, and can still be looked up", { tags: ["sync.status-op", "sync.skipped-files"] }, async t => {
   const { road, call } = await open(t);
   road.files.set("Private/Diary.md", "private").set("Archive/Old.md", "excluded").set(".hidden", "hidden");
@@ -237,6 +250,27 @@ test("sync.holds: ending one batch cannot release another, and a crash leaves it
   deepStrictEqual(out.holds, [{ ...next, for: { zh: "清理", en: "Cleanup" }, operation: "b", interrupted: true }]);
   await world.finish(after.me.call(syncRelease, next));
   await world.finish(after.still());
+  strictEqual(road.suspended, false);
+});
+
+test("a cancelled move releases only its own reservation, never a saved sync hold", { tags: ["sync.holds"] }, async t => {
+  const { orbit, road, call } = await open(t);
+  let owner: SyncBoundary | undefined;
+  const off = orbit.me.items(syncBoundary, ([item]) => { owner = item?.code; });
+  t.after(off);
+  ok(owner);
+  const finish = owner.pending("move:a");
+  const other = owner.pending("move:b");
+  strictEqual(road.suspended, true);
+  finish();
+  strictEqual(road.suspended, true);
+  other();
+  strictEqual(road.suspended, false);
+  const release = owner.pending("move:c");
+  const hold = await call(syncHold, { operation: "move:c", for: { zh: "移动", en: "Move" } });
+  release();
+  strictEqual(road.suspended, true);
+  await call(syncRelease, hold);
   strictEqual(road.suspended, false);
 });
 

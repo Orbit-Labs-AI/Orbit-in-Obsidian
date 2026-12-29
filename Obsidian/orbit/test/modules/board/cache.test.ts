@@ -4,6 +4,7 @@ import { test } from "node:test"
 import { boardModule } from "../../../src/contracts/board.ts"
 import { conclude, createDecision, getDecision } from "../../../src/contracts/decision.ts"
 import { detailModule } from "../../../src/contracts/detail.ts"
+import { registeredFiles, type FileKey } from "../../../src/contracts/document.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject, updateProject } from "../../../src/contracts/project.ts"
 import { createTask, deleteTask, tasks as taskRecords, TieSources, updateTask, type TaskKey } from "../../../src/contracts/task.ts"
@@ -11,7 +12,7 @@ import { type Module, type Orbit } from "../../../src/kernel/index.ts"
 import { BoardCache } from "../../../src/modules/board/cache.ts"
 import { modules as allModules } from "../../../src/modules/index.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
-import { module as taskMod, project as projectMod } from "../task/fixture.ts"
+import { anchor, module as taskMod, project as projectMod } from "../task/fixture.ts"
 import { boardOn } from "./stand.ts"
 
 const boardMod: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
@@ -21,7 +22,7 @@ const beside: readonly Module[] = [
 ]
 
 async function setup(Kind: typeof Alone = Alone, withDecision = false) {
-  const world = new World(17), list = withDecision ? allModules : [projectMod, taskMod, ...beside, boardMod], device = new Kind(world, list, "ada")
+  const world = new World(17), list = withDecision ? allModules : [projectMod, anchor, taskMod, ...beside, boardMod], device = new Kind(world, list, "ada")
   const orbit: Orbit = await device.open()
   if (withDecision) await world.finish(orbit.part("decision").start())
   await world.finish(orbit.part("board").start())
@@ -38,10 +39,60 @@ async function openOnce(orbit: Orbit, world: World, cache: BoardCache | undefine
   const known = board.known.value
   const source = board.source.value
   const shown = board.shown.value!
-  const counts = board.counts.value
+  const counts = board.layout.value === "today" ? undefined : board.counts.value
   const close = async () => { for (const stop of stops) stop(); end.abort(); await world.run() }
   return { board, tasks, projects, known, source, shown, counts, close }
 }
+
+test("a List tab resolves file names after Today closed without reading filter choices", async () => {
+  const { world, device, orbit, cache } = await setup()
+  try {
+    const file = "file:f5s46qfw3hot9r44" as FileKey
+    await world.finish(orbit.store.load(registeredFiles))
+    await world.finish(orbit.store.commit({ by: { person: "ada" }, via: "window", op: "document.ensure-key", do: [
+      { in: registeredFiles.id, id: file, made: true, seen: [], set: { path: "Notes/Project Spec.md", gone: false, sameAs: null } },
+    ] }))
+    await world.finish(orbit.me.call(createTask, { title: "Read the spec", files: [file] }))
+    const today = await openOnce(orbit, world, cache, { input: { view: { layout: "today" } } })
+    strictEqual(today.board.layout.value, "today")
+    await today.close()
+    const list = await openOnce(orbit, world, cache)
+    try {
+      strictEqual(list.board.layout.value, "list")
+      strictEqual(list.tasks === today.tasks, true)
+      deepStrictEqual(list.source.fields.files!.values, [{ value: file, label: "Project Spec.md" }])
+    } finally { await list.close() }
+  } finally {
+    cache.dispose()
+    await device.close()
+  }
+})
+
+test("the latest file and person labels win even before the first filter reads its choices", async () => {
+  const { world, device, orbit, cache } = await setup()
+  try {
+    const file = "file:f5s46qfw3hot9r44" as FileKey
+    await world.finish(orbit.me.call(createTask, { title: "Read the spec", files: [file] }))
+    const tab = await openOnce(orbit, world, cache)
+    try {
+      const { tasks, projects } = tab, items = tasks.items.map(item => ({ ...item, acceptor: "mei" }))
+      const known = [{ to: "person", person: "ada" }] as const
+      const source = (path: string, name: string, assignee: string) => cache.source(tasks, projects, "en", {
+        me: "ada", today: tab.board.today.value, workspace: "team",
+      }, undefined, { items, projects, known: () => known, say: words => words.en, person: () => assignee, personOf: () => name, fileOf: () => path })
+      source("Old.md", "Old name", "Old assignee")
+      const current = source("New.md", "Mei Chen", "Ada Tan")
+      deepStrictEqual([
+        current.fields.files!.values?.[0]?.label,
+        current.fields.acceptor!.values?.find(one => one.value === "mei")?.label,
+        current.fields.assignees!.values?.[0]?.label,
+      ], ["New.md", "Mei Chen", "Ada Tan"])
+    } finally { await tab.close() }
+  } finally {
+    cache.dispose()
+    await device.close()
+  }
+})
 
 test("work-34: reopening an unchanged board reuses Tasks, source, shown and counts without rebuilding", async () => {
   const { world, device, orbit, cache } = await setup()

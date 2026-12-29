@@ -1,0 +1,64 @@
+@layer orbit.parts {
+  .orbit-page:has(.orbit-thread[data-look="exchange"]) {
+    --orbit-page-width: 47em;
+  }
+
+  .orbit-page:has(.orbit-thread[data-look="exchange"]) > .orbit-page-top {
+    grid-template: "head tools" auto / minmax(0, 1fr) auto;
+  }
+
+  .orbit-page:has(.orbit-thread[data-look="exchange"]) .orbit-page-title {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-text);
+  }
+
+  .orbit-page-body:has(> .orbit-page-main > .orbit-thread[data-look="exchange"]) {
+    align-content: stretch;
+  }
+
+  .orbit-page-main > .orbit-thread[data-look="exchange"] > .orbit-thread-stream {
+    flex: 1 0 auto;
+  }
+
+  .orbit-page-main > .orbit-thread[data-look="exchange"] > .orbit-thread-stream:has(> .orbit-empty-state) {
+    display: flex;
+    flex-direction: column;
+    justify-content: end;
+  }
+
+  .orbit-chat-writing {
+    --orbit-field-min: 1lh;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 12px;
+  }
+
+  .orbit-chat-writing > .orbit-composer {
+    display: contents;
+  }
+
+  .orbit-chat-writing > .orbit-composer > .orbit-composer-foot {
+    grid-column: 2;
+    grid-row: 4;
+  }
+
+  .orbit-chat-line {
+    grid-column: 1;
+    grid-row: 4;
+    min-inline-size: 0;
+  }
+
+  .orbit-chat-line .orbit-unfolding-action {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-thread-foot .orbit-action-row > .orbit-sentence-pattern {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 2px;
+    max-inline-size: 100%;
+  }
+}

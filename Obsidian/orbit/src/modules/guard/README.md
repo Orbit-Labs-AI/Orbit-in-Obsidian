@@ -7,11 +7,11 @@ English | [简体中文](README.zh-CN.md)
 
 ## What stays here
 
-Git sync and backup check files in both directions. Folders named `private` (any case), `私有` or `私人` at any depth stay private, including `Orbit/private/`. A trailing space or dot does not make a private name public. A filename such as `Why?.md` is not private just because Windows cannot store it. You can edit it where it is valid; Git leaves it on this device and reports the filename. Git exclusions apply even to tracked files. If a file was shared before, remove the remote copy and check its history. Stopping transfers does not remove old copies.
+Git sync and backup check files in both directions. Folders named `private` (any case), `私有` or `私人` at any depth stay private, including `Orbit-Ob/private/` and the older `Orbit/private/`. A trailing space or dot does not make a private name public. A filename such as `Why?.md` is not private just because Windows cannot store it. You can edit it where it is valid; Git leaves it on this device and reports the filename. Git exclusions apply even to tracked files. If a file was shared before, remove the remote copy and check its history. Stopping transfers does not remove old copies.
 
-In “Sync and backup”, “Additional private folder” defaults to “No additional private folders” while `private`, `私有`, `私人` and Git-ignored files stay private. A maintainer can enter one name so matching folders stay private at every depth, or reset to default without pausing uploads. Sending pauses only when an existing legacy protection file cannot be read until a maintainer confirms the folder or selects none.
+In “Sync and backup”, a maintainer can choose an “Additional private folder” or confirm “No additional private folders”. The name applies at every depth. Until the team makes a choice or Orbit imports one from a verified protection list, Orbit holds back uploads and refuses shared comments. A missing or unverified choice is not the same as choosing none. If you work alone, no additional folder is required.
 
-To set the team value with `config.update`, pass `{"for":"team","set":{"guard.private-folder":""}}`. An empty string confirms none. Use a name to choose a folder or `null` to remove the override and use the imported choice, if any. Personal and device settings can add names but cannot remove protection from another layer. All names in a conflict stay private until it is resolved.
+To confirm none with `config.update`, pass `{"for":"team","set":{"guard.private-folder":""}}`. Use a name to choose a folder. Passing `null` restores the verified imported choice or, if there is none, pauses sharing again. Conflicting team choices pause sharing until resolved. All candidate folders stay private. Personal and device settings can protect more folders, but cannot decide for the team or remove protection from another layer.
 
 Obsidian Sync does not ask Orbit. Exclude private folders in Obsidian Sync itself, even if Git also backs up the vault.
 
@@ -19,7 +19,7 @@ Only verified maintainers can change team settings, protection rules, the signer
 
 ## Older builds
 
-When you switch from Team dev.23, Orbit reads the team roster, protection list, allowed signers and plugin lists once. It keeps the additional private folder from the protection list across restarts, dropping a trailing slash. No list means no additional folder. Orbit reports damaged files instead of treating them as missing.
+When you switch from the earlier Team edition, Orbit reads the team roster, protection list, allowed signers and plugin lists once. It keeps the additional private folder from the protection list across restarts, dropping a trailing slash. No list means no additional folder. Orbit reports damaged files instead of treating them as missing.
 
 ## Signed team files on Git
 
@@ -61,4 +61,4 @@ Use the [guard](../../contracts/guard.ts) module’s `transferGuard` contributio
 
 Call `going` and `coming` with the entire proposed change in each direction, even if empty. Pass the blob ID as `version` for both arrivals and removals. Mark a new destination with `created` and an outgoing return to an earlier version with `earlier`. Check Git ignores without consulting the index. Pass `ignored: null` on a refused check, a warning on stderr or unreadable rules, including nested `.gitignore` files and `.git/info/exclude`. Install the current lookup with `ignoresChanged`; replace it when rules change and detach it when Git stops. Check again on `policyChanged` and `deletionDecided`. Discard a transfer plan if `generation` changes.
 
-Supply the surviving version for each deletion and the source device when known. For `Orbit/log/`, pass `LogPieces` with the exact removed blobs and the surviving blobs already on the destination, keyed by full path. The store checks each act against intact pieces from that device. A `byOrbit` flag is not proof of compaction. Leave held paths alone; `restore` reverses their transfer. Call `delivered(direction)` only after all approved changes arrive.
+Supply the surviving version for each deletion and the source device when known. For `Orbit-Ob/log/`, pass `LogPieces` with the exact removed blobs and the surviving blobs already on the destination, keyed by full path. The store checks each act against intact pieces from that device. A `byOrbit` flag is not proof of compaction. Leave held paths alone; `restore` reverses their transfer. Call `delivered(direction)` only after all approved changes arrive.

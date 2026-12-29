@@ -1,22 +1,62 @@
-import { exportHost, exportMemory, exportModule, noNotes, rememberExport } from "../../contracts/export.ts";
+import { getBlock } from "../../contracts/component.ts";
+import { parse } from "../../shared/markdown/parser.ts";
+import { fromNote } from "./note.ts";
+import { protectExports } from "./prepare-word.ts";
+import { fields } from "../../contracts/editor.ts";
+import { exportHost, exportMemory, exportModule, exportNotes, type ExportNotes, noNotes, rememberExport } from "../../contracts/export.ts";
 import { implement, Refusal, type Json } from "../../kernel/index.ts";
 import type { ExportHostAdapter } from "../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
+import { outgo } from "../../shared/outgoing.ts";
+import { join, slugs, travel } from "../../shared/travel.ts";
 import { screens } from "../../ui/host.ts";
 import { toast } from "../../ui/index.ts";
 import { followChoices } from "./choices.ts";
+import { markdownFor } from "./markdown/copy.ts";
+import type { ShowMarkdown } from "./markdown/look.ts";
 import { ExportModule } from "./module.ts";
 
 const words = { offered: ["有笔记可以导出", "Something is ready to be exported"], show: ["打开", "Open"] } as const;
 
 export default implement(exportModule, async context => {
   const host = context.use(exportHost), ui = context.use(screens), me = ui.stay(context.signal), row = "last";
-  const { adapter, word } = await host.open() as { readonly adapter: ExportHostAdapter; readonly word: WordHostAdapter };
-  const module = new ExportModule(adapter, word, ui, {
+  const { adapter: raw, word } = await host.open() as { readonly adapter: ExportHostAdapter; readonly word: WordHostAdapter };
+  const adapter = protectExports(context, me, raw);
+  const markdown = markdownFor(context, {
+    ...adapter,
+    language: () => ui.host.language.peek(),
+    getBlock,
+    stay: me,
+    picked: () => ui.notes?.picked?.() ?? null,
+    ...word.drawDiagram ? { drawDiagram: word.drawDiagram } : {},
+  }, { outgo, travel, slugs, join });
+  const show: ShowMarkdown = (parent, life, text, note) => {
+    try {
+      return context.use(fields)(life).show(parent, { text, shape: "long", ...note ? { note } : {} });
+    } catch {
+      const pre = parent.ownerDocument.createElement("pre");
+      pre.className = "orbit orbit-export-source";
+      pre.textContent = text;
+      parent.replaceChildren(pre);
+      return {
+        async update(next) { pre.textContent = next; },
+        unload() { pre.remove(); },
+      };
+    }
+  };
+  let prepare: readonly ExportNotes[] = [];
+  context.defer(context.items(exportNotes, items => { prepare = items.flatMap(item => item.code ?? []); }));
+  const module = new ExportModule({ ...adapter, async readNoteMarkdown(note) {
+    return prepare.reduce((text, draw) => draw(note.path, text), await adapter.readNoteMarkdown(note));
+  } }, word, ui, {
     read: () => (context.get(exportMemory, row)?.options ?? null) as Record<string, unknown> | null,
     write: async options => {
       try { await me.call(rememberExport, { options: options as unknown as Json }); } catch (error) { ui.host.report(error, ui.here); }
     },
+  }, { bundle: markdown.bundle, ...markdown.place ? { place: markdown.place } : {}, show }, async ({ file, at }) => {
+    const { out } = await me.call(getBlock, { file, at });
+    if (!out.markdown) return null;
+    return (await fromNote(parse(out.markdown))).doc.blocks;
   }, () => context.work.hold("export"));
   context.defer(() => { module.stop(); host.runs(undefined); });
   let loaded = false, loading: Promise<void> | null = null;
@@ -37,6 +77,7 @@ export default implement(exportModule, async context => {
   host.runs(module);
   return {
     operations: {
+      ...markdown.operations,
       async openExport({ path, paths, format, quick }, { by }) {
         const chosen = paths ?? (path === undefined || path === null ? [] : [path]), files = module.notesIn(chosen);
         if (!files.length) throw new Refusal("no-notes", noNotes);

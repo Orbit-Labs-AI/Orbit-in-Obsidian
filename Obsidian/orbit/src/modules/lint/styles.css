@@ -1,88 +1,10 @@
 @layer orbit.parts {
-  .orbit-lint-mark {
-    text-decoration-line: underline;
-    text-decoration-style: dotted;
-    text-decoration-thickness: 1.5px;
-    text-underline-offset: 2px;
-    text-decoration-color: var(--orbit-warn);
-    cursor: pointer;
+  .orbit-note-mark.orbit-lint-mark {
+    background: color-mix(in srgb, var(--orbit-warn) 12%, transparent);
+    text-decoration: underline dotted var(--orbit-warn) 1.5px;
   }
 
-  .orbit-lint-popover {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    max-inline-size: min(360px, calc(100vw - 32px));
-  }
-
-  .orbit-lint-popover-says {
-    margin: 0;
-    font-size: var(--orbit-text, 14px);
-    line-height: 1.45;
-  }
-
-  .orbit-lint-popover-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .orbit-lint-choose {
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    inline-size: min(400px, calc(100vw - 32px));
-    max-block-size: 70vh;
-    overflow-y: auto;
-  }
-
-  .orbit-lint-choose-rules,
-  .orbit-lint-aside-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-
-  .orbit-lint-rule-row,
-  .orbit-lint-aside-row {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-  }
-
-  .orbit-lint-rule-copy {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-inline-size: 0;
-  }
-
-  .orbit-lint-rule-name {
-    font-size: var(--orbit-text, 14px);
-    font-weight: 500;
-  }
-
-  .orbit-lint-rule-why {
-    font-size: var(--orbit-small, 12.5px);
-    color: var(--text-muted);
-  }
-
-  .orbit-lint-aside-section {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding-block-start: 8px;
-  }
-
-  .orbit-lint-aside-head {
-    font-size: var(--orbit-small, 12.5px);
-    font-weight: 600;
-    color: var(--text-muted);
-  }
-
-  .orbit-lint-aside-words {
-    font-size: var(--orbit-small, 12.5px);
-    word-break: break-word;
+  .orbit-note-mark.orbit-lint-mark:hover {
+    background: color-mix(in srgb, var(--orbit-warn) 22%, transparent);
   }
 }

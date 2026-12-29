@@ -12,6 +12,8 @@ When an installed legacy Orbit plugin is enabled, the unified package stays asle
 
 The [store](src/kernel/store/README.md) keeps private work separate. The [file register](src/modules/document/README.md) checks the path before assigning a key.
 
+The [kernel](src/kernel/README.md) checks each agent plan you approve separately. One click in the window can confirm up to 50 plans. A changed plan needs a new review and does not block the others.
+
 ## Older builds
 
 A confirmed import reads old records without changing the source. In a team, only a maintainer may start it. The [reader contract](src/contracts/old-records.ts) lets each module contribute to `oldKinds` and write only its own collection. The [task reader](src/modules/task/old/import.ts) joins pages, task logs and whole-note permissions. A checkbox stays in its note unless a task references it.
@@ -22,9 +24,15 @@ The [importer](src/modules/transfer/records/index.ts) resumes from the log. Late
 
 When you work alone, start a discussion on a note in a folder named `Private`, `私有` or `私人` at any depth. The comment, its replies and changes to its resolved state stay in the private log. Drafts stay on this device. If Orbit cannot tell who can see the note, it does not post.
 
-In a team workspace, Orbit also checks the team’s private folder setting. Private discussions stay on this device.
+In a team workspace, Orbit also checks the team’s private folder setting. Private discussions stay on this device. If Orbit cannot tell whether a note is shared, it names the note when possible and explains which rules apply: a private folder or a Git ignore rule keeps it private. Nothing is sent.
+
+Only the comment window can keep or release a selection. Closing an empty comment releases it. If you have started writing, the passages stay with your draft on this device after a restart. Agents cannot use your selection. They can still cite passages they have read and act on comments within their existing rights. Delete moves a discussion to the trash without asking again. Undo brings back the whole thread.
 
 Moving a note never publishes its private discussions or takes back words already shared. When a note becomes private or is deleted, you can still delete or restore earlier shared comments and discussions if you had that right. This records only the original keys, never the private path, title or text. You cannot reply to or resolve those discussions. A private discussion stays read-only when the note becomes shared. Start a new discussion to use the note’s current sharing rule.
+
+## Team chats with AlphainO
+
+Choose **New team chat** to share a new text conversation under your name. Only your own local AlphainO answers; teammates can read but not continue your chat. Private conversations, personal instructions, drafts and files are not copied. See [What the others see of you](../../docs/guide/join.md#what-the-others-see-of-you).
 
 ## Words you have not sent
 
@@ -43,6 +51,12 @@ Use “New decision” to record the question. The dialog stays open. Add option
 “Decide again” puts dependent tasks back on hold. The previous reason appears in the field when you choose. Edit it or clear it to save the new answer without a reason. A decision can follow or replace an earlier one. Use “Open decisions” to search the list or restore an item from its archive or trash.
 
 Agents can prepare a question with `decision.create` and `decision.update` and read it with `decision.get` and `decision.list`. An agent must ask the person to reopen a settled decision before editing it. Only a person's press can call `decision.conclude` with the wording returned by [the decision contract](src/contracts/decision.ts). If `decision.conclude` omits the reason, none is recorded. A task names the decision in its prerequisites. The [task contract](src/contracts/task.ts) supplies the same answer to the task and the board through `task.ties`.
+
+## Reports and task history
+
+Before you Accept, read the report beside the button. After Send back, the reason appears in the same place. Read all opens that entry in History, where you can also scroll through earlier edits and use Take this value to restore a single field.
+
+For an agent, `task.get` returns the current report or reason in `said`. If there are no visible words it returns `null`. A shortened report marks the answer `partial`; use `detail.list-changes` to read the full entry.
 
 ## Team votes
 
@@ -66,6 +80,25 @@ Agents create without a repeat and ask before setting or ending one. Call `task.
 
 Submit a note with `review.submit` (by an agent or via command/menu). A single hairline row appears at the top of the note with no box, showing whether the note needs review, was sent back with a reason, was revised, is approved, or was edited after sign-off. Reviews attach to the note's lasting key from [the document contract](src/contracts/document.ts), so renames and name swaps keep each page's review while copies start fresh. Only a person's press can call `review.approve`, `review.send-back` or `review.reopen` in [the review contract](src/contracts/review.ts). Signing off stores the note snapshot so edits—even outside Obsidian and without Git—flag as changed since sign-off and open the comparison door.
 
+## Statistics
+
+Open **Statistics** and choose a number below the chart to follow it over the last 7, 30, 90 or 365 days. Use the info button to see what counts. Select a day to see its figures; select it again or press Escape to return to the period. Open the summary below the chart for daily details. Under **More**, choose **Copy as CSV** or “All numbers”. The latter opens the full grid, where “Customize” lets you rearrange or hide items.
+
+“All numbers” includes writing sources, active folders and keywords. Select a folder bar to show it in the file list. Under “Customize”, add active hours, related folders or the activity score. Hours and keywords cover this device only. The score shows participation, with the daily limits and points beside it.
+
+The page and agents use [`metrics.list`](src/contracts/metrics.ts). For a weekly comparison, ask for `days: 7` and the metrics `metrics.words` and `task.done`. The preceding week appears only when it is covered. A blank cell or `null` means no measurement. Pass on `coverage.says` with the result. A note edited on several days counts once for the period. The team total excludes private records.
+
+In a team, choose “Everyone” in the period sentence to switch to “Me”. Only a maintainer can allow member comparisons in team settings. When allowed, you can select a name or add the member comparison under “Customize”. The team activity score averages each person’s score from their first recorded day. Your active hours stay on your device. Turning off “My writing counts for the team” keeps future writing counts private.
+## Note properties
+
+In the command palette, choose “Tidy the properties of this note”. Orbit changes old names such as `created` to `added` without changing the date. If a property occurs twice, Orbit leaves the note unchanged and offers to open it at the duplicate line.
+
+To preview a folder or the whole vault, open Orbit’s settings and choose “Tidy the properties of notes…” under “Maintenance”. Under “Advanced” you can select a folder and see earlier runs. Orbit preselects only tags already described elsewhere and unused in note text, queries or Bases. Custom properties stay unless you select them. Only team maintainers can tidy a batch in a shared workspace. Orbit skips excluded folders, the archive and templates.
+
+“Stop” pauses a run. When you reopen the window, choose “Go on” or “Undo”. If the app quits unexpectedly, Orbit tries once to finish the run on restart. The command “Undo property tidying…” opens the history on this device. Orbit keeps up to 50 runs, including those taken over from Personal. It leaves a note alone if it has since changed or been tidied again.
+
+Under “Files”, choose the properties Orbit maintains. In a solo workspace, Orbit updates the date only on notes with properties and never adds people. In a team, Orbit records the author and date after a lasting edit to the body. Returning to the original text takes back only what Orbit wrote. You can also select authors and reviewers in the note. Transferring ownership changes who can hand the note on, so Orbit asks before you give it to someone else.
+
 ## Interface language
 
 Open Settings, then Orbit in Obsidian and General. Select the underlined language in the first sentence. Orbit follows Obsidian unless you choose Simplified Chinese or English. The choice is yours, not the team's. Open views, menus and dialogs change at once, without closing drafts. Notes are never translated. Exports use the language of the note.
@@ -73,6 +106,10 @@ Open Settings, then Orbit in Obsidian and General. Select the underlined languag
 ## Getting around
 
 Press the page title for the places in Orbit and its settings. The current page has a check mark. A press changes the page in the same tab, and Obsidian's Back brings back what stood there, with its filter and layout. A pinned tab stays: the place opens in a new one. With Cmd (Ctrl on Windows and Linux) or the middle button Obsidian decides where it opens. A phone or a tablet has no status bar; there the title and the commands lead to the same places. On list pages, “More” holds search and the view switch when it does not fit. *Orbit* in the status bar opens a menu of the same places from anywhere, also where Obsidian hides the ribbon. A command or a ribbon sign brings forward the page that is open in this window, else the one used last, else it opens a tab. It never replaces a note.
+
+## Local search by meaning
+
+On computers with `llama-embedding`, [Model and accounts](../../docs/guide/models.md) offers Google’s EmbeddingGemma 2 for text. Review the licence and space before downloading. Searches and permitted passages stay on the computer. Search by words needs no download.
 
 ## Send a request from a computer
 
@@ -100,19 +137,19 @@ node Obsidian/orbit/test/e2e/lifecycle.mjs
 npm run test:apps
 ```
 
-`npm run check:craft` looks at how the sources are built: files and exports that neither the product nor a test reaches, the same twelve lines in two places, files that load each other in a circle, files over 700 lines, a subscription, timer, listener or process whose end is thrown away, `any`, casts through `unknown` and `@ts-` comments, and state at the top of a file. What stands today is listed for each file in [`scripts/craft.json`](scripts/craft.json), and that list only gets shorter: more is an error that names the place and the way out. `npm run check:craft -- --renew` writes a shorter list; the landing does that, so leave the file out of your own commits. A long file that is one thing gets its reason in `scripts/craft-reasons.json`, for example `{ "src/shared/table.ts": "one generated table" }`. `npm run check:craft -- --show copies` prints every place of one rule, and `--show waiting` what only tests reach: code that waits for its caller or has lost it.
+`npm run check:craft` looks at how the sources are built: files and exports that neither the product nor a test reaches, the same twelve lines in two places, files that load each other in a circle, files over 700 lines, a subscription, timer, listener or process whose end is thrown away, `any`, casts through `unknown` and `@ts-` comments, and state at the top of a file. What stands today is listed for each file in [`scripts/craft.json`](scripts/craft.json), and that list only gets shorter: more is an error that names the place and the way out. `npm run check:craft -- --renew` updates the list when it shrinks. Leave this file out of your commits. A long file that is one thing gets its reason in `scripts/craft-reasons.json`, for example `{ "src/shared/table.ts": "one generated table" }`. `npm run check:craft -- --show copies` prints every place of one rule, and `--show waiting` what only tests reach: code that waits for its caller or has lost it.
 
-`npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) enforces a single 4,960,000-byte budget for `main.js`, the other files’ individual budgets and a 5,000,000-byte sync limit per file, and `npm run check:budgets` also verifies [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) against the bundled dependencies and approved licenses. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
+`npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) refuses any other output file, and `npm run check:budgets` also prints the size of each part and verifies [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) against the bundled dependencies and approved licenses. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
 
 Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`. Each file has a process of its own, and all of them finish before the report, which names every red case with its file and line. A case has 60 seconds (`--limit`). One that only ran out of time is asked again alone: if it is good then, it is listed as slow and is not red. A case that hangs again or blocks its process is red under its own name, and the other cases of its file are asked without it. A file that never ends says what it still holds open. `test:changed` follows imports (including types and dynamic imports) and uses Node to resolve relative CommonJS `require()` (`createRequire(importer).resolve`) and local `new URL(..., import.meta.url)` file or directory references (`URL` and `fileURLToPath`) through helpers in this package and its siblings. Deleted files and folders still match whoever named them, and a changed `.snapshot` selects its owning test alongside any directory reader. Refer to fixtures with `new URL("./note.md", import.meta.url)`; when in doubt it selects the next enclosing suite and names every changed file without a known reader.
 
 To divide the tests, `npm test -- --share 2/4 --times last/round.json --out results` runs the second of four parts of equal length, measured by the durations of an earlier round, and keeps the result in `results/round.json`. `--join`, once for each part, makes one round of them: it refuses parts of different commits and names each file that no part has judged. With `--on '<command>'`, once for each machine, the runner hands the parts out by itself, and what one machine leaves open goes to another one. `--at-once` sets how many files run side by side.
 
-The last two commands need Obsidian Desktop. The [isolated harness](../orbit-collab-core/docs/testing.md) checks imports and looks for leftover nodes, listeners and globals after reloads in `lifecycle.mjs`. Run `npm run test:apps` to build Orbit once and run every `test/**/*.app.check.ts` in a fresh profile and synthetic vault. The walkthrough in `test/e2e/person.app.check.ts` goes first when present. The rest run two at a time. To change the limit and keep the results, use `npm run test:apps -- --at-once 1 --json results/apps.json`. The report links to log excerpts and failure screenshots under its own folder. Outside a Git checkout, set `ORBIT_COMMIT` to the full commit ID.
+`lifecycle.mjs` and `npm run test:apps` require Obsidian Desktop. The [isolated harness](../orbit-collab-core/docs/testing.md) checks imports and looks for leftover nodes, listeners and globals after reloads in `lifecycle.mjs`. Run `npm run test:apps` to build Orbit once and run every `test/**/*.app.check.ts` in a fresh profile and synthetic vault. The walkthrough in `test/e2e/person.app.check.ts` goes first when present. The rest run two at a time. To change the limit and keep the results, use `npm run test:apps -- --at-once 1 --json results/apps.json`. The report links to log excerpts and failure screenshots under its own folder. Outside a Git checkout, set `ORBIT_COMMIT` to the full commit ID.
 
-For a packaged build, use `node Obsidian/orbit/scripts/package-app.ts PACKAGE --previous BEFORE --commit SHA --base PREVIOUS_SHA --out NEW_FOLDER` from the repository root. Point both directories at the unpacked plugin, not a vault. The two Macs need Obsidian and `gate` on the path. The phone and tablet checks use Obsidian mobile mode, not a physical iPhone or iPad. Android emulation is deferred. The package includes the six two-host journeys in `--set all`. Use `node Obsidian/orbit/test/kit/two-host/run.ts --adapter orbit --package PACKAGE --set full` separately for the additional day-of-work stress case. The runner checks the supplied bytes, prioritizes changed app checks and writes `round.md` and `round.json`. An unavailable host is not a pass. The report separates elapsed time from time spent running checks.
+For a packaged build, use `node Obsidian/orbit/scripts/package-app.ts PACKAGE --previous BEFORE --commit SHA --base PREVIOUS_SHA --out NEW_FOLDER` from the repository root. Point both directories at the unpacked plugin, not a vault. The two Macs need Obsidian and `gate` on the path. The phone and tablet checks use Obsidian mobile mode, not a physical iPhone or iPad. Android emulation is deferred. The package check runs the two-host scenarios in `--set all`. Use `node Obsidian/orbit/test/kit/two-host/run.ts --adapter orbit --package PACKAGE --set full` separately for the additional day-of-work stress case. The runner checks the supplied bytes, prioritizes changed app checks and writes `round.md` and `round.json`. An unavailable host is not a pass. The report separates elapsed time from time spent running checks.
 
-`node Obsidian/orbit/test/modules/export/settings.app.check.ts` checks the two settings of the export in Obsidian, in English and Chinese: they start at Orbit’s defaults while the dialog reads its last options from `orbit-pdf`, and a change counts at once for “Export to PDF”. `node Obsidian/orbit/test/modules/export/dialog.app.check.ts` exports by real clicks: a PDF with chosen paper and pages, a Word document, each note of a folder, and Word on a phone.
+`node Obsidian/orbit/test/modules/export/settings.app.check.ts` checks export settings in Obsidian, in English and Chinese: they start at Orbit’s defaults while the dialog reads its last options from `orbit-pdf`, and a change counts at once for “Export to PDF”. `node Obsidian/orbit/test/modules/export/dialog.app.check.ts` exports by real clicks: a PDF with chosen paper and pages, a Word document, each note of a folder, and Word on a phone.
 
 A check that fails runs once more on its own at the end. A passing retry is `moody` and does not block the run (exit 0). Two failures mean `failed` (exit 1). A missing, interrupted or silent check leaves the run `broken` (exit 2) unless another check failed twice. To add a check, print its result and exit nonzero on failure. For multiple parts, declare a literal array such as `export const appParts = ["desk", "phone"]` and read the selected name from `process.argv[2]`. Save screenshots under `process.env.ORBIT_APP_PICTURES`.
 
@@ -120,11 +157,13 @@ A check that fails runs once more on its own at the end. A passing retry is `moo
 
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` walks through comments on selected words in Obsidian: several passages, one added later, one chosen again, Reading view and a restart. Add `--recovery` to check that a formula never becomes a single digit, a second pane starts without the first pane’s selection, an unsent draft can be edited and attached to a new passage, and a private note offers no change of passage. With `ORBIT_SHOTS=<folder>` it takes pictures in both looks at 1100 and 360 px.
 
-`node Obsidian/orbit/test/modules/editor/reading-marks.app.check.ts` checks the marks that modules set in Reading view: 51 kinds of text with the words that are meant, notes embedded in others, changes from elsewhere without one frame that lacks a mark, links, boxes and copying, a passage far below, and how long the window stands still in a note of 1 MB and a list of 100 kB. At phone width it checks that badges fit on the line and that a block has a dotted outline when its exact words are uncertain. `node Obsidian/orbit/test/modules/comment/reading.app.check.ts` does the same as a person with real comments, a rename and a restart, and takes pictures in light and dark.
+`node Obsidian/orbit/test/modules/editor/reading-marks.app.check.ts` checks the marks that modules set in Reading view: whether marks stay on the intended words across text formats, notes embedded in others, changes from elsewhere without one frame that lacks a mark, links, boxes and copying, a passage far below, and how long the window stands still in a note of 1 MB and a list of 100 kB. At phone width it checks that badges fit on the line and that a block has a dotted outline when its exact words are uncertain. `node Obsidian/orbit/test/modules/comment/reading.app.check.ts` does the same as a person with real comments, a rename and a restart, and takes pictures in light and dark.
 
 ## Sync and backup
 
 [Git sync](src/platform/desktop/git-carrier/README.md) uses private Git refs. A clean working branch follows the shared commit once incoming files have landed. [Sync protection](src/modules/guard/README.md) explains private folders, team setup, deletion reviews, excluded notes and how to restore a local version.
+
+When both devices edit the same passage, open **Sync** and choose “Review 1 conflict” to [compare the versions](../../docs/guide/two-versions.md).
 
 ## Task comments
 
@@ -134,7 +173,7 @@ The [comment module](src/contracts/comment.ts) contributes `comments` to [the it
 
 ## Measuring the installed plugin
 
-From the repository root, `npm run --silent measure` writes JSON. It compares the ten Team plugins at `2d147f669`, the current [production build](scripts/build.ts) and no community plugins. It counts uncompressed files installed, including manifests, and physical JS, TS and CSS lines in product source, including modules not yet enabled. It excludes tests, tooling and generated bundle copies. Fetch the old commit first if your clone lacks it. An extracted copy of its `Obsidian` folder also works with `--legacy <folder>`; the command checks the installed files by digest.
+From the repository root, `npm run --silent measure` writes JSON. It compares the [Team edition baseline](scripts/measure/size.ts), the current [production build](scripts/build.ts) and Obsidian without community plugins. It counts uncompressed files installed, including manifests, and physical JS, TS and CSS lines in product source, including modules not yet enabled. It excludes tests, tooling and generated bundle copies. If your clone lacks the baseline commit, fetch the revision pinned in the measurement script. An extracted copy of its `Obsidian` folder also works with `--legacy <folder>`; the command checks the installed files by digest.
 
 App modes need a quiet Mac, Clang, Git and Obsidian Desktop. They use the [isolated harness](../orbit-collab-core/docs/testing.md) with fresh profiles, a local Git remote and the same 1,000 synthetic notes. No path to an existing vault is accepted. For the following commands use `npm run --silent measure --` followed by:
 
@@ -148,6 +187,8 @@ Each first start sees the same notes without tasks. In `exercise`, `board` and `
 Collect three rounds of separate idle receipts, in legacy, candidate, bare order. `--mode combine file1.json file2.json …` checks that the runs belong together, then reports the range and median. Use the closed bare receipt for the open-board comparison too. In JSON, `overBare` checks each candidate run against its own round’s baseline, `absolute` checks a raw value and `worst` is the largest of those differences or values. `--check` exits unsuccessfully if a measured limit fails or there are too few observations for a verdict. The normal production build still enforces its individual file limits.
 
 Use a machine reservation for each measurement. If another job interferes, the command stops with a failure status and writes the clean observations so far plus `rejected` in JSON. The contaminated observation is never included. A missing sample is not zero. Compare medians and ranges only for the same mode, duration, machine and input digest. A smaller build or a faster launch can reflect missing work.
+[Project bindings](../../docs/guide/projects.md) require shared folders. In a team, only maintainers can change the repositories. Agents need confirmation, and unresolved destinations cannot be used for publishing.
+
 [GitHub in a project](src/modules/forge/README.md) explains how to read issues and pull requests, use a device copy and connect an item to a task.
 
 ## Where code goes
@@ -215,13 +256,13 @@ node Obsidian/orbit/server/telemetry/pulse.ts serve
 
 The first two commands are needed once: they make the store and a pass phrase for the maintainer's page, which is shown only once. `build` announces a release before it goes out, and `serve` receives. Without a command the program lists all of them.
 
-`npm test -- telemetry` runs its tests. Three heavier checks run by name with `node --test`: [`disk.load.check.ts`](test/server/telemetry/disk.load.check.ts) tears out, exchanges and fills a disk image, [`flood.load.check.ts`](test/server/telemetry/flood.load.check.ts) floods the server, and [`day.load.check.ts`](test/server/telemetry/day.load.check.ts) adds up the fullest days.
+`npm test -- telemetry` runs its tests. Run the heavier checks by name with `node --test`: [`disk.load.check.ts`](test/server/telemetry/disk.load.check.ts) tears out, exchanges and fills a disk image, [`flood.load.check.ts`](test/server/telemetry/flood.load.check.ts) floods the server, and [`day.load.check.ts`](test/server/telemetry/day.load.check.ts) adds up the fullest days.
 
 ## Third-party notices
 
 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) is generated by `npm run notices` ([scripts/notices.ts](scripts/notices.ts)) from the esbuild metafiles of `main.js` and embedded workers in `src/workers/` plus the static data entries in [scripts/notices/static.json](scripts/notices/static.json), using the shared license allowlist in [scripts/licenses.ts](scripts/licenses.ts). `npm run check:notices` and `npm run check:budgets` fail when notices drift or a bundled package lacks an approved license.
 
-Bundled linguistic tables in `src/shared/match/` carry zero npm dependencies and include data from two upstream sources, with full verbatim license texts in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt):
+Bundled linguistic tables in `src/shared/match/` require no npm dependencies. The sources are listed below, with full license texts in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt):
 
-- `src/shared/match/pinyin-data.ts`: 8,105 characters (kTGH) and Mandarin readings (kTGHZ2013 and kXHC1983) from Unicode 18.0.0 Unihan (<https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip>), licensed under `Unicode-3.0`.
-- `src/shared/match/t2s-data.ts`: 2,974 Traditional-to-Simplified pairs from `opencc-js` 1.4.2 TSCharacters (derived from `opencc-data`, <https://github.com/nk2028/opencc-data>), licensed under `Apache-2.0`.
+- `src/shared/match/pinyin-data.ts`: characters in the General Standard Chinese Characters Table (kTGH) and their Mandarin readings (kTGHZ2013 and kXHC1983) from Unicode 18.0.0 Unihan (<https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip>), licensed under `Unicode-3.0`.
+- `src/shared/match/t2s-data.ts`: Traditional-to-Simplified mappings from `opencc-js` 1.4.2 TSCharacters (derived from `opencc-data`, <https://github.com/nk2028/opencc-data>), licensed under `Apache-2.0`.

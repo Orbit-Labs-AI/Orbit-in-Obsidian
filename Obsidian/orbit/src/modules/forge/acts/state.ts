@@ -1,16 +1,10 @@
-import { mergePull, react, resolveThread, updateItem, type Account } from "../../../contracts/forge-act.ts";
-import { repository } from "../../../contracts/project.ts";
-import { Refusal, type Json, type Of, type Reach } from "../../../kernel/index.ts";
-import { object } from "../facts.ts";
-import { answered, once, refuse, type Act, type Line } from "../once.ts";
-import { positiveInt, sameLogin, scanPages, type AfterAct, type LineOf } from "./words.ts";
+import { mergePull, react, resolveThread, updateItem } from "../../../contracts/forge-act.ts";
+import { Refusal, type Of } from "../../../kernel/index.ts";
+import { fields, isObj, object, positiveInt, sameLogin, textOf } from "../facts.ts";
+import { answered, refuse, type Act, type Line } from "../once.ts";
+import { checkRepo, itemPath, pullRefs, scanPages, withRefresh, type AfterAct, type LineOf } from "./words.ts";
 
 type RecordOf = Record<string, unknown>;
-
-const checkRepo = (repo: string): string => {
-  if (!repository(repo)) throw refuse("refused");
-  return repo;
-};
 
 const loginValid = (value: string): boolean => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(value);
 
@@ -22,10 +16,10 @@ const asReplyData = <T>(reply: Awaited<ReturnType<Line["get"]>>, uncertain: bool
 };
 
 const arrayOf = (value: unknown): RecordOf[] =>
-  Array.isArray(value) ? value.filter((item): item is RecordOf => typeof item === "object" && item !== null && !Array.isArray(item)) : [];
+  Array.isArray(value) ? value.filter(isObj) : [];
 
 const loginsOf = (value: unknown): string[] =>
-  arrayOf(value).map(row => typeof row.login === "string" ? row.login : "").filter(Boolean);
+  arrayOf(value).map(row => textOf(row.login)).filter(Boolean);
 
 const labelsOf = (value: unknown): string[] =>
   Array.isArray(value)
@@ -34,13 +28,11 @@ const labelsOf = (value: unknown): string[] =>
 
 export const mergeAct: Act<Of<typeof mergePull.input>, Of<typeof mergePull.output>, { readonly head: string; readonly base: string }> = {
   async look(input, line, before, turn) {
-    const repo = checkRepo(input.repository);
-    const pull = object(asReplyData(await line.get(`/repos/${repo}/pulls/${input.number}`, turn.signal), before !== null));
-    const head = pull.head && typeof pull.head === "object" ? String((pull.head as RecordOf).sha ?? "") : "";
-    const base = pull.base && typeof pull.base === "object" ? String((pull.base as RecordOf).ref ?? "") : "";
+    const pull = object(asReplyData(await line.get(itemPath(input, "pulls"), turn.signal), before !== null));
+    const { head, base } = pullRefs(pull);
     const merged = pull.merged === true || !!pull.merged_at;
     if (merged) {
-      const mergedBy = pull.merged_by && typeof pull.merged_by === "object" ? String((pull.merged_by as RecordOf).login ?? "") : "";
+      const mergedBy = String(fields(pull.merged_by).login ?? "");
       if (before !== null && head === input.seen.head && (!mergedBy || sameLogin(mergedBy, input.account.login))) {
         const commit = typeof pull.merge_commit_sha === "string" && pull.merge_commit_sha ? pull.merge_commit_sha : head;
         return { done: { commit } };
@@ -56,12 +48,11 @@ export const mergeAct: Act<Of<typeof mergePull.input>, Of<typeof mergePull.outpu
     return { go: { head: input.seen.head, base: input.seen.base } };
   },
   async send(input, line, _mark, turn) {
-    const repo = checkRepo(input.repository);
-    const reply = await line.send("PUT", `/repos/${repo}/pulls/${input.number}/merge`, {
+    const reply = await line.send("PUT", itemPath(input, "pulls") + "/merge", {
       sha: input.seen.head, merge_method: input.method,
     }, turn.signal);
     if (reply.is !== "done") return reply;
-    const data = reply.data && typeof reply.data === "object" ? reply.data as RecordOf : {};
+    const data = fields(reply.data);
     if (data.merged === true && typeof data.sha === "string" && data.sha) return { is: "done", data: { commit: data.sha } };
     return { is: "unsure" };
   },
@@ -78,13 +69,20 @@ export const updateAct: Act<Of<typeof updateItem.input>, Of<typeof updateItem.ou
   async look(input, line, before, turn) {
     const repo = checkRepo(input.repository);
     const item = object(asReplyData(await line.get(`/repos/${repo}/issues/${input.number}`, turn.signal), before !== null));
-    const currentTitle = typeof item.title === "string" ? item.title : "";
+    const currentTitle = textOf(item.title);
     if (currentTitle !== input.title) throw refuse("changed", { now: { title: currentTitle } });
     const isPull = item.pull_request !== undefined;
-    const pullInfo = isPull && item.pull_request && typeof item.pull_request === "object" ? item.pull_request as RecordOf : null;
-    const merged = !!pullInfo?.merged_at;
+    const merged = !!fields(item.pull_request).merged_at;
     const change = input.change;
     const already = before === null;
+    const openPull = async () => {
+      if (!isPull) throw new Refusal("only-pull", updateItem.refuses["only-pull"]);
+      const pull = object(asReplyData(await line.get(`/repos/${repo}/pulls/${input.number}`, turn.signal), before !== null));
+      if (pull.merged === true || pull.merged_at || pull.state !== "open") {
+        throw refuse("changed", { now: { state: pull.merged || pull.merged_at ? "merged" : String(pull.state ?? "closed") } });
+      }
+      return pull;
+    };
 
     if ("state" in change) {
       if (merged) throw refuse("changed", { now: { state: "merged" } });
@@ -93,13 +91,9 @@ export const updateAct: Act<Of<typeof updateItem.input>, Of<typeof updateItem.ou
     }
     if ("ready" in change) {
       if (!change.ready) throw refuse("refused");
-      if (!isPull) throw new Refusal("only-pull", updateItem.refuses["only-pull"]);
-      const pull = object(asReplyData(await line.get(`/repos/${repo}/pulls/${input.number}`, turn.signal), before !== null));
-      if (pull.merged === true || pull.merged_at || pull.state !== "open") {
-        throw refuse("changed", { now: { state: pull.merged || pull.merged_at ? "merged" : String(pull.state ?? "closed") } });
-      }
+      const pull = await openPull();
       if (!pull.draft) return { done: { already } };
-      const node = typeof item.node_id === "string" ? item.node_id : typeof pull.node_id === "string" ? pull.node_id : "";
+      const node = typeof item.node_id === "string" ? item.node_id : textOf(pull.node_id);
       if (!node) throw refuse("refused");
       return { go: { kind: "ready", node } };
     }
@@ -107,7 +101,7 @@ export const updateAct: Act<Of<typeof updateItem.input>, Of<typeof updateItem.ou
       const target = change.label.trim();
       if (!target) throw refuse("refused");
       const current = labelsOf(item.labels);
-      const matched = current.find(name => name.toLowerCase() === target.toLowerCase());
+      const matched = current.find(name => sameLogin(name, target));
       if (Boolean(matched) === change.on) return { done: { already } };
       if (!change.on) return { go: { kind: "label", label: matched! } };
       const labelReply = await line.get(`/repos/${repo}/labels/${encodeURIComponent(target)}`, turn.signal);
@@ -120,11 +114,7 @@ export const updateAct: Act<Of<typeof updateItem.input>, Of<typeof updateItem.ou
       if (assigned === change.mine) return { done: { already } };
       return { go: { kind: "mine" } };
     }
-    if (!isPull) throw new Refusal("only-pull", updateItem.refuses["only-pull"]);
-    const pull = object(asReplyData(await line.get(`/repos/${repo}/pulls/${input.number}`, turn.signal), before !== null));
-    if (pull.merged === true || pull.merged_at || pull.state !== "open") {
-      throw refuse("changed", { now: { state: pull.merged || pull.merged_at ? "merged" : String(pull.state ?? "closed") } });
-    }
+    const pull = await openPull();
     const wanted: string[] = [], seen = new Set<string>();
     for (const raw of change.reviewers) {
       const clean = raw.trim().replace(/^@/, "");
@@ -146,10 +136,10 @@ export const updateAct: Act<Of<typeof updateItem.input>, Of<typeof updateItem.ou
     return { go: { kind: "reviewers", missing } };
   },
   async send(input, line, mark, turn) {
-    const repo = checkRepo(input.repository);
+    const issue = itemPath(input, "issues");
     let reply;
     if (mark.kind === "state" && "state" in input.change) {
-      reply = await line.send("PATCH", `/repos/${repo}/issues/${input.number}`, { state: input.change.state }, turn.signal);
+      reply = await line.send("PATCH", issue, { state: input.change.state }, turn.signal);
     } else if (mark.kind === "ready") {
       reply = await line.graph(
         "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }",
@@ -157,12 +147,12 @@ export const updateAct: Act<Of<typeof updateItem.input>, Of<typeof updateItem.ou
       );
     } else if (mark.kind === "label" && "label" in input.change) {
       reply = input.change.on
-        ? await line.send("POST", `/repos/${repo}/issues/${input.number}/labels`, { labels: [mark.label] }, turn.signal)
-        : await line.send("DELETE", `/repos/${repo}/issues/${input.number}/labels/${encodeURIComponent(mark.label)}`, null, turn.signal);
+        ? await line.send("POST", `${issue}/labels`, { labels: [mark.label] }, turn.signal)
+        : await line.send("DELETE", `${issue}/labels/${encodeURIComponent(mark.label)}`, null, turn.signal);
     } else if (mark.kind === "mine" && "mine" in input.change) {
-      reply = await line.send(input.change.mine ? "POST" : "DELETE", `/repos/${repo}/issues/${input.number}/assignees`, { assignees: [input.account.login] }, turn.signal);
+      reply = await line.send(input.change.mine ? "POST" : "DELETE", `${issue}/assignees`, { assignees: [input.account.login] }, turn.signal);
     } else if (mark.kind === "reviewers") {
-      reply = await line.send("POST", `/repos/${repo}/pulls/${input.number}/requested_reviewers`, { reviewers: mark.missing }, turn.signal);
+      reply = await line.send("POST", `/repos/${input.repository}/pulls/${input.number}/requested_reviewers`, { reviewers: mark.missing }, turn.signal);
     } else {
       return { is: "refused", why: "refused" };
     }
@@ -173,22 +163,21 @@ export const updateAct: Act<Of<typeof updateItem.input>, Of<typeof updateItem.ou
 
 export const reactAct: Act<Of<typeof react.input>, void, { readonly id: number | null }> = {
   async look(input, line, before, turn) {
-    const repo = checkRepo(input.repository);
-    const rows = await scanPages(line, `/repos/${repo}/issues/${input.number}/reactions?per_page=100&page=1`, turn.signal, before !== null);
+    const rows = await scanPages(line, itemPath(input, "issues") + "/reactions?per_page=100&page=1", turn.signal, before !== null);
     const found = rows.find(row =>
       row.content === input.reaction
-      && row.user && typeof row.user === "object" && sameLogin((row.user as RecordOf).login, input.account.login)
+      && sameLogin(fields(row.user).login, input.account.login)
     );
     if (input.on && found) return { done: undefined };
     if (!input.on && !found) return { done: undefined };
     return { go: { id: found ? positiveInt(found.id) : null } };
   },
   async send(input, line, mark, turn) {
-    const repo = checkRepo(input.repository);
+    const reactions = itemPath(input, "issues") + "/reactions";
     const reply = input.on
-      ? await line.send("POST", `/repos/${repo}/issues/${input.number}/reactions`, { content: input.reaction }, turn.signal)
+      ? await line.send("POST", reactions, { content: input.reaction }, turn.signal)
       : mark.id
-        ? await line.send("DELETE", `/repos/${repo}/issues/${input.number}/reactions/${mark.id}`, null, turn.signal)
+        ? await line.send("DELETE", `${reactions}/${mark.id}`, null, turn.signal)
         : { is: "done" as const, data: null };
     if (reply.is !== "done") return reply;
     return { is: "done", data: undefined };
@@ -214,8 +203,8 @@ export const resolveThreadAct: Act<Of<typeof resolveThread.input>, void, { reado
     const node = object(data.node);
     const pr = node.pullRequest && typeof node.pullRequest === "object" ? node.pullRequest as RecordOf : null;
     if (pr) {
-      const prRepo = pr.repository && typeof pr.repository === "object" ? String((pr.repository as RecordOf).nameWithOwner ?? "") : "";
-      if (prRepo && prRepo.toLowerCase() !== repo.toLowerCase()) throw refuse("changed", { now: { repository: prRepo } });
+      const prRepo = String(fields(pr.repository).nameWithOwner ?? "");
+      if (prRepo && !sameLogin(prRepo, repo)) throw refuse("changed", { now: { repository: prRepo } });
       if (typeof pr.number === "number" && pr.number !== input.number) throw refuse("changed", { now: { number: pr.number } });
       if (typeof pr.title === "string" && pr.title !== input.title) throw refuse("changed", { now: { title: pr.title } });
     } else {
@@ -242,19 +231,6 @@ export const resolveThreadAct: Act<Of<typeof resolveThread.input>, void, { reado
     return { is: "done", data: undefined };
   },
 };
-
-function withRefresh<I extends { readonly account: Account; readonly repository: string; readonly number: number }, O, M extends Json>(
-  lineOf: LineOf, act: Act<I, O, M>, afterAct?: AfterAct,
-): Reach<I, O, never> {
-  const runner = once(lineOf, act);
-  return {
-    async run(input, turn) {
-      const out = await (runner.run(input, turn) as Promise<O>);
-      if (afterAct) await afterAct(input.repository, input.number).catch(() => {});
-      return out;
-    },
-  };
-}
 
 export function stateActs(lineOf: LineOf, afterAct?: AfterAct) {
   return {

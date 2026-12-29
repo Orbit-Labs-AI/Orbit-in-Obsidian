@@ -1,5 +1,5 @@
 import {
-  BUILT_IN, cannot, desk, isActive, receiveRequest, requestEnded, requests, type Permit, type RequestRow,
+  canDeliver, cannot, desk, isActive, receiveRequest, requestEnded, requests, type Permit, type RequestRow,
 } from "../../contracts/agent.ts";
 import { commentOf, comments, threads } from "../../contracts/comment.ts";
 import {
@@ -57,7 +57,7 @@ export default implement(deliveryModule, context => {
   };
 
   const addressed = ({ from, to }: Route) => {
-    if (!identity?.isHere(to)) return false;
+    if (!identity?.isHere(to) || !canDeliver(to.agent, identity.owner(from.key)?.mine === true)) return false;
     if (identity.owner(from.key)?.mine) return to.person === from.person && identity.mine().includes(from.person);
     return context.workspace.kind === "team" && to.person === context.me;
   };
@@ -145,7 +145,7 @@ export default implement(deliveryModule, context => {
           if (!busy()) schedule();
           return;
         }
-        const why = error.code === "over" ? "expired" : error.code === "rule" ? "rule" : error.code === "limit" ? "limit" : "unavailable";
+        const why = error.code === "over" ? "expired" : (["rule", "limit", "day-limit"] as const).find(code => code === error.code) ?? "unavailable";
         await rememberHere(turn, signAs(route, "refused", now(context), valid(route) ?? why));
       }
     });
@@ -226,9 +226,10 @@ export default implement(deliveryModule, context => {
     gives: { "delivery.below-comment": { draw: underComment(() => identity) }, "delivery.permission": permission, "delivery.problems": showProblems },
     operations: {
       send(tx, { ask, until, to }) {
-        if (!isWhole(ask) || ask.asker !== context.me || ask.to.agent !== BUILT_IN) throw cannot("not-trusted");
+        if (!isWhole(ask) || ask.asker !== context.me) throw cannot("not-trusted");
         const place = identity?.places().find(p => p.device === to.device && p.key === to.key && p.person === ask.to.person && p.agent === ask.to.agent);
         if (!identity || !place || !place.mine && context.workspace.kind !== "team") throw cannot("no-home");
+        if (!canDeliver(ask.to.agent, place.mine)) throw cannot("not-trusted");
         if (ask.wish.at && (ask.wish.at.device !== to.device || ask.wish.at.key !== to.key)) throw cannot("not-trusted");
         if (Date.parse(until) <= context.now()) throw cannot("over");
         const route: Route = {
@@ -248,7 +249,7 @@ export default implement(deliveryModule, context => {
       },
       allow(tx, { key, agent, request, allow }) {
         const from = identity?.owner(key), sent = request && history(tx, request, context.device)[0];
-        if (from?.standing !== "alive" || agent !== BUILT_IN) throw cannot("not-trusted");
+        if (from?.standing !== "alive" || !canDeliver(agent, from.mine)) throw cannot("not-trusted");
         if (request && (allow === null || !sent || !identity?.isHere(sent.route.to) || sent.route.from.key !== key || sent.route.to.agent !== agent)) throw cannot("over");
         const id = choiceOf({ from, to: { ...me(), agent } }, sent ? idOf(sent) : "");
         if (tx.get(choices, id)) tx.change(choices, id, { allow });

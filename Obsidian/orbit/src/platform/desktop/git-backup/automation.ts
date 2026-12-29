@@ -25,7 +25,7 @@ export const fingerprint = (...fields: unknown[]) => createHash("sha256").update
 export function changed(): never {
   throw new Refusal("stale", {
     en: "Git settings changed or could not be read. Check them and review again.",
-    zh: "Git 设置已更改或无法读取。请检查后重新核对。",
+    zh: "Git 设置已修改或无法读取，请检查后重新核对。",
   });
 }
 

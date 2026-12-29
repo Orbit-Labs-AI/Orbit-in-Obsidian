@@ -3,22 +3,21 @@ import {
 } from "../../contracts/logs.ts";
 import { Refusal, type Context, type Eye, type Item, type Moment, type Name, type Of, type Signal } from "../../kernel/index.ts";
 import { failedModules } from "./kernel-state.ts";
-import { clip } from "./sanitize.ts";
 
 type Answer = Of<typeof getState.output>;
 
-const unread: Name = { zh: "现在读不到它的状态。", en: "Its state can't be read right now." };
+const unread: Name = { zh: "暂时无法读取它的状态。", en: "Its state can't be read right now." };
 const rank = new Map(Object.keys(stateBuckets).map((bucket, at) => [bucket, at]));
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 const byUrgency = (a: StateEntry, b: StateEntry) =>
   rank.get(a.bucket)! - rank.get(b.bucket)! || compare(a.since ?? "9", b.since ?? "9") || compare(a.id, b.id);
 
 export function createStateHandlers(context: Context) {
-  const known = Promise.withResolvers<void>(), heard = new Set<Signal<any>>(), broken = new Set<string>();
+  const known = Promise.withResolvers<void>(), heard = new Set<Signal<never>>(), broken = new Set<string>();
   const changed = () => context.emit(stateChanged, null), modules = failedModules(context, changed);
   let given: readonly Item<unknown, StateSource>[] = [];
   context.defer(() => known.resolve());
-  context.items(stateSources, items => {
+  context.defer(context.items(stateSources, items => {
     const ids = (all: typeof given) => all.map(({ id }) => id).join(), before = ids(given);
     given = items;
     known.resolve();
@@ -27,13 +26,13 @@ export function createStateHandlers(context: Context) {
       context.hear(signal, changed);
     }
     if (ids(items) !== before) changed();
-  });
+  }));
 
   const whyNot = async (source: string, error: unknown): Promise<string> => {
     if (error instanceof Refusal && error.code !== "invalid") return context.say(error.says);
     if (!broken.has(source)) {
       broken.add(source);
-      await context.own.call(recordIncident, { kind: "error", where: source, code: "state-unread", message: clip(String(error), logLimits.message) });
+      await context.own.call(recordIncident, { kind: "error", where: source, code: "state-unread", message: context.say(unread), private: true });
     }
     return context.say(unread);
   };

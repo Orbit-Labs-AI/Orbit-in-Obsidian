@@ -25,11 +25,20 @@ try {
   const { tasks: [task] } = await call("task.create", { title: "Pack the charts", files: [file] });
   const { thread } = await call("comment.create", { on: { item: file }, text: "Is the map ready?" });
   await call("comment.reply", { thread, text: "Ready to ship." });
+  await hand.until("vault links ready for map.png", (note: string) => {
+    const links = (window as any).app.plugins.plugins.orbit?.services?.links?.service;
+    return Boolean(links?.complete && links.usedBy("map.png").includes(note));
+  }, path);
   await hand.press("note menu", "Launch", "right");
   await hand.until("archive in the file menu", () => [...document.querySelectorAll<HTMLElement>(".menu-item")].some(el => /^(Archive|归档)$/.test(el.innerText.trim())));
   const label = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu-item")].some(el => el.innerText.trim() === "归档") ? "归档" : "Archive");
   await hand.press("preview", label);
-  await hand.until("selected task", () => document.querySelector(".orbit-dialog")?.textContent?.includes("Pack the charts"));
+  await hand.until("the main act has the focus once the preview is there", (label: string) => (document.activeElement as HTMLElement | null)?.closest(".orbit-dialog") && (document.activeElement as HTMLElement).innerText.trim() === label, label);
+  await hand.press("what goes with it", label === "归档" ? "连同 1 个任务、1 个附件" : "With 1 task, 1 attachment");
+  await hand.until("selected task and exclusive attachment", () => {
+    const text = document.querySelector(".orbit-dialog")?.textContent ?? "";
+    return text.includes("Pack the charts") && text.includes("map.png");
+  });
   await hand.picture("archive");
   await hand.press("confirm", label);
   await hand.until("note moved", (path: string) => !!(window as any).app.vault.getFileByPath(path), archived);
@@ -47,16 +56,17 @@ try {
   assert.equal(registered.path, archived);
   const profile = await call("task.get", { task });
   assert.equal(profile.fields.archived, true);
-  assert.ok(await hand.run(() => !!(window as any).app.vault.getFileByPath("map.png")));
+  assert.ok(await hand.run(() => !!(window as any).app.vault.getFileByPath("Archive/map.png") && !(window as any).app.vault.getFileByPath("map.png")));
   await hand.until("dark theme", () => document.body.classList.contains("theme-dark"));
   await hand.picture("restart");
   const draft = await call("document.ensure-key", { path: "Draft.md" });
   const keep = await call("task.create", { title: "复核图表", files: [draft.file] });
   await hand.press("note menu", "Draft", "right");
   await hand.press("preview deletion", "连同任务一起删除…");
+  await hand.press("what goes with it", "连同 1 个任务");
   await hand.until("linked task", () => document.querySelector(".orbit-dialog")?.textContent?.includes("复核图表"));
   await hand.clickOn(".orbit-dialog label:has(input[type=checkbox])");
-  await hand.until("leave task", () => !!document.querySelector(".orbit-dialog input[type=checkbox]:not(:checked)"));
+  await hand.until("the line says that nothing goes along", () => document.querySelector(".orbit-dialog")?.textContent?.includes("不包含关联内容"));
   await hand.picture("delete");
   await hand.press("confirm deletion", "删除");
   await hand.until("note removed", () => !(window as any).app.vault.getFileByPath("Draft.md"));

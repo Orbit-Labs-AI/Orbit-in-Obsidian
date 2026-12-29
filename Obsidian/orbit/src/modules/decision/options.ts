@@ -1,7 +1,7 @@
 import {
   conclude, decisionFields, decisionLimits, decisionRefusals, decisions, proposals, sides, standing, turned, updateDecision, vote, wordingOf, type Decision, type DecisionKey, type Point,
 } from "../../contracts/decision.ts";
-import { sends, type Place } from "../../contracts/detail.ts";
+import { sends } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
 import { digest, Refusal, undo, type ActId, type Context, type Day, type Draw, type Name, type Of, type Rec } from "../../kernel/index.ts";
 import {
@@ -12,7 +12,7 @@ import { ballotWriter, isEmpty, nothing, type Ballot } from "./ballots.ts";
 import { effects } from "./effects.ts";
 import { why } from "./list.ts";
 import type { People } from "./people.ts";
-import { poll, showPoll } from "./poll.ts";
+import { managesDecision, poll, showPoll } from "./poll.ts";
 import { proposalKey, turn, type ProposalReads } from "./proposal.ts";
 
 const words = {
@@ -27,9 +27,9 @@ type Changes = Omit<Of<typeof updateDecision.input>, "decision">;
 
 export const options = (context: Context, people: People, receipts: ProposalReads): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
-    const { item } = screen.input as { item: DecisionKey }, { ground, life } = surface, team = stay.workspace.kind === "team";
-    const send = sends(stay, screen.pressed), tick = state(0), error = state<Words | null>(null), changed = state(false), editing = (screen.input as Place).at === "options/edit";
-    const choice = state<readonly string[]>([]), pending = state<Ballot | null>(null), writing = state(false), ownWords = state(""), again = state("");
+    const { item, at } = screen.input as { item: DecisionKey; at?: string | null }, { ground, life } = surface, team = stay.workspace.kind === "team";
+    const send = sends(stay, screen.pressed), tick = state(0), error = state<Words | null>(null), changed = state(false), editing = at === "options/edit";
+    const choice = state<readonly string[]>([]), pending = state<Ballot | null>(null), writing = state(at === "options/own"), resumingReason = state(at === "options/reason"), ownWords = state(""), again = state("");
     const prefix = digest(JSON.stringify([stay.me, stay.workspace.name, item]));
     const keep = (id: string): Keep => ({
       read: key => ground.host.keep.read(`${prefix}:${id}:${key}`),
@@ -61,6 +61,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
     const clear = () => {
       if (ownWords.peek() === prepared.peek()?.answer.words) ownWords.value = "";
       choice.value = [];
+      resumingReason.value = false;
       prepared.value = undefined;
       follows.clear();
     };
@@ -81,7 +82,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       follows.fill(answer.apply, incoming.answer.checks);
     });
     life.on(screen.el, "keydown", event => {
-      if (event.key === "Escape" && (choice.peek().length || writing.peek()) && !event.isComposing) { event.preventDefault(); event.stopPropagation(); clear(); writing.value = false; }
+      if (event.key === "Escape" && (choice.peek().length || writing.peek() || resumingReason.peek()) && !event.isComposing) { event.preventDefault(); event.stopPropagation(); clear(); writing.value = false; }
     });
 
     const done = (act: ActId, text: Words) => toast(ground, { key: `${item}:done`, text, action: { label: words.undo, onPress: async ({ event }) => {
@@ -108,7 +109,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       if (!row || row.$.open.some(one => one.is === "unreadable" || one.is === "incomplete")) return null;
       const frozen = row.archived || nearby.value.some(one => one.key !== item) || row.$.open.some(one => one.is === "other-value"), wording = wordingOf(row);
       const now = team ? poll(row, stay, context.now()) : null, info = now && showPoll(row, now, stay.me, !frozen), outcome = now ? now.outcome : standing(row);
-      const owner = !info || info.owner === stay.me, draft = now?.state === "draft", tied = info && now.state === "tie" ? info.tied : null;
+      const owner = !info || managesDecision(row, stay), draft = now?.state === "draft", tied = info && now.state === "tie" ? info.tied : null;
       const voting = info?.canVote === true, deciding = !frozen && turn(row, now, stay.me);
       const source = deciding && prepared.value, preparedBy = source ? { agent: source.answer.by.agent } : undefined;
       const carries = owner && !frozen && now?.state === "decided" && now.count.decidedBy === "votes";
@@ -150,7 +151,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
         const pressed = lastPress(element, active), label = stay.say(decisionFields.reason), act = stay.say(carries ? { zh: words.carry[0], en: words.carry[1] } : conclude.name);
         const begin = (base?: { text: string; revision: string }) => {
           if (active.ended) return;
-          context.use(fields)(active).composer(element, {
+          const box = context.use(fields)(active).composer(element, {
             label, hint: stay.say(words.why), shape: "short", draft: ["decision", prefix], ...base && { base }, sendLabel: act, sendEmpty: act, onCancel: clear,
             send: async reason => {
               const event = pressed(), answer = latest.given(), { row } = latest, apply = follows.input();
@@ -167,7 +168,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
               }
             },
           });
-          active.frame(() => element.scrollIntoView({ block: "nearest" }));
+          active.frame(() => { if (resumingReason.peek()) box.field.focus(); element.scrollIntoView({ block: "nearest" }); });
         };
         if (source) begin({ text: source.answer.reason, revision: source.$.revision });
         else if (!row.reason.length) begin();
@@ -222,8 +223,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
         } }),
         settling && chosen[0] === OTHER && h(PlainField, { key: "words", kind: "words", value: ownWords, label: words.other, keep: keep("own") }),
         (settling || carries) && follows.draw(row, settling && !row.again ? again : null, preparedBy && pair(people.name(stay.me, stay, preparedBy.agent))),
-        (settling || carries && follows.changes) && settle(),
-        /* Under a finger the keyboard covers half of what is there, so it comes only where there is nothing to read yet. */
+        (settling || resumingReason.value && (deciding || carries) || carries && follows.changes) && settle(),
         written && h(Native, { key: "begin", mount: (_: HTMLElement, active: Life) => { active.frame(() => { if (!row.options.length || screen.el.ownerDocument.defaultView?.matchMedia("(hover: hover)").matches) screen.el.querySelector<HTMLElement>("input[data-first]")?.focus(); }); } }),
       ];
     };

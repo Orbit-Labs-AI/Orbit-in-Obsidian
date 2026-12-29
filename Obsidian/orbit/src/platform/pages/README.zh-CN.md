@@ -3,7 +3,7 @@
 [English](README.md) | 简体中文
 
 > [!CAUTION]
-> 本开发指南由智能体撰写，尚待人工审阅。
+> 本开发指南由 Agent 撰写，尚待人工审阅。
 
 `Pages`（`host.pages`，仅供 `docmodel` 使用）是 Orbit 写入用户笔记的唯一入口。对同一篇笔记的操作依次执行，中途改名也是如此。队列属于文件本身：文件被删除时，队列立即结束，其中的任何内容都不会写入同一路径上的新文件。
 
@@ -23,7 +23,7 @@
 - 同步通道通过宿主的 `note(path, isSeen, bytes, landing)` 进入同一队列。正在组字、文件已变、修改与未保存的文字冲突或删除会丢失这些文字时，返回 `false`，留待重试。桌面端由 [Git 同步](../desktop/git-carrier/README.zh-CN.md) 暂存整个文件。Pages 在安装前保留原版和未保存的文字。原版保留 30 天，草稿在保存成功后清除。移动端仍由笔记库适配器写入。
 - 什么算已打开：所有窗口中该笔记的每个编辑器，以及白板中显示整篇笔记的卡片。只显示一个小节的卡片没有整页编辑器，因此不在 `panes(path)` 中，但其中未保存的文字同样会合并。对话框中的输入框从不计入。
 - 什么算已消失：只有文件确实不存在。其他读取失败会让本轮报错，并保留已知内容。
-- `host.pageChanged` 在文字静止后发出。编辑器收到 Orbit 的文字时，就按 Orbit 的改动通知，文件写入后再标记为已保存。`typed` 从不包含来自 Orbit、粘贴、其他插件或磁盘的字符；正在组字的词只在组字结束后通知一次。`carrier` 来自文件服务的跟踪器。已关闭笔记的文字不会保留，因此它下一次外部改动带有 `before: null`。
+- `host.pageChanged` 在文字静止后发出。编辑器收到 Orbit 的文字时，就按 Orbit 的改动通知，文件写入后再标记为已保存。`typed` 只来自本人，绝不来自 Orbit、其他插件或磁盘。连续输入中有粘贴或拖放时，标记 `pasted: true`；只有撤销或重做时，标记 `history: true`。正在组字的词只在组字结束后通知一次。`carrier` 来自文件服务的跟踪器。已关闭笔记的文字不会保留，因此它下一次外部改动带有 `before: null`。
 
 重写笔记前，Pages 会在本机 IndexedDB 的 `private/pages-recovery/<id>.json` 下保存路径、文件时间戳和写入前后的两个版本，回读核对后才改动笔记。仓库里没有 Git 或同步服务可能收走的临时文件，但 Obsidian 的 `vault.process` 仍可能让文件短暂变空。
 
@@ -50,8 +50,8 @@
 
 ## 测试
 
-`test/kit/pages` 在测试中代替 Obsidian。它与适配器一样只交出事实：读取失败或没有找到文件，由引擎判断含义。在隔离的 Obsidian 中，请在桌面端和手机模拟下运行 `test/platform/pages` 中的 `obsidian.mjs`、`judge.mjs` 和 `clashes.mjs`；后两个支持 `--phone` 和 `--only=`（后接用例名称）。
+`test/kit/pages` 在测试中代替 Obsidian。它与适配器一样只交出事实：读取失败或没有找到文件，由引擎判断含义。在隔离的 Obsidian 中，请在桌面端和手机模拟下运行 `test/platform/pages` 中的 `obsidian.mjs`、`judge.mjs` 和 `clashes.mjs`。`judge.mjs` 和 `clashes.mjs` 都支持 `--phone` 和 `--only=`（后接用例名称）。
 
-在仓库根目录运行 `node Obsidian/orbit/test/platform/pages/recovery.app.check.mjs`，可观察一次未中断的批量写入，并检查强制终止隔离应用后的恢复情况。测试在十次批量写入和两次流式回答中途终止应用，流式回答分别写入已关闭和已打开的笔记。
+在仓库根目录运行 `node Obsidian/orbit/test/platform/pages/recovery.app.check.mjs`，可观察一次未中断的批量写入。测试还会在批量写入时，或在向已打开或已关闭的笔记流式写入回答时，强制终止隔离应用，检查重启后的恢复情况。
 
 运行 `node Obsidian/orbit/test/platform/pages/recovery-notice.app.check.mjs`，可在隔离应用中核对文件时间戳、恢复链接和两次恢复的先后顺序。

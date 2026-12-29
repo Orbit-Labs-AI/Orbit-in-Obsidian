@@ -517,7 +517,7 @@
           "from": [
             "compose"
           ],
-          "owns": [],
+          "owns": ["compose.carry","compose.move","compose.take-out","compose.links","compose.undo","compose.recover","compose.follow","compose.choose","compose.drag","compose.edit-through","compose.join","compose.show","compose.split"],
           "says": "With their footnotes, citations, links and comments; when a copy and when the same block in two notes; the order of steps, and Undo."
         },
         {
@@ -947,7 +947,7 @@
             "cite.set",
             "cite.look-up"
           ],
-          "says": "What leaves this device when a number is looked up."
+          "says": "A lookup needs explicit device consent and a press. Explain which identifier or title is sent."
         },
         {
           "id": "check",
@@ -1127,9 +1127,11 @@
           "zh": "查看问题",
           "for": "everybody",
           "from": [
-            "lint"
+            "lint",
+            "mention"
           ],
           "owns": [
+            "mention.unclear",
             "lint.check",
             "lint.in-text",
             "lint.list",
@@ -1241,13 +1243,13 @@
     {
       "id": "export",
       "group": "write",
-      "en": "Make a PDF or Word document",
-      "zh": "导出 PDF 和 Word",
+      "en": "Make a PDF, Word or Markdown file",
+      "zh": "导出 PDF、Word 或 Markdown",
       "question": {
         "en": "How do I turn a note into a good-looking file?",
         "zh": "怎样把一篇笔记变成好看的文件？"
       },
-      "lines": 60,
+      "lines": 75,
       "old": [],
       "sections": [
         {
@@ -1256,14 +1258,9 @@
           "zh": "选择格式",
           "for": "everybody",
           "from": [],
-          "owns": [
-            "export.word",
-            "export.markdown",
-            "export.markdown-copy",
-            "export.markdown-look"
-          ],
-          "says": "PDF to hand on, Word to go on writing. Once Markdown can be chosen it joins here, and the page is called Make a PDF, Word or Markdown file, 导出 PDF、Word 或 Markdown.",
-          "platforms": "PDF needs a computer until content-40 is repaired; Word opens on tablet and phone too. Say what was tried."
+          "owns": ["export.word", "export.markdown", "export.markdown-copy", "export.markdown-look"],
+          "says": "PDF to hand on, Word to go on writing, and Markdown for GitHub, another editor or a mail.",
+          "platforms": "Word and Markdown work on phones and tablets. Obsidian 1.16 or later can print one note to PDF where native printing is available."
         },
         {
           "id": "page",
@@ -1822,7 +1819,7 @@
             "project.of-file",
             "project.safe-folders"
           ],
-          "says": "Which project a note belongs to when folders lie in one another."
+          "says": "The deepest folder determines the project of a new task in a note. Removing a folder keeps the notes. Only shared folders qualify. Explain who can change repositories and why conflicting destinations stop publishing."
         },
         {
           "id": "see",
@@ -2235,7 +2232,7 @@
             "alphaino.chat-list",
             "alphaino.follow-devices"
           ],
-          "says": "Which way of keeping in step carries it."
+          "says": "How to find and restore private chats and protect their history."
         }
       ]
     },
@@ -2320,11 +2317,15 @@
           "zh": "阅读消息和报告",
           "for": "everybody",
           "from": [
-            "message"
+            "message",
+            "notify"
           ],
           "owns": [
             "message.board",
             "message.report",
+            "message.old-messages",
+            "notify.personal-device-migration",
+            "message.from-orbit",
             "message.waiting",
             "message.find",
             "message.archive"
@@ -2396,7 +2397,7 @@
             "auth.key-check",
             "model.own-server"
           ],
-          "says": "What a subscription and what a key can do; where the key lies; how one knows that it works."
+          "says": "Choose an API account or local server for this member and device. A Pi subscription uses a separate local sign-in."
         },
         {
           "id": "choose",
@@ -2425,7 +2426,7 @@
           "owns": [
             "model.disclosure"
           ],
-          "says": "Who receives what; when Orbit asks again."
+          "says": "Checking a server only lists its models. Who receives what when you agree to send content, and when Orbit asks again."
         },
         {
           "id": "limit",
@@ -2526,6 +2527,19 @@
           "says": "What a tool from outside may read; how to try a skill and take it out again."
         },
         {
+          "id": "by-itself",
+          "en": "Let your agent act when something happens",
+          "zh": "某件事发生时让 Agent 自动处理",
+          "for": "everybody",
+          "from": [
+            "flow"
+          ],
+          "owns": [
+            "flow.automation"
+          ],
+          "says": "One sentence, turned on once; what it may do, how often, and how to turn it off."
+        },
+        {
           "id": "programs",
           "en": "Let Claude Code, Codex, Pi or Antigravity work here",
           "zh": "让 Claude Code、Codex、Pi 或 Antigravity 在这里工作",
@@ -2537,6 +2551,7 @@
             "agent.programs",
             "tool.programs"
           ],
+          "says": "Select a Pi subscription, sign in with Pi and check the chosen profile before connecting.",
           "platforms": "Only on a computer. A phone can ask a computer of yours and shows how far it is."
         },
         {
@@ -2574,8 +2589,17 @@
           "from": [
             "memory"
           ],
-          "owns": [],
-          "says": "By person, project, time and further dimensions."
+          "owns": [
+            "memory.along",
+            "memory.browse",
+            "memory.by-itself",
+            "memory.in-item",
+            "memory.look-up",
+            "memory.sources",
+            "memory.sum-up",
+            "memory.write"
+          ],
+          "says": "Choose a person, project, time or custom subject; review sources and open a private draft summary of the selected entries in chat."
         },
         {
           "id": "correct",
@@ -2585,8 +2609,13 @@
           "from": [
             "memory"
           ],
-          "owns": [],
-          "says": "What happens to what was drawn from it."
+          "owns": [
+            "memory.correct",
+            "memory.forget",
+            "memory.merge",
+            "memory.now"
+          ],
+          "says": "Who may forget or merge shared memories, and what happens to dependent summaries."
         },
         {
           "id": "sort",
@@ -2596,7 +2625,9 @@
           "from": [
             "memory"
           ],
-          "owns": []
+          "owns": [
+            "memory.dimensions"
+          ]
         }
       ]
     },
@@ -3160,7 +3191,9 @@
           ],
           "owns": [
             "document.agent-create-update",
+            "document.auto-attribution",
             "document.create-attributed",
+            "document.set-people",
             "split.new-item-routing",
             "split.reveal-in-pane"
           ]
@@ -3522,9 +3555,18 @@
           "zh": "连接账号",
           "for": "everybody",
           "from": [
+            "auth",
             "forge"
           ],
           "owns": [
+            "auth.github-auto",
+            "auth.github-connect",
+            "auth.github-consumers",
+            "auth.github-disconnect",
+            "auth.github-match",
+            "auth.github-retry",
+            "auth.github-secret",
+            "auth.wait-identity",
             "forge.settings"
           ],
           "says": "Where the token lies, how one knows which account is used, and how to end it."
@@ -3884,7 +3926,8 @@
       "group": "team",
       "adds": [
         "start",
-        "settings"
+        "settings",
+        "chat"
       ],
       "en": "Join a team",
       "zh": "加入团队",
@@ -3932,13 +3975,14 @@
           "zh": "别人看到你的什么",
           "for": "team",
           "from": [
-            "identity"
+            "identity",
+            "alphaino"
           ],
           "owns": [
             "identity.alias",
             "identity.member-card"
           ],
-          "says": "Name, card, and that everybody in the vault can read everything in it."
+          "says": "Name, card and which chats the team can read, who can continue a chat or resolve conflicts and what stays private."
         },
         {
           "id": "yours",
@@ -3947,6 +3991,7 @@
           "for": "team",
           "from": [],
           "owns": [
+            "auth.per-member",
             "config.explain",
             "config.own-appearance"
           ]
@@ -4029,6 +4074,7 @@
           "owns": [
             "access.rules",
             "access.lock",
+            "access.protect",
             "access.explorer-hints",
             "card.respect-rules"
           ]
@@ -4240,6 +4286,14 @@
           "says": "What each may have changed, and how often."
         },
         {
+          "id": "sharing",
+          "en": "Share a memory or allow it in a shared answer",
+          "zh": "分享记忆或允许在共享回答中使用记忆",
+          "for": "team",
+          "from": ["memory"],
+          "owns": ["memory.lend", "memory.share"]
+        },
+        {
           "id": "ask",
           "en": "Ask, and see who pays",
           "zh": "发出请求，看清由谁付费",
@@ -4253,7 +4307,7 @@
             "agent.offer",
             "mention.question"
           ],
-          "says": "What is sent along, who can read it."
+          "says": "What is sent along, who can read it and how a lent sentence differs from a shared entry."
         },
         {
           "id": "way",
@@ -4268,7 +4322,7 @@
             "delivery.catch-up",
             "delivery.send"
           ],
-          "says": "Sent, arrived, started, refused; asleep or offline.",
+          "says": "Sent, arrived, started, refused; asleep or offline. When to retry after a device reaches its daily request limit.",
           "platforms": "A phone can ask and follow; a computer does the work unless AlphainO can do it over the web."
         },
         {
@@ -4709,10 +4763,10 @@
         "decision.state",
         "diagram.cache",
         "diagram.fit",
-        "diagram.language",
         "diagram.lazy",
         "diagram.pele",
         "export.pdf-engine",
+        "flow.run",
         "forge.publish-record",
         "forge.cards",
         "forge.lazy-start",
@@ -4759,6 +4813,8 @@
       "features": [
         "access.lock",
         "access.note-policy",
+        "access.protect",
+        "access.rules",
         "agent.notification-attribution",
         "board.faults",
         "board.menu",
@@ -4860,7 +4916,6 @@
     {
       "why": "It concerns only records of an earlier Orbit and ends with them.",
       "features": [
-        "diagram.old-crop",
         "sync.merge-tasks"
       ]
     },

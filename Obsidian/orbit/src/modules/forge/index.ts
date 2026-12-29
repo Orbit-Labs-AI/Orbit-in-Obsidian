@@ -1,35 +1,57 @@
 import { oldPublications } from "./old.ts";
-import { changed, connection, forgeModule, github, oldPublicationWriter } from "../../contracts/forge.ts";
+import { changed, connectGitHub, connection, forgeModule, github, oldPublicationWriter } from "../../contracts/forge.ts";
+import { copiesCleared } from "../../contracts/forge-act.ts";
 import { projects } from "../../contracts/project.ts";
 import { createTask, tasks, updateTask } from "../../contracts/task.ts";
-import { implement, Refusal } from "../../kernel/index.ts";
+import { implement, Refusal, type Tx } from "../../kernel/index.ts";
 import { clipboard } from "../../contracts/services.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { stateActs } from "./acts/state.ts";
 import { wordsActs } from "./acts/words.ts";
-import { address, allows, bound, itemKey, linked, urlOf } from "./display.ts";
-import { detail, view } from "./view.ts";
+import { others } from "./asked.ts";
 import { empty } from "./client.ts";
+import { accountLines, clearLines, connectDialog } from "./connection/page.ts";
+import { address, allows, bound, itemKey, linked, urlOf } from "./display.ts";
+import { detail } from "./item/page.ts";
 import { doings } from "./once.ts";
 import { makePlan } from "./publish/plan.ts";
 import { listPublishedNotes, recordPublicationWrite } from "./publish/records.ts";
 import { publishNoteReach } from "./publish/send.ts";
 import { openPublishWindow } from "./publish/window.ts";
-import { PullReader } from "./pull.ts";
-import { RepositoryReader } from "./repository.ts";
-import { account, Session } from "./session.ts";
+import { emptyPull, PullReader } from "./pull.ts";
+import { emptyRepo, RepositoryReader } from "./repository.ts";
+import { Session } from "./session.ts";
+import { view } from "./view.ts";
 
 export default implement(forgeModule, ctx => {
-  const session = new Session(ctx), observers = new Set<() => void>();
-  const pullReader = new PullReader(ctx, session), repoReader = new RepositoryReader(ctx, session);
+  let pullInstance: PullReader | undefined;
+  let repoInstance: RepositoryReader | undefined;
+  const getPullReader = () => (pullInstance ??= new PullReader(ctx, session));
+  const getRepoReader = () => (repoInstance ??= new RepositoryReader(ctx, session));
+  const observers = new Set<() => void>();
+  const refreshTies = () => { for (const refresh of observers) refresh(); };
+  const session = new Session(ctx);
+  const extra = others(ctx, session);
+  const { lineOf } = session;
   const afterAct = (repo: string, number?: number) => session.refreshAfterAct(repo, number);
-  ctx.hear(changed, () => { for (const refresh of observers) refresh(); });
+  const changeAccount = (tx: Tx, old = false) => {
+    if (tx.by.person !== ctx.me) throw new Refusal("person-only", "Only the current person can change accounts.");
+    const row = tx.get(connection, session.key), revision = (row?.revision ?? 1) + 1;
+    const fields = { revision, copies: [], blocked: true, active: null, old: !!(old || row?.old) };
+    if (row) tx.change(connection, session.key, fields);
+    else tx.create(connection, { ...fields, cleared: 0 }, { key: session.key });
+    return { revision };
+  };
+  ctx.hear(changed, refreshTies);
+  ctx.hear(copiesCleared, refreshTies);
   return {
+    alarms: extra.alarms,
     operations: {
       importTeamPublications: oldPublicationWriter.take, importSoloPublications: oldPublicationWriter.take,
       ...doings,
-      ...wordsActs(session.lineOf, afterAct),
-      ...stateActs(session.lineOf, afterAct),
+      ...extra.operations,
+      ...wordsActs(lineOf, afterAct),
+      ...stateActs(lineOf, afterAct),
       checkNote: async (input, eye) => (await makePlan(ctx, session, input, eye, { forAgent: !!eye.by.agent })).plan,
       publishNote: publishNoteReach(ctx, session, afterAct),
       recordPublication: recordPublicationWrite,
@@ -47,11 +69,11 @@ export default implement(forgeModule, ctx => {
         return { shown: "offered" };
       },
       getPull: (input, eye) => eye.by.person === ctx.me && bound(eye, input.repository)
-        ? pullReader.read(input, eye.signal)
-        : Promise.resolve({ source: "none", checked: 0, partial: false, problem: "denied", head: null, files: [], commits: [], checks: [], threads: [] }),
+        ? getPullReader().read(input, eye.signal)
+        : Promise.resolve(emptyPull("denied")),
       getRepository: (input, eye) => eye.by.person === ctx.me && bound(eye, input.repository)
-        ? repoReader.read(input, eye.signal)
-        : Promise.resolve({ source: "none", checked: 0, partial: false, problem: "denied", branch: null, head: null, checks: "unknown", private: false, writes: false }),
+        ? getRepoReader().read(input, eye.signal)
+        : Promise.resolve(emptyRepo("denied")),
       async openGitHub(input, eye) {
         const ui = ctx.use(screens), open = () => ui.open(github, input);
         if (!eye.by.agent) { await open(); return { shown: "here" }; }
@@ -59,27 +81,63 @@ export default implement(forgeModule, ctx => {
           action: { label: ["打开 GitHub", "Open GitHub"], onPress: open }, lasting: true });
         return { shown: "offered" };
       },
-      async copyLink({ repository: repo, number, of }, eye) {
-        if (eye.by.person !== ctx.me || !bound(eye, repo)) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
-        if (of && ("whole" in of || "branch" in of)) {
-          await ctx.use(clipboard).write({ text: urlOf(repo, { kind: "pull", number }, of) });
-          return;
-        }
-        const item = session.find(repo, number);
-        if (!item) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
-        await ctx.use(clipboard).write({ text: urlOf(repo, item, of) });
+      async openConnect(_, eye) {
+        if (!ctx.has(screens)) return { shown: "offered" };
+        const ui = ctx.use(screens), open = () => ui.open(connectGitHub, {});
+        if (!eye.by.agent) { await open(); return { shown: "here" }; }
+        toast(ui.here, { key: "forge.open-connect", text: ["Agent 请求你连接 GitHub 账号。", "Your agent wants you to connect a GitHub account."],
+          action: { label: ["连接 GitHub", "Connect GitHub"], onPress: open }, lasting: true });
+        return { shown: "offered" };
       },
-      rotate(tx) {
-        if (tx.by.person !== ctx.me) throw new Refusal("person-only", "Only the current person can change accounts.");
-        const row = tx.get(connection, account), revision = (row?.revision ?? 0) + 1;
-        if (row) tx.change(connection, account, { revision, copies: [] });
-        else tx.create(connection, { revision }, { key: account });
-        return { revision };
+      async autoConnect(_, eye) {
+        if (eye.by.person !== ctx.me) return { connected: false, problem: "denied", waitingIdentity: false };
+        const gate = session.identityGate();
+        if (gate.waiting) return { connected: false, problem: "denied", waitingIdentity: true };
+        const reply = await session.opened();
+        if ("login" in reply) return { connected: true, login: reply.login, waitingIdentity: false };
+        return { connected: false, problem: reply.problem, waitingIdentity: false };
+      },
+      accountMatch(_, eye) {
+        if (eye.by.person !== ctx.me) return { expected: null, connected: null, pending: null, matched: false, alternate: false };
+        return session.matchStatus();
+      },
+      retryConnection({ now }, eye) {
+        if (eye.by.person !== ctx.me) {
+          return { status: "signed-out" as const, retryAt: null, attempts: 0, guidance: { zh: "只有当前用户可以查看或重试 GitHub 连接。", en: "Only the current user can inspect or retry the GitHub connection." } };
+        }
+        return session.retryStatus(!!now);
+      },
+      memberScope(_, eye) {
+        if (eye.by.person !== ctx.me) return { isolated: false, storageKey: "", connected: false, copyCount: 0 };
+        return session.memberScope();
+      },
+      identityGate() {
+        return session.identityGate();
+      },
+      async copyLink({ repository: repo, number, of }, eye) {
+        const canRead = eye.by.person === ctx.me && bound(eye, repo);
+        const item = canRead && (of && ("whole" in of || "branch" in of) ? { kind: "pull" as const, number } : session.find(repo, number));
+        if (!item) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
+        await ctx.use(clipboard).write({ text: urlOf(repo, item, of, session.host) });
+      },
+      disconnectGitHub: tx => changeAccount(tx),
+      rotate: {
+        look: ({ discover }, eye) => session.prepareSignIn(discover, eye),
+        do: (tx, { old }) => changeAccount(tx, old),
       },
       keepCopies(tx, { revision }) {
-        const copies = session.copies;
-        if (copies && tx.by.person === ctx.me && tx.get(connection, account)?.revision === revision)
-          tx.change(connection, account, { copies });
+        const row = tx.get(connection, session.key);
+        if (tx.by.person !== ctx.me || (row?.revision ?? 1) !== revision) return;
+        if (row) tx.change(connection, session.key, session.saved);
+        else tx.create(connection, { ...session.saved, revision, cleared: 0, old: false }, { key: session.key });
+      },
+      getAccount(_, eye) {
+        return { account: eye.by.person === ctx.me && eye.get(connection, session.key) ? session.info : null };
+      },
+      clearCopies(tx) {
+        if (tx.by.person !== ctx.me) throw new Refusal("not-allowed", "Only the current member can clear these copies.");
+        const row = tx.get(connection, session.key);
+        if (row) tx.change(connection, session.key, { copies: [], cleared: row.cleared + 1 });
       },
       readGitHub: (input, eye) => eye.by.person === ctx.me && bound(eye, input.repository)
         ? session.read(input.repository, input.number, input.mode) : empty("denied"),
@@ -100,9 +158,14 @@ export default implement(forgeModule, ctx => {
       },
     },
     gives: {
-      "forge.entry": { change: session.change },
+      ...extra.gives,
+      "forge.consumer-hub": session.consumers(),
+      "forge.account": accountLines(ctx, session),
+      "forge.connect": connectDialog(ctx, session),
+      "forge.entry": { change: session.change, opened: session.opened },
       "forge.github": view(ctx, session),
       "forge.item": detail(ctx, session),
+      "forge.maintenance": clearLines,
       "forge.old": oldPublications,
       "forge.ties": {
         address: key => address(key) ? key.slice(7) : undefined,

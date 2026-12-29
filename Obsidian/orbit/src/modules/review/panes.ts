@@ -5,7 +5,7 @@ import { openReview, reviewStates, type ReviewRow, type ReviewState } from "../.
 import { type Context, type Day, type Key, type Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import {
-  ActionRow, asWritten, Button, EmptyState, fill, formatDay, h, list, openDialog, state, StateMark, toast,
+  ActionRow, asWritten, Button, EmptyState, fill, formatDay, h, list, openDialog, state, StateMark, toast, UnfoldingAction,
   type Child, type Ground, type Life, type Screens, type Words,
 } from "../../ui/index.ts";
 import { screens } from "../../ui/host.ts";
@@ -18,10 +18,11 @@ const WORDS = {
   title: ["待审阅的笔记", "Notes under review"],
   listLabel: ["审阅列表", "Review list"],
   prListLabel: ["等待你审阅的拉取请求", "Pull requests waiting for your review"],
-  back: ["返回文件列表", "Back to files"],
+  back: ["返回文件列表", "Back to file list"],
   empty: ["这些文件夹里没有正在审阅的笔记。", "No notes under review in these folders."],
   emptySolo: ["没有等你核对的笔记。", "No notes waiting for your check."],
   waitingSolo: ["等待你核对", "Waiting for your check"],
+  waitingTeam: ["等你审阅", "Waiting for you"],
   openNote: ["打开笔记", "Open note"],
   openNewTab: ["在新标签页打开", "Open in new tab"],
   openPr: ["打开拉取请求", "Open pull request"],
@@ -29,7 +30,7 @@ const WORDS = {
   folder: ["文件夹", "Folder"],
   who: ["发起人", "Asked by"],
   moreRows: ["再显示 {count} 篇", "Show {count} more"],
-  agentOffer: ["Agent 建议你在分栏中查看待审阅的笔记", "Your agent suggests opening the review list"],
+  agentOffer: ["Agent 建议你打开待审阅的笔记列表", "Your agent suggests opening the review list"],
   show: ["查看", "Show"],
 } as const satisfies Record<string, Words>;
 
@@ -208,11 +209,8 @@ export function drawReviewPaneList(
 
     return [
       options.onExit
-        ? h(ActionRow, {
-            key: "head",
-            label: WORDS.title,
-            end: h(Button, { label: WORDS.back, icon: "arrow-left", onPress: () => { options.onExit!(); } }),
-          })
+        ? h(ActionRow, { key: "head", label: WORDS.title },
+            h(UnfoldingAction, { icon: "arrow-left", label: WORDS.back, onPress: () => { options.onExit!(); } }))
         : null,
       allRows.length > 0
         ? list({
@@ -224,9 +222,9 @@ export function drawReviewPaneList(
             empty: solo ? WORDS.emptySolo : WORDS.empty,
             sign: one => h(StateMark, { state: stateMarkOf(one.state), label: [reviewStates[one.state].zh, reviewStates[one.state].en], words: "hidden" }),
             after: one => {
-              if (solo && one.waiting) return WORDS.waitingSolo;
-              const st = reviewStates[one.state];
-              return [st.zh, st.en] as Words;
+              if (!one.waiting) return null;
+              if (solo) return WORDS.waitingSolo;
+              return one.turn.includes(stay.me) ? WORDS.waitingTeam : null;
             },
             facts: [
               ...(!solo ? [{
@@ -235,6 +233,15 @@ export function drawReviewPaneList(
                 width: 96,
                 draw: (one: ReviewRow) => one.askedBy ? asWritten(stay.say(names.of(one.askedBy.person, one.askedBy.agent))) : null,
               }] : []),
+              {
+                id: "folder",
+                name: WORDS.folder,
+                width: 120,
+                draw: (one: ReviewRow) => {
+                  const f = folderOf(one.path);
+                  return f ? asWritten(f) : null;
+                },
+              },
               {
                 id: "when",
                 name: WORDS.when,
@@ -245,15 +252,6 @@ export function drawReviewPaneList(
                   if (!day) return null;
                   const lang = ground.host.language.peek();
                   return asWritten(formatDay(day, lang, { base: today, relative: day >= today }));
-                },
-              },
-              {
-                id: "folder",
-                name: WORDS.folder,
-                width: 120,
-                draw: (one: ReviewRow) => {
-                  const f = folderOf(one.path);
-                  return f ? asWritten(f) : null;
                 },
               },
             ],
@@ -272,6 +270,7 @@ export function drawReviewPaneList(
             label: WORDS.prListLabel,
             place: "review.pull-requests",
             rows: waitingPrs,
+            ...allRows.length > 0 ? { groups: [{ id: "waiting", name: WORDS.prListLabel, more: asWritten(String(waitingPrs.length)) }], group: () => "waiting" } : {},
             id: one => one.id,
             name: one => one.title,
             empty: WORDS.empty,

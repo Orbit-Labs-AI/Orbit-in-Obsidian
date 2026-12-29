@@ -7,7 +7,7 @@ Read project issues and pull requests, link them to tasks, and publish notes to 
 | Property | Value |
 | --- | --- |
 | Module | `forge` |
-| Needs | [`document`](document.md), [`project`](project.md), [`task`](task.md) |
+| Needs | [`auth`](auth.md), [`document`](document.md), [`identity`](identity.md), [`project`](project.md), [`task`](task.md) |
 | Availability | Can be switched off |
 | Platforms | 34 all, 4 different ([details](platforms.md)) |
 
@@ -16,13 +16,14 @@ Read project issues and pull requests, link them to tasks, and publish notes to 
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
 | `forge.open` | Open GitHub | — | `forge.open` | — |
+| `forge.open-connect` | Open GitHub connection | — | `forge.open-connect` | — |
 | `forge.publish-note` | Publish this note to GitHub | — | `forge.open-publish` | A note is open |
 
 ## Settings
 
-### GitHub API address (`forge.api-address`)
+### GitHub API endpoint (`forge.api-address`)
 
-Only for GitHub Enterprise or a server of your own.
+Base URL for the GitHub API on this device (defaults to https://api.github.com). Change this only when connecting to GitHub Enterprise or a self-hosted instance.
 
 | Property | Value |
 | --- | --- |
@@ -37,7 +38,7 @@ Only for GitHub Enterprise or a server of your own.
 
 ### GitHub connection source (`forge.auth-source`)
 
-Access tokens stay in the keychain of the system.
+Choose how this device signs in to GitHub: automatic detection, a saved access token in the system keychain, the GitHub CLI (gh), or the Git keychain. Available on computers only.
 
 | Property | Value |
 | --- | --- |
@@ -54,7 +55,86 @@ Access tokens stay in the keychain of the system.
 | `gh` (GitHub CLI (gh)) | This device connects to GitHub with the GitHub command line. |
 | `git` (Git keychain) | This device connects to GitHub with the sign-in that Git keeps. |
 
+### Pull request updates (`forge.pull-news`)
+
+Notifies you when your GitHub pull requests are merged, approved, have changes requested, or fail checks.
+
+| Property | Value |
+| --- | --- |
+| Normal | `true` |
+| Type and limits | `boolean` |
+| Who may set it | Person (all devices) |
+| Level | Main |
+
+| Value | Sentence |
+| --- | --- |
+| `true` | When something happens to my pull requests, tell me. |
+| `false` | When something happens to my pull requests, don’t tell me. |
+
+### Check GitHub automatically (`forge.watch-by-itself`)
+
+Checks GitHub on this device at most every 5 minutes while Orbit is open for review requests and pull request updates. When disabled, checks run only when you open GitHub or the Inbox.
+
+| Property | Value |
+| --- | --- |
+| Normal | `true` |
+| Type and limits | `boolean` |
+| Who may set it | This device only |
+| Level | Advanced |
+
+| Value | Sentence |
+| --- | --- |
+| `true` | While I use Orbit, it looks by itself for what waits on GitHub. |
+| `false` | Orbit looks for what waits on GitHub only when I open it. |
+
 ## Operations
+
+### Verify GitHub username (`forge.account-match`)
+
+Check the connected GitHub account against the expected login and report any confirmed alternate or pending account.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `auth.github-match` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `expected` | `string (<= 100) \| null` | Yes | — |
+| `connected` | `string (<= 100) \| null` | Yes | — |
+| `pending` | `string (<= 100) \| null` | Yes | — |
+| `matched` | `boolean` | Yes | — |
+| `alternate` | `boolean` | Yes | — |
+
+### Auto-connect to GitHub (`forge.auto-connect`)
+
+Try the saved token. Desktop sign-in tools require a personal confirmation. Skip after disconnect or while waiting for vault identity.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; uses `net`, `secrets`, `processes` |
+| Feature | `auth.github-auto` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `connected` | `boolean` | Yes | — |
+| `login` | `string (<= 100)` | No | — |
+| `problem` | `enum (10)` | No | — |
+| `waitingIdentity` | `boolean` | Yes | — |
 
 ### Change GitHub connection (`forge.change-account`)
 
@@ -63,12 +143,15 @@ End the old connection. A new token can only be entered in the window.
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person only; uses `secrets` |
+| Rights | Person only |
 | Feature | `forge.account-pinned` |
 
 #### Input
 
-No input.
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `old` | `boolean` | No | — |
+| `discover` | `integer (>= 1)` | No | — |
 
 #### Answer
 
@@ -126,6 +209,45 @@ The whole text that would be public, what stays here, where each file goes and w
 | `left` | `object \| null` | Yes | — |
 | `stops` | `array<enum (9)> (<= 9)` | Yes | — |
 | `sum` | `string (<= 64)` | Yes | Digest of all of this; hand it back unchanged when confirming |
+
+### See what waits on GitHub (`forge.check-requests`)
+
+Asks which pull requests want your review and what changed on your own, and keeps it on this device. Within five minutes it doesn’t ask again.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person or agent; uses `net`, `secrets` |
+| Feature | `forge.alerts` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `asked` | `boolean` | Yes | Whether GitHub was asked this time |
+| `problem` | `enum (10)` | No | — |
+
+### Clear the GitHub copies of this device (`forge.clear-copies`)
+
+Deletes lists, items and news read from GitHub. The connection, drafts and unsettled acts stay.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person or agent |
+| Feature | `forge.clear-cache` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+No output.
 
 ### Copy GitHub link (`forge.copy-link`)
 
@@ -227,6 +349,69 @@ Open a new issue in a GitHub repository. Only the person can press it.
 | `refused` | GitHub refused this. |
 | `unsure` | GitHub didn’t answer, so this may have been done. Trying again looks there first. |
 
+### Disconnect GitHub (`forge.disconnect`)
+
+End the active GitHub session, delete any saved access token on this device and stop auto-connecting until reconnected.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only; uses `secrets` |
+| Feature | `auth.github-disconnect` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `revision` | `integer (>= 1)` | Yes | — |
+
+### See the connected GitHub account (`forge.get-account`)
+
+The GitHub username connected on this device, its permanent number, confirmation time and credential source, never a token; null without a connection.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `auth.github-consumers` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `account` | `object \| null` | Yes | — |
+
+### Read the newest commit of a remote branch (`forge.get-head`)
+
+Asked before a pull, for less traffic. Null without a connection, offline or near the limit; the pull goes on as usual.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; uses `net`, `secrets` |
+| Feature | `forge.remote-head` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `repository` | `string (<= 200)` | Yes | The GitHub repository, as owner/name |
+| `branch` | `string (<= 255)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `head` | `string (<= 64) \| null` | Yes | — |
+
 ### Read files and commits of a pull request (`forge.get-pull`)
 
 One part at a time: files as a diff, commits, checks or threads on lines, and the commit it belongs to. At most 1,000 files; large and binary ones are only named.
@@ -292,6 +477,74 @@ The default branch, its newest commit and checks, whether it is private and whet
 | `checks` | `enum: none \| unknown \| pending \| success \| failure` | Yes | — |
 | `private` | `boolean` | Yes | — |
 | `writes` | `boolean` | Yes | — |
+
+### Check identity readiness for GitHub (`forge.identity-gate`)
+
+Report whether GitHub connection and publication are waiting for verified vault identity.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `auth.wait-identity` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `waiting` | `boolean` | Yes | — |
+| `reason` | `enum: ready \| unidentified \| stopped \| conflict` | Yes | — |
+| `workspace` | `enum: solo \| team` | Yes | — |
+
+### Import from an older store: Publications (`forge.import-publications`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `forge.published-list` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: Publications (`forge.import-publications-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `forge.published-list` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
 
 ### Remember an act on its way to GitHub (`forge.keep-attempt`)
 
@@ -382,6 +635,29 @@ Published notes with their issue or pull request, and whether they changed since
 | --- | --- | --- | --- |
 | `published` | `array<object> (<= 2000)` | Yes | — |
 
+### Inspect per-member GitHub isolation (`forge.member-scope`)
+
+Inspect the current member's isolated GitHub connection scope and local copy count on this device, never secrets.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `auth.per-member` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `isolated` | `boolean` | Yes | — |
+| `storageKey` | `string (<= 120)` | Yes | — |
+| `connected` | `boolean` | Yes | — |
+| `copyCount` | `integer (>= 0)` | Yes | — |
+
 ### Merge a pull request (`forge.merge-pull`)
 
 Merge the commit on the screen into the target branch on the screen. Stops when either has changed.
@@ -438,6 +714,27 @@ Show a project's pull requests and issues.
 | --- | --- | --- | --- |
 | `project` | `key(project)` | No | — |
 | `id` | `key(project)` | No | — |
+| `path` | `string (<= 1000)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+### Open GitHub connection (`forge.open-connect`)
+
+Open the dialog to choose how to connect GitHub; when called by an agent, offers to open it for the person.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `auth.github-connect` |
+
+#### Input
+
+No input.
 
 #### Answer
 
@@ -576,7 +873,7 @@ Read a project repository by owner/name. Give a number for the body and thread. 
 | Property | Value |
 | --- | --- |
 | Kind | Read |
-| Rights | Person or agent; uses `net`, `secrets` |
+| Rights | Person or agent; uses `net` |
 | Feature | `forge.lists` |
 
 #### Input
@@ -630,6 +927,31 @@ Notes which note was published as which issue or pull request. Publishing calls 
 | --- | --- | --- | --- |
 | `publication` | `key(publication)` | Yes | — |
 
+### Keep the reading of this check (`forge.remember-check`)
+
+Replaces the stored review requests, pull request news and last seen states on this device with one reading.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `forge.alerts` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `connection` | `integer (>= 1)` | Yes | — |
+| `requests` | `array<object> (<= 200)` | No | — |
+| `news` | `array<object> (<= 50)` | No | — |
+| `pulls` | `array<object> (<= 500)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `changed` | `boolean` | Yes | — |
+
 ### Resolve or reopen a review thread (`forge.resolve-thread`)
 
 Mark the thread on a line of a pull request as resolved, or open it again. An agent needs the person’s yes each time.
@@ -670,6 +992,31 @@ No output.
 | `offline` | You’re offline. Nothing was sent. |
 | `refused` | GitHub refused this. |
 | `unsure` | GitHub didn’t answer, so this may have been done. Trying again looks there first. |
+
+### Retry GitHub connection (`forge.retry-connection`)
+
+Inspect why GitHub failed, rate limits and the next retry time; pass now to retry a transient failure immediately.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; uses `net`, `secrets` |
+| Feature | `auth.github-retry` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `now` | `boolean` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `status` | `enum (9)` | Yes | — |
+| `retryAt` | `integer (>= 0) \| null` | Yes | — |
+| `attempts` | `integer (>= 0)` | Yes | — |
+| `guidance` | `object` | Yes | — |
 
 ### Review a pull request (`forge.review-pull`)
 
@@ -781,6 +1128,6 @@ Close or reopen, mark as ready for review, add or remove a label, assign it to o
 
 | Feature | Name | Declarations | Description |
 | --- | --- | --- | --- |
-| `forge.account-pinned` | Keep GitHub reads with one account | `forge.auth-source`, `forge.change-account` | Access tokens stay in the keychain of the system. End the old connection. A new token can only be entered in the window. |
+| `forge.account-pinned` | Keep GitHub reads with one account | `forge.change-account` | End the old connection. A new token can only be entered in the window. |
 | `forge.publish-record` | Track publication records across renames | `forge.record-publication` | Notes which note was published as which issue or pull request. Publishing calls it by itself; the same place again updates its record. |
 | `forge.snapshots` | Show the device copy first | `forge.keep-copies` | Keep this connection’s readings on this device only. |

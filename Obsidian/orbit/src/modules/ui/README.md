@@ -9,7 +9,7 @@ Owns the look of the window. The components that all modules draw with are in [`
 
 ## Orbit's look or one's own theme
 
-`ui.set-look { look: "orbit" | "own" }` is the one operation behind the first page, the page General, two commands and agents, which have to ask first. It answers which look was on before. If that look is on already, nothing changes.
+`ui.set-look { look: "orbit" | "own" }` sets the theme from the one-time notice after the first start, General settings or a command. On first start in a fresh vault (unless Orbit's look is already active), Orbit leaves the window unchanged and shows one quiet auto-dismissing notice with **Try it** (followed by **Undo** when tried); updates and later starts show no notice. Agents must ask permission before calling it. It answers which look was on before. If that look is on already, nothing changes.
 
 Orbit's look is a theme of Obsidian with the name `Orbit`, not a style of the plugin. So it is there from the first moment of a start, a snippet still wins against it, and it stays when Orbit is switched off.
 
@@ -40,7 +40,7 @@ node Obsidian/orbit/test/ui/look/record.ts
 node Obsidian/orbit/test/ui/look/measure.ts --numbers
 ```
 
-The last two need Chrome and an installed Obsidian. `record.ts` notes where Obsidian sets our variables and what the proofs of the components wear. `measure.ts` checks contrast, syntax, snippets and accents, and that a map with a mistake is refused; its parts `values`, `snippets`, `accents` and `faults` run alone if you name them.
+`record.ts` and `measure.ts` require Chrome and an installed copy of Obsidian. `record.ts` notes where Obsidian sets our variables and what the proofs of the components wear. `measure.ts` checks contrast, syntax, snippets and accents, and that a map with a mistake is refused; its parts `values`, `snippets`, `accents` and `faults` run alone if you name them.
 
 ## Tests
 

@@ -1,28 +1,19 @@
 import { changed, type Problem } from "../../contracts/forge.ts";
-import { getRepository, type Check } from "../../contracts/forge-act.ts";
+import { copiesCleared, getRepository, type Check } from "../../contracts/forge-act.ts";
 import { repository } from "../../contracts/project.ts";
 import type { Context, Of } from "../../kernel/index.ts";
 import { lifetime } from "./limits.ts";
 import { loadChecksForCommit } from "./pull.ts";
-import type { Reply } from "./once.ts";
+import { encodeRef, fields, repositoryAccess, textOf, toProblem } from "./facts.ts";
 import type { Session } from "./session.ts";
 
 type Input = Of<typeof getRepository.input>;
 type Output = Of<typeof getRepository.output>;
-type RecordOf = Record<string, unknown>;
 
-const emptyRepo = (problem?: Problem, until?: number): Output => ({
+export const emptyRepo = (problem?: Problem, until?: number): Output => ({
   source: "none", checked: 0, partial: false, branch: null, head: null, checks: "unknown", private: false, writes: false,
   ...(problem && { problem }), ...(until && { until }),
 });
-
-const toProblem = (reply: Reply): { readonly problem: Problem; readonly until?: number } => {
-  if (reply.is !== "refused") return { problem: "failed" };
-  const map: Record<string, Problem> = {
-    account: "signed-out", offline: "offline", limited: "limited", denied: "denied", missing: "missing", gone: "gone",
-  };
-  return { problem: map[reply.why] ?? "failed", ...(reply.until ? { until: reply.until } : {}) };
-};
 
 function summarizeChecks(checks: readonly Check[], partial: boolean): Output["checks"] {
   if (checks.some(c => c.state === "failure")) return "failure";
@@ -46,6 +37,7 @@ export class RepositoryReader {
         else this.#cache.delete(repo.toLowerCase());
       }
     });
+    ctx.hear(copiesCleared, () => { this.#cache.clear(); });
   }
 
   clear() { this.#cache.clear(); }
@@ -72,20 +64,18 @@ export class RepositoryReader {
       return saved ? { ...saved, source: "copy", problem: err.problem, ...(err.until && { until: err.until }) } : emptyRepo(err.problem, err.until);
     }
 
-    const info = infoReply.data && typeof infoReply.data === "object" ? infoReply.data as RecordOf : {};
-    const branch = typeof info.default_branch === "string" && info.default_branch ? info.default_branch.slice(0, 255) : null;
+    const info = fields(infoReply.data);
+    const { branch, writes } = repositoryAccess(info);
     const isPrivate = info.private === true;
-    const perms = info.permissions && typeof info.permissions === "object" ? info.permissions as RecordOf : {};
-    const writes = perms.push === true || perms.maintain === true || perms.admin === true;
 
     let head: string | null = null, checks: Output["checks"] = "unknown", partial = false, problem: Problem | undefined, until: number | undefined;
     if (branch) {
-      const encoded = branch.split("/").map(encodeURIComponent).join("/");
+      const encoded = encodeRef(branch);
       const branchReply = await line.get(`/repos/${repo}/branches/${encoded}`, signal);
       if (branchReply.is === "done") {
-        const bObj = branchReply.data && typeof branchReply.data === "object" ? branchReply.data as RecordOf : {};
-        const commit = bObj.commit && typeof bObj.commit === "object" ? bObj.commit as RecordOf : {};
-        head = typeof commit.sha === "string" && commit.sha ? commit.sha.slice(0, 64) : null;
+        const bObj = fields(branchReply.data);
+        const commit = fields(bObj.commit);
+        head = textOf(commit.sha).slice(0, 64) || null;
         if (head) {
           const checked = await loadChecksForCommit(line, repo, head, signal);
           checks = checked.ok ? summarizeChecks(checked.checks, checked.partial) : "unknown";

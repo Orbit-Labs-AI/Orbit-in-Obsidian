@@ -66,12 +66,21 @@ export function checkVersion(tool, before, after, approvals = []) {
   throw new Error(`${tool}: ${before} -> ${after} is not the next patch. Minor/major requires an exact maintainer approval; resets, skipped patches and prereleases are not allowed.`);
 }
 
-function datedNotes(text, version, developmentHeading) {
+function datedNotes(text, version, heading = DATED_HEADING) {
   const lines = text.split(/\r?\n/);
-  const found = findDatedHeading(lines, version, developmentHeading);
+  const found = findDatedHeading(lines, version, heading);
   if (!found) throw new Error(`Missing dated changelog heading for ${version}`);
-  const boundary = developmentHeading ? /^#{2,3} / : /^## /;
-  const end = lines.findIndex((line, index) => index > found.index && boundary.test(line));
+  let fence = '';
+  let end = -1;
+  for (let index = found.index + 1; index < lines.length; index += 1) {
+    const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(lines[index]);
+    if (fence) {
+      if (mark?.[1]?.startsWith(fence) && !mark[2]?.trim()) fence = '';
+      continue;
+    }
+    if (mark) { fence = mark[1]; continue; }
+    if (lines[index].startsWith('## ')) { end = index; break; }
+  }
   const notes = lines.slice(found.index + 1, end < 0 ? undefined : end).join('\n').trim();
   if (!notes) throw new Error(`Empty release notes for ${version}`);
   return { notes, date: found.date };
@@ -82,10 +91,8 @@ export function releaseNotes(text, version) {
 }
 
 const lastTeamTag = 'orbit-collab-v0.1.0-dev.23';
-const developmentHeadings = {
-  'CHANGELOG.md': /^### Development build (\S+) \((\d{4}-\d{2}-\d{2})\)$/,
-  'CHANGELOG.zh-CN.md': /^### 开发版 (\S+)（(\d{4}-\d{2}-\d{2})）$/,
-};
+const orbitHeading = /^## \[([^\]]+)\] (?:—|-) (\d{4}-\d{2}-\d{2})$/;
+const orbitChangelogs = ['CHANGELOG.md', 'CHANGELOG.zh-CN.md'];
 
 function compareBuilds(a, b) {
   if (a.patch !== b.patch) return a.patch - b.patch;
@@ -107,11 +114,7 @@ export function validateOrbitRelease(read, head, tag, version) {
   if (read('diff', '--name-only', `refs/tags/${previous.name}`, head, '--', ...suites)) {
     throw new Error('An Orbit release cannot change legacy suite manifests');
   }
-  const directory = TOOLS['orbit-collab'].directory;
-  const dates = Object.entries(developmentHeadings).map(([name, heading]) => {
-    const text = read('show', `${head}:${directory}/${name}`);
-    return datedNotes(text, version, current.dev === null ? undefined : heading).date;
-  });
+  const dates = orbitChangelogs.map(name => datedNotes(read('show', `${head}:${name}`), version, orbitHeading).date);
   if (dates[0] !== dates[1]) throw new Error('Orbit release dates differ between the two changelogs');
 }
 
@@ -156,11 +159,15 @@ function validateManifests(readRequired, headSha, tool, version) {
 }
 
 function requireChangelogs(readRequired, headSha, files, directory, release) {
+  const dates = [];
   for (const file of ['CHANGELOG.md', 'CHANGELOG.zh-CN.md']) {
     const changelog = `${directory}/${file}`;
     if (!files.includes(changelog)) throw new Error(`Update ${changelog} in this release`);
-    releaseNotes(readRequired(headSha, changelog), release);
+    const text = readRequired(headSha, changelog);
+    releaseNotes(text, release);
+    dates.push(findDatedHeading(text.split('\n'), release).date);
   }
+  if (dates[0] !== dates[1]) throw new Error(`CHANGELOG.zh-CN.md date ${dates[1]} must match CHANGELOG.md date ${dates[0]} for ${release}`);
 }
 
 function withoutVersion(text, label) {

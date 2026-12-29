@@ -7,93 +7,21 @@ import {
   type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import { inboxModule, listWaiting, updateEntries } from "../../../src/contracts/inbox.ts";
-import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
+import type { CommentWindow } from "../../../src/modules/comment/index.ts";
 import { linesOf, readable, readThread, standingOf, type CommentRead } from "../../../src/modules/comment/rules.ts";
-import { agentEntry, contract, implement, key, operation, questions, resolveConflict, shape, undo, writes, type Act, type AgentEntry, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
-import { Order, stampOf } from "../../../src/kernel/store/seen.ts";
 import { modules as registered } from "../../../src/modules/index.ts";
+import { createTask } from "../../../src/contracts/task.ts";
+import { agentEntry, contract, implement, key, operation, questions, resolveConflict, shape, undo, writes, type Act, type AgentEntry, type By, type Key, type Module, type Operation } from "../../../src/kernel/index.ts";
+import { Order, stampOf } from "../../../src/kernel/store/seen.ts";
 import { Table } from "../../../src/kernel/store/table.ts";
-import { carrier, Hub } from "../../kit/world/carriers.ts";
+import { carrier } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { Pages } from "../../ui/shell/pages.ts";
 
-const NOTE_A: Key<"file"> = "file:k7m2q9xd4p";
-const NOTE_B: Key<"file"> = "file:p9x4m2q7kd";
-const PRIVATE_NOTE: Key<"file"> = "file:secret9999";
-const UNRESOLVED_NOTE: Key<"file"> = "file:pending001";
-const TASK_A: Key<"task"> = "task:it12bhwxblp5xmmv";
-const AGENT: By = { person: "gh-ann", agent: { id: "alphaino" } };
+import { AGENT, defaultPrivacy, NOTE_A, NOTE_B, PRIVATE_NOTE, refused, start, UNRESOLVED_NOTE, type CommentDevice } from "./peers.ts";
 
-const defaultPrivacy = (target: Key) =>
-  target === PRIVATE_NOTE ? "private" as const : target === UNRESOLVED_NOTE ? "unknown" as const : "shared" as const;
-
-class CommentDevice extends BaseDevice {
-  override setup() {
-    return {
-      ...super.setup(),
-      workspace: { kind: this.person === "me" ? "solo" as const : "team" as const, name: "Harbour" },
-    };
-  }
-}
-
-interface StartOptions {
-  readonly carrier?: ReturnType<typeof carrier>;
-  readonly moduleOptions?: CommentOptions | ((index: number) => CommentOptions);
-  readonly useDefault?: boolean | ((index: number) => boolean);
-  readonly extraModules?: readonly Module[];
-}
-
-async function start(people: readonly string[], options: StartOptions = {}) {
-  const world = new World(11);
-  const hub = new Hub(world);
-  const all = await Promise.all(people.map(async (person, index) => {
-    const useDefault = typeof options.useDefault === "function" ? options.useDefault(index) : Boolean(options.useDefault);
-    const modOpts = typeof options.moduleOptions === "function" ? options.moduleOptions(index) : options.moduleOptions;
-    const commentMod: Module = {
-      of: registered.find(m => m.of.id === commentModule.id)!.of,
-      load: async () => ({
-        default: useDefault
-          ? defaultCommentModule
-          : createCommentModule({ privacy: defaultPrivacy, ...!modOpts?.privacy && { currentPrivacy: defaultPrivacy }, ...modOpts }),
-      }),
-    };
-    const modules = [...registered.filter(m => m.of.id === "access"), commentMod, ...(options.extraModules ?? [])];
-    const device = new CommentDevice(world, modules, person, options.carrier ? { carrier: options.carrier } : {});
-    const open = async () => {
-      await device.open();
-      for (const mod of modules) await world.finish(device.orbit.part(mod.of.id).start());
-    };
-    await open();
-    const call = <I, O>(operation: Operation<I, O, any>, input: I, callOptions: Options = {}) =>
-      world.finish(device.orbit.me.call(operation, input, callOptions));
-    const as = (by: By) => <I, O>(operation: Operation<I, O, any>, input: I, callOptions: Options = {}) =>
-      world.finish(device.orbit.as(by, "agent").call(operation, input, callOptions));
-    return {
-      device,
-      open,
-      call,
-      as,
-      thread: (key: ThreadKey) => device.orbit.me.get(threads, key),
-      comment: (key: CommentKey) => device.orbit.me.get(comments, key),
-      allThreads: () => [...device.orbit.me.all(threads)],
-      allComments: () => [...device.orbit.me.all(comments)],
-    };
-  }));
-  const meet = async () => {
-    for (let round = 0; round < 2; round++) {
-      for (const { device } of all) {
-        await world.finish(hub.meet(device, "git"));
-        await world.run();
-      }
-    }
-  };
-  return { world, hub, all, meet, one: all[0]!, two: all[1]! };
-}
-
-const refused = (code: string) => (error: unknown) => {
-  assert.ok(error instanceof Error && "code" in error);
-  assert.equal((error as { code: string }).code, code);
-  return true;
-};
+const owners = registered.filter(m => ["task", "project", "detail", "editor"].includes(m.of.id));
 
 const committedActs = (device: CommentDevice) =>
   device.disk.names()
@@ -301,11 +229,12 @@ test("a shared answer sees neither private discussion keys nor words, including 
     entry = context.use(agentEntry);
     return {};
   }) }) };
-  const { one, world } = await start(["me"], { extraModules: [client] });
+  const { one, world } = await start(["me"], { extraModules: [client, ...owners] });
   const { orbit } = one.device, { me } = orbit;
+  const item = (await one.call(createTask, { title: "Harbour" })).out.tasks[0]!;
   const stop = new AbortController();
   t.after(async () => { stop.abort(); await one.device.close(); });
-  const first = (await one.call(createComment, { on: { item: TASK_A }, text: "Harbour fees" })).out;
+  const first = (await one.call(createComment, { on: { item }, text: "Harbour fees" })).out;
   const secret = (await one.call(createComment, { on: { item: PRIVATE_NOTE }, text: "Private journal" }, { key: "personal-note" })).out;
   const second = (await one.call(replyTo, { thread: first.thread, text: "Due today" })).out;
   const copy = readable(one.allComments().map(row => ({ name: "Ada", day: row.$.made.at!, text: row.said.text, private: row.$.private })));
@@ -314,7 +243,7 @@ test("a shared answer sees neither private discussion keys nor words, including 
   const open = (at?: Key) => entry.open({
     from: me, agent: { id: "reader" }, signal: stop.signal, bounds: () => ({ yes: true }), ...at ? { answer: { at } } : {},
   });
-  for (const at of [undefined, first.thread, first.comment, TASK_A]) {
+  for (const at of [undefined, first.thread, first.comment, item]) {
     const run = open(at), view = orbit.stay(run, stop.signal);
     assert.deepEqual([...view.all(threads)].map(row => row.thread), [first.thread]);
     assert.deepEqual([...view.all(comments)].map(row => row.comment).sort(), [first.comment, second.comment].sort());
@@ -803,8 +732,9 @@ test("concurrent resolve and unseen reply preserve the reply and keep the thread
 });
 
 test("concurrent replies written apart are both preserved in identical order without conflict", { tags: ["comment.reply"] }, async () => {
-  const { one, two, meet } = await start(["gh-ann", "gh-bo"]);
-  const { out: { thread } } = await one.call(createComment, { on: { item: TASK_A }, text: "Which printer?" });
+  const { one, two, meet } = await start(["gh-ann", "gh-bo"], { extraModules: owners });
+  const item = (await one.call(createTask, { title: "Print" })).out.tasks[0]!;
+  const { out: { thread } } = await one.call(createComment, { on: { item }, text: "Which printer?" });
   await meet();
 
   await Promise.all([
@@ -840,8 +770,10 @@ test("writing @ mentions in comment text creates only the comment record and tri
 test("agent reply key compatibility deduplicates retries across devices and surfaces divergent wording", { tags: ["comment.agent-write"] }, async () => {
   const { one, two, meet } = await start(["gh-ann", "gh-ann"], {
     moduleOptions: { identity: { author: stamp => stamp.by?.person ?? null } },
+    extraModules: owners,
   });
-  const { out: { thread } } = await one.call(createComment, { on: { item: TASK_A }, text: "@AlphainO how many boxes?" });
+  const item = (await one.call(createTask, { title: "Boxes" })).out.tasks[0]!;
+  const { out: { thread } } = await one.call(createComment, { on: { item }, text: "@AlphainO how many boxes?" });
   await meet();
 
   const sameKey = "request:7c1e/reply";
@@ -1034,6 +966,9 @@ test("window integration hook validates inputs, refuses when unbound, and delega
   const created = await wired.one.call(createComment, { on: { item: NOTE_A }, text: "Wired root" });
   const second = await wired.one.call(createComment, { on: { item: NOTE_B }, text: "Other thread root" });
   boundWindow = {
+    openList: () => ({ shown: "here" }),
+    openOnBlock: () => ({ shown: "here" }),
+    toggleMargin: async () => ({ shown: "here" as const }),
     openNew: input => {
       seenCalls.push(`new:${input.on ?? "active"}`);
       return { shown: "here" };
@@ -1057,16 +992,12 @@ test("window integration hook validates inputs, refuses when unbound, and delega
     `thread:${created.out.thread}:${created.out.comment}`,
   ]);
 
-  const stop = new AbortController();
-  await wired.one.device.orbit.show(commentWindowDialog, {
-    el: {} as HTMLElement,
-    signal: stop.signal,
-    input: { on: NOTE_A },
-    title() {},
-    close() {},
-    pressed() { return undefined; },
-  });
-  assert.equal(drawn, 1);
+  const { orbit } = wired.one.device, ui = domHost(), pages = new Pages(orbit, ui.host);
+  pages.open(ui.win.document.createElement("div"), commentModule, commentWindowDialog, { input: { on: NOTE_A } });
+  await wired.world.finish(orbit.still());
+  assert.deepEqual([drawn, ui.errors], [1, []]);
+  pages.end();
+  ui.dispose();
 });
 
 test("no comment operation requests external services and live views inspect only changed arrivals", { tags: ["comment.reply"] }, async () => {
@@ -1526,6 +1457,23 @@ const bringBack = (who: Peer, comment: CommentKey) =>
 const hideThread = (who: Peer, thread: ThreadKey) => who.call(deleteThread, { thread }, { expect: who.thread(thread)!.$.revision });
 const bringBackThread = (who: Peer, thread: ThreadKey) => who.call(restoreThread, { thread }, { expect: viewOf(who, thread).deletedThread!.$.revision });
 async function restart(who: Peer) { await who.device.close(); await who.open(); }
+
+test("a maintainer moderates a thread under their own name without taking the writer’s words or reactions", { tags: ["access.admin-threads"] }, async t => {
+  const { one, two, meet } = await start(["gh-ann", "gh-bo"]);
+  t.after(async () => { await one.device.close(); await two.device.close(); });
+  const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Signed" });
+  await one.call(reactTo, { comment, reaction: "like" }, { expect: one.comment(comment)!.$.revision });
+  await meet();
+  two.device.orbit.setRole("maintainer");
+  await assert.rejects(wording(two, comment), refused("not-yours"));
+  await two.call(resolveThread, { thread }, { expect: two.thread(thread)!.$.revision });
+  assert.equal(two.thread(thread)!.$.last.by?.person, "gh-bo");
+  await hide(two, thread, comment);
+  await bringBack(two, comment);
+  assert.equal(two.comment(comment)!.$.made.by?.person, "gh-ann");
+  assert.equal(two.comment(comment)!.said.text, "Signed");
+  assert.equal(two.comment(comment)!.reactions["gh-ann"], "like");
+});
 
 test("undo observes the rights of the reverse comment action in a team", { tags: ["comment.delete", "comment.authorship"] }, async () => {
   const { one, two, meet } = await start(["gh-ann", "gh-bo"]);

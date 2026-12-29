@@ -1,10 +1,13 @@
-import { open, realpath, stat } from "node:fs/promises";
-import { basename, delimiter, isAbsolute, join, relative, sep } from "node:path";
-import type { ProcessOpenCommand } from "../../contracts/services.ts";
+import { access, lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { isPiCheck, piFolder, probes } from "../../contracts/crew.ts";
+import type { ProcessCommand, ProcessOpenCommand } from "../../contracts/services.ts";
+import { forgePrompt, isForgeCredentialProbe } from "../services/processes.ts";
 import { Refusal } from "../../kernel/index.ts";
 
 const system = ["PATH", "HOME", "USERPROFILE", "SystemRoot", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"];
-const agents = /^(?:claude|codex|agy|pi|echo|git|node)(?:\.exe)?$/i;
+const agents = /^(?:claude|codex|agy|pi|echo|git|gh|node)(?:\.exe)?$/i;
 const script = /\.[cm]?js$/i;
 
 function refused(): never {
@@ -22,6 +25,9 @@ export function environment(supplied?: Readonly<Record<string, string>>): NodeJS
     if (supplied && name !== "LANG" && name !== "LC_ALL") continue;
     if (Object.hasOwn(source, name) && source[name] !== undefined) env[name] = source[name];
   }
+  if (supplied) for (const [name, value] of Object.entries(forgePrompt)) {
+    if (Object.hasOwn(supplied, name) && supplied[name] === value) env[name] = value;
+  }
   return env;
 }
 
@@ -36,23 +42,54 @@ async function outside(path: string, vault?: string) {
   return actual;
 }
 
-async function locate(name: string, vault?: string) {
-  if (isAbsolute(name)) return outside(name, vault);
+const inHome = [".local/bin", ".npm-global/bin", ".bun/bin", ".pi/agent/bin"];
+const forAll = ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
+
+/** An app that was opened from the Dock or a menu gets a PATH without the folders in which these programs install themselves. */
+async function folders(): Promise<readonly string[]> {
+  const home = homedir(), { PATH = "", APPDATA, LOCALAPPDATA } = process.env, nvm = join(home, ".nvm", "versions", "node");
+  const known = process.platform === "win32"
+    ? [join(home, ".local", "bin"), ...APPDATA ? [join(APPDATA, "npm")] : [], ...LOCALAPPDATA ? [join(LOCALAPPDATA, "Programs")] : []]
+    : [...inHome.map(dir => join(home, dir)), ...forAll,
+      ...(await readdir(nvm).catch(() => [])).toSorted((a, b) => b.localeCompare(a, "en", { numeric: true })).map(version => join(nvm, version, "bin"))];
+  return [...new Set([...PATH.split(delimiter), ...known])].filter(isAbsolute);
+}
+
+/** Pi's own installer puts a shell script there, which starts the release that a file beside it names. */
+async function released(path: string, vault?: string): Promise<string> {
+  if (basename(path) !== "pi") return path;
+  const root = join(dirname(dirname(path)), "install"), version = (await readFile(join(root, "current-version"), "utf8").catch(() => "")).trim();
+  return /^\w[\w.+-]*$/.test(version) ? outside(join(root, "releases", version, "node_modules", ".bin", "pi"), vault) : path;
+}
+
+/** `at` is the name that stays when the program updates itself, `file` what stands behind it now. */
+interface Found { readonly at: string; readonly file: string }
+async function startable(at: string, vault?: string): Promise<Found> {
+  const file = await released(await outside(at, vault), vault);
+  return { at, file: script.test(file) ? file : await verifyNative(file) };
+}
+const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+async function locate(name: string, vault?: string, first: readonly string[] = []): Promise<Found> {
+  if (isAbsolute(name)) return startable(name, vault);
   if (!agents.test(name)) refused();
-  const file = process.platform === "win32" && !/\.exe$/i.test(name) ? name + ".exe" : name;
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (!isAbsolute(dir)) continue;
-    try { return await outside(join(dir, file), vault); }
+  const windows = process.platform === "win32";
+  let isWrapped = false;
+  for (const dir of [...first, ...await folders()]) {
+    try { return await startable(join(dir, windows && !/\.exe$/i.test(name) ? `${name}.exe` : name), vault); }
     catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+      if (error instanceof Refusal) isWrapped = true;
+      else if (!absent(error)) throw error;
+      else if (windows) isWrapped ||= await access(join(dir, `${name}.cmd`)).then(() => true, () => false);
     }
   }
+  if (isWrapped) refused();
   throw new Refusal("missing", { en: `Program not found: ${name}`, zh: `找不到程序：${name}` });
 }
 
-async function verifyNative(path: string) {
-  if (!agents.test(basename(path))) refused();
+const versionOfClaude = /[\\/]claude[\\/]versions[\\/][^\\/]+$/;
+async function verifyNative(path: string, embedding = false) {
+  if (embedding ? !/^llama-embedding(?:\.exe)?$/i.test(basename(path)) : !agents.test(basename(path)) && !versionOfClaude.test(path)) refused();
   const file = await open(path, "r");
   try {
     const bytes = Buffer.alloc(4);
@@ -63,22 +100,119 @@ async function verifyNative(path: string) {
   } finally { await file.close(); }
 }
 
-export async function entry(command: ProcessOpenCommand, vault?: string) {
+const piName = /^pi(?:\.exe|\.[cm]?js)?$/i;
+const piPath = /(?:^|[\\/])(?:\.pi|pi-coding-agent|@earendil-works[\\/]pi[^\\/]*)(?:[\\/]|$)/i;
+const piFiles = ["auth.json", "oauth.json", "models.json", "settings.json"] as const;
+const matchesArgs = (words: readonly string[], expected: readonly string[], start = 0) =>
+  words.length === expected.length + start && expected.every((word, index) => words[index + start] === word);
+
+async function checkPiFolder(name: string, vault?: string, home?: string) {
+  if (!piFolder(name)) refused();
+  const base = await realpath(home ?? homedir()), folder = join(base, name.slice(2));
+  const vaultReal = vault ? await realpath(vault) : undefined;
+  const inVault = (target: string) => {
+    if (!vaultReal) return false;
+    const rel = relative(vaultReal, target);
+    return !isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep);
+  };
+  if (inVault(folder)) refused();
+  const root = await lstat(folder).catch(() => refused());
+  if (!root.isDirectory() || root.isSymbolicLink()) refused();
+  const realFolder = await realpath(folder).catch(() => refused());
+  if (realFolder !== folder || inVault(realFolder)) refused();
+  for (const file of piFiles) {
+    const path = join(folder, file);
+    const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      refused();
+    });
+    if (!info) continue;
+    if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1) refused();
+    const realFile = await realpath(path).catch(() => refused());
+    if (dirname(realFile) !== realFolder || inVault(realFile)) refused();
+  }
+}
+
+const embeddings = new WeakMap<object, { file: string; check(): void }>();
+
+const embeddingFolders = process.platform === "win32" ? [join(process.env.ProgramFiles ?? "C:\\Program Files", "llama.cpp")] : [...forAll, "/usr/bin"];
+
+export async function embeddingProgram(vault: string, directories: readonly string[] = embeddingFolders) {
+  const windows = process.platform === "win32";
+  for (const dir of directories) {
+    try {
+      const file = await outside(join(dir, windows ? "llama-embedding.exe" : "llama-embedding"), vault);
+      await access(file, windows ? 0 : 1);
+      return await verifyNative(file, true);
+    } catch (error) {
+      if (!absent(error) && !(error instanceof Refusal) && (error as NodeJS.ErrnoException).code !== "EACCES") throw error;
+    }
+  }
+  return undefined;
+}
+
+export function embeddingCommand(file: string, texts: readonly string[], leaves: () => boolean): ProcessOpenCommand {
+  const files = Object.freeze({ "input.txt": texts.map(text => text.replace(/[\r\n]+/g, " ")).join("\n") });
+  embeddings.set(files, { file, check() {
+    if (!leaves()) throw new Refusal("changed", { en: "The source or model changed.", zh: "来源或模型已变。" });
+  } });
+  return { program: "llama-embedding", files, args: [] };
+}
+
+export async function entry(command: ProcessCommand | ProcessOpenCommand, vault?: string, mode: "run" | "open" = "run", home?: string): Promise<{
+  at: string; path: string; args: readonly string[]; env: NodeJS.ProcessEnv; check?(): void;
+}> {
+  const embedding = "files" in command && command.files && embeddings.get(command.files);
+  if (embedding && vault && mode === "open" && !command.cwd && command.program === "llama-embedding" && !command.args.length) {
+    const path = await embeddingProgram(vault);
+    if (!path) refused();
+    return { at: path, path, env: environment(), check: embedding.check, args: ["--offline", "-m", embedding.file, "-f", "input.txt", "--no-escape", "--embd-output-format", "json", "--embd-separator", "\n", "-c", "8192", "-b", "8192", "-ub", "8192"] };
+  }
   const { program, args } = command;
   if (!agents.test(basename(program)) && !script.test(program)) refused();
-  const absolute = await locate(program, vault);
-  if (script.test(absolute)) {
-    const node = await verifyNative(await locate("node", vault));
-    return { path: node, args: [absolute, ...args] };
+  const { at, file } = await locate(program, vault);
+  const tool = (path: string) => /^(gh|git)(?:\.exe)?$/i.exec(basename(path))?.[1]?.toLowerCase();
+  const requested = tool(program);
+  if (requested !== tool(file)) refused();
+  const ready = (path: string, args: readonly string[]) => ({ at, path, args, env: environment(command.env) });
+  if (requested) {
+    if (requested === "git" && args.length === 1 && args[0] === "--version") return ready(file, args);
+    if (mode !== "run" || "files" in command || !isForgeCredentialProbe(command)) refused();
+    return { at, path: file, args, env: Object.assign(environment(), environment(command.env)) };
   }
-  const path = await verifyNative(absolute);
-  if (/^node(?:\.exe)?$/i.test(basename(path))) {
+  let runPath = file, runArgs = args, target = file, cmdArgs = args;
+  if (script.test(file)) {
+    const node = await locate("node", vault, [dirname(at)]).catch((error: unknown) => {
+      if (!(error instanceof Refusal && error.code === "missing")) throw error;
+      throw new Refusal("failed", { en: "This program needs Node.js, which was not found on this computer.", zh: "这个程序需要 Node.js，但这台电脑上没有找到。" });
+    });
+    runPath = node.file;
+    runArgs = [file, ...args];
+  } else if (/^node(?:\.exe)?$/i.test(basename(file))) {
     const first = args[0];
     if (!first || !script.test(first)) refused();
-    const file = await outside(first, vault);
-    if (!script.test(file)) refused();
-    return { path, args: [file, ...args.slice(1)] };
+    const own = await outside(first, vault);
+    if (!script.test(own)) refused();
+    target = own;
+    cmdArgs = args.slice(1);
+    runArgs = [own, ...cmdArgs];
   }
-  if (/^git(?:\.exe)?$/i.test(basename(path)) && (args.length !== 1 || args[0] !== "--version")) refused();
-  return { path, args };
+  if (cmdArgs.some(word => /^(?:--credentials|--api-key|--min-expiry|print-bearer-token|print-api-key)(?:=|$)/i.test(word) || /^--agent-dir=/i.test(word))) refused();
+  if (cmdArgs.includes("auth") && !isPiCheck(cmdArgs)) refused();
+  const isPi = [program, at, target].some(path => piName.test(basename(path)) || piPath.test(path))
+    || cmdArgs.includes("--agent-dir")
+    || cmdArgs.some(word => /^--(?:mode|list-models)(?:=|$)/i.test(word));
+  if (isPi) {
+    if (mode === "run") {
+      if (!matchesArgs(cmdArgs, probes.version)) {
+        const scopedModels = cmdArgs[0] === "--agent-dir" && piFolder(cmdArgs[1] ?? "") && matchesArgs(cmdArgs, probes.models, 2);
+        if (!scopedModels && !isPiCheck(cmdArgs)) refused();
+        await checkPiFolder(cmdArgs[1]!, vault, home);
+      }
+    } else {
+      if (cmdArgs[0] !== "--agent-dir" || !piFolder(cmdArgs[1] ?? "") || cmdArgs.lastIndexOf("--agent-dir") !== 0 || cmdArgs[2] !== "--mode" || cmdArgs[3] !== "rpc" || cmdArgs.slice(4).some(word => /^--(?:mode|list-models)(?:=|$)/i.test(word))) refused();
+      await checkPiFolder(cmdArgs[1]!, vault, home);
+    }
+  }
+  return ready(runPath, runArgs);
 }

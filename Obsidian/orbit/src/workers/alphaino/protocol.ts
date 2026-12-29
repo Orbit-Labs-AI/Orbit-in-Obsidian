@@ -1,38 +1,18 @@
 import { isJsonValue } from "@earendil-works/chord/json";
-import type { Message } from "@earendil-works/pi-ai";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { isHostRefusalReason, type WorkerStreamReply } from "../../shared/model/exchange.ts";
 import type * as Wire from "../../shared/model/session.ts";
 
-export type {
-  ExchangeEvidence,
-  ExchangeUsage,
-  HostRefusalReason,
-  KnownExchangeUsage,
-  ModelRoute,
-  RouteFailureReason,
-  SupportedWorkerRoute,
-  UnknownExchangeUsage,
-  UnknownUsageReason,
-  WorkerModelApi,
-  WorkerModelMethod,
-  WorkerModelSend,
-  WorkerModelUsed,
-  WorkerRefusalReason,
-  WorkerStreamRead,
-  WorkerStreamReply,
-} from "../../shared/model/exchange.ts";
+export type { RouteFailureReason, WorkerStreamReply } from "../../shared/model/exchange.ts";
 
-export type { Call, Decision, Receipt, Uncertain } from "../../shared/model/session.ts";
-export type Route = Omit<Wire.Call, "text">;
+export type { Call, Command, Decision, HostReply, Receipt, ToolSpec, Uncertain } from "../../shared/model/session.ts";
+export type Route = Omit<Wire.Call, "text" | "pictures">;
 export type Operation = Wire.Operation<JsonObject>;
-export type HostReply = Wire.HostReply<JsonObject>;
-export type Reply = HostReply | WorkerStreamReply;
-export type Command = Wire.Command<JsonObject>;
-export type WorkerEvent = Wire.WorkerEvent<JsonObject, Message[]>;
+export type Reply = Wire.HostReply | WorkerStreamReply;
+export type WorkerEvent = Wire.WorkerEvent<JsonObject>;
 export type Send = (event: WorkerEvent) => void;
 
-function isOperation(value: unknown): value is Operation {
+export function isOperation(value: unknown): value is Operation {
   if (!value || typeof value !== "object" || !("operation" in value) || !("input" in value)) return false;
   const { operation, input } = value;
   return typeof operation === "string" && operation.trim().length > 0 && !!input && typeof input === "object" &&
@@ -43,6 +23,20 @@ export function operationOf(value: unknown): Operation {
   if (!isOperation(value)) throw new Error("Invalid operation");
   return { operation: value.operation, input: value.input };
 }
+
+const bad = /[\0\uD800-\uDFFF]/u;
+const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+export function isToolSpec(v: unknown): v is Wire.ToolSpec {
+  if (!obj(v)) return false;
+  const { name, description, parameters } = v;
+  return typeof name === "string" && !!name.trim() && name.length <= 80 && !bad.test(name)
+    && typeof description === "string" && description.length <= 4_000 && !bad.test(description)
+    && obj(parameters) && isJsonValue(parameters);
+}
+export function validTools(t: unknown): t is readonly Wire.ToolSpec[] {
+  return Array.isArray(t) && t.length <= 20 && t.every(isToolSpec) && new Set(t.map(x => x.name)).size === t.length;
+}
+
 
 export function isStreamReply(reply: Reply): reply is WorkerStreamReply {
   return reply.kind === "status" || reply.kind === "bytes" || reply.kind === "end" || reply.kind === "no";
@@ -62,15 +56,8 @@ export function validReply(reply: Reply) {
     case "failed":
     case "end":
       return true;
-    case "delta":
-      return typeof reply.text === "string";
     case "result":
       return typeof reply.text === "string" && typeof reply.isError === "boolean";
-    case "finish": {
-      const { inputTokens, outputTokens, tool } = reply;
-      return Number.isSafeInteger(inputTokens) && inputTokens >= 0 && Number.isSafeInteger(outputTokens) &&
-        outputTokens >= 0 && Number.isSafeInteger(inputTokens + outputTokens) && (tool === undefined || isOperation(tool));
-    }
     case "status":
       return validBodyStatus(reply.status) && validContentType(reply.contentType);
     case "bytes":

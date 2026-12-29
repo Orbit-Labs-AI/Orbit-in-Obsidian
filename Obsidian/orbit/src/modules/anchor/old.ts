@@ -6,7 +6,8 @@ import {
   acceptsAdmin, acceptsPost, discussions, hints, isPrivatePath, login, signed, unread, validId, waitingRemark,
   type CommentEvent,
 } from "../../shared/old-discussion.ts";
-import { canonical, plain, sha256, timeOf } from "../../shared/old.ts";
+import { canonical, plain, timeOf } from "../../shared/old.ts";
+import { sha256 } from "../../kernel/index.ts";
 
 type Hint = { file: OldFile; value: Record<string, unknown> };
 
@@ -54,7 +55,7 @@ export function oldPassages(_look: Look): OldKind<typeof passages> {
       for (const item of remarks) if ("remark" in item && item.remark.path && hints.test(item.remark.path)) yield item;
       for (const item of hintRemarks) yield item;
       let work = 0;
-      for (const { root, place, on, hidden } of roots) {
+      for (const { root, place, on, hidden } of [...roots].sort((a, b) => a.root.id.localeCompare(b.root.id))) {
         if (++work % 64 === 0) await source.pause();
         const current = root.state.values.anchor;
         if (!plain(current) || current.kind !== "range") continue;

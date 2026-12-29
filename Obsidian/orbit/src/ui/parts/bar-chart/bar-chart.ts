@@ -1,13 +1,14 @@
 import { createElement } from "preact";
 import { ChartCursor } from "../../chart-cursor.ts";
-import { binDateBars, type BarItem } from "../../chart-dates.ts";
-import { chartFrame } from "../../chart-frame.ts";
+import { binDateBars, type BarItem, type BarPart } from "../../chart-dates.ts";
+import { chartFrame, chartRow, chartTable, numberCell, numberHeading, plotAxis } from "../../chart-frame.ts";
 import {
+  chartMark,
+  chartWords,
+  plotHit,
   clamp,
-  formatTicks,
-  formatValue,
+  valueFormatter,
   niceScale,
-  pickXTicks,
   round1,
   SERIES_TONES,
   toneVar,
@@ -24,9 +25,7 @@ export type { BarItem, BarPart } from "../../chart-dates.ts";
 
 const PAD_RIGHT = 12;
 const WORDS = {
-  empty: ["这一时间段没有数据", "No data in this period"],
-  loading: ["正在载入统计图…", "Loading chart…"],
-  asTable: ["查看数据表", "View as table"],
+  ...chartWords,
   asChart: ["查看柱形图", "View as chart"],
   category: ["项目", "Category"],
   value: ["数值", "Value"],
@@ -63,6 +62,13 @@ function itemExtents(item: BarItem): { readonly pos: number; readonly neg: numbe
     return { pos, neg };
   }
   return { pos: Math.max(0, item.value), neg: Math.min(0, item.value) };
+}
+
+function barRange(items: readonly BarItem[]) {
+  const extents = items.map(itemExtents);
+  const minNeg = Math.min(0, ...extents.map(e => e.neg));
+  const maxPos = Math.max(0, ...extents.map(e => e.pos));
+  return { minNeg, maxPos };
 }
 
 export const BarChart = component({
@@ -123,8 +129,7 @@ export const BarChart = component({
 
   return ({ title, unit, format, bars, orientation, selected, limit, loading, frozen, empty, onPick }) => {
     const lang = ui.host.language.value;
-    const fmtOpts = format ? { format } : {};
-    const fmtVal = (v: number | null | undefined, compactNum = false) => formatValue(v, lang, { compact: compactNum, ...fmtOpts });
+    const fmtVal = valueFormatter(lang, format);
 
     const clean: readonly BarItem[] = bars.map(item => {
       const parts = item.parts?.map(p => ({ ...p, value: Number.isFinite(p.value) ? p.value : 0 }));
@@ -134,56 +139,50 @@ export const BarChart = component({
 
     const partDefs = collectPartDefs(clean);
     const toneByPart = new Map(partDefs.map(d => [d.id, d.tone]));
+    const partTone = (part: BarPart) => part.tone ?? toneByPart.get(part.id) ?? "ink";
     const isStacked = partDefs.length > 0;
     const hasNeg = clean.some(item => item.value < 0 || (item.parts?.some(p => p.value < 0) ?? false));
     const total = clean.reduce((sum, item) => sum + item.value, 0);
     const hasData = clean.length > 0 && clean.some(item => item.value !== 0 || (item.parts?.some(p => p.value !== 0) ?? false));
     const hasShare = !hasNeg && clean.some(item => item.share !== undefined);
 
-    const shareText = (item: BarItem): string | null => {
+    const shareText = (item: BarItem, sum = total): string | null => {
       if (hasNeg) return null;
-      const ratio = item.share !== undefined ? item.share : total > 0 ? item.value / total : null;
+      const ratio = item.share !== undefined ? item.share : sum > 0 ? item.value / sum : null;
       if (ratio === null || !Number.isFinite(ratio)) return null;
       return `${Math.round(ratio * 100)}%`;
     };
 
     const renderLegend = () => isStacked && createElement("div", ui.at("legend"),
       ...partDefs.map(def => createElement("span", { key: def.id, ...ui.at("legend-item") },
-        createElement("i", { ...ui.at("swatch", { tone: def.tone }), "aria-hidden": "true" }),
+        createElement("i", { ...chartMark(ui.at("swatch", { tone: def.tone })), "aria-hidden": "true" }),
         createElement("span", ui.at("legend-name"), inLanguage(def.name, lang)))));
 
-    const renderTable = () => createElement("div", ui.at("table-wrap"),
-      createElement("table", ui.at("table"),
-        createElement("thead", null,
-          createElement("tr", null,
-            createElement("th", { scope: "col" }, ui.say("category")),
-            ...(isStacked ? partDefs.map(def => createElement("th", { key: def.id, scope: "col", "data-num": "" }, inLanguage(def.name, lang))) : []),
-            createElement("th", { scope: "col", "data-num": "" }, isStacked ? (unit ? `${ui.say("total")} (${ui.say(unit)})` : ui.say("total")) : (unit ? ui.say(unit) : ui.say("value"))),
-            !hasNeg && (hasShare || total > 0) && createElement("th", { scope: "col", "data-num": "" }, ui.say("share")))),
-        createElement("tbody", null,
-          ...clean.map(item => createElement("tr", {
-            key: item.id,
-            "data-selected": selected === item.id ? "" : undefined,
-            "aria-current": selected === item.id ? "true" : undefined,
-          },
-            createElement("th", { scope: "row" }, inLanguage(item.label, lang)),
-            ...(isStacked ? partDefs.map(def => {
-              const found = item.parts?.find(p => p.id === def.id);
-              return createElement("td", { key: def.id, "data-num": "" }, fmtVal(found?.value ?? 0));
-            }) : []),
-            createElement("td", { "data-num": "" }, fmtVal(item.value)),
-            !hasNeg && (hasShare || total > 0) && createElement("td", { "data-num": "" }, shareText(item) ?? "—"))))));
+    const renderTable = () => {
+      const shares = !hasNeg && (hasShare || total > 0);
+      const value = unit ? ui.say(unit) : ui.say("value");
+      const sum = unit ? `${ui.say("total")} (${value})` : ui.say("total");
+      return chartTable(ui.at, ui.say("category"), [
+        ...partDefs.map(def => numberHeading(inLanguage(def.name, lang), def.id)),
+        numberHeading(isStacked ? sum : value),
+        shares && numberHeading(ui.say("share")),
+      ], clean.map(item => chartRow(item.id, inLanguage(item.label, lang), selected === item.id,
+        ...partDefs.map(def => numberCell(fmtVal(item.parts?.find(p => p.id === def.id)?.value ?? 0), def.id)),
+        numberCell(fmtVal(item.value)),
+        shares && numberCell(shareText(item) ?? "—"))));
+    };
 
     let groupedBy: "week" | "month" | null = null;
     let verticalBlock: Child = null;
 
     if (orientation === "vertical" && hasData && !loading && !(frame.table && !frozen)) {
-      const { boxW, compact, fontPx, measure } = frame.metrics();
-      const prelimExtents = clean.map(itemExtents);
-      const prelimScale = niceScale(Math.min(0, ...prelimExtents.map(e => e.neg)), Math.max(0, ...prelimExtents.map(e => e.pos)), { count: 4, fromZero: true });
-      const prelimY = formatTicks(prelimScale.ticks, prelimScale.step, lang, { compact: true, ...fmtOpts });
-      const prelimPadLeft = Math.ceil(Math.max(0, ...prelimY.map(t => measure(t, fontPx, 400)))) + 12;
-      const prelimPlotW = Math.max(96, boxW - prelimPadLeft - PAD_RIGHT);
+      const metrics = frame.metrics(), { boxW, compact, fontPx, measure } = metrics;
+      const axisFor = (items: readonly BarItem[]) => {
+        const { minNeg, maxPos } = barRange(items);
+        return plotAxis(niceScale(minNeg, maxPos, { count: 4, fromZero: true }), metrics, lang, format, "bar");
+      };
+      const initialAxis = axisFor(clean);
+      const prelimPlotW = Math.max(96, boxW - initialAxis.padLeft - PAD_RIGHT);
 
       let plotted: readonly BarItem[] = clean;
       if (prelimPlotW / Math.max(1, clean.length) < 3) {
@@ -201,19 +200,12 @@ export const BarChart = component({
       }
 
       const n = plotted.length;
-      const extents = plotted.map(itemExtents);
-      const minNeg = Math.min(0, ...extents.map(e => e.neg));
-      const maxPos = Math.max(0, ...extents.map(e => e.pos));
-      const scale = niceScale(minNeg, maxPos, { count: 4, fromZero: true });
-      const yTickTexts = formatTicks(scale.ticks, scale.step, lang, { compact: true, ...fmtOpts });
-      const maxYW = Math.max(0, ...yTickTexts.map(text => measure(text, fontPx, 400)));
-      const padLeft = Math.ceil(maxYW) + 12;
-      const padTop = Math.ceil(fontPx * 0.85) + 4;
+      const axis = plotted === clean ? initialAxis : axisFor(plotted);
+      const { padLeft, padTop, plotH, yOf } = axis;
       const basePlotW = Math.max(96, boxW - padLeft - PAD_RIGHT);
       const needsScroll = basePlotW / Math.max(1, n) < 1.4;
       const svgW = needsScroll ? Math.ceil(padLeft + PAD_RIGHT + n * 1.6) : boxW;
       const plotW = Math.max(96, svgW - padLeft - PAD_RIGHT);
-      const plotH = compact ? 156 : 188;
       const band = plotW / Math.max(1, n);
       const barW = band >= 6
         ? clamp(band * 0.64, 3, 36)
@@ -221,7 +213,6 @@ export const BarChart = component({
           ? Math.max(1, round1(band - Math.max(0.8, band * 0.28)))
           : Math.max(1, round1(band * 0.7));
       const xCenter = (i: number) => padLeft + band * (i + 0.5);
-      const yOf = (v: number) => padTop + plotH - ((v - scale.min) / (scale.max - scale.min || 1)) * plotH;
       const yZero = round1(yOf(0));
 
       const rawXLabels = plotted.map(item => inLanguage(compact ? (item.short ?? item.label) : item.label, lang));
@@ -234,9 +225,6 @@ export const BarChart = component({
             return { id: item.id, x: round1(cx), lines: wrapText(measure, rawXLabels[i]!, slotW, 2, fontPx, 400), full: inLanguage(item.label, lang) };
           })
         : null;
-      const placedXTicks = useWrappedCols
-        ? null
-        : pickXTicks(rawXLabels, xCenter, { minX: 2, maxX: svgW - 2, minGap: 10, edgeAnchors: false }, measure, fontPx);
       const maxLabelLines = wrappedCols ? Math.max(1, ...wrappedCols.map(c => c.lines.length)) : 1;
       const lineStep = Math.ceil(fontPx * 1.25);
       const padBottom = maxLabelLines * lineStep + 12;
@@ -247,18 +235,9 @@ export const BarChart = component({
       const shownItem = idx !== null ? plotted[idx] : null;
       const plottedTotal = plotted.reduce((sum, item) => sum + item.value, 0);
 
-      const hitIndex = (el: Element, clientX: number): number => {
-        const rect = el.getBoundingClientRect();
-        if (rect.width <= 0) return 0;
-        const localX = ((clientX - rect.left) / rect.width) * svgW;
-        return clamp(Math.floor((localX - padLeft) / Math.max(0.5, band)), 0, n - 1);
-      };
+      const hitIndex = plotHit(svgW, padLeft, x => clamp(Math.floor(x / Math.max(0.5, band)), 0, n - 1));
 
-      const shownShare = (item: BarItem): string | null => {
-        if (hasNeg) return null;
-        const ratio = item.share !== undefined ? item.share : plottedTotal > 0 ? item.value / plottedTotal : null;
-        return ratio !== null && Number.isFinite(ratio) ? `${Math.round(ratio * 100)}%` : null;
-      };
+      const shownShare = shownItem && shareText(shownItem, plottedTotal);
 
       verticalBlock = [
         renderLegend(),
@@ -267,9 +246,9 @@ export const BarChart = component({
           shownItem && createElement("strong", ui.at("readout-val"),
             fmtVal(shownItem.value),
             unit ? ` ${ui.say(unit)}` : "",
-            !hasNeg && shownShare(shownItem) ? ` (${shownShare(shownItem)})` : ""),
+            shownShare ? ` (${shownShare})` : ""),
           ...(shownItem?.parts?.length ? shownItem.parts.map(p => createElement("span", { key: p.id, ...ui.at("readout-part") },
-            createElement("i", { ...ui.at("swatch", { tone: p.tone ?? toneByPart.get(p.id) ?? "ink" }), "aria-hidden": "true" }),
+            createElement("i", { ...chartMark(ui.at("swatch", { tone: partTone(p) })), "aria-hidden": "true" }),
             createElement("span", null, inLanguage(p.name, lang)),
             createElement("strong", null, fmtVal(p.value)))) : []))] : []),
         createElement("div", {
@@ -287,13 +266,7 @@ export const BarChart = component({
           style: needsScroll ? { inlineSize: `${svgW}px` } : undefined,
           "aria-hidden": "true",
         },
-          ...scale.ticks.map((tick, tIdx) => {
-            const y = round1(yOf(tick));
-            return createElement("g", { key: `y-${tick}` },
-              createElement("line", { x1: padLeft, x2: padLeft + plotW, y1: y, y2: y, stroke: tick === 0 ? "var(--orbit-edge)" : "var(--orbit-line)", "stroke-width": 1 }),
-              createElement("text", { x: padLeft - 8, y, "text-anchor": "end", "dominant-baseline": "central", fill: "var(--orbit-soft)", class: "orbit-bar-chart-tick" },
-                yTickTexts[tIdx]));
-          }),
+          ...axis.grid(plotW),
           ...plotted.map((item, i) => {
             const x = round1(xCenter(i) - barW / 2);
             const isSel = selected === item.id || idx === i;
@@ -304,35 +277,24 @@ export const BarChart = component({
               let posAcc = 0, negAcc = 0;
               const segs = item.parts.map(p => {
                 if (p.value === 0) return null;
-                const fillTone = toneVar(p.tone ?? toneByPart.get(p.id) ?? "ink");
-                if (p.value > 0) {
-                  const yTop = round1(yOf(posAcc + p.value));
-                  const yBot = round1(yOf(posAcc));
-                  posAcc += p.value;
-                  const h = Math.max(1, round1(yBot - yTop));
-                  return createElement("rect", { key: p.id, x, y: round1(yBot - h), width: round1(barW), height: h, fill: fillTone });
-                }
-                const yTop = round1(yOf(negAcc));
-                const yBot = round1(yOf(negAcc + p.value));
-                negAcc += p.value;
-                const h = Math.max(1, round1(yBot - yTop));
-                return createElement("rect", { key: p.id, x, y: yTop, width: round1(barW), height: h, fill: fillTone });
+                const fillTone = toneVar(partTone(p));
+                const positive = p.value > 0;
+                const start = positive ? posAcc : negAcc;
+                if (positive) posAcc += p.value;
+                else negAcc += p.value;
+                const base = round1(yOf(start));
+                const height = Math.max(1, round1(Math.abs(base - round1(yOf(start + p.value)))));
+                return createElement("rect", { key: p.id, x, y: positive ? round1(base - height) : base, width: round1(barW), height, fill: fillTone });
               });
               return createElement("g", { key: item.id, opacity }, ...segs);
             }
-            if (item.value > 0) {
-              const yTop = round1(yOf(item.value));
-              const h = Math.max(2, round1(yZero - yTop));
-              const fillTone = toneVar(isSel ? "here" : (item.tone ?? "ink"));
-              return createElement("rect", { key: item.id, x, y: round1(yZero - h), width: round1(barW), height: h, rx, fill: fillTone, opacity });
+            if (item.value === 0) {
+              return createElement("rect", { key: item.id, x, y: round1(yZero - 1), width: round1(barW), height: 1, fill: "var(--orbit-edge)", opacity });
             }
-            if (item.value < 0) {
-              const yBot = round1(yOf(item.value));
-              const h = Math.max(2, round1(yBot - yZero));
-              const fillTone = toneVar(isSel ? "here" : (item.tone ?? "warn"));
-              return createElement("rect", { key: item.id, x, y: yZero, width: round1(barW), height: h, rx, fill: fillTone, opacity });
-            }
-            return createElement("rect", { key: item.id, x, y: round1(yZero - 1), width: round1(barW), height: 1, fill: "var(--orbit-edge)", opacity });
+            const positive = item.value > 0;
+            const height = Math.max(2, round1(Math.abs(yZero - round1(yOf(item.value)))));
+            const fill = toneVar(isSel ? "here" : item.tone ?? (positive ? "ink" : "warn"));
+            return createElement("rect", { key: item.id, x, y: positive ? round1(yZero - height) : yZero, width: round1(barW), height, rx, fill, opacity });
           }),
           ...(wrappedCols
             ? wrappedCols.map(col => createElement("text", {
@@ -348,22 +310,13 @@ export const BarChart = component({
                   x: col.x,
                   dy: lIdx === 0 ? 0 : lineStep,
                 }, line))))
-            : (placedXTicks ?? []).map(tick => createElement("text", {
-                key: `x-${plotted[tick.index]!.id}`,
-                x: tick.x,
-                y: firstTickY,
-                "text-anchor": tick.anchor,
-                fill: "var(--orbit-soft)",
-                class: "orbit-bar-chart-tick",
-              }, tick.text))))),
+            : axis.ticks(rawXLabels, xCenter, svgW, firstTickY, i => plotted[i]!.id)))),
       ];
     }
 
     const renderHorizontal = () => {
       const shown = !frozen && !expanded.value && clean.length > limit ? clean.slice(0, limit) : clean;
-      const extents = clean.map(itemExtents);
-      const maxPos = Math.max(0, ...extents.map(e => e.pos));
-      const minNeg = Math.min(0, ...extents.map(e => e.neg));
+      const { minNeg, maxPos } = barRange(clean);
       const span = Math.max(1e-9, maxPos - minNeg);
       const zeroPct = hasNeg ? (-minNeg / span) * 100 : 0;
 
@@ -383,7 +336,7 @@ export const BarChart = component({
                 return createElement("span", { ...ui.at("track", { stacked: true }), "aria-hidden": "true" },
                   ...item.parts.filter(p => p.value > 0).map(p => createElement("span", {
                     key: p.id,
-                    ...ui.at("seg", { tone: p.tone ?? toneByPart.get(p.id) ?? "ink" }),
+                    ...chartMark(ui.at("seg", { tone: partTone(p) })),
                     style: { inlineSize: `${clamp((p.value / denom) * 100, 0.5, 100)}%` },
                   })));
               }
@@ -393,7 +346,7 @@ export const BarChart = component({
                 return createElement("span", { ...ui.at("track", { signed: true }), "aria-hidden": "true" },
                   createElement("span", { ...ui.at("zero"), style: { insetInlineStart: `${zeroPct}%` } }),
                   widthPct > 0 && createElement("span", {
-                    ...ui.at("fill", { tone, signed: true }),
+                    ...chartMark(ui.at("fill", { tone, signed: true })),
                     style: { insetInlineStart: `${clamp(startPct, 0, 100)}%`, inlineSize: `${clamp(widthPct, 0, 100)}%` },
                   }));
               }
@@ -401,7 +354,7 @@ export const BarChart = component({
               const pct = clamp((item.value / denom) * 100, 0, 100);
               return createElement("span", { ...ui.at("track"), "aria-hidden": "true" },
                 createElement("span", {
-                  ...ui.at("fill", { tone, zero: item.value === 0 }),
+                  ...chartMark(ui.at("fill", { tone, zero: item.value === 0 })),
                   style: { inlineSize: `${item.value > 0 ? Math.max(pct, 1.2) : 0}%` },
                 }));
             };
@@ -440,21 +393,9 @@ export const BarChart = component({
     const groupWord = groupedBy === "week" ? ui.say("weekly") : groupedBy === "month" ? ui.say("monthly") : null;
     const unitLine = unit && groupWord ? `${ui.say(unit)} · ${groupWord}` : unit ? ui.say(unit) : groupWord;
 
-    return createElement("section", {
-      ...ui.at(undefined, { orientation, loading, empty: !loading && !hasData, frozen, table: frame.table }),
-      ref: frame.root,
-      role: "group",
-      "aria-labelledby": ui.id("title"),
-    },
-      frame.header(title, unitLine ? createElement("p", ui.at("unit"), unitLine) : null, !frozen && !loading && hasData),
-      loading
-        ? createElement("div", { ...ui.at("loading"), role: "status" }, ui.say("loading"))
-        : !hasData
-          ? createElement("p", ui.at("empty"), ui.say(empty ?? WORDS.empty))
-          : frame.table && !frozen
-            ? renderTable()
-            : orientation === "vertical"
-              ? verticalBlock
-              : renderHorizontal());
+    return frame.section({
+      title, loading, hasData, frozen, empty, states: { orientation, table: frame.table },
+      caption: unitLine ? createElement("p", ui.at("unit"), unitLine) : null,
+    }, renderTable, () => orientation === "vertical" ? verticalBlock : renderHorizontal());
   };
 });

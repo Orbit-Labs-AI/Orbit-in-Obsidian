@@ -1,37 +1,33 @@
 @layer orbit.parts {
   .orbit-empty-state {
     display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
     justify-items: start;
     align-content: center;
-    gap: 8px;
-    padding: 28px 0;
-    max-inline-size: 46ch;
-    overflow-wrap: anywhere;
+    row-gap: 8px;
+    padding: 24px 0;
+    max-inline-size: 48ch;
   }
 
   .orbit-empty-state[data-density="inline"] {
-    padding: 12px 0;
-    gap: 6px;
-    max-inline-size: 38ch;
+    padding: 8px 0;
   }
 
   .orbit-empty-state-icon {
-    display: inline-flex;
+    margin-block-start: 0.2em;
+    margin-inline-end: 8px;
     color: var(--orbit-soft);
-    font-size: calc(var(--orbit-text) * 1.35);
   }
 
+  .orbit-empty-state-reason,
   .orbit-empty-state-detail {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
-    line-height: 1.6;
+    grid-column: 2;
   }
 
   .orbit-empty-state-exits {
-    display: flex;
+    grid-column: 1 / -1;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 6px 10px;
+    gap: 8px 12px;
     margin-block-start: 4px;
   }
 }

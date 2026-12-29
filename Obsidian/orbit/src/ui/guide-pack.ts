@@ -1,4 +1,5 @@
-import type { GuideBody, GuideMeta, PackedGuide } from "../shared/guide/index.ts";
+import { compressedBytes } from "../shared/compressed-bytes.ts";
+import { unpackGuideOwners, type GuideBody, type GuideMeta, type GuideOwners, type PackedGuide } from "../shared/guide/book.ts";
 
 declare const ORBIT_GUIDE: PackedGuide | undefined;
 
@@ -11,10 +12,8 @@ const EMPTY_META: GuideMeta = {
 };
 const EMPTY_BODY: GuideBody = { pages: {}, drawings: {} };
 
-async function gunzipBase64(base64: string): Promise<string> {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+async function gunzip(packed: string): Promise<string> {
+  const bytes = compressedBytes(packed, atob);
   const stream = new DecompressionStream("gzip");
   const writer = stream.writable.getWriter();
   const writing = writer.write(bytes).then(() => writer.close());
@@ -25,6 +24,7 @@ async function gunzipBase64(base64: string): Promise<string> {
 
 class GuidePackCache {
   #override: PackedGuide | null | undefined;
+  #owners: GuideOwners | undefined;
   #meta: GuideMeta | null = null;
   #body: GuideBody | null = null;
   #metaPromise: Promise<GuideMeta> | null = null;
@@ -37,8 +37,9 @@ class GuidePackCache {
     return typeof ORBIT_GUIDE !== "undefined" ? ORBIT_GUIDE : undefined;
   }
 
-  owners(): PackedGuide["owners"] | undefined {
-    return this.#current()?.owners;
+  owners(): GuideOwners | undefined {
+    const pack = this.#current();
+    if (pack) return this.#owners ??= unpackGuideOwners(pack.owners);
   }
 
   counts(): { readonly meta: number; readonly body: number } {
@@ -54,7 +55,7 @@ class GuidePackCache {
         return Promise.resolve(this.#meta);
       }
       this.#metaUnpacks += 1;
-      this.#metaPromise = gunzipBase64(pack.meta)
+      this.#metaPromise = gunzip(pack.meta)
         .then(raw => {
           this.#meta = JSON.parse(raw) as GuideMeta;
           return this.#meta;
@@ -76,7 +77,7 @@ class GuidePackCache {
         return Promise.resolve(this.#body);
       }
       this.#bodyUnpacks += 1;
-      this.#bodyPromise = gunzipBase64(pack.body)
+      this.#bodyPromise = gunzip(pack.body)
         .then(raw => {
           this.#body = JSON.parse(raw) as GuideBody;
           return this.#body;
@@ -91,6 +92,7 @@ class GuidePackCache {
 
   useForTest(packed: PackedGuide | null | undefined): void {
     this.#override = packed;
+    this.#owners = undefined;
     this.#meta = null;
     this.#body = null;
     this.#metaPromise = null;
@@ -102,7 +104,7 @@ class GuidePackCache {
 
 const cache = new GuidePackCache();
 
-export function packedGuideOwners(): PackedGuide["owners"] | undefined {
+export function packedGuideOwners(): GuideOwners | undefined {
   return cache.owners();
 }
 

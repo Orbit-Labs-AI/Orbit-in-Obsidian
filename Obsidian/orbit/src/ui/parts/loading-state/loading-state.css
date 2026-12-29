@@ -1,83 +1,61 @@
 @layer orbit.parts {
-  .orbit-loading-state {
-    position: relative;
-    display: grid;
-    gap: 10px;
-    inline-size: 100%;
-  }
-
   .orbit-loading-state-track {
     position: relative;
-    inline-size: 100%;
     block-size: 2px;
     overflow: hidden;
     background: var(--orbit-line);
     border-radius: 1px;
   }
 
-  .orbit-loading-state-fill {
-    display: block;
-    block-size: 100%;
-    background: var(--orbit-here);
-    transition: inline-size var(--orbit-quick);
-  }
-
   .orbit-loading-state-track:not([data-determinate]) > .orbit-loading-state-fill {
     inline-size: 32%;
-    animation: orbit-loading-slide 1200ms ease-in-out infinite;
+    animation: orbit-loading-slide 1.2s ease-in-out infinite;
   }
 
   @keyframes orbit-loading-slide {
-    0% { transform: translateX(-100%); }
-    100% { transform: translateX(340%); }
+    from { translate: -100% 0; }
+    to { translate: 340% 0; }
   }
 
   .orbit-loading-state-skeleton {
     display: grid;
-    gap: 12px;
-    padding-block: 6px;
+    gap: 8px;
+    padding: 4px 0;
   }
 
   .orbit-loading-state-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(12px, 1fr) auto;
     align-items: center;
-    gap: 10px;
-    min-block-size: var(--orbit-target);
+    gap: 12px;
+    min-block-size: var(--orbit-bar);
   }
 
   .orbit-loading-state-dots {
     block-size: 1.5px;
-    background: repeating-linear-gradient(to left, var(--orbit-line) 0 1.5px, transparent 1.5px 7px);
+    background: repeating-linear-gradient(to left, var(--orbit-line) 0 1.5px, transparent 0 7px);
   }
 
   .orbit-loading-state-card {
     display: grid;
     gap: 8px;
-    padding-block: 8px;
+    padding-block-end: 8px;
     border-bottom: 1px solid var(--orbit-line);
   }
 
-  .orbit-loading-state-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
   .orbit-loading-state-bar {
-    display: block;
-    block-size: 0.9em;
+    block-size: 0.78em;
     border-radius: var(--radius-s);
-    background: color-mix(in srgb, var(--orbit-ink) 10%, var(--orbit-ground));
-    animation: orbit-loading-pulse 1500ms ease-in-out infinite alternate;
+    background: color-mix(in srgb, var(--orbit-ink) 8%, var(--orbit-ground));
+    animation: orbit-loading-pulse 1.5s ease-in-out infinite alternate;
   }
 
-  .orbit-loading-state-bar[data-heading] { block-size: 1.25em; }
-  .orbit-loading-state-bar[data-meta] { block-size: 0.78em; }
+  .orbit-loading-state-bar[data-heading] { block-size: 1.15em; }
+  .orbit-loading-state-bar[data-meta] { block-size: 0.65em; }
 
   @keyframes orbit-loading-pulse {
-    from { opacity: 0.55; }
-    to { opacity: 1; }
+    from { opacity: 0.45; }
+    to { opacity: 0.9; }
   }
 
   .orbit-loading-state-slow,
@@ -85,13 +63,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 10px;
+    gap: 8px 12px;
     color: var(--orbit-soft);
     font-size: var(--orbit-side);
   }
-
-  .orbit-loading-state-count {
-    font-variant-numeric: tabular-nums;
-  }
-
 }

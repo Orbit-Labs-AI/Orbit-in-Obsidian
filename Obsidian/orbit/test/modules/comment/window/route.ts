@@ -39,7 +39,7 @@ function hands(lab: LabHost) {
     return until(now => now.draft !== null && now.focused);
   };
   const lines = async (): Promise<readonly Written[]> => {
-    const root = join(lab.device.vault, "Orbit/log"), found: Written[] = [];
+    const root = join(lab.device.vault, "Orbit-Ob/log"), found: Written[] = [];
     if (!existsSync(root)) return found;
     for (const device of await readdir(root)) for (const name of (await readdir(join(root, device))).filter(one => one.endsWith(".jsonl")).sort()) for (const line of (await readFile(join(root, device, name), "utf8")).split("\n")) if (line.startsWith("{")) found.push(JSON.parse(line) as Written);
     return found.filter(({ op }) => op?.startsWith("comment.")).sort((a, b) => a.at < b.at ? -1 : 1);
@@ -85,7 +85,7 @@ const route: Part = async (lab, { check, note }) => {
   await open(NOTE);
   const list = await until(now => now.text.includes("fee"));
   check("after a kill the note lists its thread in plain words", list.text.includes("The fee is 40 crowns"), list);
-  await lab.click('[role="dialog"] .orbit-item-link');
+  await lab.click('[role="dialog"] .orbit-list-line[data-kind="row"]');
   const again = await until(now => now.entries === 2 && now.draft === "half a reply");
   check("the thread, its order and the unsent reply are there", again.entries === 2 && /fee[\s\S]*boat/.test(again.text) && again.draft === "half a reply", again);
   await lab.enter({ mod: true, wait: 0 });
@@ -111,7 +111,7 @@ const apart: Part = async (lab, { check }) => {
   await open(NOTE);
   const back = await until(now => now.text.includes("fee for boats"));
   check("back on the first note its own thread is there and the draft of the other is not", back.text.includes("fee for boats") && back.draft === "", back);
-  await lab.click('[role="dialog"] .orbit-item-link');
+  await lab.click('[role="dialog"] .orbit-list-line[data-kind="row"]');
   check("the draft of the reply waits in its own thread", (await until(now => now.draft === "half a reply")).draft === "half a reply", await until(() => true));
   const kept = await open(OTHERS);
   check("the draft about the other note waits there", (await until(now => now.draft === "only about the other")).draft === "only about the other", kept);
@@ -176,7 +176,7 @@ const looks: Part = async (lab, { check, note }) => {
   note("many", { drawn: many.entries });
   await lab.eval(async () => { const { lab: own } = globalThis as any; own.close(); await own.openThread("thread:zzzzzzzzzzzzzzzzzzzz").then(undefined, (error: any) => { (globalThis as any).labRefused = error.code; }); await own.openThread((await own.answer(0))); });
   check("a thread that is not here is refused in words, not drawn empty", await lab.eval(() => (globalThis as any).labRefused) === "missing" && (await until(now => now.entries > 0)).entries > 0, await until(() => true));
-  await press("All threads on this note");
+  await press("All threads");
   await until(now => now.entries === 0 && now.draft !== null);
   await lab.picture("note-phone-dark");
   await lab.size(1280, 860, 2);

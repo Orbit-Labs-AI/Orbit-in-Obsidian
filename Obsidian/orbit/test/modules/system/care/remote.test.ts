@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, stat, utimes, writeFile } from "node:fs/promi
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as tick } from "node:timers/promises";
+import { privateFolder } from "../../../../src/contracts/guard.ts";
 import { careContract, cleanShared, inspectShared } from "../../../../src/contracts/system-care.ts";
 import { diagnostic, systemModule } from "../../../../src/contracts/system.ts";
 import { transport } from "../../../../src/contracts/sync.ts";
@@ -125,6 +126,7 @@ async function setupRealGitTeam(t: TestContext) {
   await world.finish(adaOrbit.part("system").start());
   await world.finish(adaOrbit.part("transfer").start());
   await world.finish(bobOrbit.part("transfer").start());
+  await world.finish(adaOrbit.me.call(updateSettings, { set: { [privateFolder.id]: "" }, for: "team" }));
   await world.finish(adaOrbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
 
   await settleReal(world, adaOrbit.me.call(setDevice, {}));

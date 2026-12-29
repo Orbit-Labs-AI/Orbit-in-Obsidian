@@ -93,6 +93,33 @@ const decide = operation({ id: "reviews.approve", name, what: name, feature: "re
   input: shape({ id: key("review") }), writes: [writes(reviews, { only: { status: ["approved"] } })], says: input => input.id });
 const overdue = operation({ id: "reviews.mark-overdue", name, what: name, feature: "review.ask", does: "write", agent: "may",
   input: shape({ id: key("review") }), writes: [writes(reviews, { only: { status: ["overdue"] } })], says: input => input.id });
+test("an unavailable team writer never shadows a solo writer of the same field, and no unavailable or person-only field is granted", async t => {
+  const assign = operation({
+    id: "reviews.assign", name, what: name, feature: "review.ask", does: "write", agent: "may", when: { workspace: "team" },
+    input: shape({ id: key("review") }), writes: [writes(reviews, { fields: ["owner"], only: { due: ["team"] } })], says: () => "Assign",
+  });
+  const create = operation({
+    id: "reviews.create", name, what: name, feature: "review.ask", does: "write", agent: "may",
+    input: shape({ due: text(50), status: text(30) }), output: shape({ id: key("review") }),
+    writes: [writes(reviews, { create: true, fields: ["owner"] })], says: () => "Request",
+  });
+  const of = contract({ id: "reviews", name, what: name, collections: [reviews], operations: { assign, create, decide } });
+  const start = implement(of, () => ({ operations: {
+    assign(tx, { id }) { tx.change(reviews, id, { owner: tx.by.person, due: "team" }); },
+    decide(tx, { id }) { tx.change(reviews, id, { status: "approved" }); },
+    create(tx, input) { return { id: tx.create(reviews, { owner: tx.by.person, ...input }) }; },
+  } }));
+  const world = new World(106), device = new Device(world, [{ of, load: async () => ({ default: start }) }], "bob");
+  const orbit = await device.open();
+  t.after(() => device.close());
+  const agent = orbit.as({ person: "bob", agent: { id: "helper" } }, "agent");
+  const { out } = await world.finish(agent.call(create, { due: "", status: "waiting" }));
+  strictEqual(orbit.me.get(reviews, out.id)?.owner, "bob");
+  await rejects(world.finish(agent.call(create, { due: "team", status: "waiting" })), { code: "off" });
+  await rejects(world.finish(agent.call(create, { due: "", status: "approved" })), { code: "person-only" });
+  strictEqual([...orbit.me.all(reviews)].length, 1);
+});
+
 const requested = event({ id: "reviews.requested", name, feature: "review.ask", of: reviews, is: "created" });
 const reminders = setting({ id: "reviews.notify", name, what: name, feature: "review.ask", for: "person", level: "main", type: flag(), agent: "asks", normal: true });
 const request = contract({ id: "reviews", name, what: name, collections: [reviews], operations: { ask, decide, overdue }, settings: [reminders],
@@ -189,6 +216,37 @@ test("a solo choice follows the files, not the random person on each device", { 
   strictEqual(phone.orbit.me.get(settings, "later@me")?.values[showRead.id], true);
   await phone.close();
   await colleague.close();
+});
+
+test("a private personal setting is absent from team files and the next person's session on the same device", async () => {
+  const option = setting({ id: "later.note", feature: "later.list", agent: "may", name, what: name, for: "person", level: "main", type: text(200), normal: "", private: true });
+  const of = contract({ id: "later", settings: [showRead, option] });
+  const world = new World(), device = new Device(world, [{ of, load: async () => ({ default: implement(of, () => ({})) }) }], "ann", { privacy: { tell() {} } });
+  const enter = async (person: string) => {
+    device.setup = () => ({ person, workspace: { kind: "team", name: "team" } });
+    return device.open();
+  };
+  const value = "Use only the private harbour register.";
+  const change = (scope: "team" | "person" | "device", text: string | null) =>
+    world.finish(device.orbit.me.call(updateSettings, { for: scope, set: { [option.id]: text } }));
+  const ann = await enter("ann");
+  await change("person", value);
+  strictEqual(ann.me.setting(option), value);
+  strictEqual(device.disk.names().some(path => device.disk.peek(path)?.includes(value)), false);
+  strictEqual(ann.me.get(settings, "later@ann/private")?.$.private, true);
+  strictEqual(ann.stay(ann.as({ person: "ben" }, "window"), ann.me.signal).setting(option), "");
+  for (const scope of ["device", "team"] as const) await rejects(change(scope, value), { code: "not-allowed" });
+  await device.close();
+  const ben = await enter("ben");
+  strictEqual(ben.me.setting(option), "");
+  strictEqual(ben.me.get(settings, "later@ann/private") === undefined, true);
+  await change("person", "Not Ann");
+  await device.close();
+  const owner = await enter("ann");
+  strictEqual(owner.me.setting(option), value);
+  await change("person", null);
+  strictEqual(owner.me.setting(option), "");
+  await device.close();
 });
 
 test("the linked solo person alone keeps personal settings after sign-in", { tags: ["store.account-state"] }, async () => {

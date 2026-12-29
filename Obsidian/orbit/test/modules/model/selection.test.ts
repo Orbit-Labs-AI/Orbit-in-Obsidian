@@ -1,24 +1,20 @@
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { stream } from "@earendil-works/pi-ai/api/anthropic-messages";
-import { stream as streamGoogle } from "@earendil-works/pi-ai/api/google-generative-ai";
-import { stream as streamOpenai } from "@earendil-works/pi-ai/api/openai-responses";
-import type { TranscriptContext } from "@earendil-works/pi-ai";
-import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
-import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
-import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
+import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
+import { drivers } from "../../../src/workers/alphaino/providers.ts";
 import { accountFacts } from "../../../src/contracts/model.ts";
 import { accountsOf, selection, type Facts, type Wanted } from "../../../src/modules/model/selection.ts";
+import { anthropic } from "../../../src/shared/model/routes.ts";
 import { catalogue, facts, googleWork, opus, own, work } from "./pi.ts";
 
-const piModels = [...Object.values(ANTHROPIC_MODELS), ...Object.values(GOOGLE_MODELS), ...Object.values(OPENAI_MODELS)];
+const piModels = [...drivers.values()].flatMap(({ models }) => Object.values(models));
 const plan = (more: Partial<Facts> = {}, wanted: Wanted = {}) => selection(facts(more)).plan(wanted);
 const why = (more?: Partial<Facts>, wanted?: Wanted) => { const found = plan(more, wanted); return "why" in found ? found.why : null; };
 const planned = (more?: Partial<Facts>, wanted?: Wanted) => { const found = plan(more, wanted); if ("why" in found) throw new Error(found.says.en); return found; };
 
 test("the chosen model goes through the chosen account at its own address", { tags: ["model.choose"] }, () => {
-  const { handle, destination } = planned();
-  deepStrictEqual([handle.accountId, handle.accountRevision, handle.modelId, handle.thinkingLevel, destination],
+  const { payer, model, level, destination } = planned();
+  deepStrictEqual([payer.account, payer.revision, model.id, level, destination],
     [work.account, 1, "claude-opus-5-6", "high", "https://api.anthropic.com/v1/messages"]);
 });
 
@@ -29,7 +25,7 @@ test("removing the account in use leaves nothing in use: the other key is offere
   match(found.says.en, /Work key/);
   match(found.says.zh, /Work key/);
   deepStrictEqual(accountsOf([own], facts().payers).map(({ account, inUse, blocked }) => ({ account, inUse, blocked })), [{ account: own.account, inUse: false, blocked: null }]);
-  strictEqual(planned({ accounts: [own], payers: [{ provider: "anthropic", account: own.account, label: own.label }] }).handle.accountId, own.account);
+  strictEqual(planned({ accounts: [own], payers: [{ provider: "anthropic", account: own.account, label: own.label }] }).payer.account, own.account);
 });
 
 test("removing the last account asks for an account, and says that none is left", { tags: ["model.account-in-use"] }, () => {
@@ -64,7 +60,7 @@ test("a level that the model lacks is refused, and one that was not said is aske
   strictEqual(why({}, { level: "enormous" }), "unsupported-thinking-level");
   strictEqual(why({ choice: { ...opus, level: null } }), "no-level");
   strictEqual(why({}, { model: "anthropic/claude-sonnet-5-6" }), "no-level");
-  strictEqual(planned({}, { model: opus.model }).handle.thinkingLevel, "high");
+  strictEqual(planned({}, { model: opus.model }).level, "high");
 });
 
 test("a model that left the list is named, and none takes its place", { tags: ["model.why-not"] }, () => {
@@ -82,12 +78,17 @@ test("what the model cannot take is refused before anything is agreed", { tags: 
   strictEqual(why(small, { pictures: 1 }), "image-attachment-unsupported");
   strictEqual(why(small, { bytes: 1_001 }), "request-bytes-exceeded");
   strictEqual(why(small, { bytes: 1_000 }), null);
+  const pictures = (images: { readonly maxPerMessage?: number; readonly maxPerRequest?: number }) => ({ catalogue: { ...catalogue, providers: catalogue.providers.map(one =>
+    ({ ...one, models: one.models.map(model => ({ ...model, input: ["text" as const, "image" as const], inputLimits: { images } })) })) } });
+  strictEqual(why(pictures({ maxPerMessage: 2, maxPerRequest: 9 }), { pictures: 3 }), "too-many-images-per-message");
+  strictEqual(why(pictures({ maxPerRequest: 2 }), { pictures: 3 }), "too-many-images-per-request");
+  strictEqual(why(pictures({ maxPerMessage: 2, maxPerRequest: 2 }), { pictures: 2 }), null);
 });
 
 test("the limit of an answer never exceeds what the model can write, and one it cannot keep is refused", { tags: ["model.longest-answer"] }, () => {
-  strictEqual(planned({ longest: 2_000 }).handle.answerLimit?.maxOutputTokens, 2_000);
-  strictEqual(planned({ longest: 1_000_000 }).handle.answerLimit?.maxOutputTokens, 128_000);
-  strictEqual(planned().handle.answerLimit?.maxOutputTokens, null);
+  strictEqual(planned({ longest: 2_000 }).answer, 2_000);
+  strictEqual(planned({ longest: 1_000_000 }).answer, 128_000);
+  strictEqual(planned().answer, null);
   const openai = { accounts: [{ ...work, provider: "openai" }], payers: [{ provider: "openai", account: work.account, label: work.label }] };
   strictEqual(why({ ...openai, longest: 5 }, { model: "openai/gpt-5.4", level: "high" }), "hard-output-limit-unsupported");
 });
@@ -97,7 +98,8 @@ test("the list has every chat model once, with its own levels and the reason why
   strictEqual(all.length, piModels.length);
   strictEqual(new Set(all.map(({ model }) => model)).size, all.length);
   deepStrictEqual(all.filter(({ chosen }) => chosen).map(({ model, blocked }) => [model, blocked]), [[opus.model, null]]);
-  deepStrictEqual([...new Set(all.map(({ provider, blocked }) => `${provider} ${blocked?.why}`))].sort(), ["anthropic undefined", "google no-account", "openai no-account"]);
+  deepStrictEqual([...new Set(all.map(({ provider, blocked }) => `${provider} ${blocked?.why}`))].sort(),
+    [...drivers.keys()].map(id => id + (id === "anthropic" ? " undefined" : " no-account")).sort());
   deepStrictEqual(selection(facts()).models("OPUS 5.6").map(({ name }) => name), ["Claude Opus 5.6"]);
 });
 
@@ -120,13 +122,11 @@ test("the shown address is where Pi itself would send, for every model", { tags:
     urls.set("last", input instanceof Request ? input.url : String(input));
     return new Response("{}", { status: 400 });
   }) as typeof fetch;
-  const context = { messages: [{ role: "user" as const, content: "Hello", timestamp: 0 }] } as unknown as TranscriptContext;
+  const context = normalizeContext({ messages: [{ role: "user", content: "Hello", timestamp: 0 }] });
   for (const model of piModels) {
     const options = { apiKey: "synthetic", fetch: catchUrl, maxRetries: 0 };
     urls.clear();
-    if (model.api === "anthropic-messages") await stream(model, context, options).result();
-    else if (model.api === "google-generative-ai") await streamGoogle(model, context, options).result();
-    else await streamOpenai(model, context, options).result();
+    await drivers.get(model.provider)!.streamSimple(model, context, options).result();
     const payer = { ...work, provider: model.provider };
     const { destination } = planned({ accounts: [payer], payers: [{ provider: model.provider, account: payer.account, label: payer.label }] },
       { model: `${model.provider}/${model.id}`, level: selection(facts()).models().find(one => one.model === `${model.provider}/${model.id}`)!.levels[0]! });
@@ -152,6 +152,8 @@ test("thinking at Google needs room for an answer, and a limit without it is ref
   match(found.says.zh, /启用思考模式时.*0.*1536/);
   strictEqual(why({ ...google, longest: 1_536 }, { model, level: "high" }), null);
   strictEqual(why({ ...google, longest: 100 }, { model, level: "off" }), null);
+  const always = selection(facts({ ...google, longest: 1 })).models().find(({ provider, levels }) => provider === "google" && !levels.includes("off"))!;
+  deepStrictEqual(always.blocked!.says, found.says);
 });
 
 test("the same catalogue omits computer-only Bedrock routes on a phone and tablet", { tags: ["model.choose"] }, () => {
@@ -164,13 +166,13 @@ test("the same catalogue omits computer-only Bedrock routes on a phone and table
 
 test("a model needs a known address and one route matching provider, API and payment method together", { tags: ["model.disclosure", "model.why-not"] }, () => {
   const routes: Facts["routes"] = [
-    { provider: "google", api: "anthropic-messages", methods: ["api-key"] },
-    { provider: "anthropic", api: "google-generative-ai", methods: ["api-key"] },
-    { provider: "anthropic", api: "anthropic-messages", methods: ["plan"] },
+    { ...anthropic, provider: "google" },
+    { ...anthropic, api: "google-generative-ai" },
+    { ...anthropic, methods: ["plan"] },
   ];
   strictEqual(why({ routes }), "unsupported-provider");
   const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "google-generative-ai" })) }));
-  strictEqual(why({ catalogue: { ...catalogue, providers }, routes }), "unsupported-provider");
+  strictEqual(why({ catalogue: { ...catalogue, providers } }), "unsupported-provider");
 });
 
 test("revisions start at 1, and an unknown state or malformed account row refuses cleanly without crashing", { tags: ["model.why-not"] }, () => {
@@ -230,11 +232,11 @@ test("the default 16,000-token answer limit works at the highest thinking level 
     const highest = levels.at(-1)!;
     const resolved = planned({ accounts: [payer], payers: [{ provider: model.provider, account: payer.account, label: payer.label }], longest: 16_000 },
       { model: `${model.provider}/${model.id}`, level: highest });
-    strictEqual(resolved.handle.answerLimit?.maxOutputTokens, Math.min(16_000, model.maxTokens));
+    strictEqual(resolved.answer, Math.min(16_000, model.maxTokens));
   }
   const smallCat = {
     ...catalogue,
-    providers: catalogue.providers.map(p => ({ ...p, models: p.models.map(m => m.type === "chat" ? { ...m, maxTokens: 8_192 } : m) })),
+    providers: catalogue.providers.map(p => ({ ...p, models: p.models.map(m => ({ ...m, maxTokens: 8_192 })) })),
   };
-  strictEqual(planned({ catalogue: smallCat, longest: 16_000 }).handle.answerLimit?.maxOutputTokens, 8_192);
+  strictEqual(planned({ catalogue: smallCat, longest: 16_000 }).answer, 8_192);
 });

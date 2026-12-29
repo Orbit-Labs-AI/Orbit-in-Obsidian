@@ -1,6 +1,6 @@
 import { CJK_END, CJK_START, isHanCodePoint } from "./fold.ts";
 import {
-  completesSwap, getFoldedInitMask, getFoldedReadings, getPinyinTables, isPinyinSeparator, osa1Substr,
+  completesSwap, getFoldedInitMask, getFoldedReadings, getPinyinTables, isPinyinSeparator, letterBit, osa1Substr,
   passesDisjointIuvTypo1, passesInitPairBloom, passesIuvGroupsMixed, swappedInitial, type ReadingPlan,
 } from "./readings.ts";
 
@@ -51,6 +51,14 @@ interface PinyinMatchResult {
   readonly cpIndices: number[];
 }
 
+function startsWord(index: number): boolean {
+  return index === 0 || isPinyinSeparator(fCpsScratch[index - 1]!);
+}
+
+function targetStep(cp: number): number {
+  return cp > 0xffff || cp >= 0xd800 && cp <= 0xdbff ? 2 : 1;
+}
+
 function scoreReconstructed(
   L: number,
   cpIndices: number[],
@@ -62,7 +70,7 @@ function scoreReconstructed(
   if (cpIndices.length === 0) return null;
   const firstIdx = cpIndices[0]!;
   const lastIdx = cpIndices[cpIndices.length - 1]!;
-  const startsAtWord = firstIdx === 0 || isPinyinSeparator(fCpsScratch[firstIdx - 1]!);
+  const startsAtWord = startsWord(firstIdx);
 
   if (strongSteps === 0) {
     if (!allowPureInitials) return null;
@@ -76,16 +84,11 @@ function scoreReconstructed(
   }
 
   const coverage = cpIndices.length / Math.max(1, L);
-  let score = 680;
-  if (strongSteps > 0 && initialSteps === 0 && nonSepGaps === 0) {
-    score = startsAtWord ? 830 : 770;
-  } else if (strongSteps > 0 && nonSepGaps === 0) {
-    score = startsAtWord ? 805 : 745;
-  } else if (strongSteps === 0 && nonSepGaps === 0) {
-    score = startsAtWord ? 785 : 715;
-  } else {
-    score = (startsAtWord ? 730 : 665) - nonSepGaps * 38;
-  }
+  let score: number;
+  if (nonSepGaps > 0) score = (startsAtWord ? 730 : 665) - nonSepGaps * 38;
+  else if (!strongSteps) score = startsAtWord ? 785 : 715;
+  else if (initialSteps) score = startsAtWord ? 805 : 745;
+  else score = startsAtWord ? 830 : 770;
 
   score += Math.round(coverage * 40);
   if (firstIdx === 0 && lastIdx === L - 1 && nonSepGaps === 0) score += 25;
@@ -257,7 +260,7 @@ function searchSyllables(
     if (!ok || qi !== M || !usedReading) continue;
     const res = scoreReconstructed(L, cpIndices, strongSteps, initialSteps, gaps, allowPureInitials);
     if (res === null) continue;
-    const startsAtWord = startIdx === 0 || isPinyinSeparator(fCpsScratch[startIdx - 1]!);
+    const startsAtWord = startsWord(startIdx);
     const rank = res.score * 1000 + raw + (startsAtWord ? 500 : 0) - startIdx;
     if (rank > bestRank) {
       bestRank = rank;
@@ -302,19 +305,13 @@ function matchPinyinMixed(
 
   if (qLen === 1) {
     if (!allowLoose) return null;
-    const qcp = qCompact.charCodeAt(0);
-    if (qcp < 97 || qcp > 122) return null;
-    const bit = 1 << (qcp - 97);
+    const bit = letterBit(qCompact.charCodeAt(0));
+    if (!bit) return null;
     let cpIdx = 0;
     let prevSep = true;
     for (let i = 0; i < tLen; ) {
-      let cp = foldedTarget.charCodeAt(i);
-      if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < tLen) {
-        cp = foldedTarget.codePointAt(i)!;
-        i += 2;
-      } else {
-        i += 1;
-      }
+      const cp = foldedTarget.codePointAt(i)!;
+      i += targetStep(cp);
       if (prevSep && (getFoldedInitMask(cp) & bit) !== 0) {
         const score = (cpIdx === 0 ? 785 : 715) + Math.round((1 / Math.max(1, tLen)) * 40);
         return { score, cpIndices: [cpIdx] };
@@ -327,59 +324,43 @@ function matchPinyinMixed(
 
   const M = plan.offsets?.length ?? qLen;
   const firstQ = qCompact.codePointAt(0)!;
-  const firstQBit = firstQ >= 97 && firstQ <= 122 ? 1 << (firstQ - 97) : 0;
+  const firstQBit = letterBit(firstQ);
 
   ensureTargetScratch(tLen);
   let L = 0;
   let startCount = 0;
   let maxCapacity = 0;
-  let fieldAsciiOrPyMask = 0;
-  let fieldPyOnlyMask = 0;
-  let hasHan = false;
+  let asciiMask = 0, fieldPyOnlyMask = 0;
+  let hasHan = false, hasNonHanStart = false;
 
   for (let i = 0; i < tLen; ) {
-    let cp = foldedTarget.charCodeAt(i);
-    if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < tLen) {
-      cp = foldedTarget.codePointAt(i)!;
-      i += 2;
-    } else {
-      i += 1;
-    }
+    const cp = foldedTarget.codePointAt(i)!;
+    i += targetStep(cp);
     fCpsScratch[L] = cp;
+    let initials = 0;
     if (cp >= CJK_START && cp <= CJK_END) {
       hasHan = true;
       const slot = cp - CJK_START;
-      const ml = mLens[slot]!;
-      maxCapacity += ml > 0 ? ml : 1;
-      const cm = cMasks[slot]!;
-      fieldAsciiOrPyMask |= cm;
-      fieldPyOnlyMask |= cm;
-      if (cp === firstQ || (firstQBit !== 0 && (iMasks[slot]! & firstQBit) !== 0)) {
-        startScratch[startCount++] = L;
-      }
-    } else if (cp >= 97 && cp <= 122) {
-      const bit = 1 << (cp - 97);
-      maxCapacity += 1;
-      fieldAsciiOrPyMask |= bit;
-      if (cp === firstQ) startScratch[startCount++] = L;
-    } else if (cp >= 0x3400) {
-      const ex = extra.get(cp);
-      if (ex !== undefined) {
-        hasHan = true;
-        maxCapacity += ex.maxSylLen;
-        fieldAsciiOrPyMask |= ex.charMask;
-        fieldPyOnlyMask |= ex.charMask;
-        if (cp === firstQ || (firstQBit !== 0 && (ex.initMask & firstQBit) !== 0)) {
-          startScratch[startCount++] = L;
-        }
-      } else {
-        if (isHanCodePoint(cp)) hasHan = true;
-        maxCapacity += 1;
-        if (cp === firstQ) startScratch[startCount++] = L;
-      }
+      initials = iMasks[slot]!;
+      maxCapacity += mLens[slot] || 1;
+      fieldPyOnlyMask |= cMasks[slot]!;
     } else {
-      maxCapacity += 1;
-      if (cp === firstQ) startScratch[startCount++] = L;
+      const reading = cp >= 0x3400 ? extra.get(cp) : undefined;
+      if (reading) {
+        hasHan = true;
+        initials = reading.initMask;
+        maxCapacity += reading.maxSylLen;
+        fieldPyOnlyMask |= reading.charMask;
+      } else {
+        if (cp >= 0x3400 && isHanCodePoint(cp)) hasHan = true;
+        maxCapacity++;
+        asciiMask |= letterBit(cp);
+      }
+    }
+    if (cp === firstQ || (initials & firstQBit) !== 0) {
+      startScratch[startCount++] = L;
+      if (!initials) hasNonHanStart = true;
+      fNextHanDist[L] = 0;
     }
     L++;
   }
@@ -389,15 +370,8 @@ function matchPinyinMixed(
   loadedTargetPyMask = fieldPyOnlyMask;
 
   if (!hasHan || startCount === 0 || maxCapacity < M) return null;
-  if ((plan.asciiMask & ~fieldAsciiOrPyMask) !== 0) return null;
+  if ((plan.asciiMask & ~(asciiMask | fieldPyOnlyMask)) !== 0) return null;
 
-  let hasNonHanStart = false;
-  for (let s = 0; s < startCount; s++) {
-    if (getFoldedInitMask(fCpsScratch[startScratch[s]!]!) === 0) {
-      hasNonHanStart = true;
-      break;
-    }
-  }
   if (hasNonHanStart) {
     let dist = 10000;
     for (let i = L - 1; i >= 0; i--) {
@@ -408,10 +382,6 @@ function matchPinyinMixed(
         dist++;
       }
       fNextHanDist[i] = dist;
-    }
-  } else {
-    for (let s = 0; s < startCount; s++) {
-      fNextHanDist[startScratch[s]!] = 0;
     }
   }
 
@@ -511,91 +481,51 @@ function matchPinyinTypo1(
   const q1Bit = 1 << (q1 - 97);
   const q01Bits = q0Bit | q1Bit;
 
-  let L = 0;
-  let fieldPyMask = 0;
-  let startCount = 0;
+  const cached = loadedTargetStr === foldedTarget;
+  const enoughLetters = (mask: number) => {
+    const missing = qAsciiMask & ~mask;
+    return (missing & (missing - 1)) === 0;
+  };
+  if (cached && !enoughLetters(loadedTargetPyMask)) return null;
 
-  if (loadedTargetStr === foldedTarget) {
-    L = loadedTargetLen;
-    fieldPyMask = loadedTargetPyMask;
-    const missing0 = qAsciiMask & ~fieldPyMask;
-    if (missing0 !== 0 && (missing0 & (missing0 - 1)) !== 0) return null;
-    for (let i = 0; i < L; i++) {
-      const cp = fCpsScratch[i]!;
-      if (cp >= CJK_START && cp <= CJK_END) {
-        const slot = cp - CJK_START;
-        if ((iMasks[slot]! & q01Bits) !== 0 || (sMasks[slot]! & q1Bit) !== 0) {
-          startScratch[startCount++] = i;
-        }
-      } else if (cp >= 0x3400) {
-        const ex = extra.get(cp);
-        if (ex !== undefined && (ex.charMask & q01Bits) !== 0) {
-          startScratch[startCount++] = i;
-        }
-      }
-    }
-  } else {
-    for (let i = 0; i < tLen; ) {
-      let cp = foldedTarget.charCodeAt(i);
-      if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < tLen) {
-        cp = foldedTarget.codePointAt(i)!;
-        i += 2;
-      } else {
-        i += 1;
-      }
+  let L = 0, startCount = 0, fieldPyMask = 0;
+  for (let i = 0; cached ? L < loadedTargetLen : i < tLen; L++) {
+    const cp = cached ? fCpsScratch[L]! : foldedTarget.codePointAt(i)!;
+    if (!cached) {
       fCpsScratch[L] = cp;
-      if (cp >= CJK_START && cp <= CJK_END) {
-        const slot = cp - CJK_START;
-        fieldPyMask |= cMasks[slot]!;
-        if ((iMasks[slot]! & q01Bits) !== 0 || (sMasks[slot]! & q1Bit) !== 0) {
-          startScratch[startCount++] = L;
-        }
-      } else if (cp >= 0x3400) {
-        const ex = extra.get(cp);
-        if (ex !== undefined) {
-          fieldPyMask |= ex.charMask;
-          if ((ex.charMask & q01Bits) !== 0) {
-            startScratch[startCount++] = L;
-          }
-        }
-      }
-      L++;
+      i += targetStep(cp);
     }
+    if (cp >= CJK_START && cp <= CJK_END) {
+      const slot = cp - CJK_START;
+      if (!cached) fieldPyMask |= cMasks[slot]!;
+      if ((iMasks[slot]! & q01Bits) || (sMasks[slot]! & q1Bit)) startScratch[startCount++] = L;
+    } else if (cp >= 0x3400) {
+      const reading = extra.get(cp);
+      if (!reading) continue;
+      fieldPyMask |= reading.charMask;
+      if ((reading.initMask & q01Bits) || reading.readings.some(syl => syl.charCodeAt(1) === q1)) {
+        startScratch[startCount++] = L;
+      }
+    }
+  }
+  if (!cached) {
     loadedTargetStr = foldedTarget;
     loadedTargetLen = L;
     loadedTargetPyMask = fieldPyMask;
+    if (!enoughLetters(fieldPyMask)) return null;
   }
-
-  if (startCount === 0) return null;
-  const missing = qAsciiMask & ~fieldPyMask;
-  if (missing !== 0 && (missing & (missing - 1)) !== 0) return null;
+  if (!startCount) return null;
 
   beginSearch(L, M, qCompact, 2);
 
   for (let s = 0; s < startCount; s++) {
     const startIdx = startScratch[s]!;
-    const r0 = getFoldedReadings(fCpsScratch[startIdx]!);
-    if (r0 === undefined) continue;
-    let canStart = false;
-    for (let r = 0; r < r0.length; r++) {
-      const syl = r0[r]!;
-      if (
-        syl.charCodeAt(0) === q0 ||
-        syl.charCodeAt(0) === q1 ||
-        (syl.length > 1 && syl.charCodeAt(1) === q1)
-      ) {
-        canStart = true;
-        break;
-      }
-    }
-    if (!canStart) continue;
-
     typoPathBuf.length = 0;
     if (!solveTypo1(startIdx, 0, 0)) continue;
 
     const firstIdx = typoPathBuf[0]!;
     const lastIdx = typoPathBuf[typoPathBuf.length - 1]!;
-    const startsAtWord = firstIdx === 0 || isPinyinSeparator(fCpsScratch[firstIdx - 1]!);
+    const startsAtWord = startsWord(firstIdx);
     const endsAtWord = lastIdx === L - 1 || isPinyinSeparator(fCpsScratch[lastIdx + 1]!);
 
     if (typoPathBuf.length === 2) {

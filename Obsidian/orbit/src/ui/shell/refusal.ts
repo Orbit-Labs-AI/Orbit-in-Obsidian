@@ -12,6 +12,7 @@ const words = {
   confirm: ["这项操作需要本人确认。请亲自点击，或用键盘确认。", "Only you can confirm this change. Press the control yourself or use the keyboard."],
   failed: ["“{name}”没有启动。", "{name} did not start."],
   again: ["再试一次", "Try again"],
+  there: ["打开到这一行", "Open the note there"],
 } satisfies Record<string, Words>;
 /** The person, or the end of what he looked at, has stopped it: that needs no words. */
 const QUIET = new Set(["cancelled", "stopped", "over"]);
@@ -25,14 +26,14 @@ export const isUnsaid = (error: unknown) => !(error instanceof Refusal) || (erro
 export const reasonOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** Says once, where the person is, why something did not happen that he asked for, and how he can go on. */
-export function refusals(orbit: () => Orbit | null, pressed: Pressed) {
+export function refusals(orbit: () => Orbit | null, pressed: Pressed, show: (path: string, line: number) => Promise<void>) {
   const told = new WeakSet<object>();
   const specOf = (error: unknown): ToastSpec => {
     if (!(error instanceof Refusal)) return { text: words.unexpected, tone: "crit" };
     if (needsConfirmation(error)) return { text: words.confirm, tone: "warn" };
-    const now = orbit(), { module } = error.detail as { readonly module?: string } ?? {};
+    const now = orbit(), { module, stands } = error.detail as { readonly module?: string; readonly stands?: { readonly path: string; readonly line: number } } ?? {};
     if (now && now.parts().some(({ id }) => id === module)) {
-      const { of } = now.part(module!), name = pair(of.name ?? of.words ?? { zh: of.id, en: of.id }), lack = error.reason === "off" ? absence(now, of.id) : undefined;
+      const { of } = now.part(module!), name = pair(of.name ?? { zh: of.id, en: of.id }), lack = error.reason === "off" ? absence(now, of.id) : undefined;
       if (lack) {
         const { text, out } = explain(now, lack, name, pressed);
         return { text, tone: "warn", ...out && { action: out } };
@@ -40,7 +41,7 @@ export function refusals(orbit: () => Orbit | null, pressed: Pressed) {
       if (error.reason === "failed") return { text: fill(words.failed, { name }), tone: "warn", action: { label: words.again, onPress: () => retry(now, of.id) } };
     }
     if (isUnsaid(error)) return error.reason === "failed" ? { text: words.unexpected, tone: "crit" } : { text: words.unsaid, tone: "warn" };
-    return { text: pair(error.says), tone: "warn" };
+    return { text: pair(error.says), tone: "warn", ...stands && { action: { label: words.there, onPress: () => show(stands.path, stands.line) } } };
   };
   return (error: unknown, ground: Ground) => {
     if (typeof error === "object" && error !== null) {

@@ -40,7 +40,7 @@ interface DialogSnapshot {
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 async function readLogActs(vaultDir: string): Promise<PersistedAct[]> {
-  const root = join(vaultDir, "Orbit", "log");
+  const root = join(vaultDir, "Orbit-Ob", "log");
   if (!existsSync(root)) return [];
   const acts: PersistedAct[] = [];
   for (const device of (await readdir(root)).sort()) {
@@ -395,7 +395,7 @@ export async function runCommentWireAppCheck() {
     await openNoteAndRunCommand(session, NOTE_PATH);
     await waitDialog(session, "reopened note dialog lists persisted thread", snap => snap.open && snap.text.includes("fee"));
     const linkPoint = await session.host.eval(() => {
-      const el = document.querySelector<HTMLElement>('[role="dialog"] .orbit-item-link');
+      const el = document.querySelector<HTMLElement>('[role="dialog"] .orbit-list-line[data-kind="row"]');
       if (!el) return null;
       const r = el.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };

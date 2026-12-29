@@ -7,9 +7,40 @@ import { paths } from "../imports.ts";
 const names: Readonly<Record<string, string>> = {
   "Orbit in Obsidian": "The full product name in the glossary",
   Orbit: "The product's short name",
+  Personal: "The earlier Personal edition named in the record claim",
+  MCP: "Model Context Protocol",
+  Antigravity: "The external program named in the connection list",
+  https: "The scheme required for an internet model server",
+  Ollama: "A model server the person can run locally",
+  EmbeddingGemma: "Google's local embedding model",
+  "llama.cpp": "The local inference runtime",
+  "llama-embedding": "The runtime's executable name",
+  "Hugging Face": "The model host",
+  "ggml-org": "The publisher of the GGUF conversion",
+  "Q8": "The model's eight-bit quantization format",
+  GGUF: "The model file format",
+  "Apache 2.0": "The licence of the local model",
+  "SHA-256": "The checksum shown to identify a model file",
+  "Kimi Code": "The provider's subscription name",
+  "Moonshot AI": "The provider's name",
+  "M Plan": "The name of a MiniMax subscription",
+  OpenRouter: "The provider's name",
+  ORBIT_MCP_TOKEN: "The environment variable read by the client",
+  Cursor: "The editor offered as an example of an external program",
+  '{"$step": 1, "get": "task"}': "A literal tool input referring to the result of a previous step",
   Obsidian: "The host application",
   "Obsidian Sync": "The host's synchronization service",
   "Orbit Sync": "The legacy plugin named in the simultaneous-carrier warning",
+  ".obsidian": "The host configuration directory",
+  "community-plugins.json": "The host plugin list",
+  "Orbit/store.json": "The existing store marker",
+  "Orbit/data/scope.json": "The saved scan scope",
+  "data.json": "An installed plugin’s settings file",
+  "orbit-identity": "The Team identity plugin identifier",
+  "styles.css": "The plugin stylesheet",
+  "manifest.json": "The plugin manifest",
+  "--team-vault": "The installer switch for a managed team vault",
+  "-TeamVault": "The Windows installer switch for a managed team vault",
   "Orbit/README.md": "The exact vault path of the storage guide",
   "Orbit/Tasks.md": "The exact vault path of the readable task page",
   "owner/name": "The GitHub repository identifier format",
@@ -29,29 +60,43 @@ const names: Readonly<Record<string, string>> = {
   Word: "Microsoft Word documents",
   PDF: "The portable document format",
   CSS: "The style sheet language",
+  GIF: "The image format",
+  ".zip": "The extension of a Markdown archive",
+  Cloudflare: "The DNS provider disclosed before fetching link cards",
+  DNS: "The network service that resolves a site name",
+  "fake-IP": "The proxy DNS mode",
+  "```orbit": "The opening fence of a live block",
+  '"card"': "The exact Markdown link title that enables a card",
+  '"nocard"': "The exact Markdown link title that disables a card",
   API: "The interface used by model providers",
   Markdown: "Obsidian's note format",
   Mermaid: "The diagram notation",
   CSV: "Comma-separated data files",
   JSON: "The data exchange format",
-  MCP: "Model Context Protocol",
   SSH: "The protocol used for Git signing",
   SHA256: "The prefix of an SSH key fingerprint",
   ".gitattributes": "Git's file attributes configuration",
-  ".obsidian": "The default Obsidian settings directory",
-  "community-plugins.json": "Obsidian's enabled plugin list",
-  "Orbit/store.json": "The legacy store marker",
-  "Orbit/data/scope.json": "The legacy scan scope",
-  "data.json": "The plugin settings filename",
-  "styles.css": "The plugin stylesheet filename",
-  "manifest.json": "The plugin manifest filename",
-  "orbit-identity": "The Team edition identity plugin ID",
-  "--team-vault": "The installer flag for team vaults",
-  "-TeamVault": "The PowerShell installer flag for team vaults",
   SVG: "The vector image format",
   PNG: "The image format",
   HTML: "The web document format",
   LaTeX: "The mathematical notation",
+  "GB/T": "The prefix of the Chinese national bibliography standard",
+  APA: "The APA citation style",
+  IEEE: "The IEEE citation style",
+  DOI: "Digital object identifier",
+  ISBN: "International standard book number",
+  PubMed: "The bibliographic database",
+  arXiv: "The preprint archive",
+  Zotero: "The reference manager",
+  BibTeX: "The bibliography file format",
+  CSL: "Citation Style Language",
+  Pandoc: "The document converter",
+  Crossref: "The DOI registration agency",
+  DataCite: "The DOI registration agency",
+  "Europe PMC": "The bibliographic database",
+  "Open Library": "The book catalogue",
+  ".bib": "The BibTeX filename extension",
+  ".json": "The JSON filename extension",
   HTTPS: "The encrypted web protocol",
   HTTP: "The web protocol",
   UTC: "The time standard",
@@ -113,6 +158,8 @@ const names: Readonly<Record<string, string>> = {
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const allowed = new RegExp("(?<![a-zA-Z0-9_])(?:" + Object.keys(names).sort((a, b) => b.length - a.length).map(escape).join("|") + ")(?![a-zA-Z0-9_])", "g");
 const han = /\p{Script=Han}/u;
+const escapes = /\\[xu0-7]/;
+const holdsCopy = (source: string) => (source.includes("zh") && source.includes("en")) || escapes.test(source) || han.test(source);
 
 export function mixed(text: string, side: "zh" | "en"): string[] {
   if (side === "en") return text.match(/\p{Script=Han}+/gu) ?? [];
@@ -121,6 +168,10 @@ export function mixed(text: string, side: "zh" | "en"): string[] {
 
 function contractSyntax(word: string, english: string, keys: ReadonlySet<string>) {
   if (["null", "true", "false"].includes(word)) return true;
+  if (/^(chart|numbers|contents|button|form): /.test(english) && english.includes("\n")) {
+    if (english.split("\n").some(line => line.startsWith(word + ": "))) return true;
+    if (["table above", "as: lines", "sum of", "show: rows", "latest", "at most"].some(phrase => phrase.split(" ").includes(word) && english.includes(phrase))) return true;
+  }
   if (!word.includes(".") && !keys.has(word) && !english.includes("`" + word + "`")) return false;
   return new RegExp("(?<![a-zA-Z0-9_])" + escape(word) + "(?![a-zA-Z0-9_])").test(english);
 }
@@ -157,19 +208,26 @@ function literal(node: ts.Node | undefined): string | undefined {
 }
 
 export function checkSourceWords(dir: string): string[] {
-  const api = new API(), errors: string[] = [];
+  const errors: string[] = [];
+  let api: API | undefined;
   try {
     for (const file of paths(dir, "src/**/*.ts")) {
-      const lease = api.createSourceFile(file, readFileSync(join(dir, file), "utf8"));
+      const source = readFileSync(join(dir, file), "utf8");
+      if (!holdsCopy(source)) continue;
+      api ??= new API();
+      const lease = api.createSourceFile(file, source);
       const keys = file.startsWith("src/contracts/") ? new Set<string>() : undefined;
       const pairs: [string, string, number][] = [];
-      function walk(node: ts.Node, inCopy = false) {
-        if (keys && !inCopy) {
+      let inside = false;
+      let side: string | undefined;
+      const walk = (node: ts.Node): void => {
+        if (keys && !inside) {
           if ((ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isIdentifier(node.name)) keys.add(node.name.text);
           if (ts.isStringLiteralLikeNode(node) && /^[a-z][a-zA-Z0-9-]*$/.test(node.text)) keys.add(node.text);
         }
-        /** A list of words in one language is no pair of texts. */
-        if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && ["zh", "en"].includes(node.name.text) && ts.isArrayLiteralExpression(node.initializer)) return;
+        const assignment = ts.isPropertyAssignment(node) ? node : undefined;
+        const name = assignment && ts.isIdentifier(assignment.name) ? assignment.name.text : undefined;
+        if (assignment && (name === "zh" || name === "en") && ts.isArrayLiteralExpression(assignment.initializer)) return;
         let zh: string | undefined, en: string | undefined;
         if (ts.isObjectLiteralExpression(node)) {
           for (const prop of node.properties) {
@@ -178,7 +236,7 @@ export function checkSourceWords(dir: string): string[] {
             if (key === "zh") zh = literal(prop.initializer);
             if (key === "en") en = literal(prop.initializer);
           }
-        } else if (ts.isArrayLiteralExpression(node) && node.elements.length === 2) {
+        } else if (side !== "zh" && side !== "en" && ts.isArrayLiteralExpression(node) && node.elements.length === 2) {
           const start = node.elements[0]!;
           const first = ts.isStringLiteralLikeNode(start) || ts.isTemplateExpression(start) ? literal(start) : undefined;
           if (first && han.test(first)) { zh = first; en = literal(node.elements[1]); }
@@ -187,12 +245,16 @@ export function checkSourceWords(dir: string): string[] {
           const line = lease.sourceFile.getLineAndCharacterOfPosition(node.pos).line + 1;
           pairs.push([zh, en, line]);
         }
-        const inside = inCopy || zh !== undefined && en !== undefined;
-        node.forEachChild(child => walk(child, inside));
-      }
+        const outerInside = inside, outerSide = side;
+        inside = inside || zh !== undefined && en !== undefined;
+        side = name;
+        node.forEachChild(walk);
+        inside = outerInside;
+        side = outerSide;
+      };
       try { walk(lease.sourceFile); } finally { lease.dispose(); }
       for (const [zh, en, line] of pairs) check(zh, en, file + ":" + line, problem => errors.push(problem), keys);
     }
-  } finally { api.close(); }
+  } finally { api?.close(); }
   return errors;
 }

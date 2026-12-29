@@ -3,7 +3,7 @@ import type { NoteChange } from "../../../contracts/docmodel.ts";
 import { FileText } from "../../../shared/markdown/text.ts";
 import { minimalChange } from "../../../shared/markdown/tree.ts";
 import { apply, reviewedPassage, type Clash } from "../../../shared/merge/index.ts";
-import { sha256 } from "../../../shared/old.ts";
+import { sha256 } from "../../../kernel/index.ts";
 
 type Take = ConflictChoice["take"];
 type Option = { bytes: Uint8Array | null; selected: string; change?: NoteChange };
@@ -88,7 +88,7 @@ export async function alternatives(issue: ConflictIssue, seen: ConflictVersion, 
       options.set("both", { bytes: seen.bytes, selected: sha256(JSON.stringify([first.sum, second.sum])) });
     }
   }
-  if (file && current === null && seen.bytes!.length <= conflictLimits.passage) current = file.text;
+  if (file && current === null && seen.bytes!.length <= conflictLimits.passage) current = anchor ? file.text : file.raw;
   if (file) options.set("current", { bytes: seen.bytes, selected: seen.sum! });
   return { current, options };
 }

@@ -1,11 +1,11 @@
 import { changed, type Problem } from "../../contracts/forge.ts";
-import { getPull, type Check, type Commit, type PullFile, type PullThread } from "../../contracts/forge-act.ts";
+import { copiesCleared, getPull, type Check, type Commit, type PullFile, type PullThread } from "../../contracts/forge-act.ts";
 import { repository } from "../../contracts/project.ts";
 import type { Context, Of } from "../../kernel/index.ts";
-import { object } from "./facts.ts";
+import { fields, isObj, object, positiveInt, textOf, toProblem } from "./facts.ts";
 import { Failure, nextPath } from "./line.ts";
 import { lifetime } from "./limits.ts";
-import type { Line, Reply } from "./once.ts";
+import type { Line } from "./once.ts";
 import type { Session } from "./session.ts";
 
 type Input = Of<typeof getPull.input>;
@@ -18,30 +18,21 @@ const BINARY_EXT = /\.(?:png|jpe?g|gif|webp|ico|bmp|pdf|zip|gz|tar|7z|woff2?|ttf
 const FAILED_CONCLUSIONS = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale", "error"]);
 const PASSED_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
 
-const emptyPull = (problem?: Problem, until?: number): Output => ({
+export const emptyPull = (problem?: Problem, until?: number): Output => ({
   source: "none", checked: 0, partial: false, head: null, files: [], commits: [], checks: [], threads: [],
   ...(problem && { problem }), ...(until && { until }),
 });
 
-const toProblem = (reply: Reply): { readonly problem: Problem; readonly until?: number } => {
-  if (reply.is === "unsure") return { problem: "failed" };
-  if (reply.is === "done") return { problem: "failed" };
-  const map: Record<string, Problem> = {
-    account: "signed-out", offline: "offline", limited: "limited", denied: "denied", missing: "missing", gone: "gone",
-  };
-  return { problem: map[reply.why] ?? "failed", ...(reply.until ? { until: reply.until } : {}) };
-};
-
 export function checkState(status: unknown, conclusion: unknown): Check["state"] {
   if (typeof status === "string" && status !== "completed") return "pending";
-  const value = typeof conclusion === "string" ? conclusion.toLowerCase() : "";
+  const value = textOf(conclusion).toLowerCase();
   if (PASSED_CONCLUSIONS.has(value)) return "success";
   if (FAILED_CONCLUSIONS.has(value)) return "failure";
   return "unknown";
 }
 
 export function statusState(value: unknown): Check["state"] {
-  const s = typeof value === "string" ? value.toLowerCase() : "";
+  const s = textOf(value).toLowerCase();
   if (s === "success") return "success";
   if (s === "pending") return "pending";
   if (s === "failure" || s === "error") return "failure";
@@ -69,11 +60,11 @@ function parseFile(raw: RecordOf): PullFile {
 
 function parseCommit(raw: RecordOf): Commit {
   const sha = String(raw.sha ?? "").slice(0, 64);
-  const commit = raw.commit && typeof raw.commit === "object" ? raw.commit as RecordOf : {};
+  const commit = fields(raw.commit);
   const msg = typeof commit.message === "string" ? commit.message.split(/\r?\n/, 1)[0] ?? "" : "";
-  const user = raw.author && typeof raw.author === "object" ? String((raw.author as RecordOf).login ?? "") : "";
-  const cAuthor = commit.author && typeof commit.author === "object" ? commit.author as RecordOf : {};
-  const cCommitter = commit.committer && typeof commit.committer === "object" ? commit.committer as RecordOf : {};
+  const user = String(fields(raw.author).login ?? "");
+  const cAuthor = fields(commit.author);
+  const cCommitter = fields(commit.committer);
   const author = (user || String(cAuthor.name ?? "") || "unknown").slice(0, 100);
   const at = String(cAuthor.date ?? cCommitter.date ?? "").slice(0, 40);
   return { sha, words: msg.slice(0, 300), author, at };
@@ -88,7 +79,7 @@ async function fetchArrayPages(line: Line, startPath: string, signal: AbortSigna
     if (!Array.isArray(reply.data)) return { ok: false as const, problem: "failed" as Problem, rows, partial: true };
     for (const item of reply.data) {
       if (rows.length >= maxItems) { partial = true; break; }
-      if (typeof item === "object" && item !== null && !Array.isArray(item)) rows.push(item as RecordOf);
+      if (isObj(item)) rows.push(item);
     }
     if (rows.length >= maxItems) {
       if (reply.link && /rel="next"/i.test(reply.link)) partial = true;
@@ -96,7 +87,7 @@ async function fetchArrayPages(line: Line, startPath: string, signal: AbortSigna
     }
     let next = "";
     if (reply.link) {
-      try { next = nextPath(reply.link, path, page); }
+      try { next = nextPath(reply.link, path, page, line.base); }
       catch (error) {
         if (error instanceof Failure) return { ok: false as const, problem: "failed" as Problem, rows, partial: true };
         throw error;
@@ -110,82 +101,73 @@ async function fetchArrayPages(line: Line, startPath: string, signal: AbortSigna
   return { ok: true as const, rows, partial };
 }
 
+async function collectCheckPages(
+  line: Line,
+  startPath: string,
+  signal: AbortSignal,
+  checks: Check[],
+  readPage: (data: RecordOf) => { readonly list: unknown[]; readonly total?: number; readonly map: (entry: RecordOf) => Check },
+) {
+  let path = startPath, page = 1, count = 0, ok = false, partial = false;
+  let problem: Problem | undefined, until: number | undefined;
+  while (path) {
+    const reply = await line.get(path, signal);
+    if (reply.is !== "done") {
+      const info = toProblem(reply);
+      problem ??= info.problem;
+      until ??= info.until;
+      partial = true;
+      break;
+    }
+    ok = true;
+    const data = fields(reply.data);
+    const { list, total, map } = readPage(data);
+    for (const entry of list) {
+      if (checks.length >= MAX_CHECKS) { partial = true; break; }
+      if (typeof entry !== "object" || entry === null) continue;
+      checks.push(map(entry as RecordOf));
+      count++;
+    }
+    let next = "";
+    if (reply.link) {
+      try { next = nextPath(reply.link, path, page, line.base); }
+      catch { partial = true; problem ??= "failed"; break; }
+    }
+    if (!next || checks.length >= MAX_CHECKS || page >= 10) {
+      if (next || (total !== undefined && total > count)) partial = true;
+      break;
+    }
+    path = next;
+    page++;
+  }
+  return { ok, partial, problem, until };
+}
+
 export async function loadChecksForCommit(line: Line, repo: string, sha: string, signal: AbortSignal) {
   const checks: Check[] = [];
-  let partial = false, problem: Problem | undefined, until: number | undefined;
-
-  let runPath = `/repos/${repo}/commits/${sha}/check-runs?per_page=100&page=1`, runPage = 1, runCount = 0;
-  let runsOk = false;
-  while (runPath) {
-    const reply = await line.get(runPath, signal);
-    if (reply.is !== "done") {
-      const info = toProblem(reply);
-      problem ??= info.problem;
-      until ??= info.until;
-      partial = true;
-      break;
-    }
-    runsOk = true;
-    const data = reply.data && typeof reply.data === "object" ? reply.data as RecordOf : {};
-    const list = Array.isArray(data.check_runs) ? data.check_runs : [];
-    const total = typeof data.total_count === "number" ? data.total_count : null;
-    for (const entry of list) {
-      if (checks.length >= MAX_CHECKS) { partial = true; break; }
-      if (typeof entry !== "object" || entry === null) continue;
-      const r = entry as RecordOf;
-      const app = r.app && typeof r.app === "object" ? String((r.app as RecordOf).name ?? "") : "";
+  const runs = await collectCheckPages(line, `/repos/${repo}/commits/${sha}/check-runs?per_page=100&page=1`, signal, checks, data => ({
+    list: Array.isArray(data.check_runs) ? data.check_runs : [],
+    ...(typeof data.total_count === "number" ? { total: data.total_count } : {}),
+    map: r => {
+      const app = String(fields(r.app).name ?? "");
       const url = typeof r.html_url === "string" && /^https:\/\//.test(r.html_url) ? r.html_url.slice(0, 2_000) : undefined;
-      checks.push({ name: String(r.name ?? "").slice(0, 300), app: app.slice(0, 200), state: checkState(r.status, r.conclusion), ...(url && { url }) });
-      runCount++;
-    }
-    let next = "";
-    if (reply.link) {
-      try { next = nextPath(reply.link, runPath, runPage); }
-      catch { partial = true; problem ??= "failed"; break; }
-    }
-    if (!next || checks.length >= MAX_CHECKS || runPage >= 10) {
-      if (next || (total !== null && total > runCount)) partial = true;
-      break;
-    }
-    runPath = next;
-    runPage++;
-  }
-
-  let statusPath = `/repos/${repo}/commits/${sha}/status?per_page=100&page=1`, statusPage = 1;
-  let statusesOk = false;
-  while (statusPath) {
-    const reply = await line.get(statusPath, signal);
-    if (reply.is !== "done") {
-      const info = toProblem(reply);
-      problem ??= info.problem;
-      until ??= info.until;
-      partial = true;
-      break;
-    }
-    statusesOk = true;
-    const data = reply.data && typeof reply.data === "object" ? reply.data as RecordOf : {};
-    const list = Array.isArray(data.statuses) ? data.statuses : [];
-    for (const entry of list) {
-      if (checks.length >= MAX_CHECKS) { partial = true; break; }
-      if (typeof entry !== "object" || entry === null) continue;
-      const s = entry as RecordOf;
+      return { name: String(r.name ?? "").slice(0, 300), app: app.slice(0, 200), state: checkState(r.status, r.conclusion), ...(url && { url }) };
+    },
+  }));
+  const statuses = await collectCheckPages(line, `/repos/${repo}/commits/${sha}/status?per_page=100&page=1`, signal, checks, data => ({
+    list: Array.isArray(data.statuses) ? data.statuses : [],
+    map: s => {
       const url = typeof s.target_url === "string" && /^https:\/\//.test(s.target_url) ? s.target_url.slice(0, 2_000) : undefined;
-      checks.push({ name: String(s.context ?? "").slice(0, 300), app: "", state: statusState(s.state), ...(url && { url }) });
-    }
-    let next = "";
-    if (reply.link) {
-      try { next = nextPath(reply.link, statusPath, statusPage); }
-      catch { partial = true; problem ??= "failed"; break; }
-    }
-    if (!next || checks.length >= MAX_CHECKS || statusPage >= 10) {
-      if (next) partial = true;
-      break;
-    }
-    statusPath = next;
-    statusPage++;
-  }
-
-  return { ok: runsOk || statusesOk, checks, partial, problem, until };
+      return { name: String(s.context ?? "").slice(0, 300), app: "", state: statusState(s.state), ...(url && { url }) };
+    },
+  }));
+  return {
+    ok: runs.ok || statuses.ok,
+    checks,
+    partial: runs.partial || statuses.partial,
+    problem: runs.problem ?? statuses.problem,
+    until: runs.until ?? statuses.until,
+  };
 }
 
 const threadsQuery = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
@@ -214,27 +196,27 @@ async function loadThreads(line: Line, repo: string, number: number, signal: Abo
     const reply = await line.graph(threadsQuery, { owner: owner!, name: name!, number, after: cursor }, signal);
     if (reply.is !== "done") return { ok: false as const, ...toProblem(reply), head, threads, partial: true };
     const root = object(reply.data);
-    const data = root.data && typeof root.data === "object" ? root.data as RecordOf : {};
-    const repositoryNode = data.repository && typeof data.repository === "object" ? data.repository as RecordOf : null;
-    const pr = repositoryNode?.pullRequest && typeof repositoryNode.pullRequest === "object" ? repositoryNode.pullRequest as RecordOf : null;
+    const data = fields(root.data);
+    const pullRequest = fields(data.repository).pullRequest;
+    const pr = pullRequest && typeof pullRequest === "object" ? pullRequest as RecordOf : null;
     if (!pr) return { ok: false as const, problem: "missing" as Problem, head, threads, partial: true };
     if (typeof pr.headRefOid === "string" && pr.headRefOid) head = pr.headRefOid.slice(0, 64);
-    const block = pr.reviewThreads && typeof pr.reviewThreads === "object" ? pr.reviewThreads as RecordOf : {};
+    const block = fields(pr.reviewThreads);
     const nodes = Array.isArray(block.nodes) ? block.nodes : [];
     for (const raw of nodes) {
       if (threads.length >= MAX_THREADS) { partial = true; break; }
       if (typeof raw !== "object" || raw === null) continue;
       const n = raw as RecordOf;
-      const cBlock = n.comments && typeof n.comments === "object" ? n.comments as RecordOf : {};
-      const cInfo = cBlock.pageInfo && typeof cBlock.pageInfo === "object" ? cBlock.pageInfo as RecordOf : {};
+      const cBlock = fields(n.comments);
+      const cInfo = fields(cBlock.pageInfo);
       if (cInfo.hasNextPage === true) partial = true;
       const cNodes = Array.isArray(cBlock.nodes) ? cBlock.nodes : [];
       const comments = cNodes.slice(0, 100).flatMap(c => {
         if (typeof c !== "object" || c === null) return [];
         const entry = c as RecordOf;
-        const id = typeof entry.databaseId === "number" && Number.isSafeInteger(entry.databaseId) && entry.databaseId >= 1 ? entry.databaseId : 0;
+        const id = positiveInt(entry.databaseId);
         if (!id) return [];
-        const author = entry.author && typeof entry.author === "object" ? String((entry.author as RecordOf).login ?? "") : "";
+        const author = String(fields(entry.author).login ?? "");
         return [{ id, author: author.slice(0, 100), body: String(entry.body ?? "").slice(0, 65_536), at: String(entry.createdAt ?? "").slice(0, 40) }];
       });
       threads.push({
@@ -246,7 +228,7 @@ async function loadThreads(line: Line, repo: string, number: number, signal: Abo
         comments,
       });
     }
-    const info = block.pageInfo && typeof block.pageInfo === "object" ? block.pageInfo as RecordOf : {};
+    const info = fields(block.pageInfo);
     if (info.hasNextPage === true && typeof info.endCursor === "string") {
       page++;
       if (page >= 5 || threads.length >= MAX_THREADS) { partial = true; break; }
@@ -273,11 +255,14 @@ export class PullReader {
         }
       }
     });
+    ctx.hear(copiesCleared, () => { this.#cache.clear(); });
   }
 
   clear() { this.#cache.clear(); }
 
   async read(input: Input, signal: AbortSignal): Promise<Output> {
+    const fallback = (copy: Output | undefined, problem: Problem, until?: number): Output =>
+      copy ? { ...copy, source: "copy", problem, ...(until && { until }) } : emptyPull(problem, until);
     if (!repository(input.repository)) return emptyPull("failed");
     const repo = input.repository.toLowerCase(), part: Part = input.part, mode = input.mode ?? "open";
     const key = `${repo}#${input.number}:${part}`;
@@ -285,15 +270,14 @@ export class PullReader {
     const knownHead = this.#session.find(repo, input.number)?.facts?.pull?.head ?? null;
     const immutable = part === "files" || part === "commits";
     const age = this.#ctx.now() - (saved?.checked ?? 0);
-    const freshCopy = saved && (immutable
-      ? (!saved.partial && (!knownHead || saved.head === knownHead))
-      : (age >= 0 && age < lifetime && (!knownHead || saved.head === knownHead)));
+    const onKnownHead = saved && (!knownHead || saved.head === knownHead);
+    const freshCopy = onKnownHead && (immutable ? !saved.partial : age >= 0 && age < lifetime);
 
     if (mode === "copy") {
       if (!saved || (knownHead && saved.head && saved.head !== knownHead)) return emptyPull();
       return { ...saved, source: "copy" };
     }
-    if (mode === "open" && freshCopy) return { ...saved, source: "copy" };
+    if (mode === "open" && saved && freshCopy) return { ...saved, source: "copy" };
 
     const opened = await this.#session.openLine(mode === "refresh");
     if ("problem" in opened) return emptyPull(opened.problem);
@@ -306,12 +290,10 @@ export class PullReader {
         this.#cache.delete(key);
         return emptyPull(err.problem, err.until);
       }
-      if (saved && (!knownHead || saved.head === knownHead)) return { ...saved, source: "copy", problem: err.problem, ...(err.until && { until: err.until }) };
-      return emptyPull(err.problem, err.until);
+      return fallback(onKnownHead ? saved : undefined, err.problem, err.until);
     }
-    const prObj = headReply.data && typeof headReply.data === "object" ? headReply.data as RecordOf : {};
-    const head = prObj.head && typeof prObj.head === "object" && typeof (prObj.head as RecordOf).sha === "string"
-      ? String((prObj.head as RecordOf).sha).slice(0, 64) : null;
+    const prObj = fields(headReply.data);
+    const head = textOf(fields(prObj.head).sha).slice(0, 64) || null;
     if (!head) return emptyPull("failed");
 
     if (saved && saved.head !== head) this.#cache.delete(key);
@@ -321,39 +303,26 @@ export class PullReader {
     }
 
     const checked = Math.floor(this.#ctx.now());
-    let answer: Output | undefined;
-
-    if (part === "files") {
-      const res = await fetchArrayPages(line, `/repos/${repo}/pulls/${input.number}/files?per_page=100&page=1`, signal, MAX_FILES, 10);
-      if (!res.ok) {
-        if (matchingSaved) return { ...matchingSaved, source: "copy", problem: res.problem, ...(res.until && { until: res.until }) };
-        return emptyPull(res.problem, res.until);
-      }
-      answer = { source: "live", checked, partial: res.partial, head, files: res.rows.map(parseFile), commits: [], checks: [], threads: [] };
-    } else if (part === "commits") {
-      const res = await fetchArrayPages(line, `/repos/${repo}/pulls/${input.number}/commits?per_page=100&page=1`, signal, MAX_COMMITS, 10);
-      if (!res.ok) {
-        if (matchingSaved) return { ...matchingSaved, source: "copy", problem: res.problem, ...(res.until && { until: res.until }) };
-        return emptyPull(res.problem, res.until);
-      }
-      answer = { source: "live", checked, partial: res.partial, head, files: [], commits: res.rows.map(parseCommit), checks: [], threads: [] };
+    const live = { source: "live", checked, head, files: [], commits: [], checks: [], threads: [] } as const;
+    let answer: Output;
+    if (part === "files" || part === "commits") {
+      const limit = part === "files" ? MAX_FILES : MAX_COMMITS;
+      const res = await fetchArrayPages(line, `/repos/${repo}/pulls/${input.number}/${part}?per_page=100&page=1`, signal, limit, 10);
+      if (!res.ok) return fallback(matchingSaved, res.problem, res.until);
+      answer = part === "files"
+        ? { ...live, partial: res.partial, files: res.rows.map(parseFile) }
+        : { ...live, partial: res.partial, commits: res.rows.map(parseCommit) };
     } else if (part === "checks") {
       const res = await loadChecksForCommit(line, repo, head, signal);
-      if (!res.ok) {
-        if (matchingSaved) return { ...matchingSaved, source: "copy", problem: res.problem ?? "failed", ...(res.until && { until: res.until }) };
-        return emptyPull(res.problem ?? "failed", res.until);
-      }
+      if (!res.ok) return fallback(matchingSaved, res.problem ?? "failed", res.until);
       answer = {
-        source: "live", checked, partial: res.partial, head, files: [], commits: [], checks: res.checks, threads: [],
+        ...live, partial: res.partial, checks: res.checks,
         ...(res.problem && { problem: res.problem }), ...(res.until && { until: res.until }),
       };
     } else {
       const res = await loadThreads(line, repo, input.number, signal);
-      if (!res.ok) {
-        if (matchingSaved) return { ...matchingSaved, source: "copy", problem: res.problem, ...(res.until && { until: res.until }) };
-        return emptyPull(res.problem, res.until);
-      }
-      answer = { source: "live", checked, partial: res.partial, head: res.head ?? head, files: [], commits: [], checks: [], threads: res.threads };
+      if (!res.ok) return fallback(matchingSaved, res.problem, res.until);
+      answer = { ...live, partial: res.partial, head: res.head ?? head, threads: res.threads };
     }
 
     this.#cache.set(key, answer);

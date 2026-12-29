@@ -27,8 +27,10 @@
 | 页面 | 回答的问题 |
 | --- | --- |
 | [和别人分担任务](guide/share-tasks.zh-CN.md) | 怎样把任务交给别人，由谁说它做完了？ |
+| [和其他人讨论](guide/talk.zh-CN.md) | 怎样找到某个人，在哪里看到回答？ |
 | [加入团队](guide/join.zh-CN.md) | 怎样加入，别人会看到我的什么？ |
 | [共同决定](guide/vote.zh-CN.md) | 团队怎样投票，什么时候算数？ |
+| [请人审阅笔记](guide/review.zh-CN.md) | 一篇笔记怎样获得通过，什么会让它失效？ |
 | [请别人的 Agent 做事](guide/others-agents.zh-CN.md) | 怎样请另一个人电脑上的 Agent 做事？ |
 <!-- guide:end -->
 
@@ -37,7 +39,7 @@
 | 页面 | 它告诉你什么 |
 | --- | --- |
 | [CONTRIBUTING.zh-CN.md](../CONTRIBUTING.zh-CN.md) | 十分钟上手、改动标准、Agent 署名与审阅流程 |
-| [代码架构](architecture.zh-CN.md) | 代码分层、模块隔离图示与构建体积预算 |
+| [代码架构](architecture.zh-CN.md) | 代码分层、模块隔离图示与构建 |
 | [检查、钩子与持续集成](contributing-checks.zh-CN.md) | 验证命令、本地钩子、CI 任务、标签与文档规范 |
 | [GOVERNANCE.zh-CN.md](../GOVERNANCE.zh-CN.md) | 角色、决策机制、受保护范围、成为维护者与公开前门槛 |
 | [MAINTAINERS.zh-CN.md](../MAINTAINERS.zh-CN.md) | 现任维护者、仓库区域与联系渠道 |

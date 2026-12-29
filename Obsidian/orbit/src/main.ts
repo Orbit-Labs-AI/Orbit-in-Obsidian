@@ -12,8 +12,9 @@ import { takeOutside } from "./ui/shell/external.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import { guideHost } from "./contracts/system-guide.ts";
 import { storeInspection } from "./contracts/store.ts";
-import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
+import { checkDiagrams, diagramHost } from "./contracts/diagram.ts";
 import type { FieldsService } from "./contracts/editor.ts";
+import { release } from "./contracts/services.ts";
 import { exportHost } from "./contracts/export.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
 import { lacks } from "./platform/host/clock.ts";
@@ -105,21 +106,21 @@ export default class OrbitPlugin extends Plugin {
       label: ["新使用者", "Somebody new"],
       note: ["以新身份开始，不接续之前的草稿", "Start fresh without earlier drafts"],
     });
-    const choice = state<string>(pending.candidates[0]?.id ?? "new");
     const busy = state(false);
     const failure = state<Words | null>(null);
     let settled = false;
     const promptText: Words = pending.kind === "solo"
       ? [
-          "这台设备上的本地记录已经清空，但仓库里有多位作者写过的内容。选择继续使用的作者；回答前可照常浏览，不会写入新内容。",
-          "This device’s local memory was cleared, and more than one author has written in this vault. Choose who you are; until you answer, you can read everything and nothing new is written.",
+          "本机草稿可能已丢失。请选择你之前使用的身份，或以新使用者开始。选择前只能浏览共享内容。",
+          "Local drafts may be missing. Choose your earlier identity or start as somebody new. Until then, you can only read shared records.",
         ]
       : [
-          "这台设备上的本地记录已经清空。选择你之前在这里写过内容的身份，或以新使用者开始；回答只用于关联显示名字，不授予任何权限。",
-          "This device’s local memory was cleared. Choose which earlier author is you, or start as somebody new; your answer links display names only and gives no rights.",
+          "本机草稿可能已丢失。选择之前的作者只会关联署名，不会恢复权限。授予权限前请重新核对设备码。",
+          "Local drafts may be missing. Choosing an earlier author links names only. Verify the new device code before granting access.",
         ];
     const openPrompt = () => {
       if (shell.host.life.ended || settled) return;
+      const choice = state<string>("");
       openDialog(shell.here, shell.host.life, {
         key: "orbit:identity-recovery",
         width: "small",
@@ -131,9 +132,9 @@ export default class OrbitPlugin extends Plugin {
             act: h(Button, {
               label: ["继续", "Continue"],
               tone: "main",
-              blocked: busy.value ? ["正在处理…", "Working…"] : undefined,
+              blocked: busy.value ? ["正在处理…", "Working…"] : !choice.value ? ["请先选择使用者", "Choose who you are first"] : undefined,
               onPress: async () => {
-                if (busy.peek() || settled) return;
+                if (!choice.peek() || busy.peek() || settled) return;
                 busy.value = true;
                 failure.value = null;
                 try {
@@ -364,13 +365,13 @@ export default class OrbitPlugin extends Plugin {
         );
         return;
       }
-      const asleep = { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Review the switch" };
+      const asleep = { zh: "新版 Orbit 已暂停，查看切换方式", en: "Orbit is asleep. Check the switch" };
       status(asleep);
       if (phone() || wasAwake) {
         showNotice(asleep, {
           key: "transfer:asleep",
           lasting: phone(),
-          action: { label: { zh: "查看", en: "Review" }, onPress: open },
+          action: { label: { zh: "查看", en: "Check" }, onPress: open },
         });
       }
     };
@@ -399,17 +400,20 @@ export default class OrbitPlugin extends Plugin {
       import("./platform/services/system-guide.ts"),
       import("./ui/note-layer/index.ts"),
       import("./platform/diagram-adapter.ts"),
-    ]).then(async ([{ start }, { modules, inspectOrbitStore }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { createGuideHost }, { noteLayer, trackNoteCommands }, { createObsidianDiagramAdapter }]) => {
+    ]).then(async ([{ start }, { modules, inspectOrbitStore }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { createGuideHost }, { noteLayer, onNoteEditor, trackNoteCommands }, { createObsidianDiagramAdapter }]) => {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
       active.register(trackNoteCommands(this.app));
       const shell = this.shell = active.addChild(new Shell(active, modules, language));
+      const withTypes: Plugin & { registerPropertyType?(name: string, kind: string): void } = active;
       const services = await createHostServices({
         app: this.app, language: current,
         signal: this.#opening.signal,
         versions: () => this.#home?.host.versions,
         pages: () => this.#pages?.service,
+        watchEditors: refresh => onNoteEditor(refresh, refresh),
         registerEditorExtension: extension => active.registerEditorExtension(extension),
+        ...(typeof withTypes.registerPropertyType === "function" && { registerPropertyType: (name: string, kind: string) => withTypes.registerPropertyType!(name, kind) }),
       });
       if (this.#closing) {
         await services.dispose();
@@ -422,7 +426,6 @@ export default class OrbitPlugin extends Plugin {
         emit: (sig, change) => { services.bridge.emit(sig, change); },
         origins: services.files.origins,
         protection: services.protection,
-        storage: () => this.#home?.host.local,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
       });
       this.#services = services;
@@ -440,6 +443,7 @@ export default class OrbitPlugin extends Plugin {
         language,
         registerEditorExtension: extension => active.registerEditorExtension(extension),
         registerMarkdownPostProcessor: processor => active.registerMarkdownPostProcessor(processor),
+        pasting: shell.pastingExtension,
         report: (where, error) => {
           void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
         },
@@ -465,7 +469,7 @@ export default class OrbitPlugin extends Plugin {
         const person = this.#home?.orbit.me;
         return person ? { me: person.me, team: person.workspace.kind === "team" } : undefined;
       });
-      return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), offer(guideHost, createGuideHost(this.app, document)), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(release, { version: this.manifest.version }), offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), offer(guideHost, createGuideHost(this.app, document)), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
     const finishPendingRestart = () => {
@@ -512,6 +516,8 @@ export default class OrbitPlugin extends Plugin {
             this.#refreshWarning(shell);
             shell.detach();
             shell.setPictures(null);
+            this.#diagramStop?.();
+            this.#diagramStop = undefined;
             this.running = undefined;
             if (!this.#pendingRestart) {
               this.#pendingRestart = Promise.withResolvers<void>();
@@ -584,13 +590,7 @@ export default class OrbitPlugin extends Plugin {
           this.running = running;
           if (running.orbit.me.workspace.kind === "solo") this.#watchSync(shell, services);
           this.#diagramStop?.();
-          const syncDiagrams = () => diagrams.host.applySettings({
-            orbitTheme: running.orbit.me.setting(diagramOrbitTheme),
-            fitWidth: running.orbit.me.setting(diagramFitWidth),
-            fullSizeButton: running.orbit.me.setting(diagramFullSizeButton),
-          });
-          syncDiagrams();
-          this.#diagramStop = running.orbit.me.settings([diagramOrbitTheme, diagramFitWidth, diagramFullSizeButton], syncDiagrams);
+          this.#diagramStop = diagrams.connect(running.orbit);
           if (earlier && !this.transferSupport.carrierRunning?.()) {
             status({ zh: "新版同步未运行，查看详情", en: "Orbit sync is not running. Review" });
             tell(

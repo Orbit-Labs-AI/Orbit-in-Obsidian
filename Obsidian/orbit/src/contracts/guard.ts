@@ -1,13 +1,16 @@
 import {
+  isPrivateVaultPath,
   checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, settings, shape, signal, text,
   Refusal, updateSettings, whole, type Name, type Of,
 } from "../kernel/index.ts";
-import { recordRule } from "./access.ts";
+import { recordRule } from "./access-records.ts";
+import { placeRules } from "./access-touches.ts";
 import { maintainers } from "./maintainers.ts";
 import { oldKinds } from "./old-records.ts";
 import {
   approvedBuilds, approvePluginBuild, forgetHeldConfig, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, maintainerRoster, maintainersChanged,
   protectedRules, signerPin, teamGuardStatus, teamSigners, updateProtectedPaths, type GuardTeamReason as GuardReason,
+  handOverDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
   privateMoves, rememberGit, runInstallPreflight, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
 } from "./guard-team.ts";
 
@@ -16,6 +19,8 @@ export { guardReasons, type GuardReason };
 export type Moving = Readonly<{
   path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
   version?: string; device?: string | null; byOrbit?: true; created?: true; earlier?: true; topLevelChange?: true; tip?: string;
+  previous?: string; from?: string;
+  before?: () => Promise<string | null>; after?: () => Promise<string | null>;
 }>;
 export type PrivacyRules = Readonly<{ folder: string | null; additional?: readonly string[]; ignored: boolean | null }>;
 
@@ -29,7 +34,7 @@ export const vaultParts = (path: string) => path.split(/[\\/]/);
 
 export function pathPrivacy(path: string, { folder, additional = [], ignored }: PrivacyRules): "private" | "unknown" | "shared" {
   const parts = vaultParts(path);
-  if (ignored || parts.slice(0, -1).some(part => {
+  if (ignored || isPrivateVaultPath(path) || parts.slice(0, -1).some(part => {
     const name = folded(part);
     return name === "私有" || name === "私人" || name === "private" ||
       (folder && name === folded(folder)) || additional.some(other => other && name === folded(other));
@@ -87,9 +92,17 @@ export const deletionDecided = signal<null>({
 });
 
 
+
 export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: ReadonlyMap<string, string> }>;
 type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces, scope?: "history") => Promise<ReadonlyMap<string, GuardReason>>;
+export interface SentChange {
+  readonly commit: string;
+  readonly person: string | null;
+  readonly at: number;
+  readonly files: readonly Moving[];
+}
 export interface Guard {
+  readonly audit?: ((commit: SentChange) => Promise<void>) | undefined;
   readonly generation: number;
   readonly limit: number;
   excluded(path: string): boolean;
@@ -236,14 +249,19 @@ export const guardModule = contract({
   gives: [
     { ...recordRule(approvedBuilds, "owner"), id: "guard.approved-builds" },
     give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null }),
+    handOverDialog,
     { ...recordRule(maintainerRoster, "owner"), id: "guard.maintainers" },
     give(oldKinds, { id: "guard.old", feature: "guard.hand-over-maintainers", data: { feature: "guard.hand-over-maintainers" } }),
     give(oldKinds, { id: "guard.old-approved-builds", feature: "guard.unapproved-plugins", data: { feature: "guard.unapproved-plugins" } }),
     give(oldKinds, { id: "guard.old-protected", feature: "guard.protected-paths", data: { feature: "guard.protected-paths" } }),
     give(oldKinds, { id: "guard.old-signer-pin", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
     give(oldKinds, { id: "guard.old-signers", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
+    protectedPathsDialog,
+    give(placeRules, { id: "guard.places", feature: "guard.protected-paths", data: {} }),
     { ...recordRule(protectedRules, "owner"), id: "guard.protected" },
     give(maintainers, { id: "guard.roster", feature: "guard.maintainer-chain", data: {} }),
     { ...recordRule(teamSigners, "owner"), id: "guard.signers" },
+    signersDialog,
+    teamProtectionPart,
   ],
 });

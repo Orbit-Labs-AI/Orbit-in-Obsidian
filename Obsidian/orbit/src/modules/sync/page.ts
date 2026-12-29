@@ -1,10 +1,11 @@
+import { askToEdit, clearCrossings, listCrossings } from "../../contracts/access.ts";
 import { showConflicts } from "../../contracts/conflict.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
-import { chooseDevice, followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncPause, syncRelease, syncResume, syncStatus, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
+import { chooseDevice, followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncPause, syncRelease, syncResume, syncStatus, syncChanged, takeHeld, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
 import { Refusal, updateSettings, type Draw, type Of } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, counted, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, mount, Page, pair, sentence, state, StateMark, toast, type Child, type From, type Words,
+  ActionRow, AlertBar, asWritten, Button, counted, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, menu, mount, Page, pair, sentence, state, StateMark, toast, type Child, type From, type Words,
 } from "../../ui/index.ts";
 import { backupSection } from "./backup.ts";
 import { follow } from "./follow.ts";
@@ -37,6 +38,13 @@ export const page: Draw = (screen, stay) => {
     follow(stay, syncStatus, () => ({}), next => { now.value = calm(now.peek(), next); }, busy);
     const again = follow(stay, syncHeld, () => ({ offset: offset.peek() }), next => { held.value = next; }, nothing);
     follow(stay, guardStatus, () => ({}), next => { waiting.value = next.waiting; }, () => { waiting.value = []; });
+    const checks = state<Of<typeof listCrossings.output>["rows"]>([]);
+    const review = () => {
+      if (stay.workspace.kind !== "team" || stay.role() !== "maintainer") { checks.value = []; return; }
+      void stay.call(listCrossings, {}).then(({ out }) => { if (stay.role() === "maintainer") checks.value = out.rows; }, busy);
+    };
+    stay.rights(review);
+    stay.on(syncChanged, review);
     const turn = (to: number) => { offset.value = to; again(); };
 
     const attempt = (work: (from: From) => PromiseLike<unknown>) => async (from: From) => {
@@ -66,6 +74,12 @@ export const page: Draw = (screen, stay) => {
     });
     const openSetting = attempt(() => stay.call(openSettings, { page: "sync" }));
 
+    const ask = (rows: readonly HeldBack[]) => attempt(async () => {
+      const { out } = await stay.call(askToEdit, { paths: rows.map(row => row.path) });
+      told.value = fill(["已提出或仍在等待的申请：{n}", "Requests sent or already open: {n}"], { n: out.tasks.length + out.open.length });
+    });
+    const confirmed = state("");
+    const canAsk = stay.workspace.kind === "team";
     /** One batch is one question: what has happened and why it waits, two answers, and the files behind a word. */
     const question = (one: Waiting) => {
       const { count, earlier, direction, batch } = one, n = files(count);
@@ -93,28 +107,48 @@ export const page: Draw = (screen, stay) => {
       const { head, kept } = ownCommits, label: Words = ["怎样处理你自己的提交", "What to do about your own commits"];
       const again = h(Button, { key: "follow", label: pair(followAgain.name), tone: kept || waiting.value.length ? "quiet" : "main", onPress: answer(followAgain, head) });
       return [
-        kept ? sentence(["这个分支保留着你自己的提交，暂不跟随共享版本。", "This branch keeps your own commits and doesn't follow the shared version."], {}) : says && h(AlertBar, { key: "branch", tone: "warn", text: pair(says) }),
-        sentence(pair(followAgain.what), {}, "side"),
+        kept ? sentence(["这个分支保留着你自己的提交，暂不跟随共享版本。", "This branch keeps your own commits and doesn't follow the shared version."], {}) : says && h(AlertBar, { key: "branch", tone: "warn", text: fill(["{says}{what}", "{says} {what}"], { says: pair(says), what: pair(followAgain.what) }) }),
+        (kept || !says) && sentence(pair(followAgain.what), {}, "side"),
         h(ActionRow, { key: "branch-answers", label }, again, !kept && h(Button, { key: "keep", label: pair(keepBranch.name), onPress: answer(keepBranch, head) })),
       ];
     };
 
     const rowsOf = (label: Words, place: string, rows: Rows): Child => list({
-      label, place: "sync.held." + place, rows, id: ({ path }) => path, name: ({ path }) => path, more: ({ says }) => pair(says), empty: null,
-      facts: rows.some(({ actions }) => actions.length) ? [{ id: "choose", name: ["选择", "Choose"], width: 380, draw: row => row.actions.length ? h(ActionRow, { label: asWritten(row.path) },
-        row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))) : null }] : [],
+      label, place: "sync.held." + place, rows, id: ({ path }) => path, name: ({ path }) => path, empty: null, facts: [],
+      more: row => !row.actions.length ? pair(row.says) : [
+        sentence(["{reason}", "{reason}"], { reason: pair(row.says) }, "side"),
+        h(ActionRow, { label: asWritten(row.path) },
+          row.why === "rights" && canAsk && h(Button, { label: ["申请修改", "Ask to edit"], onPress: ask([row]) }),
+          row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))),
+      ],
     });
     const pages = (total: number, shown: number) => (offset.value > 0 || offset.value + shown < total) && h(ActionRow, { label: ["翻页", "Pages"] },
       offset.value > 0 && h(Button, { label: ["上一页", "Previous page"], onPress: () => turn(Math.max(0, offset.peek() - heldPage)) }),
       offset.value + shown < total && h(Button, { label: ["下一页", "Next page"], onPress: () => turn(offset.peek() + heldPage) }));
     /** What a person decides stands open; what waits by itself or stays here on purpose is a word each. */
     const apart = ({ total, files: all }: Held) => {
+      const restricted = all.filter(row => row.why === "rights" && row.actions.includes("take"));
+      const batch = restricted.map(({ path, version }) => ({ path, version })), key = JSON.stringify(batch);
+      const takeAll = attempt(async () => {
+        if (confirmed.peek() !== key) { confirmed.value = key; return; }
+        confirmed.value = "";
+        const { out } = await stay.call(takeHeld, { files: batch });
+        told.value = out.stopped ? fill(["已处理 {n} 个文件。“{path}”已变化，后续文件未处理。", "Changed {n} files. Stopped at “{path}” because it changed."], { n: out.done, path: out.stopped })
+          : fill(["已处理 {n} 个文件，原版保留在本机。", "Changed {n} files. The originals are kept on this device."], { n: out.done });
+        again();
+      });
       const of = (whose: "you" | "orbit" | "rule") => all.filter(row => turns[row.why] === whose && !together(row.why)), you = of("you");
       const folds = (["orbit", "rule"] as const).flatMap(whose => {
         const rows = of(whose), says: Words = fill(folded[whose], { files: total > all.length ? fill(["{n} 多个文件", "More than {n} files"], { n: rows.length }) : files(rows.length) });
         return rows.length ? [{ id: whose, says, draw: () => [rowsOf(says, whose, rows), pages(total, all.length)] }] : [];
       });
-      return [you.length > 0 && rowsOf(["等你决定的文件", "Files for you to decide"], "you", you), folds.length > 0 && h(Disclosure, { label: ["没有同步的文件", "Files that aren't in step"], place: "sync.held", folds })];
+      return [you.length > 0 && rowsOf(["等你决定的文件", "Files for you to decide"], "you", you),
+        restricted.length > 1 && h(ActionRow, { label: ["本页暂留的修改", "Permission holds on this page"] },
+        canAsk && h(Button, { label: fill(["申请修改 {n} 个文件", "Request access to {n} files"], { n: Math.min(50, restricted.length) }), onPress: ask(restricted.slice(0, 50)) }),
+        h(Button, { label: confirmed.value === key ? ["确认保留本机副本并采用另一版本", "Keep local copies and confirm"] : fill(["{n} 个文件采用另一版本", "Take the other versions of {n} files"], { n: restricted.length }), onPress: takeAll }),
+        confirmed.value === key && h(Button, { label: ["取消", "Cancel"], onPress: () => { confirmed.value = ""; } })),
+        !folds.length && pages(total, all.length),
+        folds.length > 0 && h(Disclosure, { label: ["没有同步的文件", "Files that aren't in step"], place: "sync.held", folds })];
     };
 
     const none = (computer: boolean) => h(EmptyState, {
@@ -141,13 +175,14 @@ export const page: Draw = (screen, stay) => {
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
       const summary = backup();
       const out = through ? troubled(status) : null, own = through && !out ? status.ownCommits : null, settled = through && !out && !waiting.value.length && own?.kept !== false;
+      const tone = waiting.value.length || own?.kept === false ? "quiet" : "main";
       const sync = through && !out?.step, configure = { label: settings, onPress: openSetting, icon: "settings" };
       return h(Page, {
         title,
         ...status.by.length && !out && { news: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
         ...status.conflicts ? {
           act: {
-            icon: "git-compare",
+            tone, icon: "git-compare",
             label: fill(["核对 {n} 处冲突", status.conflicts === 1 ? "Review {n} conflict" : "Review {n} conflicts"], { n: status.conflicts }),
             onPress: attempt(() => stay.call(showConflicts, {})),
           },
@@ -157,13 +192,15 @@ export const page: Draw = (screen, stay) => {
             ...status.by.length ? [{ id: "sync.settings", ...configure }] : [],
           ],
         } : status.paused ? {
-          act: { label: ["继续同步", "Resume sync"], icon: "play", onPress: attempt(() => stay.call(syncResume, {})) },
+          act: { tone, label: ["继续同步", "Resume sync"], icon: "play", onPress: attempt(() => stay.call(syncResume, {})) },
           tools: [{ id: "sync.settings", ...configure }],
         } : sync && !status.holds ? {
-          act: { label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress },
+          act: { tone, label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress },
           tools: [
-            { id: "sync.pause-hour", label: ["暂停一小时", "Pause for an hour"], icon: "clock", onPress: attempt(() => stay.call(syncPause, { minutes: 60 })) },
-            { id: "sync.pause", label: ["暂停", "Pause"], icon: "pause", onPress: attempt(() => stay.call(syncPause, {})) },
+            { id: "sync.pause-menu", label: ["暂停同步", "Pause sync"], icon: "pause", onPress: menu([
+              { id: "sync.pause-hour", label: ["暂停一小时", "Pause for an hour"], icon: "clock", onPress: attempt(() => stay.call(syncPause, { minutes: 60 })) },
+              { id: "sync.pause", label: ["暂停到我继续", "Pause until I resume"], icon: "pause", onPress: attempt(() => stay.call(syncPause, {})) },
+            ], { label: ["暂停同步", "Pause sync"] }) },
             { id: "sync.settings", ...configure },
           ],
         } : status.by.length ? { act: configure } : {},
@@ -179,7 +216,7 @@ export const page: Draw = (screen, stay) => {
         row.interrupted && h(Button, { label: ["继续同步现有修改", "Resume with the changes so far"], onPress: attempt(() => stay.call(syncRelease, { token: row.token })) }))),
       status.teamGit && !status.damaged && h(EmptyState, {
         kind: "off", icon: "git-branch", reason: ["需要 Git 同步", "Git sync required"], detail: pair(status.teamGit),
-        ...(computer && { primary: { label: settings, onPress: openSetting } }),
+        ...(computer && { primary: { label: ["设置 Git 同步", "Set up Git sync"], onPress: openSetting } }),
       }),
       !summary && !status.by.length && !status.damaged && !status.teamGit && none(computer),
       out && stopped(status, out),
@@ -190,6 +227,19 @@ export const page: Draw = (screen, stay) => {
       through && waiting.value.map(question),
       own && branch(status),
       through && held.value && held.value.total > 0 && apart(held.value),
+      through && checks.value.length > 0 && h(Disclosure, { label: pair(listCrossings.name), place: "access.crossings", folds: [{
+        id: "crossings", says: fill(["有 {n} 处修改需要核对权限", "Review permissions for {n} changes"], { n: checks.value.length }),
+        draw: () => {
+          const rows = checks.value;
+          return [list({ label: pair(listCrossings.name), place: "access.crossings.rows", rows,
+            id: row => row.crossing, name: row => row.path, more: row => asWritten([row.person, row.rule, row.commit.slice(0, 10)].join(" · ")), facts: [], empty: null }),
+            h(Button, { label: pair(clearCrossings.name), onPress: attempt(async ({ event }) => {
+              const press = screen.pressed(event);
+              await stay.call(clearCrossings, { seen: rows.map(row => row.crossing) }, { expect: rows.map(row => row.revision), ...press && { press } });
+              review();
+            }) })];
+        },
+      }] }),
       summary);
     };
   });

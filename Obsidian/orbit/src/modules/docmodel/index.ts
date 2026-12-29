@@ -1,10 +1,11 @@
-import { blocksChanged, docmodelModule, dropIntent, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
+import { accessReads } from "../../contracts/access.ts"
+import { blocksChanged, docmodelModule, dropIntent, getBlocks, intents, keepIntent, managedNotes, notePatched, noteRegions, patchNote } from "../../contracts/docmodel.ts"
 import type { ManagedNotes, NoteEdit } from "../../contracts/docmodel.ts"
 import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
 import { pageChanged } from "../../contracts/services.ts"
 import { digest, files, filesChanged, implement, pages, Refusal } from "../../kernel/index.ts"
-import type { Caller, Item, Look, Pane, Point } from "../../kernel/index.ts"
+import type { Caller, Eye, Item, Look, Pane, Point } from "../../kernel/index.ts"
 import { limitOf, placeOf, read, spanOf } from "../../shared/markdown/place.ts"
 import type { Place, Version } from "../../shared/markdown/place.ts"
 import { GrowingText } from "../../ui/note-layer/answer.ts"
@@ -38,7 +39,7 @@ export default implement(docmodelModule, context => {
     context.defer(context.items(point, now => { items = now; resolve() }))
     return async () => { await promise; return Promise.all(items.map(async item => ({ item, code: item.code ?? await item.load() }))) }
   }
-  const registers = listed(fileRegister), regions = listed(noteRegions)
+  const registers = listed(fileRegister), regions = listed(noteRegions), rights = listed(accessReads)
   const due = new Set<string>(), arrived = new Set<Pane>(), moments = new WeakMap<object, string>()
   let moment = 0
   const vault = context.has(files) ? context.use(files) : undefined
@@ -122,12 +123,17 @@ export default implement(docmodelModule, context => {
     })
   }
   async function loadGuards() {
-    guards = (await regions()).map(({ item, code }) => ({ owner: item.module, use: item.data.use, regions: ({ text }: { readonly text: string }) => code(text) }))
+    guards = (await regions()).map(({ item, code }) => ({ owner: item.module, use: item.data.use, isSealed: item.data.sealed === true, regions: ({ text }: { readonly text: string }) => code(text) }))
   }
   function reading(note: ResolvedNote, now: Awaited<ReturnType<Notes["now"]>>) {
     note.check()
     if (!now.ok) throw refuse(now.refused, now.version, "read")
     return now
+  }
+  async function currentNote(file: string, eye: Eye) {
+    if (!notes) throw new Refusal("off", pages.missing)
+    const note = await noteAt(file, eye)
+    return { note, now: reading(note, await notes.now(note.path, eye.by, note.check)) }
   }
   const house: House = {
     notes, writable: (file, turn, isNew) => writable(file, turn, undefined, isNew), noteAt: (file, turn) => noteAt(file, context.look(turn)),
@@ -136,12 +142,18 @@ export default implement(docmodelModule, context => {
   }
   /** Whoever gives a function to the point is named by the kernel, not by himself. */
   let holders: readonly Item<Record<never, never>, (notes: ManagedNotes) => void>[] = []
+  const served = new WeakSet<typeof holders[number]>()
   context.defer(context.items(managedNotes, (items, caller) => {
-    const before = holders
     holders = items
-    for (const item of items) if (!before.includes(item)) {
-      const isHeld = () => holders.some(({ module, id }) => module === item.module && id === item.id)
-      context.work.once(`door:${item.id}`, "now", async () => { (item.code ?? await item.load())(doorFor(item.module, house, isHeld)) }, caller)
+    for (const item of items) {
+      const receive = item.code
+      if (!receive || served.has(item)) continue
+      const isHeld = () => !context.signal.aborted && holders.includes(item) && item.code === receive
+      context.work.once(`door:${item.id}`, "now", async () => {
+        if (!isHeld() || served.has(item)) return
+        receive(doorFor(item.module, house, isHeld))
+        served.add(item)
+      }, caller)
     }
   }))
 
@@ -157,13 +169,22 @@ export default implement(docmodelModule, context => {
           return moments.get(doc)
         },
         read: doorFor(docmodelModule.id, house, () => true).read,
+        async readAs({ file }, eye) {
+          mustBeAllowed(eye.may(getBlocks), eye)
+          const { note, now } = await currentNote(file, eye)
+          mustBeAllowed(eye.may(getBlocks), eye)
+          return { path: note.path, version: now.version, text: now.tree.text }
+        },
       },
       "docmodel.growing": {
         async begin({ file, at, since, where, key }, caller) {
           if (!notes) throw new Refusal("off", pages.missing)
-          const note = await writable(file, caller, lasting(caller))
+          const note = await writable(file, caller, lasting(caller)), [access] = await rights()
+          const ask = (path = note.path) => { const may = access?.code.may({ does: "edit", path }, caller.by); if (may?.yes === false) throw new Refusal(may.code, may.says, may) }
+          ask()
           if (where === "instead" && limitOf(at as Place)) return { version: since ?? null, refused: [{ edit: 0, why: "cut" }] }
-          const begun = await notes.begin({ path: note.path, check: note.mayWrite, known: note.check, at: isWhole(at) ? WHOLE_NOTE : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
+          const check = Object.assign((path?: string) => { ask(path); return note.mayWrite(path) }, { requested: note.mayWrite.requested })
+          const begun = await notes.begin({ path: note.path, check, known: note.check, at: isWhole(at) ? WHOLE_NOTE : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
           try { note.check() } catch (error) { if (begun instanceof Draft) begun.drop(); throw error }
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
         },
@@ -171,8 +192,7 @@ export default implement(docmodelModule, context => {
     },
     operations: {
       async getOutline({ file }, eye) {
-        const note = await noteAt(file, eye), { path } = note
-        const { tree, version } = reading(note, await notes!.now(path, eye.by, note.check))
+        const { note: { path }, now: { tree, version } } = await currentNote(file, eye)
         return { path, version, characters: tree.text.length, headings: outlineOf(tree) }
       },
       async getExcerpt({ file, line, endLine, budget }, eye) {
@@ -181,8 +201,8 @@ export default implement(docmodelModule, context => {
         return { path: note.path, version, passage: excerptOf(tree, line, endLine, budget) }
       },
       async getBlocks({ file, at, since, words, budget, after }, eye) {
-        const note = await noteAt(file, eye), { path } = note
-        const now = reading(note, await notes!.now(path, eye.by, note.check)), [, from, offset, rest] = /^([^.]+)\.([0-9a-z]+)\.(.*)$/s.exec(after ?? "") ?? []
+        const { note, now } = await currentNote(file, eye), { path } = note
+        const [, from, offset, rest] = /^([^.]+)\.([0-9a-z]+)\.(.*)$/s.exec(after ?? "") ?? []
         const tree = from === undefined ? now.tree : notes!.told(path, from as Version)
         if (!tree || (after !== undefined && from === undefined)) throw stale()
         const version = from ?? now.version, asked = from === undefined ? isWhole(at) ? "" : placeIn(note, at!, 0) : rest!
@@ -204,8 +224,24 @@ export default implement(docmodelModule, context => {
         async run(input, turn) {
           const { file, since, edits, key, dryRun } = input
           const note = await writable(file, turn, turn), { path, check, mayWrite } = note, asked = editsIn(note, edits)
-          const result = await notes!.patch({ path, check: mayWrite, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn, key), dryRun, life: turn.signal, ask: () => mustBeAllowed(turn.may(patchNote, input), turn) })
-          check()
+          const puts = edits.every(edit => edit.do === "insert") ? edits.map(edit => edit.text ?? "") : []
+          const [access] = puts.length ? await rights() : []
+          const ask = (before?: string, after?: string) => {
+            mustBeAllowed(turn.may(patchNote, input), turn)
+            if (access && before !== undefined && after !== undefined && before !== after)
+              mustBeAllowed(access.code.may({ does: "edit", path, puts, change: { before, after } }, turn.by), turn)
+          }
+          const result = await notes!.patch({ path, check: mayWrite, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn, key), dryRun, life: turn.signal, ask })
+          const home = check()
+          if (home && !dryRun && result.ok && !result.already && result.changes.length && note.readersOf(path) === "shared") {
+            let shift = 0
+            const ranges = result.changes.map(change => {
+              const from = change.from + shift
+              shift += change.insert.length - (change.to - change.from)
+              return { from, to: from + change.insert.length }
+            })
+            context.emit(notePatched, { file: home, version: result.version, ranges }, turn)
+          }
           return answered(path, result)
         },
       },

@@ -23,7 +23,21 @@ const call = (name: string, input: object, press = false, shown = false): Promis
 }, name, input, press, shown);
 const done = (out: any): any => { assert.ok(!out?.refused, JSON.stringify(out)); return out; };
 
-const next = () => Promise.race([providers.next(), new Promise<never>((_, reject) => setTimeout(async () => reject(new Error("nothing reached the provider: " + (await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "")).slice(0, 600))), 8000))]);
+const next = async () => {
+  let timer: ReturnType<typeof setTimeout> | undefined, done = false;
+  const wait = providers.next().finally(() => { done = true; });
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      if (done) return;
+      void Promise.resolve()
+        .then(() => hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? ""))
+        .then(text => { if (!done) reject(new Error("nothing reached the provider: " + text.slice(0, 600))); },
+          error => { if (!done) reject(error); });
+    }, 8000);
+  });
+  try { return await Promise.race([wait, late]); }
+  finally { done = true; if (timer !== undefined) clearTimeout(timer); }
+};
 const mention = async (words: string) => {
   for (const one of "@al") await hand.type(one);
   await hand.until("the list", () => !!document.querySelector<HTMLElement>(".suggestion-container .suggestion-item")?.innerText.includes("AlphainO"));
@@ -122,7 +136,7 @@ const comment: Steps = [
     await hand.picture("3-answer");
     await small("3-answer");
   }],
-  ["Stop ends the call at the provider and writes nothing", async () => {
+  ["Stop ends the call at the provider and places the partial reply once", async () => {
     await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
     await mention("and at night?");
     await hand.press("reply", "Reply");
@@ -133,10 +147,12 @@ const comment: Steps = [
     await hand.until("stopped", shows, "AlphainO · Stopped");
     for (const end = Date.now() + 3000; !asking.left && Date.now() < end; await new Promise(done => setTimeout(done, 50)));
     assert.ok(asking.left, "the call goes on at the provider");
-    assert.equal(await hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length), 3);
+    await hand.until("the partial answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 4 && document.body.innerText.includes("Twice as"));
     await hand.picture("4-stopped");
   }],
   ["one press takes the answer back, and the question stays", async () => {
+    await hand.press("undo the partial reply", "Undo the answer");
+    await hand.until("the partial answer is gone", () => !document.body.innerText.includes("Twice as"));
     await hand.press("undo", "Undo the answer");
     await hand.until("the answer is gone", () => !document.body.innerText.includes("Nine of the twelve boats pay."));
     assert.ok(await hand.run(shows, "how many boats pay?"));
@@ -152,7 +168,7 @@ const questionIn = (body: string): string => {
 };
 const inOrder = (text: string, parts: readonly string[]): void => {
   let at = -1;
-  for (const part of parts) { const next = text.indexOf(part, at + 1); assert.ok(next > at, `"${part}" isn't there, or not in its place: ${text}`); at = next; }
+  for (const part of parts) { const next = text.indexOf(part, at + 1); assert.ok(next > at, `"${part}" isn't there, or not in its place: ${text.slice(Math.max(0, at), at + 650)}`); at = next; }
 };
 const MARKED = "nine of them pay", passage: Steps = [
   ["a question on marked words sends exactly these words as its subject, behind the question and before the note", async () => {

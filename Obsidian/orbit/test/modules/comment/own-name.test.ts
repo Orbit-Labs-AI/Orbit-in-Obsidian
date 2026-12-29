@@ -26,6 +26,7 @@ import { detailModule, items as detailItems, type ItemCode } from "../../../src/
 import { fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
 import { editorModule, fields, triggers, type FieldsService } from "../../../src/contracts/editor.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { createTask, deleteTask, taskModule, tasks, updateTask } from "../../../src/contracts/task.ts";
 import { contract, flag, implement, setting, updateSettings } from "../../../src/kernel/index.ts";
 import { foreignEditWords, lockWords } from "../../../src/modules/config/sentence.ts";
@@ -35,6 +36,7 @@ import { authorLabel, nameAuthor } from "../../../src/shared/author.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { checkDeleteRight, creditFor } from "../../../src/modules/comment/rules.ts";
 import * as wireModule from "../../../src/modules/comment/wire.ts";
+import { selectionsFor } from "../../../src/modules/comment/selections.ts";
 import { drawWindow, type Around } from "../../../src/modules/comment/window/index.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { device as thisDeviceOf, person as personOf, random as hexRandom } from "../../../src/platform/host/device.ts";
@@ -96,7 +98,7 @@ async function openPeer(
     { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
     ...(options.full ? [
       { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-      { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+      { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
       { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
       { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
       { of: boardModule, load: () => import("../../../src/modules/board/index.ts") },
@@ -228,6 +230,7 @@ function mountThreadWindow(peer: KernelPeer, thread: ThreadKey, lang: "zh" | "en
     show: async () => {},
     privacy: () => "shared",
     release: () => {},
+    picks: selectionsFor(host.keep, stay, () => "shared", (a, b) => a === b),
     snapshot: async () => null,
     versionOf: async () => null,
     host,

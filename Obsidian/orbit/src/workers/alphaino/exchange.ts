@@ -1,18 +1,12 @@
-import type { AssistantMessage, Model, Models, Usage } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Models } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
-import { createRegistry, defineExtension, defineSignal, defineTool, hook, ToolTask, type ToolExecutionResult } from "@earendil-works/pi-durable";
+import { isJsonValue } from "@earendil-works/chord/json";
+import { createRegistry, defineExtension, defineSignal, defineTool, hook, ToolTask, type JsonObject, type ToolExecutionResult } from "@earendil-works/pi-durable";
 import { bool, map, obj, str, unknown } from "@earendil-works/pi-schema";
-import { isStreamReply, operationOf, type HostReply, type Reply, type Route, type RouteFailureReason, type Send, type WorkerStreamReply } from "./protocol.ts";
-import { createRoutedStream, resolveRouteModel, type ActiveStreamBridge } from "./route.ts";
-
-const provider = "orbit";
-const modelId = "host";
-const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-const hostModel: Model<"orbit"> = {
-  id: modelId, name: "Host", provider, api: "orbit", baseUrl: "", reasoning: false, input: ["text"], cost,
-  contextWindow: 128_000, maxTokens: 16_384,
-};
-export const agent = { model: { provider, modelId }, maxTurns: 8 };
+import { isOperation, isStreamReply, operationOf, type Operation, type Reply, type Route, type RouteFailureReason, type Send, type ToolSpec } from "./protocol.ts";
+import { resolveRouteModel } from "./providers.ts";
+import { createRoutedStream, type Received } from "./stream.ts";
+import { noUsage } from "./usage.ts";
 
 function unavailable(): never {
   throw new Error("Model capability not available inside the worker");
@@ -22,40 +16,34 @@ export const approval = defineSignal({
   name: "orbit.approval", version: 1, schema: obj({ allow: bool(), binding: str() }),
 });
 
-function usage(input: number, output: number): Usage {
-  return { input, output, cacheRead: 0, cacheWrite: 0, totalTokens: input + output, cost: { ...cost, total: 0 } };
+/** What the worker waits for: the answer of a model, or the outcome of an operation that the host does. */
+interface Pending {
+  readonly exchangeId: string;
+  readonly taskId?: number;
+  receive(reply: Reply): Received;
+  /** The host said something that makes no sense. */
+  fail?(reason: RouteFailureReason): void;
 }
 
-type Pending =
-  | {
-    readonly mode: "host" | "operation";
-    readonly exchangeId: string;
-    readonly taskId?: number;
-    abort(): void;
-    receive(reply: HostReply, call: Route): void;
-  }
-  | {
-    readonly mode: "stream";
-    readonly exchangeId: string;
-    readonly taskId?: undefined;
-    readonly bridge: ActiveStreamBridge;
-    abort(): void;
-  };
+const objectOf = (args: unknown): JsonObject =>
+  isJsonValue(args) && args !== null && typeof args === "object" && !Array.isArray(args) ? args : {};
 
 export class Exchange {
   readonly send: Send;
+  readonly #registry = createRegistry();
   call: Route | undefined;
   cancelling = false;
   failureReason: RouteFailureReason | undefined;
-  pending: (Pending & { detach(): void }) | undefined;
+  pending: Pending | undefined;
 
   constructor(send: Send) {
     this.send = send;
+    this.installTools();
   }
 
   models(): Models {
     return {
-      getModel: (owner, id) => owner === provider && id === modelId ? hostModel : resolveRouteModel(owner, id),
+      getModel: (provider, id) => resolveRouteModel(provider, id, this.call?.route),
       streamSimple: this.stream,
       completeSimple: (model, context, options) => this.stream(model, context, options).result(),
       getProviders: unavailable, getProvider: unavailable, getModels: unavailable,
@@ -69,189 +57,99 @@ export class Exchange {
   }
 
   registry() {
-    const registry = createRegistry();
-    registry.install(defineExtension({
+    return this.#registry;
+  }
+
+  installTools(tools?: readonly ToolSpec[]): void {
+    this.#registry.install(defineExtension({
       name: "orbit",
-      tools: [defineTool({
-        name: "invoke", description: "Request a declared Orbit operation",
-        parameters: obj({ operation: str({ minLength: 1 }), input: map(unknown()) }),
-        replay: "unsafe",
-        execute: (args, api, context) => {
-          const exchangeId = crypto.randomUUID();
-          return new Promise<ToolExecutionResult>((resolve, reject) => {
-            this.start({
-              mode: "operation",
-              exchangeId, taskId: api.taskId,
-              abort: () => reject(new Error("Operation interrupted")),
-              receive: reply => {
-                if (reply.kind !== "result") throw new Error("Expected operation result");
-                resolve({ output: [{ type: "text", text: reply.text }], isError: reply.isError });
-              },
-            }, context.abortSignal, call => this.send({
-              kind: "invoke", callId: call.callId, taskId: api.taskId, exchangeId,
-              ...operationOf(args),
-            }));
-          });
-        },
-      })],
-      hooks: [hook(ToolTask, {
-        beforeTool: async (call, api, context) => {
-          const decision = await api.readSignal(approval, call.id, context);
-          if (!decision) return { sleep: { signals: [approval.key(call.id)] } };
-          if (decision.kind !== "value" || !decision.value.allow || decision.value.binding !== JSON.stringify(call.arguments)) {
-            return { block: "Operation not approved" };
-          }
-        },
-      })],
+      tools: tools !== undefined
+        ? tools.map(({ name, description, parameters }) => defineTool({
+          name, description, parameters, replay: "unsafe",
+          execute: (args, { taskId }, { abortSignal }) => this.operate(taskId, { operation: name, input: objectOf(args) }, abortSignal),
+        }))
+        : [defineTool({
+          name: "invoke", description: "Request a declared Orbit operation",
+          parameters: obj({ operation: str({ minLength: 1 }), input: map(unknown()) }),
+          replay: "unsafe",
+          execute: (args, { taskId }, { abortSignal }) => this.operate(taskId, operationOf(args), abortSignal),
+        })],
+      ...(tools === undefined && {
+        hooks: [hook(ToolTask, {
+          beforeTool: async (call, api, context) => {
+            if (!isOperation(call.arguments)) return { block: "Invalid operation" };
+            const decision = await api.readSignal(approval, call.id, context);
+            if (!decision) return { sleep: { signals: [approval.key(call.id)] } };
+            if (decision.kind !== "value" || !decision.value.allow || decision.value.binding !== JSON.stringify(call.arguments)) {
+              return { block: "Operation not approved" };
+            }
+          },
+        })],
+      }),
     }));
-    return registry;
   }
 
-  private start(pending: Extract<Pending, { mode: "host" | "operation" }>, signal: AbortSignal | undefined, dispatch: (call: Route) => void) {
+  receive(reply: Reply): Received {
+    return this.call && this.pending?.exchangeId === reply.exchangeId ? this.pending.receive(reply) : "stale";
+  }
+
+  private begin(pending: Pending): void {
     if (this.pending) throw new Error("Overlapping exchanges");
+    this.pending = pending;
+  }
+
+  private end(exchangeId: string): void {
+    if (this.pending?.exchangeId === exchangeId) this.pending = undefined;
+  }
+
+  private async operate(taskId: number, operation: Operation, signal: AbortSignal | undefined): Promise<ToolExecutionResult> {
     if (!signal) throw new Error("Missing task cancellation signal");
-    if (signal.aborted) return pending.abort();
-    const call = this.call;
-    if (!call || this.cancelling) {
-      signal.addEventListener("abort", pending.abort, { once: true });
-      return;
-    }
+    const exchangeId = crypto.randomUUID(), { call } = this, { promise, resolve, reject } = Promise.withResolvers<ToolExecutionResult>();
     const abort = () => {
-      if (this.pending?.exchangeId !== pending.exchangeId) return;
-      this.pending = undefined;
-      pending.abort();
-      this.send({ kind: "abort", exchangeId: pending.exchangeId });
+      if (this.pending?.exchangeId === exchangeId) this.send({ kind: "abort", exchangeId });
+      this.end(exchangeId);
+      reject(new Error("Operation interrupted"));
     };
-    this.pending = { ...pending, detach: () => signal.removeEventListener("abort", abort) };
     signal.addEventListener("abort", abort, { once: true });
-    dispatch(call);
-  }
-
-  failActiveStream(reason: RouteFailureReason): void {
-    if (this.pending?.mode === "stream") this.pending.bridge.fail(reason);
-  }
-
-  receive(reply: Reply): "ok" | "stale" | "invalid" {
-    const { call, pending } = this;
-    if (!call || !pending || pending.exchangeId !== reply.exchangeId) return "stale";
-    if (pending.mode === "stream") {
-      if (!isStreamReply(reply)) return "stale";
-      return pending.bridge.receive(reply as WorkerStreamReply);
+    if (signal.aborted) abort();
+    else if (call && !this.cancelling) {
+      this.begin({
+        exchangeId, taskId,
+        receive: reply => {
+          if (reply.kind !== "result") return "stale";
+          this.end(exchangeId);
+          resolve({ output: [{ type: "text", text: reply.text }], isError: reply.isError });
+          return "ok";
+        },
+      });
+      this.send({ kind: "invoke", callId: call.callId, taskId, exchangeId, ...operation });
     }
-    if (isStreamReply(reply)) return "stale";
-    if ((pending.mode === "operation") !== (reply.kind === "result")) return "stale";
-    if (reply.kind !== "delta") {
-      pending.detach();
-      this.pending = undefined;
-    }
-    pending.receive(reply, call);
-    return "ok";
+    return promise.finally(() => signal.removeEventListener("abort", abort));
   }
 
   private stream: Models["streamSimple"] = (model, context, options) => {
-    const call = this.call;
-    if (call?.route) {
-      return this.streamRouted({ ...call, route: call.route }, model, context, options?.signal);
-    }
-    const { messages } = context;
-    const exchangeId = crypto.randomUUID();
-    const events = createAssistantMessageEventStream();
-    const message: AssistantMessage = {
-      role: "assistant", api: model.api, model: model.id, provider, content: [],
-      timestamp: Date.now(), usage: usage(0, 0), stopReason: "pending",
+    const { call } = this, signal = options?.signal, exchangeId = crypto.randomUUID(), events = createAssistantMessageEventStream();
+    const interrupted = (reason: "error" | "aborted") => {
+      const error: AssistantMessage = {
+        role: "assistant", api: model.api, model: model.id, provider: model.provider, content: [], timestamp: Date.now(),
+        usage: noUsage(), stopReason: reason, errorMessage: "Model request interrupted",
+      };
+      events.push({ type: "error", reason, error });
+      events.end(error);
     };
-    const fail = (reason: "error" | "aborted") => {
-      message.stopReason = reason;
-      message.errorMessage = "Model request interrupted";
-      events.push({ type: "error", reason, error: message });
-      events.end(message);
-    };
-    let text = "";
-    events.push({ type: "start", partial: { ...message } });
-    this.start({
-      mode: "host",
-      exchangeId,
-      abort: () => fail("aborted"),
-      receive: (reply, activeCall) => {
-        if (reply.kind === "failed") return fail("error");
-        if (reply.kind === "delta") {
-          text += reply.text;
-          message.content = [{ type: "text", text }];
-          events.push({ type: "text_delta", contentIndex: 0, delta: reply.text, partial: { ...message } });
-          this.send({ kind: "draft", callId: activeCall.callId, exchangeId, text: reply.text });
-          return;
-        }
-        if (reply.kind !== "finish") throw new Error("Expected model result");
-        const { inputTokens, outputTokens, tool } = reply;
-        message.usage = usage(inputTokens, outputTokens);
-        if (tool) {
-          message.content = [...message.content, {
-            type: "toolCall", id: exchangeId, name: "invoke",
-            arguments: { operation: tool.operation, input: tool.input },
-          }];
-        }
-        const reason = tool ? "toolUse" : "stop";
-        message.stopReason = reason;
-        events.push({ type: "done", reason, message });
-        events.end(message);
-      },
-    }, options?.signal, activeCall => this.send({ kind: "model", callId: activeCall.callId, exchangeId, model: activeCall.model, messages }));
-    return events;
-  };
-
-  private streamRouted(
-    call: Route & { readonly route: NonNullable<Route["route"]> },
-    model: Model<string>,
-    context: Parameters<Models["streamSimple"]>[1],
-    signal: AbortSignal | undefined,
-  ) {
-    const exchangeId = crypto.randomUUID();
-    const events = createAssistantMessageEventStream();
-    const fallbackError = (reason: "error" | "aborted"): AssistantMessage => ({
-      role: "assistant",
-      api: model.api,
-      model: model.id,
-      provider: model.provider,
-      content: [],
-      timestamp: Date.now(),
-      usage: usage(0, 0),
-      stopReason: reason,
-      errorMessage: "Model request interrupted",
-    });
 
     if (this.pending) throw new Error("Overlapping exchanges");
     if (!signal) throw new Error("Missing task cancellation signal");
-    if (signal.aborted) {
-      const error = fallbackError("aborted");
-      events.push({ type: "error", reason: "aborted", error });
-      events.end(error);
-      return events;
-    }
-    if (!this.call || this.cancelling) {
-      const onAbort = () => {
-        const error = fallbackError("aborted");
-        events.push({ type: "error", reason: "aborted", error });
-        events.end(error);
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted || !call || this.cancelling) {
+      if (signal.aborted) interrupted("aborted");
+      else signal.addEventListener("abort", () => interrupted("aborted"), { once: true });
       return events;
     }
 
     const routed = createRoutedStream(call, exchangeId, context, signal, {
       send: this.send,
-      attach: bridge => {
-        if (this.pending) throw new Error("Overlapping exchanges");
-        this.pending = {
-          mode: "stream",
-          exchangeId: bridge.exchangeId,
-          bridge,
-          abort: () => bridge.abort(),
-          detach: () => {},
-        };
-      },
-      detach: id => {
-        if (this.pending?.exchangeId === id) this.pending = undefined;
-      },
+      attach: bridge => this.begin({ exchangeId, receive: reply => isStreamReply(reply) ? bridge.receive(reply) : "stale", fail: reason => bridge.fail(reason) }),
+      detach: () => this.end(exchangeId),
       onFailureReason: reason => {
         this.failureReason ??= reason;
       },
@@ -288,12 +186,10 @@ export class Exchange {
         events.end(finalMessage);
       } catch {
         routed.abort();
-        const error = fallbackError(signal.aborted ? "aborted" : "error");
-        events.push({ type: "error", reason: error.stopReason as "error" | "aborted", error });
-        events.end(error);
+        interrupted(signal.aborted ? "aborted" : "error");
       }
     })();
 
     return events;
-  }
+  };
 }

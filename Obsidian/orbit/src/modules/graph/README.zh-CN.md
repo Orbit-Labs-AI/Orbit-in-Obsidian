@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-为所有视图和 Agent 提供同一份任务关联、可开始状态、决定性链路与矛盾读数，并在看板中提供单目标依赖图布局。[契约](../../contracts/graph.ts)定义了四项读取操作、看板布局贡献（`graph.map`）、命令（`graph.open`）、矛盾说明、推荐理由和技能指引。
+为所有视图和 Agent 提供同一份任务关联、可开始状态、决定性链路与矛盾读数，并在看板中提供单目标依赖图布局。[契约](../../contracts/graph.ts)定义了读取操作、看板布局贡献（`graph.map`）、命令（`graph.open`）、矛盾说明、推荐理由和技能指引。
 
 ## 功能
 
@@ -23,7 +23,7 @@
 | `ties.ts` | 关联校验、循环拒绝说明与 `task.update` / `task.move` 写入动作 |
 | `seat.ts` | 依赖图布局共用的 `Read` 与看板 `LayoutSeat` 类型 |
 | `map/prepare.ts` | 按 `GraphRead` 缓存的结构索引、路径收集、关键链构建与工作日计算 |
-| `map/place.ts` | 纯网格行排布与交叉最小化求解器（`RowPlacer` / `placeRows`） |
+| `map/place.ts` | 纯网格行排布与交叉最小化求解器（`placeRows`） |
 | `map/arrange.ts` | 基于 `Prepared` 与 `placeRows` 的纯排布函数 `goalsOf`、`arrangeMap` 与 `faultsOf` |
 | `map/open.ts` | 本机持久化的终点、父任务路径、选中项状态与无关联任务计数 |
 | `map/sentence.ts` | 无关联任务或仅有循环时的空状态说明 |

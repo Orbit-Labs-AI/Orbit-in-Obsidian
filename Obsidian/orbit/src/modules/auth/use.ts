@@ -1,8 +1,9 @@
 import { accounts, checkAccount, type AccountKey, type Keys } from "../../contracts/auth.ts";
 import { surroundings } from "../../contracts/services.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
+import { belongsTo } from "../../shared/model/profiles.ts";
 import type { Keychain, Kept } from "./keychain.ts";
-import { providerAt, takes, type Provider } from "./providers.ts";
+import { takes, type Provider } from "./providers.ts";
 import { changed, elsewhere, standingOf, troubleWith, type Account } from "./words.ts";
 
 export interface KeyGuard {
@@ -16,7 +17,7 @@ export interface KeyGuard {
   ): Promise<T>;
 }
 
-export function keyGuardFor(context: Context, chain: Keychain): KeyGuard {
+export function keyGuardFor(context: Context, chain: Keychain, providerAt: (id: string) => Provider | undefined): KeyGuard {
   async function guarded<T>(
     of: { readonly account: AccountKey; readonly revision: number; readonly readyOnly: boolean; readonly address?: string },
     onMissing: (kept: Kept | null, row: Account) => T,
@@ -27,7 +28,7 @@ export function keyGuardFor(context: Context, chain: Keychain): KeyGuard {
       row.revision === of.revision && (of.readyOnly ? row.state === "ready" : row.state !== "leaving");
     const fit = () => {
       const row = context.get(accounts, of.account);
-      if (!row || row.state === "leaving") throw new Refusal("gone", checkAccount.refuses.gone);
+      if (!row || !belongsTo(context)(row) || row.state === "leaving") throw new Refusal("gone", checkAccount.refuses.gone);
       if (row.revision !== of.revision) throw new Refusal("changed", changed(row.label));
       if (of.readyOnly) {
         const { blocked } = standingOf(row);
@@ -58,7 +59,7 @@ export function keyGuardFor(context: Context, chain: Keychain): KeyGuard {
         { account, revision, readyOnly: true, address },
         (kept, row) => {
           context.work.once(`check:${account}`, "now", async caller => { await caller.call(checkAccount, { account }); });
-          const { why, says } = kept ? standingOf({ ...row, state: "missing" }).blocked! : troubleWith(row, "keychain");
+          const at = providerAt(row.provider)?.name, { why, says } = kept ? standingOf({ ...row, state: "missing" }, at).blocked! : troubleWith(row, "keychain", at);
           throw new Refusal(why, says);
         },
         (_provider, headers, until) => send(headers, until),

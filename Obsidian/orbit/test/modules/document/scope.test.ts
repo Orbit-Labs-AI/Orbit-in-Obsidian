@@ -135,10 +135,10 @@ test("noteScope and document.check classify hidden, archived, excluded, Obsidian
     { reads: false, why: "excluded", setting: "document.excluded-folders" },
   );
 
-  strictEqual(scope.why("Orbit/Tasks.md"), "excluded");
-  strictEqual(scope.why("Orbit/log/dev/001.jsonl"), "excluded");
+  strictEqual(scope.why("Orbit-Ob/Tasks.md"), "excluded");
+  strictEqual(scope.why("Orbit-Ob/log/dev/001.jsonl"), "excluded");
   deepStrictEqual(
-    (await world.finish(device.orbit.me.call(checkNote, { path: "Orbit/Tasks.md" }))).out,
+    (await world.finish(device.orbit.me.call(checkNote, { path: "Orbit-Ob/Tasks.md" }))).out,
     { reads: false, why: "excluded", setting: null },
   );
 

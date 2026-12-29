@@ -63,6 +63,7 @@ function vaultReads(checker: Checker, file: string, source: ts.SourceFile, error
     for (let next = node.parent; next; next = next.parent) {
       if (!ts.isFunctionLike(next)) continue;
       if (ts.isFunctionDeclaration(next)) return next.name?.text;
+      if (ts.isMethodDeclaration(next) && ts.isPrivateIdentifier(next.name)) return next.name.text;
       if (ts.isArrowFunction(next) && next.parent && ts.isVariableDeclaration(next.parent)
         && ts.isIdentifier(next.parent.name)) return next.parent.name.text;
       break;
@@ -123,7 +124,7 @@ function checkCalls(api: API, dir: string, files: string[], errors: string[]) {
     const source = program.getSourceFile(resolve(dir, file));
     if (!source) throw new Error(`Missing boundary input: ${file}`);
     if (/\b(?:live|on)\b/.test(source.text)) discardedStops(program.getProject().checker, file, source, errors);
-    if ((file.startsWith("src/modules/") || file.startsWith("src/platform/")) && source.text.includes("vault"))
+    if ((file.startsWith("src/modules/") || file.startsWith("src/platform/") || file.startsWith("src/shared/")) && source.text.includes("vault"))
       vaultReads(program.getProject().checker, file, source, errors);
   }
 }

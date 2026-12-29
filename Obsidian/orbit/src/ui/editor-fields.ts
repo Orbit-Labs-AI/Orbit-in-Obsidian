@@ -32,6 +32,7 @@ import {
   type Shared,
   type Trigger,
 } from "./rich-field/index.ts";
+import { vaultKeep } from "./obsidian.ts";
 import { EditorCalls, type EditorReport } from "./rich-field/editor-calls.ts";
 import { prependScopeHandler } from "./rich-field/commands.ts";
 import { Component, look, MarkdownView, Notice, type InternalApp, type MarkdownPostProcessor } from "./rich-field/internals.ts";
@@ -45,6 +46,7 @@ export interface EditorServiceOptions {
   readonly unregisterEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
   readonly registerEditorExtension?: (extension: NoteExtension) => void;
   readonly registerMarkdownPostProcessor?: (processor: MarkdownPostProcessor) => void;
+  readonly pasting?: NoteExtension;
   readonly merge?: MergeThree;
   readonly banner?: BannerHost;
   readonly button?: ButtonHost;
@@ -126,7 +128,10 @@ export function createEditorServices(
 
   const bridge: EditorHostBridge = {
     mount(runtime: EditorRuntimePort): EditorMountedHost {
-      const writings = new Writings(runtime.store, runtime.clock, runtime.holdDraft);
+      const writings = new Writings(runtime.store, runtime.clock, {
+        person: runtime.actor().id,
+        keep: vaultKeep(app, error => options.report?.("editor.drafts", error)),
+      }, runtime.holdDraft);
       moduleOf = runtime.moduleOf;
       const triggerSuggest = new Triggers(app, calls);
       const workspace = app.workspace as unknown as WorkspaceWithSuggest;
@@ -174,6 +179,7 @@ export function createEditorServices(
         triggers: triggerSuggest.all,
         writings,
         clock: runtime.clock,
+        ...(options.pasting ? { pasting: options.pasting } : {}),
         ...(options.merge ? { merge: options.merge } : {}),
         ...(options.banner ? { banner: options.banner } : {}),
         ...(options.button ? { button: options.button } : {}),

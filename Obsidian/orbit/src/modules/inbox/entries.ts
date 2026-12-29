@@ -1,12 +1,12 @@
 import { watchItems } from "../../shared/points.ts";
 import {
-  clock, kinds, limits, progress, ring, saveSnapshot, SNAPSHOT_VERSION, snapshotOf, snapshots, updateEntries, waiting,
+  clock, kinds, limits, progress, readMarkState, ring, saveSnapshot, SNAPSHOT_VERSION, snapshotOf, snapshots, updateEntries, waiting,
   type Kind, type Listed, type listWaiting, type SettledEntry, type Waiting, type WaitingSource,
 } from "../../contracts/inbox.ts";
 import { leaving, Refusal, type Context, type Eye, type Item, type Key, type Of, type Speaker, type Stay } from "../../kernel/index.ts";
 import { foldText } from "../../shared/match/fold.ts";
 import { nextSettledEntries } from "./held.ts";
-import { readMarkState, type MarkChange } from "./marks.ts";
+import type { MarkBatch, MarkChange, MarkInput } from "./marks.ts";
 
 type Source = Item<Record<never, never>, WaitingSource>;
 export type Answer = Of<typeof listWaiting.output>;
@@ -35,7 +35,7 @@ export function inProgressOrder(a: Listed, b: Listed): number {
 
 export function searched(entries: readonly Listed[], search: string): readonly Listed[] {
   const asked = foldText(search).trim();
-  return asked ? entries.filter(one => [one.title, one.line, one.where, one.from?.agent, one.from?.person].some(words => words && foldText(words).includes(asked))) : entries;
+  return asked ? entries.filter(one => [one.title, one.line, one.passage, one.where, one.from?.agent, one.from?.person].some(words => words && foldText(words).includes(asked))) : entries;
 }
 
 export function readCachedSnapshot(stay: Pick<Stay, "get" | "me" | "workspace">, of: InboxTab): Answer | null {
@@ -61,14 +61,17 @@ function snapshotSignature(data: Pick<Answer, "entries" | "all" | "counts">): st
     `${one.entry}:${one.round}:${one.kind}:${Number(one.read)}:${one.until ?? ""}:${one.due ?? ""}:${one.hold ?? ""}:${one.title}`).join("\u001f")}`;
 }
 
-export async function markEntries(speaker: Pick<Speaker, "call">, which: readonly Listed[], change: MarkChange): Promise<void> {
+const privateEntry = (one: Pick<Listed, "private">) => one.private !== false;
+
+export async function markEntries(speaker: Pick<Speaker, "call">, which: readonly Listed[], change: MarkChange, options: Pick<MarkInput, "ifUnmarked"> = {}): Promise<void> {
   for (const isPrivate of [false, true]) {
-    const part = which.filter(one => Boolean(one.private) === isPrivate);
+    const part = which.filter(one => privateEntry(one) === isPrivate);
     for (let at = 0; at < part.length; at += limits.atOnce) {
       await speaker.call(updateEntries, {
         entries: part.slice(at, at + limits.atOnce).map(({ entry, round }) => ({ entry, round })),
         set: change,
         ...(isPrivate && { private: true }),
+        ...options,
       });
     }
   }
@@ -154,60 +157,72 @@ export class Entries {
     this.#progressSources = watch(progress, "inbox.progress-sources");
   }
 
-  #wake(next: number) {
-    if (next === Infinity) { this.#context.work.forget("next"); return; }
+  #wake(key: string, next: number) {
+    if (next === Infinity) { this.#context.work.forget(key); return; }
     const at = new Date(next).toISOString();
-    this.#context.work.at(at, "next", async caller => { await caller.call(ring, { at }); });
+    this.#context.work.at(at, key, async caller => { await caller.call(ring, { at }); });
   }
 
-  async read(look: Eye) {
+  async #collect(look: Eye, includeProgress: boolean) {
     await this.#sources.ready;
-    look.get(clock, theClock);
-    const missing: { source: string; why: string }[] = [], here: Listed[] = [], away: Listed[] = [], alone = this.#context.workspace.kind === "solo";
-    const found = await Promise.all(this.#sources.now.map(async (source): Promise<readonly [string, Waiting]> => {
-      try { return [source.id, await (source.code ?? await source.load()).read(look)]; }
+    if (includeProgress) await this.#progressSources.ready;
+    const missing: { source: string; why: string }[] = [];
+    const read = async (source: Source, progress: boolean): Promise<readonly [string, boolean, Waiting]> => {
+      try { return [source.id, progress, await (source.code ?? await source.load()).read(look)]; }
       catch (error) {
         look.signal.throwIfAborted();
         missing.push({ source: source.id, why: error instanceof Refusal ? this.#context.say(error.says) : String(error) });
-        return [source.id, { entries: [] }];
+        return [source.id, progress, { entries: [] }];
       }
-    }));
-    const now = this.#context.now(), ahead = (at: string | null | undefined) => { const time = at ? Date.parse(at) : now; return time > now ? time : Infinity; };
-    let next = Infinity;
-    for (const [source, { entries, next: change }] of found) {
-      next = Math.min(next, ahead(change));
+    };
+    const found = await Promise.all([
+      ...this.#sources.now.map(source => read(source, false)),
+      ...(includeProgress ? this.#progressSources.now.map(source => read(source, true)) : []),
+    ]);
+    return { found, missing };
+  }
+
+  async resolveMarks(look: Eye, input: MarkInput): Promise<MarkBatch> {
+    const { found } = await this.#collect(look, true);
+    const wanted = new Map(input.entries.map(one => [one.entry, one]));
+    const matched = new Set<string>();
+    let personal: boolean | undefined;
+    for (const [, , { entries }] of found) {
       for (const one of entries) {
-        const isPrivate = one.private !== false;
+        if (wanted.get(one.entry)?.round !== one.round) continue;
+        const isPrivate = privateEntry(one);
+        if (personal !== undefined && personal !== isPrivate) throw new Refusal("private", updateEntries.refuses.private);
+        personal = isPrivate;
+        matched.add(one.entry);
+      }
+    }
+    if (personal === undefined || (matched.size !== wanted.size && (input.ifUnmarked || !("read" in input.set)))) {
+      throw new Refusal("changed", updateEntries.refuses.changed);
+    }
+    if (input.private && !personal) throw new Refusal("private", updateEntries.refuses.private);
+    return { personal, entries: [...wanted.values()].filter(one => matched.has(one.entry)) };
+  }
+
+  async read(look: Eye, includeProgress = false) {
+    look.get(clock, theClock);
+    const { found, missing } = await this.#collect(look, includeProgress);
+    const here: Listed[] = [], away: Listed[] = [], progress: Listed[] = [], alone = this.#context.workspace.kind === "solo";
+    const now = this.#context.now(), ahead = (at: string | null | undefined) => { const time = at ? Date.parse(at) : now; return time > now ? time : Infinity; };
+    let next = Infinity, nextProgress = Infinity;
+    for (const [source, isProgress, { entries, next: change }] of found) {
+      if (isProgress) nextProgress = Math.min(nextProgress, ahead(change));
+      else next = Math.min(next, ahead(change));
+      for (const one of entries) {
+        const isPrivate = privateEntry(one);
         const state = readMarkState(look, one.entry, one.round, look.by, alone, isPrivate);
         const until = state.until && ahead(state.until) < Infinity ? state.until : null;
-        next = Math.min(next, ahead(until));
-        (state.away || until ? away : here).push({ ...one, private: isPrivate, source, read: state.read, until });
+        if (isProgress) nextProgress = Math.min(nextProgress, ahead(until));
+        else next = Math.min(next, ahead(until));
+        (state.away || until ? away : isProgress ? progress : here).push({ ...one, private: isPrivate, source, read: state.read, until });
       }
     }
-    this.#wake(next);
-    return { here, away, missing };
-  }
-
-  async readProgress(look: Eye) {
-    await this.#progressSources.ready;
-    look.get(clock, theClock);
-    const missing: { source: string; why: string }[] = [], rows: Listed[] = [], alone = this.#context.workspace.kind === "solo";
-    const found = await Promise.all(this.#progressSources.now.map(async (source): Promise<readonly [string, Waiting]> => {
-      try { return [source.id, await (source.code ?? await source.load()).read(look)]; }
-      catch (error) {
-        look.signal.throwIfAborted();
-        missing.push({ source: source.id, why: error instanceof Refusal ? this.#context.say(error.says) : String(error) });
-        return [source.id, { entries: [] }];
-      }
-    }));
-    for (const [source, { entries }] of found) {
-      for (const one of entries) {
-        const isPrivate = one.private !== false;
-        const state = readMarkState(look, one.entry, one.round, look.by, alone, isPrivate);
-        if (state.away) continue;
-        rows.push({ ...one, private: isPrivate, source, read: state.read, until: null });
-      }
-    }
-    return { entries: rows, missing };
+    this.#wake("next", next);
+    if (includeProgress) this.#wake("next-progress", nextProgress);
+    return { here, away, progress, missing };
   }
 }

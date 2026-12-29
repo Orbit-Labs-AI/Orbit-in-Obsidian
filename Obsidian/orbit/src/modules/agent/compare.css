@@ -1,30 +1,28 @@
 @layer orbit.parts {
   .orbit-agent-text {
     max-inline-size: 47em;
-    margin-block: 2px 8px;
+    margin: 4px 0 8px;
     padding: 8px 12px;
-    border-radius: var(--orbit-round);
-    background: var(--orbit-near);
+    line-height: 1.55;
     white-space: pre-wrap;
-    overflow-wrap: anywhere;
+    user-select: text;
   }
 
   .orbit-agent-text > :is(del, ins) {
-    border-radius: 2px;
-    text-decoration-thickness: 1px;
+    padding: 0 2px;
+    border-radius: 3px;
     -webkit-box-decoration-break: clone;
     box-decoration-break: clone;
   }
 
   .orbit-agent-text > del {
-    background: color-mix(in srgb, var(--orbit-crit) 14%, var(--orbit-ground));
-    text-decoration-line: line-through;
+    background: color-mix(in srgb, var(--orbit-crit) 14%, transparent);
+    text-decoration: line-through var(--orbit-crit);
   }
 
   .orbit-agent-text > ins {
-    background: color-mix(in srgb, var(--orbit-good) 16%, var(--orbit-ground));
-    text-decoration-line: underline;
-    text-decoration-thickness: 2px;
+    background: color-mix(in srgb, var(--orbit-good) 16%, transparent);
+    text-decoration: underline 2px var(--orbit-good);
     text-underline-offset: 3px;
   }
 }

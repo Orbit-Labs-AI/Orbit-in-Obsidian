@@ -11,12 +11,12 @@ test("only a person may reinstate a human acceptance after it was withdrawn", as
   const d = await open(1);
   const { out: { id } } = await d.create("work");
   await d.edit(id, { status: "done" });
-  await assert.rejects(Promise.resolve(d.accept(id, "helper")), { reason: "person" });
+  await assert.rejects(Promise.resolve(d.accept(id, "helper")), { reason: "person-only" });
   const accepted = await d.accept(id);
   const withdrawal = await d.undo(accepted.act!);
   assert.equal(d.task(id)?.accepted, null);
   await Promise.resolve(d.undo(withdrawal.act!, "helper")).catch(e => {
-    if (!["person", "forbidden"].includes(e.reason)) throw e;
+    if (!["person-only", "forbidden"].includes(e.reason)) throw e;
   });
   assert.equal(d.task(id)?.accepted, null, "acceptance restored by " + d.head(id, "accepted")?.by?.agent?.id);
 });
@@ -57,9 +57,9 @@ test("undo keeps both rival titles and names the field it could not take back", 
 
 test("a retry passes the current access check before returning a cached result", async () => {
   let allowed = true;
-  const world = new World(), of = contract({ id: "rights", words: { en: "Access", zh: "权限" }, guards: true });
+  const world = new World(), of = contract({ id: "rights", name: { en: "Access", zh: "权限" }, guards: true });
   const mac = new Device(world, [...modules, { of, load: async () => ({ default: implement(of, () => ({
-    may: () => { if (!allowed) throw new Refusal("forbidden", "denied"); },
+    guard: { sees: () => true, may: () => { if (!allowed) throw new Refusal("forbidden", "denied"); return { yes: true }; } },
   })) }) }]);
   const orbit = await mac.open();
   const retry = () => world.finish(orbit.me.call(createTask, { title: "private" }, { key: "ticket" }));
@@ -70,7 +70,7 @@ test("a retry passes the current access check before returning a cached result",
 
 test("a guarded view forgets revoked rows before filters see them, even without a task edit", async () => {
   let allowed = true, evaluated = 0;
-  const world = new World(), of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true });
+  const world = new World(), of = contract({ id: "access", name: { en: "Access", zh: "权限" }, guards: true });
   const mac = new Device(world, [...modules, { of, load: async () => ({ default: implement(of, () => ({
     guard: {
       may: ({ by }) => by.person !== "bob" || allowed ? { yes: true } : { yes: false, code: "forbidden", says: { en: "Private", zh: "私有" } },
@@ -102,7 +102,7 @@ test("an agent cannot withdraw a decision that only a person may make", async ()
   const { out: { id } } = await phone.create("review");
   await phone.edit(id, { status: "done" });
   const acceptance = await phone.accept(id);
-  await assert.rejects(Promise.resolve(phone.undo(acceptance.act!, "agent")), { reason: "person" });
+  await assert.rejects(Promise.resolve(phone.undo(acceptance.act!, "agent")), { reason: "person-only" });
   assert.equal(phone.task(id)?.accepted, "ann");
 });
 

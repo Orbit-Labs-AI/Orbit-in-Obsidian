@@ -12,6 +12,8 @@
 
 [存储模块](src/kernel/store/README.zh-CN.md)单独保存私密内容。[文件登记](src/modules/document/README.zh-CN.md)会在分配编号前检查路径。
 
+[内核](src/kernel/README.zh-CN.md)会逐项核对你同意的 Agent 方案。在窗口中点击一次最多可确认 50 项。已改变的方案需要重新审阅，不影响其余各项。
+
 ## 旧版本
 
 确认接管后，Orbit 只读取旧记录，不改动原件。在团队中，只有维护者可以发起接管。各模块按照[读取约定](src/contracts/old-records.ts)向 `oldKinds` 提供读取器，只写入自己管理的记录集合。[任务读取器](src/modules/task/old/import.ts)会合并任务页、任务日志和整篇笔记作为任务时的权限。除非有任务引用，复选框仍留在笔记中。
@@ -22,9 +24,15 @@
 
 在个人工作区里，笔记只要位于任意层级名为 `Private`、`私有` 或 `私人` 的文件夹内，针对它新建的讨论、回复以及解决和重新打开讨论的操作就只写入私密记录。草稿保存在这台设备上。如果 Orbit 无法确认谁能看到笔记，就不会发送评论。
 
-在团队工作区中，Orbit 还会检查团队设置的私有文件夹。私密讨论只保存在这台设备上。
+在团队工作区中，Orbit 还会检查团队设置的私有文件夹。私密讨论只保存在这台设备上。如果无法确认笔记是否共享，Orbit 会在能找到笔记时显示笔记名称并说明规则：位于私密文件夹内或被 Git 忽略的笔记不会共享。此时不会发送任何内容。
+
+只有评论窗口可以保留或释放选中的原文。关闭空白评论时，选区随即释放。如果已经开始写评论，重启后原文仍会和草稿一起保存在本机。Agent 不能使用你的选区，但仍可引用自己读到的段落，并在原有权限范围内操作评论。删除讨论时，讨论会直接移入回收站，不再询问。点击“撤销”可以恢复整段讨论。
 
 移动笔记不会公开私密讨论，也不能收回已经共享的内容。笔记转为私密或被删除后，原来有权限的人仍可删除或恢复早先共享的评论和讨论。这些操作只记录原来的编号，不会写入私密路径、标题或正文。旧讨论不能再回复或解决。笔记转为共享后，原来的私密讨论只能阅读。要按笔记现在的共享范围发表评论，请新建讨论。
+
+## 与 AlphainO 的团队对话
+
+选择**新建团队对话**，以自己的身份共享一段新的文字对话。只有你本机的 AlphainO 会回答，其他成员只能阅读，不能替你继续提问。私密对话、个人说明、草稿和文件不会复制过来。详见[别人看到你的什么](../../docs/guide/join.zh-CN.md#别人看到你的什么)。
 
 ## 尚未发送的文字
 
@@ -43,6 +51,12 @@
 “重新决定”会让依赖该决策的任务重新等待。选好后，输入框会显示上次的理由。可以修改，也可以清空，让新决定不带理由。新决策可以源自或取代之前的决策。用“打开决策”搜索列表，或从归档和回收站恢复决策。
 
 Agent 可以用 `decision.create` 和 `decision.update` 准备问题，用 `decision.get` 和 `decision.list` 查看决策。对于已经作出的决定，Agent 得请本人重新打开后才能修改。只有本人点按才能调用 `decision.conclude`，并且需要带上[决策契约](src/contracts/decision.ts)返回的措辞标识。调用 `decision.conclude` 时省略理由，就不会记录理由。任务可以把决策列为前置条件。[任务契约](src/contracts/task.ts)通过 `task.ties` 给任务和看板提供同一结果。
+
+## 提交说明和任务历史
+
+在验收通过之前，可以先阅读按钮旁的提交说明。退回后，原因会显示在同一处。点阅读全文可打开历史中的这条记录，还能滚动查看更早的修改，点采用这个值恢复单个字段。
+
+Agent 调用 `task.get` 时，`said` 会给出当前的提交说明或原因。没有可见的说明时返回 `null`。说明被截短时，回答会标为 `partial`，可用 `detail.list-changes` 读取完整记录。
 
 ## 团队投票
 
@@ -66,6 +80,25 @@ Agent 创建任务时不设置重复，设置或结束重复前先征求同意�
 
 Agent 或用户通过命令、菜单调用 `review.submit` 发起审阅后，笔记顶部会出现一行无边框细线状态条，显示待审阅、已退回、已修改、已通过或通过后有修改。审阅绑定在[文件登记契约](src/contracts/document.ts)的持久编号上，改名与互换名称各自保留记录，副本不会继承通过状态。只有本人按键才能调用[审阅契约](src/contracts/review.ts)中的 `review.approve`、`review.send-back` 和 `review.reopen`。确认通过时会保存全文快照，即使脱离 Git 或在 Obsidian 外修改笔记，也会自动提示变更并可一键查看对比后再次通过。
 
+## 统计
+
+打开**统计**，点按图表下的数字，查看最近 7、30、90 或 365 天的变化。点按说明按钮可以查看计算方法。选中一天查看当天的数字，再点一次或按 Esc 键回到整个时段。展开图表下方的概况可以查看每日明细。在**更多**中选择**复制为 CSV** 或“全部数字”。后者打开完整的统计页，点按“自定义”可以调整顺序或隐藏项目。
+
+“全部数字”中有写作来源、活跃文件夹和关键词。点按文件夹的条形可在文件列表里打开它。在“自定义”里还可以添加活跃时段、关联文件夹和活跃度。时段和关键词只统计这台设备上的写作。活跃度反映参与多少，旁边列出每日上限和各项得分。
+
+统计页和 Agent 都通过 [`metrics.list`](src/contracts/metrics.ts) 读取数字。要对比最近两周的写作字数和完成的任务数，请指定 `days: 7`，指标选 `metrics.words` 和 `task.done`。只有前一周的统计完整时才显示对比。空白单元格或 `null` 表示没有统计到。转述结果时请带上 `coverage.says` 的说明。同一篇笔记即使改过好几天，在整个时段内也只算一篇。团队合计不含私密记录。
+
+在团队中，点按时段说明里的“全体”可切换到“我”。只有维护者能在团队设置中开启按成员统计。开启后，可以直接选择姓名，也可以在“自定义”中添加成员活跃度。团队活跃度取各人得分的平均值，每个人从首次有记录那天算起。活跃时段只留在本机。关闭“写作计入团队统计”后，之后的写作统计仅自己可见。
+## 笔记属性
+
+在命令面板中选择“整理这篇笔记的属性”。例如，Orbit 将旧名称 `created` 改为 `added`，日期不变。遇到重名属性时，Orbit 会保留笔记原样，并提供跳到重复行的操作。
+
+要预览一个文件夹或整个仓库的改动，请打开 Orbit 设置，在“维护”中选择“整理笔记属性…”。展开“高级”可指定文件夹并查看以往的整理记录。只有别处已经说明、且正文、查询和数据库都没用到的标签会默认选中。自设属性只有选中才会移除。在共享工作区中，只有团队维护者能批量整理。Orbit 会跳过排除的文件夹、归档和模板。
+
+“停止”会暂停整理。再次打开窗口时，选择“继续”或“撤销”。如果应用意外退出，Orbit 会在下次启动时尝试继续一次。命令“撤销笔记属性整理…”会打开这台设备上的历史记录。Orbit 最多保留 50 次整理记录，包括从个人版接管的记录。之后改动过或再次整理过的笔记会保持原样。
+
+在“文件”中选择由 Orbit 维护的属性。在个人工作区，Orbit 只会为已有属性的笔记更新日期，不会添加人员。在团队中，正文的改动保留下来后，Orbit 才会记录作者和日期。正文恢复原样时，只撤回 Orbit 写入的内容。也可以在笔记里选择作者和审阅人。转交所有权会改变谁有权再次转交这篇笔记，因此转交给别人前 Orbit 会请你确认。
+
 ## 界面语言
 
 打开设置，依次选择 Orbit in Obsidian 和通用。点击第一句话里带下划线的语言。Orbit 默认跟随 Obsidian，也可以选简体中文或英文。这个选择只对你生效，不影响队友。已打开的视图、菜单和弹窗会立即切换，草稿不会关闭。笔记不会被翻译，导出时使用笔记的语言。
@@ -73,6 +106,10 @@ Agent 或用户通过命令、菜单调用 `review.submit` 发起审阅后，笔
 ## 在各处之间走动
 
 点 Orbit 的页面标题就能看到可以去的地方和设置，当前页面旁边有对勾。点一下，就在同一个标签页里换页；用 Obsidian 的“返回”会回到原来的页面，筛选和布局都在。已固定的标签页不会被换掉，会另开一个。按住 Cmd（Windows 和 Linux 上是 Ctrl）或用鼠标中键时，由 Obsidian 决定在哪里打开。手机和平板没有状态栏，用页面标题和命令可以到达同样的地方。列表页的“更多”里有搜索，放不下的视图切换也在这里。状态栏里的 *Orbit* 随时打开同一份位置菜单，Obsidian 隐藏功能区时也能用。命令和功能区图标会先切到当前窗口里已打开的页面，没有就切到最近用过的那个，再没有才新开标签页，绝不替换笔记。
+
+## 本地按意思查找
+
+装有 `llama-embedding` 的电脑可在[模型和账号](../../docs/guide/models.zh-CN.md)中使用 Google 的 EmbeddingGemma 2 文本模型。下载前先查看许可和所需空间。搜索词和允许查找的段落只在本机处理。按文字查找无需下载。
 
 ## 从电脑发送请求
 
@@ -100,19 +137,19 @@ node Obsidian/orbit/test/e2e/lifecycle.mjs
 npm run test:apps
 ```
 
-`npm run check:craft` 检查源代码的结构：产品和测试都用不到的文件和导出、两处相同的十二行代码、互相加载成环的文件、超过 700 行的文件、被丢弃了结束函数的订阅、计时器、监听器或进程、`any`、经由 `unknown` 的类型转换和 `@ts-` 注释，以及文件顶层的可变状态。现有问题按文件记在 [`scripts/craft.json`](scripts/craft.json) 中，这份清单只会变短：一旦增加就会报错，并指出位置和改法。`npm run check:craft -- --renew` 会写入变短后的清单；合入时会自动执行，因此不要把这个文件放进自己的提交。确实只做一件事的长文件，在 `scripts/craft-reasons.json` 中写明理由，例如 `{ "src/shared/table.ts": "one generated table" }`。`npm run check:craft -- --show copies` 会列出某一条规则的所有位置，`--show waiting` 列出只有测试用到的代码，它们在等待调用方，或者已经失去了调用方。
+`npm run check:craft` 检查源代码的结构：产品和测试都用不到的文件和导出、两处相同的十二行代码、互相加载成环的文件、超过 700 行的文件、被丢弃了结束函数的订阅、计时器、监听器或进程、`any`、经由 `unknown` 的类型转换和 `@ts-` 注释，以及文件顶层的可变状态。现有问题按文件记在 [`scripts/craft.json`](scripts/craft.json) 中，这份清单只会变短：一旦增加就会报错，并指出位置和改法。清单缩短后，`npm run check:craft -- --renew` 会更新文件。请勿将这个文件放进自己的提交。确实只做一件事的长文件，在 `scripts/craft-reasons.json` 中写明理由，例如 `{ "src/shared/table.ts": "one generated table" }`。`npm run check:craft -- --show copies` 会列出某一条规则的所有位置，`--show waiting` 列出只有测试用到的代码，它们在等待调用方，或者已经失去了调用方。
 
-`npm run build` 会替换 `Obsidian/orbit/dist/`。如需指定其他输出目录，请运行 `npm run build -- --out <folder>`，指定新目录或空目录。只分发 `main.js`、`manifest.json` 和可选的 `styles.css`，不要提交构建目录中的这些文件。[构建脚本](scripts/build.ts)对 `main.js` 统一执行 4,960,000 字节的预算，对其他文件执行各自的预算，并检查每个文件是否超过 5,000,000 字节的同步上限；`npm run check:budgets` 同时核对 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 与实际打入包的依赖及允许许可证列表。可在 `src/ui/` 下添加样式表入口 `styles.css`，本地 `@import` 引用的样式会一同打包。
+`npm run build` 会替换 `Obsidian/orbit/dist/`。如需指定其他输出目录，请运行 `npm run build -- --out <folder>`，指定新目录或空目录。只分发 `main.js`、`manifest.json` 和可选的 `styles.css`，不要提交构建目录中的这些文件。[构建脚本](scripts/build.ts)拒绝生成其他文件；`npm run check:budgets` 同时列出各部分的体积，并核对 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 与实际打入包的依赖及允许许可证列表。可在 `src/ui/` 下添加样式表入口 `styles.css`，本地 `@import` 引用的样式会一同打包。
 
 在 `npm test --` 后指定测试文件或文件名片段，不筛选时运行全部离线测试。测试程序支持 TypeScript 和 JavaScript 的 `*.test.*` 文件，包括 `.mjs` 与 `.cjs`。每个文件在独立的进程中运行，全部跑完后统一报告，并列出每个失败用例所在的文件和行号。每个用例限时 60 秒（可用 `--limit` 调整）。仅因超时而失败的用例会单独重跑一次：这次通过，就只列为“慢”，不算失败。再次卡住或阻塞进程的用例会按名称报告为失败，同一文件中的其他用例则会跳过它重新运行。始终不退出的文件会说明还有哪些资源没有关闭。`test:changed` 会沿导入关系（包括类型导入与动态导入）追踪本包及相邻包的辅助文件，并直接由 Node 解析相对 CommonJS `require()`（`createRequire(importer).resolve`）以及本地 `new URL(..., import.meta.url)` 文件或目录引用（`URL` 与 `fileURLToPath`）。已删除的文件和目录仍会匹配引用它们的调用方；修改 `.snapshot` 会同时选中所属测试和读取该目录的测试。用 `new URL("./note.md", import.meta.url)` 引用测试数据；拿不准时会退到上一级测试套件，并列出所有没有已知读取者的改动文件。
 
 需要分开运行测试时，`npm test -- --share 2/4 --times last/round.json --out results` 会根据上一轮记录的耗时，把测试分成时长相当的四份，运行其中第二份，并将结果写入 `results/round.json`。对每一份各用一次 `--join`，即可合并成完整的一轮：不同提交的结果不能合并，没有任何一份运行过的文件会逐一列出。对每台机器各用一次 `--on '<command>'`，测试程序会自行分配任务，某台机器没有完成的文件会转交给另一台。`--at-once` 用来设置同时运行的文件数。
 
-最后两条命令需要 Obsidian 桌面端。`lifecycle.mjs` 用[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)检查导入，并在反复重载后检查是否残留节点、监听器或全局变量。运行 `npm run test:apps`，只构建一次 Orbit，每项 `test/**/*.app.check.ts` 检查都使用独立的配置目录和模拟仓库。若有 `test/e2e/person.app.check.ts`，先按用户的操作顺序走一遍，再并行运行其余检查，每次两项。要调整并发数并保留结果，可用 `npm run test:apps -- --at-once 1 --json results/apps.json`。报告中的日志摘录和失败截图路径均相对于报告所在的目录。在没有 Git 的副本中，请将 `ORBIT_COMMIT` 设为完整的提交 ID。
+`lifecycle.mjs` 和 `npm run test:apps` 需要 Obsidian 桌面端。`lifecycle.mjs` 用[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)检查导入，并在反复重载后检查是否残留节点、监听器或全局变量。运行 `npm run test:apps`，只构建一次 Orbit，每项 `test/**/*.app.check.ts` 检查都使用独立的配置目录和模拟仓库。若有 `test/e2e/person.app.check.ts`，先按用户的操作顺序走一遍，再并行运行其余检查，每次两项。要调整并发数并保留结果，可用 `npm run test:apps -- --at-once 1 --json results/apps.json`。报告中的日志摘录和失败截图路径均相对于报告所在的目录。在没有 Git 的副本中，请将 `ORBIT_COMMIT` 设为完整的提交 ID。
 
-检查打好的安装包时，请在仓库根目录运行 `node Obsidian/orbit/scripts/package-app.ts PACKAGE --previous BEFORE --commit SHA --base PREVIOUS_SHA --out NEW_FOLDER`。两个目录均指向解压后的插件，不要指向笔记库。两台 Mac 均需安装 Obsidian，并能在命令行找到 `gate`。手机和平板检查使用 Obsidian 移动模式，并非在 iPhone 或 iPad 真机上运行。Android 模拟测试暂缓。安装包检查包含 `--set all` 的六个双机场景。另行运行 `node Obsidian/orbit/test/kit/two-host/run.ts --adapter orbit --package PACKAGE --set full`，还可执行模拟一天工作的压力测试。程序直接检查给定的文件，优先检查有改动的部分，生成 `round.md` 和 `round.json`。设备不可用时不能判为通过。报告分别列出总耗时与实际检查耗时。
+检查打好的安装包时，请在仓库根目录运行 `node Obsidian/orbit/scripts/package-app.ts PACKAGE --previous BEFORE --commit SHA --base PREVIOUS_SHA --out NEW_FOLDER`。两个目录均指向解压后的插件，不要指向笔记库。两台 Mac 均需安装 Obsidian，并能在命令行找到 `gate`。手机和平板检查使用 Obsidian 移动模式，并非在 iPhone 或 iPad 真机上运行。Android 模拟测试暂缓。安装包检查会运行 `--set all` 中的双机场景。另行运行 `node Obsidian/orbit/test/kit/two-host/run.ts --adapter orbit --package PACKAGE --set full`，还可执行模拟一天工作的压力测试。程序直接检查给定的文件，优先检查有改动的部分，生成 `round.md` 和 `round.json`。设备不可用时不能判为通过。报告分别列出总耗时与实际检查耗时。
 
-`node Obsidian/orbit/test/modules/export/settings.app.check.ts` 在 Obsidian 中以英文和中文检查导出的两项设置：启动时沿用 Orbit 默认值，弹窗只读取 `orbit-pdf` 的上次选项，修改后“导出为 PDF”立即生效。`node Obsidian/orbit/test/modules/export/dialog.app.check.ts` 以真实点击完成导出：选定纸张和页面的 PDF、Word 文档、文件夹中的每篇笔记，以及手机上的 Word。
+`node Obsidian/orbit/test/modules/export/settings.app.check.ts` 在 Obsidian 中以英文和中文检查导出设置：启动时沿用 Orbit 默认值，弹窗只读取 `orbit-pdf` 的上次选项，修改后“导出为 PDF”立即生效。`node Obsidian/orbit/test/modules/export/dialog.app.check.ts` 以真实点击完成导出：选定纸张和页面的 PDF、Word 文档、文件夹中的每篇笔记，以及手机上的 Word。
 
 失败的检查在最后单独重试一次。重试通过记为 `moody`，不影响通过（退出码 0）。两次失败记为 `failed`（退出码 1）。检查缺失、中断或没有输出时，除非另有检查失败两次，否则整轮记为 `broken`（退出码 2）。新增检查时，请打印结果，失败时以非零状态退出。若有多个部分，用数组字面量声明，例如 `export const appParts = ["desk", "phone"]`，从 `process.argv[2]` 读取本次运行的名称。截图存到 `process.env.ORBIT_APP_PICTURES` 指定的目录。
 
@@ -120,11 +157,13 @@ npm run test:apps
 
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` 在 Obsidian 中走一遍对选中文字的评论：几处原文、之后补充一处、重新选择一处、阅读视图和重启。加上 `--recovery`，检查公式不会被选成单个数字、第二个窗格不会沿用第一个窗格的选区、未发送的草稿可以编辑并重新选择原文，以及私密笔记不提供更换原文的操作。设置 `ORBIT_SHOTS=<folder>` 后，会在浅色和深色下按 1100 和 360 像素截图。
 
-`node Obsidian/orbit/test/modules/editor/reading-marks.app.check.ts` 检查各模块在阅读视图中设置的标记：51 种文字写法中所指的词、嵌入其他笔记的笔记、来自别处的修改（没有一帧缺少标记）、链接、复选框与复制、远在下方的一处原文，以及在 1 MB 的笔记和 100 kB 的列表中窗口停顿多久。还按手机宽度检查徽标不会撑高行，无法确定原文位置时整块显示点状轮廓。`node Obsidian/orbit/test/modules/comment/reading.app.check.ts` 用真实的评论、一次重命名和一次重启按用户的操作走一遍，并在浅色和深色下截图。
+`node Obsidian/orbit/test/modules/editor/reading-marks.app.check.ts` 检查各模块在阅读视图中设置的标记：不同格式下标记是否落在指定文字上、嵌入其他笔记的笔记、来自别处的修改（没有一帧缺少标记）、链接、复选框与复制、远在下方的一处原文，以及在 1 MB 的笔记和 100 kB 的列表中窗口停顿多久。还按手机宽度检查徽标不会撑高行，无法确定原文位置时整块显示点状轮廓。`node Obsidian/orbit/test/modules/comment/reading.app.check.ts` 用真实的评论、一次重命名和一次重启按用户的操作走一遍，并在浅色和深色下截图。
 
 ## 同步与备份
 
 [Git 同步](src/platform/desktop/git-carrier/README.zh-CN.md)使用私有 Git 引用。收到的文件全部落盘后，工作分支和索引在没有本地提交或暂存修改时跟进共享提交。[同步保护](src/modules/guard/README.zh-CN.md)介绍私有文件夹、团队设置、删除核对、排除的笔记和本机版本恢复。
+
+两台设备改了同一段时，打开**同步**，点击“核对 1 处冲突”来[对比两个版本](../../docs/guide/two-versions.zh-CN.md)。
 
 ## 任务评论
 
@@ -134,7 +173,7 @@ npm run test:apps
 
 ## 测量安装后的插件
 
-在仓库根目录运行 `npm run --silent measure` 可得到 JSON 结果。命令比较 `2d147f669` 的十个团队版插件、当前[正式构建](scripts/build.ts)和不装社区插件的情况。统计安装文件的未压缩字节数，包含清单；产品源码按 JS、TS 和 CSS 的实际行数统计，包括尚未启用的模块，不计测试、工具和打包生成的副本。若本地克隆没有旧提交，先获取它。也可用 `--legacy <folder>` 指定从旧提交提取的 `Obsidian` 目录；命令会用摘要核对安装文件。
+在仓库根目录运行 `npm run --silent measure` 可得到 JSON 结果。命令比较[团队版基线](scripts/measure/size.ts)、当前[正式构建](scripts/build.ts)和不装社区插件的 Obsidian。统计安装文件的未压缩字节数，包含清单；产品源码按 JS、TS 和 CSS 的实际行数统计，包括尚未启用的模块，不计测试、工具和打包生成的副本。若本地仓库缺少基线提交，先获取测量脚本指定的版本。也可用 `--legacy <folder>` 指定从旧提交提取的 `Obsidian` 目录；命令会用摘要核对安装文件。
 
 实机模式需要空闲的 Mac、Clang、Git 和 Obsidian 桌面端。它们使用[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)，每次新建配置文件和本地 Git 远端，使用相同的 1,000 篇合成笔记。不接受已有知识库的路径。以下参数接在 `npm run --silent measure --` 后：
 
@@ -148,6 +187,8 @@ npm run test:apps
 每轮依次单独收集 legacy、candidate、bare 的空闲记录，测三轮。`--mode combine file1.json file2.json …` 会检查记录能否放在一起比较，再报告范围和中位数。打开看板时，基线仍用未装插件且未打开看板的记录。JSON 中，`overBare` 比较新插件各次结果与同轮基线的差，`absolute` 直接检查实测值，`worst` 是这些差值或实测值中的最大值。使用 `--check` 时，只要有指标超限或样本不足以判断，命令就会以失败状态退出。正式构建仍会检查每个文件各自的上限。
 
 每次实测都要独占机器。如果有其他任务干扰，命令会以失败状态退出，把此前未受干扰的结果和 `rejected` 写入 JSON，不保留受干扰的样本。缺样本不等于零。只比较模式、时长、机器和输入摘要均相同的中位数和范围。安装包变小或启动变快，也可能是因为有些功能还没接入。
+[项目](../../docs/guide/projects.zh-CN.md)只能关联共享文件夹。在团队中，只有维护者可以修改关联的仓库。智能体需要先征得确认，发布位置有冲突时无法向该位置发布。
+
 [项目中的 GitHub](src/modules/forge/README.zh-CN.md)介绍如何查看议题和拉取请求、使用本机副本并把条目与任务关联起来。
 
 ## 代码放在哪里
@@ -215,13 +256,13 @@ node Obsidian/orbit/server/telemetry/pulse.ts serve
 
 前两个命令只需运行一次：建立存储，并为维护者页面生成口令，口令只显示这一次。`build` 在版本发布之前登记它，`serve` 开始接收。不带命令运行时，程序会列出全部命令。
 
-`npm test -- telemetry` 运行它的测试。另有三项较重的检查，用 `node --test` 按文件名运行：[`disk.load.check.ts`](test/server/telemetry/disk.load.check.ts) 会拔出、调换并写满一个磁盘映像，[`flood.load.check.ts`](test/server/telemetry/flood.load.check.ts) 用大量请求冲击服务器，[`day.load.check.ts`](test/server/telemetry/day.load.check.ts) 汇总数据最多的日子。
+`npm test -- telemetry` 运行它的测试。耗时较长的检查用 `node --test` 按文件名运行：[`disk.load.check.ts`](test/server/telemetry/disk.load.check.ts) 会拔出、调换并写满一个磁盘映像，[`flood.load.check.ts`](test/server/telemetry/flood.load.check.ts) 用大量请求冲击服务器，[`day.load.check.ts`](test/server/telemetry/day.load.check.ts) 汇总数据最多的日子。
 
 ## 第三方许可声明
 
 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 由 `npm run notices`（[scripts/notices.ts](scripts/notices.ts)）根据 `main.js` 与 `src/workers/` 内嵌工作线程的 esbuild 元数据文件，加上 [scripts/notices/static.json](scripts/notices/static.json) 中的静态数据条目生成，并使用 [scripts/licenses.ts](scripts/licenses.ts) 中的共享许可证白名单。当声明过时或打入包的依赖缺少允许的许可证时，`npm run check:notices` 和 `npm run check:budgets` 会报错。
 
-`src/shared/match/` 中内置的语言数据表不引入任何 npm 依赖，数据源自以下两个上游项目，完整英文许可证原文见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)：
+`src/shared/match/` 中内置的语言数据表不引入任何 npm 依赖，数据来自以下项目，完整英文许可证原文见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)：
 
-- `src/shared/match/pinyin-data.ts`：收录自 Unicode 18.0.0 Unihan（<https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip>）的 8,105 个通用规范汉字（kTGH）及普通话读音（kTGHZ2013 与 kXHC1983），采用 `Unicode-3.0` 许可证。
-- `src/shared/match/t2s-data.ts`：收录自 `opencc-js` 1.4.2 TSCharacters（源自 `opencc-data`，<https://github.com/nk2028/opencc-data>）的 2,974 组繁简对照，采用 `Apache-2.0` 许可证。
+- `src/shared/match/pinyin-data.ts`：收录自 Unicode 18.0.0 Unihan（<https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip>）的通用规范汉字（kTGH）及普通话读音（kTGHZ2013 与 kXHC1983），采用 `Unicode-3.0` 许可证。
+- `src/shared/match/t2s-data.ts`：收录自 `opencc-js` 1.4.2 TSCharacters（源自 `opencc-data`，<https://github.com/nk2028/opencc-data>）的繁简对照，采用 `Apache-2.0` 许可证。

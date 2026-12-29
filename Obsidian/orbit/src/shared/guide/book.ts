@@ -48,11 +48,28 @@ export interface GuideBody {
 export type GuideOwner = readonly [page: string, section: string, audience: GuideAudience];
 export type GuideOwners = Readonly<Record<string, readonly GuideOwner[]>>;
 
+type PackedFeature = readonly [suffix: string, ...ownerIds: number[]];
+export type PackedFeatureGroup = readonly [prefix: string, ...features: PackedFeature[]];
+export type PackedOwnerGroup = readonly [page: string, audience: GuideAudience, ...sections: string[]];
+
 export interface PackedGuide {
-  readonly owners: GuideOwners;
+  readonly owners: {
+    readonly table: readonly PackedOwnerGroup[];
+    readonly groups: readonly PackedFeatureGroup[];
+  };
   readonly v: 1;
   readonly meta: string;
   readonly body: string;
+}
+
+export function unpackGuideOwners({ table, groups }: PackedGuide["owners"]): GuideOwners {
+  const links = table.flatMap(([page, audience, ...sections]) =>
+    sections.map(section => [page, section, audience] as const));
+  const owners: Record<string, GuideOwner[]> = Object.create(null);
+  for (const [prefix, ...features] of groups) {
+    for (const [suffix, ...ids] of features) owners[prefix + suffix] = ids.map(id => links[id]!);
+  }
+  return owners;
 }
 
 export function audienceRank(audience: GuideAudience): number {

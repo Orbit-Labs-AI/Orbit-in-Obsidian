@@ -4,7 +4,8 @@ import { anchorModule, passages } from "../../../../src/contracts/anchor.ts";
 import { commentModule, comments, createComment, replyTo, resolveThread, threadOf, threads } from "../../../../src/contracts/comment.ts";
 import { oldKinds, type OldKind } from "../../../../src/contracts/old-records.ts";
 import { contract, digest, implement, operation, resolveConflict, shape, type Setup } from "../../../../src/kernel/index.ts";
-import { canonical, sha256 } from "../../../../src/shared/old.ts";
+import { canonical } from "../../../../src/shared/old.ts";
+import { sha256 } from "../../../../src/kernel/index.ts";
 import { Hub } from "../../../kit/world/carriers.ts";
 import { createCommentModule } from "../../../../src/modules/comment/index.ts";
 import { shownOf, versionOf } from "../../../../src/modules/anchor/rules.ts";
@@ -211,7 +212,7 @@ test("10,000 old comments yield between batches and a person can write before th
     assert.ok(seen - previous <= 32);
     previous = seen;
     if (!edited && seen >= size / 2) {
-      await me.call(createComment, { on: { item: "task:it12bhwxblp5xmmv" }, text: "Sent while importing" });
+      await me.call(createComment, { on: { item: "file:it12bhwxblp5xmmv" }, text: "Sent while importing" });
       edited = seen;
     }
     await world.pause(1);

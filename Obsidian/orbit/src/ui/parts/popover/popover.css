@@ -1,16 +1,13 @@
 @layer orbit.parts {
-  .orbit-layer[data-kind="popover"] {
-    overscroll-behavior: contain;
-  }
-
   .orbit-popover {
     display: grid;
     grid-template-columns: 1fr auto;
-    align-items: center;
-    column-gap: 12px;
     min-inline-size: 14em;
+    padding-block: 6px 8px;
+  }
+
+  :not([data-stands="sheet"]) > .orbit-popover {
     max-inline-size: 26em;
-    padding: 6px 8px 8px;
   }
 
   .orbit-popover[data-head="heard"] {
@@ -19,11 +16,9 @@
   }
 
   .orbit-popover-title {
-    grid-area: 1 / 1;
-    font-size: var(--orbit-text);
+    padding: calc(var(--orbit-target) / 2 - 0.71em) 8px;
     font-weight: 600;
     line-height: 1.5;
-    overflow-wrap: anywhere;
   }
 
   .orbit-popover-aside {
@@ -34,20 +29,10 @@
     white-space: nowrap;
   }
 
-  .orbit-popover-close {
-    grid-area: 1 / 2;
-    align-self: start;
-    margin-inline-end: -4px;
-  }
-
   .orbit-popover-body {
     grid-area: 2 / 1 / auto / -1;
     display: grid;
     gap: 12px;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-popover[data-head="shown"] > .orbit-popover-body {
-    padding-block-start: 4px;
+    padding-inline: 8px;
   }
 }

@@ -118,6 +118,13 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
+          "compose.leave"
+        ],
+        "zh": "移走内容后原处留下什么",
+        "en": "what stays after moving text"
+      },
+      {
+        "of": [
           "detail.open-notes"
         ],
         "zh": "从条目打开的笔记用哪个标签页",
@@ -224,6 +231,13 @@ export const PAGES: readonly Page[] = [
         "zh": "文件怎样列出",
         "en": "how files are listed"
       },
+      {
+        "of": [
+          "search."
+        ],
+        "zh": "怎样搜索",
+        "en": "how to search"
+      },
       archiveList,
       {
         "of": [
@@ -249,6 +263,30 @@ export const PAGES: readonly Page[] = [
           "zh": "文件列表",
           "en": "File list"
         }
+      },
+      {
+        "id": "search",
+        "module": "search",
+        "level": "main",
+        "name": {
+          "zh": "搜索",
+          "en": "Search"
+        }
+      },
+      {
+        "id": "search-more",
+        "level": "advanced",
+        "module": "search",
+        "name": {
+          "zh": "搜索记录和索引",
+          "en": "Search history and index"
+        },
+        "parts": [
+          {
+            "part": "search.index",
+            "after": "search.keep-recent"
+          }
+        ]
       },
       {
         "id": "folders",
@@ -302,6 +340,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "写进笔记的内容",
         "en": "what is written into notes"
+      },
+      {
+        "of": [
+          "search."
+        ],
+        "zh": "最近的搜索和索引",
+        "en": "recent searches and the index"
       }
     ]
   },
@@ -326,6 +371,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "链接卡片",
         "en": "link cards"
+      },
+      {
+        "of": [
+          "cite."
+        ],
+        "zh": "文献引用",
+        "en": "citations"
       },
       {
         "of": [
@@ -357,6 +409,24 @@ export const PAGES: readonly Page[] = [
         }
       },
       {
+        "id": "reviews",
+        "level": "advanced",
+        "module": "review",
+        "name": {
+          "zh": "审阅",
+          "en": "Reviews"
+        }
+      },
+      {
+        "id": "citations",
+        "level": "advanced",
+        "module": "cite",
+        "name": {
+          "zh": "文献引用",
+          "en": "Citations"
+        }
+      },
+      {
         "id": "card-look",
         "level": "advanced",
         "as": "lines",
@@ -364,6 +434,16 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "链接卡片的样子",
           "en": "How link cards look"
+        }
+      },
+      {
+        "id": "card-x",
+        "level": "advanced",
+        "as": "checks",
+        "module": "card",
+        "name": {
+          "zh": "X 帖子卡片显示的内容",
+          "en": "What cards of X posts show"
         }
       },
       {
@@ -404,10 +484,24 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
+          "review.free-properties"
+        ],
+        "zh": "哪些属性不影响审阅",
+        "en": "properties that can change after approval"
+      },
+      {
+        "of": [
           "card."
         ],
         "zh": "链接卡片的样子",
         "en": "how link cards look"
+      },
+      {
+        "of": [
+          "cite."
+        ],
+        "zh": "文献引用",
+        "en": "citations"
       },
       {
         "of": [
@@ -477,10 +571,10 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "calendar.reminders-in"
+          "calendar.reminder-count"
         ],
-        "zh": "我的提醒放在哪里",
-        "en": "where my reminders stand"
+        "zh": "状态栏里的提醒数量",
+        "en": "the reminder count in the status bar"
       }
     ]
   },
@@ -515,7 +609,8 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "agent."
+          "agent.",
+          "tool.approvals"
         ],
         "zh": "Agent 什么时候可以自己动手",
         "en": "what agents may do alone"
@@ -544,6 +639,10 @@ export const PAGES: readonly Page[] = [
         },
         "parts": [
           {
+            "part": "tool.approvals",
+            "after": "agent.full-access"
+          },
+          {
             "part": "agent.rules",
             "after": "agent.full-access"
           }
@@ -559,6 +658,10 @@ export const PAGES: readonly Page[] = [
           "en": "Runs"
         },
         "parts": [
+          {
+            "part": "tool.programs",
+            "after": "agent.program-paths"
+          },
           {
             "part": "agent.programs",
             "after": "agent.program-paths"
@@ -591,6 +694,13 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
+          "agent.daily-remote"
+        ],
+        "zh": "每天接收多少成员请求",
+        "en": "daily requests from members"
+      },
+      {
+        "of": [
           "agent.minutes"
         ],
         "zh": "最长多久",
@@ -610,6 +720,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "程序在哪里",
         "en": "where programs are"
+      },
+      {
+        "of": [
+          "tool.programs"
+        ],
+        "zh": "其他程序",
+        "en": "other programs"
       }
     ]
   },
@@ -773,6 +890,13 @@ export const PAGES: readonly Page[] = [
     "what": [
       {
         "of": [
+          "property.maintenance"
+        ],
+        "zh": "整理笔记属性",
+        "en": "tidying note properties"
+      },
+      {
+        "of": [
           "system.",
           "store."
         ],
@@ -783,12 +907,19 @@ export const PAGES: readonly Page[] = [
         "of": ["telemetry."],
         "zh": "是否发送使用数据",
         "en": "whether usage data is sent"
-      }] : [])
+      }] : []),
+      {
+        "of": ["forge.maintenance"],
+        "zh": "GitHub 本机副本",
+        "en": "GitHub device copies"
+      }
     ],
     "parts": [
       "system.state",
       "system.build",
-      "store.state"
+      "store.state",
+      "property.maintenance",
+      "forge.maintenance"
     ],
     "tells": "system.state",
     "groups": [

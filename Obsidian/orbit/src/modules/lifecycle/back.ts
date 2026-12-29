@@ -3,7 +3,7 @@ import {
   archiveFolder, archiveOf, copied, copies, inArchive, moves, noteLinks, outcomes, receipt, restoreNote,
   type Confirmation,
 } from "../../contracts/lifecycle.ts";
-import { digest, files, type Eye, type Origin, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
+import { digest, files, type Context, type Stamp, type Eye, type Origin, type Rec, type Speaker, type Tx } from "../../kernel/index.ts";
 import { pathKey } from "./attachments.ts";
 import type { OutcomeEntry } from "./move.ts";
 import { approvedFiles } from "./members.ts";
@@ -12,6 +12,12 @@ import { changed, planAction, type PlannedRoot, type PlanDeps } from "./plan.ts"
 export interface BackDeps extends PlanDeps {
   readonly results: Map<string, OutcomeEntry>;
   readonly returnOrigins: Map<string, Origin>;
+}
+
+const contents = (evidence: string) => evidence.slice(0, evidence.lastIndexOf(":"));
+
+export function approvedReturn(context: Pick<Context, "device" | "me">, stamp: Stamp | null) {
+  return stamp?.device === context.device && stamp.by?.person === context.me;
 }
 
 export function confirmRestore(deps: BackDeps) {
@@ -40,7 +46,9 @@ export function confirmRestore(deps: BackDeps) {
       for (const [ticket, roots] of byTicket) {
         const move = tx.get(moves, ticket);
         if (!move) throw changed();
-        if (roots.some(root => !root.partialRestore && !root.alreadyBack)) {
+        if (move.$.made.old && (tx.by.person !== deps.context.me || move.action !== "archive" || !move.evidence ||
+          roots.some(root => contents(root.evidence) !== contents(move.evidence)))) throw changed();
+        if (!move.$.made.old && roots.some(root => !root.partialRestore && !root.alreadyBack)) {
           tx.delete(moves, ticket);
           continue;
         }
@@ -62,7 +70,10 @@ async function returnFiles(
   selection?: readonly string[],
 ): Promise<void> {
   const { context, results, proof } = deps;
-  if (row.$.made.device !== context.device || row.$.made.by?.person !== context.me || row.$.open.length) return;
+  if (row.$.open.length) return;
+  if (row.$.made.old) {
+    if (row.action !== "archive" || !selection?.length || !approvedReturn(context, context.wrote(outcomes, row.ticket, "returning"))) return;
+  } else if (!approvedReturn(context, row.$.made)) return;
   const ticket = row.ticket;
   const before = context.get(outcomes, ticket);
   const vault = context.use(files, caller);
@@ -77,28 +88,33 @@ async function returnFiles(
   const sources = pending.map(item => item.to).filter(path => /\.md$/i.test(path) && !!vault.get(path));
   const remembered = sources.length && links?.remember ? await links.remember(sources) : undefined;
   const moved: { from: string; to: string }[] = [];
+  const matchingProof = async (path: string, approved: string) => {
+    if (!vault.get(path)) return;
+    const found = await proof(vault, path);
+    if (contents(found) === contents(approved)) return found;
+  };
   for (const item of pending) {
     caller.signal.throwIfAborted();
     if (selection && !context.get(moves, ticket)) return;
     if (!item.evidence) continue;
-    const matches = async (path: string) => {
-      if (!vault.get(path)) return false;
-      const found = await proof(vault, path);
-      return found.slice(0, found.lastIndexOf(":")) === item.evidence!.slice(0, item.evidence!.lastIndexOf(":"));
-    };
-    if (vault.get(item.path)) {
-      if ((!item.to || !vault.get(item.to)) && await matches(item.path)) back.add(item.path);
-      continue;
+    try {
+      if (vault.get(item.path)) {
+        if ((!item.to || !vault.get(item.to)) && await matchingProof(item.path, item.evidence)) back.add(item.path);
+        continue;
+      }
+      if (row.action === "archive") {
+        const evidence = item.to && await matchingProof(item.to, item.evidence);
+        if (!evidence || !await vault.move(item.to, item.path, { links: "stay", evidence })) continue;
+        moved.push({ from: item.to, to: item.path });
+      } else {
+        const id = copiesByPath.get(item.path);
+        if (!id || !copyStore || await copyStore.restore(id, caller.signal, item.path) !== "back") continue;
+      }
+      if (await matchingProof(item.path, item.evidence)) back.add(item.path);
+    } catch (error) {
+      caller.signal.throwIfAborted();
+      if (error instanceof Error && error.name === "AbortError") throw error;
     }
-    if (row.action === "archive") {
-      if (!item.to || !await matches(item.to)) continue;
-      if (!await vault.move(item.to, item.path, { links: "stay", evidence: item.evidence })) continue;
-      moved.push({ from: item.to, to: item.path });
-    } else {
-      const id = copiesByPath.get(item.path);
-      if (!id || !copyStore || await copyStore.restore(id, caller.signal, item.path) !== "back") continue;
-    }
-    if (await matches(item.path)) back.add(item.path);
   }
   const notes = moved.map(item => item.to).filter(path => /\.md$/i.test(path));
   if (remembered !== undefined && moved.length && notes.length && links?.repair) {

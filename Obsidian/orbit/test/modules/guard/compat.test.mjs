@@ -79,8 +79,9 @@ test("G2: the sleeping reader reports each truncated legacy file; absent files a
   }
 });
 
-async function open(t, w, person, importer = false) {
+async function open(t, w, person, importer = false, files = []) {
   const dev = new Device(w, guard, person);
+  for (const [path, bytes] of files) if (!path.startsWith(".git/")) dev.disk.put(path, bytes.toString());
   dev.setup = () => ({ person, workspace: { kind: "team", name: "Studio" }, ...(importer && { environment: { role: "maintainer" } }) });
   const o = await dev.open();
   t.after(() => dev.close());
@@ -89,8 +90,8 @@ async function open(t, w, person, importer = false) {
     await w.finish(o.still());
     return out;
   };
-  async function take(kind, path) {
-    const input = { edition: "team", person: p => p, async *files() { yield { path, text: legacy.get(path) }; } };
+  async function take(kind, path, text = legacy.get(path)) {
+    const input = { edition: "team", person: p => p, async *files() { yield { path, text }; } };
     for await (const item of kind.read(input)) {
       assert.ok(item.record);
       return call(kind.writer.team, { key: item.key, record: item.record });
@@ -121,11 +122,18 @@ test("G1: all shared guard records reject member edits, but the signer pin belon
   }
 });
 
-test("Rule 3: no legacy list means no extra folder and no question", async t => {
-  const a = await open(t, new World(241), "alice");
-  assert.equal(privateFolder.normal, "");
-  assert.equal((await a.call(guardStatus, {})).setup, null);
+test("before takeover a dev.23 team has not confirmed a private folder", async t => {
+  const a = await open(t, new World(241), "alice", false, oldStore("team-dev23").files);
+  assert.equal(await privacy(a.dev), "unknown");
+  assert.equal((await a.call(guardStatus, {})).setup.role, "maintainer");
+});
+
+test("a proven dev.23 list with no additional folder confirms none", async t => {
+  const a = await open(t, new World(241), "alice", true);
+  assert.equal(await a.take(oldProtectedKind, protection, '{"schema":1}'), "taken");
+  assert.equal(a.o.me.get(protectedRules, "rule:team").privateFolder, "");
   assert.equal(await privacy(a.dev), "shared");
+  assert.equal((await a.call(guardStatus, {})).setup, null);
 });
 
 test("Rule 3: a readable custom folder is retained by the guard import, not left pending", async t => {

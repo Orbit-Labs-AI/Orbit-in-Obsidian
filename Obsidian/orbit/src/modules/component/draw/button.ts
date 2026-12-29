@@ -4,8 +4,6 @@ import { ActionRow, Button, h, Native, type Child, type From, type Life, type Wo
 export type OutcomeHandler = (says: string, undo?: (event: unknown) => Promise<unknown>) => void;
 
 const asPair = (text: string): Words => [text, text];
-let buttonSaysSeq = 0;
-
 export function wireActionDescribedBy(row: Element | null, prefix: string): void {
   if (!row) return;
   const btn = row.querySelector<HTMLElement>(".orbit-button");
@@ -56,7 +54,7 @@ export function drawButton(
         const doc = root.ownerDocument;
         root.className = "orbit orbit-block-says-slot";
         const p = doc.createElement("p");
-        p.id = `orbit-block-btn-says-${++buttonSaysSeq}`;
+        p.id = `orbit-block-btn-says-${crypto.randomUUID()}`;
         p.className = "orbit orbit-block-says";
         p.textContent = saysText;
         root.replaceChildren(p);

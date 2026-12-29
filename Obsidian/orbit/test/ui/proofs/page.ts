@@ -5,6 +5,25 @@ import type { Proof } from "../kit/prove.ts";
 declare const orbit: Bench;
 
 export const pages: readonly Proof[] = [
+  { name: "the main search starts focused, stays open on blur, and Escape only clears the query", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement: e, Page, state } = orbit, query = state("");
+      orbit.stand("search", () => e(Page, { title: ["搜索", "Search"], find: { label: ["搜索笔记", "Search notes"], value: query, stays: true } }), "width:900px;height:300px");
+    });
+    await screen.rest();
+    const look = () => screen.run(() => {
+      const field = document.querySelector<HTMLInputElement>(".orbit-page-find input")!;
+      return [document.activeElement === field, field.value, field.getBoundingClientRect().width];
+    });
+    assert.deepEqual(await look(), [true, "", 208]);
+    await screen.type("notes");
+    await screen.key("Escape");
+    await screen.key("Escape");
+    assert.deepEqual(await look(), [true, "", 208]);
+    await screen.run(() => (document.activeElement as HTMLElement).blur());
+    await screen.run(async () => { await Promise.all(document.querySelector(".orbit-page-field")!.getAnimations().map(one => one.finished)); });
+    assert.deepEqual(await look(), [false, "", 208]);
+  } },
   { name: "a heading that is cut is a stop for the keys and says its whole name there; one that has room is none", async run({ screen }) {
     const name = "一个很长的名称".repeat(5), at = () => screen.run(() => [document.activeElement!.tagName, ...[...document.querySelectorAll(".orbit-layer")].map(one => one.textContent)]);
     await screen.run((name: string) => {
@@ -79,5 +98,56 @@ export const pages: readonly Proof[] = [
       (window as unknown as { nav: HTMLElement }).nav.remove();
       document.body.style.removeProperty("--view-bottom-spacing");
     });
+  } },
+  { name: "in a narrow place the search keeps its words through closing and opening again, Escape empties it before it closes, and what stands beside it stays where it was", async run({ screen }) {
+    await screen.run(() => {
+      const { createElement: e, Page, state } = orbit, query = state("");
+      orbit.stand("search", () => e(Page, {
+        title: ["看板", "Board"],
+        find: { label: ["搜索笔记", "Search notes"], value: query },
+        tools: [{ id: "filter", label: ["筛选", "Filter"], icon: "filter", onPress: () => {} }],
+        act: { label: ["新建", "New"], icon: "plus", onPress: () => {} },
+      }), "width:900px;height:300px");
+    });
+    await screen.rest();
+    const fold = await screen.run(() => {
+      const place = document.querySelector<HTMLElement>("#search")!, top = place.querySelector<HTMLElement>(".orbit-page-top")!;
+      for (let width = 900; width > 300; width -= 12) {
+        place.style.inlineSize = `${width}px`;
+        document.fonts.dispatchEvent(new Event("loadingdone"));
+        const step = Number(top.dataset.fold);
+        if (step >= 1 && step <= 4) return step;
+      }
+      return 0;
+    });
+    assert.ok(fold >= 1 && fold <= 4, `the search stands as a magnifier at some width, not at fold ${fold}`);
+    const state = () => screen.run(() => {
+      const top = document.querySelector<HTMLElement>(".orbit-page-top")!, input = top.querySelector<HTMLInputElement>(".orbit-page-find input")!, chip = top.querySelector<HTMLElement>(".orbit-page-searched .orbit-filter-chip-words");
+      return {
+        open: top.hasAttribute("data-finding"), field: input.getClientRects().length > 0, here: document.activeElement === input, says: input.value,
+        chip: chip?.getClientRects().length ? chip.textContent : null, back: document.activeElement?.matches(".orbit-page-seek button") ?? false,
+      };
+    });
+    const beside = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-actions > :not(.orbit-page-find)")].map(one => Math.round(one.getBoundingClientRect().left)));
+    const places = await beside();
+    const holds = async (now: Awaited<ReturnType<typeof state>>, why: string) => assert.deepEqual([await state(), await beside()], [now, places], why);
+    const shut = { open: false, field: false, here: false, chip: null }, wide = { open: true, field: true, here: true, chip: null, back: false };
+    await holds({ ...shut, says: "", back: false }, "at rest the search is its magnifier");
+    await screen.click(await screen.at(".orbit-page-seek button"));
+    await screen.rest();
+    await holds({ ...wide, says: "" }, "the magnifier opens the search over the line");
+    await screen.type("ship");
+    await holds({ ...wide, says: "ship" }, "the words stand in the open search");
+    await screen.click(await screen.at(".orbit-page-find > button"));
+    await screen.rest();
+    await holds({ ...shut, says: "ship", chip: "ship", back: true }, "closing keeps the words, which the chip shows");
+    await screen.click(await screen.at(".orbit-page-seek button"));
+    await screen.rest();
+    await holds({ ...wide, says: "ship" }, "opening again finds the words still there");
+    await screen.key("Escape");
+    await holds({ ...wide, says: "" }, "Escape empties the search and leaves it open");
+    await screen.key("Escape");
+    await screen.rest();
+    await holds({ ...shut, says: "", back: true }, "a second Escape closes it and gives the magnifier back");
   } },
 ];

@@ -1,13 +1,16 @@
+import { logFolder, orbitFolder } from "../../shared/orbit-root.ts";
 import {
   ambiguousPart, decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
   rollback, setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
 } from "../../contracts/guard.ts";
+import { goingRule, type Going } from "../../contracts/access.ts";
 import { approvedBuilds, installPreflightHost, protectedRules } from "../../contracts/guard-team.ts";
 import { excludedFolders } from "../../contracts/document.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
 import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
 import { createMaintainersPart } from "./maintainers.ts";
 import { createSignerPart } from "./signers.ts";
+import { teamUi } from "./team-ui.ts";
 import { privateSorting } from "./private-sort.ts";
 import { teamProtection } from "./team-wire.ts";
 import { GUARD_PROTECTED_KEY, guardOldKindGifts, guardOldTakeHandlers } from "./old.ts";
@@ -33,15 +36,15 @@ interface Review {
   decided: Decision | null; applied?: boolean;
 }
 
-const log = /^Orbit\/log\//i;
+const log = logFolder.toLowerCase();
 const legacy = /^(?:Agent\/)?Collaboration\//i;
 
 async function preserved(context: Context, { removed, kept }: LogPieces, signal: AbortSignal) {
   const covered = new Set<string>(), acts = new Set<string>();
   for (const files of [kept, removed]) for (const [path, raw] of files) {
     signal.throwIfAborted();
-    if (!path.startsWith("Orbit/log/") || files === kept && removed.has(path)) continue;
-    const content = await context.inspectLog(path.slice(6), raw);
+    if (!path.startsWith(logFolder) || files === kept && removed.has(path)) continue;
+    const content = await context.inspectLog(path.slice(orbitFolder.length), raw);
     if (content.warning || !content.acts.length) continue;
     const device = path.split("/")[2]!;
     const keys = content.acts.map(act => device + ":" + JSON.stringify(act));
@@ -54,11 +57,13 @@ async function preserved(context: Context, { removed, kept }: LogPieces, signal:
 function policy(context: Context) {
   const team = context.workspace.kind === "team", folders = new Set<string>(), excluded = new Set<string>();
   const base = context.get(settings, "guard");
-  const prot = team ? context.get(protectedRules, GUARD_PROTECTED_KEY) : undefined;
+  const choice = base?.values[privateFolder.id];
+  const prot = team && choice == null ? context.get(protectedRules, GUARD_PROTECTED_KEY) : undefined;
   const normalize = (path: string) => path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
   if (context.get(settings, "document")?.values[excludedFolders.id] == null)
     for (const folder of excludedFolders.normal) excluded.add(normalize(folder));
-  let known = true, limit: number = deletionLimit.normal;
+  let known = !team || choice != null || (prot?.privateFolder != null && prot.unproven === false);
+  let limit: number = deletionLimit.normal;
   function add(key: string, value: unknown) {
     if (value == null) return;
     if (key === excludedFolders.id && Array.isArray(value)) {
@@ -70,22 +75,29 @@ function policy(context: Context) {
       else if (name) folders.add(name.normalize("NFC").toLowerCase());
     } else if (key === deletionLimit.id) limit = Math.min(limit, typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0);
   }
-  if (prot && base?.values[privateFolder.id] == null) {
-    if (prot.unproven) known = false;
+  if (prot) {
     add(privateFolder.id, prot.privateFolder);
     for (const rival of prot.$.open) {
-      if (rival.is === "other-value" && rival.field === "privateFolder") add(privateFolder.id, rival.value);
+      if (rival.is !== "other-value" || rival.field === "unproven") known = false;
+      else if (rival.field === "privateFolder") {
+        known = false;
+        add(privateFolder.id, rival.value);
+      }
     }
   }
   for (const module of ["guard", "document", "lifecycle"]) {
     const me = personSettings(module, !team, context.me);
     const solo = team && context.keptSoloSettings && context.get(settings, module + "@me");
-    for (const row of [context.get(settings, module), solo, me && context.get(settings, me), context.get(deviceSettings, module)]) {
+    const shared = module === "guard" ? base : context.get(settings, module);
+    for (const row of [shared, solo, me && context.get(settings, me), context.get(deviceSettings, module)]) {
       if (!row) continue;
       for (const [key, value] of Object.entries(row.values)) add(key, value);
       for (const rival of row.$.open) {
-        if (rival.is === "other-value") add(rival.field.slice("values/".length), rival.value);
-        else if (module === "guard") known = false;
+        if (rival.is === "other-value") {
+          const key = rival.field.slice("values/".length);
+          if (team && row === base && key === privateFolder.id) known = false;
+          add(key, rival.value);
+        } else if (module === "guard") known = false;
       }
     }
   }
@@ -130,7 +142,7 @@ class Moves {
     const pendingMoves: string[] = [], missing = new Map<string, Loss>();
     for (const file of this.#gone) {
       const { path, version } = file;
-      const name = path.replaceAll("\\", "/"), piece = log.test(name);
+      const name = path.replaceAll("\\", "/"), piece = name.toLowerCase().startsWith(log);
       const record = piece || legacy.test(name) && !/\.tmp$/i.test(name);
       if (record && version && (piece ? covered?.has(name) : file.byOrbit)) continue;
       const prior = reverse?.applied && reverse.decided === "restore" && reverse.files.get(path);
@@ -164,7 +176,6 @@ export default implement(guardModule, (context, caller) => {
   const signing = createSignerPart(context, () => maintainersPart.maintainers);
   const maintainersPart = createMaintainersPart(context, caller);
   const sorting = privateSorting(context, maintainersPart.maintainers, signing.remember);
-  const team = teamProtection(context, maintainersPart, signing.remember, sorting.status);
   const reviews = new Map<Direction, Review>(), recent = { going: new Map<string, number>(), coming: new Map<string, number>() };
   const lists = new Map<Direction, { index: Map<string, HeldFile>; rows: HeldFile[]; counts: Map<GuardReason, number> }>();
   let teamStamp = context.newest(settings), localStamp = context.newest(deviceSettings), protStamp = context.newest(protectedRules), rules = policy(context);
@@ -179,11 +190,23 @@ export default implement(guardModule, (context, caller) => {
     }
     return rules;
   };
+  const team = teamProtection(context, maintainersPart, signing.remember, sorting.status, () => current().additional);
   const changed = () => {
     generation++;
     reviews.clear();
     context.emit(policyChanged, null);
   };
+  let going: Going | undefined, expectsAccess = false, stopAccess = () => {};
+  context.modules(parts => { expectsAccess = parts.some(part => part.of.id === "access"); })();
+  context.defer(context.items(goingRule, items => {
+    const access = items.find(item => item.module === "access")?.code;
+    if (going === access) return;
+    stopAccess();
+    going = access;
+    stopAccess = going?.watch(changed) ?? (() => {});
+    changed();
+  }));
+  context.defer(() => stopAccess());
   const refresh = () => {
     const updated = current();
     if (JSON.stringify(updated) === JSON.stringify(announced)) return;
@@ -285,7 +308,6 @@ export default implement(guardModule, (context, caller) => {
         reason = check ?? reason;
       }
       if (reason) hold(file.path, reason);
-      moves.consider(file, direction, held.get(file.path));
     }
     if (pending.length && batch) {
       signal.throwIfAborted();
@@ -293,13 +315,17 @@ export default implement(guardModule, (context, caller) => {
       for (const file of pending) {
         const reason = heldBack.get(file.path) ?? checkPrivacy(file, direction, privacy);
         if (reason) hold(file.path, reason);
-        moves.consider(file, direction, reason);
       }
     }
     signal.throwIfAborted();
     context.signal.throwIfAborted();
+    if (direction === "going" && expectsAccess) {
+      const shared = files.filter(file => !held.has(file.path));
+      for (const { path } of going ? await going.send(shared, signal) : shared) hold(path, "rights");
+    }
+    for (const file of files) moves.consider(file, direction, held.get(file.path));
     if (last !== lists.get(direction) || old !== reviews.get(direction) || before !== generation)
-      throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已变化，请重新检查。" });
+      throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已修改，请重新检查。" });
 
     if (scope === "history") return held;
     const losses = moves.matchMoves(covered, reverse, rules.limit, hold);
@@ -311,13 +337,16 @@ export default implement(guardModule, (context, caller) => {
 
   return {
     gives: {
+      ...teamUi,
       "guard.roster": maintainersPart.maintainers,
-      "guard.maintainers": (change, by) => checkMaintainerRecord(change, by, maintainersPart.maintainers.administrator()),
+      "guard.maintainers": (change, by) => checkMaintainerRecord(change, by, maintainersPart.snapshot()),
+      "guard.places": team.place,
       "guard.protected": checkTeamRule,
       "guard.signers": checkTeamRule,
       "guard.approved-builds": checkTeamRule,
       ...guardOldKindGifts,
       "guard.check": {
+      get audit() { return going?.audit; },
       get generation() { return generation; }, get limit() { return rules.limit; }, privacy,
       excluded(path) {
         const clean = path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
@@ -363,7 +392,7 @@ export default implement(guardModule, (context, caller) => {
           counts: [...counts].map(([why, count]) => ({ why, count })),
           limit: rules.limit, setup: rules.team && rules.folder === null ? setupFolder : null,
           held: eye.by.agent ? [] : [...lists.values()].flatMap(list => list.rows.slice(offset, offset + 100)),
-          git: { zh: "Git 同步和备份收发前都会检查私有文件和删除。", en: "Git sync and backup check private files and deletions in both directions." },
+          git: { zh: "Git 同步和备份收发前都会检查私密文件和删除。", en: "Git sync and backup check private files and deletions in both directions." },
           obsidianSync: { zh: "Orbit 无法拦截 Obsidian Sync 的传输或删除。请在 Obsidian Sync 中排除私有文件夹。", en: "Orbit cannot stop Obsidian Sync from sending files or deletions. Exclude private folders in Obsidian Sync." },
           none: { zh: "未启用同步时，不会传输文件。", en: "Without sync, no files are transferred." },
           waiting: eye.by.agent ? [] : [...reviews.values()].map(({ batch, direction, since, order, why, decided, earlier }) => ({

@@ -11,6 +11,7 @@ export interface LinkFileLike {
 }
 
 export interface LinksAppLike {
+  readonly fileManager: { generateMarkdownLink(file: LinkFileLike, from: string): string };
   readonly vault: {
     getFiles(): readonly LinkFileLike[];
     getAbstractFileByPath(path: string): { readonly path: string; readonly extension?: string } | null;
@@ -769,6 +770,11 @@ export function createObsidianLinks(options: {
     },
     write(path, from) {
       return disposed || signal.aborted ? path : options.linkText?.(path, from) ?? path;
+    },
+    markdown(path, from) {
+      if (disposed || signal.aborted) return null;
+      const file = app.vault.getAbstractFileByPath?.(normalizeVaultPath(path));
+      return file && isFileLike(file) ? app.fileManager.generateMarkdownLink(file, normalizeVaultPath(from)) : null;
     },
     watch(changed: () => void): Stop {
       if (!ensureStarted()) return () => {};

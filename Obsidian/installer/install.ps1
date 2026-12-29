@@ -3,7 +3,7 @@ param(
   [string]$Vault = '',
   [string]$Version = 'latest',
   [switch]$Pre,
-  [string]$Edition = 'team',
+  [string]$Edition = 'orbit',
   [switch]$WithNetwork,
   [string]$Offline = '',
   [switch]$DryRun,
@@ -18,6 +18,14 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $Editions = [ordered]@{
+  orbit = [ordered]@{
+    Repo = 'Orbit-Labs-AI/Orbit-in-Obsidian'
+    Product = 'Orbit in Obsidian'
+    TagPrefix = 'orbit-v'
+    Plugins = @('orbit')
+    Refuses = @('orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync', 'orbit-projects', 'orbit-tweet-card', 'orbit-split-explorer', 'orbit-diagrams', 'orbit-personal', 'orbit-pdf', 'orbit-collab')
+    Other = ''
+  }
   team = [ordered]@{
     Repo = 'Orbit-Labs-AI/Orbit-in-Obsidian'
     Product = 'Orbit in Obsidian Team'
@@ -37,16 +45,9 @@ $Editions = [ordered]@{
     Other = 'team'
     RefusesEnabled = @('orbit')
   }
-  orbit = [ordered]@{
-    Repo = 'Orbit-Labs-AI/Orbit-in-Obsidian'
-    Product = 'Orbit in Obsidian'
-    TagPrefix = 'orbit-v'
-    Plugins = @('orbit')
-    Refuses = @('orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync', 'orbit-projects', 'orbit-tweet-card', 'orbit-split-explorer', 'orbit-diagrams', 'orbit-personal', 'orbit-pdf')
-    Other = ''
-  }
 }
 $PinnedRelease = ''
+$Bundled = $false
 $BuildFiles = @('main.js', 'manifest.json', 'styles.css')
 $Checksums = 'SHA256SUMS'
 $ApiDefault = 'https://api.github.com'
@@ -228,7 +229,7 @@ function Team-Reason([string]$v) {
 function Assert-OrbitNoEnabledLegacy([string[]]$enabled) {
   foreach ($id in $enabled) {
     if ($Refuses -ccontains $id -or $id.StartsWith('orbit-collab-')) {
-      Stop-Install "This vault has legacy Orbit plugin $id enabled: this version is for a new vault and the old plugins keep working. Nothing was changed."
+      Stop-Install "This vault has legacy Orbit plugin $id enabled: use a new vault or disable all legacy Orbit plugins in your test vault, quit Obsidian and retry. Nothing was changed."
     }
   }
 }
@@ -535,6 +536,39 @@ function Wait-Obsidian($t) {
   }
 }
 
+function Assert-Release([string]$Archive, [string]$File, $Manifest) {
+  $descriptor = P $sourceDir 'release.json'
+  if (-not $Offline) {
+    if (-not $assets.ContainsKey('release.json')) { Stop-U "Release $tag has no release.json." 4 }
+    if (-not (Fetch (& $assetUrl 'release.json') $descriptor 'application/octet-stream')) { Stop-U 'Cannot download release.json.' 4 }
+  }
+  if (-not (Has $descriptor Leaf)) { Stop-U 'Missing release.json. Extract the complete installer ZIP and retry.' 5 }
+  Assert-Path $descriptor $false
+  if ((Get-FileHash -Algorithm SHA256 -LiteralPath $descriptor).Hash -ne $sums['release.json']) { Stop-U "release.json does not match $Checksums." 5 }
+  try {
+    $d = Read-Json $descriptor
+    $v = $Manifest.version
+    if (($d.schema -isnot [int] -and $d.schema -isnot [long]) -or $d.schema -ne 1 -or $d.tag -cne "orbit-v$v" -or
+        $d.prerelease -isnot [bool] -or $d.prerelease -ne $v.Contains('-') -or $d.archive -cne $Archive -or $Archive -cne "orbit-$v.zip" -or
+        @($d.pluginFiles.PSObject.Properties).Count -ne $BuildFiles.Count) { throw 'Invalid release metadata.' }
+    foreach ($key in @('id','name','version','minAppVersion')) {
+      if (-not $Manifest.$key -or $d.$key -cne $Manifest.$key) { throw "Invalid $key." }
+    }
+    foreach ($name in @($Archive) + $BuildFiles) {
+      if ($name -ceq $Archive) {
+        $record = $d.assets.$name; $path = $File; $hash = $sums[$Archive]
+      } else {
+        $record = $d.pluginFiles.$name; $path = P $stage 'orbit' $name
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant()
+      }
+      if (@($record.PSObject.Properties).Count -ne 2 -or ($record.size -isnot [int] -and $record.size -isnot [long]) -or
+          $record.size -ne (Get-Item -LiteralPath $path -Force).Length -or $record.sha256 -cne $hash) { throw "Invalid digest for $name." }
+    }
+  } catch {
+    Stop-U "release.json does not match this build. Extract the complete installer ZIP and retry." 5
+  }
+}
+
 function Expand-Plugin([string]$arc, [string]$id, [string]$st) {
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   $ok = @("$id/", "$id/main.js", "$id/manifest.json", "$id/styles.css"); $leaf = Split-Path -Leaf $arc
@@ -562,23 +596,31 @@ $configDir = ''
 $enabledFile = ''
 
 try {
+  if ($Bundled) {
+    if ($Edition -cne 'orbit' -or $Pre -or $PSBoundParameters.ContainsKey('Version')) { Stop-U "This offline installer installs only $PinnedRelease." }
+    if (-not $Offline) { $Offline = $PSScriptRoot }
+  }
   if (-not $Editions.Contains($Edition)) { Stop-Install ("Unknown edition $Edition (known: " + (($Editions.Keys) -join ', ') + ').') }
   $info = $Editions[$Edition]
   $Repo = $info.Repo
   $Product = $info.Product
   $TagPrefix = $info.TagPrefix
-  $personalHint = if ($Edition -eq 'personal') { ' For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead.' } elseif ($Edition -eq 'orbit') { ' For a legacy single-archive release without per-plugin SHA256SUMS, unpack it manually or use a verified release with SHA256SUMS.' } else { '' }
+  $personalHint = if ($Edition -eq 'personal') { ' For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead.' } elseif ($Edition -eq 'orbit') { ' Use the Orbit package with SHA256SUMS, not a legacy single-archive release.' } else { '' }
   $Plugins = if (-not $WithNetwork -and $info.Contains('DefaultPlugins')) { $info.DefaultPlugins } else { $info.Plugins }
   $Refuses = @($info.Refuses)
   $RefusesEnabled = if ($info.Contains('RefusesEnabled')) { @($info.RefusesEnabled) } else { @() }
   $OtherEdition = $info.Other
   $OtherProduct = if ($OtherEdition) { $Editions[$OtherEdition].Product } else { '' }
   if (-not $Pre -and -not $PSBoundParameters.ContainsKey('Version') -and $PinnedRelease.StartsWith($TagPrefix)) { $Version = $PinnedRelease.Substring($TagPrefix.Length) }
-  if ($Version -ne 'latest' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Stop-Install 'The version must look like 0.1.0 or 0.1.0-dev.18, or be latest.' }
+  if ($Version -ne 'latest' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Stop-Install 'The version must look like 0.1.0 or 0.1.0-dev.24, or be latest.' }
   if (-not $ApiBase.StartsWith('https://') -or -not $WebBase.StartsWith('https://')) { Stop-Install 'Only HTTPS addresses are allowed.' }
   if ($ApiBase -ne $ApiDefault -or $WebBase -ne $WebDefault) { Say "Orbit installer: using the release addresses $ApiBase and $WebBase (ORBIT_INSTALL_API, ORBIT_INSTALL_WEB)." }
   if (-not $Offline -and -not $Uninstall -and -not (Get-Command curl.exe -ErrorAction SilentlyContinue)) { Stop-Install 'curl.exe is required (it comes with Windows 10 1803 and later).' }
 
+  if ($Edition -eq 'orbit' -and -not $Uninstall) {
+    Say 'Orbit in Obsidian is one plugin with PDF export. Team spaces require Git.'
+    Say 'Use a new, empty test vault for development builds. The installer leaves Orbit/ and Orbit-Ob/ untouched.'
+  }
   $target = Select-Vault
   $vaultPath = $target.Path
   $configDir = P $vaultPath '.obsidian'
@@ -589,18 +631,15 @@ try {
   Assert-Vault
   if ($teamReason) {
     if ($Uninstall) {
-      Stop-U (
-        "This is a team vault ($teamReason): Orbit Sync shares its plugins with the whole team, " +
-        "so the installer removes nothing here; a maintainer changes the team's plugins for everyone."
-      )
+      Stop-U "This is a team vault ($teamReason): the installer removes nothing here. Ask a maintainer to manage the team's plugins."
     }
     if (-not $TeamVault) {
       Stop-Install (
-        "This is a team vault ($teamReason): Orbit Sync brings the team's plugins and keeps every device on the team's build. " +
-        "Nothing was changed. A maintainer who means to replace the team's builds here passes -TeamVault."
+        "This is a team vault ($teamReason): changing plugins here may affect other members. " +
+        "Nothing was changed. A maintainer can pass -TeamVault to proceed."
       )
     }
-    Say "Orbit installer: team vault ($teamReason): installing because of -TeamVault; Orbit Sync will share these builds and the plugin list with the team."
+    Say "Orbit installer: team vault ($teamReason): installing because of -TeamVault. Check the plugin versions on every device."
   }
   $work = P ([System.IO.Path]::GetTempPath()) ('orbit-install-' + [guid]::NewGuid().ToString('N')); Mkdir $work; $backup = P $work 'backup'
 
@@ -624,6 +663,7 @@ try {
     if ($Offline) {
       if (-not (Has $Offline Container)) { Stop-Install "The offline folder $Offline does not exist." }
       $sourceDir = Real-Dir $Offline
+      Assert-Path (P $sourceDir $Checksums) $false
       if (-not (Has (P $sourceDir $Checksums) Leaf)) { Stop-U "$sourceDir has no $Checksums file.$personalHint" }
       $tag = 'offline'
     } else {
@@ -665,8 +705,12 @@ try {
     if (-not $Offline -and -not (Fetch (& $assetUrl $Checksums) (P $sourceDir $Checksums) 'application/octet-stream')) { Stop-U "Cannot download $Checksums." 4 }
     $sums = @{}
     foreach ($line in [System.IO.File]::ReadAllLines((P $sourceDir $Checksums), $Utf8)) {
-      $m = [regex]::Match($line, '^([0-9a-f]{64}) [ *]([0-9A-Za-z.+_-]+\.zip)$')
-      if ($m.Success) { $sums[$m.Groups[2].Value] = $m.Groups[1].Value }
+      $m = [regex]::Match($line, '^([0-9a-f]{64}) [ *]([0-9A-Za-z.+_-]+\.zip|release\.json)$')
+      if ($m.Success) {
+        $entry = $m.Groups[2].Value
+        if ($sums.ContainsKey($entry)) { Stop-U "$Checksums names $entry more than once." 5 }
+        $sums[$entry] = $m.Groups[1].Value
+      }
     }
     $stage = P $work 'stage'; Mkdir $stage; $plan = @()
     foreach ($id in $Plugins) {
@@ -679,19 +723,24 @@ try {
         if (-not (Fetch (& $assetUrl $arc) $file 'application/octet-stream')) { Stop-U "Cannot download $arc." 4 }
       }
       if (-not (Has $file Leaf)) { Stop-U "$arc is missing." 5 }
+      Assert-Path $file $false
       $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
       if ($actual -ne $sums[$arc]) { Stop-U "$arc does not match its SHA-256 in $Checksums (expected $($sums[$arc]), got $actual)." 5 }
       Expand-Plugin $file $id $stage
       foreach ($n in $BuildFiles) { if (-not (Has (P $stage $id $n) Leaf)) { Stop-U "$arc lacks $n." 5 } }
       $man = Read-Json (P $stage $id 'manifest.json')
-      if ([string]$man.id -ne $id) { Stop-U "$arc carries the manifest of $($man.id), not $id." 5 }
+      if ([string]$man.id -cne $id) { Stop-U "$arc carries the manifest of $($man.id), not $id." 5 }
       $pv = [string]$man.version
       if ($Edition -eq 'orbit') {
         if ($pv -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Stop-U "$arc carries an invalid manifest version ($pv)." 5 }
         $expectedVer = ''
-        if ($tag.StartsWith($TagPrefix)) { $expectedVer = $tag.Substring($TagPrefix.Length) }
+        if ($Version -ne 'latest') { $expectedVer = $Version }
+        elseif ($tag.StartsWith($TagPrefix)) { $expectedVer = $tag.Substring($TagPrefix.Length) }
         elseif ($arc.StartsWith("$id-") -and $arc.EndsWith('.zip')) { $expectedVer = $arc.Substring($id.Length + 1, $arc.Length - $id.Length - 5) }
-        if ($expectedVer -and $pv -ne $expectedVer) { Stop-U "$arc carries manifest version $pv, expected $expectedVer." 5 }
+        if ($expectedVer -and $pv -cne $expectedVer) { Stop-U "$arc carries manifest version $pv, expected $expectedVer." 5 }
+        if ($Bundled -or -not $Offline -or $arc -cne 'orbit.zip' -or $sums.ContainsKey('release.json') -or (Has (P $sourceDir 'release.json'))) {
+          Assert-Release $arc $file $man
+        }
       }
       $plan += [pscustomobject]@{ Id = $id; Version = $pv }
     }
@@ -718,8 +767,8 @@ try {
     if ($DryRun) { Say 'Dry run: every archive was verified; nothing was changed.' }
     else {
       $addedCount = Invoke-Changes
-      Say "Installed $($plan.Count) plugins of $Product; $addedCount newly enabled. Settings already in the vault were kept."
-      Say "Next: open the vault in Obsidian and, if it asks, trust the vault's plugins. The $Product guide then opens and takes you through the first steps."
+      Say "Installed $Product. Plugins: $($plan.Count) total, $addedCount newly enabled. Existing settings were kept."
+      Say "Next: open the vault in Obsidian and, if it asks, trust the vault's plugins."
     }
   }
 } catch [InstallStop] {

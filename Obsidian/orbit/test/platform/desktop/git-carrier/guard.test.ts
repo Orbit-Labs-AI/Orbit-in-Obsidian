@@ -16,6 +16,22 @@ const asked = (answer: (file: Moving, way: "going" | "coming") => GuardReason | 
   return { seen, guard: { ...simpleGuard, going: say("going"), coming: say("coming") } satisfies Guard };
 };
 
+test("a commit without a GitHub noreply address is audited without exposing its email", { tags: ["access.crossings"] }, async t => {
+  const { add } = await shared(t);
+  const seen: [string | null, string][] = [];
+  const ann = await add("Ann"), ben = await add("Ben", { guard: { ...simpleGuard, async audit({ person, files }) {
+    for (const file of files) seen.push([person, file.path]);
+  } } });
+  await ann.now();
+  await ben.now();
+  seen.length = 0;
+  await ann.write("Plan.md", "Updated\n");
+  await ann.now();
+  await ben.now();
+  assert.equal(await ben.read("Plan.md"), "Updated\n");
+  assert.deepEqual(seen, [[null, "Plan.md"]]);
+});
+
 test("more than 100 deletions wait on both sides, and everything else goes on", { tags: ["sync.skipped-files"] }, async t => {
   const { add, there } = await shared(t, pages);
   const ann = await add("Ann");
@@ -71,23 +87,23 @@ test("an older changed file and a restored deletion go to one review; additions 
 });
 
 test("the guard is asked in every round, and sees what Orbit itself removed and which version goes", async t => {
-  const { add, open, there } = await shared(t, { "Orbit/log/a/1.jsonl": "act\n", "Plan.md": "one\n", ".gitignore": "*.tmp\n" });
+  const { add, open, there } = await shared(t, { "Orbit-Ob/log/a/1.jsonl": "act\n", "Plan.md": "one\n", ".gitignore": "*.tmp\n" });
   const { seen, guard } = asked(({ path }) => path.startsWith("Later") ? "unknown" : undefined);
   const ann = await add("Ann", { guard });
   await ann.now();
   assert.ok(seen.going.length && seen.coming.length);
-  await ann.remove("Orbit/log/a/1.jsonl");
-  ann.carrier.touched("Orbit/log/a/1.jsonl", { byOrbit: true });
+  await ann.remove("Orbit-Ob/log/a/1.jsonl");
+  ann.carrier.touched("Orbit-Ob/log/a/1.jsonl", { byOrbit: true });
   await ann.stop();
   await ann.remove("Plan.md");
   await ann.write("Later.tmp", "x\n");
   const from = seen.going.length, again = await open("Ann", { guard });
   await again.now();
   const [first] = seen.going.slice(from) as [Moving[]];
-  assert.deepEqual(first.map(({ version, ...file }) => [file, version?.length]), [
-    [{ path: "Later.tmp", gone: false, ignored: true, tracked: false, created: true }, 40],
-    [{ path: "Orbit/log/a/1.jsonl", gone: true, ignored: false, tracked: true, byOrbit: true }, 40],
-    [{ path: "Plan.md", gone: true, ignored: false, tracked: true }, 40],
+  assert.deepEqual(first.map(({ version, previous, before, ...file }) => [file, version?.length, previous?.length, typeof before]), [
+    [{ path: "Later.tmp", gone: false, ignored: true, tracked: false, created: true }, 40, undefined, "undefined"],
+    [{ path: "Orbit-Ob/log/a/1.jsonl", gone: true, ignored: false, tracked: true, byOrbit: true, topLevelChange: true }, 40, 40, "undefined"],
+    [{ path: "Plan.md", gone: true, ignored: false, tracked: true }, 40, 40, "function"],
   ]);
   assert.deepEqual([await there("Plan.md"), await there("Later.tmp")], [null, null]);
   assert.deepEqual(again.carrier.place("Later.tmp"), { at: "held-back", why: "unknown" });
@@ -129,7 +145,7 @@ test("a changed policy revokes a frozen batch before the push and supplies live 
 });
 
 test("a script can remove a file first published by this copy; log losses still need approval", { tags: ["sync.skipped-files"] }, async t => {
-  const s = await shared(t), record = "Orbit/log/a/later.jsonl";
+  const s = await shared(t), record = "Orbit-Ob/log/a/later.jsonl";
   const { seen, guard } = asked(({ path, gone }) => path === record && gone ? "unexpected" : undefined);
   const a = await s.add("A", { guard });
   await a.now();
@@ -147,8 +163,8 @@ test("a script can remove a file first published by this copy; log losses still 
 });
 
 test("a lost log piece is judged against the exact surviving records of its device", { tags: ["sync.skipped-files"] }, async t => {
-  const lost = "Orbit/log/d/loose.jsonl", kept = "Orbit/log/d/joined.jsonl";
-  const s = await shared(t, { [lost]: "one\n", [kept]: "one\ntwo\n", "Orbit/log/other/joined.jsonl": "three\n" });
+  const lost = "Orbit-Ob/log/d/loose.jsonl", kept = "Orbit-Ob/log/d/joined.jsonl";
+  const s = await shared(t, { [lost]: "one\n", [kept]: "one\ntwo\n", "Orbit-Ob/log/other/joined.jsonl": "three\n" });
   const seen: string[] = [];
   const check = (where: string): Guard["going"] => async (files, signal, logs) => {
     if (files.some(file => file.gone && file.path === lost)) {
@@ -203,19 +219,19 @@ test("a private folder stays here even if the guard says nothing about it", asyn
   const { add, there } = await shared(t);
   const ann = await add("Ann", { guard: asked(() => undefined).guard });
   await ann.now();
-  for (const path of ["Orbit/private/a.json", "Work/私有/b.md"]) await ann.write(path, "secret\n");
+  for (const path of ["Orbit-Ob/private/a.json", "Work/私有/b.md"]) await ann.write(path, "secret\n");
   await ann.now();
-  assert.deepEqual([await there("Orbit/private/a.json"), await there("Work/私有/b.md")], [null, null]);
-  assert.deepEqual(ann.carrier.place("Orbit/private/a.json"), { at: "held-back", why: "private" });
+  assert.deepEqual([await there("Orbit-Ob/private/a.json"), await there("Work/私有/b.md")], [null, null]);
+  assert.deepEqual(ann.carrier.place("Orbit-Ob/private/a.json"), { at: "held-back", why: "private" });
 });
 
 test("a fetched log must land and be read before anything leaves on older rules", { tags: ["sync.exact-commit"] }, async t => {
-  const s = await shared(t), log = "Orbit/log/team/policy.jsonl", secret = "Restricted/salary.txt";
+  const s = await shared(t), record = "log/team/policy.jsonl", log = "Orbit-Ob/" + record, secret = "Restricted/salary.txt";
   let busy = true, received = false, attempts = 0;
   const guard: Guard = { ...simpleGuard, privacy: path => received && path === secret ? "private" : "shared" };
   const a = await s.add("A", { guard, waits: path => busy && path === log ? "busy" : null }), b = await s.add("B");
   const readLog = async (paths: readonly string[]) => {
-    if (!paths.includes(log.slice(6)) || await a.read(log) !== "restrict") return;
+    if (!paths.includes(record) || await a.read(log) !== "restrict") return;
     if (++attempts === 1) throw new Error("store not ready");
     received = true;
   };
@@ -356,6 +372,24 @@ test("a guard re-entering configure cannot restart before the previous loop has 
   await a.carrier.configure({ ...choice, interval: 60 });
   assert.notEqual(a.carrier.state.phase, "not-set-up");
   wired = false;
+  await a.now();
+  assert.equal(a.carrier.state.phase, "settled");
+});
+
+test("switching Git sync on or swapping guards does not overflow when ignoresChanged calls use again", { tags: ["sync.skipped-files"] }, async t => {
+  const s = await shared(t, { "Plan.md": "plan" }), a = await s.add("A");
+  await a.now();
+  a.carrier.use(false, null);
+  let calls = 0;
+  let active: Guard = simpleGuard;
+  const first: Guard = { ...simpleGuard, ignoresChanged(read) { if (read) { calls++; a.carrier.use(true, active); } } };
+  const second: Guard = { ...simpleGuard, ignoresChanged(read) { if (read) { calls++; a.carrier.use(true, active); } } };
+  active = first;
+  a.carrier.use(true, first);
+  assert.equal(calls, 1);
+  active = second;
+  a.carrier.use(true, second);
+  assert.equal(calls, 2);
   await a.now();
   assert.equal(a.carrier.state.phase, "settled");
 });

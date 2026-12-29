@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import {
   createTask, editDescription, getDescription, getTask, limits, taskModule, tasks, updateTask,
   type TaskKey,
@@ -187,7 +188,7 @@ test("work-36: a person in the detail dialog edits a 60,000-char task seamlessly
   const world = new World(11);
   const device = new Device(world, [
     { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
-    { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+    { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
     { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
     { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
   ], "ada");
@@ -361,7 +362,7 @@ test("work-36: edit-restricted member cannot undo another member's editDescripti
     await alice.device.close();
   }
   const world = new World(), hidden = new Set<string>();
-  const of = contract({ id: "test-access", words: { en: "Access", zh: "权限" }, guards: true });
+  const of = contract({ id: "test-access", name: { en: "Access", zh: "权限" }, guards: true });
   const guard = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (by, _, id) => by.person !== "bob" || !hidden.has(id), may: () => ({ yes: true }) } })) }) };
   const dev = new Team(world, [...taskModules, guard], "ada"), orbit = await dev.open();
   try {

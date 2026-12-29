@@ -36,7 +36,10 @@ Declared in `Obsidian/orbit/src/contracts/component.ts`:
 - Errors and repairs: syntax, binding and table mistakes show the source lines with wavy marks, plain explanations and one-click repair buttons that patch the note via `docmodel.patch` with Undo. `skipped` (appearance-only) mistakes fold into a disclosure below the drawn block. Kinds from switched-off modules explain which switch turns them on. Throws in `place`, `wants` or `shows` are isolated per block and reported to the host.
 - One centre and responsive columns: a block has no outer box or nested frame; list ticks execute actions with Undo while clicks elsewhere on a row open detail; `multi-column` callouts arrange child callouts side by side where wide enough and stack into one column on narrow screens.
 
+## Writing a block as an agent
+
+Call `component.list-kinds` in the current workspace. Choose a returned example and put it inside an `orbit` code fence. For a chart under a table, start with `chart: Birds seen each month` and add `as: bars` on the next line. Run `component.check` against the note and correct any findings. Use the returned place and revision with `component.get` to read the snapshot. Two identical blocks may refer to different tables. The Word converter passes each block’s file and position to the snapshot callback when supplied, including blocks in embedded notes.
+
 ## Limits
 
 - When two devices fill in the same form, each keeps its own draft and each press adds a row of its own.
-- Numbers/chart/outline by `block-figures` (piece 4); task/decision kinds and legacy fences by pieces 6 and 7; insert/edit/to-text/skill by piece 8.

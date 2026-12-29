@@ -5,14 +5,14 @@ import { Device, World } from "../../../kit/world/world.ts";
 
 export type Workspace = Setup["workspace"];
 export const solo: Workspace = { kind: "solo", name: "" }, team: Workspace = { kind: "team", name: "Birds" };
-interface More { readonly around?: () => Partial<Surroundings>; readonly modules?: readonly Module[]; readonly services?: (orbit: () => Orbit) => NonNullable<Setup["services"]> }
+interface More { readonly around?: () => Partial<Surroundings>; readonly modules?: readonly Module[]; readonly skip?: readonly string[]; readonly services?: (orbit: () => Orbit) => NonNullable<Setup["services"]> }
 
 /** The whole product without a window, alone or in a team, on one device that can be cut off and opened again. */
 export class GuideDevice extends Device {
   workspace: Workspace;
   readonly #more: More;
   constructor(world: World, workspace: Workspace, more: More = {}) {
-    super(world, [...modules, ...more.modules ?? []]);
+    super(world, [...modules.filter(({ of }) => !more.skip?.includes(of.id)), ...more.modules ?? []]);
     this.workspace = workspace;
     this.#more = more;
   }

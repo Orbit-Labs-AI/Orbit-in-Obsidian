@@ -1,7 +1,8 @@
+import { logFolder } from "../../../shared/orbit-root.ts";
 import type { Guard, Moving } from "../../../contracts/guard.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
 import { readLine } from "../../../kernel/store/act.ts";
-import { commitTitle, Conversions, freezeBatch, ignoredPaths, pathIssue, reversions, shareIssue, Spellings, unchanged, type SourceFiles } from "../git-carrier/outgoing.ts";
+import { commitTitle, Conversions, freezeBatch, ignoredPaths, pathIssue, reversions, revisions, shareIssue, Spellings, unchanged, type SourceFiles } from "../git-carrier/outgoing.ts";
 import { Trouble } from "../git-carrier/trouble.ts";
 import { most } from "../git-carrier/left-out.ts";
 
@@ -85,7 +86,7 @@ export async function snapshot(source: Source, plan: Plan, signal: AbortSignal) 
       const here = folder.files.get(path)?.oid, there = tracked.get(path);
       const ignored = exclusions.includes(null) ? null : exclusions.some(group => group?.has(path));
       return {
-        path, ignored, tracked: !!there, gone: !here, version: here ?? there!,
+        path, ignored, tracked: !!there, gone: !here, version: here ?? there!, ...revisions(repo, signal, path, there, here, folder),
         ...(!there && { created: true }), ...(earlier.has(path) && { earlier: true }),
       };
     });
@@ -98,7 +99,7 @@ export async function snapshot(source: Source, plan: Plan, signal: AbortSignal) 
     }
     const allowed = paths.filter(path => !held.has(path)).sort();
     const receiptsOnly = async (path: string, bytes: Uint8Array) => {
-      if (!path.startsWith("Orbit/log/") || !path.endsWith(".jsonl")) return false;
+      if (!path.startsWith(logFolder) || !path.endsWith(".jsonl")) return false;
       const next = otherChanges(bytes);
       if (!next?.receipts) return false;
       const oid = tracked.get(path);

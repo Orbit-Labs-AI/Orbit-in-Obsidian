@@ -23,7 +23,7 @@ English | [简体中文](README.zh-CN.md)
 - Carriers enter the same queue through the host’s `note(path, isSeen, bytes, landing)`. It returns `false` for retry during composition, when the file changed, when edits clash with unsaved words or when deletion would lose them. On desktop [Git sync](../desktop/git-carrier/README.md) stages a whole file. Pages keeps the previous version and any unsaved words before installation. The original stays for 30 days; a successful save clears the draft. On mobile the vault adapter still writes the file.
 - What counts as open: every editor of the note in every window and a card of a canvas that shows the whole note. A card that shows one section has no editor of the whole page, so it isn't in `panes(path)`, but its unsaved words are joined all the same. A field in a dialog never counts.
 - What counts as gone: only a file that doesn't exist. Any other failed read rejects the turn and keeps what is known.
-- `host.pageChanged` comes once the text rests. Orbit's words are told as Orbit's when the editors get them, and marked as saved after the file is written. `typed` never contains a letter from Orbit, a paste, another plugin or the disk, and a word that is being composed is told once, after its end. `carrier` comes from the tracker of the file service. The text of a closed note isn't kept, so its next change from outside has `before: null`.
+- `host.pageChanged` comes once the text rests. Orbit's words are told as Orbit's when the editors get them, and marked as saved after the file is written. `typed` comes from the person, never from Orbit, a plugin or the disk. A burst containing a paste or drop is marked `pasted: true`; an undo or redo alone has `history: true`. A word being composed is told once, after its end. `carrier` comes from the tracker of the file service. The text of a closed note isn't kept, so its next change from outside has `before: null`.
 
 Before rewriting a note, Pages saves its path, file timestamps and both versions in this device’s IndexedDB under `private/pages-recovery/<id>.json`. Pages reads the record back before touching the note. There is no temporary file for Git or Sync to pick up, but Obsidian’s `vault.process` can still leave the file briefly empty.
 
@@ -50,8 +50,8 @@ The adapter guards `save`, `writeData` and `loadFileInternal` of `MarkdownView`,
 
 ## Tests
 
-`test/kit/pages` replaces Obsidian in tests. It hands over facts as the adapter does: a read fails or finds nothing, and the engine decides what that means. In the isolated Obsidian, on desktop and in phone emulation, run `obsidian.mjs`, `judge.mjs` and `clashes.mjs` in `test/platform/pages`; the last two take `--phone` and `--only=`, followed by the names of cases.
+`test/kit/pages` replaces Obsidian in tests. It hands over facts as the adapter does: a read fails or finds nothing, and the engine decides what that means. In the isolated Obsidian, on desktop and in phone emulation, run `obsidian.mjs`, `judge.mjs` and `clashes.mjs` in `test/platform/pages`. Both `judge.mjs` and `clashes.mjs` accept `--phone` and `--only=` followed by case names.
 
-Run `node Obsidian/orbit/test/platform/pages/recovery.app.check.mjs` from the repository root to observe an uninterrupted batch and check recovery after killing the isolated app during ten batches and two streamed answers, one in a closed note and one in an open note.
+Run `node Obsidian/orbit/test/platform/pages/recovery.app.check.mjs` from the repository root to observe an uninterrupted batch and check recovery after forcibly stopping the isolated app mid-batch or while an answer streams into an open or closed note.
 
 Run `node Obsidian/orbit/test/platform/pages/recovery-notice.app.check.mjs` to check the file timestamps, the recovery links and the order of two restores in an isolated app.

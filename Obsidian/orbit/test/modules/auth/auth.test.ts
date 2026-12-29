@@ -7,7 +7,7 @@ import { supplies, type AccountFacts, type Supply } from "../../../src/contracts
 import { net, secrets, type Secrets } from "../../../src/contracts/services.ts";
 import { contract, give, implement, offer, Orbit, Refusal, type AnyOperation, type Module, type Speaker } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
-import { sampleKeys, StandInProviders, type Mood } from "../../kit/accounts.ts";
+import { exampleKeys, sampleKeys, StandInProviders, type Mood } from "../../kit/accounts.ts";
 import { modelHost } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -204,6 +204,41 @@ test("a key that is not whole or plainly another provider's is refused before an
   strictEqual(state, "ready");
   await rejects(it.replace(account, sampleKeys.openai), code("others-key"));
   strictEqual((await it.list())[0]!.state, "ready");
+});
+
+test("a different member on the same device cannot list, spend, replace or delete another member's key", { tags: ["auth.api-key"] }, async () => {
+  const it = await open(), { account } = await it.connect(), setup = it.here.setup.bind(it.here);
+  const host = it.here.host.bind(it.here);
+  it.here.host = () => ({ ...host(), profile: { prefix: "" } });
+  it.here.setup = () => ({ ...setup(), person: "another" });
+  await it.restart();
+  deepStrictEqual(await it.list(), []);
+  deepStrictEqual(await it.facts(), []);
+  const keys = await it.keys();
+  await rejects(it.world.finish(keys.use({ account, revision: 1, address: "https://api.anthropic.com/v1/messages" }, async () => 0, new AbortController().signal)), code("gone"));
+  await rejects(it.replace(account, other), code("gone"));
+  await rejects(it.remove(account), code("gone"));
+  ok((await it.connect(other)).account !== account);
+  it.here.setup = setup;
+  await it.restart();
+  deepStrictEqual((await it.list()).map(one => one.account), [account]);
+  strictEqual(it.vault.raw.size, 2);
+  await it.here.close();
+});
+
+test("a Pi credential, OAuth bearer or session export is not an API key or an account name", { tags: ["auth.api-key"] }, async () => {
+  const it = await open();
+  for (const token of [
+    "sk-ant-oat01-test-only", "gho_exampleonly", "ya29.exampleonly", "eyJabc.eyJabc.signature",
+    '{"type":"oauth","access":"example"}', '{"provider":"openai-codex","token":"synthetic"}',
+    "rt_synthetic_openai_refresh_token_12345", "sess-synthetic-openai-session-12345",
+    "__Secure-1PSID=g.a000syntheticcookievalue", "tid=abc123;exp=1999999999;sku=plus",
+  ]) {
+    await rejects(it.connect(token), code("bad-key"), token);
+    await rejects(it.connect(other, token), code("name-is-key"), token);
+  }
+  deepStrictEqual([await it.list(), it.vault.raw.size, it.providers.asked.length], [[], 0, 0]);
+  await it.here.close();
 });
 
 test("names tell accounts apart and never hold a key", { tags: ["auth.api-key"] }, async () => {
@@ -449,14 +484,19 @@ for (const device of ["computer", "phone"] as const) test(`a ${device} without a
   deepStrictEqual([await it.list(), it.kept(), it.providers.asked.length], [[], "", 0]);
 });
 
-test("the ways say which are open, and a subscription is not one of them", { tags: ["auth.ways"] }, async () => {
+test("API keys and permitted plan keys offer Connect, other plans say why they cannot sign in", { tags: ["auth.ways"] }, async () => {
   const it = await open(), { ways, blocked } = await it.call(listWays, {});
   strictEqual(blocked, null);
-  for (const { provider, method, blocked } of ways) {
-    strictEqual(blocked === undefined || blocked === null, method === "api-key", `${provider} ${method}`);
-    ok(ways.some(one => one.provider === provider && one.method === "api-key"), provider);
-  }
-  strictEqual(ways.find(one => one.provider === "anthropic" && one.method === "plan")?.blocked?.why, "not-allowed");
+  const keys = ways.filter(way => way.method === "api-key");
+  deepStrictEqual(keys.map(way => way.provider), Object.keys(exampleKeys));
+  for (const { act, blocked, says } of keys) deepStrictEqual([act, blocked, !!says.en && !!says.zh], ["connect", null, true]);
+  match(keys.find(one => one.provider === "minimax")!.name.en, /M Plan/);
+  deepStrictEqual(ways.filter(way => way.method === "plan").map(({ provider, blocked, act }) => [provider, blocked?.why, act]), [
+    ["anthropic", "not-allowed", "none"], ["openai", "not-registered", "none"], ["google", "not-registered", "none"], ["kimi-coding", "interactive-only", "none"],
+  ]);
+  await rejects(it.connect("sk-kimi-not-a-real-key", "Interactive", "moonshotai"), code("others-key"));
+  await rejects(it.connect(exampleKeys.groq, "Elsewhere", "deepseek"), code("others-key"));
+  deepStrictEqual(it.providers.asked, []);
 });
 
 for (const device of ["computer", "phone"] as const) test(`an account on a ${device} survives restart, can change keys and can be removed`, { tags: ["auth.api-key", "auth.remove-account"] }, async () => {

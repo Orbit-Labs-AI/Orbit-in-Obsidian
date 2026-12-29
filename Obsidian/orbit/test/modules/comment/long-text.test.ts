@@ -4,6 +4,7 @@ import { addPassage, commentModule, createComment, replyTo } from "../../../src/
 import type { FieldsService } from "../../../src/contracts/editor.ts";
 import type { Key, Module } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { selectionsFor } from "../../../src/modules/comment/selections.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../src/modules/comment/window/index.ts";
 import { foldCommentText, foldQuote, passageView } from "../../../src/modules/comment/window/standing.ts";
 import { state } from "../../../src/ui/component.ts";
@@ -71,7 +72,7 @@ test("comment.long-text folds and expands long comment bodies and contextual pas
     },
   };
   const commentMod: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared", nameOf: () => "Harbour", anchors: () => longEngine }) }) };
-  const world = new World(410), device = new Device(world, [...taskModules, anchorStand, commentMod], "me");
+  const world = new World(410), device = new Device(world, [...taskModules.filter(m => m.of.id !== "anchor"), anchorStand, commentMod], "me");
   await device.open();
   await world.finish(device.orbit.part("comment").start());
 
@@ -89,6 +90,7 @@ test("comment.long-text folds and expands long comment bodies and contextual pas
   const around: Around = {
     host: dom.host,
     fields: makeFakeFields(),
+    picks: selectionsFor(dom.host.keep, stay, () => "shared", (a, b) => a === b),
     asker: state(null),
     fileOf: async () => NOTE,
     about: on => on === NOTE ? { name: "Harbour", path: "Harbour.md", key: NOTE, keys: [NOTE], scope: "shared" } : null,

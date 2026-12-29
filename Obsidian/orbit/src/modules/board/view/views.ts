@@ -12,7 +12,7 @@ import type { Back } from "./opened.ts"
 
 const NAME = 100, KEY = "board.view"
 const words = {
-  views: ["视图", "Views"], onlyMe: ["仅自己可见", "Only for me"], shared: ["团队共享", "Shared"], changed: ["已修改", "Changed"], actions: ["视图操作", "View actions"], cancel: ["取消", "Cancel"], dismiss: ["知道了", "Dismiss"],
+  views: ["视图", "Views"], onlyMe: ["仅自己可见", "Only for me"], onlyMeShort: ["仅自己", "Only for me"], shared: ["团队共享", "Shared"], sharedShort: ["已共享", "Shared"], changed: ["已修改", "Changed"], actions: ["视图操作", "View actions"], cancel: ["取消", "Cancel"], dismiss: ["知道了", "Dismiss"],
   asSaved: ["已保存的视图", "Saved view"], keepShort: ["存入", "Keep"], resetShort: ["恢复原样", "Go back"],
   keep: ["存入这个视图", "Keep in this view"], saveAs: ["另存为…", "Save as…"], saveView: ["保存视图…", "Save view…"], reset: ["恢复原样", "Go back to the saved one"], copyLink: ["复制链接", "Copy link"], rename: ["重命名…", "Rename…"], delete: ["删除视图", "Delete view"],
   saveTitle: ["保存视图", "Save the view"], save: ["保存视图", "Save view"], renameTitle: ["重命名视图", "Rename the view"], renameAct: ["重命名", "Rename"],
@@ -135,24 +135,52 @@ export const viewsLines = (board: Board): Line[] => {
   return lines
 }
 
+export const viewBeside = (board: Board): Words | undefined => {
+  const { opened } = board
+  if (opened.today.value || opened.changed.value) return undefined
+  const row = opened.saved.value
+  if (!row) return undefined
+  return board.alone ? words.asSaved : "shared" in row && row.shared ? words.sharedShort : words.onlyMeShort
+}
+
+export const phoneInboxLine = (board: Board): Line | null => {
+  const waiting = board.inboxWaiting.value
+  if (!board.phone.value || waiting <= 0) return null
+  return {
+    id: "board.inbox",
+    icon: "inbox",
+    section: "open",
+    order: 0,
+    label: waiting === 1 ? words.oneWaits : fill(words.manyWait, { n: waiting }),
+    onPress: () => board.openInbox(),
+  }
+}
+
 export const ViewNews = component({
-  id: "board-view-news", name: ["视图的情况", "State of the view"], purpose: ["一行说明已保存的视图：谁能看到它；被自己或别人修改、或者不在了，则说明情况并给出出路。", "One line about a saved view: who sees it, or that it was changed, by oneself or by somebody else, or is gone, with the ways out."],
-  props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["谁能看到它", "Who sees it"], changed: ["已修改", "Changed"], clash: ["双方都改了同一项", "Both have changed the same"], gone: ["视图不在了", "The view is gone"] },
+  id: "board-view-news", name: ["视图的情况", "State of the view"], purpose: ["在已保存视图被自己或别人修改、或者不在了时，给出提示与出路。", "Shows an alert bar with ways out when a saved view is gone, changed, or clashed."],
+  props: { board: s.own<Board>() }, words, role: "none", keys: [], states: { rest: ["平时无提示", "Quiet at rest"], changed: ["已修改", "Changed"], clash: ["双方都改了同一项", "Both have changed the same"], gone: ["视图不在了", "The view is gone"] },
 }, ui => ({ board }) => {
   const { opened } = board, gone = opened.gone.value, clash = opened.clash.value, row = opened.saved.value, close: Exit = { label: words.dismiss, onPress: () => { opened.gone.value = null } }
   if (gone) return h(AlertBar, { tone: "warn", text: words.gone, exits: gone.draft ? [{ label: words.draft, onPress: naming(board, gone.draft) }, close] : [close] })
   if (opened.today.value) {
-    const waiting = board.inboxWaiting.value, above = !board.phone.value && ui.ground.places?.value.some(({ count }) => count !== undefined)
+    if (board.phone.value) return null
+    const waiting = board.inboxWaiting.value, above = ui.ground.places?.value.some(({ count }) => count !== undefined)
     if (waiting <= 0 || above) return null
     return h(ActionRow, { label: words.inbox }, h(Button, { key: "inbox", icon: "inbox", label: waiting === 1 ? words.oneWaits : fill(words.manyWait, { n: waiting }), onPress: () => board.openInbox() }))
   }
-  if (!row) return null
-  if (!opened.changed.value) return h(ActionRow, { label: words.actions }, sentence(board.alone ? words.asSaved : "shared" in row && row.shared ? words.shared : words.onlyMe, {}))
-  const stamp = clash?.wrote ?? (clash?.by ? { by: clash.by } : null), by = authorOf(stamp), named = stamp && by ? board.author(stamp) : null, who = named && !named.you ? authorLabel(named) : null
-  return [
-    clash && h(AlertBar, { tone: "warn", text: fill(who ? words.clash : words.clashHere, { ...who && { who }, what: joined([...clash.paths].map(path => choiceWords(board, path, opened.seen()))) }), exits: [{ label: who ? words.theirs : words.saveds, onPress: () => opened.settle(true) }, { label: words.mine, onPress: () => opened.settle(false) }] }),
-    h(ActionRow, { label: words.actions }, sentence(words.changed, {}), !clash && opened.mine.value && h(Button, { key: "keep", label: words.keepShort, onPress: keep(board, row) }), h(Button, { key: "save-as", label: words.saveAs, onPress: (from: From) => naming(board, board.view.peek())(from) }), h(Button, { key: "reset", label: words.resetShort, onPress: () => opened.reset() })),
-  ]
+  if (!row || !opened.changed.value) return null
+  if (clash) {
+    const stamp = clash.wrote ?? (clash.by ? { by: clash.by } : null), by = authorOf(stamp), named = stamp && by ? board.author(stamp) : null, who = named && !named.you ? authorLabel(named) : null
+    return h(AlertBar, {
+      tone: "warn",
+      text: fill(who ? words.clash : words.clashHere, { ...who && { who }, what: joined([...clash.paths].map(path => choiceWords(board, path, opened.seen()))) }),
+      exits: [{ label: who ? words.theirs : words.saveds, onPress: () => opened.settle(true) }, { label: words.mine, onPress: () => opened.settle(false) }],
+    })
+  }
+  const exits: readonly [Exit, Exit] = opened.mine.value
+    ? [{ label: words.keepShort, onPress: keep(board, row) }, { label: words.resetShort, onPress: () => opened.reset() }]
+    : [{ label: words.saveAs, onPress: (from: From) => naming(board, board.view.peek())(from) }, { label: words.resetShort, onPress: () => opened.reset() }]
+  return h(AlertBar, { tone: "ink", text: words.changed, exits })
 })
 
 export function unsupportedLine({ view, guests }: Board) {

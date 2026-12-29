@@ -95,10 +95,10 @@ test("when the vault becomes a team's, what was done alone stays done and the na
 
 const road = (state: () => CarrierState, told = new Set<() => void>()): Transport => ({
   get state() { return state(); }, watch(tell) { told.add(tell); return () => { told.delete(tell); }; },
-  held: () => new Map(), choices: () => null, choose: async () => false, keepBranch: async () => false, followAgain: async () => false, place: () => null, use() {}, nudge() {}, async now() {},
+  held: () => new Map(), choices: () => null, choose: async () => false, keepBranch: async () => false, followAgain: async () => false, place: () => null, use() {}, nudge() {}, async now() {}, suspend() {}, async drained() {},
 });
 
-test("a team's device is in step as soon as nothing is left to do for it, through Git or Obsidian Sync", { tags: ["system.getting-started-guide"] }, async () => {
+test("a team's device is in step as soon as Git has nothing left to do, and personal Obsidian Sync never counts as a team carrier", { tags: ["system.getting-started-guide"] }, async () => {
   const told = new Set<() => void>();
   let state: CarrierState = { phase: "not-set-up", waiting: 0, since: null, says: null, cause: "off" };
   const git = await following(team, { services: () => [offer(transport, road(() => state, told))] }), one = await git.follow(git.orbit), sync = () => one.rows().find(([id]) => id === "sync");
@@ -116,7 +116,7 @@ test("a team's device is in step as soon as nothing is left to do for it, throug
   await git.device.close();
 
   const other = await following(team, { around: () => ({ carrier: "obsidian-sync" }) }), two = await other.follow(other.orbit);
-  assert.deepEqual(two.rows()[1], ["sync", true], "Obsidian Sync carries it, and Git has nothing to do with it");
+  assert.deepEqual(two.rows()[1], ["sync", false], "personal Obsidian Sync never carries a team workspace");
   two.stop();
   await other.device.close();
 });

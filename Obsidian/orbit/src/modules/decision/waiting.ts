@@ -1,9 +1,11 @@
 import { decisions, standing, startVote, vote, wordingOf, type DecisionKey } from "../../contracts/decision.ts";
 import { act } from "../../contracts/detail.ts";
 import { classifyHold, holdLine, type Found, type WaitingSource } from "../../contracts/inbox.ts";
+import type { DecisionNotes } from "./places.ts";
 import { digest, type Context } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
-import { addDays, localDay } from "../../shared/day.ts";
+import { localDay } from "../../shared/day.ts";
+import { beginningOf, nextStage, stageOf } from "../../shared/due.ts";
 import { blocked, poll, showPoll } from "./poll.ts";
 import { links } from "./read.ts";
 
@@ -19,13 +21,13 @@ export const reminders = {
 const INLINE_MIN_OPTIONS = 2;
 const INLINE_MAX_OPTIONS = 6;
 
-export const waitingDecisions = (context: Context): WaitingSource => ({
+export const waitingDecisions = (context: Context, notes?: DecisionNotes): WaitingSource => ({
   read(eye) {
     const now = context.now(), today = localDay(now), me = eye.by.person, solo = context.workspace.kind === "solo";
     const entries: Found[] = [], rows = [...eye.all(decisions)], after = links(rows);
     let next = Infinity;
     for (const row of rows) {
-      if (row.archived || row.$.private || after.has(row.key)) continue;
+      if ((notes ? notes.visible(row, eye).archived : row.archived) || row.$.private || after.has(row.key)) continue;
       const author = authorOf(row.$.made);
       const from = author && (!solo || author.agent)
         ? { person: author.person, agent: author.agent?.id ?? null, ...(author.agent?.model ? { model: author.agent.model } : {}) }
@@ -52,9 +54,10 @@ export const waitingDecisions = (context: Context): WaitingSource => ({
       const current = solo ? null : poll(row, eye, now);
       if (current?.count.nextChangeAt) next = Math.min(next, current.count.nextChangeAt);
       const outcome = current ? current.outcome : standing(row);
-      const again = outcome && row.again && (!current || current.owner === me) ? addDays(row.again, -3) : null;
-      if (again && again > today) next = Math.min(next, new Date(`${again}T00:00:00`).getTime());
-      const reason = current ? showPoll(row, current, me, true).reminder : again && again <= today ? "again"
+      const again = outcome && (!current || current.owner === me) ? row.again : null;
+      const change = again && nextStage(again, today);
+      if (change) next = Math.min(next, Date.parse(beginningOf(change)));
+      const reason = current ? showPoll(row, current, me, true).reminder : again && stageOf(again, today) ? "again"
         : !outcome && (author?.agent || row.closes) ? "decide" : null;
       if (!reason) continue;
       const closes = current?.closes ?? row.closes, due = reason === "again" ? row.again : closes && localDay(closes);
@@ -71,7 +74,7 @@ export const waitingDecisions = (context: Context): WaitingSource => ({
   steps(one, stay) {
     if (stay.workspace.kind !== "team" || !one.revision || one.hold) return [];
     const row = stay.get(decisions, one.item as DecisionKey);
-    if (!row || row.$.revision !== one.revision || row.archived || links(stay.all(decisions)).has(row.key)) return [];
+    if (!row || row.$.revision !== one.revision || (notes ? notes.visible(row, stay).archived : row.archived) || links(stay.all(decisions)).has(row.key)) return [];
     const shown = showPoll(row, poll(row, stay, context.now()), stay.me, true);
     const item = { key: row.key, title: row.question, revision: row.$.revision };
     if (shown.reminder === "start") {
@@ -94,12 +97,12 @@ export const waitingDecisions = (context: Context): WaitingSource => ({
   },
 });
 
-export const progressDecisions = (context: Context): WaitingSource => ({
+export const progressDecisions = (context: Context, notes?: DecisionNotes): WaitingSource => ({
   read(eye) {
     const now = context.now(), solo = context.workspace.kind === "solo";
     const entries: Found[] = [], rows = [...eye.all(decisions)], after = links(rows);
     for (const row of rows) {
-      if (row.archived || row.$.private || after.has(row.key) || blocked(row)) continue;
+      if ((notes ? notes.visible(row, eye).archived : row.archived) || row.$.private || after.has(row.key) || blocked(row)) continue;
       const current = solo ? null : poll(row, eye, now);
       const outcome = current ? current.outcome : standing(row);
       if (!outcome) continue;

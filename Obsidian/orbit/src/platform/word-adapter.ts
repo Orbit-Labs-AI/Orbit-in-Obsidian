@@ -4,7 +4,7 @@ import { titleIn } from "../shared/diagram/svg.ts";
 import type { StillDocument } from "../shared/still.ts";
 import type { StillPaperSize } from "../shared/still-theme.ts";
 import type { WordExportResult } from "../shared/word-export.ts";
-import { exportFolder } from "./export-files.ts";
+import { saveVaultExport } from "./export-files.ts";
 import { svgElementToPngBytes } from "./services/image-copy.ts";
 import { startWorker } from "./worker.ts";
 
@@ -32,7 +32,7 @@ export interface WordHostAdapter {
     paperSize?: StillPaperSize,
     signal?: AbortSignal,
   ): Promise<WordExportResult>;
-  saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string): Promise<string>;
+  saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string, check?: () => void): Promise<string>;
 }
 
 interface AppInternals {
@@ -192,15 +192,8 @@ export function createObsidianWordAdapter(plugin: Plugin): WordHostAdapter {
 
     renderWord: (doc, availableFonts, paperSize, signal) => renderWordInWorker(++nextWordJob, doc, availableFonts, paperSize, signal),
 
-    async saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string): Promise<string> {
-      const dir = folderPath?.replace(/\/+$/, "") || "/";
-      const { files, folders } = await app.vault.adapter.list(dir);
-      const names = [...files, ...folders].map(path => path.slice(path.lastIndexOf("/") + 1));
-      const folder = exportFolder(dir, names, (parent, name) => parent === "/" ? name : parent + "/" + name);
-      let candidate = folder.reserve(defaultName, "docx");
-      while (await app.vault.adapter.exists(candidate)) candidate = folder.reserve(defaultName, "docx");
-      await app.vault.createBinary(candidate, new Uint8Array(bytes).buffer);
-      return candidate;
+    async saveWordToVault(defaultName: string, bytes: Uint8Array, folderPath?: string, check?: () => void): Promise<string> {
+      return saveVaultExport(app.vault, defaultName, "docx", bytes, folderPath, undefined, check);
     },
   };
 }

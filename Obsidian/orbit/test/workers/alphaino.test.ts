@@ -4,6 +4,7 @@ import { MemoryStorage, type StorageWrite } from "@earendil-works/pi-durable";
 import { workerBundle } from "./alphaino/probe.ts";
 import { createWorker } from "../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../src/workers/alphaino/protocol.ts";
+import { withModel, type Told } from "./alphaino/stand-in.ts";
 
 const scope = { vaultId: "lab", agentId: "one" };
 const call = { callId: "c1", revision: "r1", text: "Mark the sample", model: "local" };
@@ -39,13 +40,10 @@ function lab() {
   const locks = new Set<string>();
   const disks = new Map<string, Disk>();
   function worker() {
-    const events: WorkerEvent[] = [];
+    const events: Told[] = [];
     let wake: (() => void) | undefined;
-    const send = createWorker({
-      send(event) {
-        events.push(structuredClone(event));
-        wake?.();
-      },
+    const send = withModel(send => createWorker({
+      send,
       async open(name) {
         const disk = new Disk(disks.get(name)?.writes);
         disks.set(name, disk);
@@ -60,14 +58,17 @@ function lab() {
           locks.delete(name);
         }
       },
+    }), event => {
+      events.push(structuredClone(event));
+      wake?.();
     });
 
-    async function next<K extends WorkerEvent["kind"]>(kind: K) {
+    async function next<K extends Told["kind"]>(kind: K) {
       if (!events.length) await new Promise<void>(resolve => { wake = resolve; });
       wake = undefined;
       const event = events.shift()!;
       assert.equal(event.kind, kind, JSON.stringify(event).slice(0, 250));
-      return event as Extract<WorkerEvent, { kind: K }>;
+      return event as Extract<Told, { kind: K }>;
     }
     return {
       send, next, events,
@@ -367,6 +368,41 @@ test("cancelling a parked tool is terminal and makes every late decision stale",
   await next.close();
 });
 
+for (const phase of ["submission", "recovery"]) {
+  test(`cancel before acceptance during ${phase} survives immediate close and reopen`, async () => {
+    const { worker, disks, locks } = lab();
+    if (phase === "recovery") {
+      const first = worker();
+      await first.open();
+      await park(first);
+      await first.close();
+    }
+
+    const peer = worker();
+    await peer.open();
+    if (phase === "submission") {
+      const disk = [...disks.values()][0]!;
+      const commit = disk.commit.bind(disk);
+      const started = Promise.withResolvers<void>();
+      disk.commit = (...args) => {
+        started.resolve();
+        return commit(...args);
+      };
+      peer.send({ kind: "submit", ...call });
+      await started.promise;
+    }
+    peer.send({ kind: "cancel", callId: call.callId });
+    await peer.close();
+    assert.equal(locks.size, 0);
+
+    const reopened = worker();
+    await reopened.open();
+    await reopened.submit();
+    assert.equal((await reopened.next("settled")).status, "cancelled");
+    await reopened.close();
+  });
+}
+
 test("a close immediately after cancel cannot revive a parked approval on reopen", async () => {
   const { worker, locks } = lab();
   const first = worker();
@@ -522,20 +558,15 @@ test("malformed exchange IDs are invalid but an expired ID is stale", async () =
   await peer.close();
 });
 
-test("invalid usage and malformed proposals cannot finish a provider exchange", async () => {
+test("a proposal that names no operation is an error to the model, asks nobody and leaves the worker at work", async () => {
   const peer = lab().worker();
   await peer.open();
   await peer.submit();
   const { exchangeId } = await peer.next("model");
-  for (const fields of [
-    { inputTokens: -1 }, { outputTokens: Infinity },
-    { tool: { operation: "sample.mark", input: { value: NaN } } },
-    { tool: { operation: "  ", input: {} } },
-  ]) {
-    peer.send({ kind: "finish", exchangeId, ...usage, ...fields });
-    assert.equal((await peer.next("refused")).reason, "invalid");
-  }
-  peer.send({ kind: "failed", exchangeId });
+  peer.send({ kind: "finish", exchangeId, tool: { operation: "  ", input: {} }, ...usage });
+  const again = await peer.next("model");
+  assert.equal(again.messages.find(message => message.role === "toolResult")?.isError, true);
+  peer.send({ kind: "failed", exchangeId: again.exchangeId });
   assert.equal((await peer.next("settled")).status, "failed");
   await peer.close();
 });

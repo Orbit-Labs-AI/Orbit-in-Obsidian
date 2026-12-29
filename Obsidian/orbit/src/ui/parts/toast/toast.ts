@@ -48,7 +48,8 @@ export const Toast = component({
   const ask = () => {
     if (!stack.current) return;
     if (corner) {
-      const { fits, fronts, feet } = settleIn(stack.current, ground);
+      const note = shelf.current.peek(), banner = !!note && saying(note).tone !== "ink";
+      const { fits, fronts, feet } = settleIn(stack.current, ground, banner);
       changes.watch([...fronts, ...feet]);
       shelf.stand.fits.value = fits;
     }

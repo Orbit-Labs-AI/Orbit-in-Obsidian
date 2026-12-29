@@ -47,7 +47,7 @@ function close(response: http.IncomingMessage): Promise<void> {
   });
 }
 
-export const desktopNetTransport: NetTransport = async (request, signal, follow) => {
+export const desktopNetTransport: NetTransport = async (request, signal, follow, model) => {
   let url = new URL(request.url);
   let method = (request.method ?? "GET").toUpperCase();
   let headers: Record<string, string> = request.headers ? { ...request.headers } : {};
@@ -67,7 +67,8 @@ export const desktopNetTransport: NetTransport = async (request, signal, follow)
     if (nextUrl.protocol !== "http:" && nextUrl.protocol !== "https:") {
       throw new Refusal("invalid", { en: "Redirect target is not http or https.", zh: "重定向目标不是 HTTP 或 HTTPS 地址。" });
     }
-    if (nextUrl.origin !== url.origin) headers = openHeaders(headers);
+    if (model && (nextUrl.protocol !== "https:" || nextUrl.port || nextUrl.username || nextUrl.password || !/(^|\.)(huggingface|hf)\.co$/.test(nextUrl.hostname))) throw elsewhereRefusal();
+    if (nextUrl.origin !== url.origin) headers = { ...openHeaders(headers), ...model && headers.range && { range: headers.range } };
     if (status === 303 || ((status === 301 || status === 302) && method === "POST")) {
       method = "GET";
       body = undefined;

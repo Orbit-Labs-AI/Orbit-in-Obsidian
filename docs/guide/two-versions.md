@@ -5,7 +5,7 @@ English | [简体中文](two-versions.zh-CN.md)
 > [!CAUTION]
 > An agent drafted this page. A person has not checked it yet.
 
-You changed the title on one computer and finished a paragraph on another. When Git brings the two copies together, you usually get both changes. If you wrote two different titles, the file waits for you.
+You changed the title on one computer and finished a paragraph on another. When Git brings the two copies together, you usually get both changes. If you wrote two different titles, that passage waits for your choice.
 
 ## What is joined by itself
 
@@ -13,16 +13,24 @@ Orbit compares each copy with their common starting point. It can join changes i
 
 ## Choose between two versions
 
-Run **Show the state of sync** from the command palette. Under **Files for you to decide**, read the path and the reason. The file on this computer is still as you left it.
+For conflicts from Git or Obsidian Sync, run **Review sync conflicts** from the command palette or the file or editor menu. You can also choose “Review 1 conflict” on the sync page to see the file name, why the edits conflict and the two versions. If several conflicts are waiting, choose the file first.
+
+When a note, its properties or a canvas has a common base (up to 100 conflicts per file and 20 KiB per passage), Orbit joins the non-conflicting passages automatically, keeps the replaced file on this device for 30 days, and lets you decide each conflicting passage separately—pick one version or **Keep both**.
+
+If neither version has an author or device name and only one matches the file, it appears first as **In the file now**. It may have come from either device. Read both versions, then choose **Keep what is in the file** or **Use the other version**.
+
+When Orbit cannot join by passage (for example, no common base, too many or too large conflicts, or a binary file), it keeps separate copies of both versions so you can **Open side by side** and choose which version to keep, or **Keep both** for binary copies. If the file changes while you decide, look again before choosing.
+
+Run **Show the state of sync** and check **Files for you to decide** for held files such as an emptied file, a local branch checkout or a file changed during installation. There, the file on this computer stays as you left it until you choose:
 
 - **Send this version** sends the file from this computer.
 - **Use the other version** brings in the file from the server. Orbit keeps the previous contents on this computer for 30 days.
 
-The choice is for the whole file. If you need a passage from each copy, save the words you need from this one before you take the other. If the file changes while you decide, look again before choosing.
-
 ## When a picture, PDF or canvas was changed twice
 
-On a canvas, Orbit can put together changes to different cards. If the changes conflict, the choice is for the whole canvas. The same goes for a picture or PDF changed in both places. To keep both files, save a separate copy first.
+On a canvas with a common base, Orbit joins changes to different cards and can let you resolve conflicting cards individually; otherwise it falls back to whole-file copies. Close an open canvas before applying changes so you do not lose its undo history.
+
+For a picture or PDF, Orbit saves separate copies of both versions beside the file so you can use **Open side by side** or **Keep both** (other whole-file conflicts also save copies you can open side by side), and keeps replaced contents on this device for 30 days.
 
 ## When many files are gone, or a note is empty
 

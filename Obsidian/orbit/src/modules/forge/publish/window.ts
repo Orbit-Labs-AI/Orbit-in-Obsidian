@@ -1,11 +1,15 @@
-import { checkNote, openPublish, publishAs, publishNote, publishSteps, stops as stopText, type PublishPlan, type Stop, type Ticked } from "../../../contracts/forge-publish.ts";
+import { attempts, settleAttempt } from "../../../contracts/forge-act.ts";
+import { checkNote, openPublish, publishAs, publishNote, publishSteps, stops as stopText, type PublishPlan, type Ticked } from "../../../contracts/forge-publish.ts";
+import { fields } from "../../../contracts/editor.ts";
+import { surroundings } from "../../../contracts/services.ts";
 import { openGitHub } from "../../../contracts/forge.ts";
 import type { Context, Of, Stay } from "../../../kernel/index.ts";
 import { taken, type Taken } from "../../../shared/outgoing.ts";
 import {
-  AlertBar, Button, Checkbox, Disclosure, LoadingState, Native, Picker, PlainField, Segmented, TextField,
-  asWritten, fill, h, openDialog, screens, sentence, state, toast, type Child, type Exit, type From, type Words,
+  ActionRow, AlertBar, Button, Checkbox, Disclosure, LoadingState, Native, Picker, PlainField, Segmented, SettingSheet, TextField,
+  asWritten, counted, fill, h, openDialog, pair, screens, sentence, state, toast, type Child, type Exit, type Fold, type From, type Opened, type State, type Words,
 } from "../../../ui/index.ts";
+import { destination } from "../display.ts";
 import { keyOf } from "../once.ts";
 import type { Session } from "../session.ts";
 
@@ -35,22 +39,23 @@ const words = {
   sameAsPrompt: ["这是之前发布为 {repo}#{n} 的那篇笔记吗？", "Is this the note that was published as {repo}#{n}?"],
   sameAsUpdate: ["更新原条目", "Update"],
   sameAsNew: ["作为新条目发布", "Publish as a new one"],
-  changedNotice: ["笔记或目标刚才有变化，请核对新方案后再发布。", "The note or destination changed. Check the updated plan before publishing."],
+  changedNotice: ["笔记或目标刚才已有修改，请核对新方案后再发布。", "The note or destination changed. Check the updated plan before publishing."],
   changedThere: ["上次发布后有人在 GitHub 上修改了该议题，继续将覆盖其正文。", "Somebody changed this issue on GitHub since it was published; continuing will overwrite it."],
   keepProp: ["公开属性 {name}", "Include property {name}"],
   keepFile: ["附带文件 {name}", "Include file {name}"],
   keepNote: ["嵌入笔记 {name}", "Include note {name}"],
   none: ["没有打开的笔记。", "No open note."],
-  refresh: ["更新方案", "Update plan"],
+  options: ["设置", "Options"],
+  vaultLinksWarn: ["这篇笔记包含 {links}，发布到 GitHub 时将转为纯文字，不会附带指向本地仓库的链接。", "This note contains {links}. They will leave the vault as plain text on GitHub, without vault links."],
+  confirm: ["请先勾选“覆盖仓库里已有文件”。", "Confirm replacing the existing file first."],
 } as const satisfies Record<string, Words>;
 
-const pairOf = (n: { readonly zh: string; readonly en: string }): Words => [n.zh, n.en];
-
-function toggle(list: readonly string[], item: string, on: boolean): string[] {
-  const next = list.filter(x => x !== item);
-  if (on) next.push(item);
-  return next;
-}
+const fileState = {
+  nothing: ["新建", "New"], "the same": ["无变化", "Unchanged"], "something else": ["将覆盖已有文件", "Replaces existing"],
+} as const;
+const banner = (text: Words, tone: "ink" | "warn" = "warn", exits: [] | [Exit] | [Exit, Exit] = []) => h(AlertBar, { text, tone, exits });
+const replacing = (plan: PublishPlan) => plan.files.some(f => f.there === "something else");
+const fieldOf = (plan: PublishPlan, kind: string) => kind === "property" ? "keep" : kind === "attachment" && plan.as === "pull" ? "along" : kind === "embed" ? "notes" : null;
 
 export function openPublishWindow(ctx: Context, _session: Session, input: OpenInput): boolean {
   const ui = ctx.use(screens);
@@ -69,47 +74,61 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
   const intoState = state<string>(input.into ? String(input.into) : "");
   const titleState = state<string>(input.title ?? "");
   const messageState = state<string>(input.message ?? "");
-  const viewMode = state<string>("preview");
+  const narrow = ctx.has(surroundings) && ctx.use(surroundings).form !== "computer";
+  const viewMode = state("preview"), raw = state(false), openTaken = state<Opened>(undefined);
   const replaceOk = state<boolean>(false);
-  const tickedState = state<Ticked>({
-    keep: [...(input.ticked?.keep ?? [])],
-    along: [...(input.ticked?.along ?? [])],
-    notes: [...(input.ticked?.notes ?? [])],
-  });
+  const tickedState = state<Ticked>(input.ticked ?? { keep: [], along: [], notes: [] });
+  const ticks = new Map<string, State<boolean>>();
+  const tickOf = (field: keyof Ticked, name: string) => ticks.get(`${field}:${name}`)!;
+  const syncTicks = (plan: PublishPlan) => {
+    for (const { kind, what } of plan.taken) {
+      const field = fieldOf(plan, kind);
+      if (!field) continue;
+      for (const name of what) {
+        const key = `${field}:${name}`, tick = ticks.get(key) ?? state(false);
+        ticks.set(key, tick);
+        tick.value = tickedState.peek()[field].includes(name);
+      }
+    }
+  };
   const planState = state<PublishPlan | null>(null);
   const loading = state<boolean>(true);
   const stepText = state<Words | null>(null);
   const errorText = state<Words | null>(null);
-  const forceNew = state<boolean>(false);
   const useResume = state<boolean>(true);
 
+  let hasTicked = !!input.ticked;
   let serial = 0;
-  const refreshPlan = async () => {
+  const intoNumber = () => Number(intoState.peek());
+  const refreshPlan = async (keepError = false) => {
     const ticket = ++serial;
     loading.value = true;
-    errorText.value = null;
+    if (!keepError) errorText.value = null;
     try {
-      const intoNum = !forceNew.peek() && intoState.peek() ? Number(intoState.peek()) : undefined;
-      const targetAs = asState.peek() === "issue" ? "issue" as const : "pull" as const;
+      const into = intoNumber();
       const result = await stay.call(checkNote, {
-        path,
-        as: targetAs,
-        ...(repoState.peek() ? { repository: repoState.peek() } : {}),
-        ...(toState.peek() ? { to: toState.peek() } : {}),
-        ...(intoNum && Number.isSafeInteger(intoNum) && intoNum > 0 ? { into: intoNum } : {}),
-        ...(titleState.peek() ? { title: titleState.peek() } : {}),
-        ...(messageState.peek() ? { message: messageState.peek() } : {}),
-        ticked: tickedState.peek(),
+        path, as: asState.peek() === "issue" ? "issue" : "pull",
+        ...(repoState.peek() && { repository: repoState.peek() }),
+        ...(toState.peek() && { to: toState.peek() }),
+        ...(into && { into }),
+        ...(titleState.peek() && { title: titleState.peek() }),
+        ...(messageState.peek() && { message: messageState.peek() }),
+        ...(hasTicked && { ticked: tickedState.peek() }),
       }, { signal: end.signal });
       if (ticket !== serial || end.signal.aborted) return;
       const next = result.out;
+      if (!hasTicked) tickedState.value = next.ticked;
+      syncTicks(next);
       planState.value = next;
       if (!repoState.peek() && next.repository) repoState.value = next.repository;
       if (!toState.peek() && next.files[0]?.to && next.as === "pull") toState.value = next.files[0].to;
       if (!titleState.peek() && next.title) titleState.value = next.title;
-      replaceOk.value = !next.files.some(f => f.there === "something else");
+      replaceOk.value = !replacing(next);
     } catch {
-      if (ticket === serial && !end.signal.aborted) errorText.value = ["无法生成发布方案。", "Could not prepare publish plan."];
+      if (ticket === serial && !end.signal.aborted) {
+        planState.value = null;
+        errorText.value = ["无法生成发布方案。", "Could not prepare publish plan."];
+      }
     } finally {
       if (ticket === serial && !end.signal.aborted) loading.value = false;
     }
@@ -117,18 +136,13 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
 
   void refreshPlan();
 
-  const stopExits = (stop: Stop): readonly [Exit] | undefined =>
-    stop === "signed-out" || stop === "read-only"
-      ? [{ label: words.connect, onPress: () => { void stay.call(openGitHub, {}); } }]
-      : undefined;
-
   const runPublish = async (from: From) => {
     const plan = planState.peek();
-    if (!plan || !plan.account || !plan.repository || plan.stops.length > 0) return;
+    if (!plan?.account || !plan.repository || plan.stops.length || loading.peek() || stepText.peek() || !replaceOk.peek()) return;
     errorText.value = null;
-    stepText.value = pairOf(publishSteps.checking);
+    stepText.value = pair(publishSteps.checking);
     try {
-      const intoNum = !forceNew.peek() && intoState.peek() ? Number(intoState.peek()) : undefined;
+      const into = intoNumber();
       const req = {
         account: plan.account,
         file: plan.file,
@@ -137,19 +151,22 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
         repository: plan.repository,
         ticked: plan.ticked,
         ...(plan.as === "pull" && plan.files[0]?.to ? { to: plan.files[0].to } : {}),
-        ...(intoNum && Number.isSafeInteger(intoNum) && intoNum > 0 ? { into: intoNum } : {}),
+        ...(into && { into }),
         title: plan.title,
         message: plan.message,
         sum: plan.sum,
       };
-      const seed = useResume.peek() && plan.left?.sameWords ? plan.left.attempt : String(ctx.now());
+      if (!useResume.peek() && plan.left) {
+        const row = stay.get(attempts, plan.left.attempt);
+        if (row) try { await stay.call(settleAttempt, { attempt: plan.left.attempt }, { expect: row.$.revision }); } catch {}
+      }
       const call = stay.call(publishNote, req, {
-        key: keyOf(publishNote, req, seed),
+        key: keyOf(publishNote, req, String(ctx.now())),
         press: ui.pressed(from.event),
       });
       for await (const step of call) {
         const entry = publishSteps[step as keyof typeof publishSteps];
-        if (entry) stepText.value = pairOf(entry);
+        if (entry) stepText.value = pair(entry);
       }
       const res = await call;
       stepText.value = null;
@@ -160,10 +177,11 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
       const code = (error as { code?: string })?.code;
       if (code === "changed") {
         errorText.value = words.changedNotice;
-        void refreshPlan();
+        void refreshPlan(true);
       } else {
         const says = (error as { says?: { zh: string; en: string } })?.says;
         errorText.value = says ? [says.zh, says.en] : ["发布失败。", "Could not publish."];
+        if (code === "unsure") void refreshPlan(true);
       }
     }
   };
@@ -177,125 +195,119 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
     onClose: () => end.abort(),
     draw: (): Child => {
       const signature = JSON.stringify([asState.value, repoState.value, toState.value, intoState.value, titleState.value, messageState.value]);
-      if (lastChoices && signature !== lastChoices) {
-        lastChoices = signature;
+      if (lastChoices && signature !== lastChoices) void refreshPlan();
+      lastChoices = signature;
+      const plan = planState.value, error = errorText.value, step = stepText.value;
+      if (!plan) return error ? banner(error, "warn", [{ label: ["更新方案", "Update plan"], onPress: () => refreshPlan() }]) : h(LoadingState, {});
+      const { account, repository, files, stops, sameAs, left, into } = plan;
+      const pull = plan.as === "pull", needsReplace = replacing(plan), stop = stops[0];
+      const repo = account && repository ? destination(account.host, repository) : "";
+      const options = viewMode.value === "options", markdown = narrow ? raw.value : viewMode.value === "markdown";
+      const links = plan.taken.find(g => g.kind === "vault-link");
+      const choose = (id: string) => {
+        intoState.value = id;
         void refreshPlan();
-      } else if (!lastChoices) {
-        lastChoices = signature;
-      }
+      };
+      const status = () => {
+        if (step) return banner(step, "ink");
+        if (error) return banner(error);
+        if (stop) {
+          const reason = pair(stopText[stop]);
+          return banner(stops.length === 1 ? reason : fill(["{why}（另有 {n} 项限制）", "{why} (+{n} more)"], { why: reason, n: stops.length - 1 }),
+            "warn", stop === "signed-out" || stop === "read-only" ? [{ label: words.connect, onPress: () => stay.call(openGitHub, {}) }] : []);
+        }
+        if (sameAs) return banner(fill(words.sameAsPrompt, { repo, n: sameAs.number }), "ink", [
+          { label: words.sameAsUpdate, onPress: () => choose(String(sameAs.number)) },
+          { label: words.sameAsNew, onPress: () => choose("") },
+        ]);
+        if (left) {
+          const branch = left.branch ?? "";
+          const anew = { label: fill(words.startAnew, { branch }), onPress: () => { useResume.value = false; } };
+          return banner(branch ? fill(["上次发布在分支 {branch} 中断。", "Last publish stopped on branch {branch}."], { branch }) : words.resume, "ink",
+            left.sameWords ? [{ label: words.resume, onPress: () => { useResume.value = true; } }, anew] : [anew]);
+        }
+        return into?.changedThere && banner(words.changedThere);
+      };
 
-      const plan = planState.value;
-      const busy = loading.value || stepText.value !== null;
-      const needsReplace = !!plan && plan.files.some(f => f.there === "something else");
-      const canPublish = !!plan && !busy && plan.stops.length === 0 && !!plan.account && !!plan.repository && (!needsReplace || replaceOk.value);
-
-      const takenFolds = (plan?.taken ?? []).map(group => {
-        const label = taken[group.kind as Taken];
-        const title: Words = label ? [`${label.zh}（${group.what.length}）`, `${label.en} (${group.what.length})`] : asWritten(`${group.kind} (${group.what.length})`);
-        const tickable = group.kind === "property" || (group.kind === "attachment" && plan?.as === "pull") || group.kind === "embed";
+      const folds: Fold[] = plan.taken.map(({ kind, what }) => {
+        const label = taken[kind as Taken];
+        const field = fieldOf(plan, kind);
         return {
-          id: group.kind,
-          says: title,
-          draw: (): Child => group.what.map(item => {
-            if (!tickable) return sentence(asWritten(item), {}, "side");
-            const cur = tickedState.value;
-            const field = group.kind === "property" ? "keep" : group.kind === "attachment" ? "along" : "notes";
-            const checked = state(cur[field].includes(item));
-            const labelWord = group.kind === "property" ? fill(words.keepProp, { name: item })
-              : group.kind === "attachment" ? fill(words.keepFile, { name: item })
-                : fill(words.keepNote, { name: item });
+          id: kind, says: fill(["{label}（{n}）", "{label} ({n})"], { label: label ?? kind, n: what.length }),
+          draw: () => what.map(name => {
+            if (!field) return sentence(asWritten(name), {}, "side");
             return h(Checkbox, {
-              label: labelWord,
-              checked,
+              label: fill(field === "keep" ? words.keepProp : field === "along" ? words.keepFile : words.keepNote, { name }),
+              checked: tickOf(field, name),
               onChange: next => {
-                tickedState.value = { ...tickedState.peek(), [field]: toggle(tickedState.peek()[field], item, next) };
+                hasTicked = true;
+                const cur = tickedState.peek(), list = cur[field].filter(n => n !== name);
+                if (next) list.push(name);
+                tickedState.value = { ...cur, [field]: list };
                 void refreshPlan();
               },
             });
           }),
         };
       });
+      if (files.length) folds.push({
+        id: "files", waits: needsReplace,
+        says: fill(["{label}（{n}）", "{label} ({n})"], { label: words.files, n: files.length }),
+        draw: () => files.map(f => sentence(fill(["{file} · {status}", "{file} · {status}"], {
+          file: f.to + " · " + f.bytes + " B", status: fileState[f.there],
+        }), {}, "side")),
+      });
 
-      const leftExits: readonly [Exit] | readonly [Exit, Exit] | undefined = plan?.left
-        ? (plan.left.sameWords
-          ? [
-            { label: words.resume, onPress: () => { useResume.value = true; } },
-            { label: fill(words.startAnew, { branch: plan.left.branch ?? "" }), onPress: () => { useResume.value = false; } },
-          ] as const
-          : [{ label: fill(words.startAnew, { branch: plan.left.branch ?? "" }), onPress: () => { useResume.value = false; } }] as const)
-        : undefined;
-
-      return [
-        ...(plan?.stops ?? []).map(s => {
-          const exits = stopExits(s);
-          return h(AlertBar, { text: pairOf(stopText[s]), tone: "warn", ...(exits ? { exits } : {}) });
+      const target = { label: words.as, value: asState, options: (["pull", "issue"] as const).map(id => ({ id, label: pair(publishAs[id]) })) };
+      const blocked = loading.value || step ? words.checking : needsReplace && !replaceOk.value ? words.confirm : null;
+      const confirm = !stop && !!repo;
+      return h(SettingSheet, {
+        act: confirm && account && h(Button, {
+          label: fill(words.publishAs, { repo, login: account.login }), tone: "main", icon: "upload",
+          ...(blocked && { blocked }), onPress: runPublish,
         }),
-        errorText.value && h(AlertBar, { text: errorText.value, tone: "warn" }),
-        stepText.value && h(AlertBar, { text: stepText.value, tone: "ink" }),
-        plan?.into?.changedThere && h(AlertBar, { text: words.changedThere, tone: "warn" }),
-        plan?.sameAs && h(AlertBar, {
-          text: fill(words.sameAsPrompt, { repo: plan.repository ?? "", n: plan.sameAs.number }),
-          tone: "ink",
-          exits: [
-            { label: words.sameAsUpdate, onPress: () => { forceNew.value = false; intoState.value = String(plan.sameAs!.number); void refreshPlan(); } },
-            { label: words.sameAsNew, onPress: () => { forceNew.value = true; intoState.value = ""; void refreshPlan(); } },
-          ] as const,
+      },
+      status(),
+      h(ActionRow, { label: words.mode, end: narrow ? h(Picker, target) : h(Segmented, target) },
+        h(Segmented, { label: words.mode, value: viewMode, options: [
+          { id: "preview", label: words.preview },
+          narrow ? { id: "options", label: words.options } : { id: "markdown", label: words.markdown },
+        ] })),
+      narrow && !options && h(Button, { label: markdown ? words.preview : words.markdown, onPress: () => { raw.value = !markdown; } }),
+      links && banner(fill(words.vaultLinksWarn, { links: counted(links.what.length, "处指向其他笔记的内部链接", "internal note link", "internal note links") }),
+        "warn", [{ label: ["查看清单", "View list"], onPress: () => {
+          openTaken.value = "vault-link";
+          if (narrow) viewMode.value = "options";
+        } }]),
+      !options && h(Native, { key: plan.sum + markdown, mount: (el, life) => {
+        el.style.maxBlockSize = "min(40vh, 380px)";
+        el.style.overflow = "auto";
+        const text = plan.text ?? "";
+        if (markdown) el.appendChild(el.ownerDocument.createElement("pre")).textContent = text;
+        else if (ctx.has(fields)) {
+          const handle = ctx.use(fields)(life).show(el, { text, external: true });
+          life.own(() => handle.unload());
+        } else el.textContent = text;
+      } }),
+      (!narrow || options) && [
+        !!plan.repositories.length && h(Picker, {
+          label: words.repository, value: repoState, options: plan.repositories.map(id => ({ id, label: asWritten(id) })),
         }),
-        plan?.left && leftExits && h(AlertBar, {
-          text: plan.left.branch ? fill(words.startAnew, { branch: plan.left.branch }) : words.resume,
-          tone: "ink",
-          exits: leftExits,
-        }),
-        loading.value && !plan ? h(LoadingState, {}) : plan && [
-          h(Segmented, {
-            label: words.mode,
-            value: viewMode,
-            options: [{ id: "preview", label: words.preview }, { id: "markdown", label: words.markdown }],
-          }),
-          h(Native, {
-            mount: (element, life) => {
-              life.effect(() => {
-                const raw = viewMode.value === "markdown";
-                element.replaceChildren();
-                const node = element.ownerDocument.createElement(raw ? "pre" : "div");
-                node.innerText = planState.value?.text ?? "";
-                element.append(node);
-              });
-            },
-          }),
-          h(Segmented, {
-            label: words.as,
-            value: asState,
-            options: [{ id: "pull", label: pairOf(publishAs.pull) }, { id: "issue", label: pairOf(publishAs.issue) }],
-          }),
-          plan.repositories.length > 0 && h(Picker, {
-            label: words.repository,
-            value: repoState,
-            options: plan.repositories.map(r => ({ id: r, label: asWritten(r) })),
-          }),
-          plan.as === "pull" && h(PlainField, { label: words.path, value: toState }),
-          plan.as === "pull" && plan.pulls.length > 0 && h(Picker, {
-            label: words.into,
-            value: intoState,
-            options: [
-              { id: "", label: words.newPull },
-              ...plan.pulls.map(p => ({ id: String(p.number), label: asWritten(`#${p.number} ${p.title}`) })),
-            ],
-          }),
-          h(PlainField, { label: words.prTitle, value: titleState }),
-          plan.as === "pull" && h(TextField, { label: words.prBody, value: messageState }),
-          ...plan.files.map(f => sentence(asWritten(`${f.to} · ${f.bytes} B · ${f.there}`), {}, "side")),
-          needsReplace && h(Checkbox, { label: words.replace, checked: replaceOk }),
-          takenFolds.length > 0 && h(Disclosure, { label: words.staysHere, folds: takenFolds, place: "forge.publish.taken" }),
-          plan.stops.length === 0 && !!plan.account && !!plan.repository && h(Button, {
-            label: fill(words.publishAs, { repo: plan.repository, login: plan.account.login }),
-            tone: "main",
-            icon: "upload",
-            ...(canPublish ? {} : { blocked: words.checking }),
-            onPress: runPublish,
-          }),
+        h(PlainField, { label: words.prTitle, value: titleState }),
+        pull && [
+          h(PlainField, { label: words.path, value: toState }),
+          !!plan.pulls.length && h(Picker, { label: words.into, value: intoState, options: [
+            { id: "", label: words.newPull }, ...plan.pulls.map(p => ({ id: String(p.number), label: asWritten("#" + p.number + " " + p.title) })),
+          ] }),
+          h(TextField, { label: words.prBody, value: messageState }),
         ],
-      ];
+        !!folds.length && h(Disclosure, { label: words.staysHere, folds, place: "forge.publish.taken", open: openTaken }),
+      ],
+      needsReplace && h(Checkbox, { label: words.replace, checked: replaceOk }),
+      confirm && account && sentence(fill(["{dest} · {count} · @{login}", "{dest} · {count} · @{login}"], {
+        dest: repo + (into ? "#" + into.number : pull && plan.base ? " · " + plan.base : ""),
+        count: counted(files.length, "个文件", "file", "files"), login: account.login,
+      }), {}, "side"));
     },
   });
   return true;

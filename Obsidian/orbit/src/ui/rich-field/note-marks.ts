@@ -12,6 +12,7 @@ import type {
   NoteViewMode,
 } from "../../contracts/editor.ts";
 import type { Life } from "../life.ts";
+import { standInMarks, type StandInMark } from "../note-layer/stand-ins.ts";
 import { NoteEffects, type EditorCalls } from "./editor-calls.ts";
 import { setIcon } from "./internals.ts";
 import { noteInfoOf, paneIdOf, rectFromCoords } from "./paragraph.ts";
@@ -182,6 +183,7 @@ export class MarkBadgeWidget extends WidgetType {
       && other.#badge.icon === this.#badge.icon
       && other.#badge.label === this.#badge.label
       && other.#badge.tone === this.#badge.tone
+      && other.#badge.still === this.#badge.still
     );
   }
 
@@ -190,17 +192,19 @@ export class MarkBadgeWidget extends WidgetType {
   }
 
   render(doc: Document): HTMLElement {
-    const button = doc.createElement("button");
-    button.type = "button";
-    button.className = "orbit-note-mark-badge";
+    const { still } = this.#badge, button = doc.createElement(still ? "span" : "button");
+    button.className = "orbit orbit-note-mark-badge";
     button.contentEditable = "false";
-    button.tabIndex = 0;
+    if (!still) {
+      button.setAttribute("type", "button");
+      button.tabIndex = 0;
+    }
     button.setAttribute("data-orbit-mark-owner", this.#ownerId);
     button.setAttribute("data-orbit-mark-id", this.#markId);
     if (this.#badge.tone) button.setAttribute("data-orbit-tone", this.#badge.tone);
     if (this.#badge.icon) {
       const iconHost = doc.createElement("span");
-      iconHost.className = "orbit-note-mark-badge-icon";
+      iconHost.className = "orbit orbit-note-mark-badge-icon";
       setIcon(iconHost, this.#badge.icon);
       button.appendChild(iconHost);
     }
@@ -466,7 +470,16 @@ const noteMarksField = StateField.define<MarksState>({
     }
     return { byOwner: next, decorations: buildDecorations(next, tr.newDoc) };
   },
-  provide: field => EditorView.decorations.from(field, value => value.decorations),
+  provide: field => [
+    EditorView.decorations.from(field, value => value.decorations),
+    standInMarks.of(state => {
+      const byOwner = state.field(field, false)?.byOwner;
+      if (!byOwner?.size) return [];
+      const out: StandInMark[] = [];
+      for (const [ownerId, list] of byOwner) for (const mark of list) out.push({ ownerId, ...mark });
+      return out;
+    }),
+  ],
 });
 
 const markSelector = "[data-orbit-mark-owner][data-orbit-mark-id]";

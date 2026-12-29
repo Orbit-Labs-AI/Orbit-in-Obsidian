@@ -10,9 +10,9 @@ export interface Said { /** None while Orbit is at work: that is neither good no
 
 /** Whose turn it is with a file that isn't in step. */
 export const turns: Readonly<Record<HeldWhy, "you" | "orbit" | "rule">> = {
-  emptied: "you", uncertain: "you", checkout: "you", clash: "you", many: "you", unexpected: "you",
+  rights: "you", emptied: "you", uncertain: "you", checkout: "you", clash: "you", many: "you", unexpected: "you",
   later: "orbit", open: "orbit", busy: "orbit", restore: "orbit",
-  rights: "rule", protected: "rule", "top-level": "rule", "team-file": "rule", "unverified-device": "rule", attributes: "rule",
+  protected: "rule", "top-level": "rule", "team-file": "rule", "unverified-device": "rule", attributes: "rule",
   unsigned: "rule", "move-blocked": "rule", "kept-copy": "rule", private: "rule", excluded: "rule", "shared-before": "rule", unknown: "rule", "too-large": "rule", hidden: "rule", name: "rule", "type-off": "rule", "other-types-off": "rule", full: "rule",
 };
 
@@ -74,7 +74,7 @@ export function item(now: Status): { readonly words: Words | null; readonly tone
   if (now.damaged) return { words: ["检查同步设置", "Check sync settings"], tone: "attention" };
   if (now.teamGit) return { words: ["需设置 Git 同步", "Set up Git sync"], tone: "attention" };
   if (!now.by.includes("git")) return now.conflicts
-    ? { words: fill(["{n} 处冲突待核对", now.conflicts === 1 ? "{n} conflict to review" : "{n} conflicts to review"], { n: now.conflicts }), tone: "attention" }
+    ? { words: fill(["{n} 处冲突待核对", now.conflicts === 1 ? "{n} conflict to check" : "{n} conflicts to check"], { n: now.conflicts }), tone: "attention" }
     : { words: null, tone: "quiet" };
   const { short, asks, mark } = said(now), out = troubled(now);
   return { words: short, tone: now.paused?.long || asks || mark === "failed" || out && out.by !== "nobody" ? "attention" : "quiet" };

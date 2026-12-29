@@ -1,3 +1,4 @@
+import { deviceDrafts, localStatus } from "./device.ts";
 import { fileRegister } from "../../contracts/document.ts";
 import { oldKinds, type ImportCount, type ImportReport, type OldKind, type OldRemark, type RecordHost } from "../../contracts/old-records.ts";
 import { GITHUB_LOGIN, personOfLogin } from "../../contracts/identity.ts";
@@ -144,10 +145,11 @@ export function migration(context: Context) {
       is: active ? "running" : last ? last.ended ? "done" : "stopped" : store ? "waits" : "nothing",
       now: current, first: first ? row(first) : null, later: later.slice(-50).reverse().map(row),
       looks: Math.min([...eye.all(remarks)].filter(one => !one.settled).length, 5_000),
-      things: [], stays: oldPlaces.flatMap(place => place.stays ? [{ what: place.name, why: place.stays }] : []),
+      things: localStatus(eye), stays: oldPlaces.flatMap(place => place.stays ? [{ what: place.name, why: place.stays }] : []),
     };
   }
   return {
+    ...deviceDrafts(context),
     start: { run: begin },
     stop: { async run() { active?.abort(new Refusal("stopped", { en: "Import stopped.", zh: "已停止接管。" })); return {}; } },
     status, listRemarks: list,
