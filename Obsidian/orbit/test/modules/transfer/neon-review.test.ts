@@ -85,7 +85,7 @@ test("B1: clean dev.23 team and Personal vaults complete whole and done without 
   await k.world.finish(k.orbit.me.call(updateSettings, { set: { [privateFolder.id]: "Private" }, for: "team" }));
   const r1 = (await k.world.finish(k.orbit.me.call(start, {}, { press: k.orbit.press() }))).out;
   assert.equal(r1.whole, true);
-  assert.equal(r1.looks, 0);
+  assert.equal(r1.looks, 1);
   assert.equal((await k.world.finish(k.orbit.me.call(transferStatus, {}))).out.is, "done");
   const r2 = (await k.world.finish(k.orbit.me.call(start, {}, { press: k.orbit.press() }))).out;
   assert.equal(r2.whole, true);

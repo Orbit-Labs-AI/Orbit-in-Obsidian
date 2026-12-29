@@ -84,14 +84,6 @@ export const WORKSPACE_SETTINGS: readonly OldSettingEntry[] = [
   {
     "edition": "team",
     "plugin": "orbit-sync",
-    "key": "enabled",
-    "to": "sync.method",
-    "for": "device",
-    "fromOld": "If orbit-sync existed: enabled===true maps to 'git' (or 'both' if Obsidian Sync is also active on this vault); enabled===false maps to 'obsidian-sync' if Obsidian Sync is active, else 'none'."
-  },
-  {
-    "edition": "team",
-    "plugin": "orbit-sync",
     "key": "fetchSeconds",
     "to": "git.check-interval",
     "for": "device",
@@ -338,6 +330,13 @@ export const DROPPED_WORKSPACE_SETTINGS: readonly DroppedSettingEntry[] = [
     "plugin": "orbit-sync",
     "key": "signersPin",
     "reason": "record-not-setting",
-    "fate": "Kept as guard's typed device-local trust record (root, commit, accepted maintainer fingerprints) and shown via guard's own settings part; never converted to text."
+    "fate": "Not carried over; signers-pin.json stays in .git/orbit-sync."
+  },
+  {
+    "edition": "team",
+    "plugin": "orbit-sync",
+    "key": "enabled",
+    "reason": "decided-by-program",
+    "fate": "Old Git sync switch is not carried over; the takeover report says to turn on Git sync in Settings -> Sync."
   }
 ] as const;

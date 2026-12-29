@@ -189,7 +189,8 @@ export function guideOffSettings(): string {
   return body.slice(0, -1) + `,"sum":"${sha256Of(body).slice(0, 20)}"}`;
 }
 
-async function seedGuideOffProfile(record: string, mobile: boolean): Promise<string> {
+/** Replaces the whole device.config.device-settings record, so it belongs only before Orbit's first start. */
+export async function seedGuideOffProfile(record: string, mobile: boolean): Promise<string> {
   const app = (globalThis as unknown as { app: { appId?: string; isMobile?: boolean; vault: { adapter: { getBasePath?: () => string } } } }).app;
   const folder = mobile ? app.appId : app.vault.adapter.getBasePath?.();
   if (!folder) return "no-folder";
@@ -583,7 +584,7 @@ export class OrbitAppSession {
       const enableOrbit = options.enableOrbit ?? false;
       const pluginTimeout = Math.max(5_000, Math.min(45_000, this.assertWithinDeadline("plugin load")));
       if (enableOrbit) {
-        if (!this.#guide) await host.eval(seedGuideOffProfile, guideOffSettings(), false);
+        if (!this.#guide && this.#launchCount === 0) await host.eval(seedGuideOffProfile, guideOffSettings(), false);
         const trust = await host.eval(() => {
           const { app } = globalThis as unknown as ObsidianWindowShape;
           return { given: app.plugins.isEnabled(), key: "enable-plugin-" + app.appId };
