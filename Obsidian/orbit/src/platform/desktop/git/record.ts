@@ -83,6 +83,7 @@ export abstract class Recorder {
   }
 
   async #run(args: string[], options: Run) {
+    this.#git.requireFull();
     const task = this.#private(args, options);
     this.#running.add(task);
     try { return await task; }

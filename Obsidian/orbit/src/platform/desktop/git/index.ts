@@ -63,7 +63,7 @@ export function requireVersion(version: string) {
   if (!match || Number(match[1]) < 2 || (Number(match[1]) === 2 && Number(match[2]) < 46)) throw new GitError("too-old");
 }
 
-export async function openGit(folder: string, signal?: AbortSignal, options: { deviceDir?: string; gitPath?: string } = {}) {
+export async function openGit(folder: string, signal?: AbortSignal, options: { deviceDir?: string; gitPath?: string; historyOnly?: boolean } = {}) {
   if (signal?.aborted) throw new GitError("cancelled");
   const root = await realpath(folder).catch(() => { throw new GitError("not-repository"); });
   const git = await binary(root, options.gitPath, signal);
@@ -72,10 +72,10 @@ export async function openGit(folder: string, signal?: AbortSignal, options: { d
   const [format, storage, shallow, inside, prefix, gitDir, commonDir, extra] = info.split("\n");
   if (inside !== "true") throw new GitError("not-repository");
   if (prefix) throw new GitError("subfolder");
-  if (shallow === "true") throw new GitError("shallow");
+  if (shallow === "true" && !options.historyOnly) throw new GitError("shallow");
   if ((format !== "sha1" && format !== "sha256") || (storage !== "files" && storage !== "reftable")
-    || shallow !== "false" || !gitDir || !commonDir || extra !== undefined) throw new GitError("unsupported");
-  await git.bind(gitDir, commonDir, format, storage);
+    || shallow !== "false" && shallow !== "true" || !gitDir || !commonDir || extra !== undefined) throw new GitError("unsupported");
+  await git.bind(gitDir, commonDir, format, storage, shallow === "true");
   return new Repository(git, format, storage, gitDir, commonDir, options.deviceDir);
 }
 
@@ -96,6 +96,7 @@ class Repository extends Recorder {
   }
 
   get stats() { return { ...this.#git.stats }; }
+  get shallow() { return this.#git.shallow; }
 
   async head(signal?: AbortSignal) {
     const value = await this.#git.text(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], { signal, ok: [0, 1] });
@@ -130,6 +131,7 @@ class Repository extends Recorder {
   get common() { return this.#commonDir; }
 
   async clearIndexLock() {
+    this.#git.requireFull();
     const lock = join(this.folder, "index.lock");
     if (await twins(lock, join(this.folder, ".orbit-index"))) await rm(lock);
   }
@@ -151,6 +153,7 @@ class Repository extends Recorder {
   }
 
   async follow(branch: string, from: string, to: string, verify: () => Promise<void>, signal: AbortSignal, preserve?: "save" | "resume") {
+    this.#git.requireFull();
     oid(from, this.objectFormat);
     oid(to, this.objectFormat);
     if (from === to || !preserve && await this.mergeBase(from, to, signal) !== from) return;
@@ -196,6 +199,7 @@ class Repository extends Recorder {
   }
 
   async checkpoint(changes: readonly { ref: string; value: string; expected: string | null }[], signal?: AbortSignal) {
+    this.#git.requireFull();
     const input = changes.map(({ ref, value, expected }) => {
       if (!refName(ref).startsWith("refs/orbit/")) throw new GitError("invalid-input");
       const old = expected === null ? "0".repeat(value.length) : oid(expected, this.objectFormat);
@@ -251,6 +255,7 @@ class Repository extends Recorder {
   }
 
   lineAuthors(head: string, wanted: ReadonlyMap<string, readonly number[]>, signal?: AbortSignal) {
+    this.#git.requireFull();
     return lineAuthors(this.#git, oid(head, this.objectFormat), wanted, signal);
   }
 
@@ -273,10 +278,12 @@ class Repository extends Recorder {
   worktrees(signal?: AbortSignal) { return worktrees(this.#git, this.#commonDir, signal); }
 
   addWorktree(path: string, commit: string, signal?: AbortSignal) {
+    this.#git.requireFull();
     return addWorktree(this.#git, this.#commonDir, path, oid(commit, this.objectFormat), signal);
   }
 
   async updateRef(ref: string, value: string, expected: string | null, signal?: AbortSignal) {
+    this.#git.requireFull();
     refName(ref);
     if (ref.startsWith("refs/heads/")) {
       for await (const worktree of this.worktrees(signal)) if (worktree.branch === ref) throw new GitError("checked-out");
