@@ -6,14 +6,17 @@ import { createKeptPassage } from "./kept-passage.ts";
 import { drawAlong } from "./page/attach.ts";
 import { chatPage } from "./page/index.ts";
 import { drawList } from "./page/list.ts";
+import { drawSources } from "./page/sources.ts";
+import { usesOf } from "./page/use.ts";
 import { Program } from "./program.ts";
+import { sourceHandlers } from "./sources.ts";
 
 export default implement(alphainoModule, async context => {
   const kept = createKeptPassage(() => context.has(screens) ? context.use(screens) : null);
   context.defer(() => kept.dispose());
-  const program = await Program.open(context), page = chatPage(context, { list: drawList, along: drawAlong, passages: kept.passages });
+  const program = await Program.open(context), page = chatPage(context, { list: drawList, along: drawAlong, passages: kept.passages, uses: usesOf });
   return {
-    gives: { "alphaino.driver": program, "alphaino.chat": page.draw, "alphaino.asked-about": kept.marks },
-    operations: { ...chatHandlers(context.me), ...page.operations, sendQuestion: { run: input => program.sendQuestion(input) } },
+    gives: { "alphaino.driver": program, "alphaino.chat": page.draw, "alphaino.asked-about": kept.marks, "alphaino.sources": drawSources(context) },
+    operations: { ...chatHandlers(context.me), ...page.operations, ...sourceHandlers(context), sendQuestion: { run: input => program.sendQuestion(input) } },
   };
 });

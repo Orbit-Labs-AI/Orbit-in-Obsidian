@@ -56,9 +56,16 @@ export interface Picked {
   /** More than one with several cursors. Empty: words are selected, but nobody can say for certain where they stand in the note. */
   readonly spans: readonly { readonly from: number; readonly to: number }[];
 }
+export interface Cursor {
+  readonly path: string;
+  readonly text: string;
+  readonly offset: number | null;
+}
 export interface Notes {
   /** What is selected at this moment; null where nothing is. */
   picked(): Picked | null;
+  /** The open note and where the cursor stands in it; null where no Markdown note is open. */
+  cursor(): Cursor | null;
   /** The text as it stands in the window of notes, also before it is saved, else in the file; null for no such note. */
   text(path: string): Promise<string | null>;
   /** Opens the note, or brings it forward, and shows this place selected. */

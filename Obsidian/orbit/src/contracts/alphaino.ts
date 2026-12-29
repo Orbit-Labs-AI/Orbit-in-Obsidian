@@ -1,6 +1,6 @@
 import {
   collection, command, contract, digest, flag, give, key, list, long, maybe, one, operation, orNull, setting, shape, text, view, way, whole, writes,
-  type Contract, type Key, type Name, type Of, type Rec, type Stay,
+  type Key, type Name, type Of, type Rec, type Stay,
 } from "../kernel/index.ts";
 import { belowAnswer, BUILT_IN, drivers, refusals, requests } from "./agent.ts";
 import { answers } from "./answer.ts";
@@ -294,6 +294,7 @@ export const chatView = view({
 });
 
 export const driverGift = give(drivers, { id: "alphaino.driver", feature: "alphaino.program", data: { agent: BUILT_IN, sends: sendQuestion } });
+export const sourcesGift = give(belowAnswer, { id: "alphaino.sources", feature: "alphaino.answer-sources", data: { order: 10 } });
 
 export const alphainoModule = contract({
   id: "alphaino",
@@ -305,7 +306,7 @@ export const alphainoModule = contract({
   collections: [chats, nexts, readings, turns],
   reads: [answers, drafts, requests],
   uses: [privateFiles],
-  operations: { addAnswer, clearNext, createQuestion, deleteChat, getChat, keepReading, listChats, openChat, openNew, restoreChat, sendQuestion, setNext, updateChat },
+  operations: { addAnswer, clearNext, createQuestion, deleteChat, getChat, getSources, keepReading, listChats, openChat, openNew, restoreChat, sendQuestion, setNext, updateChat },
   skill: {
     zh: "对话是本人和 AlphainO 之间的私密记录，用 alphaino.list-chats 找到，用 alphaino.get-chat 读取。不要把其中的内容写到别人能看到的地方。",
     en: "Chats are private records between a person and AlphainO: find them with alphaino.list-chats and read them with alphaino.get-chat. Never copy their words to a place that others can see.",
@@ -314,14 +315,6 @@ export const alphainoModule = contract({
   gives: [
     way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit" }),
     give(noteMarks, { id: "alphaino.asked-about", feature: "alphaino.kept-passage", data: { order: 40, modes: ["live", "source"] } }),
-    chatView, driverGift, command(openChat), command(openNew, { needs: "note", icon: "orbit" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit" }),
+    chatView, driverGift, command(openChat), command(openNew, { needs: "note", icon: "orbit" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit" }), sourcesGift,
   ],
 });
-
-/**
- * What is still to build, by piece (library/agent/design/chat.md). A declaration without its handler does not compile, so each piece moves its own from here into
- * alphainoModule and adds its handler to modules/alphaino/index.ts; the last one removes this.
- */
-export const toBuild = {
-  below: { operations: { getSources }, gives: [give(belowAnswer, { id: "alphaino.sources", feature: "alphaino.answer-sources", data: { order: 10 } })] },
-} as const satisfies Readonly<Record<string, Partial<Contract>>>;
