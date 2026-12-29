@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { requests } from "../../../src/contracts/agent.ts";
-import { askProgram, connectProgram, crewRefusals, disconnectProgram, listPrograms, noteModels, scanPrograms } from "../../../src/contracts/crew.ts";
+import { askProgram, connectProgram, crewRefusals, disconnectProgram, listPrograms, noteModels, programs, scanPrograms } from "../../../src/contracts/crew.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
+import { acp } from "../../../src/modules/agent/acp.ts";
 import { once } from "../../../src/modules/agent/once.ts";
+import { rpc } from "../../../src/modules/agent/rpc.ts";
 import { placesOf } from "../../../src/modules/agent/programs.ts";
 import { here, LINE, NOTE } from "../alphaino/harbour.ts";
 import { desk, ready, refusedAs, Rules, SECRET, secrets } from "./program-lab.ts";
@@ -173,6 +175,23 @@ test("a check holds for the place it looked at, and a file that answers like ano
   assert.equal(at.starts(), 0);
 });
 
+test("changing the path of a connected program clears its consent after a new check", { tags: ["agent.programs"] }, async t => {
+  const at = await ready(t);
+  await at.check();
+  assert.equal((await at.about("claude")).connected, true);
+  const moved = join(at.dir, "other");
+  mkdirSync(moved, { recursive: true });
+  copyFileSync(join(at.dir, "claude.mjs"), join(moved, "claude.mjs"));
+  await at.places(`claude=${join(moved, "claude.mjs")}`);
+  assert.equal((await at.about("claude")).status, "unchecked");
+  await at.check();
+  const after = await at.about("claude");
+  assert.deepEqual([after.status, after.connected, after.act], ["ready", false, "choose"]);
+  assert.equal(at.orbit.me.get(programs, "program:claude")?.agreed, null);
+  assert.ok("cannot" in (await at.real(at.port().offer(await at.ask("claude", "moved")))));
+  assert.equal(at.starts(), 0);
+});
+
 test("the places in the settings are read by the name of the program or by the one written before them", { tags: ["agent.programs"] }, () => {
   assert.deepEqual(placesOf(["/opt/bin/codex", " pi = /opt/pi/dist/cli.js ", "C:\\tools\\claude.exe", "/somewhere/else", "", "gemini=/opt/gemini"]), {
     codex: "/opt/bin/codex", pi: "/opt/pi/dist/cli.js", claude: "C:\\tools\\claude.exe",
@@ -192,8 +211,8 @@ test("somebody else's request and a phone start no program and say why", { tags:
 });
 
 test("no harness puts a flag that skips a program's own questions into its command", { tags: ["agent.programs"] }, () => {
-  for (const kind of ["claude", "codex"] as const) {
-    const { args } = once.command({ kind, executable: `/bin/${kind}`, model: null, thinking: null });
+  for (const [kind, harness] of [["claude", once], ["codex", once], ["agy", acp], ["pi", rpc]] as const) {
+    const { args } = harness.command({ kind, executable: `/bin/${kind}`, model: null, thinking: null });
     assert.deepEqual(args.filter(arg => /dangerous|yolo|bypass|full-access|approve-for-me|^-y$|^--trust$/i.test(arg)), []);
   }
 });

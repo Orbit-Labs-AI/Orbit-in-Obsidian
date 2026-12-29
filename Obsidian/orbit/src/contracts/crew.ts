@@ -337,7 +337,7 @@ export const scanPrograms = operation({
   },
   input: shape({ kinds: maybe(list(one(programKinds), 4)) }),
   output: shape({ programs: list(programView, 20) }),
-  writes: [writes(programs, { create: true, fields: ["status", "executable", "version", "models", "why", "place", "checkedAt"] })],
+  writes: [writes(programs, { create: true, fields: ["status", "executable", "version", "models", "why", "place", "checkedAt", "agreed"] })],
   example: { input: {} },
 });
 

@@ -64,7 +64,7 @@ export function placesOf(entries: readonly string[]): Readonly<Partial<Record<Pr
 /** What the models of Pi are called, which of them think, and nothing about their price. */
 function modelsOf(told: string, levels: readonly string[]): readonly ProgramModel[] {
   return told.split("\n").flatMap(line => {
-    const [, provider, id, thinks] = /^(\S+) +(\S+) +\S+ +\S+ +(yes|no) +(?:yes|no)\s*$/.exec(line) ?? [];
+    const [, provider, id, thinks] = /^([^\s-]\S*) +([^\s-]\S*) +\S+ +\S+ +(yes|no) +(?:yes|no)\s*$/.exec(line) ?? [];
     return provider && id ? [{ model: `${provider}/${id}`.slice(0, 200), name: `${id} (${provider})`.slice(0, 120), levels: thinks === "yes" ? [...levels] : ["off"], blocked: null }] : [];
   }).slice(0, crewLimits.maxModels);
 }
@@ -168,7 +168,13 @@ export class Programs {
 
   keep(tx: Tx, found: readonly Checked[]): readonly ProgramSummary[] {
     for (const { kind, models, ...now } of found) {
-      const program = keyOf(kind), had = tx.get(programs, program), row = { ...now, checkedAt: tx.now, models: [...models ?? had?.models ?? []] };
+      const program = keyOf(kind), had = tx.get(programs, program);
+      const same = !!had && had.executable === now.executable && (had.place ?? null) === (now.place ?? null);
+      const row = {
+        ...now, checkedAt: tx.now,
+        models: [...models ?? (same ? had.models : [])],
+        ...!same && had?.agreed ? { agreed: null } : {},
+      };
       if (had) tx.change(programs, program, row);
       else tx.create(programs, row, { key: program });
     }

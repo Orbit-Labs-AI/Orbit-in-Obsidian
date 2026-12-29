@@ -51,16 +51,16 @@ async function folders(): Promise<readonly string[]> {
 }
 
 /** Pi's own installer puts a shell script there, which starts the release that a file beside it names. */
-async function released(path: string): Promise<string> {
+async function released(path: string, vault?: string): Promise<string> {
   if (basename(path) !== "pi") return path;
   const root = join(dirname(dirname(path)), "install"), version = (await readFile(join(root, "current-version"), "utf8").catch(() => "")).trim();
-  return /^\w[\w.+-]*$/.test(version) ? realpath(join(root, "releases", version, "node_modules", ".bin", "pi")) : path;
+  return /^\w[\w.+-]*$/.test(version) ? outside(join(root, "releases", version, "node_modules", ".bin", "pi"), vault) : path;
 }
 
 /** `at` is the name that stays when the program updates itself, `file` what stands behind it now. */
 interface Found { readonly at: string; readonly file: string }
 async function startable(at: string, vault?: string): Promise<Found> {
-  const file = await released(await outside(at, vault));
+  const file = await released(await outside(at, vault), vault);
   return { at, file: script.test(file) ? file : await verifyNative(file) };
 }
 const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");

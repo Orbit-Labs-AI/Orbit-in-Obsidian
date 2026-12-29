@@ -9,11 +9,11 @@ const ends: Readonly<Record<string, Why>> = { length: "cut", aborted: "interrupt
 
 const wordsOf = (message: Fields): string => listOf(message.content).map(fieldsOf).filter(({ type }) => type === "text").map(({ text }) => textOf(text)).join("");
 function whyOf(message: string): Why {
-  return isSignedOut(message) ? "signed-out" : whyOfStatus(Number(/^\D{0,20}(\d{3})\b/.exec(message)?.[1]));
+  return isSignedOut(message) ? "signed-out" : whyOfStatus(Number(/(?:^\D{0,20}|\bstatus:?\s*)(\d{3})\b/i.exec(message)?.[1]));
 }
 
 /** Pi goes on by itself after a failed attempt, so only `agent_settled` says that its last message is the answer. */
-async function* answer(records: AsyncGenerator<Fields, void>): AsyncGenerator<Said, void> {
+async function* answer(line: Line, records: AsyncGenerator<Fields, void>): AsyncGenerator<Said, void> {
   const used = { read: 0, written: 0, reread: 0, dollars: 0 };
   let text = "", last: Fields = {};
   for await (const said of records) {
@@ -31,6 +31,7 @@ async function* answer(records: AsyncGenerator<Fields, void>): AsyncGenerator<Sa
       used.reread += Number(cacheRead ?? 0);
       used.dollars += Number(total ?? 0);
     } else if (said.type === "agent_settled") {
+      line.farewell = [];
       // Pi counts nothing for a model whose price it doesn't know.
       yield costOf({ ...used, dollars: used.dollars || null });
       const stop = textOf(last.stopReason);
@@ -68,6 +69,6 @@ export const rpc: Harness = {
     if ("why" in asked) return yield { kind: "failed", ...asked };
     line.farewell = [{ type: "clear_queue" }, { type: "abort" }];
     await line.tell({ id: "ask", type: "prompt", message: asked.text });
-    yield* answer(records);
+    yield* answer(line, records);
   },
 };

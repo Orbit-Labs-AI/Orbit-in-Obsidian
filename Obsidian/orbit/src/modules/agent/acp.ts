@@ -10,7 +10,7 @@ const ends: Readonly<Record<string, Why>> = { max_tokens: "cut", max_turn_reques
 /** Orbit offers no files and no terminal, and it says no to every step for which the program asks. With a no it goes on and answers from the question alone. */
 function answerTo({ id, method, params }: Fields): Fields {
   if (method !== "session/request_permission") return { jsonrpc: "2.0", id, error: { code: NOT_OFFERED, message: "Orbit offers no files, no terminal and no forms" } };
-  const no = listOf(fieldsOf(params).options).map(fieldsOf).find(({ kind }) => kind === "reject_once");
+  const no = listOf(fieldsOf(params).options).map(fieldsOf).find(({ kind, optionId }) => kind === "reject_once" && typeof optionId === "string");
   return { jsonrpc: "2.0", id, result: { outcome: no ? { outcome: "selected", optionId: no.optionId } : { outcome: "cancelled" } } };
 }
 
@@ -47,7 +47,7 @@ class Conversation {
       const next = await this.#records.next();
       if (next.done) return null;
       const said = next.value;
-      if (said.method === undefined) { if (said.id === id) return said; }
+      if (typeof said.method !== "string") { if (said.id === id) return said; }
       else if (said.id !== undefined) await this.#line.tell(answerTo(said));
       else if (said.method === "session/update" && this.#hears(fieldsOf(said.params))) yield { kind: "text", text: this.#text };
     }
@@ -69,11 +69,12 @@ class Conversation {
       protocolVersion: VERSION, clientInfo: { name: "orbit", title: "Orbit" }, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     });
     if (!greeted) return "left";
+    if (greeted.error) return fieldsOf(greeted.error).code === NOT_SIGNED_IN ? "signed-out" : "program";
     if (fieldsOf(greeted.result).protocolVersion !== VERSION) return "program";
     const opened = yield* this.#call("session/new", { cwd: await this.#line.folder(), mcpServers: [] });
     if (!opened) return "left";
     const { sessionId, modes, configOptions } = fieldsOf(opened.result), { currentModeId, availableModes } = fieldsOf(modes);
-    if (typeof sessionId !== "string") return fieldsOf(opened.error).code === NOT_SIGNED_IN ? "signed-out" : "program";
+    if (typeof sessionId !== "string" || !sessionId) return fieldsOf(opened.error).code === NOT_SIGNED_IN ? "signed-out" : "program";
     this.#session = sessionId;
     this.#options = configOptions;
     if (currentModeId === undefined || currentModeId === ASKS_FIRST) return null;
@@ -89,7 +90,7 @@ class Conversation {
     for (const [category, wanted, missing] of [["model", model, "gone"], ["thought_level", thinking, "level"]] as const) {
       if (wanted === null) continue;
       const { id, values } = choiceOf(this.#options, category);
-      if (!values.some(({ value }) => value === wanted)) return missing;
+      if (!id || !values.some(({ value }) => value === wanted)) return missing;
       const set = yield* this.#call("session/set_config_option", { sessionId: this.#session, configId: id, value: wanted });
       if (!set) return "left";
       if (set.error) return missing;
