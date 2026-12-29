@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { handback, inspect, transferHost, transferModule, type Kept } from "../../../src/contracts/transfer.ts";
+import { inspect, openTransfer, transferHost, transferModule, type Kept } from "../../../src/contracts/transfer.ts";
 import { offer, Orbit } from "../../../src/kernel/index.ts";
 import { Device as TestDevice, World } from "../../kit/world/world.ts";
 import transferImpl from "../../../src/modules/transfer/index.ts";
+import { switchSummary } from "../../../src/modules/transfer/dialog.ts";
 import { Switch, type Device } from "../../../src/modules/transfer/engine.ts";
+import { loadTransferSupport } from "../../../src/modules/transfer/ready.ts";
+import { transferDevice } from "../../../src/platform/services/transfer.ts";
 import { PERSONAL_LEGACY_PLUGINS, TEAM_LEGACY_PLUGINS, edition } from "../../../src/modules/transfer/plugins.ts";
 import { readStore } from "../../../../orbit-testkit/old-stores/index.mjs";
 
@@ -38,7 +41,7 @@ function setup(ids: readonly string[] = team) {
 
 describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeover", "transfer.handoff-journal"] }, () => {
   for (const [name, ids] of [["Team", team], ["Personal", personal], ["both", [...new Set([...team, ...personal])]], ["partial", ["orbit-board"]]] as const) {
-    it(name + ": installation leaves the legacy plugins alone, one whole replacement goes each way", async () => {
+    it(name + ": installation leaves the old plugins alone, one whole replacement switches to Orbit", async () => {
       const d = setup(ids), old = d.start();
       assert.equal(await old.sleep(), true);
       assert.deepEqual(d.puts, []);
@@ -48,9 +51,7 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
       const next = d.start();
       assert.equal(await next.sleep(), false);
       await next.awake();
-      await next.back();
-      assert.deepEqual(d.list(), ["outside", ...ids]);
-      assert.deepEqual(d.puts, [plugins, "reload", plugins, "reload"]);
+      d.files.set(plugins, JSON.stringify(["outside", ...ids, "orbit"]));
       assert.equal(await d.start().sleep(), true);
     });
   }
@@ -66,12 +67,10 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
   it("a quota refusal or a lost proof at the last check leaves the old list authoritative", async () => {
     const d = setup();
     const original = d.files.get(plugins);
-    const store = d.machine.save;
-    d.machine.save = async () => { throw new Error("quota"); };
+    const replace = d.machine.replace;
+    d.machine.replace = async () => { throw new Error("quota"); };
     await assert.rejects(d.start().take(), /quota/);
     assert.equal(d.files.get(plugins), original);
-    d.machine.save = store;
-    const replace = d.machine.replace;
     d.machine.replace = (...args) => {
       d.machine.support.carrierReady = () => false;
       return replace(...args);
@@ -81,9 +80,13 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.deepEqual(d.puts, []);
     assert.equal(await d.start().sleep(), true);
   });
-  it("old Sync gets busy while keeping the list: no forced change and no pause", async () => {
+  it("old Sync gets busy before replacement: no forced change and no pause", async () => {
     const d = setup();
-    d.machine.save = async () => { d.machine.busy = () => "orbit-sync"; };
+    const replace = d.machine.replace;
+    d.machine.replace = (...args) => {
+      d.machine.busy = () => "orbit-sync";
+      return replace(...args);
+    };
     await assert.rejects(d.start().take(), /orbit-sync/i);
     assert.deepEqual(d.puts, []);
     assert.equal(await d.start().sleep(), true);
@@ -99,25 +102,21 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.equal(await d.start().sleep(), true);
     d.files.set(plugins, "{");
     assert.equal(await d.start().sleep(), true);
+    assert.equal(await d.start().sleep(true), false);
+    d.files.delete(plugins);
+    assert.equal(await d.start().sleep(true), false);
+    d.files.set(plugins, "{");
     await assert.rejects(d.start().take());
     assert.deepEqual(d.puts, []);
   });
-  it("a missing device backup returns installed plugins in manifest order without reviving other third-party plugins", async () => {
-    const ids = ["orbit-notify", "orbit-board", "orbit-personal"];
-    const d = setup(ids);
-    d.files.set(plugins, '["other","orbit"]');
-    await d.start().back();
-    assert.deepEqual(d.list(), ["other", ...ids]);
-  });
-  it("Obsidian Git goes with the others, but nobody writes its timers or the old plugin data", async () => {
+  it("Obsidian Git goes with the others at switch time, and nobody writes its timers or the old plugin data", async () => {
     const d = setup([...team, "obsidian-git"]);
     const path = conf + "plugins/obsidian-git/data.json";
     d.files.set(path, '{"autoPullInterval":10,"autoSaveInterval":10}');
     await d.start().take();
     assert.deepEqual(d.list(), ["outside", "orbit"]);
     await d.start().awake();
-    await d.start().back();
-    assert.ok(d.list().includes("obsidian-git"));
+    assert.equal(d.files.get(path), '{"autoPullInterval":10,"autoSaveInterval":10}');
     assert.equal(d.puts.includes(path), false);
   });
   for (const [name, ids] of [["team-dev23", team], ["personal-0.0.12", personal]] as const) {
@@ -137,17 +136,12 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
       assert.ok(kept?.sources?.some(path => path.startsWith(conf + "plugins/")));
       d.machine.local = () => { throw new Error("second read"); };
       await d.start().awake();
-      const changes = JSON.parse(d.files.get(keys)!);
-      const id = Object.keys(kept!.added!)[0]!;
-      assert.ok(id?.startsWith("orbit:"));
-      changes[id] = [{ modifiers: ["Alt"], key: "q" }];
-      changes["other:added"] = [];
-      d.files.set(keys, JSON.stringify(changes));
-      await now.back();
-      assert.deepEqual(JSON.parse(d.files.get(keys)!), { ...JSON.parse(initial), [id]: changes[id], "other:added": [] });
+      const translated = JSON.parse(d.files.get(keys)!);
+      assert.deepEqual(translated["orbit:board.open"], []);
+      assert.deepEqual(translated["orbit-board:open-board"], []);
     });
   }
-  it("a crash between shortcut replacement and remembering the read keeps the way back", async () => {
+  it("a crash between shortcut replacement and remembering the read is idempotent on restart", async () => {
     const d = setup();
     const prior = { "orbit-board:open-board": [] };
     d.files.set(keys, JSON.stringify(prior));
@@ -160,44 +154,119 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     await assert.rejects(d.start().awake(), /quit/);
     assert.deepEqual(JSON.parse(d.files.get(keys)!), { ...prior, "orbit:board.open": [] });
     d.machine.save = save;
+    const writesBefore = d.puts.length;
     await d.start().awake();
-    await d.start().back();
-    assert.deepEqual(JSON.parse(d.files.get(keys)!), prior);
+    assert.equal(d.puts.length, writesBefore);
+    assert.deepEqual(JSON.parse(d.files.get(keys)!), { ...prior, "orbit:board.open": [] });
   });
-  it("an old list arriving while the dialog stays open cannot be overwritten by a stale handback", async () => {
-    const d = setup();
-    await d.start().take();
-    const next = d.start();
-    await next.awake();
-    d.files.set(plugins, '["orbit","orbit-personal"]');
-    await assert.rejects(next.back(), { code: "changed" });
-    assert.deepEqual(d.list(), ["orbit", "orbit-personal"]);
-  });
-  it("a real kernel lets an agent inspect but only the person hand back", async () => {
+  it("a real kernel lets an agent inspect and open the review dialog", async () => {
     const d = setup();
     await d.start().take();
     const next = d.start(), world = new World(24);
+    let opened = 0;
     const modules = [{ of: transferModule, load: async () => ({ default: transferImpl }) }];
     const device = new TestDevice(world, modules, "linwei");
     const orbit = await world.finish(Orbit.open(device.host(), modules, {
       workspace: { kind: "team", name: "Synthetic Team" }, person: "linwei", language: "en",
-      services: [offer(transferHost, { inspect: () => next.inspect(), open() {}, handback: () => next.back() })],
+      services: [offer(transferHost, { inspect: () => next.inspect(), open() { opened++; } })],
     }));
     try {
       await world.finish(orbit.still());
       const agent = orbit.as({ person: "linwei", agent: { id: "alphaino" } }, "agent");
       const view = (await world.finish(agent.call(inspect, {}))).out;
       assert.deepEqual(view.installed, team);
-      await assert.rejects(world.finish(agent.call(handback, {})), { code: "person-only" });
-      assert.deepEqual(d.list(), ["outside", "orbit"]);
-      await world.finish(orbit.me.call(handback, {}, { press: orbit.press() }));
-      assert.deepEqual(d.list(), ["outside", ...team]);
+      const shown = (await world.finish(agent.call(openTransfer, {}))).out;
+      assert.equal(shown.shown, true);
+      assert.equal(opened, 1);
     } finally { await world.finish(orbit.close()); }
   });
   it("old and shared manifests use the workspace answer when the edition is ambiguous", () => {
     assert.equal(edition(["orbit-board"], true), "team");
     assert.equal(edition(["orbit-board"], false), "personal");
     assert.equal(edition([...team, ...personal], false), "mixed");
+  });
+  it("an off Orbit Sync counts as at rest and is not reported as active sync", () => {
+    let state = "off";
+    const app = {
+      appId: "vault",
+      plugins: {
+        manifests: { "orbit-sync": { name: "Orbit Sync", version: "0.1.0" } },
+        plugins: { "orbit-sync": { api: { status: () => ({ state }) } } },
+        enabledPlugins: new Set(["orbit-sync", "orbit"]),
+        loadPlugin: async () => {},
+      },
+      hotkeyManager: { load: async () => {} },
+      workspace: { iterateAllLeaves() {} },
+      vault: { configDir: ".obsidian", getName: () => "Vault", adapter: { stat: async () => null, read: async () => "", exists: async () => false } },
+    };
+    const dev = transferDevice(app as never, new AbortController().signal, {});
+    assert.equal(dev.busy(), "");
+    assert.equal(dev.oldSyncActive(), false);
+    state = "synced";
+    assert.equal(dev.busy(), "");
+    assert.equal(dev.oldSyncActive(), true);
+    state = "syncing";
+    assert.equal(dev.busy(), "Orbit Sync");
+    assert.equal(dev.oldSyncActive(), true);
+  });
+  it("defers hotkeys for unregistered commands until a later build registers them without re-reading sources", async () => {
+    const d = setup();
+    let registered = ["orbit:board.open"];
+    const machine: Device = { ...d.machine, commands: () => registered };
+    d.files.set(keys, JSON.stringify({
+      "orbit-board:open-board": [{ modifiers: ["Mod"], key: "b" }],
+      "orbit-sync:sync-now": [{ modifiers: ["Mod", "Alt"], key: "s" }],
+    }));
+    await new Switch(machine).take();
+    await new Switch(machine).awake();
+    let current = JSON.parse(d.files.get(keys)!);
+    assert.deepEqual(current["orbit:board.open"], [{ modifiers: ["Mod"], key: "b" }]);
+    assert.equal(current["orbit:sync.run"], undefined);
+    assert.deepEqual((await d.machine.saved())?.pendingKeys, ["orbit-sync:sync-now"]);
+    machine.local = () => { throw new Error("must not re-read localStorage"); };
+    await new Switch(machine).awake();
+    registered = ["orbit:board.open", "orbit:sync.run"];
+    await new Switch(machine).awake();
+    current = JSON.parse(d.files.get(keys)!);
+    assert.deepEqual(current["orbit:sync.run"], [{ modifiers: ["Mod", "Alt"], key: "s" }]);
+    assert.equal((await d.machine.saved())?.pendingKeys, undefined);
+  });
+  it("loads TransferSupport lazily on prepare or take, never on sleep, and keeps default preview closed", async () => {
+    const d = setup();
+    let prepared = 0;
+    const support = await loadTransferSupport({ details: async () => ({ team: true, sync: false, git: true, policy: true }) });
+    assert.equal(support.carrierReady?.(), false);
+    assert.equal(support.recordsReady?.(), false);
+    const machine: Device = {
+      ...d.machine,
+      support: {},
+      prepare: async () => {
+        prepared++;
+        Object.assign(machine.support, support);
+      },
+    };
+    const gate = new Switch(machine);
+    assert.equal(await gate.sleep(), true);
+    assert.equal(prepared, 0);
+    await gate.prepare();
+    assert.equal(prepared, 1);
+    await assert.rejects(gate.verify(), { code: "preview" });
+    Object.assign(machine.support, { carrierReady: yes, recordsReady: yes, allSent: yes, listIsLocal: yes, turn: async () => ({ is: "after", maintainers: ["linwei"] }) });
+    await assert.rejects(gate.verify(), /linwei/);
+    Object.assign(machine.support, { turn: async () => ({ is: "now" }), unread: async () => [{ zh: "访问规则", en: "access rules" }] });
+    await assert.rejects(gate.verify(), /access rules/);
+  });
+  it("explains the switch in three plain sentences in both languages with real sync state and no internal jargon", () => {
+    const withGit = switchSummary({ sleeping: true, activeOldCount: 10, installedCount: 10, hasGit: true, oldSyncOn: true, obsidianSyncOn: false, carrierRunning: false });
+    assert.match(withGit[0], /10 个插件.*Orbit Sync.*10 个插件和 Obsidian Git.*设置 → 第三方插件/);
+    assert.match(withGit[1], /10 plugins.*Orbit Sync.*10 plugins and Obsidian Git.*Settings → Community plugins/);
+    assert.ok(!/dev\.23/i.test(withGit[0]) && !/dev\.23/i.test(withGit[1]));
+    const syncOff = switchSummary({ sleeping: true, activeOldCount: 10, installedCount: 10, hasGit: false, oldSyncOn: false, obsidianSyncOn: false, carrierRunning: false });
+    assert.ok(!/Orbit Sync/.test(syncOff[0]) && !/Orbit Sync/.test(syncOff[1]));
+    assert.match(syncOff[1], /no sync running/);
+    const arrived = switchSummary({ sleeping: true, activeOldCount: 0, installedCount: 10, hasGit: false, oldSyncOn: false, obsidianSyncOn: false, carrierRunning: false });
+    assert.match(arrived[0], /新旧版本都不会运行/);
+    assert.match(arrived[1], /Neither the old version nor the new Orbit is running/);
   });
 });
 

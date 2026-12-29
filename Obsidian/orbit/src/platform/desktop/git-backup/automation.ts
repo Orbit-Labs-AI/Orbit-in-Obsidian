@@ -74,7 +74,7 @@ export async function file(root: string, path: string) {
         check();
       };
       const bytes = Buffer.from(text);
-      if (before !== null) return replaceFile(target, bytes, undefined, ready);
+      if (before !== null) return replaceFile(target, bytes, undefined, { beforeCommit: ready });
       const part = join(root, ".orbit-" + randomUUID() + ".part");
       try {
         await replaceFile(part, bytes);
