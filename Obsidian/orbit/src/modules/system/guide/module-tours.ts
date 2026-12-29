@@ -41,7 +41,7 @@ export const moduleTours: readonly ModuleTourDef[] = [
         id: "board.new-task", title: { zh: "新建任务", en: "New task" }, icon: "plus",
         what: { zh: "写下标题就能建任务，日期、负责人和项目可以以后再补。", en: "A title is all it takes; add date, assignee and project later." },
         soloWhat: { zh: "写下标题就能建任务，日期和项目可以以后再补。", en: "A title is all it takes; add dates and projects later." },
-        press: { zh: "按“新建任务”，或按 N 键快速新建。", en: "Press New task, or press N to create one." },
+        press: { zh: "按右上角的“新建任务”开始新建。", en: "Press New task at the top right to create one." },
         selectors: [".orbit-page-actions > button.orbit-button"],
         label: { zh: "新建任务", en: "New task" }, labelSelector: ".orbit-button-words",
         phone: {
