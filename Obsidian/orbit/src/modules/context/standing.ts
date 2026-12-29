@@ -114,7 +114,10 @@ export async function checkStanding(
     if (!written.first) return { title: opened.title, state: "changed" };
     const found = find(parse(opened.text), address as Place, false);
     if (found.state === "same") return { title: opened.title, state: "same" };
-    if (found.state === "gone") return { title: opened.title, state: "gone" };
+    if (found.state === "gone") {
+      if (written.first.proof?.runs) return { title: opened.title, state: "changed" };
+      return { title: opened.title, state: "gone" };
+    }
     return { title: opened.title, state: "changed" };
   }
 

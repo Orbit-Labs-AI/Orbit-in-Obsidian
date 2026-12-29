@@ -781,6 +781,21 @@ test("context.check-sources classifies moved notes by live path and reports ambi
     sources: [{ address: anchorKey, revision: "rev-anchor" }],
   })).out as { sources: readonly { title: string | null; state: string }[] };
   assert.deepEqual(deletedCheck.sources, [{ title: "Anchor", state: "gone" }]);
+
+  const shortNote = "Notes/Short.md";
+  const shortText = "# Short\n\nTwelve wooden boats.\n\nClosing line.\n";
+  env.notes.files.set(shortNote, shortText);
+  const shortPane = env.notes.open(shortNote);
+  const { file: shortFile } = (await env.call(ensureFile, { path: shortNote })).out as { file: FileKey };
+  const { version: shortVer } = (await env.call(getBlocks, { file: shortFile })).out as { version: string };
+  const shortTree = parse(shortText);
+  const shortPlace = placeOf(shortTree, shortFile, spotOf([shortTree.roots[1]!]));
+  const twAt = shortPane.text.indexOf("Twelve");
+  shortPane.type({ from: twAt, to: twAt + "Twelve".length, insert: "Fourteen" });
+  const shortCheck = (await env.call(checkSources, {
+    sources: [{ address: shortPlace, revision: shortVer }],
+  })).out as { sources: readonly { title: string | null; state: string }[] };
+  assert.deepEqual(shortCheck.sources, [{ title: "Short", state: "changed" }]);
 });
 
 test("agent.below-answer normalizes CRLF note text when jumping to a passage", sourcesTags, async t => {
