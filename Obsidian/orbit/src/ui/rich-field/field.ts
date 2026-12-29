@@ -20,6 +20,7 @@ export function noteOf(app: App, note: FieldOptions["note"] = ""): () => string 
 export interface Inner {
   readonly triggers?: Iterable<Trigger>;
   readonly sends?: boolean;
+  readonly asksAgents?: boolean;
   readonly clock?: FieldClock;
   onUpdate?(typed: boolean, update: ViewUpdate): void;
 }
@@ -52,7 +53,7 @@ export class OrbitField extends Component implements Field {
       text: options.text ?? "",
       hint: options.hint ?? "",
       enterSends: shape === "line" || options.enter === "send",
-      sends: inner.sends ?? false,
+      sends: inner.sends ?? false, asksAgents: inner.asksAgents === true,
       ...(inner.clock ? { clock: inner.clock } : {}),
       note: this.#note,
       onChange: (typed, update) => {

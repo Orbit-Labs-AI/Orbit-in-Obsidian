@@ -56,6 +56,8 @@ AlphainO 只会使用你自己的 API 密钥向你连接的服务商发送请求
 | OpenAI | `api.openai.com` | 系统钥匙串（`secretStorage`） | 你的 OpenAI API 账号 |
 | Google | `generativelanguage.googleapis.com` | 系统钥匙串（`secretStorage`） | 你的 Google API 账号 |
 
+同一仓库里的其他插件也能读取 Obsidian 钥匙串（`secretStorage`），因此 Orbit 不保证只有 Orbit 自己能读取已保存的密钥。
+
 ### 哪些数据会发往服务商
 
 - 你的提问，以及 AlphainO 为回答而读到的笔记和图片。
