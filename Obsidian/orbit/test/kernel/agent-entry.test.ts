@@ -88,6 +88,40 @@ test("an immediate private read counts against the whole run", { tags: ["ops.che
   await assert.rejects(world.finish(run.call(add, { title: "copy" })), { code: "private" });
 });
 
+test("a module sees records in the speaker's view, never through a borrowed or expired voice", { tags: ["ops.check-access"] }, async () => {
+  const { make, run, entry, orbit, me, context, stop } = await setup();
+  const mine = await make("mine"), ours = await make("ours"), row = me.get(notes, mine)!;
+  orbit.store.table(notes).rows.get(mine)!.shown = { ...row, $: { ...row.$, private: true } };
+  const own = entry.open({ from: me, agent, answer: ownChat, bounds: allow, signal: new AbortController().signal });
+  assert.equal(context.look(me).get(notes, mine)?.title, "mine");
+  assert.equal(context.look(own).get(notes, mine)?.title, "mine");
+  assert.equal(entry.drew(own), true);
+  const shared = context.look(run);
+  assert.equal(shared.get(notes, mine), undefined);
+  assert.deepEqual([...shared.all(notes)].map(one => one.title), ["ours"]);
+  assert.equal(entry.drew(run), false);
+  assert.deepEqual([...shared.all({ ...notes })], []);
+  assert.throws(() => context.look({ ...run }), over);
+  assert.throws(() => context.look(context.own), { code: "not-allowed" });
+  stop.abort();
+  assert.throws(() => context.look(run), over);
+  assert.equal(shared.get(notes, ours), undefined);
+  assert.deepEqual([...shared.all(notes)], []);
+});
+
+test("a module cannot lend the owner's view to a shared operation", { tags: ["ops.check-access"] }, async () => {
+  const read = operation({ ...base("peek"), id: "reader.peek", does: "read", agent: "may", input: given, output: kernel.text(100) });
+  const reader = contract({ id: "reader", name: words("reader"), reads: [notes], operations: { read } });
+  let borrowed: kernel.Look;
+  const { run, world, me, make, orbit } = await setup([drive(reader, ctx => ({
+    operations: { read: ({ id }: { id: string }) => (borrowed ??= ctx.look(me)).get(notes, id)?.title ?? "absent" },
+  }))]);
+  const id = await make("secret"), row = me.get(notes, id)!;
+  orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
+  assert.equal((await world.finish(me.call(read, { id }))).out, "secret");
+  assert.equal((await world.finish(run.call(read, { id }))).out, "absent");
+});
+
 function receipts() {
   const rows = kernel.collection({ id: "mail.receipts", feature: "mail.receipts", place: "device", key: { id }, fields: { note: id } });
   const shared = kernel.collection({ id: "mail.letters", feature: "mail.letters", key: { id }, fields: { note: id } });

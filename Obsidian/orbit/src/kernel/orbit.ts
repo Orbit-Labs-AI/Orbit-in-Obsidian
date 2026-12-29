@@ -62,6 +62,7 @@ export interface Stay extends Speaker, Watch {
   leaving(last: () => void | Promise<void>): void;
 }
 export interface Context extends Watch {
+  look(from: Speaker): Look;
   readonly keptSoloSettings: boolean;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
@@ -676,8 +677,31 @@ export class Orbit {
       if (turn.own && (!job || turn.own !== part)) throw denied();
       return turn;
     };
+    const look = (from: Speaker): Look => {
+      living();
+      const turn = from && source(from);
+      if (!turn || turn.run?.signal.aborted) throw new Refusal("over", "the callback is over");
+      const bound = this.#gate.moduleReads(() => [turn]);
+      const observe = (name: string, id?: string) => {
+        if (signal.aborted || turn.run?.signal.aborted) return false;
+        this.#gate.outside();
+        if (bound.observe(name, id) === false) return false;
+        return reads.observe(name, id);
+      };
+      const { by, nameOf, get, all, deleted, deletedOf, fate, wrote } = this.#gate.look(turn.by, turn.signal, observe);
+      const known = (of: AnyCollection) => {
+        if (this.store.has(of)) return this.store.table(of).of === of;
+        observe(of.id);
+        return false;
+      };
+      return {
+        by, nameOf, deleted, deletedOf, fate, wrote,
+        get: (of, id) => known(of) ? get(of, id) : undefined,
+        all: (of, scope) => known(of) ? all(of, scope) : [],
+      };
+    };
     const context: Context = {
-      ...watch, own: voice, device: this.store.device,
+      ...watch, look, own: voice, device: this.store.device,
       keptSoloSettings: this.#soloPerson === this.person,
       inspectLog: (name, raw) => this.store.log.decode(name, raw),
       work: this.work.jobs(prefix, signal, named => {
@@ -704,14 +728,7 @@ export class Orbit {
           get: (speaker, of, key) => {
             const caller = this.#callers.get(speaker);
             if (signal.aborted || !caller?.run || caller.signal.aborted || caller.run.signal.aborted) return undefined;
-            this.#gate.outside();
-            const { observe } = this.#gate.moduleReads(() => [caller]);
-            if (!this.store.has(of)) {
-              observe(of.id);
-              return undefined;
-            }
-            if (this.store.table(of).of !== of) return undefined;
-            return this.#gate.look(caller.by, caller.signal, observe).get(of, key);
+            return look(speaker).get(of, key);
           },
           drew: speaker => {
             const caller = this.#callers.get(speaker);
