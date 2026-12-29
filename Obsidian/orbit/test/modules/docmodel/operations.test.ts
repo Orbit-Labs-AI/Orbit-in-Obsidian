@@ -1,13 +1,13 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { getBlocks, getOutline, growingAnswers, keepIntent, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts"
+import { getBlocks, getOutline, growingAnswers, intents, keepIntent, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { GrowingAnswer, GrowingAnswers, NoteRefusal } from "../../../src/contracts/docmodel.ts"
 import { ensureFile } from "../../../src/contracts/document.ts"
 import { contract, give, implement, Refusal } from "../../../src/kernel/index.ts"
 import type { Module } from "../../../src/kernel/index.ts"
 import { growingIn } from "../../../src/ui/note-layer/index.ts"
 import type { Cut } from "../../kit/world/world.ts"
-import { DELTA, Desk, desk, deskWithRuns, TEXT } from "./desk.ts"
+import { DELTA, Desk, desk, deskWithRuns, onEngine, TEXT } from "./desk.ts"
 import { Crash } from "./pages.ts"
 import type { Moment } from "./pages.ts"
 
@@ -229,15 +229,18 @@ for (const isOpen of [true, false]) for (const moment of ["at once", "read", "ke
   await one.close()
 })
 
-for (const moment of ["read", "decided", "replaced"]) test("a call with a key is stopped, " + moment + ": what it wrote stands once, and the same call is told so", { tags: ["docmodel.patch"] }, async () => {
+for (const moment of ["read", "decided", "replaced"]) test("a call with a key is stopped, " + moment + ": " + (moment === "replaced" ? "what it wrote stands once, its receipt is finished, and the same call is told so" : "it writes nothing and leaves no receipt, and the same call writes once"), { tags: ["docmodel.patch"] }, async () => {
   const one = await desk(), { version, blocks } = await one.read({ file: DELTA, words: "tonnes" }), stop = new AbortController()
   const input = { file: DELTA, since: version, edits: [{ do: "insert" as const, at: blocks[0]!.at, text: "The answer." }], key: "k" }
   one.pages.meanwhile = now => { if (now === moment) stop.abort() }
   await assert.rejects(one.finish(one.agent.call(patchNote, input, { signal: stop.signal })))
   await one.world.run()
   one.pages.meanwhile = () => {}
+  const isWritten = one.pages.files.get(DELTA) !== TEXT
+  assert.equal(isWritten, moment === "replaced")
+  assert.deepEqual([...one.orbit.me.all(intents)].map(({ state }) => state), isWritten ? ["saved"] : [])
   const done = await one.patch(input)
-  assert.ok(done.already && done.saved && done.wrote === done.version && done.back.length === 1, JSON.stringify(done))
+  assert.ok(done.already === isWritten && done.saved && (done.wrote ?? done.version) === done.version && done.back.length === 1, JSON.stringify(done))
   assert.equal(one.pages.files.get(DELTA), TEXT.replace("tonnes.", "tonnes.\n\nThe answer."))
   await one.close()
 })
@@ -248,3 +251,97 @@ test("without a way into notes the operations say so", { tags: ["docmodel.patch"
     await assert.rejects(call, (why: Refusal) => why instanceof Refusal && /cannot be read or written here/.test(why.says.en))
   await one.close()
 })
+
+const PUT = { file: DELTA, key: "put", edits: [{ do: "insert" as const, text: "The answer.\n\nIt has two parts." }] }
+/** What docmodel says about a call that was made before, to whoever makes it again as a dry run. */
+async function told(one: Desk, input: Parameters<Desk["patch"]>[0]) {
+  return one.patch({ ...input, dryRun: true }).then(({ kept, already, saved }) => ({ kept, already, saved }), (error: unknown) => (error as Refusal).code)
+}
+
+test("an answer goes into an open note while another device changes it: on the page engine too, docmodel learns from the save that the file has it, and still knows after a restart", { tags: ["docmodel.patch"] }, async () => {
+  for (const kind of ["answer", "undo"]) {
+    const { one } = await deskWithRuns(), { host, open, beforeFile } = onEngine(one), pane = open(DELTA, "main"), far = (text: string) => text.replace("Nobody has paid yet.", "Somebody has paid.")
+    let input: Parameters<Desk["patch"]>[0] = PUT
+    if (kind === "undo") { const { version, back } = await one.patch(PUT); input = { file: DELTA, since: version, edits: back, key: "undo" } }
+    beforeFile(() => host.files.set(DELTA, far(host.readRaw(DELTA)!)))
+    const done = await one.patch(input)
+    assert.deepEqual([done.saved, pane.text.includes("The answer.")], [false, kind === "answer"])
+    assert.deepEqual(await told(one, input), { kept: "pending", already: true, saved: false })
+    await one.world.finish(host.externalWrite(DELTA, host.readRaw(DELTA)!))
+    pane.type(" indeed", pane.text.indexOf("retreats") + 8)
+    await one.fileChanged(DELTA)
+    assert.deepEqual(await told(one, input), { kept: "pending", already: true, saved: false }, "that was the save of the other device")
+    await one.world.finish(host.save(DELTA))
+    const file = host.readRaw(DELTA)!
+    assert.ok(file.includes("retreats indeed") && file.includes("Somebody has paid.") && file.includes("The answer.") === (kind === "answer"))
+    await one.fileChanged(DELTA)
+    assert.deepEqual([...one.orbit.me.all(intents)].map(({ state }) => state), kind === "undo" ? ["saved", "saved"] : ["saved"])
+    await one.close()
+    host.dispose()
+    const again = new Desk(one.world)
+    again.pages.files.set(DELTA, file)
+    again.disk = one.disk
+    again.local = one.local
+    await again.open()
+    assert.deepEqual(await told(again, input), { kept: "saved", already: true, saved: true }, kind)
+    await again.close()
+  }
+})
+
+test("a dry run with the key says saved: the words have stood whole in the file, for a write and for its undo", { tags: ["docmodel.patch"] }, async () => {
+  for (const isOpen of [true, false]) {
+    const one = await desk()
+    if (isOpen) one.pages.open(DELTA)
+    const { version, back } = await one.patch(PUT), undo = { file: DELTA, since: version, edits: back, key: "undo" }
+    assert.ok(one.pages.files.get(DELTA)!.includes(PUT.edits[0]!.text))
+    assert.deepEqual(await told(one, PUT), { kept: "saved", already: true, saved: true })
+    assert.deepEqual(await told(one, undo), { kept: undefined, already: false, saved: false })
+    await one.patch(undo)
+    assert.equal(one.pages.files.get(DELTA), TEXT)
+    assert.deepEqual(await told(one, undo), { kept: "saved", already: true, saved: true })
+    assert.deepEqual(await told(one, PUT), { kept: "saved", already: true, saved: true }, "it says that the file has had them, not that they stand there still")
+    await one.close()
+  }
+})
+
+test("a dry run with the key says not already: nothing of it has been written, whether it was never begun, refused, stopped or cut off before the file", { tags: ["docmodel.patch"] }, async () => {
+  for (const isOpen of [true, false]) for (const how of ["never begun", "refused", "stopped at the note", "stopped at the file", "cut off"]) {
+    const one = await desk(), stop = new AbortController(), fails = how === "refused" ? { ...PUT, edits: [{ do: "insert" as const, text: "~~~\nopen" }] } : PUT
+    if (isOpen) one.pages.open(DELTA)
+    one.pages.meanwhile = moment => {
+      if (how === "stopped at the note" && moment === "read" || how === "stopped at the file" && moment === "decided") stop.abort()
+      if (how === "cut off" && moment === "decided") { one.cut("killed"); throw new Crash() }
+    }
+    if (how !== "never begun") await assert.rejects(one.finish(one.agent.call(patchNote, fails, { signal: stop.signal })))
+    await one.world.run()
+    one.pages.meanwhile = () => {}
+    let now = one
+    if (how === "cut off") { now = new Desk(one.world); now.pages.files.set(DELTA, one.pages.files.get(DELTA)!); now.disk = one.disk; now.local = one.local; await now.open() }
+    assert.equal(now.pages.files.get(DELTA), TEXT, how)
+    assert.deepEqual(await told(now, PUT), { kept: how === "cut off" ? "meant" : undefined, already: false, saved: false }, how)
+    if (how !== "cut off") now.pages.files.set(DELTA, TEXT + "\nSomebody else writes.\n")
+    assert.ok(!(await now.patch(PUT)).already, how)
+    assert.equal(now.pages.files.get(DELTA)!.split("The answer.").length, 2, how)
+    await now.close()
+  }
+})
+
+test("conflict means that nobody can tell: Orbit ended while it wrote, and the note reads otherwise now", { tags: ["docmodel.patch"] }, async () => {
+  for (const moment of ["decided", "replaced"] as readonly Moment[]) {
+    const one = await desk()
+    one.pages.meanwhile = now => { if (now === moment) { one.cut("killed"); throw new Crash() } }
+    await assert.rejects(one.patch(PUT))
+    const again = new Desk(one.world)
+    again.pages.files.set(DELTA, one.pages.files.get(DELTA)!.replace("Nobody", "Somebody"))
+    again.disk = one.disk
+    again.local = one.local
+    await again.open()
+    const text = again.pages.files.get(DELTA)
+    assert.equal(text!.includes("The answer."), moment === "replaced")
+    assert.equal(await told(again, PUT), "conflict")
+    assert.equal((await again.refused(PUT)).code, "conflict")
+    assert.equal(again.pages.files.get(DELTA), text)
+    await again.close()
+  }
+})
+

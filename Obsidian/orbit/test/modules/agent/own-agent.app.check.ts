@@ -270,24 +270,31 @@ const note: Steps = [
     await hand.until("undo is offered", shows, "Undo the answer");
     await hand.run(() => { const { editor } = (window as any).app.workspace.activeEditor; editor.replaceRange("Four", { line: 2, ch: 0 }, { line: 2, ch: "Two".length }); });
     await hand.press("undo", "Undo the answer");
-    await hand.until("refusal", shows, "Everything stays as it is");
+    await hand.until("refusal", shows, "The note was not changed.");
+    await hand.until("the refused Undo is gone", () => !document.body.innerText.includes("Undo the answer"));
     await reads(before.replace("Two", "Four") + "\n\nNine pay.");
     await hand.picture("6-untracked");
   }],
-  ["an answer that is cut inside an open code block writes nothing: its text stays, Insert is refused in words, and Copy takes all of it", async () => {
+  ["a cut code answer previews the closing line, copies the original and inserts and undoes the preview once", async () => {
     const open = "The fees:\n\n```js\nconst boats = 12;\nconst pay = ";
     await hand.run(() => { navigator.clipboard.writeText = async text => { (window as any).copied = text; }; });
     const cut = await askBelow("please show it as code."), before = await written();
     cut.say(open);
     cut.end({}, "MAX_TOKENS");
-    await hand.press("insert", "Insert partial answer below the paragraph");
-    await hand.until("the reason", shows, "It was not written; the answer is still kept for you");
+    const closed = open + "\n```";
+    await hand.until("the exact preview", (expected: string) => [...document.querySelectorAll(".orbit-agent-text")].some(box => box.textContent === expected), closed);
+    await hand.until("the insertion press", shows, "Insert partial answer below the paragraph");
     await hand.press("copy", "Copy the answer");
     await hand.until("what was copied", () => (window as any).copied !== undefined);
     assert.equal(await hand.run(() => (window as any).copied), open);
     await reads(before);
     await hand.picture("7-open-code");
     await small("7-open-code");
+    await hand.press("insert", "Insert partial answer below the paragraph");
+    await reads(before + "\n\n" + closed);
+    await hand.press("undo code", "Undo the answer");
+    await reads(before);
+    await hand.picture("8-code-undone");
   }],
 ];
 const BOX = ".orbit-dialog .orbit-composer .cm-content";
