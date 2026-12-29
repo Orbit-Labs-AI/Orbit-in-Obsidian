@@ -67,6 +67,12 @@ The last two commands need Obsidian Desktop. The second one takes one of the par
 - Worker: Add `src/workers/<id>.ts`. Put helpers in subfolders; only files directly under `src/workers/` become worker entries. Platform code passes the ID to [the worker factory](src/platform/worker.ts) and terminates the worker on disposal. Its code is embedded in `main.js` and runs from a Blob.
 - Dependency: Check the license, phone compatibility and bundle size. Run `npm install --save-exact --ignore-scripts <name>@<version>` at the root. Add `--save-dev` for tooling. Allow each runtime import as `npm:<specifier>` only in its owning layer, test that boundary and commit the root manifest and lockfile together.
 
+## Pick a name in a note
+
+Selecting a name from the @ menu inserts the name without sending a question. If the list has not caught up with your typing, Enter takes the first match for the current text only if it is available immediately. Otherwise your text stays as typed. Clicking always takes the row you clicked. To ask, click the action beside a waiting name, or put the caret in its paragraph and press Command+Enter on Mac or Ctrl+Enter on other platforms. In other paragraphs, the title, properties and panel inputs, Obsidian keeps the shortcut. Pasting a name does not make it wait. Waiting names follow the file when it moves or reopens in the same session, provided the name is still in place and the question in its Markdown block is unchanged. Once missing on reopen, a name cannot be reactivated by pasting it. They are not offered in canvas cards or table cells. The slash menu stays out of frontmatter.
+
+A module can use [the editor contract](src/contracts/editor.ts) to put a panel below a paragraph. A panel keeps its input across edits by `id`; change `key` to redraw it. A failed render shows a short message in place, without changing the note. A call to `set()` during an editor update takes effect after that update.
+
 ## The server for usage data
 
 [`server/telemetry/`](server/telemetry/pulse.ts) is a program of its own for the maintainer's machine and never part of the plugin. It shares only `src/shared/usage.ts`, the one check that every message has to pass on both sides. It needs macOS, Node.js 26 and a disk of its own for the messages, and listens on `127.0.0.1` only.

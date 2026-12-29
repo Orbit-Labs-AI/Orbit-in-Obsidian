@@ -445,7 +445,7 @@ function makeMentionTrigger(hooks: Partial<Trigger> = {}): Trigger {
   };
 }
 
-test("B2.1: pressing Send before a slow disk load finishes aborts sending and preserves both old and new text", async () => {
+test("B2.1: pressing Send before a slow disk load finishes aborts sending and preserves both old and new text", { tags: ["editor.composer"] }, async () => {
   const clock = new FakeClock();
   const store = new MemoryDraftStore();
   const key = ["atk", "slow-send"] as const;

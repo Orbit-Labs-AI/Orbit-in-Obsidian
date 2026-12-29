@@ -23,6 +23,11 @@ export type TriggerWhere = "note" | FieldShape;
 export type DraftKey = readonly [module: string, ...rest: string[]];
 export type SendingQuestion = "none" | "agreed" | "skipped";
 export type SettleResult = "saved" | "kept" | "only here";
+export type PicksChangeReason = "picked" | "edited" | "restored" | "closed";
+export type NotePaneId = string;
+export type NoteViewMode = "live" | "source" | "reading";
+export type NoteMarkKind = "inline" | "line" | "block";
+export type NoteMarkTone = "accent" | "muted" | "warn" | "chip" | "resolved" | "active";
 
 export interface PickedItem {
   readonly id: string;
@@ -85,6 +90,7 @@ export interface FieldOptionsBase {
   readonly hint?: string;
   readonly note?: string | (() => string);
   readonly onInput?: () => void;
+  readonly onPicks?: (picks: readonly PickedItem[], why: PicksChangeReason) => void;
   readonly onEscape?: () => void;
   readonly frame?: FieldFrame;
 }
@@ -244,6 +250,64 @@ export interface TriggerAsked {
   readonly at: string;
 }
 
+export type TriggerFound<T = unknown> =
+  | readonly T[]
+  | Promise<readonly T[]>
+  | {
+      readonly items: readonly T[];
+      readonly more: Promise<readonly T[]> | AsyncIterable<readonly T[]>;
+    };
+
+export interface NoteSpan {
+  readonly from: number;
+  readonly to: number;
+}
+
+export interface NoteParagraph {
+  readonly from: number;
+  readonly to: number;
+  readonly text: string;
+}
+
+export interface PicksUpdate {
+  readonly where: TriggerWhere;
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly picks: readonly PickedItem[];
+  readonly why: PicksChangeReason;
+  refresh(): void;
+}
+
+export interface NotePickAction {
+  readonly label: string;
+  readonly ariaLabel?: string;
+  readonly icon?: string;
+  readonly title?: string;
+}
+
+export interface NotePickQuery {
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly pick: PickedItem;
+  readonly paragraph: NoteParagraph;
+  text(): string;
+}
+
+export interface NotePickRun {
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly paragraph: NoteParagraph;
+  readonly picks: readonly PickedItem[];
+  readonly pick?: PickedItem;
+  readonly how: "button" | "key";
+  readonly at: number;
+  readonly event: Event;
+  readonly target?: HTMLElement;
+  readonly rect?: DOMRect;
+  text(): string;
+  refresh(): void;
+}
+
 export interface TriggerData {
   readonly opens: string;
   readonly blanks?: boolean;
@@ -254,21 +318,125 @@ export interface TriggerData {
 export interface TriggerCode<T = unknown> {
   readonly notAfter?: RegExp;
   readonly now?: Name;
-  find(asking: TriggerAsking<T>): readonly T[] | Promise<readonly T[]>;
+  find(asking: TriggerAsking<T>): TriggerFound<T>;
   show(item: T, row: HTMLElement): void;
   into?(item: T): boolean;
   text(item: T, asking: TriggerAsking<T>): string | undefined;
-  value?(item: T): string;
+  value?(item: T): string | undefined;
   chosen?(item: T, choice: TriggerChoice<T>): void;
+  onPicks?(update: PicksUpdate): void;
+  waiting?(query: NotePickQuery): NotePickAction | null | undefined;
+  act?(run: NotePickRun): void | Promise<void>;
   strip?(picks: readonly PickedItem[], line: HTMLElement, change: (id: string, value: string) => void): void;
   before?(asked: TriggerAsked, signal: AbortSignal): Promise<boolean>;
   sent?(asked: TriggerAsked, made: string | undefined): void | Promise<void>;
+}
+
+export interface NoteMarkBadge {
+  readonly text?: string;
+  readonly icon?: string;
+  readonly label?: string;
+  readonly tone?: NoteMarkTone;
+}
+
+export interface NoteMark {
+  readonly id: string;
+  readonly from: number;
+  readonly to: number;
+  readonly kind?: NoteMarkKind;
+  readonly tone?: NoteMarkTone;
+  readonly className?: string;
+  readonly label?: string;
+  readonly title?: string;
+  readonly attrs?: Readonly<Record<string, string>>;
+  readonly badge?: NoteMarkBadge;
+  readonly data?: unknown;
+}
+
+export interface NoteMarkClick {
+  readonly mark: NoteMark;
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly mode: NoteViewMode;
+  readonly event: Event;
+  readonly target: HTMLElement;
+  readonly rect: DOMRect;
+}
+
+export interface NoteMarkHost {
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly mode: NoteViewMode;
+  readonly length: number;
+  set(marks: readonly NoteMark[]): void;
+  slice(from: number, to: number): string;
+  visible(): readonly NoteSpan[];
+  rectOf(id: string): DOMRect | null;
+  scrollTo(from: number, to?: number): void;
+  onViewport(listener: () => void): () => void;
+  onChange(listener: (changed: readonly NoteSpan[]) => void): () => void;
+}
+
+export interface NoteMarksData {
+  readonly order?: number;
+  readonly modes?: readonly NoteViewMode[];
+}
+
+export interface NoteMarksCode {
+  watch(host: NoteMarkHost): () => void;
+  onClick?(click: NoteMarkClick): void;
+  onHover?(click: NoteMarkClick | null): void;
+}
+
+export interface NotePanelContext {
+  readonly id: string;
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly paragraph: NoteParagraph;
+  readonly life: FieldLife;
+  close(): void;
+}
+
+export interface NotePanelSpec {
+  readonly id: string;
+  readonly at: number;
+  readonly pickId?: string;
+  readonly key?: string;
+  readonly label?: string;
+  render(el: HTMLElement, context: NotePanelContext): (() => void) | void;
+}
+
+export interface NotePanelHost {
+  readonly note: string;
+  readonly pane: NotePaneId;
+  readonly mode: NoteViewMode;
+  set(panels: readonly NotePanelSpec[]): void;
+}
+
+export interface NotePanelsData {
+  readonly order?: number;
+}
+
+export interface NotePanelsCode {
+  watch(host: NotePanelHost): () => void;
 }
 
 export interface ContributedTrigger {
   readonly id: string;
   readonly data: TriggerData;
   readonly code: TriggerCode;
+}
+
+export interface ContributedNoteMarks {
+  readonly id: string;
+  readonly data: NoteMarksData;
+  readonly code: NoteMarksCode;
+}
+
+export interface ContributedNotePanels {
+  readonly id: string;
+  readonly data: NotePanelsData;
+  readonly code: NotePanelsCode;
 }
 
 export interface EditorDraftPort {
@@ -284,9 +452,12 @@ export interface EditorClockPort {
 }
 
 export interface EditorRuntimePort {
+  readonly moduleOf: (id: string) => string | undefined;
   readonly store: EditorDraftPort;
   readonly clock: EditorClockPort;
   readonly triggers: () => readonly ContributedTrigger[];
+  readonly noteMarks?: () => readonly ContributedNoteMarks[];
+  readonly notePanels?: () => readonly ContributedNotePanels[];
   readonly language: () => "zh" | "en";
   readonly actor: () => { readonly id: string; readonly name: string };
 }
@@ -298,8 +469,11 @@ export interface EditorHostStatus {
 }
 
 export interface EditorMountedHost {
+  fault?(id: string, method: string, error: unknown): void;
   readonly fields: FieldsService;
   syncTriggers(): void;
+  syncNoteMarks?(): void;
+  syncNotePanels?(): void;
   flush(): Promise<void>;
   tidy(now?: number): Promise<void>;
   isOpen(key: DraftKey): boolean;
@@ -395,6 +569,20 @@ export const triggers = point<TriggerData, TriggerCode>({
   id: "editor.trigger",
   feature: "editor.insert-menu",
   name: { zh: "输入触发菜单", en: "Typing trigger menu" },
+  eager: true,
+});
+
+export const noteMarks = point<NoteMarksData, NoteMarksCode>({
+  id: "editor.note-marks",
+  feature: "editor.live-field",
+  name: { zh: "笔记正文标记", en: "Marks in an open note" },
+  eager: true,
+});
+
+export const notePanels = point<NotePanelsData, NotePanelsCode>({
+  id: "editor.note-panels",
+  feature: "editor.live-field",
+  name: { zh: "笔记段落下方浮层", en: "Panels below a paragraph in a note" },
   eager: true,
 });
 
@@ -529,7 +717,7 @@ export const editorModule = contract({
     editorStatus,
   },
   signals: [draftChanged],
-  points: [triggers],
+  points: [noteMarks, notePanels, triggers],
   labels: {
     send: { zh: "发送", en: "Send" },
     cancel: { zh: "取消", en: "Cancel" },

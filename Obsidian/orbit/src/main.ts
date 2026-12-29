@@ -77,7 +77,13 @@ export default class OrbitPlugin extends Plugin {
         get carrier() { return services.surroundings.service.carrier; },
       } });
       this.register(() => tab.dispose());
-      const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app);
+      const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
+        registerEditorExtension: extension => this.registerEditorExtension(extension),
+        registerMarkdownPostProcessor: processor => this.registerMarkdownPostProcessor(processor),
+        report: (where, error) => {
+          void this.#window?.ready.then(({ orbit }) => orbit.report(where, error), () => tell(failed));
+        },
+      });
       return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab })], refused: shell.refused }, services, pages, shell, editor };
     });
     const restart = () => {

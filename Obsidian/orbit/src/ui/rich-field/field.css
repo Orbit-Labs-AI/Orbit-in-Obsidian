@@ -250,4 +250,122 @@
   .orbit-composer-strip:empty {
     display: none;
   }
+  .orbit-pick-chip {
+    border-radius: var(--radius-s);
+    background: var(--background-modifier-hover);
+    color: var(--link-color);
+  }
+  .orbit-note-pick-action {
+    position: relative;
+    display: inline-flex !important;
+    align-items: center;
+    gap: 4px;
+    margin-inline-start: 4px;
+    padding: 1px 8px;
+    min-height: 22px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--button-radius);
+    background: var(--background-secondary);
+    color: var(--text-accent) !important;
+    font-family: var(--font-interface);
+    font-size: var(--font-ui-smaller);
+    line-height: var(--line-height-normal);
+    vertical-align: baseline;
+    cursor: pointer;
+  }
+  .orbit-note-pick-action:hover {
+    border-color: var(--background-modifier-border-hover);
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+  }
+  .orbit-note-pick-action:focus-visible {
+    outline: 2px solid var(--background-modifier-border-focus);
+    outline-offset: 1px;
+  }
+  .is-mobile .orbit-note-pick-action {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 4px 10px;
+  }
+  .orbit-note-mark {
+    border-radius: var(--radius-s);
+    background: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+    text-decoration-line: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 2px;
+    text-decoration-color: var(--interactive-accent);
+    cursor: pointer;
+  }
+  .orbit-note-mark[data-orbit-tone="warn"] {
+    background: color-mix(in srgb, var(--text-warning) 14%, transparent);
+    text-decoration-style: dashed;
+    text-decoration-color: var(--text-warning);
+  }
+  .orbit-note-mark[data-orbit-tone="resolved"],
+  .orbit-note-mark[data-orbit-tone="muted"] {
+    background: var(--background-modifier-hover);
+    text-decoration-style: dotted;
+    text-decoration-color: var(--text-faint);
+  }
+  .orbit-note-mark[data-orbit-tone="active"] {
+    background: color-mix(in srgb, var(--interactive-accent) 26%, transparent);
+  }
+  .orbit-note-mark[data-orbit-tone="chip"] {
+    padding: 0 4px;
+    background: var(--background-modifier-hover);
+    text-decoration: none;
+    color: var(--link-color);
+  }
+  .orbit-note-mark-line {
+    border-radius: var(--radius-s);
+    background: color-mix(in srgb, var(--interactive-accent) 9%, transparent);
+  }
+  .orbit-note-mark-line[data-orbit-tone="warn"] {
+    background: color-mix(in srgb, var(--text-warning) 10%, transparent);
+  }
+  .orbit-note-mark-line[data-orbit-tone="resolved"],
+  .orbit-note-mark-line[data-orbit-tone="muted"] {
+    background: var(--background-modifier-hover);
+  }
+  .orbit-note-mark-line[data-orbit-tone="active"] {
+    background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+  }
+  .orbit-note-mark-badge {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-inline-start: 4px;
+    padding: 0 6px;
+    min-height: 20px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--button-radius);
+    background: var(--background-primary);
+    color: var(--text-muted);
+    font-family: var(--font-interface);
+    font-size: var(--font-ui-smaller);
+    line-height: var(--line-height-normal);
+    vertical-align: baseline;
+    cursor: pointer;
+  }
+  .orbit-note-mark-badge:hover {
+    border-color: var(--background-modifier-border-hover);
+    background: var(--background-modifier-hover);
+    color: var(--text-normal);
+  }
+  .orbit-note-mark-badge:focus-visible {
+    outline: 2px solid var(--background-modifier-border-focus);
+    outline-offset: 1px;
+  }
+  .orbit-note-panel {
+    margin-block: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--background-modifier-border);
+    border-radius: var(--radius-m);
+    background: var(--background-secondary);
+    font-family: var(--font-interface);
+    font-size: var(--font-ui-small);
+    line-height: var(--line-height-normal);
+    user-select: text;
+  }
 }

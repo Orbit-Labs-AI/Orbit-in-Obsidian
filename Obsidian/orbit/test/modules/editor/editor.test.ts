@@ -8,6 +8,8 @@ import {
   editorStatus,
   fields,
   listDrafts,
+  noteMarks,
+  notePanels,
   setDraft,
   triggers,
   type BoundFields,
@@ -142,7 +144,7 @@ async function openDevice(
   return { device, orbit, fake };
 }
 
-test("editor.fields is one shared service across modules, binds life, and editor stays fixed on", async () => {
+test("editor.fields is one shared service across modules, binds life, and editor stays fixed on", { tags: ["editor.live-field", "editor.composer", "editor.live-field-fallback"] }, async () => {
   const world = new World(1);
   const { seen, talkProbe, workProbe, talkModule, workModule } = consumerPair();
   const { device, orbit, fake } = await openDevice(world, [editor, talkModule, workModule], { language: "en" });
@@ -588,7 +590,7 @@ test("drafts older than 90 days are purged automatically while newer and open dr
   await reopened.device.close();
 });
 
-test("contributed editor.trigger items are registered eagerly and removed when their module switches off", async () => {
+test("contributed editor.trigger items are registered eagerly and removed when their module switches off", { tags: ["editor.insert-menu"] }, async () => {
   const world = new World(5);
   const mentionTrigger = give(triggers, {
     id: "mention.at",
@@ -645,7 +647,7 @@ test("editor module is fixed and stays on when switchModule attempts to disable 
   assert.equal(orbit.problems.length, 0, "no shutdown errors in kernel after switchModule");
 });
 
-test("editor.delete-draft deletes an existing draft and refuses missing", async () => {
+test("editor.delete-draft deletes an existing draft and refuses missing", { tags: ["editor.find-drafts"] }, async () => {
   const world = new World(6);
   const { device, orbit } = await openDevice(world, [editor]);
   const draftId = JSON.stringify(["comment", "del-1"]);
@@ -882,3 +884,70 @@ test("drafts keep a real multi-field kernel revision, long vault-path draft key 
   life.end();
   await device.close();
 });
+
+test(
+  "contributed editor.note-marks and editor.note-panels register eagerly in order and clear cleanly across 10 off/on cycles",
+  { tags: ["editor.live-field"] },
+  async () => {
+    const world = new World(88);
+    const markLate = give(noteMarks, {
+      id: "talk.marks-late",
+      feature: "talk.marks",
+      data: { order: 20 },
+    });
+    const markEarly = give(noteMarks, {
+      id: "talk.marks-early",
+      feature: "talk.marks",
+      data: { order: 5 },
+    });
+    const askPanel = give(notePanels, {
+      id: "talk.ask-panel",
+      feature: "talk.panels",
+      data: { order: 1 },
+    });
+    const talkContract = contract({
+      id: "talk-notes",
+      name: { zh: "笔记讨论", en: "Note talk" },
+      what: { zh: "向笔记注册标记与段落下方浮层。", en: "Contributes note marks and panels." },
+      needs: [editorModule],
+      gives: [markLate, markEarly, askPanel],
+    });
+    const talkModule: Module = {
+      of: talkContract,
+      load: async () => ({
+        default: implement(talkContract, () => ({
+          gives: {
+            "talk.marks-late": { watch: () => () => {} },
+            "talk.marks-early": { watch: () => () => {} },
+            "talk.ask-panel": { watch: () => () => {} },
+          },
+        })),
+      }),
+    };
+
+    const { device, orbit, fake } = await openDevice(world, [editor, talkModule]);
+    await world.run(world.now + 50);
+
+    assert.deepEqual(fake.noteMarkIds(), ["talk.marks-early", "talk.marks-late"]);
+    assert.deepEqual(fake.notePanelIds(), ["talk.ask-panel"]);
+
+    for (let round = 0; round < 10; round++) {
+      await world.finish(
+        orbit.me.call(switchModule, { module: "talk-notes", on: false, for: "device" }, { press: orbit.press() }),
+      );
+      await world.run(world.now + 20);
+      assert.deepEqual(fake.noteMarkIds(), []);
+      assert.deepEqual(fake.notePanelIds(), []);
+
+      await world.finish(
+        orbit.me.call(switchModule, { module: "talk-notes", on: true, for: "device" }, { press: orbit.press() }),
+      );
+      await world.run(world.now + 20);
+      assert.deepEqual(fake.noteMarkIds(), ["talk.marks-early", "talk.marks-late"]);
+      assert.deepEqual(fake.notePanelIds(), ["talk.ask-panel"]);
+    }
+
+    await device.close();
+    assert.equal(fake.disposed(), true);
+  },
+);
