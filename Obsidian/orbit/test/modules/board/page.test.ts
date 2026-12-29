@@ -516,6 +516,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await screen.run(() => { window.ended = 0; document.querySelector(".orbit-page-find input")!.addEventListener("compositionend", () => { window.ended! += 1 }); document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus() })
     await screen.key("/")
     await screen.type("ship")
+    strictEqual(await screen.run(() => (document.activeElement as HTMLInputElement).selectionStart), 4, "immediate typing after slash leaves the caret after the text")
     await wide(360)
     deepStrictEqual(await field(), { here: true, seen: true, says: "ship", ended: 0 })
     await screen.type("XL")

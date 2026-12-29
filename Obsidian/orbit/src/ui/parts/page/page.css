@@ -220,6 +220,9 @@
   .orbit-page-top:not([data-finding]) .orbit-page-field {
     flex: none;
     inline-size: var(--orbit-page-find-room, var(--orbit-target));
+  }
+
+  .orbit-page-top:not([data-finding]) .orbit-page-field:not(:focus-within) {
     transition: inline-size var(--orbit-quick);
   }
 

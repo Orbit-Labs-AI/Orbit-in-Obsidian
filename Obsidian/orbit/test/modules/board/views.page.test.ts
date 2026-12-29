@@ -299,7 +299,7 @@ describe("saved board views in Chrome on the real kernel", () => {
     const name = "Summer launch and review dates"
     const key = await screen.run((name: string) => board.seedView({ name, view: { layout: "list" }, shared: false }), name)
     await screen.run((start: string) => board.show({ start }), key)
-    await until(screen, "the long name", (name: string) => document.querySelector("h2")?.innerText.trim() === name, name)
+    await until(screen, "the saved view and its search", (name: string) => document.querySelector("h2")?.innerText.trim() === name && document.querySelector(".orbit-page-find input") && document.querySelector(".orbit-list-line[data-kind=row]"), name)
     const widths = await screen.run(() => {
       const place = document.querySelector<HTMLElement>("#place")!, top = place.querySelector<HTMLElement>(".orbit-page-top")!, widths: number[] = []
       for (let width = 1100; width >= 400; width -= 12) {
