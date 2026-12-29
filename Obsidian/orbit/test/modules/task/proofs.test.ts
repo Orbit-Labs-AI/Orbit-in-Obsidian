@@ -77,7 +77,7 @@ async function openDetail(t: TestContext) {
 
 describe("task feature proofs in Chrome", { concurrency: 2 }, () => {
   test("due date calendar offers quick choices, picks a calendar day, and clears the day in board and detail", { timeout: 55_000, tags: ["task.due"] }, async t => {
-    const { screen, keys } = await openBoard(t, { layout: "table", group: null, levels: false, sort: { by: "title", dir: "asc" }, fields: ["status", "due", "priority"] });
+    const { screen, keys } = await openBoard(t, { layout: "table", group: null, levels: false, order: [{ field: "title", direction: "asc" }], fields: ["status", "due", "priority"] });
     const id = await screen.run(() => [...board.keys].find(([raw, key]) => {
       const row = board.get(raw);
       return row.status === "todo" && document.querySelector(`[data-id="item:0:${key}"] [data-fact=due] .orbit-editable-word`);
@@ -149,7 +149,7 @@ describe("task feature proofs in Chrome", { concurrency: 2 }, () => {
   });
 
   test("clicking priority offers all five choices (none, low, medium, high, urgent) and persists selection", { timeout: 55_000, tags: ["task.priority"] }, async t => {
-    const { screen, keys } = await openBoard(t, { layout: "table", group: null, levels: false, sort: { by: "title", dir: "asc" }, fields: ["status", "priority", "due"] });
+    const { screen, keys } = await openBoard(t, { layout: "table", group: null, levels: false, order: [{ field: "title", direction: "asc" }], fields: ["status", "priority", "due"] });
     const id = await screen.run(() => [...board.keys].find(([raw, key]) => {
       const row = board.get(raw);
       return row.status === "todo" && document.querySelector(`[data-id="item:0:${key}"] [data-fact=priority] .orbit-editable-word`);
