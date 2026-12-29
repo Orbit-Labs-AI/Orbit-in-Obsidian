@@ -115,6 +115,18 @@ test("a part that ends the whole program while it starts stays off after the sec
   await world.finish(orbit.me.call(write, { text: "x" }));
 });
 
+test("a guarding part is started again even after crashes while it was starting", async () => {
+  const shield = contract({ id: "shield", fixed: true, guards: true, name: { en: "Shield", zh: "盾" } });
+  const shieldPart: Module = { of: shield, load: async () => ({ default: implement(shield, () => ({ guard: { may: () => ({ yes: true }), sees: () => true } })) }) };
+  const world = new World(10), mac = new Device(world, [...modules, shieldPart]);
+  mac.local.put("kernel/starting.shield", "2");
+  const orbit = await mac.open();
+  await world.run();
+  strictEqual(orbit.part("shield").state, "running", "the marker must not hold back a part that guards");
+  strictEqual(orbit.part("shield").failure, undefined);
+  await world.finish(orbit.close());
+});
+
 test("a part that needs another one goes and comes with it", { tags: ["runtime.missing-provider"] }, async () => {
   const upper = contract({ id: "upper", name: { en: "Upper", zh: "上" }, needs: [part], operations: { ring: operation({ id: "upper.ring", does: "read", agent: "may", feature: "upper.ring", ...called("Ring", "响"), input: shape({}) }) } });
   const world = new World(8), mac = new Device(world, [notesPart(async () => ({ default: works })), { of: upper, load: async () => ({ default: implement(upper, () => ({ operations: { ring: () => undefined } })) }) }]);
