@@ -28,7 +28,7 @@ let files: Awaited<ReturnType<typeof serve>>, chrome: Awaited<ReturnType<typeof 
 before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]) })
 after(() => { chrome?.close(); files?.close() })
 
-const lineOf = (key: string) => `[data-id="item:0:${key}"]`
+const lineOf = (key: string) => `[data-id="${key}"]`
 
 async function until<A extends unknown[]>(screen: Screen, what: string, check: (...all: A) => unknown, ...all: A) {
   for (let turn = 0; turn < 150; turn++) {
@@ -288,7 +288,7 @@ ${expandedText}`)
     await open({ data: "ugly", team: true, view: { layout: "list", order: [{ field: "title", direction: "asc" }], fields: ["status", "due", "assignees", "project"] } }, async (screen, keys) => {
       const id = await screen.run(() => [...board.keys].find(([raw, key]) => {
         const row = board.get(raw)
-        return row.status === "todo" && document.querySelector(`[data-id="item:0:${key}"] [data-fact=project] .orbit-editable-word`)
+        return row.status === "todo" && document.querySelector(`[data-id="${key}"] [data-fact=project] .orbit-editable-word`)
       })![0])
       const sel = lineOf(keys.get(id)!)
 
@@ -326,7 +326,7 @@ ${expandedText}`)
       await until(screen, "columns card ready", () => Boolean(document.querySelector(".orbit-columns-entry .orbit-editable-word")))
       const cardId = await screen.run(() => [...board.keys].find(([raw, key]) => {
         const row = board.get(raw)
-        return row.status === "todo" && row.priority !== "urgent" && document.querySelector(`[data-id="item:0:${key}"] .orbit-columns-fact[data-end] .orbit-editable-word`)
+        return row.status === "todo" && row.priority !== "urgent" && document.querySelector(`[data-id="${key}"] .orbit-columns-fact[data-end] .orbit-editable-word`)
       })![0])
       const cardSel = lineOf(keys.get(cardId)!)
       const cardDueBefore = await screen.run((id: string) => board.get(id).due, cardId)

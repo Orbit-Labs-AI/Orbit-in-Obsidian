@@ -31,7 +31,7 @@ let chrome: Awaited<ReturnType<typeof openChrome>>;
 before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]); });
 after(() => { chrome?.close(); files?.close(); });
 
-const lineOf = (key: string) => `[data-id="item:0:${key}"]`;
+const lineOf = (key: string) => `[data-id="${key}"]`;
 
 async function until<A extends unknown[]>(screen: Screen, what: string, fn: (...all: A) => unknown, ...all: A) {
   for (let turn = 0; turn < 150; turn += 1) {
@@ -147,7 +147,7 @@ describe("board feature proofs in Chrome", { concurrency: 2 }, () => {
     const { screen, keys } = await openBoard(t, { view: { layout: "list" } });
     const leafId = await screen.run(() => [...board.keys].find(([id, key]) => {
       const row = board.get(id);
-      return row.status === "todo" && !board.all().some(other => other.parent === key) && document.querySelector(`[data-id="item:0:${key}"]`);
+      return row.status === "todo" && !board.all().some(other => other.parent === key) && document.querySelector(`[data-id="${key}"]`);
     })![0]);
     const leafSel = lineOf(keys.get(leafId)!);
     await screen.click(await screen.at(`${leafSel} .orbit-unfolding-action`));

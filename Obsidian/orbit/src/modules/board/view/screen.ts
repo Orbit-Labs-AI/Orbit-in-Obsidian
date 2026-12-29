@@ -4,7 +4,7 @@ import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
   Button, component, derived, EmptyState, FailedState, find, h, list, LoadingState, Page, PlainField, s, Segmented, state, type Child, type From, type Surface, type Words,
 } from "../../../ui/index.ts"
-import { Board, pair, type Row } from "./board.ts"
+import { Board, pair, type Around, type Row } from "./board.ts"
 import { edit, steps } from "./change.ts"
 import { display, wordsOfDisplay } from "./display.ts"
 import { Faults } from "./faults.ts"
@@ -19,11 +19,14 @@ import { ViewHeading, ViewNews } from "./views.ts"
 
 const words = {
   all: ["全部任务", "All tasks"], search: ["搜索任务", "Search tasks"], create: ["新建任务", "New task"], layout: ["布局", "Layout"], tasks: ["任务", "Tasks"],
-  first: ["写下第一项任务，按回车", "Write the first task and press Enter"], firstLabel: ["第一项任务", "The first task"], nothing: ["今天没有要处理的事", "Nothing for today"], fits: ["没有符合的任务", "No task fits"], clear: ["全部清除", "Clear all"],
+  first: ["写下第一项任务，按回车", "Write the first task and press Enter"], firstLabel: ["第一项任务", "The first task"], nothing: ["今天没有要处理的事", "Nothing for today"], fits: ["没有符合的任务", "No task fits"], closed: ["没有未完成的任务", "No task is open"], clear: ["全部清除", "Clear all"],
   open: ["看全部任务", "See all tasks"], retry: ["重试", "Try again"],
+  showDone: ["显示已完成的", "Show finished ones"], showCanceled: ["显示已取消的", "Show canceled ones"], showArchived: ["显示已归档的", "Show archived ones"],
 } as const satisfies Record<string, Words>
 
 const KEYS: Readonly<Record<string, "due" | "assignees" | "project">> = { d: "due", a: "assignees", p: "project" }
+
+const narrowed = ({ view }: Board) => view.value.search !== undefined || view.value.filters !== undefined
 
 const First = component({
   id: "board-first", name: ["第一项任务", "The first task"], purpose: ["还没有任务时，写一行就能新建。", "Where there are no tasks yet, one line makes the first."],
@@ -44,7 +47,8 @@ const Shown = component({
   const lanes = new Lanes(rows)
   const nothing = (): Child => board.tasks.value!.items.length === 0 ? h(First, { board })
     : board.layout.value === "today" ? h(EmptyState, { reason: words.nothing, primary: { label: words.open, onPress: () => board.show("list") } })
-    : h(EmptyState, { reason: words.fits, kind: "filtered", primary: { label: words.clear, onPress: () => board.clear() } })
+    : narrowed(board) ? h(EmptyState, { reason: words.fits, kind: "filtered", primary: { label: words.clear, onPress: () => board.clear() } })
+    : h(EmptyState, { reason: words.closed, primary: board.shown.value!.hidden.done ? { label: words.showDone, onPress: () => board.set({ done: "all" }) } : board.shown.value!.hidden.canceled ? { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) } : { label: words.showArchived, onPress: () => board.set({ showArchived: true }) } })
   return () => {
     const { value: shown } = board.shown, layout = board.layout.value, view = board.asked.value, failed = board.loadFailed.value
     if (failed) return h(FailedState, { cause: failed, retry: { label: words.retry, onPress: () => board.retry() } })
@@ -119,7 +123,7 @@ const BoardPage = component({
   }
 })
 
-export const draw = (surface: Surface<Screen, Stay>, ...given: ConstructorParameters<typeof Board> extends [unknown, ...infer More] ? More : never) => {
-  const board = new Board(surface, ...given)
+export const draw = (surface: Surface<Screen, Stay>, device: string, ui: Around) => {
+  const board = new Board(surface, device, ui)
   return () => h(BoardPage, { board })
 }

@@ -8,11 +8,11 @@ import { createTask, finishTask, tasks, type Task, type TaskKey } from "../../..
 import type { Module } from "../../../src/kernel/index.ts"
 import { collectFaults } from "../../../src/modules/board/view/faults.ts"
 import { Rows } from "../../../src/modules/board/view/rows.ts"
-import { Board } from "../../../src/modules/board/view/board.ts"
+import { Board, type Around } from "../../../src/modules/board/view/board.ts"
 import { folding } from "../../../src/ui/folds.ts"
 import { Device, World } from "../../kit/world/world.ts"
 import { module as taskMod, project as projectMod } from "../task/fixture.ts"
-import { boardOn } from "./stand.ts"
+import { around, boardOn } from "./stand.ts"
 import { effect } from "@preact/signals"
 
 const modules: readonly Module[] = [
@@ -29,7 +29,7 @@ async function desk() {
   const makeProject = async (name: string) => (await world.finish(me.call(createProject, { name }))).out.project
   const makeTask = async (input: Record<string, unknown>) => (await world.finish(me.call(createTask, input as never))).out.tasks[0] as TaskKey
   const kept = new Map<string, unknown>()
-  const open = async (input?: object, lines?: ConstructorParameters<typeof Board>[2]) => {
+  const open = async (input?: object, lines?: Around["lines"]) => {
     const board = boardOn(orbit, me, end.signal, stops, input, kept, lines)
     await world.run()
     return board
@@ -106,7 +106,7 @@ test("board.fast-start: off-screen board pauses row updates until visible again 
     stay, screen: { input: { view: { layout: "list" } }, el: {}, pressed: () => orbit.press(), title() {} },
     life: { own: (s: () => void) => stops.push(s), effect: (r: () => void) => stops.push(effect(r)), on: () => () => {}, seen: (_el: unknown, fn: (now: boolean) => void) => { onSeen = fn }, after: () => () => {} },
     ground: { host: { life: { ended: true }, keep: { read: () => null, write: () => true }, language: { value: "en", peek: () => "en" } }, clock: { now: () => Date.now() }, win: { value: win, peek: () => win } },
-  } as never, orbit.store.device)
+  } as never, orbit.store.device, around)
   await world.run()
   strictEqual(board.tasks.value!.items.length, 0)
   onSeen!(false)
