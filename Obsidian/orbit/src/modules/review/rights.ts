@@ -1,5 +1,5 @@
 import {
-  reviewActions, reviewRights, reviews, type Enough, type Review, type ReviewAction, type ReviewDecision, type ReviewEvaluation, type ReviewRequest, type ReviewRole, type ReviewTeam,
+  reviewActions, reviewLimits, reviewRights, reviews, type Enough, type Review, type ReviewAction, type ReviewDecision, type ReviewEvaluation, type ReviewRequest, type ReviewRole, type ReviewRule, type ReviewSeat, type ReviewTeam,
 } from "../../contracts/review.ts";
 import type { By, Day, Look } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
@@ -10,6 +10,7 @@ export interface Held {
   readonly requests: readonly ReviewRequest[]; readonly decisions: readonly ReviewDecision[]; readonly asked: readonly string[];
   /** Of two records, made before two devices had met, the stricter rule and the earlier day. */
   readonly enough: Enough; readonly due: Day | null;
+  readonly seats: readonly ReviewSeat[]; readonly rule: ReviewRule;
   /** Decisions in the record that nobody may rely on: written by an agent, or under somebody else's name. */
   readonly void: readonly ReviewDecision[];
 }
@@ -38,7 +39,11 @@ export function heldOf(rows: readonly Review[], look: Pick<Look, "wrote">, who: 
   const enough = rows.some(row => row.enough === "every" || row.$?.open?.some(o => o.is === "other-value" && o.field === "enough" && o.value === "every")) ? "every" : "one";
   const due = rows.flatMap(row => [...row.due ? [row.due] : [], ...row.$?.open?.flatMap(one =>
     one.is === "other-value" && one.field === "due" && typeof one.value === "string" ? [one.value as Day] : []) ?? []]).toSorted()[0] ?? null;
-  return { requests: [...requests.values()], decisions: [...decisions.values()], asked: [...asked], enough, due, void: [...empty.values()].filter(one => !seenIds.has(one.id)) };
+  const seatMap = new Map<string, ReviewSeat>();
+  for (const row of rows) for (const seat of row.seats ?? []) seatMap.set(`${seat.id}\0${JSON.stringify(seat)}`, seat);
+  const seats = [...seatMap.values()].slice(0, reviewLimits.seats);
+  const rule: ReviewRule = seats.length ? "seats-v1" : enough === "every" ? "flat-every" : rows.some(row => row.rule === "flat-one" || row.rule === "seats-v1") ? "flat-one" : "legacy-single-verdict";
+  return { requests: [...requests.values()], decisions: [...decisions.values()], asked: [...asked], enough, due, seats, rule, void: [...empty.values()].filter(one => !seenIds.has(one.id)) };
 }
 
 /** Whoever began the present round. A person giving a review back begins none. */
@@ -57,8 +62,9 @@ export interface Actor extends Pick<By, "agent"> {
   readonly writes: boolean;
 }
 /** Which steps somebody may take now, from the table `reviewRights` and from what he has answered already. */
-export function mayDo(actor: Actor, review: (Pick<ReviewEvaluation, "state" | "people"> & Partial<Pick<ReviewEvaluation, "approvedVersion">>) | null, asker: string | null): readonly ReviewAction[] {
+export function mayDo(actor: Actor, review: (Pick<ReviewEvaluation, "state" | "people"> & Partial<Pick<ReviewEvaluation, "approvedVersion" | "seats" | "turn">>) | null, asker: string | null): readonly ReviewAction[] {
   const state = !review || review.state === "withdrawn" ? "none" : review.state, own = review?.people.find(one => one.person === actor.person);
+  const seated = (review?.seats?.length ?? 0) > 0;
   const roles = new Set<ReviewRole>(actor.solo ? ["asker", "reviewer", "writer", "maintainer"] : []);
   if (asker === actor.person) roles.add("asker");
   if (own && own.is !== "left" && state !== "none") roles.add("reviewer");
@@ -70,6 +76,8 @@ export function mayDo(actor: Actor, review: (Pick<ReviewEvaluation, "state" | "p
     const needed = right.running && (state === "waiting" || state === "revised") ? right.running : right.roles;
     if (actor.agent && right.agent === "never" || !right.from.includes(state) || !needed.some(role => roles.has(role))) return false;
     if (!actor.solo && (action === "approve" || action === "send-back") && asker !== null && asker === actor.person) return false;
+    if (seated && !actor.solo && action === "approve") return (state === "waiting" || state === "revised" || state === "changed") && (review?.turn ?? []).includes(actor.person);
+    if (seated && !actor.solo && action === "send-back") return state === "waiting" || state === "revised" || state === "changed";
     if (action === "approve") return actor.solo ? state !== "approved" || review?.approvedVersion === null : own?.is !== "approved" || !own.decision?.version;
     if (action === "give-back") return !actor.solo && !answered;
     return action !== "update" || !actor.solo;

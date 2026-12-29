@@ -1,6 +1,6 @@
 import {
-  askDialog, checkReview, enoughApprovals, enoughs, openAsk, reopenReview, reviewModule, submitReview, updateReview,
-  type Enough, type ReviewCheckOutput, type ReviewKey,
+  askDialog, checkReview, enoughApprovals, enoughs, openAsk, reopenReview, reviewModule, reviews, submitReview, updateReview,
+  type Enough, type ReviewCheckOutput, type ReviewKey, type ReviewSeatAsk,
 } from "../../contracts/review.ts";
 import { members as membersPoint } from "../../contracts/identity.ts";
 import { Refusal, type Context, type Day, type Draw, type Implementation, type Name, type Of, type Stay } from "../../kernel/index.ts";
@@ -8,8 +8,8 @@ import { localDay } from "../../shared/day.ts";
 import { readFrontmatter } from "../../shared/markdown/yaml.ts";
 import { watchPoint } from "../../shared/points.ts";
 import {
-  ActionRow, AlertBar, Button, DateField, fill, h, mount, Picker, Segmented, state, toast,
-  WritingField, type Option, type PickerOption, type Screens, type Words,
+  ActionRow, AlertBar, Button, Checkbox, DateField, fill, h, mount, Picker, Segmented, state, TextField, toast,
+  WritingField, type Option, type PickerOption, type Screens, type State, type Words,
 } from "../../ui/index.ts";
 import { screens } from "../../ui/host.ts";
 import { follow } from "./follow.ts";
@@ -40,9 +40,21 @@ const WORDS = {
   open: ["查看", "Open"],
   failed: ["未能保存审阅，请重试。", "Could not save the review. Try again."],
   leftTag: ["已离开团队", "Left the team"],
+  seats: ["按席位会签", "Sign-off seats"],
+  seatRole: ["席位名称", "Seat name"],
+  seatRoleHint: ["例如：研发、维护", "For example: Development, Maintenance"],
+  seatCount: ["需要几位", "How many"],
+  seatPeople: ["可以担任的成员", "Members who may fill it"],
+  seatGroup: ["或一个小组", "Or a group"],
+  seatMaintainers: ["维护者也可以担任", "Maintainers may fill it too"],
+  seatEmpty: ["每个席位都要选成员、小组或维护者。", "Each seat needs people, a group or the maintainers."],
+  addSeat: ["添加席位", "Add a seat"],
+  removeSeat: ["移除席位", "Remove seat"],
 } as const satisfies Record<string, Words>;
 
 const REVIEWER_KEYS = ["reviewer", "reviewers", "审阅人", "核对人"];
+
+interface SeatDraft { readonly key: string; readonly id: string | undefined; readonly role: string; readonly count: number; readonly people: readonly string[]; readonly group: string; readonly maintainers: boolean }
 
 export function extractFrontmatterReviewers(raw: string): readonly string[] {
   const found: string[] = [];
@@ -134,6 +146,27 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
       const savedDraft = (keep.read(draftKey) as { readonly note?: string } | null)?.note ?? "";
 
       const selected = state<readonly string[]>(initial.people ? [...initial.people] : []);
+      let seatSerial = 0;
+      const seatDrafts = (all: readonly ReviewSeatAsk[]): readonly SeatDraft[] => all.map(one => ({
+        key: `s${++seatSerial}`, id: one.id, role: one.role, count: one.count ?? 1, people: [...one.people ?? []], group: one.group ?? "", maintainers: one.maintainers === true,
+      }));
+      const seats = state<readonly SeatDraft[]>(initial.seats?.length ? seatDrafts(initial.seats) : []);
+      const seatRoles = new Map<string, State<string>>(), seatCounts = new Map<string, State<string>>(),
+        seatPeople = new Map<string, State<readonly string[]>>(), seatGroups = new Map<string, State<string>>(), seatMaintainers = new Map<string, State<boolean>>();
+      const roleOf = (one: SeatDraft): State<string> => { let hit = seatRoles.get(one.key); if (!hit) { hit = state(one.role); seatRoles.set(one.key, hit); } return hit; };
+      const countOf = (one: SeatDraft): State<string> => { let hit = seatCounts.get(one.key); if (!hit) { hit = state(String(one.count)); seatCounts.set(one.key, hit); } return hit; };
+      const peopleOfSeat = (one: SeatDraft): State<readonly string[]> => { let hit = seatPeople.get(one.key); if (!hit) { hit = state<readonly string[]>([...one.people]); seatPeople.set(one.key, hit); } return hit; };
+      const groupOfSeat = (one: SeatDraft): State<string> => { let hit = seatGroups.get(one.key); if (!hit) { hit = state(one.group); seatGroups.set(one.key, hit); } return hit; };
+      const maintainersOfSeat = (one: SeatDraft): State<boolean> => { let hit = seatMaintainers.get(one.key); if (!hit) { hit = state(one.maintainers); seatMaintainers.set(one.key, hit); } return hit; };
+      const seatInputs = (): readonly ReviewSeatAsk[] => seats.peek().map(one => ({
+        ...one.id ? { id: one.id } : {}, role: (seatRoles.get(one.key)?.peek() ?? one.role).trim(),
+        count: Math.max(1, Math.min(20, Number(seatCounts.get(one.key)?.peek() ?? one.count) || 1)),
+        people: [...(seatPeople.get(one.key)?.peek() ?? one.people)], group: (seatGroups.get(one.key)?.peek() ?? one.group).trim() || null,
+        maintainers: seatMaintainers.get(one.key)?.peek() ?? one.maintainers,
+      }));
+      const seatsValid = (): boolean => seats.peek().length === 0 || seatInputs().every(one => one.role !== "" && ((one.people?.length ?? 0) > 0 || Boolean(one.group) || one.maintainers === true));
+      const addSeat = () => { seats.value = [...seats.peek(), { key: `s${++seatSerial}`, id: undefined, role: "", count: 1, people: [], group: "", maintainers: false }]; };
+      const removeSeat = (key: string) => { seats.value = seats.peek().filter(one => one.key !== key); seatRoles.delete(key); seatCounts.delete(key); seatPeople.delete(key); seatGroups.delete(key); seatMaintainers.delete(key); };
       const due = state<string>(initial.due ?? "");
       const note = state<string>(initial.note ?? savedDraft);
       const enough = state<string>(initial.enough ?? "one");
@@ -184,6 +217,10 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
           }
           if (!initializedFromReview && out.exists) {
             initializedFromReview = true;
+            if (!initial.seats?.length && out.review) {
+              const row = stay.get(reviews, out.review), was = row?.seats ?? [];
+              if (was.length && seats.peek().length === 0) seats.value = seatDrafts(was.map(one => ({ ...one, group: one.group ?? "" })));
+            }
             if (!initial.people?.length && out.people.length) {
               selected.value = out.people.filter(one => one.is !== "left").map(one => one.person);
             }
@@ -230,11 +267,16 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
           problem.value = WORDS.noteDeleted;
           return;
         }
-        const chosen = selected.peek();
-        if (!chosen.length) {
+        const chosen = selected.peek(), seatList = seats.peek();
+        if (seatList.length === 0 && !chosen.length) {
           problem.value = WORDS.whoMissing;
           return;
         }
+        if (!seatsValid()) {
+          problem.value = WORDS.seatEmpty;
+          return;
+        }
+        const seatPayload = seatList.length ? seatInputs() : [];
         const press = screen.pressed(event);
         const mode = modeOf();
         const target = out?.review
@@ -255,21 +297,25 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
             const remove = [...existing].filter(id => !chosen.includes(id));
             await stay.call(updateReview, {
               review: out.review,
-              ...((add.length || remove.length) ? { people: { ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) } } : {}),
-              ...(chosen.length >= 2 ? { enough: chosenEnough } : {}),
+              ...seatPayload.length ? { seats: seatPayload } : {},
+              ...(!seatPayload.length && (add.length || remove.length) ? { people: { ...(add.length ? { add } : {}), ...(remove.length ? { remove } : {}) } } : {}),
+              ...(!seatPayload.length && chosen.length >= 2 ? { enough: chosenEnough } : {}),
               due: dueValue,
             }, { press });
           } else if (mode === "reopen" && out?.review) {
-            await stay.call(reopenReview, { review: out.review, people: chosen, enough: chosenEnough, due: dueValue }, { press });
+            await stay.call(reopenReview, { review: out.review, ...seatPayload.length ? { seats: seatPayload } : { people: chosen, enough: chosenEnough }, due: dueValue }, { press });
           } else {
             const payload: Record<string, unknown> = {
               ...target,
               ...(noteText ? { note: noteText } : {}),
+              ...(dueValue ? { due: dueValue } : {}),
             };
             if (submitReview.input.fields && "people" in submitReview.input.fields) {
-              payload.people = chosen;
-              if (chosen.length >= 2) payload.enough = chosenEnough;
-              if (dueValue) payload.due = dueValue;
+              if (seatPayload.length) payload.seats = seatPayload;
+              else {
+                payload.people = chosen;
+                if (chosen.length >= 2) payload.enough = chosenEnough;
+              }
             }
             await stay.call(submitReview, payload as Of<typeof submitReview.input>, { press });
           }
@@ -304,11 +350,26 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
         }
         const excluded = mode === "update" ? out?.askedBy?.person ?? null : stay.me;
         const options = buildReviewerOptions([...rosterMap.values()], suggested.value, answered, stay.me, excluded);
+        const seatOptions = buildReviewerOptions([...rosterMap.values()], suggested.value, answered, stay.me, stay.me);
+        const groups = (reads.reviewers.groups() ?? []).map((group): PickerOption => ({ id: group.key, label: [group.name, group.name] }));
         const lockedEvery = teamRequiresEvery();
         if (lockedEvery && enough.peek() !== "every") enough.value = "every";
-        const chosen = selected.value;
-        const mainLabel = formatAskLabel(chosen, mode, stay.me, person => names.of(person));
-        const blocked = deleted ? WORDS.noteDeleted : members === undefined && !chosen.length ? WORDS.whoLoading : !chosen.length ? WORDS.whoMissing : undefined;
+        const chosen = selected.value, seatList = seats.value, custom = seatList.length > 0;
+        const mainLabel: Words = custom && mode === "new" ? [openAsk.name.zh, openAsk.name.en] : formatAskLabel(chosen, mode, stay.me, person => names.of(person));
+        const blocked = deleted ? WORDS.noteDeleted : !custom && members === undefined && !chosen.length ? WORDS.whoLoading : !custom && !chosen.length ? WORDS.whoMissing : undefined;
+        const seatRows = seatList.flatMap((one, at) => {
+          const role = roleOf(one), count = countOf(one), picked = peopleOfSeat(one), group = groupOfSeat(one), keepers = maintainersOfSeat(one);
+          const counts = [1, 2, 3].includes(Number(count.value)) ? [1, 2, 3] : [1, 2, 3, Number(count.value)];
+          const countOptions = counts.map(n => ({ id: String(n), label: [String(n), String(n)] as Words }));
+          return [
+            h(TextField, { key: `seat-role-${one.key}`, label: WORDS.seatRole, value: role, placeholder: WORDS.seatRoleHint, first: at === 0 && custom }),
+            h(Segmented, { key: `seat-count-${one.key}`, label: WORDS.seatCount, options: countOptions, value: count }),
+            h(Picker, { key: `seat-people-${one.key}`, label: WORDS.seatPeople, options: seatOptions, selected: picked, multiple: true, kind: "people", workspace: "team", searchable: true }),
+            groups.length > 0 ? h(Picker, { key: `seat-group-${one.key}`, label: WORDS.seatGroup, options: groups, value: group, clearable: true, searchable: true }) : null,
+            h(Checkbox, { key: `seat-keepers-${one.key}`, label: WORDS.seatMaintainers, checked: keepers }),
+            h(ActionRow, { key: `seat-remove-${one.key}`, label: WORDS.removeSeat, end: [h(Button, { key: "remove", label: WORDS.removeSeat, onPress: () => removeSeat(one.key) })] }),
+          ];
+        });
 
         return [
           deleted ? h(AlertBar, { key: "deleted", tone: "crit", text: WORDS.noteDeleted }) : null,
@@ -316,7 +377,7 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
           lockedNotice.value ? h(AlertBar, { key: "locked", tone: "warn", text: lockedNotice.value }) : null,
           members === undefined
             ? h(AlertBar, { key: "people-loading", tone: "ink", text: WORDS.whoLoading })
-            : h(Picker, {
+            : custom ? null : h(Picker, {
                 key: "people",
                 label: WORDS.who,
                 options,
@@ -327,6 +388,12 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
                 searchable: true,
                 placeholder: WORDS.whoHint,
               }),
+          ...seatRows,
+          h(ActionRow, {
+            key: "add-seat",
+            label: WORDS.seats,
+            end: [h(Button, { key: "add", label: WORDS.addSeat, onPress: addSeat })],
+          }),
           h(DateField, {
             key: "due",
             label: WORDS.due,
@@ -342,7 +409,7 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
                 placeholder: WORDS.notePlaceholder,
               })
             : null,
-          chosen.length >= 2
+          !custom && chosen.length >= 2
             ? h(Segmented, {
                 key: "enough",
                 label: WORDS.enough,
@@ -350,7 +417,7 @@ export function askDialogDraw(context: Context, reads: Reviews, names: Names, ro
                 value: enough,
               })
             : null,
-          chosen.length >= 2 && lockedEvery
+          !custom && chosen.length >= 2 && lockedEvery
             ? h(AlertBar, { key: "enough-lock", tone: "ink", text: WORDS.enoughLocked })
             : null,
           h(ActionRow, {

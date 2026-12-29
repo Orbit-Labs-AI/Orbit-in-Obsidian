@@ -17,6 +17,7 @@ For reviews that already have reviewers, the rule determines when the note is ap
 
 - **One approval is enough**: one person can approve the current version. If that would settle another reviewer’s request for changes, Orbit tells you before you approve.
 - **Everybody has to approve**: all reviewers must approve the same version. If one person approved an earlier version, that person needs to read the changes and approve again.
+- **Seats**: whoever asks may name seats such as “Development, one person” and “Maintenance, one person”, each filled by chosen members, a group or the team’s maintainers. One approval fills one seat, also when its author could fill several; Orbit uses the largest possible matching, so two people fill two seats in either approval order. The round’s submitter, the person whose agent submitted it and agents fill no seat. Every seat shows who fills it and whom it waits for, and only people who can fill a waiting seat find the review in their Inbox. A changed text asks every seat again, and requesting changes begins the next round with the same seats. Earlier reviews keep the single-approval or everybody rule they were judged by, and `review.check` names the rule that applies.
 
 ## Answer as a reviewer
 

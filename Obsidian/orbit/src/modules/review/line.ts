@@ -16,7 +16,7 @@ import type { Names } from "./names.ts";
 import type { Reviews } from "./read.ts";
 import { offeredOf } from "./steps.ts";
 import type { Remark } from "./threads.ts";
-import { shortToldOf, toldOf } from "./told.ts";
+import { seatsSentence, shortToldOf, toldOf } from "./told.ts";
 
 const pair = ({ zh, en }: Name): Words => [zh, en];
 const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存审阅状态，请重试。", "Could not save the review state. Try again."];
@@ -151,6 +151,7 @@ export function attachReviewLine(context: Context, ui: Screens, reads: Reviews, 
       if (!out?.exists || !out.review || !out.revision || !out.state || out.state === "withdrawn") return null;
       /* When another note has come into this pane, the line keeps its height until the answer for that one is there, and offers nothing for the one before. */
       const looker = lookerOf(context, stay, names), told = (narrow.value ? shortToldOf(out, looker) : toldOf(out, looker))!, { first, main } = offers(out), current = out.path === path.value;
+      const seats = current ? seatsSentence(out.seats, looker) : null;
       /* Where there is no room for all the words, a press on them opens the review, in which they stand in full. */
       const whole = (text: string): Child => h(ItemLink, { title: text, to: "message", bare: true, onOpen: () => { void call(openItem, { item: out.review! }, null); } });
       const asks = current && (out.state === "waiting" || out.state === "revised") ? out.note.split("\n").find((line: string) => line.trim())?.trim() : undefined;
@@ -166,6 +167,7 @@ export function attachReviewLine(context: Context, ui: Screens, reads: Reviews, 
         shownWords(out, true),
         asks && sentence(["{asks}", "{asks}"], { asks: whole(asks) }, "side"),
         current && first?.note && sentence(first.note, {}, "side"),
+        seats && sentence(pair(seats), {}, "side"),
         out.others.length > 0 && sentence(words.other, {}, "side"),
         h(Native, { key: "watch", mount: watch }));
     };

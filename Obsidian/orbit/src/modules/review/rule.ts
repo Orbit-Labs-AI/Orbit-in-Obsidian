@@ -75,6 +75,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       for (const one of requests) if (!requestEntryAllowed(one, by, who, can)) return by.agent && reviewRights[requestAction(one.kind)].agent === "never" ? personOnly : notAllowed;
     }
     if (!by.solo && (change.set.asked ?? []).some(one => who(one, { device: by.device }) === by.person)) return selfReview;
+    if (!by.solo && (change.set.seats ?? []).some(seat => seat.people.some(one => one === by.person || who(one, { device: by.device }) === by.person))) return selfReview;
     return yes;
   }
 
@@ -136,12 +137,18 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       if (!decisionEntryAllowed(next, by, who)) return personOnly;
       if (!by.solo) {
         if (asker === by.person) return selfReview;
-        if (evaluation.state === "withdrawn" || !held.asked.includes(by.person)) return notAsked;
+        if (evaluation.state === "withdrawn") return notAsked;
+        if (held.seats.length > 0) {
+          const fitsSeat = held.seats.some(seat => seat.people.some(one => one === by.person || who(one, { device: by.device }) === by.person) || seat.group !== undefined || seat.maintainers === true);
+          if (!fitsSeat) return notAsked;
+        } else if (!held.asked.includes(by.person)) return notAsked;
       }
     }
 
     if (touched === 0) {
-      return by.solo || (evaluation.state !== "withdrawn" && held.asked.includes(by.person)) ? notAllowed : notAsked;
+      if (by.solo) return notAllowed;
+      if (evaluation.state === "withdrawn") return notAsked;
+      return held.seats.length > 0 || held.asked.includes(by.person) ? notAllowed : notAsked;
     }
     return yes;
   }
@@ -190,6 +197,15 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
     && newRequests.every(one => requestEntryAllowed(one, by, who, can(one.version)))
     && askerOf({ requests: afterRequests, decisions: held.decisions })?.by === by.person;
   const canUpdateRound = isUpdater || opensOwnRound;
+
+  if (change.field === "seats" || change.field === "rule") {
+    if (!canUpdateRound) return notAllowed;
+    if (change.field === "seats") {
+      if (evaluation.people.some(one => one.decision !== null)) return answeredRefusal;
+      if (!by.solo && asker !== null && (change.new ?? []).some(seat => seat.people.some(one => one === by.person || who(one, { device: by.device }) === by.person))) return selfReview;
+    }
+    return yes;
+  }
 
   if (change.field === "asked") {
     const oldPeople = new Map<string, string[]>();

@@ -15,6 +15,10 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 See the [roadmap](ROADMAP.md) for work still planned.
 
+### Added
+
+- **Multi-seat note reviews**: whoever asks for a review in a team can name seats such as “Development, one person” and “Maintenance, one person”, each filled by chosen members, a group or the team’s maintainers. One approval fills one seat, the largest matching decides whether all seats are filled, and the round’s submitter, the person whose agent submitted it and agents fill no seat. Each seat shows who fills it and whom it waits for, only people who can fill a waiting seat see the review in their Inbox, a changed note asks every seat again, and requesting changes starts the next round with the same seats. Reviews without seats keep the one-approval or everybody rule; earlier single approvals stay single (`review.check` reports `rule` and `seats`).
+
 ## [0.1.0-dev.24] — 2026-12-30
 
 Internal development build for isolated tests. [Read the limitations](docs/release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before testing an import or team features.

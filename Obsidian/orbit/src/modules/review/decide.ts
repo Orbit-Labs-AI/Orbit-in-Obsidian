@@ -72,7 +72,7 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
     const entry: ReviewDecision = {
       id, round, kind, version, versionAt, reason, by: tx.by.person, at: momentOf(tx), supersedes,
     };
-    const key = existing?.review ?? createReview(tx, file, { requests: [], decisions: [entry] }, seen.private);
+    const key = existing?.review ?? createReview(tx, file, { requests: [], decisions: [entry], rule: "flat-one" }, seen.private);
     if (existing) tx.change(reviews, key, { decisions: { add: [entry] } });
     keepText(tx, file, seen.note, seen.private);
     const { state } = evaluateReview({ requests: now?.held.requests ?? [], decisions: [...now?.held.decisions ?? [], entry] }, version, { ...team && { team }, holds: seen.holds });
@@ -94,7 +94,7 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
       const shown = read?.is === "ok" ? await reads.versions.fresh(read.note, eye, register) : null;
       const currentVersion = shown?.version ?? null;
       const details = { ...shown?.parts.length && { textVersion: shown.textVersion }, ...shown?.unchecked.length && { unchecked: shown.unchecked } };
-      const nothing = { askedBy: null, people: [], turn: [], enough: "one", due: null, can: [] } as const;
+      const nothing = { askedBy: null, people: [], turn: [], enough: "one", due: null, rule: "legacy-single-verdict", seats: [], can: [] } as const;
       if (!rows.length) return {
         exists: false, approved: false, review: null, file: target.file, path, title: noteTitle(path, target.file ?? ""), fileState, state: null, round: null,
         currentVersion, ...details, approvedVersion: null, reason: "", note: "", waiting: false, since: null, holding: null, others: [], answered: null, ...nothing, ...input.withText && { answeredText: null, currentText }, revision: null,
