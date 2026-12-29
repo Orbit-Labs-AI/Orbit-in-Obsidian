@@ -1,20 +1,9 @@
-import { deletionDecided, transferGuard, type Guard, type GuardReason, type Moving } from "../../contracts/guard.ts";
+import { deletionDecided, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { gitCarries, heldReasons, syncModule, syncStatus, transport, type Transport } from "../../contracts/sync.ts";
 import { implement, Refusal, type Moment, type Speaker } from "../../kernel/index.ts";
 
-const many = 100;
-const simple = async (files: readonly Moving[]) => {
-  const mass = files.filter(({ gone }) => gone).length > many, held = new Map<string, GuardReason>();
-  for (const { path, gone, ignored, tracked } of files) {
-    if (gone && mass) held.set(path, "many");
-    else if (ignored !== false && !tracked) held.set(path, "excluded");
-  }
-  return held;
-};
-export const forOnePerson: Guard = { going: simple, coming: simple };
-
 export default implement(syncModule, (context, caller) => {
-  let guard = context.workspace.kind === "solo" ? forOnePerson : null;
+  let guard: Guard | null = null;
   const carrier = (from?: Speaker) => {
     const found = context.use(transport, from);
     found.use(context.setting(gitCarries), guard);
@@ -28,7 +17,7 @@ export default implement(syncModule, (context, caller) => {
     carrier(caller);
     context.hear(deletionDecided, (_, caller) => carrier(caller).now(caller.signal));
     context.settings([gitCarries], caller => { carrier(caller); });
-    context.items(transferGuard, (items, caller) => { guard = items.find(({ module }) => module === "guard")?.code ?? guard; carrier(caller); });
+    context.items(transferGuard, (items, caller) => { guard = items.find(({ module }) => module === "guard")?.code ?? null; carrier(caller); });
   }
   return {
     operations: {

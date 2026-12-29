@@ -1,5 +1,5 @@
 import { clock } from "./two.ts";
-import { forOnePerson } from "../../../../src/modules/sync/index.ts";
+import { simpleGuard } from "./simple-guard.ts";
 import { GitCarrier } from "../../../../src/platform/desktop/git-carrier/index.ts";
 
 const [root, device, step, nth] = process.argv.slice(2) as [string, string, string, string];
@@ -10,7 +10,7 @@ const carrier = new GitCarrier({
 });
 const stop = new AbortController();
 void carrier.start({ brought() {}, clashed() {}, proven() {}, state() {} }, stop.signal);
-carrier.use(true, forOnePerson);
+carrier.use(true, simpleGuard);
 await carrier.now(AbortSignal.timeout(15_000));
 process.stdout.write(carrier.state.phase);
 stop.abort();

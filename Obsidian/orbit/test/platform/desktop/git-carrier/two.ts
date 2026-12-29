@@ -5,7 +5,7 @@ import type { Guard } from "../../../../src/contracts/guard.ts";
 import type { CarrierState } from "../../../../src/contracts/sync.ts";
 import type { Clock } from "../../../../src/kernel/index.ts";
 import { GitCarrier, type GitCarrierOptions } from "../../../../src/platform/desktop/git-carrier/index.ts";
-import { forOnePerson } from "../../../../src/modules/sync/index.ts";
+import { simpleGuard } from "./simple-guard.ts";
 import { lab } from "../git/lab.ts";
 
 export const clock = (ahead = 0): Clock => ({
@@ -59,7 +59,7 @@ export async function shared(t: TestContext, first: Readonly<Record<string, stri
     return { root, device };
   }
 
-  async function open(name: string, { guard = forOnePerson, ...options }: Setup = {}): Promise<Side> {
+  async function open(name: string, { guard = simpleGuard, ...options }: Setup = {}): Promise<Side> {
     const root = join(home, name), device = join(home, name + " device");
     const carrier = new GitCarrier({ root, configDir: ".obsidian", deviceDir: async () => device, clock: clock(), ...options });
     const brought: string[] = [], clashes: Side["clashes"] = [], states: CarrierState[] = [], stop = new AbortController();

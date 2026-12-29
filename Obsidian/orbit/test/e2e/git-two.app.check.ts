@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { openOrbitApp, type OrbitAppSession } from "./app.ts";
-import { pastFirstPage } from "./hand.ts";
+import { installWith, pastFirstPage } from "./hand.ts";
 
 const run = promisify(execFile), began = Date.now();
 const env = { PATH: process.env.PATH, HOME: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
@@ -48,6 +48,7 @@ try {
   const [ann, ben] = await Promise.all(["Ann", "Ben"].map(async name => {
     const app = await openOrbitApp({ name: "two-" + name, tmp, deadlineMs: 110_000 });
     apps.push(app);
+    await installWith(app.pluginDir, "../../test/platform/desktop/git-carrier/simple-guard.ts");
     await git(app.vault, "init", "-q", "-b", "main");
     for (const [key, value] of [["user.name", name], ["user.email", name.toLowerCase() + "@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", ".git/hooks"], ["remote.origin.url", server], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]]) await git(app.vault, "config", key!, value!);
     await git(app.vault, "fetch", "-q", "origin");
