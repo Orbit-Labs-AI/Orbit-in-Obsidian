@@ -1,7 +1,7 @@
 import {
   accounts, checkAccount, deleteAccount, listAccounts, listWays, updateAccount, type AccountKey, type AccountLine, type Blocked, type Connected, type ConnectWay, type KeyEntry, type Pressed,
 } from "../../contracts/auth.ts";
-import { Refusal, type Draw, type Screen, type Stay, type Words } from "../../kernel/index.ts";
+import { Refusal, type Draw, type Screen, type Speaker, type Stay, type Words } from "../../kernel/index.ts";
 import { AlertBar, asWritten, Button, component, h, mount, pair, PlainField, s, Segmented, SettingIntro, SettingSheet, state, type Child } from "../../ui/index.ts";
 
 const failed: Blocked = { why: "failed", says: { zh: "没有完成，可以再试一次。", en: "That did not work. You can try again." } };
@@ -37,10 +37,10 @@ const EnterKey = component({
   id: "auth-enter-key",
   name: ["填写密钥", "Enter a key"],
   purpose: ["连接账号，或者给账号换一个密钥；说清密钥存在哪里、发给谁。", "Connects an account, or gives one another key, and says where the key is kept and who receives it."],
-  props: { ...parts, entry: s.own<KeyEntry>() },
+  props: { ...parts, entry: s.own<KeyEntry>(), person: s.own<() => Speaker>() },
   ...quiet,
 }, ui => {
-  const { screen, stay, entry } = ui.props.peek(), input = screen.input as { readonly provider?: string | null; readonly account?: AccountKey };
+  const { screen, stay, entry, person } = ui.props.peek(), input = screen.input as { readonly provider?: string | null; readonly account?: AccountKey };
   const ways = state<readonly ConnectWay[]>([]), closed = state<Blocked | null>(null), kept = state<readonly AccountLine[]>([]);
   const provider = state(input.provider ?? ""), label = state(""), key = state(""), account = state<AccountKey | null>(input.account ?? null);
   const { act, trouble } = acting(ui, { screen });
@@ -65,8 +65,8 @@ const EnterKey = component({
     if (missing()) return;
     const typed = key.peek(), known = account.peek();
     void act(event, async press => after(known
-      ? await entry.replace({ account: known, key: typed }, { caller: stay, press })
-      : await entry.connect({ provider: provider.peek(), label: label.peek(), key: typed }, { caller: stay, press })));
+      ? await entry.replace({ account: known, key: typed }, { caller: person(), press })
+      : await entry.connect({ provider: provider.peek(), label: label.peek(), key: typed }, { caller: person(), press })));
   };
   const missing = (): readonly [string, string] | undefined =>
     closed.value ? pair(closed.value.says)
@@ -80,7 +80,7 @@ const EnterKey = component({
     return h(SettingSheet, { act: h(Button, { label: account.value ? ["保存并检查", "Save and check"] : ["连接", "Connect"], tone: "main", blocked: missing(), onPress: ({ event }) => send(event) }) },
       one ? h(SettingIntro, { text: [`${name} 的账号“${one.label}”。新密钥一保存，原来的马上失效。`, `The account “${one.label}” at ${name}. The present key ends as soon as another is saved.`] })
         : h(Segmented, {
-          label: ["服务商", "Provider"], along: "column", value: provider, onPick: offerName,
+          label: ["服务商", "Provider"], along: "column", value: provider, onPick: () => { key.value = ""; offerName(); },
           options: ways.value.filter(way => way.method === "api-key").map(way => ({ id: way.provider, label: asWritten(way.providerName), ...(way.blocked && { blocked: pair(way.blocked.says) }) })),
         }),
       plan?.blocked && h(SettingIntro, { text: pair(plan.blocked.says) }),
@@ -134,6 +134,7 @@ const Remove = component({
   trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value.says) }));
 });
 
-export const drawKeyEntry = (entry: KeyEntry): Draw => (screen, stay) => { mount(screen, stay, () => h(EnterKey, { screen, stay, entry })); };
+/** `person` outlives the dialog, so that the check of a key goes on when it is closed meanwhile. */
+export const drawKeyEntry = (entry: KeyEntry, person: () => Speaker): Draw => (screen, stay) => { mount(screen, stay, () => h(EnterKey, { screen, stay, entry, person })); };
 export const drawRename: Draw = (screen, stay) => { mount(screen, stay, () => h(Rename, { screen, stay })); };
 export const drawRemove: Draw = (screen, stay) => { mount(screen, stay, () => h(Remove, { screen, stay })); };

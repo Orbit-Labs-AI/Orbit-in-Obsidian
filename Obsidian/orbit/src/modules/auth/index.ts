@@ -3,6 +3,7 @@ import {
 } from "../../contracts/auth.ts";
 import { net, secrets } from "../../contracts/services.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
+import { screens } from "../../ui/host.ts";
 import { drawKeyEntry, drawRemove, drawRename } from "./dialogs.ts";
 import { keyEntryFor } from "./entry.ts";
 import { keychain } from "./keychain.ts";
@@ -10,6 +11,7 @@ import { ask, looksLikeKey, providerAt, waysOf, type Answer, type Provider } fro
 import { keyGuardFor } from "./use.ts";
 import { nameOf, noKeychain, standingOf, troubleWith, type Account } from "./words.ts";
 
+const once = <T>(make: () => T) => { let made: T | undefined; return () => made ??= make(); };
 const MOST = 100;
 const PATIENCE = 20_000;
 type Found = Answer | "missing" | "another" | "keychain";
@@ -62,7 +64,7 @@ export default implement(authModule, context => {
     if (row) await caller.call(finishRemoval, { account }, { expect: row.$.revision });
     if (!context.get(accounts, account)) latest.delete(account);
   });
-  const entry = keyEntryFor(context, chain), drawEntry = drawKeyEntry(entry);
+  const entry = keyEntryFor(context, chain), person = once(() => context.use(screens).stay(context.signal)), drawEntry = drawKeyEntry(entry, person);
   let begun = false;
   context.live(accounts, { where: ({ state }) => state === "leaving" }, rows => {
     for (const { key, trouble } of rows) if (!begun || !trouble) leave(key);

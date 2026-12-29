@@ -60,7 +60,7 @@ function todo({ now: { blocked }, kept, payers, models }: Known): Line | null {
 function sentences({ now: { choice, terms, blocked }, payers, models, usage }: Known): readonly Line[] {
   const lines: Line[] = [], option = models.models.find(({ chosen }) => chosen);
   if (choice) {
-    const model: LineWord = { words: called(choice.name), act: { opens: choosing, input: {} } }, { level } = choice;
+    const model: LineWord = { words: called(choice.name), act: { opens: choosing, input: {}, name: { zh: "模型", en: "Model" } } }, { level } = choice;
     if (level && option && option.levels.length > 1 && option.levels.includes(level)) lines.push(say("model.answers", "由{model}回答，思考档位为{level}。", "{model} answers, at the thinking level {level}.", {
       model,
       level: { now: level, name: { zh: "思考档位", en: "Thinking level" }, choose: option.levels.map(id => ({
@@ -76,10 +76,10 @@ function sentences({ now: { choice, terms, blocked }, payers, models, usage }: K
       : { words: { zh: `“${used.label}”`, en: `“${used.label}”` } },
   }));
   if (terms && blocked?.why !== "consent") lines.push(say("model.receives", "你的问题和 AlphainO 为它读到的内容会发给{provider}。", "Your questions, and what AlphainO reads for them, go to {provider}.", {
-    provider: { words: called(terms.providerName), act: { opens: reading, input: {} } },
+    provider: { words: called(terms.providerName), act: { opens: reading, input: {}, name: { zh: "谁会收到", en: "Who receives it" } } },
   }));
   if (usage.lines.length) lines.push(say("model.spent", "按 Orbit 的估算，这台设备本月到现在{cost}。", "By Orbit's estimate, this device has spent {cost} so far this month.", {
-    cost: { words: money(usage.cost), act: { opens: spending, input: {} } },
+    cost: { words: money(usage.cost), act: { opens: spending, input: {}, name: { zh: "本月用量", en: "Use of this month" } } },
   }));
   return lines;
 }
@@ -89,7 +89,7 @@ function rowOf(one: AccountLine, payer: Payer | undefined): Line {
   const standing = payer?.inUse && state === "ready" ? { zh: "使用中", en: "In use" } : accountStates[state];
   return {
     kind: "item", id: account, icon: "key-round", name: called(one.label),
-    beside: leaving && blocked ? blocked.says : { zh: `${one.providerName}，${standing.zh}`, en: `${one.providerName}, ${standing.en.toLowerCase()}` },
+    beside: blocked && !payer?.inUse ? blocked.says : { zh: `${one.providerName}，${standing.zh}`, en: `${one.providerName}, ${standing.en.toLowerCase()}` },
     ...(state !== "ready" && { waits: true }),
     acts: leaving ? stuck ? [{ by: deleteAccount, input, name: { zh: "再移除一次", en: "Remove it once more" }, icon: "trash-2" }] : [] : [
       ...payer && !payer.inUse ? [{ ...payWith(payer), icon: "wallet" }] : [],

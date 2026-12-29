@@ -95,7 +95,7 @@ const ReadTerms = component({
     now.value = answer;
     const { terms } = answer;
     if (!terms) return;
-    if (asks() && plan.peek()?.notice !== terms.notice) void prepare(terms);
+    if (asks() && plan.peek()?.notice !== terms.notice) ui.life.after(0, () => { void prepare(terms); });
     const old = [...stay.all(consents)].find(one => one.account === terms.account && one.model === terms.model && one.notice && one.notice !== terms.notice);
     before.value = old?.read?.disclosure ?? null;
   }, () => { trouble.value = failed; }));

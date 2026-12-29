@@ -106,7 +106,7 @@ export const finishRemoval = operation({
 
 const forAccount = shape({ account });
 export const connecting = dialog({
-  id: "auth.connect", feature: "auth.api-key", name: { zh: "连接账号", en: "Connect an account" }, icon: "key-round", size: "small", when: computer,
+  id: "auth.connect", feature: "auth.api-key", name: { zh: "连接账号", en: "Connect an account" }, icon: "key-round", size: "medium", when: computer,
   input: shape({ provider: maybe(provider) }),
 });
 export const newKey = dialog({

@@ -334,5 +334,5 @@ export function lineOf(topics: readonly Topic[], here: readonly string[]): Name 
   if (!said.length) return { zh: "", en: "" };
   const joined = (words: readonly string[], comma: string, and: string) => words.length > 1 ? words.slice(0, -1).join(comma) + and + words.at(-1) : words[0]!;
   const en = joined(said.map(one => one.en), ", ", " and ");
-  return { zh: joined(said.map(one => one.zh), "、", "和") + "。", en: en[0]!.toUpperCase() + en.slice(1) + "." };
+  return { zh: joined(said.map(one => one.zh), "、", "和").replace(/和(?=\w)/, "和 ") + "。", en: en[0]!.toUpperCase() + en.slice(1) + "." };
 }

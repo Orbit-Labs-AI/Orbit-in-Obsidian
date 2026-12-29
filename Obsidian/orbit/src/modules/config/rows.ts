@@ -436,6 +436,7 @@ function renderLineWord(word: LineWord, stay: SettingsStay, ground: Ground): Pla
   }
   if (word.act) {
     const act = word.act;
+    if ("opens" in act) return h(EditableWord, { name: toWords(act.name ?? word.words), value: toWords(word.words), change: { turn: () => attempt(ground, () => stay.invoke?.(act)) } });
     return h(UnfoldingAction, {
       icon: act.icon ?? "chevron-right",
       label: toWords(word.words),

@@ -36,6 +36,19 @@ await answer.close();
 
 每次请求在 `model.exchanges` 里占一行，只存在这台设备上。预留时按最高价格和最大长度写入并带上本次会话的 `pending` 标记，在 `net.open` 发送前一刻清除该标记，之后按服务商的计数更正。收到 Orbit 的 `leaving` 通知时，发送入口不再发出新请求，等待进行中的写入完成，并在 `leaving` 时限内把未发出的预留归零。启动或重新开启模块时，仍带有其他会话 `pending` 标记的行立即不计入本月用量并由清理任务归零；没有 `pending` 标记的行（已标记即将发出、已发出或旧版本写入的行）保持预留，直到收到完整计数。请求没有发出或被拒绝时记为零。发出后中断或停下的回答，以及没有完整计数的回答，保持最高值。每月上限和一次回答的上限都是对这些行求和，所以重启不会丢失。预留要逐个进行，因为两个同时进行时会看到同样的余额。
 
+## “Agent”设置页
+
+设置页上方的部件 `model.accounts`（[page.ts](page.ts)）由五个回答写成：`model.status`、`model.list`、`model.list-accounts`、`model.list-usage` 和 `auth.list-accounts`。它每次只说一件要做的事，并给出办法；然后说明由谁回答、谁付费、谁收到内容、本月花了多少，再列出账号。移除使用中的账号以后，它按名字列出同一家服务商的其他账号，但不替人选择。
+
+弹窗有 `model.pick`、`model.terms` 和 `model.month`（[dialogs.ts](dialogs.ts)）。`model.terms` 先取得 `model.create-consent` 的方案（试运行），再随本人的点击交回它的 `seal`。同意时会留下所读的内容。其中有变化时，`model.status` 说明是哪一部分变了，弹窗在新的说明下面给出上次的原文。
+
+`model.list-usage` 按模型和账号统计。没有完整用量的请求按最高估算计入（`atMost`）。如果服务商用 402 或 429 拒绝了某个账号最近的一次提问，`model.list-accounts` 会给出 `usedUp`，直到再发出一次。页面和密钥检查都看不到还剩多少余额。
+
+在手机上，这一页用一句话说明账号要在电脑上连接。
+
 ## 测试
+
+`test/modules/model/page.test.ts` 在真实的 `auth` 和 `model` 模块上读取页面的各行。`page.app.check.ts` 在隔离的 Obsidian 里分几部分走完这一页：`first`、`own`、`trouble`、`looks-en`、`looks-zh` 和 `phone`。
+
 
 `test/modules/model/door.test.ts` 用真实的 `auth` 模块测试发送入口，其中一项还使用真实的工作线程。服务商由 `test/kit/accounts.ts` 里的 `StandInProviders` 扮演：`await providers.next()` 给出等待中的请求，`say`、`think`、`call`、`end` 和 `cut` 演出它的回答。`serve()` 在本机地址上打开同一个服务商，供隔离的 Obsidian 走查使用。
