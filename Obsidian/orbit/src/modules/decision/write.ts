@@ -1,11 +1,13 @@
 import type { MayChange } from "../../contracts/access.ts";
 import {
-  CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, getDecision, oldDecisionWriter, plain, proposals, standing, updateDecision, wordingOf,
+  CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, defaultTieBreaker, getDecision, oldDecisionWriter, plain, proposals, standing, updateDecision, wordingOf,
   type Cast, type NoteOperation, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
 } from "../../contracts/decision.ts";
 import { ensureFile } from "../../contracts/document.ts";
+import { members } from "../../contracts/identity.ts";
+import { watchPoint } from "../../shared/points.ts";
 import { assignTask, cancelTask, createTask, statuses, tasks, updateTask } from "../../contracts/task.ts";
-import { digest, Refusal, type By, type Context, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
+import { digest, Refusal, updateSettings, type By, type Context, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
 import { countSeen, isTied, proposalKey, taskRead, type ProposalReads } from "./proposal.ts";
 import { checkEarlyCloseClock } from "./count/index.ts";
 import { answerId, blocked, breakerOf, eligible, known, managesDecision, ownerOf, personOf, poll, settled, type Who } from "./poll.ts";
@@ -235,6 +237,15 @@ function carryOut(tx: Tx, row: Decision, steps: Steps) {
 
 export function writes(context: Context, receipts: ProposalReads, who?: Who): Writes {
   const { device } = context, team = context.workspace.kind === "team";
+  const roster = team ? watchPoint(context, members) : undefined;
+  const confirmed = (id: string) => {
+    const people = roster?.now;
+    if (!people || !known(id) || id === "me" || id.trim() !== id || id.includes("/")) return refuse("voting-rules");
+    const member = people.of(id);
+    if (!member || member.key !== id || member.left || member.stands !== "confirmed"
+      || people.list().filter(one => one.key === id || one.ids.includes(id)).length !== 1) refuse("voting-rules");
+    return id;
+  };
   const owned = (tx: Tx, row: Decision) => {
     if (team && !managesDecision(ownerOf(row, who), context, tx.by)) refuse("not-owner");
     return row;
@@ -244,6 +255,9 @@ export function writes(context: Context, receipts: ProposalReads, who?: Who): Wr
     return row;
   };
   return {
+    setTieBreaker(tx, { tieBreaker }) {
+      tx.do(updateSettings, { for: "team", set: { [defaultTieBreaker.id]: tieBreaker ? confirmed(tieBreaker) : "" } });
+    },
     importTeam: oldDecisionWriter.take, importSolo: oldDecisionWriter.take,
     vote(tx, { decision, wording, options, words }) {
       if (!options.length && !words?.trim()) refuse("nothing-chosen");
@@ -297,6 +311,10 @@ export function writes(context: Context, receipts: ProposalReads, who?: Who): Wr
         rest.related = [...new Set([...rest.related ?? [], file])];
       }
       const added = alternatives(device, options ? { options: { add: options } } : {});
+      if (team && rest.tieBreaker === undefined) {
+        const id = context.setting(defaultTieBreaker);
+        if (id) rest.tieBreaker = confirmed(id);
+      }
       const key = tx.create(decisions, {
         several: false, own: false, majority: false, ...rest,
         question: question.trim(), options: added.options.add, points: added.points.add,
