@@ -10,7 +10,7 @@ import { hash } from "../../shared/markdown/units.ts";
 import type { Notes } from "../../ui/host.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, derived, Diff, Disclosure, EmptyState, FailedState, fill, FilterChip, h, list,
-  LoadingState, mount, Page, PersonMark, Segmented, state, Time, toast,
+  LoadingState, LogBeside, mount, Page, PersonMark, Segmented, state, Time, toast,
   type Decision, type Option, type Passage, type Words,
 } from "../../ui/index.ts";
 import { diffPassages, highlightChange, locateChangeInNow, type RestorePassage } from "./place.ts";
@@ -678,13 +678,11 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
           h(Button, { label: WORDS.refresh, icon: "refresh-cw", onPress: () => void loadList(false) }));
 
         const showListOnly = isNarrow && mobileView.value === "list";
-        const showDetailOnly = isNarrow && mobileView.value === "detail";
+        const versions = [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null];
 
         return h(Page, {
           title: path ? asWritten(path) : WORDS.title,
-          tools: headerTools,
-          ...(path && !error.value ? { controls } : {}),
-          ...(!isNarrow && path && !error.value && (!loading.value || all.length > 0) ? { margin: [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null] } : {}),
+          news: [headerTools, path && !error.value && h(ActionRow, { label: WORDS.compareLabel }, controls)],
         },
         !path
           ? h(EmptyState, { reason: WORDS.noNote })
@@ -695,11 +693,7 @@ export function createHistoryView(deps: HistoryViewDeps = {}): Draw {
               sourceDisclosure,
               loading.value && !all.length
                 ? h(LoadingState, { key: "initial-loading", label: WORDS.title })
-                : showListOnly
-                  ? [versionList, nextCursor.value ? h(Button, { key: "more", label: WORDS.loadMore, onPress: () => void loadList(true) }) : null]
-                  : showDetailOnly || !isNarrow
-                    ? renderDetail()
-                    : [versionList],
+                : showListOnly ? versions : isNarrow ? renderDetail() : h(LogBeside, { list: renderDetail(), opened: versions }),
             ]);
       };
     });

@@ -121,7 +121,7 @@ const Results = component({
           ...(available ? { onOpen: go(loc.page.id, loc.advanced, `part:${hit.of.id}`) } : {}),
         }, h(SettingItemRow, {
           key: hit.of.id,
-          name: available ? name : filled(words.computer, name),
+          name: available ? name : worksOn({ name, on: hit.of.data.when?.device ?? "computer" }),
         }));
       }
       case "page": return h(SettingFound, { key: "page:" + hit.of.id, where: toWords(hit.of.name), onOpen: go(hit.of.id), note: asWritten(around.pages().get(hit.of.id) ?? "") });
