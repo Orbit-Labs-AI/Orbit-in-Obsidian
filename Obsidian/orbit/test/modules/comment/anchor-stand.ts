@@ -24,6 +24,7 @@ export const engine: Anchors = {
   },
   see: (_, text) => ({ version: SINCE, text }),
   versionOf: () => SINCE,
+  locate: async (_, version, read) => ({ span: read.span ?? null, changed: version !== read.version }),
 };
 export const anchorStand: Module = {
   of: anchorModule,
