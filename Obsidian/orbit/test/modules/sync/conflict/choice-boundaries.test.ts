@@ -5,8 +5,11 @@ import {
   conflictReceipts, type ConflictIssue, type ConflictKey, type ConflictLedger, type ConflictFiles,
   type ConflictUpdate, type ConflictVersion,
 } from "../../../../src/contracts/conflict.ts";
-import type { ManagedWrite } from "../../../../src/contracts/docmodel.ts";
-import type { Context, Eye, Revision, Speaker, Values } from "../../../../src/kernel/index.ts";
+import type { ManagedNotes } from "../../../../src/contracts/docmodel.ts";
+import { transferGuard } from "../../../../src/contracts/guard.ts";
+import { digest, type Context, type Eye, type Revision, type Speaker, type Values } from "../../../../src/kernel/index.ts";
+import { canonical } from "../../../../src/shared/old.ts";
+import { domHost } from "../../../ui/dom-host.ts";
 import { choices } from "../../../../src/modules/sync/conflict/choice.ts";
 import { records } from "../../../../src/modules/sync/conflict/records.ts";
 import { card } from "../../../../src/modules/sync/conflict/card.ts";
@@ -38,9 +41,10 @@ function comparison(path = "Plan.txt", local = false) {
     receipt: undefined as Values<typeof conflictReceipts> | undefined,
   };
   const now = () => ({ path, version: sum(state.text), text: state.text.replaceAll("\r\n", "\n"), headings: [] });
-  const notes = {
+  const notes: ManagedNotes = {
     read: async () => now(),
-    async write(request: ManagedWrite) {
+    create: async () => assert.fail("a reviewed note already exists"),
+    async write(request) {
       if (state.late) state.text += state.late;
       const changes = request.make(now());
       assert.equal(request.undo, "own step");
@@ -53,12 +57,15 @@ function comparison(path = "Plan.txt", local = false) {
         state.text = state.text.includes("\r\n") ? result.replaceAll("\n", "\r\n") : result;
         state.writes++;
       }
-      return { version: now().version, back: [] };
+      return { path, version: now().version, back: [], already: false, saved: false };
     },
   };
   const files: ConflictFiles = {
     connect: () => () => {},
-    local: async () => local ? [JSON.stringify({ path, issue })] : [],
+    local: async () => local ? [JSON.stringify({
+      schema: 1, id: "934df785-ec3d-4da8-a07c-97ee291f526c", path, kind: issue.kind, base: issue.base,
+      ...issue.anchor, ours: first, theirs: second,
+    })] : [],
     inspect: async () => file(state.text),
     preserve: async () => assert.fail("a passage needs no new file"),
     async replace(target, seen, next) {
@@ -84,9 +91,9 @@ function comparison(path = "Plan.txt", local = false) {
         })) : [],
       };
     },
-    async keep(_, receipt) {
+    async keep(_, receipt, caller) {
       if (receipt.stage === "saved" && state.failSaved) throw new Error("device stopped before saved receipt");
-      state.receipt = structuredClone(receipt);
+      state.receipt = structuredClone({ ...receipt, actor: digest(canonical(caller.by)) });
     },
     async save(update) { journal.push(update); },
   };
@@ -94,11 +101,20 @@ function comparison(path = "Plan.txt", local = false) {
   const get = (collection: unknown) => collection === conflictReceipts ? state.receipt : undefined;
   const all = () => [];
   const turn = { by, key: "decision-1", via: "ui", signal, get, all, may } as unknown as Eye & Speaker & { key: string };
+  const guard = { generation: 0, privacy: () => local ? "private" : "shared", beforeWrite: async () => {} };
   const context = {
     by, signal, me: by.person, device: "tablet", workspace: { kind: "team", name: "Studio" }, get, now: () => 1,
-    all, use: () => notes,
+    all, has: () => false,
+    items(point: unknown, show: (items: unknown[]) => void) {
+      show(point === transferGuard ? [{ module: "guard", code: guard }] : []);
+      return () => {};
+    },
   } as unknown as Context;
-  const open = () => choices(context, ledger, files);
+  const open = () => {
+    const part = choices(context, ledger, files);
+    part.gives["sync.conflict-notes"](notes);
+    return part.operations;
+  };
   let handlers = open();
   async function privateReview() {
     const source = records(context, files).ledger;
@@ -111,8 +127,17 @@ function comparison(path = "Plan.txt", local = false) {
       assert.deepEqual(await source.list({}, other, false), { entries: [], total: 0 });
       await assert.rejects(source.find(conflict, other));
     }
-    const shown = await card(context).operations.showConflicts({ conflict }, agent);
-    assert.equal(shown.shown, "offered");
+    const dom = domHost();
+    const end = new AbortController();
+    const ui = { here: dom.ground, open: async () => assert.fail("an agent must not open a private draft") };
+    const surface = { ...context, use: () => ui, defer: (stop: () => void) => end.signal.addEventListener("abort", stop) };
+    try {
+      const shown = await card(surface as unknown as Context).operations.showConflicts({ conflict }, agent);
+      assert.equal(shown.shown, "offered");
+    } finally {
+      end.abort();
+      dom.dispose();
+    }
     ledger.find = source.find.bind(source);
     handlers = open();
     return review();
