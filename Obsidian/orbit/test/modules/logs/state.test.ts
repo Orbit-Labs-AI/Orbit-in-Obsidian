@@ -138,7 +138,7 @@ test("a source that throws or gives something else is named and written down onc
 
 test("in Chinese the reason why a source is missing is Chinese", FEATURE, async t => {
   const { read } = await desk(t, [source("angry", { read: () => { throw new Error("no"); } })], { language: "zh" });
-  assert.deepEqual((await read()).missing, [{ source: "angry.state", why: "现在读不到它的状态。" }]);
+  assert.deepEqual((await read()).missing, [{ source: "angry.state", why: "暂时无法读取它的状态。" }]);
 });
 
 test("something private reaches the person and his own chat, not an answer that others read", FEATURE, async t => {

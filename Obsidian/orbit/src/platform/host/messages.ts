@@ -21,7 +21,7 @@ export const busy = {
 };
 export const occupied = {
   en: "Another window is still using this vault. Orbit opened the records read-only. Copy any unsaved text, close the other window and reload Orbit.",
-  zh: "其他窗口仍在使用此仓库。Orbit 已以只读模式打开记录。请复制尚未保存的文字，关闭另一个窗口，然后重新加载 Orbit。",
+  zh: "其他窗口仍在使用这个仓库。Orbit 已以只读模式打开记录。请复制尚未保存的文字，关闭另一个窗口，然后重新加载 Orbit。",
 };
 
 export const blocked = {

@@ -25,7 +25,7 @@
 
 ## 内部接口的使用范围
 
-[读取器](borrowed.ts)在使用时检查下列 Obsidian 1.16.2 内部成员。[已安装应用测试](../../../test/platform/obsidian-sync/installed-app.test.ts)记录了在该版本中观察到的全部 15 组成员，其中 6 组 Orbit 已不再调用。
+[读取器](borrowed.ts)在使用时检查下列 Obsidian 1.16.2 内部成员。[已安装应用测试](../../../test/platform/obsidian-sync/installed-app.test.ts)检查在该版本中观察到的接口，包括 Orbit 已不再调用的接口。
 
 | 来源 | Orbit 读取或调用的成员 |
 | --- | --- |

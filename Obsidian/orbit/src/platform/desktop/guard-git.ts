@@ -130,7 +130,7 @@ export class DesktopGuard implements GuardGit {
     return this.withGit(signal, async repo => {
       if (await repo.hooksConfigured(signal)) return { status: "skipped", reason: {
         en: "Your Git hooks are configured separately. Nothing was changed.",
-        zh: "你的 Git 钩子已单独配置，未作改动。",
+        zh: "你的 Git 钩子已单独配置，未作修改。",
       } };
       return syncHook(repo.common, script, signal);
     });

@@ -237,20 +237,24 @@ test("store.catalog and store.layout report live collections, legacy folders, an
 
   try {
     const catalog = await orbit.me.call(storeCatalog, {});
-    assert.equal(catalog.out.collections.length, 1);
-    assert.equal(catalog.out.collections[0]!.id, "demo.records");
-    assert.equal(catalog.out.collections[0]!.owner, "demo");
-    assert.equal(catalog.out.collections[0]!.place, "space");
-    assert.equal(catalog.out.collections[0]!.most, 20);
-    assert.ok(catalog.out.collections[0]!.ownerState === "idle" || catalog.out.collections[0]!.ownerState === "running");
+    const demo = catalog.out.collections.find(item => item.id === "demo.records");
+    const pending = catalog.out.collections.find(item => item.id === "store.pending-erases");
+    assert.equal(catalog.out.collections.length, 2);
+    assert.ok(demo && pending);
+    assert.equal(demo.owner, "demo");
+    assert.equal(demo.place, "space");
+    assert.equal(demo.most, 20);
+    assert.ok(demo.ownerState === "idle" || demo.ownerState === "running");
+    assert.equal(pending.owner, "store");
+    assert.equal(pending.place, "device");
 
     const layout = await orbit.me.call(storeLayout, {});
     assert.equal(layout.out.folder, "Orbit-Ob/");
     assert.equal(layout.out.layout, "unified-v1");
     assert.equal(layout.out.workspace, "solo");
     assert.deepEqual(layout.out.legacyFolders, ["Collaboration", "Orbit/data"]);
-    assert.equal(layout.out.readiness.total, 1);
-    assert.equal(layout.out.readiness.ready, 1);
+    assert.equal(layout.out.readiness.total, 2);
+    assert.equal(layout.out.readiness.ready, 2);
     assert.equal(layout.out.readiness.unopened, 0);
 
     const statusWithUnopened = buildStoreStatus(

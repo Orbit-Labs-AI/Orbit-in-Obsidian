@@ -263,4 +263,38 @@ export class PrivateFolder {
       });
     }
   }
+
+  async eraseFiles(hashes: readonly string[]): Promise<number> {
+    const unique = [...new Set(hashes)].filter(name => typeof name === "string" && PRIVATE_FILE.test(name));
+    let removed = 0;
+    const disks = this.#host.local === this.#host.disk ? [this.#host.local] : [this.#host.local, this.#host.disk];
+    for (const name of unique) {
+      await this.#exclusive(name, async () => {
+        const rel = "private/files/" + name + ".bin";
+        let dropped = false;
+        for (const disk of disks) {
+          const exists = disk.stat
+            ? await disk.stat(rel).catch(() => undefined) !== undefined
+            : disk.readBytes
+              ? await disk.readBytes(rel).catch(() => undefined) !== undefined
+              : await disk.read(rel).catch(() => undefined) !== undefined;
+          if (exists) {
+            try { await disk.remove(rel); dropped = true; }
+            catch (error) {
+              const still = disk.stat ? await disk.stat(rel).catch(() => undefined) !== undefined : false;
+              if (still) throw error;
+            }
+            this.#damaged.delete(rel);
+          }
+          const ret = this.#retentionPath(disk, name);
+          if (await this.#host.local.read(ret) !== undefined) await this.#host.local.remove(ret);
+          if (disk !== this.#host.local && await this.#host.local.read(OWNED + name) !== undefined) {
+            await this.#host.local.remove(OWNED + name);
+          }
+        }
+        if (dropped) removed++;
+      });
+    }
+    return removed;
+  }
 }
