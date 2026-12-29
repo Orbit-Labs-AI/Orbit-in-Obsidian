@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
-import { listProcesses, onInterrupt } from "../../orbit-collab-core/e2e/host.mjs";
+import { listProcesses, onInterrupt, stopProcessSync } from "../../orbit-collab-core/e2e/host.mjs";
 import { paths } from "./imports.ts";
 
 type Attempt = {
@@ -16,7 +16,7 @@ export type Check = {
 };
 type Options = {
   atOnce: number; on?: string | undefined; json?: string | undefined;
-  packageDir?: string; previousDir?: string; selection?: readonly AppCase[];
+  packageDir?: string | undefined; shard?: string | undefined; previousDir?: string; selection?: readonly AppCase[];
 };
 
 const walk = "test/e2e/person.app.check.ts";
@@ -57,7 +57,20 @@ export function discoverApps(dir: string): AppCase[] {
   }
 }
 
+function shardOf(cases: readonly AppCase[], shard: string | undefined) {
+  if (shard === undefined) return cases;
+  const [part, total] = shard.split("/").map(Number) as [number, number];
+  if (!/^[1-9]\d*\/[1-9]\d*$/.test(shard) || !Number.isSafeInteger(total) || part > total) {
+    throw new Error("--shard takes a one-based index and count, e.g. 1/3");
+  }
+  return cases.filter((_, index) => index % total === part - 1);
+}
+
 function kill(pid: number, signal: NodeJS.Signals) {
+  if (process.platform === "win32") {
+    stopProcessSync(Math.abs(pid), { force: signal === "SIGKILL", tree: pid < 0 });
+    return;
+  }
   try { process.kill(pid, signal); }
   catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
@@ -105,7 +118,7 @@ async function launch(dir: string, args: string[], env: NodeJS.ProcessEnv, timeo
       clearTimeout(timer);
       clearTimeout(force);
       stop.removeEventListener("abort", terminate);
-      if (child.pid) kill(-child.pid, "SIGKILL");
+      if (child.pid && process.platform !== "win32") kill(-child.pid, "SIGKILL");
     }
   } finally {
     closeSync(fd);
@@ -122,7 +135,7 @@ function diagnosis(tail: string, attempt: Attempt) {
   return (lines.find(line => failureLine.test(line)) ?? lines.at(-1) ?? `Exited with ${attempt.exit}.`).slice(0, 400);
 }
 
-export async function runApps(dir: string, { atOnce, json, on = "desktop", packageDir, previousDir, selection }: Options) {
+export async function runApps(dir: string, { atOnce, json, on = "desktop", packageDir, shard, previousDir, selection }: Options) {
   const start = performance.now();
   const startedAt = new Date().toISOString();
   const commit = process.env.ORBIT_COMMIT ?? execFileSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8", timeout: 3000 }).trim();
@@ -153,7 +166,10 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
     const stem = `${basename(file, ".app.check.ts")}-${check.part ?? "all"}-${check.tries.length + 1}-${basename(profile)}`;
     const log = "logs/" + stem + ".txt";
     try {
-      const env = { ...process.env, ORBIT_APP_HOST: on, ORBIT_E2E_TMP: profile, TMPDIR: profile, ORBIT_APP_BUILD: build, ORBIT_BUILD_REF: commit, ORBIT_APP_PICTURES: shots };
+      const env = {
+        ...process.env, ORBIT_APP_HOST: on, ORBIT_E2E_TMP: profile, TMPDIR: profile, TMP: profile, TEMP: profile,
+        ORBIT_APP_BUILD: build, ORBIT_BUILD_REF: commit, ORBIT_APP_PICTURES: shots,
+      };
       if (previousDir) Object.assign(env, { ORBIT_PREVIOUS_BUILD: resolve(dir, previousDir) });
       const args = check.part ? [file, check.part] : [file];
       const { tail, ...result } = await launch(dir, args, env, on === "android" ? 300_000 : file === walk || file === "test/e2e/package/update.ts" || file === "test/ui/centre.app.check.ts" ? 320_000 : 210_000, stop, join(profile, "output"));
@@ -189,7 +205,7 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
       for (const row of await listProcesses()) {
         if (row.command.includes("--user-data-dir=" + profile + sep)) kill(row.pid, "SIGKILL");
       }
-      rmSync(profile, { recursive: true, force: true });
+      rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
     }
   }
 
@@ -200,7 +216,8 @@ export async function runApps(dir: string, { atOnce, json, on = "desktop", packa
     if (!Number.isSafeInteger(atOnce) || atOnce < 1) throw new Error("--at-once must be a positive integer");
     if (on !== "desktop" && on !== "android") throw new Error("--on must be desktop or android");
     const all = selection ?? discoverApps(dir);
-    const planned = on === "android" ? all.filter(check => check.file === "test/e2e/touch.app.check.ts" && check.part === "phone") : all;
+    const eligible = on === "android" ? all.filter(check => check.file === "test/e2e/touch.app.check.ts" && check.part === "phone") : all;
+    const planned = shardOf(eligible, shard);
     if (!planned.length) throw new Error(on === "android" ? "Android needs the phone touch check" : "No app checks selected");
     for (const { file, part } of planned) {
       if (!/^test\/(?:[\w-]+\/)*[\w.-]+\.ts$/.test(file) || (part !== null && !/^[\w-]+$/.test(part))) {

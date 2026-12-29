@@ -23,6 +23,10 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 - Each member can select separate Pi subscription profiles on a computer. Pi keeps the login outside the vault. Orbit also separates API accounts and local model servers by member and device.
 - On a computer, each member can choose and approve separate Google or personal server models for semantic search and result ranking. Switching the paying account stops a pending search. Turning either model off withdraws its permission without affecting the other model or chat.
 
+### Changed
+
+- On wide boards, search now shows only a magnifying glass until you hover over it, click it, or focus it with Tab or `/`. The search box opens without covering the view name or moving the other tools.
+
 ### Fixed
 
 - A colleague’s request now omits private quotes from shared notes. Orbit also rejects stale context when a file moves, disappears, or changes sharing scope.

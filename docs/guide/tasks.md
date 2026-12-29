@@ -43,7 +43,7 @@ Tasks for the same goal belong to one project. Press **Put it in a project or ta
 
 ## Find a task, put it away, get it back
 
-Type into **Search tasks** at the top of the board, or press **Filter** to narrow it by state, project or priority. The words with a number at the right above the tasks, such as **Overdue**, narrow it with one press; a second press shows everything again. Whatever is in effect stands there and goes with a press. If a task still seems to be missing, open **More** to show finished, canceled or archived tasks.
+Click the magnifying glass at the top of the board or press `/` to [search for a task](board.md), or press **Filter** to narrow it by state, project or priority. The words with a number at the right above the tasks, such as **Overdue**, narrow it with one press; a second press shows everything again. Whatever is in effect stands there and goes with a press. If a task still seems to be missing, open **More** to show finished, canceled or archived tasks.
 
 On a phone, search is the magnifying glass, and the views and **Filter** are under **More**. Press a task to see everything that can be done with it.
 

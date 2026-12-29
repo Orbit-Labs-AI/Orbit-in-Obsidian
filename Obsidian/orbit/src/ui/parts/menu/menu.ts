@@ -33,7 +33,7 @@ export const Menu = component({
     layer: s.own<Layer>(),
     from: s.own<Nested>(),
   },
-  words: { search: ["搜索", "Search"], nothing: ["没有匹配的选项", "No matching commands"] },
+  words: { search: ["搜索", "Search"], nothing: ["没有匹配的命令", "No matching commands"] },
   role: "menu",
   keys: [
     { press: "ArrowDown", does: ["到下一行", "Goes to the next line"] }, { press: "ArrowUp", does: ["到上一行", "Goes to the line before"] },

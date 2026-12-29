@@ -132,6 +132,7 @@
   }
 
   .orbit-page-actions {
+    --orbit-page-search-width: 208px;
     flex: none;
     display: flex;
     align-items: center;
@@ -156,31 +157,81 @@
     margin-inline-start: 8px;
   }
 
+  .orbit-page-top:is([data-fold="0"], [data-fold="1"]) .orbit-page-actions:has(> .orbit-page-find)::before {
+    content: "";
+    inline-size: var(--orbit-page-search-width);
+  }
+
   .orbit-page-find {
+    position: absolute;
     display: flex;
     align-items: center;
-    inline-size: 208px;
-    margin-inline-end: 12px;
+    justify-content: flex-end;
+    inline-size: var(--orbit-page-search-width);
+    pointer-events: none;
   }
 
   .orbit-page-field {
     flex: 1;
     min-inline-size: 0;
+    pointer-events: auto;
   }
 
-  /* The sign that empties the field comes and goes over it, so that nothing moves while one types. */
   .orbit-page-field .orbit-plain-field-row {
     position: relative;
   }
 
   .orbit-page-field .orbit-plain-field-input {
-    padding-inline-end: var(--orbit-target);
+    padding-inline: var(--orbit-target) clamp(0px, 100% - var(--orbit-target), var(--orbit-target));
     text-overflow: ellipsis;
   }
 
   .orbit-page-field .orbit-plain-field-clear {
     position: absolute;
     inset-inline-end: 0;
+  }
+
+  .orbit-page-field .orbit-plain-field-lead {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    z-index: 1;
+    align-items: center;
+    justify-content: center;
+    inline-size: var(--orbit-target);
+    pointer-events: none;
+  }
+
+  .orbit-page-find:focus-within,
+  .orbit-page-find:has(input:not(:placeholder-shown)) {
+    --orbit-page-find-room: 100%;
+    --orbit-page-find-hint: 1;
+    --orbit-page-find-line: var(--orbit-edge);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .orbit-page-field:hover {
+      --orbit-page-find-room: 100%;
+      --orbit-page-find-hint: 1;
+      --orbit-page-find-line: var(--orbit-edge);
+    }
+  }
+
+  .orbit-page-top:not([data-finding]) .orbit-page-field {
+    flex: none;
+    inline-size: var(--orbit-page-find-room, var(--orbit-target));
+  }
+
+  .orbit-page-top:not([data-finding]) .orbit-page-field:not(:focus-within) {
+    transition: inline-size var(--orbit-quick);
+  }
+
+  .orbit-page-top:not([data-finding]) .orbit-page-field .orbit-field-frame-control:not(:focus-within) {
+    border-block-end-color: var(--orbit-page-find-line, transparent);
+  }
+
+  .orbit-page-top:not([data-finding]) .orbit-page-field .orbit-plain-field-input::placeholder {
+    opacity: var(--orbit-page-find-hint, 0);
   }
 
   .orbit-page-tool {
@@ -258,12 +309,11 @@
   }
 
   .orbit-page-top[data-finding] .orbit-page-find {
-    position: absolute;
     inset: 0;
     z-index: 1;
     display: flex;
     inline-size: auto;
-    margin: 0;
+    pointer-events: auto;
     background: var(--orbit-ground);
   }
 

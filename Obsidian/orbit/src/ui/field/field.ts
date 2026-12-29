@@ -78,7 +78,7 @@ export const Field = component({
     dialog: ["弹窗中的纵向字段", "Stacked field in a dialog"],
     settings: ["设置中的对照行", "Aligned row in settings"],
     cell: ["表格单元格中的紧凑字段", "Compact field in a table cell"],
-    slip: ["浮卡里的字段：名称只读给读屏，纠错写在下面", "In a slip: the name is only read aloud, what is wrong stands below"],
+    slip: ["浮卡里的字段：名称只读给读屏，纠错写在下面", "In a popover: the name is only read aloud, and validation errors appear below"],
     wrong: ["纠错提示不移动邻居", "Validation error without shifting neighbors"],
     locked: ["锁定原因直接可见", "Visible lock reason"],
     changed: ["保留输入并对照他人修改", "Foreign edit with keep/take"],
