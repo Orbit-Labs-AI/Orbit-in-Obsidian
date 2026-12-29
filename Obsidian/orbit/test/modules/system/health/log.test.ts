@@ -6,13 +6,18 @@ import { contract, implement, offer, settingsParts, statusItems, type Context, t
 import { Device, World } from "../../../kit/world/world.ts";
 
 async function start(form: "computer" | "phone" = "computer") {
-  let from!: Context, publish: ((count: number) => void) | undefined, copied = "";
+  let from!: Context, publish: ((count: number, newer?: boolean) => void) | undefined, copied = "";
+  let hold: Promise<void> | undefined;
   const world = new World();
   const of = contract({ id: "source", name: systemModule.name });
   class Here extends Device {
+    override get clock() {
+      const clock = super.clock;
+      return { ...clock, idle: () => hold ?? clock.idle() };
+    }
     override setup(): Setup {
       return { ...super.setup(), language: "en", environment: { device: form }, services: [
-        offer(recordHealth, { watch(show) { publish = show; show(0); return () => { publish = undefined; }; } }),
+        offer(recordHealth, { version: "0.1.0-dev.24", watch(show) { publish = show; show(0); return () => { publish = undefined; }; } }),
         offer(clipboard, { async write({ text }) { copied = text; } }),
       ] };
     }
@@ -24,7 +29,7 @@ async function start(form: "computer" | "phone" = "computer") {
   const orbit = await device.open();
   await world.finish(orbit.part(of.id).start());
   await world.finish(orbit.part("system").start());
-  return { device, world, orbit, report: (entry: Diagnostic) => from.emit(diagnostic, entry), count: () => publish, copied: () => copied };
+  return { device, world, orbit, holdIdle: (until: Promise<void>) => { hold = until; }, report: (entry: Diagnostic) => from.emit(diagnostic, entry), count: () => publish, copied: () => copied };
 }
 
 test("only approved diagnostic facts reach this device, queries and the report", {
@@ -48,6 +53,8 @@ test("only approved diagnostic facts reach this device, queries and the report",
   await world.finish(orbit.me.call(copyReport, {}, { press: orbit.press() }));
   match(copied(), /card.fetch/);
   match(copied(), /111/);
+  match(copied(), /0\.1\.0-dev\.24/);
+  equal(copied().includes(new Date(rows[0]!.at).toISOString()), true);
   const file = device.local.peek("kernel/device.system.device-log")!;
   match(file, /project.binding/);
   doesNotMatch(file + JSON.stringify(rows) + copied(), /MARK/);
@@ -58,7 +65,7 @@ test("only approved diagnostic facts reach this device, queries and the report",
   await device.close();
 });
 
-test("the newest entries stay in order through a burst and device month rollover", { tags: ["system.diagnostics-log"] }, async () => {
+test("one list retains the newest entries through a burst and device month rollover", { tags: ["system.diagnostics-log"] }, async () => {
   const { device, world, orbit, report } = await start();
   for (let ms = 0; ms < logLimit + 4; ms++) report({ step: "card.fetch", level: "info", ms });
   await world.run();
@@ -74,11 +81,15 @@ test("the newest entries stay in order through a burst and device month rollover
   }
   await device.close();
   const reopened = await device.open();
-  deepStrictEqual((await world.finish(reopened.me.call(recent, {}))).out.map(row => row.count), [2, 1, 0]);
+  const kept = (await world.finish(reopened.me.call(recent, {}))).out;
+  equal(kept.length, logLimit);
+  deepStrictEqual(kept.slice(0, 3).map(row => row.count), [2, 1, 0]);
+  equal(kept.at(-1)!.ms, 7);
+  equal(JSON.parse(device.local.peek("kernel/device.system.device-log")!).rows.length, 1);
   await device.close();
 });
 
-test("a failed save remains pending; flush retries, quit drains the last event", { tags: ["system.diagnostics-query"] }, async () => {
+test("a failed save remains pending and flush retries", { tags: ["system.diagnostics-query"] }, async () => {
   const { device, world, orbit, report } = await start();
   device.local.fails = 1;
   report({ step: "project.request", level: "error" });
@@ -86,11 +97,42 @@ test("a failed save remains pending; flush retries, quit drains the last event",
   equal((await world.finish(orbit.me.call(stats, {}))).out.pending, 1);
   await world.finish(orbit.me.call(flush, {}));
   equal((await world.finish(orbit.me.call(stats, {}))).out.pending, 0);
-  report({ step: "diagram.heatmap", level: "warning" });
-  await world.finish(orbit.leaving());
   await device.close();
+});
+
+test("quitting saves the last event before the idle lane can run", { tags: ["system.diagnostics-query"] }, async () => {
+  const { device, world, orbit, report, holdIdle } = await start();
+  const idle = Promise.withResolvers<void>();
+  holdIdle(idle.promise);
+  report({ step: "diagram.heatmap", level: "warning" });
+  try {
+    await world.finish(orbit.leaving());
+    match(device.local.peek("kernel/device.system.device-log") ?? "", /diagram.heatmap/);
+  } finally {
+    idle.resolve();
+    await device.close();
+  }
   const reopened = await device.open();
-  deepStrictEqual((await world.finish(reopened.me.call(recent, {}))).out.map(row => row.step), ["diagram.heatmap", "project.request"]);
+  deepStrictEqual((await world.finish(reopened.me.call(recent, {}))).out.map(row => row.step), ["diagram.heatmap"]);
+  await device.close();
+});
+
+test("a marked row restored from disk never reaches the list or report", { tags: ["system.diagnostics-log", "system.diagnostics-query"] }, async () => {
+  const { device, world, report, copied } = await start();
+  report({ step: "project.request", level: "error" });
+  report({ step: "card.fetch", level: "warning" });
+  await world.run();
+  await device.close();
+  const path = "kernel/device.system.device-log";
+  const marked = device.local.peek(path)!.replace('"step":"card.fetch"', '"step":"card.fetch","title":"stored-MARK"');
+  match(marked, /stored-MARK/);
+  device.local.put(path, marked);
+  const reopened = await device.open();
+  const rows = (await world.finish(reopened.me.call(recent, {}))).out;
+  deepStrictEqual(rows.map(row => row.step), ["project.request"]);
+  await world.finish(reopened.me.call(copyReport, {}, { press: reopened.press() }));
+  match(copied(), /project.request/);
+  doesNotMatch(copied(), /stored-MARK|card.fetch/);
   await device.close();
 });
 
@@ -134,6 +176,10 @@ test("one sign and the same settings entry disappear on repair, not on an unrela
   const review = lines[0]?.kind === "item" && lines[0].acts?.[0];
   equal(review && "opens" in review && review.opens.id, "system.problems");
   doesNotMatch(JSON.stringify(lines), /team|member|团队|成员/i);
+  count()!(2, true);
+  await world.run();
+  match(JSON.stringify(lines), /Update Orbit on this device/);
+  match(words, /Update/);
   count()!(0);
   await world.run();
   equal(words, "");

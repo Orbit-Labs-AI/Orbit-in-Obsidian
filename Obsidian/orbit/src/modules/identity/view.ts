@@ -14,14 +14,8 @@ import {
   update,
   updateAgent,
 } from "../../contracts/identity.ts";
-import type {
-  DeviceRow,
-  ElsewhereEntry,
-  Here,
-  Place,
-  Source,
-} from "../../contracts/identity.ts";
-import type { Screen, Stay } from "../../kernel/index.ts";
+import type { DeviceRow, Here, Place, Source } from "../../contracts/identity.ts";
+import type { Gesture, Screen, Stay } from "../../kernel/index.ts";
 import {
   ActionRow,
   Advanced,
@@ -40,7 +34,6 @@ import {
   PlainField,
   popover,
   s,
-  Segmented,
   SettingIntro,
   SettingItemRow,
   state,
@@ -51,7 +44,8 @@ import {
   type Surface,
   type Words,
 } from "../../ui/index.ts";
-import { W } from "./words.ts";
+import { pageSays, type Line, type PageSays } from "./page.ts";
+import { deviceLabel, W } from "./words.ts";
 
 const SILENT_MS = 180 * 86_400_000;
 const NAME_LENGTH = 40;
@@ -65,19 +59,15 @@ const nameProblem = (raw: string): Words | undefined => {
 const deviceIcon = (form: DeviceRow["form"]): string =>
   form === "phone" ? "smartphone" : form === "tablet" ? "tablet" : "laptop";
 
-const elsewhereWords = (entry: ElsewhereEntry): Words =>
-  entry.state === "stopped"
-    ? W.elsewhereStopped
-    : entry.state === "lets"
-      ? entry.knowsMe
-        ? W.elsewhereLetsSync
-        : W.elsewhereLetsManual
-      : W.elsewhereUnknown;
+const sourceOf = (input: unknown): Source | null =>
+  typeof input === "object" && input !== null && "source" in input && typeof input.source === "string" ? input.source : null;
 
 interface ViewDeps {
   readonly surface: Surface<Screen, Stay>;
   readonly claimPerson: (key: string) => string | null;
+  readonly oldAnswer: (source: string) => string | null;
 }
+interface Pressed { readonly press: Gesture | undefined }
 
 const IdentityPage = component(
   {
@@ -94,36 +84,22 @@ const IdentityPage = component(
     states: { rest: ["平时", "At rest"] },
   },
   ui => {
-    const { surface, claimPerson } = ui.props.peek().deps;
+    const { surface, claimPerson, oldAnswer } = ui.props.peek().deps;
     const { screen, stay, ground, life } = surface;
-    const focusSource =
-      typeof screen.input === "object" && screen.input !== null && "source" in screen.input && typeof (screen.input as { source?: unknown }).source === "string"
-        ? ((screen.input as { source: Source }).source)
-        : null;
+    const focusSource = sourceOf(screen.input);
 
-    const hereData = state<Here | null>(null);
-    const deviceRows = state<readonly DeviceRow[] | null>(null);
-    const remotePlaces = state<readonly Place[]>([]);
+    const read = state<{ readonly info: Here; readonly rows: readonly DeviceRow[]; readonly places: readonly Place[] } | null>(null);
     const error = state<unknown>(null);
     const oldMe = state<"mine" | "open" | null>(null);
-    const localOpen = state(true);
-    const remoteOpen = state(true);
-    const devicesOpen = state(true);
-    const removedOpen = state(true);
 
+    const fold = (id: string, says: Words, draw: () => Child) => h(Disclosure, { key: id, label: says, place: `identity.${id}`, folds: [{ id, says, waits: true, draw }] });
     let refreshSerial = 0;
     const refresh = async () => {
       const at = ++refreshSerial;
       try {
-        const [hRes, dRes, aRes] = await Promise.all([
-          stay.call(getIdentity, {}),
-          stay.call(listDevices, {}),
-          stay.call(listAgents, {}),
-        ]);
+        const [info, rows, places] = await Promise.all([stay.call(getIdentity, {}), stay.call(listDevices, {}), stay.call(listAgents, {})]);
         if (life.ended || at !== refreshSerial) return;
-        hereData.value = hRes.out;
-        deviceRows.value = dRes.out;
-        remotePlaces.value = aRes.out;
+        read.value = { info: info.out, rows: rows.out, places: places.out };
         error.value = null;
       } catch (err) {
         if (!life.ended && at === refreshSerial) error.value = err;
@@ -141,8 +117,7 @@ const IdentityPage = component(
     };
 
     const syncOldLink = () => {
-      const row = stay.get(known, OLD_ME);
-      const answer = row?.$.last.by?.person === stay.by.person ? row.answer : null;
+      const answer = oldAnswer(OLD_ME);
       oldMe.value = answer === "words" || answer === "yes" ? "mine" : answer || focusSource === OLD_ME ? "open" : null;
     };
 
@@ -153,9 +128,25 @@ const IdentityPage = component(
     life.own(stay.live(known, {}, () => { syncOldLink(); scheduleRefresh(); }));
     life.own(stay.live(devices, {}, () => { scheduleRefresh(); }));
 
-    const press = (from: From) => screen.pressed(from.event);
+    let answered: { readonly at: Element; readonly source: Source } | null = null;
+    ui.drawn(() => {
+      if (!answered || answered.at.isConnected) return;
+      const win = ground.win.peek(), { activeElement, body } = win.document, { source } = answered;
+      answered = null;
+      if (!activeElement || activeElement === body) screen.el.querySelector<HTMLElement>(`[data-id="${win.CSS.escape(source)}"]`)?.focus();
+    });
+    const pressed = (event: Event | undefined): Pressed => ({ press: screen.pressed(event) });
+    const answer = (source: Source, act: (by: Pressed) => PromiseLike<unknown>) => async ({ at, event }: From) => {
+      answered = { at, source };
+      try {
+        await act(pressed(event));
+      } catch (error) {
+        answered = null;
+        throw error;
+      }
+    };
 
-    const renaming = (current: string, save: (next: string, from: From) => PromiseLike<unknown>) =>
+    const renaming = (current: string, save: (next: string, by: Pressed) => PromiseLike<unknown>) =>
       h(UnfoldingAction, {
         icon: "pencil",
         label: W.rename,
@@ -173,10 +164,8 @@ const IdentityPage = component(
                 place: "slip",
                 first: true,
                 validate: nameProblem,
-                onCommit: async (raw: string) => {
-                  await save(raw.trim(), from);
-                  close();
-                },
+                onCommit: (raw, event) => save(raw.trim(), pressed(event)),
+                onDone: () => close(),
               }),
             })(from);
           },
@@ -184,50 +173,90 @@ const IdentityPage = component(
         ),
       });
 
-    const openRemove = (row: DeviceRow) =>
-      confirm({
-        title: fill(W.removeTitle, { name: row.name }),
-        says: W.removeSays,
-        tone: "danger",
-        act: {
-          label: W.removeConfirm,
-          onPress: async from => {
-            await stay.call(removeDevice, { key: row.source }, { press: press(from) });
-            toast(ground, { text: fill(W.removedToast, { name: row.name }) });
-          },
-        },
-      });
-
-    const openRenew = () =>
+    const removing = (row: DeviceRow) =>
       Object.assign(
-        (from: From) => {
-          const choice = state<string>("me");
-          return confirm({
-            title: W.renewTitle,
-            says: W.renewSays,
-            tone: "danger",
-            also: h(Segmented, {
-              label: W.renewChoiceLabel,
-              value: choice,
-              options: [
-                { id: "me", label: W.renewMe },
-                { id: "other", label: W.renewOther },
-              ],
-            }),
-            act: {
-              label: W.renewConfirm,
-              onPress: async actFrom => {
-                await stay.call(
-                  renewDevice,
-                  { before: choice.peek() === "other" ? "other" : "me" },
-                  { press: press(actFrom) },
-                );
-              },
+        (from: From) => confirm({
+          title: fill(W.removeTitle, { name: deviceLabel(row.name) }),
+          says: W.removeSays,
+          tone: "danger",
+          act: {
+            label: W.removeConfirm,
+            onPress: async ({ event }) => {
+              await answer(row.source, by => stay.call(removeDevice, { key: row.source }, by))({ ...from, event });
+              toast(ground, { text: fill(W.removedToast, { name: deviceLabel(row.name) }) });
             },
-          })(from);
-        },
+          },
+        })(from),
         { opens: "dialog" as const },
       );
+
+    const startingAnew = () => confirm({
+      title: W.renewTitle,
+      says: W.renewSays,
+      tone: "danger",
+      act: { label: W.renewConfirm, onPress: async ({ event }) => { await stay.call(renewDevice, { before: "me" }, pressed(event)); } },
+    });
+
+    const trusting = (row: DeviceRow, label: Words, tone: "main" | "quiet", person?: string) =>
+      h(Button, { label, tone, onPress: answer(row.source, by => stay.call(trustDevice, { key: row.source, seen: [...row.stoppedBy], ...person && { person } }, by)) });
+    const removal = (row: DeviceRow) => h(UnfoldingAction, { icon: "x", label: W.remove, toward: "start", onPress: removing(row) });
+    const linking = (source: Source, linked: boolean) =>
+      h(Button, { label: linked ? W.takeBack : W.iWroteThat, onPress: async ({ event }) => { await stay.call(linked ? unlinkRecords : linkRecords, { source }, pressed(event)); } });
+
+    const actsOf = (row: DeviceRow, info: Here, leads: boolean): Child => {
+      const owner = focusSource === row.source ? claimPerson(row.source) : null;
+      if (row.is === "stopped" || row.removedBefore) return [
+        trusting(row, W.stillMine, "quiet"),
+        h(Button, { label: W.remove, tone: leads ? "danger" : "quiet", onPress: removing(row) }),
+      ];
+      switch (row.is) {
+        case "this":
+          return renaming(row.name, (device, by) => stay.call(update, { device }, by));
+        case "waiting":
+          return [
+            trusting(row, W.itsMine, leads ? "main" : "quiet"),
+            owner && owner !== info.person ? trusting(row, W.belongsOther, "quiet", owner) : null,
+            h(Button, { label: W.notMine, onPress: answer(row.source, by => stay.call(unlinkRecords, { source: row.source }, by)) }),
+            removal(row),
+          ];
+        case "was-mine":
+        case "not-mine":
+          return [trusting(row, W.itsMine, "quiet"), removal(row)];
+        case "gone":
+          return null;
+        default:
+          return removal(row);
+      }
+    };
+    const lineOf = ({ row, beside, notes }: Line, info: Here, leads: string | null) => {
+      const acts = actsOf(row, info, row.source === leads), name = deviceLabel(row.name, row.is === "this" ? W.thisDevice : W.someDevice);
+      return h(
+        SettingItemRow,
+        { key: row.source, id: row.source, icon: row.former ? "history" : deviceIcon(row.form), name, beside, notes, waits: row.is === "waiting" || row.is === "stopped" },
+        acts && h(ActionRow, { label: name }, acts),
+      );
+    };
+
+    const barOf = ({ id, text }: PageSays["bars"][number], { asks }: PageSays, info: Here, own: Source) => {
+      const confirming = {
+        label: W.confirmSelf,
+        onPress: async (from: From) => {
+          await answer(own, by => stay.call(confirmDevice, { seen: [...info.stoppedKeys] }, by))(from);
+          toast(ground, { text: W.confirmedToast });
+        },
+      };
+      if (id === "stopped") return h(AlertBar, { key: id, tone: "crit", text, exits: [confirming, { label: W.startAnewBtn, onPress: startingAnew() }] });
+      if (id === "restored") return h(AlertBar, { key: id, tone: "warn", text, exits: [confirming] });
+      const { source } = asks!;
+      return h(AlertBar, {
+        key: id,
+        text,
+        exits: [
+          { label: W.iWroteThat, onPress: answer(own, by => stay.call(linkRecords, { source }, by)) },
+          { label: W.notByMe, onPress: answer(own, by => stay.call(unlinkRecords, { source }, by)) },
+        ],
+      });
+    };
 
     return () => {
       if (error.value) {
@@ -241,334 +270,73 @@ const IdentityPage = component(
           }),
         );
       }
-      const info = hereData.value;
-      const rows = deviceRows.value;
-      if (!info || !rows) {
-        return h(Page, { title: W.title }, h(LoadingState, { shape: "rows", count: 4, label: W.loading }));
-      }
+      if (!read.value) return h(Page, { title: W.title }, h(LoadingState, { shape: "rows", count: 4, label: W.loading }));
 
-      const activeRows = rows.filter(row => row.is !== "gone");
-      const waitingRows = rows.filter(row => row.is === "waiting");
-      const stoppedRows = rows.filter(row => row.is === "stopped");
-      const thisRow = rows.find(row => row.is === "this");
-      const trustedRows = rows.filter(row => row.is === "mine" || row.is === "other");
-      const otherNoteRows = rows.filter(row => row.is === "was-mine" || row.is === "not-mine");
-      const removedRows = rows.filter(row => row.is === "gone");
-      const halfPaired = trustedRows.find(row => row.is === "mine" && !row.knowsMe);
-      const multi = rows.length > 1;
-      const asking = multi && info.key !== null;
-      const nowMs = ground.clock.now();
-      const silentRows = trustedRows.filter(row => row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
+      const { info, rows, places } = read.value, page = pageSays(info, rows, places);
+      const own = rows.find(row => row.is === "this")?.source ?? info.device, nowMs = ground.clock.now();
+      const silent = rows.filter(row => (row.is === "mine" || row.is === "other") && row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
 
-      const stoppers = info.stoppedBy.filter(Boolean);
-      const lead: Words = info.stoppedBy.length > 0
-        ? [
-            `${stoppers.length > 0 ? stoppers.join("、") : "另一台设备"}说 ${info.name} 已不再是你的。`,
-            `${stoppers.length > 0 ? stoppers.join(", ") : "Another device"} says ${info.name} isn’t yours any more.`,
-          ]
-        : info.restoredConflict
-          ? W.conflictLead
-          : !multi
-            ? W.onlyYou
-            : info.waiting > 0
-              ? fill(W.multiWaiting, { total: activeRows.length, waiting: info.waiting })
-              : fill(W.multiCount, { total: activeRows.length });
-
-      const children: Child[] = [];
-
-      if (info.stoppedBy.length > 0) {
-        children.push(
-          h(AlertBar, {
-            tone: "crit",
-            icon: "circle-alert",
-            text: fill(W.stoppedBar, { device: info.name }),
-            exits: [
-              {
-                label: W.confirmSelf,
-                onPress: async from => {
-                  await stay.call(confirmDevice, { seen: [...info.stoppedKeys] }, { press: press(from) });
-                  toast(ground, { text: W.confirmedToast });
-                },
-              },
-              { label: W.startAnewBtn, onPress: openRenew() },
-            ],
-          }),
-        );
-      }
-
-      if (info.restoredConflict) {
-        children.push(
-          h(AlertBar, {
-            tone: "warn",
-            icon: "circle-alert",
-            text: W.conflictBar,
-            exits: [
-              {
-                label: W.confirmSelf,
-                onPress: async from => {
-                  await stay.call(confirmDevice, { seen: [...info.stoppedKeys] }, { press: press(from) });
-                  toast(ground, { text: W.confirmedToast });
-                },
-              },
-            ],
-          }),
-        );
-      }
-
-      children.push(
-        h(
-          Disclosure,
-          { title: W.localAgentsHead, open: localOpen },
-          info.agents.map(agent => {
-            const paused = info.stoppedBy.length > 0 || info.restoredConflict;
-            const beside: Words = paused ? W.agentPaused : agent.answers ? W.agentOn : W.agentOff;
-            return h(
-              SettingItemRow,
-              { key: agent.id, icon: "sparkles", name: asWritten(agent.name), ...asking && { beside } },
-              h(
-                ActionRow,
-                { label: asWritten(agent.name) },
-                asking && h(Button, {
-                  label: agent.answers ? W.turnOff : W.turnOn,
-                  tone: agent.answers ? "quiet" : "main",
-                  onPress: async from => {
-                    await stay.call(
-                      updateAgent,
-                      { agent: agent.id, answers: !agent.answers },
-                      { press: press(from) },
-                    );
-                  },
-                }),
-                renaming(agent.name, (name, from) => stay.call(updateAgent, { agent: agent.id, name }, { press: press(from) })),
-              ),
-            );
-          }),
+      return h(Page, { title: W.title, says: h(SettingIntro, { text: page.lead }) }, [
+        ...page.bars.map(bar => barOf(bar, page, info, own)),
+        fold(
+          "agents",
+          W.localAgentsHead,
+          () => page.agents.map(({ id, name, beside, turn }) => h(
+            SettingItemRow,
+            { key: id, icon: "sparkles", name: asWritten(name), ...beside && { beside } },
+            h(
+              ActionRow,
+              { label: asWritten(name) },
+              turn && h(Button, {
+                label: turn === "on" ? W.turnOn : W.turnOff,
+                onPress: async ({ event }) => { await stay.call(updateAgent, { agent: id, answers: turn === "on" }, pressed(event)); },
+              }),
+              renaming(name, (next, by) => stay.call(updateAgent, { agent: id, name: next }, by)),
+            ),
+          )),
         ),
-      );
-
-      if (asking) {
-        children.push(
-          h(
-            Disclosure,
-            { title: W.remoteAgentsHead, open: remoteOpen },
-            remotePlaces.value.length > 0
-              ? remotePlaces.value.map(p =>
-                  h(SettingItemRow, {
-                    key: `${p.key}:${p.agent}`,
-                    icon: "sparkles",
-                    name: asWritten(p.name),
-                    beside: fill(W.remotePlaceBeside, { on: p.on }),
-                  }),
-                )
-              : h(SettingIntro, { text: W.firstRequestOrder }),
-          ),
-        );
-      }
-
-      const deviceItems: Child[] = [];
-      for (const row of waitingRows) {
-        const beside = row.stoppedBy.length > 0
-          ? fill(W.waitingStopped, { code: row.code ?? "" })
-          : row.knowsMe
-            ? fill(W.waitingKnowsMe, { code: row.code ?? "" })
-            : fill(W.waitingBeside, { code: row.code ?? "" });
-        const foreignPerson = focusSource === row.source ? claimPerson(row.source) : null;
-        deviceItems.push(
-          h(
-            SettingItemRow,
-            { key: row.source, icon: deviceIcon(row.form), name: asWritten(row.name), beside, waits: true },
-            h(
-              ActionRow,
-              { label: asWritten(row.name) },
-              h(Button, {
-                label: W.itsMine,
-                tone: "main",
-                onPress: async from => {
-                  await stay.call(trustDevice, { key: row.source, seen: [...row.stoppedBy] }, { press: press(from) });
-                },
-              }),
-              foreignPerson && foreignPerson !== info.person
-                ? h(Button, {
-                    label: W.belongsOther,
-                    onPress: async from => {
-                      await stay.call(
-                        trustDevice,
-                        { key: row.source, seen: [...row.stoppedBy], person: foreignPerson },
-                        { press: press(from) },
-                      );
-                    },
-                  })
-                : null,
-              h(Button, {
-                label: W.notMine,
-                onPress: async from => {
-                  await stay.call(unlinkRecords, { source: row.source }, { press: press(from) });
-                },
-              }),
-              h(UnfoldingAction, { icon: "x", label: W.remove, toward: "start", onPress: openRemove(row) }),
-            ),
-          ),
-        );
-      }
-
-      for (const row of stoppedRows) {
-        deviceItems.push(
-          h(
-            SettingItemRow,
-            {
-              key: row.source,
-              icon: deviceIcon(row.form),
-              name: asWritten(row.name),
-              beside: fill(W.stoppedBeside, { code: row.code ?? "" }),
-              waits: true,
-            },
-            h(
-              ActionRow,
-              { label: asWritten(row.name) },
-              h(Button, {
-                label: W.stillMine,
-                tone: "main",
-                onPress: async from => {
-                  await stay.call(trustDevice, { key: row.source, seen: [...row.stoppedBy] }, { press: press(from) });
-                },
-              }),
-              h(Button, { label: W.remove, tone: "danger", onPress: openRemove(row) }),
-            ),
-          ),
-        );
-      }
-
-      if (thisRow) {
-        const beside: Words = multi && thisRow.code ? fill(W.thisDeviceCode, { code: thisRow.code }) : W.thisDevice;
-        deviceItems.push(
-          h(
-            SettingItemRow,
-            { key: thisRow.source, icon: deviceIcon(thisRow.form), name: asWritten(thisRow.name), beside },
-            renaming(thisRow.name, (device, from) => stay.call(update, { device }, { press: press(from) })),
-          ),
-        );
-      }
-
-      for (const row of trustedRows) {
-        const beside: Words = row.is === "other"
-          ? fill(W.otherDeviceBeside, { code: row.code ?? "" })
-          : !row.code
-            ? W.trustedNoCode
-            : row.knowsMe
-              ? fill(W.trustedBoth, { code: row.code })
-              : fill(W.trustedOneSide, { name: row.name, code: row.code });
-        deviceItems.push(
-          h(
-            SettingItemRow,
-            { key: row.source, icon: deviceIcon(row.form), name: asWritten(row.name), beside },
-            h(UnfoldingAction, { icon: "x", label: W.remove, toward: "start", onPress: openRemove(row) }),
-          ),
-        );
-      }
-
-      for (const row of otherNoteRows) {
-        deviceItems.push(
-          h(
-            SettingItemRow,
-            {
-              key: row.source,
-              icon: deviceIcon(row.form),
-              name: asWritten(row.name),
-              beside: row.is === "was-mine" ? W.wasMineBeside : W.notMineBeside,
-            },
-            h(
-              ActionRow,
-              { label: asWritten(row.name) },
-              h(Button, {
-                label: W.itsMine,
-                onPress: async from => {
-                  await stay.call(trustDevice, { key: row.source, seen: [...row.stoppedBy] }, { press: press(from) });
-                },
-              }),
-              h(UnfoldingAction, { icon: "x", label: W.remove, toward: "start", onPress: openRemove(row) }),
-            ),
-          ),
-        );
-      }
-
-      children.push(h(Disclosure, { title: W.myDevices, open: devicesOpen }, deviceItems));
-
-      if (halfPaired && info.code) {
-        children.push(
-          h(AlertBar, {
-            tone: "ink",
-            icon: "info",
-            text: fill(W.halfStepBar, { name: halfPaired.name, code: info.code }),
-          }),
-        );
-      }
-
-      if (!multi) {
-        children.push(h(SettingIntro, { text: info.key ? W.oneDeviceHint : W.notYetHint }));
-      }
-
-      if (removedRows.length > 0) {
-        const removedItems: Child[] = [];
-        for (const row of removedRows) {
-          removedItems.push(
-            h(SettingItemRow, {
-              key: row.source,
-              icon: deviceIcon(row.form),
-              name: asWritten(row.name),
-              beside: W.goneBeside,
-            }),
-          );
-          for (const entry of row.elsewhere) {
-            removedItems.push(
-              h(SettingItemRow, {
-                key: `else:${row.source}:${entry.source}`,
-                icon: entry.state === "stopped" ? "check" : entry.state === "lets" ? "clock" : "circle-help",
-                name: asWritten(entry.device),
-                beside: elsewhereWords(entry),
-              }),
-            );
-          }
-        }
-        removedItems.push(h(SettingIntro, { text: W.elsewhereVaultNote }));
-        children.push(h(Disclosure, { title: W.removedDevices, open: removedOpen }, removedItems));
-      }
-
-      children.push(
+        page.elsewhere.length > 0 && fold(
+          "elsewhere",
+          W.remoteAgentsHead,
+          () => page.elsewhere.map(({ place, beside }) => h(SettingItemRow, { key: `${place.key}:${place.agent}`, icon: "sparkles", name: asWritten(place.name), beside })),
+        ),
+        fold("devices", W.myDevices, () => page.devices.map(line => lineOf(line, info, page.leads))),
+        rows.length === 1 && h(SettingIntro, { key: "hint", text: info.key ? W.oneDeviceHint : W.notYetHint }),
+        page.removed.length > 0 && fold(
+          "removed",
+          W.removedDevices,
+          () => [
+            ...page.removed.map(line => lineOf(line, info, page.leads)),
+            h(SettingIntro, { text: W.vaultCopy }),
+          ],
+        ),
         h(
           Advanced,
-          { holds: W.advancedHolds, place: "identity.advanced" },
+          { key: "advanced", holds: W.advancedHolds, place: "identity.advanced" },
           oldMe.value && h(
             SettingItemRow,
             { icon: "history", name: W.oldRecordsName, beside: oldMe.value === "mine" ? W.oldRecordsLinked : W.oldRecordsUnlinked },
-            h(Button, {
-              label: oldMe.value === "mine" ? W.takeBack : W.iWroteThat,
-              onPress: async from => {
-                await stay.call(oldMe.peek() === "mine" ? unlinkRecords : linkRecords, { source: OLD_ME }, { press: press(from) });
-              },
-            }),
+            linking(OLD_ME, oldMe.value === "mine"),
           ),
-          silentRows.map(row =>
-            h(
-              SettingItemRow,
-              { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: asWritten(row.name), beside: W.silentDays },
-              h(Button, { label: W.remove, tone: "danger", onPress: openRemove(row) }),
-            ),
-          ),
+          page.earlier.map(({ row, beside, linked }) => h(SettingItemRow, { key: `earlier:${row.source}`, icon: "history", name: W.earlierName, beside }, linking(row.source, linked))),
+          silent.map(row => h(
+            SettingItemRow,
+            { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside: W.silentDays },
+            h(Button, { label: W.remove, onPress: removing(row) }),
+          )),
           info.key !== null && h(
             SettingItemRow,
             { icon: "rotate-ccw", name: W.renewName, beside: W.renewNote },
-            h(Button, { label: W.startAnewBtn, onPress: openRenew() }),
+            h(Button, { label: W.startAnewBtn, onPress: startingAnew() }),
           ),
         ),
-      );
-
-      return h(Page, { title: W.title, says: h(SettingIntro, { text: lead }) }, children);
+      ]);
     };
   },
 );
 
-export function drawIdentityPage(claimPerson: (key: string) => string | null) {
+export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"]) {
   return (screen: Screen, stay: Stay) => {
-    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson } }));
+    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer } }));
   };
 }

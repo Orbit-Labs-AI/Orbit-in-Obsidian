@@ -1,7 +1,9 @@
 import { signal } from "@preact/signals";
-import { Scope, getIcon, type App } from "obsidian";
+import { Component, MarkdownRenderer, Platform, Scope, getIcon, type App, type Hotkey } from "obsidian";
+import { formatDeviceKey, type GuideDeviceHotkeys, type GuidePlatform } from "../shared/guide/index.ts";
 import type { Ground } from "./component.ts";
 import type { Clock } from "./draft.ts";
+import type { GuideHelp } from "./guide-help.ts";
 import type { Host } from "./host.ts";
 import { watchInput } from "./layers.ts";
 import { Life, type End, type Win } from "./life.ts";
@@ -17,13 +19,64 @@ const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .
  * which it would get every key before us. Not taken: Modal, which closes on the Escape of an input method and cannot be
  * moved, and Menu for our own lists; a menu that other plugins add to stays Obsidian's.
  */
-export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; report(error: unknown, pressed?: Ground): void }): Host {
+interface CommandInternals {
+  readonly commands?: { readonly commands?: Readonly<Record<string, { readonly id: string; readonly name?: string; readonly hotkeys?: readonly Hotkey[] }>> };
+  readonly hotkeyManager?: {
+    readonly customKeys?: Readonly<Record<string, readonly Hotkey[] | undefined>>;
+    readonly defaultKeys?: Readonly<Record<string, readonly Hotkey[] | undefined>>;
+    getHotkeys?(id: string): readonly Hotkey[] | undefined;
+    getDefaultHotkeys?(id: string): readonly Hotkey[] | undefined;
+  };
+}
+
+function detectPlatform(): GuidePlatform {
+  if (Platform.isPhone) return "phone";
+  if (Platform.isTablet) return "tablet";
+  if (Platform.isMacOS) return "mac";
+  if (Platform.isWin) return "windows";
+  return "linux";
+}
+
+function deviceHotkeys(app: App): GuideDeviceHotkeys {
+  const inside = app as unknown as CommandInternals;
+  const commands = inside.commands?.commands ?? {};
+  const manager = inside.hotkeyManager;
+  const mac = Platform.isMacOS;
+  const byName = new Map<string, string>();
+  const register = (key: string, formatted: string) => {
+    const norm = key.trim().toLowerCase();
+    if (norm && !byName.has(norm)) byName.set(norm, formatted);
+  };
+  for (const [id, cmd] of Object.entries(commands)) {
+    const custom = manager?.customKeys?.[id] ?? manager?.getHotkeys?.(id);
+    const defaults = cmd.hotkeys ?? manager?.defaultKeys?.[id] ?? manager?.getDefaultHotkeys?.(id);
+    const list = custom !== undefined ? custom : defaults;
+    if (list === undefined) continue;
+    const formatted = list.length > 0 ? formatDeviceKey(mac, [...list[0]!.modifiers, list[0]!.key].join("+")) : "";
+    register(id, formatted);
+    if (cmd.name) {
+      register(cmd.name, formatted);
+      const colon = cmd.name.indexOf(": ");
+      if (colon >= 0) register(cmd.name.slice(colon + 2), formatted);
+    }
+  }
+  return {
+    forCommand(nameOrId) {
+      const value = byName.get(nameOrId.trim().toLowerCase());
+      return value === undefined ? undefined : value;
+    },
+  };
+}
+
+export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; readonly guide?: GuideHelp; report(error: unknown, pressed?: Ground): void }): Host {
   const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
   if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
   const host: Host = {
     get home() { return { ...first, host, view: life }; },
     life,
     language: around.language,
+    mod: Platform.isMacOS || Platform.isIosApp ? "⌘" : "Ctrl",
+    pageWarning: signal(null),
     clock: around.clock,
     report: (error, pressed) => around.report(error, pressed),
     keep: {
@@ -48,10 +101,26 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
       return whenActive(app, around.clock, win, () => { app.keymap.pushScope(scope); return () => app.keymap.popScope(scope); }, take);
     },
     front: win => ({ elements: [...win.document.querySelectorAll(FRONT)], presses: PRESSES, bars: [...win.document.querySelectorAll(BARS)], dialog: win.document.querySelector(DIALOG) !== null }),
+    clearDrawers(win) {
+      if (win.document.body.classList.contains("is-sidebar-web-view")) return;
+      if (!Platform.isPhone && !win.document.body.classList.contains("is-phone")) return;
+      for (const split of [app.workspace.leftSplit, app.workspace.rightSplit]) {
+        if (split && !split.collapsed) split.collapse();
+      }
+    },
     above(target, layer) {
       if (target.closest(HIGHER)) return true;
       const dialog = target.closest(".modal-container");
       return dialog !== null && Boolean(layer.compareDocumentPosition(dialog) & layer.DOCUMENT_POSITION_FOLLOWING);
+    },
+    ...(around.guide ? { guide: around.guide } : {}),
+    platform: detectPlatform(),
+    hotkeys: () => deviceHotkeys(app),
+    async renderMarkdown(markdown, container, renderLife) {
+      const comp = new Component();
+      comp.load();
+      renderLife.own(() => comp.unload());
+      await MarkdownRenderer.render(app, markdown, container, "", comp);
     },
   };
   watchInput(host, first.win.peek());

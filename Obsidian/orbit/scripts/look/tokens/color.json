@@ -1,0 +1,121 @@
+{
+  "$description": "Orbit Labs colors as design tokens ($type, $value, $description; values are CSS colors). brand: the colors of the finalized kit, which change only with a new approved kit. app: the Orbit app's UI palette, light and dark. web: the homepage palette as Orbit Labs Page 0.14.0 ships it.",
+  "color": {
+    "$type": "color",
+    "brand": {
+      "$description": "Source: identity/kits/2026-10-28 (README.md, source/orbit-spec.json, source/orbit-labs-lockup/lockup.json).",
+      "ink": {
+        "$value": "#5f6b6f",
+        "$description": "Slate. The mark and the wordmarks on light backgrounds."
+      },
+      "paper": {
+        "$value": "#f5f4f0",
+        "$description": "Light backgrounds, and the paper colorway of the mark and the wordmarks."
+      },
+      "black": {
+        "$value": "#000000",
+        "$description": "The black colorway, and the tile of the night share image. Not the night app-icon tile, which is night-tile since 2026-10-27."
+      },
+      "white": {
+        "$value": "#ffffff",
+        "$description": "The white colorway of the mark and the wordmarks, the white menu-bar images and the mark of the night share image. Not the night app icon's mark, which is night-o since 2026-10-27."
+      },
+      "champagne": {
+        "$value": "#d6c7a1",
+        "$description": "Night word: the Orbit·知音 wordmark on dark backgrounds. Also the last stop of the Orbit Labs night O."
+      },
+      "gold-tile": {
+        "$type": "gradient",
+        "$value": [
+          { "color": "#f7efdc", "position": 0 },
+          { "color": "#e6d5ad", "position": 0.5 },
+          { "color": "#c9b083", "position": 1 }
+        ],
+        "$description": "The light app-icon tile (app icon and O icon in every shape, Dock, web icons) under the slate mark, from top left to bottom right."
+      },
+      "night-tile": {
+        "$type": "gradient",
+        "$value": [
+          { "color": "#262522", "position": 0 },
+          { "color": "#141516", "position": 0.38 },
+          { "color": "#0b0c0f", "position": 0.68 }
+        ],
+        "$description": "The night app-icon tile (app icon and O icon in every shape, Dock, favicon.svg in dark mode): the homepage's page color (color.web.bg) lit from the top by its accent (color.web.accent) at 13%, 4.5% and none, as the hero's light. The tile is a 400 px crop of the homepage's hero under that light, so in the tile's units the gradient is radial, centred at 50% 27.5%, radius 1.7324 of the tile's height and 1.3061 times as wide; the light spans the whole tile."
+      },
+      "night-o": {
+        "$type": "gradient",
+        "$value": [
+          { "color": "#f8f2e4", "position": 0 },
+          { "color": "#e7ddc4", "position": 0.55 },
+          { "color": "#d6c7a1", "position": 1 }
+        ],
+        "$description": "The O of the Orbit Labs wordmark on dark backgrounds, and the mark on the black night tile (app icon and O icon in every shape, Dock, favicon.svg in dark mode), from top left to bottom right."
+      },
+      "night-letters": {
+        "$type": "gradient",
+        "$value": [
+          { "color": "#ffffff", "position": 0 },
+          { "color": "#eee4cc", "position": 1 }
+        ],
+        "$description": "The letters rbit Labs of the Orbit Labs wordmark on dark backgrounds, from the first letter to the last."
+      }
+    },
+    "app": {
+      "$description": "The Orbit app's UI palette, from its Orbit·知音 Advance prototype (Orbit-Labs-AI/Orbit-Zhiyin e2f69f71, prototypes/advance/src/styles/00-base.css). Warm paper: a warm grey desk, a warm white window, white cards. Controls are monochrome (the accent is the ink); color carries only identity and status; the focus ring is the only blue; the brand slate colors only the mark. The Orbit app's one core UI/UX design (the app, not the homepage) is products/orbit/app-ui/orbit-app-ui-2026-10-28/, decided on 2026-10-28; its colors equal these values.",
+      "light": {
+        "desk": { "$value": "#d9d5cc", "$description": "The desktop behind the windows." },
+        "window": { "$value": "#f5f4f0", "$description": "Window background (paper)." },
+        "surface": { "$value": "#ffffff", "$description": "Cards." },
+        "sunken": { "$value": "#f0efeb", "$description": "Wells and inset areas." },
+        "line": { "$value": "#e3e1dc", "$description": "Borders." },
+        "ink-1": { "$value": "#17181b", "$description": "Primary text; also the accent of filled buttons, switches and selections." },
+        "ink-2": { "$value": "#45484f", "$description": "Secondary text." },
+        "ink-3": { "$value": "#62666f", "$description": "Tertiary text." },
+        "ink-4": { "$value": "#a2a5ab", "$description": "Disabled and placeholder text." },
+        "focus": { "$value": "rgba(0, 103, 244, 0.5)", "$description": "Focus ring, the only blue." },
+        "ai": { "$value": "#5a3fd0", "$description": "Marks AI content." },
+        "mark": { "$value": "#5f6b6f", "$description": "The Orbit mark (brand slate); also the wordmark." },
+        "good": { "$value": "#11843a", "$description": "Success." },
+        "warn": { "$value": "#8a5a00", "$description": "Warning." },
+        "crit": { "$value": "#c62f2f", "$description": "Error." }
+      },
+      "dark": {
+        "desk": { "$value": "#0f0f11", "$description": "The desktop behind the windows." },
+        "window": { "$value": "#161619", "$description": "Window background." },
+        "surface": { "$value": "#2f2f34", "$description": "Cards." },
+        "sunken": { "$value": "#1e1e22", "$description": "Wells and inset areas." },
+        "line": { "$value": "rgba(255, 255, 255, 0.1)", "$description": "Borders." },
+        "ink-1": { "$value": "#f2f2f4", "$description": "Primary text; also the accent." },
+        "ink-2": { "$value": "#c9c9ce", "$description": "Secondary text." },
+        "ink-3": { "$value": "#9a9aa0", "$description": "Tertiary text." },
+        "ink-4": { "$value": "#66666c", "$description": "Disabled and placeholder text." },
+        "focus": { "$value": "rgba(26, 169, 255, 0.5)", "$description": "Focus ring, the only blue." },
+        "ai": { "$value": "#b4a8ff", "$description": "Marks AI content." },
+        "mark": { "$value": "#a3adb0", "$description": "The Orbit mark on dark backgrounds; the wordmark uses brand.champagne." },
+        "good": { "$value": "#4cc97a", "$description": "Success." },
+        "warn": { "$value": "#f0b341", "$description": "Warning." },
+        "crit": { "$value": "#ff7b72", "$description": "Error." }
+      }
+    },
+    "web": {
+      "$description": "Source: Orbit-Labs-AI/Orbit-Labs-Page 6ceb099, apps/web/src/styles/01-foundation/tokens-and-base.css; surfaces and lines from 05-palette/surfaces.css, which comes later in the cascade. Dark and monochrome first, a warm sand accent from the Orbit·知音 brand, green only for verified or successful states, never a pure #000 page.",
+      "bg": { "$value": "#0b0c0f", "$description": "Page background (--bg)." },
+      "bg-2": { "$value": "#0d0f14", "$description": "Second background layer (--bg-2)." },
+      "panel": { "$value": "#111318", "$description": "Panels and cards (--panel)." },
+      "panel-2": { "$value": "#151821", "$description": "Raised panels (--panel-2)." },
+      "line": { "$value": "rgba(255, 255, 255, 0.09)", "$description": "Default border (--line)." },
+      "line-soft": { "$value": "rgba(255, 255, 255, 0.06)", "$description": "Quiet border (--line-soft)." },
+      "line-strong": { "$value": "rgba(255, 255, 255, 0.16)", "$description": "Emphasized border (--line-strong)." },
+      "ink": { "$value": "#f3f2ed", "$description": "Primary text (--ink)." },
+      "ink-2": { "$value": "#b6b5ad", "$description": "Secondary text, ledes (--ink-2)." },
+      "ink-3": { "$value": "#8b8a82", "$description": "Tertiary text (--ink-3)." },
+      "ink-4": { "$value": "#7e7d76", "$description": "Quietest text (--ink-4)." },
+      "accent": { "$value": "#d9c9a3", "$description": "Warm sand accent: eyebrows, highlights, the call to action (--accent)." },
+      "accent-2": { "$value": "#eee1c2", "$description": "Lighter accent for hover and gradients (--accent-2)." },
+      "accent-ink": { "$value": "#16130d", "$description": "Text on the accent (--accent-ink)." },
+      "selection": { "$value": "rgba(217, 201, 163, 0.28)", "$description": "Text selection: the accent at 28 %." },
+      "ok": { "$value": "#54d99a", "$description": "Verified or successful states only (--ok)." },
+      "warn": { "$value": "#e2b15c", "$description": "Warnings (--warn)." }
+    }
+  }
+}

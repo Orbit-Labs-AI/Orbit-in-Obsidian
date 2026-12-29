@@ -7,8 +7,8 @@ import { mount, type Mounted } from "../mount.ts";
 import { EmptyState } from "../parts/empty-state/empty-state.ts";
 import { FailedState } from "../parts/failed-state/failed-state.ts";
 import { LoadingState } from "../parts/loading-state/loading-state.ts";
-import { fill, type Words } from "../words.ts";
-import { absence, explain, pair, retry, type Absence } from "./absence.ts";
+import { fill, pair, type Words } from "../words.ts";
+import { absence, explain, retry, type Absence } from "./absence.ts";
 import type { Pressed } from "./press.ts";
 import { reasonOf } from "./refusal.ts";
 import type { AnyWay } from "./ways.ts";
@@ -79,6 +79,10 @@ const isWords = (value: unknown): value is Words => Array.isArray(value);
 
 /** Draws one declared surface into a place, and what stands there instead while its module loads, is off or has failed. It comes back by itself. */
 export function stage(host: Host, kernel: Kernel, pressed: Pressed, place: HTMLElement, { module, what }: Declared, seat: Seat): void {
+  if (what.kind === "view" || what.kind === "dialog") {
+    place.dataset.orbitSurfaceKind = what.kind;
+    place.dataset.orbitSurfaceFeature = what.feature;
+  }
   const life = host.life.child(), again = state(0), name = pair(what.name), density = seat.density ?? "page";
   const there = computed(() => kernel.given.value?.has(giftKey(what)) ?? null), broken = computed(() => kernel.broken.value.has(module));
   const missing = (orbit: Orbit) => absence(orbit, module, what.when);

@@ -1,0 +1,60 @@
+import { guideView, openGuide, readerContract, readerPart, type GuideOpenInput } from "../../../contracts/system-reader.ts";
+import type { Context, Implementation, Speaker } from "../../../kernel/index.ts";
+import { guideAccess, type GuideTarget } from "../../../shared/guide/index.ts";
+import { loadGuideMeta, screens } from "../../../ui/index.ts";
+import { drawGuideView, envFromStay, type GuideController } from "./view.ts";
+
+export function readerHandlers(context: Context, _caller: Speaker): Implementation<{ id: "system" } & typeof readerContract> {
+  let active: GuideController | null = null;
+  let pending: GuideOpenInput | undefined;
+
+  return {
+    operations: {
+      openGuide: async (input, eye) => {
+        const meta = await loadGuideMeta();
+        const env = envFromStay({ workspace: context.workspace, may: (op, value) => context.own.may(op, value) });
+        const lang = context.has(screens) ? context.use(screens).host.language.peek() : "en";
+        const resolved = guideAccess(meta, env).resolveTarget(input, lang);
+        const target: GuideTarget = resolved.kind === "home"
+          ? {}
+          : resolved.kind === "redirect"
+            ? { page: resolved.page.id }
+            : { page: resolved.page.id, ...(resolved.section ? { section: resolved.section.id } : {}) };
+
+        if (context.has(screens) && !eye.by.agent) {
+          const ui = context.use(screens);
+          if (active) {
+            active.navigate(target);
+            await ui.open(guideView);
+          } else {
+            pending = target;
+            await ui.open(guideView);
+          }
+        }
+        return {
+          ...(target.page ? { page: target.page } : {}),
+          ...(target.section ? { section: target.section } : {}),
+        };
+      },
+    },
+    gives: {
+      "system.guide-view": (screen, stay) => {
+        const initial = pending ?? (screen.input as GuideOpenInput | undefined);
+        pending = undefined;
+        const ui = context.has(screens) ? context.use(screens) : undefined;
+        drawGuideView(screen, stay, {
+          ui,
+          initial,
+          register: controller => { active = controller; },
+        });
+      },
+      "system.guide": (_, show) => show([{
+        kind: "item",
+        id: "system.guide-open",
+        icon: readerPart.icon,
+        name: readerPart.name,
+        acts: [{ by: openGuide, input: {}, icon: "book-open", name: openGuide.name }],
+      }]),
+    },
+  };
+}

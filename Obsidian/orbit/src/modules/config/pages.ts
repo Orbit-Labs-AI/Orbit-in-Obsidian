@@ -20,8 +20,8 @@ export const PAGES: readonly Page[] = [
         "of": [
           "ui.look"
         ],
-        "zh": "外观",
-        "en": "its look"
+        "zh": "窗口的外观",
+        "en": "the look of the window"
       },
       {
         "of": [
@@ -41,7 +41,7 @@ export const PAGES: readonly Page[] = [
         "of": [
           "system.guide"
         ],
-        "zh": "新手指南",
+        "zh": "指南",
         "en": "the guide"
       }
     ],
@@ -127,10 +127,19 @@ export const PAGES: readonly Page[] = [
     "what": [
       {
         "of": [
-          "sync."
+          "sync.",
+          "obsidian-sync."
         ],
         "zh": "这台设备怎样与其他设备保持一致",
         "en": "how this device stays in step with your others"
+      },
+      {
+        "of": [
+          "guard.",
+          "sync.state"
+        ],
+        "zh": "哪些文件保持私有、何时确认删除",
+        "en": "which files stay private and when to confirm deletions"
       }
     ],
     "tells": "sync.method",
@@ -684,7 +693,13 @@ export const PAGES: readonly Page[] = [
         "name": {
           "zh": "团队的约定",
           "en": "Arrangements of the team"
-        }
+        },
+        "parts": [
+          {
+            "part": "guard.trust",
+            "after": "system.guide-note"
+          }
+        ]
       }
     ],
     "advanced": [
@@ -738,8 +753,8 @@ export const PAGES: readonly Page[] = [
         "of": [
           "system."
         ],
-        "zh": "Orbit 的版本和修复",
-        "en": "Orbit's version and repair"
+        "zh": "记录状态与本机诊断",
+        "en": "record status and device diagnostics"
       },
       {
         "of": [
@@ -784,8 +799,8 @@ export const PAGES: readonly Page[] = [
           "system.log",
           "system.care"
         ],
-        "zh": "本机日志与文件清理",
-        "en": "the device log and file cleanup"
+        "zh": "本机日志与缓存重建",
+        "en": "the device log and rebuilding caches"
       }
     ]
   }

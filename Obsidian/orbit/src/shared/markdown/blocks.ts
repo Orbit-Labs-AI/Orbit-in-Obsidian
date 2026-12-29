@@ -46,11 +46,12 @@ function openingFence(text: string): RegExpExecArray | null {
   return match && !(match[1]![0] === "`" && match[2]!.includes("`")) ? match : null
 }
 
-function display(text: string): "formula" | "comment" | null {
-  if (!/^ {0,3}(?:\$\$|%%)/.test(text)) return null
-  const start = text.search(/[$%]/)
-  const marker = text.slice(start, start + 2)
-  return text.includes(marker, start + 2) ? null : marker === "$$" ? "formula" : "comment"
+function display(text: string): { kind: "formula" | "comment"; count: number } | null {
+  const match = /^ {0,3}(\${2,}|%%)/.exec(text)
+  if (!match) return null
+  const token = match[1]!
+  const ch = token[0]!
+  return text.includes(ch, match[0].length) ? null : { kind: ch === "$" ? "formula" : "comment", count: token.length }
 }
 
 function thematic(row: Line, work: Work) {
@@ -82,7 +83,7 @@ function interrupts(row: Line, context: "item" | "paragraph" | "quote", work: Wo
     const rest: Line = { from: row.from + skip, line: row.line, text: text.slice(skip) }
     const t = rest.text
     if (!/^[#>~`%*+_\d-]/.test(t)) return false
-    if (item.test(t) || heading.test(t) || !!openingFence(t) || display(t) === "comment") return true
+    if (item.test(t) || heading.test(t) || !!openingFence(t) || display(t)?.kind === "comment") return true
     return t[0] === "_" && thematic(rest, work)
   }
   if (context === "paragraph" && /^ {1,3}\t/.test(text)) return false
@@ -90,7 +91,7 @@ function interrupts(row: Line, context: "item" | "paragraph" | "quote", work: Wo
   if (quote.test(text)) return context !== "item"
   const bullet = item.exec(text)
   if (bullet && (context === "item" || bullet[2]!.length === 1 || Number.parseInt(bullet[2]!) === 1)) return true
-  const d = display(text)
+  const d = display(text)?.kind ?? null
   if (context === "item") return heading.test(text) || thematic(row, work) || !!openingFence(text) || d === "comment"
   return (
     heading.test(text) ||
@@ -433,16 +434,27 @@ function block(input: Lines, start: number, jobs: Job[], work: Work): Entry {
     if (!closed) entry.problem = "unclosed-fence"
     return entry
   }
-  const kind = display(text)
-  if (kind && (kind === "comment" || input.at(start + 1))) {
+  const opener = display(text)
+  if (opener && (opener.kind === "comment" || input.at(start + 1))) {
+    const { kind, count } = opener
     let last = start,
       closed = false
     for (let next; (next = input.at(last + 1));) {
       last++
-      const closeAt = kind === "comment" ? -1 : next.text.indexOf("$$")
-      if (kind === "comment" ? next.text.includes("%%") : closeAt >= 0 && /^\$* *$/.test(next.text.slice(closeAt + 2))) {
-        closed = true
-        break
+      if (kind === "comment") {
+        if (next.text.includes("%%")) {
+          closed = true
+          break
+        }
+      } else {
+        let stop = next.text.length
+        while (stop > 0 && next.text[stop - 1] === " ") stop--
+        let dollars = stop
+        while (dollars > 0 && next.text[dollars - 1] === "$") dollars--
+        if (stop - dollars >= count && next.text.indexOf("$") === dollars) {
+          closed = true
+          break
+        }
       }
     }
     const entry = make(kind, last)

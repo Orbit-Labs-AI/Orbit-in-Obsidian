@@ -29,9 +29,9 @@ test("a file that is cut, emptied, zeroed or edited is not believed; it is named
 });
 
 test("system.health-indicator reports only changed counts after damaged lines arrive and are repaired", async () => {
-  const world = new World(), counts: number[] = [];
+  const world = new World(), counts: number[] = [], updates: boolean[] = [];
   class Watching extends Device {
-    override setup() { return { ...super.setup(), onAside: (count: number) => counts.push(count) }; }
+    override setup() { return { ...super.setup(), onAside(count: number, newer: boolean) { counts.push(count); updates.push(newer); } }; }
   }
   const source = new Device(world, modules), reader = new Watching(world, modules);
   await source.open();
@@ -47,6 +47,15 @@ test("system.health-indicator reports only changed counts after damaged lines ar
   reader.disk.put(file, whole);
   await world.run();
   deepStrictEqual(counts, [2, 0]);
+  const [future, text] = encode([{ v: 2, act: "tomorrow0000.1", in: "x", y: 1 }], "log/tomorrow/tomorrow0000-1-1");
+  reader.disk.put(future, text);
+  await world.run();
+  reader.disk.put(future, "broken\n");
+  await world.run();
+  reader.disk.drop(future);
+  await world.run();
+  deepStrictEqual(counts, [2, 0, 1, 1, 0]);
+  deepStrictEqual(updates, [false, false, true, false, false]);
   await reader.close();
   await source.close();
 });

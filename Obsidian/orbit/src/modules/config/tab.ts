@@ -1,4 +1,4 @@
-import { switchModule } from "../../kernel/index.ts";
+import { Refusal, switchModule } from "../../kernel/index.ts";
 import type {
   Group,
   Lines,
@@ -15,7 +15,7 @@ import type {
   TabPage,
   TabRow,
 } from "../../contracts/config.ts";
-import { derived, state, type Host, type Language, type Line, type Words } from "../../ui/index.ts";
+import { derived, modOf, state, type Host, type Language, type Line, type Words } from "../../ui/index.ts";
 import { PAGES } from "./pages.ts";
 import { drawIntroRow, drawPartRow, drawSettingRow, isRestartPending, readExplain } from "./rows.ts";
 import { featureRows, switchable, switchOn } from "./switches.ts";
@@ -38,7 +38,6 @@ export interface BuildTabOptions {
   readonly modules: readonly ModuleState[];
   readonly parts?: readonly SettingsPartItem[] | undefined;
   readonly language?: Language | undefined;
-  readonly hiddenPages?: ReadonlySet<PageId> | undefined;
   readonly mod?: string | undefined;
   readonly onChanged?: (() => void) | undefined;
   /** What was drawn for the rows before. A row that is still the same keeps its `draw`, and so its slip and what is typed in it. */
@@ -60,8 +59,6 @@ class Rows {
     return draw;
   }
 }
-
-const DEFAULT_HIDDEN_PAGES: ReadonlySet<PageId> = new Set<PageId>(["agents"]);
 
 function envOf(stay: SettingsStay, modules: readonly ModuleState[]): SettingEnv {
   return {
@@ -100,7 +97,7 @@ function makeSettingRow(
     aliases: aliasesOf(setting),
     searchable: true,
     shown: () => matchesWhen(setting.when, env),
-    draw: rows.draw(setting.id, [setting, as, feature.zh, feature.en], () => drawSettingRow(options.host, options.stay, setting, as ?? "sentences", feature, options.mod ?? "⌘", options.onChanged)),
+    draw: rows.draw(setting.id, [setting, as, feature.zh, feature.en], () => drawSettingRow(options.host, options.stay, setting, as ?? "sentences", feature, options.mod ?? modOf(options.host), options.onChanged)),
   };
 }
 
@@ -200,9 +197,8 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
   const drawn = new Rows(options.before);
   const features = new Map<string, Name>();
   const language: Language = options.language ?? options.host.language.peek();
-  const hidden = options.hiddenPages ?? DEFAULT_HIDDEN_PAGES;
   const env = envOf(options.stay, options.modules);
-  const mod = options.mod ?? "⌘";
+  const mod = options.mod ?? modOf(options.host);
 
   const allSettings: Setting[] = [];
   const settingsById = new Map<string, Setting>();
@@ -237,7 +233,6 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
   const pageEntries: TabPage[] = [];
 
   for (const page of PAGES) {
-    if (hidden.has(page.id)) continue;
     if (!matchesWhen(page.when, env)) continue;
 
     const pageTopParts: TabRow[] = [];
@@ -266,9 +261,17 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
     for (const group of page.groups) {
       const rows = buildGroupRows(page, group, settingsByPlace, partsById, partsByPlace, options, env, language, drawn, features);
       if (rows.length === 0) continue;
+      const place = `${page.id}/${group.id}`;
+      const partFeature = (part: SettingsPartItem): string | undefined => (part.data as { readonly feature?: string }).feature;
+      const groupFeatures = [...new Set([
+        ...(settingsByPlace.get(place) ?? []).filter(s => matchesWhen(s.when, env)).map(s => s.feature),
+        ...(group.parts ?? []).map(ref => partsById.get(ref.part)).filter((p): p is SettingsPartItem => Boolean(p && matchesWhen(p.data.when, env))).map(partFeature),
+        ...(partsByPlace.get(place) ?? []).filter(p => matchesWhen(p.data.when, env)).map(partFeature),
+      ].filter((id): id is string => Boolean(id)))];
       const tabGroup: TabGroup = {
-        id: `${page.id}/${group.id}`,
+        id: place,
         ...(group.name ? { heading: sayName(group.name, language) } : {}),
+        ...(group.name && groupFeatures.length ? { features: groupFeatures } : {}),
         rows,
       };
       if (group.level === "advanced") {
@@ -286,7 +289,10 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
     const partsHere = [
       ...(page.parts ?? []).map(id => partsById.get(id)).filter((p): p is SettingsPartItem => Boolean(p)),
       ...(partsByPlace.get(page.id) ?? []),
-      ...page.groups.flatMap(g => (g.parts ?? []).map(ref => partsById.get(ref.part)).filter((p): p is SettingsPartItem => Boolean(p))),
+      ...page.groups.flatMap(g => [
+        ...(g.parts ?? []).map(ref => partsById.get(ref.part)).filter((p): p is SettingsPartItem => Boolean(p)),
+        ...(partsByPlace.get(`${page.id}/${g.id}`) ?? []),
+      ]),
     ];
     const here = [
       ...options.modules.flatMap(({ settings = [] }) => settings).filter(one => one.at?.split("/")[0] === page.id && matchesWhen(one.when, env)).map(({ id }) => id),
@@ -354,8 +360,9 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
       });
     }
 
-    const tellsSetting = page.tells ? settingsById.get(page.tells) : undefined;
     const tellsPart = page.tells ? partsById.get(page.tells) : undefined;
+    const tellsSetting = (page.tells ? settingsById.get(page.tells) : undefined)
+      ?? (page.id === "general" && !tellsPart ? settingsById.get("ui.language") : undefined);
     pageEntries.push({
       id: page.id,
       name: sayName(page.name, language),
@@ -388,7 +395,6 @@ export interface ConnectSettingsTabOptions {
   readonly host: Host;
   readonly stay: SettingsStay;
   readonly tab: SettingsTab;
-  readonly hiddenPages?: ReadonlySet<PageId> | undefined;
   readonly mod?: string | undefined;
   /** The search above the list of pages, and what the palette offers now, which it finds too. */
   readonly finds?: { readonly now: Search; commands(): readonly Line[] } | undefined;
@@ -399,7 +405,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   let latestParts: readonly SettingsPartItem[] = [];
   let active = true;
   const catalog = state({ modules: latestModules, pages: new Map<string, string>() });
-  const { finds, stay, tab, host, mod = "⌘" } = options;
+  const { finds, stay, tab, host, mod = modOf(host) } = options;
   const searches = finds && drawSearch(host, { stay, tab, mod, ...finds, env: () => envOf(stay, catalog.value.modules), modules: () => catalog.value.modules, pages: () => catalog.value.pages });
 
   /** The list of pages makes room for the results. */
@@ -415,18 +421,40 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   };
 
   let before: Drawn | undefined;
+  let stopTells: Stop | undefined;
   const onChanged = () => options.tab.refresh();
+
+  const watchListValues = () => {
+    stopTells?.();
+    stopTells = undefined;
+    const byId = new Map<string, Setting>();
+    for (const modState of latestModules) {
+      for (const s of modState.settings ?? []) byId.set(s.id, s);
+    }
+    const watched = new Map<string, Setting>();
+    for (const page of PAGES) {
+      if (page.tells && byId.has(page.tells)) watched.set(page.tells, byId.get(page.tells)!);
+      else if (page.id === "general" && byId.has("ui.language")) watched.set("ui.language", byId.get("ui.language")!);
+      for (const group of page.groups) {
+        if (group.level !== "advanced") continue;
+        for (const s of byId.values()) {
+          if (s.at === `${page.id}/${group.id}`) watched.set(s.id, s);
+        }
+      }
+    }
+    if (watched.size > 0) stopTells = options.stay.settings([...watched.values()], onChanged);
+  };
 
   const rebuild = () => {
     if (!active) return;
+    watchListValues();
     const { groups, drawn } = buildTab({
       host: options.host,
       stay: options.stay,
       modules: latestModules,
       parts: latestParts,
       language: options.host.language.peek(),
-      hiddenPages: options.hiddenPages,
-      mod: options.mod,
+      mod,
       onChanged,
       before,
     });
@@ -438,16 +466,47 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
     latestModules = next;
     rebuild();
   });
+  let disconnectParts: Stop | undefined;
   const stopParts = options.stay.parts(next => {
-    latestParts = next;
+    disconnectParts?.();
+    const stops: Stop[] = [];
+    let connected = true;
+    disconnectParts = () => {
+      connected = false;
+      for (const stop of stops) stop();
+    };
+    latestParts = next.map(part => {
+      if (!part.data.warnsWhenWaiting) return part;
+      let warning: Name | undefined;
+      const listen = (lines: Lines) => {
+        if (!connected) return;
+        const stop = lines(stay, rows => {
+          const item = rows.find(row => row.kind === "item" && row.waits);
+          const next = item?.kind === "item" ? item.name : undefined;
+          if (warning?.zh === next?.zh && warning?.en === next?.en) return;
+          warning = next;
+          onChanged();
+        });
+        if (stop) stops.push(stop);
+      };
+      if (part.code) listen(part.code);
+      else void part.load().then(listen).catch(error => {
+        if (error instanceof Refusal && error.reason === "off" && (!connected || stay.signal.aborted)) return;
+        host.report(error);
+      });
+      return { ...part, data: { ...part.data, warns: () => !!warning, tells: () => warning ?? { zh: "", en: "" } } };
+    });
     rebuild();
   });
   const stopEnvironment = derived(() => [host.language.value, stay.carrier]).subscribe(rebuild);
 
   return () => {
     active = false;
+    stopTells?.();
+    stopTells = undefined;
     stopEnvironment();
     stopParts();
+    disconnectParts?.();
     stopModules();
   };
 }

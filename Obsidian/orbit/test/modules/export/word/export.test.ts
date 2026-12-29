@@ -871,3 +871,62 @@ test("Should fixes: quotes, locales/paper, CJK punctuation hints, URLs, merged c
     assert.equal(lr.warnings.some((w) => w.code === "unsupported-language-labels"), expectWarn, lang + " warning mismatch");
   }
 });
+
+for (const [system, installed, body, heading, alternate] of [
+  ["Windows", ["SimSun", "Microsoft YaHei"], "SimSun", "Microsoft YaHei", "Songti SC"],
+  ["Linux", ["Noto Serif CJK SC", "Noto Sans CJK SC"], "Noto Serif CJK SC", "Noto Sans CJK SC", "SimSun"],
+  ["phone with only a sans face", ["PingFang SC"], "PingFang SC", "PingFang SC", "Microsoft YaHei"],
+  ["phone without named CJK fonts", [], "SimSun", "Microsoft YaHei", "Songti SC"],
+  ["Android", ["Noto Sans SC"], "Noto Sans SC", "Noto Sans SC", "SimSun"],
+  ["Linux with WenQuanYi", ["WenQuanYi Zen Hei"], "WenQuanYi Zen Hei", "WenQuanYi Zen Hei", "SimSun"],
+  ["Mac", ["Songti SC", "PingFang SC", "SimSun"], "Songti SC", "PingFang SC", "SimSun"],
+] as const) {
+  test(`export.word: Chinese headings, text, tables and numbering on ${system} use one available face per role`, async () => {
+    const doc: StillDocument = {
+      meta: { language: "zh-CN" },
+      blocks: [
+        { is: "heading", level: 1, content: "港口航线" },
+        { is: "paragraph", content: "上海至广州的航线每周一发船。" },
+        { is: "table", head: ["航线", "船期"], align: ["left", "left"], rows: [["上海至广州", "周一"]] },
+      ],
+    };
+    const result = await exportWord(doc, { theme: zhReportTheme, availableFonts: new Set(installed) });
+    const report = validateDocxPackage(result.bytes);
+    assert.equal(report.ok, true, report.errors.join("\n"));
+    const styles = findAll(report.xml.get("word/styles.xml")!, "w:style");
+    for (const [id, expected] of Object.entries({ Normal: body, Heading1: heading, TableHeader: heading, TableCell: body })) {
+      const style = styles.find(node => node.attrs["w:styleId"] === id)!;
+      assert.equal(findAll(style, "w:rFonts")[0]?.attrs["w:eastAsia"], expected, id);
+    }
+    const markers = findAll(report.xml.get("word/numbering.xml")!, "w:rFonts");
+    assert.deepEqual([...new Set(markers.map(n => n.attrs["w:eastAsia"]).filter(Boolean))], [body]);
+    const fonts = findAll(report.xml.get("word/fontTable.xml")!, "w:font");
+    const entry = fonts.find(n => n.attrs["w:name"] === body)!;
+    assert.equal(findAll(entry, "w:altName")[0]?.attrs["w:val"], alternate);
+    assert.equal(findAll(entry, "w:charset")[0]?.attrs["w:val"], "86");
+  });
+}
+
+test("export.word: extending a row after a vertical merge keeps every value and warns only for the overlap", async () => {
+  const result = await exportWord({
+    meta: {},
+    blocks: [{
+      is: "table",
+      head: ["Left", "Right"],
+      align: ["left", "right"],
+      rows: [
+        ["A", { content: "B", rowSpan: 2 }],
+        [{ content: "C", colSpan: 2 }, "D", "E"],
+      ],
+    }],
+  });
+  assert.deepEqual(result.warnings.map(w => [w.code, w.detail]), [["table-cell-overflow", "C"]]);
+  const report = validateDocxPackage(result.bytes);
+  assert.equal(report.ok, true, report.errors.join("\n"));
+  const rows = findAll(report.xml.get("word/document.xml")!, "w:tr");
+  assert.deepEqual(rows.map(row => findAll(row, "w:tc").map(cell => collectText(cell))), [
+    ["Left", "Right", "", ""],
+    ["A", "B", "", ""],
+    ["C", "", "D", "E"],
+  ]);
+});

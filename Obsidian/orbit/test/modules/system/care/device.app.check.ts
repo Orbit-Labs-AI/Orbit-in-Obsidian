@@ -6,7 +6,8 @@ import { Hand, pastFirstPage } from "../../../e2e/hand.ts";
 const note = "# Unchanged\n";
 const session = await openOrbitApp({ name: "system-care", seedFiles: { "Keep.md": note }, deadlineMs: 150_000 });
 const send = (method: string, args?: Record<string, unknown>) => session.host.cdp!.send(method, args);
-const hand = new Hand(send as never, process.argv[2] && join(process.argv[2], "care-"));
+const shots = process.argv[2] ?? process.env.ORBIT_GATE_OUT;
+const hand = new Hand(send as never, shots && join(shots, "care-"));
 const images = () => hand.run(async () => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
   return (await orbit.host.local.list("kernel")).filter((path: string) => path.startsWith("kernel/task.tasks.") && path.endsWith(".json"));
@@ -14,6 +15,7 @@ const images = () => hand.run(async () => {
 try {
   await session.launch({ enableOrbit: true });
   await pastFirstPage(hand);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
   await hand.run(async () => {
     const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
     app.changeTheme("moonstone");
@@ -33,7 +35,7 @@ try {
   const rebuilt = await images();
   assert.notEqual(rebuilt[0], before[0]);
   await hand.run(() => (window as any).app.setting.close());
-  await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 780, deviceScaleFactor: 1, mobile: false });
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
   await hand.run(() => (window as any).app.commands.executeCommandById("orbit:system.clean-device"));
   await hand.until("command rebuilds without a dialog", async old => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;
@@ -45,7 +47,7 @@ try {
   assert.notEqual(after[0], rebuilt[0]);
   assert.equal(await hand.run(() => (window as any).app.vault.adapter.read("Keep.md")), note);
   assert.deepEqual(session.host.consoleErrors.slice(0, 3), []);
-  console.log("system.clean-device-and-rebuild: one press from Maintenance or command at 360 px, new index, unchanged note");
+  console.log("system.clean-device-and-rebuild: one press from Maintenance or command at 390 px, new index, unchanged note");
 } catch (error) {
   await hand.picture("failure");
   console.log(await hand.run(() => ({

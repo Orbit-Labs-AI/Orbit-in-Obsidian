@@ -3,11 +3,13 @@ import { startsWithOrbit } from "./config.ts";
 import { clipboard } from "./services.ts";
 import { buildContract } from "./system-build.ts";
 import { careContract } from "./system-care.ts";
+import { readerContract } from "./system-reader.ts";
 
 const health = "system.health-indicator", log = "system.diagnostics-log", query = "system.diagnostics-query";
 const name = { zh: "诊断与维护", en: "Diagnostics and maintenance" };
 const step = one({
   "store.aside": { zh: "有些记录暂时读不了", en: "Some records could not be read" },
+  "store.newer": { zh: "请在这台设备上更新 Orbit", en: "Update Orbit on this device" },
   "card.fetch": { zh: "获取链接卡片", en: "Fetch a link card" },
   "diagram.render": { zh: "绘制示意图", en: "Draw a diagram" },
   "diagram.folder": { zh: "绘制文件夹地图", en: "Draw a folder map" },
@@ -20,6 +22,8 @@ const step = one({
   "system.rollback": { zh: "恢复旧版本", en: "Restore a working version" },
   "system.guide": { zh: "打开新手指南", en: "Open the guide" },
 }, { zh: "哪一步", en: "Which step" });
+type Source = Of<typeof step> extends `${infer Module}.${string}` ? Module : never;
+const sources = [...new Set(Object.keys(step.options).map(key => key.split(".")[0]!))] as [Source, ...Source[]];
 const level = one({
   error: { zh: "出错", en: "Error" }, warning: { zh: "警告", en: "Warning" },
   refused: { zh: "已拒绝", en: "Refused" }, slow: { zh: "耗时较长", en: "Slow" },
@@ -33,9 +37,9 @@ export type DiagnosticRow = Of<typeof diagnosticRow>;
 export const logLimit = 500;
 export const deviceLog = collection({
   id: "system.device-log", feature: log, name: { zh: "本机日志", en: "Device log" },
-  place: "device", key: { month: text(7) }, most: 3, fields: { rows: list(diagnosticRow, logLimit), through: whole(0, Number.MAX_SAFE_INTEGER) },
+  place: "device", key: { id: text(7) }, most: 1, fields: { rows: list(diagnosticRow, logLimit), through: whole(0, Number.MAX_SAFE_INTEGER) },
 });
-export const recordHealth = service<{ watch(show: (aside: number) => void): Stop }>("system.record-health", {
+export const recordHealth = service<{ readonly version: string; watch(show: (aside: number, newer?: boolean) => void): Stop }>("system.record-health", {
   zh: "当前设备无法检查记录。", en: "This device cannot check the records.",
 }, ["system"]);
 
@@ -44,7 +48,7 @@ export const recent = operation({
   name: { zh: "查看本机日志", en: "Read the device log" },
   what: { zh: "按功能、步骤、类型和时间筛选，最近的记录排在前面。", en: "Filter by module, step, kind and time, newest first." },
   input: shape({
-    module: maybe(one(["card", "diagram", "project", "store", "sync", "system"], { zh: "哪项功能", en: "Reporting module" })),
+    module: maybe(one(sources, { zh: "哪项功能", en: "Reporting module" })),
     step: maybe(step), level: maybe(level), since: maybe(moment({ zh: "从何时起", en: "At or after this time" })),
     limit: maybe(whole(1, logLimit, { zh: "最多返回几条", en: "How many entries to return" })),
   }),
@@ -75,16 +79,18 @@ export const logDialog = dialog({ id: "system.device-report", name: deviceLog.na
 const { operations: { cleanDevice }, gives: [care, rebuild] } = careContract;
 const { operations: { checkBuild, copyUpdate, releaseNotes, restartBuild, updateGuide }, gives: [build, version] } = buildContract;
 
+const [guideView, guideCommand, readerPart] = readerContract.gives;
+
 export const systemModule = contract({
   id: "system", name, what: { zh: "有事需要你处理时，告诉你原因和下一步。", en: "Explains what needs attention and what you can do." },
   collections: [deviceLog], signals: [diagnostic],
-  operations: { checkBuild, cleanDevice, copyReport, copyUpdate, flush, recent, releaseNotes, restartBuild, stats, updateGuide },
+  operations: { checkBuild, cleanDevice, copyReport, copyUpdate, flush, ...readerContract.operations, recent, releaseNotes, restartBuild, stats, updateGuide },
   gives: [
-    build, care, rebuild, logDialog,
+    build, care, rebuild, logDialog, readerPart, guideView,
     give(startsWithOrbit, { id: "system.listen", feature: log, data: null }),
     settingsPart({ id: "system.log", feature: log, name: logDialog.name, icon: logDialog.icon, at: "maintenance/tools" }),
-    problems,
-    settingsPart({ id: "system.state", feature: health, name, icon: "activity" }),
+    guideCommand, problems,
+    settingsPart({ id: "system.state", feature: health, name, icon: "activity", warnsWhenWaiting: true }),
     give(statusItems, { id: "system.status", feature: health, when: { device: "computer" },
       data: { id: "system.status", feature: health, name, icon: "activity", opens: problems } }),
     version,

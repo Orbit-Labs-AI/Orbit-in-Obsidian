@@ -1,0 +1,67 @@
+@layer orbit.parts {
+  .orbit-guide-column {
+    max-inline-size: 68ch;
+    margin-inline: auto;
+    padding-block: 8px 40px;
+  }
+
+  .orbit-guide-markdown {
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-guide-markdown h2 {
+    margin-block: 1.6em 0.5em;
+    font-size: 1.15em;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  .orbit-guide-markdown h2:first-child {
+    margin-block-start: 0.4em;
+  }
+
+  .orbit-guide-markdown p,
+  .orbit-guide-markdown ul,
+  .orbit-guide-markdown ol {
+    margin-block: 0 0.85em;
+  }
+
+  .orbit-guide-markdown a {
+    color: var(--orbit-link);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .orbit-guide-drawing {
+    margin-block: 16px;
+    overflow-x: auto;
+  }
+
+  .orbit-guide-svg {
+    display: block;
+    max-inline-size: 100%;
+    block-size: auto;
+  }
+
+  .orbit-advanced-help {
+    margin-block-start: 8px;
+  }
+
+  .orbit-guide-help {
+    font-size: var(--orbit-side);
+    color: var(--orbit-soft);
+    min-block-size: 28px;
+    padding-inline: 6px;
+  }
+
+  .orbit-guide-help:hover {
+    color: var(--text-normal);
+  }
+
+  @media (hover: none) {
+    .orbit-guide-help {
+      min-block-size: var(--orbit-target, 44px);
+    }
+  }
+}

@@ -1,6 +1,6 @@
 import { canonical, digest, LAST_N, namedAuthor, parents, splitId, type Act, type ActId } from "./act.ts";
 import type { Rec, Stamp } from "../declare.ts";
-import type { AnyCollection, Archive, Difference, Health, Look } from "./record.ts";
+import type { AnyCollection, Archive, Difference, Health, KeyOf, Look } from "./record.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
 import { Log } from "./log.ts";
 import { personal, refers, separate } from "./private.ts";
@@ -10,6 +10,10 @@ import { Table, type DeviceAnswer } from "./table.ts";
 import type { Work } from "../work.ts";
 
 export interface Query<T> { readonly where?: (row: T) => boolean; readonly order?: (a: T, b: T) => number; readonly limit?: number }
+export interface LiveIndex<C extends AnyCollection> {
+  rebuild(rows: Iterable<Rec<C>>): void;
+  apply(rows: readonly Rec<C>[], removed: readonly KeyOf<C>[]): void;
+}
 export type News = (act: Act, past: boolean, local?: boolean) => void;
 type Write = Omit<Act, "v" | "act" | "device" | "n" | "at" | "after" | "solo">;
 interface Image { readonly print: string; readonly file: string; readonly since: string[]; readonly delta?: string }
@@ -30,6 +34,11 @@ export async function memory(host: Host): Promise<Head | undefined> {
   if (head?.v === 1 && typeof head.device === "string" && Array.isArray(head.files) && Array.isArray(head.images)) return head;
 }
 
+export function pendingReceipt(previous?: Act, next?: Act): Act | undefined {
+  if (previous?.via !== "module") return next?.via === "module" ? next : undefined;
+  return next?.via === "module" && (next.hops ?? 0) > (previous.hops ?? 0) ? next : previous;
+}
+
 class Live {
   readonly #query: Query<any>;
   readonly #show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void;
@@ -42,7 +51,12 @@ class Live {
   #reset = false;
   constructor(query: Query<any>, show: (rows: readonly any[], act: Act | undefined, change: Difference<string>) => void) { this.#query = query; this.#show = show; }
 
-  attach(table: Table | undefined, act?: Act): void { this.#table = table; if (table) this.#key = row => table.key(row); if (act) this.#cause = act; this.#reset = true; }
+  attach(table: Table | undefined, act?: Act): void {
+    this.#table = table;
+    if (table) this.#key = row => table.key(row);
+    if (act) this.#cause = pendingReceipt(this.#cause, act) ?? act;
+    this.#reset = true;
+  }
   touch(id: string, act: Act): void { this.#dirty.add(id); this.#cause = act; }
   #key = (row: Rec<any>): string => row.id as string;
   #order = (a: Rec<any>, b: Rec<any>): number => this.#key(a) === this.#key(b) ? 0 : this.#query.order?.(a, b) || Number(a.$.private) - Number(b.$.private) || created(a.$.made, b.$.made) || (this.#key(a) < this.#key(b) ? -1 : 1);
@@ -85,17 +99,28 @@ class Live {
   }
 }
 
+const needsUpdate = (reason: string) => reason.includes("newer");
 const asideLines = (reason: string) => /invalid lines: ([0-9, ]+)/.exec(reason)?.[1]?.split(",").map(Number) ?? [0];
 
+export class Unopened extends Refusal {
+  readonly collection: string;
+  constructor(collection: string) {
+    super("failed", `the records "${collection}" are not open here; name them in "reads"`);
+    this.collection = collection;
+  }
+}
+
 export class Store {
-  readonly #onAside: ((count: number) => void) | undefined;
+  readonly #onAside: ((count: number, newer: boolean) => void) | undefined;
   #aside = 0;
+  #newer = false;
   readonly #host: Host;
   readonly #work: Work;
   readonly #news: News;
   readonly device: string;
   readonly log: Log;
   readonly lookUp: Omit<Look, "by"> = {
+    readPrivate: () => true,
     nameOf: key => this.nameOf(key),
     get: (of, id) => this.table(of).get(id) as any,
     deleted: (of, id) => this.table(of).deleted(id) as any,
@@ -168,6 +193,11 @@ export class Store {
   privateAct(id?: string): boolean { return !!id && this.#order.personal.has(id); }
   privateEvent(act?: Act): boolean { return !!act && (this.privateAct(act.act) || act.do.some(c => this.privateRecord(c.id))); }
   privateRecord(id: string): boolean { return this.#privateIds.has(id) || this.#pendingIds.has(id); }
+  privatePlace(id: string): boolean {
+    if (!this.#privateIds.has(id)) return false;
+    for (const table of this.#tables.values()) if (table.fate(id) === "deleted") return false;
+    return true;
+  }
   visible(by: Act["by"], id: string): boolean { return by.person === this.person || !this.privateRecord(id); }
   #began = false;
   ready = false;
@@ -189,9 +219,10 @@ export class Store {
   readonly #images = new Map<string, Image>();
   readonly #obsolete = new Set<string>();
   readonly #lives = new Map<string, Set<Live>>();
+  readonly #indexes = new Map<string, { table: Table; index: LiveIndex<any>; dirty: Set<string>; publish: (act?: Act) => void }>();
   #more: () => unknown = () => undefined;
 
-  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News, person: string, team: boolean, onAside?: (count: number) => void) {
+  constructor(host: Host, work: Work, device: string, stop: AbortSignal, news: News, person: string, team: boolean, onAside?: (count: number, newer: boolean) => void) {
     this.person = person;
     this.#host = host;
     this.#work = work;
@@ -286,10 +317,15 @@ export class Store {
       this.#began = this.ready = true;
       this.#tell();
       if (this.#onAside) {
-        const count = this.log.reported.reduce((total, [, reason]) => total + asideLines(reason).length, 0);
-        if (count !== this.#aside) {
+        let count = 0, newer = false;
+        for (const [, reason] of this.log.reported) {
+          count += asideLines(reason).length;
+          newer ||= needsUpdate(reason);
+        }
+        if (count !== this.#aside || newer !== this.#newer) {
           this.#aside = count;
-          void this.#work.watch("store.aside", () => this.#onAside?.(count));
+          this.#newer = newer;
+          void this.#work.watch("store.aside", () => this.#onAside?.(count, newer));
         }
       }
       if (first) void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]);
@@ -328,6 +364,17 @@ export class Store {
         if (!table && tail && tail.at(-1) !== act.act) tail.push(act.act);
       }
       if (!twin) this.#incoming.push([act, past]);
+    }
+    for (const [name, { table, index, dirty, publish }] of this.#indexes) {
+      if (!dirty.size) continue;
+      const changed: Rec<any>[] = [], removed: string[] = [];
+      for (const id of dirty) {
+        const row = table.get(id);
+        if (row) changed.push(row);
+        else removed.push(id);
+      }
+      dirty.clear();
+      try { index.apply(changed, removed); publish(line); } catch (error) { this.#work.report(name, error); }
     }
     if (this.ready) this.keep();
   }
@@ -368,7 +415,8 @@ export class Store {
   async #draft(act: Act, name: string, signal?: AbortSignal): Promise<Act> {
     await this.#work.do([IMAGES], "now", async () => {
       const table = this.#tables.get(name)!, of = table.of, next = Table.from(of, table.toText());
-      for (const change of act.do) next.fold(stampOf(act), change);
+      const stamp = act.via === "module" ? { act: act.act, n: act.n, at: act.at, device: act.device } : stampOf(act);
+      for (const change of act.do) next.fold(stamp, change);
       for (const id of next.rows.keys()) if (next.fate(id) === "deleted") next.rows.delete(id);
       if (of.most && next.rows.size > of.most) for (const row of [...next.all()].slice(0, -of.most)) next.rows.delete(next.key(row));
       if (act.req) next.answers.set(act.req, { op: act.op, sum: act.sum!, out: act.out, targets: act.do.map(({ in: of, id }) => ({ in: of, id })) });
@@ -392,7 +440,11 @@ export class Store {
 
   table(of: AnyCollection): Table {
     const table = this.#tables.get(of.id);
-    if (!table) throw new Refusal("failed", `the records "${of.id}" are not open here; name them in "reads"`);
+    if (!table) {
+      const error = new Unopened(of.id);
+      this.#work.report(of.id, error);
+      throw error;
+    }
     return table;
   }
 
@@ -568,10 +620,11 @@ export class Store {
     });
   }
 
-  unload(of: AnyCollection): Promise<void> {
+  /** `isHeld` is asked when the turn comes: whoever holds the records again by then found them open and won't load them. */
+  unload(of: AnyCollection, isHeld = () => false): Promise<void> {
     return this.#work.do([IMAGES], "now", async () => {
       const table = this.#tables.get(of.id), prior = this.#images.get(of.id);
-      if (!table) return;
+      if (!table || isHeld()) return;
       if (of.place !== "device" && !this.#retry.has(of.id) && (!prior || table.dirty.size || prior.since.length)) {
         const file = this.#imageName(of.id);
         this.#images.set(of.id, { print: table.print, file, since: [] });
@@ -586,6 +639,13 @@ export class Store {
     });
   }
 
+  liveIndex<C extends AnyCollection>(of: C, index: LiveIndex<C>, signal: AbortSignal, publish: (act?: Act) => void): void {
+    if (this.#indexes.has(of.id)) throw new Refusal("failed", "the collection already has a live index");
+    const table = this.table(of);
+    index.rebuild(table.all() as Iterable<Rec<C>>);
+    this.#indexes.set(of.id, { table, index, dirty: new Set(), publish });
+    signal.addEventListener("abort", () => this.#indexes.delete(of.id), { once: true });
+  }
   live<C extends AnyCollection>(of: C, query: Query<Rec<C>>, show: (rows: readonly Rec<C>[], act: Act | undefined, change: Difference<string>) => void, signal: AbortSignal): void {
     if (signal.aborted) return;
     const live = new Live(query, show);
@@ -599,10 +659,18 @@ export class Store {
   get watched(): number { return [...this.#lives.values()].reduce((sum, lives) => sum + lives.size, 0); }
 
   #attach(name: string, table: Table | undefined, act?: Act): void {
+    const liveIndex = this.#indexes.get(name);
+    if (liveIndex && table && liveIndex.table !== table) {
+      liveIndex.table = table;
+      liveIndex.dirty.clear();
+      liveIndex.index.rebuild(table.all());
+      liveIndex.publish(act);
+    }
     for (const live of this.#lives.get(name) ?? []) { live.attach(table, act); this.#show(name, live); }
   }
   refresh(only?: string): void { for (const name of only ? [only] : this.#lives.keys()) this.#attach(name, this.#tables.get(name)); }
   #touch(name: string, id: string, act: Act): void {
+    this.#indexes.get(name)?.dirty.add(id);
     for (const live of this.#lives.get(name) ?? []) { live.touch(id, act); this.#show(name, live); }
   }
   #show(name: string, live: Live): void {
@@ -702,7 +770,7 @@ export class Store {
   async health(): Promise<Health> {
     const { unread, missing, unwritten } = await this.check();
     const aside: Health["aside"] = unread.flatMap(([path, reason]) => {
-      const why = reason.startsWith("not-allowed:") ? "not-allowed" : reason.includes("newer") ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
+      const why = reason.startsWith("not-allowed:") ? "not-allowed" : needsUpdate(reason) ? "newer" : reason.includes("unrecognised") ? "not-ours" : reason.includes("cut") ? "altered" : "malformed";
       const mine = path.startsWith("private/");
       const says = mine ? { en: "A private file needs attention on this device.", zh: "这台设备上有私密文件需要检查。" } : { en: reason, zh: "记录无法读取，已单独保留。" };
       return asideLines(reason).map(line => ({ path: mine ? "private/log/" : path, ...(line && { line }), why, says }));
