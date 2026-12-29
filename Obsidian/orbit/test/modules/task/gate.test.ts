@@ -4,7 +4,7 @@ import { cancelTask, createTask, deleteTask, finishTask, submitTask, taskModule,
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { contract, implement, operation, resolveConflict, undo, writes } from "../../../src/kernel/index.ts";
-import { Device, module, only, two } from "./fixture.ts";
+import { Device, detail, editor, module, only, two } from "./fixture.ts";
 
 for (const [label, op] of [["finish", finishTask], ["delete", deleteTask]] as const) {
   test(`#1994: even without a prior submission, ${label} needs expect`, async () => {
@@ -91,7 +91,7 @@ for (const [id, from, to] of [
     legacy(tx: any, { tasks: ids }: any) { tx.change(tasks, ids[0], { status: to }); return { tasks: ids }; },
   } })) }) };
   const world = new World(41), hub = new Hub(world);
-  const a = new Device(world, [module], "gh-alice"), b = new Device(world, [old], "gh-bob");
+  const a = new Device(world, [module, detail, editor], "gh-alice"), b = new Device(world, [old], "gh-bob");
   const meet = async () => { for (let n = 0; n < 2; n++) for (const device of [a, b]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
   for (const device of [a, b]) { await device.open(); await world.finish(device.orbit.part("task").start()); }
   const key = (await world.finish(a.orbit.me.call(module.of.operations.createTask, { title: "Old and new" }))).out.tasks[0]!;

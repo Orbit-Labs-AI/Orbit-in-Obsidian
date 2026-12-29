@@ -1,12 +1,6 @@
 import { manageProcesses, stoppedProcess } from "../../../src/platform/services/processes.ts";
-import type {
-  ProcessCommand,
-  ProcessHandle,
-  ProcessOpenCommand,
-  ProcessResult,
-  Processes,
-  ProcessesController,
-} from "../../../src/platform/services/index.ts";
+import { type ProcessesController } from "../../../src/platform/services/index.ts";
+import type { ProcessCommand, ProcessHandle, ProcessOpenCommand, ProcessResult, Processes } from "../../../src/contracts/services.ts";
 
 export type FakeProcessRunHandler = (command: ProcessCommand, signal: AbortSignal) => Promise<ProcessResult>;
 export type FakeProcessOpenHandler = (command: ProcessOpenCommand, signal: AbortSignal) => ProcessHandle;
