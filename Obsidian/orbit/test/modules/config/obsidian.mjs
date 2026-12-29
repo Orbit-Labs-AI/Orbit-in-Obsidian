@@ -10,14 +10,11 @@ import { Screen } from "../../ui/kit/screen.ts";
 import { serve, styles } from "../../ui/kit/serve.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const REGISTER_PATH = resolve(HERE, "../../../scripts/settings/register.jsonl");
+import { allSettings } from "../../../scripts/settings/all.ts";
 const THEMES_PATH = resolve(HERE, "../../ui/host/themes.json");
 const SHOTS_DIR = process.env.ORBIT_CONFIG_SHOTS_DIR ?? "";
 
-const RAW_ROWS = (await readFile(REGISTER_PATH, "utf8"))
-  .trim()
-  .split(/\r?\n/)
-  .map(line => JSON.parse(line));
+const RAW_ROWS = allSettings();
 const THEMES = JSON.parse(await readFile(THEMES_PATH, "utf8"));
 
 const ID = "orbit-config-e2e";

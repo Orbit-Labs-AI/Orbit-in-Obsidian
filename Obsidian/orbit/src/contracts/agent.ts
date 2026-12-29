@@ -615,7 +615,7 @@ export const creditActivity = operation({
   agent: "may",
   name: { zh: "识别 Agent 参与的修改", en: "Identify assisted changes" },
   what: {
-    zh: "根据请求记录、Assisted-by 标记或 Agent 笔记路径，判断一次修改属于本人、Agent 还是外部程序，并标明代表的人与模型。",
+    zh: "根据请求记录、协作署名标记或 Agent 笔记路径，判断一次修改属于本人、Agent 还是外部程序，并标明代表的人与模型。",
     en: "Classifies a change as human, agent-assisted or outside Orbit from request records, Assisted-by trailers or agent page paths, naming the person and model.",
   },
   input: shape({

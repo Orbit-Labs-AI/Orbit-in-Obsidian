@@ -1,5 +1,5 @@
 import type { LineWord, Press, SettingsStay } from "../../contracts/config.ts";
-import { component, h, s, SettingIntro, Segmented, state, WindowSample, type WindowColors, type Words } from "../../ui/index.ts";
+import { component, h, s, Segmented, state, WindowSample, type WindowColors } from "../../ui/index.ts";
 import { toWords } from "./sentence.ts";
 
 export type Choice = Extract<LineWord, { readonly choose: readonly unknown[] }>;
@@ -9,8 +9,6 @@ export type Offers = Map<string, Press>;
 /** The choice of a line whose every option can be shown. */
 export const picturedIn = (places: Readonly<Record<string, LineWord>>): Choice | undefined =>
   Object.values(places).find((word): word is Choice => "choose" in word && word.choose.every(({ sample }) => sample !== undefined));
-
-const fill = ([zh, en]: Words, [name, english]: Words): Words => [zh.replace("{name}", name), en.replace("{name}", english)];
 
 export const PicturedChoice = component({
   id: "config-pictured-choice",
@@ -23,10 +21,7 @@ export const PicturedChoice = component({
     /** Answers whether it was done. */
     choose: s.own<(act: Press) => Promise<boolean>>(),
   },
-  words: {
-    here: ["按一下，窗口就换上。以后可以在设置里改。", "Press one to put it on the window. You can change it in the settings later."],
-    offered: ["按“开始使用”会换上“{name}”。也可以先按一下看看，以后还能在设置里改。", "Start puts on “{name}”. You can press either to see it first, and change it in the settings later."],
-  },
+  words: {},
   role: "group",
   keys: [],
   states: { rest: ["窗口现在的外观选中", "What the window wears is marked"], offered: ["事先选中另一种", "The other one is marked beforehand"] },
@@ -51,17 +46,13 @@ export const PicturedChoice = component({
   };
   return ({ word }) => {
     if (now !== word.now) { now = word.now; marked.value = now; offers.delete(id); }
-    const asked = marked.value !== word.now && offers.has(id) ? word.choose.find(one => one.id === marked.value) : undefined;
-    return [
-      h(Segmented, {
-        key: "choice", label: toWords(word.name), along: "pictures", value: marked,
-        options: word.choose.map(({ id, caption, sample }) => {
-          const colors = typeof sample === "object" ? sample : sample === "now" ? undefined : before.value[id];
-          return { id, label: toWords(caption), picture: h(WindowSample, colors ? { colors } : {}) };
-        }),
-        onPick: to => { void pick(to); },
+    return h(Segmented, {
+      label: toWords(word.name), along: "pictures", value: marked,
+      options: word.choose.map(({ id, caption, sample }) => {
+        const colors = typeof sample === "object" ? sample : sample === "now" ? undefined : before.value[id];
+        return { id, label: toWords(caption), picture: h(WindowSample, colors ? { colors } : {}) };
       }),
-      h(SettingIntro, { key: "hint", text: asked ? fill(ui.words("offered"), toWords(asked.words)) : ui.words("here") }),
-    ];
+      onPick: to => { void pick(to); },
+    });
   };
 });

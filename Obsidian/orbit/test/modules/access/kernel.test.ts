@@ -61,7 +61,7 @@ async function library(may: MayChange<typeof books, typeof catalogs>, { copies =
         tx.change(books, "book:0", { title, authors: { remove: ["B"], add: ["C"], order: ["C", "A"] }, names: { a: null, b: "B" }, votes: "yes" });
       },
       remove(tx) { tx.delete(books, "book:0"); },
-      mixed(tx) { tx.change(books, "book:0", { title: "Other" }); tx.restore(books, "book:0"); },
+      mixed(tx) { tx.restore(books, "book:0", "title", "Other"); tx.restore(books, "book:0"); },
     },
   }));
   const shelf: Module = { of, load: async () => { await loading?.(); return { default: implementation }; } };
@@ -121,8 +121,7 @@ for (const [kind, copies, rule] of [
 test("a preview cannot hide another field behind a restoration", async () => {
   const { call, seen } = await library(change => change.is === "change" ? no : yes);
   await call(create, { count: 1 });
-  const gone = await call(remove, {}, seen());
-  await call(undo, { act: gone.act! }, seen());
+  await call(remove, {}, seen());
   await assert.rejects(call(mixed, {}, { dry: true, ...seen() }), { code: "invalid" });
 });
 

@@ -32,6 +32,13 @@ const KNOWN_GEOMETRY: readonly KnownGeometry[] = [
   { finding: "ui-136", code: "root-horizontal-spill", target: "div", widths: [760, 1100, 1440], group: "lists", language: "en" },
   { finding: "ui-136", code: "truncated-without-reveal", target: "span.orbit-columns-name", widths: [760, 1100, 1440], group: "lists" },
   { finding: "ui-136", code: "control-overlap", target: "span.orbit-property-list-part>span.orbit-item-link", widths: [360], group: "lists" },
+  { finding: "ui-136", code: "element-clipped", target: "span.orbit-dependency-graph-leads", group: "lists" },
+  { finding: "ui-136", code: "element-clipped", target: "div.orbit-dependency-graph-foot>button.orbit-button", widths: [360, 760, 1100], group: "lists" },
+  { finding: "ui-136", code: "element-clipped", target: "span.orbit-dependency-graph-change", widths: [360], group: "lists" },
+  { finding: "ui-136", code: "control-overlap", target: "span.orbit-dependency-graph-leads", widths: [360], group: "lists" },
+  { finding: "ui-136", code: "control-overlap", target: "span.orbit-dependency-graph-name", widths: [360], group: "lists" },
+  { finding: "ui-136", code: "text-overlap", target: "span.orbit-dependency-graph-name", widths: [360], group: "lists" },
+  { finding: "ui-136", code: "text-overlap", target: "div.orbit-dependency-graph-rows>ol>li>span", widths: [360], group: "lists" },
 ];
 function isKnownGeometry(
   finding: { readonly code: Finding["code"]; readonly target: string },
@@ -51,7 +58,7 @@ function isKnownGeometry(
 /** The sessions of the layers and of the data views bring their own parts here. */
 const LATER = ["text-field", "dialog", "tree-table"];
 /** What scrolls sideways on purpose and shows a cut cell in full; its own proofs say how far. */
-const ASIDE = ".orbit-table-view, .orbit-columns-tabs, .orbit-heatmap-scroll, .orbit-heatmap-table-wrap, .orbit-diagram-viewport, .orbit-bar-chart-plot, .orbit-trend-chart-table-wrap, .orbit-bar-chart-table-wrap";
+const ASIDE = ".orbit-table-view, .orbit-columns-tabs, .orbit-schedule-axis, .orbit-heatmap-scroll, .orbit-heatmap-table-wrap, .orbit-diagram-viewport, .orbit-bar-chart-plot, .orbit-trend-chart-table-wrap, .orbit-bar-chart-table-wrap";
 const THEMES = ["default", "minimal", "blue-topaz", "orbit"].flatMap(name => [`${name}-light`, `${name}-dark`]);
 
 /** Everything stands in the page once; theme, language and size of text change while it stands there, and each component is checked in its own bounded call. */

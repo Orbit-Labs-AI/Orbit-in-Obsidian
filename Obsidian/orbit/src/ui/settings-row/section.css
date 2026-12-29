@@ -1,0 +1,51 @@
+@layer orbit.parts {
+  .orbit-setting-section + .orbit-setting-section {
+    margin-block-start: 24px;
+  }
+
+  .orbit-setting-section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .orbit-setting-section-title {
+    margin: 0;
+    font-size: var(--orbit-text);
+    font-weight: 600;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-setting-section-scope,
+  .orbit-setting-section-says {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small, var(--orbit-side));
+    line-height: 1.52;
+  }
+
+  .orbit-setting-section-scope {
+    flex: none;
+  }
+
+  .orbit-setting-section-says {
+    max-inline-size: 46em;
+    margin-block-start: 4px;
+    overflow-wrap: anywhere;
+  }
+
+  @supports (text-wrap: pretty) {
+    .orbit-setting-section-says {
+      text-wrap: pretty;
+    }
+  }
+
+  .orbit-setting-section-rows {
+    margin-block-start: 8px;
+  }
+
+  .orbit-setting-section-rows > * + * {
+    border-block-start: 1px solid var(--orbit-line);
+  }
+}

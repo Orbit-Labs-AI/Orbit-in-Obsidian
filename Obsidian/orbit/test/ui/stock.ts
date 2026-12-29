@@ -48,6 +48,8 @@ import { FilterChip } from "../../src/ui/parts/filter-chip/filter-chip.ts";
 import { examples as footLine } from "./parts/foot-line/examples.ts";
 import { FootLine } from "../../src/ui/parts/foot-line/foot-line.ts";
 import { examples as interactiveBlock } from "./parts/interactive-block/examples.ts";
+import { examples as iconRow } from "./parts/icon-row/examples.ts";
+import { IconRow } from "../../src/ui/parts/icon-row/icon-row.ts";
 import { InteractiveBlock } from "../../src/ui/parts/interactive-block/interactive-block.ts";
 import { examples as itemLink } from "./parts/item-link/examples.ts";
 import { ItemLink } from "../../src/ui/parts/item-link/item-link.ts";
@@ -93,6 +95,8 @@ import { examples as windowSample } from "./parts/window-sample/examples.ts";
 import { WindowSample } from "../../src/ui/parts/window-sample/window-sample.ts";
 import { examples as sentencePattern } from "./parts/sentence-pattern/examples.ts";
 import { SentencePattern } from "../../src/ui/parts/sentence-pattern/sentence-pattern.ts";
+import { examples as priorityMark } from "./parts/priority-mark/examples.ts";
+import { PriorityMark } from "../../src/ui/parts/priority-mark/priority-mark.ts";
 import { examples as stateMark } from "./parts/state-mark/examples.ts";
 import { StateMark } from "../../src/ui/parts/state-mark/state-mark.ts";
 import { examples as stepRows } from "./parts/step-rows/examples.ts";
@@ -136,6 +140,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "words", declaration: ItemLink.declaration, examples: itemLink },
   { group: "words", declaration: Path.declaration, examples: path },
   { group: "words", declaration: StateMark.declaration, examples: stateMark },
+  { group: "words", declaration: PriorityMark.declaration, examples: priorityMark },
   { group: "words", declaration: PersonMark.declaration, examples: personMark },
   { group: "words", declaration: Time.declaration, examples: time },
   { group: "words", declaration: Chip.declaration, examples: chip },
@@ -143,6 +148,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "words", declaration: KeyHint.declaration, examples: keyHint },
   { group: "actions", declaration: UnfoldingAction.declaration, examples: unfoldingAction },
   { group: "actions", declaration: Toolbar.declaration, examples: toolbar },
+  { group: "actions", declaration: IconRow.declaration, examples: iconRow },
   { group: "actions", declaration: Button.declaration, examples: button },
   { group: "actions", declaration: ActionRow.declaration, examples: actionRow },
   { group: "actions", declaration: Segmented.declaration, examples: segmented },

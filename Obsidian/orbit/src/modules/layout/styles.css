@@ -6,8 +6,4 @@
   .orbit-status-item-icon { display: inline-flex; align-items: center; }
   .orbit-status-item-icon svg { inline-size: 13px; block-size: 13px; }
   .orbit-root > .orbit-window-sketch { margin-block: 14px 18px; }
-  .orbit-text-width { gap: 6px; }
-  .orbit-text-width-slider { inline-size: 88px; margin: 0; }
-  .orbit-text-width-badge { min-inline-size: 7ch; padding: 0 3px; border-radius: var(--radius-s); }
-  .orbit-text-width[data-dragging] .orbit-text-width-badge { color: var(--orbit-here); }
 }

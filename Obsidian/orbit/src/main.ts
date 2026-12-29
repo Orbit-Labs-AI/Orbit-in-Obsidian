@@ -384,6 +384,7 @@ export default class OrbitPlugin extends Plugin {
     if (sleeping || life.signal.aborted || this.#closing) return;
     const active = owner = this.addChild(new Registrations(this.app, this.manifest));
     active.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
+    let reload: (() => Promise<void> | undefined) | undefined;
     const loaded = Promise.all([
       import("./platform/host/start.ts"),
       typeof ORBIT_USAGE !== "undefined" && ORBIT_USAGE
@@ -404,7 +405,7 @@ export default class OrbitPlugin extends Plugin {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
       active.register(trackNoteCommands(this.app));
-      const shell = this.shell = active.addChild(new Shell(active, modules, language));
+      const shell = this.shell = active.addChild(new Shell(active, modules, language, () => reload?.()));
       const withTypes: Plugin & { registerPropertyType?(name: string, kind: string): void } = active;
       const services = await createHostServices({
         app: this.app, language: current,
@@ -469,7 +470,7 @@ export default class OrbitPlugin extends Plugin {
         const person = this.#home?.orbit.me;
         return person ? { me: person.me, team: person.workspace.kind === "team" } : undefined;
       });
-      return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(release, { version: this.manifest.version }), offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), offer(guideHost, createGuideHost(this.app, document)), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: allModules, setup: { ...setup, services: [boot.entry, ...legacy, offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(release, { version: this.manifest.version }), offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, { ...layout, statusBar: shell.statusBar }), offer(guideHost, createGuideHost(this.app, document)), this.#exports(active, () => readLocale(choice)), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams, layout };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
     const finishPendingRestart = () => {
@@ -506,7 +507,7 @@ export default class OrbitPlugin extends Plugin {
         const currentWindow = start(this.app, modules, { ...setup, services: [...setup.services ?? [], shell.serviceFor()] }, tell, {
           language: current, version: this.manifest.version, pages,
           device: services.surroundings.service, clock: services.clock,
-          sync: services.obsidianSync,
+          sync: services.obsidianSync, backupHistory: services.noteVersions.backupHistory,
           restart,
           onPictures: pictures => { if (!this.#closing && this.ready === opening) shell.setPictures(pictures); },
           leave: async () => {
@@ -529,6 +530,7 @@ export default class OrbitPlugin extends Plugin {
         });
         this.#window = currentWindow;
         const running = this.#home = await currentWindow.ready;
+        await editor.ready;
         if (this.#closing || this.ready !== opening) return;
         const { me } = running.orbit;
         const follow = () => { choice = me.setting(uiLanguage); refresh(); };
@@ -543,7 +545,7 @@ export default class OrbitPlugin extends Plugin {
         if (this.#closing || this.ready !== opening) return;
         const { recovered, kept } = await pages.recover();
         if (!this.#closing && this.ready === opening) {
-          shell.attach(running.orbit);
+          shell.attach(running.orbit, runtime.layout);
           if (recovered.length) shell.sayNote(recovered[0]!, recovered.length === 1
             ? ["已恢复笔记。", "Note recovered."]
             : [`已恢复 ${recovered.length} 篇笔记。`, `Recovered ${recovered.length} notes.`]);
@@ -611,6 +613,7 @@ export default class OrbitPlugin extends Plugin {
         if (!this.#closing && this.ready === opening && this.running?.orbit) boot.attached(this.running.orbit);
       }).catch(() => tell(updateProblem));
     };
+    reload = () => { restart(); return this.ready; };
     restart();
     await this.ready;
   }
