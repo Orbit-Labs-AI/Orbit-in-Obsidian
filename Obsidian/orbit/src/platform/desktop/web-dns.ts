@@ -1,5 +1,4 @@
 import { read, untilStopped, type DesktopWeb, type Hop, type Proof } from "../net/channel.ts";
-import { Refusal } from "../../kernel/index.ts";
 import { blocked, range } from "../net/policy.ts";
 
 const resolvers = [
@@ -53,19 +52,19 @@ export async function verifyAddress(
 ): Promise<Proof> {
   for (const resolver of resolvers) {
     signal.throwIfAborted();
-    const limit = timeout(2500);
     const destinations: Array<string | undefined> = via ? [undefined, resolver.number] : [resolver.number];
     for (const destination of destinations) {
-      if (limit.aborted) break;
+      const limit = timeout(via ? 1250 : 2500);
       const verified: string[] = [];
+      let complete = true;
       for (const family of [1, 28]) {
         signal.throwIfAborted();
-        if (limit.aborted) break;
+        if (limit.aborted) { complete = false; break; }
         const query = question(host, family);
         const url = new URL("https://" + resolver.name + "/dns-query?dns=" + query.toString("base64url"));
         const end = new AbortController();
         const scope = AbortSignal.any([signal, limit, end.signal]);
-        let list: string[] | undefined;
+        let data: Buffer | undefined;
         try {
           scope.throwIfAborted();
           const response = await untilStopped(send({
@@ -73,19 +72,23 @@ export async function verifyAddress(
             ...(destination === undefined ? { name: resolver.name } : { address: destination }),
             proxy: via, signal: scope, headers: { Accept: "application/dns-message" },
           }), scope);
-          if (response.status === 200) {
-            const data = Buffer.from(await untilStopped(read(response, 65535), scope));
-            list = answers(query, data);
-          }
-        } catch (error) {
+          if (response.status === 200) data = Buffer.from(await untilStopped(read(response, 65535), scope));
+        } catch {
           if (signal.aborted) throw signal.reason;
-          if (error instanceof Refusal && error.code === "blocked-address") throw error;
         } finally { end.abort(); }
-        if (list === undefined) break;
+        if (data === undefined) { complete = false; break; }
+        let list: string[];
+        try {
+          list = answers(query, data);
+        } catch (error) {
+          if (error instanceof Unavailable) { complete = false; break; }
+          throw error;
+        }
         if (list.some(ip => range(ip) !== "public")) throw blocked();
         verified.push(...list);
       }
       if (verified.length) return { kind: "public", addresses: verified };
+      if (complete) throw blocked();
     }
   }
   return { kind: "unreachable" };

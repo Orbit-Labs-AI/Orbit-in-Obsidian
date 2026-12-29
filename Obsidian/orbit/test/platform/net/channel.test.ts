@@ -82,6 +82,7 @@ test("a trusted resolver proves every address public, while the system's fake ad
     assert.equal(sent[0]?.address, fake);
     assert.equal(sent[0]?.allowSynthetic, true);
     assert.equal(sent[0]?.proxy, undefined);
+    assert.deepEqual(sent[0]?.checkAddresses, [ip]);
   }
   for (const verified of [[], [fake0], ["127.0.0.1"], [ip, "::1"], ["not-an-ip"]]) {
     let sends = 0;
@@ -117,7 +118,8 @@ test("behind a proxy the site goes by name, and an unreachable resolver blocks n
       const reply = await get();
       assert.equal(reply.route?.[0], proof.kind === "public" ? label + "-verified" : label);
       assert.equal(sent[0]?.name, "public.example");
-      assert.equal(sent[0]?.address, ip);
+      assert.equal(sent[0]?.address, undefined);
+      assert.deepEqual(sent[0]?.checkAddresses, [ip]);
       assert.equal(sent[0]?.proxy?.host, host);
       assert.equal(sent[0]?.allowSynthetic, undefined);
     }
@@ -149,6 +151,7 @@ test("the proxy receives the host's name; local DNS failure does not block it", 
   assert.deepEqual((await get()).route, ["http"]);
   assert.equal(sent[0]?.name, "public.example");
   assert.equal(sent[0]?.address, undefined);
+  assert.deepEqual(sent[0]?.checkAddresses, []);
   assert.equal(local, 1);
   const tun = fixture({ ...desktop, lookup: async () => ["198.18.10.10", "2001:2::5"] });
   assert.deepEqual((await tun.get()).route, ["verified"]);
@@ -260,6 +263,22 @@ test("phone cancellation suppresses late results without lending a live request'
   pending.resolve({ status: 200, headers: {}, arrayBuffer: new ArrayBuffer(2) });
   assert.equal((await next).body.length, 2);
   assert.equal(calls, 2);
+});
+
+test("a stalled local lookup behind a proxy yields to the proxy after 500 ms", { tags: ["host.safe-fetch"] }, async () => {
+  let verifies = 0, sends = 0;
+  const { world, get } = fixture({ ...desktop, proxy: async () => "PROXY corp-proxy.example:8080",
+    lookup: async () => new Promise<never>(() => {}),
+    verify: async () => { verifies++; return { kind: "unreachable" }; },
+    send: async () => { sends++; return answer(); },
+  });
+  const started = world.now;
+  const reply = await world.finish(get());
+  assert.deepEqual(reply.route, ["http"]);
+  assert.equal(world.now - started, 500);
+  assert.equal(verifies, 1);
+  assert.equal(sends, 1);
+  assert.equal(world.waiting, 0);
 });
 
 test("turning off access while DNS is pending stops the connection", { tags: ["host.safe-fetch"] }, async () => {

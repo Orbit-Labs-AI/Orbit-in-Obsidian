@@ -11,6 +11,7 @@ export interface Hop {
   readonly address?: string;
   readonly name?: string;
   readonly allowSynthetic?: boolean;
+  readonly checkAddresses?: readonly string[];
   readonly proxy: ReturnType<typeof proxyOf>;
   readonly headers: Record<string, string>;
   readonly signal: AbortSignal;
@@ -68,7 +69,19 @@ function pick(addresses: readonly string[]): string | undefined {
   return addresses.find(ip => !ip.includes(":")) ?? addresses[0];
 }
 
-async function desktopHop(ports: DesktopWeb, to: ReturnType<typeof target>, route: WebRoute[], signal: AbortSignal, online: () => boolean): Promise<Reply> {
+async function lookupAddresses(ports: DesktopWeb, host: string, signal: AbortSignal, later: Later, window?: number): Promise<string[]> {
+  const end = new AbortController();
+  const stop = window === undefined ? () => {} : later(window, () => end.abort());
+  const scope = window === undefined ? signal : AbortSignal.any([signal, end.signal]);
+  try {
+    return await untilStopped(Promise.resolve().then(() => ports.lookup(host, scope)), scope);
+  } catch {
+    if (signal.aborted) throw signal.reason;
+    return [];
+  } finally { stop(); }
+}
+
+async function desktopHop(ports: DesktopWeb, to: ReturnType<typeof target>, route: WebRoute[], signal: AbortSignal, online: () => boolean, later: Later): Promise<Reply> {
   const { host, literal, url } = to;
   const check = () => {
     signal.throwIfAborted();
@@ -78,8 +91,7 @@ async function desktopHop(ports: DesktopWeb, to: ReturnType<typeof target>, rout
   check();
   let system: string[] = [];
   if (!literal) {
-    try { system = await ports.lookup(host, signal); }
-    catch { signal.throwIfAborted(); if (!online()) throw offline(); }
+    system = await lookupAddresses(ports, host, signal, later, proxy ? 500 : undefined);
     check();
     if (system.some(ip => range(ip) === "reserved")) throw blocked();
   }
@@ -89,6 +101,7 @@ async function desktopHop(ports: DesktopWeb, to: ReturnType<typeof target>, rout
   const verified = proof.kind === "public" ? proof.addresses : [];
   const publicSystem = system.filter(ip => range(ip) === "public");
   const synthetic = system.filter(ip => range(ip) === "synthetic");
+  const checkAddresses = [...new Set([...publicSystem, ...verified])];
   const headers = { "User-Agent": "Orbit/1.0", "Accept-Encoding": "gzip, deflate, br" };
   if (literal) {
     route.push(proxy ? proxy.kind : "direct");
@@ -96,17 +109,16 @@ async function desktopHop(ports: DesktopWeb, to: ReturnType<typeof target>, rout
   }
   if (proxy) {
     route.push(verified.length ? `${proxy.kind}-verified` : proxy.kind);
-    const guard = pick(publicSystem) ?? pick(verified);
-    return ports.send({ url, name: host, ...(guard ? { address: guard } : {}), proxy, headers, signal });
+    return ports.send({ url, name: host, proxy, checkAddresses, headers, signal });
   }
   if (synthetic.length) {
     route.push(verified.length ? "verified" : "direct");
-    return ports.send({ url, address: pick(synthetic)!, allowSynthetic: true, proxy: undefined, headers, signal });
+    return ports.send({ url, address: pick(synthetic)!, allowSynthetic: true, checkAddresses, proxy: undefined, headers, signal });
   }
   const address = pick(verified) ?? pick(publicSystem);
   if (!address) throw blocked();
   route.push(verified.length ? "verified" : "direct");
-  return ports.send({ url, address, proxy: undefined, headers, signal });
+  return ports.send({ url, address, checkAddresses, proxy: undefined, headers, signal });
 }
 
 async function phoneHop(ports: PhoneWeb, url: URL, route: WebRoute[], most: number, head: boolean): Promise<Reply> {
@@ -185,7 +197,7 @@ export function createWeb(options: {
           try {
             scope.throwIfAborted();
             if (!online()) throw offline();
-            pending = phone ? phoneHop(ports, to.url, route, most, kind === "head") : desktopHop(ports, to, route, scope, online);
+            pending = phone ? phoneHop(ports, to.url, route, most, kind === "head") : desktopHop(ports, to, route, scope, online, later);
             const reply = await untilStopped(pending, scope);
             connected();
             scope.throwIfAborted();

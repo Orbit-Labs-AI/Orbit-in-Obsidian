@@ -539,3 +539,96 @@ test("a cut-off or malformed DoH answer refuses cleanly, while TC is accepted", 
     return { status: 200, headers: {}, out: (async function* () { yield query; })() };
   }), { code: "blocked-address" });
 });
+
+test("every resolved public address is checked against local device subnets on TUN and proxy hops", { tags: ["host.safe-fetch"] }, async t => {
+  t.mock.method(os, "networkInterfaces", () => ({
+    utun3: [{ address: "198.18.0.1", family: "IPv4", cidr: "198.18.0.1/15" }],
+    wifi: [
+      { address: "2408:8207:1234:5678::123", family: "IPv6", cidr: "2408:8207:1234:5678::123/64" },
+      { address: "93.184.215.130", family: "IPv4", cidr: "93.184.215.130/25" },
+    ],
+  }));
+  let dials = 0;
+  const send = socketTransport({ dial() { dials++; throw new Error("unexpected dial"); } });
+  const cases = [
+    { proxy: "DIRECT", lookup: ["198.18.0.5"], verify: ["2408:8207:1234:5678::1"] },
+    { proxy: "PROXY 127.0.0.1:7890", lookup: ["93.184.216.34", "2408:8207:1234:5678::1"], verify: ["93.184.216.34", "2408:8207:1234:5678::1"] },
+    { proxy: "PROXY 127.0.0.1:7890", lookup: ["93.184.216.34"], verify: ["93.184.215.253"] },
+  ];
+  for (const item of cases) {
+    const source = createWeb({ signal: life.signal, later, online: () => true, ports: {
+      proxy: async () => item.proxy, lookup: async () => item.lookup, send,
+      verify: async () => ({ kind: "public", addresses: item.verify }),
+    } });
+    await assert.rejects(source.fetch(request, life.signal), { code: "blocked-address" });
+  }
+  assert.equal(dials, 0);
+});
+
+test("socketTransport refuses unvalidated names, non-443 ports and proxy synthetic permission", { tags: ["host.safe-fetch"] }, async () => {
+  let dials = 0;
+  const send = socketTransport({ dial() { dials++; throw new Error("unexpected dial"); } });
+  const proxy = { kind: "http" as const, host: "127.0.0.1", port: 7890 };
+  const bad: Hop[] = [
+    { url: new URL(url), name: "198.18.0.5", proxy, headers: {}, signal: life.signal },
+    { url: new URL(url), name: "127.0.0.1", proxy, headers: {}, signal: life.signal },
+    { url: new URL(url), name: "localhost", proxy, headers: {}, signal: life.signal },
+    { url: new URL(url), name: "printer.local", proxy, headers: {}, signal: life.signal },
+    { url: new URL(url), name: "public.example\r\nX: y", proxy, headers: {}, signal: life.signal },
+    { url: new URL(url), name: "public.example", address: ip, proxy, headers: {}, signal: life.signal },
+    { url: new URL(url), name: "public.example", proxy: undefined, headers: {}, signal: life.signal },
+    { url: new URL("https://public.example:8443/"), address: ip, proxy: undefined, headers: {}, signal: life.signal },
+    { url: new URL(url), address: "198.18.0.5", allowSynthetic: true, proxy, headers: {}, signal: life.signal },
+  ];
+  for (const hop of bad) await assert.rejects(send(hop), { code: "blocked-address" });
+  assert.equal(dials, 0);
+});
+
+test("a reachable resolver with no public address refuses instead of becoming unreachable", { tags: ["host.safe-fetch"] }, async () => {
+  const queryOf = (hop: Hop) => Buffer.from(hop.url.searchParams.get("dns")!, "base64url");
+  for (const kind of ["nodata", "cname"]) {
+    const send = async (hop: Hop) => {
+      const query = queryOf(hop);
+      let packet = resolverReply(query, []);
+      if (kind === "cname") {
+        packet.writeUInt16BE(1, 6);
+        packet = Buffer.concat([packet, Buffer.from([192, 12, 0, 5, 0, 1, 0, 0, 0, 1, 0, 2, 192, 12])]);
+      }
+      return { status: 200, headers: {}, out: (async function* () { yield packet; })() };
+    };
+    await assert.rejects(verifyAddress("intranet.corp.example", life.signal, send), { code: "blocked-address" });
+  }
+  const partial = await verifyAddress("intranet.corp.example", life.signal, async hop => {
+    const query = queryOf(hop);
+    if (query.readUInt16BE(query.length - 4) === 1) {
+      return { status: 200, headers: {}, out: (async function* () { yield resolverReply(query, []); })() };
+    }
+    throw new Error("v6 unavailable");
+  });
+  assert.deepEqual(partial, { kind: "unreachable" });
+});
+
+test("behind a proxy a stalled resolver name still tries the numeric resolver and refuses its private answer", { tags: ["host.safe-fetch"] }, async () => {
+  const world = new World(), asked: string[] = [], deadlines: number[] = [];
+  const proxy = { kind: "http" as const, host: "127.0.0.1", port: 7890 };
+  const pending = verifyAddress("private.example", life.signal, async hop => {
+    const label = hop.name ?? hop.address ?? "";
+    const query = Buffer.from(hop.url.searchParams.get("dns")!, "base64url");
+    const family = query.readUInt16BE(query.length - 4);
+    asked.push(label + ":" + family);
+    if (hop.name !== undefined) return new Promise<never>(() => {});
+    query.writeUInt16BE(0x8180, 2);
+    query.writeUInt16BE(1, 6);
+    return { status: 200, headers: {}, out: (async function* () {
+      yield Buffer.concat([query, Buffer.from([192, 12, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, 10, 0, 0, 1])]);
+    })() };
+  }, proxy, ms => {
+    deadlines.push(ms);
+    const stop = new AbortController();
+    world.later(ms, () => stop.abort());
+    return stop.signal;
+  });
+  await world.finish(assert.rejects(pending, { code: "blocked-address" }));
+  assert.deepEqual(deadlines, [1250, 1250]);
+  assert.deepEqual(asked, ["cloudflare-dns.com:1", "1.1.1.1:1"]);
+});
