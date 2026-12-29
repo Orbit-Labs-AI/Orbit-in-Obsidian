@@ -13,6 +13,10 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+### Changed
+
+- **Installer takeover**: The unified installer now installs and enables `orbit` beside enabled old Team or Personal plugins, leaving every old plugin folder, `data.json` and `community-plugins.json` entry byte for byte, and tells the person to choose **Switch** in Obsidian's status bar. In a team vault that shares its plugin list through Orbit Sync, it leaves the shared list unchanged and says how to proceed. Unsupported Personal 0.0.1 stores stay refused, and `main.js` is written last so an interruption leaves a whole old or a whole new program.
+
 See the [roadmap](ROADMAP.md) for work still planned.
 
 ## [0.1.0-dev.24] — 2026-12-30

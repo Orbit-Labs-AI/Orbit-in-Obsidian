@@ -214,7 +214,6 @@ export function evaluateInstallPreflight(
   checkKind(issues, snapshot.pluginsDirKind, "folder", `${snapshot.configDirName}/plugins`);
   checkKind(issues, snapshot.enabledFileKind, "file", `${snapshot.configDirName}/community-plugins.json`);
 
-  let enabledIds: string[] = [];
   if (snapshot.enabledFileKind === "file" && snapshot.enabledFileText !== undefined && snapshot.enabledFileText !== null) {
     const parsed = parseJson(snapshot.enabledFileText);
     if (!parsed.ok || !Array.isArray(parsed.value) || parsed.value.some(id => typeof id !== "string")) {
@@ -226,8 +225,6 @@ export function evaluateInstallPreflight(
           en: "community-plugins.json is not a valid list of plugin IDs.",
         },
       });
-    } else {
-      enabledIds = parsed.value;
     }
   }
 
@@ -282,7 +279,7 @@ export function evaluateInstallPreflight(
         }
       } else if (snapshot.storeMarkerKind === null && snapshot.orbitLogKind === null) {
         for (const child of snapshot.orbitChildren) {
-          if (child.name === ".DS_Store" || child.name === "data") continue;
+          if (child.name === ".DS_Store" || child.name === "data" || child.name === "store-v1.json") continue;
           if (child.kind === "folder" && child.hasMemberMarker) continue;
           issues.push({
             code: "invalid-store-marker",
@@ -434,17 +431,26 @@ export function evaluateInstallPreflight(
   }
 
   if (options.mode === "install" && targetEdition === "orbit") {
-    for (const id of enabledIds) {
-      if ((LEGACY_SUITE_IDS as readonly string[]).includes(id) || id.startsWith("orbit-collab-")) {
-        issues.push({
-          code: "mixed-edition",
-          path: `${snapshot.configDirName}/community-plugins.json`,
-          says: {
-            zh: `这个仓库仍启用着旧版插件 ${id}，请先停用或按单插件接管流程迁移。`,
-            en: `This vault has legacy Orbit plugin ${id} enabled; use the single-plugin takeover instead of running both.`,
-          },
-        });
+    const markers: string[] = [];
+    if (snapshot.topLevelNames.includes(".orbit-personal-v1")) markers.push(".orbit-personal-v1");
+    if (snapshot.orbitChildren.some(child => child.name === "store-v1.json")) markers.push("Orbit/store-v1.json");
+    for (const plugin of snapshot.plugins) {
+      if (plugin.id === "orbit-service" || plugin.id === "orbit-core-service") markers.push(`${snapshot.configDirName}/plugins/${plugin.id}`);
+      if (plugin.id === "orbit-personal" && plugin.manifestText) {
+        const parsed = parseJson(plugin.manifestText);
+        const version = parsed.ok && isRecord(parsed.value) ? parsed.value.version : undefined;
+        if (typeof version === "string" && /^0\.0\.1(?:$|[+-])/.test(version)) markers.push(`${snapshot.configDirName}/plugins/orbit-personal 0.0.1`);
       }
+    }
+    if (markers.length) {
+      issues.push({
+        code: "invalid-store-marker",
+        path: markers[0]!,
+        says: {
+          zh: `这个仓库保留了个人版 0.0.1 的旧存储（${markers[0]}）。请先升级到 Orbit Personal 0.0.9 或更高版本并在 Obsidian 中打开一次，再运行安装程序。`,
+          en: `This vault runs an unsupported Personal 0.0.1 with its old store (${markers[0]}). Upgrade to Orbit Personal 0.0.9 or later and open Obsidian once, then run the installer again.`,
+        },
+      });
     }
   }
 

@@ -29,6 +29,41 @@ async function verify(file, expected) {
   if (expected === null ? actual !== null : !actual?.equals(expected)) throw new Error(`Verification failed for ${file}.`);
 }
 
+async function unsupportedV001Marker(vault, configDirName) {
+  for (const marker of ["Orbit/store-v1.json", ".orbit-personal-v1"]) {
+    if (await statOrNull(path.join(vault, ...marker.split("/")))) return marker;
+  }
+  const pluginsPath = path.join(vault, configDirName, "plugins");
+  for (const id of ["orbit-service", "orbit-core-service"]) {
+    if (await statOrNull(path.join(pluginsPath, id))) return `plugins/${id}`;
+  }
+  const manifestFile = path.join(pluginsPath, "orbit-personal", "manifest.json");
+  const st = await statOrNull(manifestFile);
+  if (st?.isFile() && !st.isSymbolicLink()) {
+    let manifest;
+    try { manifest = JSON.parse(await readFile(manifestFile, "utf8")); }
+    catch (error) { throw new Error(`plugins/orbit-personal/manifest.json cannot be read (${error.message}). Nothing was installed.`); }
+    if (typeof manifest?.version === "string" && /^0\.0\.1(?:$|[+-])/.test(manifest.version)) return "plugins/orbit-personal 0.0.1";
+  }
+  return null;
+}
+
+async function oldSyncSharesList(vault, configDirName) {
+  if (!(await statOrNull(path.join(vault, ".git")))) return false;
+  const ignore = path.join(vault, ".gitignore");
+  const st = await statOrNull(ignore);
+  if (!st || st.isSymbolicLink() || !st.isFile()) return true;
+  const wanted = `!${configDirName}/community-plugins.json`;
+  const ignores = new Set([`${configDirName}/`, `${configDirName}/*`, `${configDirName}/community-plugins.json`, `/${configDirName}/`, `/${configDirName}/*`, `/${configDirName}/community-plugins.json`]);
+  let ignored = false;
+  for (const raw of (await readFile(ignore, "utf8")).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line === wanted) return true;
+    if (ignores.has(line)) ignored = true;
+  }
+  return !ignored;
+}
+
 async function pluginPlan({ sourceDir, id }, files, pluginsPath, replace) {
   if (!sourceDir || typeof sourceDir !== "string") throw new Error("Source directory is required.");
   const source = await assertRealDir(path.resolve(sourceDir), `Invalid plugin source directory: ${sourceDir}`);
@@ -137,7 +172,7 @@ async function restore({ dest, key, before, next, backup, stage }, move) {
   return false;
 }
 
-export async function planInstallPlugins({ sources, vaultPath, configDirName = ".obsidian", replace = true, files = DIST_FILES, enable = false, refuseEnabled = null, transformEnabled = null }) {
+export async function planInstallPlugins({ sources, vaultPath, configDirName = ".obsidian", replace = true, files = DIST_FILES, enable = false, refuseEnabled = null, transformEnabled = null, refuseV001 = false, sharedListGuard = false }) {
   if (!vaultPath || typeof vaultPath !== "string") throw new Error("Vault path is required.");
   if (typeof configDirName !== "string" || !configDirName || configDirName === "." || configDirName === ".." || /[\\/\0\r\n]/.test(configDirName)) {
     throw new Error("The config directory must be a single directory name.");
@@ -151,7 +186,12 @@ export async function planInstallPlugins({ sources, vaultPath, configDirName = "
     `The vault config directory ${configDirName} must already exist and must not be a symlink.`,
     vault, "Vault config directory escaped vault root.",
   );
-  const enabledState = enable || transformEnabled || refuseEnabled ? await readEnabledList(config) : null;
+  if (refuseV001) {
+    const marker = await unsupportedV001Marker(vault, configDirName);
+    if (marker) throw new Error(`This vault runs an unsupported Personal 0.0.1 with its old store (${marker}). Upgrade to Orbit Personal 0.0.9 or later, open Obsidian once, and run the installer again. Nothing was installed.`);
+  }
+  const sharedList = sharedListGuard ? await oldSyncSharesList(vault, configDirName) : false;
+  const enabledState = enable || transformEnabled || refuseEnabled || sharedList ? await readEnabledList(config) : null;
   if (refuseEnabled && enabledState) {
     const blocked = enabledState.list.find(id => refuseEnabled.match(id));
     if (blocked) throw new Error(refuseEnabled.message(blocked));
@@ -171,7 +211,7 @@ export async function planInstallPlugins({ sources, vaultPath, configDirName = "
   let enableAdded = [];
   if (enabledState) {
     let enabledPlanned = false;
-    if (enable || transformEnabled) {
+    if (!sharedList && (enable || transformEnabled)) {
       const planned = enabledChange(enabledState, results, transformEnabled);
       enableAdded = planned.added;
       if (planned.change) {
@@ -181,22 +221,28 @@ export async function planInstallPlugins({ sources, vaultPath, configDirName = "
     }
     if (!enabledPlanned) guards.push({ dest: enabledState.dest, before: enabledState.before });
   }
-  return { config, directories, results, changes, guards, enableAdded };
+  return { config, directories, results, changes, guards, enableAdded, sharedList };
 }
 
 export async function applyInstallPlan(plan, { rename: move = rename, signal } = {}) {
   const { config, directories, results, changes, guards = [] } = plan;
+  const ordered = [
+    ...changes.filter(change => path.basename(change.dest) === "styles.css"),
+    ...changes.filter(change => path.basename(change.dest) === "manifest.json"),
+    ...changes.filter(change => !["styles.css", "manifest.json", "main.js"].includes(path.basename(change.dest))),
+    ...changes.filter(change => path.basename(change.dest) === "main.js"),
+  ];
   const work = await mkdtemp(path.join(config, ".orbit-install-backup-"));
   const created = [], touched = [];
   let keep = false;
   try {
-    for (const change of changes) await prepare(work, change);
+    for (const change of ordered) await prepare(work, change);
     signal?.throwIfAborted();
     for (const guard of guards) {
       await checkParent(guard.dest);
       await verify(guard.dest, guard.before);
     }
-    for (const change of changes) {
+    for (const change of ordered) {
       if (change.key === ENABLED_LIST) {
         await checkParent(change.dest);
         await verify(change.dest, change.before);
@@ -206,14 +252,14 @@ export async function applyInstallPlan(plan, { rename: move = rename, signal } =
       await mkdir(dir);
       created.push(dir);
     }
-    for (const change of changes) {
+    for (const change of ordered) {
       signal?.throwIfAborted();
       await checkParent(change.dest);
       await verify(change.dest, change.before);
       touched.push(change);
       await move(change.stage, change.dest);
     }
-    for (const change of changes) await verify(change.dest, change.next);
+    for (const change of ordered) await verify(change.dest, change.next);
     for (const guard of guards) {
       await checkParent(guard.dest);
       await verify(guard.dest, guard.before);

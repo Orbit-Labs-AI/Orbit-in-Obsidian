@@ -97,6 +97,8 @@ export async function runInstallPreflight(
   const pluginIds = new Set<string>([
     "orbit",
     ...LEGACY_SUITE_IDS,
+    "orbit-service",
+    "orbit-core-service",
     ...(options.pluginIds ?? []),
     ...(options.expectedPluginIds ?? []),
   ]);

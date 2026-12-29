@@ -70,6 +70,56 @@ test("team vault markers block install without override, allow install with over
   }
 });
 
+test("orbit install preflight allows enabled legacy plugins and refuses unsupported Personal 0.0.1 stores and unreadable plugin lists with an action", {
+  tags: ["guard.install-personal-preflight"],
+}, async t => {
+  const enabled = await tempVault(t);
+  await writeFile(path.join(enabled, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit-identity", "orbit-sync", "orbit-personal"]));
+  const allowed = await runInstallPreflight(enabled, { mode: "install" });
+  equal(allowed.ok, true);
+  deepStrictEqual(allowed.issues, []);
+
+  const oldStore = await tempVault(t);
+  await mkdir(path.join(oldStore, "Orbit"), { recursive: true });
+  await writeFile(path.join(oldStore, "Orbit", "store-v1.json"), "{}");
+  await writeFile(path.join(oldStore, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit-identity"]));
+  const refused = await runInstallPreflight(oldStore, { mode: "install" });
+  equal(refused.ok, false);
+  const issue = refused.issues.find(one => one.code === "invalid-store-marker");
+  ok(issue);
+  ok(issue.says.en.includes("Personal 0.0.1 with its old store"));
+  ok(issue.says.en.includes("Upgrade to Orbit Personal 0.0.9"));
+
+  for (const [name, setup] of [
+    ["personal-v1", async (vault: string) => {
+      await writeFile(path.join(vault, ".orbit-personal-v1"), "old");
+      await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), "[]");
+    }],
+    ["retired-service", async (vault: string) => {
+      await mkdir(path.join(vault, ".obsidian", "plugins", "orbit-service"), { recursive: true });
+      await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), "[]");
+    }],
+    ["personal-0.0.1-manifest", async (vault: string) => {
+      const folder = path.join(vault, ".obsidian", "plugins", "orbit-personal");
+      await mkdir(folder, { recursive: true });
+      await writeFile(path.join(folder, "manifest.json"), JSON.stringify({ id: "orbit-personal", version: "0.0.1" }));
+      await writeFile(path.join(vault, ".obsidian", "community-plugins.json"), "[]");
+    }],
+  ] as const) {
+    const vault = await tempVault(t);
+    await setup(vault);
+    const report = await runInstallPreflight(vault, { mode: "install" });
+    equal(report.ok, false, name);
+    ok(report.issues.some(one => one.says.en.includes("Personal 0.0.1 with its old store")), name);
+  }
+
+  const badList = await tempVault(t);
+  await writeFile(path.join(badList, ".obsidian", "community-plugins.json"), "{bad");
+  const badReport = await runInstallPreflight(badList, { mode: "install" });
+  equal(badReport.ok, false);
+  ok(badReport.issues.some(one => one.code === "invalid-settings-json" && one.path?.endsWith("community-plugins.json")));
+});
+
 test("only the legacy Personal identity manifest prompts an upgrade before installing Personal", {
   tags: ["guard.install-personal-preflight"],
 }, async t => {
@@ -142,7 +192,6 @@ test("personal vault preflight validates store markers, folder identity, setting
   const codes = new Set(report.issues.map(issue => issue.code));
   ok(codes.has("newer-store-layout"));
   ok(codes.has("invalid-scan-scope"));
-  ok(codes.has("mixed-edition"));
   ok(codes.has("invalid-settings-json"));
   ok(codes.has("symlink-refused"));
   ok(codes.has("missing-build-file"));

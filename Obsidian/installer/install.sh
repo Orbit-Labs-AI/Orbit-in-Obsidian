@@ -28,7 +28,7 @@ edition_refuses_personal="orbit-identity orbit-sync orbit-decisions orbit-commen
 edition_refuses_enabled_personal="orbit"
 edition_other_personal="team"
 
-build_files=(main.js manifest.json styles.css)
+build_files=(manifest.json styles.css main.js)
 CHECKSUMS="SHA256SUMS"
 API_DEFAULT="https://api.github.com"
 WEB_DEFAULT="https://github.com"
@@ -52,6 +52,7 @@ downgrade=0
 with_network=0
 installing=0
 preserved_list=0
+shared_list=0
 
 say() { printf '%s\n' "$*"; }
 warn() { printf 'Orbit installer: %s\n' "$*" >&2; }
@@ -489,9 +490,6 @@ team_vault_reason() {
 
 refuse_edition() {
   local id="$1" hint=""
-  if [[ "$edition" == "orbit" ]]; then
-    die "this vault has legacy Orbit plugin $id enabled: use a new vault or disable all legacy Orbit plugins in your test vault, quit Obsidian and retry. Nothing was changed."
-  fi
   if [[ "$id" == "orbit" ]]; then
     die "this vault has $ORBIT_PRODUCT ($id) enabled. $PRODUCT is never installed alongside it. Nothing was changed. "\
 "Keep $ORBIT_PRODUCT in this vault, or remove it first with --edition orbit --uninstall and run this installer again."
@@ -504,13 +502,36 @@ refuse_edition() {
 "Keep $OTHER_PRODUCT in this vault, or remove it first with its own installer (--edition $OTHER_EDITION --uninstall) and run this one again."
 }
 
-refuse_enabled_legacy() {
-  local list_file="${1:-$enabled_file}"
-  [[ -f "$list_file" ]] || return 0
-  local legacy_out="" first_id=""
-  legacy_out="$(json matches "$list_file" $REFUSES "orbit-collab-*")" || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
-  first_id="${legacy_out%%$'\n'*}"
-  if [[ -n "$first_id" ]]; then refuse_edition "$first_id"; fi
+refuse_unsupported_v001() {
+  local marker="" id ver
+  if [[ -e "$vault/Orbit/store-v1.json" || -L "$vault/Orbit/store-v1.json" ]]; then marker="Orbit/store-v1.json"
+  elif [[ -e "$vault/.orbit-personal-v1" || -L "$vault/.orbit-personal-v1" ]]; then marker=".orbit-personal-v1"
+  else
+    for id in orbit-service orbit-core-service; do
+      if [[ -e "$plugins_dir/$id" || -L "$plugins_dir/$id" ]]; then marker="plugins/$id"; break; fi
+    done
+    if [[ -z "$marker" && -f "$plugins_dir/orbit-personal/manifest.json" && ! -L "$plugins_dir/orbit-personal/manifest.json" ]]; then
+      ver="$(json manifest "$plugins_dir/orbit-personal/manifest.json" 2>/dev/null || true)"
+      ver="${ver#*$'\t'}"
+      if [[ "$ver" =~ ^0\.0\.1([+-]|$) ]]; then marker="plugins/orbit-personal 0.0.1"; fi
+    fi
+  fi
+  [[ -z "$marker" ]] || die_u "this vault runs an unsupported Personal 0.0.1 with its old store ($marker). Upgrade to Orbit Personal 0.0.9 or later and open the vault in Obsidian once, then run this installer again."
+}
+
+list_shared_old_sync() {
+  [[ "$edition" == "orbit" && $uninstall -eq 0 && -n "$team_reason" ]] || return 1
+  [[ -e "$vault/.git" || -L "$vault/.git" ]] || return 1
+  [[ -f "$vault/.gitignore" && ! -L "$vault/.gitignore" ]] || return 0
+  local line ignored=0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    case "$line" in
+      "!.obsidian/community-plugins.json") return 0 ;;
+      ".obsidian/"|".obsidian/*"|".obsidian/community-plugins.json"|"/.obsidian/"|"/.obsidian/*"|"/.obsidian/community-plugins.json") ignored=1 ;;
+    esac
+  done < "$vault/.gitignore"
+  [[ $ignored -eq 0 ]]
 }
 
 check_paths() {
@@ -518,9 +539,10 @@ check_paths() {
   local id name dir conflict="" orbit_conflict=""
   checked d "$config_dir"; checked d "$plugins_dir"; checked f "$enabled_file"
   if [[ "$edition" == "orbit" ]]; then
-    if [[ $uninstall -eq 0 ]]; then refuse_enabled_legacy "$list_file"
-    elif [[ -f "$list_file" ]]; then json matches "$list_file" "${plugin_ids[@]}" >/dev/null || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
+    if [[ -f "$list_file" ]]; then
+      json matches "$list_file" "${plugin_ids[@]}" >/dev/null || die_u "$enabled_file is not a list of plugin IDs; fix or remove it."
     fi
+    if [[ $uninstall -eq 0 ]]; then refuse_unsupported_v001; fi
     for id in "${plugin_ids[@]}"; do
       checked d "$plugins_dir/$id"
       for name in "${build_files[@]}" data.json; do checked f "$plugins_dir/$id/$name"; done
@@ -697,8 +719,11 @@ apply_changes() {
   save_original "$enabled_file" "$saved_list"
   if [[ -f "$saved_list" ]]; then old_list="$saved_list"; fi
   check_paths "$saved_list"
-  save_original "$saved_list" "$next_list"
-  enabled="$(json "$action" "$next_list" "${plugin_ids[@]}")" || die_u "cannot prepare $enabled_file."
+  if [[ $shared_list -eq 1 ]]; then enabled=0
+  else
+    save_original "$saved_list" "$next_list"
+    enabled="$(json "$action" "$next_list" "${plugin_ids[@]}")" || die_u "cannot prepare $enabled_file."
+  fi
   for id in "${plugin_ids[@]}"; do
     dir="$plugins_dir/$id"
     if [[ -d "$dir" ]]; then
@@ -708,17 +733,33 @@ apply_changes() {
   done
   enabled_unchanged "$old_list" || die_u "$enabled_file changed during installation."
   installing=1
-  if [[ $uninstall -eq 0 ]]; then create_dir "$config_dir"; create_dir "$plugins_dir"; fi
-  for id in "${plugin_ids[@]}"; do
-    dir="$plugins_dir/$id"
-    if [[ $uninstall -eq 0 ]]; then create_dir "$dir"; elif [[ ! -d "$dir" ]]; then continue; fi
-    for name in "${build_files[@]}"; do
-      if [[ $uninstall -eq 1 ]]; then next=""; else next="$stage/$id/$name"; fi
-      change_file "$dir/$name" "$backup/$id/$name" "$next"
+  if [[ $uninstall -eq 0 ]]; then
+    create_dir "$config_dir"; create_dir "$plugins_dir"
+    for id in "${plugin_ids[@]}"; do
+      dir="$plugins_dir/$id"; create_dir "$dir"
+      for name in styles.css manifest.json; do change_file "$dir/$name" "$backup/$id/$name" "$stage/$id/$name"; done
     done
-  done
-  if [[ "$enabled" != 0 ]]; then change_file "$enabled_file" "$saved_list" "$next_list"
-  else enabled_unchanged "$old_list" || die "$enabled_file changed during installation."
+    if [[ "$enabled" != 0 ]]; then change_file "$enabled_file" "$saved_list" "$next_list"
+    else enabled_unchanged "$old_list" || die "$enabled_file changed during installation."
+    fi
+    for id in "${plugin_ids[@]}"; do
+      dir="$plugins_dir/$id"
+      change_file "$dir/main.js" "$backup/$id/main.js" "$stage/$id/main.js"
+    done
+  else
+    for id in "${plugin_ids[@]}"; do
+      dir="$plugins_dir/$id"
+      if [[ -d "$dir" ]]; then change_file "$dir/main.js" "$backup/$id/main.js" ""; fi
+    done
+    for id in "${plugin_ids[@]}"; do
+      dir="$plugins_dir/$id"
+      if [[ -d "$dir" ]]; then
+        for name in styles.css manifest.json; do change_file "$dir/$name" "$backup/$id/$name" ""; done
+      fi
+    done
+    if [[ "$enabled" != 0 ]]; then change_file "$enabled_file" "$saved_list" "$next_list"
+    else enabled_unchanged "$old_list" || die "$enabled_file changed during installation."
+    fi
   fi
   for ((i = 0; i < ${#targets[@]}; i++)); do
     matches "${targets[$i]}" "${replacements[$i]}" || die "verification failed for ${targets[$i]}."
@@ -754,6 +795,7 @@ if [[ -n "$team_reason" ]]; then
   fi
   warn "team vault ($team_reason): installing because of --team-vault. Check the plugin versions on every device."
 fi
+if [[ "$edition" == "orbit" && $uninstall -eq 0 ]] && list_shared_old_sync; then shared_list=1; fi
 
 if [[ $uninstall -eq 1 ]]; then
   say "$PRODUCT: removing the program files of its plugins from $vault"
@@ -890,14 +932,17 @@ for entry in "${plan[@]}"; do
 done
 if [[ $dry_run -eq 1 ]]; then
   for id in "${plugin_ids[@]}"; do for name in "${build_files[@]}"; do say "  file    $id/$name"; done; done
-  already=""
-  if [[ -f "$enabled_file" ]]; then already=" $(json matches "$enabled_file" "${plugin_ids[@]}" | tr '\n' ' ') "; fi
-  to_enable=""
-  for id in "${plugin_ids[@]}"; do
-    if [[ "$already" != *" $id "* ]]; then to_enable="${to_enable}${to_enable:+ }$id"; fi
-  done
-  if [[ -n "$to_enable" ]]; then say "  community-plugins.json: enable $to_enable"
-  else say "  community-plugins.json: no change"
+  if [[ $shared_list -eq 1 ]]; then say "  community-plugins.json: no change (this team shares its plugin list through Orbit Sync)"
+  else
+    already=""
+    if [[ -f "$enabled_file" ]]; then already=" $(json matches "$enabled_file" "${plugin_ids[@]}" | tr '\n' ' ') "; fi
+    to_enable=""
+    for id in "${plugin_ids[@]}"; do
+      if [[ "$already" != *" $id "* ]]; then to_enable="${to_enable}${to_enable:+ }$id"; fi
+    done
+    if [[ -n "$to_enable" ]]; then say "  community-plugins.json: enable $to_enable"
+    else say "  community-plugins.json: no change"
+    fi
   fi
 fi
 say "Every archive matches $CHECKSUMS. The checksums come from the same release as the archives: they show that the downloads are complete and undamaged, not who published them."
@@ -905,5 +950,10 @@ say "Every archive matches $CHECKSUMS. The checksums come from the same release 
 if [[ $dry_run -eq 1 ]]; then say "Dry run: every archive was verified; nothing was changed."; exit 0; fi
 
 apply_changes
-say "Installed $PRODUCT. Plugins: ${#plan[@]} total, $enabled newly enabled. Existing settings were kept."
-say "Next: open the vault in Obsidian and, if it asks, trust the vault's plugins."
+if [[ $shared_list -eq 1 ]]; then
+  say "Installed $PRODUCT. Plugins: ${#plan[@]} total, community-plugins.json was left unchanged because this team shares its plugin list through Orbit Sync."
+  say "Next: stop sharing the active plugin list (or let a maintainer roll Orbit out), then enable Orbit in Settings > Community plugins."
+else
+  say "Installed $PRODUCT. Plugins: ${#plan[@]} total, $enabled newly enabled. Existing settings were kept."
+  say "Next: open the vault in Obsidian; if old Orbit plugins are enabled, choose Switch in the status bar."
+fi
