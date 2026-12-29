@@ -43,7 +43,7 @@ export const page: Draw = (screen, stay) => {
       if (stay.workspace.kind !== "team" || stay.role() !== "maintainer") { checks.value = []; return; }
       void stay.call(listCrossings, {}).then(({ out }) => { if (stay.role() === "maintainer") checks.value = out.rows; }, busy);
     };
-    stay.rights(review);
+    surface.life.own(stay.rights(review));
     stay.on(syncChanged, review);
     const turn = (to: number) => { offset.value = to; again(); };
 
@@ -174,7 +174,7 @@ export const page: Draw = (screen, stay) => {
       const status = now.value, computer = surface.may(syncNow as never, {}).yes, through = status?.by.includes("git");
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
       const summary = backup();
-      const out = through ? troubled(status) : null, own = through && !out ? status.ownCommits : null, settled = through && !out && !waiting.value.length && own?.kept !== false;
+      const out = through ? troubled(status) : null, own = through && !out ? status.ownCommits : null, settled = through && !out && !status.apart && !waiting.value.length && own?.kept !== false;
       const tone = waiting.value.length || own?.kept === false ? "quiet" : "main";
       const sync = through && !out?.step, configure = { label: settings, onPress: openSetting, icon: "settings" };
       return h(Page, {
@@ -220,6 +220,7 @@ export const page: Draw = (screen, stay) => {
       }),
       !summary && !status.by.length && !status.damaged && !status.teamGit && none(computer),
       out && stopped(status, out),
+      through && !out && status.apart && status.says && h(AlertBar, { key: "apart", tone: "warn", text: pair(status.says) }),
       settled && [
         stands(said(status)),
         status.says && held.value?.total === 0 && !own && h(AlertBar, { key: "says", text: pair(status.says) }),

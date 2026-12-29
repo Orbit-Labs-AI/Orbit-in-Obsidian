@@ -2,19 +2,21 @@ import type { GitRepository } from "../git/index.ts";
 
 type Approval = (repo: GitRepository, signal: AbortSignal) => Promise<string | null>;
 
-const approvals = new Map<string, Approval>();
+export class BackupHistory {
+  #current: { root: string; approved: Approval } | undefined;
 
-export function bindBackupHistory(root: string, approved: Approval) {
-  approvals.set(root, approved);
-  return () => {
-    if (approvals.get(root) === approved) approvals.delete(root);
-  };
-}
+  bind(root: string, approved: Approval) {
+    const current = this.#current = { root, approved };
+    return () => {
+      if (this.#current === current) this.#current = undefined;
+    };
+  }
 
-export async function backupBinding(root: string, repo: GitRepository, signal: AbortSignal) {
-  const approved = approvals.get(root);
-  if (!approved) return null;
-  const binding = await approved(repo, signal);
-  signal.throwIfAborted();
-  return approvals.get(root) === approved ? binding : null;
+  async binding(root: string, repo: GitRepository, signal: AbortSignal) {
+    const current = this.#current;
+    if (!current || current.root !== root) return null;
+    const binding = await current.approved(repo, signal);
+    signal.throwIfAborted();
+    return this.#current === current ? binding : null;
+  }
 }

@@ -40,7 +40,7 @@ function setup(path: string, text = "a") {
   const pages: Pages = {
     panes: () => edited.composing ? [{ composing: true } as ReturnType<Pages["panes"]>[number]] : [],
     async turn(path, _, work) {
-      const step = work({ raw: decoder.decode(disk.get(path)) + edited.typed, panes: [] });
+      const step = work({ path, raw: decoder.decode(disk.get(path)) + edited.typed, panes: [] });
       if (step.write !== null) { edited.replaces++; disk.set(path, encoder.encode(step.write)); edited.typed = ""; }
       return step.then(true);
     },

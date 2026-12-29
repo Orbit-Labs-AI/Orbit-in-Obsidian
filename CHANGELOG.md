@@ -45,11 +45,15 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 ### Changed
 
 - The [Inbox](docs/guide/waiting.md) shows one notice at a time and expands excerpts on request. [Comments](docs/guide/comment.md) keep Resolve below Reply even for multiple passages, and the phone block selector fits on one line.
+- [Switching from earlier versions](docs/guide/earlier.md) keeps reviews, card positions and task completion dates. An earlier approval does not confirm the current note.
 - Board search opens from the magnifying glass, Tab or `/`. An active search stays highlighted. Long view names get more room before **Filter** and **Display** lose their labels.
+- The switch dialog names missing import and sync requirements. A task link can follow two earlier renames even when the task was edited later.
+- Earlier daily task counts and Personal word counts carry over without sharing private writing data. Daily mention totals accept a count for each person.
 - On touchscreens, a task’s expand button no longer overlaps its status control. Comment boxes now have a single underline, and the send button is filled only when enabled.
 
 ### Fixed
 
+- Opening a team vault no longer writes an empty day of statistics on restart. Writing counts stay private until the team’s private folder policy is settled.
 - GitHub publishing now stops when Orbit cannot verify that the note, its attachments, embeds and linked files are shared. Issues, comments and reviews also check vault links before sending.
 - Undo and conflict choices now respect who owns a saved board view, who leads a project, and who can change team settings. They cannot remove someone else’s review decision.
 - The consent notice now explains that a hosted model with an unknown price adds nothing to the estimate but still stops receiving requests when the monthly limit is reached.

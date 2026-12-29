@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-If an installed legacy Orbit plugin is enabled or live, Orbit stays asleep. On a computer, use the status line to see what will change; where Obsidian hides the status bar (phones), a lasting toast offers “Review” to open the switch dialog. This build offers a preview only: it cannot yet verify the record importer and sync carrier, so keep using the old plugins. Old plugins stay installed and off in Settings → Community plugins after a switch; turning one back on pauses Orbit automatically, and uninstalling the old plugin folders ends the legacy line. Using the old switches in quick succession can start old Sync before Obsidian saves the list.
+If an installed legacy Orbit plugin is enabled or live, Orbit stays asleep. On a computer, use the status line to see what will change; where Obsidian hides the status bar (phones), a lasting toast offers “Review” to open the switch dialog. The dialog names the first missing reader or sync requirement. It offers **Switch and reload** only after every reader is registered, sync is ready, nothing is waiting to be sent, and the plugin list stays on this device. Old plugins stay installed and off in Settings → Community plugins after a switch; turning one back on pauses Orbit automatically, and uninstalling the old plugin folders ends the legacy line. Using the old switches in quick succession can start old Sync before Obsidian saves the list.
 
 ## On this device
 
@@ -17,6 +17,8 @@ If an installed legacy Orbit plugin is enabled or live, Orbit stays asleep. On a
 Open the device list in the switch dialog to check versions and format compatibility. Orbit records this installation’s version when it changes. Personal device IDs stay local. In a shared workspace, `transfer.list-devices` also shows earlier devices, maintainers, decision settings and files it could not verify. `transfer.check-format` requires at least one compatible device per member for decision format 2. A store change also waits for incompatible devices used in the last 30 days. Devices silent for more than 180 days are listed separately.
 
 ## Operations and tests
+
+Before preparing tasks, comments and access rules, the import reads the earlier protection rules, registers file moves in both stores and assigns keys only to notes those records reference. A preview does not create keys.
 
 When awake, `transfer.inspect` lists installed old plugins and reports whether sync is confirmed running, and `transfer.open` opens the dialog. There is no switch-back operation, automatic recovery operation or shared transition record.
 

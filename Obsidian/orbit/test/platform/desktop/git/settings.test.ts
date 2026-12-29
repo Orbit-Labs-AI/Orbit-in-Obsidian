@@ -9,13 +9,14 @@ test("the address, branch, author, signing and hooks of a repository are read as
   await write("Plan.md", "one\n");
   await commit();
   for (const [key, value] of [
-    ["core.ignorecase", "true"], ["user.name", "安 Ann"], ["user.email", "ann@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", ".git/hooks"],
+    ["core.ignorecase", "true"], ["core.filemode", "false"], ["core.precomposeunicode", "true"], ["core.autocrlf", "input"],
+    ["user.name", "安 Ann"], ["user.email", "ann@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", ".git/hooks"],
     ["remote.Team.url", "https://example.invalid/team/vault.git"], ["branch.main.remote", "Team"], ["branch.main.merge", "refs/heads/shared"],
   ]) await git("config", key!, value!);
   const repo = await openLocalGit(root);
   t.after(() => repo.dispose());
   assert.deepEqual(await repo.settings(), {
-    branch: "main", ignoreCase: true, hooks: [], signs: false, author: { name: "安 Ann", email: "ann@example.invalid" },
+    branch: "main", ignoreCase: true, fileMode: false, precomposeUnicode: true, crlf: "input", hooks: [], signs: false, author: { name: "安 Ann", email: "ann@example.invalid" },
     remote: { name: "Team", branch: "shared", fetch: "https://example.invalid/team/vault.git", push: "https://example.invalid/team/vault.git" },
   });
 
