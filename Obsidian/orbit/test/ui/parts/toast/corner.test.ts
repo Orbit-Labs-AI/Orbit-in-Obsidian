@@ -44,7 +44,7 @@ test("a corner toast moves off the Reply button of an open margin card", () => {
   const { env, stack, marginCard } = cornerToast();
   try {
     marginCard(true);
-    const result = settleIn(stack, env.ground);
+    const result = settleIn(stack, env.ground, { banner: false, insists: true });
     assert.equal(result.fits, true);
     assert.equal(stack.dataset.corner, "below-start");
   } finally {
@@ -56,7 +56,7 @@ test("a collapsed margin card does not move a corner toast away from its mark", 
   const { env, stack, marginCard } = cornerToast();
   try {
     marginCard(false);
-    const result = settleIn(stack, env.ground);
+    const result = settleIn(stack, env.ground, { banner: false, insists: true });
     assert.equal(result.fits, true);
     assert.equal(stack.dataset.corner, "below-end");
   } finally {
