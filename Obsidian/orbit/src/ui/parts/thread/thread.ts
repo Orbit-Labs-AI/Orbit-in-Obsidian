@@ -519,7 +519,7 @@ export const Thread = component({
     const expandable = Boolean(full && full !== text);
     const expanded = Boolean(openPassages.value[key]);
     const shown = expandable && expanded ? full! : text;
-    const note = says ?? (lost ? ui.words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", ui.at("passage-text", { expanded }), shown)];
+    const note = says ?? (lost ? ui.words("lost") : null), quote = createElement("span", ui.at("passage-text", { expanded }), shown);
     return createElement("li", { ...ui.at("passage", { lost }), key },
       createElement("div", ui.at("passage-line"),
         onJump
@@ -565,7 +565,7 @@ export const Thread = component({
 
     const open = status === "resolved" && resolvedOpen.value;
     const region = {
-      ...ui.at(undefined, { status, open }), ref: rootRef, role: "region", "aria-labelledby": ui.id("label"),
+      ...ui.at(undefined, { status, open, pointed: passages.length > 0 }), ref: rootRef, role: "region", "aria-labelledby": ui.id("label"),
       onKeyDown, onPointerDown: releaseHold, onClick: releaseHold, onInput: releaseHold, onCompositionStart: releaseHold,
     };
     const name = createElement("span", { class: "orbit", id: ui.id("label"), "data-unseen": "" }, ui.say(label));
@@ -599,8 +599,10 @@ export const Thread = component({
 
     return createElement("div", region, name,
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
-    hasHeader && createElement("header", ui.at("head", { wide: passages.some(({ unfold }) => unfold?.open) }),
-      createElement("div", ui.at("about"), passages.length > 0 && shownPassages(), says),
+    hasHeader && createElement("header", ui.at("head"),
+      createElement("div", ui.at("about"), says,
+        says && passageSummary && createElement("span", { class: "orbit" }, " · "),
+        passages.length > 0 && shownPassages()),
       createElement("div", ui.at("head-tools"),
         status === "working" && createElement(StateMark, { state: "running" }),
         status === "waiting" && createElement(StateMark, { state: "waiting", label: ui.words("waiting") }),
@@ -619,6 +621,6 @@ export const Thread = component({
           life.own(() => { composerFocusHandle = null; });
         },
       })),
-      footer && createElement("div", ui.at("foot-extra", { inside: composer !== undefined }), footer)));
+      footer && createElement("div", ui.at("foot-extra"), footer)));
   };
 });

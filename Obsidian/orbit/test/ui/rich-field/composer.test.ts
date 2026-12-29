@@ -453,6 +453,20 @@ function makeMentionTrigger(hooks: Partial<Trigger> = {}): Trigger {
   };
 }
 
+test("an embedded Reply remains available without taking the main accent", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock();
+  const composer = new HeadlessComposer(makeHost(), new FakeDomElement("div") as unknown as HTMLElement, {
+    label: "Comment", sendLabel: "Reply", sendTone: "quiet", draft: ["item", "comment"], send: async () => ({ done: true }),
+  }, { triggers: [], writings: new Writings(new MemoryDraftStore(), clock), merge: standInMergeThree, clock });
+  composer.load();
+  await composer.ready;
+  composer.headlessField.append("Yes");
+  const reply = composer.root.findButton("Reply");
+  assert.ok(reply && !reply.disabled);
+  assert.equal(reply.classList.contains("mod-cta"), false);
+  composer.unload();
+});
+
 test("B2.1: pressing Send before a slow disk load finishes aborts sending and preserves both old and new text", { tags: ["editor.composer"] }, async () => {
   const clock = new FakeClock();
   const store = new MemoryDraftStore();

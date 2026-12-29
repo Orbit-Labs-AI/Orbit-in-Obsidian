@@ -62,7 +62,7 @@ export class OrbitComposer extends Writer implements Composer {
     }
     this.#send = this.#button(foot, {
       label: options.sendLabel ?? say(FIELD_WORDS.send, this.language),
-      primary: true,
+      primary: options.sendTone !== "quiet",
       onClick: () => {
         void this.send();
       },

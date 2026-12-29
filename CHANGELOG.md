@@ -25,6 +25,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ### Changed
 
+- The [Inbox](docs/guide/waiting.md) shows one notice at a time and expands excerpts on request. [Comments](docs/guide/comment.md) keep Resolve below Reply even for multiple passages, and the phone block selector fits on one line.
 - On wide boards, search now shows only a magnifying glass until you hover over it, click it, or focus it with Tab or `/`. The search box opens without covering the view name or moving the other tools.
 
 ### Fixed

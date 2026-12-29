@@ -58,7 +58,17 @@ export function unaskedIn(stay: Stay, life: Life, asker: Live<Asker | null>, pre
         said ? sentence(words.unaskedWhy, { agents, reason: [said.zh.replace(/。$/, ""), said.en.replace(/\.$/, "")] }, "side") : sentence(words.unasked, { agents }, "side"),
         h(Button, { label: words.askNow, onPress: ({ event }) => act(key, from => from.again(key, from.terms(), stay.signal, pressed(event)))() }),
         h(Button, { label: words.discard, onPress: act(key, from => from.discard(key)) })),
-      h(Native, { key: open.map(({ request }) => request).join(" "), mount: (place: HTMLElement, own: Life) => { const end = asker.peek()?.line(open, place); if (end) own.own(end); } })];
+      h(Native, { key: open.map(({ request }) => request).join(" "), mount: (place: HTMLElement, own: Life) => {
+        const end = asker.peek()?.line(open, place);
+        if (end) own.own(end);
+        own.frame(() => {
+          const body = place.closest<HTMLElement>(".orbit-dialog[data-short] .orbit-dialog-inside") ?? place.closest<HTMLElement>(".orbit-dialog-body");
+          const foot = place.closest(".orbit-thread")?.querySelector<HTMLElement>(".orbit-thread-foot");
+          if (!body || !foot) return;
+          const line = place.getBoundingClientRect(), edge = foot.getBoundingClientRect().top;
+          if (line.bottom > edge && line.top < body.getBoundingClientRect().bottom) body.scrollTop += line.bottom - edge;
+        });
+      } })];
     },
   };
 }
