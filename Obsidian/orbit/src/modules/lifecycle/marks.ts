@@ -525,6 +525,9 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
     if (cached !== undefined) return cached;
 
     const fromArchived = inArchive(fromNote, snap.archive);
+    const fromIsShared = context.workspace.kind === "team" && register.privacy(fromNote, context) !== "private";
+    const targetDisclosed = (candidatePath: string): boolean =>
+      !fromIsShared || register.privacy(candidatePath, context) === "shared";
     const finish = (state: LinkState): LinkState => {
       const final = state === "archived" && fromArchived ? "live" : state;
       if (snap.stateCache.size < 10_000) snap.stateCache.set(cacheKey, final);
@@ -534,6 +537,7 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
     let dest: string | null = linksService ? linksService.leads(target, fromNote) : null;
     if (!dest && vault) dest = resolveInVaultFiles(target, fromNote, vault, snap);
     if (dest) {
+      if (!targetDisclosed(dest)) return finish("live");
       return finish(inArchive(dest, snap.archive) ? "archived" : "live");
     }
 
@@ -545,13 +549,14 @@ export function createLinkMarks(context: Context, register: FileRegister): NoteM
     if (vault && relPath) {
       const archivedCandidate = snap.archive + "/" + normalizeSlash(relPath);
       const hit = vault.get(archivedCandidate) ?? (!/\.[^/.]+$/.test(archivedCandidate) ? vault.get(archivedCandidate + ".md") : undefined);
-      if (hit && !hit.folder) return finish("archived");
+      if (hit && !hit.folder && targetDisclosed(relPath) && targetDisclosed(hit.path)) return finish("archived");
     }
 
     const wantedPath = explicitRelative && relPath ? stripMd(relPath) : stripMd(target);
     const stem = stemOf(explicitRelative && relPath ? relPath : target);
     const candidates = snap.tombstonesByStem.get(stem) ?? [];
     const matched = candidates.filter(entry => {
+      if (!targetDisclosed(entry.path)) return false;
       if (explicitRelative && relPath) return entry.normPath === wantedPath;
       if (!target.includes("/")) return true;
       return entry.normPath === wantedPath || entry.normPath.endsWith("/" + wantedPath);

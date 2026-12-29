@@ -46,6 +46,13 @@ export const archiveFolder = setting({
   ],
   replaces: ["team", "personal"].map(edition => ({ key: edition + "/orbit-split-explorer/setting/archive" })),
 });
+export const attachmentLists = setting({
+  id: "lifecycle.attachment-lists", feature: "lifecycle.attachments", for: "team", level: "advanced", at: "files/folders", order: 32, type: list(text(1000), 8), normal: [], when: { workspace: "team" },
+  name: { zh: "附件清单", en: "Attachment lists" },
+  what: { zh: "Orbit 按所在文件夹里的附件更新这些 JSON 清单：路径、曾用名和引用它的笔记。", en: "Orbit keeps these JSON lists in step with the attachments in their folder: path, former names and the notes that use them." },
+  says: { none: { zh: "Orbit {不维护附件清单}。", en: "Orbit {keeps no attachment list}." }, one: { zh: "Orbit 维护附件清单{<first>}。", en: "Orbit keeps the attachment list {<first>}." }, some: { zh: "Orbit 维护{<first> 等 <n> 份}附件清单。", en: "Orbit keeps {<first> and <more|other list|other lists>}." } },
+  words: [{ zh: "附件 清单 登记 引用", en: "attachments manifest registry list" }],
+});
 /** Case and Unicode form are compared as a disk that ignores them does. */
 export const inArchive = (name: string, archive: string) => (name + "/").normalize("NFC").toLowerCase().startsWith((archive + "/").normalize("NFC").toLowerCase());
 
@@ -166,7 +173,7 @@ export const deleteDialog = dialog({
 export const lifecycleModule = contract({
   id: "lifecycle", name: { en: "Archive and delete", zh: "归档与删除" },
   what: { en: "Archives, deletes and restores files together with what belongs to them.", zh: "归档、删除和恢复文件，连同属于它们的内容。" },
-  needs: [documentModule], collections: [moves, outcomes], points: [pathRules, reference], events: [requested], settings: [archiveFolder],
+  needs: [documentModule], collections: [moves, outcomes], points: [pathRules, reference], events: [requested], settings: [archiveFolder, attachmentLists],
   operations: { archiveNote, deleteNote, impact, receipt, result },
   gives: [
     archiveDialog,
@@ -324,16 +331,8 @@ export const archiveDays = setting({
   says: { some: { zh: "归档的文件保留 {<n>} 天后提醒清理。", en: "Orbit reminds you to clean up archived files after {<n|day|days>}." }, none: { zh: "归档的文件{一直保留}。", en: "Archived files are {kept for good}." } },
   words: [{ zh: "归档 过期 清理 保留", en: "archive retention expire clean up old files" }],
 });
-export const attachmentLists = setting({
-  id: "lifecycle.attachment-lists", feature: "lifecycle.attachments", for: "team", level: "advanced", at: "files/folders", order: 32, type: list(text(1000), 8), normal: [], when: { workspace: "team" },
-  name: { zh: "附件清单", en: "Attachment lists" },
-  what: { zh: "Orbit 按所在文件夹里的附件更新这些 JSON 清单：路径、曾用名和引用它的笔记。", en: "Orbit keeps these JSON lists in step with the attachments in their folder: path, former names and the notes that use them." },
-  says: { none: { zh: "Orbit {不维护附件清单}。", en: "Orbit {keeps no attachment list}." }, one: { zh: "Orbit 维护附件清单{<first>}。", en: "Orbit keeps the attachment list {<first>}." }, some: { zh: "Orbit 维护{<first> 等 <n> 份}附件清单。", en: "Orbit keeps {<first> and <more|other list|other lists>}." } },
-  words: [{ zh: "附件 清单 登记 引用", en: "attachments manifest registry list" }],
-});
-
 export const toBuild = {
-  collections: [copied, kept], settings: [archiveDays, attachmentLists], events: [takenBack, retried, fileWent],
+  collections: [copied, kept], settings: [archiveDays], events: [takenBack, retried, fileWent],
   operations: { listFinds, listMoves, noteCopies, openPreview, restoreNote, retryMove, settle },
   follows: {
     bringBack: { event: takenBack, runs: "everywhere", feature: "lifecycle.restore" },

@@ -1,7 +1,24 @@
 import { digest, files, implement, Refusal, type Eye, type Files, type Item, type Tx } from "../../kernel/index.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
-import { archiveFolder, archiveNote, archiveOf, deleteNote, inArchive, lifecycleModule, moves, outcomes, receipt, type Away, type Confirmation, type MoveState } from "../../contracts/lifecycle.ts";
+import {
+  archiveFolder,
+  archiveNote,
+  archiveOf,
+  attachmentLists,
+  deleteNote,
+  inArchive,
+  lifecycleModule,
+  moves,
+  noteLinks,
+  outcomes,
+  receipt,
+  type Away,
+  type Confirmation,
+  type MoveState,
+} from "../../contracts/lifecycle.ts";
 import { reference, type References } from "../../contracts/reference.ts";
+import { isAttachmentExclusiveNow, planAttachments, uniqueArchivePath } from "./attachments.ts";
+import { createAttachmentListsController } from "./lists.ts";
 import { createLinkMarks } from "./marks.ts";
 
 const expected = ["task", "comment", "decision", "review", "message", "card", "citation", "attachments"];
@@ -44,7 +61,8 @@ export default implement(lifecycleModule, async context => {
   let sources: readonly Item<Record<never, never>, References>[] = [];
   await new Promise<void>(ready => context.items(reference, items => { sources = items; ready(); }));
 
-  /** Folders, several files and another destination come with the piece that moves folders. */
+  createAttachmentListsController(context, register);
+
   const single = ({ path, paths, to }: Pick<Confirmation, "path" | "paths" | "to">) => {
     const [one, ...more] = paths ?? (path ? [path] : []);
     if (!one || more.length || to) throw new Refusal("invalid", { en: "Choose one note.", zh: "请选择一篇笔记。" });
@@ -53,35 +71,78 @@ export default implement(lifecycleModule, async context => {
 
   async function preview(path: string, action: Away, eye: Eye) {
     const vault = context.use(files);
-    const destination = target(vault, path, action, archiveOf(context.setting(archiveFolder)));
+    const archive = archiveOf(context.setting(archiveFolder));
+    const destination = target(vault, path, action, archive);
     const available = sources;
     const [evidence, providers] = await Promise.all([proof(vault, path), Promise.all(available.map(item => item.load()))]);
     const keys = register.keysOf(path, eye);
-    const unknown = expected.filter(name => !available.some(item => item.module === name));
+    const links = context.has(noteLinks) ? context.use(noteLinks) : undefined;
+    const listPaths = context.workspace.kind === "team" ? context.setting(attachmentLists) : [];
+    const attPlan = planAttachments({
+      notePaths: [path],
+      action,
+      archive,
+      vault,
+      links,
+      listPaths,
+      privacyOf: p => register.privacy(p, eye),
+      includePrivate: eye.by.person === context.me,
+    });
+    const unknown = expected.filter(name =>
+      name === "attachments"
+        ? !attPlan.known
+        : !available.some(item => item.module === name),
+    );
     const entries = providers.flatMap((get, i) => get(keys, eye, action).map(entry => ({ ...entry, module: available[i]!.module })));
     const records = entries.map(({ id, module, title, stays, along = [] }) => ({ id, module, title, stays, along }));
     const expect = entries.flatMap(entry => entry.revisions);
-    const stamp = digest(JSON.stringify([path, action, destination, evidence, keys, unknown, records, expect]));
-    return { entries, evidence, answer: { roots: [{ path, destination, folder: false, files: 1 }], unknown, records, expect, stamp } };
+    const stamp = digest(JSON.stringify([path, action, destination, evidence, keys, unknown, records, expect, attPlan.attachments ?? null]));
+    return {
+      entries,
+      evidence,
+      attachments: attPlan.attachments,
+      answer: {
+        roots: [{ path, destination, folder: false, files: 1 }],
+        unknown,
+        records,
+        expect,
+        stamp,
+        ...(attPlan.known && attPlan.attachments !== undefined && attPlan.linksCount !== undefined ? { attachments: attPlan.attachments, links: attPlan.linksCount } : {}),
+      },
+    };
   }
 
   const confirm = (action: Away) => ({
     look: (input: Confirmation, eye: Eye) => preview(single(input), action, eye),
-    do(tx: Tx, input: Confirmation, { entries, evidence, answer }: Awaited<ReturnType<typeof preview>>) {
-      const { stamp } = input, keep = input.keep ?? [], [{ path, destination }] = answer.roots as [typeof answer.roots[0]];
+    do(tx: Tx, input: Confirmation, { entries, evidence, attachments, answer }: Awaited<ReturnType<typeof preview>>) {
+      const { stamp } = input;
+      const keep = input.keep ?? [];
+      const stay = input.stay ?? [];
+      const [{ path, destination }] = answer.roots as [typeof answer.roots[0]];
       const left = new Set(keep);
-      if (stamp !== answer.stamp || left.size !== keep.length || keep.some(id => !entries.some(entry => entry.id === id))) throw changed();
+      const stayed = new Set(stay);
+      const knownAtts = attachments ?? [];
+      if (
+        stamp !== answer.stamp
+        || left.size !== keep.length
+        || keep.some(id => !entries.some(entry => entry.id === id))
+        || stayed.size !== stay.length
+        || stay.some(p => !knownAtts.some(att => att.path === p))
+      ) throw changed();
       const { file } = tx.do(ensureFile, { path });
       const chosen = entries.filter(entry => !entry.stays && !left.has(entry.id));
       for (const entry of chosen) entry.take(tx, action);
+      const along = knownAtts
+        .filter(att => !att.stays && !stayed.has(att.path))
+        .map(att => ({ path: att.path, to: att.destination }));
       const ticket = tx.create(moves, {
-        file, path, folder: false, action, destination, evidence, along: [], taken: chosen.map(entry => entry.id),
+        file, path, folder: false, action, destination, evidence, along, taken: chosen.map(entry => entry.id),
       });
       return { tickets: [ticket] };
     },
   });
 
-  const results = new Map<string, { state: MoveState; destination: string }>();
+  const results = new Map<string, { state: MoveState; destination: string; left: readonly string[] }>();
   return {
     gives: {
       "lifecycle.archive-dialog": async (screen, stay) => (await import("./dialog.ts")).show("archive", screen, stay),
@@ -96,7 +157,7 @@ export default implement(lifecycleModule, async context => {
         const outcome = results.get(ticket);
         if (!outcome || tx.need(moves, ticket).$.made.device !== context.device) throw changed();
         if (tx.get(outcomes, ticket)) tx.change(outcomes, ticket, outcome);
-        else tx.create(outcomes, { ...outcome, left: [] }, { key: ticket });
+        else tx.create(outcomes, outcome, { key: ticket });
       },
       result({ ticket }, eye) {
         const row = eye.get(moves, ticket);
@@ -112,32 +173,68 @@ export default implement(lifecycleModule, async context => {
         const before = context.get(outcomes, event.record), state = before?.state ?? "pending", planned = before?.destination ?? row?.destination ?? "";
         const where = () => context.get(outcomes, event.record)?.destination ?? planned;
         if (!row || row.$.made.act !== event.act.act || !["pending", "retrying"].includes(state)) return;
-        const { path, ticket, evidence, action } = row;
+        const { path, ticket, evidence, action, along } = row;
         if (row.$.open.length || path !== event.set.path || evidence !== event.set.evidence || action !== event.set.action) throw changed();
         const vault = context.use(files, caller);
-        const save = async (state: MoveState, destination: string) => {
-          results.set(ticket, { state, destination });
-          try { await caller.call(receipt, { ticket }, { key: JSON.stringify([state, destination]) }); }
+        const links = context.has(noteLinks) ? context.use(noteLinks) : undefined;
+        const archive = archiveOf(context.setting(archiveFolder));
+        const save = async (nextState: MoveState, destination: string, left: readonly string[] = []) => {
+          results.set(ticket, { state: nextState, destination, left });
+          try { await caller.call(receipt, { ticket }, { key: JSON.stringify([nextState, destination, left]) }); }
           finally { results.delete(ticket); }
         };
+        const leftAttachments: string[] = [];
         const attempt = async (): Promise<MoveState> => {
+          let noteDone = false;
           if (!vault.get(path)) {
-            if (action === "delete") return "applied";
-            return vault.get(planned) && await proof(vault, planned) === evidence ? "applied" : "changed";
-          }
-          if (await proof(vault, path) !== evidence) return "changed";
-          if (action === "delete") {
-            await vault.trash(path);
-            if (!vault.get(path)) return "applied";
+            if (action === "delete") noteDone = true;
+            else if (vault.get(planned) && await proof(vault, planned) === evidence) noteDone = true;
+            else return "changed";
           } else {
-            const destination = target(vault, path, action, archiveOf(context.setting(archiveFolder)));
-            if (destination !== planned) {
-              await save(state, destination);
-              if (await proof(vault, path) !== evidence) return "changed";
+            if (await proof(vault, path) !== evidence) return "changed";
+            if (action === "delete") {
+              await vault.trash(path);
+              if (!vault.get(path)) noteDone = true;
+            } else {
+              const destination = target(vault, path, action, archive);
+              if (destination !== planned) {
+                await save(state, destination);
+                if (await proof(vault, path) !== evidence) return "changed";
+              }
+              if (await vault.move(path, destination)) noteDone = true;
             }
-            if (await vault.move(path, destination)) return "applied";
           }
-          return "blocked";
+          if (!noteDone) return "blocked";
+          const takenDest = new Set<string>();
+          for (const att of along) {
+            if (!vault.get(att.path)) continue;
+            const exclusive = isAttachmentExclusiveNow({
+              path: att.path,
+              movingNotePaths: [path],
+              archive,
+              vault,
+              links,
+            });
+            if (!exclusive) {
+              leftAttachments.push(att.path);
+              continue;
+            }
+            try {
+              if (action === "delete") {
+                await vault.trash(att.path);
+                if (vault.get(att.path)) leftAttachments.push(att.path);
+              } else {
+                const dest = att.to && !vault.get(att.to)
+                  ? att.to
+                  : uniqueArchivePath(att.path, archive, vault, takenDest);
+                const moved = await vault.move(att.path, dest);
+                if (!moved) leftAttachments.push(att.path);
+              }
+            } catch {
+              leftAttachments.push(att.path);
+            }
+          }
+          return "applied";
         };
         let outcome: MoveState;
         try { outcome = await attempt(); }
@@ -154,7 +251,7 @@ export default implement(lifecycleModule, async context => {
           await save("retrying", where());
           throw new Refusal("busy", { en: "The note could not be moved. Retrying.", zh: "无法移动笔记，正在重试。" });
         }
-        await save(outcome, where());
+        await save(outcome, where(), leftAttachments);
       },
     },
   };
