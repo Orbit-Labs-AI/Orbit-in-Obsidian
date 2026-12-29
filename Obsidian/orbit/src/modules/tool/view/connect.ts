@@ -7,7 +7,7 @@ import {
   screens, Segmented, state, TextField, toast,
   type Child, type From, type Live, type Option, type Surface, type Words,
 } from "../../../ui/index.ts";
-import { errorWords } from "./list.ts";
+import { errorWords, labelRegion } from "./list.ts";
 import { commandForProgram, type Access } from "./programs.ts";
 
 type AccessView = Of<typeof viewAccess.output>;
@@ -490,11 +490,7 @@ export function drawConnectDialog(
       const { life, ground } = surface;
       const el = screen.el;
       el.classList.add("orbit-tool-connect");
-      el.setAttribute("role", "region");
-      life.effect(() => {
-        const lang = ground.host.language.value;
-        el.setAttribute("aria-label", lang === "zh" ? copy.region[0] : copy.region[1]);
-      });
+      labelRegion(el, life, ground, copy.region);
 
       const liveModules = surface.modules<ModuleState>();
       const modules = derived(() => liveModules.value.length ? liveModules.value : (initialModules?.() ?? []));

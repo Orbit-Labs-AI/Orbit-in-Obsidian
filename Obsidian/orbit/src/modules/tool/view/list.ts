@@ -55,6 +55,41 @@ export function openTarget(
   void Promise.resolve(run).catch(onError);
 }
 
+let regionSeq = 0;
+
+export function labelRegion(
+  el: HTMLElement,
+  life: Surface<any, Stay>["life"],
+  ground: Surface<any, Stay>["ground"],
+  label: Words,
+  active?: () => boolean,
+): void {
+  const id = `orbit-tool-region-${++regionSeq}`;
+  const hiddenLabel = el.ownerDocument.createElement("span");
+  hiddenLabel.className = "orbit";
+  hiddenLabel.id = id;
+  hiddenLabel.hidden = true;
+  life.effect(() => {
+    const shown = active ? active() : true;
+    const lang = ground.host.language.value;
+    if (shown) {
+      hiddenLabel.textContent = lang === "zh" ? label[0] : label[1];
+      if (!hiddenLabel.isConnected) el.append(hiddenLabel);
+      el.setAttribute("role", "region");
+      el.setAttribute("aria-labelledby", id);
+    } else {
+      hiddenLabel.remove();
+      el.removeAttribute("role");
+      el.removeAttribute("aria-labelledby");
+    }
+  });
+  life.own(() => {
+    hiddenLabel.remove();
+    el.removeAttribute("role");
+    el.removeAttribute("aria-labelledby");
+  });
+}
+
 export function errorWords(error: unknown): Words {
   if (error instanceof Refusal) return both(error.says);
   const text = error instanceof Error ? error.message : String(error);
@@ -374,14 +409,9 @@ export function drawBelowAnswer(
       const { request } = screen.input as AnswerShown;
       const { life, ground } = surface;
       const el = screen.el;
-      el.classList.add("orbit-tool-card");
-      el.setAttribute("role", "region");
-      life.effect(() => {
-        const lang = ground.host.language.value;
-        el.setAttribute("aria-label", lang === "zh" ? words.region[0] : words.region[1]);
-      });
-
       const myPlans = surface.live<Plan>(plans, { where: (row: Plan) => row.on === request });
+      el.classList.add("orbit-tool-card");
+      labelRegion(el, life, ground, words.region, () => myPlans.value.length > 0);
       const myApprovals = surface.live<Approval>(approvals, {});
       const modules = surface.modules<ModuleState>();
       const ops = derived(() => modules.value.length ? operationsMap(modules.value) : (initialOperations?.() ?? new Map<string, AnyOperation>()));

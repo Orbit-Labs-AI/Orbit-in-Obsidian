@@ -10,7 +10,7 @@ import {
   screens, sentence, state, toast, UnfoldingAction,
   type Child, type From, type Line, type Live, type Opened, type State, type Surface, type Words,
 } from "../../../ui/index.ts";
-import { drawAskSteps, drawPlanReportBody, drawWorkingPlan, errorWords, operationsMap, type StayedKey, type StayedReason } from "./list.ts";
+import { drawAskSteps, drawPlanReportBody, drawWorkingPlan, errorWords, labelRegion, operationsMap, type StayedKey, type StayedReason } from "./list.ts";
 import {
   agentLabel, both, canAllowNow, collectReasons, countChangesTitle, GUARD_MS,
   hasAlwaysAskReason, hasDestructiveReason, questionFingerprint, reasonsLine,
@@ -420,11 +420,7 @@ export function drawPlanDialog(
       const { life, ground } = surface;
       const el = screen.el;
       el.classList.add("orbit-tool-card");
-      el.setAttribute("role", "region");
-      life.effect(() => {
-        const lang = ground.host.language.value;
-        el.setAttribute("aria-label", lang === "zh" ? words.region[0] : words.region[1]);
-      });
+      labelRegion(el, life, ground, words.region);
 
       const rows = surface.live<Plan>(plans, { where: (row: Plan) => row.plan === planKey });
       const rules = surface.live<Approval>(approvals, {});
