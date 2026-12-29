@@ -19,7 +19,7 @@ export interface PageSays {
   /** Removed here, while another device still lets it in or can't say. */
   readonly leaving: readonly Line[];
   readonly removed: readonly Line[];
-  readonly earlier: readonly (Line & { readonly linked: boolean })[];
+  readonly earlier: readonly (Line & { readonly linked: boolean; readonly trusted: boolean })[];
   readonly asks: DeviceRow | null;
   readonly leads: string | null;
   readonly diagnostics: Words;
@@ -99,7 +99,7 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
     devices: devices.map(row => ({ row, beside: besideOf(row), code: row.source === leads && row.is === "waiting" && !row.removedBefore && !row.stoppedBy.length ? row.code : null, notes: notesOf(row) })),
     leaving: removed.filter(({ notes }) => notes.length > 0),
     removed: removed.filter(({ row, notes }) => !row.former && !notes.length),
-    earlier: rows.filter(row => row.former && row.is !== "waiting" && row.is !== "gone").map(row => ({ row, beside: row.is === "not-mine" ? W.earlierUnlinked : W.oldRecordsLinked, code: null, notes: [], linked: row.is !== "not-mine" })),
+    earlier: rows.filter(row => row.former && row.is !== "waiting" && row.is !== "gone").map(row => ({ row, beside: row.is === "not-mine" ? W.earlierUnlinked : W.oldRecordsLinked, code: null, notes: [], linked: row.is !== "not-mine", trusted: row.is === "mine" || row.is === "other" || row.is === "stopped" })),
     asks,
     leads,
     diagnostics: (() => {

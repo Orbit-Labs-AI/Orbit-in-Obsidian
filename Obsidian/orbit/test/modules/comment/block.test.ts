@@ -85,10 +85,11 @@ test("five thousand lines are walked without a pause", { tags: ["comment.write"]
 });
 
 /** Somebody chooses in this note, beginning at these words. A press at x means the character with that number. */
-function choosing(t: { after(end: () => void): void }, begin: string) {
+function choosing(t: { after(end: () => void): void }, begin: string, phone = false) {
   const dom = domHost(), { document } = dom.win, strip = document.createElement("div"), place = document.createElement("div"), text = state(NOTE), taken: string[] = [];
   document.body.append(strip, place);
   strip.tabIndex = -1;
+  if (phone) strip.style.width = "360px";
   let framed = "";
   const life = dom.host.life.child();
   const pointing: NotePointing = { ground: { ...dom.host.home }, life, text, begin: NOTE.indexOf(begin), strip, place, frame: span => { framed = span ? text.peek().slice(span.from, span.to) : ""; }, at: event => event.clientX };
@@ -96,7 +97,7 @@ function choosing(t: { after(end: () => void): void }, begin: string) {
   t.after(() => { dom.dispose(); assert.deepEqual(dom.errors.map(String), []); });
   const press = (type: string, words: string, more: MouseEventInit = {}) => place.dispatchEvent(new dom.win.MouseEvent(type, { bubbles: true, cancelable: true, clientX: text.peek().indexOf(words), ...more }));
   return {
-    strip, text, taken, life, press, flush: () => { dom.flushFrames(); },
+    strip, text, taken, life, press, document, flush: () => { dom.flushFrames(); },
     get framed() { return framed; },
     keys(...all: readonly string[]) {
       for (const one of all) strip.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: one.replace("Shift+", ""), shiftKey: one.startsWith("Shift+"), bubbles: true, cancelable: true }));
@@ -153,13 +154,32 @@ test("a press chooses, dragging or Shift takes all between, and a second press o
   assert.deepEqual(h.taken, ["$$\na^2\n$$"]);
 });
 
-test("a finger has the same steps as buttons", { tags: ["comment.write"] }, t => {
+test("phone block selector offers all steps in one menu beside Cancel and Comment", { tags: ["comment.write"] }, async t => {
+  const h = choosing(t, "in winter", true);
+  const controls = [...h.strip.querySelectorAll("button")];
+  assert.equal(controls.length, 3);
+  assert.match(controls[0]!.textContent!, /List item/);
+  assert.equal(controls[0]!.getAttribute("aria-haspopup"), "menu");
+  assert.equal(controls[1]!.dataset.words, "icon");
+  assert.equal(controls[2]!.dataset.tone, "main");
+  controls[0]!.click();
+  h.flush();
+  await new Promise(done => setImmediate(done));
+  const steps = [...h.document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  assert.deepEqual(steps.map(s => s.textContent?.trim()), ["Outer block", "Inner block", "Add the next block"]);
+  steps[2]!.click();
+  h.flush();
+  h.button("Comment");
+  assert.deepEqual(h.taken, ["- in winter\n- two boats"]);
+});
+
+test("desktop block actions stay side by side", { tags: ["comment.write"] }, t => {
   const h = choosing(t, "in winter");
-  h.button("Larger");
+  h.button("Outer block");
   assert.equal(h.framed, "- one boat\n  - in winter");
-  h.button("Smaller");
+  h.button("Inner block");
   assert.equal(h.framed, "- in winter");
-  h.button("The next one too");
+  h.button("Add the next block");
   assert.equal(h.framed, "- in winter\n- two boats");
   h.button("Comment");
   assert.deepEqual(h.taken, ["- in winter\n- two boats"]);

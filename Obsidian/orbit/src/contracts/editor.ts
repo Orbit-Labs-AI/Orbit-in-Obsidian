@@ -166,6 +166,7 @@ export interface WritingOptions extends Omit<FieldOptionsBase, "onInput"> {
 
 export interface ComposerOptions extends WritingOptions {
   readonly sendLabel?: string;
+  readonly sendTone?: "main" | "quiet";
   readonly sendEmpty?: string;
   readonly more?: readonly FurtherAction[];
   readonly onCancel?: () => void;
