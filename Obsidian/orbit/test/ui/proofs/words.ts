@@ -184,6 +184,26 @@ export const words: readonly Proof[] = [
     await screen.size(360, 800, true);
     assert.deepEqual(await small(44), []);
   } },
+  { name: "short buttons reach 24 px for a pointer and 44 px in both sides for a finger regardless of label width", async run({ screen }) {
+    const measure = () => screen.run(() => {
+      orbit.clear();
+      const { createElement: e, Button } = orbit;
+      orbit.stand("short", () => e("div", { class: "orbit", style: { display: "flex", gap: "8px", alignItems: "center" } },
+        e(Button, { label: ["i", "i"], onPress: () => {} }),
+        e(Button, { label: ["好", "OK"], onPress: () => {} }),
+        e(Button, { label: ["取消", "No"], onPress: () => {} }),
+        e(Button, { label: ["撤销", "Go"], tone: "main", onPress: () => {} }),
+        e("span", { class: "orbit", id: "after" }, "next")), "padding:20px");
+      return [...document.querySelectorAll<HTMLElement>("#short .orbit-button")].map(button => { const { width, height } = button.getBoundingClientRect(); return { text: button.textContent, width: Math.round(width), height: Math.round(height) }; });
+    });
+    await screen.size(1100, 800, false);
+    const desktop = await measure();
+    assert.deepEqual(desktop.filter(one => one.width < 24 || one.height < 24), []);
+    assert.ok(desktop[0]!.width < 44, "desktop keeps compact width for a one-letter button");
+    await screen.size(360, 800, true);
+    const touch = await measure();
+    assert.deepEqual(touch.filter(one => one.width < 44 || one.height < 44), []);
+  } },
   { name: "a finger opens the slip of a word, chooses in it, and closes it with a touch beside it", async run({ screen }) {
     await screen.size(360, 800, true);
     await shelf(screen, "editable-word", 0, "width:320px;padding:20px");
