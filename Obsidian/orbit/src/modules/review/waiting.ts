@@ -19,19 +19,19 @@ export function waitingReviews(context: Context, getRegister: () => Promise<File
       for (const _ of look.all(registeredFiles)) break;
       const grouped = new Map<string, Review[]>();
       for (const row of look.all(reviews)) {
-        const canonical = row.file ? canonicalFileKey(register, row.file) : row.review;
+        const canonical = row.file ? canonicalFileKey(register, row.file, look) : row.review;
         const bucket = grouped.get(canonical);
         if (bucket) bucket.push(row); else grouped.set(canonical, [row]);
       }
       const solo = context.workspace.kind === "solo";
       const entries: Found[] = [];
       for (const group of grouped.values()) {
-        const fileKey = group[0]!.file ? canonicalFileKey(register, group[0]!.file) : null;
+        const fileKey = group[0]!.file ? canonicalFileKey(register, group[0]!.file, look) : null;
         if (!fileKey) continue;
         const preferred = reviewKeyOf(fileKey);
         group.sort((a, b) => a.review === preferred ? -1 : b.review === preferred ? 1 : a.review.localeCompare(b.review));
         const merged = mergeReviews(group)!;
-        const about = register?.about(fileKey);
+        const about = register?.about(fileKey, look);
         if (about?.is !== "here") continue;
         const path = about.path;
         const baseEv = evaluateMerged(merged, null);

@@ -9,13 +9,17 @@ The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](s
 
 [Sync protection](src/modules/guard/README.md) explains private folders, team setup, deletion reviews, excluded notes and how to restore a local version.
 
+[Obsidian Sync](src/platform/obsidian-sync/README.md) reports the state of this device in “Sync and backup”. On a new device Orbit waits while Sync brings in records. If the download stalls, you can start without waiting.
+
 The [store](src/kernel/store/README.md) keeps private work separate. The [file register](src/modules/document/README.md) checks the path before assigning a key.
 
 ## Comments on private notes
 
 When you work alone, start a discussion on a note in a folder named `Private`, `私有` or `私人` at any depth. The comment, its replies and changes to its resolved state stay in the private log. Drafts stay on this device. If Orbit cannot tell who can see the note, it does not post.
 
-Moving a note never publishes its private discussions or takes back words already shared. A discussion from the other log is read-only. Start a new discussion on the note to use its current sharing rule.
+In a team workspace, Orbit also checks the team’s private folder setting. Private discussions stay on this device.
+
+Moving a note never publishes its private discussions or takes back words already shared. When a note becomes private or is deleted, you can still delete or restore earlier shared comments and discussions if you had that right. This records only the original keys, never the private path, title or text. You cannot reply to or resolve those discussions. A private discussion stays read-only when the note becomes shared. Start a new discussion to use the note’s current sharing rule.
 
 ## Decisions in a solo workspace
 
@@ -24,6 +28,14 @@ Use “New decision” to record the question. The dialog stays open. Add option
 “Decide again” puts dependent tasks back on hold. The previous reason appears in the field when you choose. Edit it or clear it to save the new answer without a reason. A decision can follow or replace an earlier one. Use “Open decisions” to search the list or restore an item from its archive or trash.
 
 Agents can prepare a question with `decision.create` and `decision.update` and read it with `decision.get` and `decision.list`. An agent must ask the person to reopen a settled decision before editing it. Only a person's press can call `decision.conclude` with the wording returned by [the decision contract](src/contracts/decision.ts). If `decision.conclude` omits the reason, none is recorded. A task names the decision in its prerequisites. The [task contract](src/contracts/task.ts) supplies the same answer to the task and the board through `task.ties`.
+
+## Repeating tasks
+
+Open a task, choose “Add” and “Repeat”, and check the next three dates before applying. “Mon–Fri” always means Monday to Friday. “Every working day” follows China’s public holidays and make-up workdays. If a year is missing, Orbit tells you and uses Monday to Friday for that year. “Custom” lets you count days, weeks on selected weekdays, months on a given day or their last day, or years. Count from the due date or from completion. Without a due date the first interval starts on completion.
+
+“Done” and “Skip this occurrence” each create at most one successor, even when two devices act offline. It keeps the task’s text, people, permissions, project and parent. Its checklist starts unticked. Results, discussions and the old dates stay with the original. Undo takes the two changes back together. Reopening and finishing again respects edits to the successor and never restores a deleted one. Canceling ends the repeat. The Tasks plugin still owns note checkboxes marked 🔁.
+
+Agents create without a repeat and ask before setting or ending one. Call `task.set-repeat` with `tasks` and `repeat`, using the [structured rule](src/contracts/repeat.ts) or `null`. For example, `{"from":"due","rule":{"frequency":"monthly","monthDay":-1,"onNonWorking":"previous-working-day","end":{"count":6}}}` means six occurrences including this one, on the last working day of each month. Use `task.cancel` with `skip: true` to skip one. No background timer creates tasks.
 
 ## Reviews in a solo workspace
 

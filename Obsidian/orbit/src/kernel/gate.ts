@@ -21,7 +21,8 @@ interface AgentRun {
   readonly shared: boolean;
   omitted(id: string, title: unknown): void;
 }
-export interface Caller { readonly own?: Home; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string, id?: string) => false | void; readonly signal: AbortSignal }
+const privateContent = Symbol("private content");
+export interface Caller { readonly own?: Home; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string | typeof privateContent, id?: string) => false | void; readonly signal: AbortSignal }
 export interface Options {
   readonly key?: string;
   readonly expect?: Revision | readonly Revision[] | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -300,7 +301,7 @@ export class Gate {
         const show = tell;
         tell = undefined;
         try {
-          show({ en: "This shared answer leaves out private material you named. Ask in your own chat to include it.", zh: "这条共享回复未包含你指定的私密内容。如需查看，请在自己的对话中提问。" });
+          show({ en: "Someone else may read this answer later, so it leaves out private material. To include it, ask in your own chat or in a private note.", zh: "以后可能有其他人看到这条回复，因此这里不包含私密内容。如需引用私密内容，请在自己的对话或私密笔记中提问。" });
         } catch (error) { this.#report("agentEntry", error); }
       },
     };
@@ -312,7 +313,7 @@ export class Gate {
       let hidden = false, external = false;
       for (const turn of turns()) {
         if (!turn.run) {
-          if (turn.observe?.(name, id) === false) hidden = true;
+          if (name === privateContent && turn.by.agent || turn.observe?.(name, id) === false) hidden = true;
         } else if (this.#private(name, id, turn.run)) {
           if (turn.run.shared) hidden = true;
           else external ||= !!turn.external;
@@ -343,6 +344,7 @@ export class Gate {
     };
     return {
       by,
+      readPrivate: () => !signal.aborted && by.person === this.#store.person && (observe ? observe(privateContent) !== false : !by.agent),
       travel: act => {
         if (this.#store.privateAct(act) && (by.person !== this.#store.person || observe?.("ops", act) === false)) return archive.travel("");
         return archive.travel(act);
@@ -389,8 +391,12 @@ export class Gate {
     return home;
   }
 
-  #private(name: string, id?: string, run?: AgentRun): boolean {
-    const owner = run?.shared ? this.#sharedGuard(name) : undefined;
+  #private(name: string | typeof privateContent, id?: string, run?: AgentRun): boolean {
+    if (name === privateContent) {
+      if (run && !run.shared) run.reads.abort();
+      return true;
+    }
+    const owner = run ? this.#sharedGuard(name) : undefined;
     if (!id) return false;
     const of = run || name === questions.id ? this.#find(name) : undefined;
     const table = of && this.#store.has(of) ? this.#store.table(of) : undefined;
@@ -409,7 +415,7 @@ export class Gate {
     const { run } = caller;
     if (!run || !run.reads.signal.aborted && !changes.some(c => this.#private(c.in, c.id, run))) return;
     if (run.shared || operation.does === "reach" || operation.does === "write" && key && !changes.length ||
-      changes.some(c => this.#find(c.in)?.place === "device" || !personal.has(c) && !this.#private(c.in, c.id, run))) throw privateRun();
+      changes.some(c => this.#find(c.in)?.place === "device" || !personal.has(c) && !this.#store.privateRecord(c.id))) throw privateRun();
   }
 
   #effects(caller: Caller, invoked: Map<Operation, unknown[]>, changes: readonly Change[], reversing: Act | undefined, pressed: boolean, hasSeen: (name: string, key: string) => boolean): boolean {
@@ -512,24 +518,30 @@ export class Gate {
     if (cold.size) return Promise.all([...cold].map(of => this.#store.load(of)));
   }
 
-  async #access(caller: Caller, operation: Operation, id: ActId | DeviceAnswer, input?: unknown): Promise<boolean> {
+  async #visibleAct(caller: Caller, id: ActId | DeviceAnswer): Promise<Act | DeviceAnswer | undefined> {
     if (typeof id === "string" && this.#store.privateAct(id)) {
-      if (caller.by.person !== this.#store.person || caller.run?.shared) return false;
+      if (caller.by.person !== this.#store.person || caller.run?.shared) return undefined;
       caller.run?.reads.abort();
       if (caller.external) throw privateRun();
     }
     const act = typeof id === "string" ? await this.#store.log.find(id) : id;
-    if (!act) return false;
-    if (operation.id !== "ops.undo" ? operation.id !== act.op : !("undoes" in act && act.undoes)) return false;
+    if (!act) return undefined;
     const targets = "targets" in act ? act.targets : act.do;
     if (caller.run) for (const change of targets) {
       const of = this.#find(change.in);
       if (of && !this.#store.has(of)) await this.#store.load(of);
       if (this.#private(change.in, change.id, caller.run)) {
-        if (caller.run.shared) return false;
+        if (caller.run.shared) return undefined;
         if (caller.external) throw privateRun();
       }
     }
+    return act;
+  }
+  async #access(caller: Caller, operation: Operation, id: ActId | DeviceAnswer, input?: unknown): Promise<boolean> {
+    const act = await this.#visibleAct(caller, id);
+    if (!act) return false;
+    if (operation.id !== "ops.undo" ? operation.id !== act.op : !("undoes" in act && act.undoes)) return false;
+    const targets = "targets" in act ? act.targets : act.do;
     await this.#openRules(targets);
     const effective = operation === undo ? undo : this.named(act.op);
     if (!this.may(caller, effective, input, "do" in act ? act.do : undefined, true).yes || (operation !== effective && !this.may(caller, operation, input, undefined, true).yes)) throw new Refusal("not-allowed", "this answer is private");
@@ -548,7 +560,8 @@ export class Gate {
     await this.#store.indexAnswers();
     const key = await request(this.#store, caller.by, token), had = this.#store.keys.get(key), device = this.#store.deviceAnswers.get(key);
     if (caller.run?.signal.aborted) throw new Refusal("over", "the run is over");
-    if (this.#running.get(key)?.operation === operation) return { is: "uncertain" };
+    const running = this.#running.get(key);
+    if (running?.operation === operation) return { is: caller.run?.shared && running.run && !running.run.shared ? "never" : "uncertain" };
     if (device && await this.#access(caller, operation, device)) return { is: "done", out: device.out as O, act: null };
     const local = operation.does === "reach" && this.#store.has(reaches) ? this.#store.lookUp.get(reaches, key) : undefined;
     if (local && local.op === operation.id && (!local.answer || !had?.act)) return { is: "uncertain" };
@@ -610,27 +623,36 @@ export class Gate {
     if (operation.does === "read") return this.#run(home, operation, input, caller, options, call, key, sum, pressed);
     if (caller.skipped?.has(key)) return { out: undefined as O, again: true };
     const differs = (): never => { throw new Refusal("reused", "this key was used for another call", { key: options.key }); };
+    const unavailable = (): never => { throw new Refusal("missing", "the saved answer is not available"); };
     const replay = async (done: Done<O>): Promise<Done<O>> => {
       const saved = done.act ?? this.#store.deviceAnswers.get(key);
-      if (saved && !await this.#access(caller, operation, saved, input)) throw new Refusal("missing", "the saved answer is not available");
+      if (saved && !await this.#access(caller, operation, saved, input)) unavailable();
       if (call.stopped) throw new Refusal("cancelled", "stopped");
       return { ...done, again: true, ...(options.dry ? { would: [] } : {}) };
     };
     for (let before; (before = this.#running.get(key));) {
-      if (before.sum !== sum) differs();
+      const restricted = caller.run?.shared && before.run && !before.run.shared;
+      if (restricted && before.run?.reads.signal.aborted) unavailable();
+      if (!restricted && before.sum !== sum) differs();
       let done;
       try { done = await before.done; } catch (error) { if (call.stopped) throw error; continue; }
       if (caller.run) {
         if (before.run?.reads.signal.aborted) {
-          if (caller.run.shared) throw privateRead();
+          if (caller.run.shared) unavailable();
           caller.run.reads.abort();
         }
         if (!done.act) allow(this.may(caller, operation, input, [], true));
       }
-      return replay(done);
+      const result = await replay(done);
+      if (before.sum !== sum) differs();
+      return result;
     }
     const had = this.#store.keys.get(key), device = this.#store.deviceAnswers.get(key);
-    if ((had && had.sum !== sum) || (device && device.sum !== sum)) differs();
+    if ((had && had.sum !== sum) || (device && device.sum !== sum)) {
+      const saved = had?.act ?? device;
+      if (saved && caller.run && !await this.#visibleAct(caller, saved)) unavailable();
+      differs();
+    }
     if (device) return replay({ out: device.out as O });
     if (this.#store.has(reaches)) {
       const local = this.#store.lookUp.get(reaches, key);
@@ -672,6 +694,7 @@ export class Gate {
     };
     let readPrivate = false;
     const observe: NonNullable<Caller["observe"]> = (of, id) => {
+      if (of === privateContent && by.agent && !caller.run) return false;
       if (this.#private(of, id, caller.run)) {
         if (shared) return false;
         readPrivate = true;

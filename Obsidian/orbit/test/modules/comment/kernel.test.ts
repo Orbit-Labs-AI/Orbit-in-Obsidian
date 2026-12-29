@@ -8,8 +8,8 @@ import {
 } from "../../../src/contracts/comment.ts";
 import { inboxModule, listWaiting, updateEntries } from "../../../src/contracts/inbox.ts";
 import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
-import { linesOf, readThread, standingOf, type CommentRead } from "../../../src/modules/comment/rules.ts";
-import { agentEntry, agree, contract, implement, key, operation, questions, resolveConflict, shape, undo, writes, type Act, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { linesOf, readable, readThread, standingOf, type CommentRead } from "../../../src/modules/comment/rules.ts";
+import { agentEntry, agree, contract, implement, key, operation, questions, resolveConflict, shape, undo, writes, type Act, type AgentEntry, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { Order, stampOf } from "../../../src/kernel/store/seen.ts";
 import { Table } from "../../../src/kernel/store/table.ts";
 import { carrier, Hub } from "../../kit/world/carriers.ts";
@@ -106,7 +106,7 @@ const committedActs = (device: CommentDevice) =>
       do: readonly { in: string; id: string; set: Record<string, unknown> }[];
     });
 
-test("whole-note comment lifecycle persists across restart with real kernel stamps and exact Markdown", { tags: ["comment.write", "comment.reply", "comment.resolve", "comment.authorship"] }, async () => {
+test("whole-note comment lifecycle persists across restart with real kernel stamps and exact Markdown", { tags: ["comment.reply", "comment.authorship"] }, async () => {
   const { one } = await start(["me"]);
   const sendingKey = "sending-root-1";
   const markdown = "Check *every* line:\n\n- [ ] fee\n- `40 crowns`";
@@ -179,7 +179,7 @@ test("whole-note comment lifecycle persists across restart with real kernel stam
   assert.equal(one.device.disk.names().some(name => name.endsWith(".md")), false);
 });
 
-test("duplicate clicks and crash retries produce one record while key reuse with different text or note is refused", { tags: ["comment.send-once", "comment.write"] }, async () => {
+test("duplicate clicks and crash retries produce one record while key reuse with different text or note is refused", async () => {
   const { one } = await start(["me"]);
   const key = "sending-2";
   const input = { on: { item: NOTE_A }, text: "Order the labels first", comment: commentOf(key) };
@@ -219,7 +219,7 @@ test("duplicate clicks and crash retries produce one record while key reuse with
   assert.equal(one.allComments().length, 2);
 });
 
-test("selection and passage inputs refuse instead of widening to whole note, and raw file paths are rejected", { tags: ["comment.write", "comment.follow-note"] }, async () => {
+test("selection and passage inputs refuse instead of widening to whole note, and raw file paths are rejected", { tags: ["comment.follow-note"] }, async () => {
   const { one } = await start(["me"]);
   await assert.rejects(
     one.call(createComment, { on: { selection: "selection:a1" }, text: "Selected passage" }),
@@ -293,6 +293,47 @@ test("private roots, receipts, replies and state changes survive a restart witho
   for (const token of [PRIVATE_NOTE, input.text, reply.text, thread, root.comment, sent.out.comment, done.act!]) assert.ok(log("private/log/").includes(token));
 });
 
+test("a shared answer sees neither private discussion keys nor words, including on direct lookup and in a live list", { tags: ["comment.agent-read", "comment.task-copy"] }, async t => {
+  const agent = contract({ id: "agent", name: { en: "Reader", zh: "阅读" }, uses: [agentEntry], reads: [threads, comments] });
+  let entry!: AgentEntry;
+  const client: Module = { of: agent, load: async () => ({ default: implement(agent, context => {
+    entry = context.use(agentEntry);
+    return {};
+  }) }) };
+  const { one, world } = await start(["me"], { extraModules: [client] });
+  const { orbit } = one.device, { me } = orbit;
+  const stop = new AbortController();
+  t.after(async () => { stop.abort(); await one.device.close(); });
+  const first = (await one.call(createComment, { on: { item: TASK_A }, text: "Harbour fees" })).out;
+  const secret = (await one.call(createComment, { on: { item: PRIVATE_NOTE }, text: "Private journal" }, { key: "personal-note" })).out;
+  const second = (await one.call(replyTo, { thread: first.thread, text: "Due today" })).out;
+  const copy = readable(one.allComments().map(row => ({ name: "Ada", day: row.$.made.at!, text: row.said.text, private: row.$.private })));
+  assert.ok(copy.includes("Harbour fees") && copy.includes("Due today"));
+  assert.ok(!copy.includes("Private journal"));
+  const open = (at?: Key) => entry.open({
+    from: me, agent: { id: "reader" }, signal: stop.signal, bounds: () => ({ yes: true }), ...at ? { answer: { at } } : {},
+  });
+  for (const at of [undefined, first.thread, first.comment, TASK_A]) {
+    const run = open(at), view = orbit.stay(run, stop.signal);
+    assert.deepEqual([...view.all(threads)].map(row => row.thread), [first.thread]);
+    assert.deepEqual([...view.all(comments)].map(row => row.comment).sort(), [first.comment, second.comment].sort());
+    assert.equal(view.fate(comments, secret.comment), "unknown");
+    assert.equal(entry.get(run, comments, secret.comment)?.said.text, undefined);
+    assert.equal(entry.get(run, threads, secret.thread)?.on, undefined);
+    assert.equal(entry.get(run, comments, first.comment)?.said.text, "Harbour fees");
+    const visible: string[][] = [];
+    const unwatch = view.live(comments, {}, rows => { visible.push(rows.map(row => row.said.text).sort()); });
+    await world.finish(orbit.still());
+    unwatch();
+    assert.deepEqual(visible, [["Due today", "Harbour fees"]]);
+    assert.equal((await world.finish(run.became(createComment, "personal-note"))).is, "never");
+    assert.equal(entry.drew(run), false);
+  }
+  const local = open(secret.thread);
+  assert.equal(entry.get(local, comments, secret.comment)?.said.text, "Private journal");
+  assert.equal(entry.drew(local), true);
+});
+
 test("a private agent reply never enters the shared inbox or prevents marking all its public replies read", { tags: ["comment.reply", "inbox.comment-relevance"] }, async () => {
   const inbox: Module = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
   let moved = false;
@@ -355,8 +396,10 @@ test("neither a receipt nor an undo can cross a change of visibility in either d
     await assert.rejects(one.call(replyTo, { thread, text: "Do not cross" }), refused("private"));
     await assert.rejects(one.call(reopenThread, { thread }), refused("private"));
     await assert.rejects(one.call(undo, { act: closed.act! }), refused("private"));
-    await assert.rejects(hide(one, thread, input.comment), refused("private"));
-    await assert.rejects(hideThread(one, thread), refused("private"));
+    if (initial === "private") {
+      await assert.rejects(hide(one, thread, input.comment), refused("private"));
+      await assert.rejects(hideThread(one, thread), refused("private"));
+    }
     assert.deepEqual(committedActs(one.device).map(line => line.act), before);
     assert.equal(one.comment(input.comment)?.said.text, input.text);
     assert.equal(one.thread(thread)?.resolved, true);
@@ -366,6 +409,12 @@ test("neither a receipt nor an undo can cross a change of visibility in either d
     const removed = await hide(one, thread, input.comment);
     const hidden = await hideThread(one, thread);
     scope = initial === "shared" ? "private" : "shared";
+    if (initial === "shared") {
+      await bringBack(one, input.comment);
+      await bringBackThread(one, thread);
+      assert.equal(viewOf(one, thread).visible[0]?.said.text, input.text);
+      continue;
+    }
     await assert.rejects(bringBack(one, input.comment), refused("private"));
     await assert.rejects(bringBackThread(one, thread), refused("private"));
     await assert.rejects(one.call(undo, { act: removed.act! }), refused("private"));
@@ -373,7 +422,20 @@ test("neither a receipt nor an undo can cross a change of visibility in either d
   }
 });
 
-test("unresolved targets and the default unclassified module fail closed without writing", { tags: ["comment.write"] }, async () => {
+test("a private-page lookup cannot authorize an earlier shared deletion once the live answer becomes unknown", { tags: ["comment.delete"] }, async () => {
+  let moved = false;
+  const { one } = await start(["me"], { moduleOptions: {
+    privacy: () => moved ? "private" : "shared",
+    currentPrivacy: () => moved ? "unknown" : "shared",
+  } });
+  const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Original" });
+  moved = true;
+  await assert.rejects(hide(one, thread, comment), refused("private"));
+  await assert.rejects(hideThread(one, thread), refused("private"));
+  assert.equal(viewOf(one, thread).visible[0]?.said.text, "Original");
+});
+
+test("unresolved targets and the default unclassified module fail closed without writing", async () => {
   const { one } = await start(["me"]);
   await assert.rejects(
     one.call(createComment, { on: { item: UNRESOLVED_NOTE }, text: "Unresolved note remark" }),
@@ -404,7 +466,7 @@ test("a reply is refused without a trace once its note is private or can't be cl
   }
 });
 
-test("reply, resolve, reopen and retries recheck thread privacy on private, unknown and unclassified scopes without writing or syncing", { tags: ["comment.write", "comment.reply", "comment.resolve", "comment.send-once"] }, async () => {
+test("reply, resolve, reopen and retries recheck thread privacy on private, unknown and unclassified scopes without writing or syncing", { tags: ["comment.reply"] }, async () => {
   for (const now of ["private", "unknown"] as const) {
     let scope: "shared" | "private" | "unknown" = "shared";
     const checked: Key[] = [];
@@ -504,7 +566,7 @@ test("a known destination takes a reply during partial arrival, but resolution s
   assert.deepEqual(third.allComments().map(row => row.said.text).sort(), ["Already delivered", "Arriving last", "Seen by all", "While waiting"]);
 });
 
-test("disputed thread destinations and target changes during async privacy lookup refuse without writing", { tags: ["comment.write", "comment.reply", "comment.resolve"] }, async () => {
+test("disputed thread destinations and target changes during async privacy lookup refuse without writing", { tags: ["comment.reply"] }, async () => {
   let holdPrivacy: Promise<"shared"> | undefined;
   let releasePrivacy: ((value: "shared") => void) | undefined;
   let enteredPrivacy: (() => void) | undefined;
@@ -547,7 +609,7 @@ test("disputed thread destinations and target changes during async privacy looku
   assert.equal(one.allComments().length, 1);
 });
 
-test("receipts refuse disputed destinations or wordings, root-as-reply, reply-as-root, dead threads and changed reply parents", { tags: ["comment.send-once", "comment.write", "comment.reply"] }, async () => {
+test("receipts refuse disputed destinations or wordings, root-as-reply, reply-as-root, dead threads and changed reply parents", { tags: ["comment.reply"] }, async () => {
   const { one, two, meet } = await start(["me", "me"]);
   const offlineKey = "offline-two-notes";
   const offlineComment = commentOf(offlineKey);
@@ -610,7 +672,7 @@ test("receipts refuse disputed destinations or wordings, root-as-reply, reply-as
   );
 });
 
-test("kernel guard denials block unauthorized comment writes and reads", { tags: ["comment.write", "comment.reply"] }, async () => {
+test("kernel guard denials block unauthorized comment writes and reads", { tags: ["comment.reply"] }, async () => {
   let allowWrite = true;
   let allowRead = true;
   const guardContract = contract({
@@ -649,7 +711,7 @@ test("kernel guard denials block unauthorized comment writes and reads", { tags:
   assert.equal(one.allThreads().length, 0);
 });
 
-test("threads stay isolated by note and reject cross-thread replies or missing threads", { tags: ["comment.write", "comment.reply", "comment.follow-note"] }, async () => {
+test("threads stay isolated by note and reject cross-thread replies or missing threads", { tags: ["comment.reply", "comment.follow-note"] }, async () => {
   const { one } = await start(["me"]);
   const a = await one.call(createComment, { on: { item: NOTE_A }, text: "Only on note A" });
   const b = await one.call(createComment, { on: { item: NOTE_B }, text: "Only on note B" });
@@ -672,7 +734,7 @@ test("threads stay isolated by note and reject cross-thread replies or missing t
   );
 });
 
-test("concurrent resolve and unseen reply preserve the reply and keep the thread open on every device", { tags: ["comment.resolve", "comment.reply"] }, async () => {
+test("concurrent resolve and unseen reply preserve the reply and keep the thread open on every device", { tags: ["comment.reply"] }, async () => {
   const { one, two, meet } = await start(["gh-ann", "gh-bo"]);
   const { out: { thread } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Which printer?" });
   await meet();
@@ -730,7 +792,7 @@ test("concurrent replies written apart are both preserved in identical order wit
   assert.deepEqual(one.allComments().map(row => row.comment), two.allComments().map(row => row.comment));
 });
 
-test("writing @ mentions in comment text creates only the comment record and triggers no implicit request", { tags: ["comment.write", "comment.reply"] }, async () => {
+test("writing @ mentions in comment text creates only the comment record and triggers no implicit request", { tags: ["comment.reply"] }, async () => {
   const { one } = await start(["me"]);
   const text = "@AlphainO please summarize this note";
   const names = [{ from: 0, to: 9, target: { to: "agent", person: "me", agent: "alphaino" } }];
@@ -747,7 +809,7 @@ test("writing @ mentions in comment text creates only the comment record and tri
   assert.deepEqual(saved.said.names, names);
 });
 
-test("agent reply key compatibility deduplicates retries across devices and surfaces divergent wording", { tags: ["comment.send-once", "comment.agent-write"] }, async () => {
+test("agent reply key compatibility deduplicates retries across devices and surfaces divergent wording", { tags: ["comment.agent-write"] }, async () => {
   const { one, two, meet } = await start(["gh-ann", "gh-ann"]);
   const { out: { thread } } = await one.call(createComment, { on: { item: TASK_A }, text: "@AlphainO how many boxes?" });
   await meet();
@@ -797,7 +859,7 @@ test("agent reply key compatibility deduplicates retries across devices and surf
   }
 });
 
-test("crashing at every disk write step across create, reply, resolve and reopen recovers to one exact act on retry", { tags: ["comment.send-once", "comment.write", "comment.reply", "comment.resolve"] }, async () => {
+test("crashing at every disk write step across create, reply, resolve and reopen recovers to one exact act on retry", { tags: ["comment.reply"] }, async () => {
   const kinds = ["create", "reply", "resolve", "reopen"] as const;
   for (const how of ["killed", "power"] as const) {
     for (const kind of kinds) {
@@ -881,7 +943,7 @@ test("undo of a guarded comment deletion reviews the deleted row", { tags: ["com
   await device.close();
 });
 
-test("undo rechecks the thread before taking back a reply or a new discussion", { tags: ["comment.write", "comment.reply"] }, async () => {
+test("undo rechecks the thread before taking back a reply or a new discussion", { tags: ["comment.reply"] }, async () => {
   let shared = true;
   const { one } = await start(["me"], { moduleOptions: { privacy: () => shared ? "shared" : "private" } });
   const root = await one.call(createComment, { on: { item: NOTE_A }, text: "Question" });
@@ -898,20 +960,20 @@ test("undo rechecks the thread before taking back a reply or a new discussion", 
 });
 
 test("undo of a comment-only deletion or restore checks the privacy of the note behind the thread", { tags: ["comment.delete"] }, async () => {
-  let shared = true;
-  const { one } = await start(["me"], { moduleOptions: { privacy: () => shared ? "shared" : "private" } });
+  let visible = true;
+  const { one } = await start(["me"], { moduleOptions: { privacy: () => visible ? "shared" : "unknown" } });
   const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Mine" });
   const removed = await hide(one, thread, comment);
-  shared = false;
+  visible = false;
   await assert.rejects(one.call(undo, { act: removed.act! }), refused("private"));
-  shared = true;
+  visible = true;
   const restored = await bringBack(one, comment);
-  shared = false;
+  visible = false;
   await assert.rejects(one.call(undo, { act: restored.act! }), refused("private"));
   assert.equal(one.comment(comment)?.said.text, "Mine");
 });
 
-test("undoing a resolve restores the open thread state", { tags: ["comment.resolve"] }, async () => {
+test("undoing a resolve restores the open thread state", async () => {
   const { one } = await start(["me"]);
   const { out } = await one.call(createComment, { on: { item: NOTE_A }, text: "Check undo of resolve" });
   const resolved = await one.call(resolveThread, { thread: out.thread }, { expect: one.thread(out.thread)!.$.revision });
@@ -921,7 +983,7 @@ test("undoing a resolve restores the open thread state", { tags: ["comment.resol
   assert.deepEqual(standingOf(one.thread(out.thread)!), { is: "open" });
 });
 
-test("window integration hook validates inputs, refuses when unbound, and delegates when wired", { tags: ["comment.write", "comment.jump"] }, async () => {
+test("window integration hook validates inputs, refuses when unbound, and delegates when wired", { tags: ["comment.jump"] }, async () => {
   const headless = await start(["me"]);
   const { out } = await headless.one.call(createComment, { on: { item: NOTE_A }, text: "Headless" });
   await assert.rejects(headless.one.call(openNew, { on: NOTE_A }), refused("off"));
@@ -976,7 +1038,7 @@ test("window integration hook validates inputs, refuses when unbound, and delega
   assert.equal(drawn, 1);
 });
 
-test("no comment operation requests external services and live views inspect only changed arrivals", { tags: ["comment.write", "comment.reply"] }, async () => {
+test("no comment operation requests external services and live views inspect only changed arrivals", { tags: ["comment.reply"] }, async () => {
   for (const op of Object.values(commentModule.operations)) {
     assert.equal(op.uses, undefined, op.id);
   }
@@ -1260,7 +1322,11 @@ test("delete and restore enforce author, agent ask-first, unknown authors, priva
     refused("unknown-author"),
   );
 
-  for (visibility of ["private", "unknown"] as const) {
+  visibility = "private";
+  await assert.rejects(hide(two, thread, first.out.comment), refused("not-yours"));
+  await assert.rejects(hideThread(two, thread), refused("not-yours"));
+  visibility = "unknown";
+  {
     const actsBefore = committedActs(one.device).length;
     await assert.rejects(
       one.call(deleteComment, { comment: first.out.comment }, { expect: pairOf(one, first.out.comment) }),
@@ -1275,7 +1341,7 @@ test("delete and restore enforce author, agent ask-first, unknown authors, priva
   visibility = "shared";
   await one.call(deleteComment, { comment: first.out.comment }, { expect: pairOf(one, first.out.comment) });
   const deletedFirst = one.device.orbit.store.lookUp.deleted(comments, first.out.comment)!;
-  visibility = "private";
+  visibility = "unknown";
   await assert.rejects(
     one.call(restoreComment, { comment: first.out.comment }, { expect: deletedFirst.$.revision }),
     refused("private"),

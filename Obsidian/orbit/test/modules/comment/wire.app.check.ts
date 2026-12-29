@@ -63,7 +63,7 @@ async function readDialog(session: OrbitAppSession): Promise<DialogSnapshot> {
     if (!box) {
       return {
         open: false,
-        text: "",
+        text: [...document.querySelectorAll(".notice, .orbit-toast-card")].map(node => node.textContent).join(" "),
         entries: 0,
         strong: [],
         em: [],
@@ -113,12 +113,13 @@ async function waitDialog(
   predicate: (snap: DialogSnapshot) => boolean,
   timeoutMs = 10_000,
 ): Promise<DialogSnapshot> {
-  let latest = await readDialog(session);
+  let latest = await readDialog(session), notice = "";
   for (const end = Date.now() + timeoutMs; !predicate(latest) && Date.now() < end; ) {
+    if (!latest.open && latest.text) notice = latest.text;
     await sleep(60);
     latest = await readDialog(session);
   }
-  assert.ok(predicate(latest), label + ": " + JSON.stringify(latest));
+  assert.ok(predicate(latest), label + ": " + JSON.stringify({ ...latest, notice }));
   return latest;
 }
 
@@ -209,17 +210,14 @@ async function waitOrbitReady(session: OrbitAppSession): Promise<{ readonly pers
 
 async function openNoteAndRunCommand(session: OrbitAppSession, path: string): Promise<void> {
   await session.host.eval(async (targetPath: string) => {
-    const w = globalThis as unknown as {
-      app: {
-        workspace: { openLinkText(link: string, src: string, newLeaf: boolean): Promise<void> };
-        commands: { executeCommandById(id: string): boolean };
-      };
-    };
-    await w.app.workspace.openLinkText(targetPath, "", false);
-    await new Promise(r => setTimeout(r, 150));
-    const ran = w.app.commands.executeCommandById("orbit:comment.open-new");
-    if (!ran) throw new Error("Failed to run orbit:comment.open-new");
+    await (globalThis as any).app.workspace.openLinkText(targetPath, "", false);
   }, path);
+  await session.host.waitFor((targetPath: string) => {
+    const { workspace, commands } = (globalThis as any).app;
+    return workspace.getActiveFile()?.path === targetPath && !!commands.commands["orbit:comment.open-new"];
+  }, [path], { timeout: 10_000, interval: 50, label: "active note and comment command" });
+  const ran = await session.host.eval(() => (globalThis as any).app.commands.executeCommandById("orbit:comment.open-new"));
+  assert.ok(ran, "Failed to run orbit:comment.open-new");
 }
 
 export async function runCommentWireAppCheck() {
@@ -437,9 +435,9 @@ export async function runCommentWireAppCheck() {
     const liveSel = await waitDialog(
       session,
       "Live Preview selection becomes the passage of a new comment, never the whole note",
-      snap => snap.open && snap.hasComposer && /passages of Harbour|“Harbour”中的原文/.test(snap.text),
+      snap => snap.open && snap.hasComposer && /^Second$/m.test(snap.text),
     );
-    assert.match(liveSel.text, /^Second$/m);
+    assert.match(liveSel.text, /passages of Harbour|“Harbour”中的原文/);
     await captureShot(session, shotsDir, "selection-live");
 
     await session.host.key("Escape", "Escape", 27);
@@ -465,9 +463,9 @@ export async function runCommentWireAppCheck() {
     const readSel = await waitDialog(
       session,
       "Reading view selection becomes the passage of a new comment, never the whole note",
-      snap => snap.open && snap.hasComposer && /passages of Harbour|“Harbour”中的原文/.test(snap.text),
+      snap => snap.open && snap.hasComposer && /^Synthetic$/m.test(snap.text),
     );
-    assert.match(readSel.text, /^Synthetic$/m);
+    assert.match(readSel.text, /passages of Harbour|“Harbour”中的原文/);
 
     const refusalChecks = await session.host.eval(async (otherPath: string) => {
       const w = globalThis as any;

@@ -96,6 +96,28 @@ const secret = { title: "Unsent diagnosis", secret: true };
 const common = { title: "Public meeting", secret: false };
 const contents = (disk: Disk, prefix = "") => [...disk.data].filter(([path]) => path.startsWith(prefix)).map(([, body]) => body).join("");
 
+test("a private destination survives a cold restart until the loaded row shows deletion", { tags: ["ops.check-access"] }, async t => {
+  const first = await start();
+  const live = (await first.me.call(write, secret)).out;
+  const gone = (await first.me.call(write, { ...secret, title: "Removed" })).out;
+  await first.me.call(retire, { id: gone }, { expect: first.me.get(notes, gone)!.$.revision, press: first.orbit.press() });
+  await first.orbit.close();
+  const pick = random(++seed);
+  const second = await Orbit.open({
+    disk: first.disk, local: first.local, clock: new Time(), hash: async s => hash(s),
+    random: n => Array.from({ length: n }, () => pick(36).toString(36)).join(""),
+  }, [], { person: "ann", workspace: { kind: "solo", name: "" } });
+  t.after(() => second.close());
+  await second.caughtUp();
+  assert.equal(second.store.has(notes), false);
+  assert.equal(second.store.privatePlace(live), true);
+  assert.equal(second.store.privatePlace(gone), true);
+  assert.equal(second.store.privatePlace("note:unknown"), false);
+  await second.store.load(notes);
+  assert.equal(second.store.privatePlace(live), true);
+  assert.equal(second.store.privatePlace(gone), false);
+});
+
 test("a shared answer omits private records before reading, including deleted rows, receipts, context and children", { tags: ["ops.check-access"] }, async t => {
   const inspect = operation({ id: "agent.inspect", name, what: name, feature, does: "read", agent: "may", input: shape({ id: key("note") }), output: text(500) });
   const share = operation({ id: "agent.share", name, what: name, feature, does: "reach", agent: "may", input: shape({}), output: text(500), says: () => "Share" });
@@ -142,6 +164,7 @@ test("a shared answer omits private records before reading, including deleted ro
   assert.equal((await unknown.call(share, {})).out, common.title + "/" + common.title);
   assert.equal((await unknown.call(inspect, { id })).out, [common.title, common.title, id, "unknown", "missing"].join("/"));
   assert.deepEqual(await unknown.became(write, "secret"), { is: "never" });
+  await assert.rejects(Promise.resolve(unknown.call(write, common, { key: "secret" })), { code: "missing" });
   await assert.rejects(Promise.resolve(unknown.call(write, secret, { key: "secret" })), { code: "missing" });
   assert.equal((await unknown.call(titles, { act: act! })).out, (await unknown.call(titles, { act: "unknown" })).out);
   assert.equal(entry.drew(unknown), false);
@@ -155,6 +178,10 @@ test("a shared answer omits private records before reading, including deleted ro
   assert.equal(await read(run), visible);
   assert.equal(notices.length, 1);
   assert.ok(notices[0]?.zh && notices[0].en && !JSON.stringify(notices).includes(secret.title));
+  assert.doesNotMatch(notices[0].en, /shared|team/i);
+  assert.doesNotMatch(notices[0].zh, /共享|团队/);
+  assert.match(notices[0].en, /private note/);
+  assert.match(notices[0].zh, /私密笔记/);
   assert.equal(entry.drew(run), false);
   const linked = open({ ...answer, at: shared, asked: [gone] });
   assert.equal(await read(linked), visible);

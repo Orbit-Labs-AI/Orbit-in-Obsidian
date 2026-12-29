@@ -7,9 +7,9 @@ import { deviceSettings, doings, own, personSettings, settings } from "./own.ts"
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
 import { Refusal, type Key, type Moment, type Json, type JsonSchema, type Words } from "./store/schema.ts";
 import { created } from "./store/seen.ts";
-import { memory, Store, Unopened, type Head, type Query } from "./store/store.ts";
+import { memory, Store, Unopened, type Head, type LiveIndex, type Query } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
-import type { AnyCollection, Archive, Difference, KeyOf, Look } from "./store/record.ts";
+import type { AnyCollection, Archive, Difference, FieldOf, KeyOf, Look } from "./store/record.ts";
 import { freeze } from "./store/table.ts";
 import { held } from "./held.ts";
 import type { Tx } from "./store/tx.ts";
@@ -71,6 +71,7 @@ export interface Context extends Watch {
   has(service: Service): boolean;
   now(): number;
   use<T>(service: Service<T>, from?: Speaker): T;
+  index<C extends AnyCollection, I extends LiveIndex<C>>(of: C, make: (wrote: (key: KeyOf<C>, field: FieldOf<C>) => Stamp | null) => I, changed: () => void): I;
   newest(of: Collection<any>, scope?: "shared"): (Stamp & { readonly read?: number }) | undefined;
   emit<T>(signal: Signal<T>, value: T, from?: Speaker): void;
   hear<T>(signal: Signal<T>, heard: (value: T, caller: Speaker) => void | Promise<void>): void;
@@ -490,7 +491,7 @@ export class Orbit {
       const left = this.#holds.get(of.id)! - 1;
       if (left) return void this.#holds.set(of.id, left);
       this.#holds.delete(of.id);
-      if (!this.#stop.signal.aborted) void this.store.unload(of);
+      if (!this.#stop.signal.aborted) void this.store.unload(of, () => this.#holds.has(of.id));
     });
   }
 
@@ -562,7 +563,9 @@ export class Orbit {
       let reads = new Set<string>(), pending = reads;
       const run = (act?: Act, local = false) => {
         const next = pending = new Set<string>();
-        const observe = (of: string, id?: string) => { next.add(id === undefined ? of : of + "/" + id); };
+        const observe: NonNullable<Caller["observe"]> = (of, id) => {
+          if (typeof of === "string") next.add(id === undefined ? of : of + "/" + id);
+        };
         const publish = (value: unknown, error?: unknown) => {
           if (pending !== next || end.signal.aborted) return;
           if (error === undefined) reads = next;
@@ -668,7 +671,7 @@ export class Orbit {
     const watch = this.#watch(caller, part, reads.observe);
     const services = new Map<Service, unknown>();
     const denied = () => new Refusal("not-allowed", "a module can act only on its own device records");
-    const own: Caller = { ...caller, own: part, observe: name => { if (!part.ownsDevice(name)) throw denied(); } };
+    const own: Caller = { ...caller, own: part, observe: name => { if (typeof name !== "string" || !part.ownsDevice(name)) throw denied(); } };
     const { get, all } = this.#gate.look(own.by, signal, own.observe);
     const voice = Object.freeze({ ...this.#speaker(own), get, all });
     this.#callers.set(voice, own);
@@ -684,19 +687,19 @@ export class Orbit {
       const turn = from && source(from);
       if (!turn || turn.run?.signal.aborted) throw new Refusal("over", "the callback is over");
       const reads = this.#gate.moduleReads(() => [turn]);
-      const observe = (name: string, id?: string) => {
+      const observe: NonNullable<Caller["observe"]> = (name, id) => {
         if (signal.aborted || turn.run?.signal.aborted) return false;
         this.#gate.outside();
         return reads.observe(name, id);
       };
-      const { by, nameOf, get, all, deleted, deletedOf, fate, wrote } = this.#gate.look(turn.by, turn.signal, observe);
+      const { by, readPrivate, nameOf, get, all, deleted, deletedOf, fate, wrote } = this.#gate.look(turn.by, turn.signal, observe);
       const known = (of: AnyCollection) => {
         if (this.store.has(of)) return this.store.table(of).of === of;
         observe(of.id);
         return false;
       };
       return {
-        by, nameOf, deleted, deletedOf, fate, wrote, sharedAnswer: turn.run?.shared === true,
+        by, readPrivate, nameOf, deleted, deletedOf, fate, wrote, sharedAnswer: turn.run?.shared === true,
         get: (of, id) => known(of) ? get(of, id) : undefined,
         all: (of, scope) => known(of) ? all(of, scope) : [],
       };
@@ -761,6 +764,18 @@ export class Orbit {
         if (!provider || typeof provider !== "object" || !("for" in provider)) return provider as T;
         const turn = source(from), bind = () => given(turn, both(turn));
         return turn === caller ? slot(services, service, bind) as T : bind();
+      },
+      index: (of, make, changed) => {
+        living();
+        if (!part.owns(of) || part.living) throw new Refusal("not-allowed", "only a module starting its own collection can index it");
+        const index = make((key, field) => {
+          living();
+          return this.store.lookUp.wrote(of, key, field);
+        });
+        this.store.liveIndex(of, index, signal, act => this.work.frame(index, () => {
+          if (!signal.aborted) this.#draw(caller, signal, of.id, changed, act, of.place === "device");
+        }));
+        return index;
       },
       newest: reads.newest,
       emit: (heard, value, from) => {

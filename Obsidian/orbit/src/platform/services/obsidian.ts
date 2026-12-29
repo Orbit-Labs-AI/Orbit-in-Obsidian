@@ -40,6 +40,8 @@ import { createObsidianSaveAs } from "./save-as.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
+import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
+import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 
 export interface HostServicesRuntime {
   readonly desktop: boolean;
@@ -58,6 +60,7 @@ export interface HostServicesRuntime {
   readonly saveAs: SaveAs | undefined;
   readonly printing: PrintingController | undefined;
   readonly leaving: LeavingController;
+  readonly obsidianSync: ObsidianSyncRuntime;
   attach(orbit: Orbit): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -180,15 +183,26 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     signal,
   });
 
+  let refreshSyncOnline: (() => void) | undefined;
   const surroundingsCtrl = createObsidianSurroundings({
     app,
     clock: time,
     borrowed,
     getLanguage,
-    emit: (sig, snap) => { bridge.emit(sig, snap); },
+    emit: (sig, snap) => {
+      bridge.emit(sig, snap);
+      refreshSyncOnline?.();
+    },
     signal,
     ...(detectGit ? { detectGit } : {}),
   });
+  const obsidianSyncCtrl = createObsidianSyncAdapter({
+    app,
+    clock: time,
+    signal,
+    isOnline: () => surroundingsCtrl.service.online,
+  });
+  refreshSyncOnline = () => { obsidianSyncCtrl.refreshOnline(); };
 
   const netCtrl = await createObsidianNet({
     desktop,
@@ -236,6 +250,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer(keptVersions, protectedFiles),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Net>(net, netCtrl.service),
+    offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
   ];
   if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
@@ -258,6 +273,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     netCtrl.dispose();
     workersCtrl?.dispose();
     leavingCtrl.dispose();
+    obsidianSyncCtrl.dispose();
     await Promise.all([
       processesCtrl?.dispose() ?? Promise.resolve(),
       printingCtrl?.dispose() ?? Promise.resolve(),
@@ -289,6 +305,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     saveAs: saveAsSvc,
     printing: printingCtrl,
     leaving: leavingCtrl,
+    obsidianSync: obsidianSyncCtrl,
     attach,
     dispose,
   };
