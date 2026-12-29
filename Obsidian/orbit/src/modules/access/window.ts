@@ -117,7 +117,7 @@ export const accessDialog = (context: Context, here: Places, vault: Files | unde
       const update = (data: Omit<Of<typeof updateRule.input>, "path">, event?: Event) => commit(updateRule, { path: at, ...data }, event, expect);
       const protect = (data: Omit<Of<typeof protectPlace.input>, "path">, event: Event) => commit(protectPlace, { path: at, ...data }, event, expect);
       const current = (from: string | null) => from !== null && folderKey(from) === folderKey(at);
-      if (titleOf?.path !== at) {
+      if (!titleOf || titleOf.path !== at) {
         const leaf = at.slice(at.lastIndexOf("/") + 1), suffix = "/" + folderKey(leaf);
         let duplicate = false;
         if (!file.folder) for (const one of vault?.all() ?? []) {
