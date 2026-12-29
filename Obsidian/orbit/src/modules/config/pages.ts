@@ -1,16 +1,7 @@
 import type { Page, PageId } from "../../contracts/config.ts";
+import { archiveList, comments, diagrams, topic } from "./page-topics.ts";
 
 declare const ORBIT_USAGE: unknown;
-
-const archiveList: NonNullable<Page["advanced"]>[number] = {
-  "of": [
-    "lifecycle.archive-folder",
-    "lifecycle.archive-days",
-    "lifecycle.attachment-lists"
-  ],
-  "zh": "归档和附件清单",
-  "en": "archives and attachment lists"
-};
 
 export const PAGES: readonly Page[] = [
   {
@@ -21,34 +12,10 @@ export const PAGES: readonly Page[] = [
       "en": "General"
     },
     "what": [
-      {
-        "of": [
-          "ui.language"
-        ],
-        "zh": "界面语言",
-        "en": "Orbit's language"
-      },
-      {
-        "of": [
-          "ui.look"
-        ],
-        "zh": "窗口的外观",
-        "en": "the look of the window"
-      },
-      {
-        "of": [
-          "identity.workspace"
-        ],
-        "zh": "这个仓库给谁用",
-        "en": "whom this vault is for"
-      },
-      {
-        "of": [
-          "layout.text-width-default"
-        ],
-        "zh": "笔记正文的宽度",
-        "en": "how wide note text is"
-      }
+      topic(["ui.language"], "界面语言", "Orbit's language"),
+      topic(["ui.look"], "窗口的外观", "the look of the window"),
+      topic(["identity.workspace"], "这个仓库给谁用", "whom this vault is for"),
+      topic(["layout.text-width-default"], "笔记正文的宽度", "how wide note text is")
     ],
     "tells": "identity.workspace",
     "groups": [
@@ -76,27 +43,9 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "advanced": [
-      {
-        "of": [
-          "layout.status-bar-entries"
-        ],
-        "zh": "状态栏条目",
-        "en": "status bar items"
-      },
-      {
-        "of": [
-          "config.keep-own-appearance"
-        ],
-        "zh": "这台设备的外观",
-        "en": "this device's own appearance"
-      },
-      {
-        "of": [
-          "calendar.holidays"
-        ],
-        "zh": "法定节假日标记",
-        "en": "public holiday markers"
-      }
+      topic(["layout.status-bar-entries"], "状态栏条目", "status bar items"),
+      topic(["config.keep-own-appearance"], "这台设备的外观", "this device's own appearance"),
+      topic(["calendar.holidays"], "法定节假日标记", "public holiday markers")
     ],
     "lead": {
       "zh": "设置界面语言、窗口外观、新任务的默认截止日期与正文宽度。这些设置只影响显示和默认值，不会修改笔记内容。",
@@ -134,22 +83,8 @@ export const PAGES: readonly Page[] = [
       "en": "Sync and backup"
     },
     "what": [
-      {
-        "of": [
-          "sync.",
-          "obsidian-sync."
-        ],
-        "zh": "这台设备怎样与其他设备保持一致",
-        "en": "how this device stays in step with your others"
-      },
-      {
-        "of": [
-          "guard.",
-          "sync.state"
-        ],
-        "zh": "哪些文件保持私有、何时确认删除",
-        "en": "which files stay private and when to confirm deletions"
-      }
+      topic(["sync.", "obsidian-sync."], "这台设备怎样与其他设备保持一致", "how this device stays in step with your others"),
+      topic(["guard.", "sync.state"], "哪些文件保持私有、何时确认删除", "which files stay private and when to confirm deletions")
     ],
     "tells": "sync.method",
     "module": "sync",
@@ -193,27 +128,9 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "advanced": [
-      {
-        "of": [
-          "guard.private-sort"
-        ],
-        "zh": "是否在这台设备上整理 Git 忽略文件",
-        "en": "whether to sort Git-ignored files on this device"
-      },
-      {
-        "of": [
-          "guard."
-        ],
-        "zh": "批量删除限额",
-        "en": "the mass-deletion limit"
-      },
-      {
-        "of": [
-          "git."
-        ],
-        "zh": "Git 的检查间隔、分支和程序",
-        "en": "how often Git looks, its branch and program"
-      }
+      topic(["guard.private-sort"], "是否在这台设备上整理 Git 忽略文件", "whether to sort Git-ignored files on this device"),
+      topic(["guard."], "批量删除限额", "the mass-deletion limit"),
+      topic(["git."], "Git 的检查间隔、分支和程序", "how often Git looks, its branch and program")
     ],
     "lead": {
       "zh": "配置这台设备与其他设备保持同步的方式，以及批量删除时的保护规则。修改这些设置不会影响已保存的笔记。",
@@ -228,22 +145,9 @@ export const PAGES: readonly Page[] = [
       "en": "Files"
     },
     "what": [
-      {
-        "of": [
-          "split."
-        ],
-        "zh": "文件怎样列出",
-        "en": "how files are listed"
-      },
+      topic(["split."], "文件怎样列出", "how files are listed"),
       archiveList,
-      {
-        "of": [
-          "document.",
-          "property."
-        ],
-        "zh": "Orbit 读取和写入什么",
-        "en": "what Orbit reads and writes"
-      }
+      topic(["document.", "property."], "Orbit 读取和写入什么", "what Orbit reads and writes")
     ],
     "tells": "split.layout",
     "groups": [
@@ -294,41 +198,11 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "advanced": [
-      {
-        "of": [
-          "split.hidden-",
-          "split.show-hidden"
-        ],
-        "zh": "不显示哪些文件",
-        "en": "which files stay hidden"
-      },
-      {
-        "of": [
-          "split.section-property",
-          "split.default-move-scope",
-          "split.device-rules",
-          "split.keep-history"
-        ],
-        "zh": "分区规则",
-        "en": "section rules"
-      },
-      {
-        "of": [
-          "document.watched-folders",
-          "document.excluded-folders"
-        ],
-        "zh": "读取哪些文件夹",
-        "en": "which folders are read"
-      },
+      topic(["split.hidden-", "split.show-hidden"], "不显示哪些文件", "which files stay hidden"),
+      topic(["split.section-property", "split.default-move-scope", "split.device-rules", "split.keep-history"], "分区规则", "section rules"),
+      topic(["document.watched-folders", "document.excluded-folders"], "读取哪些文件夹", "which folders are read"),
       archiveList,
-      {
-        "of": [
-          "property.",
-          "document.write-page-id"
-        ],
-        "zh": "写进笔记的内容",
-        "en": "what is written into notes"
-      }
+      topic(["property.", "document.write-page-id"], "写进笔记的内容", "what is written into notes")
     ],
     "lead": {
       "zh": "配置文件列表的分栏与隐藏规则、扫描与归档文件夹，以及写入笔记的属性。更改列表或显示规则不会移动或删除实际文件。",
@@ -343,34 +217,10 @@ export const PAGES: readonly Page[] = [
       "en": "Writing and export"
     },
     "what": [
-      {
-        "of": [
-          "comment."
-        ],
-        "zh": "评论",
-        "en": "comments"
-      },
-      {
-        "of": [
-          "card."
-        ],
-        "zh": "链接卡片",
-        "en": "link cards"
-      },
-      {
-        "of": [
-          "diagram."
-        ],
-        "zh": "示意图",
-        "en": "diagrams"
-      },
-      {
-        "of": [
-          "export."
-        ],
-        "zh": "导出",
-        "en": "export"
-      }
+      comments,
+      topic(["card."], "链接卡片", "link cards"),
+      diagrams,
+      topic(["export."], "导出", "export")
     ],
     "groups": [
       {
@@ -448,34 +298,10 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "advanced": [
-      {
-        "of": [
-          "comment."
-        ],
-        "zh": "评论",
-        "en": "comments"
-      },
-      {
-        "of": [
-          "card."
-        ],
-        "zh": "链接卡片外观",
-        "en": "link card appearance"
-      },
-      {
-        "of": [
-          "diagram."
-        ],
-        "zh": "示意图",
-        "en": "diagrams"
-      },
-      {
-        "of": [
-          "export."
-        ],
-        "zh": "PDF 的 CSS",
-        "en": "CSS for PDFs"
-      }
+      comments,
+      topic(["card."], "链接卡片外观", "link card appearance"),
+      diagrams,
+      topic(["export."], "PDF 的 CSS", "CSS for PDFs")
     ],
     "lead": {
       "zh": "配置笔记页边评论、链接卡片的样式与缓存策略、示意图主题与缩放，以及 PDF 导出选项。显示与排版设置不会修改笔记正文。",
@@ -490,14 +316,7 @@ export const PAGES: readonly Page[] = [
       "en": "Notifications"
     },
     "what": [
-      {
-        "of": [
-          "notify.",
-          "calendar."
-        ],
-        "zh": "什么事情通知你，在这台设备上怎样通知",
-        "en": "what you are told about, and how on this device"
-      }
+      topic(["notify.", "calendar."], "什么事情通知你，在这台设备上怎样通知", "what you are told about, and how on this device")
     ],
     "tells": "notify.system-banners",
     "module": "notify",
@@ -536,20 +355,8 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "advanced": [
-      {
-        "of": [
-          "notify.group-minutes"
-        ],
-        "zh": "多次修改怎样合成一条通知",
-        "en": "how several edits become one notification"
-      },
-      {
-        "of": [
-          "calendar.reminders-in"
-        ],
-        "zh": "我的提醒放在哪里",
-        "en": "where my reminders stand"
-      }
+      topic(["notify.group-minutes"], "多次修改怎样合成一条通知", "how several edits become one notification"),
+      topic(["calendar.reminders-in"], "我的提醒放在哪里", "where my reminders stand")
     ],
     "lead": {
       "zh": "管理这台设备的系统通知横幅、需要提醒的事件类型、通知合并间隔与提醒处理位置。修改这些设置不会删除已有的收件箱记录。",
@@ -564,34 +371,10 @@ export const PAGES: readonly Page[] = [
       "en": "Agents"
     },
     "what": [
-      {
-        "of": [
-          "model.accounts"
-        ],
-        "zh": "用哪个模型",
-        "en": "which model answers"
-      },
-      {
-        "of": [
-          "alphaino."
-        ],
-        "zh": "AlphainO 怎样回答",
-        "en": "how AlphainO answers"
-      },
-      {
-        "of": [
-          "model.month-limit"
-        ],
-        "zh": "每月最多花多少",
-        "en": "what a month may cost"
-      },
-      {
-        "of": [
-          "agent."
-        ],
-        "zh": "Agent 什么时候可以自己动手",
-        "en": "what agents may do alone"
-      }
+      topic(["model.accounts"], "用哪个模型", "which model answers"),
+      topic(["alphaino."], "AlphainO 怎样回答", "how AlphainO answers"),
+      topic(["model.month-limit"], "每月最多花多少", "what a month may cost"),
+      topic(["agent."], "Agent 什么时候可以自己动手", "what agents may do alone")
     ],
     "parts": [
       "model.accounts"
@@ -653,49 +436,12 @@ export const PAGES: readonly Page[] = [
     ],
     "tells": "model.accounts",
     "advanced": [
-      {
-        "of": [
-          "alphaino.enter-sends"
-        ],
-        "zh": "怎样发送",
-        "en": "how a message is sent"
-      },
-      {
-        "of": [
-          "model.longest-answer"
-        ],
-        "zh": "一次回答多长",
-        "en": "how long an answer may get"
-      },
-      {
-        "of": [
-          "agent.at-once"
-        ],
-        "zh": "同时处理几个请求",
-        "en": "how many requests run at once"
-      },
-      {
-        "of": [
-          "agent.minutes"
-        ],
-        "zh": "最长多久",
-        "en": "how long one may take"
-      },
-      {
-        "of": [
-          "agent.try-again"
-        ],
-        "zh": "中断后怎么办",
-        "en": "what follows a break"
-      },
-      {
-        "of": [
-          "agent.program-paths",
-          "agent.programs"
-        ],
-        "zh": "程序在哪里",
-        "en": "where programs are"
-      }
+      topic(["alphaino.enter-sends"], "怎样发送", "how a message is sent"),
+      topic(["model.longest-answer"], "一次回答多长", "how long an answer may get"),
+      topic(["agent.at-once"], "同时处理几个请求", "how many requests run at once"),
+      topic(["agent.minutes"], "最长多久", "how long one may take"),
+      topic(["agent.try-again"], "中断后怎么办", "what follows a break"),
+      topic(["agent.program-paths", "agent.programs"], "程序在哪里", "where programs are")
     ],
     "lead": {
       "zh": "管理模型账号、AlphainO 的回答设置与费用限额，以及 Agent 的自主权限和运行限制。API 密钥仅保存在系统钥匙串中，不会写入笔记。",
@@ -710,13 +456,7 @@ export const PAGES: readonly Page[] = [
       "en": "GitHub"
     },
     "what": [
-      {
-        "of": [
-          "forge."
-        ],
-        "zh": "Orbit 怎样连接 GitHub",
-        "en": "how Orbit connects to GitHub"
-      }
+      topic(["forge."], "Orbit 怎样连接 GitHub", "how Orbit connects to GitHub")
     ],
     "parts": [
       "forge.account"
@@ -740,13 +480,7 @@ export const PAGES: readonly Page[] = [
     ],
     "tells": "forge.account",
     "advanced": [
-      {
-        "of": [
-          "forge."
-        ],
-        "zh": "怎样连接，连到哪个地址",
-        "en": "how to connect, and to which address"
-      }
+      topic(["forge."], "怎样连接，连到哪个地址", "how to connect, and to which address")
     ],
     "lead": {
       "zh": "配置这台设备连接 GitHub 的方式与 API 地址，用于关联议题、拉取请求及发布内容。访问令牌仅保存在系统钥匙串中。",
@@ -761,13 +495,7 @@ export const PAGES: readonly Page[] = [
       "en": "Identity and devices"
     },
     "what": [
-      {
-        "of": [
-          "identity."
-        ],
-        "zh": "我是谁，哪些设备和 Agent 是我的",
-        "en": "who I am, my devices and my agents"
-      }
+      topic(["identity."], "我是谁，哪些设备和 Agent 是我的", "who I am, my devices and my agents")
     ],
     "parts": [
       "identity.overview"
@@ -833,42 +561,11 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "advanced": [
-      {
-        "of": [
-          "decision.tie-breaker"
-        ],
-        "zh": "平票",
-        "en": "ties"
-      },
-      {
-        "of": [
-          "identity.member-folder",
-          "identity.weekly-folder"
-        ],
-        "zh": "文件夹",
-        "en": "folders"
-      },
-      {
-        "of": [
-          "identity.roster-note"
-        ],
-        "zh": "名单",
-        "en": "the list of members"
-      },
-      {
-        "of": [
-          "system.guide-note"
-        ],
-        "zh": "指南",
-        "en": "the guide"
-      },
-      {
-        "of": [
-          "guard."
-        ],
-        "zh": "密钥",
-        "en": "the key"
-      }
+      topic(["decision.tie-breaker"], "平票", "ties"),
+      topic(["identity.member-folder", "identity.weekly-folder"], "文件夹", "folders"),
+      topic(["identity.roster-note"], "名单", "the list of members"),
+      topic(["system.guide-note"], "指南", "the guide"),
+      topic(["guard."], "密钥", "the key")
     ],
     "lead": {
       "zh": "管理面向所有成员生效的文件夹编辑规则、投票平票拍板人与共享目录约定。以下设置由维护者修改并同步至所有成员设备。",
@@ -883,21 +580,8 @@ export const PAGES: readonly Page[] = [
       "en": "Maintenance"
     },
     "what": [
-      {
-        "of": [
-          "system.",
-          "store."
-        ],
-        "zh": "Orbit 的版本、存储和修复",
-        "en": "Orbit's version, store and repair"
-      },
-      ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
-        "of": [
-          "telemetry."
-        ],
-        "zh": "是否发送使用数据",
-        "en": "whether usage data is sent"
-      }] : [])
+      topic(["system.", "store."], "Orbit 的版本、存储和修复", "Orbit's version, store and repair"),
+      ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [topic(["telemetry."], "是否发送使用数据", "whether usage data is sent")] : [])
     ],
     "parts": [
       "system.state",
