@@ -1,0 +1,327 @@
+@layer orbit.parts {
+  @media (forced-colors: active) {
+    body,
+    body.theme-dark {
+      --orbit-here: Highlight;
+      --orbit-link: LinkText;
+      --orbit-soft: CanvasText;
+      --orbit-crit: Highlight;
+      --orbit-warn: Highlight;
+      --orbit-good: Highlight;
+      --orbit-ai: Highlight;
+      --orbit-edge: CanvasText;
+      --orbit-focus: Highlight;
+    }
+
+    .orbit-root,
+    .orbit-layer {
+      --orbit-ground: Canvas;
+      --orbit-near: Canvas;
+      --orbit-touched: Canvas;
+      --orbit-chosen: Highlight;
+      --orbit-line: CanvasText;
+      --orbit-pen: CanvasText;
+      --orbit-ink: CanvasText;
+    }
+
+    .orbit-sentence-pattern .orbit-editable-word:not([data-state="locked"], [data-state="wrong"]) {
+      text-decoration: underline solid 1px CanvasText;
+      text-underline-offset: 0.25em;
+    }
+
+    .orbit-sentence-pattern .orbit-editable-word[data-missing]:not([data-state="locked"], [data-state="wrong"]) {
+      text-decoration: underline dashed 1px CanvasText;
+      text-underline-offset: 0.25em;
+    }
+
+    .orbit-editable-word:not([data-state="locked"]):is(:hover, [aria-expanded="true"]) {
+      forced-color-adjust: none;
+      outline: 1px solid Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+
+    .orbit-editable-word[data-state="changing"] {
+      outline: 1px dashed CanvasText;
+      outline-offset: -1px;
+    }
+
+    .orbit-editable-word[data-state="changed"] {
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
+      font-weight: 600;
+    }
+
+    .orbit-editable-word[data-state="locked"] {
+      color: GrayText;
+      text-decoration: none;
+    }
+
+    .orbit-editable-word[data-state="wrong"] {
+      text-decoration: underline wavy 1.5px Highlight;
+    }
+
+    .orbit-button:not([data-blocked]):not([aria-busy]):hover {
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
+    }
+
+    .orbit-button[data-tone="main"] {
+      forced-color-adjust: none;
+      border: 1px solid Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+
+    .orbit-button[data-tone="danger"] {
+      forced-color-adjust: none;
+      border: 2px solid ButtonText;
+      background-color: ButtonFace;
+      color: ButtonText;
+    }
+
+    .orbit-button[data-blocked],
+    .orbit-button[aria-disabled="true"] {
+      forced-color-adjust: none;
+      background-color: Canvas;
+      color: GrayText;
+    }
+
+    .orbit-button:is([data-tone="main"], [data-tone="danger"]):is([data-blocked], [aria-disabled="true"]) {
+      border: 1px dashed GrayText;
+      background-color: Canvas;
+      color: GrayText;
+    }
+
+    .orbit-button[data-slow]::after {
+      forced-color-adjust: none;
+      background-color: currentColor;
+    }
+
+    .orbit[aria-pressed="true"],
+    .orbit-filter-chip[data-on],
+    .orbit-thread-reaction[data-mine] {
+      forced-color-adjust: none;
+      border: 1px solid Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+
+    .orbit[aria-pressed="true"] > .orbit-icon,
+    .orbit-filter-chip[data-on] > .orbit-icon {
+      color: inherit;
+    }
+
+    .orbit-filter-chip[data-removable] {
+      border: 1px solid ButtonText;
+    }
+
+    .orbit-filter-chip-ring {
+      border: 1px solid currentColor;
+    }
+
+    .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"], [data-words="folded"]) > .orbit-unfolding-action-words {
+      border: 1px solid CanvasText;
+      background-color: Canvas;
+    }
+
+    .orbit-unfolding-action[data-blocked] {
+      color: GrayText;
+    }
+
+    .orbit-segmented[data-along="well"] > .orbit-segmented-option[aria-checked="true"] {
+      forced-color-adjust: none;
+      border: 1px solid Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+
+    .orbit-segmented[data-along="row"] > .orbit-segmented-option[aria-checked="true"]::after,
+    .orbit-columns-tab[aria-selected="true"]::after {
+      forced-color-adjust: none;
+      background-color: Highlight;
+    }
+
+    .orbit-segmented[data-along="column"] > .orbit-segmented-option[aria-checked="true"] {
+      outline: 1px solid Highlight;
+      outline-offset: -1px;
+    }
+
+    .orbit-switch-track {
+      forced-color-adjust: none;
+      border: 1px solid ButtonText;
+      background-color: Canvas;
+    }
+
+    .orbit-switch[data-on] .orbit-switch-track,
+    .orbit-switch[aria-checked="true"] .orbit-switch-track {
+      border-color: Highlight;
+      background-color: Highlight;
+    }
+
+    .orbit-switch-thumb {
+      forced-color-adjust: none;
+      inset-block-start: 1px;
+      inset-inline-start: 1px;
+      border: 1px solid ButtonText;
+      background-color: ButtonText;
+    }
+
+    .orbit-switch[data-on] .orbit-switch-thumb,
+    .orbit-switch[aria-checked="true"] .orbit-switch-thumb {
+      border-color: HighlightText;
+      background-color: HighlightText;
+    }
+
+    .orbit-switch[data-locked] .orbit-switch-track {
+      border-color: GrayText;
+      background-color: Canvas;
+    }
+
+    .orbit-switch[data-locked] .orbit-switch-thumb {
+      border-color: GrayText;
+      background-color: GrayText;
+    }
+
+    .orbit-checkbox-box {
+      forced-color-adjust: none;
+      border-color: ButtonText;
+      background-color: Canvas;
+      color: Canvas;
+    }
+
+    .orbit-checkbox:is([data-checked], [data-mixed]) .orbit-checkbox-box {
+      border-color: Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+
+    .orbit-checkbox[data-blocked] .orbit-checkbox-box {
+      border-color: GrayText;
+    }
+
+    .orbit-state-mark-cut {
+      forced-color-adjust: none;
+      stroke: Canvas;
+    }
+
+    .orbit-menu-line[data-on],
+    .orbit-picker-list-option[data-on] {
+      forced-color-adjust: none;
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+
+    .orbit-menu-line[data-on] :is(.orbit-menu-sign, .orbit-menu-note),
+    .orbit-picker-list-option[data-on] :is(.orbit-picker-list-tick, .orbit-picker-list-status, .orbit-picker-list-note, .orbit-picker-list-away) {
+      color: inherit;
+    }
+
+    .orbit[aria-selected="true"]:not([role="tab"]),
+    .orbit-list-line[data-chosen],
+    .orbit-table-line[data-chosen] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+
+    .orbit-columns-strip {
+      border: 1px solid CanvasText;
+    }
+
+    .orbit-columns-strip:hover {
+      border-color: Highlight;
+    }
+
+    .orbit-person-mark-seal {
+      border: 1px solid currentColor;
+    }
+
+    .orbit-person-mark[data-kind="me"] > .orbit-person-mark-seal {
+      forced-color-adjust: none;
+      border-color: Highlight;
+      background-color: Highlight;
+      color: HighlightText;
+    }
+
+    .orbit-metric-share {
+      block-size: 6px;
+      border: 1px solid CanvasText;
+    }
+
+    .orbit-metric-part {
+      forced-color-adjust: none;
+      background-color: Highlight;
+    }
+
+    .orbit-loading-state-track {
+      block-size: 6px;
+      border: 1px solid CanvasText;
+    }
+
+    .orbit-loading-state-fill {
+      forced-color-adjust: none;
+      background-color: Highlight;
+    }
+
+    .orbit-loading-state-bar {
+      border: 1px solid GrayText;
+    }
+
+    .orbit-failed-state-raw,
+    .orbit-plain-field-code-wrap,
+    .orbit-alert-bar,
+    .orbit-window-sketch-part,
+    .orbit-window-sample-side,
+    .orbit-window-sample-bar,
+    .orbit-window-sample-title,
+    .orbit-window-sample-press,
+    .orbit-answers-share,
+    .orbit-bar-chart-track {
+      border: 1px solid CanvasText;
+    }
+
+    .orbit-answers-share::before,
+    .orbit-bar-chart-fill,
+    .orbit-bar-chart-seg,
+    .orbit-bar-chart-swatch {
+      forced-color-adjust: none;
+      border: 1px solid CanvasText;
+      background-color: Highlight;
+    }
+
+    .orbit-margin-pill {
+      border: 1px solid currentColor;
+    }
+
+    .orbit-diff-row[data-changed],
+    .orbit-diff-hunk {
+      border-block: 1px solid CanvasText;
+    }
+
+    .orbit-diff-mark {
+      outline: 1px solid Highlight;
+    }
+
+    .orbit-step-rows-item[data-chosen] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+
+    .orbit-step-rows-item[data-cause] {
+      border: 1px dashed Highlight;
+    }
+
+    .orbit-layer[data-stands="sheet"]:not([data-kind="dialog"]),
+    [data-stands="sheet"] > [data-pull-surface] {
+      border-top: 1px solid CanvasText;
+    }
+
+    .orbit-layer[data-stands="sheet"]:not([data-kind="dialog"])::before,
+    [data-stands="sheet"] > [data-pull-surface]::before {
+      forced-color-adjust: none;
+      background-color: CanvasText;
+    }
+  }
+}

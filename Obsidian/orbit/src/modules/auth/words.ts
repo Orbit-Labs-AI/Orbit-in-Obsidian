@@ -10,19 +10,19 @@ const states: Readonly<Record<Exclude<Account["state"], "ready">, Say>> = {
   missing: label => ({ zh: `钥匙串里没有“${label}”的密钥，请重新填写。`, en: `The keychain has no key for “${label}”. Enter it again.` }),
   unchecked: label => ({ zh: `还没有检查过“${label}”能不能用。`, en: `“${label}” hasn't been checked yet.` }),
   refused: (label, provider) => ({ zh: `${provider} 不接受“${label}”的密钥，它可能已被删除或过期。`, en: `${provider} refuses the key of “${label}”. It may have been deleted or have expired.` }),
-  leaving: label => ({ zh: `“${label}”已经停用，正在从钥匙串删除它的密钥。`, en: `“${label}” is out of use, and its key is being deleted from the keychain.` }),
+  leaving: label => ({ zh: `“${label}”已经停用，正在从钥匙串删除它的密钥。`, en: `“${label}” has been disabled, and its key is being removed from the keychain.` }),
 };
 const troubles: Readonly<Record<Trouble, Say>> = {
   offline: label => ({ zh: `Orbit 现在不能联网，所以没能检查“${label}”。`, en: `Orbit can't use the network now, so “${label}” couldn't be checked.` }),
-  silent: (label, provider) => ({ zh: `${provider} 没有给出能用的回应，所以还不知道“${label}”能不能用。`, en: `${provider} gave no usable answer, so nobody knows yet whether “${label}” works.` }),
-  busy: (label, provider) => ({ zh: `${provider} 现在请求太多，过一会儿再检查“${label}”。`, en: `${provider} takes no more requests just now. Check “${label}” again in a while.` }),
+  silent: (label, provider) => ({ zh: `${provider} 没有返回可用响应，暂时无法确认“${label}”是否可用。`, en: `${provider} returned no usable response, so Orbit couldn’t verify whether “${label}” works.` }),
+  busy: (label, provider) => ({ zh: `${provider} 当前请求过多，请稍后再检查“${label}”。`, en: `${provider} is temporarily rate-limiting requests. Try checking “${label}” again shortly.` }),
   "turned-away": (label, provider) => ({
-    zh: `${provider} 拒绝了对“${label}”的检查：可能是密钥没有列出模型的权限，也可能是这个地区不能使用。`,
-    en: `${provider} turned the check of “${label}” away: the key may lack permission to list models, or the provider doesn't serve this region.`,
+    zh: `${provider} 拒绝了对“${label}”的检查：可能是密钥没有列出模型的权限，也可能是该服务不支持当前地区。`,
+    en: `${provider} refused to check “${label}”: the key may lack permission to list models, or the provider doesn't serve this region.`,
   }),
   keychain: label => ({ zh: `现在读不到“${label}”在钥匙串里的密钥。`, en: `The key of “${label}” can't be read from the keychain now.` }),
 };
-const kept = (label: string): Words => ({ zh: `“${label}”已经停用，但它的密钥没能从钥匙串删除。请再移除一次。`, en: `“${label}” is out of use, but its key couldn't be deleted from the keychain. Remove it once more.` });
+const kept = (label: string): Words => ({ zh: `“${label}”已经停用，但它的密钥没能从钥匙串删除。请再移除一次。`, en: `“${label}” has been disabled, but its key couldn't be removed from the keychain. Try removing it again.` });
 
 export const nameOf = (provider: string): string => providerAt(provider)?.name ?? provider;
 export function troubleWith({ label, provider }: Pick<Account, "label" | "provider">, trouble: Trouble): Blocked {
