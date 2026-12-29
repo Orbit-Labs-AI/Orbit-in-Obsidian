@@ -33,6 +33,8 @@ const NAVBAR = ".mobile-navbar", TABBAR = ".workspace-split.mod-root .workspace-
 const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .checkbox-container, .menu-item, .suggestion-item, .tree-item-self, .notice, .mobile-navbar-action, .mobile-toolbar-option";
 
 export function vaultKeep(app: App, report: (error: unknown) => void): Keep {
+  const holds = (key: string, value: unknown) => JSON.stringify(app.loadLocalStorage(KEPT + key)) === JSON.stringify(value);
+  const storage = () => app.workspace?.containerEl?.ownerDocument?.defaultView?.localStorage;
   return {
     read(key) {
       try { return app.loadLocalStorage(KEPT + key) ?? null; } catch (error) { report(error); return undefined; }
@@ -40,7 +42,11 @@ export function vaultKeep(app: App, report: (error: unknown) => void): Keep {
     write(key, value) {
       try {
         app.saveLocalStorage(KEPT + key, value);
-        if (JSON.stringify(app.loadLocalStorage(KEPT + key)) === JSON.stringify(value)) return true;
+        if (!holds(key, value) && value !== null && value !== undefined && !value) {
+          const appId = (app as App & { readonly appId?: string }).appId, kept = storage();
+          if (appId !== undefined && kept) kept.setItem(appId + "-" + KEPT + key, JSON.stringify(value));
+        }
+        if (holds(key, value)) return true;
         throw new Error(`This device did not keep ${key}`);
       } catch (error) {
         report(error);

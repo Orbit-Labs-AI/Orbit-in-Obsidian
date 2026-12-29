@@ -504,3 +504,63 @@ test("inbox.cached-view keeps a device-local snapshot matching version, workspac
   await world.finish(orbit.close());
   assert.equal(secondSettled, true, "pending mark settles during stay.leaving on close");
 });
+
+test("WaitingSource.resolve marks off-inbox entries without polluting list/counts, defaults omitted privacy to private, and refuses mixed or mismatched rounds", { tags: ["inbox.account-marks"] }, async t => {
+  const resolved = contract({
+    id: "resolved",
+    name: { zh: "可扩展来源", en: "Resolvable source" },
+    gives: [give(waiting, { id: "resolved.waiting", feature: "inbox.open", data: {} })],
+  });
+  const source: Module = {
+    of: resolved,
+    load: async () => ({
+      default: implement(resolved, () => ({
+        gives: {
+          "resolved.waiting": {
+            read: () => ({ entries: [{ ...found(1), entry: "board/shared-waiting", round: "r1", private: false }] }),
+            resolve: (_look, wanted) => wanted.flatMap(one => {
+              if (one.entry === "board/shared-done" && one.round === "r1") return [{ entry: one.entry, round: one.round, private: false }];
+              if (one.entry === "board/private-done" && one.round === "r1") return [{ entry: one.entry, round: one.round, private: true }];
+              if (one.entry === "board/unknown-privacy" && one.round === "r1") return [{ entry: one.entry, round: one.round, private: undefined as unknown as boolean }];
+              if (one.entry === "board/mismatched") return [{ entry: one.entry, round: "different", private: false }];
+              return [];
+            }),
+          },
+        },
+      })),
+    }),
+  };
+  const { me, list, orbit, device } = await alone([source]);
+  t.after(() => device.close());
+
+  assert.deepEqual((await list()).map(one => one.entry), ["board/shared-waiting"]);
+  assert.equal((await me(countWaiting, {})).count, 1);
+
+  await me(updateEntries, { entries: [{ entry: "board/shared-done", round: "r1" }], set: { away: true } });
+  assert.deepEqual((await list()).map(one => one.entry), ["board/shared-waiting"]);
+  assert.deepEqual(await list("away"), []);
+
+  const sharedBefore = device.disk.names("log/").map(p => device.disk.peek(p) ?? "").join("\n");
+  await me(updateEntries, { entries: [{ entry: "board/private-done", round: "r1" }], set: { away: true } });
+  await me(updateEntries, { entries: [{ entry: "board/unknown-privacy", round: "r1" }], set: { away: true }, private: false });
+  const sharedAfter = device.disk.names("log/").map(p => device.disk.peek(p) ?? "").join("\n");
+  assert.equal(sharedAfter, sharedBefore, "private and omitted-privacy resolved marks never touch the shared log");
+  assert.equal([...orbit.me.all(marks)].filter(m => m.$.private).length, 2);
+
+  await assert.rejects(
+    () => me(updateEntries, { entries: [{ entry: "board/shared-waiting", round: "r1" }, { entry: "board/private-done", round: "r1" }], set: { away: true } }),
+    only("private"),
+  );
+  await assert.rejects(
+    () => me(updateEntries, { entries: [{ entry: "board/shared-done", round: "r1" }, { entry: "board/private-done", round: "r1" }], set: { away: true } }),
+    only("private"),
+  );
+  await assert.rejects(
+    () => me(updateEntries, { entries: [{ entry: "board/mismatched", round: "r1" }], set: { away: true } }),
+    only("changed"),
+  );
+  await assert.rejects(
+    () => me(updateEntries, { entries: [{ entry: "board/never-existed", round: "r1" }], set: { away: true } }),
+    only("changed"),
+  );
+});

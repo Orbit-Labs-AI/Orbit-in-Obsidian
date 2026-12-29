@@ -9,7 +9,7 @@ import { installObsidianStub } from "./rich-field/obsidian-stub.ts";
 installObsidianStub();
 
 const { Platform, getIconIds } = await import("obsidian");
-const { obsidianHost } = await import("../../src/ui/obsidian.ts");
+const { obsidianHost, vaultKeep } = await import("../../src/ui/obsidian.ts");
 const layersMod = await import("../../src/ui/layers.ts");
 const { closeDialogs, openLayer } = layersMod;
 const { Life } = await import("../../src/ui/life.ts");
@@ -50,6 +50,42 @@ function setupDom() {
   const dispose = () => { life.end(); dom.dispose?.(); };
   return { dom, win, ground, host, life, clock, errors, dispose };
 }
+
+test("a device keeps false, zero and empty text even though Obsidian's own storage drops falsy values", () => {
+  const dom = createDom({ language: "en" });
+  const storage = dom.window.localStorage;
+  const app = {
+    appId: "vault",
+    workspace: { containerEl: dom.document.body },
+    loadLocalStorage(key: string) {
+      try { const raw = storage.getItem("vault-" + key); if (raw) return JSON.parse(raw); } catch {}
+      return null;
+    },
+    saveLocalStorage(key: string, value: unknown) {
+      try {
+        if (value) storage.setItem("vault-" + key, JSON.stringify(value));
+        else storage.removeItem("vault-" + key);
+      } catch {}
+    },
+  } as unknown as App;
+  const errors: unknown[] = [];
+  const keep = vaultKeep(app, error => errors.push(error));
+  try {
+    assert.equal(keep.write("history.diff.hideProperties", false), true);
+    assert.equal(keep.read("history.diff.hideProperties"), false);
+    assert.equal(storage.getItem("vault-orbit-ui:history.diff.hideProperties"), "false");
+    assert.equal(keep.write("zero", 0), true);
+    assert.equal(keep.read("zero"), 0);
+    assert.equal(keep.write("empty", ""), true);
+    assert.equal(keep.read("empty"), "");
+    assert.equal(keep.write("draft", { text: "kept" }), true);
+    assert.equal(keep.write("draft", null), true);
+    assert.equal(keep.read("draft"), null);
+    assert.deepEqual(errors, []);
+  } finally {
+    dom.dispose?.();
+  }
+});
 
 test("when a view opens, the dialogs in front of it close newest first and a message stays", () => {
   const env = setupDom();

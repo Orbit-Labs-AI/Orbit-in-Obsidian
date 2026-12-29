@@ -17,6 +17,25 @@ describe("diagram full-view shared dialog", () => {
     assert.match(css, /@media\s*\(hover:\s*none\)[\s\S]*?\.orbit-diagrams-zoombar[\s\S]*?opacity:\s*1/);
   });
 
+  test("the zoombar row clears the dialog stack margin so its five controls stay one line within 58 px on a phone", { tags: ["diagram.full-view", "diagram.buttons"] }, () => {
+    const base = readFileSync(new URL("../../../src/ui/base.css", import.meta.url), "utf8");
+    const shared = readFileSync(new URL("../../../src/ui/shared.css", import.meta.url), "utf8");
+    const css = readFileSync(new URL("../../../src/modules/diagram/styles.css", import.meta.url), "utf8");
+    const body = (text: string, selector: RegExp) => selector.exec(text)?.[1] ?? "";
+    const stack = body(base, /\.orbit-layer\[data-kind="dialog"\] \.orbit-root > :not\(\[hidden\]\) ~ :not\(\[hidden\]\) \{([^}]*)\}/);
+    assert.match(stack, /margin-block-start:\s*14px/, "the dialog stack margin that pushed four controls down is still what the override answers");
+    const row = body(css, /\.orbit-diagrams-zoombar > \.orbit-root \{([^}]*)\}/);
+    assert.match(row, /flex-wrap:\s*nowrap/);
+    const override = body(css, /\.orbit-layer\[data-kind="dialog"\] \.orbit-diagrams-zoombar > \.orbit-root > :not\(\[hidden\]\) ~ :not\(\[hidden\]\) \{([^}]*)\}/);
+    assert.match(override, /margin-block-start:\s*0/, "the zoombar row has to reset the dialog sibling margin");
+    assert.match(shared, /\.orbit-diagrams-zoombar,[\s\S]*?\.orbit-diagrams-zoombar > \.orbit-root,[\s\S]*?display:\s*inline-flex/);
+    const bar = body(css, /\.orbit-diagrams-zoombar \{([^}]*)\}/);
+    const padding = Number(/padding:\s*(\d+)px/.exec(bar)?.[1]);
+    const touch = Number(/@media \(hover: none\)[\s\S]*?--orbit-target:\s*max\((\d+)px/.exec(base)?.[1]);
+    assert.ok(Number.isFinite(padding) && Number.isFinite(touch), JSON.stringify({ padding, touch }));
+    assert.ok(touch + 2 * padding <= 58, JSON.stringify({ touch, padding, height: touch + 2 * padding }));
+  });
+
   test("the full view shows its scale, zooms and pans by mouse, touch and keyboard, copies, saves, and follows the language", { tags: ["diagram.full-view", "diagram.copy-image"] }, async () => {
     const { createDiagramFullView, FULL_VIEW_ICONS } = await import("../../../src/modules/diagram/full-view.ts");
     const env = domHost();
