@@ -13,6 +13,8 @@ export type ToastSpec = {
   readonly action?: { readonly label: Words; readonly onPress: (from: From) => unknown } | undefined;
   /** Stays until somebody closes it: only where something would be lost otherwise. */
   readonly lasting?: boolean | undefined;
+  /** Called once for a person's dismissal, never for expiry, replacement, withdrawal or the action. */
+  readonly closed?: ((event: Event) => void) | undefined;
 };
 /** One message, with all that belongs to it wherever it stands: how much of its time is left, and the work of its action. */
 export type Note = {
