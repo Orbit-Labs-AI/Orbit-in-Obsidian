@@ -760,7 +760,7 @@ export class Layer {
     element.dataset.side = at.side;
     Object.assign(element.style, {
       left: px(at.left), top: px(at.top),
-      maxWidth: px(Math.min(maxW, at.width < size.width ? at.width : maxW)),
+      maxWidth: at.width < size.width ? px(at.width) : "",
       maxHeight: px(Math.min(maxH, at.height < size.height ? at.height : maxH)),
     });
     this.#moved?.rearm();
