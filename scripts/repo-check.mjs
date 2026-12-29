@@ -41,38 +41,46 @@ export function checkFile(name, added, contents) {
   }
 }
 
-function scanBatch(blobs) {
+function* readBatch(blobs) {
   const input = blobs.map(blob => blob.oid).join("\n") + "\n";
   const all = execFileSync("git", ["cat-file", "--batch"], { input, maxBuffer: 64 * 1024 * 1024, timeout: 30000 });
   let offset = 0;
-  for (const { oid, name, added } of blobs) {
+  for (const { oid, name } of blobs) {
     const line = all.indexOf(10, offset);
     const [id, type, length] = all.toString("latin1", offset, line).split(" ");
     const end = line + 1 + Number(length);
     if (line < offset || id !== oid || type !== "blob" || all[end] !== 10) throw new Error(`Cannot read the Git blob for ${name}`);
-    checkFile(name, added, all.toString("utf8", line + 1, end));
+    yield all.toString("utf8", line + 1, end);
     offset = end + 1;
   }
 }
 
-function scan(changes) {
+function* contents(changes) {
   if (!changes.length) return;
   const input = changes.map(change => change.oid).join("\n") + "\n";
   const sizes = execFileSync("git", ["cat-file", "--batch-check=%(objectsize)"], { input, encoding: "utf8", timeout: 30000 });
-  const lengths = sizes.trim().split("\n").map(Number);
+  const lengths = sizes.trim().split(/\r?\n/).map(Number);
   let batch = [], bytes = 0;
   for (const [index, change] of changes.entries()) {
     const length = lengths[index];
-    if (!Number.isSafeInteger(length) || length > 32 * 1024 * 1024) throw new Error(`Missing or oversized blob: ${change.name}`);
-    if (batch.length === 200 || bytes + length > 48 * 1024 * 1024) {
-      scanBatch(batch);
+    const invalid = !Number.isSafeInteger(length) || length > 32 * 1024 * 1024;
+    if (invalid || batch.length === 200 || bytes + length > 48 * 1024 * 1024) {
+      if (batch.length) yield* readBatch(batch);
+      if (invalid) throw new Error(`Missing or oversized blob: ${change.name}`);
       batch = [];
       bytes = 0;
     }
     batch.push(change);
     bytes += length;
   }
-  scanBatch(batch);
+  yield* readBatch(batch);
+}
+
+function scan(changes, blobs = contents(changes)) {
+  for (const { mode, name, added } of changes) {
+    if (mode === "160000") throw new Error(`Unexpected submodule: ${name}`);
+    checkFile(name, added, blobs.next().value);
+  }
 }
 
 export function checkTracked() {
@@ -80,22 +88,27 @@ export function checkTracked() {
   scan(entries.map(entry => ({ oid: entry.split(" ", 2)[1], name: entry.slice(entry.indexOf("\t") + 1), added: false })));
 }
 
+function readChanges(raw, index) {
+  const changes = [];
+  while (index < raw.length - 1 && raw[index].trimStart().startsWith(":")) {
+    const [, mode, , oid, status] = raw[index++].split(" ");
+    const name = raw[index++];
+    if (!name || !["A", "M", "T", "D"].includes(status)) throw new Error("Invalid Git raw change");
+    if (status !== "D") changes.push({ mode, name, added: status === "A", oid });
+  }
+  return { changes, index };
+}
+
 function checkTree(range) {
   const raw = git("diff", "--raw", "--no-abbrev", "--no-renames", "--diff-filter=AMT", "-z", ...range, "--").split("\0");
-  const changes = [];
-  for (let i = 0; i < raw.length - 1; i += 2) {
-    const [, mode, , oid, status] = raw[i].split(" ");
-    if (mode === "160000") throw new Error(`Unexpected submodule: ${raw[i + 1]}`);
-    changes.push({ name: raw[i + 1], added: status === "A", oid });
-  }
-  scan(changes);
+  scan(readChanges(raw, 0).changes);
 }
 
 function checkSpaces(range, ...options) {
   const spaces = spawnSync("git", [...options, "diff", "--check", ...range, "--"], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeout: 30000 });
   if (spaces.error) throw spaces.error;
   if (spaces.status !== 0) {
-    const locations = spaces.stdout.split("\n").filter(line => !line.startsWith("+")).join("\n").trim();
+    const locations = spaces.stdout.split(/\r?\n/).filter(line => !line.startsWith("+")).join("\n").trim();
     throw new Error("Whitespace check failed:\n" + (locations || spaces.stderr).slice(0, 2000));
   }
 }
@@ -144,19 +157,27 @@ export function checkRange(from, to) {
   const base = revision(from);
   const head = revision(to);
   if (spawnSync("git", ["merge-base", "--is-ancestor", base, head], { timeout: 30000 }).status !== 0) throw new Error("BASE has to be an ancestor of HEAD");
-  const commits = git("rev-list", "--parents", base + ".." + head).trim();
-  for (const record of commits.split("\n").filter(Boolean)) {
-    const [commit, parent, other] = record.split(" ");
-    if (!parent) throw new Error("Unrelated root commit");
-    const message = git("show", "-s", "--format=%B", commit);
+  // Traverse every parent, but inspect each merge's tree against its first parent, including merge-only edits.
+  const raw = git("log", "--format=tformat:%H%x00%P%x00%B", "--raw", "-z", "--no-abbrev", "--no-renames",
+    "--no-color", "--no-notes", "--no-show-signature", "--diff-merges=first-parent", base + ".." + head, "--").split("\0");
+  const commits = [];
+  for (let i = 0; i < raw.length - 1;) {
+    const commit = raw[i++], parents = raw[i++], message = raw[i++];
+    if (!parents) throw new Error("Unrelated root commit");
+    const { changes, index } = readChanges(raw, i);
+    commits.push({ commit, merge: parents.includes(" "), message, changes });
+    i = index;
+  }
+  const blobs = contents(commits.flatMap(record => record.changes));
+  for (const { commit, merge, message, changes } of commits) {
     try {
       checkSecrets(message);
-      checkTree([parent, commit]);
+      scan(changes, blobs);
     } catch (error) {
       throw new Error(`${commit.slice(0, 12)}: ${error.message}`);
     }
     try {
-      checkMessage(message, Boolean(other));
+      checkMessage(message, merge);
     } catch (error) {
       console.warn(`Warning: ${commit.slice(0, 12)}: ${error.message}`);
     }
