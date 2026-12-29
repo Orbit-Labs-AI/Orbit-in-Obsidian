@@ -117,6 +117,7 @@
           "owns": [
             "config.first-start",
             "system.getting-started-guide",
+            "system.guide-reader",
             "system.interface-tour"
           ],
           "says": "What its sentences mean, that each can be changed later, and that it comes once."
