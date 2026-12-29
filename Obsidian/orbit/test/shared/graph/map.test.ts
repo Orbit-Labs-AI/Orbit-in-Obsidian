@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { depths, type CausesMap, type Depth, type MapBranch, type MapFlow, type MapItem } from "../../../src/shared/graph/map.ts";
+import type { CausesMap, MapGoal } from "../../../src/shared/graph/map.ts";
 import { readGraph, type GraphTask } from "../../../src/shared/graph/read.ts";
 
 const today = "2026-12-29", json = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), "utf8"));
@@ -23,28 +23,41 @@ test("what lies on a loop has no step, and what waits for it is counted as if th
   assert.deepEqual(steps(tasks, "q", "x", "r", "p", "y"), [undefined, undefined, [1, 1], [1, 1], [2, 2]]);
 });
 
-const items = (flow: MapFlow): MapItem[] => flow.items.flatMap(item => item.is === "frame" ? [item, ...items(item.flow)] : [item]);
-const ends = ({ task, parts }: MapBranch): string[] => parts.length ? parts.flatMap(ends) : [task];
-const named = (flow: MapFlow): string[] => [...flow.anyTime.flatMap(ends), ...flow.items.flatMap(item => item.is === "frame" ? named(item.flow) : item.is === "task" ? [item.task] : item.is === "outside" ? [] : item.tasks)];
-
-test("the finished structure of the hard workspace, with which the drawing begins, holds every open task once and in the step that the reading gives it", { tags: ["graph.map"] }, () => {
-  const ugly = json("ugly"), maps = json("ugly-map") as Record<Depth, CausesMap>, state = { done: "done", canceled: "dropped", "in-progress": "running", "in-review": "running" } as const;
-  const read = readGraph(ugly.tasks.map((one: { id: string; status: string; parent?: string; blockedBy?: string[]; estimate?: number }) => ({ id: one.id, state: state[one.status as keyof typeof state] ?? "open", ...one.parent && { parent: one.parent }, prerequisites: one.blockedBy ?? [], ...one.estimate && { estimate: one.estimate } })), { today });
-  const leaves = read.relations.tasks.filter(({ id }) => { const one = read.task(id)!; return read.steps(id) && !(one.frame && read.relations.edges.some(edge => edge.kind === "parent" && edge.from === id && read.steps(edge.to))); }).map(one => one.id).sort();
-  assert.deepEqual(Object.keys(maps).sort(), [...depths].sort());
-  for (const map of Object.values(maps)) {
-    const flows = map.projects.flatMap(one => one.groups.map(group => group.flow)), all = flows.flatMap(items), at = new Map(all.map(item => [item.key, item]));
-    assert.deepEqual([...map.projects.flatMap(one => one.anyTime.flatMap(ends)), ...flows.flatMap(named)].sort(), leaves);
-    assert.equal(at.size, all.length);
-    for (const item of all) {
-      if (item.is === "task" || item.is === "frame") assert.equal(item.from, read.steps(item.task)!.from, item.key);
-      if (item.is === "marks" || item.is === "bundle") for (const id of item.tasks) assert.equal(item.from, read.steps(id)!.from, id);
+test("the three fixtures of the hard workspace hold every item in its step and every line strictly to the right", { tags: ["graph.map"] }, () => {
+  const ugly = json("ugly"), fixture = json("ugly-map") as { goals: MapGoal[]; maps: Record<string, CausesMap> };
+  const state = { done: "done", canceled: "dropped", "in-progress": "running", "in-review": "running" } as const;
+  const read = readGraph(ugly.tasks.map((one: { id: string; status: string; parent?: string; blockedBy?: string[]; estimate?: number; due?: string }) => ({
+    id: one.id, state: state[one.status as keyof typeof state] ?? "open", ...one.parent && { parent: one.parent },
+    prerequisites: one.blockedBy ?? [], ...one.estimate && { estimate: one.estimate }, ...one.due && { due: one.due },
+  })), { today });
+  assert.deepEqual(fixture.goals.map(goal => goal.task), ["U-109", "U-001", "U-085", "U-051"]);
+  assert.deepEqual(Object.keys(fixture.maps).sort(), ["U-001", "U-015", "U-109"]);
+  for (const [goalId, map] of Object.entries(fixture.maps)) {
+    assert.equal(map.goal.task, goalId);
+    const chain = read.chain(goalId);
+    assert.deepEqual([map.chain, map.goal.days, map.goal.steps], [chain.tasks, chain.days, read.steps(goalId)!.to], goalId);
+    const byKey = new Map(map.items.map(item => [item.key, item]));
+    assert.equal(byKey.size, map.items.length);
+    const cells = new Set<string>();
+    const stepsUsed = [...new Set(map.items.map(item => item.step))].sort((a, b) => a - b);
+    for (const item of map.items) {
+      const cell = `${item.column},${item.row}`;
+      assert.ok(!cells.has(cell), `${goalId} overlap at ${cell}`);
+      cells.add(cell);
+      assert.equal(item.column, stepsUsed.indexOf(item.step), `${goalId} ${item.key}`);
+      if (item.is === "task") assert.equal(item.step, read.steps(item.task)!.to, item.key);
+      if (item.is === "parent") assert.equal(item.step, read.steps(item.task)!.to, item.key);
+      if (item.is === "more") for (const id of item.tasks) assert.equal(item.step, read.steps(id)!.to, id);
+      if (item.is === "goal") assert.equal(item.step, read.steps(item.task)!.to + 1, item.key);
     }
-    for (const { source, target, from, to } of map.lines) assert.ok(at.has(source) && at.has(target) && read.steps(from)!.to < read.steps(to)!.from, `${from} before ${to}`);
+    for (const line of map.lines) {
+      const source = byKey.get(line.source), target = byKey.get(line.target);
+      assert.ok(source && target && source.step < target.step && source.column < target.column, `${goalId} ${line.source} -> ${line.target}`);
+    }
   }
-  const goals = maps.tasks.projects.flatMap(one => one.groups.flatMap(group => group.goals));
-  assert.deepEqual([maps.tasks.steps, goals.map(goal => [goal.task, goal.chain.length, goal.days]).sort()], [9, [["U-001", 9, 18], ["U-051", 2, 6], ["U-085", 3, null], ["U-109", 3, null]]]);
-  for (const { task, chain, days } of goals) assert.deepEqual([read.chain(task).tasks.length, read.chain(task).days], [chain.length, days], task);
+  assert.equal(fixture.maps["U-001"]!.lines.some(line => line.from === "U-014" && line.to === "U-001" && line.late && line.deciding), true);
+  assert.equal(fixture.maps["U-109"]!.lines.some(line => line.from === "U-114" && line.to === "U-109" && line.late && line.deciding), true);
+  assert.equal(fixture.maps["U-015"]!.goal.late, false);
 });
 
 test("the way to a goal stays whole when a late start day decides its end, and is counted in days only where every task before it has an estimate", { tags: ["graph.deciding-chain"] }, () => {

@@ -13,6 +13,29 @@ test("a batch that holds an arrived revision and a typed one isn't typed", () =>
   assert.notEqual(change?.files[0]?.origin.is, "typed");
 });
 
+test("no file is trashed or overwritten before its complete contents are kept", { tags: ["guard.kept-versions"] }, async () => {
+  const world = new World(), life = new AbortController(), file = { path: "one.txt", stat: { size: 3, mtime: 1 } };
+  const writes: string[] = [];
+  const app = {
+    workspace: { onLayoutReady() {} },
+    vault: {
+      on() {}, offref() {}, getAbstractFileByPath: () => file,
+      readBinary: async () => Uint8Array.of(1, 2, 3).buffer,
+      process: async () => writes.push("write"),
+    },
+    fileManager: { trashFile: async () => writes.push("trash") },
+  } as unknown as App;
+  const controller = createObsidianFiles({
+    app, clock: new Device(world, []).clock, signal: life.signal, emit() {},
+    protection: { check() {}, async keep() { throw new Error("no space"); } },
+  });
+  try {
+    await assert.rejects(controller.service.write(file.path, "old", "new"), /no space/);
+    await assert.rejects(controller.service.trash(file.path), /no space/);
+    assert.deepEqual(writes, []);
+  } finally { life.abort(); }
+});
+
 test("a foreign edit taints the whole revision but not a later clean save", async () => {
   const life = new AbortController();
   const changes: FileChange[] = [];
@@ -30,6 +53,7 @@ test("a foreign edit taints the whole revision but not a later clean save", asyn
     },
   } as unknown as App;
   const controller = createObsidianFiles({
+    protection: { check() {}, async keep() {} },
     app, signal: life.signal, clock: new Device(new World(27), []).clock,
     emit: (_, change) => changes.push(change),
   });
@@ -55,4 +79,23 @@ test("a foreign edit taints the whole revision but not a later clean save", asyn
     life.abort();
     assert.equal(events.size, 0);
   }
+});
+
+test("a caller that ends while the folder of a new note is made gets no note", async () => {
+  const life = new AbortController(), caller = new AbortController(), made: string[] = [];
+  const app = {
+    workspace: { onLayoutReady() {} },
+    vault: {
+      adapter: { exists: async () => false }, getAbstractFileByPath: () => null,
+      createFolder: async (path: string) => { made.push(path); caller.abort(); },
+      create: async (path: string) => { made.push(path); return { path, stat: { size: 1, mtime: 1 } }; },
+    },
+  } as unknown as App;
+  const { provider } = createObsidianFiles({
+    app, signal: life.signal, clock: new Device(new World(28), []).clock, emit() {},
+    protection: { check() {}, async keep() { assert.fail("no previous version of a new note"); } },
+  });
+  await assert.rejects(provider.for({ module: "docmodel", by: { person: "ada" }, signal: caller.signal }).write("Orbit/Tasks.md", null, "x"), { code: "stopped" });
+  assert.deepEqual(made, ["Orbit"]);
+  life.abort();
 });

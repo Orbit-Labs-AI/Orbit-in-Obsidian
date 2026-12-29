@@ -57,7 +57,7 @@ test("a saved view keeps every choice, also that only the title is shown and tha
   deepStrictEqual([now.fields, now.search, "group" in now, "showArchived" in now, now.filters], [["due"], "press", false, false, { due: { ref: "today" } }])
   await world.finish(me.call(updateView, { view: key, clear: ["filters", "fields"] }))
   deepStrictEqual(["filters", "fields"].map(field => field in viewOf(me.get(views, key)!)), [false, false])
-  deepStrictEqual(unsupportedIn(now).map(one => one.en), ["swimlanes", "note checkboxes", "compact density"])
+  deepStrictEqual(unsupportedIn(now).map(one => one.en), ["swimlanes", "note checkboxes"])
   deepStrictEqual(unsupportedIn({ layout: "canvas" }).map(one => one.en), ["canvas layout"])
 })
 
@@ -311,7 +311,7 @@ test("a saved view that has only a filter opens alike on the board and in board.
   const key = await saved(from, "High", { filters: { priority: ["high"] } }), { board, close } = await open(from, { start: key }), { out } = await world.finish(me.call(listBoard, { start: key }))
   deepStrictEqual([board.layout.value, board.shown.value!.count, out.count], ["list", 1, 1])
   strictEqual(startOf(me, { workspace: "solo", me: "ada", device: "x" }, { view: { layout: "today" } })!.start, "today")
-  await rejects(world.finish(me.call(listBoard, { start: key, after: "item:0:task:gone" })), code("no-place"))
+  await rejects(world.finish(me.call(listBoard, { start: key, after: "task:gone" })), code("no-place"))
   await close()
 })
 
@@ -477,7 +477,7 @@ test("two people may both have an agent of the same name: each has a face, a cou
     await from.world.run()
     opened.select("all")
     const faces = board.counts.value.values["assignees"]!.filter(one => one.count > 0)
-    deepStrictEqual(faces.map(one => [one.value, one.label, one.count]).sort(), [["ada/alphaino", "alphaino (我)", 1], ["bob/alphaino", "alphaino (bob)", 1]])
+    deepStrictEqual(faces.map(one => [one.value, one.label, one.count]).sort(), [["ada/alphaino", "AlphainO (Me)", 1], ["bob/alphaino", "AlphainO (Somebody not known yet)", 1]])
     board.only("assignees", "bob/alphaino")
     deepStrictEqual(rows(), [key["bob"]])
     opened.select("agents")

@@ -1,8 +1,8 @@
 import type { Assignee, Status, StoredAssignee, Task, TaskField } from "../contracts/task.ts";
-import { authorOf } from "./author.ts";
+import { authorOf, type Stamped } from "./author.ts";
 
-export type Wrote = { readonly device: string | null };
-export type Who = (id: string, wrote: Wrote) => string | null;
+export type Wrote = Stamped & { readonly device: string | null };
+export type Who = (id: string, wrote: Wrote, role?: "writer") => string | null;
 export type WroteOf = (field: TaskField, member?: string) => Wrote | null;
 export type NameOf = (one: StoredAssignee) => string;
 export type Acceptance = "asked" | "accepted" | "again" | null;
@@ -32,7 +32,7 @@ export function heldOf(row: Task, who: Who, wrote: WroteOf, nameOf: NameOf): Hel
   const made = row.$.made, maker = authorOf(made), resolve = (id: string | null, by: Wrote | null) => id && by ? who(id, by) : null;
   return {
     askedBy: resolve(row.askedBy, wrote("askedBy") ?? made),
-    madeBy: row.repeatedFrom ? resolve(row.repeatedFrom.maker, wrote("repeatedFrom")) : maker ? who(maker.person, made) : null,
+    madeBy: row.repeatedFrom ? resolve(row.repeatedFrom.maker, wrote("repeatedFrom")) : maker ? who(maker.person, made, "writer") : null,
     acceptor: resolve(row.acceptor, wrote("acceptor")), assignees: [...assigned(row.assignees, who, wrote, nameOf).values()].map(entry => entry.one),
     editors: row.editors.flatMap(id => resolve(id, wrote("editors", id)) ?? []), editing: row.editing, status: row.status, archived: row.archived,
   };
@@ -79,9 +79,10 @@ export function people(current: readonly string[], who: Who, device: string, wro
   };
 }
 
-export const identities = (workspace: "solo" | "team", me: string, device: string): Who => (id, wrote) => {
+export const identities = (workspace: "solo" | "team", me: string, device: string): Who => (id, wrote, role) => {
   const trimmed = id.trim();
-  if (!trimmed || trimmed !== id) return null;
+  if (!wrote.device || wrote.old || !trimmed || trimmed !== id || id === "unknown") return null;
+  if (workspace === "solo" && role === "writer") return me;
   if (id === "me") return workspace === "solo" || wrote.device === device ? me : null;
   return workspace === "team" || id === me ? id : null;
 };

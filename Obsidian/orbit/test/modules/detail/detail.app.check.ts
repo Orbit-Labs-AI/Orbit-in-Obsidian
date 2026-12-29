@@ -75,7 +75,15 @@ step("it is put into a new project by its name, and taken out again", async () =
   await hand.press("place", "Put it elsewhere");
   await hand.press("out", "Take it out of Guide");
   await hand.until("it is out", () => !document.querySelector(".orbit-dialog-path")?.textContent?.includes("Guide"));
-  await hand.press("due", "no due date");
+  const dueAt = await hand.run(() => {
+    const el = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-editable-word")].find(one => {
+      const id = one.getAttribute("aria-labelledby")?.split(" ")[0];
+      return id && document.getElementById(id)?.textContent?.startsWith("Due date");
+    })!;
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2 };
+  });
+  await hand.click(dueAt.x, dueAt.y);
   await hand.until("the calendar stands", () => document.querySelector('[role="grid"]'));
   await hand.picture("due");
   await hand.key(...ESCAPE);
@@ -151,9 +159,9 @@ const judged: typeof steps = [
     assert.ok(text > Math.min(690, frame - 80), `the text is ${text} px wide in ${frame}`);
     await hand.press("add", "Add");
     await hand.press("agent", "Agent");
-    await hand.press("alphaino", "alphaino");
+    await hand.press("AlphainO", "AlphainO");
     await hand.until("it is given", async (task: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return JSON.stringify(orbit.store.table({ id: "task.tasks" }).get(task).assignees).includes("alphaino"); }, given);
-    await says("given to alphaino");
+    await says("given to AlphainO");
     await hand.picture("given");
   }],
   ["what the agent has handed in is sent back with a reason, handed in again and accepted", async () => {
