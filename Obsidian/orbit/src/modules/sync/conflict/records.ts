@@ -1,4 +1,4 @@
-import type { Actor, MayChange } from "../../../contracts/access.ts";
+import { accessReads, type AccessReads, type Actor, type MayChange } from "../../../contracts/access.ts";
 import {
   conflictHelp, conflictLimits, conflictReceipts, conflicts, keepConflictReceipt, oldConflictWriter, recordConflict,
   type ConflictChoice, type ConflictEntry, type ConflictFiles, type ConflictIssue, type ConflictKey, type ConflictLedger, type ConflictUpdate,
@@ -73,7 +73,8 @@ function round(row: Row, path: string) {
 export function records(context: Context, source: Pick<ConflictFiles, "local"> | undefined) {
   const solo = context.workspace.kind === "solo";
   const vault = context.has(files) ? context.use(files) : undefined;
-  let guard: Guard | undefined, register: FileRegister | undefined;
+  let guard: Guard | undefined, register: FileRegister | undefined, access: AccessReads | undefined;
+  context.defer(context.items(accessReads, items => { access = items.find(item => item.module === "access")?.code; }));
   context.defer(context.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; }));
   context.defer(context.items(fileRegister, items => { register = items.find(item => item.module === "document")?.code; }));
 
@@ -138,12 +139,13 @@ export function records(context: Context, source: Pick<ConflictFiles, "local"> |
       if (entry && (path === undefined || path === entry.path)) entries.push(entry);
     }
     for (const row of eye.all(conflicts, localOwner(eye.by) ? undefined : "shared")) {
+      const found = visible(row, eye);
+      if (!found || path !== undefined && path !== found.entry.path) continue;
       if (onlyMine && !solo && !row.$.private) {
         const people = [row.issue.first.by.person, row.issue.second.by.person].filter(Boolean);
-        if (people.length ? !people.includes(eye.by.person) : row.$.made.by?.person !== eye.by.person) continue;
+        if (people.length ? !people.includes(eye.by.person) : !access?.may({ does: "edit", path: found.entry.path }, eye.by).yes) continue;
       }
-      const found = visible(row, eye);
-      if (found && (path === undefined || path === found.entry.path)) entries.push(found.entry);
+      entries.push(found.entry);
     }
     entries.sort((a, b) => compare(b.at ?? "", a.at ?? "") || compare(a.conflict, b.conflict));
     return { entries: entries.slice(offset, offset + conflictLimits.page), total: entries.length };
