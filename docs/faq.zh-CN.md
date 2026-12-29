@@ -51,7 +51,7 @@ Orbit in Obsidian 是按 [MIT 许可证](../LICENSE) 提供的免费软件。向
 
 使用 Obsidian Sync 时，Orbit 会检查两项 Obsidian 原生设置，并且只在征得你同意后提供启用按钮：“同步所有其他文件类型”（操作 `obsidian-sync.enable-other-types`，让 `.jsonl` 事件日志随笔记一起到达）和 **冲突时另存一份**（操作 `obsidian-sync.enable-conflict-copies`，避免冲突时自动合并记录日志）。这两个操作都拒绝由 Agent 调用。同时请在每台设备上检查 Obsidian Sync 的排除文件夹列表。
 
-在**团队空间**中，团队同步要求电脑上的 Git 和共享 Git 远程仓库；如果该仓库还连着 Obsidian Sync，必须先断开，Git 同步才能运行。参见[让电脑保持同步](guide/devices.zh-CN.md)和[建立团队空间](guide/lead-start.zh-CN.md)。
+在**团队空间**中，团队同步要求电脑上的 Git 和共享 Git 远程仓库；如果该仓库还连着 Obsidian Sync，必须先断开，Git 同步才能运行。目前还不能在 Orbit 里新建团队：仓库里已有团队记录时，才会作为团队空间打开。参见[让电脑保持同步](guide/devices.zh-CN.md)和[建立团队空间](guide/lead-start.zh-CN.md)。
 
 ## 使用 Git 或加入团队后，我的私密文件会怎样？
 
