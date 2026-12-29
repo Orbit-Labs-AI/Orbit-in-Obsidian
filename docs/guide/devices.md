@@ -9,7 +9,7 @@ For a personal vault, start with the device you write on. A phone or tablet can 
 
 ## Choose what carries your vault
 
-Choose one way to carry changes in both directions. If Obsidian Sync already does that, leave Git sync off. On a computer, you can still turn on **Back up with Git** beside Obsidian Sync to save copies to a Git repository without bringing remote edits back into the vault, and [read earlier versions](versions.md#where-versions-come-from) from Git history.
+Choose one way to carry changes in both directions. If Obsidian Sync already does that, leave Git sync off. On a computer, you can still turn on **Live backup with Git** beside Obsidian Sync to save copies to a Git repository without bringing remote edits back into the vault, and [read earlier versions](versions.md#where-versions-come-from) from Git history.
 
 ## Set up Obsidian Sync
 
