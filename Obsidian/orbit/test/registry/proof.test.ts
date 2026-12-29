@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -200,7 +200,7 @@ async function keptByRunner(t: TestContext, source: string): Promise<{ root: str
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(root, "package.json"), '{"type":"module"}\n');
   cpSync(own("scripts"), join(dir, "scripts"), { recursive: true });
-  for (const file of ["src/shared/match/pinyin-data.ts", "src/shared/match/t2s-data.ts", "src/shared/model/routes.ts"]) {
+  for (const file of ["src/shared/match/pinyin-data.ts", "src/shared/match/t2s-data.ts", "src/shared/model/routes.ts", "src/kernel/brand.ts"]) {
     mkdirSync(resolve(join(dir, file), ".."), { recursive: true });
     cpSync(own(file), join(dir, file));
   }
@@ -218,7 +218,9 @@ async function keptByRunner(t: TestContext, source: string): Promise<{ root: str
   for (const stream of [child.stdout, child.stderr]) stream.on("data", part => { output += part; });
   const code = await new Promise(done => child.once("close", done));
   assert.equal(code, 1, output);
-  const kept = JSON.parse(readFileSync(join(root, "out", "round.json"), "utf8")) as Kept;
+  const roundFile = join(root, "out", "round.json");
+  assert.ok(existsSync(roundFile), `missing ${roundFile}; child output:\n${output}`);
+  const kept = JSON.parse(readFileSync(roundFile, "utf8")) as Kept;
   return { root, dir, kept };
 }
 

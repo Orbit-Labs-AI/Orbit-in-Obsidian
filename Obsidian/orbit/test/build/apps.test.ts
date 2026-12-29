@@ -51,7 +51,7 @@ function run(t: TestContext, files: Record<string, string>, before = "", buildSo
   return { root, report, exit: result.status, output: result.stdout + result.stderr };
 }
 
-test("discover parts, walk first, retry reds serially after the last check, keep evidence outside the profiles", t => {
+test("discover parts, walk first, retry reds serially after the last check, keep evidence outside the profiles", { tags: ["system.test-runners"] }, t => {
   const { root, report, exit, output } = run(t, {
     "test/e2e/person.app.check.ts": begin,
     "test/modules/a/example.app.check.ts": `export const appParts = ["once", "twice", "fine"];
