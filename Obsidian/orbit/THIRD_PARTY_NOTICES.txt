@@ -24,6 +24,15 @@ STATIC DATA ATTRIBUTIONS
    License: Apache-2.0
    License text: See LICENSE TEXT: Apache-2.0 below.
 
+3. obsidianmd/obsidian-skills (1.2.4)
+   Used in: Obsidian/orbit/skills/obsidian-skills/
+   Data: Bundled Obsidian format skills (json-canvas, obsidian-bases, obsidian-markdown) and reference sheets.
+   Source: https://github.com/obsidianmd/obsidian-skills
+   License: MIT
+   Copyright:
+     Copyright (c) 2026 Steph Ango (@kepano)
+   License text: See LICENSE TEXT: MIT below.
+
 ----------------------------------------------------------------
 BUNDLED NPM PACKAGES
 ----------------------------------------------------------------

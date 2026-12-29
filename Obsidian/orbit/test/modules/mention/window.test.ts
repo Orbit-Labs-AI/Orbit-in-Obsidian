@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BUILT_IN, cannot } from "../../../src/contracts/agent.ts";
 import { commentModule, commentOf, comments, deleteComment, deleteThread, restoreComment, restoreThread, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
-import { editorModule, triggers, type PickedItem, type Sending, type Sent, type TriggerCode } from "../../../src/contracts/editor.ts";
+import { editorModule, triggers, type PickedItem, type Sending, type Sent, type TriggerCode, type TriggerFound } from "../../../src/contracts/editor.ts";
 import { identityModule, join, listDevices, updateAgent } from "../../../src/contracts/identity.ts";
 import { asking, asks, storeSending, linkTo, mentionLink, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type TermsShown } from "../../../src/contracts/mention.ts";
 import { offer, questions, type Key, type Point } from "../../../src/kernel/index.ts";
@@ -27,6 +27,14 @@ import { Bench, TASK } from "../agent/bench.ts";
 import { labels } from "../agent/desk.ts";
 
 const NOTE = "file:k7m2q9xd4p" as Key;
+async function foundRows<T>(found: TriggerFound<T>): Promise<readonly T[]> {
+  const value = await found;
+  if (!("items" in value)) return value;
+  if (!(Symbol.asyncIterator in value.more)) return [...value.items, ...await value.more];
+  const out = [...value.items];
+  for await (const batch of value.more) out.push(...batch);
+  return out;
+}
 
 class Window extends Bench {
   readonly opened: string[] = [];
@@ -63,7 +71,7 @@ class Window extends Bench {
     await this.pass();
     return await found!;
   }
-  async rowsFor(query = ""): Promise<readonly Row[]> { return await this.list.find({ query, note: "", where: "short", sends: true, inside: [], signal: new AbortController().signal }) as readonly Row[]; }
+  async rowsFor(query = ""): Promise<readonly Row[]> { return foundRows(this.list.find({ query, note: "", where: "short", sends: true, inside: [], signal: new AbortController().signal })); }
   withTerms(terms = () => this.terms): Asks {
     const fileOf = async () => NOTE as Key<"file">;
     return { fileOf, bind: field => sendFrom(this.orbit.me, field, {

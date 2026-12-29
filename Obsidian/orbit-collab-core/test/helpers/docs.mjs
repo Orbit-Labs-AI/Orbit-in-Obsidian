@@ -7,7 +7,7 @@ import { lowerJsonFile, lowersRatchets } from "./ratchet.mjs";
 
 export const repoPath = file => absolutePath(`../${file}`);
 export const read = file => readFileSync(repoPath(file), "utf8");
-const ignored = new Set(["docs/archive", "Obsidian/orbit-personal"]);
+const ignored = new Set(["docs/archive", "Obsidian/orbit-personal", "Obsidian/orbit/skills/obsidian-skills"]);
 
 function filesIn(directory) {
   const files = [];
