@@ -87,7 +87,8 @@ const steps: [string, () => Promise<void>][] = [
   }],
   ["after it was turned off a new task asks nobody", async () => {
     await settings();
-    await hand.until("the sentence", words => { const [found] = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && one.innerText.includes(words)); found?.scrollIntoView({ block: "center" }); found?.click(); return !!found; }, WORDS);
+    await below("change", "Change");
+    await hand.until("the words", words => document.querySelector(".orbit-dialog .cm-content")?.textContent === words, WORDS);
     await below("turn off", "Turn off");
     await closed();
     await hand.until("it is off", shows, "Off");

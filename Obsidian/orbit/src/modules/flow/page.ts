@@ -25,7 +25,7 @@ export function linesOf(all: readonly Automation[], me: string, ran: readonly Ru
     ...all.map((one): Line => ({
       kind: "item", id: one.automation, icon: automationsPart.icon, name: sentenceOf(one),
       beside: stateOf(one, me, ran.filter(run => run.automation === one.automation).toSorted((a, b) => a.at < b.at ? 1 : -1)[0]),
-      opens: { opens: automationDialog, input: { automation: one.automation } },
+      acts: [{ opens: automationDialog, input: { automation: one.automation }, name: { zh: "修改", en: "Change" }, icon: "pencil" }],
     })),
     { kind: "act", id: "flow.add", act: add },
   ];
