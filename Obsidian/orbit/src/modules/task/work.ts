@@ -34,7 +34,7 @@ export class Work {
   index(look: Look, restoring: readonly Task[] = [], visibility?: "shared") {
     function* rows() { yield* look.all(tasks, visibility); yield* restoring; }
     return new TaskIndex<Task, Task>(rows(), {
-      today: this.today, deleted: key => this.deleted(look, key), other: this.sources.reader(look),
+      today: this.today, ...!visibility && { deleted: (key: TaskKey) => this.deleted(look, key), other: this.sources.reader(look) },
     });
   }
 }

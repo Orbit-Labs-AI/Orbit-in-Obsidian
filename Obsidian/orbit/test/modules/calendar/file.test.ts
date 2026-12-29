@@ -4,7 +4,7 @@ import {
   calendarModule, exportCalendar, exportDialog, type Listed,
 } from "../../../src/contracts/calendar.ts";
 import { conclude, createDecision, decisionModule, decisions, getDecision, startVote, vote } from "../../../src/contracts/decision.ts";
-import { createProject } from "../../../src/contracts/project.ts";
+import { createProject, projects } from "../../../src/contracts/project.ts";
 import { saveAs } from "../../../src/contracts/services.ts";
 import { createTask, finishTask, tasks, updateTask, type NewTask } from "../../../src/contracts/task.ts";
 import {
@@ -321,14 +321,59 @@ test("calendar.export filters all, mine and project from 30 days ago on, drops p
   }
 });
 
-test("calendar.export lets an own-chat agent export a public project without drawing private tasks or decisions", { tags: ["calendar.file"] }, async t => {
+async function agentDesk(form: "phone" | "computer" = "computer") {
   const of = contract({ id: "agent", uses: [agentEntry] });
   let entry!: AgentEntry;
   const agent = { of, load: async () => ({ default: implement(of, context => { entry = context.use(agentEntry); return {}; }) }) };
-  const desk = await openDesk({ extraModules: [agent] });
-  t.after(desk.close);
-  const { world, orbit, call, task, on, kit } = desk;
+  const desk = await openDesk({ extraModules: [agent], form });
+  const { orbit, world } = desk;
   await world.finish(orbit.part(of.id).start());
+  const open = () => entry.open({
+    from: orbit.me, agent: { id: "helper" }, signal: orbit.me.signal, answer: { at: "own-chat" }, bounds: () => ({ yes: true }),
+  });
+  return { ...desk, open, entry };
+}
+
+for (const caller of ["a person", "an own-chat agent"]) {
+  test(`calendar.export by ${caller} leaves private parents and projects out of public tasks, calendar names and paths`, { tags: ["calendar.file"] }, async t => {
+    const desk = await agentDesk("phone");
+    t.after(desk.close);
+    const { world, orbit, call, task, on, kit, open, entry } = desk;
+    const { project } = await call(createProject, { name: "Secret project" });
+    const parent = await task("Secret parent");
+    const deleted = await task("Secret deleted parent", { project });
+    const shared = await task("Shared plan", { due: on(5) });
+    await call(createTask, { title: "Public child", due: on(1), parent });
+    await call(createTask, { title: "Public survivor", due: on(2), parent: deleted });
+    await task("Public milestone", { due: on(3), project });
+    await call(createTask, { title: "Public work", due: on(4), parent: shared });
+    const rows = orbit.store.table(tasks).rows;
+    for (const row of [rows.get(parent)!, rows.get(deleted)!, orbit.store.table(projects).rows.get(project)!]) {
+      row.shown = { ...row.shown!, $: { ...row.shown!.$, private: true } };
+    }
+    rows.get(deleted)!.deleted = true;
+    for (const input of [{ scope: "all" }, { scope: "project", project }] as const) {
+      const run = caller === "a person" ? null : open();
+      const out = run ? (await world.finish(run.call(exportCalendar, input))).out : await call(exportCalendar, input);
+      if (run) assert.equal(entry.drew(run), false);
+      assert.deepEqual(out.missing, []);
+      const raw = await kit.files.service.read(out.path!);
+      assert.doesNotMatch(out.path! + raw, /Secret/);
+      if (input.scope === "project") assert.equal(out.path, "orbit-calendar-project.ics");
+      else {
+        const events = parseICalendar(raw).events;
+        const descriptions = new Map(events.map(event => [event.first("SUMMARY")?.value, event.first("DESCRIPTION")?.value]));
+        assert.deepEqual([...descriptions.keys()].sort(), ["Public child", "Public milestone", "Public survivor", "Public work", "Shared plan"]);
+        assert.equal(descriptions.get("Public work"), "Shared plan");
+      }
+    }
+  });
+}
+
+test("calendar.export lets an own-chat agent export a public project without drawing private tasks or decisions", { tags: ["calendar.file"] }, async t => {
+  const desk = await agentDesk();
+  t.after(desk.close);
+  const { world, call, orbit, task, on, kit, open, entry } = desk;
   const { project } = await call(createProject, { name: "Harbour" });
   await task("Public launch", { due: on(2), project });
   const secret = await task("Private task", { due: on(1) });
@@ -340,9 +385,7 @@ test("calendar.export lets an own-chat agent export a public project without dra
   const decisionRow = orbit.store.table(decisions).rows.get(key!)!;
   decisionRow.shown = { ...decisionRow.shown!, $: { ...decisionRow.shown!.$, private: true } };
 
-  const run = entry.open({
-    from: orbit.me, agent: { id: "helper" }, signal: orbit.me.signal, answer: { at: "own-chat" }, bounds: () => ({ yes: true }),
-  });
+  const run = open();
   const { out } = await world.finish(run.call(exportCalendar, { scope: "project", project }));
   assert.equal(entry.drew(run), false);
   assert.equal(out.place, "vault");
