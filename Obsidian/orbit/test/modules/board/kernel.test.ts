@@ -405,7 +405,7 @@ test("a row goes between two others, below another, to another person and into a
     board.set({ group: "project" })
     deepStrictEqual([await go(a, { at: "group", id: guide }), row(a).project, await go(d, { at: "group", id: "" }), row(d).project], ["Move to Guide", guide, "Move to No project", null])
     board.set({ group: "assignees" })
-    deepStrictEqual([await go(c, { at: "group", id: "ada" }), row(c).assignees.map(one => one.person)], ["Move to 我", ["ada"]])
+    deepStrictEqual([await go(c, { at: "group", id: "ada" }), row(c).assignees.map(one => one.person)], ["Move to Me", ["ada"]])
     deepStrictEqual([await go(c, { at: "group", id: "" }), row(c).assignees], ["Move to Nobody yet", []])
     deepStrictEqual(await go(c, { at: "onto", id: "gone" }), refusals["missing-id"].en)
   } finally { ctrl.abort(); for (const stop of stops) stop() }

@@ -413,7 +413,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       return [row ? "first row" : one.innerText.replace(/[\d\s]+/g, ""), left, top, ...row ? [] : [width, height]].map(part => typeof part === "number" ? Math.round(part * 10) / 10 : part).join(" ")
     }), LINE)
     const shown = await screen.run(() => Number(/\d+/.exec(document.querySelector<HTMLElement>(".orbit-foot-line")!.innerText)![0]))
-    await screen.run(async () => { for (let n = 0; n < 8; n += 1) await board.make({ title: `probe-collection ${n}`, assignees: [{ to: "person", person: `new-user-${n}` }] }) })
+    await screen.run(async () => { for (let n = 0; n < 8; n += 1) await board.make({ title: `probe-collection ${n}`, assignees: [{ to: "person", person: `person:new-user-${n}` }] }) })
     await page.until("eight more", (all: number) => Number(/\d+/.exec(document.querySelector<HTMLElement>(".orbit-foot-line")!.innerText)![0]) === all, shown + 8)
     const before = await stands(), eight = (await faces()).map(one => one.split(" ").slice(0, -1).join(" "))
     strictEqual(eight.length, 8)

@@ -69,11 +69,14 @@ const NameForm = component({
       if (shown) {
         const now = [...board.opened.all.peek().own, ...board.opened.all.peek().shared].find(one => one.view === shown!.view) ?? shown
         if (now.$.revision !== shown.$.revision) { problem.value = now.name !== shown.name ? fill(words.renamedMeanwhile, { name: now.name }) : words.changedToo; shown = now; return }
-        board.did(KEY, fill(words.renamed, { name: typed }), await board.opened.rename(shown, typed, event))
+        const back = await board.opened.rename(shown, typed, event)
+        close()
+        board.did(KEY, fill(words.renamed, { name: typed }), back)
       } else {
-        board.did(KEY, fill(words.saved, { name: typed }), await board.opened.create(typed, view, shared.peek(), event))
+        const back = await board.opened.create(typed, view, shared.peek(), event)
+        close()
+        board.did(KEY, fill(words.saved, { name: typed }), back)
       }
-      close()
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
       problem.value = pair(error.says)

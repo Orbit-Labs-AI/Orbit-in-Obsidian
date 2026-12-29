@@ -6,7 +6,7 @@ import type { Data, Raw } from "../world.ts"
 const AT_ONCE = 500
 
 export async function fill(orbit: Orbit, data: Data, me: string) {
-  const { me: caller } = orbit, keys = new Map<string, TaskKey>(), projects = new Map<string, string>(), agents = new Map(data.agents.map(one => [one.id, one])), people = new Map(data.people.map(one => [one.id, one.id === data.workspace.me ? me : one.name]))
+  const { me: caller } = orbit, keys = new Map<string, TaskKey>(), projects = new Map<string, string>(), agents = new Map(data.agents.map(one => [one.id, one])), people = new Map(data.people.map(one => [one.id, one.id === data.workspace.me ? me : one.id]))
   for (const one of data.projects) projects.set(one.id, (await caller.call(createProject, { name: one.name })).out.project)
   const usable = data.tasks.filter(one => (one.kind ?? "task") === "task"), known = new Set(usable.map(one => one.id)), closed = (one: Raw) => one.status === "done" || one.status === "canceled"
   const make = async (one: Raw) => {

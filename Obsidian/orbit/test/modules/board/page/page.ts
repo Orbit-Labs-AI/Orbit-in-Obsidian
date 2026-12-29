@@ -72,6 +72,7 @@ export async function start() {
   }
   let orbit!: Orbit
   const place = document.querySelector<HTMLElement>("#place")!, opened: unknown[] = [], revealedNotes: string[] = []
+  const personNames = new Map<string, string>()
   let shown: AbortController | undefined, pressCount = 0, stalled = asked.has("stall"), extraRows: readonly Task[] = [], rowPatch: ((row: Task) => Task) | null = null
   let extraLines: (at: string, about?: Json) => readonly unknown[] = () => []
   const pressed = (event: unknown) => {
@@ -101,6 +102,11 @@ export async function start() {
       nameOf: {
         value(key: unknown) {
           if (key === "file:notes/broken.md") return "notes/broken.md"
+          if (typeof key === "string") {
+            const named = personNames.get(key)
+            if (named) return named
+            if (key.startsWith("person:")) return key.slice("person:".length)
+          }
           return realStay.nameOf(key as never)
         },
       },
@@ -123,7 +129,9 @@ export async function start() {
     ],
   })
   await orbit.caughtUp()
+  if (asked.has("inbox")) await orbit.part("inbox").start()
   const kind = asked.get("data") ?? "ugly", data = kind === "none" ? null : /^\d+$/.test(kind) ? many(Number(kind)) : (kind === "solo" ? solo : ugly) as unknown as Data
+  if (data) for (const one of data.people) if (one.id !== data.workspace.me) personNames.set(one.id, one.name)
   const keys = data ? await fill(orbit, data, me) : new Map<string, TaskKey>()
   const view = asked.get("view"), startParam = asked.get("start")
   const initialInput: Record<string, unknown> = {}
