@@ -1,5 +1,6 @@
 import { passages } from "./anchor.ts";
 import { comments, mostPassages, threads } from "./comment.ts";
+import { privacy } from "./context-privacy.ts";
 import { registeredFiles } from "./document.ts";
 import { isWhole, type Ask, type Handle, type Reference, type RequestKey } from "./mention.ts";
 import { projects } from "./project.ts";
@@ -30,17 +31,7 @@ export type InclusionReason = typeof inclusionReasons[number];
 export const omissionReasons = ["gone", "changed", "too-long", "not-allowed", "unsupported", "unavailable"] as const;
 export type OmissionReason = typeof omissionReasons[number];
 
-export type Visibility = "shared" | "private" | "unknown";
-
-export interface PrivacyClassifier {
-  classify(target: Key, path?: string): Visibility | Promise<Visibility>;
-}
-
-export const privacy = point<Record<never, never>, PrivacyClassifier>({
-  id: "context.privacy",
-  feature: "context.privacy",
-  name: { zh: "上下文私密来源判断", en: "Context privacy classifier" },
-});
+export { privacy, type PrivacyClassifier, type Visibility } from "./context-privacy.ts";
 
 export const contextLimits = {
   minBudget: 1,

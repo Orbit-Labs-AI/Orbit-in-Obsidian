@@ -29,6 +29,7 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
+import { privacy } from "./context-privacy.ts";
 import { managedNotes } from "./docmodel.ts";
 import type { FileInfo, Key, Look, Of, Stop } from "../kernel/index.ts";
 import { pathPrivacy, type Guard } from "./guard.ts";
@@ -388,6 +389,7 @@ export const documentModule = contract({
   points: [fileRegister, noteScope],
   gives: [
     give(managedNotes, { id: "document.notes", feature: "document.agent-create-update", data: {} }),
+    give(privacy, { id: "document.privacy", feature: "document.move-tracking", data: {} }),
     give(fileRegister, {
       id: "document.register",
       feature: "document.move-tracking",
