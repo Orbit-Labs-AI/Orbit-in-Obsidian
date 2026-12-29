@@ -180,14 +180,44 @@ function levelDbVarint(value: number): number[] {
   return bytes;
 }
 
-export const deviceSettingsFile = "Orbit-Ob/kernel/device.config.device-settings";
-
 export function guideOffSettings(): string {
   const body = JSON.stringify({
     rows: [["system", 0, 0, [0], [["values/system.module-guides", [[0, { value: false }]]]], null, null, null]],
     stamps: [{ act: "sh2j985agb9l.1", n: 1, at: "2026-12-29T00:00:00.000Z", by: { person: "me" }, device: null }],
   });
   return body.slice(0, -1) + `,"sum":"${sha256Of(body).slice(0, 20)}"}`;
+}
+
+async function seedGuideOff(record: string): Promise<string> {
+  const adapter = (globalThis as unknown as { app: { vault: { adapter: { getBasePath?: () => string } } } }).app.vault.adapter;
+  const folder = adapter.getBasePath?.();
+  if (!folder) return "no-folder";
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open("orbit:profile", 1);
+    request.onupgradeneeded = () => { const db = request.result; if (!db.objectStoreNames.contains("local")) db.createObjectStore("local"); };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+  });
+  try {
+    const existing = await new Promise<unknown>((resolve, reject) => {
+      const request = db.transaction("local", "readonly").objectStore("local").get("folders/locations");
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => resolve(request.result);
+    });
+    if (existing !== undefined) return "kept";
+    const image = [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, "0")).join("");
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction("local", "readwrite");
+      tx.objectStore("local").put([{ folder, image }], "folders/locations");
+      tx.objectStore("local").put(record, image + "/kernel/device.config.device-settings");
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+      tx.oncomplete = () => resolve();
+    });
+    return "seeded";
+  } finally {
+    db.close();
+  }
 }
 
 export function storedRecord(key: string, value: string): Buffer {
@@ -464,6 +494,7 @@ export class OrbitAppSession {
   readonly #lease: ProfileLease;
   readonly #deadlineAt: number;
   readonly #log: (line: string) => void;
+  readonly #guide: boolean;
   readonly #quits: QuitProof[] = [];
   readonly #removeInterrupt: () => void;
 
@@ -485,9 +516,11 @@ export class OrbitAppSession {
     lease: ProfileLease;
     build: BuildRecord;
     deadlineAt: number;
+    guide?: boolean;
     log: (line: string) => void;
   }) {
     this.name = params.name;
+    this.#guide = params.guide === true;
     this.root = params.root;
     this.vault = params.vault;
     this.userdata = params.userdata;
@@ -556,6 +589,7 @@ export class OrbitAppSession {
       const enableOrbit = options.enableOrbit ?? false;
       const pluginTimeout = Math.max(5_000, Math.min(45_000, this.assertWithinDeadline("plugin load")));
       if (enableOrbit) {
+        if (!this.#guide) await host.eval(seedGuideOff, guideOffSettings());
         const trust = await host.eval(() => {
           const { app } = globalThis as unknown as ObsidianWindowShape;
           return { given: app.plugins.isEnabled(), key: "enable-plugin-" + app.appId };
@@ -852,11 +886,7 @@ export async function openOrbitApp(options: OrbitAppOptions = {}): Promise<Orbit
     }, null, 2) + "\n");
     await writeFile(join(vault, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit"], null, 2) + "\n");
 
-    const seeded: Record<string, string | Buffer> = {
-      ...(options.guide === true ? {} : { [deviceSettingsFile]: guideOffSettings() }),
-      ...options.seedFiles,
-    };
-    for (const [relPath, content] of Object.entries(seeded)) {
+    for (const [relPath, content] of Object.entries(options.seedFiles ?? {})) {
       const target = resolve(vault, relPath);
       const rel = relative(vault, target);
       if (rel.startsWith("..") || rel.length === 0) {
@@ -876,6 +906,7 @@ export async function openOrbitApp(options: OrbitAppOptions = {}): Promise<Orbit
       lease,
       build,
       deadlineAt,
+      guide: options.guide,
       log: options.log ?? (() => {}),
     });
   } catch (error) {
