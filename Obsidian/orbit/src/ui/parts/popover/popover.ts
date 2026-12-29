@@ -33,9 +33,11 @@ export const Popover = component({
   },
 }, ui => {
   const { layer } = ui.props.peek(), body = createRef<HTMLElement>(), slip = createRef<HTMLElement>();
-  let begun = false;
+  let begun = false, focused: HTMLElement | null = null;
   ui.drawn(() => {
-    if (begun || !body.current) return;
+    if (!body.current) return;
+    const doc = body.current.ownerDocument;
+    if (begun && (!focused || focused.isConnected || doc.activeElement !== doc.body)) return;
     begun = true;
     layer.element.setAttribute("role", "dialog");
     layer.element.setAttribute("aria-labelledby", ui.id("title"));
@@ -49,7 +51,7 @@ export const Popover = component({
     if (event.shiftKey) event.preventDefault();
     layer.close("closed");
   };
-  return ({ title, head, children }) => createElement("div", { ...ui.at(undefined, { head }), ref: slip, onKeyDown: byKey },
+  return ({ title, head, children }) => createElement("div", { ...ui.at(undefined, { head }), ref: slip, onKeyDown: byKey, onFocusIn: (event: FocusEvent) => { focused = event.target as HTMLElement; } },
     createElement("h2", { ...ui.at("title"), id: ui.id("title"), hidden: head === "heard" }, ui.say(title)),
     createElement("div", { ...ui.at("body"), ref: body }, children),
     head === "shown" && createElement("div", ui.at("close"), createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => layer.close("closed") })));
