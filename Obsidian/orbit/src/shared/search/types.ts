@@ -57,6 +57,15 @@ export type PlacesOf = (sheet: Sheet, fit: Fit, most: number) => { readonly vers
 
 /** Files and items go over in parts of at most this many, so that the window never waits: 5,000 items at once take 13 ms. */
 export const atOnce = 500;
+
+export function* batches<T>(rows: Iterable<T>) {
+  let part: T[] = [];
+  for (const row of rows) {
+    part.push(row);
+    if (part.length === atOnce) { yield part; part = []; }
+  }
+  if (part.length) yield part;
+}
 export type ToIndex =
   /** Files that may be found, new or changed since, and the paths of those that are gone. */
   | { readonly do: "files"; readonly files: readonly NamedFile[]; readonly gone: readonly string[] }

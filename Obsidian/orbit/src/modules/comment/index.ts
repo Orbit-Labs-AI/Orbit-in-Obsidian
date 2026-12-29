@@ -1,3 +1,4 @@
+import { foundComments } from "./found.ts";
 import { createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
   addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, mostPassages, namesFit, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
@@ -308,6 +309,7 @@ export function createCommentModule(options: CommentOptions = {}) {
       }, undefined, true),
     },
     gives: {
+      "comment.found": foundComments(context, options.privacy),
       "comment.counted": countedComments,
       "comment.marks": options.marks ?? { watch: () => () => {} },
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },

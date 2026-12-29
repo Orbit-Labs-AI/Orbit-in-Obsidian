@@ -1,3 +1,4 @@
+import { itemSources } from "./search.ts";
 import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
@@ -882,6 +883,7 @@ export const commentModule = contract({
   gives: [
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
     give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
+    give(itemSources, { id: "comment.found", feature: "search.items", data: { kind: "comment", name: { zh: "评论", en: "Comment" }, icon: "message-square" } }),
     command(openNew, {
       icon: "message-square-plus",
       needs: "note",

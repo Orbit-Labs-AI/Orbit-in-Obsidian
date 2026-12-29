@@ -1,7 +1,7 @@
 import {
   collection, command, contract, day, either, files, flag, key, list, maybe, moment, one, operation, orNull, point, setting, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Eye, Key, Moment, Name, Of, Stop } from "../kernel/index.ts";
+import type { About, AnyCollection, Context, Eye, Key, Moment, Name, Of, Stop } from "../kernel/index.ts";
 import { clipboard, workers } from "./services.ts";
 
 export const limits = {
@@ -349,9 +349,32 @@ export interface ItemSource {
    * Everything that `eye` may see. With `shared`, private records must not even be read, as in `eye.all(tasks, "shared")`:
    * a run of an agent that has read one can't write or send anything to others afterwards.
    */
-  entries(eye: Eye, scope: "all" | "shared"): Iterable<Findable> | AsyncIterable<Findable>;
+  entries(eye: Eye, scope: "all" | "shared", closed?: (path: string) => boolean): Iterable<Findable> | AsyncIterable<Findable>;
   watch(changed: () => void): Stop;
 }
+export function itemSource(context: Pick<Context, "live">, tables: readonly AnyCollection[], entries: ItemSource["entries"]): ItemSource {
+  return {
+    entries,
+    watch(changed) {
+      const stop = tables.map(table => {
+        let first = true;
+        return context.live(table, {}, () => {
+          if (!first) changed();
+          first = false;
+        });
+      });
+      return () => { for (const end of stop) end(); };
+    },
+  };
+}
+
+export function itemTimes(about: About) {
+  return {
+    ...(about.made.at && { created: about.made.at }),
+    ...(about.last.at && { changed: about.last.at }),
+  };
+}
+
 export const itemSources = point<{ readonly kind: string; readonly name: Name; readonly icon: string }, ItemSource>({ id: "search.items", feature: "search.items", name: { zh: "可以搜到的条目", en: "Items that can be found" } });
 
 export interface FilePart { readonly at: string; readonly page: number | null; readonly text: string }
