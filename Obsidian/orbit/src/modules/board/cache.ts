@@ -3,6 +3,7 @@ import type { ItemCode } from "../../contracts/detail.ts"
 import { projects as projectRecords, type Project } from "../../contracts/project.ts"
 import { tasks as taskRecords, type Assignee, type DeletedPlace, type Task, type TieSources } from "../../contracts/task.ts"
 import type { By, Stop, Watch } from "../../kernel/index.ts"
+import { noteFiles, type NoteFiles } from "./notes.ts"
 import { boardRows, lazyTally, type BoardRows, type TallyAsk } from "./rows/rows.ts"
 import { knownIn, sourceOf, Tasks, valueOf, type Asking, type Item, type Naming } from "./tasks.ts"
 
@@ -69,7 +70,7 @@ interface SourceEntry {
   readonly naming: { current: Naming }
   readonly knownLabels: ReadonlyMap<string, readonly [Assignee, string]>
   readonly personLabels: ReadonlyMap<string, string>
-  readonly fileLabels: ReadonlyMap<string, string>
+  readonly notes: NoteFiles | undefined
   readonly value: RowSource<Item>
 }
 
@@ -109,6 +110,7 @@ export class BoardCache {
   #sourceEntry: SourceEntry | null = null
   #shownEntry: ShownEntry | null = null
   #countsEntry: CountsEntry | null = null
+  #notes: NoteFiles | null = null
 
   constructor(watch: Watch, ties: TieSources, me: string) {
     this.#watch = watch
@@ -119,6 +121,9 @@ export class BoardCache {
   get disposed(): boolean { return this.#disposed }
   get taskRows(): readonly Task[] | null { return this.#taskRows }
   get projectRows(): readonly Project[] | null { return this.#projectRows }
+
+  /** Notes as the person at this window sees them; the same object until the register or his rights have changed. */
+  get notes(): NoteFiles { return this.#notes ??= noteFiles(this.ties.register, this.#watch) }
 
   canUse(by: By | undefined): boolean { return !this.#disposed && !!by && by.person === this.me && !by.agent }
 
@@ -250,7 +255,6 @@ export class BoardCache {
   ): RowSource<Item> {
     const entry = this.#sourceEntry
     const personOf = naming.personOf ?? ((id: string) => id)
-    const fileOf = naming.fileOf ?? ((key: string) => key)
     if (
       entry &&
       entry.tasks === tasks &&
@@ -263,7 +267,7 @@ export class BoardCache {
       (entry.naming.current.known === naming.known || typeof entry.naming.current.known === "function" && typeof naming.known === "function") &&
       [...entry.knownLabels.values()].every(([one, label]) => naming.person(one) === label) &&
       [...entry.personLabels].every(([id, label]) => personOf(id) === label) &&
-      [...entry.fileLabels].every(([key, label]) => fileOf(key) === label)
+      entry.notes === naming.notes
     ) {
       entry.naming.current = naming
       return entry.value
@@ -271,7 +275,6 @@ export class BoardCache {
     const names = { current: naming }
     const seenKnown = new Map<string, readonly [Assignee, string]>()
     const seenPersons = new Map<string, string>()
-    const seenFiles = new Map<string, string>()
     const value = sourceOf({
       ...naming,
       known: typeof naming.known === "function" ? () => {
@@ -288,16 +291,11 @@ export class BoardCache {
         seenPersons.set(id, label)
         return label
       },
-      fileOf: key => {
-        const label = names.current.fileOf?.(key) ?? key
-        seenFiles.set(key, label)
-        return label
-      },
     }, ask)
     if (!this.#disposed) {
       this.#sourceEntry = {
         tasks, projects, language, me: ask.me, today: ask.today, workspace: ask.workspace, code,
-        naming: names, knownLabels: seenKnown, personLabels: seenPersons, fileLabels: seenFiles, value,
+        naming: names, knownLabels: seenKnown, personLabels: seenPersons, notes: naming.notes, value,
       }
       this.#shownEntry = null
       this.#countsEntry = null
@@ -332,6 +330,7 @@ export class BoardCache {
   }
 
   #clearAll(): void {
+    this.#notes = null
     this.#tasksEntry = null
     this.#deletedEntry = null
     this.#clearDerived()

@@ -7,6 +7,7 @@ import {
 } from "../../../src/contracts/decision.ts";
 import { items, type ItemCode, type ItemNow } from "../../../src/contracts/detail.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
+import { resolveConflict } from "../../../src/kernel/index.ts";
 import { ballotWriter } from "../../../src/modules/decision/ballots.ts";
 import { only } from "../task/fixture.ts";
 import { asks, desk } from "./fixture.ts";
@@ -208,6 +209,67 @@ test("two devices for one voter agree on one standing cast; after seeing it the 
   await other.cast(alternate);
   await meet(a, other);
   assert.deepEqual((await a.get()).poll!.ballots[0]!.options, [merged.options[alternate]!.id]);
+});
+
+test("while the question or an option has two versions nobody votes, corrects, ends or decides; only the owner chooses, one version at a time, and the ballots given before still count", { tags: ["decision.conflict", "decision.wording", "decision.rights"] }, async () => {
+  const { a, b, decision, meet, open, start, world } = await desk();
+  const other = await open("ann");
+  const all = async () => { for (let turn = 0; turn < 2; turn++) { await meet(a, other); await meet(a, b); } };
+  const row = (at: typeof a) => at.me.get(decisions, decision)!;
+  const clashes = (at: typeof a) => row(at).$.open.flatMap(one => one.is === "other-value" ? [one] : []);
+  await start();
+  await all();
+  await b.cast(1);
+  await all();
+  const before = await a.get(), first = before.options[0]!.id, ballots = JSON.stringify(row(a).ballots);
+  const correct = (at: typeof a, question: string, words: string) =>
+    at.call(correctWording, { decision, wording: before.wording, question, options: [{ id: first, words }] }, { expect: before.revision });
+  await correct(a, "Which press prints it?", "A, by the harbour");
+  await correct(other, "Which press binds it?", "A, by the station");
+  await all();
+
+  for (const at of [a, b, other]) {
+    assert.deepEqual(clashes(at).map(one => one.field).toSorted(), ["options/" + first, "question"]);
+    assert.equal((await at.get()).state, "incomplete");
+  }
+  const refused = async () => {
+    const mine = await a.get(), theirs = await b.get();
+    await assert.rejects(b.cast(0, theirs), only("competing"));
+    await assert.rejects(b.call(withdraw, { decision, wording: theirs.wording }, { expect: theirs.revision }), only("competing"));
+    await assert.rejects(a.call(correctWording, { decision, wording: mine.wording, question: "A third one?" }, { expect: mine.revision }), only("competing"));
+    await assert.rejects(a.end(undefined, mine), only("competing"));
+    await assert.rejects(a.end(0, mine), only("competing"));
+    assert.equal(JSON.stringify(row(a).ballots), ballots);
+    assert.equal(row(a).outcome ?? null, null);
+  };
+  await refused();
+
+  const choose = (at: typeof a, field: string, take: string, expect = row(at).$.revision) => {
+    const [name, member] = field.split("/");
+    return at.call(resolveConflict, { of: decisions.id, key: decision, field: name!, ...member && { member }, take }, { expect });
+  };
+  const question = clashes(a).find(one => one.field === "question")!, mine = a.me.wrote(decisions, decision, "question")!.act, reviewed = row(other).$.revision;
+  await assert.rejects(choose(b, "question", question.wrote.act), only("not-owner"));
+  await choose(a, "question", question.wrote.act);
+  assert.equal(row(a).question, question.value);
+  await all();
+  assert.deepEqual(clashes(b).map(one => one.field), ["options/" + first], "one choice settles one field");
+  await refused();
+  await assert.rejects(choose(other, "question", mine, reviewed), only("changed"), "the other device chooses again only after seeing the choice made here");
+  assert.equal(row(other).question, question.value);
+  const kept = row(a).options.find(one => one.id === first)!.words;
+  await choose(a, "options/" + first, "shown");
+  await all();
+  await world.run();
+
+  for (const at of [a, b, other]) {
+    const now = await at.get();
+    assert.deepEqual([row(at).$.open, now.state, now.question, now.options.find(one => one.id === first)!.words], [[], "open", question.value, kept]);
+    assert.deepEqual([now.poll!.ballots.map(one => [one.voter, one.labels]), now.poll!.excluded, now.poll!.revote], [[["bob", ["B"]]], [], []]);
+  }
+  await b.cast(0);
+  await all();
+  assert.deepEqual((await a.get()).poll!.ballots.map(one => [one.voter, one.labels]), [["bob", [kept]]]);
 });
 
 test("a plurality short of a requested strict majority waits for the owner", { tags: ["decision.voters"] }, async () => {

@@ -27,6 +27,8 @@ Orbit 在这台设备上最多保留 16 份列表和 20 份条目详情，合计
 
 ## 加入一项操作
 
+[共享检查](sharing.ts)要求文件登记服务确认每篇笔记、附件、嵌入内容和链接目标均已共享。网络请求获准发出时，Orbit 会再次核对来源。议题、评论和拉取请求审阅中的链接也受此限制，点击确认不能跳过检查。
+
 会改变 GitHub 内容的操作在 [forge-act.ts](../../contracts/forge-act.ts) 中声明，发布在 [forge-publish.ts](../../contracts/forge-publish.ts) 中声明。连接设置、缓存清除、条目评论、审阅、合并、表情回应、状态操作、拉取请求的文件/提交/检查/行内讨论、笔记发布、审阅提醒、链接卡片、远端分支头探测和按需延迟加载均已在 [forge.ts](../../contracts/forge.ts) 中全部接入。
 
 项目仓库里等待你审阅的拉取请求和你自己的拉取请求的进展由 `forge.check-requests` 读取（每五分钟最多查询一次，提醒只在窗口在前台且开启 `forge.watch-by-itself` 时触发）。审阅请求进入 `inbox.waiting` 并通过 `detail.open` 打开；自己拉取请求的动态进入 `activity.happened`，保留 14 天、最多 50 条。链接卡片通过当前 GitHub 登录读取（`card.github-sources`，404 十分钟内视为已删除），`forge.get-head` 只在电脑上询问一次远程分支最新提交。每项操作都是 `does: "reach"`，由 [once.ts](once.ts) 中的 `once` 执行。你只需写两个函数：`look` 查明操作是否已经完成，以及一切是否仍与本人确认时一致；`send` 执行修改。`once` 会在这台设备上记下发出之前的情况，在崩溃或没有答复之后重新核对，只要结果还不清楚就绝不再次发出。用法见[测试](../../../test/modules/forge/once.test.ts)。
