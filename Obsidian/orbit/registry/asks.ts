@@ -308,6 +308,7 @@ export const stays = [
   { kind: "operation", id: "transfer.save-run", gate: "never", zone: "core", rule: "internal", why: "Stores local import counts and completion state so an interrupted import can resume." },
   { kind: "operation", id: "transfer.start", gate: "never", zone: "core", rule: "irreversible", why: "One-time vault takeover importing legacy records and historical authors into the shared store." },
   { kind: "operation", id: "ui.newest-message", gate: "never", zone: "ui", rule: "only-person-knows", why: "Moves the keyboard focus to the newest message in the window; only the person at the window can use it." },
+  { kind: "operation", id: "ui.set-look", gate: "asks", zone: "ui", rule: "only-person-knows", why: "Only the person at this window can decide whether to replace their current theme with Orbit’s look." },
   { kind: "confirm", id: "src/modules/alphaino/page/use.ts#usesOf.withPrivateCheck", zone: "agent", rule: "private-to-shared", why: "Ask once before placing an answer based on private sources where teammates could read it. Never ask in a solo workspace or for a private destination." },
   { kind: "confirm", id: "src/modules/component/block.ts#mountBlock.yesTo.layer", zone: "content", rule: "rights", why: "Confirms a consequential note-block action (leaving the vault or waking another person's agent) before executing." },
   { kind: "confirm", id: "src/modules/detail/screen.ts#Screen.asked", zone: "work", rule: "irreversible", why: "Closing an unsaved draft when the device cannot store it permanently discards unwritten words." },
@@ -320,9 +321,10 @@ export const stays = [
   { kind: "confirm", id: "src/modules/memory/page/actions.ts#memoryActions.tools", zone: "agent", rule: "private-to-shared", why: "The owner reviews the private sentence before allowing the agent to use it in answers others can read." },
   { kind: "confirm", id: "src/modules/mention/question.ts#askPerson.layer", zone: "talk", rule: "rights", why: "Asks once before waking somebody else's agent for the first time, then remembers." },
   { kind: "confirm", id: "src/modules/property/fields.ts#People.give", zone: "content", rule: "rights", why: "A person handing the note to someone else grants them ownership." },
+  { kind: "confirm", id: "src/modules/split/view.ts#drawHistoryDialog.DialogBody.revertMulti", zone: "ui", rule: "only-person-knows", why: "The person confirms how many steps to undo and how many files or folders will move back." },
   { kind: "confirm", id: "src/modules/store/erase/dialog.ts#openEraseConfirm", zone: "core", rule: "irreversible", why: "The person confirms which records and copies will be erased without undo." },
   { kind: "setting", id: "access.enforce-rules", zone: "talk", rule: "rights", why: "Toggles enforcement of folder edit rules and read-only protection." },
-  { kind: "setting", id: "agent.at-once", zone: "agent", rule: "money", why: "Raises the number of concurrent agent requests." },
+  { kind: "setting", id: "agent.at-once", zone: "agent", rule: "money", why: "Raises the number of concurrent Swarm subtasks." },
   { kind: "setting", id: "agent.daily-remote", zone: "agent", rule: "money", why: "Raises how many teammate requests may use this account each day." },
   { kind: "setting", id: "agent.full-access", zone: "agent", rule: "rights", why: "Lets agents change records directly without asking first." },
   { kind: "setting", id: "agent.minutes", zone: "agent", rule: "money", why: "Raises the maximum duration of an agent run." },
@@ -361,10 +363,6 @@ export const stays = [
 ] as const satisfies readonly StaysAsk[];
 
 export const goes = [
-
-
-
-
   { kind: "operation", id: "editor.focus-panel", gate: "never", zone: "content", instead: "Keep keyboard focus inside the window instead of exposing it as a public operation." },
 ] as const satisfies readonly GoesAsk[];
 

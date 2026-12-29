@@ -1,5 +1,5 @@
 import { oldMoves, oldOutcomes } from "./old.ts";
-import { digest, files, filesChanged, implement, Refusal, type Eye, type Files, type Item, type Origin, type Tx } from "../../kernel/index.ts";
+import { digest, files, filesChanged, implement, Refusal, type Act, type Eye, type Rec, type Files, type Item, type Origin, type Tx } from "../../kernel/index.ts";
 import { syncBoundary, syncModule, withSyncHold } from "../../contracts/sync.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { ensureFile, fileRegister, type FileRegister } from "../../contracts/document.ts";
@@ -14,7 +14,8 @@ import { createLinkMarks } from "./marks.ts";
 import { historyPage, report, type Check } from "./finds.ts";
 import { retry, settleItems } from "./settle.ts";
 import { waitingForItems, wakeInbox } from "./waiting.ts";
-import { changed, planAction, type PlanDeps } from "./plan.ts";
+import { changed, checkTeamRules, planAction, type PlanDeps } from "./plan.ts";
+import { approvedFiles } from "./members.ts";
 import { performMove, type OutcomeEntry } from "./move.ts";
 import { pathKey } from "./attachments.ts";
 import { approvedReturn, bringBackOnUndo, confirmRestore, restoreOnFileReturn, runPendingRestore, type BackDeps } from "./back.ts";
@@ -172,7 +173,20 @@ export default implement(lifecycleModule, async context => {
       retryMove: (tx, input) => retry(context, tx, input),
       settle: settleItems(check),
       impact: async (input, eye) => (await planAction(planDeps, input, eye)).answer,
-      archiveNote: confirm("archive"),
+      archiveNote: {
+        ...confirm("archive"),
+        async checkUndo(act: Act, eye: Eye) {
+          if (context.workspace.kind !== "team") return;
+          const paths: string[] = [];
+          for (const change of act.do) {
+            if (change.in !== moves.id || !change.made) continue;
+            const row = eye.get(moves, change.id as Rec<typeof moves>["ticket"]);
+            if (!row || row.$.made.act !== act.act) throw changed();
+            for (const file of approvedFiles(row, eye.get(outcomes, row.ticket))) paths.push(file.to, file.path);
+          }
+          await checkTeamRules(planDeps, "restore", paths, eye);
+        },
+      },
       deleteNote: confirm("delete"),
       restoreNote: confirmRestore(backDeps),
       noteCopies(tx, { ticket, files: keptFiles }) {
