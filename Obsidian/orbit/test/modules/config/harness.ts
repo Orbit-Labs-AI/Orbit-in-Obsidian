@@ -310,7 +310,7 @@ export function createBrowserStandin(options: BrowserStandinOptions = {}) {
   };
 }
 
-export function createSampleParts(options: { readonly slowMs?: number; readonly broken?: boolean } = {}): readonly SettingsPartItem[] {
+export function createSampleParts(options: { readonly slow?: Promise<void>; readonly broken?: boolean } = {}): readonly SettingsPartItem[] {
   const parts: SettingsPartItem[] = [
     {
       id: "sync.state",
@@ -369,18 +369,15 @@ export function createSampleParts(options: { readonly slowMs?: number; readonly 
       },
     },
   ];
-  if (options.slowMs !== undefined) {
+  if (options.slow) {
+    const ready = options.slow;
     parts.push({
       id: "sync.slow",
       module: "sync",
       data: { id: "sync.slow", at: "sync/method", order: 30 },
       code: undefined,
-      load: () => new Promise(done => {
-        setTimeout(() => {
-          done((_stay, show) => {
-            show([{ kind: "says", id: "slow.done", says: { zh: "远程状态已就绪。", en: "Remote status ready." }, places: {} }]);
-          });
-        }, options.slowMs);
+      load: () => ready.then(() => (_stay, show) => {
+        show([{ kind: "says", id: "slow.done", says: { zh: "远程状态已就绪。", en: "Remote status ready." }, places: {} }]);
       }),
     });
   }
