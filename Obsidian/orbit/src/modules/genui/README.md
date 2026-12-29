@@ -18,4 +18,4 @@ Declared in `Obsidian/orbit/src/contracts/genui.ts`:
 
 ## Limits
 
-- `numbers`, `chart`, and `contents` arrive with `block-figures` (piece 4); slash insert, block edit panel, and generated skill page arrive with `block-hand` (piece 8).
+- The module registers buttons and forms. The contract also defines `numbers`, `chart` and `contents`, but the module does not register those kinds, the slash trigger or the block editor. Use `component.list-kinds` to see which blocks are available.
