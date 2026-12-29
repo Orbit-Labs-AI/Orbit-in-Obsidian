@@ -21,7 +21,7 @@ const says = (draw: () => Child) => {
   return said
 }
 
-test("the reason for waiting in the list and in Today says the date without the day of the week", { tags: ["board.waits"] }, () => {
+test("the reason for waiting in the list and in Today says the date without the day of the week", () => {
   const after = (layout: string) => says(() => new Rows(boardOn(layout)).after({ item } as Row) as Child)
   deepStrictEqual(after("list"), "1月4日起可以做")
   deepStrictEqual(after("today"), "1月4日起可以做")

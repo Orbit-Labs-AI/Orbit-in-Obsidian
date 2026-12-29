@@ -1,6 +1,6 @@
 import { createElement } from "preact";
 import type { Day } from "../../../../src/shared/day.ts";
-import { type Example } from "../../../../src/ui/component.ts";
+import { state, type Example } from "../../../../src/ui/component.ts";
 import { CN_HOLIDAYS } from "../../../../src/ui/parts/date-field/calendar.ts";
 import { Schedule, type ScheduleGroup, type ScheduleItem, type ScheduleMove, type ScheduleMoveOutcome } from "../../../../src/ui/parts/schedule/schedule.ts";
 
