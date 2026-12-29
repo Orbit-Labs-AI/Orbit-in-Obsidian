@@ -76,7 +76,7 @@ export class Seat {
     });
   }
 
-  async open(options: { readonly settle?: boolean } = {}): Promise<void> {
+  async open(options: { readonly settle?: boolean; readonly renewOnCopy?: boolean } = {}): Promise<void> {
     this.host = await this.#makeHost();
     this.person = (await personOf(this.secrets, this.called || undefined, this.language)).id;
     const { host } = this;
@@ -86,7 +86,7 @@ export class Seat {
         disk: this.disk,
         local: this.local,
         clock: new Time(),
-        device: { id: host.id },
+        device: options.renewOnCopy ? host : { id: host.id },
         hash: async text => hash(text),
         random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.#random(36)]).join(""),
       },
