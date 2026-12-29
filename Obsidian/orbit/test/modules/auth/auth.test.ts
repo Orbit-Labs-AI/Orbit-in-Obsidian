@@ -618,6 +618,18 @@ test("a removal can't be taken back", { tags: ["auth.remove-account"] }, async (
   deepStrictEqual(await it.facts(), []);
 });
 
+test("replacing a key on a tied or backward clock still invalidates the previous revision", { tags: ["auth.api-key", "auth.key-check"] }, async () => {
+  const it = await open(), { account } = await it.connect(), entry = await it.entry();
+  const revision = async () => (await it.facts())[0]!.revision;
+  strictEqual((await it.replace(account, other)).state, "ready");
+  for (const [back, key] of [[0, third], [3_600_000, other]] as const) {
+    const before = await revision();
+    it.here.skew = before - it.world.now - back;
+    strictEqual((await it.world.finish(entry.replace({ account, key }, it.by()))).state, "ready");
+    ok(await revision() > before, `clock behind by ${back} ms`);
+  }
+});
+
 test("a missing keychain entry raises the revision once so restoring the old entry does not revive it", { tags: ["auth.key-check", "auth.api-key"] }, async () => {
   const it = await open(), { account } = await it.connect(), id = `auth/${account}`, earlier = it.vault.raw.get(id)!;
   it.vault.says = new Error("locked");
@@ -626,7 +638,9 @@ test("a missing keychain entry raises the revision once so restoring the old ent
   strictEqual((await it.call(checkAccount, { account })).state, "ready");
   deepStrictEqual(await it.stands(), [[1, "ready"]]);
   it.vault.raw.delete(id);
+  const lostAt = it.here.clock.now();
   strictEqual((await it.call(checkAccount, { account })).state, "missing");
+  ok((await it.facts())[0]!.revision >= Math.floor(lostAt));
   deepStrictEqual(await it.stands(), [[2, "missing"]]);
   strictEqual((await it.call(checkAccount, { account })).state, "missing");
   deepStrictEqual(await it.stands(), [[2, "missing"]]);

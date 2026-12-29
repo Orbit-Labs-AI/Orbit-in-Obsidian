@@ -72,6 +72,20 @@ test("without room in the month, or without knowing it, nothing is released", { 
   strictEqual(at(0, null), null);
 });
 
+test("changing only the displayed disclosure requires consent again; the original terms still match unless withdrawn", { tags: ["model.disclosure"] }, () => {
+  const plan = selection(facts()).plan({});
+  if ("why" in plan) throw new Error(plan.says.en);
+  const first = termsOf(plan, month), given = [{ ...yes(first)[0]!, read: readOf(first) }];
+  const revised = termsOf({ ...plan, providerName: `${plan.providerName} AI` }, month);
+  strictEqual(withheld(revised, given, first.seal)?.why, "changed");
+  const blocked = withheld(revised, given);
+  strictEqual(blocked?.why, "consent");
+  match(blocked!.says.en, /wording has changed/);
+  match(blocked!.says.zh, /说明的文字变了/);
+  strictEqual(withheld(termsOf(plan, month), given), null);
+  strictEqual(withheld(first, [])?.why, "consent");
+});
+
 test("changing destination, route api, cached read price or tier step invalidates consent even when disclosure text is unchanged", { tags: ["model.disclosure"] }, () => {
   const basePlan = selection(facts()).plan({});
   if ("why" in basePlan) throw new Error(basePlan.says.en);
