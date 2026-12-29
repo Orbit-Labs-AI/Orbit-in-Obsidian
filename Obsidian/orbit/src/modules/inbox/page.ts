@@ -208,6 +208,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
 
     const closeReply = () => { const one = replying.peek(); replying.value = null; sendingReply = false; if (one) focusRow(one.entry); };
     const replyBox = (one: Listed) => (element: HTMLElement, own: Life) => {
+      for (const type of ["keydown", "click", "auxclick", "contextmenu", "pointerdown"] as const) own.on(element, type, event => { event.stopPropagation(); });
       const writes = sourceOf(one)!.reply!(one, stay), label = () => fill(words.answer, { title: one.title })[language.peek() === "zh" ? 0 : 1];
       const { field } = context.use(fields)(own).composer(element, {
         ...writes, shape: "short", get label() { return label(); }, get hint() { return label(); }, get sendLabel() { return words.reply[language.peek() === "zh" ? 0 : 1]; }, onCancel: closeReply,
@@ -275,7 +276,8 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
     });
     const name = (one: Listed) => one.title, idOf = (one: Listed) => one.entry;
     const belongs = (one: Listed) => one.kind === "due" && one.where && asWritten(one.where), unread = (one: Listed) => !one.read && !isAway();
-    const more = (one: Listed) => view.more(one) ?? (one.line && expanded.value.has(one.entry) ? asWritten(one.line) : null);
+    const more = (one: Listed) => replying.value?.entry === one.entry ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) })
+      : view.more(one) ?? (one.line && expanded.value.has(one.entry) ? asWritten(one.line) : null);
     const again = { label: words.again, onPress: () => { dismissedMissing.value = null; turn.value++; } };
 
     const nothing = (): Child => search.value.trim()
@@ -320,7 +322,7 @@ export const page = (context: Context, issues = new MentionProblems(context)): D
         ...showControls && { views: { label: words.which, options: options.value, value: of } },
         ...renewing && { beside: words.renewing },
         news: [view.narrowed(), news()],
-        foot: one ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
+        foot: answer && answer.entries.length > 0 && foot(answer),
       },
       !answer ? !failed && h(LoadingState, { shape: "rows", count: 6 }) : !answer.entries.length ? nothing()
         : list<Listed>({ label: words.title, place: `inbox.${of.value}`, rows: answer.entries, id: idOf, name, after: ask, belongs, unread, more, facts, actions, empty: words.none, onOpen: open }));

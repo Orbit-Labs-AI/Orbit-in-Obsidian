@@ -83,9 +83,19 @@ export function people(current: readonly string[], who: Who, device: string, wro
   };
 }
 
-export const identities = (workspace: "solo" | "team", me: string, device: string): Who => (id, wrote, role) => {
+export interface IdentityOptions {
+  readonly old?: boolean;
+}
+
+export const identities = (workspace: "solo" | "team", me: string, device: string, options?: IdentityOptions): Who => (id, wrote, role) => {
   const trimmed = id.trim();
-  if (!wrote.device || wrote.old || !trimmed || trimmed !== id || id === "unknown") return null;
+  if (!trimmed || trimmed !== id || id === "unknown") return null;
+  if (wrote.old) {
+    if (!options?.old) return null;
+    if (workspace === "solo") return role === "writer" || id === "me" || id === me ? me : null;
+    return id === "me" ? null : id;
+  }
+  if (!wrote.device) return null;
   if (workspace === "solo" && role === "writer") return me;
   if (id === "me") return workspace === "solo" || wrote.device === device ? me : null;
   return workspace === "team" || id === me ? id : null;

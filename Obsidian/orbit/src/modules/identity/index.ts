@@ -33,7 +33,7 @@ import type {
 } from "../../contracts/identity.ts";
 import { maintainers, type Maintainers } from "../../contracts/maintainers.ts";
 import { implement, Refusal } from "../../kernel/index.ts";
-import type { Draw, Eye, Of, Rec, Revision, Tx } from "../../kernel/index.ts";
+import type { Draw, Eye, Of, Rec, Revision, Speaker, Tx } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { fill, toast } from "../../ui/index.ts";
 import { screens } from "../../ui/host.ts";
@@ -230,14 +230,18 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       });
     };
 
-    const roster = directory(context, now, me);
+    const announce = (from: Speaker): void => {
+      if (from.signal.aborted || context.signal.aborted || !context.isOn(identityModule)) return;
+      context.emit(identityChanged, null, from);
+    };
+    const roster = directory(context, now, me, announce);
     let chain: Maintainers | undefined;
     let stopChain: (() => void) | undefined;
     if (team) {
       context.defer(context.items(maintainers, ([item]) => {
         stopChain?.();
         chain = item?.code;
-        stopChain = chain?.watch(() => context.work.once("maintainers", "now", turn => { context.emit(identityChanged, null, turn); }));
+        stopChain = chain?.watch(() => context.work.once("maintainers", "now", turn => { announce(turn); }));
       }));
       context.defer(() => { stopChain?.(); });
     }
@@ -252,12 +256,12 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const memberRole = (member: { readonly ids: readonly PersonId[]; readonly me: boolean; readonly stands: string }): "administrator" | "maintainer" | null =>
       member.me || member.stands === "confirmed" ? verifiedRole(member.ids) : null;
     const myself = () => roster.list().find(member => member.me);
-    const places = team ? folders(context, myself, caller => context.emit(identityChanged, null, caller)) : null;
+    const places = team ? folders(context, myself, caller => announce(caller)) : null;
     const claiming = (name: string) => fill(memberWords.claiming, { name })[language() === "zh" ? 0 : 1];
     const refresh = () => context.work.once("hear", "soon", async turn => {
         const before = claimsFingerprint, act = context.newest(known)?.act;
         await turn.call(updateKnown, {});
-        if (claimsFingerprint !== before && context.newest(known)?.act === act) context.emit(identityChanged, null, turn);
+        if (claimsFingerprint !== before && context.newest(known)?.act === act) announce(turn);
         wakeInbox(context);
         schedulePublish();
       });
@@ -268,7 +272,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       if (over()) return;
       const own = now().get(me.key);
       if (own && rules.hasLeft(own)) {
-        context.emit(identityChanged, null, caller);
+        announce(caller);
         if (provided) {
           if (own.conflict && context.has(screens)) context.use(screens).host.report(new Refusal("incomplete", listLost));
           return context.work.once("renew", "now", () => host.renew(own.answer === "no" ? (own.whose ? { person: own.whose } : "person") : "removed"));
@@ -300,7 +304,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         for (const row of rows) previous.set(row.source, row);
       }
       schedulePublish();
-      context.emit(identityChanged, null, caller);
+      announce(caller);
     });
 
     const effective = (): List => {
