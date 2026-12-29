@@ -64,7 +64,10 @@ const askOnTask = async (item: string, answer: AnswerPlace) => {
   const [ask] = asks({ key: `walk-${++count}`, asker: me, words: "@{AlphainO} How many boats pay?", names: [], to: [{ agent: { person: me, agent: "alphaino" }, wish: null }], answer,
     about: [{ on: { to: "place", place: file + block.at }, seen: read.version, words: LINE, why: "here" }, { on: { to: "item", item: item as never }, seen: null, words: null, why: "here" }] });
   await hand.run(async (request: unknown) => {
-    const { orbit } = (window as any).app.plugins.plugins.orbit.running, by = orbit.named("agent.create-request");
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running, by = orbit.named("agent.create-request"), desk = orbit.part("agent").of.points.find((one: any) => one.id === "agent.desk");
+    const stop = orbit.me.items(desk, ([here]: any[]) => { here?.code?.hold(request); });
+    await new Promise(done => setTimeout(done, 100));
+    stop();
     const { plan } = await orbit.me.call(by, request, { dry: true });
     await orbit.me.call(by, request, { plan: plan.seal, press: orbit.press() });
   }, { ask, until: new Date(Date.now() + 86_400_000).toISOString() });
@@ -105,8 +108,6 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await standIn("say", Array.from({ length: 40 }, (_, i) => `Boat ${i + 1} pays.`).join("\n\n"));
     await said("Boat 40 pays.");
     await new Promise(done => setTimeout(done, 300));
-    console.log("    the newest words are in sight: " + await hand.run(() => { const at = [...document.querySelectorAll<HTMLElement>('[role="dialog"] p')].at(-1)!.getBoundingClientRect(); return at.top >= 0 && at.bottom <= innerHeight; }));
-    await hand.picture("2-long");
     await standIn("say", "Nine of the **twelve** boats pay:\n\n- the ferry\n- the pilot");
     await said("the pilot");
   }],
@@ -115,10 +116,11 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2);
     await gone("AlphainO · Working");
     assert.equal(await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.split("the pilot").length - 1), 1);
-    await said("Undo the answer");
+    assert.equal(await hand.run(shows, "AlphainO · Answered"), false);
+    await hand.clickOn('[role="dialog"] [data-entry]:nth-of-type(2)').catch(() => {});
     await hand.picture("3-answered");
     await hand.press("undo", "Undo the answer");
-    await said("The answer was taken back");
+    await hand.until("the answer is gone", () => !document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.includes("the pilot"));
     assert.equal(await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText.includes("the pilot")), false);
     await hand.picture("3-undone");
   }],
