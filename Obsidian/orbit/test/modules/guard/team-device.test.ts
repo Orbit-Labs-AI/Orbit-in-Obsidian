@@ -20,7 +20,7 @@ function timeline(order: SigningCommit[], signers: Map<string, string> = new Map
   return {
     order, head: order.at(-1)!.id, signers,
     rosters: new Map(order.filter(c => c.id !== after).map(c => [
-      c.id, JSON.stringify({ maintainers: [c.id === handover ? "ben" : "ada"] }),
+      c.id, JSON.stringify({ schema: 1, maintainers: [c.id === handover ? "ben" : "ada"] }),
     ])),
     async verify(ids) {
       return new Map(ids.map(id => [id, { principal: ada, fingerprint: "SHA256:fixture" }]));
