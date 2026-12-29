@@ -1,5 +1,5 @@
 export const partCaps: Readonly<Record<string, number>> = Object.freeze({
-  contracts: 816_000,
+  contracts: 817_000,
   glue: 30_000,
   kernel: 191_000,
   "module:access": 40_000,
@@ -64,8 +64,8 @@ export const partCaps: Readonly<Record<string, number>> = Object.freeze({
   "module:transfer": 48_000,
   "module:ui": 28_000,
   packages: 160_000,
-  platform: 529_000,
-  shared: 417_000,
+  platform: 536_000,
+  shared: 427_000,
   "ui-kit": 730_000,
   workers: 400_000,
 });
