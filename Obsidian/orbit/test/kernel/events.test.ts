@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { contract, implement, signal, switchModule, type Context, type Module, type Speaker } from "../../src/kernel/index.ts";
-import { createTask, taskBoard, tasks } from "../kit/world/contracts/tasks.ts";
-import { Device, screenFor, World } from "../kit/world/world.ts";
+import { createTask, tasks } from "../kit/world/contracts/tasks.ts";
+import { Device, World } from "../kit/world/world.ts";
 import { modules } from "../kit/world/modules/index.ts";
 
 const words = { en: "Listen", zh: "监听" };
@@ -89,19 +89,4 @@ test("a live row, a signal and scheduled work keep the original act across an aw
     steps = act.hops;
     cause = id;
   }
-});
-
-test("opening and disabling a view ten times leaves no watches or scheduled work", async () => {
-  const world = new World(), mac = new Device(world, modules), orbit = await mac.open(), before = orbit.count();
-  for (let i = 0; i < 10; i++) {
-    const stop = new AbortController();
-    await world.finish(orbit.show(taskBoard, screenFor({ show() {} }, stop.signal)));
-    await world.finish(orbit.me.call(createTask, { title: "Cycle " + i }));
-    for (const on of [false, true]) await world.finish(orbit.me.call(switchModule, { module: "tasks", on, for: "person" }, { press: orbit.press() }));
-    stop.abort();
-  }
-  await world.finish(orbit.still());
-  const after = orbit.count();
-  for (const key of ["jobs", "timers", "frames", "lives", "hears", "watching"]) assert.equal(after[key], before[key], key);
-  await mac.close();
 });

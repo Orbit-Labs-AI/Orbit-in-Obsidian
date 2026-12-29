@@ -31,7 +31,6 @@ export class Voices {
 
   give<S extends Speaker>(speaker: S, caller: Caller): S { this.#callers.set(speaker, caller); return speaker; }
   of(speaker: Speaker): Caller | undefined { return this.#callers.get(speaker); }
-  get picture(): Caller | undefined { return this.#picture; }
   /** Whose work this owner does now: of the one it is hearing, or of all who have a turn. */
   at(owner: AbortSignal): Iterable<Caller> {
     const heard = this.#handling.get(owner);

@@ -5,11 +5,10 @@ import { freeze } from "./store/table.ts";
 
 const sizes = (all: Iterable<{ size: number }>): number => [...all].reduce((sum, one) => sum + one.size, 0);
 
-/** What the modules that are on give to each point, who lists it, and which of it stands on a screen. */
+/** What the modules that are on give to each point, and who lists it. */
 export class Points {
   readonly #given = new Map<Point, Map<Given, Item<any, any>>>();
   readonly #watching = new Map<Point, Set<() => void>>();
-  readonly #shown = new Map<Given, Set<AbortController>>();
 
   get gifts(): number { return sizes(this.#given.values()); }
   get watching(): number { return sizes(this.#watching.values()); }
@@ -26,23 +25,11 @@ export class Points {
     this.#tell(gift.to);
   }
 
-  /** Takes a gift back and closes every screen it stands on. */
   take(gift: Given): void {
     const all = this.#given.get(gift.to);
     if (!all?.delete(gift)) return;
     if (!all.size) this.#given.delete(gift.to);
-    const open = this.#shown.get(gift);
-    this.#shown.delete(gift);
-    for (const end of open ?? []) end.abort();
     this.#tell(gift.to);
-  }
-
-  /** The life of a screen that shows a gift: it also ends when the gift is taken back. */
-  screen(gift: Given, until: AbortSignal): AbortSignal {
-    const end = new AbortController(), life = AbortSignal.any([until, end.signal]), open = slot(this.#shown, gift, () => new Set());
-    open.add(end);
-    life.addEventListener("abort", () => { open.delete(end); if (!open.size) this.#shown.delete(gift); }, { once: true });
-    return life;
   }
 
   watch(point: Point, tell: () => void, signal: AbortSignal): void {

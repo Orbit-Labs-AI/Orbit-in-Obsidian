@@ -733,21 +733,6 @@ export class Orbit {
     return Object.freeze(context);
   }
 
-
-  async show(what: Given, screen: Screen, from?: Speaker): Promise<void> {
-    const { id } = what;
-    const cause = from ? this.#voices.of(from) : this.#voices.picture;
-    if (from && (!cause || cause.signal.aborted)) throw new Refusal("over", "the callback is over");
-    const caller = cause ? this.#speaker({ ...cause, via: "automatic", hops: this.#voices.step(cause), signal: cause.run?.signal ?? this.me.signal }) : this.me;
-    const part = [...this.#parts.values()].find(one => one.of.gives?.includes(what));
-    if (!part || !this.#when(what.when)) throw new Refusal("unknown", `there is no view "${id}"`);
-    const alive = await part.start(), view = alive.handlers.gives?.[id];
-    if (typeof view !== "function") throw new Refusal("failed", `the view "${id}" is declared, but nothing draws it`);
-    if (!this.#points.has(what)) throw new Refusal("unknown", `there is no view "${id}"`);
-    try { await view(screen, this.stay(caller, this.#points.screen(what, AbortSignal.any([screen.signal, alive.signal])))); }
-    catch (error) { this.report(id, error); throw error; }
-  }
-
   count(): Record<string, number> {
     const { jobs, timers, frames } = this.work.open, sum = (all: Iterable<{ size: number }>): number => [...all].reduce((total, one) => total + one.size, 0);
     return { jobs, timers, frames, lives: this.store.watched, hears: sum(this.#hears.values()), gifts: this.#points.gifts, watching: this.#points.watching, tables: this.#holds.size, todo: this.#follows.open };

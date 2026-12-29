@@ -1057,15 +1057,9 @@ test("window integration hook validates inputs, refuses when unbound, and delega
     `thread:${created.out.thread}:${created.out.comment}`,
   ]);
 
-  const stop = new AbortController();
-  await wired.one.device.orbit.show(commentWindowDialog, {
-    el: {} as HTMLElement,
-    signal: stop.signal,
-    input: { on: NOTE_A },
-    title() {},
-    close() {},
-    pressed() { return undefined; },
-  });
+  const { orbit } = wired.one.device, { signal } = new AbortController();
+  const { handlers } = await orbit.part(commentModule.id).start();
+  await handlers.gives![commentWindowDialog.id]!({ el: {} as HTMLElement, signal, input: { on: NOTE_A }, title() {}, close() {}, pressed: () => undefined }, orbit.stay(orbit.me, signal));
   assert.equal(drawn, 1);
 });
 

@@ -153,8 +153,6 @@ export class MemoryDisk implements Disk {
   }
 }
 
-export const screenFor = (input: unknown, signal: AbortSignal): Screen => ({ el: {} as HTMLElement, signal, input, title() {}, close() {}, pressed: () => undefined });
-
 export class Device {
   readonly world: World;
   readonly person: string;

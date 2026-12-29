@@ -1,12 +1,12 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert";
 import { test } from "node:test";
 import { postComment } from "../kit/world/contracts/comments.ts";
-import { changeTask, createTask, taskBoard, tasks } from "../kit/world/contracts/tasks.ts";
+import { changeTask, createTask, tasks } from "../kit/world/contracts/tasks.ts";
 import { contract, implement, type Module } from "../../src/kernel/index.ts";
 import { Work } from "../../src/kernel/work.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { Hub } from "../kit/world/carriers.ts";
-import { Device, screenFor, World } from "../kit/world/world.ts";
+import { Device, World } from "../kit/world/world.ts";
 
 const HOUR = 3_600_000;
 
@@ -72,7 +72,7 @@ test("a storm of changes is one look and one picture", { tags: ["jobs.frame-batc
   await world.finish(mac.orbit.still());
   ok(mac.disk.count.rename <= 6, `${mac.disk.count.rename} files for 500 acts of one moment`);
   const pictures: number[] = [], end = new AbortController();
-  void mini.orbit.show(taskBoard, screenFor({ show: (rows: unknown[]) => pictures.push(rows.length) }, end.signal));
+  mini.orbit.stay(mini.orbit.me, end.signal).live(tasks, { limit: 200 }, rows => { pictures.push(rows.length); });
   await world.run();
   const lists = mini.disk.count.list;
   for (let i = 0; i < 300; i++) mini.disk.tell();

@@ -2,13 +2,13 @@ import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert";
 import { test } from "node:test";
 import { cards, fetchCard } from "../kit/world/contracts/cards.ts";
 import { commentToTask, comments, postComment } from "../kit/world/contracts/comments.ts";
-import { acceptTask, changeTask, createTask, deleteTask, findTasks, moveBranch, taskBoard, tasks } from "../kit/world/contracts/tasks.ts";
+import { acceptTask, changeTask, createTask, deleteTask, findTasks, moveBranch, showDone, tasks } from "../kit/world/contracts/tasks.ts";
 import { collection, contract, implement, operation, Refusal, updateSettings, shape, switchModule, text, undo, writes, type Module, type Orbit } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { serve, type Answer, type Port } from "../kit/world/platform/port.ts";
 import { toolsOf } from "../kit/world/platform/tools.ts";
 import { Hub } from "../kit/world/carriers.ts";
-import { Device, screenFor, World } from "../kit/world/world.ts";
+import { Device, World } from "../kit/world/world.ts";
 import { called } from "../kit/world/contracts/called.ts";
 
 const reason = (wanted: string) => (error: unknown): boolean => { strictEqual((error as Refusal).reason, wanted, String(error)); return true; };
@@ -236,14 +236,13 @@ test("rights are asked before every act with what it would change, and if they c
 });
 
 test("a setting is checked by its declaration, travels as a record and has a normal value", async () => {
-  const { world, orbit } = await start(11), rows: number[] = [], end = new AbortController();
+  const { world, orbit } = await start(11), end = new AbortController(), stay = orbit.stay(orbit.me, end.signal);
   const { out: { id } } = await world.finish(orbit.me.call(createTask, { title: "Finished" }));
   await world.finish(orbit.me.call(changeTask, { id, status: "done" }));
   await rejects(world.finish(orbit.me.call(updateSettings, { set: { "tasks.showDone": "maybe" }, for: "person" })), reason("invalid"));
+  strictEqual(stay.setting(showDone), "no");
   await world.finish(orbit.me.call(updateSettings, { set: { "tasks.showDone": "yes" }, for: "person" }));
-  void orbit.show(taskBoard, screenFor({ show: (all: unknown[]) => rows.push(all.length) }, end.signal));
-  await world.run();
-  deepStrictEqual(rows, [1]);
+  strictEqual(stay.setting(showDone), "yes");
   end.abort();
   deepStrictEqual((await world.finish(orbit.me.call(findTasks, { words: "FIN" }))).out, { found: [id] });
 });
