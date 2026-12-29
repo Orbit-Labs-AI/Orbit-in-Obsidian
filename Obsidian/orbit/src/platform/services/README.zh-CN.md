@@ -14,6 +14,7 @@
 | `files` | 支持（Obsidian 笔记库与内存索引） | 支持（Obsidian 笔记库与内存索引） | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
 | `surroundings` | 支持（所有窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | 支持（窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
 | `net` | 支持（Node HTTP/HTTPS 流式读取、全局限流、总开关） | 仅支持 WebView 和服务器跨域策略允许的、可取消的 `fetch` 流式请求 | Network access is not available on this device. / 此设备当前无法访问网络。 |
+| `web` | 逐跳核实地址的公网 HTTPS 请求 | 使用 Obsidian 的 `requestUrl`，检查范围见下文 | Public web pages are unavailable on this device. / 此设备无法访问公开网页。 |
 | `secrets` | 支持（Obsidian `secretStorage` / 系统钥匙串） | 支持（Obsidian `secretStorage` / 设备钥匙串） | Secure key storage is not available on this device. / 此设备不支持安全密钥存储。 |
 | `processes` | 支持（启动计数、并发限制、中止与卸载时清理进程组） | 不支持 | Running external programs is only available on desktop. / 仅桌面端支持运行外部程序。 |
 | `workers` | 支持（由 `main.js` 创建 Blob 模块工作线程，上限 4） | 支持（由 `main.js` 创建 Blob 模块工作线程，上限 2） | Background workers are not available on this device. / 此设备不支持后台工作线程。 |
@@ -23,6 +24,9 @@
 
 ## 信号与保证
 
+- 对来自笔记的链接，使用 `context.use(web).fetch({ url, kind, most }, signal)`。只接受使用 443 端口的 HTTPS 请求，不携带调用方提供的标头、Cookie 或凭据。`head` 上限为 512 KiB，`page` 为 2 MiB，`picture` 为 8 MiB。读取网页头部时，遇到 HTML 头部结尾或达到上限就停止。页面或图片超限则报错。最多同时处理 6 个请求，每台主机最多 2 个。总时限 15 秒，包括排队和最多 5 次跳转；每次连接最多 8 秒。
+- 在桌面端，`route` 逐跳记录连接方式：`direct`（直连）、`verified`（DNS 返回合成地址后已核实）、`http` 或 `socks5`。如果 DNS 只返回合成地址，Orbit 会通过 HTTPS 向阿里公共 DNS 查询两种地址族，服务不可用时再问 Cloudflare。这些解析服务能看到主机名，看不到网页路径。直连和代理隧道都使用核实过的公网 IP，TLS 仍校验原主机名。只有 Chromium 为固定的参照网站选择了同一个代理，Orbit 才接受该回环代理。代理拒绝请求后，Orbit 不会改用未经检查的方式重试。由他人控制的代理或 VPN 仍可能改变流量去向。在仓库根目录运行 `node Obsidian/orbit/scripts/check-web.ts` 可手动测试公开网页。在 Chromium 之外默认直连，也可传入 `"PROXY 127.0.0.1:7890"` 等代理配置。
+- 在手机上，`route` 为 `phone`，`unchecked` 会说明 Obsidian 不提供 DNS 结果和内部跳转信息。Orbit 会检查提交的网址和所有可见的跳转。它可以停止等待，但无法取消底层传输，也无法在收到响应前限制内存占用。请勿依赖手机端隔离内网。拒绝请求时，`detail` 会记录连接方式，不包含网址。
 - `filesChanged` 将一次拉取 200 个文件这类密集变更合并通知。每项移动都给出整批变更前后的路径。所有原路径都要在同一份变更前的索引中查找，包括两个文件互换名称的情况。布局就绪时的笔记库索引是初始状态，不作为新建事件发布。如果此时内核还在启动，之后收到的每批变更只补发一次。明确的文件夹重命名只记录一次移动；删除和新建仍分别记录，即使每个子文件的名称和大小都相同。只有一批变更中的每次修订都完全来自笔记自身编辑器内可核实的键盘操作，且各次修订与对应的保存文本一致时，才标记为 `typed`。输入法组字、回车、删除和撤销这些操作都算键入。取消的输入、粘贴的文本和来源不明的修改都不会唤醒智能体。
 - `files.all()` 和 `get()` 查询内存索引。`write(path, seen, text)` 用 `Vault.create` 创建不存在的文件，用 `Vault.process` 在同一步骤中比对和替换内容。其他人先保存了修改时返回 `false`。不会直接调用适配器无条件覆盖未索引的文件。请通过 docmodel 编辑 Markdown。操作中使用 `context.use(files, turn)`，让写入记录模块和执行者，并确保取消后不能开始写入。
 - 手机上，`net` 边读取边检查字节数，超过上限就取消响应，直至取消完成才释放并发名额。如果 WebView 不支持可中止的流式传输，请求会被拒绝，并提示“此手机不支持在下载过程中停止传输或检查响应大小。”不会改用不受限的下载方式重试。
