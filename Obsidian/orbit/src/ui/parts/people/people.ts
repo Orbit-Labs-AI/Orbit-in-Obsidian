@@ -3,7 +3,7 @@ import { uiWords, type PeopleSpec } from "../../../contracts/ui.ts";
 import { canonical } from "../../../shared/old.ts";
 import { component, state, type Child } from "../../component.ts";
 import { s } from "../../schema.ts";
-import { asWritten, pair } from "../../words.ts";
+import { asWritten, fill, pair } from "../../words.ts";
 import { PickerDraft } from "../picker/draft.ts";
 import { PickerList, type PickerOption } from "../picker/picker.ts";
 import type { CloseSlip } from "../popover/popover.ts";
@@ -29,7 +29,7 @@ export function choices<Value>(spec: PeopleSpec<Value>, workspace: Workspace) {
     options.push({
       id, label: asWritten(name), keywords: face.also,
       person: { name, kind: face.kind, behalf: face.of, left: face.stands === "left" },
-      note: face.stands === "not-joined" ? pair(uiWords["not-joined"]) : undefined,
+      note: face.stands === "not-joined" ? pair(uiWords["not-joined"]) : face.also?.[0] ? fill(["也叫 {name}", "also known as {name}"], { name: face.also[0] }) : undefined,
       refused: refused && pair(refused),
     });
   }

@@ -44,6 +44,7 @@ export const people: readonly Proof[] = [
     assert.equal(before[0], "Unassigned");
     assert.match(before[1]!, /Kai.*left the team/);
     assert.match(before[2]!, /Piper.*no longer on the list/);
+    assert.match(before[3]!, /also known as spring-m/);
     assert.match(before[4]!, /Not joined/);
     await screen.click(await screen.at(row, 2));
     await screen.click(await screen.at(row, 4));
