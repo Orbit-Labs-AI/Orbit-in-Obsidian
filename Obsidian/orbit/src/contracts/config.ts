@@ -17,7 +17,7 @@ import {
   whole as count,
   writes,
   give,
-  type Picture,
+  type Sample,
   type Type,
 } from "../kernel/index.ts";
 
@@ -257,7 +257,7 @@ export type LineWord =
         readonly words: Name;
         readonly caption: Name;
         readonly act: Press;
-        readonly picture?: Picture;
+        readonly sample?: Sample;
       }[];
     };
 
