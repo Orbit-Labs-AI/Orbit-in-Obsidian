@@ -1,8 +1,9 @@
+import { accessModule, recordRule } from "../contracts/access.ts";
 import { authModule } from "../contracts/auth.ts";
 import { boardModule } from "../contracts/board.ts";
 import { commentModule } from "../contracts/comment.ts";
 import { config } from "../contracts/config.ts";
-import { decisionModule } from "../contracts/decision.ts";
+import { decisionModule, decisions } from "../contracts/decision.ts";
 import { detailModule } from "../contracts/detail.ts";
 import { docmodelModule } from "../contracts/docmodel.ts";
 import { documentModule } from "../contracts/document.ts";
@@ -12,15 +13,22 @@ import { guardModule } from "../contracts/guard.ts";
 import { inboxModule } from "../contracts/inbox.ts";
 import { projectModule } from "../contracts/project.ts";
 import { syncModule } from "../contracts/sync.ts";
-import { taskModule } from "../contracts/task.ts";
-import type { Module } from "../kernel/index.ts";
+import { taskModule, tasks } from "../contracts/task.ts";
+import type { Contract, Given, Module } from "../kernel/index.ts";
+import { mayChangeDecision } from "./decision/write.ts";
+import { mayChangeTask } from "./task/rights.ts";
+
+const guarded = (of: Contract, ...rules: Given[]): Contract => ({
+  ...of, needs: [...of.needs ?? [], accessModule], gives: [...of.gives ?? [], ...rules],
+});
 
 export const modules: readonly Module[] = [
+  { of: accessModule, load: () => import("./access/index.ts") },
   { of: authModule, load: () => import("./auth/index.ts") },
   { of: boardModule, load: () => import("./board/index.ts") },
   { of: commentModule, load: () => import("./comment/wire.ts") },
   { of: config, load: () => import("./config/main.ts") },
-  { of: decisionModule, load: () => import("./decision/index.ts") },
+  { of: guarded(decisionModule, recordRule(decisions, mayChangeDecision)), load: () => import("./decision/index.ts") },
   { of: detailModule, load: () => import("./detail/index.ts") },
   { of: docmodelModule, load: () => import("./docmodel/index.ts") },
   { of: documentModule, load: () => import("./document/index.ts") },
@@ -30,7 +38,7 @@ export const modules: readonly Module[] = [
   { of: inboxModule, load: () => import("./inbox/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: syncModule, load: () => import("./sync/index.ts") },
-  { of: taskModule, load: () => import("./task/index.ts") },
+  { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
 ];
 
 export type { ExportModule, ExportRunInput, ExportRunOutput } from "./export/index.ts";
