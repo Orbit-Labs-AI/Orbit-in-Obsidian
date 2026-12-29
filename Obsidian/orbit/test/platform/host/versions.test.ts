@@ -1,5 +1,7 @@
 import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import type { App } from "obsidian";
+import { protection } from "../../../src/platform/host/protection.ts";
 import { World } from "../../kit/world/world.ts";
 import type { Local } from "../../../src/platform/host/local.ts";
 import { keepVersion, listVersions, readVersion } from "../../../src/platform/host/versions.ts";
@@ -18,6 +20,45 @@ function profile() {
   };
   return { local, data };
 }
+
+test("a restore keeps the current file first, even when another edit wins or the disk fills", { tags: ["guard.kept-versions"] }, async () => {
+  const { local } = profile(), world = new World(), file = { path }, signal = new AbortController().signal;
+  const encode = (text: string) => new TextEncoder().encode(text);
+  let text = "present", competing = false, ignored = false;
+  const app = {
+    metadataCache: { isUserIgnored: () => ignored },
+    workspace: { getLeavesOfType: () => [] },
+    vault: {
+      getFileByPath: () => file,
+      adapter: { exists: async () => true, readBinary: async () => encode(text).buffer },
+      process: async (_file: unknown, work: (source: string) => string) => {
+        if (competing) text = "later";
+        text = work(text);
+      },
+    },
+  } as unknown as App;
+  const host = protection(app, () => local, () => world.now, () => false);
+  await host.keep(path, encode("original"), "carrier");
+  const id = (await host.list(0)).versions[0]!.id;
+  strictEqual(atob((await host.show(id, 2)).base64), "iginal");
+  ignored = true;
+  await rejects(host.restore(id, signal), { code: "forbidden" });
+  ignored = false;
+  const write = local.write;
+  local.write = async () => { throw new Error("full"); };
+  await rejects(host.restore(id, signal), { code: "full" });
+  strictEqual(text, "present");
+  local.write = write;
+  competing = true;
+  await rejects(host.restore(id, signal), { code: "changed" });
+  strictEqual(text, "later");
+  competing = false;
+  await host.restore(id, signal);
+  strictEqual(text, "original");
+  const files = await host.list(0);
+  const copies = await Promise.all(files.versions.filter(v => v.reason === "restore").map(v => host.show(v.id, 0)));
+  deepStrictEqual(copies.map(c => atob(c.base64)).sort(), ["later", "present"]);
+});
 
 test("a restart keeps the exact bytes for thirty days, with no copy on a second device", { tags: ["guard.kept-versions"] }, async () => {
   const { local, data } = profile(), { now } = new World();
