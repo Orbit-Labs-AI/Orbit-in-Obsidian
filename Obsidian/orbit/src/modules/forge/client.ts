@@ -2,30 +2,21 @@ import { repository } from "../../contracts/project.ts";
 import type { Net } from "../../contracts/services.ts";
 import { copyLimit, type Item, type Message, type Mode, type Problem, type Reading, type Snapshots } from "../../contracts/forge.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
+import type { Account, Facts } from "../../contracts/forge-act.ts";
+import { api, Failure, Wire } from "./line.ts";
+import { lifetime } from "./limits.ts";
+import { basic, checks, more, object, query, string } from "./facts.ts";
 
-const api = "https://api.github.com";
-export const lifetime = 60_000;
+export { lifetime };
 type RecordOf = Record<string, unknown>;
 type Timing = Pick<Context, "work" | "now" | "signal">;
-type Row = { value: Item; id: number; node: string };
+type Row = { value: Item; id: number; node: string; basic?: Facts };
 type Comment = { value?: Message; id: number };
 type Page<T> = { url: string; tag: string; rows: T[]; next: string };
 type Copy = { size: number; order: number; byNumber: ReadonlyMap<number, Item>; answer: Reading; items: Page<Row>[]; comments: Page<Comment>[]; reviews: Page<Comment>[] };
-class Failure extends Error {
-  readonly problem: Problem;
-  constructor(problem: Problem = "failed") { super(problem); this.problem = problem; }
-}
 export const empty = (why?: Problem): Reading => ({
   source: "none", checked: 0, partial: false, items: [], conversation: [], ...(why && { problem: why }),
 });
-const object = (raw: unknown): RecordOf => {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Failure();
-  return raw as RecordOf;
-};
-const string = (raw: unknown, max = 65536): string => {
-  if (typeof raw !== "string" || raw.length > max) throw new Failure();
-  return raw;
-};
 const idOf = (id: unknown): number => {
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) throw new Failure();
   return id;
@@ -36,7 +27,7 @@ function when(date: unknown) {
   return time;
 }
 const who = (raw: RecordOf) => raw.user === null ? "" : string(object(raw.user).login, 100);
-function row(raw: RecordOf, repo: string, number: number): Row {
+function row(raw: RecordOf, repo: string, number: number, viewer: string): Row {
   const id = idOf(raw.number), pull = raw.pull_request !== undefined;
   if ((number && number !== id) || string(raw.repository_url, 256).toLowerCase() !== api + "/repos/" + repo) throw new Failure("moved");
   if ((raw.state !== "open" && raw.state !== "closed") || !Array.isArray(raw.labels)) throw new Failure();
@@ -44,9 +35,13 @@ function row(raw: RecordOf, repo: string, number: number): Row {
   if (merged != null && (raw.state !== "closed" || !when(merged))) throw new Failure();
   const title = string(raw.title, 1024);
   if (!title.trim() || raw.labels.length > 100) throw new Failure();
-  return { id, node: pull ? string(raw.node_id, 256) : "", value: {
+  const author = who(raw);
+  let details: Facts | undefined;
+  try { details = basic(raw, author, viewer); }
+  catch (error) { if (!(error instanceof Failure || error instanceof Refusal)) throw error; }
+  return { id, node: pull ? string(raw.node_id, 256) : "", ...(details && { basic: details }), value: {
     number: id, title, kind: pull ? "pull" : "issue", state: merged ? "merged" : raw.state,
-    author: who(raw), updated: when(raw.updated_at), checks: pull ? "unknown" : "none",
+    author, updated: when(raw.updated_at), checks: pull ? "unknown" : "none",
     labels: raw.labels.map(label => string(typeof label === "string" ? label : object(label).name, 100)),
     ...(number && { body: raw.body === null ? "" : string(raw.body) }),
   } };
@@ -74,21 +69,6 @@ function following(link: string, start: string, page: number): string {
   return next.href;
 }
 
-const query = "query($ids:[ID!]!){nodes(ids:$ids){id ... on PullRequest {commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}";
-function checks(node: unknown, id: string): Item["checks"] {
-  const result = object(node);
-  const commits = object(result.commits).nodes;
-  if (result.id !== id || !Array.isArray(commits) || commits.length !== 1) throw new Failure();
-  const rollup = object(object(commits[0]).commit).statusCheckRollup;
-  if (rollup === null) return "none";
-  switch (object(rollup).state) {
-    case "SUCCESS": return "success";
-    case "ERROR": case "FAILURE": return "failure";
-    case "EXPECTED": case "PENDING": return "pending";
-    default: throw new Failure();
-  }
-}
-
 const bytes = (reading: Reading) => new TextEncoder().encode(JSON.stringify(reading)).length;
 
 export function withoutItem(answer: Reading, number: number): Reading {
@@ -106,19 +86,20 @@ function withdraw(copy: Copy, number: number) {
 export class GitHub {
   readonly #ctx: Timing;
   readonly #net: Net;
-  readonly #token: string;
-  readonly #rejected: () => void;
+  readonly #wire: Wire;
+  readonly #rejected: () => void | Promise<void>;
   readonly #copies = new Map<string, Copy>();
   readonly #running = new Map<string, { reading: Promise<Reading>; stop: AbortController; withdrawn: Set<number> }>();
   #life = new AbortController();
-  #until = 0;
   #serial = 0;
+  #viewer: string;
   #closed = false;
 
-  constructor(ctx: Timing, net: Net, token: string, rejected: () => void) {
+  constructor(ctx: Timing, net: Net, token: string, rejected: () => void | Promise<void>, viewer = "") {
+    this.#viewer = viewer;
     this.#ctx = ctx;
     this.#net = net;
-    this.#token = token;
+    this.#wire = new Wire(ctx, net, token);
     this.#rejected = rejected;
   }
 
@@ -171,6 +152,7 @@ export class GitHub {
       const { data } = await this.#ctx.work.run({ signal: AbortSignal.any([this.#ctx.signal, this.#life.signal]) }, caller => this.#ask(api + "/user", caller.signal));
       const login = string(object(data).login, 100);
       if (!login || this.#closed) throw new Failure();
+      this.#viewer = login;
       return { login };
     } catch (error) { return { problem: error instanceof Failure ? error.problem : "failed" }; }
   }
@@ -190,7 +172,9 @@ export class GitHub {
       const [smaller, larger] = copy.byNumber.size < kept.byNumber.size ? [copy, kept] : [kept, copy];
       for (const [number, item] of smaller.byNumber) {
         const other = larger.byNumber.get(number);
-        if (!other || (item.state === other.state && item.updated === other.updated && item.title === other.title && item.kind === other.kind)) continue;
+        if (!other || (item.state === other.state && item.updated === other.updated && item.title === other.title &&
+          item.kind === other.kind && item.checks === other.checks && item.author === other.author &&
+          JSON.stringify(item.labels) === JSON.stringify(other.labels) && JSON.stringify(item.facts) === JSON.stringify(other.facts))) continue;
         if (kept.order > copy.order) return false;
         retire.push(name);
         break;
@@ -236,10 +220,10 @@ export class GitHub {
         if (!this.#current(repo, key, copy)) return empty("failed");
         this.#keep(key, copy);
         return copy.answer;
-      }).catch((error: unknown): Reading => {
+      }).catch(async (error: unknown): Promise<Reading> => {
         if (signal.aborted) return empty(stop.signal.reason ?? "signed-out");
         const why = error instanceof Failure ? error.problem : "failed";
-        if (why === "rejected") { this.end(); this.#rejected(); }
+        if (why === "rejected") await this.#reject();
         else if (["denied", "missing", "gone", "moved"].includes(why)) this.#withdraw(repo, number, why);
         else if (saved && this.#copies.get(key) === saved) return { ...saved.answer, source: "copy", problem: why, ...this.#wait() };
         return { ...empty(why), ...this.#wait() };
@@ -248,49 +232,20 @@ export class GitHub {
     return reading;
   }
 
-  #wait() { return this.#until > this.#ctx.now() ? { until: this.#until } : {}; }
+  #reject() {
+    this.end();
+    return this.#rejected();
+  }
+
+  line(account: Account, current: () => boolean) {
+    return this.#wire.line(account, AbortSignal.any([this.#ctx.signal, this.#life.signal]), current, () => this.#reject());
+  }
+
+  #wait() { return this.#wire.limits.wait(); }
   async #ask(url: string, signal: AbortSignal, tag = "", body?: string) {
-    signal.throwIfAborted();
-    if (this.#wait().until) throw new Failure("limited");
-    if (!this.#net.online) throw new Failure("offline");
-    const headers: Record<string, string> = {
-      "user-agent": "Orbit-in-Obsidian", authorization: "Bearer " + this.#token, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28",
-      ...(tag && { "if-none-match": tag }), ...(body && { "content-type": "application/json" }),
-    };
-    const answer = await this.#net.open({ url, headers, why: "GitHub", most: 8 * 1024 * 1024,
-      ...(body && { method: "POST", body }),
-    }, signal).catch((error: unknown) => {
-      if (error instanceof Refusal && error.detail && typeof error.detail === "object" && "redirect" in error.detail) throw new Failure("moved");
-      throw new Failure(this.#net.online ? "failed" : "offline");
-    });
-    signal.throwIfAborted();
-    const { status, headers: h } = answer, now = Math.ceil(this.#ctx.now());
-    const exhausted = h["x-ratelimit-remaining"] === "0", retry = h["retry-after"];
-    const until = retry && /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry ?? "");
-    const reset = Number(h["x-ratelimit-reset"]) * 1000;
-    const limited = status === 429 || (status === 403 && (exhausted || !!retry));
-    if (exhausted || limited || retry) {
-      const barrier = Math.max(exhausted && Number.isSafeInteger(reset) ? reset : 0, Number.isSafeInteger(until) ? until : 0);
-      this.#until = Math.max(this.#until, barrier > now ? barrier : now + lifetime);
-    }
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    let text = "";
-    for await (const chunk of answer.out) text += decoder.decode(chunk, { stream: true });
-    text += decoder.decode();
-    signal.throwIfAborted();
-    if (limited) throw new Failure("limited");
-    if (status === 401) throw new Failure("rejected");
-    if (status === 403) {
-      if (/secondary rate limit|abuse detection/i.test(text)) {
-        this.#until = Math.max(this.#until, now + lifetime);
-        throw new Failure("limited");
-      }
-      throw new Failure("denied");
-    }
-    if (status === 404) throw new Failure("missing");
-    if (status === 410) throw new Failure("gone");
-    if (status !== 200 && status !== 304) throw new Failure();
-    return { status, tag: h.etag ?? "", link: h.link, data: status === 200 ? JSON.parse(text) as unknown : undefined };
+    const reply = await this.#wire.request(url, signal, body ? "POST" : "GET", body, tag);
+    if (reply.status !== 200 && reply.status !== 304) throw new Failure();
+    return reply;
   }
 
   async #pages<T extends { id: number }>(start: string, parse: (raw: RecordOf) => T, signal: AbortSignal,
@@ -330,11 +285,11 @@ export class GitHub {
     const checked = Math.floor(this.#ctx.now());
     const base = api + "/repos/" + repo, path = base + "/issues";
     const items = await this.#pages(number ? path + "/" + number : path + "?state=all&sort=updated&direction=desc&per_page=100",
-      raw => row(raw, repo, number), signal, saved?.items, 5, !!number);
+      raw => row(raw, repo, number, this.#viewer), signal, saved?.items, 5, !!number);
     const rows = items.flatMap(page => page.rows);
-    const values = rows.map(row => ({ ...row.value }));
+    const values = rows.map(row => ({ ...row.value, ...(!row.node && row.basic && { facts: row.basic }) }));
     let comments: Page<Comment>[] = [], reviews: Page<Comment>[] = [];
-    let problem: Problem | undefined, checking = false;
+    let problem: Problem | undefined = rows.some(row => !row.basic) ? "failed" : undefined, checking = false;
     try {
       if (number) {
         comments = await this.#pages(path + "/" + number + "/comments?per_page=100", raw => comment(raw, false), signal, saved?.comments, 1);
@@ -342,7 +297,7 @@ export class GitHub {
           raw => comment(raw, true), signal, saved?.reviews, 1);
       }
       checking = true;
-      const pulls = rows.flatMap((row, i) => row.node ? [{ id: row.node, item: values[i]! }] : []);
+      const pulls = rows.flatMap((row, i) => row.node ? [{ id: row.node, item: values[i]!, base: row.basic }] : []);
       for (let offset = 0; offset < pulls.length; offset += 100) {
         const batch = pulls.slice(offset, offset + 100);
         const body = JSON.stringify({ query, variables: { ids: batch.map(row => row.id) } });
@@ -351,14 +306,22 @@ export class GitHub {
         if (Array.isArray(answer.errors) && answer.errors.length) {
           const failures = answer.errors.map(error => object(error).type);
           if (failures.includes("RATE_LIMITED")) {
-            if (!this.#wait().until) this.#until = Math.ceil(this.#ctx.now()) + lifetime;
+            if (!this.#wait().until) this.#wire.limits.block();
             throw new Failure("limited");
           }
           throw new Failure(failures.includes("FORBIDDEN") ? "denied" : "failed");
         }
         const nodes = object(answer.data).nodes;
         if (!Array.isArray(nodes) || nodes.length !== batch.length) throw new Failure();
-        batch.forEach(({ id, item }, i) => { item.checks = checks(nodes[i], id); });
+        batch.forEach(({ id, item, base }, i) => {
+          try {
+            item.checks = checks(nodes[i], id);
+            if (base) item.facts = more(base, nodes[i], this.#viewer);
+          } catch (error) {
+            if (!(error instanceof Failure || error instanceof Refusal)) throw error;
+            problem = "failed";
+          }
+        });
       }
     } catch (error) {
       if (error instanceof Failure && (error.problem === "rejected" ||

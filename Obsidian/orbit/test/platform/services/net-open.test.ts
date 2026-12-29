@@ -244,6 +244,35 @@ for (const desktop of [true, false]) test(`a body that is a function is asked on
   assert.deepEqual([asked, arrived.at(-1)], [2, "asked again"], "the same request made again asks again");
 });
 
+for (const desktop of [true, false]) test(`a GET rechecks the account when a slot opens and never sends a body (${desktop ? "desktop" : "phone"})`, async t => {
+  const arrivals: string[] = [], held = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>();
+  const url = await serve(t, async (req, res) => {
+    arrivals.push(req.method + ":" + await rest(req));
+    entered.resolve();
+    await held.promise;
+    res.end("ok");
+  });
+  const { open, made } = await service(desktop, 1);
+  const first = open(url).then(({ out }) => rest(out));
+  await entered.promise;
+  let same = true, checks = 0;
+  const body = () => {
+    checks++;
+    if (!same) throw new Refusal("account", "The account changed");
+    return undefined;
+  };
+  const second = refused(open(url, never, { method: "GET", body }));
+  assert.equal(checks, 0);
+  same = false;
+  held.resolve();
+  await first;
+  assert.partialDeepStrictEqual(await second, { code: "account", sent: false });
+  assert.deepEqual([made.stats.starts, checks, arrivals], [1, 1, ["GET:"]]);
+  same = true;
+  assert.equal(await rest((await open(url, never, { method: "GET", body })).out), "ok");
+  assert.deepEqual([made.stats.active, checks, arrivals], [0, 2, ["GET:", "GET:"]]);
+});
+
 test("a function is asked neither for an address that is refused nor after a stop", async () => {
   const { open } = await service(true), stop = new AbortController(), body = (): string => assert.fail("it was asked");
   assert.partialDeepStrictEqual(await refused(open("file:///etc/hosts", never, { method: "POST", body })), { code: "invalid", sent: false });

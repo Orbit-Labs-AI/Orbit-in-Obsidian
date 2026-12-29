@@ -2,6 +2,8 @@ import { changed, connection, keepCopies, rotate, type Account, type Entry, type
 import { net, secrets } from "../../contracts/services.ts";
 import { digest, type Context } from "../../kernel/index.ts";
 import { empty, GitHub } from "./client.ts";
+import type { Account as Identity } from "../../contracts/forge-act.ts";
+import { refuse, type Line } from "./once.ts";
 
 export const account = "connection:github";
 export class Session implements Entry {
@@ -23,6 +25,20 @@ export class Session implements Entry {
     if (saved?.copies?.length && context.has(secrets) && context.has(net)) this.#loading = this.#restore(saved.revision);
   }
   get login() { return this.#login; }
+  get account(): Identity | undefined {
+    const connection = this.#sync();
+    return this.#login ? { host: "github.com", login: this.#login, connection } : undefined;
+  }
+
+  lineOf = async (confirmed: Identity): Promise<Line> => {
+    const account = Object.freeze({ ...confirmed }), revision = this.#sync();
+    if (revision !== account.connection || account.host !== "github.com") throw refuse("account");
+    if (!this.#client && this.#problem === "signed-out") await (this.#loading ??= this.#restore(revision));
+    const client = this.#client;
+    const current = () => this.#sync() === revision && !!this.#login && this.#login === account.login && this.#client === client;
+    if (!client || !current()) throw refuse("account");
+    return client.line(account, current);
+  };
   get copies() { return this.#login ? this.#client?.copies : this.#problem === "rejected" ? [] : undefined; }
   #sync() {
     const revision = this.#ctx.get(connection, account)?.revision ?? 0;
@@ -48,12 +64,18 @@ export class Session implements Entry {
       return revision === this.#sync();
     });
   }
-  #start(token: string, revision: number): GitHub {
-    const client = new GitHub(this.#ctx, this.#ctx.use(net), token, () => {
+  #remember(revision: number) {
+    return this.#ctx.work.run({ lane: "now", keys: [this.#name] }, async caller => {
+      await caller.call(keepCopies, { revision });
+    });
+  }
+  #start(token: string, revision: number, viewer?: string): GitHub {
+    const client = new GitHub(this.#ctx, this.#ctx.use(net), token, async () => {
       if (client !== this.#client || revision !== this.#sync()) return;
       this.#stop("rejected");
-      void this.#save(revision, null).catch(() => { if (this.#revision === revision) this.#problem = "storage"; });
-    });
+      const gone = await Promise.allSettled([this.#save(revision, null), this.#remember(revision)]);
+      if (this.#revision === revision && gone.some(result => result.status === "rejected")) this.#problem = "storage";
+    }, viewer);
     this.#client = client;
     return client;
   }
@@ -85,7 +107,7 @@ export class Session implements Entry {
       if (!raw) return;
       const saved: unknown = JSON.parse(raw);
       if (!Array.isArray(saved) || saved[0] !== revision || typeof saved[1] !== "string" || typeof saved[2] !== "string") return;
-      const client = this.#start(saved[2], revision);
+      const client = this.#start(saved[2], revision, saved[1]);
       this.#login = saved[1];
       const copies = this.#ctx.get(connection, account)?.copies;
       if (copies?.length) {
@@ -109,11 +131,7 @@ export class Session implements Entry {
     if (revision !== this.#sync() || !client || !this.#login) return empty(this.#problem);
     const answer = await client.read(repo, number, mode);
     const withdrawn = answer.source === "none" && answer.problem && ["denied", "missing", "gone", "moved"].includes(answer.problem);
-    if (revision === this.#sync() && (answer.source === "live" || withdrawn || this.#problem === "rejected")) {
-      await this.#ctx.work.run({ lane: "now", keys: [this.#name] }, async caller => {
-        await caller.call(keepCopies, { revision });
-      });
-    }
+    if (revision === this.#sync() && (answer.source === "live" || withdrawn)) await this.#remember(revision);
     if (revision !== this.#sync() || client !== this.#client) return empty(this.#problem);
     const point = { repository: repo, ...(number && { number }) };
     if (answer.source === "live") this.#ctx.emit(changed, { ...point, reset: false });

@@ -6,7 +6,8 @@ export const repo = "Orbit/Tools";
 export const issue = (number = 1, pull = false) => ({
   number, node_id: "N" + number, title: "Item " + number, body: "Some text",
   state: "open", user: { login: "alice" }, updated_at: "2026-11-27T12:00:00Z",
-  repository_url: "https://api.github.com/repos/" + repo, labels: [{ name: "docs" }],
+  repository_url: "https://api.github.com/repos/" + repo, labels: [{ name: "docs", color: "0e8a16" }],
+  created_at: "2026-11-27T11:00:00Z", locked: false, assignees: [] as { login: string }[], reactions: { total_count: 0 },
   ...(pull ? { pull_request: { merged_at: null as string | null } } : {}),
 });
 export const comment = (id: number) => ({
@@ -25,7 +26,152 @@ export class FakeGitHub {
   items = [issue()];
   comments = [comment(1)];
   reviews: (ReturnType<typeof comment> & { state: string; submitted_at?: string })[] = [];
-  requests: { path: string; validator: string; user: string; follow: boolean }[] = [];
+  requests: { path: string; method: string; validator: string; user: string; follow: boolean }[] = [];
+  next: "answer" | "refuse" | "drop" | "lose" | "hang" = "answer";
+  readonly reactions = new Map<string, { id: number; user: { login: string }; content: string }[]>();
+  readonly threads = new Map<string, boolean>();
+  readonly git = new Map<string, Record<string, unknown>>();
+  readonly refs = new Map<string, string>([["heads/main", "base"]]);
+  readonly pulls = new Map<number, Record<string, unknown>>();
+  readonly #conversations = new Map<number, typeof this.comments>();
+  readonly #reviews = new Map<number, typeof this.reviews>();
+  #id = 100;
+  #seed?: number;
+
+  #thread<T>(number: number, first: T[], others: Map<number, T[]>) {
+    if (number === this.#seed) return first;
+    if (!others.has(number)) others.set(number, []);
+    return others.get(number)!;
+  }
+
+  #pull(number: number) {
+    const item = this.items.find(row => row.number === number);
+    if (!item?.pull_request) return;
+    return { ...item, merged: !!item.pull_request.merged_at, merged_at: item.pull_request.merged_at,
+      draft: false, head: { sha: "abc", ref: "story" }, base: { ref: "main" }, ...this.pulls.get(number) };
+  }
+
+  #resource(path: string, url: URL): unknown {
+    if (path === "/issues") return this.items;
+    if (path === "/pulls") return this.items.flatMap(({ number }) => this.#pull(number) ?? []).filter(row =>
+      !url.searchParams.has("head") || row.head.ref === url.searchParams.get("head")?.split(":").at(-1));
+    if (path.endsWith("/reactions")) return this.reactions.get(path) ?? [];
+    const [, kind, id, resource] = path.split("/"), number = Number(id);
+    if (resource === "comments") return this.#thread(number, this.comments, this.#conversations);
+    if (resource === "reviews") return this.#thread(number, this.reviews, this.#reviews);
+    if (kind === "pulls") return this.#pull(number);
+    if (kind === "issues") return this.items.find(item => item.number === number);
+    const ref = /^\/git\/refs?\/(.+)$/.exec(path)?.[1];
+    if (ref) return this.refs.has(ref) ? { ref: "refs/" + ref, object: { sha: this.refs.get(ref) } } : undefined;
+    if (path.startsWith("/git/")) return this.git.get(path);
+    if (!path) return { default_branch: "main", permissions: { push: true } };
+    return undefined;
+  }
+
+  #write(path: string, method: string, data: Record<string, unknown>, login: string): NetAnswer {
+    const id = ++this.#id, user = { login }, now = "2026-11-29T12:00:00Z";
+    const [, kind, key, action, value] = path.split("/"), number = Number(key);
+    const words = (list: unknown) => Array.isArray(list) ? list.map(String) : [];
+    const item = this.items.find(row => row.number === number);
+    if (path === "/graphql") {
+      const query = String(data.query), vars = data.variables as Record<string, unknown>;
+      const thread = String(vars.id ?? vars.threadId), isResolved = !query.includes("unresolveReviewThread");
+      if (query.includes("mutation")) {
+        if (query.includes("markPullRequestReadyForReview")) {
+          const n = Number(String(vars.id ?? vars.pullRequestId).slice(1));
+          this.pulls.set(n, { ...this.pulls.get(n), draft: false });
+          return response(200, { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } });
+        }
+        if (!/resolveReviewThread/i.test(query)) return response(400);
+        this.threads.set(thread, isResolved);
+        const name = isResolved ? "resolveReviewThread" : "unresolveReviewThread";
+        return response(200, { data: { [name]: { thread: { id: thread, isResolved } } } });
+      }
+      return response(200, { data: { node: { id: thread, isResolved: this.threads.get(thread) ?? false } } });
+    }
+    if ((path === "/issues" || path === "/pulls") && method === "POST") {
+      const n = Math.max(0, ...this.items.map(row => row.number)) + 1, pull = kind === "pulls";
+      const made = { ...issue(n, pull), user, title: String(data.title), body: String(data.body ?? ""), created_at: now };
+      this.items.unshift(made);
+      if (pull) this.pulls.set(n, { head: { ref: data.head, sha: this.refs.get("heads/" + data.head) }, base: { ref: data.base } });
+      return response(201, pull ? this.#pull(n) : made);
+    }
+    if (path.startsWith("/git/")) {
+      if (key === "refs") {
+        const ref = method === "POST" ? String(data.ref).replace(/^refs\//, "") : path.slice("/git/refs/".length);
+        if (method === "POST" && this.refs.has(ref)) return response(422);
+        if (method !== "POST" && !this.refs.has(ref)) return response(404);
+        if (method === "DELETE") { this.refs.delete(ref); return response(204); }
+        const sha = String(data.sha), parent = this.refs.get(ref);
+        if (parent && !data.force && !words(this.git.get("/git/commits/" + sha)?.parents).includes(parent)) return response(422);
+        this.refs.set(ref, sha);
+        return response(method === "POST" ? 201 : 200, { ref: "refs/" + ref, object: { sha } });
+      }
+      if (method !== "POST" || !["blobs", "trees", "commits"].includes(key ?? "")) return response(405);
+      const sha = id.toString(16).padStart(40, "0"), stored = { ...data, sha };
+      this.git.set(path + "/" + sha, stored);
+      return response(201, stored);
+    }
+    const reactions = /^(.+\/reactions)(?:\/(\d+))?$/.exec(path);
+    if (reactions) {
+      const target = reactions[1]!, rows = this.reactions.get(target) ?? [];
+      if (method === "DELETE") {
+        const i = rows.findIndex(row => row.id === Number(reactions[2]) && row.user.login === login);
+        if (i === -1) return response(404);
+        rows.splice(i, 1);
+        return response(204);
+      }
+      const row = { id, user, content: String(data.content) }, had = rows.find(r => r.content === row.content && r.user.login === login);
+      if (had) return response(200, had);
+      this.reactions.set(target, [...rows, row]);
+      return response(201, row);
+    }
+    if (!item) return response(404);
+    if (kind === "issues" && action === "comments" && method === "POST") {
+      const row = { id, user, body: String(data.body), created_at: now };
+      this.#thread(number, this.comments, this.#conversations).push(row);
+      return response(201, row);
+    }
+    if (kind === "pulls" && item.pull_request) {
+      if (action === "reviews" && method === "POST") {
+        const event = String(data.event), state = event === "APPROVE" ? "APPROVED" : event === "REQUEST_CHANGES" ? "CHANGES_REQUESTED" : "COMMENTED";
+        const row = { id, user, body: String(data.body ?? ""), created_at: now, submitted_at: now, state, commit_id: data.commit_id };
+        this.#thread(number, this.reviews, this.#reviews).push(row);
+        return response(200, row);
+      }
+      if (action === "merge" && method === "PUT") {
+        if (data.sha && data.sha !== this.#pull(number)?.head.sha) return response(409);
+        if (item.state === "closed" || this.#pull(number)?.draft) return response(405);
+        item.state = "closed";
+        item.pull_request.merged_at = now;
+        this.pulls.set(number, { ...this.pulls.get(number), merged_by: user });
+        return response(200, { merged: true, sha: String(id) });
+      }
+      if (action === "requested_reviewers") {
+        this.pulls.set(number, { ...this.pulls.get(number), requested_reviewers: words(data.reviewers).map(login => ({ login })) });
+        return response(201, this.#pull(number));
+      }
+    }
+    if (action === "labels") {
+      const names = new Set(method === "PUT" ? [] : item.labels.map(label => label.name));
+      if (method === "DELETE") names.delete(decodeURIComponent(value ?? ""));
+      else for (const name of words(data.labels)) names.add(name);
+      item.labels = [...names].map(name => ({ name, color: "0e8a16" }));
+      return response(200, item.labels);
+    }
+    if (action === "assignees") {
+      const people = new Set(item.assignees.map(user => user.login));
+      for (const login of words(data.assignees)) if (method === "DELETE") people.delete(login); else people.add(login);
+      item.assignees = [...people].map(login => ({ login }));
+      return response(method === "DELETE" ? 200 : 201, item);
+    }
+    if (!action && method === "PATCH") {
+      for (const key of ["state", "body", "title"] as const) if (typeof data[key] === "string") item[key] = data[key];
+      return response(200, item);
+    }
+    return response(405);
+  }
+
   online = true;
   remaining = 5000;
   linked304 = false;
@@ -37,19 +183,41 @@ export class FakeGitHub {
       const url = new URL(request.url), path = url.pathname;
       const headers = new Headers(request.headers), validator = headers.get("if-none-match") ?? "";
       const user = headers.get("authorization") === "Bearer synthetic-first-entry" ? "alice" : headers.get("authorization") === "Bearer synthetic-second-entry" ? "bob" : "";
-      this.requests.push({ path: path + url.search, validator, user, follow });
+      this.requests.push({ path: path + url.search, method: request.method ?? "GET", validator, user, follow });
       if (url.origin !== "https://api.github.com" || !user) return response(401);
+      const method = request.method ?? "GET", data = request.body ? JSON.parse(String(request.body)) : {};
+      this.#seed ??= this.items[0]?.number ?? 1;
+      const route = path.replace(/^\/repos\/[^/]+\/[^/]+/, "");
       let value: unknown;
       if (path === "/user") value = { login: user };
-      else if (path === "/graphql" && request.method === "POST") {
-        const body = JSON.parse(String(request.body));
-        if (!body.query.includes("statusCheckRollup") || body.query.includes("mutation")) return response(400);
-        value = { data: { nodes: body.variables.ids.map((id: string) => ({ id, commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] } })) } };
-      } else if (request.method && request.method !== "GET") return response(405);
-      else if (path.endsWith("/comments")) value = this.comments;
-      else if (path.endsWith("/reviews")) value = this.reviews;
-      else if (path.endsWith("/issues")) value = this.items;
-      else value = this.items.find(item => path.endsWith("/issues/" + item.number));
+      else if (path === "/graphql" && method === "POST" && data.query?.includes("statusCheckRollup")) {
+        value = { data: { nodes: data.variables.ids.map((id: string) => {
+          const pull = this.#pull(Number(id.slice(1)));
+          if (!pull) return null;
+          return {
+            id, commits: { nodes: [{ commit: { statusCheckRollup: { state: "SUCCESS" } } }] },
+            isDraft: pull.draft, headRefOid: pull.head.sha, headRefName: pull.head.ref, baseRefName: pull.base.ref,
+            isCrossRepository: false, mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviewDecision: "APPROVED",
+            additions: 4, deletions: 1, changedFiles: 2,
+            reviewRequests: { totalCount: 1, nodes: [{ requestedReviewer: { login: "sam" } }] },
+            latestReviews: { totalCount: 1, nodes: [{ state: "APPROVED", author: { login: "ALICE" } }] },
+            reactionGroups: [{ content: "HEART", viewerHasReacted: true, reactors: { totalCount: 2 } }],
+          };
+        }) } };
+      } else if (method !== "GET") {
+        const next = this.next;
+        this.next = "answer";
+        if (next === "refuse") return response(403);
+        if (next === "hang") return new Promise<NetAnswer>((_, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        });
+        if (next === "lose") throw new Error("delivery failed");
+        if (this.remaining <= 0) return response(403, {}, { "x-ratelimit-remaining": "0" });
+        this.remaining--;
+        const result = this.#write(route, method, data, user);
+        if (next === "drop") throw new Error("reply lost");
+        return await this.intercept?.(url, signal, result) ?? result;
+      } else value = this.#resource(route, url);
       const links: string[] = [];
       if (Array.isArray(value)) {
         const size = Number(url.searchParams.get("per_page") ?? 30), page = Number(url.searchParams.get("page") ?? 1);

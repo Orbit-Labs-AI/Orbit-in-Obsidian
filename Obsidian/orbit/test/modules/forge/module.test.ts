@@ -47,7 +47,9 @@ test("connecting needs a press, only the device keychain holds the key, and only
   assert.equal(fake.requests.length, 0);
   assert.equal(await world.finish(change("synthetic-first-entry")), "alice");
   assert.equal(raw.size, 1);
-  assert.equal((await read()).items.length, 1);
+  const answer = await read();
+  assert.equal(answer.items.length, 1);
+  assert.equal(answer.items[0]?.facts?.mine, true);
   assert.equal((await read("private/other")).problem, "denied");
   assert.ok(fake.requests.every(req => req.user === "alice" && !req.path.includes("private")));
   assert.ok(!JSON.stringify([...device.orbit.me.all(tasks)]).includes("synthetic-first-entry"));

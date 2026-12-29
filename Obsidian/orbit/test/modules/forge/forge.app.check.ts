@@ -100,6 +100,14 @@ try {
   await hand.until("the verified item offers its GitHub actions", () =>
     ["刷新", "在浏览器中打开", "复制链接"].every(word => document.body.innerText.includes(word)));
   await hand.key("Escape", "Escape", 27);
+  const facts = await hand.run(async repository => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    const { out } = await orbit.me.call(orbit.named("forge.read"), { repository, number: 1, mode: "copy" });
+    return out.items[0]?.facts;
+  }, repo);
+  assert.equal(facts?.pull?.decision, "approved");
+  assert.equal(facts?.pull?.base, "main");
+  assert.equal(facts?.mine, true);
   await capture("item");
   await hand.press("show related tasks", "关联任务");
   await hand.press("turn a GitHub item into a task", "新建任务");
