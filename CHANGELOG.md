@@ -30,6 +30,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- **Plugin switch when old Orbit Sync is stopped**: When the switch check reports Orbit Sync as still busy, the refusal message now tells the person how to turn off Orbit Sync under Settings → Community plugins and press Refresh.
 - **Guide cards during item creation, phone keyboard, and phone Settings General**: The item details guide card no longer starts while creating a new item (desktop, tablet or phone) and appears once when an existing item is opened; no guide card starts while the phone keyboard is open or while another modal dialog sits on top; and on a phone, Settings General no longer opens the bottom-anchored Advanced settings card over the Guide button.
 - **AlphainO chat without a model account**: Before any model account is connected, the AlphainO chat field now shows the same account-missing message and **Connect an account** button as in a note, opening the account setup dialog while keeping typed text ready to send.
 - **Link cards behind a proxy and fake-IP TUN networks**: card fetches now verify the site's addresses as public with a trusted resolver (through a proxy by resolver name, then by number), connect through a proxy by the site's name, dial a TUN fake address only with explicit permission from the system lookup, refuse any private or reserved answer from any source, keep IPv4 answers when IPv6 fails, and check the site's TLS certificate on every path.
