@@ -98,15 +98,28 @@ test("closing a folder while its fresh passage waits for a key keeps it out of t
 test("editing one note and removing another retires both old meanings without resending a third note", async t => {
   const s = await openSenses(t, { notes: { "A.md": "whale", "B.md": "whales", "C.md": "telescope" } });
   await s.look("whale");
-  await s.use("vectors", await s.add());
+  await s.use("vectors", await s.add({ keyed: true }));
   await s.made();
+  await s.pass(31_000);
   const first = files(await s.look("cetacean"));
   ok(first.includes("A.md") && first.includes("B.md"));
   const count = s.sent().length;
-  s.write("A.md", "storm");
-  s.remove("B.md");
+  const keychain = holdKey(s);
+  s.write("A.md", "storm draftmarker");
+  try {
+    await keychain.waiting();
+    s.write("A.md", "storm");
+    s.remove("B.md");
+    await s.pass(1000);
+    const current = await s.look({ words: "storm", meaning: false });
+    deepEqual(files(current), ["A.md"]);
+    doesNotMatch(JSON.stringify(current), /draftmarker/);
+  } finally {
+    keychain.release();
+  }
   await s.pass(2000);
   await s.made();
+  doesNotMatch(s.sent().slice(count).join(" "), /draftmarker/);
   match(s.sent().slice(count).join(" "), /storm/);
   doesNotMatch(s.sent().slice(count).join(" "), /telescope|whale/);
   ok(!files(await s.look("cetacean")).some(file => file === "A.md" || file === "B.md"));
