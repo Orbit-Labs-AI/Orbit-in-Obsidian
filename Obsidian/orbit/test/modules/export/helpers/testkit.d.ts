@@ -21,6 +21,8 @@ declare module "*orbit-testkit/dom.mjs" {
       HTMLCanvasElement: { prototype: { getContext?: () => unknown } };
     };
     readonly document: Document;
+    css(selector: string, declarations: Record<string, string>): void;
+    place(element: Element, box: { readonly left: number; readonly top: number; readonly width: number; readonly height: number }): void;
     resize(size: { width: number; height: number }, window?: unknown): void;
     dispose?(): void;
   }

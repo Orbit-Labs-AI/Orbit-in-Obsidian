@@ -155,6 +155,16 @@ for (const [person, kind] of [["me", "solo"], ["lin", "team"]] as const) test(`t
   assert.deepEqual(from(), [false, "team", undefined]);
 });
 
+test("the settings page shows a maintainer-only row once the person becomes a verified maintainer", { tags: ["config.unified-settings", "guard.private-folder"] }, async () => {
+  const { world, orbit, fills, rows } = await open("lin", "team");
+  assert.equal(rows("sync").includes("guard.private-folder"), false);
+  const before = fills();
+  orbit.setRole("maintainer");
+  await world.finish(orbit.still());
+  assert.ok(fills() > before);
+  assert.equal(rows("sync").includes("guard.private-folder"), true);
+});
+
 test("a feature that is only started draws no page again; one that is switched off leaves one line in the place of its settings", { tags: ["runtime.switch-modules", "config.unified-settings"] }, async () => {
   const { world, orbit, fills, rows } = await open(), before = fills(), writing = rows("writing");
   await world.finish(orbit.me.call(orbit.named("card.refresh"), {}).then(() => {}, () => {}));
