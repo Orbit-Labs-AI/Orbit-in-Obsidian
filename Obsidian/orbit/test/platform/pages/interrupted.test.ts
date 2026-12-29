@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test, type TestContext } from "node:test";
 import type { App } from "obsidian";
 import { local } from "../../../src/platform/host/local.ts";
-import { createObsidianPages, deviceClashes, type Origin } from "../../../src/platform/pages/index.ts";
+import { createObsidianPages, deviceClashes, deviceJournal, type Origin } from "../../../src/platform/pages/index.ts";
 import { OriginTracker } from "../../../src/platform/services/index.ts";
 import { Time } from "../../kernel/store/disk.ts";
 import { MemoryPane } from "../../kit/pages/index.ts";
@@ -21,7 +21,8 @@ before(() => {
 after(() => { if (!keyRange) Reflect.deleteProperty(globalThis, "IDBKeyRange"); });
 
 type Image = { raw: string; rows: Map<string, unknown>; ctime: number; mtime: number };
-const initial = (): Image => ({ raw: old, rows: new Map(), ctime: 10, mtime: 20 });
+const at = new Time().now();
+const initial = (): Image => ({ raw: old, rows: new Map(), ctime: at - 10, mtime: at });
 type Fault = "quota" | "cleared" | "unavailable";
 function profile(rows: Image["rows"], fault?: Fault) {
   const confirmed = new Set<string>();
@@ -80,6 +81,7 @@ function profile(rows: Image["rows"], fault?: Fault) {
 type Hooks = {
   fault?: Fault;
   unreadable?: boolean;
+  missing?: boolean;
   before?: () => void;
   write?: (raw: string) => void;
 };
@@ -110,14 +112,15 @@ function boot(t: TestContext, image = initial(), hooks: Hooks = {}) {
     if (value !== before) replace(value);
     return value;
   };
-  const find = (p: string) => p === file.path ? file : null;
+  const find = (p: string) => !hooks.missing && p === file.path ? file : null;
   const app = {
     vault: {
       getAbstractFileByPath: find, getFileByPath: find,
+      create: async (_p: string, value: string) => { hooks.missing = false; replace(value); return file; },
       readBinary, read: async () => raw().replace(/^\uFEFF/, ""), process,
       adapter: {
         readBinary, read: async () => raw(), process,
-        stat: async (p: string) => find(p)?.stat ?? null, exists: async (p: string) => !!find(p),
+        stat: async (p: string) => find(p)?.stat ?? null, exists: async (p: string) => p === "Notes" || !!find(p),
         writeBinary: async (_p: string, value: ArrayBuffer) => replace(new TextDecoder("utf-8", { ignoreBOM: true }).decode(value)),
       },
       on: (name: string, fn: (...args: unknown[]) => void) => { listeners.set(name, fn); return {}; },
@@ -129,7 +132,7 @@ function boot(t: TestContext, image = initial(), hooks: Hooks = {}) {
     },
   } as unknown as App;
   const options = {
-    app, clock, storage, signal: lifetime.signal, origins: new OriginTracker(clock),
+    app, clock, journal: deviceJournal(storage), signal: lifetime.signal, origins: new OriginTracker(clock),
     clashes: deviceClashes(storage), protection: { excluded: () => false, check() {}, async keep() {} },
     emit() {}, keptAside() {}, outlived() {},
   };
@@ -137,10 +140,7 @@ function boot(t: TestContext, image = initial(), hooks: Hooks = {}) {
   t.after(() => controller.dispose());
   const append = (suffix = added, signal = lifetime.signal) => controller.service.turn(path, origin,
     now => ({ write: now.raw + suffix, then: saved => saved }), signal);
-  const restart = async () => {
-    await controller.engine.settled();
-    await controller.service.turn(path, origin, now => ({ write: null, then: () => now.raw }), lifetime.signal);
-  };
+  const restart = () => controller.recover();
   return { append, restart, controller, image, file, listeners, leaves, cuts, verifiedAtWrite };
 }
 
@@ -192,23 +192,24 @@ test("power loss can flush the truncation but lose buffered file data even after
 
 test("a later sync edit survives stale recovery, including a deliberate shortening to the same heading", async t => {
   const cut = await interrupted(t);
+  const racing = boot(t, structuredClone(cut), { before: () => { racing.image.raw = "saved by Sync"; racing.image.mtime = at + 41; } });
+  await racing.restart();
+  assert.equal(racing.image.raw, "saved by Sync");
   for (const edit of ["A newer note from the phone\r\n", "\uFEFF# 周记\r\n"]) {
-    const run = boot(t, { ...structuredClone(cut), raw: edit, mtime: 40 });
+    const run = boot(t, { ...structuredClone(cut), raw: edit, mtime: at + 40 });
     await run.restart();
     assert.equal(run.image.raw, edit);
   }
-  const racing = boot(t, cut, { before: () => { cut.raw = "saved by Sync"; cut.mtime = 41; } });
-  await racing.restart();
-  assert.equal(cut.raw, "saved by Sync");
 });
 
 test("a locked file, a full disk after truncation and an acknowledged short write cannot produce a false save", async t => {
-  for (const fault of ["EACCES", "ENOSPC", "short"]) {
+  for (const fault of ["EACCES", "ENOSPC", "short", "unchanged"]) {
     const image = initial();
     let failed = false;
     const run = boot(t, image, { write: value => {
       if (failed) { image.raw = value; return; }
       failed = true;
+      if (fault === "unchanged") return;
       if (fault !== "EACCES") image.raw = "";
       if (fault !== "short") throw fail(fault);
     } });
@@ -222,11 +223,12 @@ test("a locked file, a full disk after truncation and an acknowledged short writ
 test("a cloud file unreadable on the first restart can still recover when it comes back online", async t => {
   const cut = await interrupted(t);
   const offline = boot(t, cut, { unreadable: true });
-  await assert.rejects(offline.restart(), /EIO/);
+  const [result] = await Promise.allSettled([offline.restart()]);
   assert.equal(offline.cuts.length, 0);
   const online = boot(t, structuredClone(cut));
   await online.restart();
   assert.ok([old, next].includes(online.image.raw), "lost the only readable copy while offline");
+  if (result.status === "rejected") assert.fail("one offline note stopped startup: " + result.reason);
 });
 
 test("a composing editor opened during a closed turn retains its unsaved words", { timeout: 3000 }, async t => {
@@ -253,13 +255,15 @@ test("queued turns stay with the renamed note; a crash cannot replay into a new 
     if (snapshot) return;
     run.file.path = "Notes/Moved.md";
     run.listeners.get("rename")!(run.file, path);
-    snapshot = structuredClone({ ...run.image, raw: "", ctime: 50, mtime: 50 });
+    snapshot = structuredClone({ ...run.image, raw: "", ctime: at + 50, mtime: at + 50 });
   } });
   const results = await Promise.allSettled([run.append("A"), run.append("B")]);
   assert.ok(snapshot);
   const saved = results.map((result, i) => result.status === "fulfilled" && result.value ? "AB"[i] : "").join("");
   assert.equal(run.image.raw, old + saved);
-  const reused = boot(t, snapshot);
+  const missing = boot(t, structuredClone(snapshot), { missing: true });
+  const reused = boot(t, structuredClone(snapshot));
+  await missing.restart();
   await reused.restart();
-  assert.equal(reused.image.raw, "", "the recovered note belongs to a different file");
+  assert.deepEqual({ recreated: missing.cuts.length, replacement: reused.image.raw }, { recreated: 0, replacement: "" });
 });
