@@ -19,7 +19,7 @@ Check the live preview before saving. For a PDF, set the paper and page range fi
 Under **Pages**, choose **All pages** or **Some pages** and enter ranges such as `2-5, 8`. On a computer you can also click a page in the preview to start there and Shift-click another page to end there.
 
 - Under **Paper**, pick a preset size, **Custom size**, or **One long page** when you want no page breaks for reading on a screen. Use **Same lines as the note** to match line endings in Obsidian.
-- Under **Content and colours**, **Properties of the note** starts off so internal frontmatter stays out of handed-on files; turn it on to print icons, colored tags and links as Obsidian shows them.
+- Under **Content and colors**, **Properties of the note** starts off so internal frontmatter stays out of handed-on files; turn it on to print icons, colored tags and links as Obsidian shows them.
 - Under **Fonts**, Orbit keeps Chinese, Japanese and Korean text selectable. On macOS, **Chosen for you** picks a matching fallback automatically; on Windows and Linux, select a CJK font under **Chinese, Japanese, Korean**.
 - Under **Header and footer**, each left, center and right slot takes a built-in value or your own text with `{{title}}`, `{{date}}`, `{{page}}`, and `{{pages}}`.
 - Under **Page breaks and fit**, **Start a new page** controls breaks at headings or horizontal lines, while **Wrap long lines of code** and **Shrink wide tables and formulas** stop wide content from clipping.
