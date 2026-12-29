@@ -461,7 +461,7 @@ const within = (ms: number, work: Promise<unknown>) => {
   return promise;
 };
 
-test("when Obsidian quits, words that are not saved yet are kept before Orbit closes", async t => {
+test("when Obsidian quits, words that are not saved yet are kept before Orbit closes", { tags: ["runtime.quit-flush"] }, async t => {
   profile(t);
   const adapter = obsidian(), { orbit, quit } = await plugin(t, adapter);
   await orbit.onload();

@@ -29,7 +29,7 @@ test("even a delivered joined file cannot replace an original unless it contains
   assert.equal(d.disk.data.get(before[0]), before[1]);
 });
 
-test("a whole filename checksum does not rescue a changed group and one damaged group hides no good one", async () => {
+test("a whole filename checksum does not rescue a changed group and one damaged group hides no good one", { tags: ["store.event-log"] }, async () => {
   const a = await open(3), b = await open(4), one = await a.create("first"), two = await a.create("second");
   const text = a.file(one.act!)[1].replace("first", "altered") + a.file(two.act!)[1];
   await b.receive([["log/recovery/joined." + hash(text).slice(0, 20) + ".jsonl", text]]);
