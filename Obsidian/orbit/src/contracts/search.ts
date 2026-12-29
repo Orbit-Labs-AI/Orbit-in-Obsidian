@@ -368,6 +368,13 @@ export interface VectorMaker {
 /** Who turns words into vectors, on this device or at a service. */
 export const vectorMakers = point<{ readonly where: "device" | "service" }, VectorMaker>({ id: "search.vectors", feature: "search.meaning", name: { zh: "生成向量的方式", en: "Ways to make vectors" } });
 
+export interface Ranker {
+  /** How well each excerpt answers the question, from 0 to 1 and in the same order. It may only reorder what was found, never add or hide. */
+  rank(question: string, excerpts: readonly string[], signal: AbortSignal): Promise<readonly number[]>;
+}
+/** Who can put the best finds in order, such as a decision model at a service. */
+export const rankers = point<{ readonly where: "device" | "service" }, Ranker>({ id: "search.rankers", feature: "search.rerank", name: { zh: "重新排列结果的方式", en: "Ways to put finds in a better order" } });
+
 export const searchView = view({ id: "search.main", feature: "search.find", name: { zh: "搜索", en: "Search" }, icon: "search", place: "side", type: "orbit-search", input: openSearch.input });
 
 export const searchModule = contract({
@@ -377,7 +384,7 @@ export const searchModule = contract({
   operations: { copyFound, deleteSearch, find, forgetSearches, listExcerpts, openSearch, openPlace, rebuildIndex, rememberSearch, saveSearch, searchStatus },
   signals: [searchMoved],
   settings: [closedFolders, keepRecent, replaceMagnifier],
-  points: [fileReaders, itemSources, vectorMakers],
+  points: [fileReaders, itemSources, rankers, vectorMakers],
   gives: [
     way("menu", openSearch, { id: "search.in-folder", at: "file", group: "open", icon: "search", name: { zh: "在这里搜索", en: "Search in here" } }),
     way("link", openSearch, { id: "search.link" }),

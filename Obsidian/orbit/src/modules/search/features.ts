@@ -9,7 +9,7 @@ export const features = [
   {"id":"search.filters","zh":"按类型、文件夹和时间筛选","en":"Filter by kind, folder and time","what":"Narrows a search to kinds, a folder or a time with chips that can be taken away one by one."},
   {"id":"search.find","zh":"边输入边搜索","en":"Search while typing","what":"Finds notes, headings, paragraphs and table rows in Chinese and English while the person types, newest notes first, and stops at the next letter."},
   {"id":"search.items","zh":"搜索任务、评论、项目和决策","en":"Find tasks, comments, projects and decisions","what":"Finds the items of other modules beside the notes, each with the rights of its own module."},
-  {"id":"search.keep-up","zh":"搜索随修改更新","en":"Search keeps up with changes","what":"Takes in every changed, moved and deleted note by event, also the text that is open and not saved yet, and compares the list of files at each opening, so that nothing missed stays wrong."},
+  {"id":"search.keep-up","zh":"搜索随修改更新","en":"Search keeps up with changes","what":"Takes in every changed, moved and deleted note by event as soon as it is saved, and compares the list of files at each opening, so that nothing missed stays wrong."},
   {"id":"search.left-out","zh":"说明没有搜索什么","en":"Say what was not searched","what":"Says below the results how many notes were looked through and what was not searched and why, never a bare zero."},
   {"id":"search.magnifier","zh":"放大镜打开 Orbit 的搜索","en":"The magnifier opens Orbit's search","what":"Puts Orbit's search in the place of the magnifier in the left sidebar, with a command, a link, a menu on folders and the selected words, and gives the place back when switched off."},
   {"id":"search.meaning","zh":"按意思查找","en":"Find by meaning","what":"Finds what means the same although the words differ, through vectors that are kept on the device and follow every change."},
@@ -19,6 +19,7 @@ export const features = [
   {"id":"search.operators","zh":"沿用 Obsidian 的搜索写法","en":"Obsidian's search operators","what":"Reads every operator of Obsidian's search with the same meaning, adds heading:, links: and linked-from:, and says in words how a search was understood."},
   {"id":"search.order","zh":"排列搜索结果","en":"Order what was found","what":"Orders by best match, last change, creation or name, in both directions, the same on every device."},
   {"id":"search.recent","zh":"最近的搜索","en":"Recent searches","what":"Offers the last searches of this device while the field is empty, and forgets one or all of them."},
+  {"id":"search.rerank","zh":"让模型重新排列结果","en":"Let a model put the finds in order","what":"Lets a chosen model, such as a decision model, put the best twenty finds in a better order after they are shown, only after the person has allowed it for that service."},
   {"id":"search.saved","zh":"已存搜索","en":"Saved searches","what":"Keeps a search under a name on all devices of the person; in a team only he sees it."},
   {"id":"search.status","zh":"查看和重建索引","en":"See and rebuild the index","what":"Says how far the index has come, what room it takes and what can't be searched, and builds it again.","level":"advanced"},
 ] as const satisfies readonly Feature<"search">[];

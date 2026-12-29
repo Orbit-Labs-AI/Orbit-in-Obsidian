@@ -54,14 +54,21 @@ export type SheetOf = (path: string, text: string, pathOf: (link: string, from: 
 /** `src/workers/index/excerpt.ts`: the first `most` places that are to be shown, with the version of the text. */
 export type PlacesOf = (sheet: Sheet, fit: Fit, most: number) => { readonly version: string; readonly places: readonly Place[] };
 
+/** Files and items go over in parts of at most this many, so that the window never waits: 5,000 items at once take 13 ms. */
+export const atOnce = 500;
 export type ToIndex =
-  /** All files that may be found. What isn't among them is gone; what has another `changed` is read again. */
-  | { readonly do: "files"; readonly files: readonly NamedFile[] }
+  /** Files that may be found, new or changed since, and the paths of those that are gone. */
+  | { readonly do: "files"; readonly files: readonly NamedFile[]; readonly gone: readonly string[] }
+  /**
+   * What one eye may see of other modules: for a person while his search is open, for an agent during one ask.
+   * `begins` replaces the set, further parts add to it; null forgets it. Nothing of it is ever written down.
+   */
+  | { readonly do: "items"; readonly set: string; readonly begins: boolean; readonly items: readonly (Findable & { readonly kind: string })[] | null }
   /** The words of a file, because the worker asked for them; null if they can't be read now. */
   | { readonly do: "text"; readonly path: string; readonly changed: number; readonly text: string | null }
   /** The room in characters, and whether all notes are to be read before anybody asks. */
   | { readonly do: "hold"; readonly room: number; readonly ahead: boolean }
-  | { readonly do: "ask"; readonly ask: number; readonly input: FindInput; readonly today: string; readonly entries: readonly (Findable & { readonly kind: string })[] }
+  | { readonly do: "ask"; readonly ask: number; readonly input: FindInput; readonly today: string; readonly set: string | null }
   | { readonly do: "stop"; readonly ask: number };
 
 export type FromIndex =
