@@ -146,6 +146,13 @@ export type Module = Name & {
 };
 
 export type Old = { readonly old: string; readonly to?: FeatureId | readonly FeatureId[]; readonly why?: string };
+export type ToolEntry = Name & {
+  readonly id: string;
+  readonly feature: FeatureId;
+  readonly at: string;
+  readonly replaces?: readonly OldKey[];
+};
+
 export type Takeover = { readonly from: OldKey } & ({ readonly to: Ref | `feature:${FeatureId}` | readonly `feature:${FeatureId}`[] } | { readonly why: string });
 export type TestState = "named" | "passed";
 export type FeatureState = "open" | "tested" | "proven";
@@ -160,6 +167,7 @@ export type RegistryInput = {
   readonly live: ReadonlySet<OldKey>;
   readonly rows: ReadonlySet<string>;
   readonly old: readonly Old[];
+  readonly tools?: readonly ToolEntry[];
   readonly tests: ReadonlyMap<FeatureId, TestState>;
   readonly partial?: boolean;
 };
