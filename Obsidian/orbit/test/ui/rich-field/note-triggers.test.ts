@@ -83,6 +83,46 @@ function makeFakeView(docText: string, head: number, notePath = "Note.md", langu
   };
 }
 
+test("only an explicit orbit-fence trigger sees the block and may replace the current line prefix", { tags: ["editor.insert-menu"] }, async () => {
+  const code = StreamLanguage.define({
+    token(stream) { stream.skipToEnd(); return "codeblock"; },
+    tokenTable: { codeblock: tags.monospace },
+  });
+  const list = new Triggers({ workspace: {} } as App);
+  const requests: string[][] = [];
+  list.add({ id: "ordinary", opens: "@", find() { assert.fail("ordinary menu in a code block"); }, show() {}, text: () => "" });
+  list.add({
+    id: "block", opens: "", where: ["orbit-fence"],
+    async find({ query, where, fence }) { requests.push([where, fence!, query]); return ["type: bars"]; },
+    show() {}, text: () => "type: bars",
+  });
+  const cursor = { line: 2, ch: 7 };
+  for (const marker of ["~~~orbit", "````orbit"]) {
+    const prefix = marker + "\nchart: Sales\ntype: b";
+    const fake = makeFakeView(prefix + "\n" + marker.slice(0, -5), prefix.length, "N.md", code);
+    const opened = list.onTrigger(cursor, fake.editor);
+    assert.deepEqual(opened?.start, { line: 2, ch: 0 });
+    const row = (await list.getSuggestions())[0]!;
+    if (marker.startsWith("~")) fake.view.dispatch({ changes: { from: 3, to: 8, insert: "other" } });
+    const before = fake.getState().doc.toString();
+    list.selectSuggestion(row);
+    assert.equal(fake.getState().doc.toString(), marker.startsWith("~") ? before : before.replace("type: b", "type: bars"));
+  }
+  const changed = "~~~orbit\nchart: Sales\ntype: b";
+  const stale = makeFakeView(changed, changed.length, "N.md", code);
+  assert.ok(list.onTrigger(cursor, stale.editor));
+  const oldRow = (await list.getSuggestions())[0]!;
+  stale.view.dispatch({ changes: { from: changed.length - 1, to: changed.length, insert: "x" } });
+  list.selectSuggestion(oldRow, { button: 0 } as MouseEvent);
+  assert.equal(stale.getState().doc.toString(), changed.slice(0, -1) + "x");
+  for (const prefix of ["~~~other\nchart: Sales\n@a", "~~~orbit\n~~~\n@a", "~~~orbit\nchart: Sales\n~~~", "~~~orbit\n" + "x".repeat(9000) + "\n@a"]) {
+    const fake = makeFakeView(prefix, prefix.length, "N.md", code);
+    assert.ok(!list.onTrigger({ line: 2, ch: 2 }, fake.editor));
+  }
+  assert.deepEqual(requests, Array(3).fill(["orbit-fence", "chart: Sales\n", "type: b"]));
+  list.close();
+});
+
 for (const place of ["canvas", "cell", "frontmatter"] as const) {
   test(`no hidden waiting action or block command in ${place}`, { tags: ["editor.insert-menu"] }, () => {
     const opens = place === "frontmatter" ? "/" : "@";
