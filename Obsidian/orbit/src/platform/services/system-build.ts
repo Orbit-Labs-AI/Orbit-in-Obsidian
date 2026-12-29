@@ -155,7 +155,7 @@ export function beginBuild(app: App, version: string, supports: BuildStorage["su
     },
     changed(run) {
       const paths = new Set(buildFiles.map(name => app.vault.configDir + "/plugins/orbit/" + name));
-      const ref = (app.vault as Events).on("raw", path => { if (typeof path === "string" && paths.has(path)) run(); });
+      const ref = (app.vault as Events).on("raw", path => { if (!signal.aborted && typeof path === "string" && paths.has(path)) run(); });
       return () => app.vault.offref(ref);
     },
     open(which, tag) {

@@ -20,7 +20,7 @@ export default implement(systemModule, (context, caller) => {
   if (health) context.defer(health.watch((count, newer) =>
     context.emit(diagnostic, { step: newer ? "store.newer" : "store.aside", count, level: count ? "warning" : "resolved" })));
 
-  const build = buildHandlers(context, caller);
+  const build = buildHandlers(context);
   return {
     operations: {
       ...build.operations, ...care.operations,

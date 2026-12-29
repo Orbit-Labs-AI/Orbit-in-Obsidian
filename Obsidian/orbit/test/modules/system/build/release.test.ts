@@ -130,10 +130,10 @@ test("a verified delivery is rechecked after saving the tabs, even through the k
   tags: ["system.deferred-reload", "system.verified-build-delivery", "system.release-announcements"],
 }, async () => {
   const world = new World(), f = fixture(), calls: string[] = [];
-  let busy = true, wake: (() => void) | undefined, connected = true;
+  let busy = true, wake: (() => void) | undefined, connected = true, changed!: () => void;
   const host: BuildHost = {
     version: "0.1.0-dev.24", hash, async installed() { return version; }, accepts: () => true, rollback: () => undefined,
-    changed: () => () => {}, idle: fn => { wake = fn; return () => { wake = undefined; }; }, blocked: () => busy ? "work" : undefined,
+    changed: run => { changed = run; return () => {}; }, idle: fn => { wake = fn; return () => { wake = undefined; }; }, blocked: () => busy ? "work" : undefined,
     async save() { calls.push("save"); }, async verify(release) { equal(release.version, version); calls.push("verify"); },
     open(which, target) { equal(target, version); calls.push(which); }, restart() { calls.push("restart"); return true; },
   };
@@ -152,6 +152,9 @@ test("a verified delivery is rechecked after saving the tabs, even through the k
   await rejects(world.finish(orbit.me.call(restartBuild, {}, { press: orbit.press() })), { code: "stale" });
   const result = await world.finish(orbit.me.call(checkBuild, {}));
   equal(result.out.phase, "ready");
+  changed();
+  await world.run();
+  deepStrictEqual(calls.splice(0), ["verify", "verify"], "a file notification after startup has its own live caller");
   await world.finish(orbit.me.call(releaseNotes, {}));
   const ask = async () => {
     const pending = orbit.me.call(restartBuild, {}, { press: orbit.press() });
@@ -163,11 +166,11 @@ test("a verified delivery is rechecked after saving the tabs, even through the k
   await world.finish(orbit.me.call(restartBuild, { action: "cancel" }, { press: orbit.press() }));
   equal(Boolean(wake), false);
   await ask();
-  deepStrictEqual(calls, ["verify", "notes"]);
+  deepStrictEqual(calls, ["notes"]);
   busy = false;
   wake!();
   await world.run();
-  deepStrictEqual(calls, ["verify", "notes", "save", "verify", "restart"]);
+  deepStrictEqual(calls, ["notes", "save", "verify", "restart"]);
   connected = false;
   equal((await world.finish(orbit.me.call(checkBuild, {}))).out.phase, "offline");
   await rejects(world.finish(orbit.me.call(releaseNotes, {})), { code: "stale" });

@@ -3,11 +3,11 @@ import { diagnostic } from "../../../contracts/system.ts";
 import {
   buildContract, buildDialog, builds, buildStatus, checkBuild, newer, releaseRoot, type BuildStatus, type Release,
 } from "../../../contracts/system-build.ts";
-import { Refusal, type Context, type Implementation, type Speaker } from "../../../kernel/index.ts";
+import { Refusal, type Context, type Implementation } from "../../../kernel/index.ts";
 import { Reload } from "./reload.ts";
 import { official } from "./verify.ts";
 
-export function buildHandlers(context: Context, caller: Speaker): Implementation<{ id: "system" } & typeof buildContract> {
+export function buildHandlers(context: Context): Implementation<{ id: "system" } & typeof buildContract> {
   const host = context.has(builds) ? context.use(builds) : undefined;
   const watchers = new Set<(status: BuildStatus) => void>();
   let state: BuildStatus = { phase: "unchecked" }, release: Release | undefined;
@@ -41,7 +41,9 @@ export function buildHandlers(context: Context, caller: Speaker): Implementation
     context.defer(host.changed(() => {
       reset();
       show({ phase: "unchecked" });
-      if (context.has(net)) context.work.once("verify-change", "idle", async run => { await run.call(checkBuild, {}); }, caller);
+      if (context.has(net)) context.work.once("verify-change", "idle", async run => {
+        if (newer(await host.installed(), host.version)) await run.call(checkBuild, {});
+      });
     }));
   }
 
