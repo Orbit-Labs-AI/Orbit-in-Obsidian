@@ -1,5 +1,10 @@
+import { requests, runJournal } from "./agent.ts";
+import { answers } from "./answer.ts";
+import { readings } from "./alphaino.ts";
+import { exchanges } from "./model.ts";
+import { syncChanged } from "./sync.ts";
 import {
-  collection, command, contract, day, flag, json, key, list, maybe, moment, named, one, operation, orNull, point, service, shape, signal, text, view, whole, writes,
+  collection, give, command, contract, day, flag, json, key, list, maybe, moment, named, one, operation, orNull, point, runtimeDiagnostics, shape, signal, text, view, whole, writes,
 } from "../kernel/index.ts";
 import type { Act, ActId, Change, Contract, Day, Event, Eye, Key, Moment, Name, Of, Rec, Signal, Words } from "../kernel/index.ts";
 
@@ -245,27 +250,7 @@ export const runSources = point<{ readonly order?: number }, RunSource>({
   name: { zh: "Agent 运行补充来源", en: "Agent run enrichment sources" },
 });
 
-export interface ProblemEvent {
-  readonly at: Moment;
-  readonly kind: IncidentKind;
-  readonly where: string;
-  readonly code: string;
-  readonly op?: string;
-  readonly person?: string;
-  readonly agent?: string;
-  readonly item?: Key;
-  readonly message: string;
-  readonly private?: boolean;
-}
-
-export interface RuntimeDiagnostics {
-  watch(hear: (event: ProblemEvent) => void, signal: AbortSignal): void;
-}
-
-export const runtimeDiagnostics = service<RuntimeDiagnostics>("runtimeDiagnostics", {
-  en: "Runtime diagnostics are not connected on this device.",
-  zh: "这台设备尚未接入运行诊断服务。",
-}, "named");
+export { runtimeDiagnostics, type RuntimeDiagnostics, type ProblemEvent } from "../kernel/index.ts";
 
 const onlyOrbit: Words = {
   zh: "只有 Orbit 程序本身可以写入日志记录。",
@@ -543,7 +528,13 @@ export const logsModule = contract({
   id: "logs",
   name: { zh: "日志与状态", en: "Logs and state" },
   what: { zh: "由程序记录 Agent 与模块做过什么，以及每件工作现在进行到哪里，供本人与 Agent 查阅。", en: "Shows by program what agents and modules did and where each piece of work stands right now, for both people and agents." },
-  collections: [incidentDays, runs],
+  collections: [incidentDays, runs], reads: [requests, answers, readings, exchanges],
+  uses: [runtimeDiagnostics],
+  gives: [
+    give(runJournal, { id: "logs.agent-run", feature: "logs.runs", data: {} }),
+    give(runSources, { id: "logs.usage", feature: "logs.runs", data: {} }),
+    give(stateSources, { id: "logs.work", feature: "logs.state", data: { changes: [syncChanged] } }),
+  ],
   signals: [stateChanged],
   operations: { clearIncidents, clearRuns, exportReport, getRun, listEntries, recordIncident, recordRun, getState },
   points: [stateSources, runSources],

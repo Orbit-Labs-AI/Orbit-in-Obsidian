@@ -44,5 +44,11 @@ test("a journal page, run and report show only the caller's records and strip co
     assert.doesNotMatch(explicit.text, /\/Users\/alex/);
     const agent = orbit.as({ person: "alex", agent: { id: "writer" } }, "agent");
     await assert.rejects(world.finish(agent.call(exportReport, { ...input, includeNames: true })), { code: "agent-unredacted" });
+    orbit.report("worker", new Error("never write this prompt"));
+    await world.finish(orbit.still());
+    const failures = (await world.finish(me.call(listEntries, { day, kind: "failed" }))).out.entries;
+    assert.equal(failures.length, 2);
+    assert.ok(failures.some(one => one.private && one.reason === "failed"));
+    assert.doesNotMatch(JSON.stringify(failures), /never write this prompt/);
   } finally { await device.close(); }
 });

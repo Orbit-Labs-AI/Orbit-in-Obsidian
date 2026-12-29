@@ -199,6 +199,19 @@ export const drivers = point<DriverData, Driver>({
   id: "agent.drivers", feature: "agent.request", name: { zh: "在这台设备上运行 Agent", en: "Runs an agent on this device" },
 });
 
+export interface RecordedRun {
+  readonly run: RunKey;
+  readonly request: RequestKey;
+  readonly started: number;
+  readonly ended?: number;
+  readonly question: string;
+  readonly model: string;
+}
+export const runJournal = point<Record<never, never>, (event: RecordedRun) => void>({
+  id: "agent.run-journal", feature: "agent.progress", eager: true,
+  name: { en: "Local agent run journal", zh: "本机 Agent 运行日志" },
+});
+
 export const desk = point<Record<never, never>, { readonly session: string; askedByOwner(by: By): boolean }>({
   id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
 });
@@ -300,7 +313,7 @@ export const agentModule = contract({
   reads: [comments, threads, tasks],
   uses: [agentEntry],
   operations: { confirmAnswer, createRequest, creditActivity, describeAttribution, dropAnswer, keepAnswer, moveRequest, placeAnswer, settleRequest, stopRequest, viewAnswer },
-  points: [answering, belowAnswer, desk, drivers, requestsView],
+  points: [answering, belowAnswer, desk, drivers, requestsView, runJournal],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),

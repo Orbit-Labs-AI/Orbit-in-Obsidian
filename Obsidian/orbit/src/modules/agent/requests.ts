@@ -1,5 +1,5 @@
 import {
-  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, type Driver, type DriverData, type Handoff, type RequestRow, type RunKey, type Terms, type Why,
+  brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, runJournal, type RecordedRun, type Driver, type DriverData, type Handoff, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Reader } from "../../contracts/context.ts";
 import { isWhole, stops, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
@@ -43,6 +43,7 @@ export class Runs {
   readonly #moving = new Set<string>();
   readonly #outer = new WeakMap<Handoff, Speaker>();
   #drivers: readonly Item<DriverData, Driver>[] = [];
+  #journal: ((event: RecordedRun) => void) | undefined;
   #live: Run | undefined;
 
   constructor(context: Context, session: string) { this.#context = context; this.session = session; }
@@ -54,6 +55,7 @@ export class Runs {
       if (this.#live && !this.#drivers.some(({ id }) => id === this.#live!.driver)) this.#break(this.#live, "unavailable");
       ready();
     }));
+    this.#context.items(runJournal, items => { this.#journal = items.find(one => one.module === "logs")?.code; });
     this.#context.live(requests, {}, rows => this.#follow(rows));
   }
 
@@ -153,6 +155,8 @@ export class Runs {
     const signal = AbortSignal.any([open, live.stop.signal]);
     work.after(LONGEST, "limit", () => this.#break(live, "time"));
     work.at(new Date(deadline).toISOString(), "wake-limit", () => this.#break(live, "time"));
+    const record = { request, run, started: this.#context.now(), question: asked?.ask.words ?? "", model: terms?.model ?? "" };
+    this.#journal?.(record);
     await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
     this.#clear();
     if (live.written && !open.aborted && live.why !== "unclear") {
@@ -163,6 +167,7 @@ export class Runs {
     this.#clear();
     live.stop.abort();
     await this.#end(live, live.why ?? "no-answer");
+    this.#journal?.({ ...record, ended: this.#context.now() });
     this.#live = undefined;
   }
 
