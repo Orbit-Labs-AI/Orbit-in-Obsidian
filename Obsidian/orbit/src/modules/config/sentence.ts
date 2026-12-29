@@ -1,4 +1,5 @@
 import type { Json, Name, Setting, SettingExplain, Topic, When, Workspace } from "../../contracts/config.ts";
+import { isOpaqueId } from "../../shared/author.ts";
 import { readingsOf } from "../../shared/match/index.ts";
 import { asWritten, type Language, type Words } from "../../ui/index.ts";
 import { speaksOf } from "./speaks.ts";
@@ -248,7 +249,8 @@ function formatDay(at: number, language: Language): string {
 export function lockWords(explain: SettingExplain): Words | undefined {
   if (!explain.locked) return undefined;
   const wrote = explain.wrote;
-  const who = wrote?.by.name ?? wrote?.by.id;
+  const raw = wrote?.by.name;
+  const who = raw && !isOpaqueId(raw, [wrote.by.id, wrote.device]) ? raw : undefined;
   if (who && wrote?.at) {
     return [
       `${who}在 ${formatDay(wrote.at, "zh")} 为整个团队定下，可以请他修改`,
@@ -271,7 +273,8 @@ export function teamSuggestionWords(setting: Setting, explain: SettingExplain, m
 }
 
 export function foreignEditWords(setting: Setting, explain: SettingExplain, mod = "⌘"): Words {
-  const who = explain.wrote?.by.name ?? explain.wrote?.by.id;
+  const raw = explain.wrote?.by.name;
+  const who = raw && !isOpaqueId(raw, [explain.wrote.by.id, explain.wrote.device]) ? raw : undefined;
   const val = shortValueOf(setting, explain.value, mod);
   if (who) return [`${who}刚改成了：${val[0]}`, `${who} just changed this to: ${val[1]}`];
   return [`另一台设备刚改成了：${val[0]}`, `Another device just changed this to: ${val[1]}`];
@@ -334,5 +337,5 @@ export function lineOf(topics: readonly Topic[], here: readonly string[]): Name 
   if (!said.length) return { zh: "", en: "" };
   const joined = (words: readonly string[], comma: string, and: string) => words.length > 1 ? words.slice(0, -1).join(comma) + and + words.at(-1) : words[0]!;
   const en = joined(said.map(one => one.en), ", ", " and ");
-  return { zh: joined(said.map(one => one.zh), "、", "和") + "。", en: en[0]!.toUpperCase() + en.slice(1) + "." };
+  return { zh: joined(said.map(one => one.zh), "、", "和").replace(/和(?=\w)/, "和 ") + "。", en: en[0]!.toUpperCase() + en.slice(1) + "." };
 }

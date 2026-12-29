@@ -2,7 +2,7 @@ import type { GrowingAnswer, GrowingRequest, NoteCandidate, NoteRefused, NoteWri
 import type { By, Caller, Pane } from "../../kernel/index.ts"
 import { parse, reparse } from "../../shared/markdown/parser.ts"
 import { follow, hashOf, Moves, placeOf, spanOf } from "../../shared/markdown/place.ts"
-import type { Place, Spot, Version } from "../../shared/markdown/place.ts"
+import type { Place, Spot, Step, Version } from "../../shared/markdown/place.ts"
 import type { MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 import { hideGrowing, showGrowing } from "../../ui/note-layer/index.ts"
 import type { Edited } from "../../ui/note-layer/index.ts"
@@ -32,14 +32,6 @@ export interface Desk {
 }
 
 const clamp = ({ from, to }: Span, most: number): Span => { const start = Math.max(0, Math.min(from, most)); return { from: start, to: Math.max(start, Math.min(to, most)) } }
-
-/** A text that was cut off inside a code block, a formula or a comment gets its end, so that it swallows nothing. */
-export function ended(text: string): string {
-  const open = parse(text).issues.find(({ kind }) => kind.startsWith("unclosed"))
-  if (!open) return text
-  const mark = open.kind === "unclosed-comment" ? "%%" : open.kind === "unclosed-formula" ? "$$" : /^[ \t>]*(`{3,}|~{3,})/.exec(text.slice(open.from))?.[1] ?? "```"
-  return `${text.trimEnd()}\n${mark}`
-}
 
 /** One answer that grows beside its block in every editor of the note, and enters the text once, when it is finished. */
 export class Draft implements GrowingAnswer {
@@ -97,7 +89,7 @@ export class Draft implements GrowingAnswer {
   }
 
   /** Home is where every edit led, where its `^id` stands once, or where the undo of exactly the edit that took it away has put it back. What only looks like it may show it, no more. */
-  follow(before: MarkdownTree, after: MarkdownTree, moves: Moves, isExact: boolean, answers: Edited["answers"]) {
+  follow(before: MarkdownTree, after: MarkdownTree, moves: Moves<Step>, isExact: boolean, answers: Edited["answers"]) {
     if (this.isOver) return
     this.#tree = after
     if (this.#isAtEnd) { const end = after.text.trimEnd().length; this.#seat = { from: end, to: end }; return }
@@ -135,7 +127,7 @@ export class Draft implements GrowingAnswer {
   finish(): Promise<NoteWritten | NoteRefused> {
     if (this.state === "dropped" && !this.#finishing) return Promise.resolve({ version: null, refused: [{ edit: 0, why: "closed" }] })
     const reopen = () => { this.#finishing = undefined; if (this.#caller?.aborted) this.drop() }
-    return this.#finishing ??= this.#desk.write(ended(this.text)).then(answer => {
+    return this.#finishing ??= this.#desk.write(this.text).then(answer => {
       if ("refused" in answer) reopen()
       else this.#end("written")
       return answer

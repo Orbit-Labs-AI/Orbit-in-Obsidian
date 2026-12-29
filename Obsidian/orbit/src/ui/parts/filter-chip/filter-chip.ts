@@ -11,6 +11,8 @@ export const FilterChip = component({
     label: s.words(),
     /** How many items it leaves. */
     count: s.optional(s.number({ min: 0 })),
+    /** For how many digits of the count there is room, so that a line of chips stands still while the counts change. */
+    digits: s.optional(s.number({ min: 1 })),
     /** Whether it is on. Without it the chip stands for a filter in effect, and a press removes it. */
     on: s.optional(s.bound(s.flag())),
     onRemove: s.optional(s.act()),
@@ -23,9 +25,9 @@ export const FilterChip = component({
 }, ui => {
   const press = () => { const { on, onRemove } = ui.props.peek(); if (on) on.value = !on.peek(); else onRemove?.(); };
   const byKey = (event: KeyboardEvent) => { const { on, onRemove } = ui.props.peek(); if (!on && onRemove && (event.key === "Delete" || event.key === "Backspace")) { event.preventDefault(); onRemove(); } };
-  return ({ label, count, on, tone }) => createElement("button", { ...ui.at(undefined, { tone, on: on?.value ?? false, removable: !on }), type: "button", "aria-pressed": on?.value, onClick: press, onKeyDown: byKey },
+  return ({ label, count, digits, on, tone }) => createElement("button", { ...ui.at(undefined, { tone, on: on?.value ?? false, removable: !on }), type: "button", "aria-pressed": on?.value, onClick: press, onKeyDown: byKey },
     on ? createElement("i", ui.at("ring"), on.value && createElement(Icon, { name: "check" })) : createElement("span", { class: "orbit", "data-unseen": "" }, ui.say("remove")),
     createElement("span", ui.at("words"), ui.say(label)),
-    count !== undefined && createElement("span", ui.at("count"), count),
+    count !== undefined && createElement("span", { ...ui.at("count"), style: digits ? { minInlineSize: `${digits}ch` } : undefined }, count),
     !on && createElement(Icon, { name: "x" }));
 });

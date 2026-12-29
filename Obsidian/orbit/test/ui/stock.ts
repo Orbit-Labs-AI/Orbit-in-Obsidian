@@ -19,6 +19,8 @@ import { DateField } from "../../src/ui/parts/date-field/date-field.ts";
 import { examples as dateField } from "./parts/date-field/examples.ts";
 import { examples as dialog } from "./parts/dialog/examples.ts";
 import { Dialog } from "../../src/ui/parts/dialog/dialog.ts";
+import { Diff } from "../../src/ui/parts/diff/diff.ts";
+import { examples as diff } from "./parts/diff/examples.ts";
 import { Disclosure } from "../../src/ui/parts/disclosure/disclosure.ts";
 import { examples as disclosure } from "./parts/disclosure/examples.ts";
 import { examples as editableWord } from "./parts/editable-word/examples.ts";
@@ -47,6 +49,8 @@ import { examples as metric } from "./parts/metric/examples.ts";
 import { Metric } from "../../src/ui/parts/metric/metric.ts";
 import { examples as page } from "./parts/page/examples.ts";
 import { Page } from "../../src/ui/parts/page/page.ts";
+import { examples as places } from "./parts/places/examples.ts";
+import { Places } from "../../src/ui/parts/places/places.ts";
 import { examples as path } from "./parts/path/examples.ts";
 import { Path } from "../../src/ui/parts/path/path.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
@@ -127,12 +131,14 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "patterns", declaration: Dialog.declaration, examples: dialog },
   { group: "patterns", declaration: Disclosure.declaration, examples: disclosure },
   { group: "patterns", declaration: Advanced.declaration, examples: advanced },
+  { group: "lists", declaration: Diff.declaration, examples: diff },
   { group: "lists", declaration: List.declaration, examples: list },
   { group: "lists", declaration: Table.declaration, examples: table },
   { group: "lists", declaration: Columns.declaration, examples: columns },
   { group: "lists", declaration: PropertyList.declaration, examples: propertyList },
   { group: "lists", declaration: TreeTable.declaration, examples: treeTable },
   { group: "lists", declaration: Schedule.declaration, examples: schedule },
+  { group: "patterns", declaration: Places.declaration, examples: places },
   { group: "patterns", declaration: Page.declaration, examples: page },
   { group: "patterns", declaration: Thread.declaration, examples: thread },
   { group: "patterns", declaration: EmptyState.declaration, examples: emptyState },

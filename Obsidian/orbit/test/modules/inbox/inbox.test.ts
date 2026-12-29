@@ -1,0 +1,182 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { commentModule, comments, createComment, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import { clock, countWaiting, inboxModule, limits, listWaiting, marks, updateEntries, waiting, type Found, type Listed } from "../../../src/contracts/inbox.ts";
+import { createTask, finishSeen, finishTask, submitTask, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { contract, give, implement, Refusal, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { Device as Alone, World } from "../../kit/world/world.ts";
+import { Device as InTeam, only, taskModules } from "../task/fixture.ts";
+
+const HOUR = 3_600_000;
+const comment: Module = { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared", nameOf: on => on.startsWith("file:") ? "Harbour guide" : null }) }) };
+const inbox: Module = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
+const modules = [...taskModules, comment, inbox];
+const note: Key = "file:k7m2q9xd4p";
+
+function desk(device: Alone, world: World) {
+  const { orbit } = device, agent = orbit.as({ person: device.person, agent: { id: "alphaino" } }, "agent");
+  const run = (who: typeof orbit.me | typeof agent) => async <I, O>(operation: Operation<I, O>, input: NoInfer<I>, options: Options = {}) =>
+    (await world.finish(who.call(operation, input, operation.agent === "never" ? { press: orbit.press(), ...options } : options))).out;
+  const me = run(orbit.me);
+  return {
+    orbit, me, agent: run(agent),
+    list: async (of: "waiting" | "away" = "waiting") => (await me(listWaiting, { of })).entries,
+    set: (one: Listed, set: { read: boolean } | { away: boolean } | { until: string }) => me(updateEntries, { entries: [{ entry: one.entry, round: one.round }], set: set as { read: boolean } }),
+    finish: (key: TaskKey) => { const seen = finishSeen([orbit.me.get(tasks, key)!]); return me(finishTask, seen.input, seen.options); },
+  };
+}
+async function alone(more: readonly Module[] = []) {
+  const world = new World(5), device = new Alone(world, [...modules, ...more]);
+  await device.open();
+  return { world, device, ...desk(device, world) };
+}
+const titles = (entries: readonly Listed[]) => entries.map(one => one.kind + " " + one.title);
+
+test("a task that an agent has submitted waits until the person accepts it, and nothing of his own does", async () => {
+  const { me, agent, list, finish, orbit } = await alone();
+  const { tasks: [task] } = await me(createTask, { title: "Order the labels" });
+  await me(createTask, { title: "Some day" });
+  assert.deepEqual(await list(), []);
+  await agent(submitTask, { tasks: [task!], report: "Ordered" }, { expect: orbit.me.get(tasks, task!)!.$.revision });
+  const [one, ...rest] = await list();
+  assert.deepEqual([one!.kind, one!.item, one!.from?.agent, one!.read, rest.length], ["accept", task, "alphaino", false, 0]);
+  assert.deepEqual(await me(countWaiting, {}), { count: 1 });
+  await finish(task!);
+  assert.deepEqual(await list(), []);
+  assert.deepEqual(await me(countWaiting, {}), { count: 0 });
+});
+
+test("a comment of an agent waits until it is answered or resolved; one’s own words never wait for oneself", async () => {
+  const { me, agent, list, orbit } = await alone();
+  await me(createComment, { on: { item: note }, text: "A thought of mine" });
+  const { thread } = await agent(createComment, { on: { item: note }, text: "Which  harbour\nis meant?" });
+  assert.deepEqual((await list()).map(({ kind, title, where, from }) => ({ kind, title, where, agent: from?.agent })), [{ kind: "answer", title: "Which harbour is meant?", where: "Harbour guide", agent: "alphaino" }]);
+  await me(replyTo, { thread, text: "The old one" });
+  assert.deepEqual(await list(), []);
+  await agent(replyTo, { thread, text: "Then the map is wrong" });
+  assert.deepEqual(titles(await list()), ["answer Then the map is wrong"]);
+  await me(resolveThread, { thread }, { expect: orbit.me.get(threads, thread)!.$.revision });
+  assert.deepEqual(await list(), []);
+});
+
+test("what is put away stays away until a new round begins, and can be put back", async () => {
+  const { agent, list, set } = await alone();
+  const { thread } = await agent(createComment, { on: { item: note }, text: "First question" });
+  const [first] = await list();
+  await set(first!, { away: true });
+  assert.deepEqual([titles(await list()), titles(await list("away"))], [[], ["answer First question"]]);
+  await set(first!, { away: false });
+  assert.deepEqual([titles(await list()), titles(await list("away"))], [["answer First question"], []]);
+  await set(first!, { away: true });
+  await agent(replyTo, { thread, text: "Second question" });
+  const [second] = await list();
+  assert.deepEqual([second!.title, second!.read, (await list("away")).length], ["Second question", false, 0]);
+  await set(first!, { read: true });
+  assert.equal((await list())[0]!.read, false, "a mark for the round before says nothing about this one");
+});
+
+test("an entry that was put off comes back by itself when its hour has come, unread, also in a list that is open", async () => {
+  const { world, agent, list, set, me, orbit } = await alone();
+  await agent(createComment, { on: { item: note }, text: "Not now" });
+  const [one] = await list(), until = new Date(world.now + HOUR).toISOString();
+  await set(one!, { read: true });
+  const shown: number[] = [];
+  const stop = orbit.me.answer(countWaiting, {}, ({ count }) => { shown.push(count); });
+  await world.run(world.now + 1000);
+  void orbit.me.call(updateEntries, { entries: [{ entry: one!.entry, round: one!.round }], set: { until } });
+  await world.run(world.now + 1000);
+  assert.deepEqual([shown.at(-1), Boolean(orbit.me.get(clock, "clock:inbox"))], [0, false]);
+  await world.run(world.now + 2 * HOUR);
+  assert.equal(shown.at(-1), 1);
+  stop();
+  assert.deepEqual((await list()).map(entry => [entry.until, entry.read]), [[null, false]]);
+  for (const wrong of [world.now - 1, world.now + (limits.laterDays + 1) * 24 * HOUR]) await assert.rejects(set(one!, { until: new Date(wrong).toISOString() }), only("wrong-time"));
+  assert.equal((await me(listWaiting, { of: "away" })).entries.length, 0);
+});
+
+test("a task that is due within three days stands in the list, but the number counts only what calls for an act", async () => {
+  const { world, me, orbit } = await alone();
+  const during = async <T>(work: PromiseLike<T>) => { let out: T | undefined; work.then(value => { out = value; }); await world.run(world.now + 1000); return out!; };
+  const list = async () => (await during(orbit.me.call(listWaiting, {}))).out.entries;
+  await me(createTask, { title: "Later", due: "2027-01-20" });
+  await me(createTask, { title: "Soon", due: "2026-12-31" });
+  const [one] = await list();
+  assert.deepEqual([one!.title, (await during(orbit.me.call(countWaiting, {}))).out.count], ["Soon", 0]);
+  await during(orbit.me.call(updateEntries, { entries: [{ entry: one!.entry, round: one!.round }], set: { away: true } }));
+  assert.deepEqual(titles(await list()), []);
+  await world.run(new Date(2027, 0, 1, 1).getTime());
+  assert.deepEqual(titles(await list()), ["due Soon"], "being overdue is a new round");
+  await world.run(new Date(2027, 0, 17, 1).getTime());
+  assert.deepEqual(titles(await list()), ["due Soon", "due Later"]);
+});
+
+test("what an agent has read is kept apart from what the person has read, and reading writes nothing", async () => {
+  const { agent, list, set, orbit } = await alone();
+  await agent(createComment, { on: { item: note }, text: "Read me" });
+  const [one] = await list(), which = { entries: [{ entry: one!.entry, round: one!.round }], set: { read: true } };
+  assert.equal([...orbit.me.all(marks)].length, 0);
+  await agent(updateEntries, which);
+  assert.deepEqual([(await list())[0]!.read, (await agent(listWaiting, {})).entries[0]!.read], [false, true]);
+  await set(one!, { read: true });
+  await agent(updateEntries, { ...which, set: { read: false } });
+  assert.deepEqual([(await list())[0]!.read, (await agent(listWaiting, {})).entries[0]!.read], [true, false]);
+  for (const mark of orbit.me.all(marks)) assert.ok(!JSON.stringify(mark).includes(one!.item), "a mark doesn’t name the item");
+});
+
+const other = contract({ id: "other", name: { zh: "其他", en: "Other" }, gives: [give(waiting, { id: "other.waiting", feature: "inbox.open", data: {} })] });
+const giving = (read: () => readonly Found[]): Module => ({ of: other, load: async () => ({ default: implement(other, () => ({ gives: { "other.waiting": { read: () => ({ entries: read() }) } } })) }) });
+const found = (n: number): Found => ({ entry: "review/" + n, round: "1", kind: "review", item: ("file:n" + n) as Key, title: "Page " + n, line: null, where: null, since: new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString(), due: null, from: null, revision: null });
+
+test("a source that fails is named and hides nothing of the others", async () => {
+  const { agent, me } = await alone([giving(() => { throw new Refusal("off", { zh: "审阅读不到", en: "Reviews are away" }); })]);
+  await agent(createComment, { on: { item: note }, text: "Still here" });
+  const { entries, missing } = await me(listWaiting, {});
+  assert.deepEqual([titles(entries), missing], [["answer Still here"], [{ source: "other.waiting", why: "审阅读不到" }]]);
+});
+
+test("ten thousand entries are listed, searched and counted well within a frame or two, and only the asked number leaves", async () => {
+  const many = Array.from({ length: 10_000 }, (_, n) => found(n)), { me } = await alone([giving(() => many)]);
+  await me(listWaiting, {});
+  const begin = performance.now(), { entries, all } = await me(listWaiting, {}), took = performance.now() - begin;
+  assert.deepEqual([entries.length, all, entries[0]!.title], [limits.page, 10_000, "Page 9999"]);
+  assert.equal((await me(countWaiting, {})).count, 10_000);
+  assert.deepEqual([(await me(listWaiting, { search: "page 77" })).all], [111]);
+  console.log("10,000 entries: " + took.toFixed(1) + " ms");
+  assert.ok(took < 250, took + " ms");
+});
+
+test("marks follow a person to his other device", async () => {
+  const world = new World(9), hub = new Hub(world), devices = [new Alone(world, modules), new Alone(world, modules)];
+  for (const device of devices) await device.open();
+  const [a, b] = devices.map(device => desk(device, world)), meet = async () => { for (const device of [...devices, ...devices]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
+  await a!.agent(createComment, { on: { item: note }, text: "Seen on the phone" });
+  await meet();
+  await a!.set((await a!.list())[0]!, { away: true });
+  await meet();
+  assert.deepEqual([titles(await b!.list()), titles(await b!.list("away"))], [[], ["answer Seen on the phone"]]);
+});
+
+test("in a team each of two people sees only what waits for him", async () => {
+  const world = new World(14), hub = new Hub(world), devices = [new InTeam(world, modules, "gh-alice"), new InTeam(world, modules, "gh-bob")];
+  for (const device of devices) await device.open();
+  const [alice, bob] = devices.map(device => desk(device, world)), meet = async () => { for (const device of [...devices, ...devices]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
+  const { tasks: [task] } = await alice!.me(createTask, { title: "Print the book", assignees: [{ to: "person", person: "gh-bob" }] });
+  const { thread } = await alice!.me(createComment, { on: { item: note }, text: "@bob look", names: [{ from: 0, to: 4, target: { to: "person", person: "gh-bob" } }] });
+  await meet();
+  assert.deepEqual([titles(await alice!.list()), titles(await bob!.list())], [[], ["mention @bob look", "assigned Print the book"]]);
+  assert.equal((await bob!.list())[0]!.from?.person, "gh-alice");
+  await bob!.me(replyTo, { thread, text: "Done" });
+  await bob!.me(submitTask, { tasks: [task!] });
+  await meet();
+  assert.deepEqual([titles(await alice!.list()), titles(await bob!.list())], [["accept Print the book", "answer Done"], []]);
+  await alice!.set((await alice!.list())[1]!, { away: true });
+  await meet();
+  assert.equal([...bob!.orbit.me.all(comments)].length, 2);
+  await bob!.me(replyTo, { thread, text: "One more thing" });
+  await meet();
+  assert.deepEqual(titles(await alice!.list()), ["accept Print the book", "answer One more thing"]);
+  await alice!.me(updateTask, { tasks: [task!], status: "in-progress" }, { expect: alice!.orbit.me.get(tasks, task!)!.$.revision });
+  assert.deepEqual(titles(await alice!.list()), ["answer One more thing"]);
+});

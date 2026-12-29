@@ -1,0 +1,30 @@
+# Touch checks in Obsidian
+
+English | [简体中文](README.zh-CN.md)
+
+> [!CAUTION]
+> An agent wrote this guide. It awaits human review.
+
+Run one part from the repository root. Each starts Obsidian Desktop with a fresh profile and a synthetic vault. Run one at a time.
+
+```sh
+node Obsidian/orbit/test/e2e/touch.app.check.ts phone
+node Obsidian/orbit/test/e2e/touch.app.check.ts tablet
+node Obsidian/orbit/test/e2e/touch.app.check.ts split
+node Obsidian/orbit/test/e2e/touch.app.check.ts kill
+node Obsidian/orbit/test/e2e/touch.app.check.ts immediate
+```
+
+The phone starts at 390 by 844, the tablet at 820 by 1180. Both turn with a task open. The split view narrows the tablet to 507 px. The two recovery checks type a comment in two edits, crash the renderer and check both the draft list and the reopened field. `kill` targets 300 ms after the last input. `immediate` adds no delay. Both print the elapsed time and neither waits for a save.
+
+These checks emulate touch and Obsidian’s reported insets. They cannot prove what a real on-screen keyboard covers, what survives when iOS ends the app, or how fast a device feels.
+
+## Add a module
+
+1. Export a `TouchStep` in `test/modules/<module>/touch.ts`. Start from the [settings example](../modules/config/touch.ts). Use the public command to enter the page and a tap to perform the action.
+2. Import the step in [touch.app.check.ts](touch.app.check.ts) and add it to the relevant steps. Leave the page ready for the next module. The literal `appParts` array lets `npm run test:apps -- --at-once 1` discover each part separately.
+3. Check an effect that was absent before the tap. The predicate runs inside Obsidian: pass values as arguments rather than capturing local variables.
+
+[Touch](touch.ts) extends [Hand](hand.ts). Use `tap`, `longPress`, `swipe(selector, dx, dy)` and `turn()` for gestures. `write` taps the field and reports a 336 px keyboard until `keyboard(0)`. Use `visible` on content and `target` on the actual hit area, such as a label rather than the input inside it. They check the screen edges, keyboard and overlapping elements. `target` also checks 44 px on both axes; `action` adds a tap and verifies the result. Layout problems are reported together at the end. Set `ORBIT_APP_PICTURES` to keep screenshots.
+
+For a new recovery check, follow [the comment step](../modules/comment/touch.ts): record `performance.now()` after input, verify the words before calling `killAndReturn(typed, 300)`, then reopen the same item and check the words again.

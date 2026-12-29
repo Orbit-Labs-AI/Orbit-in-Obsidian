@@ -6,7 +6,7 @@ import { cellByColumn, columnOf } from "../../shared/markdown/table.ts"
 import { areSafeChanges, splitsCharacter } from "../../shared/markdown/text.ts"
 import type { Block, Change, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 import { dress, isUnit, undress, unitsOf } from "../../shared/markdown/units.ts"
-import { asCandidates, candidatesFor, clip, HERE, spotText, unitAt } from "./prove.ts"
+import { asCandidates, candidatesFor, clip, HERE, proveInSource, spotText, unitAt } from "./prove.ts"
 import type { Edit, Guard, Proven, Refused as Refusal, Where } from "./types.ts"
 
 export interface Plan { readonly changes: readonly Change[]; readonly moves: Edits; readonly after: MarkdownTree; readonly back: readonly Edit[]; readonly raw?: string }
@@ -25,7 +25,9 @@ interface Step {
 }
 type Landed = (change: Change) => Span
 
-const bare = (text: string) => text.replace(/\r\n?/g, "\n").replace(/^(?:[ \t]*\n)+/, "").replace(/\s+$/, "")
+export const unix = (text: string) => text.replace(/\r\n?/g, "\n")
+/** Without the blank lines around it. Everything else is written as it was given. */
+const bare = (text: string) => text.replace(/^(?:[ \t]*\n)+/, "").replace(/(?:\n[ \t]*)+$/, "")
 const pathOf = (tree: MarkdownTree, block: Block | null): string => { let path = ""; for (let at = block; at; at = tree.locate(at).parent) path += `${at.kind}/`; return path }
 const isRows = (text: string) => text.split("\n").every(line => /^[ \t]*\|.*\|[ \t]*$/.test(line))
 const readAlone = (alone: MarkdownTree, path: string) => (path.startsWith("row/") ? alone.text.split("\n").map(() => path) : unitsOf(alone).all.map(({ block }) => pathOf(alone, block) + path))
@@ -92,7 +94,8 @@ function insertion(tree: MarkdownTree, edit: number, spot: Spot | null, where: W
   const rows = first.kind === "row" && last.kind === "row" && isRows(text), tight = rows || (listed && first.kind === "item" && last.kind === "item"), path = rows ? pathOf(tree, first) : parentPath(tree, first)
   const under = last.kind === "row" && last.header ? tree.text.indexOf("\n", tree.locate(last).to + 1) : -1
   if (where !== "before") return put(last.kind !== "row" || !last.header ? tree.locate(last).to : under < 0 ? tree.text.length : under, tree.prefix(last), tight, path)
-  const { from } = tree.locate(first), prefix = tree.prefix(first), lead = loose ? `\n${prefix}` : ""
+  /** Properties count only on the first line, so nothing blank stays above the first block. */
+  const from = first === tree.roots[0] ? 0 : tree.locate(first).from, prefix = tree.prefix(first), lead = loose ? `\n${prefix}` : ""
   return { change: { from, to: from, insert: `${lead}${dress(text, prefix)}${tight ? "" : `\n${prefix.trimEnd()}`}\n${prefix}` }, start: from + lead.length, path }
 }
 
@@ -107,7 +110,8 @@ function fillings(tree: MarkdownTree, from: number, to: number): readonly [Spot,
   return runs.map(run => spotOf(run)) as unknown as [Spot, ...Spot[]]
 }
 
-function step(tree: MarkdownTree, resolve: (place: Place) => Proven, edit: Edit, index: number, loose: boolean): Step {
+function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit, index: number, loose: boolean): Step {
+  const edit = asked.do === "words" ? { ...asked, find: unix(asked.find), text: unix(asked.text) } : "text" in asked ? { ...asked, text: unix(asked.text) } : asked
   const target = (at: Place, exact: boolean) => (at.includes("/") ? targetOf(tree, resolve, at, index, exact) : null)
   const beside = (after: MarkdownTree, moves: Edits, at: { block: Block; where: Where } | null): { at: Place; where: Where } => {
     if (!at) return { at: HERE as string as Place, where: "end" }
@@ -189,7 +193,7 @@ function step(tree: MarkdownTree, resolve: (place: Place) => Proven, edit: Edit,
     const dest = target(edit.at, false)
     if (dest && dest.blocks.length === 1 && dest.blocks[0].kind === "cell") throw new Refused({ edit: index, why: "spills" })
     const text = bare(edit.text), { change, start, path } = insertion(tree, index, dest, edit.where, text, loose)
-    if (!text) throw new Refused({ edit: index, why: "broken" })
+    if (!text.trim()) throw new Refused({ edit: index, why: "broken" })
     return {
       changes: [change], named: [{ from: change.from, to: change.from }], inside: null, fresh: [{ of: change, alone: parse(text), path }],
       back: (after, _, landed) => { const { from, to } = landed(change); return fillings(after, from + start - change.from, to).map(spot => ({ do: "remove", at: placeOf(after, HERE, spot) })) },
@@ -203,8 +207,9 @@ function step(tree: MarkdownTree, resolve: (place: Place) => Proven, edit: Edit,
     const cell = spot.blocks[0], col = columnOf(tree, cell), loc = tree.locate(cell), row = loc.parent!
     if (!col || !row) throw new Refused({ edit: index, why: "spills" })
     const rowOwn = tree.locate(row).own, span = spot.words ?? { from: loc.from, to: loc.to }, source = tree.text.slice(span.from, span.to)
-    const text = edit.text.replace(/\r\n?/g, "\n").trim()
+    const text = spot.words ? edit.text : bare(edit.text).replace(/^[ \t]+|[ \t]+$/g, "")
     if (text.includes("\n")) throw new Refused({ edit: index, why: "spills" })
+    if (!spot.words && text !== text.trim()) throw new Refused({ edit: index, why: "broken" })
     const change = { ...span, insert: text }
     return {
       changes: [change], named: [rowOwn], inside: rowOwn,
@@ -223,9 +228,8 @@ function step(tree: MarkdownTree, resolve: (place: Place) => Proven, edit: Edit,
   const source = spot.words || spot.section || spot.blocks.length > 1 ? undress(tree.text.slice(span.from, span.to), prefix) : tree.source(spot.blocks[0])
   if (edit.do === "replace") {
     if (!edit.text.isWellFormed()) throw new Refused({ edit: index, why: "broken" })
-    const block = spot.blocks[0], number = block.kind === "item" && block.number !== null ? String(block.number) : null
-    const text = number === null ? bare(edit.text) : bare(edit.text).replace(/^\d+/, number)
-    if (!text) throw new Refused({ edit: index, why: "broken" })
+    const block = spot.blocks[0], text = spot.words ? edit.text : bare(edit.text)
+    if (!(spot.words ? text : text.trim())) throw new Refused({ edit: index, why: "broken" })
     const change = { ...span, insert: loose && !spot.words ? `\n${prefix}${dress(text, prefix)}\n${prefix.trimEnd()}` : dress(text, prefix) }, own = tree.locate(block).own
     return {
       changes: [change], named: [spot.words ? own : span], inside: spot.words ? own : null, fresh: spot.words ? [] : [{ of: change, alone: parse(text), path: block.kind === "row" && isRows(text) ? pathOf(tree, block) : parentPath(tree, block), ownIds: idsInSpan(tree, span) }],
@@ -321,6 +325,8 @@ interface VerifyExtra {
   readonly steps?: readonly Step[]
   readonly prepareRaw?: PrepareRaw
   readonly editOf?: readonly number[]
+  /** No region of anybody else may come into being. */
+  readonly isSealed?: boolean
 }
 
 /** One shared verification function for `patch` and `write` alike: nothing is mutated before every check passes. */
@@ -350,6 +356,7 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
   /** Every other module's region must still be recognised as the exact same region with its bytes and context. */
   for (const { guard, before } of guarded) {
     const nowRegions = [...guard.regions(after)]
+    if (extra.isSealed && nowRegions.length > before.length) return { refused: [{ edit: 0, why: "managed", use: guard.use }] }
     for (const { span, text, path } of before) {
       const mapped = span.from === span.to ? { from: moves.mapPos(span.from, 1), to: moves.mapPos(span.to, 1) } : { from: moves.mapPos(span.from, 1), to: moves.mapPos(span.to, -1) }
       const kept = nowRegions.find(r => r.from === mapped.from && r.to === mapped.to)
@@ -393,9 +400,10 @@ function touchedSpans(tree: MarkdownTree, changes: readonly Change[]): Span[] {
         const { own } = tree.locate(block)
         if (own.from < to && own.to > from) spans.push(own)
       }
-    } else if (!insert.includes("\n")) {
-      const unit = unitAt(tree, from > 0 ? from - 1 : from) ?? unitAt(tree, from)
-      if (unit) { const { own } = tree.locate(unit); if (from >= own.from && from <= own.to) spans.push(own) }
+    } else {
+      const unit = unitAt(tree, from > 0 ? from - 1 : from) ?? unitAt(tree, from), own = unit && tree.locate(unit).own
+      /** Whole lines at the edge of a block are a block of their own. */
+      if (own && (insert.includes("\n") ? from > own.from && from < own.to : from >= own.from && from <= own.to)) spans.push(own)
     }
   }
   return spans
@@ -419,4 +427,21 @@ export function plan(tree: MarkdownTree, edits: readonly Edit[], resolve: (place
 
 /** Module raw writes pass through the exact same pre-commit verification as `patch`. */
 export const checked = (tree: MarkdownTree, changes: readonly Change[], guards: readonly Guard[], prepareRaw?: PrepareRaw): Plan | { readonly refused: readonly [Refusal, ...Refusal[]] } =>
-  verify(tree, changes, guards, prepareRaw ? { prepareRaw } : {})
+  verify(tree, changes, guards, { isSealed: true, ...(prepareRaw && { prepareRaw }) })
+
+const inWords = (tree: MarkdownTree) => unitsOf(tree).all.map(({ block }) => `${pathOf(tree, block)} ${tree.source(block)}`)
+/**
+ * What the changes do outside the regions of `own`, as edits that `plan` takes to the same blocks. null: they can't be said so.
+ * Inside is only what lies in one of these regions before and after. No edit may span a region of `others`.
+ */
+export function editsOutside(tree: MarkdownTree, changes: readonly Change[], own: readonly Guard[], others: readonly Guard[] = []): readonly Edit[] | null {
+  const spans = own.flatMap(({ regions }) => [...regions(tree)]), regionOf = ({ from, to }: Change) => spans.find(span => span.from <= from && to <= span.to && (to > from || (span.from < from && from < span.to)))
+  const inner = changes.filter(change => regionOf(change)), moves = Edits.of(inner), kept = inner.length ? reparse(tree, inner) : tree, now = own.flatMap(({ regions }) => [...regions(kept)])
+  const isInside = inner.every(change => { const span = regionOf(change)!, from = moves.mapPos(span.from, -1), to = moves.mapPos(span.to, 1); return from === to || now.some(region => region.from === from && region.to === to) })
+  const outer = isInside ? changes.filter(change => !regionOf(change)) : changes
+  if (!outer.length) return []
+  const wanted = reparse(tree, outer)
+  if (wanted.text === tree.text) return []
+  const edits = wayBack(wanted, tree), said = edits.length ? plan(tree, edits, place => proveInSource(tree, place), others) : null
+  return said && !("refused" in said) && inWords(said.after).join("\0") === inWords(wanted).join("\0") ? edits : null
+}
