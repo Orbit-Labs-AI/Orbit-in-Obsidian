@@ -25,6 +25,9 @@ const L = zh
       advanced: "高级",
       statusWaitingOne: "iPad 是你的吗？",
       elsewhereUnknown: "状态未知",
+      oldRecords: "早先 Personal 版的记录",
+      wrote: "是我写的",
+      takeBack: "收回",
     }
   : {
       notYet: "Orbit on another device can’t be connected yet.",
@@ -42,6 +45,9 @@ const L = zh
       advanced: "Advanced",
       statusWaitingOne: "Is iPad yours?",
       elsewhereUnknown: "State unknown",
+      oldRecords: "Records from the earlier Personal version",
+      wrote: "I wrote that",
+      takeBack: "Take it back",
     };
 
 async function peerLogs(name: string, form: "tablet" | "phone"): Promise<readonly (readonly [string, string])[]> {
@@ -390,6 +396,30 @@ const steps: [string, () => Promise<void>][] = [
         L.agentLater,
         L.removed,
       );
+    },
+  ],
+  [
+    "old records are asked about only when somebody comes from one, and the answer can be taken back",
+    async () => {
+      assert.equal((await pageText()).includes(L.advanced), false);
+      await hand.run(async () => {
+        const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+        app.workspace.activeLeaf.detach();
+        await orbit.me.call(orbit.named("identity.open"), { source: "old:personal:me" });
+      });
+      await pageHas("Advanced appears", L.advanced);
+      await hand.run(title => {
+        [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(one => one.innerText.includes(title))!.scrollIntoView({ block: "center" });
+      }, L.advanced);
+      await hand.press("open Advanced", L.advanced);
+      await pageHas("the old records stand there", L.oldRecords);
+      for (const [now, then] of [[L.wrote, L.takeBack], [L.takeBack, L.wrote]] as const) {
+        await clickRowAction(L.oldRecords, now);
+        await pageHas(`"${now}" turns into "${then}"`, then);
+        assert.equal((await pageText()).includes(now), false);
+      }
+      assert.doesNotMatch(await pageText(), FORBIDDEN_SOLO);
+      await hand.picture("old-records-light-1100");
     },
   ],
 ];
