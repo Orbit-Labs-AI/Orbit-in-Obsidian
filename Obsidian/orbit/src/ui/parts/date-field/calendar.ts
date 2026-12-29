@@ -1,42 +1,22 @@
 import { addDays, addMonths, daysBetween, isDay, localDay, weekday, type Day } from "../../../shared/day.ts";
-import { CN_HOLIDAY_TABLES, CN_WORK_CALENDAR, daysInMonth, describeRecurrence, formatDayParts, parseDayParts, type RecurrenceRule } from "../../../shared/days/index.ts";
+import { CN_HOLIDAY_TABLES, CN_WORK_CALENDAR, describeRecurrence, parseDayParts, type RecurrenceRule } from "../../../shared/days/index.ts";
 import type { Language, Words } from "../../words.ts";
 
-export { addDays, addMonths, CN_WORK_CALENDAR, daysBetween, daysInMonth, isDay, type Day };
-export type DayMarkKind = "holiday" | "workday";
-export type DayMark = { readonly kind: DayMarkKind; readonly name?: Words | undefined };
+export { CN_WORK_CALENDAR };
+export type DayMark = { readonly kind: "holiday" | "workday"; readonly name?: Words | undefined };
 export type DateCue = { readonly day: Day; readonly label: Words; readonly kind?: "prerequisite" | "parent" | undefined };
 
 export type RepeatSpec =
   | { readonly kind: "daily" | "weekdays" | "weekly" | "biweekly" | "monthly" }
   | { readonly kind: "every"; readonly n: number; readonly unit: "days" | "weeks" | "months" };
 
-export const MIN_DAY: Day = "2000-01-01";
-export const MAX_DAY: Day = "2100-12-31";
-
-export function pad2(n: number): string {
-  return n < 10 ? `0${n}` : String(n);
-}
-
-export function formatIso(year: number, month: number, day: number): Day {
-  return formatDayParts(year, month, day);
-}
-
-export function parseIsoParts(value: string): { readonly year: number; readonly month: number; readonly day: number } | null {
-  return isDay(value) ? parseDayParts(value) : null;
-}
-
 export function inRange(day: Day): boolean {
-  return day >= MIN_DAY && day <= MAX_DAY;
-}
-
-export function todayDay(nowMs: number = Date.now()): Day {
-  return localDay(nowMs);
+  return day >= "2000-01-01" && day <= "2100-12-31";
 }
 
 export function monthStart(day: Day, offsetMonths = 0): Day {
-  const p = parseDayParts(day);
-  return addMonths(formatDayParts(p.year, p.month, 1), offsetMonths);
+  const first = day.slice(0, 8) + "01";
+  return offsetMonths ? addMonths(first, offsetMonths) : first;
 }
 
 export function mondayIndex(day: Day): number {
@@ -68,16 +48,13 @@ function weekdayIndex(word: string): number {
 }
 
 function exactDay(year: number, month: number, day: number): Day | null {
-  try {
-    return formatDayParts(year, month, day);
-  } catch {
-    return null;
-  }
+  const iso = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  return isDay(iso) ? iso : null;
 }
 
-export type ParsedDate = { readonly value: Day; readonly complete: boolean } | { readonly error: "range" | "unrecognized" };
+type ParsedDate = { readonly value: Day; readonly complete: boolean } | { readonly error: "range" | "unrecognized" };
 
-export function parseNaturalDate(input: string, base: Day = todayDay()): ParsedDate | null {
+export function parseNaturalDate(input: string, base: Day = localDay(Date.now())): ParsedDate | null {
   const text = String(input ?? "").normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
   if (!text) return null;
   const done = (d: Day | null, complete = false): ParsedDate =>
@@ -127,8 +104,7 @@ export function parseNaturalDate(input: string, base: Day = todayDay()): ParsedD
   }
   if (/^下个?月$|^next month$/.test(text)) return done(addMonths(base, 1));
   if ((m = /^(本|这个?|下个?)?月(?:底|末)$/.exec(text) || /^end of (?:the |this |(next) )?month$/.exec(text))) {
-    const mo = parseDayParts(monthStart(base, /^下|^next/.test(m[1] ?? "") ? 1 : 0));
-    return done(formatDayParts(mo.year, mo.month, daysInMonth(mo.year, mo.month)));
+    return done(addDays(monthStart(base, /^下|^next/.test(m[1] ?? "") ? 2 : 1), -1));
   }
   return { error: "unrecognized" };
 }
@@ -138,9 +114,9 @@ const EN_WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const EN_MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-export function formatDay(day: Day, lang: Language, { relative = true, base = todayDay() } = {}): string {
-  const p = parseIsoParts(day);
-  if (!p) return day;
+export function formatDay(day: Day, lang: Language, { relative = true, base = localDay(Date.now()) } = {}): string {
+  if (!isDay(day)) return day;
+  const p = parseDayParts(day);
   const diff = daysBetween(base, day);
   if (relative && Math.abs(diff) <= 1) {
     const labels: readonly Words[] = [["昨天", "Yesterday"], ["今天", "Today"], ["明天", "Tomorrow"]];
@@ -153,8 +129,8 @@ export function formatDay(day: Day, lang: Language, { relative = true, base = to
 }
 
 export function formatSpokenDay(day: Day, lang: Language): string {
-  const p = parseIsoParts(day);
-  if (!p) return day;
+  if (!isDay(day)) return day;
+  const p = parseDayParts(day);
   const wd = mondayIndex(day);
   return lang === "zh"
     ? `${p.year}年${p.month}月${p.day}日 ${ZH_WEEKDAYS[wd]}`

@@ -14,7 +14,7 @@
 {"old":"discuss/message.notice-form","to":"message.write"}
 {"old":"discuss/message.notice-links","to":"message.with-context"}
 {"old":"discuss/message.pending","to":"message.outcome"}
-{"old":"discuss/message.retention","to":"message.shown-until"}
+{"old":"discuss/message.retention","to":"message.shown-until","why":"The old sender cleanup 30 days after expiry could break links. Expiry now controls display only; retained history remains subject to access checks."}
 {"old":"discuss/message.system","why":"Each module now says its own matter in the inbox, and system.release-announcements verifies releases; a notice that calls itself Orbit’s proves nothing."}
 {"old":"discuss/message.withdraw-record","to":"message.withdraw"}
 {"old":"identity/identity.agent-address","to":"message.recipients"}

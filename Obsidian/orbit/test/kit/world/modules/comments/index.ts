@@ -8,16 +8,17 @@ export default implement(commentPart, context => {
   context.give(sections, { title: "Open", place: 2, count: () => open });
   return {
     operations: {
-      postComment: { do(tx, values) {
-        if (values.answers) tx.need(comments, values.answers);
-        return { id: tx.create(comments, values) };
+      postComment: { do(tx, { private: mine, ...values }) {
+        const parent = values.answers ? tx.need(comments, values.answers) : undefined;
+        return { id: tx.create(comments, values, { private: mine ?? parent?.$.private ?? false }) };
       } },
       solveComment: { do: (tx, { id, solved }) => tx.change(comments, id, { solved }) },
       reactToComment: { do(tx, { id, mood }) {
         tx.change(comments, id, { mood: { [tx.by.person]: mood ?? null } });
       } },
       commentToTask: { do(tx, { id }) {
-        const { id: task } = tx.do(createTask, { title: tx.need(comments, id).text.slice(0, 300) });
+        const comment = tx.need(comments, id);
+        const { id: task } = tx.do(createTask, { title: comment.text.slice(0, 300), private: comment.$.private });
         tx.change(comments, id, { task });
         return { task };
       } },

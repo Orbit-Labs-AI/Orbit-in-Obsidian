@@ -24,7 +24,7 @@ import {
   type CoreOptions,
 } from "./core.ts";
 import { picked, picksOf, repicked } from "./picks.ts";
-import { choose, openedAll } from "./triggers.ts";
+import { choose, collectTriggerFound, openedAll, readTriggerPrefix } from "./triggers.ts";
 import type { Asking, Trigger } from "./types.ts";
 
 const INLINE: readonly [RegExp, string][] = [
@@ -179,8 +179,7 @@ export function plainCore(
 
   const contributed = async (context: CompletionContext): Promise<CompletionResult | null> => {
     if (signal.aborted) return null;
-    const at = context.state.doc.lineAt(context.pos);
-    const before = at.text.slice(0, context.pos - at.from);
+    const before = readTriggerPrefix(context.state.doc, context.pos);
     const candidates = openedAll(
       [...triggers].filter(({ id }) => id !== "editor.text"),
       before,
@@ -189,7 +188,7 @@ export function plainCore(
     const activePicks = picksOf(context.state);
     for (const found of candidates) {
       if (signal.aborted) return null;
-      const start = at.from + found.from;
+      const start = context.pos - (found.query.length + found.trigger.opens.length);
       if (activePicks.some(pick => pick.from === start)) continue;
       const abort = new AbortController();
       const cancel = (): void => abort.abort();
@@ -205,7 +204,7 @@ export function plainCore(
       };
       let items: readonly unknown[];
       try {
-        items = await found.trigger.find(asking);
+        items = await collectTriggerFound(found.trigger.find(asking), abort.signal);
       } finally {
         stopAbort();
       }
