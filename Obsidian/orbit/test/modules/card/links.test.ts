@@ -179,12 +179,20 @@ test("literal regions come from the shared Markdown parser: frontmatter, nested 
     "hello %%",
     "https://x.com/a/status/13",
     "world %%",
+    "<pre>",
+    "https://x.com/a/status/15",
+    "</pre>",
+    "",
+    "<code>",
+    "https://x.com/a/status/16",
+    "</code>",
+    "",
     '[Guide](https://example.com/guide "card")',
     "https://x.com/a/status/14",
   ].join("\n");
   const found = findCardLinks(fullDoc);
   assert.deepEqual(found.map(f => f.link.url), ["https://example.com/guide", "https://x.com/a/status/14"]);
-  assert.deepEqual(found.map(f => f.line), [12, 13]);
+  assert.deepEqual(found.map(f => f.line), [20, 21]);
 });
 
 test("pasted URLs format as a card on an empty line or a short link inline with zero network calls", { tags: ["card.paste"] }, () => {

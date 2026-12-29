@@ -7,13 +7,10 @@ import {
   fetchWeb,
   fetchX,
   ghLocalLookup,
-  mediaLayout,
   parseWebHead,
   prunePost,
   resolveCard,
   syndicationToken,
-  visibleSegments,
-  withoutPictures,
   X_FETCH_BUDGET_MS,
 } from "../../../src/modules/card/sources.ts";
 import type { GitHubCardData, GitHubSource, WebCardData, XCardData, XSegment } from "../../../src/contracts/card.ts";
@@ -50,11 +47,8 @@ test("X post normalization keeps emoji, entities, replies, polls, quotes, videos
   assert.equal(plain(reply.segments), "Thanks, both!");
 
   const linkCard = prunePost(fixtures.linkCard);
-  assert.equal(plain(visibleSegments(linkCard.segments, { card: true })), "Release notes are out");
-  assert.equal(
-    plain(visibleSegments(linkCard.segments, { card: false })),
-    "Release notes are out [example.com/blog/release](https://example.com/blog/release)",
-  );
+  assert.equal(plain(linkCard.segments), "Release notes are out [example.com/blog/release](https://example.com/blog/release)");
+  assert.equal(linkCard.segments.at(-1)?.shownAs, "card");
   assert.equal(linkCard.card?.kind, "large");
 
   const poll = prunePost(fixtures.poll);
@@ -82,25 +76,20 @@ test("X post normalization keeps emoji, entities, replies, polls, quotes, videos
   assert.ok(wrappedQuote.quote && !("unavailable" in wrappedQuote.quote) && wrappedQuote.quote.user.handle === "quoted");
 
   const quoteLink = prunePost(fixtures.quoteLink);
-  assert.equal(plain(visibleSegments(quoteLink.segments, { quote: true })), "Worth a read");
-  assert.equal(plain(visibleSegments(quoteLink.segments, { quote: false })), "Worth a read [x.com/quoted/status/1006](https://x.com/quoted/status/1006)");
+  assert.equal(plain(quoteLink.segments), "Worth a read [x.com/quoted/status/1006](https://x.com/quoted/status/1006)");
+  assert.equal(quoteLink.segments.at(-1)?.shownAs, "quote");
 
   const mediaPost = prunePost(fixtures.media);
   assert.equal(mediaPost.media.length, 2);
   assert.equal(mediaPost.media[0]?.video, "https://video.twimg.com/vid/720x1280/v.mp4");
   assert.deepEqual([mediaPost.media[0]?.w, mediaPost.media[0]?.h], [9, 16]);
   assert.equal(mediaPost.media[1]?.kind, "gif");
-  const layout = mediaLayout(mediaPost.media);
-  assert.ok(layout && layout.rows.length > 0 && layout.aspect > 0);
 
   assert.equal(prunePost(fixtures.note).note, true);
 
   const artPost = prunePost(fixtures.article);
-  assert.equal(plain(visibleSegments(artPost.segments, { article: true })), "Our long read");
-  assert.equal(
-    plain(visibleSegments(artPost.segments, { article: false })),
-    "Our long read [x.com/i/article/2100…](http://x.com/i/article/2100217797129240576)",
-  );
+  assert.equal(plain(artPost.segments), "Our long read [x.com/i/article/2100…](http://x.com/i/article/2100217797129240576)");
+  assert.equal(artPost.segments.at(-1)?.shownAs, "article");
   assert.deepEqual(artPost.article, {
     id: "2100217797129240576",
     title: "Introducing the Sample Institute",
@@ -150,12 +139,6 @@ test("X post normalization keeps emoji, entities, replies, polls, quotes, videos
   assert.equal(/[\u202a-\u202e\u2066-\u2069]/.test(hostile.article?.title ?? ""), false);
   assert.equal(/[\u202a-\u202e\u2066-\u2069]/.test(hostile.communityNote?.title ?? ""), false);
 
-  const offlinePost = withoutPictures(post);
-  assert.equal(offlinePost.user.avatar, "");
-  assert.equal(offlinePost.media.length, 0);
-  assert.equal(offlinePost.mediaOnX, true);
-  assert.equal(offlinePost.picture, "");
-  assert.equal(offlinePost.icon, "");
 });
 
 test("X fetch maps syndication answers, falls back to oEmbed without DOMParser, and shares one 15 s budget", { tags: ["card.x-fetch"] }, async t => {

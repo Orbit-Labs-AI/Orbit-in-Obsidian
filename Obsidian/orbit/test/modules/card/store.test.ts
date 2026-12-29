@@ -107,7 +107,7 @@ test("backwards wall-clock shifts neither block retries nor hide stale cached ca
   assert.equal(store.peek(post("1")), null);
 
   await store.load(post("21"));
-  const reloaded = new CardStore({ net: fake.service, clock, persist: () => {}, saved: store.toJSON() });
+  const reloaded = new CardStore({ net: fake.service, clock, persist: () => {}, saved: JSON.parse(store.serialize()) });
   t.after(() => reloaded.dispose());
   const freshPeek = reloaded.peek(post("21"));
   assert.equal(freshPeek?.state, "ok");
@@ -169,7 +169,7 @@ test("private GitHub repos are never cached or serialized, and cache size/char l
   assert.deepEqual(Object.keys(serialized.entries), ["web:https://example.com/4", "web:https://example.com/3"]);
 
   mru.limit = 0;
-  assert.deepEqual(Object.keys(mru.toJSON().entries), []);
+  assert.deepEqual(Object.keys(JSON.parse(mru.serialize()).entries), []);
   mru.trim();
   assert.equal(mru.entries.size, 5, "memory keeps working set even when persisted limit is 0");
 

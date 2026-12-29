@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  cacheLimit,
   cardCache,
   cardDiagnostics,
   cardModule,
@@ -135,4 +136,53 @@ test("card kernel module checks links, loads and persists public cards, respects
   assert.equal(cleared.out.removed, 1);
   assert.equal([...orbit.me.all(cardCache)].length, 0);
   assert.ok(diags.length >= 2);
+});
+
+test("device cache survives Device close and reopen and enforces cacheLimit eviction", { tags: ["card.cache", "card.offline"] }, async t => {
+  const life = new AbortController();
+  t.after(() => life.abort());
+  const fake = createFakeNet({
+    signal: life.signal,
+    streams: true,
+    handler: async req => ({
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" },
+      body: enc(`<head><title>Page ${new URL(req.url).pathname}</title></head><body>ok</body>`),
+    }),
+  });
+
+  const world = new World();
+  const device = new Device(world, [cardDef], "ada");
+  const open = () => world.finish(Orbit.open(device.host(), [cardDef], {
+    workspace: { kind: "solo", name: "" },
+    person: "ada",
+    services: [offer(netService, fake.service)],
+  }));
+
+  const orbit1 = await open();
+  await world.finish(orbit1.caughtUp());
+  await world.finish(orbit1.me.call(updateSettings, { for: "device", set: { [cacheLimit.id]: 2 } }));
+
+  for (const n of [1, 2, 3]) {
+    await world.finish(world.pause(1_000));
+    const res = await world.finish(orbit1.me.call(getCard, { url: `https://example.com/p${n}`, titled: true }));
+    assert.equal(res.out.state, "ok");
+  }
+  assert.equal(fake.requests.length, 3);
+  const keptBefore = [...orbit1.me.all(cardCache)].map(r => r.refId).sort();
+  assert.deepEqual(keptBefore, ["web:https://example.com/p2", "web:https://example.com/p3"]);
+  await world.finish(orbit1.close());
+
+  const orbit2 = await open();
+  await world.finish(orbit2.caughtUp());
+  t.after(async () => { await world.finish(orbit2.close()); });
+  await world.finish(orbit2.me.call(updateSettings, { for: "device", set: { [fetchOnline.id]: false } }));
+
+  const p2 = await world.finish(orbit2.me.call(getCard, { url: "https://example.com/p2", titled: true }));
+  const p3 = await world.finish(orbit2.me.call(getCard, { url: "https://example.com/p3", titled: true }));
+  const p1 = await world.finish(orbit2.me.call(getCard, { url: "https://example.com/p1", titled: true }));
+  assert.equal(p2.out.state, "ok");
+  assert.equal(p3.out.state, "ok");
+  assert.equal(p1.out.state, "offline", "oldest evicted entry is gone after reopen");
+  assert.equal(fake.requests.length, 3, "reopened cached entries serve offline without network calls");
 });

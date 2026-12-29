@@ -1,6 +1,6 @@
 import {
   collection, contract, flag, json, key, list, maybe, one, operation, orNull, point, setting, shape, text, whole, writes,
-  type Json, type Key,
+  type Json,
 } from "../kernel/index.ts";
 import { net } from "./services.ts";
 
@@ -8,7 +8,6 @@ export type CardProviderId = "x" | "github" | "web";
 export type CardState = "ok" | "gone" | "refused" | "connect" | "offline" | "error";
 export type RefusalReason = "blocked-url" | "blocked-address" | "blocked-redirect";
 export type GitHubItemKind = "repo" | "issue" | "pr" | "commit";
-export type CardCacheKey = Key<"card">;
 
 export interface CardFacts {
   readonly kind: CardProviderId; readonly url: string; readonly site: string; readonly title: string;
@@ -23,7 +22,6 @@ export type XCardEmbed =
   | { readonly kind: "small" | "large"; readonly player: boolean; readonly href: string; readonly image: string; readonly w: number; readonly h: number; readonly domain: string; readonly title: string; readonly description: string };
 export interface XArticle { readonly id: string; readonly title: string; readonly text: string; readonly image: string; readonly w: number; readonly h: number }
 export interface XCommunityNote { readonly title: string; readonly href: string | null; readonly segments: readonly XSegment[] }
-
 export interface XCardData extends CardFacts {
   readonly kind: "x"; readonly v: 2; readonly id: string; readonly lang: string; readonly created: string;
   readonly user: XUser; readonly replyTo: readonly string[]; readonly segments: readonly XSegment[];
@@ -48,13 +46,12 @@ export interface GitHubLookupHit {
   readonly kind?: string; readonly repo?: string; readonly title?: string; readonly text?: string; readonly description?: string;
   readonly state?: string; readonly merged?: boolean; readonly draft?: boolean; readonly number?: number; readonly sha?: string;
   readonly author?: string; readonly updated?: string; readonly updatedAt?: string; readonly stars?: number; readonly language?: string;
-  readonly fetchedAt?: number; readonly checkedAt?: number; readonly stale?: boolean;
+  readonly fetchedAt?: number; readonly checkedAt?: number; readonly stale?: boolean; readonly status?: number;
 }
-export interface GitHubFetchAnswer extends GitHubLookupHit { readonly status?: number }
 export interface GitHubSource {
   connected(): boolean;
   lookup(url: string): GitHubLookupHit | null;
-  fetchCard(url: string, options?: { readonly force?: boolean; readonly status?: boolean }): Promise<GitHubFetchAnswer | null>;
+  fetchCard(url: string, options?: { readonly force?: boolean; readonly status?: boolean }): Promise<GitHubLookupHit | null>;
 }
 
 const MAX_TIME = 10_000_000_000_000;
@@ -71,12 +68,6 @@ export const cardCache = collection({
   replaces: ["personal/orbit-tweet-card/record/<config>/plugins/orbit-tweet-card/cache.json", "team/orbit-tweet-card/record/<config>/plugins/orbit-tweet-card/cache.json"],
 });
 
-export const cardHeights = collection({
-  id: "card.heights", feature: "card.show", name: { zh: "链接卡片高度", en: "Link card heights" },
-  place: "device", most: 500, key: { card: key("card") },
-  fields: { refId: text(600), height: whole(1, 20_000), used: whole(0, MAX_TIME) },
-});
-
 export const cacheLimit = setting({
   id: "card.cache-limit", feature: "card.cache", type: { ...whole(0, 1_000), step: 50, unit: { zh: "张", en: "cards" } },
   normal: 300, for: "device", level: "advanced", at: "writing/card-load", order: 40,
@@ -89,7 +80,6 @@ export const cacheLimit = setting({
     some: { zh: "这台设备最多保存 {<n> 张链接卡片}，断网时也能看。", en: "This device keeps up to {<n> link cards} for reading offline." },
   },
 });
-
 export const fetchOnline = setting({
   id: "card.fetch-online", feature: "card.offline", type: flag(), normal: true, for: "device", level: "main", at: "writing/everyday", order: 30,
   name: { zh: "联网加载链接卡片", en: "Fetch link cards online" },
@@ -101,7 +91,6 @@ export const fetchOnline = setting({
     off: { zh: "这台设备{不联网}，只显示已经保存的链接卡片。", en: "This device {stays offline} and shows only the link cards it has kept." },
   },
 });
-
 export const namedLinks = setting({
   id: "card.named-links", feature: "card.link-rule", type: flag(), normal: false, for: "person", level: "advanced", at: "writing/card-load", order: 10,
   name: { zh: "带标题链接也转卡片", en: "Turn named links into cards" },
@@ -113,7 +102,6 @@ export const namedLinks = setting({
     off: { zh: "单独成行、带标题的链接{保持为文字链接}。", en: "A named link on a line of its own {stays a text link}." },
   },
 });
-
 export const refreshHours = setting({
   id: "card.refresh-hours", feature: "card.refresh", type: { ...whole(1, 168), step: 1, unit: { zh: "小时", en: "hours" } },
   normal: 12, for: "device", level: "advanced", at: "writing/card-load", order: 30,
@@ -123,7 +111,6 @@ export const refreshHours = setting({
   replaces: [{ key: "team/orbit-tweet-card/setting/refreshHours", read: clampOld(1, 168) }],
   says: { some: { zh: "这台设备上的链接卡片每 {<n> 小时}更新一次。", en: "On this device, link cards are renewed every {<n|hour|hours>}." } },
 });
-
 export const showInArchive = setting({
   id: "card.show-in-archive", feature: "card.skip-archive", type: flag(), normal: false, for: "team", level: "advanced", at: "writing/card-load", order: 20,
   name: { zh: "归档笔记中也显示卡片", en: "Show cards in archived notes" },
@@ -154,7 +141,6 @@ export const checkLinks = operation({
   }),
   example: { input: { text: "https://x.com/sample/status/1001" } },
 });
-
 export const deleteCache = operation({
   id: "card.delete-cache", feature: "card.cache", does: "write", silent: true, agent: "may",
   name: { zh: "清除链接卡片缓存", en: "Clear link card cache" },
@@ -164,7 +150,6 @@ export const deleteCache = operation({
   writes: [writes(cardCache, { delete: true })],
   example: { input: {} },
 });
-
 export const getCard = operation({
   id: "card.get", feature: "card.load-policy", does: "reach", agent: "may", uses: [net],
   name: { zh: "获取链接卡片", en: "Load link card" },
@@ -174,7 +159,6 @@ export const getCard = operation({
   says: ({ url }, language) => language === "zh" ? `加载链接卡片：${url}` : `Load link card: ${url}`,
   example: { input: { url: "https://example.com/guide", titled: true } },
 });
-
 export const setCache = operation({
   id: "card.set-cache", feature: "card.cache", does: "write", silent: true, agent: "may",
   name: { zh: "保存链接卡片缓存", en: "Save link card cache entry" },
@@ -183,7 +167,6 @@ export const setCache = operation({
   output: shape({}),
   writes: [writes(cardCache, { create: true, fields: ["refId", "kind", "data", "fetched", "used", "publicOnly", "partial", "etag"] })],
 });
-
 export const statusCard = operation({
   id: "card.status", feature: "card.cache", does: "read", agent: "may",
   name: { zh: "链接卡片缓存状态", en: "Link card cache status" },
@@ -196,7 +179,7 @@ export const statusCard = operation({
 export const cardModule = contract({
   id: "card", name: { zh: "链接卡片", en: "Link cards" },
   what: { zh: "把 X、GitHub 与网页链接解析并缓存为结构化卡片。", en: "Recognizes, fetches and caches X, GitHub and web page links as structured cards." },
-  collections: [cardCache, cardHeights],
+  collections: [cardCache],
   operations: { checkLinks, deleteCache, getCard, setCache, statusCard },
   settings: [cacheLimit, fetchOnline, namedLinks, refreshHours, showInArchive],
   points: [cardDiagnostics, githubSources],
