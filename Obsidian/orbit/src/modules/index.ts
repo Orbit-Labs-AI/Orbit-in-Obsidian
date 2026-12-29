@@ -16,6 +16,7 @@ import { docmodelModule } from "../contracts/docmodel.ts";
 import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
+import { forgeModule } from "../contracts/forge.ts";
 import { graphModule } from "../contracts/graph.ts";
 import { guardModule } from "../contracts/guard.ts";
 import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
@@ -27,6 +28,7 @@ import { logsModule } from "../contracts/logs.ts";
 import { mentionModule } from "../contracts/mention.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
+import { notifyModule } from "../contracts/notify.ts";
 import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
 import { storeModule } from "../contracts/store.ts";
@@ -62,11 +64,13 @@ export const modules: readonly Module[] = [
   { of: documentModule, load: () => import("./document/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },
+  { of: forgeModule, load: () => import("./forge/index.ts") },
   { of: graphModule, load: () => import("./graph/index.ts") },
   { of: guardModule, load: () => import("./guard/index.ts") },
   { of: obsidianSyncModule, load: () => import("./obsidian-sync/index.ts") },
   { of: identityModule, load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
+  { of: notifyModule, load: () => import("./notify/index.ts") },
   { of: layoutModule, load: () => import("./layout/index.ts") },
   { of: lifecycleModule, load: () => import("./lifecycle/index.ts") },
   { of: logsModule, load: () => import("./logs/index.ts") },
