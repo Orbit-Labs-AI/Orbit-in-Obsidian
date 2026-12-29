@@ -84,7 +84,7 @@ const REFUSALS: Readonly<Record<ExportRefusalCode, { readonly zh: string; readon
   },
   cancelled: {
     zh: "导出已取消。",
-    en: "Export was cancelled.",
+    en: "Export was canceled.",
   },
 };
 

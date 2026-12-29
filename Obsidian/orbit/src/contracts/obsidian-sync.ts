@@ -18,7 +18,7 @@ export interface ObsidianSyncAdapter {
 
 export const obsidianSync = service<ObsidianSyncAdapter>("obsidianSync", {
   en: "Obsidian Sync observation is not available on this device.",
-  zh: "此设备当前无法读取 Obsidian Sync 状态。",
+  zh: "这台设备当前无法读取 Obsidian Sync 状态。",
 }, "named", ["inspect", "openSettings", "enableOtherTypes", "watch"]);
 
 export const enableObsidianSyncOtherTypes = operation({

@@ -71,7 +71,7 @@ export interface TransferHost {
 
 export const transferHost = service<TransferHost>("transfer.host", {
   en: "Legacy plugin management is not available on this device.",
-  zh: "此设备无法管理旧版插件。",
+  zh: "这台设备无法管理旧版插件。",
 });
 
 export const handback = operation({
@@ -131,7 +131,7 @@ export const oldVersion = service<OldVersion>("transfer.old-version", noOld, ["t
 export const oldDevice = service<OldDevice>("transfer.old-device", noOld, "named");
 /** A key that the old version keeps in the key store of the system, by its old name. Read once, after a press, for `forge` alone. */
 export const oldSecret = service<{ get(id: string): Promise<string | null> }>("transfer.old-secret", {
-  zh: "此设备上没有旧版保存的密钥。", en: "The old version keeps no key on this device.",
+  zh: "这台设备上没有旧版保存的密钥。", en: "The old version keeps no key on this device.",
 }, ["forge"]);
 
 // What comes over: the records that everybody shares

@@ -148,10 +148,10 @@ test("changed and unreadable usage messages give plain next steps in both langua
 
 test("whoever agreed before and is asked again reads what has changed since", { tags: ["model.disclosure"] }, () => {
   const had = terms(), given = [{ ...yes()[0]!, read: readOf(had) }], asks = (now: typeof had, before = given) => withheld(now, before)!.says.en;
-  match(asks(terms(priced({ output: 999 }))), /You agreed before, but since then the price is another one/);
-  match(asks(terms({ accounts: [{ ...work, revision: 2 }] })), /has another key/);
+  match(asks(terms(priced({ output: 999 }))), /You agreed before, but since then the price has changed/);
+  match(asks(terms({ accounts: [{ ...work, revision: 2 }] })), /uses a different key/);
   match(asks({ ...had, notice: "other", disclosure: { zh: "新", en: "New" } }), /the wording has changed/);
   match(asks({ ...had, notice: "other", destination: "https://example.org/v1" }), /text now goes to example\.org/);
-  match(asks({ ...had, notice: "other" }, [yes()[0]!] as never), /the address, the price, the key or the wording is another one/);
+  match(asks({ ...had, notice: "other" }, [yes()[0]!] as never), /the address, price, key, or wording has changed/);
   match(asks(had, [{ ...given[0]!, notice: "" }]), /You have to agree first/);
 });
