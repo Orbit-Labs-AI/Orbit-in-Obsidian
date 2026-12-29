@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { cannot } from "../../../src/contracts/agent.ts";
 import { viewAnswer } from "../../../src/contracts/answer.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { documentModule, ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
@@ -9,6 +10,7 @@ import { mentionModule, sendings, TRIGGER, type Choice } from "../../../src/cont
 import { offer, type Gesture, type Point } from "../../../src/kernel/index.ts";
 import type { Row } from "../../../src/modules/mention/list.ts";
 import { state } from "../../../src/ui/component.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { Desk, TEXT } from "../agent/desk.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
@@ -25,7 +27,7 @@ class Open extends Desk {
   refreshed = 0;
   pressed = 0;
   list!: TriggerCode<Row>;
-  constructor(text = around(ASK), kind: "solo" | "team" = "solo") {
+  constructor(text = around(ASK), kind: "solo" | "team" = "solo", host: Partial<Screens["host"]> = { language: state("en" as const) }) {
     const notes = new MemoryPages();
     notes.files.set(NOTE, text);
     super({ notes, more: [
@@ -36,7 +38,7 @@ class Open extends Desk {
     ] });
     this.notes = notes;
     const bench = this, { device } = this, setup = device.setup.bind(device), seat = {
-      host: { language: state("en" as const) }, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal),
+      host, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal),
       pressed: (event: Event): Gesture | undefined => { if (event.type !== "real") return undefined; bench.pressed++; return bench.orbit.press(); },
     } as unknown as Screens;
     device.setup = () => { const has = setup(); return { ...has, workspace: { kind, name: "" }, services: [...has.services ?? [], offer(screens, seat)] }; };
@@ -173,6 +175,21 @@ test("what the page does by itself is no click: nothing is asked, the reason sta
   assert.deepEqual([note.asked.length, note.waiting, note.panels.length, note.stored()], [0, ["a"], 1, 0]);
   await note.press(from);
   assert.deepEqual([note.asked.length, note.waiting, note.panels.length], [1, [], 1]);
+});
+
+test("a name that is refused at the press shows the very sentence of whoever refused, in both languages", { tags: ["mention.ask-here", "model.why-not"] }, async () => {
+  const { host, win, dispose } = domHost(), note = await new Open(undefined, undefined, host).open(), { from } = await note.pick(), { terms } = note.program, says = { zh: "这个密钥刚刚失效", en: "This key has just expired" };
+  let looks = 0;
+  note.program.terms = async (...of) => { if (++looks === 2) throw cannot("unavailable", says); return terms(...of); };
+  await note.press(from);
+  assert.deepEqual([looks, note.asked.length, note.waiting, note.stored()], [2, 0, ["a"], 0]);
+  const el = win.document.createElement("div"), end = note.panels[0]!.render(el as never, {} as never) as () => void;
+  assert.match(el.textContent!, /This key has just expired/);
+  (host.language as ReturnType<typeof state<string>>).value = "zh";
+  await new Promise(done => setImmediate(done));
+  assert.match(el.textContent!, /这个密钥刚刚失效/);
+  end();
+  dispose();
 });
 
 test("while another request runs the name is not asked, says so, and can be asked afterwards", { tags: ["mention.ask-here"] }, async () => {
