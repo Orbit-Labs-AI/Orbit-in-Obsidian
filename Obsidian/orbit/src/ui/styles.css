@@ -13,6 +13,7 @@
 @import "./parts/key-hint/key-hint.css";
 @import "./parts/unfolding-action/unfolding-action.css";
 @import "./parts/toolbar/toolbar.css";
+@import "./parts/places/places.css";
 @import "./parts/button/button.css";
 @import "./parts/action-row/action-row.css";
 @import "./parts/segmented/segmented.css";
@@ -47,7 +48,9 @@
 @import "./parts/loading-state/loading-state.css";
 @import "./parts/thread/thread.css";
 @import "./parts/interactive-block/interactive-block.css";
+@import "./shell/shell.css";
 @import "./note-layer/note-layer.css";
 @import "../modules/export/pdf/styles.css";
 @import "../modules/export/styles.css";
+@import "../modules/layout/styles.css";
 @import "../modules/review/styles.css";

@@ -56,9 +56,9 @@ export function patchBetween(from: BoardView, to: BoardView): { readonly set?: B
   return { ...Object.keys(set).length && { set }, ...clear.length && { clear }, ...drop.length && { drop } }
 }
 
-const MISSING: Readonly<Record<string, Name>> = { canvas: { zh: "画布布局", en: "canvas layout" }, graph: { zh: "关系图布局", en: "graph layout" }, swimlane: { zh: "泳道", en: "swimlanes" }, checkboxes: { zh: "笔记复选框", en: "note checkboxes" }, compact: { zh: "紧凑密度", en: "compact density" } }
-export const unsupportedIn = ({ layout, swimlane, checkboxes, density }: BoardView): readonly Name[] => [
-  ...layout && !(layout in layouts) ? [MISSING[layout] ?? { zh: `布局“${layout}”`, en: `“${layout}” layout` }] : [],
+const MISSING: Readonly<Record<string, Name>> = { canvas: { zh: "画布布局", en: "canvas layout" }, graph: { zh: "依赖图布局", en: "dependency graph layout" }, swimlane: { zh: "泳道", en: "swimlanes" }, checkboxes: { zh: "笔记复选框", en: "note checkboxes" }, compact: { zh: "紧凑密度", en: "compact density" } }
+export const unsupportedIn = ({ layout, swimlane, checkboxes, density }: BoardView, guests: readonly { readonly layout: string }[] = []): readonly Name[] => [
+  ...layout && !(layout in layouts) && !guests.some(one => one.layout === layout) ? [MISSING[layout] ?? { zh: `布局“${layout}”`, en: `“${layout}” layout` }] : [],
   ...swimlane ? [MISSING["swimlane"]!] : [], ...checkboxes && checkboxes !== "none" ? [MISSING["checkboxes"]!] : [], ...density === "compact" ? [MISSING["compact"]!] : [],
 ]
 

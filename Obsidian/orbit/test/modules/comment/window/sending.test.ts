@@ -51,11 +51,11 @@ test("a comment that stands already under the key of a sending is never taken fo
   deepStrictEqual(await world.finish(send("50 crowns", sending("k2"))), { done: true, made: commentOf("k2") });
 });
 
-for (const kept of ["private", "unknown"] as const) test(`while the note is ${kept}, writing and answering say why and write nothing, and the same sending goes out once it is shared`, async () => {
+test("an unclassified note keeps the failed sending, which goes out once the note is shared", async () => {
   const { world, device } = await opened(9), { me } = device.orbit, begun: ThreadKey[] = [];
   await world.finish(startOn(me, HARBOUR, thread => begun.push(thread)).send("How much?", sending("k1")));
   const start = startOn(me, HARBOUR, thread => begun.push(thread)), reply = replyIn(me, begun[0]!), said = () => [...me.all(comments)].map(row => row.said.text).sort();
-  privacy = kept;
+  privacy = "unknown";
   for (const { send } of [start, reply]) deepStrictEqual(await world.finish(send("40 crowns", sending("k2"))), { failed: me.say(commentRefusals.private) });
   deepStrictEqual([begun.length, said()], [1, ["How much?"]]);
   privacy = "shared";

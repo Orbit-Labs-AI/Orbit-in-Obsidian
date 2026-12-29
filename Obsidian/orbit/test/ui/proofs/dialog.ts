@@ -306,46 +306,35 @@ export const dialog: readonly Proof[] = [
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
     }
   } })),
-  { name: "a long thread inside a mounted root scrolls its own stream while keeping actions and composer in view at each size", async run({ screen }) {
+  { name: "a long thread inside a mounted root shares the dialog scroll and keeps Reply in reach at each size", async run({ screen }) {
     const check = async (label: string) => {
-      const state = await screen.run(() => {
-        const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
-        const body = dialog.querySelector<HTMLElement>(".orbit-dialog-body")!;
-        const inside = dialog.querySelector<HTMLElement>(".orbit-dialog-inside")!;
-        const actions = dialog.querySelector<HTMLElement>(".orbit-action-row")!;
-        const stream = dialog.querySelector<HTMLElement>(".orbit-thread-stream")!;
-        const foot = dialog.querySelector<HTMLElement>(".orbit-thread-foot")!;
-        const dr = dialog.getBoundingClientRect(), ar = actions.getBoundingClientRect(), fr = foot.getBoundingClientRect();
-        return {
-          streamScrollable: stream.scrollHeight > stream.clientHeight + 20,
-          bodyScrollable: body.scrollHeight > body.clientHeight + 2,
-          insideScrollable: inside.scrollHeight > inside.clientHeight + 2,
-          actionsInView: ar.top >= dr.top - 1 && ar.bottom <= dr.bottom + 1 && ar.top >= 0 && ar.bottom <= innerHeight,
-          footInView: fr.top >= dr.top - 1 && fr.bottom <= dr.bottom + 1 && fr.top >= 0 && fr.bottom <= innerHeight,
-          streamH: Math.round(stream.clientHeight),
-          streamScrollH: Math.round(stream.scrollHeight),
-          bodyH: Math.round(body.clientHeight),
-          bodyScrollH: Math.round(body.scrollHeight),
-        };
-      });
-      assert.equal(state.streamScrollable, true, `${label}: stream must scroll (${JSON.stringify(state)})`);
-      assert.equal(state.bodyScrollable, false, `${label}: dialog body must not scroll (${JSON.stringify(state)})`);
-      assert.equal(state.insideScrollable, false, `${label}: dialog inside must not scroll (${JSON.stringify(state)})`);
-      assert.equal(state.actionsInView, true, `${label}: actions must stay in view (${JSON.stringify(state)})`);
-      assert.equal(state.footInView, true, `${label}: composer must stay in view (${JSON.stringify(state)})`);
-      const pinned = await screen.run(() => {
+      const state = await screen.run(async () => {
         const stream = document.querySelector<HTMLElement>(".orbit-thread-stream")!;
-        const actions = document.querySelector<HTMLElement>(".orbit-action-row")!;
         const foot = document.querySelector<HTMLElement>(".orbit-thread-foot")!;
-        const beforeA = Math.round(actions.getBoundingClientRect().top), beforeF = Math.round(foot.getBoundingClientRect().bottom);
-        stream.scrollTop = 0;
+        const places: HTMLElement[] = [];
+        for (let p: HTMLElement | null = stream; p; p = p.parentElement) {
+          if (["auto", "scroll"].includes(getComputedStyle(p).overflowY) && p.scrollHeight > p.clientHeight + 2) places.push(p);
+        }
+        const page = places[0]!;
+        const pinned = () => {
+          const box = page.getBoundingClientRect(), reply = foot.getBoundingClientRect();
+          return reply.bottom <= box.bottom + 1 && reply.top >= box.top && foot.contains(document.elementFromPoint(reply.left + 5, reply.top + 5));
+        };
+        const opened = pinned();
+        const linked = stream.querySelector<HTMLElement>('[data-entry="c8"]')!;
+        const control = linked.querySelector("button")!;
+        const rect = control.getBoundingClientRect();
+        const clear = control.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+          && linked.getBoundingClientRect().bottom <= foot.getBoundingClientRect().top + 1;
+        page.scrollTop = 0;
+        await new Promise(requestAnimationFrame);
+        const actions = document.querySelector<HTMLElement>(".orbit-dialog .orbit-action-row")!.getBoundingClientRect();
         return {
-          scrolled: stream.scrollTop === 0,
-          aMoved: Math.abs(Math.round(actions.getBoundingClientRect().top) - beforeA),
-          fMoved: Math.abs(Math.round(foot.getBoundingClientRect().bottom) - beforeF),
+          ownScroll: places.includes(stream), count: places.length, opened, clear, pinned: pinned(),
+          actions: actions.top >= page.getBoundingClientRect().top - 1 && actions.bottom <= page.getBoundingClientRect().bottom + 1,
         };
       });
-      assert.deepEqual(pinned, { scrolled: true, aMoved: 0, fMoved: 0 }, `${label}: head and composer stay pinned`);
+      assert.deepEqual(state, { ownScroll: false, count: 1, opened: true, clear: true, pinned: true, actions: true }, label);
     };
     for (const [width, height, touch] of [[1100, 800, false], [360, 760, true], [360, 420, true]] as const) {
       await screen.size(width, height, touch);
@@ -357,9 +346,10 @@ export const dialog: readonly Proof[] = [
               id: `c${i}`,
               author: { kind: i % 2 === 0 ? "me" as const : "person" as const, name: i % 2 === 0 ? "我" : "林澈" },
               at: new Date(Date.UTC(2026, 9, 10, 9, i)).toISOString(),
+              actions: [{ id: "edit", label: ["编辑", "Edit"] as const, icon: "pencil", onPress() {} }],
               body: {
                 key: `c${i}`,
-                draw: (el: HTMLElement) => { el.textContent = `Reply ${i + 1}: This is a multi-line comment checking that long threads scroll inside their stream while head and composer remain pinned.`; },
+                draw: (el: HTMLElement) => { el.textContent = i === 8 ? "Linked comment" : `Reply ${i + 1}: This is a multi-line comment checking that long threads scroll with their surroundings while Reply stays in view.`; },
               },
             }));
             orbit.openDialog(ground, life, {
@@ -374,7 +364,7 @@ export const dialog: readonly Proof[] = [
                 }, orbit.createElement(orbit.Button, { icon: "arrow-left", label: ["全部讨论", "All threads"], onPress: () => {} })),
                 orbit.createElement(orbit.Thread, {
                   label: ["讨论", "Discussion"],
-                  entries,
+                  entries, at: "c8",
                   composer: {
                     key: "reply",
                     mount: (el: HTMLElement, own: { own(end: () => void): void }) => {
@@ -462,17 +452,17 @@ export const dialog: readonly Proof[] = [
           threadH: Math.round(tr.height),
           streamScrollable: stream.scrollHeight > stream.clientHeight + 4,
           drawn: stream.querySelectorAll("[data-entry]").length,
-          footPinned: fr.bottom <= tr.bottom + 2 && fr.top >= tr.top,
+          footPinned: fr.bottom <= thread.closest(".orbit-dialog")!.getBoundingClientRect().bottom + 2 && fr.top >= tr.top,
         };
       });
       if (count === 2) {
         assert.equal(info.streamScrollable, false, `short thread in Disclosure should not scroll: ${JSON.stringify(info)}`);
         assert.ok(info.threadH < 360, `short thread should shrink-wrap: ${JSON.stringify(info)}`);
       } else {
-        assert.equal(info.streamScrollable, true, `long thread in Disclosure must scroll: ${JSON.stringify(info)}`);
-        assert.ok(info.threadH <= Math.round(780 * 0.6) + 2, `long thread bounded to ~60% viewport: ${JSON.stringify(info)}`);
+        assert.equal(info.streamScrollable, false, `long thread in Disclosure must not scroll separately: ${JSON.stringify(info)}`);
+        assert.ok(info.threadH > 780, `long thread shares dialog scroll: ${JSON.stringify(info)}`);
         assert.ok(info.drawn < 40, `200-entry thread in Disclosure must virtualize: ${JSON.stringify(info)}`);
-        assert.equal(info.footPinned, true, `composer pinned inside bounded thread: ${JSON.stringify(info)}`);
+        assert.equal(info.footPinned, true, `composer pinned in the dialog: ${JSON.stringify(info)}`);
       }
       await screen.key("Escape");
       await screen.rest(50);

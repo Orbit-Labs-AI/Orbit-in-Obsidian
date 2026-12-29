@@ -18,13 +18,13 @@ async function choose(hand: Hand, words: string) {
 }
 const quietly = async (hand: Hand) => { await hand.run(() => { document.querySelectorAll<HTMLElement>('.orbit-toast [aria-label="Close"], .orbit-toast-card button:last-child').forEach(one => one.click()); }); await hand.until("no message stands", () => !document.querySelector(".orbit-toast-card")); };
 const leaves = (hand: Hand) => hand.run(() => { const all: string[] = []; (window as any).app.workspace.iterateAllLeaves((leaf: any) => { const { type, state } = leaf.getViewState(); if (type.includes("sample")) all.push(type + ":" + (state.input?.filter ?? "")); }); return all.sort(); });
-const standing = (hand: Hand) => hand.run(() => {
+const standing = (hand: Hand, of = "orbit:") => hand.run((of: string) => {
   const { commands, viewRegistry, workspace } = (window as any).app;
   return {
-    commands: Object.keys(commands.commands).filter(id => id.startsWith("orbit:")).length, types: Object.keys(viewRegistry.viewByType).filter(id => id.includes("sample")).length,
-    signs: workspace.leftRibbon.items.filter((one: any) => one.id.startsWith("orbit:") && one.buttonEl).length, drawn: document.querySelectorAll(".orbit-root, .orbit-layer").length,
+    commands: Object.keys(commands.commands).filter(id => id.startsWith("orbit:") && id.includes(of)).length, types: Object.keys(viewRegistry.viewByType).filter(id => id.includes("sample")).length,
+    signs: workspace.leftRibbon.items.filter((one: any) => one.id.startsWith("orbit:") && one.id.includes(of) && one.buttonEl).length, drawn: document.querySelectorAll(".orbit-root, .orbit-layer").length,
   };
-});
+}, of);
 
 async function other(session: OrbitAppSession, open: () => Promise<unknown>) {
   const known = new Set((await session.host.targets()).map((target: any) => target.id));
@@ -133,7 +133,7 @@ if (scenario === "detail") {
     await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("runtime.switch-module"), { module: "sample", on: false, for: "device" }, { press: orbit.press() }); });
     await hand.until("it is off", shows, "Sample is switched off.");
     await hand.picture("off");
-    const off = await standing(hand);
+    const off = await standing(hand, "sample");
     assert.deepEqual([off.commands, off.signs], [0, 0]);
     await hand.press("switch on", "Switch on");
     await hand.until("the view is back", () => document.querySelector(".orbit-sentence-pattern")?.textContent === "List menu");

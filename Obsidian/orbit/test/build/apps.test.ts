@@ -107,15 +107,21 @@ test("no checks, a build error, death by signal and silence cannot pass", t => {
   }
 });
 
-test("macOS can report EPERM for an exited process group with no live members", t => {
-  const { exit, output } = run(t, { "test/done.app.check.ts": begin }, `
-    const kill = process.kill;
-    process.kill = (pid, signal) => {
-      if (pid < 0 && signal === "SIGKILL") throw Object.assign(Error("empty group"), { code: "EPERM" });
-      return kill(pid, signal);
-    };`);
-  assert.equal(exit, 0, output);
-});
+for (const [state, member, code] of [["", "no member", 0], ["Z", "a member that has ended", 0], ["SE", "a member that is ending", 0], ["S", "a live member", 2]] as const) {
+  test(`macOS reports EPERM for a process group with ${member}: ${code ? "the run stops" : "the run goes on"}`, t => {
+    const { exit, output } = run(t, { "test/done.app.check.ts": begin }, `
+      const { default: processes } = await import("node:child_process"), { syncBuiltinESMExports } = await import("node:module");
+      const { kill } = process, { execFileSync } = processes;
+      let group = 0;
+      process.kill = (pid, signal) => {
+        if (pid < 0 && signal === "SIGKILL") { group = -pid; throw Object.assign(Error("no permission"), { code: "EPERM" }); }
+        return kill(pid, signal);
+      };
+      processes.execFileSync = (file, ...rest) => file === "ps" ? ${JSON.stringify(state)} && group + " " + group + " " + ${JSON.stringify(state)} : execFileSync(file, ...rest);
+      syncBuiltinESMExports();`);
+    assert.equal(exit, code, output);
+  });
+}
 
 test("a hung check reaches its own deadline and is cut off, not counted as a red assertion", t => {
   const { report, exit, output } = run(t, {
