@@ -150,7 +150,7 @@ test("Personal property tidying: aliases, Chinese names, updated fill, keeping o
   assert.equal(tidy(template).after, tidy(template).before);
   const keepChomp = ["quote: |+", "  one", "", "", "rating: 5"];
   assert.deepEqual(headLines(tidy(note(...keepChomp, "created: 2026-01-01"))), ["added: 2026-01-01", "updated: 2026-01-01", ...keepChomp]);
-  assert.deepEqual(headLines(tidy(note("tags: [one, two, '#One', three]", "cssclasses: wide, dark"))), ["tags:", "  - one", "  - two", "  - three", "cssclasses:", "  - wide", "  - dark"]);
+  assert.deepEqual(headLines(tidy(note("tags: [one, two, '#One', three]", "cssclasses: wide, dark", "sources: [one, one, two]"))), ["tags:", "  - one", "  - two", "  - three", "cssclasses:", "  - wide", "  - dark", "sources:", "  - one", "  - two"]);
 });
 
 test("Personal tag tidying: dedupe, narrower tags win, kind tags become Types, removing last tag removes head safely", { tags: ["property.model", "property.tidy-choices"] }, () => {
@@ -268,6 +268,9 @@ test("Team golden cases match, with every intentional unified difference named",
       assert.deepEqual(again.changes, [], `${item.name}: no changes second time`);
     }
   }
+
+  const media = "---\naliases: Plan B\ncssclasses: wide, dark\ntags: [One, '#one', Two]\nsources: [A, A, B]\n---\nBody\n";
+  assert.equal(apply(media, rules.tidy({ path: "Notes/Page.md", text: media, scheme: "seven" }, emptyChoice)), "---\naliases:\n  - Plan B\ntags:\n  - One\n  - Two\ncssclasses:\n  - wide\n  - dark\nsources:\n  - A\n  - B\n---\nBody\n");
 });
 
 test("Team legacy people migration: orbit_author migrates to Author and Owner, invalid legacy people keys stay in kept, never guesses missing people", { tags: ["property.model"] }, () => {

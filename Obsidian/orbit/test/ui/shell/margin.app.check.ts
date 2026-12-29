@@ -51,8 +51,14 @@ const scrolling = () => hand.run(async () => {
   return { middle: work[75]!, most: work.at(-1)!, late: work.filter(one => one > 16).length };
 });
 
+const turn = (module: string, on: boolean) => hand.run(async (module, on) => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  await orbit.me.call(orbit.named("runtime.switch-module"), { module, on, for: "device" }, { press: orbit.press() });
+  await orbit.still();
+}, module, on);
 const reading = scenario === "reading";
 step("cards stand at their words beside a text that does not move for them", async () => {
+  await turn("comment", false);
   await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:strip.begin"); });
   await hand.until("the module runs", () => (window as any).strip);
   await size(1500);

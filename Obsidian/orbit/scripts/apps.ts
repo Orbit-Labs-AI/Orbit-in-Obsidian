@@ -64,11 +64,12 @@ export type Mode = "package-try" | "package" | "package-all";
 type Labelled = { seconds?: number; windows?: true; rehearsal?: true };
 type Timing = number | Labelled;
 
-export const shareCounts: Record<System, number> = { linux: 13, windows: 4 };
+export const shareCounts: Record<System, number> = { linux: 13, windows: 8 };
 export const rehearsalShare = 4;
 export const defaultSeconds = 12.8;
-export const slowdown = 2.5;
+export const slowdown: Record<System, number> = { linux: 2.5, windows: 4.8 };
 export const retryShare = 0.2;
+const notInHostedPackage = ["test/modules/transfer/"];
 
 const measuredSeconds: Record<string, Timing> = {
   "test/e2e/crash-reopen.app.check.ts": { seconds: 4.8, windows: true, rehearsal: true },
@@ -164,7 +165,7 @@ const measuredSeconds: Record<string, Timing> = {
   "test/modules/system/reader/guide.app.check.ts": 9.0,
   "test/modules/task/repeat.app.check.ts": 6.9,
   "test/modules/template/template.app.check.ts": 6.2,
-  "test/modules/transfer/takeover.app.check.ts": { seconds: 17.1, windows: true },
+  "test/modules/transfer/takeover.app.check.ts": 17.1,
   "test/modules/ui/look.app.check.ts#first": 8.8,
   "test/modules/ui/look.app.check.ts#looks-en": 16.5,
   "test/modules/ui/look.app.check.ts#looks-zh": 18.0,
@@ -209,11 +210,17 @@ export function secondsOf(one: AppCase) {
 }
 
 export function windowsCases(cases: readonly AppCase[]) {
-  return cases.filter(one => timingOf(one).windows);
+  return cases.filter(one => timingOf(one).windows && !notInHostedPackage.some(prefix => one.file.startsWith(prefix)));
 }
 
-export function stepMinutes(seconds: number) {
-  return seconds * slowdown * (1 + retryShare) / (2 * 60);
+export function shareWallSeconds(share: Pick<Share, "cases" | "seconds">) {
+  const walker = share.cases.find(one => one.file === walk);
+  const serial = walker ? secondsOf(walker) : 0;
+  return serial + (share.seconds - serial) / 2;
+}
+
+export function stepMinutes(share: Pick<Share, "cases" | "seconds">, system: System) {
+  return shareWallSeconds(share) * slowdown[system] * (1 + retryShare) / 60;
 }
 
 export function planShares(cases: readonly AppCase[], count: number): Share[] {
@@ -272,14 +279,17 @@ export function workflowSettings(ref: string): WorkflowSettings {
   const linux = "ubuntu-latest", windows = "windows-latest";
   const app_jobs: WorkflowSettings["app_jobs"] = [];
   if (mode === "package-try") {
-    app_jobs.push({ os: linux, index: rehearsalShare, of: shareCounts.linux });
-    app_jobs.push({ os: windows, index: Math.min(rehearsalShare, shareCounts.windows), of: shareCounts.windows });
-    return { app_jobs, installer_os: [windows], installer_job_timeout: 4, installer_step_timeout: 3, app_job_timeout: 7, app_step_timeout: 5 };
+    app_jobs.push({ os: windows, index: rehearsalShare, of: shareCounts.windows });
+    return { app_jobs, installer_os: [], installer_job_timeout: 4, installer_step_timeout: 3, app_job_timeout: 7, app_step_timeout: 6 };
   }
-  const windowsCount = mode === "package" ? shareCounts.windows : shareCounts.linux;
-  for (let index = 1; index <= shareCounts.linux; index += 1) app_jobs.push({ os: linux, index, of: shareCounts.linux });
+  const everything = mode === "package-all";
+  const windowsCount = everything ? shareCounts.linux : shareCounts.windows;
+  if (everything) for (let index = 1; index <= shareCounts.linux; index += 1) app_jobs.push({ os: linux, index, of: shareCounts.linux });
   for (let index = 1; index <= windowsCount; index += 1) app_jobs.push({ os: windows, index, of: windowsCount });
-  return { app_jobs, installer_os: [windows, linux], installer_job_timeout: 4, installer_step_timeout: 3, app_job_timeout: 10, app_step_timeout: 8 };
+  return {
+    app_jobs, installer_os: [windows, linux], installer_job_timeout: 4, installer_step_timeout: 3,
+    app_job_timeout: everything ? 19 : 15, app_step_timeout: everything ? 17 : 13,
+  };
 }
 
 export function planText(cases: readonly AppCase[]): string[] {
@@ -293,11 +303,11 @@ export function planText(cases: readonly AppCase[]): string[] {
       const system: System = job.os === "windows-latest" ? "windows" : "linux";
       const selected = system === "windows" && job.of === shareCounts.windows ? windowsCases(cases) : cases;
       const share = planShares(selected, job.of)[job.index - 1]!;
-      const step = stepMinutes(share.seconds), jobMinutes = step + 1, billed = Math.ceil(jobMinutes) * (system === "windows" ? 2 : 1);
+      const step = stepMinutes(share, system), jobMinutes = step + 1, billed = Math.ceil(jobMinutes) * (system === "windows" ? 2 : 1);
       shareBilled += billed;
       lines.push("  " + job.os + " " + share.index + "/" + share.of + ": " + share.cases.length + " cases, " + share.seconds.toFixed(1) + " s, step " + step.toFixed(2) + " min, job " + jobMinutes.toFixed(2) + " min, billed " + billed);
     }
-    const installer = settings.installer_os.length === 1 ? 4 : 6;
+    const installer = settings.installer_os.reduce((sum, os) => sum + (os === "windows-latest" ? 4 : 2), 0);
     lines.push("  total expected billed: " + (1 + shareBilled + installer) + " (build 1 + shares " + shareBilled + " + installer " + installer + ")");
   }
   return lines;

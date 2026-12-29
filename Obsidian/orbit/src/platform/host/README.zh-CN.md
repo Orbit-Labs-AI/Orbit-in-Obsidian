@@ -2,9 +2,6 @@
 
 [English](README.md) | 简体中文
 
-> [!CAUTION]
-> 本开发指南由 Agent 编写，尚待人工审核。
-
 [启动时](../../main.ts)，Orbit 先检查运行环境是否支持 ES2024 和 Web Locks，再导入内核和[模块清单](../../modules/index.ts)。请使用 iOS 17.4 或更高版本，或较新的 Android WebView。Obsidian 无需等候磁盘响应。调用 Orbit 前，先等待 `plugin.ready`，再检查 `plugin.running`。同一应用的多个窗口共用一个内核。另一个实例要使用同一份本机副本时，须等浏览器释放锁。退出时，Orbit 会先处理待办工作；如果启动或关闭卡住，最多等 5 秒。
 
 恢复数据前，宿主检查[团队记录和设置路径](location.ts)，并将 `setup.workspace` 传给 `Orbit.open`。发现团队记录、可识别的团队存储条目，或团队数据无法读取时，使用团队模式。空的 `Collaboration` 文件夹不算团队标志。唤醒后，Orbit 会再次检查。只有 `Collaboration/Documents` 等个人文件夹、旧插件目录，或只有 `maintainers: null` 的同步状态时，不会因此进入团队模式。

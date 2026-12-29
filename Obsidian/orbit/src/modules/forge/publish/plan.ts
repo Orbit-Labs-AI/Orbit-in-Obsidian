@@ -172,12 +172,22 @@ export async function makePlan(
     })();
     return allowed;
   };
-  const pending = async (path: string, content: string) => {
+  const reviewBindings: Record<string, unknown>[] = [];
+  const pending = async (path: string, content: string, repo: string | null) => {
     if (ctx.workspace.kind !== "team") return false;
-    if (inReviewByFrontmatter(content)) return true;
-    if (!ctx.isOn(reviewModule)) return false;
-    const { out } = await ctx.own.call(checkReview, { path });
-    return out.exists && !out.approved && out.state !== "withdrawn";
+    if (ctx.isOn(reviewModule)) {
+      const { out } = await ctx.own.call(checkReview, { path });
+      if (out.exists) {
+        reviewBindings.push({
+          path, repository: repo, review: out.review, state: out.state, approved: out.approved, round: out.round,
+          approvedVersion: out.approvedVersion, revision: out.revision ?? null,
+        });
+        return !out.approved && out.state !== "withdrawn";
+      }
+    }
+    const legacy = inReviewByFrontmatter(content);
+    reviewBindings.push({ path, repository: repo, legacy });
+    return legacy;
   };
   if (eye.by.person !== ctx.me || validNote && !permitted(path)) pushStop("not-yours");
 
@@ -205,7 +215,7 @@ export async function makePlan(
     raw = checked ?? "";
   }
   const legacyProperty = hasLegacyPublished(raw);
-  if (validNote && !stops.includes("stays-here") && !stops.includes("not-yours") && await pending(path, raw)) pushStop("in-review");
+  if (validNote && !stops.includes("stays-here") && !stops.includes("not-yours") && await pending(path, raw, chosenRepo)) pushStop("in-review");
 
   const ticked: Ticked = {
     keep: [...(input.ticked?.keep ?? hostPrior?.ticked?.keep ?? [])],
@@ -229,7 +239,7 @@ export async function makePlan(
       if (!permitted(resolved)) { pushStop("not-yours"); continue; }
       const text = await readChecked(resolved, p => store.read(p));
       if (text === null) { pushStop("stays-here"); continue; }
-      if (await pending(resolved, text)) { pushStop("in-review"); continue; }
+      if (await pending(resolved, text, chosenRepo)) { pushStop("in-review"); continue; }
       embedTexts.set(resolved, text);
       includedNotes.push(resolved);
     }
@@ -448,7 +458,7 @@ export async function makePlan(
     file, account, as, repository: chosenRepo, base, title, message, text: bodyText, ticked,
     files: plannedFiles.map(f => ({ to: f.to, bytes: f.bytes, sha: f.contentSha, there: f.there, blob: f.blob })),
     into: into ? { number: into.number, head: into.head, state: into.state, changedThere: into.changedThere } : null,
-    remoteIssue: remoteIssueFingerprint, sources: sources.versions(),
+    remoteIssue: remoteIssueFingerprint, sources: sources.versions(), review: digest(JSON.stringify(reviewBindings)),
   }));
 
   const plan: PublishPlan = {

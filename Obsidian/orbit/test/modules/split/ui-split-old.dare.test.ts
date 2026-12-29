@@ -118,11 +118,13 @@ describe("read Split View as dev.23 left it", { tags: ["split.section-history", 
     disk.set(archive, "\uFEFF" + lines(one, step) + '{"v":1,"id":');
     disk.set(shared(local), lines(one));
     disk.set(shared(remote), lines(two));
+    disk.set("Orbit/data/explorer/2026-12/" + remote + ".jsonl", lines(named("From Orbit data", remote, 2)));
     const before = [...disk];
     const { importOld, history } = await open();
     await importOld();
     const rows = await history();
     assert.equal(rows.filter(row => row.source === "snapshot" && row.summary === "Draft").length, 2);
+    assert.ok(rows.some(row => row.source === "snapshot" && row.summary === "From Orbit data"));
     assert.ok(rows.some(row => row.source === "device-rule" && row.at === Date.parse(step.time)));
     assert.deepEqual([...disk], before);
   });

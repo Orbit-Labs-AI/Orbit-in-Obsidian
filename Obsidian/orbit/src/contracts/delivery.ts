@@ -58,7 +58,7 @@ export const choices = collection({
 export const send = operation({
   id: "delivery.send", feature: "delivery.send", uses: [thisDevice], does: "write", silent: true, agent: "never", shown: true,
   name: { zh: "请另一台设备上的 Agent 回答", en: "Ask an agent on another device" },
-  what: { zh: "确认接收设备和付费人后，发送一条共享评论或消息的请求，不附带笔记内容。", en: "Confirms the device and payer, then sends a request about a shared comment or message, without note text." },
+  what: { zh: "确认接收设备和付费人后，发送一条共享评论或消息的请求，不附带笔记内容。", en: "Confirms the receiving device and the payer, then sends a request about a shared comment or message without note text." },
   input: shape({ ask: asked, until: moment(), to: address }),
   output: remoteTerms,
   writes: [writes(evidence, { create: true })],

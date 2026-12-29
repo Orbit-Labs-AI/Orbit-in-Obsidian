@@ -9,7 +9,10 @@ const session = await openOrbitApp({ name: "board", deadlineMs: 170_000, seedFil
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, "obsidian-board-"))
 const ENTER = ["Enter", "Enter", 13] as const
 
-const ready = () => hand.until("the kernel runs", () => (window as any).app.plugins.plugins.orbit?.running && (window as any).app.commands.commands["orbit:board.open"])
+const ready = async () => {
+  await hand.until("the kernel runs", () => (window as any).app.plugins.plugins.orbit?.running && (window as any).app.commands.commands["orbit:board.open"])
+  await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false })
+}
 const call = (name: string, input: unknown) => hand.run(async (name: string, input: unknown) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(name), input)).out }, name, input)
 const all = async () => ((await call("task.list", { in: "all" })) as { tasks: { key: string; title: string; status: string; due: string | null; parents: string[] }[] }).tasks
 const one = async (title: string) => (await all()).find(task => task.title === title)!

@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> This developer guide was written by an agent and awaits human review.
-
 [Startup](../../main.ts) checks for ES2024 and Web Locks before importing the kernel and [module registry](../../modules/index.ts). Use iOS 17.4 or newer, or a current Android WebView. Obsidian need not wait for disk access. Wait for `plugin.ready` and check `plugin.running` before using Orbit. Windows of one app share a kernel. A second owner of a local image waits for a browser lock. On quit Orbit drains pending work, but waits at most 5 seconds for a stuck start or close.
 
 Before recovery the host checks the [Team store and settings paths](location.ts) and supplies `setup.workspace` to `Orbit.open`. A Team record, a recognized store entry or unreadable Team data selects Team mode. An empty `Collaboration` folder does not. Orbit checks again on wake. A personal folder such as `Collaboration/Documents`, an old plugin folder alone or Sync state with `maintainers: null` does not.

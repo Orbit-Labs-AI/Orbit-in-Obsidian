@@ -65,7 +65,6 @@ await walk(session, hand, "tool-settings in Obsidian", ready, [
     ["Agents settings shows tool.approvals default sentence and restores a person exception with saw-time revision", async () => {
       await hand.run(() => {
         const { app } = window as any;
-        app.vault.setConfig("settingsPopoutWindow", false);
         app.plugins.plugins.orbit.shell.host.language.value = "en";
         document.body.classList.remove("theme-dark");
         document.body.classList.add("theme-light");

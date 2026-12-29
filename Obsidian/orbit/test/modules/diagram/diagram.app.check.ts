@@ -98,7 +98,6 @@ await walk(session, hand, "diagram-app-check", ready, [
     await cdp("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
     await hand.run(async () => {
       const { app } = window as any;
-      app.vault.setConfig("settingsPopoutWindow", false);
       app.vault.setConfig("nativeMenus", false);
       app.changeTheme("moonstone");
       const leaf = app.workspace.getLeaf(false);

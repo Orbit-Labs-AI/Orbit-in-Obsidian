@@ -30,6 +30,7 @@ permissions:
 
 jobs:
   installer:
+    if: inputs.installer_os != '[]'
     name: Installer on ${{ matrix.os }}
     strategy:
       fail-fast: false
