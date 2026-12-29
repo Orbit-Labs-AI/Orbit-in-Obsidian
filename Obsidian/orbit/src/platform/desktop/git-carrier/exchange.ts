@@ -57,6 +57,7 @@ export class Exchange {
 
   constructor(parts: Parts) { this.#is = parts; }
   get tip() { return this.#tip; }
+  get apart() { return this.#is.copy.apart; }
   get waiting() { return this.#open.size - this.held.size; }
 
   readonly ignored = (path: string) => this.#coverage.get(path) ?? null;
@@ -219,7 +220,7 @@ export class Exchange {
 
   choices(path: string) {
     const reason = this.held.get(path);
-    return reason === "clash" || reason === "emptied" || reason === "uncertain"
+    return reason === "clash" || reason === "emptied" || reason === "uncertain" || reason === "checkout"
       ? { version: this.#version(path), actions: ["send", "take"] as const } : null;
   }
 
@@ -279,6 +280,20 @@ export class Exchange {
         (folder.files.get(path)?.bytes ?? 0) > most ? "too-large" :
         this.#way(path) === "out" && isOld(path) ? "old" : !eligible ? "name" : null);
       if (why) this.held.set(path, why);
+    }
+    if (this.apart) {
+      const { repo, copy } = this.#is, paths = this.#list("out");
+      const base = paths.length && await repo.mergeBase(copy.head, this.#tip, signal);
+      if (base && base !== this.#tip) {
+        const specs = paths.flatMap(path => [{ oid: copy.head, path }, { oid: base, path }]);
+        let i = 0, checkout: string | undefined;
+        for await (const item of repo.objects(specs, { signal, check: true })) {
+          const path = paths[i >> 1]!;
+          if (i++ % 2 === 0) checkout = item?.oid;
+          else if (checkout === folder.files.get(path)?.oid && item?.oid !== this.#there.get(path) && this.#picks.get(path)?.version !== this.#version(path))
+            this.held.set(path, "checkout");
+        }
+      }
     }
     await this.#inspect(signal);
     const logs = this.#list("in").filter(path => path.startsWith("Orbit/log/") && this.#there.has(path));

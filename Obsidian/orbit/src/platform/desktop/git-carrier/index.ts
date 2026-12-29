@@ -311,6 +311,10 @@ export class GitCarrier implements Carrier, Transport {
     };
     if (error) return at(...explained(error));
     if (waiting) return at("working", null);
+    if (this.#opened?.exchange.apart) return at("settled", {
+      zh: "本地分支有独立提交或暂存修改，未跟进远端。请先核对再丢弃修改",
+      en: "The local branch has separate commits or staged edits and did not follow the server. Review before discarding changes",
+    });
     const held = [...this.held()].length;
     return at("settled", held ? { zh: held + " 个文件暂未同步", en: held === 1 ? "1 file is held back" : held + " files are held back" } : null);
   }
