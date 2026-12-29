@@ -480,7 +480,7 @@ function Invoke-Changes {
 }
 
 function Select-Vault {
-  $cfg = P $env:APPDATA 'obsidian\obsidian.json'; $known = @(); $byPath = @{}
+  $cfg = P $env:APPDATA 'obsidian' 'obsidian.json'; $known = @(); $byPath = @{}
   if (Has $cfg) {
     $reg = Read-Json $cfg
     if ($null -ne $reg -and $reg.PSObject.Properties['vaults']) {
@@ -520,9 +520,16 @@ function Select-Vault {
   return $known[$n - 1]
 }
 
+function Test-ObsidianRunning {
+  if ($null -ne $env:ORBIT_INSTALL_PROCESS_LIST) {
+    return $env:ORBIT_INSTALL_PROCESS_LIST -match '(?im)^[ \t]*(?:Obsidian[ \t]*\r?$|"?(?:[^\r\n"]*[\\/])?Obsidian\.exe(?=["\s]|$))'
+  }
+  return [bool](Get-Process -Name 'Obsidian','Obsidian.exe' -ErrorAction SilentlyContinue)
+}
+
 function Wait-Obsidian($t) {
   if (-not $t.Open) { return }
-  while ([bool](Get-Process -Name 'Obsidian' -ErrorAction SilentlyContinue)) {
+  while (Test-ObsidianRunning) {
     if (-not (Is-Interactive)) { Stop-Install 'Obsidian is running with this vault open. Quit Obsidian and run the installer again; nothing was changed.' 3 }
     if ((Read-Host -Prompt 'Obsidian is running with this vault open. Quit Obsidian, then press Enter (q stops)') -eq 'q') { Stop-Install 'Nothing was changed.' 3 }
   }
