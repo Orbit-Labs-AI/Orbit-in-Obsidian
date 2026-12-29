@@ -7,18 +7,21 @@ Shows the tasks of module [`task`](../../contracts/task.ts) as Today, a list, a 
 ## What it does
 
 - Today shows what waits for you, what is overdue, what to go on with, what can begin and what waits. It takes no filter; a search, or a press on a person, leads to the list.
-- The list groups by project and shows levels, the path to what a task belongs to, and what it waits for.
-- The table shows single-height rows with every chosen field as a column. Pull the divider between heads or press Shift with an arrow to size a column, double-click to fit, drag a head or press Alt with an arrow to reorder, and click a head to sort. The title stays pinned and shows in full on focus; below 510 px the list takes its place.
+- The list groups by project and shows levels, the path to what a task belongs to, and what it waits for. A task names its project wherever neither its heading, a column nor the row above says it, also without levels.
+- The table shows single-height rows with every chosen field as a column. The line after a column, the title's too, is its handle: it goes with the pointer both ways, the other columns keep their width, and the table scrolls sideways. Shift with an arrow does the same by key, a double click fits the content, a drag or Alt with an arrow moves a column, and a click on a head sorts. The widths belong to the person and the view; below 510 px the list takes its place.
+- A value that somebody else changes while it is being edited is not overwritten: the draft stays, the new value stands beside it with who changed it, and the person decides.
 - Display chooses fields and their order, grouping, sorting, levels, and whether finished, canceled and archived tasks show across the list, table and columns.
 - The columns show one group each (by state by default). The foot says how many tasks lie below. The line after a column sizes it: pull it, press Shift with an arrow on the name of the column, or double-click the line to share the room again. Pulled over a column, the line makes it a strip. The widths stay on this device.
 - A question about subtasks confirms exactly what it shows. If one of them changes in between, it stays open, names what changed and asks again.
-- Finished, canceled and archived tasks are counted in the last line and shown at a press. An archived task can't be moved until it is out of the archive.
+- A number counts what its press shows, in headings and at people, agents and values of a filter. The last and the next seven days are seven days, today included, in the time of the person.
+- Finished, canceled and archived tasks are counted in the last line and shown at a press. Finished and canceled ones fold apart, each with its own word and number. An archived task can't be moved until it is out of the archive.
 - Delete stands last in the menu, apart from the rest. The question names the open subtasks that go along, the subtasks that stay, what waits for the task, and that the words stay in the history. Below a subtask that stays, nothing goes. A question about any step keeps what it showed: if something changes meanwhile, it names that and asks anew. The message offers Undo.
 - The count of deleted tasks in the last line opens the trash: the latest first, with the day and, in a team, who deleted. Restore brings a task back with the subtasks that were deleted with it, also below an intermediate subtask that stayed live, and names any that can’t come along before restoring and in the message. It shows the latest 200 and, on request, older ones up to 5,000; a family that was deleted together is never split.
 - A task whose parent was deleted stands at the nearest level that is left and says so. `task.deleted-places` supplies the deleted ones; the board computes none of it.
 - A field that two devices changed differently is marked on the row. The choice is made in the dialog of the task.
-- Views can be saved under a name, switched from the heading, renamed, updated with Undo, reset or deleted, and opened through a copied `obsidian://orbit` link. In a team, personal views stay private on this device (`board.own-views`) while shared views sync in `board.views`, and one shared view can be the team's first view; alone there is no mention of sharing.
-- `board.list` returns the groups, rows and counts of any visible view, cut to what the caller may see, and `importDev23Views` migrates legacy saved views one record at a time so one bad record does not block the rest. Views that ask for features not yet available (such as canvas layout or swimlanes) fall back cleanly and note what was left out in the foot.
+- Views can be saved under a name, switched from the heading, renamed, updated with Undo, reset or deleted. Keep writes only what one has changed; what somebody else changed beside it stays, and where both changed the same the person decides. Rename and Delete are about the version that the question showed. When the open view is deleted elsewhere, All tasks opens without its filters and offers one's changes as a new view. In a team, personal views stay on this device (`board.own-views`) while shared views sync in `board.views`; alone there is no mention of sharing. The first view of a team waits for maintainers, so `board.update-view` refuses it for now.
+- A visit through a link or an operation changes nothing that this device keeps.
+- `board.list` returns the groups, rows and counts of any visible view, cut to what the caller may see. It begins where the screen does (`startOf` in `views.ts`). Views that ask for features not yet available (such as canvas layout or swimlanes) are shown without them, and the foot says so.
 
 ## Where things are
 
@@ -27,8 +30,10 @@ Shows the tasks of module [`task`](../../contracts/task.ts) as Today, a list, a 
 | `rows/` | Grouping, order, filter, counts and drops as pure functions |
 | `tasks.ts` | One item for each record, and what the fields of a view read from it |
 | `today.ts`, `moves.ts`, `looks.ts` | The parts of Today; the operations behind a move; what of a kept view can be read |
-| `views.ts`, `list.ts` | Saved views (personal and shared) and `board.list` |
-| `view/` | The page; `views` is saved views, `table` and `display` are the table and its fields, `trash` is the trash. Everything that is drawn comes from `src/ui`. |
+| `views.ts`, `list.ts` | Saved views (personal and shared), where the board begins, and `board.list` |
+| `view/fields.ts` | The one catalogue of fields: what each says, how it is edited and how wide it is, for every layout |
+| `view/opened.ts` | Which view is open, what was changed in it, and what of that the device keeps |
+| `view/` | The page; `views` draws saved views, `change` the slips and the menu of a task, `table` and `display` the table and its options, `trash` the trash. Everything that is drawn comes from `src/ui`. |
 
 The board decides nothing about rights: it asks `stay.may` and shows the answer.
 

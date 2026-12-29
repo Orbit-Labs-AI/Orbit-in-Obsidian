@@ -54,9 +54,9 @@ export class Opened {
       this.start.value
       this.today.value
       if (first || this.#visit) { first = false; return }
-      this.#waits ??= life.after(SAVE_MS, () => this.keep())
+      this.#waits ??= life.after(SAVE_MS, () => void this.keep())
     })
-    stay.leaving(() => { this.keep() })
+    stay.leaving(() => this.keep())
   }
 
   #show(found: ReturnType<typeof startOf>, [draft, base]: readonly BoardView[] = []) {
@@ -91,23 +91,28 @@ export class Opened {
     if (!seen || this.#deleting === start) return
     if (!row) {
       const view = this.view.peek(), draft = changedBetween(seen.view, view).size ? view : null
-      this.select("all")
-      this.gone.value = { draft }
+      this.#leave({ draft })
     } else if (row.$.revision !== seen.revision) this.view.value = this.#over(seen.view, this.view.peek(), row)
   }
-  /** Writes down now what would be written in a moment. */
-  keep() {
+  /** From a view that is gone to All tasks as it is; nothing more is kept of the dead one. */
+  #leave(gone: { readonly draft: BoardView | null } | null) {
+    this.#waits?.()
+    this.#waits = null
+    this.#show(startOf(this.#stay, this.#context, {}))
+    this.gone.value = gone
+  }
+  /** Writes down now what would be written in a moment; whoever closes the board waits for it. */
+  async keep(): Promise<void> {
     if (!this.#waits) return
     this.#waits()
     this.#waits = null
     const start = this.start.peek(), row = this.saved.peek(), kept = row && !this.changed.peek() ? { changed: null, base: null } : { changed: this.view.peek(), base: row ? this.#seen?.view ?? null : null }
-    void this.#stay.call(updateLook, { place: this.#stay.me, opened: this.today.peek() ? "today" : start })
-    void this.#stay.call(updateLook, { place: `${this.#stay.me}/${start}`, ...kept })
+    await Promise.all([this.#stay.call(updateLook, { place: this.#stay.me, opened: this.today.peek() ? "today" : start }), this.#stay.call(updateLook, { place: `${this.#stay.me}/${start}`, ...kept })])
   }
   #forget(start: string) { return this.#stay.call(updateLook, { place: `${this.#stay.me}/${start}`, changed: null, base: null }) }
 
   select(start: string) {
-    this.keep()
+    void this.keep()
     this.#visit = false
     this.gone.value = null
     if (start === "today") { this.today.value = true; return }
@@ -150,10 +155,7 @@ export class Opened {
     try {
       const { act: done } = await this.#call(act("owner" in row ? deleteOwnView : deleteView, { view: row.view }, [row.$.revision]), event)
       if (this.start.peek() === row.view) {
-        this.#waits?.()
-        this.#waits = null
-        this.select("all")
-        if (draft) this.gone.value = { draft }
+        this.#leave(draft && { draft })
       }
       void this.#forget(row.view)
       return { ...this.#back(row, done, event => this.create(row.name, viewOf(row), false, event)), ...!("owner" in row) && { after: () => this.select(row.view) } }

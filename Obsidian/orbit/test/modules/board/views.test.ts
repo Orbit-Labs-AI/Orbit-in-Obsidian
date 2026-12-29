@@ -202,6 +202,17 @@ test("a visit by a link keeps nothing: neither reading, changing nor going back 
   await lost.close()
 })
 
+test("what was changed a moment before the board is closed is there when it is opened again", async () => {
+  const from = await desk(), end = new AbortController(), shown = boardOn(from.orbit, from.me, end.signal, [])
+  await from.world.run()
+  shown.show("columns")
+  shown.set({ search: "ink" })
+  await from.device.close()
+  const again = await from.device.open()
+  await from.world.finish(again.part("board").start())
+  deepStrictEqual([again.me.get(looks, "ada")!.opened, again.me.get(looks, "ada/all")!.changed], ["all", { layout: "columns", search: "ink" }])
+})
+
 test("Today waits for no saved view: its search opens All tasks, and the saved view is as it was", async () => {
   const from = await desk(), key = await saved(from, "High", { layout: "table", filters: { priority: ["high"] } }), { board, opened, close } = await open(from)
   deepStrictEqual([board.layout.value, board.name.value[1]], ["today", "Today"])

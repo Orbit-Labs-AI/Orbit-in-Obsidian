@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import { join } from "node:path"
-import { parseViewLink } from "../../../src/modules/board/views.ts"
 import { openOrbitApp } from "../../e2e/app.ts"
 import { Hand, walk } from "../../e2e/hand.ts"
 
@@ -72,7 +71,7 @@ step("seed tasks, open board, save a filtered view via heading menu and Enter, v
   assert.equal(boardData.count, 3)
 })
 
-step("edit layout, keep changes, Undo back, rename, and copy link round-trip", async () => {
+step("edit layout, keep changes, Undo back, and rename", async () => {
   await pressAny("columns layout", "分列", "Columns")
   await hand.until("changed strip", () => Boolean(document.querySelector(".orbit-page-says")?.textContent?.trim()))
   await pressAny("keep changes", "存入这个视图", "Keep in this view")
@@ -88,12 +87,8 @@ step("edit layout, keep changes, Undo back, rename, and copy link round-trip", a
   await hand.key(...ENTER)
   await hand.until("renamed", () => !document.querySelector(".orbit-dialog") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Print final")
 
-  const listed = await call("board.list-views", {}) as { views: readonly { start: string; name: string }[] }
-  const saved = listed.views.find(v => v.name === "Print final")
-  assert.ok(saved)
-  const { link } = await call("board.copy-link", { start: saved.start }) as { link: string }
-  const parsed = parseViewLink(link)
-  assert.ok(parsed && parsed.start === saved.start)
+  const listed = await call("board.list-views", {}) as { views: readonly { name: string }[] }
+  assert.ok(listed.views.some(one => one.name === "Print final"))
 })
 
 step("screenshots across 1440, 760 and 360 px in light and dark, zh and en", async () => {

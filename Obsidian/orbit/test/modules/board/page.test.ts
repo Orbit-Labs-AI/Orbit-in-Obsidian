@@ -25,7 +25,7 @@ async function stand({ data = "solo", view, team, lang, size = [1280, 900] }: As
     await until(screen, "the board", () => typeof board !== "undefined" && document.querySelectorAll(".orbit-page-body > *").length > 0 && !document.querySelector(".orbit-loading-state"))
     const page = new Page(screen, new Map(await screen.run(() => [...board.keys])))
     await work(page)
-    deepStrictEqual(await screen.run(() => board.errors.filter(one => !one.startsWith("no icon"))), [])
+    deepStrictEqual(await screen.run(() => board.errors), [])
   } finally { await screen.close().catch(() => {}) }
 }
 async function until<A extends unknown[]>(screen: Screen, what: string, test: (...all: A) => unknown, ...all: A) {
@@ -331,11 +331,11 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     strictEqual(heights.length, 1, `row heights: ${heights}`)
     const heads = () => page.screen.run(() => [...document.querySelectorAll(".orbit-table-name .orbit-table-words")].map(one => one.textContent!.trim()))
     const colWidth = (index: number) => page.screen.run((i: number) => Math.round(document.querySelectorAll(".orbit-table-name")[i]!.getBoundingClientRect().width), index)
-    const lineAt = (index: number) => page.screen.run((i: number) => { const box = document.querySelectorAll(".orbit-table-name")[i]!.getBoundingClientRect(); return { x: Math.round(box.left), y: Math.round(box.top + box.height / 2) } }, index)
+    const lineAt = (index: number) => page.screen.run((i: number) => { const box = document.querySelectorAll(".orbit-table-name")[i]!.getBoundingClientRect(); return { x: Math.round(box.right - 5), y: Math.round(box.top + box.height / 2) } }, index)
     const initialHeads = await heads()
     deepStrictEqual(initialHeads, ["Title", "Status", "Assignee", "Due date", "Priority", "Project", "Waits for"])
     const beforeW = await colWidth(2), handle = await lineAt(2)
-    await page.screen.drag(handle, { x: handle.x - 50, y: handle.y })
+    await page.screen.drag(handle, { x: handle.x + 50, y: handle.y })
     await page.screen.rest(80)
     const draggedW = await colWidth(2)
     ok(draggedW >= beforeW + 40, `expected wider column: ${beforeW} -> ${draggedW}`)
