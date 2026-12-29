@@ -19,7 +19,17 @@ export const bound = (look: Look, repo: string, preferred?: unknown) => {
   for (const project of look.all(projects)) if (!project.archived && allows(project.repositories, repo)) return project;
 };
 
-export const urlOf = (repo: string, item: Item, host = "github.com") => `https://${host}/${repo}/${item.kind === "issue" ? "issues" : "pull"}/${item.number}`;
+export type CopyTarget = { readonly comment: number } | { readonly review: number } | { readonly branch: string } | { readonly whole: "repository" };
+export function urlOf(repo: string, item: Pick<Item, "kind" | "number">, of?: CopyTarget | string, host = "github.com"): string {
+  const resolvedHost = typeof of === "string" ? of : host;
+  const target = typeof of === "string" ? undefined : of;
+  const base = `https://${resolvedHost || "github.com"}/${repo}`;
+  if (!target) return `${base}/${item.kind === "issue" ? "issues" : "pull"}/${item.number}`;
+  if ("whole" in target) return base;
+  if ("branch" in target) return `${base}/tree/${target.branch.split("/").map(encodeURIComponent).join("/")}`;
+  if ("comment" in target) return `${base}/${item.kind === "issue" ? "issues" : "pull"}/${item.number}#issuecomment-${target.comment}`;
+  return `${base}/pull/${item.number}#pullrequestreview-${target.review}`;
+}
 
 export function select(items: readonly Item[], search: string, kind: string, state: string) {
   const terms = search.trim().toLowerCase().split(/\s+/);

@@ -98,6 +98,7 @@ export class Session implements Entry {
     this.#problem = "signed-out";
     if (!this.#ctx.signal.aborted) this.#ctx.emit(changed, { reset: true, problem: "signed-out" });
   }
+  get problem(): Problem { return this.#problem; }
   get account(): Identity | undefined {
     const connection = this.#sync();
     if (this.identityGate().waiting) return undefined;
@@ -122,6 +123,17 @@ export class Session implements Entry {
   get copies() { return this.#profile ? this.#client?.copies : []; }
   get saved() {
     return { copies: this.copies ?? [], host: this.host, active: this.#profile, blocked: this.#blocked };
+  }
+
+  async openLine(_refresh = false): Promise<{ readonly line: Line } | { readonly problem: Problem }> {
+    const revision = this.#sync();
+    if (this.identityGate().waiting) return { problem: "denied" };
+    await this.#ensure();
+    const client = this.#client, login = this.login;
+    if (revision !== this.#sync() || !client || !login) return { problem: this.#problem };
+    const identity = Object.freeze({ host: this.host, login, connection: revision });
+    const current = () => this.#sync() === revision && !!this.login && this.login === login && this.#client === client;
+    return { line: client.line(identity, current) };
   }
 
   lineOf = async (confirmed: Identity): Promise<Line> => {
@@ -291,7 +303,6 @@ export class Session implements Entry {
     }
     return { problem: "signed-out" };
   }
-
   async #again() {
     const candidate = this.#retry;
     if (!candidate || this.identityGate().waiting || !this.#ctx.has(net) || !this.#ctx.use(net).online) return;
@@ -429,6 +440,16 @@ export class Session implements Entry {
     };
   }
 
+  async refreshAfterAct(repo: string, number?: number): Promise<void> {
+    const point = { repository: repo, ...(number ? { number } : {}), reset: false };
+    try {
+      if (this.login && this.#client && this.#ctx.has(net)) {
+        const answer = await this.read(repo, number, "refresh");
+        if (answer.source === "live") return;
+      }
+    } catch {}
+    if (!this.#ctx.signal.aborted) this.#ctx.emit(changed, point);
+  }
   async read(repo: string, number?: number, mode?: Mode) {
     const revision = this.#sync();
     if (this.identityGate().waiting) return empty("denied");

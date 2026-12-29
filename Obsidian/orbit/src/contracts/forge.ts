@@ -122,10 +122,6 @@ const details = on.item({
  * spreads it into the contract below, together with its code: nothing is offered before it works.
  */
 export const toBuild = {
-  changes: { operations: { getPull } },
-  list: { operations: { getRepository } },
-  words: { operations: { createComment, createIssue, reviewPull } },
-  state: { operations: { mergePull, react, resolveThread, updateItem } },
   others: { alarms: true, collections: [news, pulls, requests], operations: { checkRequests, getHead }, settings: [tellNews, watchByItself] },
   publish: { needs: [documentModule], collections: [publications], operations: { checkNote, listPublished, publishNote, recordPublication } },
   window: {
@@ -142,8 +138,9 @@ export const forgeModule = contract({
   needs: [authModule, identityModule, projectModule, taskModule], reads: [projects, tasks], collections: [attempts, connection], signals: [changed, copiesCleared],
   settings: [hostAddress, signInWith], uses: [processes, secrets, surroundings],
   operations: {
-    accountMatch, autoConnect, rotate, clearCopies, copyLink, disconnectGitHub, getAccount, identityGate, keepAttempt, keepCopies,
-    linkItem, memberScope, openGitHub, openConnect, readGitHub, retryConnection, settleAttempt,
+    accountMatch, autoConnect, rotate, clearCopies, copyLink, createComment, createIssue, disconnectGitHub, getAccount,
+    getPull, getRepository, identityGate, keepAttempt, keepCopies, linkItem, memberScope, mergePull, openGitHub, openConnect,
+    react, readGitHub, resolveThread, retryConnection, reviewPull, settleAttempt, updateItem,
   },
   points: [gitHubConsumers, gitHubEntry],
   gives: [

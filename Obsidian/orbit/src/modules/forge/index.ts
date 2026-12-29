@@ -4,22 +4,36 @@ import { createTask, tasks, updateTask } from "../../contracts/task.ts";
 import { implement, Refusal } from "../../kernel/index.ts";
 import { clipboard } from "../../contracts/services.ts";
 import { screens, toast } from "../../ui/index.ts";
+import { stateActs } from "./acts/state.ts";
+import { wordsActs } from "./acts/words.ts";
 import { address, allows, bound, itemKey, linked, urlOf } from "./display.ts";
 import { detail, view } from "./view.ts";
 import { empty } from "./client.ts";
 import { doings } from "./once.ts";
+import { PullReader } from "./pull.ts";
+import { RepositoryReader } from "./repository.ts";
 import { Session } from "./session.ts";
 import { copiesCleared } from "../../contracts/forge-act.ts";
 import { accountLines, clearLines, connectDialog } from "./connection/page.ts";
 
 export default implement(forgeModule, ctx => {
   const session = new Session(ctx), observers = new Set<() => void>();
+  const pullReader = new PullReader(ctx, session), repoReader = new RepositoryReader(ctx, session);
+  const afterAct = (repo: string, number?: number) => session.refreshAfterAct(repo, number);
   const refreshTies = () => { for (const refresh of observers) refresh(); };
   ctx.hear(changed, refreshTies);
   ctx.hear(copiesCleared, refreshTies);
   return {
     operations: {
       ...doings,
+      ...wordsActs(session.lineOf, afterAct),
+      ...stateActs(session.lineOf, afterAct),
+      getPull: (input, eye) => eye.by.person === ctx.me && bound(eye, input.repository)
+        ? pullReader.read(input, eye.signal)
+        : Promise.resolve({ source: "none", checked: 0, partial: false, problem: "denied", head: null, files: [], commits: [], checks: [], threads: [] }),
+      getRepository: (input, eye) => eye.by.person === ctx.me && bound(eye, input.repository)
+        ? repoReader.read(input, eye.signal)
+        : Promise.resolve({ source: "none", checked: 0, partial: false, problem: "denied", branch: null, head: null, checks: "unknown", private: false, writes: false }),
       async openGitHub(input, eye) {
         const ui = ctx.use(screens), open = () => ui.open(github, input);
         if (!eye.by.agent) { await open(); return { shown: "here" }; }
@@ -68,10 +82,15 @@ export default implement(forgeModule, ctx => {
         else tx.create(connection, { ...fields, cleared: 0 }, { key: session.key });
         return { revision };
       },
-      async copyLink({ repository: repo, number }, eye) {
+      async copyLink({ repository: repo, number, of }, eye) {
+        if (eye.by.person !== ctx.me || !bound(eye, repo)) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
+        if (of && ("whole" in of || "branch" in of)) {
+          await ctx.use(clipboard).write({ text: urlOf(repo, { kind: "pull", number }, of, session.host) });
+          return;
+        }
         const item = session.find(repo, number);
-        if (!item || eye.by.person !== ctx.me || !bound(eye, repo)) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
-        await ctx.use(clipboard).write({ text: urlOf(repo, item, session.host) });
+        if (!item) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
+        await ctx.use(clipboard).write({ text: urlOf(repo, item, of, session.host) });
       },
       rotate(tx, { old }) {
         if (tx.by.person !== ctx.me) throw new Refusal("person-only", "Only the current person can change accounts.");
