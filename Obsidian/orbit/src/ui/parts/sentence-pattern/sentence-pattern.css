@@ -51,7 +51,7 @@
 
   @media (hover: none) {
     .orbit-sentence-pattern:has(.orbit-editable-word, .orbit-item-link) {
-      line-height: 2.1;
+      line-height: max(46px, 2.1em);
     }
   }
 }

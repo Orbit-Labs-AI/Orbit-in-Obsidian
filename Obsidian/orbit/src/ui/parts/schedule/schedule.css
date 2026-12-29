@@ -789,6 +789,7 @@
     min-inline-size: 0;
     white-space: nowrap;
     overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .orbit-schedule-handle {

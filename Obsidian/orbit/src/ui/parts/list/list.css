@@ -182,9 +182,15 @@
   }
 
   /* The step of a level is counted in letters, so the smaller size belongs to the words and not to the line that goes in. */
-  .orbit-list-under > .orbit-list-fact {
+  .orbit-list .orbit-list-under > .orbit-list-fact {
     flex: 0 99999 auto;
     min-inline-size: 0;
+    overflow-x: clip;
+    overflow-y: visible;
+  }
+
+  .orbit-list .orbit-stem-sign {
+    inline-size: max(16px, 1em);
   }
 
   .orbit-list-under > .orbit-list-fact[data-end] {

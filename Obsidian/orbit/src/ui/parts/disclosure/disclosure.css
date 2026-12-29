@@ -75,10 +75,6 @@
       margin-inline-start: -9px;
     }
 
-    .orbit-disclosure :is(.orbit-disclosure-end, .orbit-disclosure-more) > .orbit-unfolding-action:last-child {
-      margin-inline-end: calc((var(--orbit-text) * 1.125 - var(--orbit-target)) / 2);
-    }
-
     .orbit-disclosure-tab {
       justify-content: center;
       padding-inline: 9px;
@@ -87,6 +83,13 @@
     .orbit-disclosure-tab[data-open] {
       background-origin: content-box;
       background-position: 0 calc(100% - 7px);
+    }
+
+    /* The last sign keeps its whole target inside the line and still stands on its right edge. */
+    .orbit-disclosure :is(.orbit-disclosure-end, .orbit-disclosure-more) > .orbit-unfolding-action:last-child[data-words="icon"] {
+      margin-inline-end: 0;
+      justify-content: flex-end;
+      padding-inline: calc(var(--orbit-target) - var(--orbit-text) * 1.125) 0;
     }
   }
 }

@@ -21,7 +21,7 @@
     font-size: 12.5px;
     min-inline-size: 44px;
     text-align: center;
-    color: var(--text-muted);
+    color: var(--orbit-soft);
   }
 
   .orbit-plane-notice {
