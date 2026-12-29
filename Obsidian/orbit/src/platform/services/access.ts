@@ -136,7 +136,7 @@ export class DeviceAccess {
           return this.#scope(who, stop, "verify");
         }
         if (permission === deviceAccess.system.net) {
-          if (open || who.operation !== deviceAccess.system.net || request.why !== deviceAccess.system.net
+          if (open || !who.pressed || who.operation !== deviceAccess.system.net || request.why !== deviceAccess.system.net
             || (request.method ?? "GET") !== "GET" || !isOfficialRelease(request.url)) throw closed();
           if (!this.#active.has(permission) && !checkedRelease) {
             take(who);
