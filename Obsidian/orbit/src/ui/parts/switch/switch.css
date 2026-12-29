@@ -29,11 +29,6 @@
     cursor: default;
   }
 
-  .orbit-switch-reset {
-    display: inline-flex;
-    align-items: center;
-  }
-
   .orbit-switch-control {
     grid-column: 2;
     grid-row: 1;
@@ -44,10 +39,6 @@
     min-inline-size: max(42px, var(--orbit-target));
     min-block-size: var(--orbit-target);
     cursor: pointer;
-  }
-
-  .orbit-switch:is([data-locked], [data-busy]) > .orbit-switch-control {
-    cursor: default;
   }
 
   .orbit-switch-track {
@@ -62,10 +53,6 @@
 
   .orbit-switch[data-on] .orbit-switch-track {
     background: var(--orbit-here);
-  }
-
-  .orbit-switch[data-locked] .orbit-switch-track {
-    opacity: 0.6;
   }
 
   .orbit-switch-thumb {
@@ -112,16 +99,6 @@
     font-size: var(--orbit-side);
     line-height: 1.5;
     overflow-wrap: anywhere;
-  }
-
-  .orbit-switch-impact {
-    color: var(--orbit-warn);
-  }
-
-  .orbit-switch-locked {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
   }
 
   .orbit-switch-locked > .orbit-icon {

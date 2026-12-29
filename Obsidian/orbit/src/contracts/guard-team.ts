@@ -257,7 +257,7 @@ export type HeldConfigReason = keyof typeof heldConfigReasons;
 /** Device-local held team config & plugin builds (replaces .git/orbit-sync/held-config.json). */
 export const heldConfig = collection({
   id: "guard.held-config", feature: "guard.hold-unverified-config", place: "device", most: 500,
-  name: { zh: "这台设备暂缓采用的团队配置与构建", en: "Held team settings and builds on this device" },
+  name: { zh: "这台设备暂缓采用的团队设置与构建", en: "Held team settings and builds on this device" },
   key: { entry: key("held-config") },
   shownAs: "path",
   fields: {
@@ -382,6 +382,7 @@ export interface GitTeamFileVerdict {
   readonly reason: HeldConfigReason | "ok" | "untracked";
   readonly author: string;
   readonly headBlob: string;
+  readonly sha256?: string;
 }
 
 export interface SigningCommit {
@@ -428,7 +429,7 @@ export interface GuardGit {
   /** Evaluates Tools/obsidian/allowed_signers history against the device pin. */
   signerStatus(signal: AbortSignal): Promise<GitSignerStatus>;
   /** Verifies a single team file or plugin build asset against maintainer chain, signatures and approved manifests. */
-  verifyTeamFile(path: string, signal: AbortSignal): Promise<GitTeamFileVerdict>;
+  verifyTeamFile(path: string, signal: AbortSignal, tip?: string): Promise<GitTeamFileVerdict>;
   /** Installs, updates or removes the Orbit-managed pre-commit hook without touching custom hooks or core.hooksPath. */
   syncPreCommitHook(script: string | null, signal: AbortSignal): Promise<{ readonly status: "installed" | "removed" | "skipped"; readonly reason?: Words }>;
   /** Returns binary candidate paths that .gitattributes rules would rewrite. */
@@ -501,8 +502,8 @@ const teamOnly = { workspace: "team" } as const;
 const teamMaintainer = { workspace: "team", role: "maintainer" } as const;
 
 export const teamGuardStatus = operation({
-  id: "guard.team-status", feature: "guard.maintainer-chain", does: "read", agent: "may", when: teamOnly,
-  name: { zh: "查看团队保护与维护者状态", en: "Check team protection and maintainers" },
+  id: "guard.team-status", feature: "guard.hand-over-maintainers", does: "read", agent: "may", when: teamOnly,
+  name: { zh: "查看保护规则与验证状态", en: "Check protection and verification status" },
   what: {
     zh: "查看当前维护者、这台设备的验证状态、受保护路径、签名密钥固定情况以及暂缓的团队设置或插件构建。",
     en: "Inspect active maintainers, device verification state, protected paths, signer key pin status and held team settings or builds.",
@@ -510,6 +511,7 @@ export const teamGuardStatus = operation({
   input: shape({}),
   output: shape({
     verified: orNull(flag()),
+    administrator: orNull(personId),
     maintains: orNull(flag()),
     maintainers: list(personId, MOST_MAINTAINERS),
     diverged: flag(),
@@ -584,6 +586,14 @@ export const updateProtectedPaths = operation({
   says: (_, language) => language === "zh" ? "更新受保护路径规则" : "Update protected path rules",
 });
 
+export const forgetHeldConfig = operation({
+  id: "guard.forget-held-config", feature: "guard.hold-unverified-config", does: "write", silent: true, agent: "never",
+  name: { en: "Clear reviewed file holds", zh: "清除已核对的文件暂缓记录" },
+  what: { en: "Remove local holds after verification or replacement.", zh: "核实或替换文件后移除这台设备的暂缓记录。" },
+  input: shape({ entries: list(key("held-config"), 500) }),
+  writes: [writes(heldConfig, { delete: true })],
+});
+
 export const rememberGit = operation({
   id: "guard.remember-git", feature: "guard.maintainer-signatures", does: "write", silent: true, agent: "never",
   name: { en: "Keep a local protection result", zh: "保存这台设备的保护结果" },
@@ -591,6 +601,7 @@ export const rememberGit = operation({
   input: shape({ receipt: text(64) }),
   writes: [
     writes(signerPin, { create: true, fields: ["root", "commit", "fingerprints", "how", "at"] }),
+    writes(heldConfig, { create: true, fields: ["path", "reason", "head", "disk", "ran", "app", "found", "at"] }),
     writes(privateMoves, { create: true, fields: ["at", "folder", "moved", "removed", "secrets", "waiting", "failed"] }),
   ],
 });
@@ -673,7 +684,7 @@ export const sortPrivateNow = operation({
 
 export const approvePluginBuild = operation({
   id: "guard.approve-build", feature: "guard.unapproved-plugins", does: "write", agent: "never", when: teamMaintainer,
-  name: { zh: "批准或移除团队插件构建校验值", en: "Approve or remove team plugin build digests" },
+  name: { zh: "通过或移除团队插件构建校验值", en: "Approve or remove team plugin build digests" },
   what: {
     zh: "维护者登记或移除团队第三方插件构建文件的校验值；未匹配批准列表的拉取构建会被隔离。",
     en: "Maintainers record or remove approved build digests for team plugins; pulled builds that do not match are set aside.",
@@ -684,7 +695,7 @@ export const approvePluginBuild = operation({
     remove: maybe(flag()),
   }),
   output: shape({ pluginId: text(100), approved: flag() }),
-  writes: [writes(approvedBuilds, { create: true, delete: true, fields: ["pluginId", "assets", "source"] })],
+  writes: [writes(approvedBuilds, { create: true, fields: ["pluginId", "assets", "source"] })],
   refuses: {
     "invalid-digest": { zh: "构建校验值必须是 64 位小写十六进制摘要。", en: "Build digests must be 64-character lowercase hex digests." },
     unverified: { zh: "这台设备尚未验证维护者身份，无法批准插件构建。", en: "This device has not verified maintainer authority yet." },
@@ -759,23 +770,4 @@ export const guardOldOperations = {
   importSignerPinSolo: importSignerPin.solo,
   importSignersTeam: importSigners.team,
   importSignersSolo: importSigners.solo,
-} as const;
-
-/* ---- Staged additions that G3-G8 move into guardModule as each piece lands (G1+G2 are already wired in guard.ts) ---- */
-
-export const guardTeamToBuild = {
-  collections: [heldConfig],
-  signals: [heldConfigChanged],
-  points: [],
-  operations: {
-    teamGuardStatus,
-    updateProtectedPaths,
-    approvePluginBuild,
-    runInstallPreflight,
-  },
-  gives: [
-    teamProtectionPart,
-    handOverDialog,
-    signersDialog,
-  ],
 } as const;
