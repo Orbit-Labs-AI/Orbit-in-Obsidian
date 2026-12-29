@@ -1,3 +1,4 @@
+import { touching } from "./access-touches.ts";
 import { docmodelModule, managedNotes, noteEdit } from "./docmodel.ts";
 import { noteMarks, triggers } from "./editor.ts";
 import { registeredFiles } from "./document.ts";
@@ -534,7 +535,11 @@ export const citeModule = contract({
   events: [referenceCreated, referenceWarned],
   settings: [askRegisters, referenceFiles, folderStyles, headingSetting, styleSetting, zoteroSetting],
   gives: [
-    checking, citeDialog, citeInsert, citeMarks, citing,
+    checking, citeDialog,
+    touching(exportReferences, ({ path, replace }) => replace
+      ? [{ does: "edit", path }]
+      : [{ does: "create", path: path.slice(0, Math.max(0, path.lastIndexOf("/"))) }]),
+    citeInsert, citeMarks, citing,
     command(openReferences, { icon: "library" }),
     command(openCite, { icon: "quote", needs: "note" }),
     printed, referenceDialog, referencesView,

@@ -307,7 +307,7 @@ test("only access guards, and each shared collection is accounted for by its own
   assert.deepEqual(unguarded.sort(), [
     "activity.here", "activity.notes", "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts",
     "alphaino.readings", "alphaino.turns", "anchor.passages", "anchor.seen", "auth.accounts", "board.looks",
-    "board.own-views", "board.views", "component.device", "config.appearance-state", "config.device-settings",
+    "board.own-views", "board.views", "cite.references", "component.device", "config.appearance-state", "config.device-settings",
     "config.obsidian-shared", "config.start", "decision.drafts", "delivery.choices", "delivery.evidence",
     "delivery.letters", "delivery.set-aside", "detail.blanks", "docmodel.intents", "document.files",
     "document.snapshot", "editor.drafts", "export.memory", "forge.attempts", "forge.connection",
@@ -331,6 +331,7 @@ test("every operation that can write files names its targets or explains where t
     "template.create": "managed.create checks the actual template path through docmodel.patch",
     "template.create-note": "managed.create checks the resolved note path through docmodel.patch",
     "template.insert": "managed.write checks the target note through docmodel.patch",
+    "cite.list-candidates": "reads local citation files without writing to the vault",
     "forge.publish-note": "reads a note and publishes the approved plan without changing local files",
     "review.hand-in": "submits notes through review.submit and only writes review and message records",
     "identity.keep-folders": "identity.plan-folder checks the source and destination before every move",

@@ -123,7 +123,7 @@ export const forgeModule = contract({
     give(gitHubEntry, { id: "forge.entry", feature: "forge.account-pinned", data: {} }),
     way("menu", openGitHub, { id: "forge.folder", at: "file", only: ["folder"], group: "open", icon: "github" }),
     github,
-    give(happened, { id: "forge.happened", feature: "forge.alerts", data: { tells: tellNews } }),
+    give(happened, { id: "forge.happened", feature: "forge.alerts", data: { name: { zh: "GitHub 拉取请求", en: "GitHub pull requests" }, tells: tellNews } }),
     give(items, { id: "forge.item", feature: "forge.item", data: details }),
     way("link", openGitHub, { id: "forge.link" }),
     clearPart,
