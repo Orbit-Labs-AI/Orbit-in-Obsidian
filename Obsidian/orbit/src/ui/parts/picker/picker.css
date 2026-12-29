@@ -1,21 +1,8 @@
 @layer orbit.parts {
   /* The word with its arrow beside it, and the ground a little wider than both. */
   .orbit-picker-trigger {
-    min-inline-size: 0;
-    padding-block: 4px;
-    color: var(--orbit-ink);
-    flex: 0 1 auto;
     justify-content: flex-start;
     gap: 6px;
-    margin-inline-start: -10px;
-    padding-inline: 10px;
-  }
-
-  .orbit-picker-trigger[aria-disabled="true"],
-  .orbit-picker-add[aria-disabled="true"],
-  .orbit-picker-list-option[data-refused] {
-    color: var(--orbit-soft);
-    cursor: default;
   }
 
   .orbit-picker-value-wrap {
@@ -38,14 +25,20 @@
     font-size: var(--orbit-text);
   }
 
-  @media (hover: none) {
-    .orbit-picker-add {
-      min-inline-size: var(--orbit-target);
-    }
-  }
-
   .orbit-picker-slip {
     inline-size: min(320px, calc(100vw - 32px));
+  }
+
+  .is-mobile:has(.orbit-picker-mention) {
+    --orbit-picker-bottom: env(safe-area-inset-bottom, 0px);
+    --orbit-picker-height: calc(100vh - env(safe-area-inset-top, 0px) - var(--orbit-picker-bottom));
+  }
+
+  .is-mobile .suggestion-container:has(.orbit-picker-mention) {
+    position: fixed;
+    top: auto !important;
+    bottom: calc(var(--orbit-picker-bottom) + 8px) !important;
+    max-height: min(240px, calc(var(--orbit-picker-height) - 16px)) !important;
   }
 
   .orbit-picker-inline-wrap {
@@ -123,9 +116,49 @@
     min-inline-size: 0;
   }
 
-  .orbit-picker-list-away {
-    color: var(--orbit-warn);
+  .orbit-picker-mention > .suggestion-content {
+    min-inline-size: 0;
+    overflow: hidden;
+  }
+
+  .orbit-picker-list-title {
+    display: block;
+  }
+
+  .orbit-picker-list-title,
+  .orbit-picker-list-note,
+  .orbit-picker-mention :is(.suggestion-title, .suggestion-note) {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: 1.45;
+  }
+
+  .orbit-picker-list-title > .orbit-icon {
+    margin-inline-end: 8px;
+  }
+
+  .orbit-picker-list-body > .orbit-picker-list-note {
+    color: var(--orbit-soft);
     font-size: var(--orbit-small);
+  }
+
+  .orbit-picker-list-note,
+  .orbit-picker-list-refused,
+  .orbit-picker-list-more,
+  .orbit-picker-list-empty {
+    font-size: var(--orbit-side);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-picker-list-note[data-away] {
+    color: var(--orbit-warn);
+  }
+
+  .orbit-picker-list-note[data-refused] {
+    color: var(--orbit-crit);
   }
 
   .orbit-picker-list-empty,

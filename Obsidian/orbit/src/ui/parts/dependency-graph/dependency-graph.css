@@ -128,23 +128,21 @@
   }
 
   .orbit-dependency-graph-line[data-deciding] {
-    stroke: var(--orbit-ink);
+    --orbit-arrow: var(--orbit-ink);
+    stroke: var(--orbit-arrow);
   }
 
   .orbit-dependency-graph-line[data-deciding] > .orbit-dependency-graph-way {
     stroke-width: 2.75px;
   }
 
-  .orbit-dependency-graph-line[data-deciding] > .orbit-dependency-graph-tip {
-    fill: var(--orbit-ink);
-  }
-
   .orbit-dependency-graph-line[data-near] {
-    stroke: var(--orbit-here);
+    --orbit-arrow: var(--orbit-here);
+    stroke: var(--orbit-arrow);
   }
 
-  .orbit-dependency-graph-line[data-near] > .orbit-dependency-graph-tip {
-    fill: var(--orbit-here);
+  .orbit-dependency-graph-line:is([data-deciding], [data-near]) > .orbit-dependency-graph-tip {
+    fill: var(--orbit-arrow);
   }
 
   .orbit-dependency-graph-line[data-late] > .orbit-dependency-graph-way {

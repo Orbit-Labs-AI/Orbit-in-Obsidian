@@ -72,10 +72,10 @@ const WORDS = {
   notCounted: ["不计入当前结果", "Does not count now"],
   more: ["显示更早的记录", "Show earlier steps"],
   moreLocal: ["再显示 {count} 条", "Show {count} more"],
-  missingOne: ["未完整读取（{source}：{why}）", "Incomplete ({source}: {why})"],
-  missingMany: ["有 {count} 个来源未完整读取：{list}", "{count} sources could not be read: {list}"],
+  missingOne: ["未完整读取（{source}：{why}）", "{source} could not be read in full ({why})"],
+  missingMany: ["有 {count} 个来源未完整读取：{list}", "{count} sources could not be read in full: {list}"],
   stepSummary: ["{actor}，{kind}，第 {round} 轮，{when}", "{actor}, {kind}, round {round}, {when}"],
-  stepSummaryNoRound: ["{actor}：{kind}，时间 {when}", "{actor}, {kind}, {when}"],
+  stepSummaryNoRound: ["{actor} 记录：{kind}，{when}", "{actor}, {kind}, {when}"],
   unknownTime: ["时间未知", "unknown time"],
 } as const satisfies Record<string, Words>;
 
@@ -154,7 +154,7 @@ export const Timeline = component({
 
     if (!visible.length) {
       return createElement("section", { ...ui.at(undefined, { empty: true }), role: "region", "aria-labelledby": ui.id("label") },
-        createElement("span", { id: ui.id("label"), class: "orbit-sr" }, ui.say(label)),
+        createElement("span", { id: ui.id("label"), class: "orbit", "data-unseen": "" }, ui.say(label)),
         missingBar,
         createElement(EmptyState, { reason: empty ?? WORDS.empty, icon: "history", density: "inline" }),
       );
@@ -244,7 +244,7 @@ export const Timeline = component({
             : createElement("span", { ...ui.at("dot", tone ? { tone } : undefined), style: dotStyle, "aria-hidden": "true" },
                 createElement(Icon, { name: ICONS[step.mark] }),
               ),
-          createElement("span", { id: ui.id("step-" + step.id), class: "orbit-sr" }, summary),
+          createElement("span", { id: ui.id("step-" + step.id), class: "orbit", "data-unseen": "" }, summary),
           createElement("div", ui.at("body"),
             createElement("div", ui.at("head"),
               createElement("span", ui.at("actor"),
@@ -270,7 +270,7 @@ export const Timeline = component({
       role: "region",
       "aria-labelledby": ui.id("label"),
     },
-      createElement("span", { id: ui.id("label"), class: "orbit-sr" }, ui.say(label)),
+      createElement("span", { id: ui.id("label"), class: "orbit", "data-unseen": "" }, ui.say(label)),
       missingBar,
       useLanes
         ? createElement("div", { ...ui.at("header"), "aria-hidden": "true" },
