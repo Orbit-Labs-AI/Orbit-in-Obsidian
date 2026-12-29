@@ -45,14 +45,13 @@ function contribution(desk: Desk, note: NoteAt, episode: Episode, head: string, 
   const updated = localDay(context.now()) as Day;
   let values: SetValues = { updated };
   if (note.scheme === "seven" && context.workspace.kind === "team") {
-    if (person(me) !== me || desk.members().some(member => member.key === me && member.left)) return head;
     const authors = about.people?.authors ?? [];
     if (episode.fresh && !head) {
       values = { added: updated, updated, Author: [me], Owner: me, Agent: [], Reviewer: [me], Types: [] };
     } else if (!authors.includes(me) && !Object.hasOwn(current, "author") && !Object.hasOwn(current, "authors")) {
       const owner = about.people?.owner;
-      values = { updated, Author: [...authors, me], ...owner && Object.hasOwn(current, "orbit_author")
-        && !Object.hasOwn(current, "Owner") && !Object.hasOwn(current, "orbit_owner") && { Owner: owner } };
+      const inherited = owner && Object.hasOwn(current, "orbit_author") && !Object.hasOwn(current, "Owner") && !Object.hasOwn(current, "orbit_owner");
+      values = { updated, Author: [...authors, me], ...inherited && { Owner: owner } };
     }
   } else if (!head) return head;
   const plan = desk.rules.set(note, values);
@@ -71,7 +70,8 @@ export const credit: CreditPart = desk => {
   };
   const schedule = (path: string, episode: Episode, turn: Speaker) => {
     context.work.after(REST, path, async job => {
-      if (episodes.get(path) !== episode || !eligible(path)) return;
+      if (episodes.get(path) !== episode) return;
+      if (!eligible(path)) return end(path);
       if (host.isEditing(path)) return schedule(path, episode, job);
       await job.call(creditNote, { path });
     }, turn);
@@ -84,10 +84,14 @@ export const credit: CreditPart = desk => {
     const last = context.now(), scheme = desk.schemeOf(path);
     const prior = old && old.scheme === scheme && last >= old.last && last - old.last < QUIET && digest(before) === old.expected ? old : null;
     if (!prior && origin.history) return end(path);
-    const start = headOf(before);
-    if (!prior && start.body === headOf(after).body) return end(path);
+    let beginning = prior?.beginning;
+    if (!beginning) {
+      const start = headOf(before).body;
+      if (start === headOf(after).body) return end(path);
+      beginning = digest(start);
+    }
     const episode: Episode = {
-      beginning: prior?.beginning ?? digest(start.body), fresh: prior?.fresh ?? !before.trim(),
+      beginning, fresh: prior?.fresh ?? !before.trim(),
       scheme, last, expected: digest(after), applied: prior?.applied ?? null,
     };
     episodes.set(path, episode);
@@ -98,13 +102,19 @@ export const credit: CreditPart = desk => {
   return { creditNote: { async run(input, turn) {
     const { path } = input, episode = episodes.get(path), notes = await desk.notes;
     const live = () => episode && episodes.get(path) === episode && !turn.by.agent && turn.by.person === context.me
-      && turn.via === "automatic" && context.now() - episode.last >= REST && eligible(path) && desk.schemeOf(path) === episode.scheme;
+      && turn.via === "automatic" && context.now() - episode.last >= REST && eligible(path) && desk.schemeOf(path) === episode.scheme
+      && (episode.scheme !== "seven" || context.workspace.kind === "team" && person(context.me) === context.me
+        && desk.members().some(member => member.key === context.me && !member.left));
     const now = await notes.read({ file: path }, turn);
     const note = { path, text: now.text, scheme: desk.schemeOf(path) };
     const { before, body } = headOf(note.text), read = editYaml(before, []);
     if (!read.ok) throw new Refusal("unclear", refusals.unclear);
     const current = desk.rules.read(note, read.values);
     if (!episode || !live() || digest(now.text) !== episode.expected || boardKindOf(path, read.values)) return current;
+    if (host.isEditing(path)) {
+      schedule(path, episode, turn);
+      return current;
+    }
     const back = digest(body) === episode.beginning;
     const after = back ? episode.applied ? takeBack(before, read.values, episode.applied, context.me) : before
       : contribution(desk, note, episode, before, read.values, current);
