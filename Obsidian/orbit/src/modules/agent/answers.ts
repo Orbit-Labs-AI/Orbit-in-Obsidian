@@ -149,7 +149,7 @@ export class Answers implements Answering {
     let row: Kept;
     try { await draft.reading; row = await this.#fresh(this.#keptOf(draft, {})); }
     catch (error) {
-      if (!(error instanceof Refusal) && !draft.reading) this.#report(error);
+      if (!(error instanceof Refusal)) this.#report(error);
       row = this.#keptOf(draft, { state: "kept", why: "refused", says: error instanceof Refusal ? error.says : null });
     }
     await this.#keep(request, row);
@@ -249,7 +249,7 @@ export class Answers implements Answering {
         return answer;
       } else {
         const moved = isNote(row.to) && hasMoved(failure);
-        const why = !turn ? "interrupted" : moved ? "changed" : row.drew && failure?.code === "private" ? "private" : "refused";
+        const why = !turn ? row.session === this.#runs.session ? "stopped" : "interrupted" : moved ? "changed" : row.drew && failure?.code === "private" ? "private" : "refused";
         await this.#keep(request, { ...row, state: "kept", why, press: null, says: why === "refused" && failure ? failure.says : null });
         if (turn) throw refusal(moved ? "moved" : "unplaced");
       }
