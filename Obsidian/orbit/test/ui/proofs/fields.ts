@@ -824,7 +824,7 @@ export const fields: readonly Proof[] = [
       Object.assign(window, { names: { events, saves, answers, name } });
     });
     const slip = ".orbit-popover input";
-    const open = async (text: string) => { await screen.click(await screen.at("#names button")); await screen.rest(40); await screen.run((slip: string) => { document.querySelector<HTMLInputElement>(slip)!.select(); }, slip); await screen.type(text); };
+    const open = async (text: string) => { await screen.click(await screen.at("#names button")); await screen.rest(40); await screen.type(text); };
     const answer = async (how: "ok" | "no") => { await screen.run((how: "ok" | "no") => { (window as unknown as { names: Held }).names.answers.shift()![how](); }, how); await screen.rest(320); };
     const seen = () => screen.run((slip: string) => {
       const { events, saves, answers, name } = (window as unknown as { names: Held }).names;
