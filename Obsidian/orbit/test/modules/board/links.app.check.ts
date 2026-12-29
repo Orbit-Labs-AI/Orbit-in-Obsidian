@@ -200,7 +200,10 @@ step("Copy link from view menu copies unsaved views without search and saved vie
 
   await openViewsMenu()
   await pressOne("choose Sprint", ["Sprint"])
-  await hand.until("Sprint opened", () => (window as any).app.workspace.activeLeaf?.view?.containerEl?.querySelector(".orbit-page-title")?.textContent?.trim() === "Sprint")
+  await hand.until("Sprint opened", () => {
+    const title = (window as any).app.workspace.activeLeaf?.view?.containerEl?.querySelector(".orbit-page-title")
+    return title?.querySelector(".orbit-button-words")?.textContent?.trim() === "Sprint" && /^(Saved view|已保存的视图)$/.test(title?.querySelector(".orbit-page-beside")?.textContent?.trim() ?? "")
+  })
   await typeSearch("saved-view-secret")
   await openViewsMenu()
   await pressOne("copy saved view link", ["Copy link", "复制链接"])
@@ -218,7 +221,10 @@ step("Copy link from view menu copies unsaved views without search and saved vie
 step("Copy link on a comment opens that exact comment via obsidian://orbit, and missing targets say one neutral sentence", async () => {
   await openUri(`obsidian://orbit?open=item&item=${encodeURIComponent(taskKey)}&vault=${encodeURIComponent(vaultName)}`)
   await hand.until("task dialog open", () => Boolean(document.querySelector(".orbit-dialog")))
-  await pressOne("unfold comments", ["Comments", "评论"])
+  await hand.reach("unfold comments", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-fold]")].find(one => {
+    const name = one.querySelector(".orbit-disclosure-name")?.textContent?.trim()
+    return name === "Comments" || name === "评论"
+  }))
   await hand.until("comment thread link visible", () => {
     const els = [...document.querySelectorAll<HTMLElement>(".orbit-dialog a, .orbit-dialog [role=link], .orbit-dialog button")]
     return els.some(el => el.getClientRects().length > 0 && (el.textContent ?? "").includes("Check paragraph 2"))
