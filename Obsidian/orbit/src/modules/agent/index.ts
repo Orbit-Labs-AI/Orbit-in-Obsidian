@@ -5,6 +5,7 @@ import type { NewRequest } from "../../contracts/mention.ts";
 import type { PartCode } from "../../contracts/detail.ts";
 import { implement, Refusal, type Key } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
+import { acp } from "./acp.ts";
 import { admit, itemsOf, trim } from "./admission.ts";
 import { Answers } from "./answers.ts";
 import { drawBounds } from "./bounds.ts";
@@ -30,6 +31,7 @@ export default implement(agentModule, async context => {
       "agent.below-comment": { draw, acts: undoBeside(answers) },
       "agent.requests-here": { draw },
       "agent.programs-now": known,
+      "agent.program-agy": new ProgramDriver(context, "agy", { ...parts, harness: acp }),
       "agent.program-claude": new ProgramDriver(context, "claude", { ...parts, harness: once }),
       "agent.program-codex": new ProgramDriver(context, "codex", { ...parts, harness: once }),
     },

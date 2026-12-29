@@ -10,6 +10,8 @@ import { Line, TooMuch, type Harness, type Launch, type Question, type Said } fr
 import type { Offered, Programs } from "./programs.ts";
 
 const MOST_READ = 60_000;
+/** The moment in which a program that is stopped can cancel what it has under way with its provider. */
+const LEAVES = 500;
 
 /** What the confirmed runs start. The kernel records that a question goes out before it lets one begin, and none begins twice. */
 export class Starts {
@@ -111,11 +113,12 @@ export class ProgramDriver implements Driver {
 
   /** Starts the program, hears it to its last word and ends it, also when he disconnects it meanwhile. */
   async #ask(handoff: Handoff, launch: Launch, may: (me: Speaker) => boolean, question: Question, say: (text: string) => void): Promise<Heard> {
-    const { request, run, signal } = handoff, { work } = this.#context, { harness, programs: known, starts } = this.#parts, cut = new AbortController();
+    const { request, run, signal } = handoff, { work, signal: open } = this.#context, { harness, programs: known, starts } = this.#parts, cut = new AbortController();
+    const later = (then: () => void): void => { if (open.aborted) then(); else work.after(LEAVES, `leaves:${run}`, then); };
     let line: Line | undefined;
     const unwatch = this.#context.live(programs, {}, () => { if (!known.about(this.#kind).connected) cut.abort(); });
     starts.set(run, async () => {
-      line = new Line(stop => this.#context.use(processes).open({ program: launch.executable, ...harness.command(launch) }, stop), AbortSignal.any([signal, cut.signal]));
+      line = new Line(stop => this.#context.use(processes).open({ program: launch.executable, ...harness.command(launch) }, stop), AbortSignal.any([signal, cut.signal]), later);
       await line.started();
     });
     try {

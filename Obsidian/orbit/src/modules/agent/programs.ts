@@ -20,6 +20,10 @@ interface Program {
 const own = (name: string): Words => ({ zh: name, en: name });
 
 export const PROGRAMS = {
+  agy: {
+    provider: "google", receives: own("Google"), bounds: "unbounded-own", version: /^(\d\S*)$/m, levels: [], models: [],
+    reaches: { zh: "它按自己的权限设置运行，可能会读取这台电脑上的其他文件。Orbit 会拒绝它请求的每一项权限。", en: "It follows its own permissions and may read other files on this computer. Orbit refuses every permission that it asks for." },
+  },
   claude: {
     provider: "anthropic", receives: own("Anthropic"), bounds: "read-only", version: /^(\d\S*) \(Claude Code\)$/m,
     levels: ["low", "medium", "high", "xhigh", "max"], models: ["sonnet", "opus", "fable"],

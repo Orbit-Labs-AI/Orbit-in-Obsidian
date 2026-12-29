@@ -6,6 +6,7 @@ import { requests } from "../../../src/contracts/agent.ts";
 import { answers } from "../../../src/contracts/answer.ts";
 import { privacy } from "../../../src/contracts/context.ts";
 import { connectProgram, listPrograms, programPaths, scanPrograms, type ProgramKind } from "../../../src/contracts/crew.ts";
+import { guardModule } from "../../../src/contracts/guard.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { processes } from "../../../src/contracts/services.ts";
 import { contract, give, implement, offer, Refusal, updateSettings, type Guard, type Module } from "../../../src/kernel/index.ts";
@@ -15,6 +16,7 @@ import { MemoryPages } from "../docmodel/pages.ts";
 import { aboutLine, NOTE, NOW, parts, type Harbour } from "../alphaino/harbour.ts";
 import { Lab } from "../alphaino/lab.ts";
 
+const standIns: Readonly<Partial<Record<ProgramKind, string>>> = { agy: "fake-acp" };
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 export const isAlive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -60,7 +62,7 @@ export async function desk(t: TestContext, { more = [], onComputer = true, isTea
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "orbit-crew-"))), life = new AbortController();
   const programs = createDesktopProcesses({ signal: life.signal, maxConcurrent: 4 }), access = new DeviceAccess(), notes = new MemoryPages();
   notes.files.set(NOTE, NOW);
-  const lab = new Lab({ notes, more: [...parts, ...more] }), setup = lab.device.setup;
+  const lab = new Lab({ notes, more: [...parts, ...more, ...isTeam ? [{ of: guardModule, load: () => import("../../../src/modules/guard/index.ts") }] : []] }), setup = lab.device.setup;
   lab.device.setup = () => { const base = setup.call(lab.device); return { ...base, ...isTeam && { workspace: { kind: "team", name: "Harbour" } as const }, services: [...base.services!, ...onComputer ? [offer(processes, access.processes(programs.service))] : []] }; };
   await lab.open();
   access.attach(lab.orbit);
@@ -78,7 +80,7 @@ export async function desk(t: TestContext, { more = [], onComputer = true, isTea
     },
     async places(...entries: string[]) { await it.real(lab.orbit.me.call(updateSettings, { for: "device", set: { [programPaths.id]: entries } }, press())); },
     async install(...kinds: ProgramKind[]) {
-      for (const kind of kinds) copyFileSync(join(import.meta.dirname, "fixtures/program.mjs"), join(dir, `${kind}.mjs`));
+      for (const kind of kinds) copyFileSync(join(import.meta.dirname, `fixtures/${standIns[kind] ?? "program"}.mjs`), join(dir, `${kind}.mjs`));
       await it.places(...kinds.map(kind => join(dir, `${kind}.mjs`)));
     },
     acts(act: string, answer = "") { writeFileSync(join(dir, "act"), act); writeFileSync(join(dir, "answer"), answer); },
