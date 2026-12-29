@@ -19,10 +19,10 @@ function textWidth(root: Element): number | null {
 }
 
 class EditorLines implements MarginLines {
-  readonly places = new Places();
+  readonly places: Places;
   readonly #view: EditorView;
   readonly #moved = new Set<() => void>();
-  constructor(view: EditorView) { this.#view = view; }
+  constructor(view: EditorView, places: Places) { this.#view = view; this.places = places; }
   get scroller() { return this.#view.scrollDOM; }
   get text() { return this.#view.contentDOM; }
   width() { return textWidth(this.#view.dom.closest(".markdown-source-view") ?? this.#view.dom); }
@@ -50,7 +50,7 @@ interface Drawn { readonly el: HTMLElement; readonly height: number; readonly sh
 interface Row { readonly el: HTMLElement; readonly shown: boolean; readonly top: number; readonly from: number; readonly to: number }
 
 class ReadingLines implements MarginLines {
-  readonly places = new Places();
+  readonly places: Places;
   readonly #view: MarkdownView;
   readonly #sections: Sections;
   readonly #life: Life;
@@ -58,8 +58,8 @@ class ReadingLines implements MarginLines {
   readonly text: HTMLElement;
   #waits: (() => () => void) | null = null;
   #rows: readonly Row[] | null = null;
-  constructor(view: MarkdownView, scroller: HTMLElement, sections: Sections, life: Life) {
-    this.#view = view; this.scroller = scroller; this.#sections = sections; this.#life = life;
+  constructor(view: MarkdownView, scroller: HTMLElement, places: Places, sections: Sections, life: Life) {
+    this.#view = view; this.places = places; this.scroller = scroller; this.#sections = sections; this.#life = life;
     this.text = scroller.querySelector<HTMLElement>(".markdown-preview-sizer") ?? scroller;
   }
   width() { return textWidth(this.scroller); }
@@ -119,7 +119,7 @@ export class Margins {
   }
 
   #open(view: MarkdownView, path: Live<string>, own: Life, win: Live<Win>, setup: (margin: NoteMargin) => MarginOwner) {
-    const box = view.contentEl.ownerDocument.createElement("div"), room = state<Room>("none"), inUse = state(false), lines = state<MarginLines | null>(null), ground: Ground = { ...this.#host.home, win, view: own };
+    const box = view.contentEl.ownerDocument.createElement("div"), room = state<Room>("none"), inUse = state(false), lines = state<MarginLines | null>(null), places = new Places(), ground: Ground = { ...this.#host.home, win, view: own };
     box.className = "orbit orbit-margin-box";
     let life: Life | null = null;
     const look = () => {
@@ -128,7 +128,7 @@ export class Margins {
       if (!scroller || scroller === lines.peek()?.scroller && box.parentElement === scroller) return;
       life?.end();
       life = own.child();
-      const next = writes ? new EditorLines(editor!) : new ReadingLines(view, scroller, this.#sections, life);
+      const next = writes ? new EditorLines(editor!, places) : new ReadingLines(view, scroller, places, this.#sections, life);
       if (next instanceof EditorLines) { this.#editors.set(editor!, next); life.own(() => { this.#editors.delete(editor!); }); }
       scroller.append(box);
       lines.value = next;
