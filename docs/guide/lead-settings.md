@@ -9,7 +9,7 @@ Before changing a setting for the team, press the underlined word and read where
 
 ## Suggest a setting, or lock it
 
-In Orbit's settings, look for **For the whole team** (such as **Additional private folder** under [Protect files and the top folders](lead-rules.md#protect-files-and-the-top-folders)). Change the value there and Orbit saves it at once; only a maintainer can change it. On a setting that each person may still set for himself, a maintainer finds one line under the row: **Not set for the team** with **Suggest for team**, or the team's value with **Withdraw team suggestion**. **Lock for team** beside the name makes the team's value the only one.
+In Orbit's settings, look for **For the whole team** (such as **Additional private folder** under [Protect files and the top folders](lead-rules.md#protect-files-and-the-top-folders)). Change the value there and Orbit saves it at once; only a maintainer can change it. On a setting that each person may still set for himself, a maintainer finds **Set for the team** beside the name; it offers **Suggest for team** and **Lock for team**. Once the team has a value, a line under the row says so and offers **Withdraw team suggestion**.
 
 A suggestion leaves the choice to each person. If somebody has already made a choice, changing the suggestion won't replace it. They can reset their choice on that row to follow the suggestion again. Locked settings appear read-only to members.
 

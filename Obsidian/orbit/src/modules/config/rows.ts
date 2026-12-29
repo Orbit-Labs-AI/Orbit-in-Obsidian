@@ -51,6 +51,7 @@ import {
   type State,
   type Words,
 } from "../../ui/index.ts";
+import { Writer } from "../../ui/writer.ts";
 import {
   canLockValue,
   canReset,
@@ -63,7 +64,6 @@ import {
   settingKind,
   shortValueOf,
   targetScopeOf,
-  TEAM_UNSET,
   teamSetWords,
   teamSuggestionWords,
   teamValueOf,
@@ -78,6 +78,7 @@ const RESTART_ACT: Words = ["立即重新启动", "Start again now"];
 const SAVE_FAILED: Words = ["未能保存这项设置，可以再试一次。", "Could not save this setting. You can try again."];
 const ACT_FAILED: Words = ["这一步没有完成，可以再试一次。", "That did not work. You can try again."];
 const UNDO: Words = ["撤销", "Undo"];
+const TEAM_ACT: Words = ["为团队设定", "Set for the team"];
 const LOCK_ACT: Words = ["为团队锁定", "Lock for team"];
 const UNLOCK_ACT: Words = ["解锁", "Unlock"];
 const SUGGEST_ACT: Words = ["建议给团队", "Suggest for team"];
@@ -230,8 +231,17 @@ export const SettingRowView = component({
   const there = state<readonly { readonly id: string; readonly name: Name }[]>([]), stopThere = initialProps.stay.among?.(initialProps.setting, all => { there.value = all; });
   if (stopThere) ui.life.own(stopThere);
 
+  /** One write at a time: what a second press asks for waits for the first, and reads what that one has left. */
+  let inFlight: Promise<unknown> = Promise.resolve();
+  const alone = <T>(run: () => Promise<T>): Promise<T> => {
+    const next = inFlight.then(run, run);
+    inFlight = next.then(() => undefined, () => undefined);
+    return next;
+  };
+
   /** What was typed is said to be refused by its field, which still has it. */
-  const commit = async (next: Json, isReset = false, isTyped = false): Promise<boolean> => {
+  const commit = (next: Json, isReset = false, isTyped = false): Promise<boolean> => alone(() => commitOnce(next, isReset, isTyped));
+  const commitOnce = async (next: Json, isReset = false, isTyped = false): Promise<boolean> => {
     const { stay, setting, onChanged } = ui.props.peek();
     const prev = current.peek();
     const target = targetScopeOf(setting, stay.workspace);
@@ -279,7 +289,13 @@ export const SettingRowView = component({
     }
   };
 
-  const writeTeam = async (value: Json | null, lock?: boolean): Promise<boolean> => {
+  const writeTeam = (value: () => Json | null, lock?: boolean): Promise<boolean> => alone(() => teamOnce(value(), lock));
+  /** The field stores what was typed before the team hears of it, and the press stays busy until the write is done. */
+  const teamAct = (value: () => Json | null, lock?: boolean) => (from: From): Promise<boolean> => {
+    Writer.submit(stored, from.event);
+    return writeTeam(value, lock);
+  };
+  const teamOnce = async (value: Json | null, lock?: boolean): Promise<boolean> => {
     const { stay, setting, onChanged } = ui.props.peek();
     const prev = current.peek();
     if (stay.workspace.kind !== "team" || stay.workspace.role !== "maintainer" || setting.for === "device" || setting.private) return false;
@@ -303,7 +319,6 @@ export const SettingRowView = component({
       committing = false;
     }
   };
-  const toggleLock = (nextLock: boolean): Promise<boolean> => writeTeam(current.peek().value, nextLock);
 
   const entries = () => {
     const { value } = current.peek();
@@ -344,11 +359,10 @@ export const SettingRowView = component({
     const isTyped = kind === "whole" || kind === "text", team = teamSuggestionWords(setting, exp, mod);
     const teamValue = teamValueOf(exp);
     const teamActs = isMaintainer && target.scope === "person" && !setting.private && !exp.locked;
-    const teamNote = teamActs && teamValue === undefined && exp.value !== null && exp.value !== undefined
-      ? { icon: "users", text: TEAM_UNSET, act: { icon: "users", label: SUGGEST_ACT, onPress: () => { void writeTeam(current.peek().value); } } }
-      : teamActs && teamValue !== undefined
-        ? { icon: "users", text: team ?? teamSetWords(setting, exp, mod), act: { icon: "undo-2", label: WITHDRAW_ACT, onPress: () => { void writeTeam(null); } } }
-        : undefined;
+    const canSuggest = teamActs && exp.value !== null && exp.value !== undefined && (teamValue === undefined || !equalValue(teamValue, exp.value));
+    const teamNote = teamActs && teamValue !== undefined
+      ? { icon: "users", text: team ?? teamSetWords(setting, exp, mod), act: { icon: "undo-2", label: WITHDRAW_ACT, onPress: teamAct(() => null) } }
+      : undefined;
     const restart = pendingRestart && stay.restart ? { label: RESTART_ACT, icon: "refresh-cw", onPress: async () => {
       if (!await attempt(ui.ground, () => stay.restart!(moduleId))) return;
       clearRestartPending(stay, moduleId, setting, current.peek().value);
@@ -356,7 +370,7 @@ export const SettingRowView = component({
       onChanged?.();
     } } : undefined;
     const notes = [
-      ...lockNote ? [{ icon: "lock", text: locked ?? lockNote, ...canUnlock && { act: { icon: "lock-open", label: UNLOCK_ACT, onPress: () => toggleLock(false) } } }] : [],
+      ...lockNote ? [{ icon: "lock", text: locked ?? lockNote, ...canUnlock && { act: { icon: "lock-open", label: UNLOCK_ACT, onPress: teamAct(() => current.peek().value, false) } } }] : [],
       ...pendingRestart ? [{ icon: "refresh-cw", text: restartNote(feature), tone: "warn" as const, ...restart && { act: restart } }] : [],
       ...foreignExplain && !isTyped ? [{ icon: "pencil", text: foreignEditWords(setting, foreignExplain, mod, stay.me) }] : [],
       ...teamNote ? [teamNote] : team ? [{ icon: "users", text: team }] : [],
@@ -365,7 +379,12 @@ export const SettingRowView = component({
     const back = target.writable && canReset(setting, exp) && !equalValue(exp.value, before)
       ? { label: [`恢复为“${was[0]}”`, `Back to “${was[1]}”`] as Words, onPress: () => commit(setting.normal as Json, true) }
       : undefined;
-    const lock = canLock ? { label: LOCK_ACT, onPress: () => toggleLock(true) } : undefined;
+    const lock = !canLock ? undefined : canSuggest
+      ? { label: TEAM_ACT, onPress: menu([
+          { id: `${setting.id}.suggest`, icon: "users", label: SUGGEST_ACT, onPress: teamAct(() => current.peek().value) },
+          { id: `${setting.id}.lock`, icon: "lock", label: LOCK_ACT, onPress: teamAct(() => current.peek().value, true) },
+        ], { label }) }
+      : { label: LOCK_ACT, onPress: teamAct(() => current.peek().value, true) };
     const rowBase = { name: label, what: toWords(setting.what), ...back && { back }, ...lock && { lock }, notes };
     const options: readonly Option[] = kind === "one" || setting.optionWhat ? optionsOf(setting, env).map(({ id, label }) => ({ id, label, ...setting.optionWhat?.[id] && { note: toWords(setting.optionWhat[id]) } })) : [];
     const pick = (id: string) => { const next: Json = kind === "flag" ? id === "on" : id; if (!equalValue(next, current.peek().value)) void commit(next); };

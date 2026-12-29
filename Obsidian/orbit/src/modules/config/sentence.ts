@@ -318,8 +318,6 @@ export function teamValueOf(explain: SettingExplain): Json | undefined {
   return explain.locked ? undefined : explain.from === "team" ? explain.value : explain.team;
 }
 
-export const TEAM_UNSET: Words = ["尚未为团队设定", "Not set for the team"];
-
 export function teamSetWords(setting: Setting, explain: SettingExplain, mod = "⌘"): Words {
   const value = shortValueOf(setting, explain.value, mod);
   return [`已为团队设定为「${value[0]}」`, `Set for the team to “${value[1]}”`];
