@@ -1,4 +1,5 @@
 import { buildFiles, newer, versionPattern, type BuildFile, type Release } from "../../contracts/system-build.ts";
+import { PRODUCT_NAME } from "../../kernel/brand.ts";
 import { Refusal, type Stop } from "../../kernel/index.ts";
 import { hash, random } from "../host/device.ts";
 
@@ -32,7 +33,7 @@ async function describe(data: string) {
 
 function checkManifest(contents: Contents, version: string, supports: BuildStorage["supports"]) {
   const manifest = JSON.parse(contents["manifest.json"]);
-  requireBuild(manifest.id === "orbit" && manifest.name === "Orbit in Obsidian" && manifest.version === version &&
+  requireBuild(manifest.id === "orbit" && manifest.name === PRODUCT_NAME && manifest.version === version &&
     versionPattern.test(version) && typeof manifest.minAppVersion === "string" && supports(manifest.minAppVersion));
   return manifest.minAppVersion as string;
 }

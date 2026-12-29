@@ -339,10 +339,17 @@ describe("saved board views in Chrome on the real kernel", () => {
     }
   }))
   test("typing in the search moves nothing in the head, also not in a saved view", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", size: [1440, 900], view: { layout: "list" } }, async screen => {
-    const places = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-find input, .orbit-page-find > button")].map(one => {
-      const { left, top, width, height } = one.getBoundingClientRect()
-      return [left, top, width, height]
-    }))
+    const places = () => screen.run(() => {
+      const boxes = [...document.querySelectorAll<HTMLElement>(".orbit-page-field, .orbit-page-find > button, .orbit-page-views, .orbit-page-more")].map(one => {
+        const { left, top, width, height } = one.getBoundingClientRect()
+        return [left, top, width, height]
+      })
+      const corners = [".orbit-page-title", ".orbit-page-find input"].map(selector => {
+        const { left, top } = document.querySelector<HTMLElement>(selector)!.getBoundingClientRect()
+        return [left, top]
+      })
+      return { boxes, corners }
+    })
     const key = await screen.run(() => board.seedView({ name: "Sprint", view: { layout: "list" }, shared: true }))
     await screen.run((start: string) => board.show({ start }), key)
     await until(screen, "the saved view", () => document.querySelector(".orbit-page-title button")?.textContent?.trim() === "Sprint")
