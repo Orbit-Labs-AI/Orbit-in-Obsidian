@@ -278,19 +278,18 @@ export class StandInProviders {
   }
 }
 
-/** Runs in the window of an isolated Obsidian: requests of its own HTTPS to the three hosts go to `serve()` on this machine, all others are refused. */
+export function routeWebToStandIn(port: number, known: readonly string[]) {
+  const send = window.fetch.bind(window);
+  window.fetch = async (input, init) => {
+    const { protocol, host, pathname, search } = new URL(input instanceof Request ? input.url : input);
+    if (protocol !== "https:" || !known.includes(host)) throw new Error(`no route to ${host} in a test`);
+    const headers = new Headers(init?.headers);
+    headers.set("x-stand-in-host", host);
+    return send(new URL(pathname + search, `http://127.0.0.1:${port}`), { ...init, headers });
+  };
+}
+
 export function routeToStandIn(port: number, known: readonly string[]) {
-  if ((window as any).app.isMobile) {
-    const send = window.fetch.bind(window);
-    window.fetch = async (input, init) => {
-      const { protocol, host, pathname, search } = new URL(input instanceof Request ? input.url : input);
-      if (protocol !== "https:" || !known.includes(host)) throw new Error(`no route to ${host} in a test`);
-      const headers = new Headers(init?.headers);
-      headers.set("x-stand-in-host", host);
-      return send(new URL(pathname + search, `http://127.0.0.1:${port}`), { ...init, headers });
-    };
-    return;
-  }
   const { require } = window as unknown as { require(name: string): { request(...all: unknown[]): unknown } };
   const http = require("http"), https = require("https");
   https.request = (url: unknown, options: unknown, ...more: unknown[]) => {

@@ -4,7 +4,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, otherWindow, pastFirstPage, walk } from "../../e2e/hand.ts";
-import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
+import { hosts, routeToStandIn, routeWebToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
 
 const [scenario = "first", shots] = process.argv.slice(2), zh = scenario === "own" || scenario === "looks-zh", own = scenario === "own";
 const key = sampleKeys.google, second = "AIza-sample-0002-not-a-key", wrong = "AIza-sample-0666-not-a-key";
@@ -44,7 +44,7 @@ const open = async (dark = false) => {
 };
 const ready = async () => {
   await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
-  await hand.run(routeToStandIn, server.port, Object.values(hosts));
+  await hand.run(await hand.run(() => (window as any).app.isMobile) ? routeWebToStandIn : routeToStandIn, server.port, Object.values(hosts));
 };
 const begin = async () => {
   await ready();
