@@ -15,9 +15,9 @@ const signal = new AbortController().signal;
 const file = (path: string, more: Partial<Moving> = {}): Moving =>
   ({ path, tracked: false, ignored: false, gone: false, ...more });
 
-async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new World(), sent?: (path: string) => boolean) {
+async function open(t: TestContext, kind: "solo" | "team" = "solo", world = new World(), sent?: (path: string) => boolean, person = kind === "solo" ? "me" : "ada") {
   const device = new Device(world, modules.filter(m => m.of.id === "guard"), "me", sent ? { carrier: carrier(sent) } : {});
-  device.setup = () => ({ person: kind === "solo" ? "me" : "ada", workspace: { kind, name: "Vault" } });
+  device.setup = () => ({ person, workspace: { kind, name: "Vault" } });
   const orbit = await device.open();
   t.after(() => device.close());
   let guard: Guard | undefined;
@@ -134,6 +134,26 @@ test("a hidden layer can protect more folders or lower the limit and triggers a 
   strictEqual(guard.privacy("public.md", null), "unknown");
 });
 
+test("a named solo owner keeps personal protection on joining a team, not a stale guard", { tags: ["guard.private-folder"] }, async t => {
+  const world = new World();
+  const { guard, device, set } = await open(t, "solo", world, undefined, "ada");
+  await set({ [privateFolder.id]: "MyDiary", [deletionLimit.id]: 5 }, "person");
+  await set({ [privateFolder.id]: "Laptop", [deletionLimit.id]: 45 }, "device");
+  await device.close();
+  strictEqual(guard.privacy("old.md", false), "unknown");
+  device.setup = () => ({ person: "ada", workspace: { kind: "team", name: "Vault" } });
+  const orbit = await device.open();
+  let joined: Guard | undefined;
+  orbit.me.items(transferGuard, items => { joined = items[0]?.code; });
+  await world.finish(orbit.still());
+  ok(joined);
+  strictEqual(explained(orbit.me, privateFolder, true).value, null);
+  await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Secret" } }));
+  strictEqual(explained(orbit.me, privateFolder, true).value, "Secret");
+  strictEqual((await world.finish(orbit.me.call(guardStatus, {}))).out.limit, 5);
+  for (const name of ["MyDiary", "Laptop", "Secret"]) strictEqual(joined.privacy(name + "/a.md", false), "private");
+});
+
 test("both choices in a solo settings conflict stay private", { tags: ["guard.private-folder"] }, async t => {
   const world = new World(), hub = new Hub(world);
   const a = await open(t, "solo", world), b = await open(t, "solo", world);
@@ -216,6 +236,7 @@ test("a person can review both directions, confirm only one batch and restore th
   ok(obsidianSync.en.includes("cannot"));
   const out = waiting.find(b => b.direction === "going")!, into = waiting.find(b => b.direction === "coming")!;
   strictEqual(out.count, 101);
+  strictEqual(out.files[0]?.device, null);
   strictEqual(out.files.length, 100);
   strictEqual((await status(100)).waiting.find(b => b.batch === out.batch)?.files[0]?.path, "Archive/100.md");
   strictEqual(into.files[0]?.device, "another");

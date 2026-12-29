@@ -2,7 +2,7 @@ import {
   decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, oldFolder, pathPrivacy, policyChanged, privateFolder,
   setupFolder, type Guard, type GuardReason, type HeldFile, type Moving,
 } from "../../contracts/guard.ts";
-import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
+import { deviceSettings, digest, implement, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
 
 type Direction = "going" | "coming";
 type Decision = Of<typeof decideDeletions.input>["action"];
@@ -17,7 +17,7 @@ const log = /^Orbit\/log\//i;
 const legacy = /^(?:Agent\/)?Collaboration\//i;
 
 function policy(context: Context) {
-  const team = context.workspace.kind === "team", me = personSettings("guard", !team, context.me);
+  const team = context.workspace.kind === "team", personal = context.personalSettings("guard").map(id => context.get(settings, id));
   const base = context.get(settings, "guard"), folders = new Set<string>();
   let known = !team || base?.values[privateFolder.id] != null, limit: number = deletionLimit.normal;
   function add(key: string, value: unknown) {
@@ -28,7 +28,7 @@ function policy(context: Context) {
       else if (name) folders.add(name.normalize("NFC").toLowerCase());
     } else if (key === deletionLimit.id) limit = Math.min(limit, typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0);
   }
-  for (const row of [base, me && context.get(settings, me), context.get(deviceSettings, "guard")]) {
+  for (const row of [base, ...personal, context.get(deviceSettings, "guard")]) {
     if (!row) continue;
     for (const [key, value] of Object.entries(row.values)) add(key, value);
     for (const rival of row.$.open) {
@@ -55,7 +55,7 @@ export default implement(guardModule, context => {
     changed();
   };
   for (const table of [settings, deviceSettings]) context.live(table, { where: row => row.id.split("@")[0] === "guard" }, refresh);
-  const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => pathPrivacy(path, { ...rules, ignored });
+  const privacy: Guard["privacy"] = (path, ignored = lookup ? lookup(path) : false) => context.signal.aborted ? "unknown" : pathPrivacy(path, { ...rules, ignored });
 
   const check = (direction: Direction): Guard["going"] => async (files: readonly Moving[], signal, logs) => {
     signal.throwIfAborted();
@@ -91,7 +91,7 @@ export default implement(guardModule, context => {
       else if (gone) {
         const name = path.replaceAll("\\", "/"), piece = log.test(name), record = piece || legacy.test(name) && !/\.tmp$/i.test(name);
         if (record && version && (piece ? covered?.has(name) : file.byOrbit)) continue;
-        const device = file.device ?? (outgoing ? context.device : null), previous = old?.files.get(path);
+        const device = file.device ?? null, previous = old?.files.get(path);
         missing.set(path, { path, device, version, record });
         unexpected ||= record;
         overlapping ||= !!previous && old?.why === "many";

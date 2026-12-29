@@ -55,6 +55,7 @@ export interface Stay extends Speaker, Watch {
   leaving(last: () => void | Promise<void>): void;
 }
 export interface Context extends Watch {
+  personalSettings(module: string): readonly string[];
   logCoverage(removed: ReadonlyMap<string, string>, kept: ReadonlyMap<string, string>, signal: AbortSignal): Promise<ReadonlySet<string>>;
   readonly device: string;
   readonly work: Jobs;
@@ -417,11 +418,16 @@ export class Orbit {
     await this.host.local.remove(`kernel/starting.${id}`).catch(() => undefined);
   }
 
-  #value(module: string, name: string): unknown {
-    const read = (of: typeof settings | typeof deviceSettings, id: string): unknown => this.store.lookUp.get(of, id)?.values[name];
+  #personal(module: string) {
     const solo = this.#workspace.kind === "solo", id = personSettings(module, solo, this.person);
-    return read(deviceSettings, module) ?? (id && read(settings, id))
-      ?? (!solo && this.#soloPerson === this.person ? read(settings, `${module}@me`) : undefined) ?? read(settings, module);
+    const keys = id ? [id] : [];
+    if (!solo && this.#soloPerson === this.person) keys.push(`${module}@me`);
+    return keys;
+  }
+
+  #value(module: string, name: string): unknown {
+    const read = (id: string) => this.store.lookUp.get(settings, id)?.values[name];
+    return this.store.lookUp.get(deviceSettings, module)?.values[name] ?? this.#personal(module).map(read).find(value => value != null) ?? read(module);
   }
 
   #apply(): void {
@@ -657,6 +663,7 @@ export class Orbit {
     };
     const context: Context = {
       ...watch, device: this.store.device,
+      personalSettings: module => this.#personal(module),
       logCoverage: (removed, kept, signal) => this.store.log.covered(removed, kept, signal),
       work: this.work.jobs(prefix, signal, named => {
         const from = source(named);
