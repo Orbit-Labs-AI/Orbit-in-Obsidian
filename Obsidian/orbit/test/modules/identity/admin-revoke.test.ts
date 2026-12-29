@@ -19,9 +19,11 @@ import {
   devices,
   identityModule,
   identityReads,
+  known,
   listDevices,
   removeDevice,
   trustDevice,
+  unlinkRecords,
   type Card,
   type DeviceRow,
   type IdentityReads,
@@ -39,6 +41,7 @@ import {
 } from "../../../src/kernel/index.ts";
 import { TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
 import { GUARD_PROTECTED_KEY } from "../../../src/modules/guard/old.ts";
+import * as rules from "../../../src/modules/identity/rules.ts";
 import {
   device as thisDeviceOf,
   logKeys,
@@ -917,5 +920,346 @@ test(
       ["Allowed/", "Tools/"],
       "Carol rejects post-revocation write from endorsed Bob Hidden while keeping pre-revocation Allowed/",
     );
+  },
+);
+
+test(
+  "Q28 forged relay defense in rules: non-admin card heard naming an admin key never revokes absent, whose-null, or admin-new devices, and foreign stops are not admin stops without admin",
+  { tags: ["identity.remove-device", "guard.hand-over-maintainers"] },
+  async () => {
+    const dev = () => thisDeviceOf(projection());
+    const [carolDev, aliceDev, aliceNewDev, eveDev, daveDev, victimDev, trustedVictimDev] = await Promise.all([
+      dev(), dev(), dev(), dev(), dev(), dev(), dev(),
+    ]);
+    const me: rules.Me = { key: carolDev.key!, device: carolDev.id, person: "p-carol" };
+    const adminPerson = "p-alice";
+    const adminCheck = (person: string) => person === adminPerson;
+    const cardOf = (dev: ThisDevice, person: string, more: Partial<Card> = {}): Card => ({
+      n: 1, key: dev.key!, device: dev.id, person, name: person, form: "computer", called: "",
+      agents: [], knows: [carolDev.key!], gone: [], ...more,
+    });
+    const prove = async (dev: ThisDevice, card: Card) => (await rules.Proven.read(await dev.sign("identity", JSON.stringify(card))))!;
+    const put = (list: rules.List, row: rules.Row | rules.No): rules.List => {
+      if (typeof row === "string") throw new Error(row);
+      return new Map(list).set(row.source, row);
+    };
+
+    const aliceProven = await prove(aliceDev, cardOf(aliceDev, adminPerson, { knows: [carolDev.key!] }));
+    const aliceNewProven = await prove(aliceNewDev, cardOf(aliceNewDev, adminPerson, { n: 1 }));
+    const victimProven = await prove(victimDev, cardOf(victimDev, "p-bob", { n: 1 }));
+    const base = (() => {
+      let list: rules.List = rules.begin(me, { name: "Carol", form: "computer", called: "" });
+      list = new Map(list).set(me.key, { ...list.get(me.key)!, answer: "yes", whose: me.person });
+      list = put(list, rules.trust(list, me, aliceDev.key!, aliceProven, adminPerson, [], adminCheck));
+      return list;
+    })();
+    const eveBase = cardOf(eveDev, "p-eve");
+    const eveTrusted = rules.trust(base, me, eveDev.key!, await prove(eveDev, eveBase), "p-eve", [], adminCheck);
+    const withEveTrusted = rules.hear(put(base, eveTrusted), me, new Map([[aliceDev.key!, aliceProven]]), [aliceDev.key!, eveDev.key!], adminCheck);
+
+    for (const mode of ["absent", "waiting-null", "admin-new-absent", "admin-new-waiting-null"] as const) {
+      const isAdminNew = mode.startsWith("admin-new");
+      const victim = isAdminNew ? aliceNewDev : victimDev;
+      const victimCardProven = isAdminNew ? aliceNewProven : victimProven;
+      const victimPerson = isAdminNew ? adminPerson : "p-bob";
+      let list: rules.List = withEveTrusted;
+      if (mode.endsWith("waiting-null")) {
+        list = new Map(list).set(victim.key!, { ...rules.blank(victim.key!, victimCardProven.card), answer: null, whose: null });
+      }
+      const forgedEve = await prove(eveDev, cardOf(eveDev, "p-eve", {
+        n: 2,
+        gone: [victim.key!],
+        heard: { [victim.key!]: [aliceDev.key!] },
+      }));
+      assert.ok(forgedEve, "card contract accepts a card carrying heard");
+      const found: rules.Found = new Map([
+        [aliceDev.key!, aliceProven],
+        [eveDev.key!, forgedEve],
+        [victim.key!, victimCardProven],
+      ]);
+      const out = rules.hear(list, me, found, found.keys(), adminCheck);
+      assert.ok(!(out.get(me.key)!.heard[victim.key!] ?? []).includes(aliceDev.key!), mode + ": heard must not store admin key");
+      assert.equal(rules.isGone(out, me, victim.key!, adminCheck), false, mode + ": isGone with admin false");
+      assert.equal(rules.isGone(out, me, victim.key!), false, mode + ": isGone without admin false");
+      assert.notEqual(rules.standing(out, me, victim.key!, adminCheck), "gone", mode + ": standing not gone");
+      assert.ok(!rules.ownCard(out, me, undefined, null, adminCheck).gone.includes(victim.key!), mode + ": ownCard does not gossip victim as gone");
+      assert.notEqual(rules.trust(out, me, victim.key!, victimCardProven, victimPerson, [], adminCheck), "gone", mode + ": victim stays trustable");
+    }
+
+    const daveProven = await prove(daveDev, cardOf(daveDev, "p-dave"));
+    const trustedVictim = rules.trust(withEveTrusted, me, trustedVictimDev.key!, await prove(trustedVictimDev, cardOf(trustedVictimDev, "p-bob")), "p-bob", [], adminCheck);
+    let trustedList = put(put(withEveTrusted, rules.trust(withEveTrusted, me, daveDev.key!, daveProven, "p-dave", [], adminCheck)), trustedVictim);
+    const trustedVictimProven = await prove(trustedVictimDev, cardOf(trustedVictimDev, "p-bob", { n: 2 }));
+    const forgedOnTrusted = await prove(eveDev, cardOf(eveDev, "p-eve", { n: 3, gone: [trustedVictimDev.key!], heard: { [trustedVictimDev.key!]: [aliceDev.key!] } }));
+    trustedList = rules.hear(trustedList, me, new Map([[aliceDev.key!, aliceProven], [eveDev.key!, forgedOnTrusted], [trustedVictimDev.key!, trustedVictimProven]]), undefined, adminCheck);
+    assert.equal(rules.standing(trustedList, me, trustedVictimDev.key!, adminCheck), "alive", "trusted victim stays alive despite forged relay");
+
+    for (const until of [undefined, { acts: "run.5", sums: ["sum5"] }]) {
+      const polluted: rules.List = new Map(trustedList).set(me.key, {
+        ...trustedList.get(me.key)!,
+        heard: { [trustedVictimDev.key!]: [daveDev.key!] },
+      });
+      const withUntil = until ? new Map(polluted).set(trustedVictimDev.key!, { ...polluted.get(trustedVictimDev.key!)!, until }) : polluted;
+      assert.equal(rules.isGone(withUntil, me, trustedVictimDev.key!), false, "foreign non-admin speaker in heard is not gone when admin omitted");
+      assert.equal(rules.standing(withUntil, me, trustedVictimDev.key!), "stopped", "foreign non-admin speaker in heard stops but does not revoke when admin omitted");
+      assert.equal(rules.isGone(withUntil, me, trustedVictimDev.key!, adminCheck), false, "foreign non-admin speaker is not admin revocation even with admin");
+    }
+  },
+);
+
+test(
+  "Q28 forged relay defense end to end: non-admin Eve publishing a signed card with forged heard admin relays leaves victims not gone and trustable on Carol",
+  { tags: ["identity.remove-device", "guard.hand-over-maintainers"] },
+  async t => {
+    const alice = await TeamSeat.at("Alice Mac", { person: "p-alice", called: "Alice", founding: ["p-alice"] });
+    const eve = await TeamSeat.at("Eve Mac", { person: "p-eve", called: "Eve" });
+    const carol = await TeamSeat.at("Carol Mac", { person: "p-carol", called: "Carol" });
+    const vAbsent = await TeamSeat.at("Victim Absent", { person: "p-bob", called: "Victim Absent" });
+    const vWait = await TeamSeat.at("Victim Waiting", { person: "p-bob", called: "Victim Waiting", form: "phone" });
+    const aliceNew = await TeamSeat.at("Alice New", { person: "p-alice", called: "Alice New", form: "tablet" });
+    const all = [alice, eve, carol, vAbsent, vWait, aliceNew];
+    t.after(async () => {
+      for (const seat of all) {
+        assert.deepEqual(seat.orbit.problems, [], seat.name);
+        await seat.close();
+      }
+    });
+
+    await alice.press(handOverMaintainers, { add: [carol.person] });
+    await trustAll([alice, eve, carol]);
+    await meet(...all);
+    assert.equal(carol.guard.administrator(), alice.person);
+    await carol.press(unlinkRecords, { source: vWait.host.key!, undecided: true });
+    await carol.rest();
+    const waitingRow = carol.orbit.me.get(known, vWait.host.key!);
+    assert.equal(waitingRow?.whose ?? null, null, "waiting victim row has whose null on Carol");
+    assert.equal(carol.orbit.me.get(known, vAbsent.host.key!), undefined, "absent victim has no known row on Carol");
+    assert.equal(carol.orbit.me.get(known, aliceNew.host.key!), undefined, "admin new unconfirmed device has no known row on Carol");
+
+    const publishedEve = eve.orbit.me.get(devices, eve.host.key!);
+    assert.ok(publishedEve, "Eve has a published device card");
+    const current = JSON.parse(publishedEve.line) as Card;
+    const { until: _until, knew: _knew, settles: _settles, ...baseFields } = current;
+    const victimKeys = [vAbsent.host.key!, vWait.host.key!, aliceNew.host.key!];
+    const forged: Card = {
+      ...baseFields,
+      n: current.n + 1,
+      gone: victimKeys,
+      heard: Object.fromEntries(victimKeys.map(key => [key, [alice.host.key!]])),
+    };
+    assert.ok((await rules.Proven.read(await eve.host.sign("identity", JSON.stringify(forged)))), "forged card passes Proven.read and card contract");
+    const signed = await eve.host.sign("identity", JSON.stringify(forged));
+    await eve.orbit.store.commit({
+      by: { person: eve.person },
+      op: "identity.remove-device",
+      via: "window",
+      do: [eve.orbit.store.table(devices).change(eve.host.key!, { line: signed.line, signature: signed.signature })],
+    });
+    await meet(eve, alice, carol);
+
+    const alicePublished = alice.orbit.me.get(devices, alice.host.key!);
+    const aliceCard = JSON.parse(alicePublished!.line) as Card;
+    for (const key of victimKeys) assert.ok(!aliceCard.gone.includes(key), "admin card never removed victim " + key);
+
+    const ownKnown = carol.orbit.me.get(known, carol.host.key!);
+    for (const key of victimKeys) {
+      assert.ok(!(ownKnown?.heard[key] ?? []).includes(alice.host.key!), "Carol did not store admin key in heard for " + key);
+      assert.notEqual(await carol.is({ host: { key } } as TeamSeat), "gone", "victim " + key + " is not gone on Carol");
+      assert.notEqual(await carol.is({ host: { key } } as TeamSeat), "stopped", "victim " + key + " is not stopped by forged relay on Carol");
+    }
+    await carol.press(trustDevice, { key: vAbsent.host.key!, person: vAbsent.person });
+    assert.equal(await carol.is(vAbsent), "other", "absent victim becomes trustable colleague device after trust");
+  },
+);
+
+test(
+  "Q28 Blocker 2 unconfirmed colleague revocation: admin revoking a device it never confirmed publishes non-empty verified until, keeps pre-revocation endorsed acts, and blocks post-revocation acts",
+  { tags: ["identity.remove-device", "guard.hand-over-maintainers", "guard.protected-paths"] },
+  async t => {
+    const alice = await TeamSeat.at("Alice Mac", { person: "p-alice", called: "Alice", founding: ["p-alice"], signedLog: true });
+    const bobOther = await TeamSeat.at("Bob Phone", { person: "p-bob", called: "Bob", form: "phone", founding: ["p-alice"], signedLog: true });
+    const bobHidden = await TeamSeat.at("Bob Hidden", { person: "p-bob", called: "Bob", founding: ["p-alice"], signedLog: true });
+    const carol = await TeamSeat.at("Carol Mac", { person: "p-carol", called: "Carol", founding: ["p-alice"], signedLog: true });
+    const all = [alice, bobOther, bobHidden, carol];
+    t.after(async () => {
+      for (const seat of all) {
+        assert.deepEqual(seat.orbit.problems, [], seat.name);
+        await seat.close();
+      }
+    });
+
+    await meet(...all);
+    await alice.press(trustDevice, { key: bobOther.host.key!, person: bobOther.person });
+    await alice.press(trustDevice, { key: carol.host.key!, person: carol.person });
+    await bobOther.press(trustDevice, { key: alice.host.key!, person: alice.person });
+    await bobOther.press(trustDevice, { key: bobHidden.host.key! });
+    await bobHidden.press(trustDevice, { key: alice.host.key!, person: alice.person });
+    await bobHidden.press(trustDevice, { key: bobOther.host.key! });
+    await carol.press(trustDevice, { key: alice.host.key!, person: alice.person });
+    await carol.press(trustDevice, { key: bobOther.host.key!, person: bobOther.person });
+    await meet(...all);
+    await alice.press(handOverMaintainers, { add: [bobOther.person] });
+    await meet(...all);
+
+    assert.notEqual(alice.orbit.me.get(known, bobHidden.host.key!)?.answer ?? null, "yes", "Alice never confirmed Bob Hidden");
+
+    await bobHidden.press(updateProtectedPaths, { paths: ["Tools/", "Allowed/"] });
+    await meet(...all);
+    assert.deepEqual(
+      [...(carol.orbit.me.get(protectedRules, GUARD_PROTECTED_KEY)?.paths ?? [])].sort(),
+      ["Allowed/", "Tools/"],
+      "Carol accepts endorsed Bob Hidden pre-revocation act",
+    );
+    const preActs = await alice.orbit.store.teamActs();
+    const bobPreSums = preActs.filter(a => a.key === bobHidden.host.key!).map(a => a.sum);
+    assert.ok(bobPreSums.length >= 1, "Alice holds pre-revocation signed acts from Bob Hidden");
+
+    await alice.press(removeDevice, { key: bobHidden.host.key! });
+    const alicePublished = alice.orbit.me.get(devices, alice.host.key!);
+    assert.ok(alicePublished, "Alice published her signed device card");
+    const aliceCard = JSON.parse(alicePublished.line) as Card;
+    const publishedUntil = aliceCard.until?.[bobHidden.host.key!];
+    assert.ok(publishedUntil, "Alice publishes until for unconfirmed revoked device");
+    assert.notEqual(publishedUntil.acts, "", "published until names non-empty acts for unconfirmed revoked device");
+    for (const sum of bobPreSums) {
+      assert.ok(publishedUntil.sums.includes(sum), "published until keeps pre-revocation sum");
+    }
+    assert.ok(!(aliceCard.knew ?? []).includes(bobHidden.host.key!), "unconfirmed revoked device is not added to knew");
+
+    for (const answer of [null, "words"] as const) {
+      const meAdmin: rules.Me = { key: "k-admin", device: "d-admin", person: "p-alice" };
+      const rowKey = "k-target";
+      const row: rules.Row = {
+        ...rules.blank(rowKey, { ...aliceCard, key: rowKey, device: "d-target", person: "p-bob" }),
+        answer,
+      };
+      let l: rules.List = new Map([
+        [meAdmin.key, { ...rules.blank(meAdmin.key, { ...aliceCard, key: meAdmin.key, device: meAdmin.device, person: "p-alice" }), self: true, answer: "yes", whose: "p-alice" }],
+        [rowKey, row],
+      ]);
+      const removed = rules.remove(l, meAdmin, rowKey, undefined, { acts: "run.3", sums: ["sum-a", "sum-b"] });
+      assert.notEqual(typeof removed, "string");
+      l = new Map(l).set(rowKey, removed as rules.Row);
+      const card = rules.ownCard(l, meAdmin, undefined, undefined, "p-alice");
+      assert.deepEqual(card.until?.[rowKey], { acts: "run.3", sums: ["sum-a", "sum-b"] }, "ownCard publishes seen acts for answer=" + answer);
+    }
+
+    await meet(alice, carol, bobOther);
+    for (const seat of [alice, carol, bobOther]) {
+      assert.equal(await seat.is(bobHidden), "gone", seat.name + " marks unconfirmed revoked device gone");
+      for (const sum of bobPreSums) {
+        assert.equal(
+          seat.identity.vouches(bobHidden.host.key!, bobHidden.host.id, bobHidden.person, { sum }),
+          true,
+          seat.name + " still vouches pre-revocation sum",
+        );
+      }
+    }
+
+    await bobHidden.press(updateProtectedPaths, { paths: ["Compromised/"] });
+    await meet(bobHidden, alice, carol, bobOther);
+    for (const seat of [alice, carol]) {
+      assert.deepEqual(
+        [...(seat.orbit.me.get(protectedRules, GUARD_PROTECTED_KEY)?.paths ?? [])].sort(),
+        ["Allowed/", "Tools/"],
+        seat.name + " rejects post-revocation write and keeps pre-revocation paths",
+      );
+    }
+  },
+);
+
+test(
+  "Q28 UI stopped colleague device: non-admin sees local stop-trusting copy and super administrator sees team revocation copy",
+  { tags: ["identity.remove-device", "ui.solo-copy-guard", "guard.hand-over-maintainers"] },
+  async t => {
+    const alice = await TeamSeat.at("Alice Mac", { person: "p-alice", called: "Alice", founding: ["p-alice"] });
+    const bobLost = await TeamSeat.at("Bob Lost", { person: "p-bob", called: "Bob" });
+    const bobOther = await TeamSeat.at("Bob Phone", { person: "p-bob", called: "Bob", form: "phone" });
+    const carol = await TeamSeat.at("Carol Mac", { person: "p-carol", called: "Carol" });
+    const all = [alice, bobLost, bobOther, carol];
+    t.after(async () => {
+      for (const seat of all) {
+        assert.deepEqual(seat.orbit.problems, [], seat.name);
+        await seat.close();
+      }
+    });
+
+    await alice.press(handOverMaintainers, { add: [carol.person] });
+    await trustAll(all);
+    await bobOther.press(removeDevice, { key: bobLost.host.key! });
+    await meet(...all);
+    assert.equal(await carol.is(bobLost), "stopped", "precondition: Bob Lost is stopped on Carol");
+    assert.equal(await alice.is(bobLost), "stopped", "precondition: Bob Lost is stopped on Alice");
+
+    const openDialog = async (seat: TeamSeat) => {
+      const ui = await openIdentityPage(t, seat);
+      await ui.settle(() => (ui.container.textContent ?? "").includes("Bob Lost"));
+      const bobRow = [...ui.container.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(el =>
+        (el.textContent ?? "").includes("Bob Lost"),
+      );
+      assert.ok(bobRow, "Bob Lost row rendered on " + seat.name);
+      const buttons = [...bobRow.querySelectorAll<HTMLButtonElement>("button")];
+      const removeBtn = buttons.find(b => /remove|stop trusting|revoke/i.test(b.textContent ?? "")) ?? buttons.at(-1);
+      assert.ok(removeBtn, "remove button rendered on stopped Bob Lost row for " + seat.name);
+      const buttonLabel = removeBtn.textContent?.trim() ?? "";
+      removeBtn.click();
+      await ui.settle(() => ui.doc.body.querySelector(".orbit-confirm-says") !== null);
+      ui.flushFrames();
+      const title = ui.doc.body.querySelector(".orbit-confirm-title")?.textContent ?? "";
+      const says = ui.doc.body.querySelector(".orbit-confirm-says")?.textContent ?? "";
+      const confirmLabel = ui.doc.body.querySelector<HTMLButtonElement>(".orbit-confirm-foot > button:last-child")?.textContent?.trim() ?? "";
+      return { buttonLabel, title, says, confirmLabel };
+    };
+
+    const carolDialog = await openDialog(carol);
+    const carolAll = Object.values(carolDialog).join(" | ");
+    assert.match(carolAll, /stop trusting|only on this device/i, carolAll);
+    assert.doesNotMatch(carolAll, /across the team|revoke.*team|team-wide/i, carolAll);
+
+    const aliceDialog = await openDialog(alice);
+    const aliceAll = Object.values(aliceDialog).join(" | ");
+    assert.match(aliceAll, /revoke.*team|across the team/i, aliceAll);
+    assert.doesNotMatch(aliceAll, /only on this device|stop trusting .* on this device/i, aliceAll);
+  },
+);
+
+test(
+  "Q28 self admin check: a device card claiming the admin person id linked under own person does not make a non-admin the admin",
+  { tags: ["identity.remove-device", "guard.hand-over-maintainers", "ui.solo-copy-guard"] },
+  async t => {
+    const alice = await TeamSeat.at("Alice Mac", { person: "p-alice", called: "Alice", founding: ["p-alice"] });
+    const fakeAdmin = await TeamSeat.at("Fake Admin Card", { person: "p-alice", called: "Fake" });
+    const bob = await TeamSeat.at("Bob Colleague", { person: "p-bob", called: "Bob" });
+    const carol = await TeamSeat.at("Carol Mac", { person: "p-carol", called: "Carol" });
+    const all = [alice, fakeAdmin, bob, carol];
+    t.after(async () => {
+      for (const seat of all) {
+        assert.deepEqual(seat.orbit.problems, [], seat.name);
+        await seat.close();
+      }
+    });
+
+    await alice.press(handOverMaintainers, { add: [carol.person] });
+    await meet(alice, carol);
+    assert.equal(carol.guard.administrator(), alice.person);
+    await meet(fakeAdmin, bob, carol);
+    await carol.press(trustDevice, { key: fakeAdmin.host.key!, person: carol.person });
+    assert.ok(carol.identity.mine().includes("p-alice"), "precondition: reads.mine() includes claimed admin card person");
+    await carol.press(trustDevice, { key: bob.host.key!, person: bob.person });
+    assert.equal(await carol.is(bob), "other", "Bob is a colleague device on Carol");
+
+    const ui = await openIdentityPage(t, carol);
+    await ui.settle(() => (ui.container.textContent ?? "").includes("Bob Colleague"));
+    const bobRow = [...ui.container.querySelectorAll<HTMLElement>(".orbit-setting-item")].find(el =>
+      (el.textContent ?? "").includes("Bob Colleague"),
+    );
+    assert.ok(bobRow, "Bob Colleague row rendered on Carol");
+    const removeBtn = [...bobRow.querySelectorAll<HTMLButtonElement>("button")].at(-1)!;
+    removeBtn.click();
+    await ui.settle(() => ui.doc.body.querySelector(".orbit-confirm-says") !== null);
+    ui.flushFrames();
+    const says = ui.doc.body.querySelector(".orbit-confirm-says")?.textContent ?? "";
+    assert.match(says, /only on this device|does not stop it for anyone else/i, says);
+    assert.doesNotMatch(says, /across the team|revoke.*team/i, says);
   },
 );
