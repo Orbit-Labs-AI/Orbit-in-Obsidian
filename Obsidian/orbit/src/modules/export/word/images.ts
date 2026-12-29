@@ -137,11 +137,6 @@ export function makeSolidPng(width: number, height: number, rgb: readonly [numbe
   return out;
 }
 
-export function isImageDataEmpty(data: StillImageData): boolean {
-  if (data.kind === "svg") return data.svg.trim().length === 0;
-  return data.bytes.byteLength === 0;
-}
-
 export function hasValidRasterSignature(kind: StillRasterKind, bytes: Uint8Array): boolean {
   if (kind === "png") {
     return (
