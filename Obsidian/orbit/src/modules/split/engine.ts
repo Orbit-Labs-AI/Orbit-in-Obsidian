@@ -396,8 +396,11 @@ export class SplitEngine {
   snapshotFrom(look: Look, name: string) {
     const vRules = this.readVaultRules(look);
     const dRules = this.readDeviceRules(look);
+    const { weights, collapsed, scope, sortOrder, newestFirst, reveals, unified, localHidden } = this.readDeviceState(look);
     return {
       name,
+      layout: { weights, collapsed, scope, sortOrder, newestFirst, reveals, unified, localHidden },
+      vaultHidden: vRules.hiddenExceptions, deviceHidden: dRules.hiddenExceptions,
       panes: [...this.readConfiguredPanes(look)],
       vaultPlaces: this.readVaultPlaces(look),
       vaultPatterns: [...vRules.patterns],

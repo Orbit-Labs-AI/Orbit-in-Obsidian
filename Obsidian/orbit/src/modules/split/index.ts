@@ -1,5 +1,5 @@
 import {
-  applyVaultSnapshot, deviceRules, deviceState, dialogHistory, hookDegradedSignal, followPaths, importRules, markKind, panes, places,
+  restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, hookDegradedSignal, followPaths, importRules, markKind, panes, places,
   snapshots, splitHost, splitModule, switchSection, updateRules, vaultRules, viewAgent,
   type AgentItemKind, type ItemDecorationProvider, type PaneConfig, type PaneId, type PlaceEntry,
   type SplitHostAdapter,
@@ -9,7 +9,7 @@ import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { takeoverLegacyRules } from "./legacy.ts";
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
-import { follow, savePanes, savePlaces } from "./records.ts";
+import { follow, replaceMap, savePanes, savePlaces } from "./records.ts";
 import { revealKey } from "./tree.ts";
 import { mountHistoryDialog, mountPaneManager, mountSplitView, statusSettingsLines } from "./view.ts";
 
@@ -106,6 +106,8 @@ export default implement(splitModule, async context => {
 
   return {
     async alarms(caller) {
+      const pending = context.get(deviceState, context.device)?.pending;
+      if (pending) await caller.call(restoreSnapshot, { snapshot: pending.snapshot });
       if (engine.pendingLegacy) {
         await caller.call(importRules, { patterns: [...engine.pendingLegacy] });
         engine.pendingLegacy = undefined;
@@ -130,19 +132,52 @@ export default implement(splitModule, async context => {
     },
 
     operations: {
-      applyVaultSnapshot(tx, { snapshot }) {
-        const rec = tx.get(snapshots, snapshot);
-        if (!rec) throw new Refusal("missing", { zh: "找不到该分区快照。", en: "Split snapshot not found." });
-
-        savePanes(tx, rec.panes);
-        savePlaces(tx, rec.vaultPlaces, true);
-
-        const existingVR = tx.get(vaultRules, "default");
-        if (existingVR) tx.change(vaultRules, "default", { patterns: [...rec.vaultPatterns] });
-        else tx.create(vaultRules, { patterns: [...rec.vaultPatterns], hiddenExceptions: [] }, { key: "default" });
-
+      restoreStep(tx, { snapshot, stage }) {
+        const rec = tx.need(snapshots, snapshot);
+        const id = context.device;
+        const state = tx.get(deviceState, id);
+        const pending = state?.pending;
+        if (stage === "begin" && !pending) {
+          const token = tx.fresh(key("restore"));
+          engine.ensureDeviceState(tx);
+          tx.change(deviceState, id, { pending: { token, snapshot } });
+          return { token };
+        }
+        if (!pending || pending.snapshot !== snapshot) {
+          throw new Refusal("stale", { zh: "请先完成当前的快照恢复。", en: "Finish the current snapshot restore first." });
+        }
+        if (stage === "vault") {
+          savePanes(tx, rec.panes);
+          savePlaces(tx, rec.vaultPlaces, true);
+          const old = tx.get(vaultRules, "default");
+          if (old) tx.change(vaultRules, "default", {
+            patterns: rec.vaultPatterns,
+            ...(rec.vaultHidden && { hiddenExceptions: { remove: old.hiddenExceptions, add: rec.vaultHidden, order: rec.vaultHidden } }),
+          });
+          else tx.create(vaultRules, { patterns: rec.vaultPatterns, hiddenExceptions: rec.vaultHidden ?? [] }, { key: "default" });
+        } else if (stage === "rules") {
+          const old = engine.ensureDeviceRules(tx);
+          tx.change(deviceRules, id, {
+            patterns: rec.devicePatterns, places: replaceMap(old.places, rec.devicePlaces),
+            hiddenExceptions: rec.deviceHidden ?? old.hiddenExceptions,
+          });
+        } else if (stage === "finish") {
+          const layout = rec.layout;
+          tx.change(deviceState, id, {
+            pending: null,
+            ...(layout && {
+              unified: layout.unified, reveals: layout.reveals,
+              localHidden: replaceMap(state.localHidden, layout.localHidden),
+              collapsed: replaceMap(state.collapsed, layout.collapsed),
+              scope: replaceMap(state.scope, layout.scope),
+              weights: replaceMap(state.weights, layout.weights),
+              sortOrder: replaceMap(state.sortOrder, layout.sortOrder),
+              newestFirst: replaceMap(state.newestFirst, layout.newestFirst),
+            }),
+          });
+        }
         engine.markDirty();
-        return { restored: true };
+        return { token: pending.token };
       },
 
       check({ path }, eye) {
@@ -404,14 +439,14 @@ export default implement(splitModule, async context => {
         async run({ snapshot }, caller) {
           const rec = caller.get(snapshots, snapshot);
           if (!rec) throw new Refusal("missing", { zh: "找不到该分区快照。", en: "Split snapshot not found." });
-          await caller.call(applyVaultSnapshot, { snapshot });
-          await caller.call(updateRules, {
-            scope: "device",
-            patterns: [...rec.devicePatterns],
-            places: { ...rec.devicePlaces },
-            clearPlaces: true,
-          });
-          return { restored: true };
+          const { token } = (await caller.call(restoreStep, { snapshot, stage: "begin" })).out;
+          await caller.call(restoreStep, { snapshot, stage: "vault" }, { key: token });
+          await caller.call(restoreStep, { snapshot, stage: "rules" });
+          await caller.call(restoreStep, { snapshot, stage: "finish" });
+          const notRestored = ["settings", "history", "files", ".split-explorer"];
+          if (!rec.layout) notRestored.push("device-layout");
+          if (!rec.deviceHidden || !rec.vaultHidden) notRestored.push("hidden-exceptions");
+          return { restored: true, notRestored };
         },
       },
 

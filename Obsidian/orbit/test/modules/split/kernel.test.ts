@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  deviceRules, deviceState, vaultRules, check, createInPane, createSnapshot, expandAll, focusMemberFolder, hookDegradedSignal, inspectPath,
+  deviceRules, deviceState, vaultRules, restoreStep, check, createInPane, createSnapshot, expandAll, focusMemberFolder, hookDegradedSignal, inspectPath,
   listHistory, listPanes, markKind, moveDeviceRulesToVault, openAgent, panes, places, restoreSnapshot, reveal, scopePane, setSort,
   splitChangedSignal, splitHost, splitModule, status, switchSection, toggleKindVisibility, togglePane,
   toggleUnified, undoDeviceChange, updatePane, updateRules,
@@ -497,4 +497,46 @@ test("a folder rename carries both scopes, pane folders, kind marks and anchored
   await world.run(world.now + 300);
   assert.equal((await inspect("Papers/journal.md")).kind, "record");
   assert.equal((await inspect("Papers/log.md")).kind, null);
+});
+
+test("restore resumes after every completed write and does not reapply the shared change", { tags: ["split.section-history"] }, async () => {
+  for (const stop of ["begin", "vault", "rules", "finish"] as const) {
+    const world = new World(44), device = new Device(world, [splitMod]);
+    let orbit = await device.open();
+    const inspect = async (path: string) => (await world.finish(orbit.me.call(inspectPath, { path }))).out.section;
+    const set = async (section: "agent" | "human") => {
+      for (const scope of ["device", "vault"] as const) {
+        await world.finish(orbit.me.call(switchSection, { paths: [scope + ".md"], section, scope }));
+        await world.finish(orbit.me.call(updateRules, { scope, patterns: [], hiddenExceptions: ["!/" + section] }));
+      }
+    };
+    await set("agent");
+    const { snapshot } = (await world.finish(orbit.me.call(createSnapshot, { name: "good" }))).out;
+    await set("human");
+    await world.finish(orbit.me.call(updatePane, { action: "hide", pane: "upper", scope: "device" }));
+    if (stop === "finish") {
+      const result = await world.finish(orbit.me.call(restoreSnapshot, { snapshot }));
+      assert.ok(result.out.notRestored.includes("settings"));
+    } else {
+      const { token } = (await world.finish(orbit.me.call(restoreStep, { snapshot, stage: "begin" }))).out;
+      if (stop !== "begin") {
+        await world.finish(orbit.me.call(restoreStep, { snapshot, stage: "vault" }, { key: token }));
+        assert.equal(await inspect("device.md"), "human");
+        assert.equal(await inspect("vault.md"), "agent");
+        await world.finish(orbit.me.call(switchSection, { paths: ["later.md"], section: "agent", scope: "vault" }));
+        if (stop === "rules") await world.finish(orbit.me.call(restoreStep, { snapshot, stage: "rules" }));
+      }
+      device.cut("killed");
+      orbit = await device.open();
+      if (stop !== "begin") assert.equal(await inspect("later.md"), "agent", "a retry must not replace a later edit");
+    }
+    assert.deepEqual(orbit.problems.map(p => String(p.error)), []);
+    assert.equal(await inspect("device.md"), "agent");
+    assert.equal(await inspect("vault.md"), "agent");
+    assert.deepEqual(orbit.me.get(vaultRules, "default")!.hiddenExceptions, ["!/agent"]);
+    assert.deepEqual([...orbit.me.all(deviceRules)][0]!.hiddenExceptions, ["!/agent"]);
+    assert.ok((await world.finish(orbit.me.call(listPanes, {}))).out.panes.some(p => p.pane.id === "upper"));
+    assert.ok(![...orbit.me.all(deviceState)][0]!.pending);
+    await device.close();
+  }
 });

@@ -178,6 +178,17 @@ export const deviceRules = collection({
   },
 });
 
+const layoutFields = {
+  weights: named(number(0, 100), 16),
+  collapsed: named(flag(), 16),
+  scope: named(orNull(pathText), 16),
+  sortOrder: named(sortOrderType, 16),
+  newestFirst: named(flag(), 16),
+  reveals: list(text(1_100), 2_000),
+  unified: flag(),
+  localHidden: named(flag(), 16),
+};
+
 export const deviceState = collection({
   id: "split.device-state",
   feature: "split.keyboard-resize",
@@ -185,14 +196,8 @@ export const deviceState = collection({
   name: { zh: "这台设备的分栏状态", en: "This device pane state" },
   key: { device: text<DeviceId>(80) },
   fields: {
-    weights: named(number(0, 100), 16),
-    collapsed: named(flag(), 16),
-    scope: named(orNull(pathText), 16),
-    sortOrder: named(sortOrderType, 16),
-    newestFirst: named(flag(), 16),
-    reveals: list(text(1_100), 2_000),
-    unified: flag(),
-    localHidden: named(flag(), 16),
+    ...layoutFields,
+    pending: maybe(shape({ snapshot: key("split-snapshot"), token: key("restore") })),
   },
 });
 
@@ -227,6 +232,8 @@ export const snapshots = collection({
     vaultPatterns: list(globRuleShape, 500),
     devicePlaces: named(placeEntryShape, 2_000, pathText),
     devicePatterns: list(globRuleShape, 500),
+    vaultHidden: maybe(list(pathText, 500)), deviceHidden: maybe(list(pathText, 500)),
+    layout: maybe(shape(layoutFields)),
   },
 });
 
@@ -311,24 +318,20 @@ export const paneModes = point<PaneModeData, PaneModeHandler>({
 
 const emptyInput = shape({});
 
-export const applyVaultSnapshot = operation({
-  id: "split.apply-vault-snapshot",
-  feature: "split.section-history",
-  does: "write",
-  agent: "asks",
-  name: { zh: "应用快照中的仓库配置", en: "Apply vault configuration from snapshot" },
-  what: {
-    zh: "将本机快照中的分栏配置、路径分区与仓库通配符规则写回仓库；并发发布的分栏布局保留为冲突。",
-    en: "Writes panes, per-path places, and vault glob patterns from a saved snapshot back to the vault; concurrent pane layouts stay as rival values.",
-  },
-  input: shape({ snapshot: key("split-snapshot") }),
-  output: shape({ restored: flag() }),
+export const restoreStep = operation({
+  id: "split.restore-step", feature: "split.section-history", does: "write", agent: "asks",
+  name: { zh: "继续恢复分区快照", en: "Resume restoring a split snapshot" },
+  what: { zh: "每次恢复一个存储位置，最后清除本机恢复标记。", en: "Restore one store at a time and clear the device marker last." },
+  input: shape({ snapshot: key("split-snapshot"), stage: one(["begin", "vault", "rules", "finish"]) }),
+  output: shape({ token: key("restore") }),
   writes: [
     writes(panes, { create: true, fields: ["panes"] }),
     writes(places, { create: true, fields: ["section", "kind"] }),
-    writes(vaultRules, { create: true, fields: ["patterns"] }),
+    writes(vaultRules, { create: true, fields: ["patterns", "hiddenExceptions"] }),
+    writes(deviceRules, { create: true, fields: ["patterns", "places", "hiddenExceptions"] }),
+    writes(deviceState, { create: true, fields: ["pending", ...Object.keys(layoutFields) as (keyof typeof layoutFields)[]] }),
   ],
-  says: ({ snapshot }, lang, nameOf) => lang === "zh" ? `应用快照“${nameOf(snapshot)}”中的仓库配置` : `Apply vault settings from snapshot "${nameOf(snapshot)}"`,
+  says: ({ snapshot }, lang, nameOf) => lang === "zh" ? `恢复快照“${nameOf(snapshot)}”` : `Restore "${nameOf(snapshot)}"`,
 });
 
 export const check = operation({
@@ -532,7 +535,7 @@ export const restoreSnapshot = operation({
     en: "Restores vault configuration and device rules from a saved device-local split snapshot; concurrent pane layouts remain rival values for conflict resolution.",
   },
   input: shape({ snapshot: key("split-snapshot") }),
-  output: shape({ restored: flag() }),
+  output: shape({ restored: flag(), notRestored: list(text(80), 10) }),
   says: ({ snapshot }, lang, nameOf) => lang === "zh" ? `恢复分区快照“${nameOf(snapshot)}”` : `Restore split snapshot "${nameOf(snapshot)}"`,
 });
 
@@ -1179,7 +1182,7 @@ export const splitModule = contract({
   },
   collections: [deviceRules, deviceState, panes, places, snapshots, vaultRules],
   operations: {
-    applyVaultSnapshot,
+    restoreStep,
     check,
     createInPane,
     createSnapshot,

@@ -76,7 +76,7 @@ const W = {
   restore: ["恢复", "Restore"],
   undoDevice: ["撤销本机修改", "Undo device change"],
   emptyHistory: ["暂无本机规则修改或快照记录。", "No device rule changes or snapshots yet."],
-  historyNote: ["仓库规则撤销会保留他人同时修改的路径并予以说明；并发发布的分栏布局会并列显示为冲突。", "Vault undo leaves a place alone where somebody else set it too and names it; concurrent pane layouts stay as rival values for conflict resolution."],
+  historyNote: ["恢复快照会替换分栏和规则，不会更改文件、旧版 .split-explorer、设置或历史。", "Restoring replaces panes and rules. Files, .split-explorer, settings and history stay unchanged."],
   statsLine: ["人工区 {h} · Agent 区 {a} · 日志 {l} · Agent 笔记 {n} · 已隐藏 {x}", "Human {h} · Agent {a} · Logs {l} · Agent notes {n} · Hidden {x}"],
 } as const satisfies Record<string, Words>;
 
