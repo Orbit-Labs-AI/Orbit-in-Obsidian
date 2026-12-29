@@ -648,6 +648,27 @@ describe("Pages crash-safe recovery journal", () => {
     restarted.dispose();
   });
 
+  it("refuses to touch the disk unless a separate read confirms the entire journal record", async () => {
+    for (const kind of ["text", "carrier"]) {
+      const env = createCrashEnv();
+      const path = "Notes/verify.md";
+      env.disk.set(path, utf8("previous words"));
+      const run = env.start();
+      const commit = env.local.write.bind(env.local);
+      env.local.write = (put, remove) => commit(
+        new Map([...put.keys()].map(key => [key, "incomplete record"])),
+        remove,
+      );
+      const replace = kind === "text"
+        ? run.ctrl.service.turn(path, ORBIT, () => ({ write: "new", then: ok => ok }), never())
+        : run.ctrl.note(path, () => true, utf8("new"));
+      await assert.rejects(replace, /recovery record/);
+      assert.equal(fromUtf8(env.disk.get(path)!), "previous words");
+      assert.equal(env.local.recoveryKeys().length, 0);
+      run.dispose();
+    }
+  });
+
   it("does not rewrite identical carrier bytes or overwrite a sync edit during the journal commit", async () => {
     const env = createCrashEnv();
     const path = "Notes/carrier.md";

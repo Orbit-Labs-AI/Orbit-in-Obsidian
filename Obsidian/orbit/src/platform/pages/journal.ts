@@ -125,12 +125,17 @@ export function deviceJournal(storage: () => Local | undefined): WriteJournal {
     async begin(entry) {
       const id = crypto.randomUUID();
       const record: PendingWrite = { ...entry, id, path: normalizeVaultPath(entry.path) };
+      const device = local(), key = at(id), encoded = JSON.stringify(record);
+      let committed = false;
       paths.set(id, record.path);
       try {
-        await local().write(new Map([[at(id), JSON.stringify(record)]]));
+        await device.write(new Map([[key, encoded]]));
+        committed = true;
+        if ((await device.read([key])).get(key) !== encoded) throw new Error("Could not verify the recovery record");
         return id;
       } catch (error) {
         paths.delete(id);
+        if (committed) await device.write(new Map(), [key]);
         throw error;
       }
     },
