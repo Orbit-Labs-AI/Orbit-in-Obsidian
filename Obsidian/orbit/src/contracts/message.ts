@@ -100,7 +100,7 @@ const posted = shape({ message: which, was: one({ posted: { zh: "已发布", en:
 export const createMessage = operation({
   id: "message.create", feature: "message.write", does: "write", agent: "may",
   name: { zh: "写消息", en: "Write a message" },
-  what: { zh: "向成员或 Agent 发送消息，或由 Agent 通知、提醒、告诉使用者和其他 Agent。消息进入收件箱供阅读，读后留在消息板；只有发件人明确点选某个 Agent 并发送时才会唤醒它，Agent 写的消息不会唤醒其他 Agent。", en: "Write to people or agents, or let an agent notify, remind, or tell the person and other agents. It stands in the Inbox until read and stays on the message board afterwards; an agent wakes only when a person explicitly picks it and sends, and a message written by an agent never wakes another agent." },
+  what: { zh: "向成员或 Agent 发送消息，或由 Agent 通知、提醒、告诉使用者和其他 Agent。消息进入收件箱供阅读，读后留在消息板；只有发件人明确点选某个 Agent 并发送时才会唤醒它，Agent 写的消息不会唤醒其他 Agent。", en: "Write to people or agents, or let an agent notify with a notice, remind, or tell the person and other agents. It stands in the Inbox until read and stays on the message board afterwards; an agent wakes only when a person explicitly picks it and sends, and a message written by an agent never wakes another agent." },
   input: shape({
     to: maybe(list(recipient, 1_000, { zh: "发给谁；Agent 不写时，发给它的使用者", en: "Whom it is for; without it an agent writes to its person" })),
     ...content,
@@ -350,6 +350,6 @@ export const messageModule = contract({
   labels: messageFields,
   skill: {
     zh: "需要通知、提醒或告诉使用者一件事时，用 message.create 发给对方：不写 to 就是写给这位使用者；用 notes 和 about 写明该看哪些笔记、任务和决策。它会停在收件箱直到被阅读，读完留在消息板；同样的内容发两次只保留一条。留话给另一个 Agent 时写明 to；Agent 写的消息不会唤醒任何 Agent。开始工作前用 message.list { unread: true } 看有没有写给你的，读过用 inbox.update 标记。定期的报告用固定的 sending 键，重试不会多出一条。",
-    en: "To notify, remind, or tell the person something, call message.create: without to it goes to the person; name the notes, tasks and decisions to look at in notes and about. It stands in the Inbox until read and stays on the message board afterwards; sending the same subject and words twice keeps one message. To leave words for another agent, name that agent in to; a message written by an agent never wakes any agent. Before you begin work, use message.list { unread: true } to check whether anything was written to you, and mark it with inbox.update once you have read it. For a report that comes regularly, use a fixed sending key such as weekly-2026-52 so that trying again does not create a second one.",
+    en: "To notify with a notice, remind, or tell the person something, call message.create: without to it goes to the person; name the notes, tasks and decisions to look at in notes and about. It stands in the Inbox until read and stays on the message board afterwards; sending the same subject and words twice keeps one message. To leave words for another agent, name that agent in to; a message written by an agent never wakes any agent. Before you begin work, use message.list { unread: true } to check whether anything was written to you, and mark it with inbox.update once you have read it. For a report that comes regularly, use a fixed sending key such as weekly-2026-52 so that trying again does not create a second one.",
   },
 });
