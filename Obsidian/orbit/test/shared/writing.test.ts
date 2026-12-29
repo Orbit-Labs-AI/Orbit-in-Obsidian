@@ -37,7 +37,7 @@ test("what was rewritten counts both ways, what moved or only looks different co
 test("a note that is replaced as a whole is counted in steps that grow with its length", { tags: ["metrics.bulk-writing"] }, t => {
   const lines = (word: string) => Array.from({ length: 20_000 }, (_, n) => word + " " + n).join("\n"), before = linesOf(lines("old")), after = linesOf(lines("new"));
   const steps = countSteps(), { plus, minus } = changeOf(before, after);
-  assertSteps(t, steps() / 40_000, Infinity, "counting 40,000 lines, for each line");
+  assertSteps(t, steps() / 40_000, 50, "counting 40,000 lines, for each line");
   assert.deepEqual([plus, minus], [40_000, 40_000]);
 });
 

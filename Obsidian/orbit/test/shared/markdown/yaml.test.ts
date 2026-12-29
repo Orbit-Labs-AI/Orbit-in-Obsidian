@@ -273,7 +273,7 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
     const cost = steps();
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.error.code, "limit-aliases");
-    assertSteps(t, cost, Infinity, "billion laughs");
+    assertSteps(t, cost, 8_000, "billion laughs");
   });
 
   it("stops 1,000-level and 5,000-level nested brackets, braces, and indented maps quickly", t => {
@@ -289,7 +289,7 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
       const cost = steps();
       assert.equal(res.ok, false);
       if (!res.ok) assert.equal(res.error.code, "limit-depth");
-      assertSteps(t, cost, Infinity, "deep nesting");
+      assertSteps(t, cost, 5_000, "deep nesting");
     }
   });
 
@@ -321,7 +321,7 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
     const cost = steps();
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.error.code, "limit-chars");
-    assertSteps(t, cost, Infinity, "3MB value");
+    assertSteps(t, cost, 50, "a value of 3 MB");
   });
 
   it("rejects YAML exceeding maxLines and allows right at the line limit (carried over from properties-perf)", t => {
@@ -332,7 +332,7 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
     assert.equal(resOver.ok, false);
     assert.equal(resOver.text, note(over));
     if (!resOver.ok) assert.equal(resOver.error.code, "limit-lines");
-    assertSteps(t, cost, Infinity, "2001 lines");
+    assertSteps(t, cost, 30_000, "2,001 lines");
 
     const atLimit = Array.from({ length: 1999 }, (_, i) => `k${i}: v`).join("\n") + "\nupdated: 2026-01-01";
     const resAt = editYaml(note(atLimit), [{ kind: "set", key: "updated", value: "2026-12-29" }]);
@@ -354,7 +354,7 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
       assert.equal(res.error.code, "unclosed-quote");
       assert.equal(res.error.line, 1);
     }
-    assertSteps(t, cost, Infinity, "40 KB unclosed quote");
+    assertSteps(t, cost, 70_000, "40 KB in an unclosed quote");
   });
 
   it("checks duplicate keys in O(n) rather than quadratic time when maxKeys is raised", t => {
@@ -364,7 +364,7 @@ describe("Rule 4: hostile inputs end quickly and respect explicit limits", () =>
     const cost = steps();
     assert.equal(res.ok, true);
     if (res.ok) assert.equal(res.keys.length, 6000);
-    assertSteps(t, cost, Infinity, "6000 keys");
+    assertSteps(t, cost, 900_000, "6,000 keys");
 
     const blocked = readYaml(many, { limits: { maxChars: 1_000_000, maxLines: 10000, maxKeys: 1000 } });
     assert.equal(blocked.ok, false);

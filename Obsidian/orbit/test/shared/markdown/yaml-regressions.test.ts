@@ -177,7 +177,7 @@ describe("Blocker 5: alias limits stop linearly without quadratic blowup", () =>
     const readMs = steps();
     assert.equal(readRes.ok, false);
     if (!readRes.ok) assert.equal(readRes.error.code, "limit-aliases");
-    assertSteps(t, readMs, Infinity, "50,000 aliases read");
+    assertSteps(t, readMs, 4_000, "reading 50,000 aliases");
 
     steps();
     const editRes = editYaml(note(src), [{ kind: "set", key: "c", value: 2 }]);
@@ -185,7 +185,7 @@ describe("Blocker 5: alias limits stop linearly without quadratic blowup", () =>
     assert.equal(editRes.ok, false);
     assert.equal(editRes.text, note(src));
     if (!editRes.ok) assert.equal(editRes.error.code, "limit-aliases");
-    assertSteps(t, editMs, Infinity, "50,000 aliases edit");
+    assertSteps(t, editMs, 4_000, "editing beside 50,000 aliases");
   });
 });
 
@@ -225,7 +225,7 @@ describe("Should objections: depth precheck, ordering layout, write limits, alia
     const cost = steps();
     assert.equal(rHostile.ok, false);
     if (!rHostile.ok) assert.equal(rHostile.error.code, "limit-depth");
-    assertSteps(t, cost, Infinity, "apostrophe + 60k brackets");
+    assertSteps(t, cost, 1_500, "60,000 brackets after an apostrophe");
   });
 
   it("keeps blank lines in place and moves the first property's comment with it when reordering (#8)", () => {
@@ -243,7 +243,7 @@ describe("Should objections: depth precheck, ordering layout, write limits, alia
     const res = editYaml(note(big), ops);
     const cost = steps();
     assert.equal(res.ok, true);
-    assertSteps(t, cost, Infinity, "100 ops on 1,990 keys");
+    assertSteps(t, cost, 750_000, "100 changes among 1,990 keys");
 
     let shared: YamlValue = [1];
     for (let i = 0; i < 20; i++) shared = [shared, shared];
@@ -252,7 +252,7 @@ describe("Should objections: depth precheck, ordering layout, write limits, alia
     const sharedMs = steps();
     assert.equal(sharedRes.ok, false);
     assert.equal(sharedRes.text, note("a: 1\n"));
-    assertSteps(t, sharedMs, Infinity, "20-level shared value");
+    assertSteps(t, sharedMs, 130_000, "a value shared on 20 levels");
   });
 
   it("uses a dedicated alias-conflict error rather than describing an unwritten broken alias (#10)", () => {

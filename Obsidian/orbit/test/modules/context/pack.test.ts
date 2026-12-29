@@ -89,7 +89,7 @@ test("packs Chinese and English note passage with ancestor headings and bounded 
     const aroundText = around.map(s => s.text).join("\n");
     assert.match(aroundText, /12,400/);
     assert.match(aroundText, /reconcile invoices/);
-    assertSteps(t, cost, Infinity, "fast bilingual pack");
+    assertSteps(t, cost, 20_000, "packing a passage in two languages");
   } finally {
     await env.close();
   }
@@ -133,7 +133,7 @@ test("packs a Markdown table cell or row with its column headers intact", { tags
     assert.match(tableSource.text, /小计 Subtotal/);
     assert.match(tableSource.text, /对象存储/);
     assert.match(tableSource.text, /9999/);
-    assertSteps(t, cost, Infinity, "fast table pack");
+    assertSteps(t, cost, 20_000, "packing a table");
   } finally {
     await env.close();
   }
@@ -170,7 +170,7 @@ test("packs a passage from a 500 KB note within budget without mid-sentence trun
     const cost = steps();
 
     assertPacketAccounting(packet);
-    assertSteps(t, cost, Infinity, "500 KB note pack");
+    assertSteps(t, cost, 3_000_000, "packing from a note of 500 KB");
     const passage = packet.sources.find(s => s.kind === "passage");
     assert.ok(passage && passage.text.includes("K-9042"));
     const headings = packet.sources.find(s => s.kind === "headings");
@@ -287,7 +287,7 @@ test("packs a comment thread with replies and the passage or note it hangs on, a
 
     const passageSrc = packet.sources.find(s => s.kind === "passage");
     assert.ok(passageSrc && passageSrc.text.includes("60 per minute"));
-    assertSteps(t, cost, Infinity, "thread pack");
+    assertSteps(t, cost, 27_000, "packing a thread");
   } finally {
     await env.close();
   }
@@ -354,7 +354,7 @@ test("packs a task with full description, state, dates, parent, project, direct 
     const commentSrc = packet.sources.find(s => s.kind === "thread");
     assert.ok(commentSrc, "task comments must be included");
     assert.match(commentSrc.text, /500 KB note timing/);
-    assertSteps(t, cost, Infinity, "task pack");
+    assertSteps(t, cost, 40_000, "packing a task");
   } finally {
     await env.close();
   }
