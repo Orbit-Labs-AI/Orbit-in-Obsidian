@@ -10,7 +10,7 @@ type Timing = Pick<Context, "work" | "now" | "signal">;
 type Row = { value: Item; id: number; node: string };
 type Comment = { value: Message; id: number };
 type Page<T> = { url: string; tag: string; rows: T[]; next: string };
-type Copy = { size: number; answer: Reading; items: Page<Row>[]; comments: Page<Comment>[]; reviews: Page<Comment>[] };
+type Copy = { size: number; order: number; byNumber: ReadonlyMap<number, Item>; answer: Reading; items: Page<Row>[]; comments: Page<Comment>[]; reviews: Page<Comment>[] };
 class Failure extends Error {
   readonly problem: Problem;
   constructor(problem: Problem = "failed") { super(problem); this.problem = problem; }
@@ -97,6 +97,7 @@ export class GitHub {
   readonly #running = new Map<string, Promise<Reading>>();
   #life = new AbortController();
   #until = 0;
+  #serial = 0;
   #closed = false;
 
   constructor(ctx: Timing, net: Net, token: string, rejected: () => void) {
@@ -133,13 +134,26 @@ export class GitHub {
 
   find(repo: string, number: number): Item | undefined {
     const prefix = repo.toLowerCase() + "#";
-    let newest = -1, found: Item | undefined;
-    for (const [key, { answer }] of this.#copies) {
-      if (key !== prefix + number && key !== prefix + 0 || answer.checked < newest) continue;
-      const item = answer.items.find(row => row.number === number);
-      if (item) { found = item; newest = answer.checked; }
+    const detail = this.#copies.get(prefix + number), list = this.#copies.get(prefix + 0);
+    const latest = list?.byNumber.get(number);
+    return latest && list!.order > (detail?.order ?? 0) ? latest : detail?.byNumber.get(number);
+  }
+
+  #current(repo: string, key: string, copy: Copy) {
+    const retire: string[] = [];
+    for (const [name, kept] of this.#copies) {
+      if (name === key || !name.startsWith(repo + "#")) continue;
+      const [smaller, larger] = copy.byNumber.size < kept.byNumber.size ? [copy, kept] : [kept, copy];
+      for (const [number, item] of smaller.byNumber) {
+        const other = larger.byNumber.get(number);
+        if (!other || (item.state === other.state && item.updated === other.updated && item.title === other.title && item.kind === other.kind)) continue;
+        if (kept.order > copy.order) return false;
+        retire.push(name);
+        break;
+      }
     }
-    return found;
+    for (const name of retire) this.#copies.delete(name);
+    return true;
   }
 
   read(repo: string, number = 0, mode: Mode = "open"): Promise<Reading> {
@@ -149,14 +163,15 @@ export class GitHub {
     const key = repo + "#" + number, saved = this.#copies.get(key);
     const age = this.#ctx.now() - (saved?.answer.checked ?? 0);
     if (mode === "copy" || (mode === "open" && saved && age >= 0 && age < lifetime)) {
-      return Promise.resolve(saved ? { ...saved.answer, source: "copy" } : empty());
+      return Promise.resolve(saved ? { ...saved.answer, source: "copy", ...(!this.#net.online && { problem: "offline" as const }) } : empty());
     }
     const active = this.#running.get(key);
     if (active) return active;
-    const { signal } = this.#life;
-    const reading = this.#ctx.work.run({ signal }, caller => this.#load(repo, number, caller.signal, saved))
+    const { signal } = this.#life, order = ++this.#serial;
+    const reading = this.#ctx.work.run({ signal }, caller => this.#load(repo, number, caller.signal, order, saved))
       .then((copy): Reading => {
         if (signal.aborted) return empty("signed-out");
+        if (!this.#current(repo, key, copy)) return empty("failed");
         this.#copies.delete(key);
         this.#copies.set(key, copy);
         let size = [...this.#copies.values()].reduce((total, kept) => total + kept.size, 0);
@@ -171,7 +186,7 @@ export class GitHub {
         const why = error instanceof Failure ? error.problem : "failed";
         if (why === "rejected") { this.end(); this.#rejected(); }
         else if (["denied", "missing", "gone", "moved"].includes(why)) this.clear();
-        else if (saved) return { ...saved.answer, source: "copy", partial: true, problem: why, ...this.#wait() };
+        else if (saved && this.#copies.get(key) === saved) return { ...saved.answer, source: "copy", partial: true, problem: why, ...this.#wait() };
         return { ...empty(why), ...this.#wait() };
       }).finally(() => { if (!signal.aborted) this.#running.delete(key); });
     this.#running.set(key, reading);
@@ -256,7 +271,8 @@ export class GitHub {
     return pages;
   }
 
-  async #load(repo: string, number: number, signal: AbortSignal, saved?: Copy): Promise<Copy> {
+  async #load(repo: string, number: number, signal: AbortSignal, order: number, saved?: Copy): Promise<Copy> {
+    const checked = Math.floor(this.#ctx.now());
     const base = api + "/repos/" + repo, path = base + "/issues";
     const items = await this.#pages(number ? path + "/" + number : path + "?state=all&sort=updated&direction=desc&per_page=100",
       raw => row(raw, repo, number), signal, saved?.items, 5, !!number);
@@ -276,8 +292,17 @@ export class GitHub {
         const batch = pulls.slice(offset, offset + 100);
         const body = JSON.stringify({ query, variables: { ids: batch.map(row => row.id) } });
         const { data } = await this.#ask(api + "/graphql", signal, "", body);
-        const answer = object(data), nodes = object(answer.data).nodes;
-        if (answer.errors || !Array.isArray(nodes) || nodes.length !== batch.length) throw new Failure();
+        const answer = object(data);
+        if (Array.isArray(answer.errors) && answer.errors.length) {
+          const failures = answer.errors.map(error => object(error).type);
+          if (failures.includes("RATE_LIMITED")) {
+            if (!this.#wait().until) this.#until = Math.ceil(this.#ctx.now()) + lifetime;
+            throw new Failure("limited");
+          }
+          throw new Failure(failures.includes("FORBIDDEN") ? "denied" : "failed");
+        }
+        const nodes = object(answer.data).nodes;
+        if (!Array.isArray(nodes) || nodes.length !== batch.length) throw new Failure();
         batch.forEach(({ id, item }, i) => { item.checks = checks(nodes[i], id); });
       }
     } catch (error) {
@@ -289,8 +314,8 @@ export class GitHub {
     const conversation = [...comments, ...reviews].flatMap(page => page.rows.map(row => row.value))
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
     const partial = !!(problem || items.at(-1)?.next || comments.at(-1)?.next || reviews.at(-1)?.next);
-    const answer: Reading = { source: "live", checked: Math.floor(this.#ctx.now()), partial, items: values, conversation,
+    const answer: Reading = { source: "live", checked, partial, items: values, conversation,
       ...(problem && { problem }), ...this.#wait() };
-    return { answer, items, comments, reviews, size: JSON.stringify(answer).length };
+    return { answer, order, byNumber: new Map(values.map(item => [item.number, item])), items, comments, reviews, size: JSON.stringify(answer).length };
   }
 }

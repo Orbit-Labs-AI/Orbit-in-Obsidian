@@ -58,6 +58,7 @@ test("GraphQL errors and missing states are not success, open, or zero checks", 
   fake.intercept = url => url.pathname === "/graphql" ? response(200, { data: { nodes: [null] }, errors: [{ type: "FORBIDDEN" }] }) : undefined;
   const read = await client.read(repo);
   assert.equal(read.items[0]?.checks, "unknown");
+  assert.equal(read.problem, "denied");
   assert.equal(read.partial, true);
   assert.equal((await client.read(repo)).partial, true);
   client.clear();
@@ -194,6 +195,26 @@ for (const change of ["clear", "sign out", "unload", "deadline"] as const) {
   });
 }
 
+test("a cached detail does not downgrade a newer list answer when it completes out of order", async () => {
+  const { fake, client, world } = start();
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  fake.intercept = async (url, _, answer) => {
+    if (url.pathname.endsWith("/comments")) { started.resolve(); await release.promise; }
+    return answer;
+  };
+  const late = client.read(repo, 1);
+  await started.promise;
+  world.now += 100;
+  fake.items[0]!.state = "closed";
+  await client.read(repo);
+  world.now += 200;
+  release.resolve();
+  await late;
+  assert.equal(client.find(repo, 1)?.state, "closed");
+  const copy = await client.read(repo, 1, "copy");
+  assert.notEqual(copy.items[0]?.state, "open");
+});
+
 test("a page that moved during a read cannot hide a row or replace the last whole list", async () => {
   const { client, fake } = start();
   fake.items = Array.from({ length: 101 }, (_, i) => issue(i + 1));
@@ -217,6 +238,22 @@ test("an unreadable checks endpoint does not discard a verified issue or invent 
   assert.equal(answer.problem, "denied");
   assert.equal(answer.items[0]?.checks, "unknown");
   assert.equal(answer.partial, true);
+});
+
+test("a fresh offline copy says so and changing rollup headers cannot erase a GraphQL wait", async () => {
+  const { fake, client, world } = start();
+  fake.items = [issue(2, true)];
+  await client.read(repo);
+  fake.online = false;
+  assert.equal((await client.read(repo)).problem, "offline");
+  fake.online = true;
+  fake.intercept = url => url.pathname === "/graphql" ? response(200, { data: null, errors: [{ type: "RATE_LIMITED" }] }) : undefined;
+  const read = await client.read(repo, 0, "refresh");
+  assert.equal(read.problem, "limited");
+  assert.equal(read.until, world.now + 60_000);
+  const requests = fake.requests.length;
+  assert.equal((await client.read(repo, 2)).problem, "limited");
+  assert.equal(fake.requests.length, requests);
 });
 
 test("a successful last request with exhausted quota still blocks queued reads", async () => {
