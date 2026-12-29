@@ -25,13 +25,16 @@ const rest = async () => {
   for (let last = await look(), still = 0, turn = 0; still < 3 && turn < 40; turn += 1) { await new Promise(done => setTimeout(done, 50)); const now = await look(); still = now === last ? still + 1 : 0; last = now; }
 };
 const picture = async (name: string) => { await rest(); await hand.picture(name); };
-/** A page below in the same dialog has buttons of its own, which nobody sees. */
-const toMain = () => hand.run(() => { [...document.querySelectorAll<HTMLElement>(".orbit-dialog button[data-tone='main']")].find(one => one.getClientRects().length)!.focus(); });
+const toMain = () => hand.run(() => { document.querySelector<HTMLElement>(".orbit-dialog-body:not([inert]) button[data-tone='main']")!.focus(); });
 const text = () => hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? "");
 const stands = (words: string) => hand.until(`"${words}" stands in the dialog`, words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words), words);
 const titled = (title: string) => hand.until(`the page of "${title}"`, title => document.querySelector<HTMLElement>(".orbit-dialog-title :is(.cm-content, .markdown-rendered)")?.innerText.trim() === title, title);
-/** Each step stands on the page of the project, whatever the one before left behind. */
-const onPage = async () => { await call("detail.open", { item: project }); await titled(name); };
+/** Each step begins on the page of the project in a dialog of its own, whatever the one before left behind. */
+const onPage = async () => {
+  for (let turn = 0; turn < 6 && await hand.run(() => document.querySelector(".orbit-dialog") !== null); turn += 1) { await escape(); await new Promise(done => setTimeout(done, 150)); }
+  await call("detail.open", { item: project });
+  await titled(name);
+};
 /** What leaves the dialog at its side. */
 const wrong = () => hand.run(() => {
   const el = document.querySelector<HTMLElement>(".orbit-dialog")!, { left, right } = el.getBoundingClientRect();
@@ -61,7 +64,7 @@ await walk(session, hand, "project", ready, [
   ["a task names its project, and one press opens it", async () => {
     await call("detail.open", { item: task });
     await titled(plates);
-    await hand.reach("the project in the sentence of the task", name => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-sentence-pattern [role=link]")].find(one => one.innerText.trim() === name), name);
+    await hand.reach("the project in the sentence of the task", name => [...document.querySelectorAll<HTMLElement>(".orbit-dialog-body:not([inert]) .orbit-sentence-pattern [role=link]")].find(one => one.innerText.trim() === name), name);
     await titled(name);
     await stands(say("10 项任务完成了 1 项", "1 of 10 tasks done"));
     await stands(say("24 篇笔记", "24 notes"));
@@ -69,7 +72,7 @@ await walk(session, hand, "project", ready, [
   }],
   ["what it is for is written with bold and a list, and stays", async () => {
     await onPage();
-    await hand.reach("the text", () => [...document.querySelectorAll(".orbit-dialog :is(.orbit-hint, .orbit-shown)")].find(one => !one.closest(".orbit-dialog-title") && one.getClientRects().length));
+    await hand.reach("the text", () => [...document.querySelectorAll(".orbit-dialog-body:not([inert]) :is(.orbit-hint, .orbit-shown)")].find(one => one.getClientRects().length));
     await hand.until("the text has the focus", () => document.activeElement?.closest(".orbit-text") && !document.activeElement.closest(".orbit-dialog-title"));
     await hand.type(say("一本带去**野外**的手册", "A guide for **the field**"));
     await enter(); await enter();

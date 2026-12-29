@@ -833,9 +833,9 @@ export class PageView extends View {
       return true;
     });
   }
-  /** The pages below in the same dialog keep their own acts, out of sight. */
+  /** The pages below in the same dialog keep their own acts, inert and out of sight. */
   #backToActs(): void {
-    this.life.frame(() => { [...this.form?.layer.element.querySelectorAll<HTMLElement>("button[data-tone='main']") ?? []].find(one => one.getClientRects().length)?.focus(); });
+    this.life.frame(() => { this.form?.layer.element.querySelector<HTMLElement>(".orbit-dialog-body:not([inert]) button[data-tone='main']")?.focus(); });
   }
   /** Leaves the dialog for the place where all of them are at home. */
   async leaveFor({ act }: Whole): Promise<void> {
