@@ -182,8 +182,12 @@ export class ExportPdfModule {
   async load(): Promise<void> {
     const old = await this.adapter.readOldChoices(), own = this.#memory.read() ?? old;
     const found = settingsFrom(own, defaultPaperForLanguage(this.adapter.paperLocale()));
+    const personal = own.usePersonalVaultDefaults === true;
+    const layout = personal || !Object.keys(own).length
+      ? applyObsidianPdfExportConfig(found, this.adapter.getVaultConfig("pdfExportSettings"), personal)
+      : found;
     this.#prior = priorChoices(old);
-    this.settings = { ...Object.keys(own).length ? found : applyObsidianPdfExportConfig(found, this.adapter.getVaultConfig("pdfExportSettings")), ...this.#prior, ...this.#choices };
+    this.settings = { ...layout, ...this.#prior, ...this.#choices };
     this.markdown = {
       reader: own.markdownReader === "plain" ? "plain" : "github",
       as: own.markdownAs === "archive" ? "archive" : "folder",

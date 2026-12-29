@@ -74,7 +74,8 @@ export class Recorder {
   }
 
   async run(signal: AbortSignal, changes: Changes = {}) {
-    const host = this.#host;
+    const host = this.#host, rescan = this.#rescan;
+    this.#rescan = true;
     signal.throwIfAborted();
     if (host.paused()) throw new Trouble("held");
     const owner = this.#owner ??= await this.#open(signal);
@@ -106,12 +107,11 @@ export class Recorder {
         parent = pending.commit;
       }
       const removed = new Map<string, string>();
-      if (!mixed && !this.#rescan) for (const path of changes.deleted ?? []) {
+      if (!mixed && !rescan) for (const path of changes.deleted ?? []) {
         const oid = folder.files.get(path)?.oid;
         if (oid) removed.set(path, oid);
       }
-      let paths = !this.#rescan && !pending ? changes.paths : undefined;
-      this.#rescan = true;
+      let paths = !rescan && !pending ? changes.paths : undefined;
       if (tip !== parent || mixed && branch === historyBranch || branch === remote.branch || pending && !tip) {
         branch = newBranch();
         parent = null;

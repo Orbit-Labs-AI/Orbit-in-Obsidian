@@ -454,6 +454,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         ),
         unlinkRecords: byHand<Of<typeof unlinkRecords.input>>((list, { source, undecided }, found, tx) => {
           if (tx.by.agent && list.get(source)?.answer === "yes") throw new Refusal("person-only", identityRefusals["person-only"]);
+          if (list.get(source)?.answer === "yes") throw new Refusal("trusted", identityRefusals.trusted);
           const row = rules.claim(list, me, source, found.get(source), false);
           return undecided && typeof row !== "string" ? { ...row, answer: null } : row;
         }),

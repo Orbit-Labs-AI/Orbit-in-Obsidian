@@ -100,15 +100,15 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
       const who = (stamp: Stamp | null | undefined, fallbackPerson?: string | null) => byOf(context, eye, identity, stamp, fallbackPerson);
       const label = (person: string | null) => personName(context, eye, identity, person, null);
 
+      const record = (kind: Kind, key: string, stamp: Stamp | null | undefined, summary: string, voter?: string) => {
+        entries.push({ id: `${kind}:${key}`, kind, at: writtenAt(stamp), by: who(stamp, voter), rule: false, summary });
+      };
+      const automatic = (kind: Kind, key: string | number | null, at: Entry["at"], summary: string, prefix: string = kind) => {
+        entries.push({ id: `${prefix}:${key}`, kind, at, by: { person: null, agent: null, name: "" }, rule: true, summary });
+      };
+
       const made = row.$.made;
-      entries.push({
-        id: `created:${made.act}`,
-        kind: "created",
-        at: writtenAt(made),
-        by: who(made),
-        rule: false,
-        summary: say(`提出问题：${row.question}`, `Created: ${row.question}`),
-      });
+      record("created", made.act, made, say(`提出问题：${row.question}`, `Created: ${row.question}`));
 
       const askedStamp = row.asked ? eye.wrote(decisions, decision, "asked") ?? made : null;
       if (team && row.asked) {
@@ -136,14 +136,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
       for (const [act, { stamp, fields }] of byAct) {
         const joinedZh = fields.join("、");
         const joinedEn = fields.join(", ");
-        entries.push({
-          id: `changed:${act}`,
-          kind: "changed",
-          at: writtenAt(stamp),
-          by: who(stamp),
-          rule: false,
-          summary: say(`修改了${joinedZh}`, `Updated ${joinedEn}`),
-        });
+        record("changed", act, stamp, say(`修改了${joinedZh}`, `Updated ${joinedEn}`));
       }
 
       for (const [index, corr] of row.same.entries()) {
@@ -151,16 +144,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
         if (corr.question) parts.push(`${corr.question.was} -> ${corr.question.now}`);
         for (const opt of corr.options ?? []) parts.push(`${opt.was} -> ${opt.now}`);
         const corrStamp = eye.wrote(decisions, decision, "same", `${corr.from}>${corr.to}`) ?? eye.wrote(decisions, decision, "question");
-        entries.push({
-          id: `reworded:${index}:${corr.to}`,
-          kind: "reworded",
-          at: writtenAt(corrStamp),
-          by: who(corrStamp),
-          rule: false,
-          summary: parts.length
-            ? say(`更正措辞：${parts.join("；")}`, `Corrected wording: ${parts.join("; ")}`)
-            : say("更正了措辞", "Corrected wording"),
-        });
+        record("reworded", `${index}:${corr.to}`, corrStamp, parts.length ? say(`更正措辞：${parts.join("；")}`, `Corrected wording: ${parts.join("; ")}`) : say("更正了措辞", "Corrected wording"));
       }
 
       for (const [voter, casts] of Object.entries(row.ballots)) {
@@ -187,14 +171,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
       for (const [voter, objection] of Object.entries(row.objections)) {
         if (!objection.words.trim()) continue;
         const stamp = eye.wrote(decisions, decision, "objections", voter);
-        entries.push({
-          id: `objection:${voter}`,
-          kind: "objection",
-          at: writtenAt(stamp),
-          by: who(stamp, voter),
-          rule: false,
-          summary: say(`提出异议：${objection.words}`, `Raised an objection: ${objection.words}`),
-        });
+        record("objection", voter, stamp, say(`提出异议：${objection.words}`, `Raised an objection: ${objection.words}`), voter);
       }
 
       if (context.isOn(commentModule)) {
@@ -204,14 +181,7 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
           for (const thread of threadRows) {
             const { visible } = projectThread(eye, thread, byThread.get(thread.thread) ?? []);
             for (const comment of visible) {
-              entries.push({
-                id: `comment:${comment.comment}`,
-                kind: "comment",
-                at: writtenAt(comment.$.made),
-                by: who(comment.$.made),
-                rule: false,
-                summary: cut(comment.said.text.replace(/\s+/g, " ").trim(), 200),
-              });
+              record("comment", comment.comment, comment.$.made, cut(comment.said.text.replace(/\s+/g, " ").trim(), 200));
             }
           }
         }
@@ -224,69 +194,25 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
           for (let i = 0; i < steps; i++) {
             const atMs = firstClose + i * EXTENSION_STEP_MS;
             const untilIso = new Date(atMs + EXTENSION_STEP_MS).toISOString();
-            entries.push({
-              id: `extended:${i + 1}`,
-              kind: "extended",
-              at: new Date(atMs).toISOString(),
-              by: { person: null, agent: null, name: "" },
-              rule: true,
-              summary: say(
-                `投票人数不足，按规则自动延长 3 天至 ${untilIso}`,
-                `Too few votes; automatically extended by 3 days until ${untilIso}`,
-              ),
-            });
+            automatic("extended", i + 1, new Date(atMs).toISOString(), say(`投票人数不足，按规则自动延长 3 天至 ${untilIso}`, `Too few votes; automatically extended by 3 days until ${untilIso}`));
           }
         }
 
         const closesMs = current.closes ? Date.parse(current.closes) : NaN;
         if (Number.isFinite(closesMs) && closesMs <= context.now() && current.state !== "draft" && current.state !== "open") {
-          entries.push({
-            id: `ended:${current.closes}`,
-            kind: "ended",
-            at: current.closes,
-            by: { person: null, agent: null, name: "" },
-            rule: true,
-            summary: say("投票到达截止时间", "Voting reached its deadline"),
-          });
+          automatic("ended", current.closes, current.closes, say("投票到达截止时间", "Voting reached its deadline"));
         }
 
         if (current.state === "tie") {
           const tiedLabels = (current.count.result.tied ?? []).map(id => row.options.find(one => one.id === id)?.words ?? id);
           const breaker = label(current.tieBreaker) || current.tieBreaker;
-          entries.push({
-            id: `tie:${current.closes ?? "now"}`,
-            kind: "tie",
-            at: current.closes,
-            by: { person: null, agent: null, name: "" },
-            rule: true,
-            summary: say(
-              `平票（${tiedLabels.join("、")}），等待 ${breaker} 拍板`,
-              `Tied (${tiedLabels.join(", ")}); waiting for ${breaker} to break the tie`,
-            ),
-          });
+          automatic("tie", current.closes ?? "now", current.closes, say(`平票（${tiedLabels.join("、")}），等待 ${breaker} 拍板`, `Tied (${tiedLabels.join(", ")}); waiting for ${breaker} to break the tie`));
         } else if (current.state === "unanswered") {
           const owner = label(current.owner) || current.owner;
-          entries.push({
-            id: `unanswered:${current.closes ?? "now"}`,
-            kind: "unanswered",
-            at: current.closes,
-            by: { person: null, agent: null, name: "" },
-            rule: true,
-            summary: say(
-              `未得出结果，等待 ${owner} 决定`,
-              `No winning outcome; waiting for ${owner} to decide`,
-            ),
-          });
+          automatic("unanswered", current.closes ?? "now", current.closes, say(`未得出结果，等待 ${owner} 决定`, `No winning outcome; waiting for ${owner} to decide`));
         } else if (current.outcome && current.count.decidedBy === "votes") {
           const winners = answer(row, current.outcome).join(context.say({ zh: "、", en: ", " }));
-          entries.push({
-            id: `vote-outcome:${current.closes ?? "now"}`,
-            kind: "outcome",
-            at: current.closes,
-            by: { person: null, agent: null, name: "" },
-            rule: true,
-            summary: say(`投票得出结果：${winners}`, `Decided by votes: ${winners}`),
-          });
+          automatic("outcome", current.closes ?? "now", current.closes, say(`投票得出结果：${winners}`, `Decided by votes: ${winners}`), "vote-outcome");
         }
       }
 
@@ -302,49 +228,21 @@ export function readHistory(context: Context): Pick<Implementation<typeof decisi
             : prep
               ? say(`作出决定：${winners}（由 ${prep} 拟好建议）`, `Decided: ${winners} (prepared by ${prep})`)
               : say(`作出决定：${winners}`, `Decided: ${winners}`);
-        entries.push({
-          id: `outcome:${stamp?.act ?? "set"}`,
-          kind: "outcome",
-          at: writtenAt(stamp),
-          by: who(stamp),
-          rule: false,
-          summary,
-        });
+        record("outcome", stamp?.act ?? "set", stamp, summary);
       }
 
       if (row.applied) {
         const stamp = eye.wrote(decisions, decision, "applied");
-        entries.push({
-          id: `applied:${stamp?.act ?? row.applied}`,
-          kind: "applied",
-          at: writtenAt(stamp),
-          by: who(stamp),
-          rule: false,
-          summary: say("已落实决策结果", "Carried out the outcome"),
-        });
+        record("applied", stamp?.act ?? row.applied, stamp, say("已落实决策结果", "Carried out the outcome"));
       }
 
       if (row.archived) {
         const stamp = eye.wrote(decisions, decision, "archived");
-        entries.push({
-          id: `archived:${stamp?.act ?? "yes"}`,
-          kind: "archived",
-          at: writtenAt(stamp),
-          by: who(stamp),
-          rule: false,
-          summary: say("已归档决策", "Archived the decision"),
-        });
+        record("archived", stamp?.act ?? "yes", stamp, say("已归档决策", "Archived the decision"));
       }
 
       if (gone) {
-        entries.push({
-          id: `deleted:${row.$.last.act}`,
-          kind: "deleted",
-          at: writtenAt(row.$.last),
-          by: who(row.$.last),
-          rule: false,
-          summary: say("已删除决策", "Deleted the decision"),
-        });
+        record("deleted", row.$.last.act, row.$.last, say("已删除决策", "Deleted the decision"));
       }
 
       entries.sort((a, b) => {
