@@ -3,7 +3,6 @@ import { component, derived, state, type Child } from "../../component.ts";
 import { Icon } from "../../icon.ts";
 import { composing } from "../../layers.ts";
 import type { Life } from "../../life.ts";
-import { px } from "../../place.ts";
 import type { From } from "../../press.ts";
 import { long } from "../../long.ts";
 import { Native } from "../../native.ts";
@@ -192,6 +191,8 @@ export const Thread = component({
   });
   const releaseHold = () => {
     opening = false;
+    const { at, firstUnread, entries } = ui.props.peek();
+    if (!following && (at ?? firstUnread) === entries.at(-1)?.id && rows.rest.peek() === entries.length) following = true;
     if (!following) rows.release();
   };
 
@@ -477,7 +478,7 @@ export const Thread = component({
       return createElement("div", {
         ...ui.at("stream"), id: ui.id("stream"), ref: rows.body, role: "feed", "aria-labelledby": ui.id("label"), onFocusIn,
       },
-      createElement("div", { ...ui.at("spacer"), ref: rows.above, style: { blockSize: px(above) }, "aria-hidden": "true" }),
+      createElement("div", { ...ui.at("spacer"), ref: rows.above, style: { blockSize: `${above}px` }, "aria-hidden": "true" }),
       entries.length === 0
         ? createElement(EmptyState, {
           density: "inline",
@@ -485,7 +486,7 @@ export const Thread = component({
           exits: empty?.starters?.slice(0, 2).map(starter => ({ label: starter.label, onPress: starter.onPick })),
         })
         : entries.slice(from, to).map(entry => drawEntry(entry, lang, entry.id === firstUnread)),
-      createElement("div", { ...ui.at("spacer"), ref: rows.below, style: { blockSize: px(below) }, "aria-hidden": "true" }));
+      createElement("div", { ...ui.at("spacer"), ref: rows.below, style: { blockSize: `${below}px` }, "aria-hidden": "true" }));
     };
 
     const open = status === "resolved" && resolvedOpen.value;

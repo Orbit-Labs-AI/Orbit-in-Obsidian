@@ -118,15 +118,15 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
       const start = heights.top(last), tall = heights.top(last + 1) - start;
       rest.value = last >= list.length - 1 && start + tall <= end + 1 ? list.length : last + (tall ? Math.round(Math.max(0, Math.min(end - start, tall)) / tall * 10) / 10 : 0);
     });
-    const key = list[heights.at(y)];
-    mark = y > 0 && key !== undefined ? { key, y: heights.top(heights.at(y)) - y } : null;
+    const anchor = heights.at(y + 1), key = list[anchor];
+    mark = y > 0 && key !== undefined ? { key, y: heights.top(anchor) - y } : null;
   };
   /** The nearest place that can scroll takes what it can, the one around it the rest. */
   const scroll = (by: number) => {
     const root = body.current?.ownerDocument.scrollingElement;
     let rest = by;
     for (const one of [...around, ...root ? [root] : []]) {
-      if (Math.abs(rest) < 1) return;
+      if (Math.abs(rest) < 0.5) return;
       const before = one.scrollTop;
       one.scrollTo({ top: before + rest, behavior: "instant" });
       left.set(one, one.scrollTop);
@@ -166,7 +166,7 @@ export function long({ life, ground }: { readonly life: Life; readonly ground: G
   };
   /** Takes the real heights of rows; what one sees stays where it is while those above it change. */
   const learn = (found: readonly (readonly [string, number])[]) => {
-    const { changed, moved } = heights.measure(found, heights.at(top.peek()));
+    const { changed, moved } = heights.measure(found, heights.at(top.peek() + 1));
     if (!changed) return false;
     laid.value += 1;
     if (moved && top.peek() > 0 && steers()) scroll(moved);

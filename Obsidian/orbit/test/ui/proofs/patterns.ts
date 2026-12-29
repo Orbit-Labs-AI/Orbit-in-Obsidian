@@ -702,9 +702,22 @@ export const patterns: readonly Proof[] = [
         const before = view.scrollTop;
         answer.style.height = "400px";
         await frame();
-        return { followed, stayed: Math.abs(view.scrollTop - before) < 2 };
+        const stayed = Math.abs(view.scrollTop - before) < 2;
+        orbit.clear();
+        const replies = orbit.state(entries);
+        orbit.stand("reply-at-end", () => orbit.h(orbit.Thread, {
+          label: ["回答", "Answer"], entries: replies.value, at: "4",
+          composer: { mount(el: HTMLElement) { el.append(document.createElement("textarea")); } },
+        }), "width:360px;height:300px;overflow:auto");
+        await frame();
+        const page = document.querySelector<HTMLElement>("#reply-at-end")!;
+        page.querySelector("textarea")!.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        replies.value = [...entries, { ...entries[0]!, id: "reply", streaming: false }];
+        await frame();
+        const reply = page.querySelector('[data-entry="reply"]')!.getBoundingClientRect();
+        return { followed, stayed, sent: reply.bottom <= page.querySelector(".orbit-thread-foot")!.getBoundingClientRect().top + 1 };
       });
-      assert.deepEqual(result, { followed: true, stayed: true });
+      assert.deepEqual(result, { followed: true, stayed: true, sent: true });
     },
   },
   {
@@ -1154,7 +1167,7 @@ export const patterns: readonly Proof[] = [
         const lateStream = document.querySelector<HTMLElement>("#thr-late-u")!;
         const lateBox = lateStream.getBoundingClientRect();
         const m10Rect = lateStream.querySelector<HTMLElement>('[data-id="m10"]')?.getBoundingClientRect();
-        const lateOpenedAtUnread = Boolean(m10Rect && m10Rect.top >= lateBox.top - 8 && m10Rect.top < lateBox.bottom);
+        const lateOpenedAtUnread = Boolean(m10Rect && Math.abs(m10Rect.top - lateBox.top) <= 0.5);
         const lateShowLatestBefore = document.querySelector("#thr-late-u .orbit-thread-latest-wrap") !== null;
 
         late.value = late.peek().filter(e => e.id !== "m10");
