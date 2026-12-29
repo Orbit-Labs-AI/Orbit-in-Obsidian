@@ -16,6 +16,7 @@ export type { Step } from "./exchange.ts";
 export interface GitCarrierOptions extends NoteHost {
   readonly root: string;
   readonly configDir: string;
+  readonly branch?: string;
   /** Outside the vault, on this device, carried by nothing. */
   readonly deviceDir: () => Promise<string>;
   readonly clock: Clock;
@@ -305,7 +306,7 @@ export class GitCarrier implements Carrier, Transport {
       release = await takeLock(repo.folder, clock, signal, ".orbit-owner");
       if (!release) throw new Trouble("locked");
       const copy = new WorkingCopy(repo, root, deviceDir, () => this.#alone());
-      const settings = await copy.bind(this.#wasOff, signal);
+      const settings = await copy.bind(this.#wasOff, signal, this.#is.branch);
       this.#wasOff = false;
       const owner = this;
       const exchange = new Exchange({

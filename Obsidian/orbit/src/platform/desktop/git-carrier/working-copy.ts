@@ -25,6 +25,8 @@ export class WorkingCopy {
   #saving: { from: string; to: string } | undefined;
   get ownCommits() { return this.#blocked?.head === this.#head ? this.#blocked : undefined; }
   #head = "";
+  #known = false;
+  firstHead: string | undefined;
   get head() { return this.#head; }
   get apart() { return !!this.points.shared && this.#head !== this.points.shared; }
   readonly #watch = new Set([join(homedir(), ".gitconfig"), join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "git/config")]);
@@ -70,8 +72,8 @@ export class WorkingCopy {
     if (!branch) throw new Trouble("detached");
     await repo.requireSingleCheckout(branch, signal);
     if (!remote) throw new Trouble("no-remote");
-    if (this.#refs && (this.#branch !== branch || !starting && this.#head !== head)) throw new Trouble("moved");
-    if (!head) throw new Trouble("no-branch");
+    if (this.#refs && (this.#branch !== branch || !starting && this.#head !== (head ?? ""))) throw new Trouble("moved");
+    if (!head && this.points.shared && this.firstHead !== "") throw new Trouble("no-branch");
     if (remote.fetch !== remote.push) throw new Trouble("addresses");
     if (!author) throw new Trouble("no-author");
     if (signs) throw new Trouble("signs");
@@ -84,32 +86,43 @@ export class WorkingCopy {
     if (this.#refs && this.#refs !== refs) throw new Trouble("moved");
     this.#refs = refs;
     this.#branch = branch;
-    this.#head = head;
+    this.#head = head ?? "";
     this.#mark = await this.#signature();
     return { remote, author, excludes, ignoreCase };
   }
 
-  async bind(follow: boolean, signal: AbortSignal) {
+  async bind(follow: boolean, signal: AbortSignal, branch?: string) {
     await this.#repo.clearIndexLock();
     const settings = await this.check(signal);
+    if (branch && branch !== this.#branch) throw new Trouble("moved");
     const id = await readFile(this.#file, "utf8").then(JSON.parse, error => { if (error.code !== "ENOENT") throw error; return null; });
     if (id && id.refs !== this.#refs && !follow) throw new Trouble("moved");
     if (id?.refs === this.#refs) {
       this.pending = id.pending;
+      this.firstHead = id.firstHead;
       this.#blocked = id.kept;
       this.#saving = id.saving;
       this.previousHead = id.previousHead;
       for (const [path, version] of id.checkouts ?? []) this.checkouts.set(path, version);
     }
     if (id?.refs === this.#refs) for (const [path, version] of id.removed) this.removed.set(path, version);
-    for await (const { name, oid } of this.#repo.refs(signal)) if (name.startsWith(this.#refs)) {
+    for await (const { name, oid } of this.#repo.refs(signal)) {
+      if (name === "refs/remotes/" + settings.remote.name + "/" + settings.remote.branch || name.startsWith("refs/remotes/orbit/")) this.#known = true;
+      if (!name.startsWith(this.#refs)) continue;
       const field = name.slice(this.#refs.length);
       if (field === "shared" || field === "common" || field === "track") this.#points[field] = oid;
     }
     const count = Object.keys(this.#points).length;
-    if (count !== 3 && (count || id?.refs === this.#refs)) throw new Trouble("moved");
+    if (count !== 3 && (count || id?.refs === this.#refs && this.pending?.from !== "")) throw new Trouble("moved");
+    if (!this.#head && count && this.firstHead !== "") throw new Trouble("no-branch");
     if (count && id?.refs !== this.#refs) await this.save();
     return settings;
+  }
+
+  async canStart(signal: AbortSignal) {
+    if (this.points.shared || this.#known || this.pending) return false;
+    if (await this.#repo.staged(this.#head || null, signal)) throw new Trouble("unfinished");
+    return true;
   }
 
   async begin(tip: string, files: ReadonlyMap<string, unknown>, author: CommitInfo["author"], signal: AbortSignal) {
@@ -140,9 +153,9 @@ export class WorkingCopy {
     const { shared, track } = this.points;
     if (this.ownCommits?.kept) return false;
     this.#blocked = undefined;
-    if (this.#head === track || this.#head === shared) return false;
+    if (!this.#head || !shared || this.#head === track || this.#head === shared) return false;
     const base = await this.#repo.mergeBase(this.#head, shared, signal);
-    if (!base) throw new Trouble("separate-history");
+    if (!base && this.firstHead !== this.#head) throw new Trouble("separate-history");
     if (base === this.#head) return false;
     return !await this.#repo.staged(this.#head, signal);
   }
@@ -178,16 +191,17 @@ export class WorkingCopy {
 
   async follow(signal: AbortSignal, preserve?: "save" | "resume") {
     const { shared, track } = this.points;
-    if (!preserve && (shared === track || this.ownCommits)) return;
+    if (!shared || !preserve && (shared === track && this.#head || this.ownCommits)) return;
     await this.verify(signal);
     if (this.#head === shared) return this.advance({ track: shared }, signal);
     while (this.#head !== shared) {
-      const moved = await this.#repo.follow(this.#branch, this.#head, shared, async () => {
+      const moved = await this.#repo.follow(this.#branch, this.#head || null, shared, async () => {
         await this.#alone();
         if (this.#mark !== await this.#signature(true)) throw new Trouble("locked");
       }, signal, preserve);
       if (!moved) return;
       this.#head = moved;
+      this.firstHead = undefined;
       this.#blocked = undefined;
       const mark = await this.#signature();
       if (mark.split("/").slice(0, -2).join("/") === this.#mark.split("/").slice(0, -2).join("/")) this.#mark = mark;
@@ -198,7 +212,7 @@ export class WorkingCopy {
 
   async save() {
     const part = this.#file + ".part";
-    await writeFile(part, JSON.stringify({ refs: this.#refs, removed: [...this.removed], pending: this.pending,
+    await writeFile(part, JSON.stringify({ refs: this.#refs, removed: [...this.removed], pending: this.pending, firstHead: this.firstHead,
       checkouts: [...this.checkouts], previousHead: this.previousHead,
       kept: this.#blocked?.kept ? this.#blocked : undefined, saving: this.#saving }), { mode: 0o600 });
     await rename(part, this.#file);

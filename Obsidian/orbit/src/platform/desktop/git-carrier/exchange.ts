@@ -222,10 +222,20 @@ export class Exchange {
     const { repo, remote, copy, passed } = this.#is;
     const tip = await repo.fetch(remote.fetch, remote.branch, { signal, head: copy.head }).catch(away);
     await passed("fetched");
-    if (!tip) throw new Trouble("no-branch");
     await copy.verify(signal);
+    if (!tip) {
+      if (!await copy.canStart(signal) || !await repo.emptyRemote(remote.fetch, { signal })) throw new Trouble("no-branch");
+      return;
+    }
     if (!copy.points.shared) {
-      await copy.begin(tip, this.#is.folder.files, this.#is.author, signal);
+      if (copy.pending?.from === "") {
+        const first = copy.pending.to;
+        if (!await repo.known(first, signal) || await repo.mergeBase(first, tip, signal) !== first) throw new Trouble("rewritten");
+        await copy.advance({ shared: first, common: first, track: first }, signal);
+      } else {
+        if (!copy.head) throw new Trouble("no-branch");
+        await copy.begin(tip, this.#is.folder.files, this.#is.author, signal);
+      }
       await this.#begin(signal);
     }
     const { shared } = copy.points, pending = copy.pending;
@@ -570,7 +580,7 @@ export class Exchange {
     return names;
   }
 
-  async #send(signal: AbortSignal) {
+  async #send(signal: AbortSignal): Promise<boolean> {
     const { repo, folder, copy, remote, author, now, passed, port } = this.#is;
     const paths = this.#list("out");
     let history: string[] | undefined;
@@ -592,14 +602,18 @@ export class Exchange {
       if (!await this.#approved(names, signal, checked)) continue;
       this.#authorized();
       const at = now(), message = commitTitle("sync", at, names);
+      const first = !this.#tip;
       let commit;
       try {
-        commit = await repo.build(this.#tip, pages, { author, message, at }, signal, {
-          remote: remote.push, branch: remote.branch, expected: this.#tip, ...checked && { include: copy.head }, approve: async to => {
+        commit = await repo.build(this.#tip || null, pages, { author, message, at }, signal, {
+          remote: remote.push, branch: remote.branch,
+          ...first ? { expected: null, create: "empty" as const } : { expected: this.#tip, ...checked && { include: copy.head } },
+          approve: async to => {
             await passed("built");
             if (!await this.#approved(names, signal, checked)) return false;
             await copy.publishing(signal);
-            if (checked && await repo.staged(copy.head, signal)) return false;
+            if ((first || checked) && await repo.staged(copy.head || null, signal)) return false;
+            if (first) copy.firstHead = copy.head;
             this.#authorized();
             copy.pending = { from: this.#tip, to };
             await copy.save();
@@ -628,6 +642,7 @@ export class Exchange {
       await this.#save(signal);
       this.#delivered();
       port.proven?.();
+      if (first && copy.head) return this.#send(signal);
     }
     return true;
   }
@@ -874,7 +889,7 @@ export class Exchange {
     if (!this.#dirty) return;
     const { repo, author, now, copy, passed } = this.#is, shared = this.#tip;
     const common = await repo.project(shared, this.#apart, { author, message: "Retain pending versions", at: now() }, signal);
-    await copy.advance({ common, shared }, signal);
+    await copy.advance({ common, shared, ...!copy.points.shared && { track: shared } }, signal);
     this.#dirty = false;
     await passed("saved");
   }

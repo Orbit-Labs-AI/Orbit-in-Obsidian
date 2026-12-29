@@ -145,14 +145,16 @@ class Repository extends Recorder {
     if (count !== 1) throw new GitError("checked-out");
   }
 
-  async staged(commit: string, signal: AbortSignal) {
+  async staged(commit: string | null, signal: AbortSignal) {
+    if (commit === null) return !!await this.#git.text(["ls-files", "--cached", "-z"], { signal });
     return !!await this.#git.text(["diff-index", "--cached", "--name-only", "--no-renames", "-z", oid(commit, this.objectFormat), "--"], { signal });
   }
 
-  async follow(branch: string, from: string, to: string, verify: () => Promise<void>, signal: AbortSignal, preserve?: "save" | "resume") {
-    oid(from, this.objectFormat);
+  async follow(branch: string, from: string | null, to: string, verify: () => Promise<void>, signal: AbortSignal, preserve?: "save" | "resume") {
+    if (from !== null) oid(from, this.objectFormat);
+    else if (preserve) throw new GitError("invalid-input");
     oid(to, this.objectFormat);
-    if (from === to || !preserve && await this.mergeBase(from, to, signal) !== from) return;
+    if (from === to || from && !preserve && await this.mergeBase(from, to, signal) !== from) return;
     const ref = refName("refs/heads/" + branch), index = join(this.folder, "index"), lock = index + ".lock";
     const next = join(this.folder, ".orbit-index"), staged = next + ".new";
     const installed = await twins(next, index);
@@ -162,7 +164,7 @@ class Repository extends Recorder {
     await link(next, lock).catch(error => { if (error.code === "EEXIST") throw new GitError("locked"); throw error; });
     try {
       if (await this.staged(installed ? to : from, signal)) {
-        if (!installed || preserve) return;
+        if (!installed || preserve || !from) return;
         const history = await this.#git.text(["rev-list", "--ancestry-path", from + ".." + to], { signal });
         let match;
         for (const candidate of history.split("\n").slice(1)) {
@@ -179,8 +181,8 @@ class Repository extends Recorder {
         await link(next, staged);
         await rename(staged, index);
       }
-      const keep = preserve ? "create refs/heads/orbit-kept-" + from.slice(0, 12) + "-" + randomUUID() + " " + from + "\n" : "";
-      const input = keep + "update " + ref + " " + to + " " + from + "\n";
+      const keep = preserve && from ? "create refs/heads/orbit-kept-" + from.slice(0, 12) + "-" + randomUUID() + " " + from + "\n" : "";
+      const input = keep + "update " + ref + " " + to + " " + (from ?? "0".repeat(to.length)) + "\n";
       await this.#git.read(["update-ref", "--no-deref", "-m", "Orbit sync", "--stdin"], { signal, input });
       moved = true;
       return to;
