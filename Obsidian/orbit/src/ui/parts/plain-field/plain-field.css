@@ -76,6 +76,11 @@
     appearance: auto;
   }
 
+  .orbit-plain-field-clear {
+    flex: none;
+    display: inline-flex;
+  }
+
   .orbit-plain-field-unit {
     flex: none;
     color: var(--orbit-soft);
