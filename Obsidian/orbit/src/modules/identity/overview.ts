@@ -1,11 +1,15 @@
-import { devices, identityChanged, known, page } from "../../contracts/identity.ts";
+import { devices, identityChanged, known, page, workspacePart } from "../../contracts/identity.ts";
 import type { IdentityReads } from "../../contracts/identity.ts";
 import type { Line, Name, Stay } from "../../kernel/index.ts";
-import { asWritten, type Words } from "../../ui/index.ts";
+import { asWritten, fill, type Words } from "../../ui/index.ts";
 import { pending, type Unanswered } from "./status.ts";
 import { deviceLabel, W } from "./words.ts";
 
 const named = ([zh, en]: Words): Name => ({ zh, en });
+
+/** Said once: a vault that becomes another kind of workspace starts Orbit anew. */
+export const drawWorkspace = ({ workspace: { kind, name } }: Pick<Stay, "workspace">, show: (lines: readonly Line[]) => void) =>
+  show([{ kind: "item", id: workspacePart.id, name: workspacePart.name, beside: named(kind === "team" ? fill(W.teamWorkspace, { name }) : W.personalWorkspace) }]);
 
 export function drawOverview(reads: IdentityReads, unanswered: Unanswered) {
   return (stay: Stay, show: (lines: readonly Line[]) => void) => {

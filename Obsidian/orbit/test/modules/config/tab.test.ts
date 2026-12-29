@@ -7,6 +7,8 @@ import { assertLocalBudget } from "../../kit/timing.ts";
 import type { ModuleState, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { config as configContract, keepOwnAppearance } from "../../../src/contracts/config.ts";
+import { workspacePart } from "../../../src/contracts/identity.ts";
+import { lookPart } from "../../../src/contracts/ui.ts";
 import { drawPartRow } from "../../../src/modules/config/rows.ts";
 import { search } from "../../../src/modules/config/search.ts";
 import { firstStart } from "../../../src/modules/config/start.ts";
@@ -394,10 +396,20 @@ test("foreignEditWords distinguishes changes by the same person elsewhere from a
   assert.match(otherPerson[1], /^Ada just changed this to: /);
 });
 
-test("connectSettingsTab refreshes open page list when a tells setting changes elsewhere and General falls back to ui.language (ui-44, #9020)", () => {
-  const lang = loadRegisterSettings().find(s => s.id === "ui.language")!;
-  const uiMod: ModuleState = { id: "ui", name: { zh: "界面", en: "UI" }, what: { zh: "界面", en: "UI" }, state: "running", takes: [], settings: [lang] };
-  const stand = createStandinStay({ workspace: { kind: "solo" }, modules: [uiMod] });
+test("General tells which kind of workspace the vault is, and says it below the look of the window", { tags: ["identity.overview"] }, () => {
+  const modules: ModuleState[] = [{ id: "ui", name: { zh: "界面", en: "UI" }, what: { zh: "界面", en: "UI" }, state: "running", takes: [], settings: loadRegisterSettings(["ui.language"]) }];
+  const parts = [workspacePart, lookPart].map(({ id, data }): SettingsPartItem => ({ id, module: id.split(".")[0]!, data: data as never, code: () => {}, load: async () => () => {} }));
+  for (const [workspace, words] of [[{ kind: "solo" }, "个人空间"], [{ kind: "team", name: "海岸鸟类", role: "member" }, "团队空间"]] as const) {
+    const { stay } = createStandinStay({ workspace, modules });
+    const general = buildTabGroups({ host: fakeHost("zh"), stay, modules, parts })[0]!.rows.filter(isPage).find(({ id }) => id === "general")!;
+    assert.equal(general.value(), words);
+    assert.deepEqual(general.groups.find(({ id }) => id === "general/basics")!.rows.map(({ id }) => id), ["ui.language", "part:ui.look", "part:identity.workspace"]);
+  }
+});
+
+test("connectSettingsTab refreshes the open list of pages when a setting that a page tells changes elsewhere (ui-44)", () => {
+  const module: ModuleState = { id: "sync", name: { zh: "同步", en: "Sync" }, what: { zh: "同步", en: "Sync" }, state: "running", takes: [], settings: loadRegisterSettings(["sync.method"]) };
+  const stand = createStandinStay({ workspace: { kind: "solo" }, modules: [module] });
   let refreshes = 0;
   let lastGroups: readonly TabGroup[] = [];
   const fakeTab: SettingsTab = {
@@ -412,13 +424,13 @@ test("connectSettingsTab refreshes open page list when a tells setting changes e
   const stop = connectSettingsTab({ host, stay: stand.stay, tab: fakeTab });
   try {
     const pagesRow = lastGroups.find(g => g.id === "orbit.pages")?.rows as readonly TabPage[] | undefined;
-    const general = pagesRow?.find(p => p.id === "general");
-    assert.ok(general, "General page present");
-    assert.equal(general.value(), "与 Obsidian 相同");
+    const sync = pagesRow?.find(p => p.id === "sync");
+    assert.ok(sync, "Sync page present");
+    assert.equal(sync.value(), "Obsidian Sync");
     const before = refreshes;
-    stand.setRemote("ui.language", "en", "person");
+    stand.setRemote("sync.method", "none", "device");
     assert.ok(refreshes > before, "tab refreshed on remote tells change");
-    assert.equal(general.value(), "英文");
+    assert.equal(sync.value(), "不同步");
   } finally {
     stop();
   }
