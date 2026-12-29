@@ -15,7 +15,7 @@ import type {
   TabPage,
   TabRow,
 } from "../../contracts/config.ts";
-import { derived, state, type Host, type Language, type Line, type Words } from "../../ui/index.ts";
+import { derived, modOf, state, type Host, type Language, type Line, type Words } from "../../ui/index.ts";
 import { PAGES } from "./pages.ts";
 import { drawIntroRow, drawPartRow, drawSettingRow, isRestartPending, readExplain } from "./rows.ts";
 import { featureRows, switchable, switchOn } from "./switches.ts";
@@ -97,7 +97,7 @@ function makeSettingRow(
     aliases: aliasesOf(setting),
     searchable: true,
     shown: () => matchesWhen(setting.when, env),
-    draw: rows.draw(setting.id, [setting, as, feature.zh, feature.en], () => drawSettingRow(options.host, options.stay, setting, as ?? "sentences", feature, options.mod ?? "⌘", options.onChanged)),
+    draw: rows.draw(setting.id, [setting, as, feature.zh, feature.en], () => drawSettingRow(options.host, options.stay, setting, as ?? "sentences", feature, options.mod ?? modOf(options.host), options.onChanged)),
   };
 }
 
@@ -198,7 +198,7 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
   const features = new Map<string, Name>();
   const language: Language = options.language ?? options.host.language.peek();
   const env = envOf(options.stay, options.modules);
-  const mod = options.mod ?? "⌘";
+  const mod = options.mod ?? modOf(options.host);
 
   const allSettings: Setting[] = [];
   const settingsById = new Map<string, Setting>();
@@ -352,8 +352,9 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
       });
     }
 
-    const tellsSetting = page.tells ? settingsById.get(page.tells) : undefined;
     const tellsPart = page.tells ? partsById.get(page.tells) : undefined;
+    const tellsSetting = (page.tells ? settingsById.get(page.tells) : undefined)
+      ?? (page.id === "general" && !tellsPart ? settingsById.get("ui.language") : undefined);
     pageEntries.push({
       id: page.id,
       name: sayName(page.name, language),
@@ -396,7 +397,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   let latestParts: readonly SettingsPartItem[] = [];
   let active = true;
   const catalog = state({ modules: latestModules, pages: new Map<string, string>() });
-  const { finds, stay, tab, host, mod = "⌘" } = options;
+  const { finds, stay, tab, host, mod = modOf(host) } = options;
   const searches = finds && drawSearch(host, { stay, tab, mod, ...finds, env: () => envOf(stay, catalog.value.modules), modules: () => catalog.value.modules, pages: () => catalog.value.pages });
 
   /** The list of pages makes room for the results. */
@@ -412,17 +413,40 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   };
 
   let before: Drawn | undefined;
+  let stopTells: Stop | undefined;
   const onChanged = () => options.tab.refresh();
+
+  const watchListValues = () => {
+    stopTells?.();
+    stopTells = undefined;
+    const byId = new Map<string, Setting>();
+    for (const modState of latestModules) {
+      for (const s of modState.settings ?? []) byId.set(s.id, s);
+    }
+    const watched = new Map<string, Setting>();
+    for (const page of PAGES) {
+      if (page.tells && byId.has(page.tells)) watched.set(page.tells, byId.get(page.tells)!);
+      else if (page.id === "general" && byId.has("ui.language")) watched.set("ui.language", byId.get("ui.language")!);
+      for (const group of page.groups) {
+        if (group.level !== "advanced") continue;
+        for (const s of byId.values()) {
+          if (s.at === `${page.id}/${group.id}`) watched.set(s.id, s);
+        }
+      }
+    }
+    if (watched.size > 0) stopTells = options.stay.settings([...watched.values()], onChanged);
+  };
 
   const rebuild = () => {
     if (!active) return;
+    watchListValues();
     const { groups, drawn } = buildTab({
       host: options.host,
       stay: options.stay,
       modules: latestModules,
       parts: latestParts,
       language: options.host.language.peek(),
-      mod: options.mod,
+      mod,
       onChanged,
       before,
     });
@@ -442,6 +466,8 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
 
   return () => {
     active = false;
+    stopTells?.();
+    stopTells = undefined;
     stopEnvironment();
     stopParts();
     stopModules();

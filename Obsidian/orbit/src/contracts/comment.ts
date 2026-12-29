@@ -1,4 +1,5 @@
 import { itemSources } from "./search.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
@@ -40,6 +41,9 @@ export const commentOf = (sending: string): CommentKey => sourceOf("comment", se
 
 export const threadOf = (first: CommentKey): ThreadKey => `thread:${digest(first)}`;
 
+export const oldKey = (id: string): CommentKey => `comment:${digest(id)}`;
+export const oldAnchor = (id: string): Key<"anchor"> => `anchor:${digest(threadOf(oldKey(id)))}`;
+
 export const draftOf = (
   person: string,
   at: { readonly new: SelectionKey } | { readonly on: string } | { readonly reply: string } | { readonly edit: string },
@@ -58,6 +62,8 @@ const coverage = named(list(key("comment"), Number.MAX_SAFE_INTEGER), Number.MAX
 export const threads = collection({
   id: "comment.threads",
   feature: "comment.write",
+  oldRights: {},
+  oldStates: ["resolved"],
   name: { zh: "讨论", en: "Threads" },
   key: { thread: key("thread") },
   fields: {
@@ -78,6 +84,7 @@ export const threads = collection({
 export const comments = collection({
   id: "comment.comments",
   feature: "comment.reply",
+  oldRights: {},
   name: { zh: "评论", en: "Comments" },
   key: { comment: key("comment") },
   fields: {
@@ -338,7 +345,7 @@ export const deleteComment = operation({
   id: "comment.delete",
   feature: "comment.delete",
   does: "write",
-  agent: "asks",
+  agent: "may",
   name: { zh: "删除评论", en: "Delete a comment" },
   what: deleteSays,
   input: shape({ comment: commentKey }),
@@ -353,7 +360,7 @@ export const restoreComment = operation({
   id: "comment.restore",
   feature: "comment.delete",
   does: "write",
-  agent: "asks",
+  agent: "may",
   name: { zh: "恢复评论", en: "Restore a comment" },
   what: { zh: "让删除的评论回到原来的位置。", en: "Brings a deleted comment back to where it stood." },
   input: shape({ comment: commentKey }),
@@ -367,7 +374,7 @@ export const deleteThread = operation({
   id: "comment.delete-thread",
   feature: "comment.delete",
   does: "write",
-  agent: "asks",
+  agent: "may",
   name: { zh: "删除整段讨论", en: "Delete a whole thread" },
   what: deleteSays,
   input: shape({ thread: threadKey }),
@@ -381,7 +388,7 @@ export const restoreThread = operation({
   id: "comment.restore-thread",
   feature: "comment.delete",
   does: "write",
-  agent: "asks",
+  agent: "may",
   name: { zh: "恢复整段讨论", en: "Restore a whole thread" },
   what: { zh: "让删除的讨论和其中的回复回来。", en: "Brings a deleted thread back with its replies." },
   input: shape({ thread: threadKey }),
@@ -497,6 +504,9 @@ export const commentWindowDialog = dialog({
   size: "medium",
   input: placeInput,
 });
+
+export const oldCommentsWriter = oldWriter(comments, "comment.legacy-records");
+export const oldThreadsWriter = oldWriter(threads, "comment.legacy-records");
 
 export interface BelowComment { readonly on: CommentKey }
 /** What one can do with a comment, shown beside its name. */
@@ -711,7 +721,7 @@ export const listWordings = operation({
   id: "comment.list-wordings",
   feature: "comment.edit",
   does: "read",
-  agent: "asks",
+  agent: "may",
   name: { zh: "查看评论以前的文字", en: "List the earlier wordings of a comment" },
   what: { zh: "一条评论每一版的文字、作者和时间，新的在前。", en: "Every wording of a comment with who wrote it and when, the latest first." },
   input: shape({ comment: commentKey, after, most: maybe(whole(1, 50, { zh: "最多几版；不写则为 20", en: "How many at most; 20 without it" })) }),
@@ -724,7 +734,7 @@ export const reactTo = operation({
   id: "comment.react",
   feature: "comment.react",
   does: "write",
-  agent: "asks",
+  agent: "may",
   name: { zh: "回应评论", en: "React to a comment" },
   what: { zh: "赞同或不赞同一条评论；每人只有一个回应，null 表示撤回自己的。", en: "Likes or dislikes a comment. Each person has one reaction; null withdraws one’s own." },
   input: shape({ comment: commentKey, reaction: orNull(one(reactions), { zh: "哪种回应；null 表示撤回", en: "Which reaction; null withdraws it" }) }),
@@ -868,6 +878,10 @@ export const commentModule = contract({
     deleteComment,
     deleteThread,
     forgetSelection,
+    importTeamComments: oldCommentsWriter.team,
+    importSoloComments: oldCommentsWriter.solo,
+    importTeamThreads: oldThreadsWriter.team,
+    importSoloThreads: oldThreadsWriter.solo,
     openThread,
     openNew,
     reopenThread,
@@ -884,6 +898,8 @@ export const commentModule = contract({
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
     give(itemSources, { id: "comment.found", feature: "search.items", data: { kind: "comment", name: { zh: "评论", en: "Comment" }, icon: "message-square" } }),
     give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
+    give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),
+    give(oldKinds, { id: "comment.old-threads", feature: oldThreadsWriter.team.feature, data: { feature: oldThreadsWriter.team.feature } }),
     command(openNew, {
       icon: "message-square-plus",
       needs: "note",
@@ -900,7 +916,7 @@ export const commentModule = contract({
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
-    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task"], name: { zh: "评论", en: "Comments" }, place: "main", order: 300, as: "own" } }),
+    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 150, as: "own" } }),
   ],
   labels: {
     placeholder: { zh: "写评论", en: "Write a comment" },

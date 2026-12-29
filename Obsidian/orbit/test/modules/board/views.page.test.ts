@@ -125,7 +125,11 @@ describe("saved board views in Chrome on the real kernel", () => {
 
       await openMenu()
       await press(screen, "Urgent solo", ".orbit-menu")
-      await until(screen, "saved view restored", () => !document.querySelector(".orbit-menu") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Urgent solo" && document.querySelector(".orbit-foot-line")!.textContent!.includes("left out by filters"))
+      await until(screen, "saved view restored", () => {
+        const close = [...document.querySelectorAll<HTMLElement>(".orbit-foot-line button")].find(one => one.innerText.startsWith("Close"))
+        close?.click()
+        return !close && !document.querySelector(".orbit-menu") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Urgent solo" && document.querySelector(".orbit-foot-line")!.textContent!.includes("left out by filters")
+      })
 
       await press(screen, "Columns", ".orbit-page-controls")
       await until(screen, "changed strip", () => document.querySelector(".orbit-page-says")?.textContent?.includes("Changed"))
@@ -252,7 +256,7 @@ describe("saved board views in Chrome on the real kernel", () => {
       await screen.run((start: string) => board.show({ start }), futureKey)
       await until(screen, "unsupported notice in foot and list fallback", () => {
         const foot = document.querySelector(".orbit-foot-line")?.textContent ?? ""
-        return Boolean(document.querySelector(".orbit-list")) && foot.includes("canvas layout") && foot.includes("swimlanes") && foot.includes("note checkboxes") && foot.includes("compact density")
+        return Boolean(document.querySelector(".orbit-list")) && foot.includes("canvas layout") && foot.includes("swimlanes") && foot.includes("note checkboxes") && !foot.includes("compact density")
       })
 
       await screen.run(() => board.show({ start: "view:does-not-exist" }))

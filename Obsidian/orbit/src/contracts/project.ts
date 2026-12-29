@@ -249,8 +249,8 @@ export const projectItem = on.item({
     { words: { zh: "{state}。", en: "{state}." } },
   ],
   parts: {
-    about: on.part({ name: projectFields.about, place: "main", order: 100, as: "text", empty: { zh: "写下要做成什么，以及怎样算完成", en: "Say what is to come of it, and how one knows that it is done" } }),
-    notes: on.part({ name: { zh: "笔记", en: "Notes" }, place: "main", order: 300, as: "own" }),
+    about: on.part({ name: projectFields.about, place: "centre", order: 100, as: "text", empty: { zh: "写下要做成什么，以及怎样算完成", en: "Say what is to come of it, and how one knows that it is done" } }),
+    notes: on.part({ name: { zh: "笔记", en: "Notes" }, place: "folded", order: 300, as: "own" }),
   },
   creates: {
     by: createProject, name: { zh: "新项目", en: "New project" }, needs: ["name"], missing: { zh: "写好名称就能新建。", en: "It can be created once it has a name." },

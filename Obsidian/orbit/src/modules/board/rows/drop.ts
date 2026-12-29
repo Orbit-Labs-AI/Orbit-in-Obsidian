@@ -1,12 +1,13 @@
 import type { Name, Place, RowSource, Value } from "../../../contracts/board.ts"
 import { fieldOf, first, positionOf } from "./fields.ts"
 import type { RowView } from "./rows.ts"
-import { rankBetween } from "../../../shared/rank.ts"
+import { givenRank, rankBetween } from "../../../shared/rank.ts"
 
 export type DropTarget =
   | { kind: "group" | "swimlane"; value: Value }
   | ({ kind: "cell" } & Place)
-  | { kind: "onto"; id: string | null }
+  | { kind: "onto"; id: string | null; cell?: Place }
+  | { kind: "end"; group: Value; after: string | null; changeId: string }
   | { kind: "between"; after: string | null; before: string | null; changeId: string }
 
 export type DropRefusal = "missing-id" | "ambiguous-id" | "cycle" | "read-only" | "no-gap" | "sorted"
@@ -16,7 +17,7 @@ export type DropPlan =
   | { ok: true; id: string; set: Readonly<Record<string, Value | readonly Value[]>> }
   | { ok: false; reason: DropRefusal; field?: string; says?: Name }
 
-export function planDrop<T>(items: readonly T[], source: RowSource<T>, view: RowView, id: string, target: DropTarget): DropPlan {
+export function indexForDrop<T>(items: readonly T[], source: RowSource<T>) {
   const index = new Map<string, T>()
   const duplicates = new Set<string>()
   for (const item of items) {
@@ -24,6 +25,11 @@ export function planDrop<T>(items: readonly T[], source: RowSource<T>, view: Row
     if (index.has(key)) duplicates.add(key)
     index.set(key, item)
   }
+  return { index, duplicates }
+}
+
+export function planDrop<T>(items: readonly T[] | ReturnType<typeof indexForDrop<T>>, source: RowSource<T>, view: RowView, id: string, target: DropTarget): DropPlan {
+  const { index, duplicates } = "index" in items ? items : indexForDrop(items, source)
   function unavailable(key: string): DropRefusal | undefined {
     return duplicates.has(key) ? "ambiguous-id" : index.has(key) ? undefined : "missing-id"
   }
@@ -32,9 +38,9 @@ export function planDrop<T>(items: readonly T[], source: RowSource<T>, view: Row
   const item = index.get(id)!
   const requested = new Map<string, Value>()
   const axes = ["group", "swimlane"] as const
-  if (target.kind === "between") {
-    const { after, before, changeId } = target
-    if (after === before || !changeId) throw new TypeError("Invalid drop target")
+  if (target.kind === "between" || target.kind === "end") {
+    const { after, changeId } = target, before = target.kind === "end" ? null : target.before
+    if ((target.kind === "between" && after === before) || !changeId) throw new TypeError("Invalid drop target")
     if (view.order?.[0]?.field !== "rank") return { ok: false, reason: "sorted" }
     if (after === id || before === id) return { ok: false, reason: "no-change" }
     const neighbours: T[] = []
@@ -44,13 +50,16 @@ export function planDrop<T>(items: readonly T[], source: RowSource<T>, view: Row
       if (reason) return { ok: false, reason }
       neighbours.push(index.get(key)!)
     }
-    if (view.levels !== false) {
+    if (target.kind === "end") {
+      if (view.group) requested.set(view.group, target.group)
+      if (view.group !== "parents") requested.set("parent", null)
+    } else if (view.levels !== false) {
       const parent = (other: T) => source.parent?.(other) || null
       const into = parent(neighbours[0]!)
       if (neighbours.some(other => parent(other) !== into)) return { ok: false, reason: "different-parents" }
       requested.set("parent", into)
     }
-    for (const axis of axes) {
+    if (target.kind === "between") for (const axis of axes) {
       const name = view[axis]
       if (!name) continue
       const field = fieldOf(source, name)
@@ -69,9 +78,15 @@ export function planDrop<T>(items: readonly T[], source: RowSource<T>, view: Row
     const low = position(reverse ? before : after)
     const high = position(reverse ? after : before)
     const place = rankBetween(low, high, changeId)
-    if (place === null) return { ok: false, reason: "no-gap" }
+    if (place === null || !givenRank(place)) return { ok: false, reason: "no-gap" }
     requested.set("rank", place)
-  } else if (target.kind === "onto") requested.set("parent", target.id)
+  } else if (target.kind === "onto") {
+    requested.set("parent", target.id)
+    if (target.cell) for (const axis of axes) {
+      const name = view[axis]
+      if (name && name !== "parents" && name !== "parent") requested.set(name, target.cell[axis])
+    }
+  }
   else {
     for (const axis of axes) {
       if (target.kind !== "cell" && target.kind !== axis) continue
@@ -95,7 +110,7 @@ export function planDrop<T>(items: readonly T[], source: RowSource<T>, view: Row
     if (!field.writable) return { ok: false, reason: "read-only", field: name }
     const allowed = source.mayEdit?.(item, name, value)
     if (allowed !== undefined && allowed !== true) return { ok: false, reason: "read-only", field: name, says: allowed }
-    if (name === "parent") {
+    if (name === "parent" || name === "parents") {
       if (value !== null) {
         if (typeof value !== "string") return { ok: false, reason: "missing-id" }
         const reason = unavailable(value)

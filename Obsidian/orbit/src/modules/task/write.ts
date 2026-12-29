@@ -1,8 +1,9 @@
 import {
-  cancelTask, createTask, finishTask, limits, restoreTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
+  cancelTask, createTask, defaultDue, finishTask, limits, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
 import { noProject, projects } from "../../contracts/project.ts";
-import { Refusal, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
+import { Refusal, type Day, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
+import { addDays } from "../../shared/day.ts";
 import { givenRank, rankAfter, ranksFrom } from "../../shared/rank.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
 import { accepted, identities, people } from "../../shared/held.ts";
@@ -114,8 +115,15 @@ export function writes(work: Work): Writes {
     };
   }
 
+  function defaultDueDay(input: Draft, parent: Task | undefined): Day | null {
+    if (input.due !== undefined) return input.due;
+    if (parent || input.home?.as === "line") return null;
+    const days = context.setting(defaultDue);
+    return days > 0 ? addDays(work.today, days) as Day : null;
+  }
+
   function make(tx: Tx, input: Draft, parent?: Task, next?: (key: TaskKey) => void) {
-    const { title, private: personal, editing, editors, priority, status, assignees, rank, ...rest } = input;
+    const { title, private: personal, editing, editors, priority, status, assignees, rank, due: _due, ...rest } = input;
     if (!title.trim()) refuse("untitled");
     if (personal || parent?.$?.private) refuse("off");
     checkRank(rank || null);
@@ -130,7 +138,7 @@ export function writes(work: Work): Writes {
     const offered = assignees ?? (inherited?.assignees.length === 1 ? inherited.assignees : []);
     const assigneesToStore = assignments([], who, () => null, solo).change(context.device, offered).add;
     const key = tx.create(tasks, {
-      ...rest, title: title.trim(), status: status ?? "todo", priority: priority ?? parent?.priority ?? "none",
+      ...rest, due: defaultDueDay(input, parent), title: title.trim(), status: status ?? "todo", priority: priority ?? parent?.priority ?? "none",
       rank: rank ?? "", archived: false, askedBy: tx.by.person, parent: parent?.key ?? null,
       editing: editing === "team" ? null : editing ?? parent?.editing ?? null,
       editors: editors ? resolved(editors) : (editing === undefined ? inherited?.editors ?? [] : []), assignees: assigneesToStore,
@@ -178,7 +186,7 @@ export function writes(work: Work): Writes {
       const next = append(tx, made);
       const keys = [key, ...subtasks.map(child => make(tx, child, made, next))];
       validateCreated(tx, keys);
-      return { tasks: keys };
+      return { tasks: keys, due: made.due };
     },
     splitTask: {
       async checkUndo(act, eye) { for (const { id } of act.do) if (!eye.deleted(tasks, id as TaskKey)) need(eye, id as TaskKey); },
@@ -316,16 +324,16 @@ export function writes(work: Work): Writes {
         return { tasks: [...made, ...keys] };
       },
     },
-    cancelTask: {
-      async look({ tasks: keys, skip }, eye) {
+    cancelTask: (tx, input) => apply(tx, input.tasks, "cancel", { status: "canceled", accepted: null, repeat: null }, input.reason),
+    skipTask: {
+      async look({ tasks: keys }, eye) {
         unique(keys);
-        return skip ? repeating(eye, keys) : null;
+        return repeating(eye, keys);
       },
-      do(tx, input, repeats: Repeating | null) {
+      do(tx, input, repeats: Repeating) {
         const made: TaskKey[] = [];
         apply(tx, input.tasks, "cancel", row => {
-          if (!repeats) return { status: "canceled", accepted: null, repeat: null };
-          if (!row.repeat) throw new Refusal("not-repeating", cancelTask.refuses!["not-repeating"]!);
+          if (!row.repeat) throw new Refusal("not-repeating", skipTask.refuses!["not-repeating"]!);
           const next = follow(work, tx, row, repeats);
           if (next) made.push(next);
           return { status: "canceled", accepted: null };
