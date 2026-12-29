@@ -1,4 +1,4 @@
-import type { NoteEdit, NoteRefusal } from "../../contracts/docmodel.ts"
+import { absentNote, type NoteEdit, type NoteRefusal } from "../../contracts/docmodel.ts"
 import { Refusal } from "../../kernel/index.ts"
 import type { Words } from "../../kernel/index.ts"
 
@@ -48,6 +48,7 @@ function reason(one: NoteRefusal, version: string | null): Words {
     case "busy": return { en: "the note is being changed at this very moment. Call again in a few seconds.", zh: "笔记正在被修改。请过几秒再调用。" }
     case "stopped": return { en: "Orbit is closing or was stopped.", zh: "Orbit 正在关闭，或操作已停止。" }
     case "no-note": return { en: "there is no such note.", zh: "没有这篇笔记。" }
+    case "exists": return { en: "a note with this name is there already. Read it and change it, or take another name.", zh: "已有同名的笔记。请读取后修改，或换一个名称。" }
     case "homeless": return one.candidates?.length ? {
       en: "the block that the answer belongs to can't be told any more. Blocks that may be it:" + list(one) + "\nPut the answer beside the right one with docmodel.patch and " + since + ".",
       zh: "无法再确定回答所属的块。可能的有：" + list(one) + "\n请用 docmodel.patch 和 " + since + " 把回答写到正确的块旁边。",
@@ -87,10 +88,10 @@ export const elsewhere = (index: number) => new Refusal("invalid", {
   zh: "第 " + (index + 1) + " 处的位置属于另一篇笔记，一次调用只针对一篇笔记。没有写入任何内容。",
 }, { edit: index })
 
-export const noNote = (asked: string, near: readonly string[]) => new Refusal("no-note", {
-  en: 'There is no note "' + asked + '".' + (near.length ? " Did you mean " + near.map(path => '"' + path + '"').join(" or ") + "?" : ""),
-  zh: "没有笔记“" + asked + "”。" + (near.length ? "是不是" + near.map(path => "“" + path + "”").join("或") + "？" : ""),
-}, { asked, near })
+export const noNote = (asked: string | undefined, near: readonly string[]) => new Refusal("no-note", {
+  en: (asked === undefined ? absentNote.en : 'There is no note "' + asked + '".') + (near.length ? " Did you mean " + near.map(path => '"' + path + '"').join(" or ") + "?" : ""),
+  zh: (asked === undefined ? absentNote.zh : "没有笔记“" + asked + "”。") + (near.length ? "是不是" + near.map(path => "“" + path + "”").join("或") + "？" : ""),
+}, asked === undefined ? { near } : { asked, near })
 export const onItsWay = () => new Refusal("no-note", { en: "The note has not arrived on this device yet.", zh: "这篇笔记还没有同步到这台设备。" })
 export const stale = () => new Refusal("stale", {
   en: "The note has changed too often since the first page of this reading. Read again from the start, without \"after\".",

@@ -80,7 +80,15 @@ step("it is put into a new project by its name, and taken out again", async () =
   await hand.press("place", "Put it elsewhere");
   await hand.press("out", "Take it out of Guide");
   await hand.until("it is out", () => !document.querySelector(".orbit-dialog-path")?.textContent?.includes("Guide"));
-  await hand.press("due", "no due date");
+  const dueAt = await hand.run(() => {
+    const el = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-editable-word")].find(one => {
+      const id = one.getAttribute("aria-labelledby")?.split(" ")[0];
+      return id && document.getElementById(id)?.textContent?.startsWith("Due date");
+    })!;
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2 };
+  });
+  await hand.click(dueAt.x, dueAt.y);
   await hand.until("the calendar stands", () => document.querySelector('[role="grid"]'));
   await hand.picture("due");
   await hand.key(...ESCAPE);
@@ -344,6 +352,7 @@ const crashSuite = (form: "phone" | "tablet", lang: "zh" | "en", ages: { readonl
       await call("detail.open", { item: task });
       await hand.until("the page stands", dialog);
       await finger.turn();
+      if (await hand.run((s: string) => !!document.querySelector(s + ' [data-fold="facts"][aria-expanded="false"]'), TASK_DIALOG)) await hand.press("open facts", zh ? "另 1 项信息" : "1 more fact");
       await hand.press("open estimate slip", w.estimateUnit);
       await hand.until("estimate input stands", () => document.querySelector<HTMLInputElement>('.orbit-popover .orbit-plain-field[data-kind="number"] input') !== null);
       await hand.run(() => { const input = document.querySelector<HTMLInputElement>('.orbit-popover .orbit-plain-field[data-kind="number"] input')!; input.focus(); input.select(); });

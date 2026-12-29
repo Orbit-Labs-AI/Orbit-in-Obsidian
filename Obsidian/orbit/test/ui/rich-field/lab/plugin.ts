@@ -377,7 +377,6 @@ export default class RichFieldLab extends Plugin {
       }),
       merge: standInMergeThree,
     };
-    void this.shared.writings.tidy();
     this.registerEvent(
       this.app.workspace.on("quit", tasks => {
         tasks.addPromise(this.shared.writings.flush());
