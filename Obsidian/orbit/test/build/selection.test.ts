@@ -26,6 +26,14 @@ test("changed tests follow re-exports, type and dynamic imports, helper cycles, 
   }
 });
 
+test("a stylesheet or scanned module change selects the UI rules proof", () => {
+  const orbit = join(import.meta.dirname, "../..");
+  for (const file of ["src/ui/base.css", "src/modules/config/finder.ts"]) {
+    const { tests } = selectTests(orbit, [file]);
+    assert.ok(tests.includes("test/ui/rules.test.ts"), `${file} must select test/ui/rules.test.ts`);
+  }
+});
+
 test("changed tests follow JavaScript helpers into sibling packages and read Markdown fixtures by URL", t => {
   const local = "test/helpers/read.test.ts", legacy = "test/old/edit.test.mjs", note = "test/notes/open.test.js";
   const root = join(fixture(t, {

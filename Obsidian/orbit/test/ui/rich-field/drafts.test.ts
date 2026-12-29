@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { Writing, Writings } from "../../../src/ui/rich-field/drafts.ts";
 import type { Draft, DraftKey } from "../../../src/ui/rich-field/types.ts";
 import { deferred, FakeClock, FileDraftStore, MemoryDraftStore } from "./test-standins.ts";
+import { assertForcedKill } from "../kit/procs.ts";
 
 test("Writing writes each touch without a timer pause, coalesces edits while a write is in flight, and flushes on demand", async () => {
   const clock = new FakeClock();
@@ -415,8 +416,7 @@ test("real-file stand-in DraftStore survives SIGKILL mid-process and preserves s
     const [code, signal] = await new Promise<[number | null, NodeJS.Signals | null]>(resolve => {
       child.once("exit", (exitCode, exitSignal) => resolve([exitCode, exitSignal]));
     });
-    assert.equal(code, null);
-    assert.equal(signal, "SIGKILL");
+    assertForcedKill(code, signal);
 
     const recovered: Draft | null = await store.get(["crash", "sigkill"]);
     assert.ok(recovered);
