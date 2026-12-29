@@ -72,7 +72,31 @@ const steps: [string, () => Promise<void>][] = [
     await hand.picture("conversation");
   }],
 ];
-if (scenario === "long") steps.push(
+if (scenario === "acts") steps.push(
+  ["making a task from a comment opens a draft with a link and writes no new task", async () => {
+    const point = await hand.run(() => {
+      const first = document.querySelector<HTMLElement>(".orbit-dialog [data-entry]")!;
+      first.scrollIntoView({ block: "nearest" });
+      const rect = first.getBoundingClientRect();
+      return { x: rect.left + 20, y: rect.top + 12 };
+    });
+    await session.host.cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    await hand.reach("comment menu", () => [...document.querySelectorAll<HTMLElement>("[data-entry] button")].find(btn => btn.textContent?.trim() === "More actions"));
+    await hand.until("copy comment link", shows, "Copy link");
+    await hand.press("task from comment", "Make a task of it");
+    await hand.until("task title and a link to this comment", () => {
+      const fields = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .cm-content")];
+      return fields.some(field => field.textContent === "Which boats?") && fields.some(field => field.textContent?.includes("Original comment"));
+    });
+    await hand.picture("new-task");
+    assert.deepEqual(await hand.run(() => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const [tasks] = orbit.part("task").of.collections;
+      return [...orbit.me.all(tasks)].map((row: any) => row.key);
+    }), [item]);
+  }],
+);
+else if (scenario === "long") steps.push(
   ["a narrow dialog opens at a comment among 200 without drawing the entire discussion", async () => {
     await hand.press("close", "Close");
     await size(360);

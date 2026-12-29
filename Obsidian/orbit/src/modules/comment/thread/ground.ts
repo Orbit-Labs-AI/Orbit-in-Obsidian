@@ -282,6 +282,7 @@ export function createCommentEnv(
     credit,
     ...(trash ? { trash } : {}),
     notePath: path,
+    canShare: () => !thread.value.$.private && canWrite(thread.value),
     author: wrote => whoOf(wrote).author,
     pressed: byPerson,
     attempt,

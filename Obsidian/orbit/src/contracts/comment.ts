@@ -1,6 +1,6 @@
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
-  byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
+  byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
 import { createAnchor, evidence, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
@@ -93,7 +93,7 @@ export const comments = collection({
     said,
     reactions: byPerson(one(["like", "dislike"])),
   },
-  countsFor: { said: [] },
+  countsFor: { said: [], reactions: ["said"] },
 });
 
 export const selections = collection({
@@ -478,12 +478,14 @@ export const openThread = operation({
   agent: "may",
   name: { zh: "打开讨论", en: "Open a thread" },
   what: { zh: "打开讨论所在的笔记或条目，停在这段讨论或其中一条评论。", en: "Shows the note or item of a thread and stops at the thread or at one comment in it." },
-  input: shape({ thread: threadKey, comment: maybe(commentKey) }),
+  input: shape({ thread: threadKey, comment: maybe(commentKey), fromLink: maybe(flag()) }),
   output: shape({ shown: one(["here", "offered"]) }),
-  refuses: { "other-thread": commentRefusals["other-thread"] },
+  refuses: { "other-thread": commentRefusals["other-thread"], private: commentRefusals.private },
   replaces: ["team/orbit-identity/operation/comment.open", "personal/orbit-personal/operation/comment.open"],
   example: { input: { thread: "thread:k7m2q9xd4p" } },
 });
+
+export const commentLink = way("link", openThread, { id: "comment.link", input: { fromLink: true } });
 
 /** What is to be read or written, and about what: the same wherever it is shown. */
 export const placeInput = shape({
@@ -897,6 +899,7 @@ export const commentModule = contract({
     listWordings,
     openThread,
     openNew,
+    reactTo,
     reopenThread,
     replyTo,
     resolveThread,
@@ -911,6 +914,7 @@ export const commentModule = contract({
   settings: [showResolved],
   gives: [
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
+    commentLink,
     give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
     give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),
     give(oldKinds, { id: "comment.old-threads", feature: oldThreadsWriter.team.feature, data: { feature: oldThreadsWriter.team.feature } }),
