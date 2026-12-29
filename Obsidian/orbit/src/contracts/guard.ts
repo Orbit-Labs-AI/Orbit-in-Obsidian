@@ -2,6 +2,15 @@ import {
   checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, settings, shape, signal, text,
   Refusal, updateSettings, whole, type Name, type Of,
 } from "../kernel/index.ts";
+import { recordRule } from "./access.ts";
+import { maintainers } from "./maintainers.ts";
+import { oldKinds } from "./old-records.ts";
+import {
+  approvedBuilds, guardOldOperations, guardReasons, handOverMaintainers, maintainerRoster, maintainersChanged,
+  protectedRules, signerPin, teamSigners, type GuardReason,
+} from "./guard-team.ts";
+
+export { guardReasons, type GuardReason };
 
 export type Moving = Readonly<{
   path: string; gone: boolean; ignored: boolean | null; tracked: boolean;
@@ -50,7 +59,7 @@ export function privateFolderFromProtection(source: string): string | null {
 
 const invalid = { zh: "请只填一个文件夹名，不要填路径或隐藏文件夹。", en: "Enter a single folder name, not a path or a hidden folder." };
 export const privateFolder = setting({
-  id: "guard.private-folder", feature: "guard.private-folder", for: "person", normal: null,
+  id: "guard.private-folder", feature: "guard.private-folder", for: "team", normal: "",
   type: checked(orNull(text(201)).json, raw => {
     if (raw === null) return null;
     const name = oldFolder(raw);
@@ -60,11 +69,11 @@ export const privateFolder = setting({
   replaces: [{ key: "team/orbit-sync/setting/protection.privateFolder", read: oldFolder }],
   level: "advanced", agent: "asks", at: "sync/method", order: 20, when: { workspace: "team", role: "maintainer" },
   name: { zh: "额外的私有文件夹", en: "Additional private folder" },
-  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享。重置会暂停团队发送。如无其他私有文件夹，请选择“没有额外的私有文件夹”。", en: "Enter one folder name. Matching folders at any depth stay private. Reset pauses team uploads. Choose “No additional private folders” if there are none." },
+  what: { zh: "输入一个文件夹名，任何层级下的同名文件夹都不共享；默认没有额外的私有文件夹，私有、私人、private 和 Git 忽略文件仍保持私密。只有旧保护清单无法读取时才暂缓发送。", en: "Enter one folder name. Matching folders at any depth stay private. Defaults to none while 私有, 私人, private and Git-ignored files stay private; sending pauses only if an existing legacy protection file cannot be read." },
   says: {
     some: { zh: "名为 {<text>} 的文件夹也不共享。", en: "Folders named {<text>} also stay private." },
     none: { zh: "{没有额外的私有文件夹}。", en: "{No additional private folders}." },
-    undecided: { zh: "额外的私有文件夹：{尚未决定}。", en: "Additional private folder: {not decided}." },
+    undecided: { zh: "旧保护清单无法读取，额外的私有文件夹{尚未确认}。", en: "The legacy protection file could not be read, so the additional private folder is {not confirmed}." },
   },
 });
 
@@ -76,17 +85,7 @@ export const deletionDecided = signal<null>({
   name: { zh: "已选择如何处理删除", en: "A person decided which files to keep" },
 });
 
-export const guardReasons = {
-  private: { zh: "此文件在私有文件夹里。要共享它，请先移出该文件夹。", en: "This file is private. Move it out of the private folder to share it." },
-  excluded: { zh: "Git 已忽略此文件。要共享它，请先修改忽略规则。", en: "Git ignores this file. Change the ignore rules to share it." },
-  "shared-before": { zh: "这个文件以前共享过。已停止同步，请移除远端副本并检查历史记录。", en: "This file was shared before. Sync has stopped for it. Remove the remote copy and check the history." },
-  unknown: { zh: "无法确定此文件是否可共享。请检查私有文件夹设置和 Git 忽略规则，再重试。", en: "Sharing is uncertain. Check the private folder and Git ignore rules, then retry." },
-  many: { zh: "这批删除或回退超过限额，请核对后确认或恢复。", en: "This batch exceeds the limit for deletions or reversions. Review the files and confirm or restore." },
-  unexpected: { zh: "无法确认共享记录已保留，请检查后确认删除或恢复。", en: "A shared record may be lost. Review the deletions and confirm or restore the files." },
-  restore: { zh: "已保留现有版本。请完成同步以恢复缺失的副本。", en: "The surviving version is safe. Finish syncing to restore the missing copy." },
-} as const satisfies Record<string, Name>;
 
-export type GuardReason = keyof typeof guardReasons;
 export type LogPieces = Readonly<{ removed: ReadonlyMap<string, string>; kept: ReadonlyMap<string, string> }>;
 type Inspect = (files: readonly Moving[], signal: AbortSignal, logs?: LogPieces, scope?: "history") => Promise<ReadonlyMap<string, GuardReason>>;
 export interface Guard {
@@ -200,8 +199,8 @@ export const decideDeletions = operation({
 
 export const setupFolder = {
   says: {
-    zh: "暂不发送文件，请维护者在团队设置中填写额外的私有文件夹名，或选择“没有额外的私有文件夹”。",
-    en: "Sending is paused until a maintainer sets the additional private folder in team settings or chooses “No additional private folders”.",
+    zh: "旧保护清单无法读取，暂不发送文件。请维护者在团队设置中确认额外的私有文件夹，或选择没有额外的私有文件夹。",
+    en: "The legacy protection file could not be read, so sending is paused until a maintainer confirms the additional private folder or selects none.",
   },
   operation: updateSettings.id, input: { for: "team", set: { "guard.private-folder": "" } }, role: "maintainer",
 } as const;
@@ -209,7 +208,31 @@ export const setupFolder = {
 export const guardModule = contract({
   id: "guard", fixed: true, name: { zh: "保护", en: "Protection" },
   what: { zh: "保护私有文件，检查意外删除。", en: "Keep files private and check unexpected deletions." },
-  operations: { decideDeletions, listKept, restoreKept, showKept, guardStatus },
-  reads: [settings, deviceSettings], settings: [deletionLimit, privateFolder], signals: [deletionDecided, filesHeld, policyChanged], points: [transferGuard],
-  gives: [give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null })],
+  collections: [approvedBuilds, maintainerRoster, protectedRules, signerPin, teamSigners],
+  operations: {
+    decideDeletions,
+    handOverMaintainers,
+    ...guardOldOperations,
+    listKept,
+    restoreKept,
+    showKept,
+    guardStatus,
+  },
+  reads: [settings, deviceSettings, maintainerRoster, protectedRules],
+  settings: [deletionLimit, privateFolder],
+  signals: [deletionDecided, filesHeld, maintainersChanged, policyChanged],
+  points: [maintainers, transferGuard],
+  gives: [
+    { ...recordRule(approvedBuilds, "owner"), id: "guard.approved-builds" },
+    give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null }),
+    { ...recordRule(maintainerRoster, "owner"), id: "guard.maintainers" },
+    give(oldKinds, { id: "guard.old", feature: "guard.hand-over-maintainers", data: { feature: "guard.hand-over-maintainers" } }),
+    give(oldKinds, { id: "guard.old-approved-builds", feature: "guard.unapproved-plugins", data: { feature: "guard.unapproved-plugins" } }),
+    give(oldKinds, { id: "guard.old-protected", feature: "guard.protected-paths", data: { feature: "guard.protected-paths" } }),
+    give(oldKinds, { id: "guard.old-signer-pin", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
+    give(oldKinds, { id: "guard.old-signers", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
+    { ...recordRule(protectedRules, "owner"), id: "guard.protected" },
+    give(maintainers, { id: "guard.roster", feature: "guard.maintainer-chain", data: {} }),
+    { ...recordRule(teamSigners, "owner"), id: "guard.signers" },
+  ],
 });

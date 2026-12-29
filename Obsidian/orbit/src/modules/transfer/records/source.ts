@@ -3,6 +3,7 @@ import { canonical, plain } from "../../../shared/old.ts";
 
 const team = /^(?:collaboration|agent\/collaboration)\//i, personal = /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/;
 const journal = /^(?:log\/)?(packs\/)?events\/.+\.json$/, admin = /^(?:log\/)?admin\/[^/]+\/[^/]+\.json$/;
+const teamConfig = /^Tools\/obsidian\/(?:(?:projects|sync|protection|collaboration-plugins|team-plugins|access)\.json|allowed_signers)$/i;
 const lost = { en: "This file has not arrived yet.", zh: "这个文件尚未到达。" };
 const damaged = { en: "This old event is incomplete or has an unknown format.", zh: "旧事件不完整或格式未知。" };
 const unknown = { en: "No reader claims this kind of old record.", zh: "尚无模块接管此类旧记录。" };
@@ -46,7 +47,7 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
   for (const path of paths) {
     await pause();
     const inStore = edition === "team" ? team.test(path) : personal.test(path);
-    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && (path === "Tools/obsidian/projects.json" || path === "Tools/obsidian/sync.json")))) continue;
+    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && teamConfig.test(path)))) continue;
     if (personalNotes && edition === "personal" && !inStore) {
       const text = personalNotes.get(path);
       if (text !== undefined) files.push({ path, text });

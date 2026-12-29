@@ -9,11 +9,17 @@ English | [简体中文](README.zh-CN.md)
 
 Git sync and backup check files in both directions. Folders named `private` (any case), `私有` or `私人` at any depth stay private, including `Orbit/private/`. A trailing space or dot does not make a private name public. A filename such as `Why?.md` is not private just because Windows cannot store it. You can edit it where it is valid; Git leaves it on this device and reports the filename. Git exclusions apply even to tracked files. If a file was shared before, remove the remote copy and check its history. Stopping transfers does not remove old copies.
 
-In “Sync and backup”, a maintainer can choose “No additional private folders” or enter one name in “Additional private folder”. Matching folders stay private at every depth. “Use default” returns to “not decided” and pauses uploads. A new member can receive changes while waiting. Git automatically checks again when the team’s choice arrives.
+In “Sync and backup”, “Additional private folder” defaults to “No additional private folders” while `private`, `私有`, `私人` and Git-ignored files stay private. A maintainer can enter one name so matching folders stay private at every depth, or reset to default without pausing uploads. Sending pauses only when an existing legacy protection file cannot be read until a maintainer confirms the folder or selects none.
 
-To set the team value with `config.update`, pass `{"for":"team","set":{"guard.private-folder":""}}`. An empty string confirms none. Use a name to add a folder or `null` to reset. A trailing slash from the previous Team edition is accepted. Leave an unreadable import unset. Personal and device settings can add names but cannot remove protection from another layer. All names in a conflict stay private until it is resolved.
+To set the team value with `config.update`, pass `{"for":"team","set":{"guard.private-folder":""}}`. An empty string confirms none. Use a name to choose a folder or `null` to remove the override and use the imported choice, if any. Personal and device settings can add names but cannot remove protection from another layer. All names in a conflict stay private until it is resolved.
 
 Obsidian Sync does not ask Orbit. Exclude private folders in Obsidian Sync itself, even if Git also backs up the vault.
+
+Only verified maintainers can change team settings, protection rules, the signer list, approved builds and the maintainer list. Members can still change their own personal and device settings. The list of maintainers cannot be empty. Once Orbit verifies the list, it shows the controls for your role. When a handover reaches this device, the controls change without a restart.
+
+## Older builds
+
+When you switch from Team dev.23, Orbit reads the team roster, protection list, allowed signers and plugin lists once. It keeps the additional private folder from the protection list across restarts, dropping a trailing slash. No list means no additional folder. Orbit reports damaged files instead of treating them as missing.
 
 ## Review deletions
 

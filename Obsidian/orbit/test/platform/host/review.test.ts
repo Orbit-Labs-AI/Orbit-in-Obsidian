@@ -13,7 +13,7 @@ import * as location from "../../../src/platform/host/location.ts";
 import { owner } from "../../../src/platform/host/owner.ts";
 import { guarded, offline, projection, recover } from "../../../src/platform/host/storage.ts";
 import { getIdentity, renewDevice } from "../../../src/contracts/identity.ts";
-import { leaving, Orbit, switchModule, type Name } from "../../../src/kernel/index.ts";
+import { leaving, Orbit, switchModule, type Name, type Stamp } from "../../../src/kernel/index.ts";
 import { postComment } from "../../kit/world/contracts/comments.ts";
 import { modules } from "../../kit/world/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -527,6 +527,88 @@ const within = (ms: number, work: Promise<unknown>) => {
   void work.then(() => { clearTimeout(timer); resolve("done"); });
   return promise;
 };
+
+test("G1: production roster, live appointment, handoff, sync and a cold new device", { tags: ["guard.maintainer-chain", "guard.hand-over-maintainers"] }, async t => {
+  profile(t);
+  const vault = obsidian(new Map(), new Set(["Tools", "Tools/obsidian"]));
+  await vault.write("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["alice"] }));
+  const { app } = await plugin(t, vault);
+  const { start } = await import("../../../src/platform/host/start.ts");
+  const { createObsidianSyncAdapter } = await import("../../../src/platform/obsidian-sync/adapter.ts");
+  const { createFakeClock } = await import("../obsidian-sync/fake-app.ts");
+  const { modules } = await import("../../../src/modules/index.ts");
+  const { attachRole } = await import("../../../src/platform/host/role.ts");
+  const { handOverMaintainers, maintainers, importMaintainers } = await import("../../../src/contracts/guard-team.ts");
+  const { Hub } = await import("../../kit/world/carriers.ts");
+  const guard = modules.filter(m => m.of.id === "guard");
+  const world = new World(243), hub = new Hub(world);
+  const open = async (person: string) => {
+    const dev = new Device(world, guard, person);
+    dev.setup = () => ({ person, workspace: { kind: "team", name: "Studio" }, ...(person === "alice" && { environment: { role: "maintainer" } }) });
+    await dev.open();
+    t.after(() => dev.close());
+    await world.finish(dev.orbit.part("guard").start());
+    await world.finish(dev.orbit.still());
+    return dev;
+  };
+  const life = new AbortController();
+  t.after(() => life.abort());
+  const alice = await open("alice"), bob = await open("bob");
+  const initial = {
+    key: "roster:team",
+    record: { from: "orbit-sync", edition: "team" as const, place: "Tools/obsidian/sync.json",
+      values: { members: ["alice"], written: ["alice"], logins: { alice: "alice" }, genesis: null, source: "old" } },
+  };
+  for (const outcome of ["taken", "nothing-new"]) {
+    const result = await world.finish(alice.orbit.me.call(importMaintainers.team, initial, { press: alice.orbit.press() }));
+    assert.equal(result.out, outcome);
+  }
+  attachRole(alice.orbit, life.signal);
+  attachRole(bob.orbit, life.signal);
+  await world.finish(bob.orbit.still());
+  const share = async () => {
+    for (const dev of [alice, bob]) {
+      await world.finish(hub.meet(dev, "sync"));
+      await world.finish(dev.orbit.still());
+    }
+  };
+  const stamp = (person: string): Stamp => ({ act: `act.${world.now}`, n: 1, at: new Date(world.now).toISOString(), device: "device-" + person, by: { person } });
+  const first = stamp("alice");
+  world.now += 60000;
+  await world.finish(alice.orbit.me.call(handOverMaintainers, { add: ["bob"] }, { press: alice.orbit.press() }));
+  await share();
+  assert.equal(bob.orbit.unmet({ role: "maintainer" }), undefined);
+  world.now += 60000;
+  const middle = stamp("bob");
+  world.now += 60000;
+  await world.finish(alice.orbit.me.call(handOverMaintainers, { remove: ["alice"] }, { press: alice.orbit.press() }));
+  await share();
+  assert.equal(alice.orbit.unmet({ role: "maintainer" }), "role");
+  world.now += 60000;
+  const after = stamp("bob");
+  const disk = phone(vault);
+  for (const [path, text] of hub.files) await disk.write(path, text);
+  const sync = createObsidianSyncAdapter({ app, clock: createFakeClock() });
+  t.after(() => sync.dispose());
+  const session = start(app, guard, { person: "bob" }, () => {}, { language: "en", sync, restart: () => assert.fail("unexpected restart") });
+  try {
+    const { orbit: cold } = await session.ready;
+    assert.equal(cold.me.workspace.kind, "team");
+    await cold.still();
+    for (const orbit of [alice.orbit, bob.orbit, cold]) {
+      let api: import("../../../src/contracts/guard-team.ts").Maintainers | undefined;
+      orbit.me.items(maintainers, items => { api = items[0]?.code; });
+      if (orbit === cold) await orbit.still();
+      else await world.finish(orbit.still());
+      assert.ok(api);
+      assert.deepEqual([first, middle, after].map(s => api!.maintained(s)), [true, true, true]);
+      assert.deepEqual(api.people(), ["bob"]);
+    }
+    assert.equal(cold.unmet({ role: "maintainer" }), undefined, "normal host open should follow the current roster");
+  } finally {
+    await session.close();
+  }
+});
 
 test("restoring a second profile neither lists nor opens the first person's kept file", { tags: ["guard.kept-versions"] }, async t => {
   const { rows } = profile(t);

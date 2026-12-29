@@ -18,6 +18,7 @@ import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
 import { beforeFirstStore, forRecords } from "./records.ts";
 import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
+import { attachRole } from "./role.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
 function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean, deleted: boolean) => void) {
@@ -257,6 +258,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       services: [...supplied, ...services,
         ...(options.pages?.conflicts ? [offerService(conflictFiles, options.pages.conflicts)] : [])],
     });
+    attachRole(orbit, AbortSignal.any([signal, lifetime.signal]));
     await orbit.settled;
     carrying = git?.start({
       brought: files => { for (const { path } of files) brought(path); },
