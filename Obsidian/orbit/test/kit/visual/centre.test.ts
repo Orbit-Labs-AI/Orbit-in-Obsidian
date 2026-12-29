@@ -226,7 +226,7 @@ describe("one-centre DOM geometry and computed-style probe in Chrome", () => {
         { kind: "page" },
       );
       assert.deepEqual(flat.metrics.accent.items.map(i => i.words), ["New task", "Harbour"], "a flat button wears the accent; what is filled and what is no button counts");
-      assert.equal(flat.metrics.lineKinds.items.filter(i => i.detail.startsWith("controls")).length, 1, "flat buttons and tabs are one kind of line");
+      assert.equal(flat.metrics.lineKinds.items.filter(i => i.detail?.startsWith("controls")).length, 1, "flat buttons and tabs are one kind of line");
 
       const exclusions = await evalCentre(
         screen,

@@ -296,7 +296,7 @@
     flex: none;
     display: grid;
     place-items: center;
-    block-size: 1.6em;
+    block-size: var(--orbit-lead);
     min-inline-size: 1em;
   }
 
@@ -457,7 +457,7 @@
 
   .orbit-dependency-graph-about {
     margin: 0;
-    padding-block-start: calc((var(--orbit-target) - 1.6em) / 2);
+    padding-block-start: calc((var(--orbit-target) - var(--orbit-lead)) / 2);
     font-size: 1em;
     font-weight: 600;
   }
