@@ -310,7 +310,10 @@ export const docmodelModule = contract({
   collections: [intents],
   operations: { getBlocks, getOutline, patchNote, keepIntent },
   points: [growingAnswers, managedNotes, noteRegions],
-  gives: [give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} })],
+  gives: [
+    give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} }),
+    give(managedNotes, { id: "docmodel.managed", feature: "docmodel.managed-regions", data: {} }),
+  ],
   skill: {
     en: "To change a note: docmodel.get-outline if it is long, docmodel.get for the part you need, then docmodel.patch with `since` = the version you read and `at` = the places you were given. Copy places, never make them up. Prefer `words` for a small change. If it is refused, nothing was written: the refusal gives the fresh version, place and text, so decide again with these and call once more. Never retype a whole note to change a part of it.",
     zh: "修改笔记时：笔记较长先用 docmodel.get-outline，再用 docmodel.get 读需要的部分，然后调用 docmodel.patch，since 填读到的 version，at 照抄得到的位置，不要自己编造。小改动优先用 words。被拒绝表示什么都没有写入，提示中会给出最新的版本、位置和文字，据此重新判断后再调用一次。不要为了改一处而重写整篇笔记。",

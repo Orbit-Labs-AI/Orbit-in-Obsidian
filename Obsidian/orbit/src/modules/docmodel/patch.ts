@@ -25,7 +25,7 @@ interface Step {
 }
 type Landed = (change: Change) => Span
 
-const unix = (text: string) => text.replace(/\r\n?/g, "\n")
+export const unix = (text: string) => text.replace(/\r\n?/g, "\n")
 /** Without the blank lines around it. Everything else is written as it was given. */
 const bare = (text: string) => text.replace(/^(?:[ \t]*\n)+/, "").replace(/(?:\n[ \t]*)+$/, "")
 const pathOf = (tree: MarkdownTree, block: Block | null): string => { let path = ""; for (let at = block; at; at = tree.locate(at).parent) path += `${at.kind}/`; return path }
