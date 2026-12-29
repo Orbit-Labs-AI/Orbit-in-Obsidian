@@ -282,7 +282,7 @@ export const setSelection = operation({
   input: shape({ selection: maybe(key("selection")), file: key("file"), reads: list(evidence, mostPassages) }),
   output: shape({ selection: key("selection") }),
   writes: [writes(selections, { create: true, fields: ["file", "reads"] })],
-  refuses: { "no-passage": commentRefusals["no-passage"], "other-note": commentRefusals["other-note"], "person-only": commentRefusals["person-only"] },
+  refuses: { "no-passage": commentRefusals["no-passage"], "other-note": commentRefusals["other-note"], "person-only": commentRefusals["person-only"], private: commentRefusals.private },
 });
 
 export const forgetSelection = operation({
