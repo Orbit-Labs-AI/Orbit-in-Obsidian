@@ -25,6 +25,14 @@ Use “New decision” to record the question. The dialog stays open. Add option
 
 Agents can prepare a question with `decision.create` and `decision.update` and read it with `decision.get` and `decision.list`. An agent must ask the person to reopen a settled decision before editing it. Only a person's press can call `decision.conclude` with the wording returned by [the decision contract](src/contracts/decision.ts). If `decision.conclude` omits the reason, none is recorded. A task names the decision in its prerequisites. The [task contract](src/contracts/task.ts) supplies the same answer to the task and the board through `task.ties`.
 
+## Repeating tasks
+
+Open a task, choose **Add** and **Repeat**, and check the next three dates before applying. **Mon–Fri** always means Monday to Friday. **Every working day** follows China’s public holidays and make-up workdays. If a year is missing, Orbit tells you and uses Monday to Friday for that year. **Custom** lets you count days, weeks on selected weekdays, months on a given day or their last day, or years. Count from the due date or from completion. Without a due date the first interval starts on completion.
+
+**Done** and **Skip this occurrence** each create at most one successor, even when two devices act offline. It keeps the task’s text, people, permissions, project and parent. Its checklist starts unticked. Results, discussions and the old dates stay with the original. Undo takes the two changes back together. Reopening and finishing again respects edits to the successor and never restores a deleted one. Canceling ends the repeat. The Tasks plugin still owns note checkboxes marked 🔁.
+
+Agents create without a repeat and ask before setting or ending one. Call `task.set-repeat` with `tasks` and `repeat`, using the [structured rule](src/contracts/repeat.ts) or `null`. For example, `{"from":"due","rule":{"frequency":"monthly","monthDay":-1,"onNonWorking":"previous-working-day","end":{"count":6}}}` means six occurrences including this one, on the last working day of each month. Use `task.cancel` with `skip: true` to skip one. No background timer creates tasks.
+
 ## Reviews in a solo workspace
 
 Submit a note with `review.submit` (by an agent or via command/menu). A single hairline row appears at the top of the note with no box, showing whether the note needs review, was sent back with a reason, was revised, is approved, or was edited after sign-off. Reviews attach to the note's lasting key from [the document contract](src/contracts/document.ts), so renames and name swaps keep each page's review while copies start fresh. Only a person's press can call `review.approve`, `review.send-back` or `review.reopen` in [the review contract](src/contracts/review.ts). Signing off stores the note snapshot so edits—even outside Obsidian and without Git—flag as changed since sign-off and open the comparison door.
