@@ -176,4 +176,43 @@ export const tones: readonly Proof[] = [
     });
     assert.deepEqual(problems, []);
   } },
+  { name: "the knob of a switch that is on contrasts at least 3 to 1 with its track in Orbit dark and all recorded themes", async run({ screen }) {
+    const problems = await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
+      const before = [document.body.className, document.body.style.cssText];
+      const stage = document.createElement("div");
+      stage.className = "orbit orbit-root";
+      stage.innerHTML = '<div class="orbit orbit-switch" data-on=""><span class="orbit orbit-switch-track"><span class="orbit orbit-switch-thumb"></span></span></div>';
+      document.body.append(stage);
+      const track = stage.querySelector<HTMLElement>(".orbit-switch-track")!;
+      const thumb = stage.querySelector<HTMLElement>(".orbit-switch-thumb")!;
+      const probe = document.body.appendChild(document.createElement("i"));
+      const pen = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true })!;
+      const paint = (...colours: string[]) => { for (const colour of colours) { pen.fillStyle = colour; pen.fillRect(0, 0, 1, 1); } return [...pen.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const light = (rgb: number[]) => { const [r, g, b] = rgb.map(v => { const p = v / 255; return p <= 0.04045 ? p / 12.92 : ((p + 0.055) / 1.055) ** 2.4; }) as [number, number, number]; return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+      const contrast = (a: number[], b: number[]) => { const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x) as [number, number]; return (hi + 0.05) / (lo + 0.05); };
+      const of = (v: string) => { probe.style.color = ""; probe.style.color = v; return getComputedStyle(probe).color; };
+      const out: string[] = [];
+      for (const [theme, values] of Object.entries(themes)) {
+        document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+        document.body.style.cssText = Object.entries(values).map(([k, v]) => `${k}:${v}`).join(";");
+        const page = getComputedStyle(document.body).backgroundColor;
+        const tr = paint(page, getComputedStyle(track).backgroundColor);
+        const th = paint(page, getComputedStyle(track).backgroundColor, getComputedStyle(thumb).backgroundColor);
+        const cr = contrast(th, tr);
+        if (cr < 3) out.push(`${theme} orbit switch knob: ${cr.toFixed(2)}`);
+        if (theme === "orbit-dark" || theme === "orbit-light") {
+          const obsTrack = paint(page, of("var(--interactive-accent)"));
+          const obsThumb = paint(page, of("var(--interactive-accent)"), of("var(--toggle-thumb-color)"));
+          const obsCr = contrast(obsThumb, obsTrack);
+          if (obsCr < 3) out.push(`${theme} obsidian toggle knob: ${obsCr.toFixed(2)}`);
+        }
+      }
+      stage.remove();
+      probe.remove();
+      [document.body.className, document.body.style.cssText] = before as [string, string];
+      return out;
+    });
+    assert.deepEqual(problems, []);
+  } },
 ];
