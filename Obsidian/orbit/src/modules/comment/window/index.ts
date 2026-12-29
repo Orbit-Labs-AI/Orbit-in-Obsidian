@@ -312,9 +312,11 @@ function windowOf(
       !allowed && h(AlertBar, { key: "private", tone: "warn", text: scope === "private" ? words.privatePassage : words.unknown }),
       h(Thread, {
         key: selection, label: fill(words.passages, { name: name.value }), entries: [],
-        empty: reads.length ? { reason: words.pointed } : {
-          reason: words.dropped,
-          starters: allowed ? [{ label: words.choose, onPick: () => away(() => choose({ on: about, selection })) }] : [],
+        empty: {
+          reason: reads.length ? words.pointed : words.dropped,
+          starters: allowed && reads.length < mostPassages
+            ? [{ label: reads.length ? words.another : words.choose, onPick: () => away(() => choose({ on: about, selection })) }]
+            : [],
         },
         passages: reads.map((read, index) => {
           const now = writingAt.value.get(read);
@@ -326,7 +328,6 @@ function windowOf(
         }),
         composer: { key: `${selection} ${host.language.value}`, mount: writer(startOnPassages(stay, selection, show), words.placeholder, words.send, 0) },
       }),
-      allowed && reads.length > 0 && reads.length < mostPassages && h(ActionRow, { key: "more", label: words.doable }, h(Button, { icon: "plus", label: words.another, onPress: () => away(() => choose({ on: about, selection })) })),
     ];
   };
 
