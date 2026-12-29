@@ -76,16 +76,8 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 const stripBom = (text: string): string => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
 
-export function validGitHubLogin(value: unknown): value is string {
-  return typeof value === "string" && GITHUB_LOGIN_RE.test(value);
-}
-
 export function normalizeGitHubLogin(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  // Strictly refuse display names (spaces), email addresses (@) or surrounding whitespace?
-  // Note: dev.23 confirmed logins are bare GitHub handles without whitespace or @.
-  if (!GITHUB_LOGIN_RE.test(value)) return null;
-  return value.toLowerCase();
+  return typeof value === "string" && GITHUB_LOGIN_RE.test(value) ? value.toLowerCase() : null;
 }
 
 export function parseLegacySyncJson(text: string): ParseResult<ParsedLegacySync> {
