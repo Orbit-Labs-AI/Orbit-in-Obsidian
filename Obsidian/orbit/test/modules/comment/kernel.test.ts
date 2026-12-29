@@ -335,24 +335,51 @@ test("a shared answer sees neither private discussion keys nor words, including 
   assert.equal(entry.drew(local), true);
 });
 
-test("a private agent reply never enters the shared inbox or prevents marking all its public replies read", { tags: ["comment.reply", "inbox.comment-relevance"] }, async () => {
+test("a private agent reply stands in the inbox as private and its mark stays out of the common log", { tags: ["comment.reply", "inbox.comment-relevance"] }, async t => {
   const inbox: Module = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
+  const agent = contract({ id: "agent", name: { en: "Reader", zh: "阅读" }, uses: [agentEntry], reads: [threads, comments] });
+  let entry!: AgentEntry;
+  const client: Module = { of: agent, load: async () => ({ default: implement(agent, context => { entry = context.use(agentEntry); return {}; }) }) };
   let moved = false;
-  const { one } = await start(["me"], { extraModules: [inbox], moduleOptions: {
+  const { one, world } = await start(["me"], { extraModules: [inbox, client], moduleOptions: {
     privacy: on => on === PRIVATE_NOTE || moved && on === NOTE_B ? "private" : "shared",
     nameOf: on => on === NOTE_A ? "Harbour" : "Private diary",
   } });
-  const agent = one.as({ person: "me", agent: { id: "writer" } });
+  const stop = new AbortController();
+  t.after(async () => { stop.abort(); await one.device.close(); });
+  const writer = one.as({ person: "me", agent: { id: "writer" } });
+  const made = new Map<Key, { readonly thread: ThreadKey; readonly reply: CommentKey }>();
   for (const item of [PRIVATE_NOTE, NOTE_B, NOTE_A]) {
     const { out: { thread } } = await one.call(createComment, { on: { item }, text: "Please check" });
-    await agent(replyTo, { thread, text: item === NOTE_A ? "Common answer" : "Personal answer" });
+    const text = item === NOTE_A ? "Common answer" : item === NOTE_B ? "Moved note answer" : "Personal answer";
+    const { out: { comment: reply } } = await writer(replyTo, { thread, text });
+    made.set(item, { thread, reply });
   }
   moved = true;
+  const { disk } = one.device;
+  const log = (prefix: string) => disk.names(prefix).map(file => disk.peek(file)).join("");
   const list = async () => (await one.call(listWaiting, { of: "waiting" })).out.entries;
   const entries = await list();
-  assert.deepEqual(entries.map(({ title, where }) => [title, where]), [["Common answer", "Harbour"]]);
-  await one.call(updateEntries, { entries: entries.map(({ entry, round }) => ({ entry, round })), set: { read: true } }, { press: one.device.orbit.press() });
-  assert.deepEqual((await list()).map(row => row.read), [true]);
+  assert.deepEqual(
+    entries.map(({ title, where, private: isPrivate }) => [title, where, isPrivate]).sort(),
+    [["Common answer", "Harbour", false], ["Personal answer", "Private diary", true]],
+  );
+  const sharedEntries = entries.filter(row => !row.private);
+  const privateEntries = entries.filter(row => row.private);
+  await one.call(updateEntries, { entries: sharedEntries.map(({ entry, round }) => ({ entry, round })), set: { read: true } }, { press: one.device.orbit.press() });
+  const sharedAfterPublicMark = log("log/");
+  await one.call(updateEntries, { entries: privateEntries.map(({ entry, round }) => ({ entry, round })), set: { read: true }, private: true }, { press: one.device.orbit.press() });
+  assert.equal(log("log/"), sharedAfterPublicMark);
+  const priv = made.get(PRIVATE_NOTE)!;
+  for (const token of [PRIVATE_NOTE, priv.thread, priv.reply, "Personal answer", "Private diary"]) {
+    assert.ok(!log("log/").includes(token), "common log must not contain " + token);
+  }
+  assert.ok(log("private/log/").includes(priv.reply));
+  assert.deepEqual((await list()).map(row => row.read), [true, true]);
+  const sharedRun = entry.open({ from: one.device.orbit.me, agent: { id: "reader" }, signal: stop.signal, bounds: () => ({ yes: true }), answer: { at: NOTE_A } });
+  const sharedSeen = (await world.finish(sharedRun.call(listWaiting, { of: "waiting" }))).out.entries;
+  assert.deepEqual(sharedSeen.map(({ title, where, private: isPrivate }) => [title, where, isPrivate]), [["Common answer", "Harbour", false]]);
+  assert.equal(entry.drew(sharedRun), false);
   assert.equal(one.allComments().length, 6);
 });
 
