@@ -6,7 +6,7 @@ import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../..
 import { transferGuard, type Guard } from "../../../contracts/guard.ts";
 import { files as vaultFiles, Refusal, type Context, type Key, type Speaker } from "../../../kernel/index.ts";
 import { merge, type Kind } from "../../../shared/merge/index.ts";
-import { checksum, sources } from "./sources.ts";
+import { sources } from "./sources.ts";
 import { taskPage, taskVersions } from "./tasks.ts";
 
 const lines = new Set(("js mjs cjs ts tsx jsx css scss less py sh bash zsh ps1 bat cmd rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql " +
