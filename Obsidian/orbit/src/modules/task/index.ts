@@ -31,9 +31,9 @@ export function createTaskModule(options: TaskOptions = {}) {
         "task.marks": options.marks ?? { watch: () => () => {} },
         passages: options.passagesPart ?? {
           says: (_item, _stay, show) => { show(null); return () => {}; },
-          draw: () => () => {},
+          draw: () => {},
         },
-        "task.passages-dialog": options.drawPassages ?? (() => () => {}),
+        "task.passages-dialog": options.drawPassages ?? (() => {}),
         "task.old": oldTasks(context),
         "task.reference": taskReferences(context),
         "task.waiting": waitingTasks(work, item),

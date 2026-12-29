@@ -77,7 +77,11 @@ export function groupMarks<T extends PassageItem, M>(
   rank: (item: PlacedPassage<T>) => number,
   build: (lead: PlacedPassage<T>, all: readonly PlacedPassage<T>[]) => M,
 ): readonly M[] {
-  const stretches = Map.groupBy(placed, ({ span }) => `${span.from}:${span.to}`);
+  const stretches = new Map<string, PlacedPassage<T>[]>();
+  for (const item of placed) {
+    const at = `${item.span.from}:${item.span.to}`, list = stretches.get(at);
+    if (list) list.push(item); else stretches.set(at, [item]);
+  }
   return [...stretches.values()].map(all => {
     const lead = all.reduce((best, next) => rank(next) < rank(best) ? next : best);
     return build(lead, all);

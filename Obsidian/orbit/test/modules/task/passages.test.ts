@@ -13,6 +13,7 @@ import { createTaskModule } from "../../../src/modules/task/index.ts";
 import { isPlainCheckboxLine, taskMarksOf, visiblePassages } from "../../../src/modules/task/passages.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
+import type { Shown } from "../../../src/contracts/anchor.ts";
 import { anchorStand, engine, NOTE, read as standRead, SINCE } from "../comment/anchor-stand.ts";
 
 class TeamDevice extends Alone {
@@ -150,7 +151,7 @@ test("checkbox lines are recognized for promote-checkbox delegation and quiet ta
   assert.equal(isPlainCheckboxLine(note, { from: quotedStart, to: quotedStart + 18 }), true);
   assert.equal(isPlainCheckboxLine(note, { from: 0, to: note.length }), false);
 
-  const shownHere = { standing: { is: "here" as const, proven: true, words: "same", at: { words: { from: 0, to: 5 } } }, span: { from: 0, to: 5 }, version: "v1", target: null, choices: [], at: null, was: null, now: { is: "here" as const, version: "v1", text: "Hello", length: 5, headings: [], words: "same" as const, around: "same" as const, target: null } };
+  const shownHere = { standing: { is: "here" as const, proven: true, words: "same", at: { words: { from: 0, to: 5 } } }, span: { from: 0, to: 5 }, version: "v1", target: null, choices: [], at: null, was: null, now: { is: "here" as const, version: "v1", text: "Hello", length: 5, headings: [], words: "same" as const, around: "same" as const, target: null } } as unknown as Shown;
   const marks = taskMarksOf([
     { one: { task: "task:1" as TaskKey, title: "Open task", status: "in-progress", anchor: "anchor:1" as AnchorKey, nth: 1, of: 1, shown: shownHere }, id: "anchor:1", span: { from: 0, to: 5 }, sure: true },
     { one: { task: "task:2" as TaskKey, title: "Done task", status: "done", anchor: "anchor:2" as AnchorKey, nth: 1, of: 1, shown: shownHere }, id: "anchor:2", span: { from: 0, to: 5 }, sure: true },

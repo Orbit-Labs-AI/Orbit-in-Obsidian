@@ -96,7 +96,7 @@ export function watchTaskPassages(
   show: (all: readonly TaskNotePassage[]) => void,
 ): Stop {
   let rows: readonly Task[] = [], shown: ReadonlyMap<AnchorKey, Shown> | null = null, stopAnchors: Stop | undefined, ended = false;
-  const anchorFile = (anchor: AnchorKey) => context.get(anchorPassages, anchor)?.file;
+  const anchorFile = (anchor: AnchorKey) => context.get(anchorPassages, anchor)?.file ?? undefined;
   const tell = () => { if (shown && !ended) show(taskNotePassages(rows, shown, anchorFile, same, file)); };
   const showRows = (visible: readonly Task[]) => {
     rows = visible;

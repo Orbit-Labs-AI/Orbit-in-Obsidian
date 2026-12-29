@@ -256,7 +256,7 @@ const mentionMissing: Name = { zh: "指定的提及必须包含在原文列表�
 const createdOutput = shape({ ...written.fields, due: orNull(day({ zh: "新任务的截止日期；没有就是 null", en: "Due date of the new task, or null when none" })) });
 export const createTask = operation({
   ...authority("create"), feature: "task.create", does: "write",
-  with: [createAnchor], uses: [anchors],
+  with: [createAnchor],
   name: { zh: "创建任务", en: "Create a task" },
   what: { zh: "新建一个任务，可以连同子任务。提出人是新建的人；由提及或原文而来的，是写下第一处原文的人。", en: "Makes a task, with its subtasks if you like. Whoever makes it has asked for it; when it comes from a mention or passage, whoever wrote the first passage has." },
   input: shape({
@@ -275,7 +275,7 @@ export const createTask = operation({
 
 export const addTaskPassages = operation({
   id: "task.add-passages", agent: "may", feature: "task.open-source", does: "write",
-  with: [createAnchor], uses: [anchors],
+  with: [createAnchor],
   name: { zh: "为任务补充原文", en: "Add passages to a task" },
   what: { zh: "把选中的一处或多处原文加到已有任务上；新建锚点与更新任务在同一笔操作里完成，可一并撤销。", en: "Attach one or more selected or existing passages to an existing task; creating anchors and updating the task commit and undo together." },
   input: shape({
@@ -849,9 +849,9 @@ export const taskModule = contract({
 
   needs: [detailModule, anchorModule], collections: [tasks], reads: [projects, anchorPassages], settings: [defaultDue],
   operations: {
-    addTaskPassages, archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, editDescription, finishTask, getTask, getDescription,
-    importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,
-    listTasks, listDeleted, moveTask, openFromSelection, reopenTask, restoreTask, setAcceptor, setPermission, repeatTask, skipTask, splitTask, submitTask, updateTask,
+    addTaskPassages, archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, editDescription, finishTask, openFromSelection,
+    getTask, getDescription, importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,
+    listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, repeatTask, skipTask, splitTask, submitTask, updateTask,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],
   points: [
@@ -859,16 +859,16 @@ export const taskModule = contract({
     beside, ties,
   ],
   gives: [
+    give(detailParts, { id: "passages", feature: "task.open-source", data: { on: ["task"], name: taskFields.passages, place: "folded", order: 140, as: "own" } }),
     give(counted, { id: "task.counted", feature: "metrics.completed", data: { metrics } }),
     give(dated, { id: "task.dated", feature: "task.due", data: {} }),
-    give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
-    command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
-    command(openFromSelection, { id: "task.from-selection", name: openFromSelection.name, needs: "note", icon: "square-check-big" }),
+    command(openFromSelection, { needs: "note", icon: "square-check-big" }),
     way("menu", openFromSelection, { id: "task.from-selection-menu", at: "editor", group: "change", icon: "square-check-big", needs: "note" }),
+    give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
     give(noteMarks, { id: "task.marks", feature: "task.open-source", data: {} }),
-    give(detailParts, { id: "passages", feature: "task.open-source", data: { on: ["task"], name: taskFields.passages, place: "folded", order: 140, as: "own" } }),
-    taskPassagesDialog,
+    command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
+    taskPassagesDialog,
     give(reference, { id: "task.reference", feature: "task.follows-page", data: {} }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),
   ],

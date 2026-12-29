@@ -340,7 +340,7 @@ async function passagePeople(asked: Map<string, string | null>, ...names: string
   const all = devices.map(device => ({
     device,
     orbit: device.orbit,
-    me: (operation: any, input: any, options: any = {}) => world.finish(device.orbit.me.call(operation, input, options)),
+    me: (operation: any, input: any, options: any = {}): Promise<any> => world.finish(device.orbit.me.call(operation, input, options)),
     get: (key: TaskKey): any => device.orbit.me.get(tasks, key),
   }));
   const meet = async () => {

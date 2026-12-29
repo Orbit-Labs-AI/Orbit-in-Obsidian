@@ -260,14 +260,11 @@ export function createAnchorModule(options: AnchorOptions = {}) {
           return { anchor: tx.create(passages, { file, read }, { private: scope.private }) };
         },
         getPassage: async ({ anchors: list }, eye) => ({ passages: await resolveBatch(list, eye) }),
-        removeAnchor: {
-          look({ anchor }, eye) { return eye.get(passages, anchor); },
-          do(tx, { anchor }) {
-            const row = tx.need(passages, anchor);
-            scopeOf(notes, row.file, tx.visible, removeAnchor.refuses.private, row);
-            tx.delete(passages, anchor);
-            return { anchor };
-          },
+        removeAnchor(tx, { anchor }) {
+          const row = tx.need(passages, anchor);
+          scopeOf(notes, row.file, tx.visible, removeAnchor.refuses.private, row);
+          tx.delete(passages, anchor);
+          return { anchor };
         },
         moveAnchor: {
           async look({ anchor, to }, eye): Promise<MovePlan> {
