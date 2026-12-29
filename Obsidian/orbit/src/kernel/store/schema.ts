@@ -1,10 +1,11 @@
 export interface Words { readonly en: string; readonly zh: string }
 
-export type Reason =
-  | "unknown" | "off" | "invalid" | "forbidden" | "person" | "missing"
-  | "stale" | "conflict" | "reused" | "cancelled" | "loop" | "failed"
-  | "too-large" | "not-allowed" | "person-only" | "ask-first" | "read-only" | "deleted" | "on-its-way"
-  | "changed" | "plan-changed" | "over" | "stopped" | "too-long" | "uncertain" | "not-saved";
+export const reasons = [
+  "unknown", "off", "invalid", "forbidden", "person", "missing", "stale", "conflict", "reused", "cancelled", "loop", "failed",
+  "too-large", "not-allowed", "person-only", "ask-first", "read-only", "deleted", "on-its-way", "changed", "plan-changed", "over",
+  "stopped", "too-long", "uncertain", "not-saved", "incomplete", "legacy", "private", "too-many", "unreadable", "unseen",
+] as const;
+export type Reason = typeof reasons[number];
 
 export class Refusal extends Error {
   readonly reason: Reason | (string & {});
