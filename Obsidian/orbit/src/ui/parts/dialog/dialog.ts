@@ -55,6 +55,10 @@ export function sideBySide(first: Box, wanted: number, room: Box): readonly [Box
   return [{ ...first, left, width: one }, { left: left + one + EDGE_PX, width: second }];
 }
 
+/** The control one left from. The head is drawn anew for each page, so there it is the one that looks and reads the same. */
+const standing = (left: HTMLElement, within: Element) => left.isConnected ? left
+  : [...within.querySelectorAll<HTMLElement>(left.localName)].find(one => one.className === left.className && one.textContent === left.textContent && one.getAttribute("aria-label") === left.getAttribute("aria-label"));
+
 const isKept = (value: unknown): value is Kept => typeof value === "object" && value !== null
   && ["dx", "top"].every(name => Number.isFinite((value as Record<string, unknown>)[name])) && ["width", "height"].every(name => { const size = (value as Record<string, unknown>)[name]; return size === null || Number.isFinite(size); });
 
@@ -209,7 +213,7 @@ export const Dialog = component({
     const { pages } = ui.props.peek(), last = pages.at(-1)!;
     if (last.key !== shown) {
       shown = last.key;
-      (last.returns?.isConnected ? last.returns : heading.current!).focus({ preventScroll: true });
+      (last.returns && standing(last.returns, layer.element) || heading.current!).focus({ preventScroll: true });
     }
     const { activeElement, body } = layer.element.ownerDocument;
     if (focused && layer.open && activeElement === body) layer.element.focus({ preventScroll: true });

@@ -1,33 +1,50 @@
+import { sideView } from "../../contracts/detail.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { Draw, Stay } from "../../kernel/index.ts";
-import { asWritten, Button, confirm, fill, h, inlay, menu, openDialog, toast, type Child, type DialogSpec, type From, type Life, type Screens, type Words } from "../../ui/index.ts";
+import { asWritten, Button, confirm, fill, h, inlay, menu, openDialog, toast, type Child, type DialogSpec, type From, type Life, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import type { Desk, DeskPorts, Shown, Stage } from "./desk.ts";
-import type { Saved } from "./page.ts";
+import type { Page, Saved } from "./page.ts";
+import type { Pair, Seat } from "./pair.ts";
 import { commandOf } from "./rules.ts";
 import { BlankView, pair, PageView, sentOf, type DetailForm } from "./view.ts";
 
 type Told = Parameters<DeskPorts["tell"]>[0];
-const words = { created: ["已新建“{title}”", "Created “{title}”"], said: ["“{title}”：{says}", "{title}: {says}"], asked: ["“{title}”{says}", "“{title}” {says}"], untitled: ["没有标题的条目", "An item without a title"], undo: ["撤销", "Undo"], open: ["打开", "Open"], goOn: ["接着写", "Go on with it"],
+const words = { beside: ["在旁边打开", "Open beside"], side: ["固定在侧边", "Hold at the side"], created: ["已新建“{title}”", "Created “{title}”"], said: ["“{title}”：{says}", "{title}: {says}"], asked: ["“{title}”{says}", "“{title}” {says}"], untitled: ["没有标题的条目", "An item without a title"], undo: ["撤销", "Undo"], open: ["打开", "Open"], goOn: ["接着写", "Go on with it"],
   full: ["这台设备存不下刚写的内容", "This device has no room for what you just wrote"], fullSays: ["关闭后，它只保留到 Obsidian 退出为止。需要保留时可一键复制文字。", "If you close this, it is kept only until Obsidian quits. Copy the text first if you need it."], leave: ["仍然关闭", "Close anyway"], copy: ["复制文字", "Copy text"], copied: ["已复制未保存的文字", "Copied unsaved text"], copyFailed: ["未能复制到剪贴板", "Could not copy to clipboard"] } satisfies Record<string, Words>;
 const TEXT = "input, textarea, [contenteditable='true'], .cm-content";
 
-export class Screen implements Stage {
+export interface Around { readonly element: HTMLElement; readonly life: Life }
+/** From this width of the window on, two dialogs can both be read. */
+const PAIR_FROM_PX = 1_040;
+
+export class Screen implements Stage, Seat {
   readonly ui: Screens;
   readonly writing: FieldsService;
+  readonly pair: Pair;
+  readonly #near: () => Seat | null;
   desk!: Desk;
   #form: DetailForm | null = null;
-  readonly #pages = new WeakMap<Shown, PageView>();
+  protected readonly pages = new WeakMap<Shown, PageView>();
   readonly #leaving = new Map<Shown, Promise<boolean>>();
 
-  constructor(ui: Screens, writing: FieldsService) { this.ui = ui; this.writing = writing; }
+  constructor(ui: Screens, writing: FieldsService, pair: Pair, near: () => Seat | null) { this.ui = ui; this.writing = writing; this.pair = pair; this.#near = near; }
+
+  /** What it stands in, as long as that is there. */
+  protected get around(): Around | null { return this.#form?.layer.open ? this.#form.layer : null; }
+  get open(): boolean { return this.around !== null; }
+  get roomy(): boolean { return (this.#form?.layer.element.ownerDocument.defaultView?.innerWidth ?? 0) >= PAIR_FROM_PX; }
+  front(): void { this.#form?.layer.focus(); }
 
   say(words: Words): string { return this.ui.host.language.peek() === "zh" ? words[0] : words[1]; }
   sent(saved: Saved) { return sentOf(saved, one => this.say(one)); }
 
   show(shown: Shown, how: "open" | "into" | "instead"): void {
     const spec = this.#spec(shown), form = this.#form;
-    if (how === "open" || !form?.layer.open) openDialog(this.ui.here, this.ui.host.life, spec);
+    if (how === "open" || !form?.layer.open) {
+      const near = this.#near();
+      if (near instanceof Screen && near.#form) near.#form.beside(spec); else openDialog(this.ui.here, this.ui.host.life, spec);
+    }
     else if (how === "into") form.go(spec);
     else form.instead(spec);
   }
@@ -41,8 +58,8 @@ export class Screen implements Stage {
     return shown.mayLeave = await leaving;
   }
   #ask(shown: Shown): Promise<boolean> {
-    const { layer } = this.#form!, { promise, resolve } = Promise.withResolvers<boolean>();
-    if (!layer.open) return Promise.resolve(true);
+    const at = this.around, { promise, resolve } = Promise.withResolvers<boolean>();
+    if (!at) return Promise.resolve(true);
     const text = shown.unsavedText();
     const also = text ? h(Button, {
       icon: "copy", label: words.copy,
@@ -55,7 +72,7 @@ export class Screen implements Stage {
         }
       },
     }) : undefined;
-    const asked = confirm({ title: words.full, says: words.fullSays, ...(also && { also }), act: { label: words.leave, onPress: () => { resolve(true); } } })({ at: layer.element, ground: this.ui.here, life: layer.life, event: layer.element.ownerDocument.createEvent("Event") });
+    const asked = confirm({ title: words.full, says: words.fullSays, ...(also && { also }), act: { label: words.leave, onPress: () => { resolve(true); } } })({ at: at.element, ground: this.ui.here, life: at.life, event: at.element.ownerDocument.createEvent("Event") });
     if (asked) asked.life.own(() => { resolve(false); }); else resolve(false);
     return promise;
   }
@@ -68,24 +85,43 @@ export class Screen implements Stage {
   close(): void { this.#form?.layer.close("done"); }
 
   tell({ key, title, says, tone, lasting, item, undo, blank, created }: Told): void {
-    const action = undo ? { label: words.undo, onPress: ({ event }: From) => undo(event) } : item ? { label: words.open, onPress: () => this.desk.open({ item }) } : blank ? { label: words.goOn, onPress: () => this.desk.resume(blank) } : undefined;
+    const action = undo ? { label: words.undo, onPress: ({ event }: From) => undo(event) } : item ? { label: words.open, onPress: () => this.pair.open({ item }) } : blank ? { label: words.goOn, onPress: () => this.desk.resume(blank) } : undefined;
     const name = title ? asWritten(title) : words.untitled;
     toast(this.ui.here, { key, text: created ? fill(words.created, { title: name }) : fill(/[?!.…？！。]$/.test(title) ? words.asked : words.said, { title: name, says: pair(says) }), ...(tone && { tone }), ...(lasting && { lasting }), ...(action && { action }) });
+  }
+
+  /** Where else the item that is shown can stand. */
+  places(page: Page): readonly MenuLine[] {
+    return [
+      ...this.desk.under(page) && this.roomy && !this.#near() ? [{ id: "detail.beside", icon: "columns-2", label: words.beside, onPress: () => this.#moves(page, () => this.pair.open({ item: page.key, beside: true }, false, this.desk), () => { this.back(); }) }] : [],
+      { id: "detail.side", icon: "panel-right", label: words.side, onPress: () => this.#moves(page, () => this.ui.open(sideView, { item: page.key }), () => { this.close(); }) },
+    ];
+  }
+  /** It leaves here before it opens there: the same item never stands twice, and what is being typed goes along as a draft. */
+  async #moves(page: Page, there: () => Promise<unknown>, leave: () => void): Promise<void> {
+    if (!await this.leaves(page)) return;
+    leave();
+    await there();
   }
 
   draw(draw: Draw, el: HTMLElement, life: Life, stay: Stay, input: unknown): void {
     inlay(draw, el, life, stay, { host: this.ui.host, input, close: () => { this.close(); }, pressed: event => this.ui.pressed(event) });
   }
 
+  protected viewOf(shown: Shown, life: Life): PageView | BlankView {
+    if (shown instanceof Blank) return new BlankView(this, shown, life);
+    const view = new PageView(this, shown, life);
+    this.pages.set(shown, view);
+    return view;
+  }
   #spec(shown: Shown): DialogSpec<Record<string, never>> {
     let view: PageView | BlankView | null = null;
     const viewOf = (form: DetailForm) => {
       if (view) return view;
       this.#form = form;
-      if (shown instanceof Blank) view = new BlankView(this, shown, form.layer.life);
-      else this.#pages.set(shown, view = new PageView(this, shown, form.layer.life));
+      view = this.viewOf(shown, form.layer.life);
       view.form = form;
-      this.#keys(form);
+      this.keys(form.layer);
       return view;
     };
     return {
@@ -95,10 +131,11 @@ export class Screen implements Stage {
     };
   }
 
-  #keys(form: DetailForm): void {
-    const { layer } = form, { desk } = this;
+  protected keys(layer: Around): void {
+    const { desk } = this;
     if (this.#keyed === layer) return;
     this.#keyed = layer;
+    for (const sign of ["pointerdown", "focusin"] as const) layer.life.on(layer.element, sign, () => { this.pair.use(desk); }, { capture: true });
     layer.life.on(layer.element, "keydown", event => {
       const target = event.target as Element, row = target.closest<HTMLElement>('[role="row"][data-id]'), inside = target.closest(TEXT) ? "text" : row ? "row" : "page", top = desk.top;
       const mod = event.metaKey || event.ctrlKey, composing = event.isComposing || event.keyCode === 229;
@@ -111,10 +148,11 @@ export class Screen implements Stage {
       if (command === "next" || command === "previous") void desk.go(command === "next" ? 1 : -1);
       else if (command === "up" || command === "down") void top.shift(row!.closest('[role="region"]')?.querySelector<HTMLElement>("[data-part]")?.dataset["part"] ?? "", row!.dataset["id"]!, command === "down" ? 1 : -1, event);
       else if (command === "back") this.back();
+      else if (command === "forward") void desk.forward();
       else if (command === "undo") void top.undo(event);
-      else if (command === "actions") menu(() => this.#pages.get(top)?.rare() ?? [])({ at: layer.element.ownerDocument.activeElement ?? layer.element, ground: this.ui.here, life: layer.life, event });
-      else if (command === "step" && !top.question.peek()) { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); else this.#pages.get(top)?.begin(); }
+      else if (command === "actions") menu(() => this.pages.get(top)?.rare() ?? [])({ at: layer.element.ownerDocument.activeElement ?? layer.element, ground: this.ui.here, life: layer.life, event });
+      else if (command === "step" && !top.question.peek()) { const now = top.now.peek(), step = now?.fate === "here" && now.steps.find(one => one.id === now.next); if (step) void top.take(step, event); else this.pages.get(top)?.begin(); }
     }, { capture: true });
   }
-  #keyed: DetailForm["layer"] | null = null;
+  #keyed: Around | null = null;
 }
