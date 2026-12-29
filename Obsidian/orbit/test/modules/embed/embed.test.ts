@@ -272,10 +272,15 @@ test("embed.marks waits for shell attachment before staying and releases item wa
     let stays = 0, unsubscribed = 0, changeListeners = 0, changeStops = 0;
     const watched: Key[] = [], stopped: Key[] = [], marksSeen: (readonly NoteMark[])[] = [];
     const ui = {
-      stay: (_signal: AbortSignal): Stay => {
+      stay: (signal: AbortSignal): Stay => {
         stays++;
         if (!attached) throw new Refusal("off", { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." });
-        return {} as Stay;
+        return {
+          signal,
+          leaving(last: () => void) {
+            signal.addEventListener("abort", () => last(), { once: true });
+          },
+        } as unknown as Stay;
       },
       whenAttached(run: (session: AbortSignal) => void) {
         attachRun = run;

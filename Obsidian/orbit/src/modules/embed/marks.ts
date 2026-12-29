@@ -31,7 +31,6 @@ export function createEmbedMarks(context: Context, known: KnownItems): NoteMarks
       let stay: Stay | null = ui && !ui.whenAttached ? ui.stay(context.signal) : null;
       let disposed = false;
       let stopAttached: Stop | undefined;
-      let stopSession: Stop = () => {};
       const itemStops = new Map<Key, Stop>();
       const latest = new Map<Key, LinkedNow>();
       let currentLinks: readonly FoundItemLink[] = [];
@@ -96,19 +95,15 @@ export function createEmbedMarks(context: Context, known: KnownItems): NoteMarks
       if (ui?.whenAttached) {
         stopAttached = ui.whenAttached(session => {
           if (disposed || context.signal.aborted || session.aborted) return;
-          stopSession();
           stay = null;
           stopItems();
-          const signal = AbortSignal.any([context.signal, session]);
-          const attached = ui.stay(signal);
+          const attached = ui.stay(AbortSignal.any([context.signal, session]));
           stay = attached;
-          const end = () => {
+          attached.leaving(() => {
             if (disposed || stay !== attached) return;
             stay = null;
             stopItems();
-          };
-          signal.addEventListener("abort", end, { once: true });
-          stopSession = () => signal.removeEventListener("abort", end);
+          });
           scan();
         });
       }
@@ -116,7 +111,7 @@ export function createEmbedMarks(context: Context, known: KnownItems): NoteMarks
       return () => {
         disposed = true;
         stopAttached?.();
-        stopSession();
+        stay = null;
         stopChange();
         stopItems();
         host.set([], host.version);
