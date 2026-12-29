@@ -1,6 +1,6 @@
 import { Refusal } from "../../kernel/index.ts";
 import { hash } from "./device.ts";
-import type { Disk, Storage } from "./disk.ts";
+import { byTarget, type Disk, type Storage } from "./disk.ts";
 import type { Host } from "./kernel.ts";
 import type { Local } from "./local.ts";
 import { lost, writeError, type Tell } from "./messages.ts";
@@ -56,27 +56,30 @@ export function projection(): Local {
   };
 }
 
+const record = (path: string) => path.startsWith("log/") || path.startsWith("private/log/");
+
 export async function recover(files: Storage, local: Local, changed: () => void, workspace: "team" | "solo" = "team", tell: Tell = changed): Promise<Storage> {
-  const pending = new Map<string, string>();
-  for (const key of await local.keys("recover/")) {
+  const pending = new Map<string, string>(), serial = byTarget();
+  const copies = new Set(await local.keys("recover/"));
+  async function forget(key: string) {
+    await local.write(new Map(), [key]);
+    copies.delete(key);
+  }
+  for (const key of copies) {
     const path = key.slice("recover/".length), mine = path.startsWith("private/log/");
     try {
       const text = (await local.read([key])).get(key);
-      if (typeof text !== "string" || !(mine || path.startsWith("log/"))) { changed(); continue; }
+      if (typeof text !== "string" || !record(path)) { changed(); continue; }
+      const sum = /\.([a-f0-9]{20})\.jsonl$/.exec(path)?.[1];
+      if (sum && (await hash(text)).slice(0, 20) !== sum) { changed(); continue; }
       const saved = await files.read(path);
       if (saved !== text) {
         if (mine && workspace === "team") { pending.set(path, text); continue; }
-        if (saved !== undefined) {
-          const sum = /\.([a-f0-9]{20})\.jsonl$/.exec(path)?.[1];
-          if (!sum || (await hash(text)).slice(0, 20) !== sum || (await hash(saved)).slice(0, 20) === sum) {
-            changed();
-            continue;
-          }
-        }
+        if (saved !== undefined && (!sum || !text.startsWith(saved))) { changed(); continue; }
         await files.write(path, text);
         if (await files.read(path) !== text) { changed(); continue; }
       }
-      await local.write(new Map(), [key]);
+      await forget(key);
     } catch (error) {
       if (!(error instanceof UnconfirmedSave || error instanceof Refusal && error.code === "read-only")) changed();
     }
@@ -97,12 +100,42 @@ export async function recover(files: Storage, local: Local, changed: () => void,
       }))];
     },
     async write(path, text) {
-      await files.write(path, text);
-      if (files.keeps === "app" && (path.startsWith("log/") || path.startsWith("private/log/"))) await local.write(new Map([["recover/" + path, text]])).catch(changed);
+      if (!record(path)) return files.write(path, text);
+      return serial(path, async () => {
+        const key = "recover/" + path;
+        const previous = copies.has(key) ? (await local.read([key])).get(key) : undefined;
+        if (previous !== undefined && previous !== text) throw new Refusal("stale", {
+          en: "An earlier copy of this record still needs verification. Check it before saving again.",
+          zh: "此记录的旧副本尚未核实。请先核对，再次保存。",
+        });
+        if (previous === undefined) {
+          try { await local.write(new Map([[key, text]])); }
+          catch (error) { tell(writeError(error)); throw error; }
+          copies.add(key);
+        }
+        try { await files.write(path, text); }
+        catch (error) {
+          let saved;
+          try { saved = await files.read(path); }
+          catch (cause) {
+            if (!/\bENOENT\b/.test(String(cause))) throw error;
+          }
+          if (saved === text) return;
+          if (previous === undefined) await forget(key);
+          throw error;
+        }
+        if (files.keeps === "power") {
+          try { await forget(key); }
+          catch { tell(lost); }
+        }
+      });
     },
     async remove(path) {
-      if (files.keeps === "app") await local.write(new Map(), ["recover/" + path]);
-      await files.remove(path);
+      return serial(path, async () => {
+        const key = "recover/" + path;
+        if (copies.has(key)) await forget(key);
+        await files.remove(path);
+      });
     },
   };
 }

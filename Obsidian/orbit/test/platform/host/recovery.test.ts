@@ -1,11 +1,10 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { guarded, projection, recover } from "../../../src/platform/host/storage.ts";
+import { hash } from "../../../src/platform/host/device.ts";
 import type { Storage } from "../../../src/platform/host/disk.ts";
 
-test("a phone recovers a missing act after restart, but never replaces a changed one", async () => {
-  const files = new Map<string, string>(), local = projection();
-  let warnings = 0;
+function phoneFiles(files: Map<string, string>): Storage {
   const storage: Storage = {
     keeps: "app",
     async read(path) { return files.get(path); },
@@ -13,6 +12,13 @@ test("a phone recovers a missing act after restart, but never replaces a changed
     async remove(path) { files.delete(path); },
     async list() { return []; },
   };
+  return storage;
+}
+
+test("a phone recovers a missing act after restart, but never replaces a changed one", { tags: ["host.atomic-write"] }, async () => {
+  const files = new Map<string, string>(), local = projection();
+  let warnings = 0;
+  const storage = phoneFiles(files);
   const start = () => recover(storage, local, () => warnings++);
   const one = await start();
   await one.write("log/one.jsonl", "first");
@@ -104,5 +110,98 @@ test("a failed phone write is never replayed as a successful act", async () => {
   };
   const disk = await recover(storage, local, () => assert.fail());
   await assert.rejects(disk.write("log/no.jsonl", "absent"), /ENOSPC/);
+  assert.deepEqual(await local.keys("recover/"), []);
+});
+
+for (const folder of ["log", "private/log"]) test("before publishing in " + folder + " the device can recover the entire record even if it dies at rename", { tags: ["host.atomic-write"] }, async () => {
+  const files = new Map<string, string>(), storage = phoneFiles(files), local = projection();
+  const path = folder + "/me/one.jsonl", key = "recover/" + path, text = "新内容\n";
+  const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const disk = await recover({ ...storage, async write(name, data) {
+    entered.resolve();
+    await release.promise;
+    files.set(name, data);
+  } }, local, () => assert.fail(), "solo");
+  const write = disk.write(path, text);
+  await entered.promise;
+  const before = (await local.read([key])).get(key);
+  release.resolve();
+  await write;
+  assert.equal(before, text);
+  files.clear();
+  await recover(storage, local, () => assert.fail(), "solo");
+  assert.equal(files.get(path), text);
+  assert.deepEqual(await local.keys("recover/"), []);
+});
+
+test("a quota refusal keeps earlier drafts and publishes no log, even on the next start", { tags: ["store.drafts", "host.atomic-write"] }, async () => {
+  const files = new Map<string, string>(), storage = phoneFiles(files), local = projection();
+  await local.write(new Map([["draft", "previous edit"]]));
+  const quota = new DOMException("full", "QuotaExceededError");
+  const disk = await recover({ ...storage }, { ...local, async write() { throw quota; } }, () => {}, "team", () => {});
+  await assert.rejects(disk.write("log/me/one.jsonl", "unconfirmed"), { name: "QuotaExceededError" });
+  assert.equal(files.size, 0);
+  await recover(storage, local, () => assert.fail());
+  assert.equal((await local.read(["draft"])).get("draft"), "previous edit");
+  assert.equal(files.size, 0);
+});
+
+test("a definite primary failure clears only the attempted copy; a completed rename must not trigger discard", { tags: ["host.atomic-write"] }, async () => {
+  const files = new Map<string, string>(), storage = phoneFiles(files), local = projection(), path = "log/me/one.jsonl";
+  let published = false;
+  const disk = await recover({ ...storage, async write(name, data) {
+    if (published) files.set(name, data);
+    throw new Error("interrupted");
+  } }, local, () => {});
+  await assert.rejects(disk.write(path, "not published"), /interrupted/);
+  assert.deepEqual(await local.keys("recover/"), []);
+  published = true;
+  await disk.write(path, "published");
+  assert.equal((await local.read(["recover/" + path])).get("recover/" + path), "published");
+  await recover(storage, local, () => assert.fail());
+  assert.equal(files.get(path), "published");
+  assert.deepEqual(await local.keys("recover/"), []);
+});
+
+test("a cut can be mended, a different intact record or altered local proof is never overwritten or published", { tags: ["host.atomic-write"] }, async () => {
+  const files = new Map<string, string>(), storage = phoneFiles(files), local = projection(), text = "first line\nsecond line\n";
+  const path = "log/me/abcdefghijkl-1-1." + (await hash(text)).slice(0, 20) + ".jsonl", key = "recover/" + path;
+  let warnings = 0;
+  const open = () => recover(storage, local, () => { warnings++; });
+  await (await open()).write(path, text);
+  files.set(path, "different record\n");
+  await open();
+  assert.equal(files.get(path), "different record\n");
+  assert.equal((await local.read([key])).get(key), text);
+  files.delete(path);
+  await local.write(new Map([[key, "corrupted"]]));
+  await open();
+  assert.equal(files.has(path), false);
+  assert.equal(warnings, 2);
+  assert.deepEqual(await local.keys("recover/"), [key]);
+  await local.write(new Map([[key, text]]));
+  files.set(path, text.slice(0, 8));
+  await open();
+  assert.equal(files.get(path), text);
+  assert.deepEqual(await local.keys("recover/"), []);
+});
+
+test("a verification interruption keeps its proof for a later start without publishing twice", { tags: ["host.atomic-write"] }, async () => {
+  const files = new Map<string, string>(), storage = phoneFiles(files), local = projection(), path = "log/me/update.jsonl";
+  await (await recover(storage, local, () => assert.fail())).write(path, "saved");
+  files.clear();
+  let writes = 0, warnings = 0;
+  const restart = async (offline: boolean) => recover({ ...storage,
+    async write(name, text) { writes++; await storage.write(name, text); },
+    async read(name) {
+      if (offline && files.has(name)) throw new Error("offline");
+      return storage.read(name);
+    },
+  }, local, () => { warnings++; });
+  await restart(true);
+  assert.equal(warnings, 1);
+  assert.deepEqual(await local.keys("recover/"), ["recover/" + path]);
+  await restart(false);
+  assert.equal(writes, 1);
   assert.deepEqual(await local.keys("recover/"), []);
 });
