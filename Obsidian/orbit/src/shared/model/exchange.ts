@@ -11,7 +11,15 @@ export interface SupportedWorkerRoute {
   readonly methods: readonly WorkerModelMethod[];
 }
 
+/** The route of every server of a person's own, whatever its key is. */
+export const OWN_ROUTE = "own";
+
 export const SUPPORTED_WORKER_ROUTES: readonly SupportedWorkerRoute[] = Object.freeze([
+  Object.freeze({
+    provider: OWN_ROUTE,
+    api: "openai-completions" as const,
+    methods: Object.freeze(["api-key", "none"] as const),
+  }),
   Object.freeze({
     provider: "google",
     api: "google-generative-ai" as const,
@@ -95,6 +103,7 @@ export function sameModelRoute(left: ModelRoute | undefined, right: ModelRoute |
     left.model === right.model &&
     left.level === right.level &&
     left.longest === right.longest &&
-    left.method === right.method
+    left.method === right.method &&
+    left.own?.window === right.own?.window
   );
 }

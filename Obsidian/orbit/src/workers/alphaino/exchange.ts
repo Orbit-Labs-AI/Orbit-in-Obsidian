@@ -55,7 +55,7 @@ export class Exchange {
 
   models(): Models {
     return {
-      getModel: (owner, id) => owner === provider && id === modelId ? hostModel : resolveRouteModel(owner, id),
+      getModel: (owner, id) => owner === provider && id === modelId ? hostModel : resolveRouteModel(owner, id, this.call?.route),
       streamSimple: this.stream,
       completeSimple: (model, context, options) => this.stream(model, context, options).result(),
       getProviders: unavailable, getProvider: unavailable, getModels: unavailable,

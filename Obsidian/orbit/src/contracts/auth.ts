@@ -1,5 +1,5 @@
 import {
-  collection, contract, dialog, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Gesture, type Of, type Speaker,
+  collection, contract, dialog, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Gesture, type Look, type Of, type Speaker,
 } from "../kernel/index.ts";
 import { supplies } from "./door.ts";
 import { net, secrets, surroundings } from "./services.ts";
@@ -34,7 +34,17 @@ const standing = shape({ state, blocked });
 export type Standing = Of<typeof standing>;
 const line = shape({ account, provider, providerName: text(80), label, method: one(["api-key"]), checked: orNull(moment()), ...standing.fields });
 export type AccountLine = Of<typeof line>;
-const way = shape({ provider, providerName: text(80), method: one(["api-key", "plan"]), name: words, blocked });
+const way = shape({
+  provider, providerName: text(80), name: words, blocked,
+  method: one({
+    "api-key": { zh: "服务商的 API 密钥", en: "An API key of a provider" }, server: { zh: "自己的模型服务", en: "A model server of one's own" },
+    program: { zh: "已经安装的程序，用它自己的登录", en: "An installed program with its own sign-in" }, plan: { zh: "订阅", en: "A subscription" },
+  }),
+  says: { ...words, says: { zh: "它现在怎样，一句话", en: "How it stands now, in one sentence" } },
+  act: orNull(one({
+    connect: { zh: "填写密钥", en: "Enter a key" }, check: { zh: "再检查一次", en: "Check again" }, open: { zh: "打开它", en: "Open it" }, choose: { zh: "选择模型", en: "Choose a model" },
+  }, { zh: "接下来可以做什么；null 表示现在什么也做不了", en: "What can be done next; null if nothing can be done now" })),
+});
 export type ConnectWay = Of<typeof way>;
 
 const gone = { zh: "这台设备上没有这个账号了。", en: "This account is no longer on this device." };
@@ -136,11 +146,17 @@ export const keyUsers = point<Record<never, never>, (keys: Keys) => void>({
   id: "auth.key-users", feature: "auth.api-key", name: { zh: "用密钥发送请求", en: "Sending with a key" },
 });
 
+/** A way to a model that another module knows: a server of the person's own, or an installed program. With `keyAt` it takes a key, which goes to nothing outside that address. */
+export interface OtherWay extends ConnectWay { readonly keyAt?: string }
+export const otherWays = point<Record<never, never>, (look: Look) => readonly OtherWay[]>({
+  id: "auth.other-ways", feature: "auth.ways", name: { zh: "其他连接方式", en: "Other ways to a model" },
+});
+
 export const authModule = contract({
   id: "auth", name: { zh: "账号", en: "Accounts" }, what: { zh: "连接模型服务商，把密钥保存在钥匙串里。", en: "Connects model providers and keeps the keys in the keychain." },
   collections: [accounts],
   operations: { checkAccount, createAccount, deleteAccount, finishRemoval, listAccounts, listWays, updateAccount },
-  points: [keyEntry, keyUsers],
+  points: [keyEntry, keyUsers, otherWays],
   gives: [
     connecting,
     give(keyEntry, { id: "auth.keychain", feature: "auth.api-key", data: {} }),

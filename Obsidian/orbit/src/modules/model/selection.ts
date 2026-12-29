@@ -1,15 +1,17 @@
-import { accountFacts, type AccountFacts, type Blocked } from "../../contracts/model.ts";
+import { accountFacts, type AccountFacts, type Blocked, type Work } from "../../contracts/model.ts";
 import type { Surroundings } from "../../contracts/services.ts";
 import type { Words } from "../../kernel/index.ts";
 import { createModelCapabilityAdapter } from "./adapter.ts";
 import { minEnforcedOutputTokens } from "./capabilities.ts";
 import type { CatalogueSnapshot, PiModelCost, PiThinkingLevel } from "../../shared/model/catalogue.ts";
-import type { SupportedWorkerRoute } from "../../shared/model/exchange.ts";
+import { OWN_ROUTE, type SupportedWorkerRoute } from "../../shared/model/exchange.ts";
+import { isOwn } from "../../shared/model/server.ts";
+import { ownAccount, withOwn, type Server } from "./own.ts";
 import type { AccountInput, ModelCapability, ResolvedModelHandle } from "./types.ts";
 
 export interface Choice { readonly model: string; readonly name: string; readonly level: string | null }
 export interface Payer { readonly provider: string; readonly account: AccountFacts["account"] | null; readonly label: string }
-export interface Wanted { readonly model?: string | undefined; readonly level?: string | undefined; readonly pictures?: number | undefined; readonly bytes?: number | undefined }
+export interface Wanted { readonly work?: Work | null | undefined; readonly model?: string | undefined; readonly level?: string | undefined; readonly pictures?: number | undefined; readonly bytes?: number | undefined }
 export interface Facts {
   readonly form: Surroundings["form"];
   readonly catalogue: CatalogueSnapshot;
@@ -17,10 +19,13 @@ export interface Facts {
   readonly accounts: readonly AccountFacts[] | Blocked | null;
   readonly choice: Choice | undefined;
   readonly payers: readonly Payer[];
+  readonly servers: readonly Server[];
   readonly longest: number;
 }
+export type Handle = Pick<ResolvedModelHandle, "providerId" | "modelId" | "api" | "accountId" | "accountRevision" | "accountLabel" | "thinkingLevel" | "answerLimit" | "inputLimits" | "contextWindow" | "maxTokens" | "cost">;
 export interface Plan {
-  readonly handle: ResolvedModelHandle;
+  readonly work: Work;
+  readonly handle: Handle;
   readonly payer: AccountFacts;
   readonly model: string;
   readonly name: string;
@@ -33,6 +38,7 @@ export interface Plan {
 export const blockedBy = (why: string, zh: string, en: string): Blocked => ({ why, says: { zh, en } });
 export const accountsOff = blockedBy("accounts-off", "这个版本还不能连接模型账号。", "This version can't connect model accounts yet.");
 export const accountsFailed = blockedBy("accounts-off", "现在读不到模型账号，暂时不会发送。请稍后再试。", "Model accounts can't be read right now, so nothing is sent. Try again in a moment.");
+export const onlyOnComputer = blockedBy("not-on-phone", "自己的模型服务要在电脑上使用，手机和平板上请换一个模型。", "A model server of your own is used on a computer. On a phone or tablet, choose another model.");
 export const accountsUnreadable = blockedBy("accounts-unreadable", "模型账号信息现在读不出来，暂时不会发送。请检查账号后再试。", "Model account details couldn't be read right now, so nothing is sent. Check your accounts and try again.");
 
 const MAX_ACCOUNTS = 100;
@@ -91,39 +97,46 @@ export function dearestOf({ tiers = [], ...cost }: PiModelCost) {
   };
 }
 
-export function selection({ form, catalogue, routes, accounts, choice, payers, longest }: Facts) {
-  const verified = accounts === null ? accountsOff : "why" in accounts ? accounts : readAccounts(accounts);
-  const usable = "why" in verified ? [] : verified;
+type Known = Pick<Facts, "accounts" | "payers" | "servers">;
+const verifiedOf = ({ accounts }: Known) => accounts === null ? accountsOff : "why" in accounts ? accounts : readAccounts(accounts);
+/** Who pays at a provider. A server of the person's own that takes no key needs no account, and nothing has to be chosen for it. */
+export function payerAtProvider(known: Known, provider: string, at: string): AccountFacts | Blocked {
+  const free = known.servers.find(one => one.key === provider && !one.keyed), verified = verifiedOf(known);
+  if (free) return ownAccount(free);
+  if ("why" in verified) return verified;
+  const theirs = verified.filter(one => one.provider === provider), used = payerAt(provider, known.payers);
+  const payer = theirs.find(one => one.account === used?.account);
+  if (payer) return stateOf(payer) ?? payer;
+  if (used) return theirs.length
+    ? blockedBy("account-gone", `“${used.label}”已经移除。请选择在 ${at} 改用哪个账号。`, `“${used.label}” was removed. Choose which account to use at ${at}.`)
+    : blockedBy("account-gone", `“${used.label}”已经移除，这台设备在 ${at} 没有别的账号了。`, `“${used.label}” was removed, and this device has no other account at ${at}.`);
+  return theirs.length
+    ? blockedBy("which-account", `还没有选定在 ${at} 用哪个账号付费。`, `No account has been chosen to pay at ${at} yet.`)
+    : blockedBy("no-account", `这台设备上还没有 ${at} 的账号。`, `This device has no account at ${at} yet.`);
+}
+
+export function selection(facts: Facts) {
+  const { form, routes, choice, servers, longest } = facts, catalogue = withOwn(facts.catalogue, servers), verified = verifiedOf(facts);
+  const usable = ["why" in verified ? [] : verified, servers.filter(one => !one.keyed).map(ownAccount)].flat();
   const inputs = usable.map(({ account, provider, label, method, state, revision }): AccountInput => ({
-    accountId: account, providerId: provider, label, method, revision, status: state === "ready" ? "ready" : "unavailable",
+    accountId: account, providerId: provider, label, method: method === "none" ? "ambient" : method, revision, status: state === "ready" ? "ready" : "unavailable",
   }));
   const adapter = createModelCapabilityAdapter({
-    form: form === "tablet" ? "phone" : form, secretStorage: "keychain", catalogue,
+    form: form === "tablet" ? "phone" : form, secretStorage: "keychain", catalogue, policy: { verifiedProviders: servers.map(({ key }) => key) },
     accounts: { listAccounts: provider => inputs.filter(one => provider === undefined || one.providerId === provider), getAccount: id => inputs.find(one => one.accountId === id) },
   });
   const offered = adapter.listModels({ type: "chat" }), names = new Map(catalogue.providers.map(({ id, name }) => [id, name]));
   const idOf = ({ providerId, id }: ModelCapability) => `${providerId}/${id}`;
   const nameOf = (provider: string) => names.get(provider) ?? provider;
 
-  const payerOf = (provider: string): AccountFacts | Blocked => {
-    if ("why" in verified) return verified;
-    const theirs = verified.filter(one => one.provider === provider), used = payerAt(provider, payers), at = nameOf(provider);
-    const payer = theirs.find(one => one.account === used?.account);
-    if (payer) return stateOf(payer) ?? payer;
-    if (used) return theirs.length
-      ? blockedBy("account-gone", `“${used.label}”已经移除。请选择在 ${at} 改用哪个账号。`, `“${used.label}” was removed. Choose which account to use at ${at}.`)
-      : blockedBy("account-gone", `“${used.label}”已经移除，这台设备在 ${at} 没有别的账号了。`, `“${used.label}” was removed, and this device has no other account at ${at}.`);
-    return theirs.length
-      ? blockedBy("which-account", `还没有选定在 ${at} 用哪个账号付费。`, `No account has been chosen to pay at ${at} yet.`)
-      : blockedBy("no-account", `这台设备上还没有 ${at} 的账号。`, `This device has no account at ${at} yet.`);
-  };
-
   const planFor = (model: ModelCapability, wanted: Wanted, level: string | undefined): Plan | Blocked => {
-    const address = addresses[`${model.providerId}/${model.api}`], { pictures = 0, bytes = 0 } = wanted, providerName = nameOf(model.providerId);
-    if (!address || !model.maxTokens || !routes.some(one => one.provider === model.providerId && one.api === model.api && one.methods.includes("api-key"))) {
+    const own = servers.find(({ key }) => key === model.providerId), route = own ? OWN_ROUTE : model.providerId, method = own && !own.keyed ? "none" : "api-key";
+    const address = own ? () => `${own.address}/chat/completions` : addresses[`${model.providerId}/${model.api}`], { pictures = 0, bytes = 0 } = wanted, providerName = nameOf(model.providerId);
+    if (own && form !== "computer") return onlyOnComputer;
+    if (!address || !model.maxTokens || !routes.some(one => one.provider === route && one.api === model.api && one.methods.includes(method))) {
       return blockedBy("unsupported-provider", `AlphainO 还不能用 ${providerName} 的 ${model.name} 回答，所以不会发送。请换一个模型。`, `AlphainO can't answer with ${model.name} of ${providerName} yet, so nothing is sent. Choose another model.`);
     }
-    const payer = payerOf(model.providerId);
+    const payer = payerAtProvider(facts, model.providerId, providerName);
     if ("why" in payer) return payer;
     const found = adapter.resolveSelection({
       providerId: model.providerId, modelId: model.id, accountId: payer.account, expectedModelType: "chat", expectedAccountRevision: payer.revision,
@@ -142,7 +155,7 @@ export function selection({ form, catalogue, routes, accounts, choice, payers, l
       }
       return { why: found.code, says: found.text };
     }
-    return { handle: found.handle, payer, model: idOf(model), name: model.name, providerName, destination: address(model.id), pictures, bytes };
+    return { work: "answers", handle: found.handle, payer, model: idOf(model), name: model.name, providerName, destination: address(model.id), pictures, bytes };
   };
 
   return {
@@ -150,7 +163,9 @@ export function selection({ form, catalogue, routes, accounts, choice, payers, l
       const id = wanted.model ?? choice?.model;
       if (id === undefined) return blockedBy("no-choice", "还没有选择模型。", "No model has been chosen yet.");
       const model = offered.find(one => idOf(one) === id), name = choice?.model === id ? choice.name : id;
-      if (!model) return blockedBy("model-gone", `${name} 不在模型目录里。`, `${name} isn't in the list of models.`);
+      if (!model) return isOwn(id)
+        ? blockedBy("model-gone", `你的模型服务里没有 ${name} 了。`, `${name} is no longer among your model servers.`)
+        : blockedBy("model-gone", `${name} 不在模型目录里。`, `${name} isn't in the list of models.`);
       const levels = model.supportedThinkingLevels, level = wanted.level ?? (choice?.model === id ? choice.level ?? undefined : undefined) ?? (levels.length === 1 ? levels[0] : undefined);
       const plan = planFor(model, wanted, level);
       if (level === undefined && !("why" in plan)) return blockedBy("no-level", `还没有为 ${model.name} 选择思考档位。`, `No thinking level has been chosen for ${model.name} yet.`);

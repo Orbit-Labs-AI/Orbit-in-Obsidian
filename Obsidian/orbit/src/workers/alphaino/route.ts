@@ -1,6 +1,7 @@
 import type { Api, AssistantMessage, Context, Model, SimpleStreamOptions, ThinkingLevel, TranscriptContext } from "@earendil-works/pi-ai";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
+import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { getSupportedThinkingLevels, isModelType } from "@earendil-works/pi-ai/models";
 import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
@@ -9,6 +10,7 @@ import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import {
   DEFAULT_MAX_REQUEST_BYTES,
+  OWN_ROUTE,
   STREAM_WINDOW_BYTES,
   SUPPORTED_WORKER_ROUTES,
   type ExchangeEvidence,
@@ -20,6 +22,7 @@ import {
   type WorkerRefusalReason,
   type WorkerStreamReply,
 } from "../../shared/model/exchange.ts";
+import { isOwn } from "../../shared/model/server.ts";
 import type { Route, Send } from "./protocol.ts";
 
 const utf8 = new TextEncoder();
@@ -57,6 +60,7 @@ function lazyApi<T>(factory: () => T): () => T {
 const getGoogleApi = lazyApi(googleGenerativeAIApi);
 const getAnthropicApi = lazyApi(anthropicMessagesApi);
 const getOpenAIApi = lazyApi(openAIResponsesApi);
+const getCompletionsApi = lazyApi(openAICompletionsApi);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -141,7 +145,37 @@ const DRIVERS: Readonly<Record<string, RouteDriver>> = {
     streamSimple: (model, context, options) => getOpenAIApi().streamSimple(model as Model<"openai-responses">, context, options),
     verifyLimit: (body, cap) => body.max_output_tokens === cap,
   },
+  [OWN_ROUTE]: {
+    provider: OWN_ROUTE,
+    api: "openai-completions",
+    methods: routeMethods(OWN_ROUTE),
+    models: {},
+    placeholderApiKey: "sk-orbit-host-injected",
+    expectedUrl: model => `${model.baseUrl}/chat/completions`,
+    streamSimple: (model, context, options) => getCompletionsApi().streamSimple(model as Model<"openai-completions">, context, options),
+    verifyLimit: (body, cap) => body.max_tokens === cap,
+  },
 };
+
+function driverFor(provider: string): RouteDriver | undefined {
+  if (isOwn(provider)) return DRIVERS[OWN_ROUTE];
+  return provider !== OWN_ROUTE && Object.hasOwn(DRIVERS, provider) ? DRIVERS[provider] : undefined;
+}
+
+/**
+ * A model on a server of the person's own, from what the window says about it. The worker never learns the address, so a stand-in stands in its place.
+ * Only what every such server understands is asked for: `max_tokens`, the role `system`, and the counts at the end of the stream.
+ */
+function ownModel(provider: string, modelId: string, own: ModelRoute["own"], longest: number): Model<"openai-completions"> | undefined {
+  if (!isRecord(own) || !isNonNegativeSafeInt(own.window) || own.window < 1) return undefined;
+  return {
+    id: modelId, name: modelId, api: "openai-completions", provider, baseUrl: "https://own-server.invalid/v1", reasoning: false, input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: own.window, maxTokens: longest,
+    compat: {
+      maxTokensField: "max_tokens", supportsDeveloperRole: false, supportsReasoningEffort: false, supportsStore: false, supportsUsageInStreaming: true, supportsStrictMode: false, supportsLongCacheRetention: false,
+    },
+  };
+}
 
 export interface ValidatedRoute {
   readonly ok: true;
@@ -163,8 +197,9 @@ function isCleanToken(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value === value.trim() && !/[\0\uD800-\uDFFF\s]/u.test(value);
 }
 
-export function resolveRouteModel(provider: string, modelId: string): Model<Api> | undefined {
-  const driver = Object.hasOwn(DRIVERS, provider) ? DRIVERS[provider] : undefined;
+export function resolveRouteModel(provider: string, modelId: string, route?: ModelRoute): Model<Api> | undefined {
+  if (isOwn(provider)) return route?.model === `${provider}/${modelId}` ? ownModel(provider, modelId, route.own, route.longest) : undefined;
+  const driver = driverFor(provider);
   if (!driver || !Object.hasOwn(driver.models, modelId)) return undefined;
   const candidate = driver.models[modelId];
   if (!candidate || !isModelType(candidate, "chat") || candidate.api !== driver.api) return undefined;
@@ -174,7 +209,7 @@ export function resolveRouteModel(provider: string, modelId: string): Model<Api>
 export function validateSubmitRoute(callModel: string, text: string, raw: unknown): RouteValidation {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, reason: "invalid" };
   const candidate = raw as Record<string, unknown>;
-  const { handle, model, level, longest, method } = candidate;
+  const { handle, model, level, longest, method, own } = candidate;
   if (!isCleanToken(handle) || typeof model !== "string" || model !== callModel) {
     return { ok: false, reason: "invalid" };
   }
@@ -192,10 +227,11 @@ export function validateSubmitRoute(callModel: string, text: string, raw: unknow
     return { ok: false, reason: "invalid" };
   }
 
-  const driver = Object.hasOwn(DRIVERS, provider) ? DRIVERS[provider] : undefined;
+  const driver = driverFor(provider), isMine = isOwn(provider);
   if (!driver) return { ok: false, reason: "unsupported-provider" };
-  if (!Object.hasOwn(driver.models, modelId)) return { ok: false, reason: "unsupported-model" };
-  const piModel = driver.models[modelId];
+  if (isMine !== (own !== undefined)) return { ok: false, reason: "invalid" };
+  if (!isMine && !Object.hasOwn(driver.models, modelId)) return { ok: false, reason: "unsupported-model" };
+  const piModel = isMine ? ownModel(provider, modelId, own as ModelRoute["own"], longest) : driver.models[modelId];
   if (!piModel || !isModelType(piModel, "chat")) return { ok: false, reason: "unsupported-model" };
   if (piModel.api !== driver.api) return { ok: false, reason: "unsupported-provider" };
   if (!driver.methods.includes(method as WorkerModelMethod)) return { ok: false, reason: "unsupported-method" };
@@ -222,7 +258,7 @@ export function validateSubmitRoute(callModel: string, text: string, raw: unknow
 
   return {
     ok: true,
-    route: { handle, model, level, longest, method: method as WorkerModelMethod },
+    route: { handle, model, level, longest, method: method as WorkerModelMethod, ...(isMine && { own: { window: piModel.contextWindow } }) },
     provider,
     modelId,
     api: driver.api,
@@ -462,6 +498,11 @@ function openaiHasOutput(event: Record<string, unknown>): boolean {
   return false;
 }
 
+function completionsHasOutput(event: Record<string, unknown>): boolean {
+  return Array.isArray(event.choices) && event.choices.some(choice => isRecord(choice) && isRecord(choice.delta)
+    && (hasText(choice.delta.content) || hasText(choice.delta.reasoning_content) || hasText(choice.delta.reasoning) || Array.isArray(choice.delta.tool_calls) && choice.delta.tool_calls.length > 0));
+}
+
 export class UsageObserver {
   private sawUsage = false;
   private stale = false;
@@ -549,6 +590,29 @@ export class UsageObserver {
       return;
     }
 
+    if (api === "openai-completions") {
+      const { usage } = event;
+      if (usage === undefined || usage === null) {
+        if (completionsHasOutput(event)) this.stale = true;
+        return;
+      }
+      if (!isRecord(usage)) {
+        this.sawUsage = true;
+        this.ambiguousRaw = true;
+        return;
+      }
+      const read = isRecord(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {}, written = isRecord(usage.completion_tokens_details) ? usage.completion_tokens_details : {};
+      this.record({
+        input: optCount(usage.prompt_tokens),
+        reread: optCount(read.cached_tokens),
+        cacheWrite: optCount(read.cache_write_tokens),
+        written: optCount(usage.completion_tokens),
+        thinking: optCount(written.reasoning_tokens),
+        total: optCount(usage.total_tokens),
+      }, true);
+      return;
+    }
+
     if (api === "openai-responses") {
       if (openaiHasOutput(event)) {
         this.stale = true;
@@ -606,9 +670,6 @@ export class UsageObserver {
     if (!streamComplete) {
       return { usage: evaluateUsageCounts(undefined, evidence, model, message.usage), evidence };
     }
-    if (api !== "google-generative-ai" && api !== "anthropic-messages" && api !== "openai-responses") {
-      return { usage: { status: "unknown", reason: "ambiguous" }, evidence };
-    }
     const counts = !this.sawUsage || this.stale
       ? undefined
       : this.ambiguousRaw
@@ -648,7 +709,7 @@ export function createRoutedStream(
   if (!checked.ok) {
     throw new Error(`Invalid active route: ${checked.reason}`);
   }
-  const driver = DRIVERS[checked.provider]!;
+  const driver = driverFor(checked.provider)!;
   const { model, route, api, maxRequestBytes } = checked;
   const observer = new UsageObserver();
   const controller = new AbortController();

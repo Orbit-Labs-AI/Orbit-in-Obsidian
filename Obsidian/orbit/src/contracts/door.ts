@@ -4,7 +4,7 @@ import type { Blocked, Terms } from "./model.ts";
 export const accountStates = ["ready", "missing", "unchecked", "refused"] as const;
 export const accountFacts = shape({
   account: key("account", { zh: "哪个账号；移除之后，同一个编号和版本不会再给别的密钥", en: "Which account; once removed, its key and revision together never stand for another key" }),
-  provider: text(80), label: text(60), method: one(["api-key"]), state: one(accountStates),
+  provider: text(80), label: text(60), method: one(["api-key", "none"]), state: one(accountStates),
   revision: whole(1, Number.MAX_SAFE_INTEGER, { zh: "背后的密钥一变就换成更大的、从未用过的数", en: "Whenever the key behind it changes, a higher number that was never used" }),
 });
 export type AccountFacts = Of<typeof accountFacts>;
@@ -28,6 +28,10 @@ export type WorkerModelApi =
   | "openai-responses"
   | "openai-completions";
 
+/** What search asks a model: one question and one answer in JSON, without a worker in between. */
+export type SearchModelApi = "openai-embeddings" | "rerank" | "typesafe-system-one";
+export type ModelApi = WorkerModelApi | SearchModelApi;
+
 export type WorkerModelMethod = "api-key" | "plan" | "none";
 
 export type ModelRoute = {
@@ -36,6 +40,8 @@ export type ModelRoute = {
   readonly level: string | null;
   readonly longest: number;
   readonly method: WorkerModelMethod;
+  /** A model on a server of the person's own, which no catalogue describes: how many tokens it reads at once. */
+  readonly own?: { readonly window: number };
 };
 
 export type HostRefusalReason =
@@ -151,7 +157,10 @@ export interface ModelAnswer {
   take(event: WorkerModelSend | WorkerStreamRead | WorkerModelUsed | { readonly kind: "abort"; readonly exchangeId: string }, last?: LastBody): void;
   close(): Promise<void>;
 }
-export interface ModelWanted { readonly model?: string | undefined; readonly level?: string | undefined }
+/** What a model is asked for: to answer, to find by meaning, or to put in order what was found. */
+export type Work = "answers" | "vectors" | "ranking";
+/** Without `work` it is an answer. */
+export interface ModelWanted { readonly work?: Work | undefined; readonly model?: string | undefined; readonly level?: string | undefined }
 export interface ModelDoor {
   terms(wanted: ModelWanted, signal: AbortSignal): Promise<Terms>;
   open(answer: ModelWanted & {

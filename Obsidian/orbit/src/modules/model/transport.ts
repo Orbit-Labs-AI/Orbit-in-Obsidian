@@ -1,4 +1,4 @@
-import type { WorkerModelApi, WorkerStreamReply } from "../../contracts/door.ts";
+import type { ModelApi, WorkerStreamReply } from "../../contracts/door.ts";
 import { STREAM_WINDOW_BYTES } from "../../shared/model/exchange.ts";
 import { GOOGLE_ANSWER_ROOM, GOOGLE_LEAST_THINKING } from "./capabilities.ts";
 
@@ -7,6 +7,8 @@ export interface Outgoing { readonly asked: number; readonly least: number; with
 export interface Format {
   readonly query: string;
   readonly headers: readonly string[];
+  /** One whole answer in JSON, not a stream of events. */
+  readonly whole?: true;
   read(body: Part, modelId?: string): Outgoing | null;
 }
 
@@ -31,7 +33,44 @@ const openaiPartSafe = (part: unknown): boolean => {
   return true;
 };
 
-export const formats: Readonly<Partial<Record<WorkerModelApi, Format>>> = {
+const functionTool = (one: unknown): boolean => isPart(one) && one.type === "function";
+const chatPartSafe = (part: unknown): boolean => {
+  if (!isPart(part)) return false;
+  if (part.type === "text") return typeof part.text === "string";
+  return part.type === "image_url" && isPart(part.image_url) && typeof part.image_url.url === "string" && part.image_url.url.startsWith("data:");
+};
+const isText = (one: unknown): one is string => typeof one === "string";
+const someTexts = (value: unknown): boolean => Array.isArray(value) && value.length > 0 && value.every(isText);
+/** It writes no text, so nothing of an answer's allowance is taken. */
+const silent = (body: Part): Outgoing => ({ asked: 0, least: 0, within: () => JSON.stringify(body) });
+
+export const formats: Readonly<Partial<Record<ModelApi, Format>>> = {
+  "openai-completions": {
+    query: "",
+    headers: [],
+    read(body, modelId) {
+      const { model, messages, stream, max_tokens: asked, tools = [] } = body;
+      const plain = only(body, ["model", "messages", "stream", "stream_options", "max_tokens", "tools", "tool_choice", "temperature"])
+        && isText(model) && model.length > 0 && (modelId === undefined || model === modelId)
+        && stream === true
+        && listOf(tools, functionTool)
+        && listOf(messages, one => isPart(one) && (one.content === undefined || one.content === null || isText(one.content) || listOf(one.content, chatPartSafe)));
+      return plain && wholeAtLeast(asked, 1) ? { asked, least: 1, within: longest => JSON.stringify({ ...body, max_tokens: longest }) } : null;
+    },
+  },
+  "openai-embeddings": {
+    query: "", headers: [], whole: true,
+    read: (body, modelId) => only(body, ["model", "input", "encoding_format"]) && isText(body.model) && (modelId === undefined || body.model === modelId) && someTexts(body.input) ? silent(body) : null,
+  },
+  rerank: {
+    query: "", headers: [], whole: true,
+    read: (body, modelId) => only(body, ["model", "query", "documents"]) && isText(body.model) && (modelId === undefined || body.model === modelId) && isText(body.query) && someTexts(body.documents) ? silent(body) : null,
+  },
+  "typesafe-system-one": {
+    query: "", headers: [], whole: true,
+    read: (body, modelId) => only(body, ["model", "state", "questions"]) && isText(body.model) && (modelId === undefined || body.model === modelId)
+      && only(body.state, ["search", "finds"]) && isText(body.state.search) && someTexts(body.state.finds) && isPart(body.questions) ? silent(body) : null,
+  },
   "google-generative-ai": {
     query: "?alt=sse",
     headers: [],
