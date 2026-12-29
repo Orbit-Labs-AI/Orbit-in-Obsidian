@@ -1,5 +1,5 @@
 import { closeSync, existsSync, openSync, readSync } from "node:fs";
-import { openChrome } from "../../test/ui/kit/chrome.ts";
+import { openChrome } from "../kit/chrome.ts";
 
 const asar = process.env.OBSIDIAN_ASAR ?? "/Applications/Obsidian.app/Contents/Resources/obsidian.asar";
 

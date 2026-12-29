@@ -26,7 +26,7 @@ export interface LookMap {
 }
 interface Inks { readonly least: number; readonly inks: readonly string[] }
 
-/** obsidian.json, recorded by measure.ts: which of our variables Obsidian knows, and by which selectors it sets them on the body itself. */
+/** obsidian.json, recorded by test/ui/look/record.ts: which of our variables Obsidian knows, and by which selectors it sets them on the body itself. */
 export interface Recorded { readonly version: string; readonly places: Readonly<Record<string, readonly string[]>> }
 
 const read = <T>(file: string) => JSON.parse(readFileSync(new URL(file, import.meta.url), "utf8")) as T;
@@ -103,7 +103,7 @@ export function make(map: LookMap, { version, places }: Recorded): Look {
   const values = { light: valuesOf(set, "light"), dark: valuesOf(set, "dark") };
   for (const name of new Set(names.filter((name, at) => names.indexOf(name) !== at))) problems.push(`${name} stands twice in map.json`);
   for (const [name, where] of [...names.map(name => [name, ""] as const), ...map.scopes.flatMap(({ selector, set }) => Object.keys(set).map(name => [name, " in scope " + selector] as const))]) {
-    if (!Object.hasOwn(places, name) && !map.ours[name]) problems.push(`${name}${where} is not recorded for Obsidian ${version} and not among ours: run measure.ts record, or correct the name`);
+    if (!Object.hasOwn(places, name) && !map.ours[name]) problems.push(`${name}${where} is not recorded for Obsidian ${version} and not among ours: run test/ui/look/record.ts, or correct the name`);
   }
   for (const name of Object.keys(map.ours)) if (!names.includes(name)) problems.push(`${name} is ours and has no value`);
 
