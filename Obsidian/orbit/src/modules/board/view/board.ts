@@ -1,9 +1,9 @@
-import { layouts, refusals, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type Layout, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
+import { boardLayouts, layouts, refusals, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { act, amongOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { projects as projectRecords, type Project, type ProjectKey } from "../../../contracts/project.ts"
 import { deletedPlaces, listDeleted, priorities, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, TieSources, type Assignee, type DeletedPlace, type InTrash, type Priority, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
-import { Refusal, undo, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
-import { asWritten, derived, fill, state, toast, type From, type Live, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
+import { Refusal, undo, type Draw, type Item as Contributed, type Json, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
+import { asWritten, derived, fill, state, toast, type From, type Line as MenuLine, type Live, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
 import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { asAct, dropOf, type Drop } from "../moves.ts"
 import { localDay } from "../../../shared/day.ts"
@@ -19,6 +19,7 @@ export type Verdict = Words | { readonly refused: Words }
 export type EditField = "due" | "start" | "estimate" | "priority" | "project" | "assignees" | "acceptor" | "parent" | "tags"
 type RevisionOf = (key: TaskKey) => Revision
 export type Came = "done" | "changed" | "refused"
+export type Guest = Contributed<LayoutData, Draw>
 
 const CHIPS: Readonly<Record<string, Chip>> = taskKind.chips
 export const pair = (name: Name): Words => [name.zh, name.en]
@@ -58,7 +59,10 @@ export class Board {
   readonly projects: Live<readonly Project[]>
   readonly known: Live<readonly Assignee[]>
   readonly source: Live<RowSource<Item>>
-  readonly layout: Live<Layout>
+  /** The layouts that other modules draw; null until it is known which there are. */
+  readonly guests = state<readonly Guest[] | null>(null)
+  readonly guest: Live<Guest | undefined>
+  readonly layout: Live<string>
   readonly asked: Live<BoardView>
   readonly fields: Live<readonly BoardField[]>
   readonly shown: Live<BoardRows<Item> | null>
@@ -76,14 +80,21 @@ export class Board {
   #cameFromToday = false
   #last: { readonly key: string; readonly back: Back } | null = null
 
-  constructor(surface: Surface<Screen, Stay>, device: string) {
+  /** What other modules offer for what is shown, such as an export: their operations get it as `items`. */
+  readonly offered: () => readonly MenuLine[]
+
+  constructor(surface: Surface<Screen, Stay>, device: string, lines: (about: Json) => readonly MenuLine[] = () => []) {
     this.surface = surface
+    this.offered = () => lines({ items: this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.id] : []) ?? [] })
     this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
     const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView } | undefined)
     this.view = opened.view
-    this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value))
+    life.own(stay.items(boardLayouts, all => { this.guests.value = all.filter(one => one.data.of.includes(taskKind.of)) }))
+    const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
+    this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value, guests.value))
+    this.guest = derived(() => this.guests.value?.find(one => one.data.layout === this.layout.value))
     this.name = derived(() => {
       const row = opened.saved.value
       return opened.today.value ? pair(layouts.today) : row ? asWritten(row.name) : pair(builtins(stay.workspace.kind).find(one => one.start === opened.start.value)!.name)
@@ -141,14 +152,14 @@ export class Board {
       const language = host.language.value
       return sourceOf({ say: name => name[language], person: one => this.person(one), personOf: id => this.personOf(id), fileOf: key => this.fileName(key), items: this.tasks.value?.items ?? [], projects: this.projects.value, known: this.known.value }, { me: stay.me, today: this.today.value, workspace: stay.workspace.kind })
     })
-    this.asked = derived(() => askedOf(opened.today.value ? { layout: "today" } : this.view.value))
+    this.asked = derived(() => askedOf(opened.today.value ? { layout: "today" } : this.view.value, guests.value))
     let fields: readonly BoardField[] = []
-    this.fields = derived(() => { const now = fieldsOf(opened.today.value ? { layout: "today" } : this.view.value, stay.workspace.kind, this.people); return same(now, fields) ? fields : fields = now })
+    this.fields = derived(() => { const now = fieldsOf(opened.today.value ? { layout: "today" } : this.view.value, stay.workspace.kind, this.people, guests.value); return same(now, fields) ? fields : fields = now })
     let drawn: BoardRows<Item> | undefined
     this.shown = derived(() => this.#projects.value && this.tasks.value && (drawn = boardRows(this.tasks.value.items, this.source.value, this.asked.value, drawn)))
     this.counts = derived(() => {
       const base = ["status", "project", "priority", "assignees"], group = this.asked.value.group
-      return tally(this.tasks.value?.items ?? [], this.source.value, askedOf(this.view.value), { chips: Object.fromEntries(this.chips().map(([id, chip]) => [id, chip.filters])), fields: group && !base.includes(group) ? [...base, group] : base })
+      return tally(this.tasks.value?.items ?? [], this.source.value, askedOf(this.view.value, guests.value), { chips: Object.fromEntries(this.chips().map(([id, chip]) => [id, chip.filters])), fields: group && !base.includes(group) ? [...base, group] : base })
     })
 
     stay.on(showing, ({ item, open }) => {
@@ -172,7 +183,7 @@ export class Board {
   set(change: { readonly [K in keyof BoardView]?: BoardView[K] | undefined }) {
     this.view.value = Object.fromEntries(Object.entries({ ...this.view.peek(), ...change }).filter(([, value]) => value !== undefined)) as BoardView
   }
-  show(layout: Layout) {
+  show(layout: string) {
     this.#cameFromToday = false
     this.opened.today.value = layout === "today"
     if (layout !== "today") this.set({ layout })
@@ -269,6 +280,12 @@ export class Board {
       if (came === "changed") toast(this.surface.ground, { key, text: fill(words.changed, { title }), tone: "warn" })
       return came
     }))
+  }
+  /** A change that a layout of another module asks for. */
+  async does({ key, title }: { readonly key: string; readonly title: string }, what: Act, says: Name, event: unknown): Promise<boolean> {
+    const came = await this.#during([key], this.#send({ key: key as TaskKey, title }, what, event as Event | undefined, () => pair(says)))
+    if (came === "changed") toast(this.surface.ground, { key, text: fill(words.changed, { title }), tone: "warn" })
+    return came === "done"
   }
   async #during(keys: readonly string[], run: Promise<Came>): Promise<Came> {
     for (const key of keys) this.#moving.set(key, run)
