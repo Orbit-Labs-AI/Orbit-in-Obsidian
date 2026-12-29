@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts";
 import { decisions } from "../../contracts/decision.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { tasks } from "../../contracts/task.ts";
@@ -18,10 +19,7 @@ export interface People {
 
 export function people(context: Context): People {
   let identity: IdentityReads | undefined;
-  context.defer(context.items(identityReads, ([item]) => {
-    identity = item?.code;
-    if (item && !item.code) void item.load().then(code => { if (!context.signal.aborted) identity = code; }, () => {});
-  }));
+  watchPoint(context, identityReads, code => { identity = code; });
   const called = (me: Name): People["name"] => (person, stay, agent) => {
     if (!agent && person === stay.me) return me;
     const [zh, en] = authorLabel(nameAuthor({ person, agent }, { me: stay.me, workspace: stay.workspace.kind, device: context.device, identity, nameOf: id => stay.nameOf(id) }));
@@ -37,7 +35,7 @@ export function people(context: Context): People {
     },
     follow(stay, tell) {
       if (typeof stay.on === "function") stay.on(identityChanged, tell);
-      return typeof stay.items === "function" ? stay.items(identityReads, ([item]) => { tell(); if (item && !item.code) void item.load().then(tell, () => {}); }) : () => {};
+      return typeof stay.items === "function" ? watchPoint(stay, identityReads, tell).dispose : () => {};
     },
   };
 }

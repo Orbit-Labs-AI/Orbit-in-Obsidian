@@ -23,6 +23,7 @@ export function forbiddenRead(file: string, method: string, reader: string | und
   if (file === "src/modules/lifecycle/lists.ts" && reader === "readSharedListFile" && method === "vault.read") return false;
   if (file === "src/platform/services/links.ts" && reader === "readFileText"
     && (method === "vault.read" || method === "vault.cachedRead")) return false;
+  if (file === "src/platform/services/link-guard.ts" && reader === "references" && method === "vault.read") return false;
   return vaultMethods.has(method) && !vaultReaders[file]?.includes(method);
 }
 
@@ -38,7 +39,7 @@ const allowed: Record<string, readonly string[]> = {
   shared: ["shared", "contracts:type", "npm:yaml"],
   contracts: ["contracts", "kernel"],
   kernel: ["kernel", "shared"],
-  platform: ["platform", "kernel", "contracts", "shared", "obsidian", "desktop:dynamic"],
+  platform: ["platform", "kernel", "contracts", "shared", "obsidian", "desktop:dynamic", "npm:fflate:static"],
   desktop: ["desktop", "platform", "kernel", "contracts", "shared", "obsidian", "node"],
   ui: ["ui", "kernel", "contracts", "shared", "obsidian", "npm:preact", "npm:@preact/signals"],
   modules: ["self", "kernel", "contracts", "ui", "shared", "platform:type", "npm:docx:dynamic", "npm:docx:type", "npm:docx/math:dynamic", "npm:docx/math:type"],

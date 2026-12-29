@@ -1,7 +1,7 @@
 import { createElement } from "preact";
+import { buildCalendar, MONTHS, type HeatDay, type HeatInstead } from "../../chart-dates.ts";
 import { chartFrame } from "../../chart-frame.ts";
 import {
-  buildCalendar,
   clamp,
   formatValue,
   heatScale,
@@ -16,8 +16,8 @@ import { px } from "../../place.ts";
 import { s } from "../../schema.ts";
 import { inLanguage, type Words } from "../../words.ts";
 
-export type HeatInstead = { readonly value: number; readonly unit: Words };
-export type HeatDay = { readonly date: string; readonly value: number | null; readonly instead?: HeatInstead };
+export type { HeatDay, HeatInstead } from "../../chart-dates.ts";
+
 export type HeatAxis = { readonly id: string; readonly label: Words; readonly short?: Words };
 export type HeatCell = { readonly row: number; readonly col: number; readonly value: number | null };
 export type HeatPicked = { readonly row: number; readonly col: number; readonly key: string; readonly label: Words; readonly value: number | null; readonly instead?: HeatInstead };
@@ -25,10 +25,6 @@ export type HeatSelected = string | { readonly row: number; readonly col: number
 
 const WEEKDAYS: readonly Words[] = [
   ["一", "Mon"], ["二", "Tue"], ["三", "Wed"], ["四", "Thu"], ["五", "Fri"], ["六", "Sat"], ["日", "Sun"],
-];
-const MONTHS: readonly Words[] = [
-  ["1月", "Jan"], ["2月", "Feb"], ["3月", "Mar"], ["4月", "Apr"], ["5月", "May"], ["6月", "Jun"],
-  ["7月", "Jul"], ["8月", "Aug"], ["9月", "Sep"], ["10月", "Oct"], ["11月", "Nov"], ["12月", "Dec"],
 ];
 const WORDS = {
   less: ["少", "Less"],
