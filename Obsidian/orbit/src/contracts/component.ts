@@ -398,6 +398,39 @@ export const getBlock = operation({
   example: { input: { file: "Projects/Delta.md", at: "/k3f9x2ab" } },
 });
 
+export const toText = operation({
+  id: "component.to-text", feature: "component.to-text", does: "reach", agent: "may",
+  name: { zh: "把交互块转成文字", en: "Turn a block into text" },
+  what: { zh: "把笔记里一个交互块此刻显示的内容转成普通 Markdown 放回笔记，撤销一次即可恢复。已归档的笔记不会改动。", en: "Replaces an interactive block in a note with what it shows now as plain Markdown; one undo restores the block. Archived notes are not changed." },
+  input: shape({
+    file,
+    at: place({ zh: "块的位置，照抄 component.check 或 docmodel.get 的结果", en: "Place of the block, as component.check or docmodel.get gave it" }),
+    since: maybe(since),
+  }),
+  output: shape({
+    path: text(1_100, { zh: "笔记路径", en: "Where the note is" }),
+    since,
+    markdown: text(limits.answer, { zh: "写进笔记的普通 Markdown", en: "The plain Markdown written into the note" }),
+    saved: flag({ zh: "是否已存进文件；打开的笔记中尚未保存时为 false", en: "Whether it is saved to the file; false while standing only in an open note" }),
+    back: list(noteEdit, 10, { zh: "恢复这个交互块所需的修改，交给 docmodel.patch；笔记后来又改过则为空", en: "What restores the block, for docmodel.patch; empty if the note was changed since" }),
+  }),
+  says: ({ file: note }, language, nameOf) => {
+    const name = note.startsWith("file:") ? nameOf(note) : note;
+    return language === "zh" ? `把“${name}”里的这个交互块转成普通文字` : `Turn this interactive block in "${name}" into plain text`;
+  },
+  refuses: {
+    "no-note": noNote,
+    archived: { zh: "这篇笔记已归档，不能修改。", en: "This note is archived and cannot be changed." },
+    gone: { zh: "笔记中已没有这个块。", en: "The block is no longer in the note." },
+    "no-block": { zh: "这个位置不是交互块。", en: "There is no interactive block at this place." },
+    wrong: { zh: "这一块有错误，先改好再转成文字。", en: "This block has mistakes; fix them before turning it into text." },
+    empty: { zh: "这一块现在没有可转成文字的内容。", en: "This block has no text to turn into Markdown right now." },
+    changed: { zh: "这篇笔记刚刚改过，什么也没有写。", en: "This note changed meanwhile. Nothing was written." },
+    unsure: { zh: "分不清是哪一块了，什么也没有写。", en: "Several blocks could be the one that was meant. Nothing was written." },
+  },
+  example: { input: { file: "Projects/Delta.md", at: "/k3f9x2ab" } },
+});
+
 const cells = named(text(limits.typed), limits.fields, text(500), { zh: "列名或项目名，以及填的内容", en: "Names of columns or inputs with what goes in" });
 export const tableAt = shape({
   file, since,
@@ -490,7 +523,7 @@ export const componentModule = contract({
   name: { zh: "组件框架", en: "Component framework" },
   what: { zh: "把笔记里的几行文字变成能看、能点、能填的内容。", en: "Turns a few lines in a note into something to look at, press and fill in." },
   needs: [docmodelModule], collections: [blockDrafts],
-  operations: { addRow, checkBlocks, dropDraft, getBlock, keepDraft, listKinds },
+  operations: { addRow, checkBlocks, dropDraft, getBlock, keepDraft, listKinds, toText },
   points: [kinds, acts, nameSources],
   gives: [addRowAct, ownNotes, accessFence, choiceFence, decisionFence, orbitFence],
   skill: {
