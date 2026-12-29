@@ -7,6 +7,7 @@ import { cellByColumn, columnOf } from "../../shared/markdown/table.ts"
 import { areSafeChanges, splitsCharacter } from "../../shared/markdown/text.ts"
 import type { Block, Change, MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 import { dress, hash, isUnit, undress, unitsOf } from "../../shared/markdown/units.ts"
+import { blockId } from "./pin.ts"
 import { asCandidates, candidatesFor, clip, HERE, proveInSource, spotText, unitAt } from "./prove.ts"
 import type { Edit, Guard, Proven, Refused as Refusal, Where } from "./types.ts"
 
@@ -21,6 +22,7 @@ interface Step {
   readonly changes: readonly Change[]
   readonly named: readonly Span[]
   readonly inside: Span | null
+  readonly holds?: (after: MarkdownTree, moves: Edits) => boolean
   readonly cellCheck?: { readonly row: Span; readonly col: string; readonly beforeCells: readonly string[] }
   readonly fresh: readonly { readonly of: Change; readonly alone: MarkdownTree; readonly path: string; readonly ownIds?: ReadonlySet<string> }[]
   back(after: MarkdownTree, moves: Edits, landed: Landed): readonly Edit[]
@@ -56,12 +58,19 @@ function targetOf(tree: MarkdownTree, resolve: (place: Place) => Proven, at: Pla
   return table && !found.at.words && !found.at.core && blocks.length === table.children.length ? spotOf([table]) : found.at
 }
 
+function afterBlock(tree: MarkdownTree, block: Block): number {
+  const { to } = tree.locate(block)
+  if (block.kind !== "row" || !block.header) return to
+  const end = tree.text.indexOf("\n", to + 1)
+  return end < 0 ? tree.text.length : end
+}
+
 function removal(tree: MarkdownTree, spot: Spot, loose: boolean): { change: Change; beside: { block: Block; where: Where } | null } {
   let first = spot.blocks[0], last = lastOf(tree, spot)
   for (;;) {
     const a = tree.locate(first), b = tree.locate(last), all = a.parent?.children ?? tree.roots, previous = all[a.index - 1], next = all[b.index + 1]
     if (next) return { change: { from: a.from, to: tree.locate(next).from, insert: loose && a.from > 0 ? `\n${tree.prefix(first)}` : "" }, beside: previous ? { block: previous, where: "after" } : { block: next, where: "before" } }
-    if (previous) return { change: { from: tree.locate(previous).to, to: b.to, insert: "" }, beside: { block: previous, where: "after" } }
+    if (previous) return { change: { from: afterBlock(tree, previous), to: b.to, insert: "" }, beside: { block: previous, where: "after" } }
     if (!a.parent) return { change: { from: a.from, to: b.to, insert: "" }, beside: null }
     if (isUnit(tree, a.parent)) return { change: { from: tree.locate(a.parent).own.to, to: b.to, insert: "" }, beside: { block: a.parent, where: "end" } }
     first = last = a.parent
@@ -94,8 +103,7 @@ function insertion(tree: MarkdownTree, edit: number, spot: Spot | null, where: W
     return put(to, prefix, listed || first.kind === "list" || (first.kind === "callout" && !inner), first.kind === "list" ? parentPath(tree, first) : pathOf(tree, first))
   }
   const rows = first.kind === "row" && last.kind === "row" && isRows(text), tight = rows || (listed && first.kind === "item" && last.kind === "item"), path = rows ? pathOf(tree, first) : parentPath(tree, first)
-  const under = last.kind === "row" && last.header ? tree.text.indexOf("\n", tree.locate(last).to + 1) : -1
-  if (where !== "before") return put(last.kind !== "row" || !last.header ? tree.locate(last).to : under < 0 ? tree.text.length : under, tree.prefix(last), tight, path)
+  if (where !== "before") return put(afterBlock(tree, last), tree.prefix(last), tight, path)
   /** Properties count only on the first line, so nothing blank stays above the first block. */
   const from = first === tree.roots[0] ? 0 : tree.locate(first).from, prefix = tree.prefix(first), lead = loose ? `\n${prefix}` : ""
   return { change: { from, to: from, insert: `${lead}${dress(text, prefix)}${tight ? "" : `\n${prefix.trimEnd()}`}\n${prefix}` }, start: from + lead.length, path }
@@ -116,7 +124,7 @@ function fillings(tree: MarkdownTree, from: number, to: number): readonly [Spot,
 function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit, index: number, loose: boolean): Step {
   const edit = asked.do === "words" ? { ...asked, find: unix(asked.find), text: unix(asked.text) } : "text" in asked ? { ...asked, text: unix(asked.text) } : asked
   const limit = limitOf(edit.at)
-  if (limit && (edit.do === "replace" || edit.do === "remove")) throw new Refused({ edit: index, why: "cut" })
+  if (limit && (edit.do === "replace" || edit.do === "remove" || edit.do === "pin" || edit.do === "unpin")) throw new Refused({ edit: index, why: "cut" })
   const target = (at: Place, exact: boolean) => (at.includes("/") ? targetOf(tree, resolve, at, index, exact) : null)
   const beside = (after: MarkdownTree, moves: Edits, at: { block: Block; where: Where } | null): { at: Place; where: Where } => {
     if (!at) return { at: HERE as string as Place, where: "end" }
@@ -210,6 +218,11 @@ function step(tree: MarkdownTree, resolve: (place: Place) => Proven, asked: Edit
   }
   const spot = target(edit.at, true)
   if (!spot) throw new Refused({ edit: index, why: "gone" })
+  if (edit.do === "pin" || edit.do === "unpin") {
+    const result = blockId(tree, spot, edit.text, edit.do)
+    if ("why" in result) throw new Refused({ edit: index, why: result.why })
+    return { ...result, inside: null, fresh: [] }
+  }
   if (spot.blocks.length === 1 && spot.blocks[0].kind === "cell") {
     if (edit.do !== "replace") throw new Refused({ edit: index, why: "spills" })
     if (!edit.text.isWellFormed()) throw new Refused({ edit: index, why: "broken" })
@@ -396,6 +409,7 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
   const landed: Landed = change => seats.get(change)!
   if (spills(tree, after, moves, named)) return { refused: [{ edit: 0, why: "spills" }] }
   if (extra.steps) {
+    if (extra.steps.some(step => step.holds && !step.holds(after, moves))) return { refused: [{ edit: 0, why: "no-id-place" }] }
     const isSpilt = ({ inside, changes: own, cellCheck }: Step) => {
       if (!inside) return false
       const now = seatOf(inside, own, sorted, moves)

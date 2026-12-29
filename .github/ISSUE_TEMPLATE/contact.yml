@@ -1,13 +1,13 @@
 name: Private contact · 私密联系
-description: Ask for a private channel without disclosing details. 只请求私密联系渠道，不披露详情。
+description: Request a private channel without disclosing details. 仅请求私密联系渠道，不披露任何详情。
 title: "Request for a private contact"
 labels: [question]
 body:
   - type: markdown
     attributes:
       value: |
-        This is **not private**. Keep the default title and include no details or attachments.
-        这里**不是私密渠道**。请保留默认标题，不要提供任何细节或附件。
+        This issue is **public**. Keep the default title and include no details, names, email addresses, or attachments.
+        此议题为**公开内容**。请保留默认标题，不要填写任何细节、姓名、邮箱或附件。
   - type: checkboxes
     id: contact
     attributes:

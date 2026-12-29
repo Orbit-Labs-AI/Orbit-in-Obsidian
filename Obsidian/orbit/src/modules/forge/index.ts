@@ -4,18 +4,52 @@ import { createTask, tasks, updateTask } from "../../contracts/task.ts";
 import { implement, Refusal } from "../../kernel/index.ts";
 import { clipboard } from "../../contracts/services.ts";
 import { screens, toast } from "../../ui/index.ts";
+import { stateActs } from "./acts/state.ts";
+import { wordsActs } from "./acts/words.ts";
 import { address, allows, bound, itemKey, linked, urlOf } from "./display.ts";
 import { detail, view } from "./view.ts";
 import { empty } from "./client.ts";
 import { doings } from "./once.ts";
+import { makePlan } from "./publish/plan.ts";
+import { listPublishedNotes, recordPublicationWrite } from "./publish/records.ts";
+import { publishNoteReach } from "./publish/send.ts";
+import { openPublishWindow } from "./publish/window.ts";
+import { PullReader } from "./pull.ts";
+import { RepositoryReader } from "./repository.ts";
 import { account, Session } from "./session.ts";
 
 export default implement(forgeModule, ctx => {
   const session = new Session(ctx), observers = new Set<() => void>();
+  const pullReader = new PullReader(ctx, session), repoReader = new RepositoryReader(ctx, session);
+  const afterAct = (repo: string, number?: number) => session.refreshAfterAct(repo, number);
   ctx.hear(changed, () => { for (const refresh of observers) refresh(); });
   return {
     operations: {
       ...doings,
+      ...wordsActs(session.lineOf, afterAct),
+      ...stateActs(session.lineOf, afterAct),
+      checkNote: async (input, eye) => (await makePlan(ctx, session, input, eye, { forAgent: !!eye.by.agent })).plan,
+      publishNote: publishNoteReach(ctx, session, afterAct),
+      recordPublication: recordPublicationWrite,
+      listPublished: (input, eye) => listPublishedNotes(ctx, input, eye),
+      async openPublish(input, eye) {
+        const ui = ctx.use(screens);
+        const open = () => { openPublishWindow(ctx, session, input); };
+        if (!eye.by.agent) { open(); return { shown: "here" }; }
+        toast(ui.here, {
+          key: "forge.open-publish",
+          text: ["Agent 准备好了笔记发布窗口。", "Your agent prepared the GitHub publish window."],
+          action: { label: ["打开发布窗口", "Open publish window"], onPress: open },
+          lasting: true,
+        });
+        return { shown: "offered" };
+      },
+      getPull: (input, eye) => eye.by.person === ctx.me && bound(eye, input.repository)
+        ? pullReader.read(input, eye.signal)
+        : Promise.resolve({ source: "none", checked: 0, partial: false, problem: "denied", head: null, files: [], commits: [], checks: [], threads: [] }),
+      getRepository: (input, eye) => eye.by.person === ctx.me && bound(eye, input.repository)
+        ? repoReader.read(input, eye.signal)
+        : Promise.resolve({ source: "none", checked: 0, partial: false, problem: "denied", branch: null, head: null, checks: "unknown", private: false, writes: false }),
       async openGitHub(input, eye) {
         const ui = ctx.use(screens), open = () => ui.open(github, input);
         if (!eye.by.agent) { await open(); return { shown: "here" }; }
@@ -23,10 +57,15 @@ export default implement(forgeModule, ctx => {
           action: { label: ["打开 GitHub", "Open GitHub"], onPress: open }, lasting: true });
         return { shown: "offered" };
       },
-      async copyLink({ repository: repo, number }, eye) {
+      async copyLink({ repository: repo, number, of }, eye) {
+        if (eye.by.person !== ctx.me || !bound(eye, repo)) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
+        if (of && ("whole" in of || "branch" in of)) {
+          await ctx.use(clipboard).write({ text: urlOf(repo, { kind: "pull", number }, of) });
+          return;
+        }
         const item = session.find(repo, number);
-        if (!item || eye.by.person !== ctx.me || !bound(eye, repo)) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
-        await ctx.use(clipboard).write({ text: urlOf(repo, item) });
+        if (!item) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
+        await ctx.use(clipboard).write({ text: urlOf(repo, item, of) });
       },
       rotate(tx) {
         if (tx.by.person !== ctx.me) throw new Refusal("person-only", "Only the current person can change accounts.");

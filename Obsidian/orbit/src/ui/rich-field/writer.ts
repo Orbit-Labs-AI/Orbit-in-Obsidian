@@ -183,9 +183,7 @@ export abstract class Writer extends Component {
     if (this.#first) {
       writing.base ??= options.base;
       await writing.load(found => this.#join(found));
-      if (retained && writing.mine && writing.kept === "only here") {
-        await writing.flush();
-      }
+      if (writing.kept === "only here") await writing.flush();
       if (retained && writing.mine) {
         this.restore(writing.read(), writing.picks, writing.lapsed);
       }
@@ -273,7 +271,7 @@ export abstract class Writer extends Component {
       { ...options, ...(frame ? { frame } : {}) },
       {
         triggers: this.shared.triggers,
-        sends: this.action === "send",
+        sends: this.action === "send", asksAgents: this.options.asksAgents === true,
         clock: this.clock,
         onUpdate: (typed, update) => this.#mirror(typed, update),
       },

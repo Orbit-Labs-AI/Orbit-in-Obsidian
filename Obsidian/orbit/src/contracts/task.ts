@@ -11,7 +11,9 @@ import {
 import type { By, Eye, FieldOf, Item, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
 import { repeat, storedRepeat } from "./repeat.ts";
 import { act, detailModule, itemKind, items, openNew, unitOf } from "./detail.ts";
-import { waiting as waitingPoint } from "./inbox.ts";
+import { ensureFile, registeredFiles } from "./document.ts";
+import { clipboard } from "./services.ts";
+import { progress as progressPoint, waiting as waitingPoint } from "./inbox.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 
 export type TaskKey = Key<"task">;
@@ -298,11 +300,13 @@ export const updateTask = operation({
   input: shape({
     tasks: which,
     set: maybe(change),
+    attachPaths: maybe(list(text(1_100, { zh: "尚未登记编号的笔记或附件路径；在同一次操作中登记并关联到任务", en: "Paths of notes or attachments to register and link in one act" }), limits.members)),
     descriptionDigest: maybe(text(40, { zh: "task.get-description 返回的 digest；替换超过 4,000 字的说明时必须提供", en: "The digest returned by task.get-description; required when replacing a description longer than 4,000 characters" })),
     status: maybe(one(["backlog", "todo", "in-progress"])),
     reason,
   }),
   output: written,
+  with: [ensureFile],
   writes: [writes(tasks, {
     fields: ["title", "description", "names", "priority", "tags", "prerequisites", "related", "files", "home",
 
@@ -760,6 +764,7 @@ export const taskItem = on.item({
     description: on.field(f.description, { name: taskFields.description, in: "text", write: ({ key, revision, was }, description) => act(updateTask, { tasks: [key], set: { description: String(description ?? "") }, ...(was !== undefined && { descriptionDigest: digest(was) }) }, [revision]) }),
     prerequisites: on.field(f.prerequisites, { name: taskFields.prerequisites, in: "rows" }),
     related: on.field(f.related, { name: taskFields.related, in: "rows" }),
+    files: on.field(f.files, { name: taskFields.files, in: "rows" }),
     editing: on.field(f.editing, { name: taskFields.editing, in: "advanced", for: "team", empty: { zh: "整个团队", en: "The whole team" }, write: ({ key, revision }, editing) => act(setPermission, { tasks: [key], editing: editing ?? "team" }, [revision]) }),
     editors: on.field(f.editors, { name: taskFields.editors, in: "advanced", for: "team", write: ({ key }, { add, remove }) => act(setPermission, { tasks: [key], ...(add && { add }), ...(remove && { remove }) }, []) }),
   },
@@ -800,6 +805,15 @@ export const taskItem = on.item({
       name: taskFields.related, place: "folded", order: 220, as: "rows", says: { one: { zh: "1 项相关", en: "1 related" }, many: { zh: "{n} 项相关", en: "{n} related" } },
       add: { name: { zh: "添加相关任务", en: "Add a related task" }, chosen: ({ key }, all) => act(updateTask, { tasks: [key], set: { related: { add: all.map(one => one.key) } } }, []) },
     }),
+    files: on.part<"file">({
+      name: taskFields.files, place: "folded", order: 230, as: "rows",
+      says: { one: { zh: "1 篇笔记", en: "1 note" }, many: { zh: "{n} 篇笔记", en: "{n} notes" } },
+      add: {
+        name: { zh: "关联笔记", en: "Link notes" },
+        notes: ({ key, revision }, paths) => act(updateTask, { tasks: [key], attachPaths: paths }, [revision]),
+      },
+      move: ({ key, revision }, _moved, { order }) => act(updateTask, { tasks: [key], set: { files: { order: order as readonly FileKey[] } } }, [revision]),
+    }),
   },
   creates: {
     by: createTask, name: { zh: "新任务", en: "New task" }, needs: ["title"], missing: { zh: "写好标题就能新建。", en: "It can be created once it has a title." },
@@ -822,7 +836,7 @@ export const oldTaskWriter = oldWriter(tasks, "task.legacy-records");
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
-  needs: [detailModule], collections: [tasks], reads: [projects], settings: [defaultDue],
+  needs: [detailModule], uses: [clipboard], collections: [tasks], reads: [projects, registeredFiles], settings: [defaultDue],
   operations: {
     archiveTask, assignTask, cancelTask, reconcileNote, checkboxes, createTask, deleteTask, deletedPlaces, editDescription, finishTask, getTask, getDescription,
     importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,
@@ -846,6 +860,7 @@ export const taskModule = contract({
     give(managedNotes, { id: "task.notes", feature: "task.minimal-rewrite", data: {} }),
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
     give(noteRegions, { id: "task.readable", feature: "task.readable-copy", data: { use: "task.write-page" } }),
+    give(progressPoint, { id: "task.progress", feature: "inbox.progress", data: {} }),
     give(reference, { id: "task.reference", feature: "task.follows-page", data: {} }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),
   ],

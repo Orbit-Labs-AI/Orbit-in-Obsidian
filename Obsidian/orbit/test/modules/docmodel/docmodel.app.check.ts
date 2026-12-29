@@ -13,7 +13,7 @@ const MIXED = "\uFEFF# Mixed\r\n\r\nWritten on Windows.\r\n\r\nA line of a Mac.\
 const KEPT = "# Kept\n\n<keeper>\n3 boats\nseen: never\n</keeper>\n\nMine.\n\nThe last line.\n", kept = Object.fromEntries(["Open", "Closed", "Both", "Pair", "Between", "Stopped", "Left", "Cut", "Own"].map(name => [`Kept ${name}.md`, KEPT]));
 const DIARY = "# Diary\n\nThe doctor comes on Friday.\n";
 const long = KEPT + Array.from({ length: 300 }, (_, i) => `\nParagraph ${i} of a long note.\n`).join("");
-const session = await openOrbitApp({ name: "docmodel", deadlineMs: 170_000, seedFiles: { ...kept, "Private/Diary.md": DIARY, "Kept Long.md": long, "Code.md": "```js\nx\n```\n", "Delta.md": DELTA, "Formats.md": "First\n\nLast\n", "Mixed.md": MIXED, "Mixed open.md": MIXED, "Closed.md": DELTA, "Twice.md": DELTA, "Disk.md": DELTA, "Answer.md": DELTA, "Last.md": "# Last\n\nNo line break behind me", "Other.md": "# Other\n", "Formula.md": "$x$\n" } });
+const session = await openOrbitApp({ name: "docmodel", deadlineMs: 170_000, seedFiles: { ...kept, "Passage.md": "The river\nruns east.\n\nOther.\n", "Examples.md": "~~~orbit-example\nfirst\n~~~\n\n~~~orbit-example\nfail\n~~~\n\n~~~orbit-example\nlast\n~~~\n", "Private/Diary.md": DIARY, "Kept Long.md": long, "Code.md": "```js\nx\n```\n", "Delta.md": DELTA, "Formats.md": "First\n\nLast\n", "Mixed.md": MIXED, "Mixed open.md": MIXED, "Closed.md": DELTA, "Twice.md": DELTA, "Disk.md": DELTA, "Answer.md": DELTA, "Last.md": "# Last\n\nNo line break behind me", "Other.md": "# Other\n", "Formula.md": "$x$\n" } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario + "-"));
 const file = (name: string) => readFile(join(session.vault, name), "utf8"), rest = (ms = 700) => new Promise(done => setTimeout(done, ms));
 
@@ -296,6 +296,34 @@ async function atTheFile<T>(path: string, begin: () => Promise<T>, meanwhile: ()
 const settled = (path: string, writes: number) => hand.until(`${writes} writes into ${path} are known to be saved`, (path: string, writes: number) => { const states = (window as any).keeper.receipts(path); return states.length === writes && states.every((state: string) => state === "saved"); }, path, writes);
 const FIRST = { file: "Kept Closed.md", now: "a new boat", key: "first" };
 const door: typeof steps = [
+  ["document core: a partial line quotes the block, typing tells of one block, and naming it is reversible", async () => {
+    const fileName = "Passage.md";
+    await open(fileName);
+    await put(fileName, "east");
+    await hand.type("ward");
+    await hand.until("only the changed paragraph", () => (window as any).lastBlocks?.length === 1 && (window as any).lastBlocks[0].is === "changed");
+    const { out, says } = await call("docmodel.excerpt", { file: fileName, line: 1 });
+    assert.ok(out, says);
+    assert.equal(out.passage.markdown, "The river\nruns eastward.");
+    const { at, since } = await read(fileName, "eastward");
+    const named = await patch(fileName, since, [{ do: "pin", at, text: "orbit-river" }]);
+    await saved(fileName, "The river\nruns eastward. ^orbit-river\n\nOther.\n");
+    await hand.picture("named");
+    await patch(fileName, named.version, named.back);
+    await saved(fileName, "The river\nruns eastward.\n\nOther.\n");
+  }],
+  ["document core: one broken renderer is recorded and its two neighbours still draw", async () => {
+    await hand.run(async () => {
+      const { workspace, vault } = (window as any).app;
+      await workspace.getLeaf(false).openFile(vault.getFileByPath("Examples.md"), { state: { mode: "preview" } });
+    });
+    await hand.until("both examples and the reported failure", () => {
+      const app = (window as any).app, text = app.workspace.activeLeaf.view.contentEl.innerText;
+      return text.includes("Drawn: first") && text.includes("Drawn: last")
+        && app.plugins.plugins.orbit.running.orbit.problems.some((item: any) => item.where === "keeper.example" && item.error.message === "Broken example");
+    });
+    await hand.picture("isolated");
+  }],
   ["a module writes into an open note while a person types beside it: every letter stands, one undo takes back the module's step, and upkeep is no step", async () => {
     const file = "Kept Open.md";
     await open(file);

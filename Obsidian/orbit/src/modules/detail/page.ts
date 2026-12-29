@@ -1,4 +1,4 @@
-import { act, cameOf, noRoom, sends, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
+import { act, cameOf, noRoom, sends, severalWords, sift, type Act, type Choice, type ItemCode, type ItemData, type ItemNow, type Line, type PartCode, type PartData, type Row, type Seen, type Send, type Step, type Text } from "../../contracts/detail.ts";
 import { digest, Refusal, resolveConflict, undo, type ActId, type Collection, type Gesture, type Key, type ModuleState, type Name, type Open, type Revision, type Stamp, type Stay, type Type } from "../../kernel/index.ts";
 import { rankAfter, rankIn } from "../../shared/rank.ts";
 import { state, type State } from "../../ui/index.ts";
@@ -14,7 +14,7 @@ export interface Ports {
   wait(ms: number, run: () => void): () => void;
   random?(): string;
 }
-export interface Part { readonly name: string; readonly data: PartData; readonly code: PartCode | undefined }
+export interface Part { readonly name: string; readonly module?: string; readonly data: PartData; readonly code: PartCode | undefined; readonly load?: () => Promise<PartCode> }
 export interface Trouble { readonly says: Name; readonly wanted?: { readonly value: unknown } }
 type Undoing = (event: unknown) => Promise<unknown>;
 export interface Writing { readonly field?: unknown; settle(): Promise<unknown>; text?: () => string }
@@ -161,13 +161,28 @@ export class Page {
 
   typeOf(field: string): Type<any> | undefined { return this.#home?.of.fields[field]; }
 
+  #asked(name: string, now: Extract<ItemNow, { readonly fate: "here" }>, item: Seen): Act | undefined {
+    const part = this.parts.find(one => one.name === name)?.data, write = this.data.fields[name]?.write as ((item: Seen, change: unknown) => Act) | undefined;
+    const add = part?.add as { typed?(item: Seen, words: string, rank: string): Act; chosen?(item: Seen, all: readonly Seen[], rank: string): Act; notes?(item: Seen, paths: readonly string[]): Act } | undefined;
+    return write ? write(item, this.data.fields[name]!.type.merges === "each" ? {} : now.values[name] ?? null) : add?.typed?.(item, "x", "a") ?? add?.chosen?.(item, [item], "a") ?? add?.notes?.(item, ["x.md"]);
+  }
+
   may(name: string): boolean {
     const now = this.now.peek(), item = this.item;
     if (now?.fate !== "here" || !item || now.mayNot.includes(name)) return false;
-    const part = this.parts.find(one => one.name === name)?.data, write = this.data.fields[name]?.write as ((item: Seen, change: unknown) => Act) | undefined;
-    const add = part?.add as { typed?(item: Seen, words: string, rank: string): Act; chosen?(item: Seen, all: readonly Seen[], rank: string): Act } | undefined;
-    const asked = write ? write(item, this.data.fields[name]!.type.merges === "each" ? {} : now.values[name] ?? null) : add?.typed?.(item, "x", "a") ?? add?.chosen?.(item, [item], "a");
+    const asked = this.#asked(name, now, item);
     return asked !== undefined && this.stay.may(asked.by).yes;
+  }
+
+  whyNot(name: string): Name | undefined {
+    const now = this.now.peek(), item = this.item;
+    if (now?.fate !== "here" || !item) return undefined;
+    if (now.whyNot?.[name]) return now.whyNot[name];
+    if (now.mayNot.includes(name)) return undefined;
+    const asked = this.#asked(name, now, item);
+    if (!asked) return undefined;
+    const allowed = this.stay.may(asked.by);
+    return !allowed.yes ? allowed.says : undefined;
   }
   choices(name: string): readonly Choice[] { return this.code.choices(name, this.key, this.stay); }
 
@@ -243,13 +258,40 @@ export class Page {
     return done;
   }
 
-  async add(part: string, given: { readonly words: string; readonly key?: string } | { readonly all: readonly Seen[] }, event?: unknown): Promise<boolean> {
-    const add = this.parts.find(one => one.name === part)!.data.add as unknown as { typed(item: Seen, words: string, rank: string): Act; chosen(item: Seen, all: readonly Seen[], rank: string): Act }, item = this.item;
+  async add(part: string, given: { readonly words: string; readonly key?: string } | { readonly all: readonly Seen[] } | { readonly paths: readonly string[] }, event?: unknown): Promise<boolean> {
+    const add = this.parts.find(one => one.name === part)!.data.add as unknown as { typed(item: Seen, words: string, rank: string): Act; chosen(item: Seen, all: readonly Seen[], rank: string): Act; notes(item: Seen, paths: readonly string[]): Act }, item = this.item;
     if (!item) return false;
-    let actKey = "words" in given ? given.key : undefined;
-    if ("words" in given && !actKey) actKey = await draftActKey(this.#ports.stay, this.key, `add:${part}`, given.words, this.#ports.random);
+    if ("paths" in given) {
+      if (!given.paths.length) return true;
+      return this.#try(part, add.notes(item, given.paths), this.#own(part), event);
+    }
     const rows = (this.rows[part]?.peek() ?? []).map(row => ({ key: row.key, rank: row.rank ?? "" })), rank = rankAfter(rows, `${item.revision.length}${item.key}${rows.length}`);
-    return this.#try(part, "all" in given ? add.chosen(item, given.all, rank) : add.typed(item, given.words, rank), this.#own(part), event, undefined, actKey);
+    if ("all" in given) {
+      if (!given.all.length) return true;
+      if (given.all.length === 1) return this.#try(part, add.chosen(item, given.all, rank), this.#own(part), event);
+      const { goes, left } = await sift(this.#ports.stay, given.all, one => add.chosen(item, [one], rank));
+      const detail = (sep: string, lang: "zh" | "en") => left.map(({ one, why }) => lang === "zh" ? `${one.title}（${why.zh}）` : `${one.title} (${why.en})`).join(sep);
+      if (!goes.length) {
+        const says: Name = {
+          zh: `${severalWords.none.zh.replace("{left}", String(left.length))}：${detail("；", "zh")}`,
+          en: `${severalWords.none.en.replace("{left}", String(left.length))}: ${detail("; ", "en")}`,
+        };
+        this.#fail(part, new Refusal("refused", says));
+        return false;
+      }
+      const ok = await this.#try(part, add.chosen(item, goes, rank), this.#own(part), event);
+      if (ok && left.length) {
+        const says: Name = {
+          zh: `${severalWords.some.zh.replace("{done}", String(goes.length)).replace("{left}", String(left.length))}：${detail("；", "zh")}`,
+          en: `${severalWords.some.en.replace("{done}", String(goes.length)).replace("{left}", String(left.length))}: ${detail("; ", "en")}`,
+        };
+        this.troubles.value = new Map(this.troubles.peek()).set(part, { says });
+      }
+      return ok;
+    }
+    let actKey = given.key;
+    if (!actKey) actKey = await draftActKey(this.#ports.stay, this.key, `add:${part}`, given.words, this.#ports.random);
+    return this.#try(part, add.typed(item, given.words, rank), this.#own(part), event, undefined, actKey);
   }
   remove(part: string, row: Row, event?: unknown): Promise<boolean> { return this.#try(part, row.remove!.act, this.#own(part), event); }
   #own(part: string): readonly string[] { return this.data.fields[part] ? [part] : []; }

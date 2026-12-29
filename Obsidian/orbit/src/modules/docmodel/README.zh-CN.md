@@ -9,11 +9,14 @@
 声明在 `Obsidian/orbit/src/contracts/docmodel.ts`：
 
 - `getOutline`（`docmodel.get-outline`）：列出笔记的标题和各章节的长短。
+- `getExcerpt`（`docmodel.excerpt`）：传入 `file`、`line`，可选填 `endLine`（行号从零开始，含结束行）和 `budget`（默认 4000）。如果选中的是块之间的空行，`passage` 为 null。即使 `cut` 为真，起止偏移量也覆盖编辑器中的完整块。摘录会隐藏 Orbit 标记，闭合代码围栏和公式，不提供写入位置。
 - `getBlocks`（`docmodel.get`）：返回块及其位置，分页时始终取自同一版本。尚未保存的文字也算在内。若有 `cut`，可用 `words` 修改已读的文字，或调大 `budget` 单独重读该块。要替换或删除整个章节，先按大纲中的位置读取，再把返回的 `section` 作为 `at` 传入。只读大纲或长章节中的一页都不够。
-- `patchNote`（`docmodel.patch`）：`replace`、`remove`、`words`、`insert` 和 `move`，要么全部写入，要么都不写，撤销一次即可全部撤回。返回新的版本和撤回这次修改所需的 edits。
+- `patchNote`（`docmodel.patch`）：`pin`、`unpin`、`replace`、`remove`、`words`、`insert` 和 `move`，要么全部写入，要么都不写，撤销一次即可全部撤回。返回新的版本和撤回这次修改所需的 edits。撤销表格的第一条数据后，表头和对齐分隔行保持原样。
 - `growingAnswers`（`docmodel.growing`）：回答生成时显示在所属的块旁边，完成后一次写入正文，使用 `push`、`finish` 和 `drop`。
+- 使用 `pin` 时，`at` 传完整块的位置，`text` 传指定的 ID，不带 `^`。ID 由 1–128 个英文字母、数字或连字符组成。Orbit 会确认 ID 只指向这个块，拒绝重复的 ID，也不会覆盖已有的其他 ID。`unpin` 只移除完全匹配的标记。两种操作均遵循常规写入权限和撤销规则。
 - `managedNotes`（`docmodel.managed`）：供自行计算写入内容的模块使用。模块提供一个函数，由此得到只属于它的笔记接口：`read` 给出笔记此刻的文字，`write` 接受以其中的位置表示的修改，`create` 在没有同名笔记时新建整篇笔记。这样的模块要声明 `needs: [docmodelModule]`。
 - 重启后要精确撤销，请保存模块写入结果中的 `rawBack`，在撤销时原样传给 `write`。仍须用 `make` 指定经授权的文字修改。`from` 和 `to` 按原写入结果的规范化正文计算，`insert` 保留删除前的换行符。内容不符、范围无效或输入超限时以 `changed` 拒绝。没有实际修改或 JSON 超过 `rawBackLimit`（1,000,000 个 UTF-16 代码单元）时，结果不含 `rawBack`。崩溃后只要笔记仍和写入结果一致，用相同的工作键重试就能取回它。即使笔记变空，文件服务也会保留字节顺序标记。
+- `blocksChanged`（`docmodel.blocks-changed`）：一轮输入停下后发出一次信号。`changes` 列出新增、删除、修改或移动的块在改动前后的范围和序号。`moved` 也会标明同时发生的移动。信号不含笔记正文，不授予读写权限。仅偏移量改变不算移动。
 - `noteMoments`（`docmodel.moments`）：立即给出笔记此刻的状态，供比较使用。读过笔记的一方不用等待，就能知道它是否仍与读到时一致。
 - `noteRegions`（`docmodel.region`）：模块在这里声明由自己写入的笔记区域，其他调用者会得知应改用哪个操作。
 - `intents`（`docmodel.intents`）：只保存在这台设备上，记录最近 300 次带 key 的写入。回答会被他人看到的运行始终看不到这些记录。同一智能体在私密回答和共享回答中使用相同的 key，仍算作两项工作，写入和草稿都是如此。
@@ -22,6 +25,7 @@
 
 ## 行为
 
+- Markdown 代码块在初始化或显示时发生的错误，记录在对应的贡献项下，不影响整篇笔记，其他块仍可显示。
 - 显示 GitHub 评论、网页等外部文字时，请调用 `editor.fields.show` 并设置 `external: true`。它只使用共享的 Markdown 解析器，不访问仓库，不调用 Obsidian 的渲染器或其他插件。仅 HTTPS 链接可打开。图片显示为链接，复选框不可操作，HTML、公式和不支持的语法保留为文字。特别长的输入按原文显示，不截断。
 - 修复可以闭合块、去掉重复 ID 或补齐表格。撤销时，只有修复后的版本仍是当前版本、恢复后的整篇笔记和修复前完全一致，才允许恢复原有的错误语法。仍会核对权限和受保护区域。
 - 笔记中有合并冲突时，除非能减少至少一处冲突，Orbit 都会以 `in-conflict` 拒绝写入。智能体修改、勾选任务、整理属性和写入回答均受此限制。仍可在 Obsidian 中手动输入。代码围栏内的示例和引用文字中的标记不算冲突。导入旧任务记录时仍保留两边的版本。

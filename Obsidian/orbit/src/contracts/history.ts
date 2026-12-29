@@ -1,7 +1,10 @@
 import {
-  collection, command, contract, either, flag, list, maybe, moment, one, operation, orNull, point, service, shape, text, view, way, whole, writes,
+  collection, command, contract, either, files, flag, give, list, maybe, moment, one, operation, orNull, point, service, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Moment, Of, Press, Words } from "../kernel/index.ts";
+import { versionHistory } from "./anchor.ts";
+import { docmodelModule, managedNotes } from "./docmodel.ts";
+import { registeredFiles } from "./document.ts";
 
 export const sources = {
   git: { zh: "Git", en: "Git" },
@@ -82,7 +85,10 @@ export interface NoteSource {
   authors?(lines: ReadonlyMap<string, readonly number[]>, signal: AbortSignal): Promise<ReadonlyMap<string, readonly LineAuthor[]>>;
 }
 /** The sources of this device for whoever asks: an agent isn’t given what the guard keeps for the person. */
-export interface NoteVersions { readonly sources: readonly NoteSource[] }
+export interface NoteVersions {
+  readonly sources: readonly NoteSource[];
+  onArrival?(tell: () => void): () => void;
+}
 export const noteVersions = service<NoteVersions>("host.note-versions", {
   zh: "当前无法读取笔记的历史版本。", en: "Earlier versions of notes can’t be read here.",
 }, ["history"]);
@@ -155,7 +161,7 @@ export const getAuthors = operation({
 
 const span = shape({ from: whole(0, TEXT), to: whole(0, TEXT) });
 export const restoreVersion = operation({
-  id: "history.restore", feature: "history.restore", does: "reach", agent: "asks", inNotes: true, uses: [noteVersions],
+  id: "history.restore", feature: "history.restore", does: "reach", agent: "asks", inNotes: true, uses: [files, noteVersions],
   name: { zh: "恢复历史版本", en: "Bring back an earlier version" },
   what: { zh: "用旧版本替换整篇笔记或其中一段。现在的内容会先保留 30 天，打开的笔记可以直接撤销。确认之后笔记又有修改时不写入。", en: "Puts an earlier version in place of the note or of one passage. What stands there now is kept for 30 days first, and an open note can undo it. Nothing is written if the note changed after it was shown." },
   input: shape({
@@ -217,13 +223,17 @@ export const historyView = view({
 export const historyModule = contract({
   id: "history", name: { zh: "历史", en: "History" },
   what: { zh: "看清一篇笔记怎样变成现在的样子，并取回旧的内容。", en: "Shows how a note came to be what it is and brings back what it was." },
+  needs: [docmodelModule],
+  reads: [registeredFiles],
   collections: [looks],
   operations: { getAuthors, getVersion, getVersions, keepLook, listVersions, openHistory, restoreVersion },
   points: [versionMarks],
   gives: [
     way("menu", openHistory, { id: "history.menu", at: "file", group: "open", icon: "history" }),
     historyView,
+    give(managedNotes, { id: "history.notes", feature: "history.restore", data: {} }),
     command(openHistory, { icon: "history", needs: "note", replaces: ["personal/orbit-personal/command/show-history"] }),
+    give(versionHistory, { id: "history.versions", feature: "history.note-timeline", data: {} }),
   ],
   skill: {
     zh: "想知道笔记以前怎么写、谁改过时，先用 history.list-versions，再用 history.get-version 读需要的版本。只有使用者要求恢复时才调用 history.restore，since 填 docmodel.get 刚给出的 version。",
