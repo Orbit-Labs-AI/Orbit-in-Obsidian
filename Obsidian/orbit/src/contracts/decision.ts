@@ -167,8 +167,8 @@ export const updateDecision = operation({
   id: "decision.update", feature: "decision.edit", does: "write", agent: "may",
   name: { zh: "修改决策", en: "Change a decision" },
   what: {
-    zh: "修改问题、选项、优缺点、背景、理由、日期和关联；列表写加入和移除。作出决定后，只有本人能更正问题或选项。Agent 要请本人重新打开后才能修改。",
-    en: "Changes question, options, points, background, reason, days and relations; of lists what is added and removed. Only the person can correct a question or its options after deciding. An agent must ask the person to reopen it before editing.",
+    zh: "修改问题、选项、优缺点、背景、理由、日期和关联；列表写加入和移除。投票进行中，发起人可以改截止时间，Agent 只补充优缺点、背景、优先级和关联。作出决定后，独自使用时本人还能更正问题或选项；在团队里，要先由发起人重新打开。Agent 要请本人重新打开后才能修改。",
+    en: "Changes question, options, points, background, reason, days and relations; of lists what is added and removed. While people vote, the owner can move the deadline, and an agent only adds points, background, priority and relations. After deciding, somebody who works alone can still correct the question or its options; in a team its owner has to reopen it first. An agent must ask the person to reopen it before editing.",
   },
   input: shape({
     decision: it,
