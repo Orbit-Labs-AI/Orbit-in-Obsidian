@@ -91,9 +91,9 @@
     grid-area: title;
     align-self: center;
     outline: none;
-    font-size: var(--orbit-part);
+    font-size: var(--orbit-title);
     font-weight: 600;
-    line-height: 1.4;
+    line-height: 1.3;
     overflow-wrap: anywhere;
   }
 

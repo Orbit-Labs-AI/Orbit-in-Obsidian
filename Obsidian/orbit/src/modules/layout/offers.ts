@@ -6,7 +6,7 @@ import {
 import type { Screen, Stay } from "../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Button, Chip, confirm, Disclosure, EmptyState, FootLine,
-  h, mount, PropertyList, state, toast, type Child, type Property, type State, type Words,
+  h, mount, PropertyList, state, toast, type Child, type Fold, type Property, type Words,
 } from "../../ui/index.ts";
 
 const w = {
@@ -47,12 +47,6 @@ export function drawLayoutOffers(deviceId: string) {
     const deviceRows = state<readonly DeviceLayoutRec[]>([]);
     const teamRows = state<readonly TeamTemplateRec[]>([]);
     const tabRows = state<readonly TabHandoffRec[]>([]);
-    const openStates = new Map<string, State<boolean>>();
-    const openFor = (key: string) => {
-      let flag = openStates.get(key);
-      if (!flag) openStates.set(key, flag = state(true));
-      return flag;
-    };
     const stopDevice = stay.live(deviceState, {}, rows => { deviceRows.value = rows; });
     const stopTeam = stay.live(teamTemplate, {}, rows => { teamRows.value = rows; });
     const stopTabs = stay.live(tabHandoff, {}, rows => { tabRows.value = rows; });
@@ -67,7 +61,7 @@ export function drawLayoutOffers(deviceId: string) {
         row.person === stay.me && row.device !== deviceId && row.paths.length > 0 && (!lastApplied || (row.savedAt ?? "") > lastApplied),
       );
       const canDelete = isTeam && stay.may(deleteTeamLayout, { id: "check", expectedDigest: "check" }).yes;
-      const blocks: Child[] = [];
+      const blocks: Child[] = [], folds: Fold[] = [];
 
       if (dev?.priorSidebars) {
         blocks.push(h(AlertBar, {
@@ -120,9 +114,9 @@ export function drawLayoutOffers(deviceId: string) {
               }),
             })] : []),
           ];
-          blocks.push(h(Disclosure, { key: `offer-${offer.id}`, title, summary: [`${offer.startupViews.length} 启动项`, `${offer.startupViews.length} startup`], open: openFor(`offer-${offer.id}`) },
+          folds.push({ id: `offer-${offer.id}`, waits: true, says: title, draw: () => [
             h(PropertyList, { key: "props", label: w.previewTitle, properties: props }),
-            h(ActionRow, { key: "acts", label: title }, ...actions)));
+            h(ActionRow, { key: "acts", label: title }, ...actions)] });
         }
       }
 
@@ -132,12 +126,13 @@ export function drawLayoutOffers(deviceId: string) {
           const res = await stay.call(openDeviceTabs, { snapshotKey: tab.key, mode }, { press: screen.pressed(from.event) });
           toast(from.ground, { key: `${mode}-${tab.key}`, text: res.out.skippedMissing > 0 ? w.tabsMissing : w.tabsOpenDone });
         };
-        blocks.push(h(Disclosure, { key: `tabs-${tab.key}`, title: label, summary: w.tabsSection, open: openFor(`tabs-${tab.key}`) },
+        folds.push({ id: `tabs-${tab.key}`, waits: true, says: label, draw: () => [
           h(PropertyList, { key: "list", label, properties: tab.paths.slice(0, 8).map((p, i): Property => ({ id: `p-${i}`, name: [`标签 ${i + 1}`, `Tab ${i + 1}`], draw: [p, p] as Words })) }),
           h(ActionRow, { key: "acts", label },
             h(Button, { key: "append", tone: "main", label: w.tabsOpenAppend, onPress: openTabs("append") }),
-            h(Button, { key: "replace", tone: "quiet", label: w.tabsOpenReplace, onPress: openTabs("replace") }))));
+            h(Button, { key: "replace", tone: "quiet", label: w.tabsOpenReplace, onPress: openTabs("replace") }))] });
       }
+      if (folds.length) blocks.push(h(Disclosure, { key: "folds", label: w.previewTitle, place: "layout.offers", folds }));
 
       if (!blocks.length) blocks.push(h(EmptyState, { key: "empty", icon: "layout-panel-left", density: "inline", reason: isTeam ? w.emptyTeam : w.emptySolo }));
       blocks.push(h(FootLine, { key: "foot" }, h(Chip, { icon: "layout-panel-left", label: isTeam ? w.footTeam : w.footSolo })));
