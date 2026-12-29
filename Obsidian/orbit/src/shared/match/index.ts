@@ -44,7 +44,6 @@ interface IndexedRecord<T> {
 }
 
 interface NarrowCache {
-  readonly version: number;
   readonly queryNorm: string;
   readonly candidateSlots: number[];
   readonly editBudget: number;
@@ -66,49 +65,33 @@ const buildInitPairScratch = new Uint32Array(4);
 function buildRecord<T>(entry: MatchEntry<T>, order: number): IndexedRecord<T> {
   buildSylScratch.fill(0);
   buildInitPairScratch.fill(0);
-  const nameFold = foldText(entry.name);
-  const nameMasks = computeTextMasks(nameFold, entry.name, buildSylScratch, buildInitPairScratch);
+  let charMask = 0, directAsciiMask = 0, hanMaskLo = 0, hanMaskHi = 0, flags = 0;
+  let nameWordInitMask = 0, altWordInitMask = 0;
 
-  let charMask = nameMasks.charMask;
-  let directAsciiMask = nameMasks.directAsciiMask;
-  let hanMaskLo = nameMasks.hanMaskLo;
-  let hanMaskHi = nameMasks.hanMaskHi;
-  let flags = 0;
-  if (nameMasks.hasHan) flags |= FLAG_HAS_HAN | FLAG_NAME_HAN;
-  if (nameMasks.directAsciiMask !== 0) flags |= FLAG_NAME_ASCII;
-  flags |= nameMasks.isoIuvMask << FLAG_ISO_IUV_SHIFT;
-
-  let altFold = "";
-  let altWordInitMask = 0;
-  if (entry.altName) {
-    altFold = foldText(entry.altName);
-    const m = computeTextMasks(altFold, entry.altName, buildSylScratch, buildInitPairScratch);
-    altWordInitMask = m.wordInitMask;
-    if (m.hasHan) flags |= FLAG_HAS_HAN | FLAG_ALT_HAN;
-    if (m.directAsciiMask !== 0) flags |= FLAG_ALT_ASCII;
-    flags |= m.isoIuvMask << FLAG_ISO_IUV_SHIFT;
-    charMask |= m.charMask;
-    directAsciiMask |= m.directAsciiMask;
-    hanMaskLo |= m.hanMaskLo;
-    hanMaskHi |= m.hanMaskHi;
+  function addField(raw: string, han = 0, ascii = 0): string {
+    const folded = foldText(raw);
+    const masks = computeTextMasks(folded, raw, buildSylScratch, buildInitPairScratch);
+    charMask |= masks.charMask;
+    directAsciiMask |= masks.directAsciiMask;
+    hanMaskLo |= masks.hanMaskLo;
+    hanMaskHi |= masks.hanMaskHi;
+    if (masks.hasHan) flags |= FLAG_HAS_HAN | han;
+    if (masks.directAsciiMask) flags |= ascii;
+    flags |= masks.isoIuvMask << FLAG_ISO_IUV_SHIFT;
+    if (han === FLAG_NAME_HAN) nameWordInitMask = masks.wordInitMask;
+    if (han === FLAG_ALT_HAN) altWordInitMask = masks.wordInitMask;
+    return folded;
   }
 
   function foldAliases(names?: readonly string[]): string[] | null {
     if (!names?.length) return null;
     const folded: string[] = [];
-    for (const name of names) {
-      const text = foldText(name);
-      const m = computeTextMasks(text, name, buildSylScratch, buildInitPairScratch);
-      folded.push(text);
-      charMask |= m.charMask;
-      directAsciiMask |= m.directAsciiMask;
-      hanMaskLo |= m.hanMaskLo;
-      hanMaskHi |= m.hanMaskHi;
-      if (m.hasHan) flags |= FLAG_HAS_HAN;
-      flags |= m.isoIuvMask << FLAG_ISO_IUV_SHIFT;
-    }
+    for (const name of names) folded.push(addField(name));
     return folded;
   }
+
+  const nameFold = addField(entry.name, FLAG_NAME_HAN, FLAG_NAME_ASCII);
+  const altFold = entry.altName ? addField(entry.altName, FLAG_ALT_HAN, FLAG_ALT_ASCII) : "";
 
   const oldFolds = foldAliases(entry.oldNames);
   const sympFolds = foldAliases(entry.symptoms);
@@ -127,7 +110,7 @@ function buildRecord<T>(entry: MatchEntry<T>, order: number): IndexedRecord<T> {
     sympFolds,
     charMask,
     directAsciiMask,
-    nameWordInitMask: nameMasks.wordInitMask,
+    nameWordInitMask,
     altWordInitMask,
     hanMaskLo,
     hanMaskHi,
@@ -135,6 +118,32 @@ function buildRecord<T>(entry: MatchEntry<T>, order: number): IndexedRecord<T> {
     initPairBloom,
     flags,
   };
+}
+
+function rawField<T>(entry: MatchEntry<T>, field: MatchField, index: number): string {
+  if (field === "oldName") return entry.oldNames![index]!;
+  if (field === "symptom") return entry.symptoms![index]!;
+  return entry[field]!;
+}
+
+function scoreIndexed<T>(rec: IndexedRecord<T>, plan: QueryPlan, field: MatchField, index: number, raw: string, detailed: boolean) {
+  const { flags } = rec;
+  let folded: string, han = FLAG_HAS_HAN, ascii = true, initials = 0;
+  if (field === "name") {
+    folded = rec.nameFold;
+    han = FLAG_NAME_HAN;
+    ascii = !!(flags & FLAG_NAME_ASCII);
+    initials = rec.nameWordInitMask;
+  } else if (field === "altName") {
+    folded = rec.altFold;
+    han = FLAG_ALT_HAN;
+    ascii = !!(flags & FLAG_ALT_ASCII);
+    initials = rec.altWordInitMask;
+  } else {
+    folded = (field === "oldName" ? rec.oldFolds : rec.sympFolds)![index]!;
+  }
+  return scoreField(folded, raw, field, !!(flags & han), ascii, (flags >>> FLAG_ISO_IUV_SHIFT) & 7,
+    initials, rec.sylBloom, rec.initPairBloom, plan, detailed);
 }
 
 function evaluateRecordFast<T>(
@@ -150,73 +159,27 @@ function evaluateRecordFast<T>(
   let bestField: MatchField = "name";
   let bestFieldIdx = 0;
 
-  const hasHanAny = (rec.flags & FLAG_HAS_HAN) !== 0;
-  const hasIsoIuv = (rec.flags >>> FLAG_ISO_IUV_SHIFT) & 7;
-  checks++;
-  const nameScore = scoreField(
-    rec.nameFold,
-    rec.entry.name,
-    "name",
-    (rec.flags & FLAG_NAME_HAN) !== 0,
-    (rec.flags & FLAG_NAME_ASCII) !== 0,
-    hasIsoIuv,
-    rec.nameWordInitMask,
-    rec.sylBloom,
-    rec.initPairBloom,
-    plan,
-    false,
-  )?.score ?? -1;
-  if (nameScore >= 0) {
-    bestScore = nameScore;
-  }
-
-  if (rec.altFold && bestScore < 980) {
+  function check(field: MatchField, index = 0): void {
     checks++;
-    const altScore = scoreField(
-      rec.altFold,
-      rec.entry.altName!,
-      "altName",
-      (rec.flags & FLAG_ALT_HAN) !== 0,
-      (rec.flags & FLAG_ALT_ASCII) !== 0,
-      hasIsoIuv,
-      rec.altWordInitMask,
-      rec.sylBloom,
-      rec.initPairBloom,
-      plan,
-      false,
-    )?.score ?? -1;
-    if (altScore > bestScore) {
-      bestScore = altScore;
-      bestField = "altName";
+    const raw = rawField(rec.entry, field, index);
+    const score = scoreIndexed(rec, plan, field, index, raw, false)?.score ?? -1;
+    if (score > bestScore) {
+      bestScore = score;
+      bestField = field;
+      bestFieldIdx = index;
     }
   }
 
-  if (rec.oldFolds !== null && bestScore < 930) {
-    const rawOld = rec.entry.oldNames!;
+  check("name");
+  const nameScore = bestScore;
+  if (rec.altFold && bestScore < 980) check("altName");
+  if (rec.oldFolds && bestScore < 930) {
     for (let i = 0; i < rec.oldFolds.length; i++) {
-      const oldFold = rec.oldFolds[i]!;
-      if (nameScore >= 560 && oldFold !== plan.norm) continue;
-      checks++;
-      const sc = scoreField(oldFold, rawOld[i]!, "oldName", hasHanAny, true, hasIsoIuv, 0, rec.sylBloom, rec.initPairBloom, plan, false)?.score ?? -1;
-      if (sc > bestScore) {
-        bestScore = sc;
-        bestField = "oldName";
-        bestFieldIdx = i;
-      }
+      if (nameScore < 560 || rec.oldFolds[i] === plan.norm) check("oldName", i);
     }
   }
-
-  if (rec.sympFolds !== null && bestScore < 900) {
-    const rawSymp = rec.entry.symptoms!;
-    for (let i = 0; i < rec.sympFolds.length; i++) {
-      checks++;
-      const sc = scoreField(rec.sympFolds[i]!, rawSymp[i]!, "symptom", hasHanAny, true, hasIsoIuv, 0, rec.sylBloom, rec.initPairBloom, plan, false)?.score ?? -1;
-      if (sc > bestScore) {
-        bestScore = sc;
-        bestField = "symptom";
-        bestFieldIdx = i;
-      }
-    }
+  if (rec.sympFolds && bestScore < 900) {
+    for (let i = 0; i < rec.sympFolds.length; i++) check("symptom", i);
   }
 
   if (bestScore >= 0) {
@@ -234,45 +197,11 @@ function evaluateRecordFast<T>(
 }
 
 function materializeHit<T>(item: PendingHit<T>, plan: QueryPlan): MatchHit<T> {
-  const rec = item.rec;
-  let folded: string;
-  let raw: string;
-  let hasHan: boolean;
-  let hasAscii: boolean;
-  let wordInitMask = 0;
-  if (item.field === "name") {
-    folded = rec.nameFold;
-    raw = rec.entry.name;
-    hasHan = (rec.flags & FLAG_NAME_HAN) !== 0;
-    hasAscii = (rec.flags & FLAG_NAME_ASCII) !== 0;
-    wordInitMask = rec.nameWordInitMask;
-  } else if (item.field === "altName") {
-    folded = rec.altFold;
-    raw = rec.entry.altName!;
-    hasHan = (rec.flags & FLAG_ALT_HAN) !== 0;
-    hasAscii = (rec.flags & FLAG_ALT_ASCII) !== 0;
-    wordInitMask = rec.altWordInitMask;
-  } else if (item.field === "oldName") {
-    folded = rec.oldFolds![item.fieldIdx]!;
-    raw = rec.entry.oldNames![item.fieldIdx]!;
-    hasHan = (rec.flags & FLAG_HAS_HAN) !== 0;
-    hasAscii = true;
-  } else {
-    folded = rec.sympFolds![item.fieldIdx]!;
-    raw = rec.entry.symptoms![item.fieldIdx]!;
-    hasHan = (rec.flags & FLAG_HAS_HAN) !== 0;
-    hasAscii = true;
-  }
-  const detailed = scoreField(folded, raw, item.field, hasHan, hasAscii, (rec.flags >>> FLAG_ISO_IUV_SHIFT) & 7, wordInitMask, rec.sylBloom, rec.initPairBloom, plan, true);
-  const reason: MatchReason =
-    detailed !== null
-      ? detailed.reason
-      : item.field === "oldName"
-        ? "oldName"
-        : item.field === "symptom"
-          ? "symptom"
-          : "name";
-  const ranges: MatchRange[] = detailed !== null ? buildRanges(raw, detailed) : [];
+  const { rec, field, fieldIdx } = item;
+  const raw = rawField(rec.entry, field, fieldIdx);
+  const detailed = scoreIndexed(rec, plan, field, fieldIdx, raw, true);
+  const reason = detailed?.reason ?? (field === "altName" ? "name" : field);
+  const ranges = detailed ? buildRanges(raw, detailed) : [];
   return {
     id: rec.id,
     entry: rec.entry,
@@ -289,9 +218,7 @@ export function createMatchIndex<T = unknown>(entries: readonly MatchEntry<T>[] 
   const freeSlots: number[] = [];
   const idToSlot = new Map<string, number>();
   const usedAt = new Map<string, number>();
-  let liveCount = 0;
   let nextOrder = 0;
-  let version = 0;
   let cache: NarrowCache | null = null;
 
   function setEntry(entry: MatchEntry<T>): void {
@@ -301,12 +228,10 @@ export function createMatchIndex<T = unknown>(entries: readonly MatchEntry<T>[] 
       slots[existing] = buildRecord(entry, prev.order);
     } else {
       const rec = buildRecord(entry, nextOrder++);
-      const slot = freeSlots.length > 0 ? freeSlots.pop()! : slots.length;
+      const slot = freeSlots.pop() ?? slots.length;
       slots[slot] = rec;
       idToSlot.set(entry.id, slot);
-      liveCount++;
     }
-    version++;
     cache = null;
   }
 
@@ -409,18 +334,15 @@ export function createMatchIndex<T = unknown>(entries: readonly MatchEntry<T>[] 
     }
 
     const looseHan = plan.hanCount > 3;
-    const canUseCache =
+    const narrowed =
       filter === undefined &&
       cache !== null &&
-      cache.version === version &&
       cache.editBudget === plan.editBudgetSum &&
       cache.pinyinTypoCount === plan.pinyinTypoCount &&
       cache.looseHan === looseHan &&
       (plan.tokens.length < 3 || cache.tokenCount === plan.tokens.length) &&
-      cache.queryNorm.length >= 1 &&
       plan.norm.startsWith(cache.queryNorm);
 
-    const narrowed = canUseCache;
     const scan = runScan(
       plan,
       narrowed ? cache!.candidateSlots : null,
@@ -432,7 +354,6 @@ export function createMatchIndex<T = unknown>(entries: readonly MatchEntry<T>[] 
 
     if (filter === undefined) {
       cache = {
-        version,
         queryNorm: plan.norm,
         candidateSlots: scan.nextCandidates,
         editBudget: plan.editBudgetSum,
@@ -487,7 +408,7 @@ export function createMatchIndex<T = unknown>(entries: readonly MatchEntry<T>[] 
 
   return {
     get size(): number {
-      return liveCount;
+      return idToSlot.size;
     },
     search(query: string, options?: SearchOptions<T>): readonly MatchHit<T>[] {
       return searchDetailed(query, options).hits;
@@ -501,8 +422,6 @@ export function createMatchIndex<T = unknown>(entries: readonly MatchEntry<T>[] 
       freeSlots.push(slot);
       idToSlot.delete(id);
       usedAt.delete(id);
-      liveCount--;
-      version++;
       cache = null;
       return true;
     },

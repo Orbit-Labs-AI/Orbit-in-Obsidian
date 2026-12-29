@@ -34,6 +34,8 @@ PDF exports can keep readers moving inside the file, while links to outside note
 
 Under **Links and saving**, **Links to other notes** defaults to **Open in Obsidian**, which writes `obsidian://` addresses containing your vault name and linked note paths. Whenever any such link is present, a line below the pages says that the links contain the name of the vault and the paths of notes. Press **Keep the text only** beside it before you save a file that leaves your vault.
 
+Word and PDF exports stop if a note or attachment they need is private or Orbit cannot verify that it is shared. Orbit checks again before saving.
+
 ## Choose where the file goes
 
 Where the finished file lands depends on your device, and exporting several separate files never overwrites an existing one.
@@ -46,7 +48,7 @@ On a phone or tablet, there is no system save window. Orbit writes the `.docx` f
 
 When your layout is already settled, skip the preview window; when notes belong together, export a folder or selection in one run.
 
-On a computer, run **Export this note as last time** to go straight to the save window using your last PDF choices and folder. To export several notes, right-click a folder or select multiple Markdown notes and choose **Export…**. In the toolbar, choose **One file** or **One file for each note**. With separate files, no page range can be chosen. Closing the window stops the batch after the current note finishes.
+On a computer, **Export this note as last time** reuses your last PDF choices and folder. If those choices would send internal links outside the vault, Orbit opens the export window so you can review them before saving. To export several notes, right-click a folder or select multiple Markdown notes and choose **Export…**. Under **Several notes**, choose **One file** or **One file for each note**. With separate files, no page range can be chosen. Closing the window stops the batch after the current note finishes.
 
 On a computer, **Replace built-in PDF export** starts on in **Writing and export**, routing Obsidian's own PDF export command and note menu to Orbit. Turn it off to restore Obsidian's dialog; Orbit's **Export…** stays in the note menu. Orbit remembers your dialog choices and last save folder on this device.
 

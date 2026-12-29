@@ -28,6 +28,7 @@ const words = {
   confirmApply: ["修改可行的 {n} 项", "Change {n} allowed"],
   confirmDelete: ["删除 {n} 项", "Delete {n}"],
   confirmCancel: ["取消", "Cancel"],
+  refusedOne: ["{title}：{why}", "{title}: {why}"],
   refusedHead: ["以下 {n} 项无法修改，将保留选中：", "{n} cannot be changed and will stay chosen:"],
 } as const satisfies Record<string, Words>
 
@@ -90,7 +91,7 @@ async function runBatch(board: Board, rows: Rows, change: ManyChange, event?: Ev
       return [
         sentence(pair(plan.summary), {}),
         plan.left.length > 0 && sentence(fill(words.refusedHead, { n: plan.left.length }), {}),
-        ...plan.left.slice(0, 12).map(one => sentence(asWritten(one.title + " — " + one.why.zh + " / " + one.why.en), {})),
+        ...plan.left.slice(0, 12).map(one => sentence(fill(words.refusedOne, { title: one.title, why: pair(one.why) }), {})),
         h(Button, {
           label: fill(change.kind === "delete" ? words.confirmDelete : words.confirmApply, { n: plan.goes.length }),
           tone: change.kind === "delete" ? "danger" : "main",
@@ -106,7 +107,7 @@ const choicePopover = (title: Words, list: (close: () => void) => readonly Toolb
   title, draw: close => h(Toolbar, { label: title, along: "column", edge: "start", words: "shown", actions: [...list(close)] }),
 })
 
-const pickerPopover = (board: Board, title: Words, options: () => readonly PickerOption[], onPick: (option: PickerOption, event: Event) => void): Opens => {
+const pickerPopover = (board: Board, title: Words, options: () => readonly PickerOption[], onPick: (option: PickerOption, event: Event) => void): Opens => Object.assign((from: From) => {
   const query = state("")
   return popover({
     title, head: "heard",
@@ -117,8 +118,8 @@ const pickerPopover = (board: Board, title: Words, options: () => readonly Picke
         selectedIds: () => [], onClose: close, onSelect: (option, event) => { close(); onPick(option, event) },
       },
     }),
-  })
-}
+  })(from)
+}, { opens: "dialog" } as const)
 
 export const ChosenBar = component({
   id: "board-chosen", name: ["批量修改栏", "Batch edit bar"],

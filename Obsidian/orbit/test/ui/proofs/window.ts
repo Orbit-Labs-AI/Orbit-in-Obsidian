@@ -47,6 +47,43 @@ const late = async (screen: Screen) => {
   };
 };
 
+export const scrolling: readonly Proof[] = [
+  { name: "at every height a dialog settles in one layout, also with a scroll bar that takes room, and the place in the text stays", async run({ screen }) {
+    await screen.size(1100, 900);
+    const found = await screen.run(async () => {
+      const bar = document.createElement("style"), title = "核对潮间带样线记录 ".repeat(9), frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
+      bar.textContent = "* { scrollbar-color: auto !important } ::-webkit-scrollbar { width: 17px }";
+      document.head.append(bar);
+      orbit.stand("view", (ground, life) => orbit.createElement(orbit.Button, { label: ["打开", "Open"], onPress: () => { orbit.openDialog(ground, life, { key: "tall:1", title: [title, title], start: {}, draw: () => Array.from({ length: 60 }, (_, index) => orbit.createElement("div", { key: index }, orbit.sentence(["一行正文。", "A line of text."], {}))) }); } }));
+      document.querySelector<HTMLElement>("#view button")!.click();
+      await frame();
+      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, move = dialog.querySelector<HTMLElement>(".orbit-dialog-head .orbit-unfolding-action")!;
+      const scroller = () => dialog.querySelector<HTMLElement>("short" in dialog.dataset ? ".orbit-dialog-inside" : ".orbit-dialog-body")!;
+      let turns = 0, most = 0, jumps = 0;
+      const layouts = new Set<boolean>(), watch = new MutationObserver(all => { turns += all.length; });
+      watch.observe(dialog, { attributes: true, attributeFilter: ["data-short"] });
+      scroller().scrollTop = 150;
+      const scrolls = scroller().scrollHeight > scroller().clientHeight && scroller().scrollTop === 150;
+      const gutter = scroller().offsetWidth - scroller().clientWidth;
+      for (let step = 0; step < 80; step += 1) {
+        turns = 0;
+        const before = scroller().scrollTop;
+        move.dispatchEvent(new KeyboardEvent("keydown", { key: step < 40 ? "ArrowUp" : "ArrowDown", shiftKey: true, bubbles: true }));
+        await frame();
+        await frame();
+        most = Math.max(most, turns);
+        if (Math.abs(scroller().scrollTop - before) > 1) jumps += 1;
+        layouts.add("short" in dialog.dataset);
+      }
+      watch.disconnect();
+      bar.remove();
+      return { most: most <= 2, jumps, layouts: layouts.size, scrolls, gutter };
+    });
+    assert.deepEqual(found, { most: true, jumps: 0, layouts: 2, scrolls: true, gutter: 17 });
+    await screen.key("Escape");
+  } },
+];
+
 export const windows: readonly Proof[] = [
   { name: "a window that fills only after it has opened goes up to have room and never down; where a person has put it, it stays", async run({ screen }) {
     const fill = await late(screen), first = await fill(1), full = await fill(9), less = await fill(2);
@@ -316,38 +353,6 @@ export const windows: readonly Proof[] = [
       await all("with three conflicts");
       await screen.run(() => { orbit.clear(); orbit.kept.clear(); });
     }
-  } },
-  { name: "at every height a dialog settles in one layout, also with a scroll bar that takes room, and the place in the text stays", async run({ screen }) {
-    await screen.size(1100, 900);
-    const found = await screen.run(async () => {
-      const bar = document.createElement("style"), title = "核对潮间带样线记录 ".repeat(9), frame = () => new Promise(done => requestAnimationFrame(() => setTimeout(done)));
-      bar.textContent = "::-webkit-scrollbar { width: 17px }";
-      document.head.append(bar);
-      orbit.stand("view", (ground, life) => orbit.createElement(orbit.Button, { label: ["打开", "Open"], onPress: () => { orbit.openDialog(ground, life, { key: "tall:1", title: [title, title], start: {}, draw: () => Array.from({ length: 60 }, (_, index) => orbit.createElement("div", { key: index }, orbit.sentence(["一行正文。", "A line of text."], {}))) }); } }));
-      document.querySelector<HTMLElement>("#view button")!.click();
-      await frame();
-      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, move = dialog.querySelector<HTMLElement>(".orbit-dialog-head .orbit-unfolding-action")!;
-      const scroller = () => dialog.querySelector<HTMLElement>("short" in dialog.dataset ? ".orbit-dialog-inside" : ".orbit-dialog-body")!;
-      let turns = 0, most = 0, jumps = 0;
-      const layouts = new Set<boolean>(), watch = new MutationObserver(all => { turns += all.length; });
-      watch.observe(dialog, { attributes: true, attributeFilter: ["data-short"] });
-      scroller().scrollTop = 150;
-      for (let step = 0; step < 80; step += 1) {
-        turns = 0;
-        const before = scroller().scrollTop;
-        move.dispatchEvent(new KeyboardEvent("keydown", { key: step < 40 ? "ArrowUp" : "ArrowDown", shiftKey: true, bubbles: true }));
-        await frame();
-        await frame();
-        most = Math.max(most, turns);
-        if (Math.abs(scroller().scrollTop - before) > 1) jumps += 1;
-        layouts.add("short" in dialog.dataset);
-      }
-      watch.disconnect();
-      bar.remove();
-      return { most: most <= 2, jumps, layouts: layouts.size };
-    });
-    assert.deepEqual(found, { most: true, jumps: 0, layouts: 2 });
-    await screen.key("Escape");
   } },
   { name: "a window that was a page for a while, or at first, is stretched by its edges again and stands in the middle", async run({ screen }) {
     const stretch = async () => { const corner = await screen.at('[data-edge="se"]'), before = await frame(screen); await screen.drag(corner, { x: corner.x + 55, y: corner.y + 40 }); const after = await frame(screen); return [after[2] - before[2], after[3] - before[3]]; };

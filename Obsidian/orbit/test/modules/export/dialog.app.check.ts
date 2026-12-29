@@ -76,13 +76,6 @@ await walk(session, hand, "export-dialog", ready, [
     await hand.until("the sheet stands", () => document.querySelector(".orbit-export-sheet table"));
     await says("differences in Word");
     await hand.until("the formula is drawn", () => document.querySelector(".orbit-export-sheet mjx-container") && !document.querySelector(".orbit-export-sheet")!.textContent!.includes("cdot"));
-    assert.ok(await hand.run(async () => {
-      const { plugins } = (window as any).app;
-      await plugins.disablePlugin("orbit");
-      await plugins.enablePlugin("orbit");
-      for (const end = Date.now() + 9000; !plugins.plugins.orbit?.exportModule && Date.now() < end;) await new Promise(done => setTimeout(done, 50));
-      return Boolean(await plugins.plugins.orbit.exportModule.wordAdapter.drawDiagram("heatmap", "columns [a]\nrow b [1]", "Harbour.md"));
-    }), "the first heatmap after a start is drawn, although what draws it is still being loaded");
     await hand.until("both diagrams stand in the sheet", () => [...document.querySelectorAll<HTMLImageElement>(".orbit-export-sheet img")].filter(one => one.naturalWidth > 200).length === 2);
     await hand.picture("3-word-en");
     await hand.key("Enter", "Enter", 13, 4);
@@ -92,8 +85,22 @@ await walk(session, hand, "export-dialog", ready, [
     assert.ok(text.includes("小型帆船每晚停泊费为") && !text.includes("只给自己看"));
     assert.ok(!/flowchart|columns/.test(text), "diagrams are pictures in the file, not their source");
   }],
+  ["Word draws the first heatmap after Orbit restarts", async () => {
+    await fresh();
+    await hand.run(async () => {
+      const { plugins } = (window as any).app;
+      await plugins.disablePlugin("orbit");
+      await plugins.enablePlugin("orbit");
+    });
+    await ready();
+    assert.ok(await hand.run(async () => {
+      const { wordAdapter } = (window as any).app.plugins.plugins.orbit.exportModule;
+      return Boolean(await wordAdapter.drawDiagram("heatmap", "columns [a]\nrow b [1]", "Harbour.md"));
+    }));
+  }],
   ["the menu of a folder exports each note into a file of its own, with the paper of the last time", async () => {
     await fresh();
+    const existing = await readdir(out);
     await answer(null, out);
     await menuOf("Set");
     await hand.press("the entry", "Export…");
@@ -103,7 +110,7 @@ await walk(session, hand, "export-dialog", ready, [
     await hand.press("one for each", "One file for each note");
     await hand.press("export", "Export");
     await gone();
-    assert.deepEqual((await readdir(out)).sort(), ["Harbour.docx", "Harbour.pdf", "One.pdf", "Two.pdf"]);
+    assert.deepEqual((await readdir(out)).sort(), [...existing, "One.pdf", "Two.pdf"].sort());
   }],
   ["closing it while pages are printed leaves no window behind", async () => {
     for (const wait of [0, 80, 200]) {
@@ -115,26 +122,38 @@ await walk(session, hand, "export-dialog", ready, [
     await hand.until("no window is left", (before: number) => (window as any).require("@electron/remote").BrowserWindow.getAllWindows().length === before, before);
   }],
   ["after a restart in Chinese and dark the last options are there", async () => {
-    await hand.run(() => { localStorage.setItem("language", "zh"); });
+    await hand.run(() => {
+      localStorage.setItem("language", "zh");
+      const { vault } = (window as any).app;
+      vault.setConfig("theme", "obsidian");
+      return vault.saveConfig?.();
+    });
     await session.relaunch();
     await ready();
-    await hand.run(() => { (window as any).app.changeTheme("obsidian"); });
+    await hand.until("Obsidian restarted in dark mode", () => document.body.classList.contains("theme-dark"));
     await note("Harbour.md");
     await command("orbit:export.open");
     await drawn();
     await says("A5");
     await hand.picture("4-pdf-zh-dark");
-    const [light, green] = await hand.run(async () => {
+    const [light, greenFill] = await hand.run(async () => {
       const { exportModule } = (window as any).app.plugins.plugins.orbit;
       const { png } = await exportModule.wordAdapter.drawDiagram("mermaid", "flowchart LR\n  A[查潮位] --> B[进港]:::ok", "Harbour.md");
       const bitmap = await createImageBitmap(new Blob([png])), on = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
       on.drawImage(bitmap, 0, 0);
       const { data } = on.getImageData(0, 0, bitmap.width, bitmap.height), all = data.length / 4;
-      let light = 0, green = 0;
-      for (let at = 0; at < data.length; at += 4) { const [r, g, b] = data.subarray(at, at + 3) as unknown as [number, number, number]; if (Math.min(r, g, b) > 200) light += 1; if (g > r + 12 && g > b + 12) green += 1; }
-      return [light / all, green / all];
-    }) as [number, number];
-    assert.ok(light > 0.8 && green > 0.05, `a diagram goes into Word on white and with its colours, although the app is dark: ${light}, ${green}`);
+      let light = 0, greenFill = 0;
+      for (let at = 0; at < data.length; at += 4) {
+        const r = data[at]!, g = data[at + 1]!, b = data[at + 2]!, darkest = Math.min(r, g, b);
+        if (darkest <= 200) continue;
+        light += 1;
+        const x = (at / 4) % bitmap.width;
+        if (x >= bitmap.width / 2 && g > r && g > b && g - darkest > 12) greenFill += 1;
+      }
+      return [light / all, greenFill / all] as const;
+    });
+    assert.ok(light > 0.8, `the Word diagram stays on light paper in dark mode: ${light}`);
+    assert.ok(greenFill > 0.05, `the right-hand :::ok node keeps its light green fill in Word: ${greenFill}`);
     await hand.press("close", "取消");
     await gone();
   }],

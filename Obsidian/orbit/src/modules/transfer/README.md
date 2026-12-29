@@ -22,6 +22,10 @@ When awake, `transfer.inspect` lists installed old plugins and reports whether s
 
 With Orbit awake, choose **Check only** to count the historical records. Review the counts before pressing **Import records**. If the import stops, repeat the check and continue. The source files stay as they are. The import runs only on request; it does not follow later edits by an old plugin. **Needs review** shows unreadable or conflicting records on this device. **Reviewed, leave unchanged** dismisses one without changing the original.
 
+Old page history can identify the last name of a moved note and who deleted one. A replacement at the same path remains a separate note. Importing an archive does not move any files. Preview the restore and confirm it on this device. A partial operation stays for review. Earlier member labels are local history, not proof of membership or device trust.
+
+Choose **Import old drafts on this device** to recover unsent comments, discussion replies and personal drafts for the current account. Orbit leaves newer drafts in place, reports what it cannot import and does not send the words. Importing again does not restore a draft you deleted.
+
 An agent can read progress (`transfer.status`), stop a run (`transfer.stop`) and list or dismiss nonprivate issues (`transfer.list-remarks` and `transfer.update-remark`). Starting a check or an import requires the person’s confirmation.
 
 Run `node --test --test-timeout=20000 Obsidian/orbit/test/modules/transfer/*.test.ts` from the repository root. The [isolated Obsidian check](../../../test/modules/transfer/takeover.app.check.ts) uses a synthetic vault and injects readiness for switch tests, never for the preview. For Personal, set `PERSONAL_PLUGINS` to the Personal checkout’s `Obsidian` directory.

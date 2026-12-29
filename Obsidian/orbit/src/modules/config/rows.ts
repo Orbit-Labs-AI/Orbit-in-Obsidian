@@ -664,10 +664,24 @@ export function drawSettingRow(
   feature: Name,
   mod: string = modOf(host),
   onChanged?: () => void,
+  onEditing?: (open: boolean) => void,
 ): (into: unknown) => () => void {
   return into => {
     const mounted = mount(host, into as Element, () =>
       h(SettingRowView, { setting, stay, mod, feature, ...(onChanged ? { onChanged } : {}) }));
+    if (onEditing) {
+      let editing = false;
+      const mark = (active: boolean) => {
+        if (editing === active) return;
+        editing = active;
+        onEditing(active);
+      };
+      mounted.life.on(mounted.element, "focusin", event => {
+        if ((event.target as Element).matches("input, textarea")) mark(true);
+      });
+      mounted.life.on(mounted.element, "focusout", () => mark(false));
+      mounted.life.own(() => mark(false));
+    }
     return () => mounted.end();
   };
 }

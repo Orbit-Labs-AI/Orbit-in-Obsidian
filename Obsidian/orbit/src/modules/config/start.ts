@@ -74,10 +74,12 @@ const FirstPage = component({
   states: { rest: ["平时", "At rest"] },
 }, ui => {
   const offers: Offers = new Map(), { home } = ui.host;
-  /** The page is over at once; what was marked on it is done meanwhile, and whatever goes wrong is said in the window. */
+  ui.life.own(() => {
+    const { stay } = ui.props.peek();
+    if (!stay.signal.aborted) for (const act of offers.values()) void attempt(home, () => stay.invoke?.(act));
+  });
   const go = (from: From) => {
-    const { stay, again, front, onDone } = ui.props.peek(), leads = again ? undefined : front();
-    for (const act of [...offers.values()]) void attempt(home, () => stay.invoke?.(act));
+    const { again, front, onDone } = ui.props.peek(), leads = again ? undefined : front();
     onDone();
     return leads?.onPress(from);
   };

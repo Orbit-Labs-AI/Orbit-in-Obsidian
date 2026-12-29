@@ -8,7 +8,7 @@ declare const searchWalk: Walk;
 const session = await openOrbitApp({ name: "search-page", deadlineMs: 90_000 });
 await installWith(session.pluginDir, resolve(import.meta.dirname, "search.modules.ts"), "modules", true);
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params));
-const field = ".orbit-search .orbit-page-title input";
+const field = ".orbit-search .orbit-page-find input";
 const active = () => (document.activeElement as HTMLElement)?.dataset.id;
 
 await walk(session, hand, "Search", () => hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running), [
@@ -58,7 +58,7 @@ await walk(session, hand, "Search", () => hand.until("the kernel runs", () => !!
     await hand.reach("what was searched", () => document.querySelector(".orbit-search .orbit-foot-line .orbit-button"));
     await hand.until("what was left out", () => document.querySelector(".orbit-popover")?.textContent?.includes("2 PDF"));
     await hand.key("Escape", "Escape", 27);
-    await hand.reach("filter sign", () => document.querySelector(".orbit-search .orbit-page-tools button"));
+    await hand.reach("filter sign", () => document.querySelector(".orbit-search .orbit-page-tool button"));
     await hand.until("folder filter", () => document.querySelector(".orbit-popover .orbit-plain-field input"));
     await hand.run(() => document.querySelector<HTMLInputElement>(".orbit-popover .orbit-plain-field input")!.focus());
     await hand.type("Harbour");
@@ -80,7 +80,7 @@ await walk(session, hand, "Search", () => hand.until("the kernel runs", () => !!
   ["one opened result remembers the search and the named copy reuses it", async () => {
     await hand.reach("open a result", () => document.querySelector(".orbit-search .orbit-list-line:not([data-away]) .orbit-list-more"));
     await hand.until("result opened", () => searchWalk.opened.length > 1);
-    await hand.reach("filter sign", () => document.querySelector(".orbit-search .orbit-page-tools button"));
+    await hand.reach("filter sign", () => document.querySelector(".orbit-search .orbit-page-tool button"));
     await hand.reach("save search", () => [...document.querySelectorAll(".orbit-popover button")].find(button => /Save search|保存搜索/.test(button.textContent!)));
     await hand.until("name", () => document.querySelectorAll(".orbit-popover .orbit-plain-field input").length > 1);
     await hand.run(() => {

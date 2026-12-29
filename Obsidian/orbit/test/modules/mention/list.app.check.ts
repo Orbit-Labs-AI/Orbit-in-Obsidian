@@ -16,7 +16,7 @@ const words = () => {
   text?.querySelector(".cm-placeholder")?.remove();
   return (text?.textContent ?? "").replace(/[\u200b\n]+/g, "");
 };
-const strip = () => document.querySelector<HTMLElement>('[role="dialog"] .orbit-composer-strip p')?.innerText.replace(/\s+/g, " ").trim() ?? "";
+const strip = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] .orbit-composer-strip :is(.orbit-editable-word, p)')].map(el => el.innerText).join(" ").replace(/\s+/g, " ").trim();
 const at = async (label: string, wanted: string, read: () => string) => {
   let is = "";
   for (const end = Date.now() + 4000; Date.now() < end; await new Promise(done => setTimeout(done, 50))) if ((is = await hand.run(read)) === wanted) return;
@@ -115,7 +115,7 @@ const list: readonly (readonly [string, () => Promise<void>])[] = [
     await listed("narrowed", all => all[0]?.startsWith("AlphainO") === true && all.length < more.length + 1);
     await key("Enter");
     await at("name", "How many? @AlphainO ", words);
-    await line("strip", asks ? "Small, on your Sample account" : "No model account is connected yet, so AlphainO can’t answer.");
+    await line("strip", asks ? "Small Model default on your Sample account" : "No model account is connected yet, so AlphainO can’t answer.");
     await listed("closed", all => !all.length);
   }],
   ["Escape and a blank close the list and keep what was typed", async () => {
@@ -182,16 +182,15 @@ const choosing: typeof list = [
     await listed("open", all => all.length > 0);
     await key("Enter");
     await letters("How many boats?");
-    await line("asks", "Small, on your Sample account");
-    await hand.press("unfold", "Thinking level and destination");
-    await hand.until("where the words go", shows, "Thinking: its own setting. The words go to nowhere.example.");
-    await pictures("strip-open");
-    await hand.press("fold", "Thinking level and destination");
+    await line("asks", "Small Model default on your Sample account · The words go to nowhere.example.");
     await pictures("strip");
+    await hand.press("unfold", "More actions for AlphainO");
+    await hand.until("where the words go", shows, "The words go to nowhere.example.");
+    await pictures("strip-open");
     await hand.press("take out", "Don’t ask it, keep only the name");
     await hand.until("only named", shows, "AlphainO is only named.");
     await hand.press("ask again", "Ask it");
-    await line("asks", "Small, on your Sample account");
+    await line("asks", "Small Model default on your Sample account");
   }],
   ["the model for this one request is chosen in the line", async () => {
     const open = await hand.run(() => { const { left, top, width, height } = document.querySelector('[role="dialog"] .orbit-composer-strip .orbit-editable-word')!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; });
@@ -200,13 +199,13 @@ const choosing: typeof list = [
     await hand.picture("models");
     const large = await hand.run(() => { const all = [...document.querySelectorAll<HTMLElement>("[role=radio], [role=option], [role=menuitemradio]")].filter(one => one.innerText.trim() === "Large" && one.getClientRects().length); const { left, top, width, height } = all.at(-1)!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; });
     await hand.click(large.x, large.y);
-    await line("chosen", "Large, on your Sample account");
+    await line("chosen", "Large Model default on your Sample account");
     await hand.until("the field again", inField);
     await letters(" And @al");
     await listed("open", all => all.length > 0);
     await key("Enter");
     await letters("again?");
-    await line("the same for the second name", "Large, on your Sample account");
+    await line("the same for the second name", "Large Model default on your Sample account");
     await hand.picture("twice");
     await hand.press("send", "Comment");
     await hand.until("the answer", shows, "Twelve boats.");
@@ -221,31 +220,31 @@ const typing: typeof list = [
     await listed("open", all => all.length > 0);
     await key("Enter");
     await letters("how many ");
-    await line("its own setting", "Small, on your Sample account");
+    await line("model default", "Small Model default on your Sample account");
     for (let turn = 0; turn < 8 && !await hand.run(() => document.activeElement?.matches(".orbit-composer-strip .orbit-editable-word, .orbit-composer-strip .orbit-editable-word *")); turn++) await key("Tab");
     await key("Enter");
     await hand.until("the models", shows, "Large");
     for (let turn = 0; turn < 4 && await hand.run(() => (document.activeElement as HTMLElement).innerText.trim()) !== "Large"; turn++) await key("ArrowDown");
     await key("Enter");
-    await line("chosen", "Large, on your Sample account");
+    await line("chosen", "Large Model default on your Sample account");
     await hand.until("the field again", inField);
     await letters("or @al");
     await listed("open", all => all.length > 0);
     await key("Enter");
     await letters("boats?");
     await at("two names", "@AlphainO how many or @AlphainO boats?", words);
-    await line("both", "Large, on your Sample account");
+    await line("both", "Large Model default on your Sample account");
     await hand.key("Home", "Home", 36);
     for (let sign = 0; sign < "@AlphainO ".length; sign++) await hand.key("Delete", "Delete", 46);
     await at("one name", "how many or @AlphainO boats?", words);
-    await line("the choice stays", "Large, on your Sample account");
+    await line("the choice stays", "Large Model default on your Sample account");
   }],
   ["an account that changes unseen is shown first, and nothing goes out on the old one", async () => {
     await hand.run(() => { (window as any).account = "account:work"; });
     const mod = process.platform === "darwin" ? 4 : 2;
     await key("Enter", mod);
     await hand.until("said", shows, "so nothing was sent. Look at them");
-    await line("the line names the other account", "Large, on your Sample account “Work”");
+    await line("the line names the other account", "Large Model default on your Sample account “Work”");
     assert.deepEqual(await hand.run(() => [(window as any).asked.length, document.querySelectorAll('[role="dialog"] [data-entry]').length]), [0, 0]);
     assert.equal(await hand.run(words), "how many or @AlphainO boats?");
     await pictures("changed");
@@ -275,13 +274,13 @@ const sending: typeof list = [
     await hand.press("reply", "Reply");
     await hand.until("not asked yet", shows, "AlphainO: not asked yet.");
     assert.equal(await hand.run(() => (window as any).asked.length), 1);
-    await hand.until("what it would run on", shows, "Small, on your Sample account");
+    await hand.until("what it would run on", shows, "on your Sample account · The words go to nowhere.example.");
     await pictures("unasked");
     await hand.run(() => { Object.assign(window, { changing: false, account: "account:work" }); });
     await look(false, "zh", 360);
     await hand.press("ask now", "现在请求");
     await hand.until("the reason", shows, "按下时还没有显示当前的模型、账号和去向");
-    await hand.until("the other account", shows, "Small，用你的 Sample 账号“Work”");
+    await hand.until("the other account", shows, "用你的 Sample 账号“Work” · 内容发往 nowhere.example。");
     assert.equal(await hand.run(() => (window as any).asked.length), 1);
     await hand.picture("unasked-changed");
     await hand.press("ask now", "现在请求");

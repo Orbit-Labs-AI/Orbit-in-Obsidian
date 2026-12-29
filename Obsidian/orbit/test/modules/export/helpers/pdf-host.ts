@@ -62,6 +62,7 @@ export interface MockPdfHostOptions {
   readonly language?: string;
   readonly isMacOS?: boolean;
   readonly available?: ExportAvailability;
+  readonly renderMarkdown?: (markdown: string, container: HTMLElement, sourcePath: string) => Promise<void>;
   readonly pagesFor?: (payload: Record<string, unknown>) => number;
   readonly saveDialog?: () => Promise<string | null>;
   readonly folderDialog?: () => Promise<string | null>;
@@ -357,7 +358,11 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     createRenderLifetime(): ExportRenderLifetime {
       return { load() {}, unload() {} };
     },
-    async renderMarkdown(markdown: string, container: HTMLElement): Promise<void> {
+    async renderMarkdown(markdown: string, container: HTMLElement, sourcePath: string): Promise<void> {
+      if (opts.renderMarkdown) {
+        await opts.renderMarkdown(markdown, container, sourcePath);
+        return;
+      }
       const p = container.ownerDocument.createElement("p");
       p.textContent = markdown;
       container.appendChild(p);

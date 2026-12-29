@@ -1,7 +1,7 @@
 import { normalizeVaultPath } from "../../shared/path.ts";
 import { MarkdownView, setIcon, TFile, TFolder, type App, type EventRef, type Menu, type Plugin, type WorkspaceLeaf } from "obsidian";
 import {
-  DEFAULT_STATUS_MAX_VISIBLE, parseNoteWidth,
+  DEFAULT_STATUS_MAX_VISIBLE, parseNoteWidth, ribbonRegistration,
   type HostMenuEntry, type LayoutHost, type MenuTarget, type RenderedStatusEntry,
   type StartupEntry, type StatusBarHandlers,
 } from "../../contracts/layout.ts";
@@ -256,18 +256,24 @@ export function createObsidianLayoutHost(plugin: Plugin, app: App, options: { re
     const plugin = Object.values(internal.internalPlugins?.plugins ?? {}).find(one => Object.keys(one.views ?? {}).join() === type);
     return plugin?.instance?.name || null;
   };
+  plugin.register?.(() => ribbonRegistration.delete(plugin));
   const applyRibbonPrefs = (order: readonly string[], hidden: Readonly<Record<string, boolean>>) => {
-    const ribbon = internal.workspace.leftRibbon;
+    const ribbon = internal.workspace.leftRibbon as typeof internal.workspace.leftRibbon & {
+      items?: readonly { buttonEl?: HTMLElement }[];
+      ribbonItemsEl?: HTMLElement;
+    };
     if (!ribbon) return;
+    const apply = (id: string, button: HTMLElement) => {
+      const index = order.indexOf(id);
+      button.style.order = order.length ? String(index < 0 ? order.length : index) : "";
+      button.hidden = hidden[id] === true;
+      button.style.display = button.hidden ? "none" : "";
+    };
+    ribbonRegistration.set(plugin, apply);
+    const buttons = ribbon.ribbonItemsEl?.querySelectorAll<HTMLElement>("[data-orbit-way]") ?? ribbon.items?.map(item => item.buttonEl) ?? [];
+    for (const button of buttons) if (button?.dataset.orbitWay) apply(button.dataset.orbitWay, button);
     if (ribbon.hiddenItems) for (const [k, v] of Object.entries(hidden)) { if (v) ribbon.hiddenItems[k] = true; else delete ribbon.hiddenItems[k]; }
-    if (order.length && Array.isArray(ribbon.ribbonItems)) {
-      const rank = new Map(order.map((id, i) => [id, i]));
-      for (const item of ribbon.ribbonItems) if (item?.el) {
-        const idx = item.id ? rank.get(item.id) : undefined;
-        item.el.style.order = idx !== undefined ? String(idx) : "";
-        item.el.hidden = Boolean(item.id && hidden[item.id]);
-      }
-    }
+    for (const { id, el } of ribbon.ribbonItems ?? []) if (id && el) apply(id, el);
   };
   const bindContextMenus = (collector: (target: MenuTarget, about: Json) => readonly HostMenuEntry[], language: () => "zh" | "en") => {
     const addEntries = (menu: Menu, entries: readonly HostMenuEntry[]) => {

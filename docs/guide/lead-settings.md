@@ -9,12 +9,12 @@ Before changing a setting for the team, press the underlined word and read where
 
 ## Suggest a setting, or lock it
 
-In Orbit's settings, look for **For the whole team**. Change the value there and Orbit saves it at once. Only a maintainer can change it. For example, to set the number of deletions that calls for a check, see [Protect files and the top folders](lead-rules.md#protect-files-and-the-top-folders).
+In Orbit's settings, look for **For the whole team** (such as **Additional private folder** under [Protect files and the top folders](lead-rules.md#protect-files-and-the-top-folders)). Change the value there and Orbit saves it at once; only a maintainer can change it. The settings interface does not yet provide a control to suggest or lock personal settings for the team.
 
-A suggestion leaves the choice to each person. If somebody has already made a choice, changing the suggestion won't replace it. They can reset their choice on that row to follow the suggestion again.
+A suggestion leaves the choice to each person. If somebody has already made a choice, changing the suggestion won't replace it. They can reset their choice on that row to follow the suggestion again. Locked settings appear read-only to members.
 
 ## Say what everybody sees first
 
-To give everybody the same starting point on the board, set up the view you want to share. Press its name and choose **Save view…**, or **Save as…** for an existing view. Give it a name and tick **Show it to everybody in the team**. Others can open it by name without giving up their own views.
+Any member in the team space can share a board starting point: set up the view, press its name and choose **Save view…**, or **Save as…** for an existing view. Give it a name and tick **Show it to everybody in the team**. Others can open it by name without giving up their own views.
 
 A recommended startup list opens automatically only where there is no saved window yet. On a computer, open **Window layout and tabs** to see a proposed layout. Each person can compare it with their own and choose **Apply this layout** or **Keep mine**. If they try it, **Undo** brings their sidebars back.

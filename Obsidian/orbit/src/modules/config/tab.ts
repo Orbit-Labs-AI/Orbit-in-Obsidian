@@ -40,6 +40,7 @@ export interface BuildTabOptions {
   readonly language?: Language | undefined;
   readonly mod?: string | undefined;
   readonly onChanged?: (() => void) | undefined;
+  readonly onEditing?: ((open: boolean) => void) | undefined;
   /** What was drawn for the rows before. A row that is still the same keeps its `draw`, and so its slip and what is typed in it. */
   readonly before?: Drawn | undefined;
   /** Which pages show what is rarely needed. */
@@ -104,7 +105,7 @@ function makeSettingRow(
     aliases: aliasesOf(setting),
     searchable: true,
     shown: () => matchesWhen(setting.when, env),
-    draw: rows.draw(setting.id, [setting, feature.zh, feature.en], () => drawSettingRow(options.host, options.stay, setting, feature, options.mod ?? modOf(options.host), options.onChanged)),
+    draw: rows.draw(setting.id, [setting, feature.zh, feature.en], () => drawSettingRow(options.host, options.stay, setting, feature, options.mod ?? modOf(options.host), options.onChanged, options.onEditing)),
   };
 }
 
@@ -417,7 +418,23 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
 
   let before: Drawn | undefined;
   let stopTells: Stop | undefined;
-  const onChanged = () => options.tab.refresh();
+  let fields = 0, pending: "refresh" | "rebuild" | undefined, stopResume: Stop | undefined;
+  const onChanged = () => {
+    if (fields) pending ??= "refresh";
+    else if (active) tab.refresh();
+  };
+  const onEditing = (open: boolean) => {
+    fields += open ? 1 : -1;
+    if (!active || fields || !pending || stopResume) return;
+    stopResume = host.clock.after(0, () => {
+      stopResume = undefined;
+      if (fields) return;
+      const work = pending;
+      pending = undefined;
+      if (work === "rebuild") rebuild();
+      else if (work === "refresh") onChanged();
+    });
+  };
 
   const watchListValues = () => {
     stopTells?.();
@@ -443,6 +460,8 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
 
   const rebuild = () => {
     if (!active) return;
+    if (fields) { pending = "rebuild"; return; }
+    pending = undefined;
     watchListValues();
     const { groups, drawn } = buildTab({
       host: options.host,
@@ -452,6 +471,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
       language: options.host.language.peek(),
       mod,
       onChanged,
+      onEditing,
       before,
       folds,
     });
@@ -471,6 +491,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
 
   return () => {
     active = false;
+    stopResume?.();
     stopTells?.();
     stopTells = undefined;
     stopEnvironment();

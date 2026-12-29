@@ -8,7 +8,7 @@ Open Orbit in Obsidian inside Obsidian's settings to adjust how Orbit behaves, t
 
 When something looks wrong or you are not sure where a setting lives, open **Find in settings** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux) and type into **Find**.
 
-You can search by name in English or Chinese, by pinyin, by a former name or a typo, or by describing the problem in your own words. Matching settings appear first and can be changed right in the result; for a text field, leave the box to save what you typed. When you ask about a problem, Orbit checks possible causes in order and offers a fix for the first one it finds.
+You can search by name in English or Chinese, by pinyin, by a former name or a typo, or by describing the problem in your own words. When a problem description leads, Orbit puts the first matching cause and its fix at the top; otherwise the closest match type leads, and matching settings can be changed right in the result (for a text field, leave the box to save what you typed).
 
 ## Change a setting
 
@@ -24,7 +24,7 @@ Open Features in Orbit's settings and turn the feature off. The notice names the
 
 ## Your name and your devices
 
-Use **Open identity and devices** to see **My devices** and **Agents here**, and to rename this device or a local agent. Press **Rename**, enter 1 to 40 characters, then press Enter or click outside to save (Escape cancels).
+Use **Open identity and devices** to set **My name** (used on this device and in exports), see **My devices** and **Agents here**, and rename this device or a local agent. Press **Rename**, enter 1 to 40 characters (1 to 80 for **My name**), then press Enter or click outside to save (Escape cancels).
 
 When Orbit asks whether another device is yours, compare the code that both devices show, then press **It’s mine** or **Not mine**. If you lose a device, press **Remove**: Orbit permanently removes that device but keeps what it wrote. Repeat this step on any other devices that have not yet synced. **Start this device anew** under **Advanced** gives this device a new code.
 
@@ -38,6 +38,6 @@ On a computer, the icons in the ribbon and the entries in the status bar belong 
 
 ## Language, look and text width
 
-Change Orbit's language under General (same as Obsidian, Simplified Chinese, or English); Orbit updates views, commands and dialogs immediately without closing open threads, while your notes are never translated. Theme colors follow Obsidian. On the same page, the **Workspace** row shows who this vault is for. Orbit recognizes this from the files in the vault, so there is nothing to set.
+Change Orbit's language under General (same as Obsidian, Simplified Chinese, or English); Orbit updates views, commands and dialogs immediately without closing open threads, while your notes are never translated. Under General you can also switch between Orbit's own look (Obsidian's Orbit theme, light and dark) and your own Obsidian theme, or run **Use Orbit's own look** and **Go back to my own theme**; light or dark mode and theme colors follow Obsidian. On the same page, the **Workspace** row shows who this vault is for. Orbit recognizes this from the files in the vault, so there is nothing to set.
 
-For reading comfort, set **Default text width** between 700 and 1700 px for this device, or adjust the active note with the commands **Make text wider**, **Make text narrower** and **Reset text width**. A note's own width overrides the device default.
+For reading comfort, set **Default text width** between 700 and 1700 px for this device, or adjust this device's default while a note is open with the commands **Make text wider**, **Make text narrower** and **Reset text width**. A note's own `editor-width` property overrides the device default.

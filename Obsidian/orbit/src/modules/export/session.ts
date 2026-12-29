@@ -12,7 +12,7 @@ import { describeWarnings, type WordInspectionResult } from "./run.ts";
 import { defaultPaperForLanguage, mergeTheme, themeForLanguage } from "../../shared/word-themes.ts";
 
 export type Format = "pdf" | "docx";
-type Printed = { readonly key: string; readonly bytes: Uint8Array; readonly info: Pick<PdfPreviewInfo, "pages"> };
+type Printed = { readonly check: () => void; readonly key: string; readonly bytes: Uint8Array; readonly info: Pick<PdfPreviewInfo, "pages"> };
 type Look = { readonly found: WordInspectionResult; readonly theme: StillTheme; readonly formula: Formula };
 
 const SETTLES_MS = 350;
@@ -166,6 +166,7 @@ export class ExportSession {
       if (kept) {
         const preview = this.#preview;
         if (!preview || this.#filled === preview) return;
+        kept.check?.();
         if (await preview.show(kept.bytes)) this.#filled = preview;
         continue;
       }
@@ -179,7 +180,7 @@ export class ExportSession {
         if (!info || this.#life.ended) continue;
         if (!Number.isSafeInteger(info.pages) || info.pages < 1) throw new Error("The page range does not fit this document.");
         this.#filled = preview;
-        this.#printed.value = { key, bytes, info };
+        this.#printed.value = { key, check: print.checkSources, bytes, info };
       } catch (error) {
         this.#drop();
         if (this.#life.ended || key === settingsKey(this.options.now.peek())) throw error;
@@ -248,6 +249,7 @@ export class ExportSession {
     if (this.#life.ended) return true;
     await pdf.rememberSettings(now, desktop.dirnamePath(path));
     if (this.#life.ended) return true;
+    printed.check?.();
     await desktop.writeFile(path, bytes);
     this.#told(1, path);
     if (now.openAfterExport) desktop.openPath(path);
