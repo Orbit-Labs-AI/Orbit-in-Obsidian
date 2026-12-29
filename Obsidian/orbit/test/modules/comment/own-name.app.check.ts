@@ -383,10 +383,13 @@ async function run(): Promise<void> {
       const localRow = all.find((c: any) => c.comment !== unsignedId && c.comment !== ipadId);
       const unsignedRow = all.find((c: any) => c.comment === unsignedId);
       const ipadRow = all.find((c: any) => c.comment === ipadId);
-      const idReads = await new Promise<any>(resolve => {
-        orbit.me.items({ id: "identity.reads" }, ([item]: any[]) => {
-          if (item?.code) resolve(item.code);
-          else if (item) void item.load().then(resolve);
+      const idPoint = orbit.part("identity").of.points.find((p: any) => p.id === "identity.reads");
+      if (!idPoint) throw new Error("identity.reads point missing");
+      const idReads = await new Promise<any>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("identity.reads did not resolve")), 5000);
+        const stop = orbit.me.items(idPoint, ([item]: any[]) => {
+          if (item?.code) { clearTimeout(timer); stop(); resolve(item.code); }
+          else if (item) void item.load().then((code: any) => { clearTimeout(timer); stop(); resolve(code); }, reject);
         });
       });
       return {
