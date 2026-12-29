@@ -19,6 +19,7 @@ import { screens } from "../../../src/ui/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
+import { unconfirmedList } from "../guard/unconfirmed.ts";
 
 const path = "Plans/Fees.md", first = "Fee: 325\n", second = "Fee: 425\n";
 const alice = "gh-alice", bob = "gh-bob", due = "2027-01-08" as const;
@@ -209,6 +210,7 @@ test("the publishing check fails closed for mismatched archived words, unreadabl
 
 test("a change of sharing policy covers paths, registered files and kept answers before reading; only a private run may see the text", { tags: ["review.check"] }, async t => {
   const { open, world } = desk(t), a = await open(alice, "unconfigured");
+  await unconfirmedList(world, a.orbit);
   const { vault } = a.device;
   const other = a.orbit.as({ person: bob }, "window");
   const check = async (who: Speaker, target: Of<typeof checkReview.input>) =>

@@ -28,7 +28,7 @@ async function two() {
 test("a person or device override cannot grant access to team figures", { tags: ["metrics.member-scope"] }, async () => {
   const { world, bob, close } = await two();
   for (const layer of ["person", "device"] as const) {
-    await world.finish(bob.me.call(updateSettings, { for: layer, set: { [byMember.id]: true } }, { press: bob.press() }));
+    await assert.rejects(world.finish(bob.me.call(updateSettings, { for: layer, set: { [byMember.id]: true } }, { press: bob.press() })), { code: "invalid" });
     await assert.rejects(world.finish(bob.me.call(listMetrics, { ...query, who: "ann" })), { code: "not-by-member" });
   }
   await close();

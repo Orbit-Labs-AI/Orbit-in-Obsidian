@@ -280,7 +280,7 @@ export interface VaultCommit {
   readonly id: string;
   /** When its author wrote it, in milliseconds. */
   readonly at: number;
-  readonly author: { readonly name: string; readonly email: string };
+  readonly author: { readonly name: string; readonly email: string; readonly local?: boolean; readonly person?: string };
   readonly message: string;
   /** What it changed. Empty for a merge, which only repeats what its parents say. */
   readonly changes: readonly {
@@ -306,7 +306,7 @@ export interface VaultHistory {
 export const vaultHistory: Service<VaultHistory> = service<VaultHistory>("vaultHistory", {
   en: "Git’s history can only be read on a computer, in a vault that is a Git repository.",
   zh: "只有在电脑上、且仓库由 Git 管理时，才能读取 Git 历史。",
-}, "named");
+}, "named", ["commits", "contents"]);
 
 /** Files that belong to private records, such as a picture in a chat. They lie where private records lie, by the same decision in the same place. */
 export interface PrivateFiles {
