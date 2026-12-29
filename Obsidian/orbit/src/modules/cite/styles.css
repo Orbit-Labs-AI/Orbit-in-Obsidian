@@ -1,4 +1,6 @@
-.orbit-cite-unconfirmed {
-  text-decoration: underline dotted var(--text-muted);
-  text-underline-offset: 0.2em;
+@layer orbit.parts {
+  .orbit-cite-unconfirmed {
+    text-decoration: underline dotted var(--text-muted);
+    text-underline-offset: 0.2em;
+  }
 }
