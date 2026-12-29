@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { posix } from "node:path";
 import { test } from "node:test";
 import { API } from "typescript/sync";
-import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { boundaryErrors } from "../../scripts/boundaries.ts";
 import { imports } from "../../scripts/imports.ts";
@@ -160,4 +159,28 @@ test("a triple-slash reference in a contract type-imported by shared is rejected
   });
   const errors = boundaryErrors(root);
   assert.ok(errors.some(error => error.includes("src/contracts/dom.ts") && error.includes("dom") && error.includes("shared")), String(errors));
+});
+
+test("vault reads must go through the checked reader, even via aliases", t => {
+  const root = fixture(t, {
+    "src/modules/index.ts": 'import "./a/main.ts";',
+    "src/modules/a/main.ts": [
+      "vault.read(file); app?.vault?.cachedRead?.(file); app.vault.readBinary(file);",
+      "vault.adapter.read(path); app.vault.adapter?.readBinary(path);",
+      "const v = app.vault; const { cachedRead: load } = v; load(file);",
+      "const { vault: { adapter: disk } } = app; disk['read'](path);",
+      "const reader = v.read; reader(file);",
+      "other.read(file);",
+    ].join("\n"),
+    "src/platform/services/files.ts": "app.vault.read(file);",
+    "src/modules/docmodel/index.ts": "vault!.read(path); vault!.cachedRead(file);",
+    "src/modules/lifecycle/index.ts": "function proof() { vault.read(path); } vault.read(path);",
+    "src/platform/services/links.ts": "const readFileText = () => app.vault.cachedRead(file); app.vault.cachedRead(file);",
+  });
+  const errors = boundaryErrors(root).filter(error => error.includes("privacy-checked"));
+  assert.equal(errors.filter(error => error.startsWith("src/modules/a/main.ts:")).length, 8);
+  assert.ok(errors.some(error => error.startsWith("src/modules/docmodel/index.ts: vault.cachedRead:")));
+  assert.equal(errors.filter(error => error.startsWith("src/modules/lifecycle/index.ts:")).length, 1);
+  assert.equal(errors.filter(error => error.startsWith("src/platform/services/links.ts:")).length, 1);
+  assert.equal(errors.length, 11);
 });
