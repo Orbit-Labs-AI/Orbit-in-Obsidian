@@ -1,11 +1,12 @@
 import {
-  createEntry, dimensions, entries, forgotten, getEntry, holdsOn, memoryLimits as limits, keysOf, lookOf, mergeEntries, plainWords, renameSubject, replaceEntry, subjectOf, traceOf, updateEntry, type Memory, type MemoryKey, type Source,
+  confirmEntries, createEntry, dimensions, entries, forgotten, getEntry, holdsOn, memoryLimits as limits, keysOf, lookOf, mergeEntries, plainWords, renameSubject, replaceEntry, subjectOf, traceOf, updateEntry, type Memory, type MemoryKey, type Source,
 } from "../../contracts/memory.ts";
 import { digest, Refusal, type Act, type Context, type Day, type Eye, type Of, type Tx } from "../../kernel/index.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 import { holdsSecret } from "../../shared/secret.ts";
 import { checkWholeRead } from "../../shared/whole-text.ts";
 import { fold, refuse, Subjects } from "./about.ts";
+import type { CheckSources } from "./looks.ts";
 
 type Kept = { readonly text?: string | undefined; readonly details?: string | undefined; readonly about?: readonly string[] | undefined; readonly sources?: readonly Source[] | undefined };
 type SourceKept = Pick<Source, "at" | "words">;
@@ -30,7 +31,11 @@ const tracesOf = (text: string, sources: readonly SourceKept[]): string[] => [tr
 const earliest = (days: readonly (Day | null)[]): Day | null => days.reduce((a, b) => !a || b && b < a ? b : a, null);
 const latest = (days: readonly (Day | null)[]): Day | null => days.reduce((a, b) => !a || !b ? null : b > a ? b : a);
 
-export function entryWrites(context: Context) {
+async function checkUndo({ do: changes }: Act, eye: Eye) {
+  for (const { in: of, id } of changes) if (of === entries.id && eye.fate(entries, id as MemoryKey) === "unknown") throw missing();
+}
+
+export function entryWrites(context: Context, check: CheckSources) {
   const today = () => localDay(context.now()) as Day;
   function seen(tx: Tx, key: MemoryKey): Memory {
     const row = tx.visible.get(entries, key) && tx.get(entries, key);
@@ -151,11 +156,46 @@ export function entryWrites(context: Context) {
       };
     },
 
-    mergeEntries: {
-      /** Undo takes back what it finds in the act itself, so only the right to see each entry is asked again. */
-      async checkUndo({ do: changes }: Act, eye: Eye) {
-        for (const { in: of, id } of changes) if (of === entries.id && eye.fate(entries, id as MemoryKey) === "unknown") throw missing();
+    confirmEntries: {
+      checkUndo,
+      async look({ entries: which }: Of<typeof confirmEntries.input>, eye: Eye) {
+        const rows = [...new Set(which)].map(key => {
+          const row = eye.get(entries, key);
+          if (!row) throw missing();
+          checkVersions(row, ["sources"]);
+          return row;
+        });
+        const checked = await check(eye, rows, "confirm"), updated = new Map<string, Source>();
+        for (const row of rows) for (const one of row.sources) {
+          const { replacement } = checked(one);
+          if (replacement) updated.set(lookOf(one), replacement);
+        }
+        return updated;
       },
+      do(tx: Tx, { entries: which }: Of<typeof confirmEntries.input>, updated: ReadonlyMap<string, Source>) {
+        for (const key of new Set(which)) {
+          const row = seen(tx, key);
+          checkVersions(row, ["sources"]);
+          const remove = row.sources.filter(one => updated.has(lookOf(one)));
+          if (!remove.length) continue;
+          const order = new Map<string, Source>();
+          for (const one of row.sources) {
+            const next = updated.get(lookOf(one)) ?? one;
+            order.set(lookOf(next), next);
+          }
+          const add = [...new Map(remove.map(one => {
+            const next = updated.get(lookOf(one))!;
+            return [lookOf(next), next];
+          })).values()];
+          checkSecret({ sources: add });
+          checkTaken(tx, row.text, add);
+          tx.change(entries, key, { sources: { remove, add, order: [...order.values()] } });
+        }
+      },
+    },
+
+    mergeEntries: {
+      checkUndo,
       async look({ entries: which, details }: Of<typeof mergeEntries.input>, eye: Eye) {
         return details === undefined ? eye.texts(entries, which.filter(key => eye.get(entries, key)?.details.length), "details") : new Map<MemoryKey, string>();
       },

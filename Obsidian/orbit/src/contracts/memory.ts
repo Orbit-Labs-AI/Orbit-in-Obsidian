@@ -1,4 +1,7 @@
 import { act, detailModule, itemKind, items, openNew as openBlank } from "./detail.ts";
+import { chats, turns } from "./alphaino.ts";
+import { comments, threads } from "./comment.ts";
+import { registeredFiles } from "./document.ts";
 import { projects } from "./project.ts";
 import {
   collection, command, contract, day, digest, each, flag, give, key, list, long, maybe, one, operation, orNull, patch, setting, shape, text, view, way, whole, writes,
@@ -208,7 +211,7 @@ export const confirmEntries = operation({
   name: { zh: "确认仍然成立", en: "Say that it still holds" },
   what: { zh: "来源改过或不在了，但内容仍然对时使用：记下那里现在的原话，标记随之消失。", en: "For an entry that is still true although its source was changed or is gone: keeps the words that stand there now, and the mark goes away." },
   input: shape({ entries: which }), writes: [writes(entries, { fields: ["sources"] })],
-  refuses: refuses("two-versions"),
+  refuses: refuses("two-versions", "secret", "forgotten"),
   says: says({ zh: "确认仍然成立", en: "Still true" }),
   example: { input: { entries: [example] } },
 });
@@ -380,6 +383,7 @@ export const setLook = operation({
   what: { zh: "由 Orbit 自己调用，只留在这台设备：来源的文件改过之后重新核对一次。", en: "Called by Orbit itself and kept on this device: looks at a source again once its file has changed." },
   input: shape({ looks: list(shape({ look: key("look"), ...looks.fields }), limits.atOnce) }),
   writes: [writes(looks, { create: true, fields: ["is", "read"] })],
+  refuses: { "not-allowed": { zh: "只能由本机核对来源", en: "Only this device can record source checks" } },
 });
 
 const settingPlace = { for: "person", at: "agents/answers" } as const;
@@ -446,9 +450,9 @@ export const memoryPage = view({
 export const memoryModule = contract({
   id: "memory", name: { zh: "记忆", en: "Memory" },
   what: { zh: "记住关于人、项目、时间和其他方面值得知道的事，每条都有来源，提问时交给你的 Agent。", en: "Keeps what is worth knowing about people, projects, times and more, each with its source, and hands it to your agent when you ask." },
-  when: { workspace: "solo" }, needs: [detailModule], reads: [projects],
-  collections: [entries, forgotten],
-  operations: { createEntry, getEntry, listEntries, listSubjects, mergeEntries, renameSubject, replaceEntry, updateEntry },
+  when: { workspace: "solo" }, needs: [detailModule], reads: [projects, registeredFiles, comments, threads, chats, turns],
+  collections: [entries, forgotten, looks],
+  operations: { confirmEntries, createEntry, getEntry, listEntries, listSubjects, mergeEntries, renameSubject, replaceEntry, setLook, updateEntry },
   labels: dimensions,
   skill: {
     zh: "回答涉及某个人、项目或以前的约定时，先用 memory.list-subjects 看看记得什么，再用 memory.list 查阅，不要让本人重复说过的事。已经结束的记忆只说明过去；look 为真时，先去来源核对；more 为真时，用 memory.get 读完再改说明。",
@@ -470,7 +474,6 @@ export const toBuild = {
       way("menu", rememberThis, { id: "memory.remember-here", at: "editor", group: "change", icon: "brain" }),
     ],
   },
-  sources: { collections: [looks], operations: { confirmEntries, setLook } },
   forget: { operations: { checkForget, forgetEntries } },
   team: { operations: { endCopy, lendEntries, shareEntry, unshareEntry } },
   byItself: {
