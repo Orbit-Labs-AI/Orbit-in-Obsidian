@@ -13,6 +13,8 @@ import type { CatalogueSnapshot } from "../../../src/shared/model/catalogue.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { workerBundle } from "./probe.ts";
 
+const piBuiltInDefault: Readonly<Record<string, string | undefined>> = { anthropic: "claude-opus-5-5", google: "gemini-4-argon", openai: "gpt-6.2-sol" };
+
 const forbidden = ["process", "fetch", "XMLHttpRequest", "WebSocket", "EventSource", "indexedDB", "localStorage"];
 const prelude = `
 import { parentPort } from "node:worker_threads";
@@ -55,22 +57,26 @@ function adapterFor(catalogue: CatalogueSnapshot) {
   });
 }
 
-test("the bundled worker lists what Pi's own providers offer without storage, network or environment", async () => {
+test("the bundled worker lists what Pi's own providers offer, with the model Pi 1.12 takes at each when nobody has chosen one, without storage, network or environment", async () => {
   const { snapshot, missing } = await ask({ kind: "list" });
   assert.deepEqual(missing, []);
   assert.equal(snapshot.revision, getBuiltinModelDataGeneratedAt());
   const providers: Provider[] = [anthropicProvider(), googleProvider(), openaiProvider()];
-  assert.deepEqual(snapshot.providers.map(({ models: _, ...provider }) => provider), providers.map(({ id, name, auth }) => ({
-    id, name,
-    auth: {
-      ...(auth.apiKey ? { apiKey: { name: auth.apiKey.name, interactiveLogin: !!auth.apiKey.login } } : {}),
-      ...(auth.oauth ? { oauth: {
-        name: auth.oauth.name, isSubscription: !!auth.oauth.isSubscription,
-        ...(auth.oauth.loginLabel ? { loginLabel: auth.oauth.loginLabel } : {}),
-        ...(auth.oauth.signedInLabel ? { signedInLabel: auth.oauth.signedInLabel } : {}),
-      } } : {}),
-    },
-  })));
+  assert.deepEqual(snapshot.providers.map(({ models: _, ...provider }) => provider), providers.map(provider => {
+    const { id, name, auth } = provider, defaultModelId = provider.getDefaultModelId?.() ?? piBuiltInDefault[id];
+    return {
+      id, name,
+      ...(defaultModelId !== undefined ? { defaultModelId } : {}),
+      auth: {
+        ...(auth.apiKey ? { apiKey: { name: auth.apiKey.name, interactiveLogin: !!auth.apiKey.login } } : {}),
+        ...(auth.oauth ? { oauth: {
+          name: auth.oauth.name, isSubscription: !!auth.oauth.isSubscription,
+          ...(auth.oauth.loginLabel ? { loginLabel: auth.oauth.loginLabel } : {}),
+          ...(auth.oauth.signedInLabel ? { signedInLabel: auth.oauth.signedInLabel } : {}),
+        } } : {}),
+      },
+    };
+  }));
   const adapter = adapterFor(snapshot);
   for (const provider of providers) {
     const expected = (provider.getAllModels?.() ?? provider.getModels()).map(model => {
@@ -102,7 +108,7 @@ test("the catalogue message holds plain facts only", async () => {
   }
   visit(snapshot);
   assert.deepEqual([...keys].sort(), [
-    "api", "apiKey", "auth", "cacheRead", "cacheWrite", "contextWindow", "cost", "id", "images", "input", "inputLimits",
+    "api", "apiKey", "auth", "cacheRead", "cacheWrite", "contextWindow", "cost", "defaultModelId", "id", "images", "input", "inputLimits",
     "inputTokensAbove", "interactiveLogin", "isSubscription", "jpegQuality", "loginLabel", "maxBytes", "maxHeight",
     "maxPerRequest", "maxRequestBytes", "maxTokens", "maxWidth", "models", "name", "oauth", "output", "provider",
     "providers", "reasoning", "resize", "revision", "supportedThinkingLevels", "tiers", "type",

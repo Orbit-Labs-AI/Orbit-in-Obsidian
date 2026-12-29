@@ -221,7 +221,7 @@ describe("exporting to Word, on a computer and on a phone", () => {
       await session.save();
       assert.equal(other.messages.length, 2);
       assert.match(other.messages[1]!, /badmacro/);
-      assert.match(other.messages[1]!, /Diagrams that could not be drawn were kept as code/);
+      assert.match(other.messages[1]!, /Diagrams that could not be rendered were kept as source code/);
     } finally { other.dispose(); }
   });
 

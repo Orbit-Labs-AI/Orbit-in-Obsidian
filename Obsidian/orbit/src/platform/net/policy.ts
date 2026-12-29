@@ -10,7 +10,7 @@ export const redirected = () => new Refusal("blocked-redirect", {
 });
 export const proxyError = () => new Refusal("proxy", {
   en: "Orbit could not use this device’s proxy. Check its address and whether it requires sign-in.",
-  zh: "Orbit 无法使用此设备的代理。请检查代理地址和登录要求。",
+  zh: "Orbit 无法使用这台设备的代理。请检查代理地址和登录要求。",
 });
 
 type Range = "public" | "synthetic" | "reserved";

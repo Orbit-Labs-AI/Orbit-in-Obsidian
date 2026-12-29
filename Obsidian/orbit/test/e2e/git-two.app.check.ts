@@ -23,10 +23,16 @@ async function reads(app: OrbitAppSession, thread: string, comment: string, word
   await until(app.name + " confirms the received record", async () => (await call(app, "sync.status", { file })).file.at === "elsewhere");
   said(app.name + " has the same record as the server");
   await app.host.cdp!.send("Page.bringToFront");
-  await until(app.name + " reads " + words, async () => {
+  const author = await until(app.name + " reads " + words, async () => {
     if (!(await call(app, "comment.open", { thread, comment }).catch(() => null))) return false;
-    return app.host.eval((words: string) => document.body.innerText.includes(words), words);
+    return app.host.eval((id: string, words: string) => {
+      const entry = document.querySelector<HTMLElement>(`[data-entry="${CSS.escape(id)}"]`);
+      const who = entry?.querySelector<HTMLElement>(".orbit-thread-who")?.innerText.trim();
+      return entry?.innerText.includes(words) && who ? { kind: entry.dataset.author, who } : false;
+    }, comment, words);
   });
+  assert.equal(author.kind, "me", app.name + " recognises its other device in the solo vault");
+  assert.doesNotMatch(author.who, /[a-f0-9]{32}/i);
   await picture(app);
 }
 

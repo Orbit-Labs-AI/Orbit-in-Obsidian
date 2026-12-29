@@ -5,7 +5,8 @@ import { parse } from "../../shared/markdown/parser.ts";
 import { ActionRow, Button, EditableWord, UnfoldingAction, asWritten, fill, h, mount, sentence, state, type Child, type Host, type Live, type Mounted, type Words } from "../../ui/index.ts";
 import { nameOf, type AgentRow } from "./list.ts";
 import { fieldTree, nowhere, read, type Names } from "./names.ts";
-import type { Offers } from "./offers.ts";
+import type { Offers, Reading } from "./offers.ts";
+import { remoteWords } from "./question.ts";
 import { words } from "./words.ts";
 
 export interface Model { readonly model: string; readonly name: string; readonly provider: string; readonly providerName: string; readonly levels: readonly string[]; readonly blocked: Words | null }
@@ -17,6 +18,8 @@ export interface Around {
   readonly payers: Live<readonly Payer[]>;
   readonly offers: Offers;
   names(): Names;
+  /** Asks him for what an answer still needs: an account, a model, his yes. */
+  setUp(): void;
 }
 export interface Going {
   readonly agent: Extract<Address, { to: "agent" }>;
@@ -32,7 +35,7 @@ export function goingOf({ text, picks, lapsed }: StripNow, names: Names, syntax 
   for (const pick of [...picks, ...lapsed]) {
     const choice = choiceOf(pick.value);
     if (choice?.target.to !== "agent") continue;
-    const key = addressKey(choice.target), had = all.get(key), how = asked.has(key) ? "asked" : had?.how === "lost" || dropped.includes(pick) ? "lost" : "named";
+    const key = addressKey(choice.target), had = all.get(key), how = had?.how === "lost" || dropped.includes(pick) ? "lost" : asked.has(key) ? "asked" : "named";
     const wish = asked.get(key), sent = wish ? { target: choice.target, wish, ask: true } : had?.choice.ask ? had.choice : choice;
     all.set(key, { agent: choice.target, how, choice: sent, picks: [...had?.picks ?? [], pick] });
   }
@@ -42,6 +45,11 @@ export function goingOf({ text, picks, lapsed }: StripNow, names: Names, syntax 
   return [...all.values()];
 }
 
+/** The model, its account or his yes is missing: he can supply it, whereas a rule, a limit or another request only has a reason. */
+export const lacks = (reading: Reading): boolean => !!reading && "cannot" in reading && reading.cannot === "unavailable" && !!reading.says;
+
+/** The one act of a place, at the right end of the last line that lacks nothing a person could supply. */
+export interface LineAct { readonly label: Words; readonly onPress: (from: { readonly event: Event }) => unknown }
 type Change = (id: string, value: string) => void;
 const OWN = "";
 function payerOf({ account }: Runs, models: readonly Model[], payers: readonly Payer[]): Words {
@@ -64,7 +72,7 @@ function wordFor(name: Words, now: string | null, value: Words, options: readonl
   return h(EditableWord, { name, value, change: { options: all, value: chosen as typeof held } });
 }
 
-export function stripOf({ host, agents, models, payers, offers, names }: Around): Required<Pick<TriggerCode, "going" | "strip">> & { lines(going: readonly Going[], change: Change | null, label?: Words): Child; end(): void } {
+export function stripOf({ host, agents, models, payers, offers, names, setUp }: Around): Required<Pick<TriggerCode, "going" | "strip">> & { lines(going: readonly Going[], change: Change | null, how?: { readonly label?: Words; readonly leads?: true; readonly act?: LineAct | undefined }): Child; end(): void } {
   const syntax = fieldTree();
   const shown = new Map<HTMLElement, { readonly mounted: Mounted; seen: boolean }>(), isOpen = state(false);
   const sweep = (parent: HTMLElement | null): void => {
@@ -73,7 +81,8 @@ export function stripOf({ host, agents, models, payers, offers, names }: Around)
       else if (one.seen || line.parentElement === null) { one.mounted.end(); shown.delete(line); }
     }
   };
-  const line = ({ agent, how, choice, picks }: Going, change: Change | null, label: Words = words.going): Child => {
+  /** `several`: each line then says whom it is about. `leads`: the way to what is missing is the one act of this place. */
+  const line = ({ agent, how, choice, picks }: Going, change: Change | null, label: Words, several: boolean, leads: boolean, act: LineAct | undefined): Child => {
     const name = nameOf(agents.value, agent), can = agents.value.some(one => one.can && addressKey(one.agent) === addressKey(agent));
     const set = (next: Partial<Choice>): void => { for (const { id } of picks) change?.(id, JSON.stringify({ ...choice, ...next })); };
     const wish = (next: Partial<Wish>): void => set({ wish: { ...choice.wish, ...next } });
@@ -83,23 +92,37 @@ export function stripOf({ host, agents, models, payers, offers, names }: Around)
     if (how === "named") return h(ActionRow, { key, label }, sentence(can ? words.named : words.idle, who, "side"), can && h(Button, { label: words.ask, onPress: () => set({ ask: true }) }));
     const leave = change && h(UnfoldingAction, { icon: "x", words: "icon", label: words.leaveOut, onPress: () => set({ ask: false }) });
     if (!can && change) return h(ActionRow, { key, label }, sentence(words.stuck, who, "side"), leave);
+    /** It keeps its place while it can't be pressed, so that nothing moves and nobody looks for it. */
+    const asks = (blocked?: Words): Child => act && h(Button, { label: act.label, tone: "main", blocked, onPress: act.onPress });
     const reading = offers.of(agent, choice.wish).value, runs = reading && "model" in reading ? reading : null, not = reading && "cannot" in reading ? whyNot(reading.cannot, reading) : null;
+    if (reading && "remote" in reading) return h(ActionRow, { key, label }, sentence(remoteWords(reading), {}, "side"), leave);
     const says = runs && saysOf(runs, models.value, payers.value), named = models.value.find(one => one.model === choice.wish.model)?.name;
     const on = says?.model ?? (named ? asWritten(named) : words.itsOwn);
     const model = !change || !models.value.length ? on : wordFor(words.model, choice.wish.model, on, models.value.map(({ model, name, blocked }) => ({ id: model, label: asWritten(name), ...blocked ? { blocked } : {} })), id => wish({ model: id, thinking: null }));
-    if (!runs || !says) return h(ActionRow, { key, label }, sentence(words.runs, { ...who, model, account: not ? [not.zh, not.en] : words.looking }, "side"), leave);
+    if (not) {
+      const isNew = !payers.value.length;
+      if (!lacks(reading)) return h(ActionRow, { key, label, end: [leave, asks([not.zh, not.en])] }, sentence(words.why, { why: [not.zh, not.en] }, "side"));
+      return h(ActionRow, { key, label, end: [leave, h(Button, { label: isNew ? words.connect : words.setUp, tone: leads ? "main" : "quiet", onPress: setUp })] }, sentence(words.why, { why: isNew ? words.noAccount : [not.zh, not.en] }, "side"));
+    }
+    const runsOn = (account: Words): Child => several ? sentence(words.runsOf, { ...who, model, account }, "side") : sentence(words.runs, { model, account }, "side");
+    if (!runs || !says) return h(ActionRow, { key, label, end: [leave, asks(words.looking)] }, runsOn(words.looking));
     const levels = models.value.find(one => one.model === runs.model)?.levels ?? [], level = says.level ?? words.itsOwn;
     const more = sentence(words.thinks, { to: says.to, level: change && levels.length ? wordFor(words.level, choice.wish.thinking, level, levels.map(level => ({ id: level, label: asWritten(level) })), id => wish({ thinking: id })) : level }, "side");
+    const narrow = host.home.win.peek().matchMedia("(hover: none)").matches;
     const end = [
       h(UnfoldingAction, { icon: isOpen.value ? "chevron-up" : "chevron-down", words: "icon", label: words.more, pressed: isOpen.value, onPress: () => { isOpen.value = !isOpen.value; } }),
-      leave,
+      !narrow && leave,
+      asks(),
     ];
     return [
-      h(ActionRow, { key, label, end }, sentence(words.runs, { ...who, model, account: says.account }, "side")),
-      isOpen.value && h(ActionRow, { key: `${key} more`, label: words.more }, more),
+      h(ActionRow, { key, label, end }, runsOn(says.account)),
+      isOpen.value && h(ActionRow, { key: `${key} more`, label: words.more }, more, narrow && change && h(Button, { label: words.leaveOut, onPress: () => set({ ask: false }) })),
     ];
   };
-  const lines = (going: readonly Going[], change: Change | null, label?: Words): Child => going.map(one => line(one, change, label));
+  const lines = (going: readonly Going[], change: Change | null, { label = words.going, leads = false, act }: { readonly label?: Words; readonly leads?: boolean; readonly act?: LineAct | undefined } = {}): Child => {
+    const last = act && going.findLast(({ agent, how, choice }) => how === "asked" && !lacks(offers.of(agent, choice.wish).value));
+    return going.map(one => line(one, change, label, going.length > 1, leads, one === last ? act : undefined));
+  };
   return {
     lines,
     going: now => {
