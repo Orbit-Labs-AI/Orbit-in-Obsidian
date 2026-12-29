@@ -3,13 +3,13 @@ import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
 } from "../kernel/index.ts";
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
-import { createAnchor, evidence, notSelected, passageReport, passages, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
+import { createAnchor, evidence, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { noteMarks } from "./editor.ts";
 import { waiting } from "./inbox.ts";
 import { parts } from "./detail.ts";
-import { tasks } from "./task.ts";
 import { counted, units, type Metric } from "./metrics.ts";
+import { tasks } from "./task.ts";
 
 export type ThreadKey = Key<"thread">;
 export type CommentKey = Key<"comment">;
@@ -568,9 +568,14 @@ export const reactions = {
 } as const satisfies Record<string, Name>;
 export type Reaction = keyof typeof reactions;
 
+const cursorGone: Name = {
+  zh: "翻页位置已失效，请不带 after 从头重新获取。",
+  en: "This page cursor is no longer in the list. Request again from the start without after.",
+};
 const reads = {
   missing: { zh: "找不到这段讨论", en: "This thread can’t be found" },
   deleted: { zh: "已删除", en: "It was deleted" },
+  stale: cursorGone,
 } as const;
 const after = maybe(text(400, { zh: "上一次回答的 more", en: "`more` of the answer before" }));
 const more = orNull(text(400, { zh: "还有时，作为 after 再次调用", en: "Where more is left: pass it as `after`" }));
@@ -638,6 +643,7 @@ export const listThreads = operation({
     all: whole(0, 10_000_000, { zh: "一共多少段", en: "How many there are in all" }),
     more,
   }),
+  refuses: { stale: cursorGone },
   replaces: [
     "team/orbit-identity/operation/comment.threads",
     "team/orbit-identity/operation/comment.query",
@@ -806,6 +812,7 @@ export const showInMargin = setting({
   normal: true,
   for: "device",
   level: "main",
+  agent: "may",
   name: { zh: "在正文旁边显示评论", en: "Show comments beside the text" },
   what: { zh: "放不下时只显示小标记，点开就是整段讨论。", en: "Where there is no room only small marks stand there; one press opens the thread." },
   words: [{ zh: "页边 便签 批注 评论 显示", en: "margin sticky notes annotations comments show" }, { zh: "正文右边的评论太占地方", en: "comments on the right take too much room" }],
@@ -822,6 +829,7 @@ export const collapseMargin = setting({
   normal: true,
   for: "device",
   level: "advanced",
+  agent: "may",
   name: { zh: "不用时收起页边", en: "Collapse the margin when nobody uses it" },
   what: { zh: "有草稿或正在操作时不会收起。", en: "Never while there is a draft or a control in use." },
   replaces: wasFlag("team/orbit-comments/setting/marginAutoFold", "personal/orbit-personal/setting/comments.marginAutoFold"),
@@ -837,6 +845,7 @@ export const marginWidth = setting({
   normal: 280,
   for: "device",
   level: "advanced",
+  agent: "may",
   name: { zh: "页边的宽度", en: "Width of the margin" },
   what: { zh: "单位是像素，也可以直接拖动页边的左缘。", en: "In pixels; you can also drag the left edge of the margin." },
   replaces: ["team/orbit-comments/setting/marginWidth", "personal/orbit-personal/setting/comments.marginWidth"]
@@ -851,6 +860,7 @@ export const showResolved = setting({
   normal: false,
   for: "device",
   level: "advanced",
+  agent: "may",
   name: { zh: "也显示已解决的讨论", en: "Show resolved threads too" },
   what: { zh: "正文里的标记和页边都包括已解决的讨论。", en: "Marks in the text and the margin include threads that are resolved." },
   replaces: wasFlag("team/orbit-comments/setting/showResolved"),
@@ -870,17 +880,19 @@ export const commentModule = contract({
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, selections, threads],
-  reads: [passages, registeredFiles, tasks],
+  reads: [passages, registeredFiles, seen, tasks],
   operations: {
     addPassage,
     createComment,
     deleteComment,
     deleteThread,
     forgetSelection,
+    getThread,
     importTeamComments: oldCommentsWriter.team,
     importSoloComments: oldCommentsWriter.solo,
     importTeamThreads: oldThreadsWriter.team,
     importSoloThreads: oldThreadsWriter.solo,
+    listThreads,
     openThread,
     openNew,
     reopenThread,
@@ -890,7 +902,7 @@ export const commentModule = contract({
     restoreThread,
     setSelection,
   },
-  points: [below, commentPassages],
+  points: [below, commentPassages, itemRules],
   events: [created, deleted, reopened, resolved, restored, updated],
   settings: [showResolved],
   gives: [
@@ -983,8 +995,8 @@ export const commentModule = contract({
     "whole-thread": { zh: "整段讨论", en: "The whole thread" },
   },
   skill: {
-    zh: "回答写进原来的讨论：comment.reply，并把读到的 revision 作为 expect；被拒绝为 changed 时先读新回复。回答请求时用 <请求>/reply 作为键，重试也用同一个键；提示 reused 或 taken 说明已经答过，不要换键再写。comment.resolve 必须带 expect，只在事情确实说清楚时用。",
-    en: "Answer in the same thread with comment.reply and give the revision that you read as expect; when it is refused with changed, read the new replies first. For the answer to a request use <request>/reply as the key, also when you try again; reused or taken means that it was answered already, so never write it under another key. comment.resolve needs expect; use it only when the matter is settled.",
+    zh: "用 comment.list 按笔记、条目、状态、参与者或关键词列出讨论（翻页位置失效时去掉 after 从头重查），再用 comment.get 读完整段讨论及其所指原文。回答写进原来的讨论：comment.reply，并把读到的 revision 作为 expect；被拒绝为 changed 时先读新回复。回答请求时用 <请求>/reply 作为键，重试也用同一个键；提示 reused 或 taken 说明已经答过，不要换键再写。comment.resolve 必须带 expect，只在事情确实说清楚时用。",
+    en: "Find threads by note, item, state, participant or words with comment.list (if after is stale, request again from the start without it), then read the whole thread and its passages with comment.get first. Answer in the same thread with comment.reply and give the revision that you read as expect; when it is refused with changed, read the new replies first. For the answer to a request use <request>/reply as the key, also when you try again; reused or taken means that it was answered already, so never write it under another key. comment.resolve needs expect; use it only when the matter is settled.",
   },
 });
 
