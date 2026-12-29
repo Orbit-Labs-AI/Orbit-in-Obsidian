@@ -1,3 +1,4 @@
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection,
   contract,
@@ -85,6 +86,7 @@ export type OldPassage = Of<typeof oldPassage>;
 export const passages = collection({
   id: "anchor.passages",
   feature: "anchor.find",
+  oldRights: {},
   name: { zh: "所指的原文", en: "Passages that are pointed at" },
   key: { key: key("anchor") },
   fields: {
@@ -309,7 +311,7 @@ export const moveAnchor = operation({
   id: "anchor.move",
   feature: "anchor.choose-again",
   does: "write",
-  agent: "asks",
+  agent: "may",
   name: { zh: "重新选择原文", en: "Choose the passage again" },
   what: {
     zh: "让评论或任务指向同一篇笔记里的另一处；最初的原文和每次选择都留在记录中。",
@@ -428,6 +430,8 @@ export const versionHistory = point<Record<string, never>, VersionsNeed>({
   eager: true,
 });
 
+export const oldPassagesWriter = oldWriter(passages, "anchor.legacy-records");
+
 export const anchorModule = contract({
   id: "anchor",
   name: { zh: "锚点", en: "Anchors" },
@@ -437,7 +441,11 @@ export const anchorModule = contract({
   },
   collections: [passages, seen],
   reads: [registeredFiles],
-  operations: { createAnchor, getPassage, moveAnchor, setSeen, setStep },
+  operations: {
+    createAnchor, getPassage,
+    importTeamPassages: oldPassagesWriter.team, importSoloPassages: oldPassagesWriter.solo,
+    moveAnchor, setSeen, setStep,
+  },
   events: [moved],
   points: [anchors, versionHistory],
   gives: [
@@ -446,6 +454,7 @@ export const anchorModule = contract({
       feature: "anchor.find",
       data: {},
     }),
+    give(oldKinds, { id: "anchor.old-passages", feature: oldPassagesWriter.team.feature, data: { feature: oldPassagesWriter.team.feature } }),
   ],
   labels: {
     changed: { zh: "原文已改", en: "Passage changed" },

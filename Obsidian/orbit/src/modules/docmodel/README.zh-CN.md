@@ -9,7 +9,7 @@
 声明在 `Obsidian/orbit/src/contracts/docmodel.ts`：
 
 - `getOutline`（`docmodel.get-outline`）：列出笔记的标题和各章节的长短。
-- `getBlocks`（`docmodel.get`）：返回块及其位置，分页时始终取自同一版本。尚未保存的文字也算在内。
+- `getBlocks`（`docmodel.get`）：返回块及其位置，分页时始终取自同一版本。尚未保存的文字也算在内。若有 `cut`，可用 `words` 修改已读的文字，或调大 `budget` 单独重读该块。要替换或删除整个章节，先按大纲中的位置读取，再把返回的 `section` 作为 `at` 传入。只读大纲或长章节中的一页都不够。
 - `patchNote`（`docmodel.patch`）：`replace`、`remove`、`words`、`insert` 和 `move`，要么全部写入，要么都不写，撤销一次即可全部撤回。返回新的版本和撤回这次修改所需的 edits。
 - `growingAnswers`（`docmodel.growing`）：回答生成时显示在所属的块旁边，完成后一次写入正文，使用 `push`、`finish` 和 `drop`。
 - `managedNotes`（`docmodel.managed`）：供自行计算写入内容的模块使用。模块提供一个函数，由此得到只属于它的笔记接口：`read` 给出笔记此刻的文字，`write` 接受以其中的位置表示的修改，`create` 在没有同名笔记时新建整篇笔记。这样的模块要声明 `needs: [docmodelModule]`。
@@ -50,6 +50,7 @@
 
 ## 限制
 
+- 在 Obsidian 中，保护模块目前仍以 `forbidden` 拒绝对私有文件夹的一切写入，本人或其智能体要求的写入也不例外。
 - 显示框只出现在编辑器中，阅读视图里没有。
 - `docmodel.changed` 用来告诉其他模块笔记中有哪些改动，它会随第一个需要它的模块一起加入。
 - 检查 `test/modules/docmodel/docmodel.app.check.ts` 使用 Obsidian 1.16.2，其中的手机由 Obsidian 模拟；尚未在真实手机上检查。
