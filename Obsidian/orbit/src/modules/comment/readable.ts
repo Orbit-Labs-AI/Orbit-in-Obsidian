@@ -24,14 +24,14 @@ export function readableTasks(context: Context, privacy?: PrivacyCheck): Beside 
   return {
     watchReadable(changed) {
       const on = new Map<ThreadKey, TaskKey>(), inThread = new Map<CommentKey, ThreadKey>();
-      const stopThreads = context.live(threads, {}, (rows, diff) => {
+      const stopThreads = context.live(threads, { where: row => !row.$.private }, (rows, diff) => {
         const touched = update(on, diff, () => rows.map(row => row.thread), key => {
           const item = context.get(threads, key)?.on;
           return item?.startsWith("task:") ? item as TaskKey : null;
         });
         if (touched.size) changed([...touched]);
       });
-      const stopComments = context.live(comments, {}, (rows, diff) => {
+      const stopComments = context.live(comments, { where: row => !row.$.private }, (rows, diff) => {
         const touched = update(inThread, diff, () => rows.map(row => row.comment), key => context.get(comments, key)?.thread);
         const keys = [...touched].flatMap(key => on.get(key) ?? []);
         if (keys.length) changed(keys);
@@ -40,19 +40,19 @@ export function readableTasks(context: Context, privacy?: PrivacyCheck): Beside 
     },
     async readable(keys, eye) {
       const wanted = new Set(keys), groups = new Map<ThreadKey, Comment[]>(), result = new Map<TaskKey, string>();
-      for (const row of eye.all(comments)) {
+      for (const row of eye.all(comments, "shared")) {
         if (!row.thread || row.$.private) continue;
         const group = groups.get(row.thread) ?? [];
         group.push(row);
         groups.set(row.thread, group);
       }
-      for (const row of eye.all(threads)) {
+      for (const row of eye.all(threads, "shared")) {
         const key = row.on as TaskKey;
         if (!wanted.has(key) || row.$.private) continue;
         const task = eye.get(tasks, key);
         if (task?.$.private) continue;
         if (!task || unsettled(row, ["on"])) throw notReady();
-        const permission = privacy ? await privacy(key, eye) : classifyTarget(context.workspace, undefined, key, () => true);
+        const permission = privacy ? await privacy(key, eye) : classifyTarget(context.workspace, undefined, key, () => !task.$.private);
         if (permission === "unknown") throw notReady();
         if (permission === "private") continue;
         const view = projectThread(eye, row, groups.get(row.thread) ?? [], []);

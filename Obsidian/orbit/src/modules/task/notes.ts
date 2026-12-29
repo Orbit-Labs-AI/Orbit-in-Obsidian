@@ -30,12 +30,12 @@ export function notes(work: Work) {
     first.resolve(next);
     if (hasTasks) changed();
   }
-  context.live(tasks, {}, rows => {
+  context.live(tasks, { where: row => !row.$.private }, rows => {
     if (hasTasks || rows.length) changed();
     hasTasks = rows.length > 0;
   });
   context.hear(registerChanged, () => { if (hasTasks) changed(); });
-  context.live(projects, {}, () => { if (hasTasks) changed(); });
+  context.live(projects, { where: row => !row.$.private }, () => { if (hasTasks) changed(); });
   let stops: Stop[] = [];
   const stop = () => { for (const end of stops) end(); stops = []; };
   context.defer(stop);
@@ -50,7 +50,7 @@ export function notes(work: Work) {
   async function publish(turn: Turn, request: ManagedWork, review?: string) {
     const notes = await open();
     const compose = () => readable({
-      rows: work.rows(turn), today: work.today, eye: turn, say: words => context.say(words),
+      rows: work.rows(turn, "shared"), today: work.today, eye: turn, say: words => context.say(words),
       comments: async keys => {
         const all = new Map<TaskKey, string>();
         for (const source of work.beside) {

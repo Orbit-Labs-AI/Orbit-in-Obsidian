@@ -58,8 +58,8 @@ export class Work {
     return this.sources.present(row);
   }
 
-  *rows(look: Look) {
-    for (const row of look.all(tasks)) if (this.here(row)) yield row;
+  *rows(look: Look, scope?: "shared") {
+    for (const row of look.all(tasks, scope)) if (this.here(row)) yield row;
   }
 
   index(look: Look, restoring: readonly Task[] = []) {
