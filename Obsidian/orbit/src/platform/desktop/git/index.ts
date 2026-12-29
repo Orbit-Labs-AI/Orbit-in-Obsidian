@@ -27,6 +27,14 @@ async function twins(a: string, b: string) {
   return !!left && !!right && left.ino !== 0n && left.ino === right.ino && left.dev === right.dev;
 }
 
+const standardGit = (file: string) => {
+  const path = file.replaceAll("\\", "/");
+  if (/^(?:\/\/|.*\/\.\.\/)|[\0\r\n]/.test(path)) return false;
+  return process.platform === "win32"
+    ? /^[a-z]:\/(?:Program Files(?: \(x86\))?\/Git|ProgramData\/chocolatey\/bin|Windows\/System32)\//i.test(path)
+    : /^\/(?:usr\/(?:local\/)?bin|bin|(?:opt\/homebrew|usr\/local)\/(?:bin|Cellar\/git)|opt\/local\/bin|Library\/Developer\/CommandLineTools|Applications\/Xcode\.app|run\/current-system\/sw\/bin|nix\/store|home\/linuxbrew\/\.linuxbrew)\//.test(path);
+};
+
 async function binary(root: string, preferred?: string, signal?: AbortSignal) {
   const name = process.platform === "win32" ? "git.exe" : "git";
   const folders = process.platform === "win32" ? ["C:\\Program Files\\Git\\cmd", "C:\\Program Files (x86)\\Git\\cmd", "C:\\ProgramData\\chocolatey\\bin"]
@@ -34,15 +42,23 @@ async function binary(root: string, preferred?: string, signal?: AbortSignal) {
       "/Applications/Xcode.app/Contents/Developer/usr/bin"]
     : ["/usr/bin", "/usr/local/bin", "/bin", "/run/current-system/sw/bin", "/home/linuxbrew/.linuxbrew/bin"];
   folders.unshift(...(process.env.PATH ?? "").split(delimiter).filter(isAbsolute));
-  if (preferred && basename(preferred) === name && folders.includes(dirname(preferred))) folders.unshift(dirname(preferred));
+  const path = new Set(folders);
+  if (preferred && isAbsolute(preferred) && basename(preferred) === name && (path.has(dirname(preferred)) || standardGit(preferred))) {
+    folders.unshift(dirname(preferred));
+  }
+  const outside = (file: string) => {
+    const rel = relative(root.toLowerCase(), file.toLowerCase());
+    return isAbsolute(rel) || rel.startsWith(".." + sep);
+  };
   const seen = new Set<string>();
   let old = 0;
   for (const dir of new Set(folders)) {
     if (process.platform === "darwin" && dir === "/usr/bin") continue;
     try {
-      const file = await realpath(join(dir, name));
-      const rel = relative(root, file);
-      if (seen.has(file) || (!isAbsolute(rel) && !rel.startsWith(".." + sep))) continue;
+      const candidate = join(dir, name);
+      if (!outside(candidate) || /^(?:\\\\|\/\/)/.test(candidate)) continue;
+      const file = await realpath(candidate);
+      if (seen.has(file) || !outside(file) || !path.has(dir) && !standardGit(file)) continue;
       seen.add(file);
       await access(file, constants.X_OK);
       const git = new GitProcess(root, { binary: file });

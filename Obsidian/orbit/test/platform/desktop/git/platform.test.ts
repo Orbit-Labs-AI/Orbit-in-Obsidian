@@ -8,6 +8,43 @@ import { GitProcess } from "../../../../src/platform/desktop/git/process.ts";
 import { shared } from "../git-carrier/two.ts";
 import { lab } from "./lab.ts";
 
+test("a Git alias in the vault cannot make an executable outside it trusted", { tags: ["git.program"], skip: process.platform === "win32" }, async t => {
+  const { root, home } = await lab(t);
+  const marker = join(home, "used"), file = join(home, "tool");
+  await writeFile(file, '#!/bin/sh\necho used > "' + marker + '"\necho git version 2.37.0\n', { mode: 0o755 });
+  await fs.symlink(file, join(root, "git"));
+  const path = process.env.PATH;
+  process.env.PATH = root + ":" + path;
+  try {
+    const repo = await openGit(root, t.signal, { gitPath: join(root, "git") });
+    await repo.dispose();
+  } finally { process.env.PATH = path; }
+  await assert.rejects(stat(marker), { code: "ENOENT" });
+});
+
+test("missing and old Git give different stop reasons", { tags: ["git.program"], skip: process.platform === "win32" }, async t => {
+  const { root, home } = await lab(t);
+  const path = process.env.PATH;
+  const actual = fs.realpath;
+  const old = join(home, "git");
+  await writeFile(old, "#!/bin/sh\necho git version 2.35.1\n", { mode: 0o755 });
+  const mock = t.mock.method(fs, "realpath", async (file: string) => {
+    if (file.endsWith("/git") && file !== old) throw Object.assign(new Error("missing"), { code: "ENOENT" });
+    return actual(file);
+  });
+  try {
+    syncBuiltinESMExports();
+    process.env.PATH = "";
+    await assert.rejects(openGit(root, t.signal), { kind: "no-git" });
+    process.env.PATH = home;
+    await assert.rejects(openGit(root, t.signal), { kind: "too-old" });
+  } finally {
+    process.env.PATH = path;
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test("an old index lock is an offer, not permission to remove a changed lock", { tags: ["git.stale-lock"] }, async t => {
   const { root } = await lab(t);
   const repo = await openGit(root);

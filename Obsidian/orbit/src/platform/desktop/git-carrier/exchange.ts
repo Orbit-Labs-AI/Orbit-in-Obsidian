@@ -6,7 +6,7 @@ import { merge } from "../../../shared/merge/index.ts";
 import { blobId, GitError, type GitRepository, type Page, type Settings } from "../git/index.ts";
 import { fileIssue, type Folder } from "./folder.ts";
 import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
-import { differences, noteRenames, type Rename } from "./renames.ts";
+import { caseRenames, differences, noteRenames, type Rename } from "./renames.ts";
 import { commitTitle, Conversions, empty, freezeBatch, ignoredPaths, pathIssue, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
 import { Trouble } from "./trouble.ts";
 import type { WorkingCopy } from "./working-copy.ts";
@@ -334,8 +334,9 @@ export class Exchange {
     this.#conversions = new Conversions();
     const { folder } = this.#is;
     const folding = new Set<string>();
-    if (this.#is.carriedMoves) {
-      this.#moves = noteRenames(this.#apart, this.#there, this.#renames);
+    {
+      const notes = this.#is.carriedMoves ? noteRenames(this.#apart, this.#there, this.#renames) : [];
+      this.#moves = notes.concat(caseRenames(this.#apart, this.#there, notes));
       this.#occupied.clear();
       for (const { from, to, seen } of this.#moves) {
         if (folder.files.has(from) && folder.files.get(to)?.oid === this.#there.get(to)) this.#occupied.add(to);
@@ -653,7 +654,7 @@ export class Exchange {
 
   async #moveNotes(list: string[], signal: AbortSignal, verify: () => Promise<void>, brought: { path: string; gone?: true }[]) {
     const { carriedMoves, folder, repo } = this.#is;
-    if (!carriedMoves || !this.#moves.length || !list.some(isNote)) return list;
+    if (!this.#moves.length || !list.length) return list;
     const pending = new Set(list);
     const targets = this.#moves.filter(({ to }) => pending.has(to));
     let at = 0;
@@ -674,7 +675,7 @@ export class Exchange {
       }
     }
     if (pairs.length) {
-      const moved = await carriedMoves(pairs, verify, folder.moveJournal);
+      const moved = carriedMoves ? await carriedMoves(pairs, verify, folder.moveJournal) : await folder.respell(pairs, verify);
       const paths = new Set<string>();
       for (const { from, to, seen } of pairs) {
         const why = moved.get(from);

@@ -9,6 +9,7 @@ import { blobId } from "../git/index.ts";
 import { inspectWindows } from "../windows-job.ts";
 import type { MoveJournal, MoveStep } from "../../pages/carried-moves.ts";
 import { most, neverMoves } from "./left-out.ts";
+import type { Rename } from "./renames.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
 
 interface Seen { readonly oid: string; readonly bytes: number; readonly sum: string; readonly stamp: string }
@@ -313,6 +314,60 @@ export class Folder {
     if (bytes) await rm(install);
     await flush(dirname(file));
     return true;
+  }
+
+  async respell(pairs: readonly Rename[], verify: () => Promise<void>) {
+    const result = new Map<string, HeldWhy | null>();
+    const active = pairs.map(pair => ({ ...pair, current: pair.from }));
+    for (const pair of active) {
+      if (result.has(pair.from)) continue;
+      const parts = pair.to.split("/");
+      for (let i = 0; i < parts.length; i++) {
+        const before = pair.current.split("/").slice(0, i + 1).join("/"), after = parts.slice(0, i + 1).join("/");
+        if (before === after) continue;
+        const dir = i < parts.length - 1, group = dir ? active.filter(item => item.current.startsWith(before + "/")) : [pair];
+        const old = join(this.#root, before), next = join(this.#root, after);
+        const temporary = before + " (Orbit kept " + randomUUID() + ")", temp = join(this.#root, temporary);
+        try {
+          if (this.#movePending || await this.#exactPath(after) || !await this.#exactPath(before) || await stat(temp)) throw busy();
+          if (dir) {
+            const expected = new Set(group.map(item => item.current));
+            const todo = [before];
+            for (let path; (path = todo.pop());) {
+              for (const entry of await readdir(join(this.#root, path), { withFileTypes: true })) {
+                const name = path + "/" + entry.name.normalize("NFC");
+                if (entry.isDirectory() && !neverMoves(name)) todo.push(name);
+                else if (!entry.isFile() || !expected.delete(name)) throw busy();
+              }
+            }
+            if (expected.size) throw busy();
+          }
+          for (const item of group) {
+            if (!await this.eligible(item.current) || (await this.#read(join(this.#root, item.current), item.current))?.seen.oid !== item.seen) throw busy();
+          }
+          await verify();
+          await this.moveJournal.begin(temporary, [{ from: before, to: temporary }, { from: temporary, to: after }]);
+          await rename(old, temp);
+          await verify();
+          if (await stat(next)) throw busy();
+          if (dir) await rename(temp, next);
+          else {
+            if ((await this.#read(temp, pair.from))?.seen.oid !== pair.seen) throw busy();
+            await link(temp, next);
+            await rm(temp);
+          }
+          await flush(dirname(next));
+          await this.moveJournal.end();
+          for (const item of group) item.current = after + item.current.slice(before.length);
+        } catch (error) {
+          if (this.#movePending) await this.#recoverMove(new Set());
+          for (const item of group) result.set(item.from, fileIssue(error));
+          break;
+        }
+      }
+      if (!result.has(pair.from)) result.set(pair.from, null);
+    }
+    return result;
   }
 
   async #recoverMove(doubtful: Set<string>) {
