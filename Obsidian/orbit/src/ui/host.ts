@@ -1,7 +1,7 @@
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
-import type { Ground, Live } from "./component.ts";
+import type { Child, Ground, Live } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
 import type { Line } from "./parts/menu/lines.ts";
 import type { Language } from "./words.ts";
@@ -62,6 +62,8 @@ export interface Screens {
   open(what: Given<Draw, "view" | "dialog">, input?: Json): Promise<void>;
   /** What all modules declare for the menu of this place, or `commands` and `ribbon` for those of the palette and the ribbon that can work now; `about` is laid over their input. For `menu(() => …)`, which follows it. */
   lines(at: string, about?: Json): readonly Line[];
+  /** Mounts a hairline strip at the top of every open note view. */
+  noteTop?(setup: (path: Live<string>, ground: Ground, life: Life) => () => Child): End;
 }
 declare module "../kernel/declare.ts" {
   interface Screen { readonly host?: Host }

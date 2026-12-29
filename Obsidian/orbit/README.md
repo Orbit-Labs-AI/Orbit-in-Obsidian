@@ -15,6 +15,10 @@ Use “New decision” to record the question. The dialog stays open. Add option
 
 Agents can prepare a question with `decision.create` and `decision.update` and read it with `decision.get` and `decision.list`. An agent must ask the person to reopen a settled decision before editing it. Only a person's press can call `decision.conclude` with the wording returned by [the decision contract](src/contracts/decision.ts). If `decision.conclude` omits the reason, none is recorded. A task names the decision in its prerequisites. The [task contract](src/contracts/task.ts) supplies the same answer to the task and the board through `task.ties`.
 
+## Reviews in a solo workspace
+
+Submit a note with `review.submit` (by an agent or via command/menu). A single hairline row appears at the top of the note with no box, showing whether the note needs review, was sent back with a reason, was revised, is approved, or was edited after sign-off. Reviews attach to the note's lasting key from [the document contract](src/contracts/document.ts), so renames and name swaps keep each page's review while copies start fresh. Only a person's press can call `review.approve`, `review.send-back` or `review.reopen` in [the review contract](src/contracts/review.ts). Signing off stores the note snapshot so edits—even outside Obsidian and without Git—flag as changed since sign-off and open the comparison door.
+
 ## Build and test
 
 Run these commands at the repository root with Node.js 22.19 or newer and npm. Tests run directly on TypeScript sources. The strict type check includes `noUncheckedIndexedAccess`. The phone check excludes Node globals even when a desktop package references Node types.

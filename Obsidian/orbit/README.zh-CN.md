@@ -15,6 +15,10 @@
 
 Agent 可以用 `decision.create` 和 `decision.update` 准备问题，用 `decision.get` 和 `decision.list` 查看决策。对于已经作出的决定，Agent 得请本人重新打开后才能修改。只有本人点按才能调用 `decision.conclude`，并且需要带上[决策契约](src/contracts/decision.ts)返回的措辞标识。调用 `decision.conclude` 时省略理由，就不会记录理由。任务可以把决策列为前置条件。[任务契约](src/contracts/task.ts)通过 `task.ties` 给任务和看板提供同一结果。
 
+## 个人工作区的审阅
+
+Agent 或用户通过命令、菜单调用 `review.submit` 发起审阅后，笔记顶部会出现一行无边框细线状态条，显示待审阅、已退回、已修改、已通过或通过后有修改。审阅绑定在[文件登记契约](src/contracts/document.ts)的持久编号上，改名与互换名称各自保留记录，副本不会继承通过状态。只有本人按键才能调用[审阅契约](src/contracts/review.ts)中的 `review.approve`、`review.send-back` 和 `review.reopen`。确认通过时会保存全文快照，即使脱离 Git 或在 Obsidian 外修改笔记，也会自动提示变更并可一键查看对比后再次通过。
+
 ## 构建与测试
 
 在仓库根目录用 Node.js 22.19 或更高版本及 npm 运行以下命令。测试直接运行 TypeScript 源文件。严格类型检查启用了 `noUncheckedIndexedAccess`。即使桌面端的依赖引用了 Node 类型，手机端的检查仍会排除 Node 全局变量。

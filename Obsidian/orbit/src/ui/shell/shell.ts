@@ -12,6 +12,7 @@ import { toast } from "../parts/toast/toast.ts";
 import type { Win } from "../life.ts";
 import type { Language, Words } from "../words.ts";
 import { openNote } from "./note.ts";
+import { noteTops } from "./note-top.ts";
 import { presses } from "./press.ts";
 import { gone, pair } from "./absence.ts";
 import { isUnsaid, refusals } from "./refusal.ts";
@@ -43,6 +44,7 @@ export class Shell extends Component {
   readonly #pressed = presses(() => this.#running?.press());
   readonly #refused = refusals(() => this.#running, this.#pressed);
   readonly #note: ReturnType<typeof openNote>;
+  readonly #noteTop: ReturnType<typeof noteTops>;
   #attached: AbortController | null = null;
 
   constructor(plugin: Plugin, modules: readonly Module[], language: Language) {
@@ -61,6 +63,7 @@ export class Shell extends Component {
       },
     });
     this.#note = openNote(plugin.app, this.host.life);
+    this.#noteTop = noteTops(plugin.app, this.host, this.host.life);
   }
 
   get #running(): Orbit | null { const now = this.#orbit.peek(); return now === null || Array.isArray(now) ? null : now as Orbit; }
@@ -86,6 +89,7 @@ export class Shell extends Component {
       pressed: this.#pressed,
       open: (what, input) => this.open(what, input),
       lines: (at, about) => this.#lines(at, about),
+      noteTop: setup => this.#noteTop(setup),
     });
   }
   /** What a person's own act did not do, and nobody has taken the answer. */

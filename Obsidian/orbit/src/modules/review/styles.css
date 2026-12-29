@@ -1,0 +1,12 @@
+@layer orbit.parts {
+  .orbit-note-top-slot > orbit-root:empty {
+    display: none;
+  }
+
+  .orbit-note-top-slot > orbit-root:not(:empty) {
+    display: block;
+    padding: 4px 16px;
+    border-block-end: 1px solid var(--orbit-line);
+    background: transparent;
+  }
+}
