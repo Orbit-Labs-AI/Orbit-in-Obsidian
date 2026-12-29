@@ -350,8 +350,17 @@ export class Touch extends Hand {
       clearTimeout(timeout);
     }
     await cdp.send("Page.reload");
+    await this.#opened(before);
     await this.#size(this.#width, this.#height);
     await this.#ready(before);
+  }
+
+  /** The workspace of the page that came back has its layout, so that changing the viewport can't meet an empty one. */
+  async #opened(before: number) {
+    await this.#app.host.waitFor(origin => {
+      const { app } = window as any;
+      return performance.timeOrigin !== origin && !!app?.workspace?.layoutReady;
+    }, [before], { label: "the mobile workspace after reload", interval: 100, timeout: 15_000 });
   }
 
   async #check(label: string, selector: string, target: boolean) {
