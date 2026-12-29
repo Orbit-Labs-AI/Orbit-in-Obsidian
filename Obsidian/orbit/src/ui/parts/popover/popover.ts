@@ -39,7 +39,7 @@ export const Popover = component({
     begun = true;
     layer.element.setAttribute("role", "dialog");
     layer.element.setAttribute("aria-labelledby", ui.id("title"));
-    const first = body.current.querySelector<HTMLElement>("[data-first]") ?? tabbable(body.current)[0], keyboard = first?.matches(WRITTEN_IN) && ui.ground.win.peek().matchMedia("(hover: none)").matches;
+    const first = body.current.querySelector<HTMLElement>("[data-first]") ?? tabbable(body.current)[0], keyboard = first?.matches(WRITTEN_IN) && ui.host.hands.peek().keyboard === "screen";
     (keyboard ? layer.element : first ?? layer.element).focus({ preventScroll: true });
   });
   const byKey = (event: KeyboardEvent) => {

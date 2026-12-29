@@ -53,6 +53,12 @@ export class Notice {
     Notice.messages.push(this.message);
   }
 }
+export class PopoverSuggest {
+  scope = new Scope();
+  constructor(app) { this.app = app; }
+  open() { this.app.keymap.pushScope(this.scope); }
+  close() { this.app.keymap.popScope(this.scope); }
+}
 export class Scope {
   parent;
   keys = [];

@@ -164,7 +164,7 @@ export async function createHostServices(options: HostServicesOptions): Promise<
 async function prepareServices(options: HostServicesOptions, lifetime: AbortController): Promise<HostServicesRuntime> {
   const { app } = options;
   const signal = options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal;
-  const borrowed = probeBorrowed(app, { desktop: false });
+  const borrowed = probeBorrowed(app, { desktop: false, platform: Platform });
   const desktop = !Platform.isMobile && !borrowed.get("appMobileFlag");
   let detectGit: (() => boolean) | undefined;
   let defaultCwd: string | undefined;
