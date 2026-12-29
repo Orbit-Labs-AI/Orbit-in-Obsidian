@@ -45,7 +45,7 @@ function drawStoreState(
             says: report.summary,
             act: {
               opens: storeDiagnostics,
-              name: { zh: "查看原因", en: "Inspect store" },
+              name: { zh: "查看原因", en: "See why" },
             },
           }];
       show(lines);

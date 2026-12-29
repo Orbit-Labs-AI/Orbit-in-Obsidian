@@ -21,7 +21,7 @@ Who acts here: I, my devices and my agents.
 
 ### Member folders location (`identity.member-folder`)
 
-Each member has a folder of his own here.
+Each member has their own folder here.
 
 | Property | Value |
 | --- | --- |

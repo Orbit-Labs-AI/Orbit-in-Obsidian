@@ -18,15 +18,6 @@
     align-content: stretch;
   }
 
-  .orbit-page-main:has(> .orbit-thread[data-look="exchange"]) {
-    display: grid;
-  }
-
-  .orbit-page-main > .orbit-thread[data-look="exchange"] {
-    display: flex;
-    flex-direction: column;
-  }
-
   .orbit-page-main > .orbit-thread[data-look="exchange"] > .orbit-thread-stream {
     flex: 1 0 auto;
   }
@@ -49,10 +40,6 @@
     display: contents;
   }
 
-  .orbit-chat-writing > .orbit-composer > * {
-    grid-column: 1 / -1;
-  }
-
   .orbit-chat-writing > .orbit-composer > .orbit-composer-foot {
     grid-column: 2;
     grid-row: 4;
@@ -62,23 +49,6 @@
     grid-column: 1;
     grid-row: 4;
     min-inline-size: 0;
-    margin-block-start: 8px;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
-  }
-
-  .orbit-chat-line .orbit-unfolding-action {
-    max-inline-size: 100%;
-  }
-
-  .orbit-chat-line .orbit-unfolding-action-words {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .orbit-native:has(> .orbit-chat-file-input) {
-    display: none;
   }
 
   .orbit-thread-foot .orbit-action-row > .orbit-sentence-pattern {

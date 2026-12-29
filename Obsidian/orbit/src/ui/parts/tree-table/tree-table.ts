@@ -2,6 +2,7 @@ import { batch, computed } from "@preact/signals";
 import { Component, createElement, createRef } from "preact";
 import { component, state, type Child } from "../../component.ts";
 import { drag } from "../../drag.ts";
+import { isWords, type Cell } from "../../entries.ts";
 import { hint, isCut } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { composing } from "../../layers.ts";
@@ -13,7 +14,7 @@ import { flatten, landing, type Item, type Landing } from "../../tree.ts";
 import { assertWords, inLanguage, type Language, type NonEmptyWords, type Words } from "../../words.ts";
 
 /** What a table column may draw: components, translated Words, or record data. */
-export type Cell = Child | Words | string | number;
+export type { Cell } from "../../entries.ts";
 
 export type Column<T> = {
   readonly id: string;
@@ -44,7 +45,6 @@ type Look = { readonly widths: Readonly<Record<string, number>>; readonly closed
 const isLook = (value: unknown): value is Look => typeof value === "object" && value !== null && "widths" in value && "closed" in value && Array.isArray(value.closed);
 
 type Parts = (part: string, states?: Record<string, string | boolean | null>) => { readonly class: string };
-const isWords = (value: unknown): value is Words => Array.isArray(value) && value.length === 2 && typeof value[0] === "string" && typeof value[1] === "string";
 const sameColumns = (a: readonly Column<Row>[], b: readonly Column<Row>[]) =>
   a === b || (a.length === b.length && a.every((column, index) => column.id === b[index]!.id && column.draw === b[index]!.draw));
 
