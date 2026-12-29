@@ -11,7 +11,7 @@ import {
 import {
   ActionRow, AlertBar, Button, Checkbox, derived, Diff, Disclosure, fill, h, ItemLink, mount, Native, PropertyList,
   screens, sentence, state, StateMark, toast, UnfoldingAction,
-  type Child, type From, type Property, type State, type Surface, type Words,
+  type Child, type From, type Opened, type Property, type State, type Surface, type Words,
 } from "../../../ui/index.ts";
 import { renderQuestionCard } from "./question.ts";
 import {
@@ -221,10 +221,18 @@ export function drawReportSteps({
         children.push(sentence(stayedReasonWords(stayReason), {}, "side"));
       }
       if (step.texts) {
+        const diffTitle = step.rewrites ? words.seeRewriteDiff : words.seeNoteDiff;
+        const texts = step.texts;
         children.push(h(Disclosure, {
           key: `diff-${keyPrefix}`,
-          title: step.rewrites ? words.seeRewriteDiff : words.seeNoteDiff,
-        }, h(Diff, { before: step.texts.before, after: step.texts.after })));
+          label: diffTitle,
+          place: `tool.diff.${keyPrefix}`,
+          folds: [{
+            id: "diff",
+            says: diffTitle,
+            draw: () => h(Diff, { before: texts.before, after: texts.after }),
+          }],
+        }));
       }
     }
   }
@@ -377,7 +385,7 @@ export function drawBelowAnswer(
       const myApprovals = surface.live<Approval>(approvals, {});
       const modules = surface.modules<ModuleState>();
       const ops = derived(() => modules.value.length ? operationsMap(modules.value) : (initialOperations?.() ?? new Map<string, AnyOperation>()));
-      const open = state(false);
+      const open = state<Opened>(null);
       const stayed = state<ReadonlyMap<StayedKey, StayedReason>>(new Map());
       const undoSummary = state<Words | null>(null);
       const trouble = state<Words | null>(null);
@@ -445,25 +453,31 @@ export function drawBelowAnswer(
           const note = undoSummary.value ?? rewriteNote;
           blocks.push(h(Disclosure, {
             key: `changes-${request}`,
-            title: foldedTitleOf(finishedRows),
-            note,
+            label: words.region,
+            place: `tool.changes.${request}`,
             open,
-          }, [
-            ...finishedRows.flatMap(plan => plan.said
-              ? [sentence(fill(words.declinedWithNote, { said: [plan.said, plan.said] }), {}, "side")]
-              : []),
-            drawReportSteps({
-              plans: finishedRows,
-              operations: ops.value,
-              approvals: myApprovals.value,
-              stay,
-              language,
-              stayed: stayed.value,
-              onError: error => { trouble.value = errorWords(error); },
-              onToggleAsk: toggleAsk,
-            }),
-            drawUndoControls(surface, finishedRows, { request }, stayed, undoSummary, trouble),
-          ]));
+            folds: [{
+              id: "changes",
+              says: foldedTitleOf(finishedRows),
+              draw: () => [
+                ...finishedRows.flatMap(plan => plan.said
+                  ? [sentence(fill(words.declinedWithNote, { said: [plan.said, plan.said] }), {}, "side")]
+                  : []),
+                drawReportSteps({
+                  plans: finishedRows,
+                  operations: ops.value,
+                  approvals: myApprovals.value,
+                  stay,
+                  language,
+                  stayed: stayed.value,
+                  onError: error => { trouble.value = errorWords(error); },
+                  onToggleAsk: toggleAsk,
+                }),
+                drawUndoControls(surface, finishedRows, { request }, stayed, undoSummary, trouble),
+              ],
+            }],
+          }));
+          if (note) blocks.push(sentence(note, {}, "side"));
         }
 
         return blocks;

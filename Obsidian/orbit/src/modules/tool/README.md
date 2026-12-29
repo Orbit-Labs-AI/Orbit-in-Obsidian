@@ -18,8 +18,10 @@ A plan’s selected step numbers are in `chosen`. A decision is ready only if `a
 
 Before and after each change Orbit updates `tool.plans` on this device. Each step has its own request key. On restart the module checks a step that was underway against the kernel’s receipt; it does not resend it. Unconfirmed work stays unstarted. For a note, the document model checks the edit first and returns the inverse in `back`. Notes, comments and messages are never instructions to start a run.
 
-## Views
+## Views and settings
 
 The question card and the folded change list below an answer live in [view/question.ts](view/question.ts), [view/list.ts](view/list.ts), [view/waiting.ts](view/waiting.ts), [view/words.ts](view/words.ts) and [view/question.css](view/question.css). Waiting plans appear in the inbox through `tool.waiting` and open `tool.plan` via `tool.open-plan`.
 
-The tests in [steps.test.ts](../../../test/modules/tool/steps.test.ts), [approvals.test.ts](../../../test/modules/tool/approvals.test.ts), [question.test.ts](../../../test/modules/tool/question.test.ts) and [question.app.check.ts](../../../test/modules/tool/question.app.check.ts) verify the kernel, views and real Obsidian window.
+The Agents settings parts and external-program setup live in [view/approvals.ts](view/approvals.ts), [view/programs.ts](view/programs.ts) and [view/connect.ts](view/connect.ts). `tool.approvals` explains what agents do by default and lists only exceptions the person has added, each with one action carrying the record revision to restore defaults. `tool.programs` lists connected programs on this computer, opens `tool.connect` to show the verified CLI command for Claude Code, Codex, Pi or another program, and offers `tool.save-skill` to save `orbit.md`.
+
+The tests in [steps.test.ts](../../../test/modules/tool/steps.test.ts), [steps-contract.test.ts](../../../test/modules/tool/steps-contract.test.ts), [approvals.test.ts](../../../test/modules/tool/approvals.test.ts), [question.test.ts](../../../test/modules/tool/question.test.ts), [settings.test.ts](../../../test/modules/tool/settings.test.ts), [question.app.check.ts](../../../test/modules/tool/question.app.check.ts) and [settings.app.check.ts](../../../test/modules/tool/settings.app.check.ts) verify the kernel, views, settings and real Obsidian window.

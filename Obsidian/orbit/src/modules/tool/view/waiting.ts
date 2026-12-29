@@ -39,6 +39,7 @@ export function waitingPlans(context: Context, operations: () => ReadonlyMap<str
           due: null,
           from: { person: context.me, agent: agentDisplayName(row.agent.id) },
           revision: row.$.revision,
+          private: true,
         });
       }
       return { entries, next };

@@ -1,5 +1,5 @@
 import {
-  approvals, canGoAhead, chooseSteps, createApproval, declineSteps, deleteApproval, plans,
+  approvals, canGoAhead, chooseSteps, declineSteps, deleteApproval, plans,
   type Approval, type Plan,
 } from "../../../contracts/tool.ts";
 import {
@@ -8,12 +8,12 @@ import {
 import {
   ActionRow, AlertBar, Button, derived, Disclosure, EmptyState, fill, h, menu, mount, Native, PlainField,
   screens, sentence, state, toast, UnfoldingAction,
-  type Child, type From, type Line, type Live, type State, type Surface, type Words,
+  type Child, type From, type Line, type Live, type Opened, type State, type Surface, type Words,
 } from "../../../ui/index.ts";
 import { drawAskSteps, drawPlanReportBody, drawWorkingPlan, errorWords, operationsMap, type StayedKey, type StayedReason } from "./list.ts";
 import {
   agentLabel, both, canAllowNow, collectReasons, countChangesTitle, GUARD_MS,
-  hasAlwaysAskReason, hasDestructiveReason, placeOfStep, questionFingerprint, reasonsLine,
+  hasAlwaysAskReason, hasDestructiveReason, questionFingerprint, reasonsLine,
   summarizeSteps, toggleSelection, words,
 } from "./words.ts";
 
@@ -28,7 +28,7 @@ export function renderQuestionCard(surface: Surface<any, Stay>, options: Questio
   const { stay, screen, life, ground } = surface;
   const { clock } = ground.host;
 
-  const detailsOpen = state(false);
+  const detailsOpen = state<Opened>(null);
   const showWhy = state(false);
   const declining = state(false);
   const declineNote = state("");
@@ -74,28 +74,36 @@ export function renderQuestionCard(surface: Surface<any, Stay>, options: Questio
     const waitingSteps = plan.steps.filter(step => step.state === "next");
     const alwaysOpen = hasAlwaysAskReason(waitingSteps, ops);
     if (!initializedOpen) {
-      detailsOpen.value = alwaysOpen;
+      detailsOpen.value = alwaysOpen ? "steps" : null;
       initializedOpen = true;
       hadAlwaysAsk = alwaysOpen;
     } else if (alwaysOpen && !hadAlwaysAsk) {
-      detailsOpen.value = true;
+      detailsOpen.value = "steps";
       hadAlwaysAsk = true;
     }
     const fingerprint = questionFingerprint(plan);
     if (fingerprint !== lastFingerprint) armGuard(fingerprint);
-    for (const [stepNumber, box] of boxes.entries()) {
+    for (let index = 0; index < plan.steps.length; index += 1) {
+      const stepNumber = index + 1;
       const want = plan.chosen.includes(stepNumber);
-      if (box.peek() !== want) box.value = want;
+      let box = boxes.get(stepNumber);
+      if (!box) {
+        box = state(want);
+        boxes.set(stepNumber, box);
+      } else if (box.peek() !== want) {
+        box.value = want;
+      }
     }
   });
 
   const checkboxFor = (stepNumber: number, checked: boolean): State<boolean> => {
-    let box = boxes.get(stepNumber);
-    if (!box) {
-      box = state(checked);
-      boxes.set(stepNumber, box);
-    }
-    return box;
+    const existing = boxes.get(stepNumber);
+    if (existing) return existing;
+    return {
+      get value() { return checked; },
+      set value(_next: boolean) {},
+      peek: () => checked,
+    } as State<boolean>;
   };
 
   const headline = derived((): Words => {
@@ -244,38 +252,6 @@ export function renderQuestionCard(surface: Surface<any, Stay>, options: Questio
         }
       }
 
-      for (const kind of ["rights", "limits"] as const) {
-        if (!step.because.includes(kind)) continue;
-        const place = placeOfStep(step);
-        if (!place) continue;
-        const exists = rules.some(rule =>
-          rule.decision.agent === plan.agent.id
-          && rule.decision.rule.kind === kind
-          && rule.decision.rule.operation === op.id
-          && rule.decision.rule.place === place);
-        if (exists) continue;
-        lines.push({
-          id: `tool.remember.${kind}.${op.id}`,
-          label: fill(words.rememberPlace, { name: both(op.name) }),
-          icon: "shield-check",
-          section: "change",
-          order: 20,
-          onPress: async from => {
-            trouble.value = null;
-            try {
-              const press = screen.pressed(from.event) as Gesture | undefined;
-              await stay.call(
-                createApproval,
-                { agent: plan.agent.id, rule: { kind, operation: op.id, place } },
-                { ...press && { press } },
-              );
-              toast(ground, { key: `tool-pref-${kind}-${op.id}`, text: words.savedPreference });
-            } catch (error) {
-              trouble.value = errorWords(error);
-            }
-          },
-        });
-      }
     }
 
     return lines;
@@ -409,19 +385,25 @@ export function renderQuestionCard(surface: Surface<any, Stay>, options: Questio
       ],
       h(Disclosure, {
         key: `steps-${plan.plan}`,
-        title: countChangesTitle(waitingSteps.length),
+        label: words.region,
+        place: `tool.question.${plan.plan}`,
         open: detailsOpen,
-      }, [
-        Boolean(plan.why) && !showWhy.value && sentence(fill(words.agentReason, { why: [plan.why!, plan.why!] }), {}, "side"),
-        drawAskSteps({
-          plan,
-          operations: ops,
-          nameOf: key => stay.nameOf(key),
-          checkboxFor,
-          onToggle: onToggleStep,
-          busy: toggling.value,
-        }),
-      ]),
+        folds: [{
+          id: "steps",
+          says: countChangesTitle(waitingSteps.length),
+          draw: () => [
+            Boolean(plan.why) && !showWhy.value && sentence(fill(words.agentReason, { why: [plan.why!, plan.why!] }), {}, "side"),
+            drawAskSteps({
+              plan,
+              operations: ops,
+              nameOf: key => stay.nameOf(key),
+              checkboxFor,
+              onToggle: onToggleStep,
+              busy: toggling.value,
+            }),
+          ],
+        }],
+      }),
     ];
   };
 }

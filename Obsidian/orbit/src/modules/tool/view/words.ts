@@ -47,7 +47,6 @@ export const words = {
   declinedWithNote: ["你说明：{said}", "You said: {said}"],
   withoutAsking: ["以后不再询问“{name}”", "Do “{name}” without asking from now on"],
   askFirstKind: ["以后“{name}”先问我", "Ask me first for “{name}”"],
-  rememberPlace: ["在此处记住“{name}”的同意", "Remember permission for “{name}” here"],
   savedPreference: ["已记住你的偏好。", "Preference saved."],
   takeBackAll: ["撤销全部 {n} 项", "Take back all {n}"],
   takeBackOne: ["撤销这项修改", "Take back this change"],
@@ -346,16 +345,6 @@ export function fieldsOfStep(
     rows.push({ id: key, label, value: formatFieldValue(val, fieldType, nameOf) });
   }
   return rows;
-}
-
-export function placeOfStep(step: Step): string | null {
-  if (!step.input || typeof step.input !== "object" || Array.isArray(step.input)) return null;
-  const record = step.input as Record<string, unknown>;
-  for (const field of ["file", "project", "task", "decision", "thread", "folder", "path", "target", "on", "item"]) {
-    const val = record[field];
-    if (typeof val === "string" && val.trim()) return val;
-  }
-  return null;
 }
 
 export interface StepTarget {

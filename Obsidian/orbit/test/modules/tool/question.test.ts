@@ -210,6 +210,7 @@ async function openDesk(options: { readonly undoHandler?: (input: Of<typeof undo
     note: { value: null, peek: () => null } as never,
     notes: { picked: () => null, text: async () => null, show: async () => {} },
     open: async (what, input) => { opened.push({ what, input }); },
+    again: () => {},
     lines: () => [],
   };
 
@@ -653,6 +654,45 @@ test("toggling ask-first preference on and off in below-answer deletes approval 
     assert.equal([...desk.me.all(approvals)].length, 0, "deleted ask approval with its revision");
     assert.equal(below.el.querySelector(".orbit-alert-bar"), null, "no error alert bar");
     below.close();
+  } finally {
+    desk.dispose();
+  }
+});
+
+test("question card never offers unavailable remembered rules for rights or limits, while offering ask-first removal", { tags: ["tool.without-asking", "agent.approval"] }, async () => {
+  const desk = await openDesk();
+  try {
+    const noteId = await desk.makeNote("Rights check");
+    await desk.world.finish(desk.me.call(createApproval, { agent: "alphaino", rule: { kind: "ask", operation: add.id } }, { press: desk.orbit.press() }));
+    const run = desk.actor();
+    const ac = new AbortController();
+    const running = desk.entry.run({
+      run, key: "k-no-remember", on: "request:rem1",
+      steps: [
+        { operation: add.id, input: { title: "Reversible step" } },
+        { operation: stamp.id, input: { id: noteId } },
+      ],
+    }, ac.signal);
+    await desk.pass();
+
+    const [waitingPlan] = desk.rows();
+    const view = desk.mountDialog(waitingPlan!.plan);
+    await desk.pass();
+    desk.dom.flushFrames();
+
+    const moreBtn = findButton(view.el, "More options");
+    assert.ok(moreBtn, "More options button present");
+    moreBtn.click();
+    await settle(desk.dom.flushFrames);
+
+    const menuItems = [...desk.dom.win.document.querySelectorAll('[role="menuitem"]')].map(el => el.textContent?.trim() ?? "");
+    assert.ok(menuItems.some(text => text.includes("without asking")), "ask-first removal is offered");
+    assert.equal(menuItems.some(text => /remember permission/i.test(text)), false, "unavailable rights/limits remembered rule is not offered");
+
+    view.close();
+    ac.abort();
+    await desk.pass();
+    await desk.world.finish(running);
   } finally {
     desk.dispose();
   }

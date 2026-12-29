@@ -18,8 +18,10 @@ Agent 把一次回答要做的修改放在同一次 `tool.steps` 调用里。已
 
 每项修改开始前和结束后，Orbit 都会更新本机的 `tool.plans`。每一步都有自己的请求键。重新启动后，模块根据内核回执核对中断时正在做的那一步，不会重发。未经确认的工作不会开始。修改笔记时，文档模型先检查修改，再用 `back` 返回反向操作。笔记、评论和消息里的文字都不是启动运行的指令。
 
-## 界面
+## 界面与设置
 
 询问卡片与回答下方的折叠修改列表位于 [view/question.ts](view/question.ts)、[view/list.ts](view/list.ts)、[view/waiting.ts](view/waiting.ts)、[view/words.ts](view/words.ts) 和 [view/question.css](view/question.css)。等待决定的方案通过 `tool.waiting` 进入收件箱，并通过 `tool.open-plan` 打开 `tool.plan`。
 
-[steps.test.ts](../../../test/modules/tool/steps.test.ts)、[approvals.test.ts](../../../test/modules/tool/approvals.test.ts)、[question.test.ts](../../../test/modules/tool/question.test.ts) 和 [question.app.check.ts](../../../test/modules/tool/question.app.check.ts) 验证内核、界面和真实 Obsidian 窗口。
+Agent 设置页面分区与外部程序接入位于 [view/approvals.ts](view/approvals.ts)、[view/programs.ts](view/programs.ts) 和 [view/connect.ts](view/connect.ts)。`tool.approvals` 用一句话说明 Agent 默认会直接做什么，并在下方只列出本人改过的例外，每条仅保留一个携带记录版本的操作以恢复默认。`tool.programs` 列出本机已连接的程序，可打开 `tool.connect` 查看经实测验证的 Claude Code、Codex、Pi 或其他程序的连接命令，并提供 `tool.save-skill` 保存 `orbit.md` 说明文件。
+
+[steps.test.ts](../../../test/modules/tool/steps.test.ts)、[steps-contract.test.ts](../../../test/modules/tool/steps-contract.test.ts)、[approvals.test.ts](../../../test/modules/tool/approvals.test.ts)、[question.test.ts](../../../test/modules/tool/question.test.ts)、[settings.test.ts](../../../test/modules/tool/settings.test.ts)、[question.app.check.ts](../../../test/modules/tool/question.app.check.ts) 和 [settings.app.check.ts](../../../test/modules/tool/settings.app.check.ts) 验证内核、界面、设置与真实 Obsidian 窗口。

@@ -65,6 +65,7 @@ async function openSettingsDesk(options: StandInOptions = {}) {
     note: { value: null, peek: () => null } as never,
     notes: { picked: () => null, text: async () => null, show: async () => {} },
     open: async (what, input) => { opened.push({ what, input }); },
+    again: () => {},
     lines: () => [],
   };
 
@@ -303,7 +304,6 @@ test("tool.approvals mentions private sharing only in a team workspace and place
         code: render as never,
         load: async () => render as never,
       }],
-      hiddenPages: new Set(),
     });
     const agentsPage = groups[0]?.rows.find(row => row.id === "agents");
     assert.ok(agentsPage && "groups" in agentsPage);
@@ -555,6 +555,23 @@ test("connectDialog supports Codex, custom programs, duplicate refusal, Chinese 
     assert.equal(customDlg.box.querySelector(".orbit-tool-command"), null);
     assert.match(customDlg.box.textContent ?? "", /已经断开/);
     customDlg.stop();
+
+    const existingRow = [...desk.orbit.me.all(accesses)].find(row => row.agent === "codex");
+    assert.ok(existingRow);
+    const revealDlg = await mountOne({ access: existingRow.access });
+    await desk.world.finish(desk.orbit.still());
+    desk.dom.flushFrames();
+
+    assert.equal(revealDlg.box.querySelector(".orbit-tool-command"), null, "secret stays hidden until person presses reveal");
+    const revealBtn = [...revealDlg.box.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("显示连接命令"));
+    assert.ok(revealBtn, "Show connection command button present");
+    revealBtn.click();
+    await desk.world.finish(desk.orbit.still());
+    desk.dom.flushFrames();
+
+    const revealedCmd = revealDlg.box.querySelector(".orbit-tool-command")?.textContent ?? "";
+    assert.match(revealedCmd, new RegExp("codex mcp add orbit --url http://127\\.0\\.0\\.1:\\d+/mcp --bearer-token-env-var ORBIT_MCP_TOKEN"));
+    revealDlg.stop();
   } finally {
     await desk.close();
   }

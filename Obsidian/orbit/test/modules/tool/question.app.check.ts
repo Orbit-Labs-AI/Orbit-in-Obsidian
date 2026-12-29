@@ -217,7 +217,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
         const hasShadow = cs.boxShadow !== "none";
         return el.getClientRects().length > 0 && (hasBorder || hasShadow);
       }).length;
-      const expanded = card.querySelector<HTMLButtonElement>(".orbit-disclosure-title[aria-expanded]")?.getAttribute("aria-expanded");
+      const expanded = card.querySelector<HTMLButtonElement>(".orbit-disclosure-word[aria-expanded]")?.getAttribute("aria-expanded");
       return {
         visibleButtons: visibleButtons.length,
         accentButtons: accentButtons.length,
@@ -247,7 +247,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await checkDialogOverflow("rest-360-zh-dark");
     const touchHeights = await hand.run(() => {
       const card = document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-card")!;
-      return [...card.querySelectorAll<HTMLElement>(".orbit-button, .orbit-disclosure-title")].map(el => ({
+      return [...card.querySelectorAll<HTMLElement>(".orbit-button, .orbit-disclosure-word")].map(el => ({
         text: el.innerText.trim(),
         h: Math.round(el.getBoundingClientRect().height),
       }));
@@ -328,7 +328,7 @@ await walk(session, hand, "tool-card in Obsidian", ready, [
     await callMe("tool.open-plan", { plan: planKey });
     await hand.until("always-ask dialog open", () => !!document.querySelector(".orbit-dialog .orbit-tool-headline"));
     const openState = await hand.run(() => ({
-      expanded: document.querySelector<HTMLButtonElement>(".orbit-dialog .orbit-disclosure-title[aria-expanded]")?.getAttribute("aria-expanded"),
+      expanded: document.querySelector<HTMLButtonElement>(".orbit-dialog .orbit-disclosure-word[aria-expanded]")?.getAttribute("aria-expanded"),
       boxes: document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length,
       reason: document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-reason")?.innerText ?? "",
     }));

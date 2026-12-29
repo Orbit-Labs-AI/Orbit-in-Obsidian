@@ -116,7 +116,7 @@
 
   @media (pointer: coarse) {
     .orbit-tool-card .orbit-button,
-    .orbit-tool-card .orbit-disclosure-title,
+    .orbit-tool-card .orbit-disclosure-word,
     .orbit-tool-card .orbit-unfolding-action,
     .orbit-tool-connect .orbit-button,
     .orbit-tool-step-head {
@@ -126,7 +126,7 @@
 
   @container orbit (max-width: 480px) {
     .orbit-tool-card .orbit-button,
-    .orbit-tool-card .orbit-disclosure-title,
+    .orbit-tool-card .orbit-disclosure-word,
     .orbit-tool-card .orbit-unfolding-action,
     .orbit-tool-connect .orbit-button {
       min-block-size: 44px;
