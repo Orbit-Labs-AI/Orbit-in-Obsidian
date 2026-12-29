@@ -114,6 +114,17 @@ test("a colleague copies a table and changes a row of the old one: nobody can te
   assert.equal(pane!.text, later)
 })
 
+test("a cell is another one once all of its words were written over, and stays itself while its neighbour changes", { tags: ["docmodel.patch"] }, async () => {
+  const table = "| Name | State |\n| --- | --- |\n| Bo | open |\n", from = table.indexOf("open"), name = table.indexOf("Bo")
+  for (const [change, holds] of [[{ from, to: from + 4, insert: "open" }, false], [{ from, to: from + 4, insert: "" }, false], [{ from: name, to: name + 2, insert: "Eve" }, true], [{ from, to: from, insert: "re" }, true]] as const) {
+    const { notes, open: [pane], version } = await desk(1, table), { tree } = await reading(notes), at = placeOf(tree, FILE, spotOf([tree.roots[0]!.children.at(-1)!.children[1]!]))
+    pane!.type(change)
+    const { text } = pane!, done = await notes.patch({ path: PATH, since: version, edits: [{ do: "words", at, find: "open", text: "shut" }], by: AGENT })
+    assert.equal(done.ok, holds, JSON.stringify([change, done]))
+    assert.equal(pane!.text, holds ? text.replace("open", "shut") : text)
+  }
+})
+
 test("an ^id names the block that carries it: cut and put elsewhere it is found, copied it is found nowhere until one is left", { tags: ["docmodel.patch", "docmodel.places"] }, async () => {
   const { notes, open: [pane], at, version } = await desk(1, SHORT), edits = [words(at("Alice"), "due", "paid")], line = "Alice due today ^a\n\n"
   pane!.type({ from: 0, to: line.length, insert: "" })

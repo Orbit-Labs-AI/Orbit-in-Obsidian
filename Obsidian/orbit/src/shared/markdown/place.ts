@@ -1,5 +1,6 @@
 import type { Block, MarkdownTree, Span } from "./tree.ts"
 import { cellByColumn, columnName, columnOf } from "./table.ts"
+import { outlast } from "./edits.ts"
 import { agree, byWhole, containment, hash, isLandmark, isTelling, isUnit, keyOf, likeness, likenessIn, rivalOf, sketchOf, SLOTS, tokens, undress, unitsOf, wholeOf, wordsOf } from "./units.ts"
 import type { Unit, Units } from "./units.ts"
 
@@ -23,7 +24,8 @@ export type Found =
   | { readonly [shownBrand]: true; readonly state: "unsure"; readonly candidates: readonly [Spot, ...Spot[]] }
   | { readonly [shownBrand]: true; readonly state: "gone"; readonly near: Block | null }
 
-export interface Step { mapPos(at: number, side?: number): number; readonly invertedDesc: Step }
+export interface Shift { mapPos(at: number, side?: number): number; readonly invertedDesc: Shift }
+export interface Step extends Shift { iterChanges(each: (from: number, to: number, start: number, end: number, insert: { toString(): string }) => void, individual?: boolean): void }
 
 export interface Places {
   placeOf(tree: MarkdownTree, file: FileKey, spot: Spot | null): Place
@@ -294,6 +296,12 @@ export class Moves {
   span({ from, to }: Span): Span | null {
     for (const step of this.steps) { from = step.mapPos(from, 1); to = step.mapPos(to, -1); if (to <= from) return null }
     return { from, to }
+  }
+  /** Where a passage stands afterwards; null as soon as one step leaves none of its words, whatever it puts there. */
+  words(text: string, { from, to }: Span): Span | null {
+    let now: (Span & { readonly text: string }) | null = { from, to, text: text.slice(from, to) }
+    for (const step of this.steps) if (!(now = outlast(step, now))) return null
+    return now
   }
   /** What the very step that deleted a span wrote in its place, and where that stands now. */
   instead({ from, to }: Span): Span | null {

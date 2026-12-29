@@ -225,7 +225,7 @@ export interface GrowingRequest {
   readonly since?: string | undefined;
   /** `instead` puts the answer in place of the block, and only if nobody has changed the block meanwhile. */
   readonly where: "before" | "after" | "end" | "instead";
-  /** One answer has one key: the same request gives the same answer, and it is written once. With another place, version, side or text the key is refused. */
+  /** One answer has one key and one owner: while it grows, the key is refused as `busy`. Afterwards the same request with the same text is `already` written, and any other is `reused`. */
   readonly key: string;
 }
 /** An answer that is shown in the note while it grows, and is no part of the note before `finish`. Once it has ended, every call does nothing. */
