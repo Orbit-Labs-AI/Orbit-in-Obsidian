@@ -514,10 +514,11 @@ export class Store {
     });
   }
 
-  unload(of: AnyCollection): Promise<void> {
+  /** `isHeld` is asked when the turn comes: whoever holds the records again by then found them open and won't load them. */
+  unload(of: AnyCollection, isHeld = () => false): Promise<void> {
     return this.#work.do([IMAGES], "now", async () => {
       const table = this.#tables.get(of.id), prior = this.#images.get(of.id);
-      if (!table) return;
+      if (!table || isHeld()) return;
       if (of.place !== "device" && !this.#retry.has(of.id) && (!prior || table.dirty.size || prior.since.length)) {
         const file = this.#imageName(of.id);
         this.#images.set(of.id, { print: table.print, file, since: [] });
