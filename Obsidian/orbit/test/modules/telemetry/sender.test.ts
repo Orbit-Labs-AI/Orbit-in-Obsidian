@@ -82,7 +82,11 @@ async function device(t: TestContext, endpoint = server(t), network?: Net) {
     for (let step = 0; step < 13 && calls.length === before; step++) await tick(5_000);
     if (calls.length > before) ok(!calls.at(-1)!.signal.aborted);
   }
-  const tell = () => run(orbit.me.call(finishStart, { settings: [send.id] }));
+  const tell = async (optIn = true) => {
+    await run(orbit.me.call(beginStart, { settings: [send.id] }));
+    await run(orbit.me.call(finishStart, { settings: [send.id] }));
+    if (optIn) await change(true);
+  };
   const change = (value: boolean) => run(orbit.me.call(updateSettings, { for: "person", set: { [send.id]: value } }));
   async function receive(call: Pending) {
     const { request } = call;
@@ -104,14 +108,48 @@ async function device(t: TestContext, endpoint = server(t), network?: Net) {
 }
 
 
+test("telemetry is strictly opt-in and neither counts nor sends without actual displayed-page disclosure and explicit opt-in", { tags: ["telemetry.send", "telemetry.sent"] }, async t => {
+  strictEqual(send.normal, false);
+  const d = await device(t);
+  await d.run(d.orbit.me.call(read, {}));
+  await d.advance();
+  strictEqual(d.calls.length, 0);
+  deepStrictEqual(d.saved()?.days ?? [], []);
+
+  await d.run(d.orbit.me.call(finishStart, { settings: [send.id] }));
+  await d.change(true);
+  await d.run(d.orbit.me.call(read, {}));
+  await d.advance();
+  strictEqual(d.calls.length, 0);
+  deepStrictEqual(d.saved()?.days ?? [], []);
+
+  await d.change(false);
+  await d.run(d.orbit.me.call(beginStart, { settings: [send.id] }));
+  const agent = d.orbit.as({ person: mark, agent: { id: "helper" } }, "agent");
+  await rejects(d.run(agent.call(finishStart, { settings: [send.id] })), { code: "person-only" });
+
+  await d.run(d.orbit.me.call(finishStart, { settings: [send.id] }));
+  await d.run(d.orbit.me.call(read, {}));
+  await d.advance();
+  strictEqual(d.calls.length, 0);
+  deepStrictEqual(d.saved()?.days ?? [], []);
+
+  await d.change(true);
+  await d.run(d.orbit.me.call(read, {}));
+  await d.advance();
+  strictEqual(d.calls.length, 1);
+});
+
 test("only the page that showed this switch permits a request, and switching off aborts it for good", { tags: ["telemetry.send", "telemetry.sent"] }, async t => {
   const d = await device(t);
+  await d.run(d.orbit.me.call(beginStart, { settings: ["another.setting"] }));
   await d.run(d.orbit.me.call(finishStart, { settings: ["another.setting"] }));
   await d.run(d.orbit.me.call(beginStart, { settings: [send.id] }));
   await d.advance();
   strictEqual(d.calls.length, 0);
   d.online(false);
-  await d.tell();
+  await d.run(d.orbit.me.call(finishStart, { settings: [send.id] }));
+  await d.change(true);
   await d.advance();
   strictEqual(d.calls.length, 0);
   d.online(true);

@@ -21,6 +21,7 @@ import {
   scrubSharedObject,
   withObsidianGitignoreBlock,
 } from "../../../src/modules/config/policy.ts";
+import { maintainers as maintainersPoint, type Maintainers } from "../../../src/contracts/maintainers.ts";
 import { drawRevertAppearancePart, drawSharedPart, mayChangeSharedObsidian, ObsidianConfigSync, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler } from "../../../src/modules/config/obsidian-shared.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -235,8 +236,26 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
     }),
   };
 
+  const teamMaintainers: Maintainers = {
+    maintains: person => person === "lin",
+    maintained: wrote => wrote.by?.person === "lin",
+    people: () => ["lin"],
+    administrator: () => "lin",
+    watch: () => () => {},
+  };
+  const guardContract = contract({
+    id: "guard",
+    name: words("Guard"),
+    what: words("Guard"),
+    gives: [{ to: maintainersPoint, id: "guard.maintainers", feature: "guard.maintainer-chain", data: {} }],
+  });
+  const guardMod: Module = {
+    of: guardContract,
+    load: async () => ({ default: implement(guardContract, () => ({ gives: { "guard.maintainers": teamMaintainers } })) }),
+  };
+
   const makeTeamDevice = (person: string, role?: "maintainer") => {
-    const d = new Device(world, [configMod], person);
+    const d = new Device(world, [guardMod, configMod], person);
     const base = d.setup();
     d.setup = () => ({
       ...base,
@@ -339,5 +358,99 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
   stopMaint();
   stopMember();
   await maint.close();
+  await member.close();
+});
+
+test("replayed team Obsidian settings without verified maintainer authority are held and leave local files untouched", { tags: ["config.obsidian-shared"] }, async () => {
+  const world = new World(22);
+  let verified: Record<string, boolean | null> | null = null;
+  const listeners = new Set<() => void>();
+  const authority: Maintainers = {
+    maintains: person => verified ? (verified[person] ?? false) : null,
+    maintained: wrote => {
+      const person = wrote.by?.person;
+      if (!verified || !person) return null;
+      return verified[person] ?? false;
+    },
+    people: () => verified ? Object.entries(verified).filter(([, ok]) => ok === true).map(([p]) => p) : [],
+    administrator: () => null,
+    watch: changed => {
+      listeners.add(changed);
+      return () => { listeners.delete(changed); };
+    },
+  };
+  const guardStubContract = contract({
+    id: "guard",
+    name: words("Guard"),
+    what: words("Guard"),
+    gives: [{ to: maintainersPoint, id: "guard.maintainers", feature: "guard.maintainer-chain", data: {} }],
+  });
+  const guardStub: Module = {
+    of: guardStubContract,
+    load: async () => ({ default: implement(guardStubContract, () => ({ gives: { "guard.maintainers": authority } })) }),
+  };
+  const configMod: Module = {
+    of: config,
+    load: async () => ({
+      default: implement(config, () => ({
+        operations: {
+          open: async () => {},
+          beginStart: () => ({ show: false, again: false, settings: [] }),
+          finishStart: () => {},
+          shareObsidian: shareObsidianHandler,
+          saveAppearanceState: saveAppearanceStateHandler,
+          revertAppearance: revertAppearanceHandler,
+        },
+        gives: { "config.shared": () => {}, "config.revert-appearance": () => {} },
+      })),
+    }),
+  };
+
+  const member = new Device(world, [guardStub, configMod], "ann");
+  const base = member.setup();
+  member.setup = () => ({ ...base, workspace: { kind: "team", name: "Team" } });
+  await member.open();
+
+  const files = memoryObsidianFiles({ ".obsidian/app.json": JSON.stringify({ strictLineBreaks: false }) });
+  const sync = new ObsidianConfigSync({
+    stay: member.orbit.me,
+    files,
+    role: () => "member",
+    now: () => world.now,
+    report: (w, e) => member.orbit.report(w, e),
+  });
+  const stop = sync.watch();
+  await world.run();
+
+  await world.finish(member.orbit.store.commit({
+    by: { person: "mallory" },
+    via: "window",
+    op: "foreign.replay",
+    do: [{ in: sharedObsidian.id, id: "app.json", seen: [], set: { kind: "config", content: JSON.stringify({ strictLineBreaks: true }) } }],
+  }));
+  const whileUnverified = await world.finish(sync.reconcile());
+  assert.equal(JSON.parse(files.data.get(".obsidian/app.json")!).strictLineBreaks, false);
+  assert.ok(whileUnverified.held.includes("app.json"));
+
+  verified = { lin: true, mallory: false, ann: false };
+  for (const fn of listeners) fn();
+  await world.run();
+  const afterVerify = await world.finish(sync.reconcile());
+  assert.equal(JSON.parse(files.data.get(".obsidian/app.json")!).strictLineBreaks, false);
+  assert.ok(afterVerify.held.includes("app.json"));
+
+  const prevAct = member.orbit.me.get(sharedObsidian, "app.json")!.$.last.act;
+  await world.finish(member.orbit.store.commit({
+    by: { person: "lin" },
+    via: "window",
+    op: "foreign.replay",
+    do: [{ in: sharedObsidian.id, id: "app.json", seen: [prevAct], set: { kind: "config", content: JSON.stringify({ strictLineBreaks: true }) } }],
+  }));
+  await world.run();
+  const fromMaintainer = await world.finish(sync.reconcile());
+  assert.equal(JSON.parse(files.data.get(".obsidian/app.json")!).strictLineBreaks, true);
+  assert.ok(!fromMaintainer.held.includes("app.json"));
+
+  stop();
   await member.close();
 });

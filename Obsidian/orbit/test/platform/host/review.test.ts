@@ -475,7 +475,7 @@ test("small files stay while another device shares the folder and nothing proves
 
 async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, sync: unknown = { enabled: false }, manifests: Record<string, { name: string; version: string }> = {}, isMobile = false) {
   const messages: { message: unknown; duration?: number }[] = [];
-  const document = Object.assign(new EventTarget(), { documentElement: { style: {} }, createDocumentFragment: () => ({ createDiv: () => ({}) }) });
+  const document = Object.assign(new EventTarget(), { body: { ownerDocument: null, style: { setProperty() {}, removeProperty() {} }, classList: { contains: () => false, add() {}, remove() {}, toggle() {} } }, documentElement: { style: { setProperty() {}, removeProperty() {} } }, querySelector: () => null, createDocumentFragment: () => ({ createDiv: () => ({}) }) });
   Object.assign(globalThis, { window: Object.assign(new EventTarget(), { document }), document, requestAnimationFrame: setImmediate, cancelAnimationFrame: clearImmediate });
   t.after(() => {
     Reflect.deleteProperty(globalThis, "window");

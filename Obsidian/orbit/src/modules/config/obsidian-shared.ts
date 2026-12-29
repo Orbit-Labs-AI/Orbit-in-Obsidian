@@ -1,5 +1,6 @@
 import type { Actor, RecordChange } from "../../contracts/access.ts";
-import { Refusal, sameValue, scrubSharedObject, SettingLoop, updateSettings, type Json, type Line, type Lines, type May, type Of, type Stay, type Tx } from "../../kernel/index.ts";
+import { maintainers, type Maintainers } from "../../contracts/maintainers.ts";
+import { Refusal, sameValue, scrubSharedObject, SettingLoop, updateSettings, type Json, type Line, type Lines, type May, type Of, type Stamp, type Stay, type Tx } from "../../kernel/index.ts";
 import {
   appearanceState,
   keepOwnAppearance,
@@ -153,6 +154,7 @@ export class ObsidianConfigSync {
   readonly #report: (where: string, error: unknown) => void;
   readonly #loop = new SettingLoop();
   #tail: Promise<void> = Promise.resolve();
+  #authority: Maintainers | undefined;
 
   constructor(options: ObsidianConfigSyncOptions) {
     this.#stay = options.stay;
@@ -164,7 +166,13 @@ export class ObsidianConfigSync {
 
   watch(): () => void {
     const stop = new AbortController(), signal = AbortSignal.any([stop.signal, this.#stay.signal]);
-    let pending = false, hasState = false, hasShared = false;
+    let pending = false, hasState = false, hasShared = false, generation = 0;
+    let unwatchAuthority: (() => void) | undefined;
+    const detachAuthority = () => {
+      unwatchAuthority?.();
+      unwatchAuthority = undefined;
+      this.#authority = undefined;
+    };
     const refresh = () => {
       if (!hasState || !hasShared || pending || signal.aborted) return;
       pending = true;
@@ -173,6 +181,27 @@ export class ObsidianConfigSync {
         if (!signal.aborted) await this.#apply(signal);
       }).catch(error => { if (!signal.aborted) this.#report("config.obsidian-shared", error); });
     };
+    const bindAuthority = (service: Maintainers) => {
+      if (signal.aborted) return;
+      if (this.#authority === service) { refresh(); return; }
+      detachAuthority();
+      this.#authority = service;
+      unwatchAuthority = service.watch(refresh);
+      refresh();
+    };
+    const authority = this.#stay.items(maintainers, items => {
+      const turn = ++generation;
+      const item = items[0];
+      if (!item) { detachAuthority(); return; }
+      if (item.code) bindAuthority(item.code);
+      else void item.load().then(loaded => {
+        if (signal.aborted || turn !== generation) return;
+        if (loaded) bindAuthority(loaded);
+        else detachAuthority();
+      }).catch(() => {
+        if (turn === generation) detachAuthority();
+      });
+    });
     const state = this.#stay.live(appearanceState, {}, () => {
       if (hasState) return;
       hasState = true;
@@ -180,7 +209,7 @@ export class ObsidianConfigSync {
     });
     const shared = this.#stay.live(sharedObsidian, {}, () => { hasShared = true; refresh(); });
     const preference = this.#stay.settings([keepOwnAppearance], refresh);
-    return () => { stop.abort(); state(); shared(); preference(); };
+    return () => { stop.abort(); detachAuthority(); authority(); state(); shared(); preference(); };
   }
 
   #fullPath(rel: string): string {
@@ -247,18 +276,30 @@ export class ObsidianConfigSync {
     return result;
   }
 
+  #verified(path: string, last: Stamp): boolean {
+    if (!this.#authority) return false;
+    if (this.#authority.maintained(last) !== true) return false;
+    const wrote = this.#stay.wrote(sharedObsidian, path, "content");
+    return !wrote || this.#authority.maintained(wrote) === true;
+  }
+
   async #apply(signal: AbortSignal) {
     const updated: string[] = [];
+    const heldAuthority: string[] = [];
     if (this.#stay.workspace.kind === "team") for (const row of this.#stay.all(sharedObsidian)) {
       if (signal.aborted) break;
       if (row.content == null) continue;
+      if (!this.#verified(row.path, row.$.last)) {
+        heldAuthority.push(row.path);
+        continue;
+      }
       try {
         if (await this.#applyFile(row.path, row.kind, row.content, signal)) updated.push(row.path);
       } catch (error) {
         if (!signal.aborted) this.#report(this.#fullPath(row.path), error);
       }
     }
-    return { updated, held: this.#loop.heldKeys() };
+    return { updated, held: [...new Set([...this.#loop.heldKeys(), ...heldAuthority])] };
   }
 
   async #applyFile(path: string, kind: string, content: string, signal: AbortSignal): Promise<boolean> {

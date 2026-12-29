@@ -82,6 +82,7 @@ test("B: an out-of-range value from a previous build has the same last-good fall
 });
 
 const { appearanceState, config, keepOwnAppearance, sharedObsidian } = await import("../../../src/contracts/config.ts");
+const { maintainers: maintainersPoint } = await import("../../../src/contracts/maintainers.ts");
 const { ObsidianConfigSync, shareObsidianHandler, saveAppearanceStateHandler, revertAppearanceHandler } =
   await import("../../../src/modules/config/obsidian-shared.ts");
 const configModule = { of: config, load: async () => ({ default: implement(config, () => ({
@@ -90,10 +91,22 @@ const configModule = { of: config, load: async () => ({ default: implement(confi
     shareObsidian: shareObsidianHandler, saveAppearanceState: saveAppearanceStateHandler, revertAppearance: revertAppearanceHandler,
   }, gives: { "config.shared": () => {}, "config.revert-appearance": () => {} },
 })) }) };
+const guardAuthority = {
+  maintains: person => person === "lin",
+  maintained: wrote => wrote.by?.person === "lin",
+  people: () => ["lin"],
+  administrator: () => "lin",
+  watch: () => () => {},
+};
+const guardContract = contract({
+  id: "guard", name: { en: "Guard", zh: "Guard" }, what: { en: "Guard", zh: "Guard" },
+  gives: [{ to: maintainersPoint, id: "guard.maintainers", feature: "guard.maintainer-chain", data: {} }],
+});
+const guardModule = { of: guardContract, load: async () => ({ default: implement(guardContract, () => ({ gives: { "guard.maintainers": guardAuthority } })) }) };
 async function pair(t) {
   const world = new World(21), hub = new Hub(world);
   const make = async (person, role) => {
-    const d = join(new Device(world, [configModule], person), person, role);
+    const d = join(new Device(world, [guardModule, configModule], person), person, role);
     await d.open();
     const data = new Map();
     const files = { configDir: ".obsidian", read: async p => data.get(p), write: async (p,v) => { data.set(p,v); },

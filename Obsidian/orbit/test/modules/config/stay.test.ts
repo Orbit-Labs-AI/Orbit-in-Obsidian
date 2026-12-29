@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { contract, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { beginStart, finishStart, pageIds, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { importMaintainers } from "../../../src/contracts/guard-team.ts";
 import { lookupOldSetting } from "../../../src/shared/old-settings.ts";
 import { createObsidianSettings } from "../../../src/platform/services/obsidian-settings.ts";
 import { modules as own } from "../../../src/modules/index.ts";
@@ -46,6 +47,14 @@ test("the real config module applies delivered app settings through the host por
   const { world, orbit } = await open("ada", "team", files);
   t.after(() => world.finish(orbit.close()));
   await world.finish(orbit.me.call(shareObsidianFile, { path: "app.json", content: '{"strictLineBreaks":true}' }));
+  await world.finish(orbit.still());
+  await world.run();
+  assert.equal(JSON.parse(data.get(".custom/app.json")!).strictLineBreaks, false);
+  await world.finish(orbit.part("guard").start());
+  await world.finish(orbit.me.call(importMaintainers.team, {
+    key: "roster:team",
+    record: { from: "orbit-sync", edition: "team", place: "Tools/obsidian/sync.json", values: { members: ["ada"], written: ["ada"], logins: { ada: "ada" }, genesis: null, source: "old" } },
+  }, { press: orbit.press() }));
   await world.finish(orbit.still());
   await world.run();
   assert.equal(JSON.parse(data.get(".custom/app.json")!).strictLineBreaks, true);
@@ -152,9 +161,14 @@ test("the first page comes once; if Obsidian ends before it is closed it comes o
 test("closed by the person, only what stood there counts as told, and an update brings the page once more with what is new", async () => {
   const { world, orbit } = await open(), begin = async (...settings: string[]) => (await world.finish(orbit.me.call(beginStart, { settings }))).out;
   await world.finish(orbit.me.call(finishStart, { settings: ["ui.language"] }));
+  assert.deepEqual(here(orbit).told, []);
+  assert.deepEqual(await begin("ui.language"), { show: true, again: false, settings: ["ui.language"] });
+  await world.finish(orbit.me.call(finishStart, { settings: ["ui.language", "telemetry.send"] }));
   assert.deepEqual(here(orbit), { told: ["ui.language"], on: [], shown: 0, seen: true });
   assert.equal((await begin("ui.language")).show, false);
   assert.deepEqual(await begin("ui.language", "telemetry.send"), { show: true, again: true, settings: ["telemetry.send"] });
+  const agent = orbit.as({ person: "me", agent: { id: "helper" } }, "agent");
+  await assert.rejects(world.finish(agent.call(finishStart, { settings: ["telemetry.send"] })), { code: "person-only" });
   await world.finish(orbit.me.call(finishStart, { settings: ["telemetry.send"] }));
   assert.deepEqual(here(orbit).told, ["ui.language", "telemetry.send"]);
   assert.equal((await begin("telemetry.send", "ui.language")).show, false);

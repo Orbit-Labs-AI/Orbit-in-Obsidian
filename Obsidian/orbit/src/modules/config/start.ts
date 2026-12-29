@@ -1,5 +1,5 @@
 import { PRODUCT_NAME } from "../../kernel/brand.ts";
-import type { Stay, Tx } from "../../kernel/index.ts";
+import { Refusal, type Stay, type Tx } from "../../kernel/index.ts";
 import { beginStart, finishStart, start, type ModuleState, type Name, type Setting, type SettingsPartItem, type SettingsStay, type Stop } from "../../contracts/config.ts";
 import { Button, component, h, openDialog, s, SettingIntro, SettingSheet, SettingWays, UnfoldingAction, type Child, type Line as MenuLine, type Screens, type Words } from "../../ui/index.ts";
 import type { Offers } from "./pictures.ts";
@@ -30,8 +30,17 @@ export function begun(tx: Tx, { settings }: Settings) {
   return { show, again, settings: untold };
 }
 export function finished(tx: Tx, { settings }: Settings): void {
-  const row = tx.get(start, "here"), told = [...new Set([...row?.told ?? [], ...settings])], now = { told, on: [], shown: 0, seen: tx.now };
-  if (row) tx.change(start, "here", now); else tx.create(start, now, { key: "here" });
+  if (tx.by.agent && settings.length > 0) {
+    throw new Refusal("person-only", {
+      zh: "只有本人确认首次启动页后才能记录已告知的设置。",
+      en: "Only the person confirming the first page can record disclosed settings.",
+    });
+  }
+  const row = tx.get(start, "here");
+  const disclosed = row && row.shown > 0 ? settings.filter(id => row.on.includes(id)) : [];
+  const told = [...new Set([...row?.told ?? [], ...disclosed])];
+  const now = { told, on: [], shown: 0, ...(disclosed.length || row?.seen || settings.length === 0 ? { seen: tx.now } : {}) };
+  if (row) tx.change(start, "here", now); else if (settings.length === 0) tx.create(start, now, { key: "here" });
 }
 
 type Line = { readonly first: number; readonly id: string } & ({ readonly setting: Setting; readonly feature: Name } | { readonly part: SettingsPartItem });
@@ -104,12 +113,16 @@ export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay) {
   const { show, again, settings } = (await me.call(beginStart, { settings: lines.map(({ id }) => id) })).out;
   if (!show || stay.signal.aborted) return;
   const { workspace } = stay, name = workspace.kind === "team" ? workspace.name : null, untold = lines.filter(({ id }) => settings.includes(id));
+  let rendered = false;
   openDialog(ui.host.home, ui.host.life, {
     key: "config.start", start: {}, width: "small",
     title: again ? words.updated : name === null ? words.ready : [words.readyIn[0].replace("{name}", name), words.readyIn[1].replace("{name}", name)],
-    draw: form => h(FirstPage, { stay, again, lines: untold, ways: () => ui.lines("ribbon"), aside: () => ui.lines("config.start"), intro: introWords(again, untold), onDone: () => { form.layer.close("done"); } }),
+    draw: form => {
+      rendered = true;
+      return h(FirstPage, { stay, again, lines: untold, ways: () => ui.lines("ribbon"), aside: () => ui.lines("config.start"), intro: introWords(again, untold), onDone: () => { form.layer.close("done"); } });
+    },
     onClose: reason => {
-      if (["done", "closed", "escape", "outside"].includes(reason)) void me.call(finishStart, { settings });
+      if (rendered && reason === "done") void me.call(finishStart, { settings });
     },
   });
 }
