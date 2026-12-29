@@ -1,6 +1,6 @@
 import { createElement, createRef } from "preact";
 import { component } from "../../component.ts";
-import { hint, isCut } from "../../hint.ts";
+import { hint } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { pressing, type From } from "../../press.ts";
 import { s } from "../../schema.ts";
@@ -35,7 +35,7 @@ export const Button = component({
   ui.drawn(() => {
     if (told || !button.current) return;
     told = true;
-    hint(ui.ground, ui.life, button.current, { text: () => { const { blocked } = ui.props.peek(); return blocked ? ui.say(blocked) : words.current && isCut(words.current) ? ui.say(ui.props.peek().label) : null; } });
+    hint(ui.ground, ui.life, button.current, { text: () => { const { blocked } = ui.props.peek(); return blocked ? ui.say(blocked) : words.current && words.current.scrollWidth > words.current.clientWidth + 1 && ui.ground.win.peek().getComputedStyle(words.current).overflowX !== "visible" ? ui.say(ui.props.peek().label) : null; } });
   });
   return ({ label, tone, icon, blocked }) =>
     createElement("button", {

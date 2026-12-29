@@ -1,6 +1,6 @@
 import { createElement, createRef } from "preact";
 import { component, type Child, type State } from "../../component.ts";
-import { hint, isCut } from "../../hint.ts";
+import { hint } from "../../hint.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { asWritten, fill, type Words } from "../../words.ts";
@@ -100,7 +100,7 @@ export const Page = component({
     watched = true;
     ui.life.size(top.current, fold);
     ui.life.on(top.current.ownerDocument.fonts as EventTarget, "loadingdone", () => { measured = ""; fold(); });
-    hint(ui.ground, ui.life, title.current, { text: () => title.current && isCut(title.current) ? ui.say(ui.props.value.title) : null });
+    hint(ui.ground, ui.life, title.current, { text: () => !ui.props.value.heading && cut() ? ui.say(ui.props.value.title) : null });
   });
   const gathered = (from: From) => popover({ title: ui.props.peek().gathers!.label, draw: () => ui.props.value.gathers?.draw() })(from);
   return ({ title: name, heading, beside, says, tools, find, controls = [], gathers, margin, foot, children }) => createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), "aria-labelledby": ui.id("title") },

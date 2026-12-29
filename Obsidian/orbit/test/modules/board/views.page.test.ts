@@ -333,6 +333,9 @@ describe("saved board views in Chrome on the real kernel", () => {
   }))
 
   test("a name that has no room even alone is cut and shows whole on hover", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", size: [360, 740], view: { layout: "list" } }, async screen => {
+    await screen.move(await screen.at(".orbit-page-title button"))
+    await screen.rest(700)
+    strictEqual(await screen.run(() => document.querySelectorAll(".orbit-layer").length), 0, "a name that is whole says nothing")
     const long = "Everything that has to be ready before the printer closes for the holidays"
     const key = await screen.run((name: string) => board.seedView({ name, view: { layout: "list" }, shared: true }), long)
     await screen.run((start: string) => board.show({ start }), key)
