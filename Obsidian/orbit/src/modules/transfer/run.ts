@@ -7,11 +7,12 @@ import {
   listRemarks, movedAt, oldDevice, oldVersion, remarkOf, remarks, runs, saveRemarks, saveRun, start, transferChanged,
   transferRefusals, transferStatus, updateRemark, type OldStore, type Remark, type Run,
 } from "../../contracts/transfer.ts";
-import { Refusal, type Context, type Eye, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
+import { files, Refusal, type Context, type Eye, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { hiddenEvent, shorten } from "../../shared/old.ts";
 import { trackMoves } from "./records/moves.ts";
 import { watchItems, watchPoint } from "../../shared/points.ts";
 import { recordMigrator } from "./records/index.ts";
+import { parseAttachmentListReport, REGISTRIES_FILE } from "./legacy-settings.ts";
 import { oldPlaces } from "./places.ts";
 
 type Issue = Omit<Remark, "$" | "remark" | "at" | "settled">;
@@ -56,6 +57,18 @@ export function migration(context: Context) {
         finally { batches.delete(batch); }
       }
     }
+  }
+
+  async function attachmentListRemarks(): Promise<OldRemark[]> {
+    if (context.workspace.kind !== "team" || !context.has(files)) return [];
+    const vault = context.use(files), info = vault.get(REGISTRIES_FILE);
+    if (!info || info.folder) return [];
+    let raw: string | null = null;
+    try { raw = await vault.read(info.path); } catch { raw = null; }
+    return parseAttachmentListReport(raw).problems.map(problem => ({
+      is: problem.id === "unreadable" || problem.id === "version" || problem.id === "registries" ? "unreadable" : "invalid-entry",
+      field: "attachment-lists", id: problem.id.slice(0, 120), path: REGISTRIES_FILE, says: problem.why, words: problem.why.en.slice(0, 500),
+    }));
   }
 
   async function begin({ trial = false }: Of<typeof start.input>, turn: Turn) {
@@ -118,7 +131,8 @@ export function migration(context: Context) {
           whole = !signal.aborted && result.status !== "skipped" && (trial ? clean : completed);
         } finally {
           if (run && !turn.signal.aborted) {
-            await keep(store, run, reports);
+            const extra = await attachmentListRemarks();
+            await keep(store, run, extra.length ? [...reports, { counts: [], remarks: extra, later: new Map<string, unknown>() }] : reports);
             await context.own.call(saveRun, { store, run, counts: reports.flatMap(one => one.counts), complete: completed });
           }
         }

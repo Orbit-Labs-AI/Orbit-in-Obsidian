@@ -91,6 +91,7 @@ async function openTeam(t: import("node:test").TestContext, person: string, role
   t.after(() => device.close());
   await world.finish(orbit.part("guard").start());
   await world.finish(orbit.part("lifecycle").start());
+  if (role === "maintainer") await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } }));
   if (withSync) {
     await world.finish(orbit.part("sync").start());
     await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
@@ -114,11 +115,12 @@ test("core-178: maintainer takeover fills lifecycle.attachment-lists and the old
   await k.world.run();
 
   k.edges.set("Notes/Added.md", new Set(["Attachments/added.png"]));
-  k.vault.seed("Attachments/added.png", "ADDED");
+  k.vault.create("Attachments/added.png", "ADDED");
   k.vault.edit("Attachments/清单.json", JSON.stringify({ version: 1, assets: [
     { path: "Attachments/hero.png", bytes: 4, original_names: ["hero.png"], related_notes: [] },
     { path: "Attachments/added.png", bytes: 5, original_names: ["added.png"], related_notes: [] },
   ] }));
+  k.vault.create("Notes/Added.md", "![[Attachments/added.png]]");
   await k.world.run();
 
   const saved = JSON.parse(k.vault.textOf("Attachments/清单.json")!);

@@ -16,7 +16,7 @@ import { askGitHubFirst, gitBranch, gitInterval, gitProgram, gitRunner } from ".
 import { privateFolder } from "../../contracts/guard.ts";
 import { GITHUB_LOGIN, memberFolder, personOfLogin, rosterNote, weeklyFolder } from "../../contracts/identity.ts";
 import { parseNoteWidth, settingStatusBarEntries, settingTextWidthDefault } from "../../contracts/layout.ts";
-import { archiveFolder, archiveOf } from "../../contracts/lifecycle.ts";
+import { archiveFolder, archiveOf, attachmentLists } from "../../contracts/lifecycle.ts";
 import { agents, comments, decisions, edits, groupMinutes, mentions, reviews, systemBanners, tasks } from "../../contracts/notify.ts";
 import { auto } from "../../contracts/property.ts";
 import {
@@ -25,7 +25,7 @@ import {
 } from "../../contracts/split.ts";
 import { guideNote } from "../../contracts/system-guide.ts";
 import { uiLanguage } from "../../contracts/ui.ts";
-import { hasBlockedSharedValue, Refusal, type Json, type Setting } from "../../kernel/index.ts";
+import { hasBlockedSharedValue, Refusal, type Json, type Setting, type Words } from "../../kernel/index.ts";
 import { plain } from "../../shared/old.ts";
 
 export const LEGACY_SETTINGS: readonly Setting[] = [
@@ -64,10 +64,79 @@ export interface LegacySettingsInput {
   readonly ids: readonly string[];
   readonly team: boolean;
   readonly line: "team" | "personal";
+  readonly registriesRaw?: string | null;
 }
 
 export interface PlannedSetting { readonly option: Setting; readonly value: Json }
-export interface LegacySettingsPlan { readonly settings: readonly PlannedSetting[]; readonly localGuide?: string }
+export interface LegacySettingsPlan {
+  readonly settings: readonly PlannedSetting[];
+  readonly localGuide?: string;
+  readonly attachmentProblems: readonly AttachmentListProblem[];
+}
+export interface AttachmentListProblem { readonly id: string; readonly why: Words }
+export const REGISTRIES_FILE = "Tools/obsidian/registries.json";
+
+const REG_ID = /^[a-z][a-z0-9-]{0,31}$/, CTL = /[\x00-\x1f\x7f]/, ENTRY_KEYS = new Set(["id", "path", "format", "files", "excluded"]);
+const PROTECTED_LIST_ROOT = /^(?:orbit|collaboration|private|私人|私有)$/i;
+const relOk = (p: unknown): p is string =>
+  typeof p === "string" && p.length > 0 && p.length <= 1024 && !CTL.test(p) && p[0] !== "/" && !p.includes("\\")
+  && p.split("/").every(s => s && s !== "." && s !== ".." && s[0] !== ".");
+const nfcLower = (p: string) => p.normalize("NFC").toLowerCase();
+const within = (p: string, f: string) => {
+  const a = nfcLower(p), b = nfcLower(f);
+  return Boolean(b) && (a === b || a.startsWith(b + "/"));
+};
+
+export function parseAttachmentListReport(raw: string | null | undefined): { readonly paths: string[]; readonly problems: AttachmentListProblem[] } {
+  const paths: string[] = [], problems: AttachmentListProblem[] = [];
+  if (raw === undefined) return { paths, problems };
+  const unreadable = { zh: "旧版附件清单声明文件无法读取，原文件保持不变，其余接管照常进行。", en: "The old attachment list declaration file could not be read. It is left unchanged and the rest of takeover continues." };
+  if (raw === null) return { paths, problems: [{ id: "unreadable", why: unreadable }] };
+  if (!raw.trim()) return { paths, problems };
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { parsed = undefined; }
+  if (!plain(parsed) || parsed.version !== 1) {
+    return { paths, problems: [{ id: "version", why: { zh: "附件清单声明文件的格式或版本不对，未读取其中的声明。", en: "The attachment list declaration file is not valid JSON of the expected version, so its declarations were not read." } }] };
+  }
+  const ls = parsed.registries;
+  if (!Array.isArray(ls)) {
+    return { paths, problems: [{ id: "registries", why: { zh: "附件清单声明文件中的清单项不是列表，未读取其中的声明。", en: "The registries list in the declaration file is not a list, so its declarations were not read." } }] };
+  }
+  if (ls.length > 8) {
+    problems.push({ id: "too-many", why: { zh: "附件清单声明的条目超过上限，只核对前八项。", en: "More than eight registries are declared; only the first eight entries are considered." } });
+  }
+  const ids = new Set<string>();
+  for (const [index, entry] of ls.slice(0, 8).entries()) {
+    const obj = plain(entry) ? entry : undefined;
+    const label = obj && typeof obj.id === "string" && obj.id ? obj.id.slice(0, 60) : "entry-" + (index + 1);
+    const rawPath = obj && typeof obj.path === "string" ? obj.path : "";
+    const slash = rawPath.lastIndexOf("/");
+    const dp = slash < 0 ? "" : rawPath.slice(0, slash);
+    const filesDir = obj?.files === undefined ? dp : obj.files;
+    const bad = !obj
+      || Object.keys(obj).some(key => !ENTRY_KEYS.has(key))
+      || typeof obj.id !== "string" || !REG_ID.test(obj.id) || ids.has(obj.id)
+      || !relOk(obj.path) || obj.path.length > 1000 || !/\.json$/i.test(obj.path)
+      || obj.format !== "teamhub-attachments"
+      || (obj.files !== undefined && !relOk(obj.files))
+      || !dp || typeof filesDir !== "string" || !within(obj.path, filesDir)
+      || (obj.excluded !== undefined && (!Array.isArray(obj.excluded) || obj.excluded.length > 16 || obj.excluded.some(x => !relOk(x))))
+      || PROTECTED_LIST_ROOT.test(rawPath.split("/")[0] ?? "");
+    if (!obj || bad || typeof obj.id !== "string" || typeof obj.path !== "string") {
+      problems.push({
+        id: index + ":" + label,
+        why: {
+          zh: "一条附件清单声明不符合规则，已跳过这一条，其余有效声明照常接管。",
+          en: "An attachment list entry does not follow the registry rules and was skipped; other valid entries still carry over.",
+        },
+      });
+      continue;
+    }
+    ids.add(obj.id);
+    paths.push(obj.path);
+  }
+  return { paths, problems };
+}
 
 const SPECIAL_ONLY = new Set([
   "system.guide-note", "split.layout", "notify.system-banners", "card.show-in", "card.fetch-online",
@@ -331,5 +400,7 @@ export function planLegacySettings(input: LegacySettingsInput): LegacySettingsPl
   }
   const kept = settings.filter(item => item.option.id !== "guard.private-folder"
     && !(solo && (item.option.for === "team" || item.option.when?.workspace === "team")));
-  return { settings: kept, ...(localGuide !== undefined && { localGuide }) };
+  const attachment = input.team ? parseAttachmentListReport(input.registriesRaw) : { paths: [] as string[], problems: [] as AttachmentListProblem[] };
+  if (attachment.paths.length) kept.push({ option: attachmentLists, value: checkedForLayer(attachmentLists, attachment.paths) });
+  return { settings: kept, ...(localGuide !== undefined && { localGuide }), attachmentProblems: attachment.problems };
 }
