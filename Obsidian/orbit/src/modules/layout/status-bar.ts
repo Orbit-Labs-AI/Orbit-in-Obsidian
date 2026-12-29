@@ -3,6 +3,7 @@ import {
   settingStatusBarEntries,
   type LayoutHost,
   type RenderedStatusEntry,
+  type TextWidthSliderState,
 } from "../../contracts/layout.ts";
 import { statusItems, type Context, type Item, type StatusData, type Stay } from "../../kernel/index.ts";
 import { menu, type Line, type Screens } from "../../ui/index.ts";
@@ -36,7 +37,13 @@ export function isStatusItemHidden(item: Pick<StatusItem, "id" | "data">, hidden
 }
 
 export function planStatusBar(
-  entries: readonly { readonly item: StatusItem; readonly words: string; readonly tone: "quiet" | "attention"; readonly clickable: boolean }[],
+  entries: readonly {
+    readonly item: StatusItem;
+    readonly words: string;
+    readonly tone: "quiet" | "attention";
+    readonly clickable: boolean;
+    readonly slider?: TextWidthSliderState | undefined;
+  }[],
   capacity: number,
   customOrder: readonly string[] = [],
 ): { readonly visible: readonly RenderedStatusEntry[]; readonly overflow: readonly RenderedStatusEntry[] } {
@@ -64,6 +71,7 @@ export function planStatusBar(
       words: entry.words.trim(),
       tone: entry.tone,
       clickable: entry.clickable,
+      ...(entry.slider ? { slider: entry.slider } : {}),
     }));
 
   const limit = Math.max(1, capacity);
@@ -84,9 +92,10 @@ export function createStatusBarHost(options: {
   readonly ui?: Screens | undefined;
   readonly maxVisible?: number | undefined;
   readonly customOrder?: (() => readonly string[]) | undefined;
+  readonly sliderFor?: ((id: string) => TextWidthSliderState | undefined) | undefined;
   readonly onPress?: ((id: string, event: Event) => boolean | Promise<boolean>) | undefined;
 }): StatusBarController {
-  const { context, host, ui, maxVisible = DEFAULT_STATUS_MAX_VISIBLE, customOrder, onPress } = options;
+  const { context, host, ui, maxVisible = DEFAULT_STATUS_MAX_VISIBLE, customOrder, sliderFor, onPress } = options;
   const desktop = host?.desktop ?? true;
   const live = new Map<string, LiveEntry>();
   let declared: readonly StatusItem[] = [];
@@ -134,16 +143,24 @@ export function createStatusBarHost(options: {
       return;
     }
     let hiddenCount = 0;
-    const candidates: { item: StatusItem; words: string; tone: "quiet" | "attention"; clickable: boolean }[] = [];
+    const candidates: {
+      item: StatusItem;
+      words: string;
+      tone: "quiet" | "attention";
+      clickable: boolean;
+      slider?: TextWidthSliderState | undefined;
+    }[] = [];
     for (const item of declared) {
       if (isStatusItemHidden(item, hiddenList)) { hiddenCount += 1; continue; }
       const entry = live.get(item.id);
       if (!entry) continue;
+      const slider = sliderFor?.(item.id);
       candidates.push({
         item,
         words: entry.words,
         tone: entry.tone,
         clickable: Boolean(item.data.opens || onPress),
+        ...(slider ? { slider } : {}),
       });
     }
     const cap = Math.min(maxVisible, host?.statusBarCapacity() ?? maxVisible);

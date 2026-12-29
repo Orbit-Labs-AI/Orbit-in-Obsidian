@@ -222,35 +222,44 @@ describe("status bar host", { tags: ["layout.status-bar"] }, () => {
       capacity: 4,
     });
 
-    assert.deepEqual(state.visible.map(e => e.id), ["alpha.state", "beta.state", "sync.state", "gamma.state"]);
-    assert.deepEqual(state.overflow.map(e => e.id), ["delta.state"]);
+    assert.deepEqual(state.visible.map(e => e.id), ["alpha.state", "beta.state", "layout.text-width-status", "sync.state"]);
+    assert.deepEqual(state.overflow.map(e => e.id), ["gamma.state", "delta.state"]);
 
     health.push({ words: "   " });
     assert.equal(state.visible.some(e => e.id === "health.state"), false);
     assert.equal(state.overflow.some(e => e.id === "health.state"), false);
-    assert.equal(state.overflow.length, 1);
+    assert.equal(state.overflow.length, 2);
 
     health.push({ words: "1 warning", tone: "attention" });
-    assert.deepEqual(state.visible.map(e => e.id), ["health.state", "alpha.state", "beta.state", "sync.state"]);
+    assert.deepEqual(state.visible.map(e => e.id), ["health.state", "alpha.state", "beta.state", "layout.text-width-status"]);
     assert.equal(state.visible[0]?.tone, "attention");
-    assert.deepEqual(state.overflow.map(e => e.id), ["gamma.state", "delta.state"]);
+    assert.deepEqual(state.overflow.map(e => e.id), ["sync.state", "gamma.state", "delta.state"]);
 
     health.push({ words: "" });
-    assert.deepEqual(state.visible.map(e => e.id), ["alpha.state", "beta.state", "sync.state", "gamma.state"]);
-    assert.deepEqual(state.overflow.map(e => e.id), ["delta.state"]);
+    assert.deepEqual(state.visible.map(e => e.id), ["alpha.state", "beta.state", "layout.text-width-status", "sync.state"]);
+    assert.deepEqual(state.overflow.map(e => e.id), ["gamma.state", "delta.state"]);
 
     state.handlers?.onPress("sync.state", {} as Event);
     await world.finish(Promise.resolve());
     assert.deepEqual(opened, [sync.targetView]);
 
     const report = await world.finish(orbit.me.call(layoutStatus, {}));
-    assert.deepEqual(report.out, {
-      statusVisibleCount: 4,
-      statusOverflowCount: 1,
-      statusHiddenCount: 0,
-      visibleIds: ["alpha.state", "beta.state", "sync.state", "gamma.state"],
-      overflowIds: ["delta.state"],
-    });
+    assert.deepEqual(
+      {
+        statusVisibleCount: report.out.statusVisibleCount,
+        statusOverflowCount: report.out.statusOverflowCount,
+        statusHiddenCount: report.out.statusHiddenCount,
+        visibleIds: report.out.visibleIds,
+        overflowIds: report.out.overflowIds,
+      },
+      {
+        statusVisibleCount: 4,
+        statusOverflowCount: 2,
+        statusHiddenCount: 0,
+        visibleIds: ["alpha.state", "beta.state", "layout.text-width-status", "sync.state"],
+        overflowIds: ["gamma.state", "delta.state"],
+      },
+    );
     await world.finish(orbit.close());
   });
 
@@ -271,14 +280,14 @@ describe("status bar host", { tags: ["layout.status-bar"] }, () => {
     });
 
     const { world, orbit, state } = await boot({ guests: [sync.module, notify.module] });
-    assert.deepEqual(state.visible.map(e => e.id), ["sync.state", "notify.count"]);
+    assert.deepEqual(state.visible.map(e => e.id), ["sync.state", "layout.text-width-status", "notify.count"]);
 
-    await world.finish(orbit.me.call(updateSettings, { set: { [settingStatusBarEntries.id]: ["同步状态"] }, for: "device" }));
+    await world.finish(orbit.me.call(updateSettings, { set: { [settingStatusBarEntries.id]: ["同步状态", "正文宽度"] }, for: "device" }));
     await world.finish(orbit.still());
     assert.deepEqual(state.visible.map(e => e.id), ["notify.count"]);
     assert.equal(sync.stopped(), true);
 
-    await world.finish(orbit.me.call(updateSettings, { set: { [settingStatusBarEntries.id]: ["to-do"] }, for: "device" }));
+    await world.finish(orbit.me.call(updateSettings, { set: { [settingStatusBarEntries.id]: ["to-do", "Text width"] }, for: "device" }));
     await world.finish(orbit.still());
     assert.deepEqual(state.visible.map(e => e.id), ["sync.state"]);
     assert.equal(notify.stopped(), true);
@@ -304,7 +313,7 @@ describe("status bar host", { tags: ["layout.status-bar"] }, () => {
     });
 
     const solo = await boot({ guests: [teamOnly.module, general.module], workspace: { kind: "solo", name: "Mine" } });
-    assert.deepEqual(solo.state.visible.map(e => e.id), ["health.state"]);
+    assert.deepEqual(solo.state.visible.map(e => e.id), ["health.state", "layout.text-width-status"]);
     await solo.world.finish(solo.orbit.close());
 
     const phone = await boot({ guests: [general.module], desktop: false });
@@ -331,7 +340,7 @@ describe("status bar host", { tags: ["layout.status-bar"] }, () => {
     });
 
     const { world, orbit, state, reported } = await boot({ guests: [broken.module, good.module] });
-    assert.deepEqual(state.visible.map(e => e.id), ["good.state"]);
+    assert.deepEqual(state.visible.map(e => e.id), ["good.state", "layout.text-width-status"]);
     assert.equal(reported.length, 1);
 
     const clearsBefore = state.clears;

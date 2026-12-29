@@ -1,0 +1,272 @@
+import {
+  type SidebarSnapshot,
+  type StartupEntry,
+} from "../../contracts/layout.ts";
+import { digest } from "../../kernel/index.ts";
+
+export const CLOSED_BY_DEFAULT: readonly string[] = ["backlink", "outgoing-link", "outline", "footnotes", "tag"];
+export const DEFAULT_RIGHT_TABS: readonly string[] = [
+  "inbox.view",
+  "comment.sidebar",
+  "orbit-notify-inbox",
+  "orbit-comments-sidebar",
+];
+export const DEVICE_TABS: readonly string[] = [...CLOSED_BY_DEFAULT, ...DEFAULT_RIGHT_TABS];
+
+export const RIBBON_ALIASES: Readonly<Record<string, string>> = {
+  "orbit-notify:Orbit 通知": "orbit-notify:Orbit Notify",
+  "orbit-notify:Orbit notifications": "orbit-notify:Orbit Notify",
+  "orbit-board:打开 Orbit 看板": "orbit-board:Orbit Board",
+  "orbit-board:Open Orbit Board": "orbit-board:Orbit Board",
+};
+
+const PAGE_KEYS = ["file", "path"];
+const VOLATILE_KEYS = new Set([...PAGE_KEYS, "query", "searchQuery", "showSearch"]);
+const CAPTURED_KEYS = ["id", "type", "direction", "width", "collapsed", "currentTab", "pinned", "group"];
+
+const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+const uniqueStrings = (values: readonly unknown[]): string[] => [...new Set(values.filter((v): v is string => typeof v === "string" && v.length > 0))];
+
+export const canonicalRibbonKey = (id: string): string => Object.hasOwn(RIBBON_ALIASES, id) ? RIBBON_ALIASES[id]! : id;
+
+function canonicalValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalValue);
+  if (isObj(value)) return Object.fromEntries(Object.keys(value).sort().map(k => [k, canonicalValue(value[k])]));
+  return value;
+}
+
+export function snapshotDigest(sidebars: SidebarSnapshot | undefined, startupViews: readonly StartupEntry[] = []): string {
+  return digest(JSON.stringify(canonicalValue({ sidebars: sidebars ?? null, startupViews }))).slice(0, 24);
+}
+
+function leafType(node: unknown): string | null {
+  return isObj(node) && node.type === "leaf" && isObj(node.state) && typeof node.state.type === "string"
+    ? node.state.type
+    : null;
+}
+
+function walkTree(node: unknown, visit: (n: Record<string, unknown>) => boolean | void): void {
+  if (!isObj(node) || visit(node) === false) return;
+  if (Array.isArray(node.children)) for (const child of node.children) walkTree(child, visit);
+}
+
+export function withoutTabs(node: unknown, types: readonly string[]): unknown {
+  if (!isObj(node)) return node;
+  const drop = new Set(types);
+  const walk = (item: unknown): unknown => {
+    if (!isObj(item)) return item;
+    if (!Array.isArray(item.children)) return { ...item };
+    const children = item.children.filter(child => {
+      const type = leafType(child);
+      return type === null || !drop.has(type);
+    }).map(walk);
+    const out: Record<string, unknown> = { ...item, children };
+    if (typeof out.currentTab === "number" && out.currentTab >= children.length) {
+      out.currentTab = Math.max(0, children.length - 1);
+    }
+    return out;
+  };
+  return walk(node);
+}
+
+function dropVolatile(state: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(state).filter(([k]) => !VOLATILE_KEYS.has(k)));
+}
+
+function projectNode(node: unknown): Record<string, unknown> | null {
+  if (!isObj(node)) return null;
+  const out: Record<string, unknown> = {};
+  for (const key of CAPTURED_KEYS) if (node[key] !== undefined) out[key] = node[key];
+  if (Array.isArray(node.children)) out.children = node.children.map(projectNode).filter(Boolean);
+  if (isObj(node.state)) {
+    const inner = isObj(node.state.state) ? dropVolatile(node.state.state) : null;
+    const nestedState = isObj(node.state.state) ? node.state.state : null;
+    const namesPage = nestedState !== null && PAGE_KEYS.some(k => typeof nestedState[k] === "string" && nestedState[k] !== "");
+    const title = namesPage && node.state.title !== undefined ? { title: node.state.type } : {};
+    out.state = { ...node.state, ...title, ...(inner ? { state: inner } : {}) };
+  }
+  return out;
+}
+
+export function hasGhostLeaf(snapshot: Pick<SidebarSnapshot, "left" | "right"> | null | undefined): boolean {
+  if (!snapshot) return false;
+  let found = false;
+  const scan = (n: Record<string, unknown>) => {
+    if (isObj(n.state) && (n.state.icon === "lucide-ghost" || n.state.icon === "ghost")) { found = true; return false; }
+  };
+  walkTree(snapshot.left, scan);
+  if (!found) walkTree(snapshot.right, scan);
+  return found;
+}
+
+export function captureSidebars(layout: Record<string, unknown> | null, exact = false): SidebarSnapshot | null {
+  if (!isObj(layout) || !isObj(layout.left) || !isObj(layout.right)) return null;
+  const rawRibbon = isObj(layout["left-ribbon"]) && isObj(layout["left-ribbon"].hiddenItems)
+    ? layout["left-ribbon"].hiddenItems
+    : {};
+  const ribbonHidden: Record<string, boolean> = {};
+  for (const [key, val] of Object.entries(rawRibbon)) ribbonHidden[canonicalRibbonKey(key)] = val === true;
+  return {
+    schema: 2,
+    form: "computer",
+    left: (exact ? clone(layout.left) : projectNode(layout.left)) as SidebarSnapshot["left"],
+    right: (exact ? clone(layout.right) : projectNode(layout.right)) as SidebarSnapshot["right"],
+    ribbonHidden,
+  };
+}
+
+function keepOwnSizes(sidebar: unknown, own: unknown): unknown {
+  const sizes = new Map<string, unknown>();
+  walkTree(own, n => { if (typeof n.id === "string" && n.dimension !== undefined) sizes.set(n.id, n.dimension); });
+  walkTree(sidebar, n => {
+    delete n.dimension;
+    if (typeof n.id === "string" && sizes.has(n.id)) n.dimension = sizes.get(n.id);
+  });
+  return sidebar;
+}
+
+export function mergeDeviceTabs(teamSide: unknown, ownSide: unknown, deviceTabs: readonly string[] = DEVICE_TABS): unknown {
+  if (!isObj(teamSide)) return teamSide;
+  const drop = new Set(deviceTabs);
+  const next = withoutTabs(teamSide, deviceTabs);
+  const groupsOf = (root: unknown): Record<string, unknown>[] => {
+    const out: Record<string, unknown>[] = [];
+    walkTree(root, n => { if (n.type === "tabs") { out.push(n); return false; } });
+    return out;
+  };
+  const nextGroups = groupsOf(next);
+  if (!nextGroups.length) return next;
+  groupsOf(ownSide).forEach((group, idx) => {
+    const slot = nextGroups[Math.min(idx, nextGroups.length - 1)]!;
+    const existing = Array.isArray(slot.children) ? slot.children : [];
+    const extras: unknown[] = [];
+    for (const child of Array.isArray(group.children) ? group.children : []) {
+      const type = leafType(child);
+      if (type && drop.has(type)) extras.push(clone(child));
+    }
+    if (extras.length) slot.children = [...existing, ...extras];
+  });
+  return next;
+}
+
+export function mergeRibbonHidden(
+  device: Readonly<Record<string, boolean>> | null | undefined,
+  team: Readonly<Record<string, boolean>> | null | undefined,
+): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
+  if (device) for (const [k, v] of Object.entries(device)) out[canonicalRibbonKey(k)] = v === true;
+  if (team) for (const [k, v] of Object.entries(team)) out[canonicalRibbonKey(k)] = v === true;
+  return out;
+}
+
+export function applyTeamToLayout(
+  current: Record<string, unknown>,
+  team: SidebarSnapshot,
+  options: { readonly preserveOwnSizes?: boolean; readonly preserveKeptCoreTabs?: boolean; readonly keptCoreTabs?: readonly string[] } = {},
+): Record<string, unknown> {
+  const preserveSizes = options.preserveOwnSizes !== false;
+  const preserveTabs = options.preserveKeptCoreTabs !== false;
+  const keepTypes = preserveTabs ? uniqueStrings([...DEVICE_TABS, ...(options.keptCoreTabs ?? [])]) : DEFAULT_RIGHT_TABS;
+  const next: Record<string, unknown> = { ...current };
+  for (const side of ["left", "right"] as const) {
+    const own = isObj(current[side]) ? current[side] : {};
+    let candidate: unknown = clone(team[side]);
+    if (side === "right") candidate = mergeDeviceTabs(candidate, own, keepTypes);
+    if (preserveSizes && isObj(candidate)) {
+      candidate = keepOwnSizes(candidate, own);
+      if (own.width !== undefined) (candidate as Record<string, unknown>).width = own.width;
+      if (own.collapsed !== undefined) (candidate as Record<string, unknown>).collapsed = own.collapsed;
+      else delete (candidate as Record<string, unknown>).collapsed;
+    }
+    next[side] = candidate;
+  }
+  const ownRibbon = isObj(current["left-ribbon"]) && isObj(current["left-ribbon"].hiddenItems)
+    ? current["left-ribbon"].hiddenItems as Record<string, boolean>
+    : undefined;
+  next["left-ribbon"] = {
+    ...(isObj(current["left-ribbon"]) ? current["left-ribbon"] : {}),
+    hiddenItems: mergeRibbonHidden(ownRibbon, team.ribbonHidden),
+  };
+  return next;
+}
+
+export function restoreExactSidebars(current: Record<string, unknown>, backup: SidebarSnapshot): Record<string, unknown> {
+  return {
+    ...current,
+    left: clone(backup.left),
+    right: clone(backup.right),
+    "left-ribbon": {
+      ...(isObj(current["left-ribbon"]) ? current["left-ribbon"] : {}),
+      hiddenItems: clone(backup.ribbonHidden),
+    },
+  };
+}
+
+export function closedCoreTabs(keptCoreTabs: readonly string[], closed: readonly string[] = CLOSED_BY_DEFAULT): string[] {
+  const kept = new Set(keptCoreTabs);
+  return closed.filter(type => !kept.has(type));
+}
+
+export function refusesSideLeaf(
+  type: string,
+  side: string,
+  options: unknown,
+  keptCoreTabs: readonly string[],
+  closed: readonly string[] = CLOSED_BY_DEFAULT,
+): boolean {
+  if (side !== "right" || !closedCoreTabs(keptCoreTabs, closed).includes(type)) return false;
+  const { active = false, reveal = true, state } = isObj(options) ? options : {};
+  return !active && reveal === false && state === undefined;
+}
+
+export function keptAfterActive(keptCoreTabs: readonly string[], type: string, inRight: boolean, closed: readonly string[] = CLOSED_BY_DEFAULT): string[] {
+  const kept = uniqueStrings(keptCoreTabs);
+  return inRight && closed.includes(type) && !kept.includes(type) ? [...kept, type] : kept;
+}
+
+export function keptAfterLayout(keptCoreTabs: readonly string[], rightTypes: readonly string[]): string[] {
+  const present = new Set(rightTypes);
+  return uniqueStrings(keptCoreTabs).filter(type => present.has(type));
+}
+
+export function planDefaultRightTab(
+  type: string,
+  seededRightTabs: readonly string[],
+  rightTypes: readonly string[],
+  otherTypes: readonly string[] = [],
+): { readonly closeIndices: readonly number[]; readonly seed: "done" | "mark" | "add" } {
+  const found = rightTypes.flatMap((item, index) => item === type ? [index] : []);
+  const alreadySeeded = seededRightTabs.includes(type);
+  const present = rightTypes.includes(type) || otherTypes.includes(type);
+  return {
+    closeIndices: found.slice(1),
+    seed: alreadySeeded ? "done" : present ? "mark" : "add",
+  };
+}
+
+export function validStartupEntry(entry: StartupEntry): boolean {
+  if (!["tab", "left", "right"].includes(entry.place)) return false;
+  if (entry.kind === "view") return /^[A-Za-z0-9._-]{1,100}$/.test(entry.target);
+  return entry.target.length > 0 && entry.target.length <= 500
+    && !entry.target.startsWith("/")
+    && !entry.target.split("/").includes("..");
+}
+
+export function sanitizeTabPaths(
+  paths: readonly string[],
+  active: string | null,
+  isPrivate: (path: string) => boolean,
+  maxTabs = 40,
+): { readonly paths: readonly string[]; readonly active: string | null } {
+  const kept: string[] = [];
+  const seen = new Set<string>();
+  for (const path of paths) {
+    if (!path || seen.has(path) || isPrivate(path)) continue;
+    seen.add(path);
+    kept.push(path);
+    if (kept.length >= maxTabs) break;
+  }
+  const cleanActive = active && seen.has(active) ? active : (kept[0] ?? null);
+  return { paths: kept, active: cleanActive };
+}
