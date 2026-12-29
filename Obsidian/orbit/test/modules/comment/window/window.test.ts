@@ -194,7 +194,7 @@ test("returned thread shows Keep it exit, toast Undo clears returned state, and 
       await settle(world, dom);
       forceChanged = false;
 
-      await win2.clickButton("More actions", win2.root);
+      await win2.clickButton("More actions", win2.root.querySelector(".orbit-action-row")!);
       await win2.clickButton("Delete thread");
       await win2.clickButton("Delete thread", dom.win.document.querySelector('[role="alertdialog"]')!);
       assert.match(dom.win.document.body.textContent!, /Undo/);

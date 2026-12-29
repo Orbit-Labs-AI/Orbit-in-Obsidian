@@ -89,7 +89,7 @@ export interface CommentEnv {
   trouble(): Child;
   bumpTrash(): void;
   writer(writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number): (element: HTMLElement, own: Life) => () => void;
-  threadGround(thread: Live<Thread>): ThreadGround;
+  threadGround(thread: Live<Thread>, own?: Life): ThreadGround;
 }
 
 export function createCommentEnv(
@@ -248,9 +248,9 @@ export function createCommentEnv(
 
   const bumpTrash = () => { trashTick.value += 1; };
 
-  const threadGround = (thread: Live<Thread>): ThreadGround => ({
+  const threadGround = (thread: Live<Thread>, own: Life = life): ThreadGround => ({
     stay,
-    life,
+    life: own,
     host,
     ground,
     fields,
