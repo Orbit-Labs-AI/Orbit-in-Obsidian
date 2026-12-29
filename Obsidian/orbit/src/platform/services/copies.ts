@@ -34,7 +34,7 @@ export function createObsidianCopies(options: ObsidianCopiesOptions): Copies & {
       if (!store) throw new Refusal("off", { en: "The saved copy is unavailable.", zh: "无法读取已保存的副本。" });
       const saved = await readVersion(store, id, now());
       if (saved.info.path !== path || saved.info.reason !== "deletion") {
-        throw new Refusal("changed", { en: "This copy belongs to another file.", zh: "此副本属于其他文件。" });
+        throw new Refusal("changed", { en: "This copy belongs to another file.", zh: "这份副本属于其他文件。" });
       }
       return saved.bytes;
     },

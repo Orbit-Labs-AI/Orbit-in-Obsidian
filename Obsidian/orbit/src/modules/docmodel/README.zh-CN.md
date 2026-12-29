@@ -64,5 +64,4 @@
 
 - 在 Obsidian 中，本人或自己的私有智能体可以明确要求修改私有笔记。对排除文件夹的自动修改和传入修改会以 `forbidden` 被拒绝。
 - 显示框只出现在编辑器中，阅读视图里没有。
-- `docmodel.changed` 用来告诉其他模块笔记中有哪些改动，它会随第一个需要它的模块一起加入。
 - 检查 `test/modules/docmodel/docmodel.app.check.ts` 使用 Obsidian 1.16.2，其中的手机由 Obsidian 模拟；尚未在真实手机上检查。
