@@ -25,6 +25,7 @@ export const EDITIONS = Object.freeze({
     folders: PLUGIN_FOLDERS,
     version: suite.version,
     refuses: Object.freeze(["orbit-personal", "orbit-pdf"]),
+    refusesEnabled: Object.freeze([unified.id]),
     other: "personal",
   }),
   personal: Object.freeze({
@@ -38,6 +39,7 @@ export const EDITIONS = Object.freeze({
     folders: Object.freeze(Object.fromEntries(PERSONAL_PLUGINS.map(id => [id, `orbit-personal/dist/${id}`]))),
     version: "",
     refuses: Object.freeze(["orbit-identity", "orbit-sync", "orbit-decisions", "orbit-comments"]),
+    refusesEnabled: Object.freeze([unified.id]),
     other: "team",
   }),
   orbit: Object.freeze({
@@ -48,9 +50,19 @@ export const EDITIONS = Object.freeze({
     folders: Object.freeze({ [unified.id]: "orbit/dist" }),
     version: unified.version,
     refuses: LEGACY_PLUGINS,
+    refusesEnabled: LEGACY_PLUGINS,
+    refusesEnabledPrefixes: Object.freeze(["orbit-collab-"]),
     other: "",
   }),
 });
+
+export function enabledConflict(editionName, enabledIds) {
+  const edition = EDITIONS[editionName];
+  if (!edition) return null;
+  const blocked = edition.refusesEnabled ?? [];
+  const prefixes = edition.refusesEnabledPrefixes ?? [];
+  return enabledIds.find(id => blocked.includes(id) || prefixes.some(prefix => id.startsWith(prefix))) ?? null;
+}
 
 export const DEFAULT_EDITION = "team";
 export const CHECKSUMS_FILE = "SHA256SUMS";

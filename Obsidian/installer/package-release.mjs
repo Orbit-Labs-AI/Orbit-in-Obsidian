@@ -98,6 +98,8 @@ export function packageRelease({ out, label, from = "", edition: editionName = D
     if (manifest.id !== id) throw new Error(`${folder} holds the manifest of ${manifest.id}, not ${id}`);
     if (editionName === "orbit") {
       if (manifest.version !== label) throw new Error(`${folder} carries version ${manifest.version}, expected ${label}`);
+      if (typeof manifest.name !== "string" || !manifest.name) throw new Error(`${folder} lacks a valid manifest name`);
+      if (typeof manifest.minAppVersion !== "string" || !manifest.minAppVersion) throw new Error(`${folder} lacks a valid manifest minAppVersion`);
       for (const n of BUILD_FILES) if (!built[n].length) throw new Error(`${folder} has an empty ${n}`);
     }
     const name = id === "orbit-personal" ? `${id}-${label}-plugin.zip` : `${id}-${label}.zip`;
@@ -124,10 +126,10 @@ export function packageRelease({ out, label, from = "", edition: editionName = D
     const descriptor = {
       schema: 1,
       id: unified.manifest.id,
-      name: unified.manifest.name || edition.product,
+      name: unified.manifest.name,
       version: label,
       tag,
-      minAppVersion: unified.manifest.minAppVersion || "",
+      minAppVersion: unified.manifest.minAppVersion,
       prerelease: label.includes("-"),
       archive: unified.archive,
       pluginFiles: unified.pluginFiles,

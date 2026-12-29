@@ -128,8 +128,10 @@ for (const id of IDS) {
 const settings = { 'orbit-personal': await readJson(path.join(pluginsFolder, 'orbit-personal/data.json')), 'orbit-board': await readJson(path.join(pluginsFolder, 'orbit-board/data.json')) };
 for (const [id, data] of Object.entries(settings)) if (data !== null && !isObject(data)) fail(`${id}/data.json is not a settings object. Nothing was installed.`);
 const enabledFile = path.join(config, 'community-plugins.json');
-const enabled = options.enable || update ? (await readJson(enabledFile) ?? (options.enable ? [] : null)) : null;
-if (enabled !== null && (!Array.isArray(enabled) || enabled.some(id => typeof id !== 'string'))) fail('community-plugins.json is not a list of plugin IDs. Nothing was installed.');
+const currentEnabled = await readJson(enabledFile);
+if (currentEnabled !== null && (!Array.isArray(currentEnabled) || currentEnabled.some(id => typeof id !== 'string'))) fail('community-plugins.json is not a list of plugin IDs. Nothing was installed.');
+if (currentEnabled?.includes('orbit')) fail('This vault has Orbit in Obsidian (orbit) enabled: Orbit Personal must not be mixed with it. Nothing was installed.');
+const enabled = options.enable || update ? (currentEnabled ?? (options.enable ? [] : null)) : null;
 
 const storeName = (await readdir(vault)).find(name => name.toLowerCase() === STORE.toLowerCase());
 const store = path.join(vault, STORE);

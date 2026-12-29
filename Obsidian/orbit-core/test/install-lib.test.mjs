@@ -4,7 +4,7 @@ import { readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { createFolderDisk } from "../../orbit-testkit/disk.mjs";
-import { installPlugin, installPlugins } from "../build/install-lib.mjs";
+import { applyInstallPlan, installPlugin, installPlugins, planInstallPlugins } from "../build/install-lib.mjs";
 
 describe("orbit-core install-lib", () => {
   it("installs into custom configDir, enforces --replace, preserves data.json, and rejects symlinks", async t => {
@@ -59,6 +59,30 @@ describe("orbit-core install-lib", () => {
       installPlugin({ sourceDir: src, vaultPath: vault, configDirName: ".obsidian-custom", replace: true }),
       /symlink/,
     );
+  });
+
+  it("shares one read-only plan for preview and apply and does not rewrite an unchanged community-plugins.json", async t => {
+    const disk = createFolderDisk(t, {
+      "dist/orbit-sample/manifest.json": JSON.stringify({ id: "orbit-sample", version: "1.2.3" }),
+      "dist/orbit-sample/main.js": "// v1\n",
+      "dist/orbit-sample/styles.css": "/* v1 */\n",
+      "Vault/.obsidian/community-plugins.json": '["other","orbit-sample"]',
+      "Vault/.obsidian/plugins/orbit-sample/main.js": "// old\n",
+    });
+    const sourceDir = disk.at("dist/orbit-sample");
+    const vaultPath = disk.at("Vault");
+
+    await assert.rejects(
+      planInstallPlugins({ sources: [{ sourceDir }], vaultPath, replace: false, enable: true }),
+      /Already installed/,
+    );
+
+    const plan = await planInstallPlugins({ sources: [{ sourceDir }], vaultPath, replace: true, enable: true });
+    assert.deepEqual(plan.enableAdded, []);
+    assert.equal(plan.changes.some(c => c.key === "community-plugins.json"), false);
+    await applyInstallPlan(plan);
+    assert.equal(await readFile(disk.at("Vault/.obsidian/community-plugins.json"), "utf8"), '["other","orbit-sample"]');
+    assert.equal(await readFile(disk.at("Vault/.obsidian/plugins/orbit-sample/main.js"), "utf8"), "// v1\n");
   });
 });
 
