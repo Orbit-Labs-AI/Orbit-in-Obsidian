@@ -27,6 +27,7 @@ export function guarded(files: Storage, writable: () => boolean, tell: Tell, pau
   }
   return {
     ...files,
+    get keeps() { return files.keeps; },
     async list(folder, cleanBefore) {
       if (!cleanBefore || !writable() || paused?.()) return files.list(folder);
       try { return await files.list(folder, cleanBefore); }
@@ -56,7 +57,6 @@ export function projection(): Local {
 }
 
 export async function recover(files: Storage, local: Local, changed: () => void): Promise<Storage> {
-  if (files.keeps === "power") return files;
   for (const key of await local.keys("recover/")) {
     const path = key.slice("recover/".length);
     try {
@@ -81,12 +81,13 @@ export async function recover(files: Storage, local: Local, changed: () => void)
   }
   return {
     ...files,
+    get keeps() { return files.keeps; },
     async write(path, text) {
       await files.write(path, text);
-      if (path.startsWith("log/")) await local.write(new Map([["recover/" + path, text]])).catch(changed);
+      if (files.keeps === "app" && path.startsWith("log/")) await local.write(new Map([["recover/" + path, text]])).catch(changed);
     },
     async remove(path) {
-      await local.write(new Map(), ["recover/" + path]);
+      if (files.keeps === "app") await local.write(new Map(), ["recover/" + path]);
       await files.remove(path);
     },
   };
