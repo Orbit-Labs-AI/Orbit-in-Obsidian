@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -197,7 +197,22 @@ async function launch(firstBoot: boolean): Promise<void> {
   await host.openVault();
   if (firstBoot) await host.eval(seedGuideOffProfile, guideOffSettings(), false);
   hand = new Hand((method, params) => host!.cdp!.send(method, params), undefined, 15_000);
-  await hand.run(() => { localStorage.setItem("language", "en"); });
+  await hand.run(() => {
+    localStorage.setItem("language", "en");
+    const logs: string[] = ((window as any).__orbitConsole = []);
+    const push = (kind: string, args: unknown[]) => {
+      try {
+        logs.push(kind + ": " + args.map(a => a instanceof Error ? (a.stack ?? a.message) : typeof a === "object" && a ? JSON.stringify(a) : String(a)).join(" ").slice(0, 1200));
+        if (logs.length > 100) logs.shift();
+      } catch {}
+    };
+    for (const level of ["error", "warn"] as const) {
+      const orig = console[level].bind(console);
+      console[level] = (...args: unknown[]) => { push(level, args); orig(...args); };
+    }
+    window.addEventListener("error", e => push("window.error", [e.message, e.error ?? e.filename]));
+    window.addEventListener("unhandledrejection", e => push("unhandledrejection", [e.reason]));
+  });
   await hand.run(routeToStandIn, standIn.port, Object.values(hosts));
   const { missing } = await host.enablePlugins(["orbit"]);
   if (missing.length) throw new Error(`plugins did not start: ${missing.join(", ")}`);
@@ -389,16 +404,39 @@ async function closeDialogs(): Promise<void> {
 async function trace(label: string) {
   const records = await hand.run(() => {
     const orbit = (window as any).app.plugins.plugins.orbit.running.orbit;
-    const all = (part: string, id: string) => [...orbit.store.lookUp.all(orbit.part(part).of.collections.find((c: { id: string }) => c.id === id))];
-    const runs = all("agent", "agent.requests").map(({ request, state, why, answer }) => ({ request, state, why, answer }));
-    const events = all("delivery", "delivery.evidence").map(({ id, letter: { route, state, why } }) => ({ id, request: route.request, comment: route.comment, state, why }));
-    const problems = orbit.problems.map(({ where, error }: any) => ({ where, code: error?.code, message: error?.message }));
-    return { runs, events, problems };
+    const all = (part: string, id: string) => {
+      const col = orbit.part(part)?.of?.collections?.find((c: { id: string }) => c.id === id);
+      return col ? [...orbit.store.lookUp.all(col)] : [];
+    };
+    const runs = all("agent", "agent.requests").map(({ request, state, why, answer, from, run, on }: any) => ({ request, state, why, answer, from, run, on }));
+    const keptAnswers = all("agent", "agent.answers").map(({ request, state, why, says, whole, text, to, agent }: any) => ({ request, state, why, says, whole, text: typeof text === "string" ? text.slice(0, 300) : text, to, agent }));
+    const events = all("delivery", "delivery.evidence").map(({ id, letter: { route, state, why } }: any) => ({ id, request: route.request, comment: route.comment, state, why }));
+    const aside = all("delivery", "delivery.set-aside");
+    const problems = orbit.problems.map(({ where, error }: any) => ({ where, code: error?.code, says: error?.says, message: error?.message, stack: error?.stack }));
+    const consoleLogs = ((window as any).__orbitConsole ?? []) as string[];
+    return { runs, keptAnswers, events, aside, problems, consoleLogs };
   });
   const entries = await readDialogEntries();
-  const calls = providers.answers.map(a => ({ provider: a.provider, firstQuestion: a.body.includes("Please check both paragraphs."), passage: a.body.includes(NOTE_QUOTE) }));
-  log(`${label}: model calls=${calls.length} runs=${records.runs.map(r => r.state).join(",")} receipts=${records.events.map(e => e.state).join(",")}`);
-  traces.push({ label, entries, calls, ...records });
+  const calls = providers.answers.map(a => ({ provider: a.provider, firstQuestion: a.body.includes("Please check both paragraphs."), passage: a.body.includes(NOTE_QUOTE), left: a.left }));
+  const hostConsoleErrors = getHost()?.consoleErrors ?? [];
+  log(`${label}: model calls=${calls.length} runs=${records.runs.map(r => r.state + (r.why ? ":" + r.why : "")).join(",")} receipts=${records.events.map(e => e.state + (e.why ? ":" + e.why : "")).join(",")}`);
+  if (label === "failure" || records.runs.some(r => r.state === "failed")) {
+    log(`${label} keptAnswers: ${JSON.stringify(records.keptAnswers)}`);
+    log(`${label} problems: ${JSON.stringify(records.problems)}`);
+    log(`${label} hostConsoleErrors: ${JSON.stringify(hostConsoleErrors)}`);
+    log(`${label} consoleLogs: ${JSON.stringify(records.consoleLogs)}`);
+    if (records.aside.length) log(`${label} deliveryAside: ${JSON.stringify(records.aside)}`);
+    const obsLog = await readFile(logFile, "utf8").catch(() => "");
+    if (obsLog) log(`${label} obsidian.log tail:\n${obsLog.slice(-3000)}`);
+    const orbitLogDir = join(vault, "Orbit-Ob", "log");
+    const orbitLogFiles = await readdir(orbitLogDir).catch(() => [] as string[]);
+    for (const f of orbitLogFiles.slice(-3)) {
+      const content = await readFile(join(orbitLogDir, f), "utf8").catch(() => "");
+      if (content) log(`${label} Orbit-Ob/log/${f}:\n${content.slice(-2000)}`);
+    }
+    report.diagnostics = { hostConsoleErrors, ...records, obsidianLogTail: obsLog.slice(-3000) };
+  }
+  traces.push({ label, entries, calls, hostConsoleErrors, ...records });
 }
 const traces: unknown[] = [];
 const issues: string[] = [];
@@ -1094,6 +1132,7 @@ try {
   report.consoleErrors = getHost()?.consoleErrors ?? [];
   report.ok = !issues.length;
 } catch (error) {
+  report.consoleErrors = getHost()?.consoleErrors ?? [];
   report.error = error instanceof Error ? (error.stack ?? error.message) : String(error);
   if (!String(report.error).includes('got "failed"')) say("failed");
   if (getHost()?.cdp && report.pairing) {
