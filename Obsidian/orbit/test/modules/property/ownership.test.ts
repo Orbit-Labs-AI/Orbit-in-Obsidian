@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { patchNote } from "../../../src/contracts/docmodel.ts";
 import { getProperties, handOver, handovers, updatePeople, type PropertyHost } from "../../../src/contracts/property.ts";
-import { Refusal, type Context } from "../../../src/kernel/index.ts";
+import { Refusal } from "../../../src/kernel/index.ts";
 import { people } from "../../../src/modules/property/people.ts";
 import { rules } from "../../../src/modules/property/rules.ts";
 import { editYaml } from "../../../src/shared/markdown/yaml.ts";
@@ -17,7 +17,6 @@ async function team(t: TestContext, head: string, path = DELTA) {
     { key: "bo", name: "Rin", left: false },
     { key: "lee", name: "Rin", left: false },
   ];
-  let context!: Context;
   const host: PropertyHost = {
     values(file) {
       const result = editYaml(desk.text(file), []);
@@ -25,8 +24,7 @@ async function team(t: TestContext, head: string, path = DELTA) {
     },
     changed() {}, kinds() {}, draw() {}, drawTitle() {}, isEditing: () => false, templates: () => [],
   };
-  const desk = new PropertyDesk((given, notes) => {
-    context = given;
+  const desk = new PropertyDesk((context, notes) => {
     const { reads, ...operations } = people({
       context, notes, rules, host, members: () => members, schemeOf: () => "seven", isLeftAlone: () => false,
     });
@@ -35,7 +33,7 @@ async function team(t: TestContext, head: string, path = DELTA) {
   await desk.start({ [path]: note(head) });
   t.after(() => desk.close());
   const me = desk.orbit.me;
-  const history = () => [...context.own.all(handovers)].map(({ from, to, done }) => ({ from, to, done }));
+  const history = () => [...me.all(handovers)].map(({ from, to, done }) => ({ from, to, done }));
   const hand = (from: string | null, to: string) => desk.finish(me.call(handOver, { path, from, to }));
   const read = () => desk.finish(me.call(getProperties, { path }));
   return { desk, me, members, history, hand, read, path };
@@ -43,13 +41,18 @@ async function team(t: TestContext, head: string, path = DELTA) {
 
 const refused = (error: unknown) => error instanceof Refusal;
 
-test("a handover distinguishes two members with the same display name and records only the chosen key", { tags: ["property.transfer-owner"] }, async t => {
-  const { hand, history, read } = await team(t, "Owner: ada");
+test("once one of two namesakes has taken ownership, editor undo cannot give the previous owner a second handover", { tags: ["property.transfer-owner"] }, async t => {
+  const { desk, path, hand, history, read } = await team(t, "Owner: ada");
+  const pane = desk.pages.open(path);
   await assert.rejects(hand("ada", "Rin"), refused);
   await assert.rejects(hand("ada", "agent"), refused);
   await hand("ada", "lee");
   assert.equal((await read()).people?.owner, "lee");
   assert.deepEqual(history(), [{ from: "ada", to: "lee", done: true }]);
+  pane.undo();
+  desk.pages.save(path);
+  await assert.rejects(hand("ada", "bo"), refused);
+  assert.equal((await read()).people?.owner, "lee");
 });
 
 test("an unreadable current owner is not an empty field or a licence to use an old owner", { tags: ["property.transfer-owner"] }, async t => {
@@ -65,7 +68,7 @@ test("adding an author cannot displace the only owner in a legacy note", { tags:
   const { desk, path, me, hand, read, history } = await team(t, "orbit_author: bo");
   assert.equal((await read()).people?.owner, "bo");
   await desk.finish(me.call(updatePeople, { path, authors: { add: ["ada"] } })).catch(error => {
-    assert.ok(refused(error), String(error));
+    assert.ok(error instanceof Refusal && ["managed", "unclear", "not-yours"].includes(error.code), String(error));
   });
   const after = await read();
   await assert.rejects(hand(after.people!.owner, "lee"), refused);
@@ -74,11 +77,11 @@ test("adding an author cannot displace the only owner in a legacy note", { tags:
 });
 
 test("a member editing the authors of an unowned note through the note editor cannot thereby hand it over", { tags: ["property.change-authors", "property.transfer-owner"] }, async t => {
-  const { desk, path, hand, history } = await team(t, "Author: [bo]");
+  const { desk, path, hand, history } = await team(t, "Author:\n  - bo");
   const { version, blocks } = await desk.read({ file: path });
   const at = blocks.find(block => block.kind === "properties")!.at;
   await desk.finish(desk.agent.call(patchNote, {
-    file: path, since: version, edits: [{ do: "words", at, find: "[bo]", text: "[bo, ada]" }],
+    file: path, since: version, edits: [{ do: "words", at, find: "- bo", text: "- bo\n  - ada" }],
   })).catch(error => {
     assert.ok(error instanceof Refusal && error.code === "managed", String(error));
   });
