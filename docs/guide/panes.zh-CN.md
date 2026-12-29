@@ -2,9 +2,6 @@
 
 [English](panes.md) | 简体中文
 
-> [!CAUTION]
-> 本页由 Agent 起草，尚未经人工核对。
-
 Orbit 会把 Obsidian 的文件列表拆成可收起的人工栏与 Agent 栏，文件在磁盘上保持原位；你也可以按文件夹自建分栏，或随时换回单个列表。
 
 ## 把自己的文件和 Agent 的文件分开

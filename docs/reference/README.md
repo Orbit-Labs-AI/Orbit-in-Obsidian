@@ -33,7 +33,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`config`](config.md) | Settings | One entry, one page for each kind, found in one's own words. | [`runtime`](runtime.md), [`store`](store.md) | Always on | 14 all, 2 different |
 | [`context`](context.md) | Context | Builds a citable, revision-checked packet for a request from a note, passage, comment or task. Rechecks each file’s location and sharing scope and keeps private passages out of colleagues’ requests. | [`docmodel`](docmodel.md), [`ops`](ops.md), [`search`](search.md) | Optional | 4 all |
 | [`decision`](decision.md) | Decisions | Keeps questions to decide with their options, outcome and reason, so that they can be looked up later. | [`detail`](detail.md), [`task`](task.md) | Optional | 37 all |
-| [`delivery`](delivery.md) | Remote requests | Ask an agent on one device to answer a shared comment and see its receipts. | [`identity`](identity.md), [`store`](store.md), [`sync`](sync.md) | Optional | 7 all |
+| [`delivery`](delivery.md) | Remote requests | Ask an agent on one device to answer a shared comment or message and see its receipts. | [`identity`](identity.md), [`store`](store.md), [`sync`](sync.md) | Optional | 7 all |
 | [`detail`](detail.md) | Details | Opens any item in one dialog, the same from everywhere. | [`editor`](editor.md) | Optional | 11 all, 2 different |
 | [`diagram`](diagram.md) | Diagrams | Draws Mermaid diagrams in the workspace's colors, heatmaps and folder maps, and checks syntax. | [`component`](component.md) | Optional | 13 all, 4 different |
 | [`docmodel`](docmodel.md) | Document model | Reads notes as blocks and is the only one that writes into them, exactly where it was meant. | [`runtime`](runtime.md), [`store`](store.md) | Always on | 13 all |
@@ -73,10 +73,10 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`split`](split.md) | Split view | Lists vault files in collapsible panes separated into Human and Agent sections without moving files on disk. | [`ui`](ui.md) | Optional | 22 all, 4 different |
 | [`store`](store.md) | Store and records | Inspect store health, capacity, layout and collection catalog, maintain the store guide note, and permanently erase private records and authorized shared tasks and comments. | `host`, `jobs`, [`runtime`](runtime.md) | Optional | 35 all |
 | [`sync`](sync.md) | Sync and backup | Keeps the devices of one vault in step and says truthfully where each file has arrived. | [`docmodel`](docmodel.md) | Optional | 21 all, 11 different |
-| [`system`](system.md) | Diagnostics and maintenance | Explains what needs attention and what you can do. | [`runtime`](runtime.md), [`store`](store.md) | Optional | 11 all, 19 different |
+| [`system`](system.md) | Diagnostics and maintenance | Explains what needs attention and what you can do. | [`runtime`](runtime.md), [`store`](store.md) | Optional | 12 all, 19 different |
 | [`task`](task.md) | Tasks | Tasks with state, day, subtasks and what they wait for. | [`anchor`](anchor.md), [`detail`](detail.md) | Optional | 51 all, 1 different |
 | [`telemetry`](telemetry.md) | Usage data | Sums up errors and use on this device and sends the sums in the background, never any content, unless it is switched off. | [`config`](config.md), `events`, `host` | Optional | 2 all, 1 different |
 | [`template`](template.md) | Templates | Makes notes or parts of notes from templates, asks for the blanks first, makes the tasks along with them, and takes everything back in one step. | [`docmodel`](docmodel.md) | Optional | 13 all |
 | [`tool`](tool.md) | Tools | Agents make reversible changes straight away and ask once only when a decision is yours. | [`agent`](agent.md) | Optional | 5 all, 1 different |
 | [`transfer`](transfer.md) | Migration | Check legacy plugins and switch to the new Orbit on reload. | [`config`](config.md), `host`, [`store`](store.md) | Always on | 4 all, 9 different |
-| [`ui`](ui.md) | UI kit | Orbit's interface and the look of the window. | [`runtime`](runtime.md) | Always on | 16 all, 1 different |
+| [`ui`](ui.md) | UI kit | Orbit's interface and the look of the window. | [`runtime`](runtime.md) | Always on | 17 all, 1 different |

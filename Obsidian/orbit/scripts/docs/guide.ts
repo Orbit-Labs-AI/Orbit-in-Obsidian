@@ -139,7 +139,7 @@ export function checkGuide({
   }
 
   const audienceOfTarget = (target: string): Audience | null => {
-    if (target === "docs/team.md" || target === "docs/team.zh-CN.md" || target.startsWith("docs/human/")) return "team";
+    if (target === "docs/team.md" || target === "docs/team.zh-CN.md" || /^docs\/(?:archive\/legacy-dev23\/)?human(?:-orbit-collab)?\//.test(target)) return "team";
     if (target === "docs/maintainers.md" || target === "docs/maintainers.zh-CN.md") return "maintainer";
     const guideMatch = /^docs\/guide\/([a-z-]+)(?:\.zh-CN)?\.md$/.exec(target);
     if (!guideMatch) return null;

@@ -206,12 +206,12 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
         while (all.tasks.length) {
           const old = all.tasks.pop()!;
           remarks.length = 0;
-          const { later: { repeat, ...other }, ...task } = convert(old);
+          const task = convert(old);
           yield* report(remarks);
           const finish = old.status === "done" && finished.get(old.id);
           const version = old.kind === "events" ? revisions?.get(old.id) : undefined;
           const record = version ? { ...task.record, at: task.record.at || version.at, ...(version.rev && { rev: version.rev }) } : task.record;
-          yield { ...task, record: finish ? { ...record, values: { ...record.values, oldFinish: finish } } : record, ...(version?.deletedRev && { deletedRev: version.deletedRev }), later: { ...other, repetition: repeat }, private: mine };
+          yield { ...task, record: finish ? { ...record, values: { ...record.values, oldFinish: finish } } : record, ...(version?.deletedRev && { deletedRev: version.deletedRev }), private: mine };
         }
         remarks.length = 0;
       });
