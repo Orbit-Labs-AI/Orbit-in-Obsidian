@@ -1,0 +1,22 @@
+.orbit-template-dialog {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(240px, 1.5fr);
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .orbit-template-dialog {
+    grid-template-columns: 1fr;
+  }
+}
+
+.orbit-template-preview {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+  white-space: pre-wrap;
+  max-height: 220px;
+  overflow: auto;
+}
