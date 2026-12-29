@@ -15,20 +15,19 @@ Start with the question most people have: which way of keeping devices in step f
 | Git (Git sync) | Computers sharing one Git remote repository, team workspaces (which must use Git), and anyone who wants commit history. | Phones and tablets cannot run it. It cannot carry sync together with Obsidian Sync on the same computer. |
 | Obsidian Sync with Git as backup | A person on a computer who wants phone sync plus a remote Git copy and Git history. | Git only pushes approved copies to a separate branch and never pulls remote edits into the vault. The backup switch is offered on computers in a personal workspace, and phones run no Git backup. |
 
-The settings register also declares a four-way Sync method setting (`sync.method`) with these four values, and marks its combined Obsidian Sync plus Git backup option as not yet wired into one control. Today each real switch acts on its own: turning **Git sync** off leaves Obsidian Sync and **Live backup with Git** alone. In a team workspace Orbit requires Git sync on a computer, and if Obsidian Sync is still connected to that vault, Git sync stays blocked until you disconnect personal Sync in Obsidian settings.
 
 ## The modules of this chapter
 
-| Module | What it does | Can it be switched off | Guide |
+| Module | What it does | Can it be switched off | Read more |
 | --- | --- | --- | --- |
 | [Sync and backup (`sync`)](#sync-and-backup-sync) | Carries changes with one carrier, merges edits, shows conflicts and tells you what has arrived. | Yes | [Keep your computers in step](../guide/devices.md) |
 | [Obsidian Sync (`obsidian-sync`)](#obsidian-sync-obsidian-sync) | Reads Obsidian Sync status and limits and offers its two sync settings with your consent. | Yes; personal workspace | [Keep your computers in step](../guide/devices.md) |
 | [Git (`git`)](#git-git) | Runs Git sync or push-only backup on a computer and lists saved states and worktrees. | Yes | [Keep your computers in step](../guide/devices.md) |
-| [History (`history`)](#history-history) | Brings versions from Git, Obsidian Sync, File recovery and local kept copies into one timeline and restores text. | Yes | [Get an earlier version back](../guide/versions.md) |
+| [Edit history (`history`)](#edit-history-history) | Brings versions from Git, Obsidian Sync, File recovery and local kept copies into one timeline and restores text. | Yes | [Get an earlier version back](../guide/versions.md) |
 | [Accounts (`auth`)](#accounts-auth) | Connects model providers and GitHub and keeps their keys and tokens in the keychain. | Yes | [Choose models and limit the cost](../guide/models.md) |
 | [Identity (`identity`)](#identity-identity) | Says who is acting on this device and manages names, devices, agents, members and groups. | No; always on | [Join a team](../guide/join.md) |
 | [Permissions (`access`)](#permissions-access) | Says who may edit a folder or note, locks notes and holds edits that cross the rules. | No; always on | [Write in one vault](../guide/together.md) |
-| [Protection (`guard`)](#protection-guard) | Keeps private folders out of transfers, checks mass deletions and verifies maintainer authority. | No; always on | [Say who may change what](../guide/lead-rules.md) |
+| [Protection (`guard`)](#protection-guard) | Keeps private folders out of transfers, checks mass deletions and verifies who may maintain the team space. | No; always on | [Say who may change what](../guide/lead-rules.md) |
 
 ## How they work together
 
@@ -65,7 +64,14 @@ An open canvas can take in incoming changes while keeping your undo history, as 
 
 When two versions cannot be joined, the conflict record keeps both until someone decides, retries an interrupted comparison, and never asks twice about the same pair. A card follows the note when it is renamed or moved, even if another note later takes the old path. Images, PDFs and whole-file conflicts keep a competing copy beside the original with its name and time, and Orbit also absorbs conflict copies made by Obsidian Sync. A conflict choice touches only the conflicting passage and is checked against current edit rights; if either side's choice differs offline on two devices, both choices are shown so a person settles them.
 
-Unshareable files stay on this device and are listed with reasons under **Files that aren't in step**, alongside conflicts and files held for your decision in **Files for you to decide**. Typical reasons are a size over 50 MB, an executable, a symbolic link, a name Windows rejects, a new hidden folder or dot file, Git-ignored files, or content Git's filters or LFS would rewrite; line endings hold a file only when Git would change its bytes. Orbit never shares old Collaboration records, and it checks the current carrier before saving private work. A note that suddenly becomes empty is held for review with its previous version kept: **Send this version** sends yours, **Use the other version** brings back the server's and keeps yours for 30 days.
+Unshareable files stay on this device under **Files that aren't in step**, separate from **Files for you to decide**:
+
+| Why a file is held | What happens |
+| --- | --- |
+| Over 50 MB, executable, symbolic link or name Windows rejects | Kept locally with the reason beside the path |
+| Hidden folder, dot file, Git-ignored file or Git filter/LFS rewrite | Held locally; line endings hold a file only if Git changes bytes |
+| Old Collaboration record or unverified carrier for private work | Never sent; private work checks the carrier first |
+| A note that suddenly becomes empty | Held with its previous version; **Send this version** sends yours, **Use the other version** restores the server's and keeps yours 30 days |
 
 While offline, edits stay on this device and Orbit retries with pauses growing from 10 seconds to 5 minutes, dropping a transfer that stalls for 20 seconds; when the window regains focus, the network returns or the computer wakes, sync runs again at once. For large compound work such as archiving or migration, named holds keep other devices from receiving half a change even across a crash, and a check can require sync to be settled before the work starts. After an interruption the panel names the unfinished operation; repeating it, letting it finish or pressing **Resume sync** releases the rest.
 
@@ -103,7 +109,7 @@ The safer habit on a fresh device is still to let the first download finish befo
 
 Versions kept by Obsidian Sync also feed note history, including copies saved under an earlier name of the note. They can be listed, read and restored even after the note was renamed.
 
-When Obsidian Sync cannot supply a version, the reader falls back to the other history sources. How to compare and restore them is described in the [History](#history-history) section.
+When Obsidian Sync cannot supply a version, the reader falls back to the other history sources. How to compare and restore them is described in the [Edit history](#edit-history-history) section.
 
 ### What an agent can do
 
@@ -154,7 +160,7 @@ An agent reads backup state and worktrees freely. Starting a backup asks the per
 
 Input, results and refusals are in the [git reference](../reference/git.md). Working with GitHub issues and pull requests after connecting belongs to [the GitHub module](03-tasks-board-workflow.md#github-forge).
 
-## History (`history`)
+## Edit history (`history`)
 
 History answers a plain question: what did this note look like, and can I have that paragraph back without losing today? Open it with the command **Show the history of this note**, from the margin button or from the file menu. The page lists versions by local day and keeps comparisons inside the page width, with the note title beside its folder. You can filter by time or person, press **Clear filters** to bring back filtered-out versions, or press **Load more versions** when only recent ones show. Property-only edits are kept out of **More**. You can also open a selected version as a separate note with **Open as new note**.
 
@@ -168,7 +174,7 @@ Restoring is guarded on every side. The version you see must belong to this note
 
 Comments and task lines stay tied to the version they were written on. When a version carries comments, expand them and press **Open thread** to read the thread beside the passage it was about; comment threads themselves live in [Comments](05-collaboration-comments-messages.md#comments-comment). Changes to tasks and mentions inside a note, including lines edited by hand, are recorded before and after as material for the task timeline in [Tasks](03-tasks-board-workflow.md#tasks-task).
 
-**Since last look** answers who changed this note since you last read it. Orbit remembers the exact latest version it showed you from each source on this device, rather than a clock time or an open tab. If the history view was open behind other windows you never looked at, it does not count as read. Offline edits from a colleague that arrive late therefore still appear here. On a phone or tablet you get the same timeline from File recovery, Obsidian Sync and local kept copies, but Git versions can only be read on a computer.
+**Since last look** answers who changed this note since you last read it. Orbit remembers the exact latest version it showed you from each source on this device, rather than a clock time or an open tab. If the history view was open behind other windows you never looked at, it does not count as read. Offline edits from another member that arrive late therefore still appear here. On a phone or tablet you get the same timeline from File recovery, Obsidian Sync and local kept copies, but Git versions can only be read on a computer.
 
 ### What an agent can do
 
@@ -269,13 +275,17 @@ Rules follow identity, not paths, in two specific ways. A note policy carried ov
 
 Independent of folder rules, any note or folder can be locked. Press **Lock** or run the lock command so nobody can change or delete it until **Unlock**. Choose **Keep agents out** to let only people edit. An agent can lift neither, and in fact an agent cannot even call the lock operation. A lock stays with the note through moves and renames. When rules are enforced or a note is locked, the top bar names who is in charge, and editor, properties and title become read-only while you can still select and copy text and still write comments. Hovering a folder in the file list shows inherited people in charge; on a touch screen open the folder menu instead.
 
-In a team, **Enforce folder edit rules** switches rules between advisory reminders and hard blocking across the editor, split view, sync, board and GitHub. **Protected paths** (under [Protection](#protection-guard)) and locks stay enforced even when folder rules only remind. When rules are enforced, Orbit checks create, move, rename, copy and delete across every descendant and destination, and checks archive, delete and restore with attachments included. A single refused item stops that whole action so none of its file changes are saved.
+In a team, **Enforce folder edit rules** turns rules from reminders into strict blocks across the editor, split view, sync, board and GitHub. **Protected paths** (under [Protection](#protection-guard)) and locks stay active even when folder rules only remind. When enforced, every create, move, rename, copy, delete, archive and restore checks all subfolders, destinations and attachments; one refused item stops the entire action.
 
-On a computer using Git, changes that cross edit rules stay on this device as held files, listed in **Files for you to decide** on the sync page. Judgement compares against the note's previous owner and the applicable rule. A restricted move holds both ends, chained renames and replacements written at old names together as one group, without stopping unrelated edits. Narrow exceptions pass through. An author may insert a standalone vote block they own in a restricted note, never on locked or protected paths and never with unrelated text. Exact authorized review and resend steps, and links that follow an allowed move, also pass. Voting itself and ballot rules belong to [Decisions](03-tasks-board-workflow.md#decisions-decision).
+| Case on a Git computer | What Orbit does |
+| --- | --- |
+| Edit or move that crosses a rule | Held under **Files for you to decide**; chained renames and replacements stay grouped without blocking unrelated edits |
+| Author inserts their own standalone vote block | Passes unless locked, protected or mixed with unrelated text (rules in [Decisions](03-tasks-board-workflow.md#decisions-decision)) |
+| Authorized review, resend or link from an allowed move | Passes through normally |
 
 Before resolving a conflict Orbit checks current rights on the note or task, on a task's old and new home notes, and on the sync destination. On **Ask to edit** Orbit creates a linked task for the first person in charge (task links live in [Tasks](03-tasks-board-workflow.md#tasks-task)) or opens an existing open request instead of making a duplicate; it never grants a right or shares a private path, and says plainly when nobody is in charge. For a held file you can ask for access or take the other version after Orbit saves your local copy first. Batching with **Keep local copies and confirm** stops at the first file whose version changed and reports how many it handled.
 
-Visibility of a record is a separate question from editing it. An owner decides whose lists, links, search, inbox, undo and agent reads may show a record; conflicting or broken rules show nothing, and live lists are checked again when a rule dependency changes. This filters Orbit's views, and it keeps nothing secret from someone who already has the files on disk. Inbox display itself belongs to [Inbox](05-collaboration-comments-messages.md#inbox-inbox). Maintainers have defined powers with clear edges. They may resolve or move eligible threads under their own names while original words and reactions stay with their authors, and they can change restricted tasks or manage decisions. Yet only a voter casts their ballot, and only the named tie-breaker settles a tie.
+Visibility of a record is separate from edit rights. An owner decides whose lists, links, search, inbox, undo and agent reads show a record. If rules conflict or break, nothing is shown, and live lists recheck when rule inputs change. This filters Orbit's views, and it keeps nothing secret from someone who already has the files on disk. Inbox display itself belongs to [Inbox](05-collaboration-comments-messages.md#inbox-inbox). Maintainers have defined powers with clear edges. They may resolve or move eligible threads under their own names while original words and reactions stay with their authors, and they can change restricted tasks or manage decisions. Yet only a voter casts their ballot, and only the named tie-breaker settles a tie.
 
 Maintainer status resolves from verified signatures when available and from the team file otherwise, keeping the tie-breaker role separate. Importing a team store is maintainer-only and never open to an agent; it waits until old files finish syncing and reports what still needs attention. Shared file cleanup and task-history compaction are maintainer-only, while local cache repair works on every device. Maintainers can also review incoming Git commits that crossed current rules, even when the author's login is unknown, and clear only entries they reviewed; clearing never undoes files.
 
@@ -330,7 +340,7 @@ Kept versions on this device protect you when Orbit replaces or sets aside a fil
 
 **Protected paths** in team settings keep listed paths off-limits with static or per-login exceptions, even when edit rules only remind, and member versions are saved aside. **Restrict top-level folders to maintainers** limits creating, renaming, moving, copying or deleting top-level folders and vault-root items to verified maintainers in both explorer and sync. Only maintainers' edits to `.gitattributes` are accepted, and binary files such as images or PDFs that attribute rules would rewrite are held. An optional pre-commit hook, **Check protection before Git commits**, stops manual Git commits to protected paths without replacing an existing custom hook.
 
-Authority comes from verified maintainers, never from a Git author date or from whoever merged a commit. One verified **Super administrator** appoints multiple maintainers or uses **Transfer authority** to hand authority to one of them. Maintainers manage the roster from Team settings and changes reach every device even when lists change at the same time; a maintainer cannot appoint peers or empty the roster, and a migrated team with several maintainers can appoint its first administrator once explicitly. Checks look at the original author, not the merger, and while the Orbit store roster is authoritative they ignore `Tools/obsidian/sync.json` and require current maintainers for new files and unpinned signer changes.
+Maintenance rights come from verified maintainer identity, never from a Git author date or from whoever merged a commit. One verified **Super administrator** appoints multiple maintainers or uses **Transfer authority** to hand that role to one of them. Maintainers manage the roster from Team settings and changes reach every device even when lists change at the same time; a maintainer cannot appoint peers or empty the roster, and a migrated team with several maintainers can appoint its first administrator once explicitly. Checks look at the original author, not the merger, and while the Orbit store roster is authoritative they ignore `Tools/obsidian/sync.json` and require current maintainers for new files and unpinned signer changes.
 
 Maintainers can turn on SSH signature checks on team-file commits, inspect fingerprints and pin trusted keys from Team settings on a Git computer; phones and tablets have no SSH commit signing and verify maintainer acts through signed device keys instead. On a brand-new device that cannot yet verify maintainers, protected files, restricted folders and new top-level folders wait while ordinary notes still sync. Pulled team settings or plugin builds without a verified maintainer author, failing list checks or failing to start leave the previously running version in place. Unapproved files of a team plugin are moved aside before Obsidian loads them, while plugins you installed by hand yourself stay untouched.
 
@@ -355,12 +365,8 @@ Input, results and refusals, including one-time migration imports for maintainer
 
 ## Related pages
 
-- [Keep your computers in step](../guide/devices.md): step-by-step setup for Obsidian Sync and Git, plus what to press when sync pauses.
-
+- [Keep your computers in step](../guide/devices.md): step-by-step setup for Obsidian Sync and Git, plus what to click when sync pauses.
 - [When two devices changed the same thing](../guide/two-versions.md): walk through merging, conflict cards, held files and mass deletions.
-
 - [Get an earlier version back](../guide/versions.md): compare and restore earlier versions step by step.
-
 - [Privacy and data in Orbit in Obsidian](../privacy.md): where every kind of record and key lives on disk and what leaves.
-
 - [Say who may change what](../guide/lead-rules.md): set folder rules, protected paths and private folders before sharing a team vault.
