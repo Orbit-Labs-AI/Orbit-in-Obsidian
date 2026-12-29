@@ -44,6 +44,7 @@ export const UnfoldingAction = component({
   const look = () => {
     const { words, toward } = ui.props.peek();
     if (words !== "unfold" || !button.current || !said.current) return;
+    if (button.current.ownerDocument.defaultView!.getComputedStyle(said.current).position !== "absolute") { side.value = null; return; }
     const at = button.current, width = said.current.offsetWidth, other = toward === "end" ? "start" : "end";
     side.value = freeBeside(at, width, toward) ? toward : freeBeside(at, width, other) ? other : "none";
   };

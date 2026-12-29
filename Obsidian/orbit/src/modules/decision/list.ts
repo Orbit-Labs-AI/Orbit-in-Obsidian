@@ -1,0 +1,54 @@
+import { createDecision, decisionStates, listDecisions } from "../../contracts/decision.ts";
+import { amongOf, openItem, openNew, sends } from "../../contracts/detail.ts";
+import { Refusal, type Draw, type Name, type Of } from "../../kernel/index.ts";
+import { localDay } from "../../shared/day.ts";
+import { AlertBar, asWritten, Button, EmptyState, formatDay, h, list, mount, Page, Segmented, state, TextField, type From, type Words } from "../../ui/index.ts";
+
+export const pair = ({ zh, en }: Name): Words => [zh, en];
+export const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存或读取决策，请重试。", "Could not save or read the decision. Try again."];
+const title: Words = ["决策", "Decisions"];
+const tabs = [
+  { id: "current", label: ["当前", "Current"] }, { id: "archive", label: ["归档", "Archive"] }, { id: "trash", label: ["回收站", "Trash"] },
+] as const;
+const groups = [
+  { id: "open", name: pair(decisionStates.open) }, { id: "due", name: ["该再看一次", "Look again"] },
+  { id: "decided", name: pair(decisionStates.decided) }, { id: "replaced", name: pair(decisionStates.replaced) },
+] as const;
+
+export const listView: Draw = (screen, stay) => {
+  mount(screen, stay, surface => {
+    surface.title(title);
+    const kept = (screen.look ?? {}) as { readonly search?: unknown; readonly tab?: unknown }, search = state(typeof kept.search === "string" ? kept.search : ""), tab = state(tabs.find(({ id }) => id === kept.tab)?.id as string ?? "current"), after = state(""), failure = state<Words | null>(null);
+    const send = sends(stay, screen.pressed), language = surface.ground.host.language;
+    const create = async ({ event }: From) => {
+      try { await send({ by: openNew, input: { by: createDecision.id } }, event); }
+      catch (error) { failure.value = why(error); }
+    };
+    surface.life.effect(() => { screen.keep?.({ search: search.value, tab: tab.value }); after.value = ""; });
+    const result = surface.answer<Of<typeof listDecisions.output>>(listDecisions, () => ({
+      search: search.value, archiveOnly: tab.value === "archive", trash: tab.value === "trash", ...after.value && { after: after.value },
+    }));
+    return () => {
+      const page = result.value.value, rows = page?.decisions ?? [];
+      const error = result.error.value ? why(result.error.value) : failure.value;
+      return h(Page, {
+        title, tools: h(Button, { label: ["新建决策", "New decision"], icon: "plus", onPress: create }),
+        controls: [h(Segmented, { label: title, options: tabs, value: tab }), h(TextField, { label: ["查找决策", "Find decisions"], value: search })],
+      }, error && h(AlertBar, { tone: "crit", text: error }), page && list({
+        label: title, place: "decision.list", rows, id: row => row.key, name: row => row.question,
+        group: row => row.due ? "due" : row.state, groups,
+        more: row => row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : null,
+        facts: [{ id: "when", name: ["日期", "Date"], width: 120, draw: row => {
+          const day = row.state === "open" ? row.closes && localDay(row.closes) : row.again;
+          return day ? asWritten(formatDay(day, language.value)) : null;
+        } }],
+        empty: h(EmptyState, { reason: search.value ? ["没有匹配的决策", "No matching decisions"] : tab.value === "current" ? ["写下问题和选项，以后还能查到当初为什么这样决定。", "Keep a question and its options so you can look up why you chose one."] : ["这里还没有决策", "No decisions here"] }),
+        onOpen: async ({ key }) => {
+          try { await stay.call(openItem, { item: key, among: amongOf(rows.map(one => one.key), key) }); }
+          catch (error) { failure.value = why(error); }
+        },
+      }), page?.more && h(Button, { label: ["下一页", "Next page"], onPress: () => { after.value = page.more!; } }),
+      !!after.value && h(Button, { label: ["回到第一页", "First page"], onPress: () => { after.value = ""; } }));
+    };
+  });
+};

@@ -39,8 +39,10 @@ export class Writer {
   #shown = 0;
   /** The words are to be stored as soon as nothing is in the way. */
   #wants = false;
-  /** Nothing goes out: a button that decides about the words is down, or an input method composes. */
-  #pressed = false;
+  /** The field in which a button that decides about the words is pressed and not released yet. */
+  #pressed: object | null = null;
+  /** The field in which an input method composes, or has left letters behind that are no words yet, and the words that were typed before them, if any. */
+  #before: { readonly by: object; readonly words: string | null } | null = null;
   /** The person has chosen his words, while they were on their way, over what somebody else had written meanwhile. */
   #chosen = false;
   /** What the last save took with it. */
@@ -70,27 +72,54 @@ export class Writer {
     return writer;
   }
 
-  /** Whoever leaves the field wants it stored, but words that were refused are not sent again by themselves. */
-  close() {
+  /** A field goes, and with it what only it has begun: a press, and letters that never became words. Whoever leaves the last one wants the words stored, but those that were refused are not sent again by themselves. */
+  close(by: object) {
+    const { words } = this, before = this.#before;
     this.#shown -= 1;
-    if (this.#shown) return;
-    this.#pressed = false;
-    if (!this.failure.peek() || this.words.peek() !== this.#last) this.ask();
+    if (this.#pressed === by) this.#pressed = null;
+    if (before?.by === by) {
+      this.#before = null;
+      if (before.words === null) words.drop(); else words.value = before.words;
+      if (!this.#way.save) this.value.value = words.peek();
+    }
+    const refused = this.failure.peek() !== null && words.peek() === this.#last;
+    if (refused) { this.#stop(); this.#wants = false; }
+    if (this.#shown) { this.#next(); return; }
+    if (!refused) this.ask();
     this.#stop();
     this.#rest();
   }
 
-  /** With a time it is stored by itself once nothing more was typed for so long. */
-  type(value: string, after = 0) {
+  /** With a time it is stored by itself once nothing more was typed for so long. An input method that still composes says in which field. */
+  type(value: string, after = 0, composing?: object) {
+    if (composing) this.compose(composing); else this.#before = null;
     this.failure.value = null;
     this.words.value = value;
     this.#stop();
-    if (!this.#way.save) { if (this.#mayGo()) this.value.value = value; } else if (after > 0) this.#timer = this.#clock.after(after, () => { this.ask(); });
+    if (!this.#way.save) { if (this.#mayGo()) this.value.value = value; return; }
+    if (after <= 0) return;
+    this.#wants = false;
+    this.#timer = this.#clock.after(after, () => { this.ask(); });
   }
 
-  /** Stores the words as soon as that is possible. `again` also sends what is stored already, as Enter does. */
+  /** An input method begins to compose, or goes on: nothing is stored until the words are whole again. */
+  compose(by: object) {
+    if (this.#timer) this.#wants = true;
+    this.#stop();
+    this.#before = { by, words: this.#before ? this.#before.words : this.words.edit.peek()?.value ?? null };
+  }
+
+  /** What stands in this field now are words. Another field that shows them too can't tell. */
+  whole(by: object) {
+    if (this.#before?.by !== by) return;
+    this.#before = null;
+    this.#next();
+  }
+
+  /** Stores the words as soon as that is possible. `again`, as Enter does, takes what stands there, and also sends what is stored already. */
   ask(again = false) {
     this.#stop();
+    if (again) this.#before = null;
     if (this.words.edit.peek()) this.#wants = true;
     else if (!again || this.#draft.busy.peek()) return;
     this.#next(again);
@@ -100,37 +129,38 @@ export class Writer {
   giveUp() {
     const { words } = this;
     this.#stop();
-    this.#wants = this.#pressed = this.#chosen = false;
+    this.#wants = this.#chosen = false;
+    this.#pressed = this.#before = null;
     this.failure.value = null;
     words.drop();
     if (!this.#way.save) this.value.value = words.stored.peek();
   }
 
   /** The person has seen what others wrote and stays with his words. */
-  insist() {
+  insist(by: object) {
     this.words.insist();
     this.#chosen = this.#draft.busy.peek();
     if (!this.#way.save && this.#mayGo()) this.value.value = this.words.peek();
-    this.release();
+    this.release(by);
   }
 
-  /** A button goes down that will give up the words, or an input method begins to compose: until the release nothing is stored. */
-  press() {
+  /** A button goes down that will give up the words: until it is released nothing is stored. */
+  press(by: object) {
     if (this.#timer) this.#wants = true;
     this.#stop();
-    this.#pressed = true;
+    this.#pressed = by;
   }
 
-  /** It was released without deciding, or the words are whole again. */
-  release() {
-    if (!this.#pressed) return;
-    this.#pressed = false;
+  /** It was released without deciding. */
+  release(by: object) {
+    if (this.#pressed !== by) return;
+    this.#pressed = null;
     this.#next();
   }
 
   #next(again = false) {
     const { words } = this, value = words.peek();
-    if (this.#pressed || this.#draft.busy.peek() || !again && !this.#wants) return;
+    if (this.#pressed || this.#before || this.#draft.busy.peek() || !again && !this.#wants) return;
     this.#wants = false;
     if (!this.#mayGo()) return;
     if (!this.#way.save) { words.leave(); words.arrive(true); this.#draft.follow({ value }); }

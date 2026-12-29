@@ -541,4 +541,31 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual(await texts(screen), ["没有保存"]);
     await screen.click(await screen.at(".orbit-toast-actions > :last-child"));
   } },
+  { name: "its action reads as a button beside the sentence, clearly separated and readable in light and dark", async run({ screen }) {
+    await screen.run(stand);
+    await say(screen, "一");
+    await screen.rest(60);
+    const check = await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
+      const before = [document.body.className, document.body.style.cssText];
+      const text = document.querySelector<HTMLElement>(".orbit-toast-text")!;
+      const btn = document.querySelector<HTMLElement>(".orbit-toast-actions > .orbit-button")!;
+      const card = document.querySelector<HTMLElement>(".orbit-toast-card")!;
+      const problems: string[] = [];
+      for (const theme of ["orbit-light", "orbit-dark", "default-light", "default-dark", "blue-topaz-light", "blue-topaz-dark"] as const) {
+        document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+        document.body.style.cssText = Object.entries(themes[theme]!).map(([k, v]) => `${k}:${v}`).join(";");
+        const gap = Math.round(btn.getBoundingClientRect().left - text.getBoundingClientRect().right);
+        const s = getComputedStyle(btn), cs = getComputedStyle(card);
+        if (gap < 8) problems.push(`${theme}: gap ${gap} < 8`);
+        if (parseFloat(s.borderTopWidth) < 1) problems.push(`${theme}: no border (${s.borderTopWidth})`);
+        if (s.backgroundColor === "rgba(0, 0, 0, 0)" || s.backgroundColor === cs.backgroundColor) problems.push(`${theme}: no button fill (${s.backgroundColor})`);
+        if (Number(s.fontWeight) < 600) problems.push(`${theme}: weight ${s.fontWeight} < 600`);
+      }
+      [document.body.className, document.body.style.cssText] = before as [string, string];
+      return problems;
+    });
+    await screen.click(await screen.at(".orbit-toast-actions > :last-child"));
+    assert.deepEqual(check, []);
+  } },
 ];

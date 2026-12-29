@@ -1,4 +1,11 @@
 import { registerHooks } from "node:module";
+import { StateField } from "@codemirror/state";
+
+const STUB_KEY = Symbol.for("orbit.obsidianStubFields");
+(globalThis as Record<symbol, unknown>)[STUB_KEY] = {
+  editorInfoField: StateField.define<unknown>({ create: () => ({ file: null }), update: value => value }),
+  editorLivePreviewField: StateField.define<boolean>({ create: () => true, update: value => value }),
+};
 
 let installed = false;
 
@@ -78,14 +85,33 @@ export class TFile {
     this.basename = dot >= 0 ? this.name.slice(0, dot) : this.name;
   }
 }
+const __fields = globalThis[Symbol.for("orbit.obsidianStubFields")];
+export const editorInfoField = __fields.editorInfoField;
+export const editorLivePreviewField = __fields.editorLivePreviewField;
+export class MarkdownView {
+  file = null;
+  editor = null;
+  containerEl = null;
+  getMode() { return "source"; }
+}
 export class EditorSuggest {
   app;
   scope = new Scope();
   suggestEl = { nodeType: 1, ownerDocument: null, prepend() {} };
-  suggestions = { values: [], selectedItem: 0 };
-  constructor(app) { this.app = app; }
+  suggestions = {
+    values: [],
+    selectedItem: 0,
+    setSuggestions(values) {
+      this.values = [...values];
+      this.selectedItem = 0;
+    },
+    setSelectedItem(index) {
+      this.selectedItem = index;
+    },
+  };
+  constructor(app) { this.app = app; this.isOpen = false; }
   setInstructions() {}
-  close() {}
+  close() { this.isOpen = false; }
 }
 export class FuzzySuggestModal {
   app;
