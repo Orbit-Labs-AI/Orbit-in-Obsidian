@@ -3,7 +3,7 @@
 {"old":"kernel/host.bridge-integrity","to":"host.cli-request","why":"Exposed through the built-in obsidian orbit: command line, with the older agent.mjs bridge kept for compatibility."}
 {"old":"kernel/host.bridge-vault","to":"host.cli-request","why":"Exposed through the built-in obsidian orbit: command line, with the older agent.mjs bridge kept for compatibility."}
 {"old":"kernel/host.card-fetch-policy","to":"host.safe-fetch"}
-{"old":"kernel/host.personal-offline","to":"host.offline-default","why":"One plugin enforces per-module offline defaults instead of shipping a separate offline Personal installer, with the single exception of usage data (on by default after the first page is shown, with an immediate switch)."}
+{"old":"kernel/host.personal-offline","to":"host.offline-default","why":"One plugin enforces per-module offline defaults instead of shipping a separate offline Personal installer; usage data is off until a person turns it on, with an immediate switch."}
 {"old":"kernel/host.safe-files","to":"host.atomic-write"}
 {"old":"kernel/host.unknown-outcome","to":"host.unknown-outcome"}
 {"old":"store/host.safe-path","to":"host.safe-path"}
