@@ -12,11 +12,15 @@ export interface CommitInfo {
   at?: number;
 }
 
-interface Offer {
-  remote: string; branch: string; expected: string;
+type First = { expected: null; include?: never; create: "empty" | "backup" };
+type Offer = {
+  remote: string;
+  branch: string;
   sign?: ((draft: string, env: NodeJS.ProcessEnv) => Promise<string | null>) | undefined;
   approve(commit: string): Promise<boolean>;
+  prepare?(commit: string): Promise<boolean>;
 }
+  & ({ expected: string; include?: string; create?: never } | First);
 
 export interface Transfer {
   progress?: (percent: number) => void;
@@ -169,9 +173,22 @@ export abstract class Recorder {
   async build(parent: string | null, pages: readonly Page[], info: CommitInfo, signal?: AbortSignal, offer?: Offer) {
     this.#git.check(signal);
     if (parent !== null) oid(parent, this.objectFormat);
+    if (offer) {
+      offer = { ...offer, approve: offer.approve.bind(offer) };
+      const { branch, expected, create } = offer;
+      if (expected !== parent || expected === null && offer.include !== undefined) throw new GitError("invalid-input");
+      if (expected === null) {
+        if (create !== "empty" && (create !== "backup" || !/^orbit\/(?:history|device\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,127})$/.test(branch))) {
+          throw new GitError("invalid-input");
+        }
+      } else if (create !== undefined) throw new GitError("invalid-input");
+      refName("refs/heads/" + branch);
+      remoteUrl(offer.remote);
+    }
     const header = this.#header(parent, info);
     const pending = snapshot(pages);
-    if (!pending.size) return null;
+    if (offer?.include) header.prelude += "merge " + oid(offer.include, this.objectFormat) + "\n";
+    if (!pending.size) return offer?.include ? this.#import(header, [], signal, offer) : null;
     const entries = new Map<string, { oid: string; mode: string }>();
     if (parent) {
       for await (const entry of tree(this.#git, parent, signal, [...pending.keys()])) entries.set(entry.path, entry);
@@ -202,8 +219,7 @@ export abstract class Recorder {
           Buffer.from(page.bytes.buffer, page.bytes.byteOffset, page.bytes.length), Buffer.from("\n"));
       }
     }
-    if (!remove.length && !add.length) return null;
-    if (offer && offer.expected !== parent) throw new GitError("invalid-input");
+    if (!remove.length && !add.length && !offer?.include) return null;
     return this.#import(header, [...remove, ...add], signal, offer);
   }
 
@@ -237,12 +253,19 @@ export abstract class Recorder {
       const draft = await write(env);
       const candidate = offer.sign ? await offer.sign(draft, env) : draft;
       if (!candidate || !await offer.approve(candidate)) return null;
-      await this.#push(offer.remote, offer.branch, candidate, { ...signal && { signal }, expected: offer.expected }, env);
-      if (await write({}) !== draft) throw new GitError("damaged");
-      if (candidate !== draft) {
-        const input = await this.#git.read(["cat-file", "commit", oid(candidate, this.objectFormat)], { env, signal });
-        if (await this.#git.text(["hash-object", "-w", "-t", "commit", "--stdin"], { input, signal }) !== candidate) throw new GitError("damaged");
+      const publish = async () => {
+        if (await write({}) !== draft) throw new GitError("damaged");
+        if (candidate !== draft) {
+          const input = await this.#git.read(["cat-file", "commit", oid(candidate, this.objectFormat)], { env, signal });
+          if (await this.#git.text(["hash-object", "-w", "-t", "commit", "--stdin"], { input, signal }) !== candidate) throw new GitError("damaged");
+        }
+      };
+      if (offer.prepare) {
+        await publish();
+        if (!await offer.prepare(candidate)) return null;
       }
+      await this.#push(offer.remote, offer.branch, candidate, { ...offer, ...signal && { signal } }, env);
+      if (!offer.prepare) await publish();
       return candidate;
     } finally { await rm(dir, { recursive: true, force: true }); }
   }
@@ -278,10 +301,15 @@ export abstract class Recorder {
     await this.#push(remote, branch, commit, options, {});
   }
 
-  async #push(remote: string, branch: string, commit: string, options: Transfer & { expected?: string }, env: NodeJS.ProcessEnv) {
+  async #push(remote: string, branch: string, commit: string, options: Transfer & ({ expected?: string } | First), env: NodeJS.ProcessEnv) {
     const ref = refName("refs/heads/" + branch);
     const next = oid(commit, this.objectFormat), lease: string[] = [];
-    if (options.expected !== undefined) {
+    if (options.expected === null) {
+      if (!env.GIT_OBJECT_DIRECTORY) throw new GitError("invalid-input");
+      const names = options.create === "backup" ? [ref] : [];
+      if (await this.#transfer(remote, ["ls-remote", "--refs", "orbit", ...names], options)) throw new GitError("rejected");
+      lease.push("--force-with-lease=" + ref + ":");
+    } else if (options.expected !== undefined) {
       const base = oid(options.expected, this.objectFormat);
       if (!env.GIT_OBJECT_DIRECTORY) {
         const parents = await this.#git.text(["rev-list", "-1", "--parents", next], { signal: options.signal });

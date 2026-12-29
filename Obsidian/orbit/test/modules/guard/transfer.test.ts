@@ -505,6 +505,8 @@ test("a read-only question never disturbs a review; a changed ignore policy inva
   const first = (await status()).waiting[0]!;
   strictEqual(guard.privacy("private/a.md"), "private");
   strictEqual(guard.privacy("a.md"), "shared");
+  const history = await guard.going([file("Private/old.md"), file("a.md")], signal, undefined, "history");
+  deepStrictEqual([...history], [["Private/old.md", "private"]]);
   strictEqual((await status()).waiting[0]?.batch, first.batch);
   await decide(first.batch, "confirm");
   strictEqual((await guard.going([...many].reverse(), signal)).size, 0);

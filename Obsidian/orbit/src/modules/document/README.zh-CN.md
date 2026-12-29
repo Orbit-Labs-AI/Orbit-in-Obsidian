@@ -8,13 +8,21 @@
 
 声明位于 `Obsidian/orbit/src/contracts/document.ts`：
 
+- `document.check-name` 预览笔记在已有文件夹中或指定笔记旁的路径。`document.create` 执行同样的检查，不覆盖文件，名称仅大小写或 Unicode 形式不同也算重名。重试时沿用相同的 `key` 和输入。可将返回的 `version` 用于 `docmodel.patch`；在团队中，`missed` 列出未能添加的合著者。
 - `FileKey`：`Key<"file">`（无需类型转换即可直接用于 `docmodel` 与 `task`）。
 - `fileRegister`：预热贡献点，提供同步内存查询接口 `FileRegister`（`keyOf`、`about`、`canonical`、`keysOf`、`same`、`watch`）。
 - `ensureFile`（`document.ensure-key`）：同步写操作，可通过 `with` 组合调用（`tx.do(ensureFile, { path })`），让评论、任务或锚点与其笔记编号在同一次操作中落盘。
-- `getFile`（`document.get-key`）：供命令行、MCP 与 Agent 使用的读操作，返回 `here`、`on-its-way`、`deleted` 或 `unknown` 四种状态之一。
+- `getFile`（`document.get-key`）：供命令行、MCP 与 Agent 使用的读操作，返回 `here`（含按 `lifecycle.archive-folder` 判定的 `archived`）、`on-its-way`、`deleted`（含来自登记表或 `lifecycle.moves`/`lifecycle.outcomes` 的 `at` 与 `by`）或 `unknown`。
+- `noteScope`（`document.scope`）：预热贡献点，提供 `NoteScope`（`why`、`watch`）作为 Orbit 是否读取一篇笔记的唯一依据，统一判定隐藏目录、归档目录、排除与扫描目录、`Orbit/` 存储目录以及 Obsidian 自身已排除文件（`vaultIgnores`）。
+- `checkNote`（`document.check`）：读操作，说明 Orbit 是否读取某篇笔记，以及不读取时的原因和对应设置。
+- `watchedFolders`（`document.watched-folders`）与 `excludedFolders`（`document.excluded-folders`）：位于“文件”页的高级目录范围设置；无效目录值会在保存时拒绝，绝不阻塞工作区运行。
 - `updateRegister`（`document.update-register`）：按日志分别批量记录改名、文件夹移动、删除、恢复与重复编号合并。
 - `registeredFiles`（`document.files`，`shownAs: "path"`）：记录集合，使 `nameOf(fileKey)` 自动返回当前路径。
 - `registerChanged`（`document.changed`）：路径或编号映射变化时发出的信号。
+
+## 新建笔记
+
+运行 **新建笔记** 命令，或从文件或文件夹菜单中选择它。输入标题时即可预览保存路径。选择已有的文件夹；如果在团队中工作，还可添加合著者。按回车键创建并打开笔记。按 Esc 键可将草稿保留在本机，重启 Obsidian 后仍可继续填写。
 
 ## 行为
 

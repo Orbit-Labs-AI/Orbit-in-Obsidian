@@ -11,6 +11,7 @@ const troubles = {
   "no-author": ["not-set-up", { zh: "Git 还不知道你的名字和邮箱，请先设置 user.name 和 user.email", en: "Git doesn't know your name and address yet; set user.name and user.email" }],
   "no-branch": ["not-set-up", { zh: "远端还没有这个分支，请先用 Git 推送一次", en: "The server doesn't have this branch yet; push it once with Git" }],
   unguarded: ["stopped", { zh: "这个版本还不能检查哪些文件可以离开这台设备，所以不用 Git 同步", en: "This version can't check yet what may leave this device, so Git doesn't carry the vault" }],
+  "name-clash": ["stopped", { zh: "远端有两个名称在这台设备上会指向同一文件。请查看未同步的文件，改名后再试", en: "Two names on the server refer to the same file on this device. Check the held files and rename one before retrying" }],
   "unread-log": ["paused", { zh: "Orbit 有收到的日志还没能写入或读取。本轮没有发出任何文件，以免沿用旧的共享规则", en: "An incoming Orbit log could not be saved or read. Nothing was sent under the old sharing rules" }],
   policy: ["paused", { zh: "同步保护规则已变化，Orbit 将按新规则重新检查", en: "Sync protection changed. Orbit will check the files again" }],
   plugins: ["stopped", { zh: "无法读取已启用的社区插件列表，请先在 Obsidian 中检查", en: "The enabled plugin list is unreadable. Check it in Obsidian before syncing" }],
@@ -33,6 +34,7 @@ const troubles = {
 export type TroubleKind = keyof typeof troubles;
 
 const git: Partial<Record<FailureKind, readonly [Phase, Name]>> = {
+  "checked-out": ["stopped", { zh: "另一个工作树也检出了这个分支，当前分支和暂存区保持原样", en: "Another worktree has this branch checked out. The branch and index have not moved" }],
   "no-git": ["not-set-up", { zh: "这台电脑没有安装 Git", en: "Git isn't installed on this computer" }],
   "too-old": ["not-set-up", { zh: "Git 版本太旧，需要 2.46 或更高版本", en: "Git is too old; version 2.46 or newer is needed" }],
   subfolder: ["not-set-up", { zh: "笔记库在更大的 Git 仓库内。请打开仓库根目录，不要在里面另建仓库", en: "This vault is inside a larger Git repository. Open its root instead of creating another repository inside it" }],

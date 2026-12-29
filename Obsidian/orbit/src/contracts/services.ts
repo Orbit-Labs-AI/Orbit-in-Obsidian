@@ -1,4 +1,5 @@
-import { service, signal, type Gesture, type Json, type Language, type Moment, type Service, type Signal } from "../kernel/index.ts";
+import type { HostDevice } from "./platform.ts";
+import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
 
 export interface NetRequest {
   readonly url: string;
@@ -98,7 +99,9 @@ export interface ProcessOpenCommand {
 
 export interface ProcessHandle {
   write(data: string | Uint8Array): Promise<void>;
+  closeInput?(): Promise<void>;
   readonly out: AsyncIterable<Uint8Array>;
+  readonly err?: Promise<string>;
   readonly ended: Promise<number>;
 }
 
@@ -126,8 +129,7 @@ export const workers: Service<Workers> = service<Workers>("workers", {
   zh: "此设备不支持后台工作线程。",
 }, "named", ["start"]);
 
-export interface Surroundings {
-  readonly form: "computer" | "tablet" | "phone";
+export interface Surroundings extends HostDevice {
   readonly language: Language;
   readonly dark: boolean;
   readonly fontSize: number;
@@ -144,6 +146,16 @@ export const surroundings: Service<Surroundings> = service<Surroundings>("surrou
 
 export const surroundingsChanged: Signal<Surroundings> = signal<Surroundings>("host.surroundingsChanged");
 
+/** The text of a note once it rests, and who changed it. `before` is null where the text before isn't known. */
+export interface PageChange {
+  readonly path: string;
+  readonly origin: Origin;
+  readonly before: string | null;
+  readonly after: string;
+  readonly saved: boolean;
+}
+
+export const pageChanged: Signal<PageChange> = signal<PageChange>("host.pageChanged");
 export const themeFiles = ["theme.css", "manifest.json"] as const;
 export type ThemeFile = typeof themeFiles[number];
 
@@ -238,4 +250,19 @@ export interface VaultHistory {
 export const vaultHistory: Service<VaultHistory> = service<VaultHistory>("vaultHistory", {
   en: "Git’s history can only be read on a computer, in a vault that is a Git repository.",
   zh: "只有在电脑上、且仓库由 Git 管理时，才能读取 Git 历史。",
+}, "named");
+
+/** Files that belong to private records, such as a picture in a chat. They lie where private records lie, by the same decision in the same place. */
+export interface PrivateFiles {
+  /** How far private records go from here. */
+  readonly reach: "this-device" | "my-devices";
+  /** Gives a name made from the bytes: the same bytes twice are one file. */
+  put(bytes: Uint8Array): Promise<string>;
+  /** Nothing for a file that is not on this device, or not yet. */
+  get(name: string): Promise<Uint8Array | undefined>;
+}
+
+export const privateFiles: Service<PrivateFiles> = service<PrivateFiles>("privateFiles", {
+  en: "This device can’t keep private files yet.",
+  zh: "这台设备暂时不能保存私密文件。",
 }, "named");
