@@ -802,6 +802,52 @@ test("a maintainer replaces the team's value in one write and keeps his own when
   env.dispose();
 });
 
+test("a team act writes nothing while the field holds words the setting does not have", { tags: ["config.team-policy", "guard.mass-deletion"] }, async () => {
+  const env = domHost(), [limit] = loadRegisterSettings(["guard.deletion-limit"]);
+  assert.ok(limit);
+  const settle = async (ms = 0) => { await new Promise(resolve => setTimeout(resolve, ms)); env.flushFrames(); };
+  const box = env.dom.document.body;
+  const press = async (one: Element | null) => { assert.ok(one, "the act stands there"); (one as HTMLElement).click(); await settle(); };
+  const head = () => [...box.querySelectorAll<HTMLButtonElement>(".orbit-setting-row-head button")].find(one => one.textContent?.includes("Set for the team")) ?? null;
+  const line = (name: string) => env.dom.document.querySelector(`[data-line="${limit.id}.${name}"]`);
+  const team = { kind: "team", name: "Team", role: "maintainer" } as const;
+  const type = (input: HTMLInputElement, raw: string) => { input.focus(); input.value = raw; input.dispatchEvent(new env.win.Event("input", { bubbles: true })); };
+  const refused = (id: string, value: unknown) => id === limit.id && value === 20
+    ? Object.assign(new Error("refused"), { says: { zh: "个人写入被拒绝。", en: "Personal write refused." } })
+    : null;
+
+  const run = async (act: "suggest" | "lock", prepare: (input: HTMLInputElement, standin: ReturnType<typeof createStandinStay>) => void, refuse?: (id: string, value: unknown) => Error | null) => {
+    const standin = createStandinStay({ workspace: team, ...(refuse ? { refuse } : {}) });
+    const stop = drawSettingRow(env.host, standin.stay, limit, limit.name)(box);
+    await settle();
+    const input = box.querySelector<HTMLInputElement>(".orbit-plain-field-input");
+    assert.ok(input, "the field of the number stands there");
+    prepare(input, standin);
+    await press(head());
+    await press(line(act));
+    await settle(60);
+    const out = { calls: [...standin.stats.updateCalls], shown: input.value };
+    stop();
+    return out;
+  };
+
+  for (const act of ["suggest", "lock"] as const) {
+    const invalid = await run(act, input => type(input, "999"));
+    assert.deepEqual(invalid.calls, [], `${act} with a value that is no number from 0 to 100`);
+    assert.equal(invalid.shown, "999");
+
+    const personal = await run(act, input => type(input, "20"), refused);
+    assert.equal(personal.calls.some(one => one.scope === "team"), false, `${act} after the personal write was refused`);
+    assert.equal(personal.shown, "20");
+
+    const overtaken = await run(act, (input, standin) => { type(input, "20"); standin.setRemote(limit.id, 60, "person"); });
+    assert.deepEqual(overtaken.calls, [], `${act} after another device wrote`);
+    assert.equal(overtaken.shown, "20");
+  }
+  env.dispose();
+});
+
+
 
 test("turning off Git sync does not choose Obsidian Sync or change live backup", { tags: ["sync.method-choice"] }, () => {
   assert.deepEqual(shortValueOf(gitCarries, false), ["关", "Off"]);

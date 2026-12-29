@@ -71,7 +71,7 @@ import {
   writeScopeOf,
   type SettingEnv,
 } from "./sentence.ts";
-import { entriesOf } from "./value.ts";
+import { entriesOf, problemOf, readTyped } from "./value.ts";
 
 const restartNote = ({ zh, en }: Name): Words => [`${zh}${/\w$/.test(zh) ? " " : ""}重新启动后生效。`, `Counts once ${en} starts again.`];
 const RESTART_ACT: Words = ["立即重新启动", "Start again now"];
@@ -300,6 +300,9 @@ export const SettingRowView = component({
     const prev = current.peek();
     if (stay.workspace.kind !== "team" || stay.workspace.role !== "maintainer" || setting.for === "device" || setting.private) return false;
     if (lock === true && !canLockValue(setting, prev.value)) return false;
+    const kind = settingKind(setting);
+    const raw = value !== null && (kind === "whole" || kind === "text") ? typed.peek()?.values.value : undefined;
+    if (raw !== undefined && (problemOf(setting, raw) !== undefined || !equalValue(readTyped(setting, raw), prev.value))) return false;
     rememberRunningValue(stay, setting, prev.value);
     committing = true;
     try {
