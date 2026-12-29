@@ -216,7 +216,7 @@ test("creating a task skips an archived link but reuses its active replacement",
   await device.close();
 });
 
-test("the item header offers refresh and the two actions of the verified item", async () => {
+test("item actions offer refresh and the two actions of the verified item", async () => {
   const { me, world, device, change } = await start();
   await world.finish(change("synthetic-first-entry"));
   let code: ItemCode | undefined;

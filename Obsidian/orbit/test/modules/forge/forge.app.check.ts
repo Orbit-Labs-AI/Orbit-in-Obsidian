@@ -94,9 +94,14 @@ try {
   assert.ok(await hand.run(() => !!document.querySelector('a[href="https://example.org/sample.png"]')));
   assert.ok(await hand.run(() => {
     const detail = document.querySelector(".orbit-dialog");
-    return detail?.querySelector(".orbit-dialog-tools") && !detail.querySelector(".orbit-alert-bar") && !!detail.querySelector("time");
+    return !!detail?.querySelector("time") && !detail.querySelector(".orbit-alert-bar");
   }));
+  await hand.press("open item actions", "全部操作");
+  await hand.until("the verified item offers its GitHub actions", () =>
+    ["刷新", "在浏览器中打开", "复制链接"].every(word => document.body.innerText.includes(word)));
+  await hand.key("Escape", "Escape", 27);
   await capture("item");
+  await hand.press("show related tasks", "关联任务");
   await hand.press("turn a GitHub item into a task", "新建任务");
   await hand.until("the task points back to the numbered item", async () => {
     const { orbit } = (window as any).app.plugins.plugins.orbit.running;

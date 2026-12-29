@@ -104,8 +104,8 @@ const details = on.item({
   fields: { title: on.field(item.fields.title, { name: { zh: "标题", en: "Title" }, in: "title", literal: true }) },
   sentences: [{ words: { zh: "{state}", en: "{state}" } }],
   parts: {
-    conversation: on.part({ name: { zh: "正文与讨论", en: "Description and thread" }, place: "main", order: 1, as: "own" }),
-    tasks: on.part({ name: { zh: "关联任务", en: "Related tasks" }, place: "beside", order: 1, as: "own" }),
+    conversation: on.part({ name: { zh: "正文与讨论", en: "Description and thread" }, place: "centre", order: 1, as: "own" }),
+    tasks: on.part({ name: { zh: "关联任务", en: "Related tasks" }, place: "folded", order: 1, as: "own" }),
   },
 });
 /**
