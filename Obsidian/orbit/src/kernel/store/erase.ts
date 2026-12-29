@@ -48,12 +48,13 @@ export function jobOf(act: Act, name: (id: ActId) => ActId): string {
     Object.keys(c.set).sort().map(p => [p, c.set[p], sort(c.over?.[p]), Object.entries(c.for?.[p] ?? {}).sort(([a], [b]) => a < b ? -1 : 1).map(([k, ids]) => [k, sort(ids)])])])));
 }
 
-export function redact(act: Act, erased: ReadonlyMap<string, ActId>, name: (id: ActId) => ActId): Act {
+export function redact(act: Act, erased: ReadonlyMap<string, ActId | ReadonlySet<ActId>>, name: (id: ActId) => ActId): Act {
   if (!erased.size || act.erase) return act;
   let changed = false;
   const by = new Set(act.redacted?.by);
   const changes = act.do.map(change => {
-    const cause = erased.get(targetKey(change));
+    const entry = erased.get(targetKey(change));
+    const cause = typeof entry === "string" ? entry : entry?.values().next().value;
     if (!cause || change.redacted) return change;
     changed = true;
     by.add(cause);

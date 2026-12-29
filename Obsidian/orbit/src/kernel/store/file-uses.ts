@@ -145,7 +145,7 @@ export class FileUses {
         if (!order().personal.has(act.act) || !order().seen.has(act.act)) return false;
         checked.add(...splitId(act.act));
         for (const change of act.do) {
-          if (change.redacted && order().erased.get(targetKey(change)) === change.redacted.by) continue;
+          if (change.redacted && order().erasedBy(targetKey(change), change.redacted.by, true)) continue;
           const of = this.#shelf.schemas.get(change.in);
           if (!of) return false;
           const table = tables.get(change.in) ?? slot(closed, change.in, () => new Table(of, order())), fields = this.#shelf.fileColumns.get(change.in)?.fields;
