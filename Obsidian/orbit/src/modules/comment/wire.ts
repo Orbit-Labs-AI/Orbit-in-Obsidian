@@ -113,7 +113,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       if (touched) return;
       touched = picked;
       try { await getStay(ui).call(openNew, {}); }
-      finally { touched = null; }
+      finally { if (touched === picked) touched = null; }
     }));
   }
 
@@ -245,12 +245,16 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       getScreens();
       await waitRegister(eye);
     },
-    async here(eye, still) {
+    capture(eye) {
       const ui = getScreens(), current = ui.note.value;
       if (!current) return null;
       const picked = !eye.by.agent && touched || ui.notes.picked();
+      if (picked === touched) touched = null;
       if (picked && picked.path !== current.path) throw new Refusal("nothing", nameOf(words.nothing));
-      const on = await keyFor(current.path, ui, eye), wanted = meant && asking?.open && same(meant.on, on, eye) ? meant : null;
+      return { path: current.path, picked };
+    },
+    async here({ path, picked }, eye, still) {
+      const ui = getScreens(), on = await keyFor(path, ui, eye), wanted = meant && asking?.open && same(meant.on, on, eye) ? meant : null;
       if (still && !still()) return null;
       if (!picked || eye.by.agent || currentPrivacy(on, "content", eye) !== "shared") { stopMeaning(); return { on, selected: !!picked }; }
       const engine = await anchorsNow();
