@@ -102,7 +102,9 @@ export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>
     if (stands) (part.place === "centre" ? centre : folded).push(name);
     if ((stands ? part.edit : part.add || waits) && may(name)) add.push(name);
   }
-  return { words: withClauses(words, [...clauses, ...told, ...placed ? [within] : []]), centre, folded, facts, advanced, add };
+  /** What a tab in sight can add is offered there and nowhere else. */
+  const tabs = new Set(folded.flatMap(name => parts[name]!.tab?.id ?? []));
+  return { words: withClauses(words, [...clauses, ...told, ...placed ? [within] : []]), centre, folded, facts, advanced, add: add.filter(name => !tabs.has(parts[name]?.tab?.id ?? "")) };
 }
 
 export function ticked(text: string, { line, words, checked }: { readonly line: number; readonly words: string; readonly checked: boolean }): string | null {

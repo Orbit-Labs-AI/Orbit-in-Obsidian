@@ -104,7 +104,7 @@ export class Catalogue {
   }
 
   get deviceKind(): "computer" | "phone" {
-    return this.#context.device === "phone" ? "phone" : "computer";
+    return this.#context.deviceKind;
   }
 
   activeModules(): readonly Contract[] {
