@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { codeFolding, foldedRanges, foldEffect } from "@codemirror/language";
 import { EditorState, type TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { locate, unfoldSource } from "../../../src/ui/shell/reveal.ts";
+import { signal } from "@preact/signals";
+import { Life } from "../../../src/ui/life.ts";
+import { glow, locate, unfoldSource } from "../../../src/ui/shell/reveal.ts";
 
 const note = "# Fees\n\nTwelve boats lie here.\n\nNine of them pay. ^rate\n\n## Night\n\nTwelve boats\nlie here.\n";
 const at = (place: Parameters<typeof locate>[1], text = note) => { const span = locate(text, place); return span && text.slice(span.from, span.to); };
@@ -36,4 +38,33 @@ test("only the folds that hide the place open", () => {
   strictEqual(folds().length, 2);
   unfoldSource({ get state() { return state; }, dispatch: (spec: TransactionSpec) => { state = state.update(spec).state; } } as unknown as EditorView, locate(note, { block: "rate" })!);
   deepStrictEqual(folds(), [note.indexOf("## Night") + "## Night".length]);
+});
+
+test("glow binds its highlight and timer to the owning life and cancels both when life ends", () => {
+  const marks = new Map<string, unknown>();
+  class FakeHighlight { range: Range; constructor(range: Range) { this.range = range; } }
+  const scheduled: Array<{ ms: number; run: () => void; stopped: boolean }> = [];
+  const life = new Life({
+    win: signal({} as never),
+    clock: {
+      now: () => 0,
+      after: (ms, run) => {
+        const entry = { ms, run, stopped: false };
+        scheduled.push(entry);
+        return () => { entry.stopped = true; };
+      },
+    },
+    report: error => { throw error; },
+  });
+  const range = { startContainer: { ownerDocument: { defaultView: { CSS: { highlights: marks }, Highlight: FakeHighlight } } } } as unknown as Range;
+  glow(range, life);
+  strictEqual(marks.has("orbit-place"), true);
+  strictEqual(scheduled.length, 1);
+  strictEqual(scheduled[0]!.stopped, false);
+  life.end();
+  strictEqual(marks.has("orbit-place"), false);
+  strictEqual(scheduled[0]!.stopped, true);
+  glow(range, life);
+  strictEqual(marks.has("orbit-place"), false);
+  strictEqual(scheduled.length, 1);
 });

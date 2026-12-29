@@ -12,7 +12,7 @@ export function createObsidianSettings({ adapter, configDir }: { adapter: Adapte
     signal.throwIfAborted();
     if (!allowed(path)) throw new Refusal("invalid", "not a shared Obsidian settings path");
   };
-  const changed = () => new Refusal("changed", { en: "The local settings changed during synchronization.", zh: "同步期间本机设置已更改。" });
+  const changed = () => new Refusal("changed", { en: "The local settings changed during synchronization.", zh: "同步期间这台设备的设置已修改。" });
   return {
     configDir,
     async read(path) {
