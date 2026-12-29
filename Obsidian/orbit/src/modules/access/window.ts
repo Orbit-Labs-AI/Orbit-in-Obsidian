@@ -47,10 +47,11 @@ export const accessDialog = (context: Context, here: Places, vault: Files | unde
   const input = screen.input as { path?: string; review?: boolean } | undefined;
   const path = state(input?.path ?? ""), revision = state(0), send = sends(stay, screen.pressed);
   const refresh = () => { revision.value = revision.peek() + 1; };
-  screen.title(stay.say(solo ? { zh: "编辑权限", en: "Editing permissions" } : accessWindow.name));
+  const title = solo ? { zh: "编辑权限", en: "Editing permissions" } : accessWindow.name;
   stay.on(filesChanged, refresh);
   mount(screen, stay, ({ ground, life }) => {
     life.own(here.reads.watch(refresh));
+    life.effect(() => { screen.title(title[ui.host.language.value]); });
     const commit = async (by: AnyOperation, input: object, event: Event | undefined, expect?: readonly Revision[]) => {
       try {
         const { act } = await send({ by, input, ...expect?.length && { expect } }, event);
@@ -118,7 +119,8 @@ export const accessDialog = (context: Context, here: Places, vault: Files | unde
       const name = asWritten(at);
       const locked = !!about.locked;
       const protection = () => sentence(
-        ["“{where}”{lock}，我的 Agent {agents}。", "“{where}” is {lock}. My agents {agents}."], {
+        locked ? ["“{where}”{lock}。解锁后，我的 Agent {agents}。", "“{where}” is {lock}. Once unlocked, my agents {agents}."]
+          : ["“{where}”{lock}，我的 Agent {agents}。", "“{where}” is {lock}. My agents {agents}."], {
           where: name,
           lock: word(canSet && (!locked || current(about.locked)), lock, locked ? ["已锁定", "locked"] : ["未锁定", "unlocked"],
             [option("yes", ["锁定", "Lock"]), option("no", ["解锁", "Unlock"])], [locked ? "yes" : "no"],
@@ -162,7 +164,7 @@ export const accessDialog = (context: Context, here: Places, vault: Files | unde
         ];
       };
       return [
-        sentence(["在“{where}”里，{edit}可以修改。", "In “{where}”, {edit} can edit."], { where: name, edit: access }),
+        sentence(["在“{where}”里，{edit}可以修改。", "{edit} can edit “{where}”."], { where: name, edit: access }),
         row?.edits === "chosen" && canSet && sentence(["选定的编辑者：{who}。", "Selected editors: {who}."], { who: peopleWord("editors", selected) }),
         why && h(AlertBar, { text: pair(why.says), tone: verdict.yes ? "ink" : "warn", exits: ask ? [ask] : [] }),
         about.unconfirmed && stay.role() === "maintainer" && h(Button, { label: ["核对旧规则中的人", "Review inherited names"], onPress: () => ui.open(accessWindow, { review: true }) }),

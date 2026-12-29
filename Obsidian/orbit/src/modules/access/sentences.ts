@@ -24,7 +24,7 @@ const editFolder = (row: Place, path: string, here: Places, vault: Files | undef
   const about = here.reads.about(path);
   const who = about ? editorsOf(about, here) : { zh: "正在读取规则", en: "Checking the rule" };
   return {
-    kind: "says", id, says: { zh: "在“{folder}”里，{who}可以修改。", en: "In “{folder}”, {who} can edit." },
+    kind: "says", id, says: { zh: "在“{folder}”里，{who}可以修改。", en: "{who} can edit “{folder}”." },
     places: { folder: { words: { zh: path, en: path } }, who: { words: who, act: { opens: accessWindow, input: { path } } } },
   };
 };
