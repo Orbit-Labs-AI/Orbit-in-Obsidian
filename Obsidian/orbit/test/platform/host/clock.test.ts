@@ -37,6 +37,73 @@ test("only a phone checks the log on a routine return to a visible window", t =>
   }
 });
 
+test("a suspended startup wakes once on return, again on reconnect, and never after unload", { tags: ["sync.wake"] }, t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  for (const mobile of [true, false]) {
+    const page = Object.assign(new EventTarget(), { hidden: true }), win = new EventTarget(), life = new AbortController();
+    const time = clock(win, page, life.signal, mobile);
+    let wakes = 0;
+    time.woke(() => wakes++, life.signal);
+    page.dispatchEvent(new Event("resume"));
+    win.dispatchEvent(new Event("online"));
+    assert.equal(wakes, 0);
+    t.mock.timers.tick(60_000);
+    page.hidden = false;
+    page.dispatchEvent(new Event("visibilitychange"));
+    for (const event of ["focus", "pageshow", "online"]) win.dispatchEvent(new Event(event));
+    page.dispatchEvent(new Event("resume"));
+    assert.equal(wakes, 1);
+    t.mock.timers.tick(1_000);
+    win.dispatchEvent(new Event("online"));
+    assert.equal(wakes, 2);
+    t.mock.timers.tick(1_000);
+    win.dispatchEvent(new Event("focus"));
+    assert.equal(wakes, 3);
+    life.abort();
+    t.mock.timers.tick(1_000);
+    win.dispatchEvent(new Event("pageshow"));
+    page.dispatchEvent(new Event("resume"));
+    assert.equal(wakes, 3);
+  }
+});
+
+test("hiding during the first frame releases startup without waiting for a visible frame", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const page = Object.assign(new EventTarget(), { hidden: false }), life = new AbortController();
+  const time = clock(new EventTarget(), page, life.signal);
+  const previous = Object.getOwnPropertyDescriptors(globalThis);
+  let cancelled = 0, frames = 0;
+  Object.assign(globalThis, { requestAnimationFrame: () => 7, cancelAnimationFrame: (handle: number) => { cancelled = handle; } });
+  try {
+    void time.frame().then(() => frames++);
+    page.hidden = true;
+    page.dispatchEvent(new Event("visibilitychange"));
+    t.mock.timers.tick(1);
+    await Promise.resolve();
+    assert.equal(cancelled, 7);
+    assert.equal(frames, 1);
+    const hidden = time.frame();
+    t.mock.timers.tick(1);
+    await hidden;
+  } finally {
+    life.abort();
+    for (const key of ["requestAnimationFrame", "cancelAnimationFrame"] as const) {
+      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+test("a wake listener that ends the window cannot wake a disposed neighbour", t => {
+  const page = new EventTarget(), life = new AbortController();
+  const time = clock(new EventTarget(), page, life.signal);
+  time.woke(() => life.abort(), t.signal);
+  let woke = false;
+  time.woke(() => { woke = true; }, t.signal);
+  page.dispatchEvent(new Event("resume"));
+  assert.equal(woke, false);
+});
+
 test("a wait longer than the platform timer limit does not fire early", async t => {
   const delays: number[] = [], life = new AbortController();
   t.mock.method(globalThis, "setTimeout", (done: () => void, ms: number) => { delays.push(ms); queueMicrotask(done); });

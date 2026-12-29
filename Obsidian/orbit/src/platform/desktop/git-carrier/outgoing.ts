@@ -92,7 +92,7 @@ export class Conversions {
   }
 }
 
-const empty = (bytes: Buffer) => !bytes.length || bytes.subarray(-16).every(byte => !byte)
+export const empty = (bytes: Buffer) => !bytes.length || bytes.subarray(-16).every(byte => !byte)
   || (bytes.length <= 65_536 && !bytes.toString().replace(/^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\n)?---[ \t]*(?:\r?\n|$)/, "").trim());
 
 export async function freezeBatch(
@@ -119,9 +119,9 @@ export async function freezeBatch(
   return { pages, offset };
 }
 
-export async function unchanged(folder: Folder, paths: string[], signal: AbortSignal, touched?: ReadonlySet<string>) {
+export async function unchanged(folder: Folder, paths: string[], signal: AbortSignal, touched?: ReadonlySet<string>, history?: string[]) {
   signal.throwIfAborted();
-  if (!await folder.unchangedRules(paths)) return { changed: "rules" } as const;
+  if (!await folder.unchangedRules(history ? paths.concat(history) : paths)) return { changed: "rules" } as const;
   for (const path of paths) {
     signal.throwIfAborted();
     if (touched?.has(path) || !await folder.unchanged(path)) return { changed: "file", path } as const;
