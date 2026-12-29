@@ -51,7 +51,7 @@ async function importNotes(t: TestContext, team: boolean, notes: Record<string, 
     request.edition = "mixed";
     await world.finish(orbit.part("guard").start());
     await call(updateSettings, { for: "team", set: { [privateFolder.id]: "Private" } });
-    await call(createMember, { members: [{ name: "Ada", username: "ada" }] });
+    await call(createMember, { members: [{ name: "Ada", username: "ada" }, { name: "Bob", username: "bob" }] });
   }
   await world.finish(orbit.part("document").start());
   let register!: FileRegister;
@@ -67,7 +67,7 @@ async function importNotes(t: TestContext, team: boolean, notes: Record<string, 
   host.person = login => login === "me" ? person : login;
   await run();
   const row = (path: string) => orbit.me.get(reviews, reviewKeyOf(host.file(path, "")!))!;
-  return { call, row, tied, count: () => [...orbit.me.all(reviews)].length };
+  return { world, orbit, call, row, tied, count: () => [...orbit.me.all(reviews)].length };
 }
 
 test("a solo vault can act on each imported Personal review without creating another review", { tags: ["review.legacy"] }, async t => {
@@ -103,12 +103,13 @@ test("a solo vault can act on each imported Personal review without creating ano
 
 test("with private storage enabled in a team, shared Personal notes keep live shared review keys and private notes stay private", { tags: ["review.legacy"] }, async t => {
   const path = "Docs/Personal.md", hidden = "Private/Own.md", text = "---\norbit_review: pending\n---\nDraft";
-  const { call, row, count } = await importNotes(t, true, { [path]: text, [hidden]: text });
+  const { world, orbit, call, row, count } = await importNotes(t, true, { [path]: text, [hidden]: text });
   equal(count(), 2);
   equal(row(hidden).$.private, true);
   const key = row(path).review;
-  equal((await call(submitReview, { path, people: ["gh-ada"] })).review, key);
-  equal((await call(approveReview, { path, version: versionOf(text) })).review, key);
+  equal((await call(submitReview, { path, people: ["gh-bob"] })).review, key);
+  const approved = await world.finish(orbit.as({ person: "gh-bob" }, "window").call(approveReview, { path, version: versionOf(text) }, { press: orbit.press() }));
+  equal(approved.out.review, key);
   equal(row(path).$.private, false);
   equal((await call(checkReview, { path })).approved, true);
   equal(count(), 2);

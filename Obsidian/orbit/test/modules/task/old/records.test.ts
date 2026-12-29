@@ -23,11 +23,11 @@ test("every field of an old task has its place in the new one", () => {
   const { names, rank, ...rest } = one!.record.values;
   assert.deepEqual(rest, {
     title: "Print", description: "", status: "in-review", accepted: null, priority: "high", tags: ["a"], parent: null, project: "project:guide", beforeMove: null, prerequisites: [], related: [`decision:${uuid(50)}`], files: ["file:Docs/A.md", "file:Docs/Source.md"], home: null,
-    start: null, due: "2026-09-25", estimate: null, assignees: [{ to: "person", person: "gh-maya" }, { to: "person", person: "gh-linwei" }], askedBy: "gh-linwei", acceptor: null, editing: "asker", editors: ["gh-chen"], archived: true,
+    start: null, due: "2026-09-25", estimate: null, repeat: { rule: { frequency: "weekly" }, from: "due" }, assignees: [{ to: "person", person: "gh-maya" }, { to: "person", person: "gh-linwei" }], askedBy: "gh-linwei", acceptor: null, editing: "asker", editors: ["gh-chen"], archived: true,
   });
   assert.deepEqual([one!.record.by, one!.record.at, one!.record.made], [{ person: "gh-maya" }, "2026-09-10T11:00:00.000Z", { by: { person: "gh-linwei" }, at: "2026-08-20T09:00:00.000Z" }]);
-  assert.deepEqual(one!.later, { repeat: { rule: "FREQ=WEEKLY", from: "due" }, passages: [{ id: uuid(60), path: "Docs/Source.md", heading: "Plan", block: "abc" }, { id: uuid(61), path: "", heading: "", block: "" }] });
-  assert.deepEqual(remarks.map(one => one.is), ["later", "later"]);
+  assert.deepEqual(one!.later, { passages: [{ id: uuid(60), path: "Docs/Source.md", heading: "Plan", block: "abc" }, { id: uuid(61), path: "", heading: "", block: "" }] });
+  assert.deepEqual(remarks.map(one => one.is), ["later"]);
 });
 
 test("every record that comes out is one that the collection takes", () => {
@@ -214,5 +214,36 @@ test("whatever an old page holds, the store takes the record, and what doesn't f
   assert.equal((await take(device, tasks)).length, 2);
   assert.deepEqual([values(tasks, 1).tags!.length, tasks.find(one => one.key !== `task:${uuid(1)}`)!.record.values.home!.at], [100, ""]);
   assert.ok(remarks.some(one => one.field === "home" && one.words!.includes(long)) && remarks.some(one => one.field === "tags" && one.words!.includes("tag 100") && one.words!.includes("l".repeat(101))));
+  await device.close();
+});
+
+test("legacy repeat cycles become active stored rules in values that survive takeover without later remarks", async () => {
+  const cases = [
+    { cycle: "daily", due: "2026-09-25", rule: { frequency: "daily" }, from: "due" },
+    { cycle: "weekdays", due: "", rule: { frequency: "weekly", weekdays: [1, 2, 3, 4, 5] }, from: "done" },
+    { cycle: "biweekly", due: "2026-09-25", rule: { frequency: "weekly", interval: 2 }, from: "due" },
+    { cycle: "Every 3 Months", due: "2026-09-25", rule: { frequency: "monthly", interval: 3 }, from: "due" },
+  ] as const;
+  const { tasks, remarks } = taken(page(cases.map((one, i) => old(i + 1, { title: "Repeat " + i, cycle: one.cycle, due: one.due }))));
+  for (const [i, one] of cases.entries()) {
+    const value = values(tasks, i + 1);
+    assert.deepEqual(value.repeat, { rule: one.rule, from: one.from });
+    assert.equal(collection.fields.repeat.check(value.repeat).ok, true);
+    assert.ok(!(value.tags ?? []).includes(one.cycle));
+  }
+  assert.equal(tasks.some(one => "repeat" in one.later), false);
+  assert.equal(remarks.some(one => one.is === "later" && one.field === "cycle"), false);
+
+  const invalid = taken(page([old(9, { cycle: "Sprint 4" })]));
+  assert.equal(values(invalid.tasks, 9).repeat, null);
+  assert.ok((values(invalid.tasks, 9).tags ?? []).includes("Sprint 4"));
+
+  const device = await open(31);
+  await take(device, tasks);
+  const stored = [...device.store.lookUp.all(collection)];
+  for (const [i, one] of cases.entries()) {
+    const row = stored.find(item => item.title === "Repeat " + i)!;
+    assert.deepEqual(row.repeat, { rule: one.rule, from: one.from });
+  }
   await device.close();
 });

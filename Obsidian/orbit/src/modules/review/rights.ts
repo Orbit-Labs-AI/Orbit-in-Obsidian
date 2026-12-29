@@ -67,6 +67,7 @@ export function mayDo(actor: Actor, review: (Pick<ReviewEvaluation, "state" | "p
     const right: { readonly from: readonly string[]; readonly roles: readonly ReviewRole[]; readonly running?: readonly ReviewRole[]; readonly agent: string } = reviewRights[action];
     const needed = right.running && (state === "waiting" || state === "revised") ? right.running : right.roles;
     if (actor.agent && right.agent === "never" || !right.from.includes(state) || !needed.some(role => roles.has(role))) return false;
+    if (!actor.solo && (action === "approve" || action === "send-back") && asker !== null && asker === actor.person) return false;
     if (action === "approve") return actor.solo ? state !== "approved" || review?.approvedVersion === null : own?.is !== "approved" || !own.decision?.version;
     if (action === "give-back") return !actor.solo && !answered;
     return action !== "update" || !actor.solo;

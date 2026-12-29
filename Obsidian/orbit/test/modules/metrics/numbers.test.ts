@@ -4,7 +4,7 @@ import { counted as point, days, listMetrics, metricsModule, noteKey, scores, up
 import { createTask, finishSeen, finishTask, tasks } from "../../../src/contracts/task.ts";
 import { contract, files, give, implement, offer, type Day, type Files } from "../../../src/kernel/index.ts";
 import { activity, Related, total } from "../../../src/modules/metrics/activity.ts";
-import type { Here } from "../../../src/modules/metrics/here.ts";
+import type { Here, HereDays } from "../../../src/modules/metrics/here.ts";
 import { createMetricsModule } from "../../../src/modules/metrics/index.ts";
 import { dayScoreOf, scoreOf, scoreSeries } from "../../../src/modules/metrics/score.ts";
 import { writingOf } from "../../../src/modules/metrics/writing.ts";
@@ -263,4 +263,35 @@ test("the team sees this device's unsaved shared words, not its private edits or
   const { out } = await world.finish(orbit.me.call(listMetrics, { days: 1, to: day, metrics: ["metrics.words"], also: ["hours"] }));
   assert.deepEqual([out.figures[0]?.value, out.hours], [10, undefined]);
   await device.close();
+});
+
+test("writing consent filters stored rows and local unflushed rows from everyone totals while keeping personal views", { tags: ["metrics.member-scope"] }, () => {
+  const cut = Date.parse("2026-12-29T12:00:00.000Z"), before = "2026-12-29T11:00:00.000Z", after = "2026-12-29T13:00:00.000Z";
+  const stamped = (person: string, words: number, at?: string) => {
+    const one = row(day, person, { [person + words]: { own: words } });
+    return { ...one, $: { ...one.$, made: { by: { person }, ...(at ? { at } : {}) }, ...(at ? { last: { by: { person }, at } } : {}) } } as DayCount;
+  };
+  const records = [
+    stamped("revoked", 100, before), stamped("resumed", 40, before), stamped("resumed", 60, after), stamped("me", 5, after),
+  ];
+  const here: HereDays = {
+    hours: new Map(), terms: new Map(),
+    pending: [{ day, from: "counted", notes: { local: { own: 30 } }, apart: false }],
+    open: new Map([[day, { shared: { openDoc: { own: 20 } }, apart: {} }]]),
+    past: [], history: "none", reading: null,
+  };
+  const consent = {
+    since: new Map([["revoked", Infinity], ["resumed", cut], ["me", Infinity]]),
+    after: (person: string | null) => person ? consent.since.get(person) ?? -Infinity : Infinity,
+  };
+  const teamWriting = writingOf(records, { me: "me", device: "phone", who: "everyone", consent, here });
+  const team = teamWriting.days.get(day)!;
+  assert.equal(team.has("revoked"), false);
+  assert.deepEqual([...team.keys()].sort(), ["resumed"]);
+  assert.equal(team.get("resumed")!.values["metrics.words"], 60);
+  const own = writingOf(records, { me: "me", device: "phone", who: "me", consent, here }).days.get(day)!;
+  assert.equal(own.get("me")?.values["metrics.words"], 55);
+  assert.equal(own.has("revoked"), false);
+  const teamActivity = activity([day], teamWriting, [], { who: "everyone", me: "me", from: day, members: new Set(["me", "resumed", "revoked"]) })[0]!;
+  assert.equal(teamActivity.values["metrics.words"], 60);
 });

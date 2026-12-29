@@ -13,6 +13,7 @@ const no = (code: string, zh: string, en: string): May => ({ yes: false, code, s
 const personOnly = no("person-only", "只有本人能作出或撤回审阅结论。", "Only a person can record or alter a review decision.");
 const notAllowed = no("not-allowed", "没有权限修改这条审阅记录。", "You cannot change this review record.");
 const notAsked = { yes: false, code: "not-asked", says: reviewRefusals["not-asked"] } as const;
+const selfReview = { yes: false, code: "self-review", says: reviewRefusals["self-review"] } as const;
 const answeredRefusal = { yes: false, code: "answered", says: reviewRefusals.answered } as const;
 const immutableText = no("not-allowed", "审阅过的版本全文一经写入便不能修改。", "A kept review text is written once and never changed.");
 
@@ -73,6 +74,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       const can = mayDo(actor, null, null);
       for (const one of requests) if (!requestEntryAllowed(one, by, who, can)) return by.agent && reviewRights[requestAction(one.kind)].agent === "never" ? personOnly : notAllowed;
     }
+    if (!by.solo && (change.set.asked ?? []).some(one => who(one, { device: by.device }) === by.person)) return selfReview;
     return yes;
   }
 
@@ -120,6 +122,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       touched++;
       if (!decisionEntryAllowed(next, by, who)) return personOnly;
       if (!by.solo) {
+        if (asker === by.person) return selfReview;
         if (evaluation.state === "withdrawn" || !held.asked.includes(by.person)) return notAsked;
       }
     }
@@ -178,6 +181,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       const entry = evaluation.people.find(one => one.person === person);
       if (entry?.decision !== null && entry?.decision !== undefined) return answeredRefusal;
     }
+    if (!by.solo && asker !== null && added.includes(asker)) return selfReview;
 
     if (by.restores && added.length === 1 && added[0] === by.person && !removed.length) {
       const left = wrote("asked", by.person);

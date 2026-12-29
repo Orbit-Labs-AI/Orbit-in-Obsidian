@@ -77,6 +77,25 @@ test("stopping sharing leaves the new day's writing private, reports only a cove
   await close();
 });
 
+test("revoking writing sharing withdraws already stored day rows from team sums and keeps them only in the writer's own view", { tags: ["metrics.member-scope"] }, async () => {
+  const { world, ann, bob, meet, close } = await two();
+  await world.finish(ann.me.call(updateDays, { days: [story(12)] }));
+  await world.finish(bob.me.call(updateDays, { days: [story(1000)] }));
+  await meet();
+  const before = (await world.finish(ann.me.call(listMetrics, query))).out;
+  assert.equal(before.figures[0]?.value, 1012);
+  await world.finish(bob.me.call(updateSettings, { for: "person", set: { [shareWriting.id]: false } }, { press: bob.press() }));
+  await meet();
+  const total = (await world.finish(ann.me.call(listMetrics, query))).out;
+  assert.equal(total.figures[0]?.value, 12);
+  assert.deepEqual(total.coverage.people, { of: 2, counted: 1 });
+  assert.ok(total.coverage.says.some(one => one.en === "Writing counts are available for 1 of 2 people."));
+  assert.doesNotMatch(JSON.stringify(total), /bob/);
+  const own = (await world.finish(bob.me.call(listMetrics, { ...query, who: "me" }))).out;
+  assert.equal(own.figures[0]?.value, 1000);
+  await close();
+});
+
 test("a ballot counts on its casting day and in the pair only until it is withdrawn", { tags: ["metrics.decisions", "metrics.collaboration"] }, async () => {
   const { world, b, start, decision } = await desk();
   await start();

@@ -107,7 +107,7 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
           await settle();
           throw new Refusal(first, stopWords[first]);
         }
-        if (!sameLogin(plan.repository, repo) || (plan.base ?? "main") !== base || contentSum !== confirmedContent || treeSum !== confirmedTree) {
+        if (!sameLogin(plan.repository, repo) || (plan.base ?? "main") !== base || contentSum !== confirmedContent || treeSum !== confirmedTree || plan.sum !== confirmed.sum) {
           await settle();
           throw refuse("changed", { now: { sum: plan.sum, into: plan.into, stops: plan.stops } });
         }

@@ -2,7 +2,7 @@ import { reviewLimits, reviewModule, reviews, type Enough, type Review, type Rev
 import { localRights } from "../../contracts/access.ts";
 import type { Context, Day, Eye, Implementation, Tx } from "../../kernel/index.ts";
 import type { Prepared, Reviews } from "./read.ts";
-import type { Held } from "./rights.ts";
+import { askerOf, type Held } from "./rights.ts";
 import { createReview, entryId, filed, momentOf, prepare, refuse, type TargetInput } from "./state.ts";
 
 type Ops = Implementation<typeof reviewModule>["operations"];
@@ -49,25 +49,27 @@ export function asking(context: Context, reads: Reviews): Pick<Ops, "submitRevie
       refuse("not-yours");
     }
     const previous = now?.held, prior = previous?.asked ?? [];
-    const remove = new Set(kind === "give-back" ? [tx.by.person] : changes.remove);
-    if (now?.people.some(one => one.decision && remove.has(one.person))) refuse("answered");
-    const plan: Plan = solo ? { asked: [], enough: "one", due: null } : (() => {
-      const { reviewers } = reads;
-      const names = changes.add ?? (kind === "submit" && tx.by.agent ? [tx.by.person] : []);
-      if (kind === "submit" && !names.length) refuse("nobody-asked");
-      const added = reviewers.people(names);
-      const kept = prior.filter(id => !remove.has(id) && (kind !== "reopen" && (kind !== "submit" || running) || !changes.add || now?.people.some(one => one.person === id && one.decision)));
-      const asked = [...new Set([...kept, ...added])];
-      if (kind !== "give-back" && kind !== "withdraw" && !asked.length) refuse("nobody-asked");
-      if (asked.length > reviewLimits.people) refuse("too-many");
-      return { asked, enough: reviewers.enough(changes.enough, previous?.enough), due: reviewers.day(changes.due, previous?.due ?? null) };
-    })();
     const round = !now ? 1 : kind === "give-back" || kind === "update" || kind === "submit" && running ? now.round : now.round + 1;
     const same = kind === "submit" && running && now?.latestRequest?.version === version && note.trim() === now.note;
     const entry: ReviewRequest | null = kind === "update" || same ? null : {
       id: entryId(context.device, tx, kind, `${file}:${round}:${version}:${previous?.requests.length ?? 0}`),
       round, kind, version, versionAt, note: note.trim(), by: tx.by.person, agent: tx.by.agent?.id ?? null, at: momentOf(tx),
     };
+    const remove = new Set(kind === "give-back" ? [tx.by.person] : changes.remove);
+    if (now?.people.some(one => one.decision && remove.has(one.person))) refuse("answered");
+    const plan: Plan = solo ? { asked: [], enough: "one", due: null } : (() => {
+      const { reviewers } = reads;
+      const names = changes.add ?? [];
+      if (kind === "submit" && !names.length) refuse("nobody-asked");
+      const added = reviewers.people(names);
+      const kept = prior.filter(id => !remove.has(id) && (kind !== "reopen" && (kind !== "submit" || running) || !changes.add || now?.people.some(one => one.person === id && one.decision)));
+      const asked = [...new Set([...kept, ...added])];
+      if (kind !== "give-back" && kind !== "withdraw" && !asked.length) refuse("nobody-asked");
+      if (asked.length > reviewLimits.people) refuse("too-many");
+      const roundAsker = askerOf({ requests: [...previous?.requests ?? [], ...entry ? [entry] : []], decisions: previous?.decisions ?? [] })?.by ?? tx.by.person;
+      if (added.includes(tx.by.person) || added.includes(roundAsker)) refuse("self-review");
+      return { asked, enough: reviewers.enough(changes.enough, previous?.enough), due: reviewers.day(changes.due, previous?.due ?? null) };
+    })();
     const held: Held = { ...plan, requests: [...previous?.requests ?? [], ...entry ? [entry] : []], decisions: previous?.decisions ?? [], void: previous?.void ?? [] };
     const review = now?.review ?? createReview(tx, file, { requests: held.requests, decisions: [], ...!solo && plan }, seen.private);
     if (now) {
