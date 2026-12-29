@@ -15,6 +15,8 @@ import { modules as registered } from "../../../src/modules/index.ts";
 import { Table } from "../../../src/kernel/store/table.ts";
 import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { Pages } from "../../ui/shell/pages.ts";
 
 const NOTE_A: Key<"file"> = "file:k7m2q9xd4p";
 const NOTE_B: Key<"file"> = "file:p9x4m2q7kd";
@@ -1057,10 +1059,12 @@ test("window integration hook validates inputs, refuses when unbound, and delega
     `thread:${created.out.thread}:${created.out.comment}`,
   ]);
 
-  const { orbit } = wired.one.device, { signal } = new AbortController();
-  const { handlers } = await orbit.part(commentModule.id).start();
-  await handlers.gives![commentWindowDialog.id]!({ el: {} as HTMLElement, signal, input: { on: NOTE_A }, title() {}, close() {}, pressed: () => undefined }, orbit.stay(orbit.me, signal));
-  assert.equal(drawn, 1);
+  const { orbit } = wired.one.device, ui = domHost(), pages = new Pages(orbit, ui.host);
+  pages.open(ui.win.document.createElement("div"), commentModule, commentWindowDialog, { input: { on: NOTE_A } });
+  await wired.world.finish(orbit.still());
+  assert.deepEqual([drawn, ui.errors], [1, []]);
+  pages.end();
+  ui.dispose();
 });
 
 test("no comment operation requests external services and live views inspect only changed arrivals", { tags: ["comment.reply"] }, async () => {

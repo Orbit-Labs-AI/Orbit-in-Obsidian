@@ -1,34 +1,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { collection, contract, implement, key, operation, Orbit, shape, switchModule, text, view, views, writes, type Contract, type Module, type Setup, type Stay } from "../../../src/kernel/index.ts";
-import { state } from "../../../src/ui/component.ts";
-import { giftKey, stage, type Declared, type Kernel } from "../../../src/ui/shell/stage.ts";
+import { collection, contract, implement, key, operation, Orbit, shape, switchModule, text, view, writes, type Contract, type Module, type Setup, type Stay } from "../../../src/kernel/index.ts";
+import type { Declared } from "../../../src/ui/shell/stage.ts";
 import { createTask, taskBoard, taskPart } from "../../kit/world/contracts/tasks.ts";
 import { modules } from "../../kit/world/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../dom-host.ts";
+import { Pages } from "./pages.ts";
 
 const named = (en: string, zh: string) => ({ name: { en, zh }, what: { en, zh } });
 const maintainer = { workspace: "team", role: "maintainer" } as const;
 const inTeam: Setup = { workspace: { kind: "team", name: "Studio" }, environment: { role: "maintainer" } };
 
-/** What the shell does between a running kernel and the places where its pages stand. */
 async function open(all: readonly Module[], setup?: Setup) {
-  const world = new World(101), mac = new Device(world, all), ui = domHost(), closing = new AbortController();
+  const world = new World(101), mac = new Device(world, all), ui = domHost();
   const orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), ...setup }));
-  const given = state<ReadonlySet<string> | null>(null), turn = state(0), shell = orbit.stay(orbit.me, closing.signal);
-  shell.items(views, items => { given.value = new Set(items.map(({ id }) => giftKey({ kind: "view", id }))); });
-  shell.rights(() => { turn.value += 1; });
-  const kernel: Kernel = { orbit: state(orbit), given, broken: state(new Set<string>()), turn, belongs: () => true, front: () => undefined, go: async () => {} };
+  const pages = new Pages(orbit, ui.host);
   return {
     world, orbit,
     show(of: Contract, what: Declared["what"], input?: unknown) {
-      const place = ui.win.document.createElement("div"), tab = new AbortController();
-      stage(ui.host, kernel, () => orbit.press(), place, { module: of.id, what }, { signal: tab.signal, input, title() {}, close() {}, draw: (code, screen, stay) => code(screen, stay) });
-      return { place, close: () => { tab.abort(); } };
+      const place = ui.win.document.createElement("div");
+      return { place, close: pages.open(place, of, what, { input }) };
     },
     async still() { await world.finish(orbit.still()); await world.run(world.now + 100); assert.deepEqual(ui.errors, []); },
-    async close() { closing.abort(); ui.dispose(); await world.finish(orbit.close()); },
+    async close() { pages.end(); ui.dispose(); await world.finish(orbit.close()); },
   };
 }
 
