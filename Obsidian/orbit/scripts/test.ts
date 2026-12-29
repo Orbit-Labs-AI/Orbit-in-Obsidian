@@ -71,10 +71,10 @@ function mirroredFloor(file: string) {
   return `test/${parts[1]}`;
 }
 
-export function selectTests(dir: string, changed: string[]): Selection {
+export function selectTests(dir: string, changed: string[], candidates?: string[]): Selection {
   if (!changed.length) return { tests: [], unread: [] };
   const root = realRoot(dir);
-  const tests = discoverTestFiles(root);
+  const tests = candidates ?? discoverTestFiles(root);
   const testSet = new Set(tests);
   const affected = new Set(changed);
   if (changed.some(file => globalFiles.has(file))) return { tests, unread: [] };
@@ -106,7 +106,7 @@ export function selectTests(dir: string, changed: string[]): Selection {
           dependencies.push(edge.target);
         }
       }
-      if (file === "scripts/build.ts") dependencies.push(...bundleInputs(root, changed));
+      if (!candidates && file === "scripts/build.ts") dependencies.push(...bundleInputs(root, changed));
       for (const target of dependencies) {
         queue.add(target);
         if (!callers.has(target)) callers.set(target, new Set());

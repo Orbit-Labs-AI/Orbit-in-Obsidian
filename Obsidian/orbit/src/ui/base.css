@@ -228,6 +228,13 @@
     cursor: pointer;
   }
 
+  @media (pointer: coarse) {
+    .orbit[role="row"][data-kind="row"] {
+      -webkit-user-select: none;
+      user-select: none;
+    }
+  }
+
   @media (hover: none) {
     .orbit-root,
     .orbit-layer {
