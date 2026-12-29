@@ -12,6 +12,7 @@
 - `getBlocks`（`docmodel.get`）：返回块及其位置，分页时始终取自同一版本。尚未保存的文字也算在内。
 - `patchNote`（`docmodel.patch`）：`replace`、`remove`、`words`、`insert` 和 `move`，要么全部写入，要么都不写，撤销一次即可全部撤回。返回新的版本和撤回这次修改所需的 edits。
 - `growingAnswers`（`docmodel.growing`）：回答生成时显示在所属的块旁边，完成后一次写入正文，使用 `push`、`finish` 和 `drop`。
+- `noteMoments`（`docmodel.moments`）：立即给出笔记此刻的状态，供比较使用。读过笔记的一方不用等待，就能知道它是否仍与读到时一致。
 - `noteRegions`（`docmodel.region`）：模块在这里声明由自己写入的笔记区域，其他调用者会得知应改用哪个操作。
 - `intents`（`docmodel.intents`）：只保存在这台设备上，记录最近 300 次带 key 的写入。
 

@@ -49,6 +49,7 @@ for (const kind of ["private", "shared", "share while waiting"]) test(`the class
   await lab.pass();
   assert.equal(read, kind !== "shared");
   assert.equal(lab.notes.files.get(NOTE)!.includes(secret), kind === "private");
+  if (kind === "shared") assert.deepEqual([lab.kept(request)?.state, lab.kept(request)?.drew, lab.notes.files.get(NOTE)!.includes("Public only.")], ["placed", false, true], "what was left out holds nothing back");
   if (read) assert.ok(checked);
   if (kind === "share while waiting") {
     const row = lab.kept(request);

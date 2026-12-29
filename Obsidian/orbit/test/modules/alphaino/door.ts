@@ -21,6 +21,9 @@ export class StandInDoor implements ModelDoor {
   readonly sent: Sent[] = [];
   play: (sent: Sent) => void = sent => { sent.say("Twelve ", "labels."); sent.end(); };
   refuses: { terms?: Error; open?: Error } = {};
+  /** Happens between the last reading and the moment at which the request leaves. */
+  between: (() => unknown) | undefined;
+  asked = 0;
   terms: ModelDoor["terms"] = async () => {
     if (this.refuses.terms) throw this.refuses.terms;
     return {
@@ -34,7 +37,7 @@ export class StandInDoor implements ModelDoor {
     this.opened.push(opened);
     const answer: ModelAnswer = {
       route: { handle: "handle:1", model: MODEL, level: "high", longest: 2_000, method: "api-key" },
-      take: event => {
+      take: (event, last) => {
         opened.took.push(event.kind);
         if (event.kind !== "send" || input.signal.aborted) return;
         const { exchangeId } = event, reply = (message: WorkerStreamReply): void => { if (!input.signal.aborted) input.reply(message); };
@@ -46,8 +49,19 @@ export class StandInDoor implements ModelDoor {
           end: (reason = "STOP") => { bytes(piece([], { finishReason: reason })); reply({ kind: "end", exchangeId }); },
           no: reason => reply({ kind: "no", exchangeId, reason }),
         };
-        this.sent.push(sent);
-        this.play(sent);
+        void (async () => {
+          let body: string | null = null;
+          while (body === null) {
+            const leaves = await last!(), { between } = this;
+            this.asked++;
+            this.between = undefined;
+            await between?.();
+            body = leaves();
+          }
+          if (input.signal.aborted) return;
+          this.sent.push({ ...sent, event: { ...event, body } });
+          this.play(this.sent.at(-1)!);
+        })().catch(() => reply({ kind: "no", exchangeId, reason: "changed" }));
       },
       close: async () => { opened.closed++; },
     };

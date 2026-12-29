@@ -1,7 +1,9 @@
 import { commentModule, comments, threads, type Comment, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import type { Discussion } from "../../contracts/context.ts";
-import type { TaskProfile } from "../../contracts/task.ts";
-import { digest, Refusal, type Context, type Eye, type Key } from "../../kernel/index.ts";
+import { registeredFiles } from "../../contracts/document.ts";
+import { projects } from "../../contracts/project.ts";
+import { tasks, type TaskProfile } from "../../contracts/task.ts";
+import { digest, Refusal, type Context, type Eye, type Key, type Look } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 
 function line(row: Comment): Discussion["lines"][number] {
@@ -13,6 +15,15 @@ function line(row: Comment): Discussion["lines"][number] {
     text: `[${row.comment}] ${author} (${writtenAt(stamp) ?? "unknown time"}${reply}):\n${row.said.text}`,
   };
 }
+
+export const recordOf = (look: Pick<Look, "get">, key: Key) => key.startsWith("file:") ? look.get(registeredFiles, key as Key<"file">)
+  : key.startsWith("task:") ? look.get(tasks, key as Key<"task">) : look.get(projects, key as Key<"project">);
+const revised = (thread: Thread | undefined, rows: readonly (Comment | undefined)[]): string => digest(JSON.stringify([thread?.$.revision, ...rows.map(row => row?.$.revision)]));
+/** The revision that a discussion would have now if it still consisted of the same lines. */
+export const revisionNow = (look: Pick<Look, "get">, { key, lines }: Discussion): string => {
+  const rows = lines.map(line => look.get(comments, line.key));
+  return key.startsWith("comment:") ? digest(rows[0]?.$.revision ?? "") : revised(look.get(threads, key as ThreadKey), rows);
+};
 
 export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {
   if (!context.isOn(commentModule)) throw new Refusal("off", "Comments are off");
@@ -47,7 +58,7 @@ export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {
     return {
       current, key: thread.thread, on: thread.on, anchored: !!thread.anchor, resolved: !!thread.resolved,
       private: thread.$.private, lines: rows.map(line),
-      revision: digest(JSON.stringify([thread.$.revision, ...rows.map(row => row.$.revision)])),
+      revision: revised(thread, rows),
     };
   });
 }
