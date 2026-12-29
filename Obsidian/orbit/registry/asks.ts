@@ -142,6 +142,7 @@ export const goes = [
   { kind: "operation", id: "task.delete", gate: "asks", zone: "work", instead: "Change to agent may with Undo; moves to trash." },
   { kind: "operation", id: "task.restore", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
   { kind: "operation", id: "task.set-repeat", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
+  { kind: "operation", id: "task.skip", gate: "asks", zone: "work", instead: "Allow agents to skip one occurrence with Undo." },
   { kind: "confirm", id: "src/modules/board/view/views.ts#viewsMenu", zone: "work", instead: "Delete view at once with Toast and Undo." },
   { kind: "confirm", id: "src/modules/review/line.ts#attachReviewLine.drawLine.pressOf", zone: "work", instead: "Show the effect on requested changes next to Approve, without a second press." },
 
