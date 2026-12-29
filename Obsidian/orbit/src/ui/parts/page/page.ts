@@ -1,5 +1,5 @@
 import { createElement, createRef } from "preact";
-import { component, type Child, type State } from "../../component.ts";
+import { component, state, type Child, type State } from "../../component.ts";
 import { hint } from "../../hint.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
@@ -11,9 +11,17 @@ import { popover } from "../popover/popover.ts";
 export type Find = { readonly label: Words; readonly value: State<string> };
 /** What stands in a line of its own and goes into one button when it needs more than that. */
 export type Gathers = { readonly label: Words; readonly icon: string; readonly draw: () => Child };
+/** Compact replacements for the page head below 510 px so at most two lines stand above the content. */
+export type NarrowPage = {
+  readonly heading?: Child;
+  readonly says?: Child;
+  readonly tools?: Child;
+  readonly controls?: readonly unknown[];
+};
 
 /** The narrower the head, the more is folded: nothing, the words of the tools, the search, the words of the main button. */
 const FOLDS = [0, 1, 2, 3];
+const NARROW_PX = 510;
 
 /** Goes to the search of the page around this element, also when it is folded into its icon. */
 export function find(within: Element) {
@@ -35,18 +43,20 @@ export const Page = component({
     find: s.optional(s.own<Find>()),
     controls: s.optional(s.own<readonly unknown[]>()),
     gathers: s.optional(s.own<Gathers>()),
+    narrow: s.optional(s.own<NarrowPage>()),
+    changed: s.optional(s.flag()),
     margin: s.optional(s.slot()),
     foot: s.optional(s.slot()),
     children: s.optional(s.slot()),
   },
-  words: { close: ["关闭搜索", "Close the search"], seek: ["{label}，现在是“{typed}”", "{label}, now “{typed}”"] },
+  words: { close: ["关闭搜索", "Close the search"], seek: ["{label}，现在是“{typed}”", "{label}, now “{typed}”"], changed: ["已修改", "Changed"] },
   role: "region",
   keys: [{ press: "Escape", does: ["在搜索框里：先清空，再回到原来的地方", "In the search: empties it, then goes back to where one was"] }],
   states: {
     rest: ["标题、工具、控件和正文", "Heading, tools, controls and what is shown"], margin: ["旁边还有一栏", "With a margin beside it"], long: ["正文很长，只有它滚动", "Long, and only that scrolls"], narrow: ["窄处：工具只留图标，再窄就到标题下面；旁边一栏在正文之后", "In a narrow place the tools keep their icons only, then go below the heading; the margin follows below"], finding: ["窄处的搜索铺满一行", "The search over the whole line of a narrow place"],
   },
 }, ui => {
-  const top = createRef<HTMLElement>(), title = createRef<HTMLHeadingElement>();
+  const top = createRef<HTMLElement>(), title = createRef<HTMLHeadingElement>(), narrow = state(false);
   const part = (name: string) => top.current!.querySelector<HTMLElement>(`:scope > .orbit-page-${name}`);
   let measured = "", watched = false, from: HTMLElement | null = null;
 
@@ -59,19 +69,30 @@ export const Page = component({
   const fold = () => {
     const at = top.current;
     if (!at || !at.clientWidth) return;
-    const finding = "finding" in at.dataset, words = ["head", "tools", "controls", "gathered"].map(name => part(name)?.textContent).join("\n"), now = `${at.clientWidth} ${ui.ground.win.peek().getComputedStyle(title.current!).font} ${words}`;
-    if (now === measured || finding || at.contains(at.ownerDocument.activeElement?.closest(".orbit-page-find") ?? null) && now.split(" ", 1)[0] === measured.split(" ", 1)[0]) return;
+    const slim = at.clientWidth < NARROW_PX;
+    if (slim !== narrow.peek()) narrow.value = slim;
+    at.toggleAttribute("data-narrow", slim);
+    const focusedFind = at.contains(at.ownerDocument.activeElement?.closest(".orbit-page-find") ?? null);
+    const finding = "finding" in at.dataset, words = ["head", "tools", "controls", "gathered"].map(name => part(name)?.textContent).join("\n"), now = `${at.clientWidth} ${slim} ${ui.ground.win.peek().getComputedStyle(title.current!).font} ${words}`;
+    if (now === measured || finding || (focusedFind && now.split(" ", 1)[0] === measured.split(" ", 1)[0])) return;
     measured = now;
-    place: for (const below of [false, true]) for (const step of FOLDS) {
-      at.toggleAttribute("data-below", below);
-      at.dataset.fold = String(step);
-      if (!over(at) && (below || !cut())) break place;
+    if (slim) {
+      at.toggleAttribute("data-below", false);
+      at.dataset.fold = "3";
+      if (over(at)) at.toggleAttribute("data-below", true);
+    } else {
+      place: for (const below of [false, true]) for (const step of FOLDS) {
+        at.toggleAttribute("data-below", below);
+        at.dataset.fold = String(step);
+        if (!over(at) && (below || !cut())) break place;
+      }
     }
+    if (focusedFind && Number(at.dataset.fold) >= 2) at.toggleAttribute("data-finding", true);
     const gathers = part("gathers");
     if (!gathers) return;
     delete at.dataset.gathered;
     const all = [...gathers.children] as HTMLElement[], first = all[0], last = all.at(-1);
-    at.toggleAttribute("data-gathered", first !== undefined && last!.offsetTop > first.offsetTop + first.offsetHeight / 2);
+    at.toggleAttribute("data-gathered", slim || (first !== undefined && last!.offsetTop > first.offsetTop + first.offsetHeight / 2));
   };
   const seek = (open: boolean) => {
     const at = top.current!, field = part("find")!;
@@ -103,22 +124,30 @@ export const Page = component({
     hint(ui.ground, ui.life, title.current, { text: () => !ui.props.value.heading && cut() ? ui.say(ui.props.value.title) : null });
   });
   const gathered = (from: From) => popover({ title: ui.props.peek().gathers!.label, draw: () => ui.props.value.gathers?.draw() })(from);
-  return ({ title: name, heading, beside, says, tools, find, controls = [], gathers, margin, foot, children }) => createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), "aria-labelledby": ui.id("title") },
-    createElement("header", { ...ui.at("top"), ref: top },
+  return ({ title: name, heading, beside, says, tools, find, controls = [], gathers, narrow: compact, changed, margin, foot, children }) => {
+    const slim = narrow.value;
+    const shownHeading = slim && compact?.heading !== undefined ? compact.heading : heading;
+    const shownTools = slim && compact?.tools !== undefined ? compact.tools : tools;
+    const shownSays = slim && compact?.says !== undefined ? compact.says : says;
+    const shownControls = slim && compact?.controls !== undefined ? compact.controls : controls;
+    return createElement("section", { ...ui.at(undefined, { margin: Boolean(margin), narrow: slim }), "aria-labelledby": ui.id("title") },
+    createElement("header", { ...ui.at("top", { narrow: slim }), ref: top },
       createElement("div", ui.at("head"),
-        createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title }, heading ?? ui.say(name)),
-        beside && createElement("span", ui.at("beside"), ui.say(beside))),
+        createElement("h2", { ...ui.at("title", { changed: Boolean(changed) }), id: ui.id("title"), ref: title }, shownHeading ?? ui.say(name)),
+        changed && createElement("i", { ...ui.at("changed"), role: "img", "aria-label": ui.say("changed") }),
+        beside && !slim && createElement("span", ui.at("beside"), ui.say(beside))),
       find && createElement("div", { ...ui.at("find"), onKeyDown: byKey, onFocusIn: came, onFocusOut: left },
         createElement("div", ui.at("seek", { on: Boolean(find.value.value) }), createElement(Button, { label: find.value.value ? fill(ui.words("seek"), { label: find.label, typed: asWritten(find.value.value) }) : find.label, icon: "search", onPress: () => seek(true) })),
         createElement("div", ui.at("field"), createElement(PlainField, { label: find.label, placeholder: find.label, value: find.value, place: "cell", icon: "search", kind: "words" })),
         createElement("div", ui.at("close"), createElement(Button, { label: ui.words("close"), icon: "x", onPress: () => { find.value.value = ""; seek(false); } }))),
-      tools && createElement("div", ui.at("tools"), tools),
-      says && createElement("div", ui.at("says"), says),
-      (controls.some(Boolean) || gathers) && createElement("div", ui.at("controls"), controls.map((control, at) => Boolean(control) && createElement("div", { ...ui.at("control"), key: at }, control as never)),
+      shownTools && createElement("div", ui.at("tools"), shownTools),
+      shownSays && createElement("div", ui.at("says"), shownSays),
+      (shownControls.some(Boolean) || gathers) && createElement("div", ui.at("controls"), shownControls.map((control, at) => Boolean(control) && createElement("div", { ...ui.at("control"), key: at }, control as never)),
         gathers && createElement("div", { ...ui.at("gathered"), key: "gathered" }, createElement(Button, { label: gathers.label, icon: gathers.icon, onPress: gathered }))),
       gathers && createElement("div", ui.at("gathers"), gathers.draw())),
     createElement("div", ui.at("body"),
       createElement("div", ui.at("main"), children),
       margin && createElement("aside", ui.at("margin"), margin)),
     foot && createElement("div", ui.at("foot"), foot));
+  };
 });
