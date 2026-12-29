@@ -2,7 +2,7 @@ import type { ContributedNoteMarks, NoteMark, NoteMarkClick, NoteSpan } from "..
 import { parse } from "../../shared/markdown/parser.ts";
 import { wordsOf, type Words } from "../../shared/markdown/shown.ts";
 import type { Life } from "../life.ts";
-import { clear, draw, marksAt, NOTHING, type Drawing, type Placed } from "./block-marks.ts";
+import { clear, draw, NOTHING, type Drawing, type Placed } from "./block-marks.ts";
 import type { EditorCalls } from "./editor-calls.ts";
 import { MarkdownRenderChild, type MarkdownPostProcessor, type MarkdownPostProcessorContext } from "./internals.ts";
 import { MarkWatchers, overWords } from "./note-marks.ts";
@@ -31,10 +31,13 @@ export interface NoteReadingHost {
 }
 
 export function createNoteReadingHost(getContributors: () => readonly ContributedNoteMarks[], calls: EditorCalls, views?: NoteViews): NoteReadingHost {
+  const taken = new WeakSet<Event>();
+  let serial = 0;
+  const standing = new WeakMap<Element, readonly Placed[]>();
+  const marksAt = (el: Element): readonly Placed[] => standing.get(el) ?? [];
   const asked = new WeakMap<Element, { readonly context: MarkdownPostProcessorContext; readonly file: { readonly path: string } | null }>();
   const blocks = new WeakMap<Element, Block>(), panes = new Map<HTMLElement, { sync(): void; end(): void }>(), fresh: HTMLElement[] = [];
-  const standing = new WeakMap<Element, readonly Placed[]>(), taken = new WeakSet<Event>();
-  let items: readonly ContributedNoteMarks[] = [], serial = 0;
+  let items: readonly ContributedNoteMarks[] = [];
   const fault = (error: unknown) => calls.fault("editor.note-marks", "reading", error);
 
   /** One drawn note. Only its sections that are on the page are ever looked at, and those only once something is marked. */
@@ -74,7 +77,7 @@ export function createNoteReadingHost(getContributors: () => readonly Contribute
         }
         clear(el, before);
         const words = marks.length ? isSame && before.words || wordsOf(parse(source)) : undefined;
-        blocks.set(el, { turn, source, key, marks, words, ...words ? draw(standing, el, source, marks, words) : NOTHING });
+        blocks.set(el, { turn, source, key, marks, words, ...words ? draw(el, source, marks, words, standing) : NOTHING });
       }
       if (!isLost) return;
       if (!tries++) life?.frame(() => { tries = 0; });
@@ -91,7 +94,7 @@ export function createNoteReadingHost(getContributors: () => readonly Contribute
     const find = (event: MouseEvent, method: "onClick" | "onHover") => {
       const target = event.target as Element;
       for (let el: Element | null = taken.has(event) ? null : target; el && el !== root; el = el.parentElement) {
-        for (const { owner, mark: { id } } of [...marksAt(standing, el)].reverse()) {
+        for (const { owner, mark: { id } } of [...marksAt(el)].reverse()) {
           const found = owners.get(owner), mark = found?.marks.find(one => one.id === id);
           if (!mark || !found!.contributor.code[method]) continue;
           if (method === "onClick" && event.detail && !target.closest(WORDLESS) && !overWords(el as HTMLElement, event)) continue;
@@ -129,7 +132,7 @@ export function createNoteReadingHost(getContributors: () => readonly Contribute
         slice: (from: number, to: number) => text.slice(Math.max(0, from), Math.max(0, to)),
         visible: () => spans().map(({ from, to }) => ({ from, to })),
         rectOf: (mark: string) => [...root.children].flatMap(el => blocks.get(el)?.stands ?? [])
-          .find(el => marksAt(standing, el).some(one => one.owner === id && one.mark.id === mark))?.getBoundingClientRect() ?? null,
+          .find(el => marksAt(el).some(one => one.owner === id && one.mark.id === mark))?.getBoundingClientRect() ?? null,
         scrollTo: (at: number) => {
           if (!views?.showLine(root, lines().findLastIndex(start => start <= at))) spans().find(({ from, to }) => at >= from && at <= to)?.el.scrollIntoView({ block: "center" });
         },

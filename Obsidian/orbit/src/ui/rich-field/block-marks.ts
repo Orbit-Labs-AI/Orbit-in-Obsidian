@@ -14,9 +14,6 @@ export interface Drawing { readonly stands: readonly HTMLElement[]; readonly end
 
 export const NOTHING: Drawing = { stands: [], ends: [] };
 
-/** The marks that stand on just this element, the innermost last. */
-export const marksAt = (standing: ReadonlyMap<Element, readonly Placed[]>, el: Element): readonly Placed[] => standing.get(el) ?? [];
-
 const byText = <T extends { readonly text: string }>(all: readonly T[]) => Map.groupBy(all, ({ text }) => text);
 
 function linesOf(root: HTMLElement): readonly Line[] {
@@ -68,7 +65,10 @@ export function clear(el: HTMLElement, { stands, ends } = NOTHING): void {
  * Lays the drawn words of a block and those of its source beside each other, and draws all its marks.
  * Equal lines are told apart by their order, if as many are drawn as written. A mark whose words aren't certain stands on the whole block.
  */
-export function draw(standing: WeakMap<Element, readonly Placed[]>, el: HTMLElement, source: string, marks: readonly Placed[], words: readonly Words[]): Drawing {
+export function draw(
+  el: HTMLElement, source: string, marks: readonly Placed[], words: readonly Words[],
+  standing: WeakMap<Element, readonly Placed[]>,
+): Drawing {
   const doc = el.ownerDocument, written = byText(words), drawn = byText(linesOf(el)), stands: HTMLElement[] = [], ends: (() => void)[] = [];
   const lineOf = (one: Words) => {
     const here = written.get(one.text)!, there = drawn.get(one.text);
