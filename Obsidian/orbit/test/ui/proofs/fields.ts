@@ -46,6 +46,26 @@ export const fields: readonly Proof[] = [
     const seen = await screen.run(() => ({ ...(window as unknown as { rebindCheck: Check }).rebindCheck.read(), shown: document.querySelector<HTMLInputElement>("#rebind input")!.value }));
     assert.deepEqual(seen, { first: "first-typed", second: "second", writes: ["first"], shown: "second" });
   } },
+  { name: "a recovered list entry waits for Add even if opening and leaving the field would normally submit", async run({ screen }) {
+    await screen.run(() => {
+      const entry = orbit.state(""), writes: string[] = [];
+      const keep = { read: () => ({ values: { value: "Handbook" }, since: { value: "" }, sent: {} }), write: () => true };
+      Object.assign(window, { writes });
+      orbit.stand("entries", () => orbit.h(orbit.SettingListEditor, {
+        label: ["文件夹", "Folders"], items: [], entry, keep, onRemove: () => {},
+        onAdd: async text => { writes.push(text); return true; },
+      }), "width:350px;padding:16px");
+    });
+    await screen.rest();
+    const values = () => screen.run(() => [(window as unknown as { writes: string[] }).writes, document.querySelector<HTMLInputElement>("#entries input")!.value]);
+    await screen.click(await screen.at("#entries input"));
+    await screen.key("Tab");
+    await screen.rest();
+    assert.deepEqual(await values(), [[], "Handbook"]);
+    await screen.click(await screen.at("#entries .orbit-setting-list-editor-add button"));
+    await screen.rest();
+    assert.deepEqual(await values(), [["Handbook"], ""]);
+  } },
   { name: "Escape with an unrecoverable value asks once and a cancelled question keeps the original field untouched", async run({ screen }) {
     for (const kind of ["secret", "literal"] as const) {
       await screen.run((kind: "secret" | "literal") => {

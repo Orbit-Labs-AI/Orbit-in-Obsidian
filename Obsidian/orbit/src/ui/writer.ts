@@ -80,6 +80,11 @@ export class Writer {
   }
 
   /** A field goes, and with it what only it has begun: a press, and letters that never became words. Whoever leaves the last one wants the words stored, but those that were refused are not sent again by themselves. */
+  static submit(value: Signal<string>, act: Event) {
+    const writer = writers.get(value);
+    if (writer?.words.edit.peek() && !writer.#draft.busy.peek()) writer.ask(true, act);
+  }
+
   close(by: object, act?: Event) {
     const { words } = this, before = this.#before;
     this.#shown -= 1;
