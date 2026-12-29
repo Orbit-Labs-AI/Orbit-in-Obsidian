@@ -78,7 +78,7 @@ test("each step that the page names is the one that is missing: a request is ref
   now = await page(mac);
   assert.equal(await asked(), "start");
   says(now.agents[0]!.beside, "“iPad”可以请它做事", "iPad can ask it");
-  says(line(now, "iPad").beside, /^已互相确认 · 核对码/, /^Confirmed both ways · Code/);
+  says(line(now, "iPad").beside, /^已互相确认，核对码/, /^Confirmed both ways, code/);
   assert.ok(line(now, "iPad").notes.every(note => !/One step left/.test(note[1])));
 });
 
@@ -98,7 +98,7 @@ test("agents elsewhere are named only when one of them may be asked; until then 
   now = await page(mac);
   assert.equal(await asked(), "start");
   assert.deepEqual(now.elsewhere.map(({ place }) => [place.name, place.on]), [["AlphainO", "iPad"]]);
-  says(now.elsewhere[0]!.beside, "在“iPad”上 · 可以从这里请它做事", "On iPad · Can be asked from here");
+  says(now.elsewhere[0]!.beside, "在“iPad”上，可以从这里请它做事", "On iPad, can be asked from here");
   assert.deepEqual(line(now, "iPad").notes, []);
 
   await turn(pad, false);
@@ -265,7 +265,7 @@ test("after a backup was put back the page remembers an earlier removal, and on 
   await meet(mac, pad, phone);
 
   const here = await page(mac);
-  says(line(here, "iPhone").beside, /^你以前移除过它 · 核对码/, /^You removed it before · Code/);
+  says(line(here, "iPhone").beside, /^你以前移除过它，核对码/, /^You removed it before, code/);
   says(line(here, "iPhone").notes[0], "只有它又回到你手里时，才确认它。", "Confirm it only if it is back in your hands.");
   says(line(here, "iPad").beside, /^等你确认/, /^Waiting for your answer/);
 

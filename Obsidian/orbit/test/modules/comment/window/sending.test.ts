@@ -1,6 +1,8 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { commentOf, commentRefusals, comments, commentModule, createComment, draftOf, reopenThread, resolveThread, threads, type ThreadKey } from "../../../../src/contracts/comment.ts";
+import { createTask } from "../../../../src/contracts/task.ts";
+import { taskModules } from "../../task/fixture.ts";
 import { parts } from "../../../../src/contracts/detail.ts";
 import { drafts, editorModule, setDraft, type PickedItem, type Sending } from "../../../../src/contracts/editor.ts";
 import type { Draw, Key } from "../../../../src/kernel/index.ts";
@@ -19,10 +21,11 @@ const opened = async (seed: number) => { privacy = "shared"; const world = new W
 test("the comments part opens at a reply only on the task that owns it", { tags: ["comment.in-item"] }, async () => {
   const world = new World(), inputs: unknown[] = [];
   const draw: Draw = screen => { inputs.push(screen.input); };
-  const device = new Device(world, [{ of: commentModule, load: async () => ({ default: createCommentModule({ draw, privacy: () => "shared" }) }) }]);
+  const device = new Device(world, [...taskModules, { of: commentModule, load: async () => ({ default: createCommentModule({ draw, privacy: () => "shared" }) }) }]);
   await open(world, device);
   try {
-    const { me } = device.orbit, item = "task:bridge";
+    const { me } = device.orbit;
+    const item = (await world.finish(me.call(createTask, { title: "Bridge" }))).out.tasks[0]!;
     const { out: { thread } } = await world.finish(me.call(createComment, { on: { item }, text: "Where?" }));
     await world.finish(replyIn(me, thread).send("Here", sending("answer")));
     const comment = commentOf("answer"), at = "comments/" + comment;
@@ -32,7 +35,7 @@ test("the comments part opens at a reply only on the task that owns it", { tags:
     stop();
     ok(show, "the task takes a comments part");
     for (const task of [item, "task:other"]) await show({ input: { item: task, at } } as Parameters<Draw>[0], me);
-    deepStrictEqual(inputs, [{ on: item, thread, comment, embedded: true }, { on: "task:other", embedded: true }]);
+    deepStrictEqual(inputs, [{ on: item, thread, comment, embedded: true }, { on: "task:other", embedded: true, missingComment: true }]);
   } finally {
     await device.close();
   }

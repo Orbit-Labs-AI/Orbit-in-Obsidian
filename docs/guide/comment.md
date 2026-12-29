@@ -20,7 +20,7 @@ If Orbit can't place a selection inside the note, press **Comment on the whole n
 
 Open the note and run **Comment on the selection or the note** to browse its threads or return to the text they point at.
 
-Open threads sit under **Open threads**, resolved ones under **Resolved threads**, and deleted ones under **Deleted**. Press a thread to read it; each comment shows its author (**Me** until you set a name in [Settings](settings.md)) and time. Press any passage at the top of a thread to jump back to that spot in the note, or press **All threads on this note** to return to the list. Renaming a note keeps its threads attached.
+Threads that are not resolved stand right below the field, each with its first words, the passage it points at, and who wrote last and when. Resolved and deleted ones are folded into the last line, under **Resolved** and **Deleted**. Press a thread to read it; each comment shows its author (**Me** until you set a name in [Settings](settings.md)) and time. Press any passage at the top of a thread to jump back to that spot in the note, or press **All threads** beside it to return to the list. Renaming a note keeps its threads attached.
 
 ## Answer, change and react
 
@@ -30,7 +30,7 @@ Open the thread, type in **Write a reply**, and press **Reply**. If the thread w
 
 ## Resolve, reopen or delete
 
-Leave a thread open while a question is still active. Press **Resolve** once it is settled: the thread moves under **Resolved threads**, keeps all its replies, and reopens if a reply arrives. Delete only when you want to hide a comment or thread across all devices; its words stay in the log.
+Leave a thread open while a question is still active. Press **Resolve** once it is settled: the thread moves under **Resolved**, keeps all its replies, and reopens if a reply arrives. Delete only when you want to hide a comment or thread across all devices; its words stay in the log.
 
 - To continue a resolved thread, open it and press **Reopen**, or send a reply. If an unseen reply arrived from another device before you pressed **Resolve**, Orbit keeps the thread open; press **Resolve it anyway** if it is still settled.
 - To delete one comment, open **More actions** on it and press **Delete comment**; replies stay below **Comment deleted**. To delete a whole thread, open **More actions** at the top of the thread, press **Delete thread**, and confirm.
@@ -40,7 +40,7 @@ Leave a thread open while a question is still active. Press **Resolve** once it 
 
 Unsent words stay on this device so you can close the window, switch notes, or restart Obsidian without losing what you started.
 
-Drafts for the whole note and for threads return in the same input box. Passage drafts are listed under **Comments not sent yet**. Nothing appears in a thread until you press **Comment** or **Reply**, and closing an empty passage draft releases the unused selection.
+Drafts for the whole note and for threads return in the same input box. Passage drafts are listed under **Not sent yet**. Nothing appears in a thread until you press **Comment** or **Reply**, and closing an empty passage draft releases the unused selection.
 
 ## When the passage changes
 

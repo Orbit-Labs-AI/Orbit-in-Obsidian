@@ -27,14 +27,14 @@ async function until(session: OrbitAppSession, label: string, holds: (now: Seen)
   assert.ok(holds(now), `${label}: ${JSON.stringify(now)}`);
   return now;
 }
-async function press(session: OrbitAppSession, labels: readonly string[], which = 0): Promise<void> {
-  const find = (): Promise<{ readonly x: number; readonly y: number } | null> => session.host.eval((wanted: readonly string[], nth: number) => {
-    const found = [...document.querySelectorAll<HTMLElement>(".orbit button, .orbit [role=link], button.orbit")].filter(one => one.getClientRects().length && [one.innerText.trim(), one.textContent!.trim(), one.getAttribute("aria-label")].some(name => name !== null && wanted.includes(name)))[nth];
+async function press(session: OrbitAppSession, labels: readonly string[], which = 0, selector = ".orbit button, .orbit [role=link], button.orbit"): Promise<void> {
+  const find = (): Promise<{ readonly x: number; readonly y: number } | null> => session.host.eval((wanted: readonly string[], nth: number, selector: string) => {
+    const found = [...document.querySelectorAll<HTMLElement>(selector)].filter(one => one.getClientRects().length && [one.innerText.trim(), one.textContent!.trim(), one.getAttribute("aria-label")].some(name => name !== null && wanted.includes(name)))[nth];
     if (!found) return null;
     found.scrollIntoView({ block: "nearest" });
     const { left, top, width, height } = found.getBoundingClientRect();
     return { x: left + width / 2, y: top + height / 2 };
-  }, labels, which);
+  }, labels, which, selector);
   let at = await find(), rests = false;
   for (const end = Date.now() + 5_000; !rests && Date.now() < end;) {
     await sleep(60);
@@ -80,6 +80,7 @@ async function picture(session: OrbitAppSession, name: string): Promise<void> {
   await mkdir(shots, { recursive: true });
   const { cdp } = session.host;
   const draft = name === "1-writing";
+  await cdp!.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
   const sizes = [[1100, 800], [360, 800], ...draft ? [[390, 844], [620, 800], [820, 1180], [1180, 820]] : []] as const;
   for (const [width, height] of sizes) for (const look of ["light", "dark"]) {
     const touch = width === 390 || width === 820 || width === 1180;
@@ -96,7 +97,7 @@ async function picture(session: OrbitAppSession, name: string): Promise<void> {
       }, ADD);
       assert.ok(reachable, `Add another passage must be reachable at ${width} px`);
     }
-    if (draft || width === 360) assert.equal((await seen(session)).sideways, 0, `${name}: nothing stands outside of ${width} px`);
+    if (draft || width === 360) await until(session, `${name}: nothing stands outside of ${width} px`, now => !now.sideways);
     const { data } = await cdp!.send("Page.captureScreenshot", { format: "png" }) as { data: string };
     await writeFile(join(shots, `${name}-${width}-${look}.png`), Buffer.from(data, "base64"));
   }
@@ -126,12 +127,23 @@ async function run(): Promise<void> {
     await picture(session, "1-writing");
     await session.host.type("These two belong together");
     await send(session);
+    await until(session, "the first comment", now => now.entries === 1);
+    const atRest = await session.host.eval(() => {
+      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
+      const actions = [...dialog.querySelectorAll<HTMLElement>("button, [role=button]")].filter(el =>
+        !el.closest("[data-entry], .orbit-dialog-head") && el.getClientRects().length && getComputedStyle(el).visibility === "visible");
+      return actions.map(el => el.getAttribute("aria-label") ?? el.innerText);
+    });
+    assert.ok(atRest.length <= 4, "at most four discussion actions at rest: " + JSON.stringify(atRest));
+    await picture(session, "2-rest");
+    await press(session, ["2 passages", "2 处原文"]);
     const thread = await until(session, "the thread shows both passages", now => now.entries === 1 && now.passages.length === 2 && now.passages.every(({ note }) => !note));
     assert.equal(thread.sideways, 0);
     await picture(session, "2-thread");
     assert.equal((await session.readVaultFile(NOTE)).sha256, sha256Of(Buffer.from(BODY)), "the note is as it was");
 
-    await press(session, ADD);
+    await press(session, ["更多操作", "More actions"], 0, ".orbit-action-row button");
+    await press(session, ADD, 0, '[role="menu"] [role="menuitem"]');
     await until(session, "the box steps aside", now => !now.open);
     await selectWords(session, ["before *noon*"]);
     await picture(session, "3-select-another");
@@ -155,7 +167,7 @@ async function run(): Promise<void> {
     await sleep(500);
     await command(session);
     await until(session, "the note lists its thread", now => now.text.includes("These two belong together"));
-    await press(session, ["These two belong together"]);
+    await press(session, ["These two belong together"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     const later = await until(session, "each passage tells for itself what became of it", now => now.passages.length === 3 && now.passages[2]!.lost && now.passages[0]!.note !== "");
     assert.equal(later.passages[0]!.lost, false, JSON.stringify(later.passages));
     assert.equal(later.passages[1]!.note, "", "the untouched one says nothing");
@@ -215,8 +227,8 @@ async function run(): Promise<void> {
     await send(session);
     const gone = await until(session, "and goes out", now => now.entries === 1 && now.passages.length === 1 && now.passages[0]!.note === "");
     assert.equal(SOLO.test(gone.text), false, gone.text);
-    await press(session, ["回到这篇笔记的全部讨论", "All threads on this note"]);
-    await press(session, ["These two belong together"]);
+    await press(session, ["全部讨论", "All threads"]);
+    await press(session, ["These two belong together"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     await until(session, "the first thread as it was before the restart", now => now.passages.map(({ text }) => text).join() === "fee is 40,Paint the mast,last paragraph");
     await picture(session, "8-thread-after-restart");
   } catch (error) {
@@ -352,7 +364,7 @@ async function recovery(): Promise<void> {
     }, NOTE.split("/")[0]!);
     await command(session);
     await until(session, "private note still lists old threads", now => now.text.includes("Before the team"));
-    await press(session, ["Before the team"]);
+    await press(session, ["Before the team"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     await until(session, "old thread", now => now.entries === 1 && now.passages.length === 1);
     await picture(session, "private");
     const privatePage = await seen(session);

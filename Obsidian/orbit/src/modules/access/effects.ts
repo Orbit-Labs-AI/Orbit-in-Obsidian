@@ -42,7 +42,7 @@ function values(of: AnyCollection, set: Values, before?: Values): Values {
   return result;
 }
 
-export function effects(look: Look, changes: readonly Change[], actor: Actor) {
+export function effects(look: Look, changes: readonly Change[], actor: Actor, visible?: Look) {
   const entering = new Map<string, Map<string, "new" | "restoring">>();
   for (const change of changes) if (change.made || change.set.$gone === null) {
     let keys = entering.get(change.in);
@@ -59,7 +59,7 @@ export function effects(look: Look, changes: readonly Change[], actor: Actor) {
       const state = entering.get(collection.id)?.get(id);
       return state === "new" ? state : known(collection, id, include === "restoring" && state === include);
     };
-    const base = { key, other };
+    const base = { key, other, ...visible && { visible } };
     if (Object.hasOwn(set, "$gone") && Object.keys(set).length !== 1) {
       return { yes: false, code: "invalid", says: { en: "Restore or delete separately from an edit.", zh: "请将恢复或删除与编辑分开操作。" } };
     }

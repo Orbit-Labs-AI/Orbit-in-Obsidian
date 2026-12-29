@@ -3,9 +3,9 @@ import { resolve } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, installWith, shows, walk } from "../../e2e/hand.ts";
 
-const [which = "list"] = process.argv.slice(2), asks = which !== "list", shots = process.env["ORBIT_SHOTS_DIR"];
+const [which = "list"] = process.argv.slice(2), asks = which !== "list" && which !== "places", shots = process.env["ORBIT_SHOTS_DIR"];
 const session = await openOrbitApp({ name: `mention-${which}`, deadlineMs: 150_000, seedFiles: {
-  "Notes/Harbour.md": "# Harbour fees\n\n## Boats\n\nTwelve.\n\n## Night rate\n\nDouble.\n", "Notes/Tide.md": "# Tide\n", "旧档案/潮汐表.md": "# 潮汐\n",
+  "Notes/Harbour.md": "# Harbour fees\n\n## Boats\n\nTwelve.\n\n## Night rate\n\nDouble.\n", "Notes/Tide.md": "# Tide\n\n## Morning\n\nAsk @AlphainO. Three boats came in.\n", "旧档案/潮汐表.md": "# 潮汐\n",
 } });
 if (asks) await installWith(session.pluginDir, resolve(import.meta.dirname, "asking.modules.ts"));
 const send = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params), hand = new Hand(send, shots && `${shots}/${which}-`);
@@ -74,6 +74,36 @@ const openBox = async () => {
   await send("Emulation.clearDeviceMetricsOverride");
 };
 
+const references: readonly (readonly [string, () => Promise<void>])[] = [
+  ["list only the named passage and drill down to its sentences", async () => {
+    await openBox();
+    const found = await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      return (await orbit.me.call(orbit.named("mention.list"), {})).out.places.map((row: any) => row.path);
+    });
+    assert.deepEqual(found, ["Notes/Tide.md"]);
+    await letters("See @tid");
+    await listed("note", all => all.length === 1 && all[0]!.startsWith("Tide"));
+    await key("ArrowRight");
+    await listed("heading", all => all.length === 2);
+    await key("ArrowDown");
+    await key("ArrowRight");
+    await listed("paragraph", all => all.length === 1 && all[0]!.includes("Three boats"));
+    await hand.picture("paragraph");
+    await key("ArrowRight");
+    await listed("sentence", all => all.length === 2 && all[1]!.startsWith("Three boats"));
+    await hand.picture("sentences");
+    await key("ArrowDown");
+    await key("Enter");
+    await hand.until("the sentence alone", () => document.querySelector<HTMLElement>('[role="dialog"] .cm-content')?.innerText.includes("Three boats came in."));
+    assert.equal(await hand.run(strip), "");
+    assert.equal(await hand.run(async () => {
+      const { vault } = (window as any).app;
+      return vault.read(vault.getAbstractFileByPath("Notes/Tide.md"));
+    }), "# Tide\n\n## Morning\n\nAsk @AlphainO. Three boats came in.\n");
+  }],
+];
+
 const list: readonly (readonly [string, () => Promise<void>])[] = [
   ["@ shows AlphainO first, then notes, and Enter writes the name", async () => {
     await openBox();
@@ -85,7 +115,7 @@ const list: readonly (readonly [string, () => Promise<void>])[] = [
     await listed("narrowed", all => all[0]?.startsWith("AlphainO") === true && all.length < more.length + 1);
     await key("Enter");
     await at("name", "How many? @AlphainO ", words);
-    await line("strip", asks ? "AlphainO · Small · on your Sample account" : "AlphainO · its own setting · No model has been chosen yet.");
+    await line("strip", asks ? "AlphainO answers with Small on your Sample account" : "AlphainO answers with its own setting. No model has been chosen yet.");
     await listed("closed", all => !all.length);
   }],
   ["Escape and a blank close the list and keep what was typed", async () => {
@@ -152,7 +182,7 @@ const choosing: typeof list = [
     await listed("open", all => all.length > 0);
     await key("Enter");
     await letters("How many boats?");
-    await line("asks", "AlphainO · Small · on your Sample account");
+    await line("asks", "AlphainO answers with Small on your Sample account");
     await hand.press("unfold", "Thinking level and destination");
     await hand.until("where the words go", shows, "Thinking: its own setting. The words go to nowhere.example.");
     await pictures("strip-open");
@@ -161,7 +191,7 @@ const choosing: typeof list = [
     await hand.press("take out", "Don’t ask it, keep only the name");
     await hand.until("only named", shows, "AlphainO is only named.");
     await hand.press("ask again", "Ask it");
-    await line("asks", "AlphainO · Small · on your Sample account");
+    await line("asks", "AlphainO answers with Small on your Sample account");
   }],
   ["the model for this one request is chosen in the line", async () => {
     const open = await hand.run(() => { const { left, top, width, height } = document.querySelector('[role="dialog"] .orbit-composer-strip .orbit-editable-word')!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; });
@@ -170,13 +200,13 @@ const choosing: typeof list = [
     await hand.picture("models");
     const large = await hand.run(() => { const all = [...document.querySelectorAll<HTMLElement>("[role=radio], [role=option], [role=menuitemradio]")].filter(one => one.innerText.trim() === "Large" && one.getClientRects().length); const { left, top, width, height } = all.at(-1)!.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; });
     await hand.click(large.x, large.y);
-    await line("chosen", "AlphainO · Large · on your Sample account");
+    await line("chosen", "AlphainO answers with Large on your Sample account");
     await hand.until("the field again", inField);
     await letters(" And @al");
     await listed("open", all => all.length > 0);
     await key("Enter");
     await letters("again?");
-    await line("the same for the second name", "AlphainO · Large · on your Sample account");
+    await line("the same for the second name", "AlphainO answers with Large on your Sample account");
     await hand.picture("twice");
     await hand.press("send", "Comment");
     await hand.until("the answer", shows, "Twelve boats.");
@@ -191,31 +221,31 @@ const typing: typeof list = [
     await listed("open", all => all.length > 0);
     await key("Enter");
     await letters("how many ");
-    await line("its own setting", "AlphainO · Small · on your Sample account");
+    await line("its own setting", "AlphainO answers with Small on your Sample account");
     for (let turn = 0; turn < 8 && !await hand.run(() => document.activeElement?.matches(".orbit-composer-strip .orbit-editable-word, .orbit-composer-strip .orbit-editable-word *")); turn++) await key("Tab");
     await key("Enter");
     await hand.until("the models", shows, "Large");
     for (let turn = 0; turn < 4 && await hand.run(() => (document.activeElement as HTMLElement).innerText.trim()) !== "Large"; turn++) await key("ArrowDown");
     await key("Enter");
-    await line("chosen", "AlphainO · Large · on your Sample account");
+    await line("chosen", "AlphainO answers with Large on your Sample account");
     await hand.until("the field again", inField);
     await letters("or @al");
     await listed("open", all => all.length > 0);
     await key("Enter");
     await letters("boats?");
     await at("two names", "@AlphainO how many or @AlphainO boats?", words);
-    await line("both", "AlphainO · Large · on your Sample account");
+    await line("both", "AlphainO answers with Large on your Sample account");
     await hand.key("Home", "Home", 36);
     for (let sign = 0; sign < "@AlphainO ".length; sign++) await hand.key("Delete", "Delete", 46);
     await at("one name", "how many or @AlphainO boats?", words);
-    await line("the choice stays", "AlphainO · Large · on your Sample account");
+    await line("the choice stays", "AlphainO answers with Large on your Sample account");
   }],
   ["an account that changes unseen is shown first, and nothing goes out on the old one", async () => {
     await hand.run(() => { (window as any).account = "account:work"; });
     const mod = process.platform === "darwin" ? 4 : 2;
     await key("Enter", mod);
     await hand.until("said", shows, "so nothing was sent. Look at them");
-    await line("the line names the other account", "AlphainO · Large · on your Sample account “Work”");
+    await line("the line names the other account", "AlphainO answers with Large on your Sample account “Work”");
     assert.deepEqual(await hand.run(() => [(window as any).asked.length, document.querySelectorAll('[role="dialog"] [data-entry]').length]), [0, 0]);
     assert.equal(await hand.run(words), "how many or @AlphainO boats?");
     await pictures("changed");
@@ -245,13 +275,13 @@ const sending: typeof list = [
     await hand.press("reply", "Reply");
     await hand.until("not asked yet", shows, "AlphainO: not asked yet.");
     assert.equal(await hand.run(() => (window as any).asked.length), 1);
-    await hand.until("what it would run on", shows, "AlphainO · Small · on your Sample account");
+    await hand.until("what it would run on", shows, "AlphainO answers with Small on your Sample account");
     await pictures("unasked");
     await hand.run(() => { Object.assign(window, { changing: false, account: "account:work" }); });
     await look(false, "zh", 360);
     await hand.press("ask now", "现在请求");
     await hand.until("the reason", shows, "按下时还没有显示当前的模型、账号和去向");
-    await hand.until("the other account", shows, "AlphainO · Small · 用你的 Sample 账号“Work”");
+    await hand.until("the other account", shows, "由 AlphainO 回答，模型 Small，用你的 Sample 账号“Work”");
     assert.equal(await hand.run(() => (window as any).asked.length), 1);
     await hand.picture("unasked-changed");
     await hand.press("ask now", "现在请求");
@@ -272,4 +302,4 @@ const sending: typeof list = [
     assert.equal(await hand.run(() => (window as any).asked.length), 2);
   }],
 ];
-await walk(session, hand, which, async () => {}, which === "choose" ? [list[0]!, ...choosing] : which === "keys" ? [list[0]!, ...typing] : which === "send" ? [list[0]!, ...sending] : list);
+await walk(session, hand, which, async () => {}, which === "places" ? references : which === "choose" ? [list[0]!, ...choosing] : which === "keys" ? [list[0]!, ...typing] : which === "send" ? [list[0]!, ...sending] : list);

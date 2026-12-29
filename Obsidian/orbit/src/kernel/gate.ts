@@ -84,7 +84,7 @@ export interface Asked { readonly by: By; readonly via: string; readonly operati
 export type May = { readonly yes: true } | { readonly yes: false; readonly code: string; readonly says: Words; readonly decides?: string; readonly module?: string };
 export interface Guard {
   reads?(of: AnyCollection): readonly AnyCollection[];
-  may(asked: Asked): May;
+  may(asked: Asked, visible?: Look): May;
   sees(by: By, of: Collection<any>, key: string, sharedAnswer?: Rec<any>): boolean;
 }
 export type Rule = (asked: Asked) => void;
@@ -276,7 +276,7 @@ export class Gate {
     return true;
   }
 
-  may(caller: Pick<Caller, "by" | "via"> & Partial<Caller>, operation: Operation, input?: unknown, changes?: readonly Change[], past?: true): May {
+  may(caller: Pick<Caller, "by" | "via"> & Partial<Caller>, operation: Operation, input?: unknown, changes?: readonly Change[], past?: true, visible?: Look): May {
     const { by, via, run, own, signal } = caller;
     if (via === "note" && signal?.aborted) return no("over", "This operation ended.", "本次操作已结束。");
     if (own && (signal?.aborted || own === "view" || !this.#ownWrites(own, operation))) return no("not-allowed", "Every step must be this module's silent device write without a look or service.", "每一步都必须是本模块的本机静默写入，且不能预读或调用服务。");
@@ -292,7 +292,7 @@ export class Gate {
       if (living) try {
         const asked = freeze({ by, via, operation, input, ...(changes ? { changes } : {}), ...(past && { past }) });
         if (living.guard) {
-          const result = living.guard.may(asked);
+          const result = living.guard.may(asked, visible);
           if (result instanceof Promise) void result.catch(error => this.#report(home.id, error));
           if (result.yes === false) return result;
           if (result.yes === true) continue;
@@ -394,9 +394,12 @@ export class Gate {
       if (signal.aborted || observe?.(of.id, id) === false) return false;
       return source === "internal" ? this.#store.visible(by, id) : this.sees(by, of, id);
     };
+    const readPrivate = () => !signal.aborted && by.person === this.#store.person && (observe ? observe(privateContent) !== false : !by.agent);
+    const metadata = (of: AnyCollection, id: string) => allowed(of, id) &&
+      (source === "internal" || !this.#store.privateRecord(id) || readPrivate());
     return {
       by,
-      readPrivate: () => !signal.aborted && by.person === this.#store.person && (observe ? observe(privateContent) !== false : !by.agent),
+      readPrivate,
       travel: act => {
         if (this.#store.privateAct(act) && (by.person !== this.#store.person || observe?.("ops", act) === false)) return archive.travel("");
         return archive.travel(act);
@@ -419,8 +422,8 @@ export class Gate {
         const key = Object.keys(of.key ?? {})[0] ?? "id";
         for (const row of lookUp.all(of, scope)) if (allowed(of, (row as Record<string, any>)[key])) yield row;
       },
-      fate: (of, id) => allowed(of, id) ? lookUp.fate(of, id) : "unknown",
-      wrote: (of, id, field, member) => allowed(of, id) ? lookUp.wrote(of, id, field, member) : null,
+      fate: (of, id) => metadata(of, id) ? lookUp.fate(of, id) : "unknown",
+      wrote: (of, id, field, member) => metadata(of, id) ? lookUp.wrote(of, id, field, member) : null,
       text: async (of, id, field) => {
         if (!allowed(of, id) || lookUp.fate(of, id) === "unknown") throw privateRead();
         const value = await archive.text(of, id, field);
@@ -487,12 +490,12 @@ export class Gate {
     return false;
   }
 
-  #effects(caller: Caller, invoked: Map<Operation, unknown[]>, changes: readonly Change[], reversing: Act | undefined, pressed: boolean, hasSeen: (name: string, key: string) => boolean): boolean {
+  #effects(caller: Caller, invoked: Map<Operation, unknown[]>, changes: readonly Change[], reversing: Act | undefined, pressed: boolean, hasSeen: (name: string, key: string) => boolean, visible?: Look): boolean {
     const personal = !caller.by.agent && (caller.via === "window" || caller.via === "note");
     const outer = invoked.keys().next().value;
     let asks = false;
     const need = (op: Operation, input?: unknown, reversed = false) => {
-      allow(reversed ? this.#available(caller, op) : this.may(op === outer ? caller : stepCaller(caller), op, input, changes));
+      allow(reversed ? this.#available(caller, op) : this.may(op === outer ? caller : stepCaller(caller), op, input, changes, undefined, visible));
       if (op.agent === "asks") asks = true;
       if (personOnly(op, caller) && !("legacy" in op) && !pressed) throw new Refusal("person-only", "a personal confirmation is required");
     };
@@ -884,6 +887,7 @@ export class Gate {
       const row = this.#store.lookUp.get(questions, (input as Of<typeof agree.input>).question);
       if (!row || row.by.person === by.person && !this.#waits(row.plan.seal)) throw changedPlan();
     }
+    const saved: (() => void)[] = [];
     const tx = new Tx(this.#store, by, now, key ?? (salt || undefined), length => this.#host.random(length),
       of => home.owns(of) || !!undoing || resolving, (inner, used, value) => {
         const found = this.#homes.get(used.id), doing = found?.home.living?.doing.get(used.id);
@@ -902,7 +906,7 @@ export class Gate {
       }, () => {
         const owner = this.#homes.get(outer.id)!.home;
         return this.look(by, call.signal, observe, of => owner.owns(of));
-      }, this.look(by, call.signal, observe, () => true, "internal"), shared);
+      }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved);
     const hasSeen = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string };
@@ -943,7 +947,8 @@ export class Gate {
     stopped();
     if (operation.does === "read" && changes.length) throw new Refusal("failed", `${operation.id} says that it only reads`);
     this.#protect(caller, operation, changes, key);
-    const asks = this.#effects(caller, invoked, changes, undoing, pressed || !!options.dry, hasSeen);
+    const visible = changes.length ? this.look(by, call.signal, observe) : undefined;
+    const asks = this.#effects(caller, invoked, changes, undoing, pressed || !!options.dry, hasSeen, visible);
     const signal = AbortSignal.any([call.signal, living.signal, ...(leaves(operation) && caller.run ? [caller.run.reads.signal] : [])]);
     let because = cause?.act;
     if (options.dry || options.plan !== undefined || (by.agent && asks) || (undoing && tx.words)) {
@@ -979,7 +984,7 @@ export class Gate {
         if (yes) { this.#agreements.delete(seal); because = yes; }
       }
       if (!changes.length && undoing && tx.words) return { out, plan };
-      this.#effects(caller, invoked, changes, undoing, pressed, hasSeen);
+      this.#effects(caller, invoked, changes, undoing, pressed, hasSeen, visible);
       if (creates && !this.#creations.delete(seal)) throw changedPlan();
     }
     if (reaching) {
@@ -993,7 +998,7 @@ export class Gate {
         this.#protect(caller, operation, changes, key);
         if (turn.aborted) throw new Refusal("over", { en: "This operation ended.", zh: "本次操作已结束。" });
         if (living.signal.aborted) throw new Refusal("off", "the module was switched off");
-        allow(this.may(caller, operation, input, changes));
+        allow(this.may(caller, operation, input, changes, undefined, visible));
       };
       const reach = doing as unknown as Reach<unknown, O, any>;
       let last = this.#host.clock.now(), began = false;
@@ -1041,7 +1046,11 @@ export class Gate {
     const isPrivate = tx.private || onPages(operation) && (readPrivate || !!caller.run?.reads.signal.aborted) || this.#store.privateEvent(cause);
     const act = await this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
       ...(tx.words && { words: tx.words }), ...(key && sum && { req: key, sum, ...(!reaching && { out }) }), ...(because && { cause: because }), ...(skips && { skips }),
-      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, deviceOnly, isPrivate);
+      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, deviceOnly, isPrivate, () => {
+      for (const fn of saved) {
+        try { fn(); } catch (error) { this.#report(operation.id, error); }
+      }
+    });
     if (operation === agree) {
       const id = (input as { question: string }).question;
       await this.#store.commit({ by, via, op: operation.id, do: [this.#store.table(questions).change(id, { [GONE]: true })] }, signal);

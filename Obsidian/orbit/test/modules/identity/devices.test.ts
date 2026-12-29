@@ -898,6 +898,29 @@ test("from the press on start anew until Orbit has opened again this session wri
   assert.equal(await mayStart(pad, await mac.ask(pad)), "start");
 });
 
+test("returning from an unsigned build restores only this signed device’s self flag and keeps its removals", { tags: ["identity.devices", "identity.remove-device"] }, async t => {
+  const [mac, pad] = await seats(t, "Mac", "iPad") as [Seat, Seat];
+  await pair(mac, pad);
+  await mac.press(removeDevice, { key: pad.host.key! });
+  const key = mac.host.key!, path = "kernel/device." + known.id;
+  const before = mac.orbit.me.get(known, key)!;
+  assert.equal(before.self, true);
+  await mac.orbit.close();
+  const image = JSON.parse(mac.local.data.get(path)!, (_, value) => {
+    if (Array.isArray(value) && value[0] === "self") for (const [, head] of value[1]) head.value = false;
+    return value;
+  });
+  mac.local.data.set(path, JSON.stringify(image));
+  await mac.open();
+  const after = mac.orbit.me.get(known, key)!;
+  assert.equal(after.self, true);
+  assert.deepEqual({ ...after, $: null }, { ...before, $: null });
+  assert.equal(mac.orbit.me.get(known, pad.host.key!)?.self, false);
+  assert.equal(await mac.is(pad), "gone");
+  await mac.restart();
+  assert.equal(mac.orbit.me.get(known, key)?.$.revision, after.$.revision);
+});
+
 test("names and old answers from a package that could not sign are taken over, and no right with them", { tags: ["identity.me", "identity.writer", "identity.devices"] }, async t => {
   const old = await Seat.at("Mac", { unsigned: true });
   await old.press(update, { device: "Desk Mac", called: "Ada" });

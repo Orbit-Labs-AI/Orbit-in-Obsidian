@@ -1,12 +1,12 @@
 import { taskKind, type BoardField, type LayoutData } from "../../../contracts/board.ts"
-import { ActionRow, Advanced, Button, component, derived, fill, h, popover, PropertyList, s, state, Switch, UnfoldingAction, type Live, type Opens, type Option, type Property, type Words } from "../../../ui/index.ts"
+import { Advanced, Button, component, derived, fill, h, menu, popover, PropertyList, s, state, Switch, UnfoldingAction, type Line, type Live, type Option, type Property, type Words } from "../../../ui/index.ts"
 import { canUse, orderBy } from "../looks.ts"
 import { pair, type Board } from "./board.ts"
 import { Toggle } from "./find.ts"
 import { fieldLabel } from "./words.ts"
 
 const words = {
-  display: ["显示", "Display"], group: ["分组", "Group by"], noGroup: ["不分组", "None"], order: ["排序", "Order by"],
+  display: ["分组和排序", "Group and order"], finished: ["已结束的任务", "Finished tasks"], progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], group: ["分组", "Group by"], noGroup: ["不分组", "None"], order: ["排序", "Order by"],
   asc: ["升序，按一下改为降序", "Ascending; press for descending"], desc: ["降序，按一下改为升序", "Descending; press for ascending"],
   levels: ["子任务缩进", "Subtask levels"], done: ["显示已完成的", "Show finished ones"], canceled: ["显示已取消的", "Show canceled ones"], archived: ["显示已归档的", "Show archived ones"],
   fields: ["显示字段", "Fields"], addField: ["添加字段", "Add field"],
@@ -32,9 +32,9 @@ const OptionSwitch = component({
 
 const Display = component({
   id: "board-display", name: ["显示选项", "Display options"], purpose: ["选择分组、排序、显示字段以及已完成、已取消、已归档和层级。", "Chooses grouping, order, fields, levels, and whether finished, canceled and archived tasks show."],
-  props: { board: s.own<Board>() }, words, role: "group", keys: [], states: { rest: ["平时", "At rest"] },
+  props: { board: s.own<Board>(), fields: s.own<boolean>() }, words, role: "group", keys: [], states: { rest: ["平时", "At rest"] },
 }, ui => {
-  const { board } = ui.props.peek()
+  const { board, fields } = ui.props.peek()
   const group = state<string>(board.asked.peek().group ?? "")
   const orderField = state<string>(board.asked.peek().order?.[0]?.field ?? "due")
   ui.life.effect(() => { const next = board.asked.value.group ?? ""; if (next !== group.peek()) group.value = next })
@@ -47,10 +47,6 @@ const Display = component({
 
   const compact = derived(() => board.asked.value.density === "compact")
   const levelsOn = derived(() => board.asked.value.levels !== false)
-  const doneOn = derived(() => board.asked.value.done === "all" || (typeof board.asked.value.done === "number" && board.asked.value.done > 0))
-  const canceledOn = derived(() => !!board.asked.value.showCanceled)
-  const archivedOn = derived(() => !!board.asked.value.showArchived)
-
   const toggleField = (id: BoardField) => {
     const current = [...board.fields.peek()], at = current.indexOf(id)
     if (at >= 0) current.splice(at, 1)
@@ -101,42 +97,51 @@ const Display = component({
     const customized = view.density !== undefined || view.group !== undefined || view.order !== undefined || view.fields !== undefined || view.levels !== undefined || view.done !== undefined || view.showCanceled !== undefined || view.showArchived !== undefined
 
     const guest = board.guest.value?.data, takes = (what: LayoutData["takes"][number]) => !guest || guest.takes.includes(what), arranged = arrange.filter(one => takes(one.id === "group" ? "group" : "order"))
-    const others = (board.guests.value ?? []).map(one => one.data).filter(one => one.level === "advanced"), rareFields = takes("fields") ? rare : [], offered = board.offered()
+    const others = (board.guests.value ?? []).map(one => one.data).filter(one => one.level === "advanced"), rareFields = takes("fields") ? rare : []
     const seldom: readonly Property[] = [
       ...rareFields.length ? [{ id: "fields", name: words.fields, draw: rareFields.map(fieldToggle) }] : [],
       ...others.length ? [{ id: "layouts", name: words.layout, draw: others.map(({ layout, name }) => h(Toggle, { key: layout, label: pair(name), on: derived(() => board.layout.value === layout), press: () => board.show(board.layout.peek() === layout ? "list" : layout) })) }] : [],
     ]
-    return [
+    if (!fields) return [
       arranged.length > 0 && h(PropertyList, { label: words.display, properties: arranged }),
       takes("levels") && h(OptionSwitch, { label: words.levels, on: levelsOn, change: next => board.set({ levels: next }) }),
-      takes("closed") && [
-        h(OptionSwitch, { label: words.done, on: doneOn, change: next => board.set({ done: next ? "all" : 0 }) }),
-        h(OptionSwitch, { label: words.canceled, on: canceledOn, change: next => board.set({ showCanceled: next }) }),
-        h(OptionSwitch, { label: words.archived, on: archivedOn, change: next => board.set({ showArchived: next }) }),
-      ],
+      !guest && h(OptionSwitch, { label: words.compact, on: compact, change: next => board.set({ density: next ? "compact" : "comfortable" }) }),
+      customized && h(Button, { label: words.reset, onPress: () => board.resetDisplay() }),
+    ]
+    return [
       takes("fields") && h(PropertyList, { label: words.fields, properties: shownFields }),
-      h(Advanced, {
+      seldom.length > 0 && h(Advanced, {
         holds: inOneSentence([
-          ...guest ? [] : [words.compact],
           ...rareFields.length ? [board.alone ? words.moreSolo : words.moreTeam] : [],
           ...others.length ? [fill(words.layouts, { names: [others.map(one => one.name.zh).join("、"), others.map(one => one.name.en).join(", ")] })] : [],
-          ...offered.map(one => one.label),
         ]),
-        changed: (rareFields.length && rareOn.length) + Number(guest?.level === "advanced") + Number(compact.value), place: "board/display/rare",
+        changed: (rareFields.length && rareOn.length) + Number(guest?.level === "advanced"), place: "board/display/rare",
         onReset: () => {
           if (guest?.level === "advanced") board.show("list")
-          if (compact.peek()) board.set({ density: undefined })
           if (rareOn.length) board.set({ fields: board.fields.peek().filter(id => !("rare" in taskKind.fields[id])) })
         },
       }, [
-        !guest && h(OptionSwitch, { key: "compact", label: words.compact, on: compact, change: next => board.set({ density: next ? "compact" : "comfortable" }) }),
-        seldom.length > 0 && h(PropertyList, { key: "seldom", label: words.advanced, properties: seldom }),
-        offered.length > 0 && h(ActionRow, { key: "offered", label: words.offered }, offered.map(({ id, icon, label, blocked, onPress }) => h(Button, { key: id, ...icon && { icon }, ...blocked && { blocked }, label, onPress }))),
+        h(PropertyList, { key: "seldom", label: words.advanced, properties: seldom }),
       ]),
-      customized && h(Button, { label: words.reset, onPress: () => board.resetDisplay() }),
     ]
   }
 })
 
-export const display = (board: Board): Opens => popover({ title: words.display, draw: () => h(Display, { board }) })
-export const wordsOfDisplay = words.display
+export function displayLines(board: Board): Line[] {
+  const guest = board.guest.value?.data, takes = (what: LayoutData["takes"][number]) => !guest || guest.takes.includes(what)
+  const show = (fields: boolean) => popover({ title: fields ? words.fields : words.display, draw: () => h(Display, { board, fields }) })
+  const lines: Line[] = []
+  if (!guest || takes("order") || takes("group") || takes("levels")) lines.push({ id: "board.arrange", label: words.display, icon: "sliders-horizontal", section: "change", order: 1, onPress: show(false) })
+  if (takes("fields") || board.guests.value?.some(one => one.data.level === "advanced")) lines.push({ id: "board.fields", label: words.fields, icon: "columns-3", section: "change", order: 2, onPress: show(true) })
+  const shown = board.shown.value
+  if (takes("closed")) lines.push({ id: "board.finished", label: words.finished, note: shown ? fill(words.progress, { done: shown.done, all: shown.all }) : undefined, icon: "circle-check", section: "change", order: 3, onPress: menu(() => {
+    const { done, showCanceled, showArchived } = board.asked.value
+    const finished = done === "all" || typeof done === "number" && done > 0
+    return [
+      { id: "board.done", label: words.done, checked: finished, onPress: () => board.set({ done: finished ? 0 : "all" }) },
+      { id: "board.canceled", label: words.canceled, checked: !!showCanceled, onPress: () => board.set({ showCanceled: !showCanceled }) },
+      { id: "board.archived", label: words.archived, checked: !!showArchived, onPress: () => board.set({ showArchived: !showArchived }) },
+    ]
+  }) })
+  return lines
+}

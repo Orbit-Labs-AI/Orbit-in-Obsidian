@@ -97,8 +97,12 @@
     }
   }
 
-  :is(.mod-sidedock, .workspace-drawer) .orbit-root {
+  .mod-sidedock .orbit-root {
     --orbit-ground: var(--background-secondary);
+  }
+
+  .workspace-drawer .orbit-root {
+    --orbit-ground: var(--mobile-sidebar-background, var(--background-secondary));
   }
 
   .orbit-layer:is([data-kind="popover"], [data-kind="menu"], [data-kind="message"]) {
