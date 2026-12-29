@@ -20,7 +20,7 @@ function start(unlock?: Promise<void>) {
   const session = new Session({
     work, signal: stop.signal, now: () => world.now, me: "ada", device: "here",
     workspace: { kind: "solo" }, has: (service: unknown) => service === net || service === secrets,
-    setting: (setting: { normal: unknown }) => setting.normal, settings() {}, hear() {}, defer() {},
+    setting: (setting: { normal: unknown }) => setting.normal, settings() {}, hear() {}, defer() {}, items: () => () => {},
     get: () => ({ revision, cleared: 0, active: {
       base: "https://api.github.com", login: "alice", id: 101, since: new Date(world.now).toISOString(), source: "auto", method: "token", temporary: false,
     } }), live: (_: unknown, __: unknown, changed: () => void) => { sync = changed; },

@@ -4,6 +4,7 @@ import { trustDevice, updateAgent } from "../../../src/contracts/identity.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 import { Seat } from "./seats.ts";
+import { deliver } from "./deliver.ts";
 
 const [language = "en", shots] = process.argv.slice(2), zh = language === "zh";
 const L = zh
@@ -42,19 +43,7 @@ const look = async (name: string) => {
   await hand.run(() => { (window as any).app.changeTheme("moonstone"); });
 };
 
-const give = async (seat: Seat) => {
-  await hand.run(async files => {
-    const { vault } = (window as any).app;
-    for (const [rel, body] of files) {
-      const path = "Orbit-Ob/" + rel, parts = path.split("/");
-      for (let at = 1; at < parts.length; at += 1) { const folder = parts.slice(0, at).join("/"); if (!(await vault.adapter.exists(folder))) await vault.createFolder(folder).catch(() => {}); }
-      const there = vault.getAbstractFileByPath(path);
-      if (!there) await vault.create(path, body).catch(() => vault.adapter.write(path, body));
-      else if ((await vault.read(there)).length < body.length) await vault.modify(there, body);
-    }
-    await (window as any).app.plugins.plugins.orbit.running.orbit.still();
-  }, [...seat.disk.data.entries()]);
-};
+const give = (seat: Seat) => deliver(hand, seat);
 const feed = async (seat: Seat) => {
   const files = await hand.run(async () => {
     const { adapter } = (window as any).app.vault, root = "Orbit-Ob", found: [string, string][] = [];
