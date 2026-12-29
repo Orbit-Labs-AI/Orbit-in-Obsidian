@@ -144,7 +144,7 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
   const resolved = new Map<string, ReturnType<OldSource["file"]>>(), privatePaths = new Set<string>();
   const checked = new Set<string>();
   const source = (kind?: OldKind, project: OldSource["project"] = () => null): OldSource => ({
-    edition, ...(personalNotes && { pair: pause }), roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path),
+    edition, device: host.device ?? null, movedAt: host.movedAt ?? null, ...(personalNotes && { pair: pause }), roster: host.roster, pause: () => pause(true), isHere: path => paths.has(path),
     private(path) {
       if (host.private(path)) return true;
       if (!checked.has(path) && /\.md$/i.test(path)) {

@@ -1,0 +1,43 @@
+@layer orbit.parts {
+  .orbit-pair {
+    container: orbit-pair / inline-size;
+  }
+
+  .orbit-pair-halves {
+    display: grid;
+    gap: 20px;
+  }
+
+  .orbit-pair-half {
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    gap: 8px;
+  }
+
+  .orbit-pair-half + .orbit-pair-half {
+    padding-block-start: 20px;
+    border-block-start: 1px solid var(--orbit-line);
+  }
+
+  .orbit-pair-head {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-pair-body {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  @container orbit-pair (inline-size >= 600px) {
+    .orbit-pair-halves {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: 32px;
+    }
+
+    .orbit-pair-half + .orbit-pair-half {
+      padding: 0;
+      border: 0;
+    }
+  }
+}

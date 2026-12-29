@@ -3,10 +3,13 @@ import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test, type TestContext } from "node:test";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
 import {
+  chooseDevice, syncDevice, syncHold, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
   followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../../src/contracts/sync.ts";
 import { offer, Refusal, updateSettings, type Operation } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { backupLine } from "../../../src/modules/sync/backup.ts";
+import { editingWords } from "../../../src/modules/sync/presence.ts";
 import { calm, item, said, type Status } from "../../../src/modules/sync/said.ts";
 import { statusItem } from "../../../src/modules/sync/status-item.ts";
 import { steps, waysOut } from "../../../src/modules/sync/ways-out.ts";
@@ -43,14 +46,18 @@ class Road implements Transport {
   place(path: string) { return this.files.has(path) ? { at: "held-back" as const, why: this.files.get(path)! } : null; }
   use() {}
   nudge() {}
-  async now() {}
+  suspended = false;
+  rounds = 0;
+  suspend(on: boolean) { this.suspended = on; }
+  async drained() {}
+  async now() { this.rounds++; }
 }
 
-async function open(t: TestContext, { phone = false, carrier = null as Surroundings["carrier"], language = (): "en" | "zh" => "en" } = {}) {
+async function open(t: TestContext, { phone = false, team = false, language = (): "en" | "zh" => "en", carrier = null as Surroundings["carrier"], old = undefined as SyncDevice | undefined } = {}) {
   const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["sync", "guard", "docmodel"].includes(of.id)), "me");
   device.setup = () => ({
-    person: "me", language, workspace: { kind: "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer" },
-    services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), app: "1.16", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)]],
+    person: "me", language, workspace: { kind: team ? "team" : "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer" },
+    services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), app: "1.16", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)], ...old ? [offer(syncDevice, old)] : []],
   });
   const orbit = await device.open();
   t.after(() => device.close());
@@ -176,6 +183,29 @@ test("a burst of changes is told once, and nobody listens after the module has e
   strictEqual(road.watched, 0);
 });
 
+test("the backup section distinguishes a computer's partial receipt from a completed local backup", { tags: ["sync.panel", "git.live-backup"] }, () => {
+  strictEqual(backupLine({ local: null, receipt: null }), null);
+  const at = "2026-12-29T10:04:00.000Z";
+  ok(backupLine({ local: null, receipt: { at, partial: true } })?.[1].includes("partial"));
+  const local = { phase: "settled" as const, cause: null, says: null, waiting: 0, held: 0, branch: "private/history", separate: true, last: { at, commit: "a".repeat(40) } };
+  strictEqual(backupLine({ local, receipt: null })?.[1], "Last backup to private/history: " + at + ".");
+});
+
+test("a shared workspace never counts personal Sync or an unconfigured computer as a team carrier", { tags: ["sync.method-choice", "sync.settled-check"] }, async t => {
+  for (const phone of [true, false]) {
+    const { call, road } = await open(t, { phone, team: true, carrier: "obsidian-sync" });
+    const status = await call(syncStatus, {});
+    deepStrictEqual(status.by, []);
+    ok(status.teamGit?.en.includes("Git") && status.teamGit.zh.includes("Git"));
+    strictEqual((await call(syncSettle, {})).settled, false);
+    strictEqual(road.rounds, 0);
+  }
+  const { call, world, orbit } = await open(t, { team: true });
+  strictEqual((await call(syncSettle, {})).settled, true);
+  await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": false }, for: "device" }));
+  strictEqual((await call(syncSettle, {})).settled, false);
+});
+
 test("a phone, which has no Git, still says what keeps it in step", { tags: ["sync.status-op"] }, async t => {
   const alone = await open(t, { phone: true }), native = await open(t, { phone: true, carrier: "obsidian-sync" });
   deepStrictEqual((await alone.call(syncStatus, {})).by, []);
@@ -188,4 +218,85 @@ test("held files are never labelled Synced after a completed round", { tags: ["s
   strictEqual(said(status).mark, "waiting");
   deepStrictEqual(item(status), { words: ["2 个文件未同步", "2 files held back"], tone: "quiet" }, "it says so, and calls nobody who has nothing to decide");
   strictEqual(said(now({ waiting: 1 })).mark, "waiting");
+});
+
+test("sync.holds: ending one batch cannot release another, and a crash leaves its name until explicit release", { tags: ["sync.holds"] }, async t => {
+  const { world, device, call, road } = await open(t);
+  const first = await call(syncHold, { operation: "a", for: { zh: "归档", en: "Archive" } });
+  const next = await call(syncHold, { operation: "b", for: { zh: "清理", en: "Cleanup" } });
+  await call(syncRelease, first);
+  await call(syncResume, {});
+  strictEqual(road.suspended, true);
+  strictEqual((await call(syncStatus, {})).holds?.[0]?.token, "");
+  device.cut("killed");
+  const after = await device.open();
+  const { out } = await world.finish(after.me.call(syncStatus, {}));
+  deepStrictEqual(out.holds, [{ ...next, for: { zh: "清理", en: "Cleanup" }, operation: "b", interrupted: true }]);
+  await world.finish(after.me.call(syncRelease, next));
+  await world.finish(after.still());
+  strictEqual(road.suspended, false);
+});
+
+test("settle refuses a pending or blocked round and unavailable native sync, and permits a vault with no carrier", { tags: ["sync.settled-check"] }, async t => {
+  const { call, road } = await open(t);
+  road.state = { ...settled, waiting: 2 };
+  strictEqual((await call(syncSettle, {})).settled, false);
+  strictEqual(road.rounds, 1);
+  road.state = settled;
+  road.files.set("A.md", "emptied");
+  strictEqual((await call(syncSettle, {})).settled, false);
+  road.files.clear();
+  strictEqual((await call(syncSettle, {})).settled, true);
+  const phone = await open(t, { phone: true, carrier: "obsidian-sync" });
+  strictEqual((await phone.call(syncSettle, {})).settled, false);
+  const local = await open(t, { phone: true });
+  strictEqual((await local.call(syncSettle, {})).settled, true);
+});
+
+test("an indefinite pause warns after a day; a timed pause lifts on its alarm without releasing another hold", { tags: ["sync.long-pause-reminder", "sync.control-commands"] }, async t => {
+  const { world, orbit, call, road } = await open(t);
+  const paused = orbit.me.call(syncPause, {});
+  await world.run(world.now + 200);
+  await paused;
+  const early = orbit.me.call(syncStatus, {});
+  await world.run(world.now + 200);
+  strictEqual((await early).out.paused?.long, false);
+  await world.run(world.now + 86_400_000);
+  const later = await call(syncStatus, {});
+  strictEqual(later.paused?.long, true);
+  strictEqual(item(later).tone, "attention");
+  const hold = await call(syncHold, { operation: "m", for: { zh: "迁移", en: "Move" } });
+  await call(syncPause, { minutes: 1 });
+  strictEqual((await call(syncStatus, {})).paused, undefined);
+  strictEqual(road.suspended, true);
+  await call(syncRelease, hold);
+  strictEqual(road.suspended, false);
+});
+
+test("unreadable device settings stay off, and only the saved version of those bytes can be acknowledged", { tags: ["sync.damaged-device-choice"] }, async t => {
+  const kept: string[] = [];
+  let version = "broken";
+  const { call } = await open(t, { old: {
+    async inspect() { return version; },
+    async preserve(seen) { if (seen !== version) throw new Error("changed"); kept.push(seen); },
+  } });
+  const status = await call(syncStatus, {});
+  deepStrictEqual(status.by, []);
+  strictEqual(status.damaged, true);
+  version = "new";
+  await rejects(call(chooseDevice, { enabled: true }));
+  deepStrictEqual((await call(syncStatus, {})).by, []);
+  version = "broken";
+  await call(chooseDevice, { enabled: true });
+  deepStrictEqual(kept, ["broken"]);
+  deepStrictEqual((await call(syncStatus, {})).by, ["git"]);
+});
+
+test("editing names a section and distinguishes another device from a colleague", { tags: ["sync.presence-editing"] }, () => {
+  const colleague = { name: { zh: "林", en: "Lin" }, otherDevice: false, agent: false, at: settled.since!, section: "Methods" };
+  const mine = { ...colleague, otherDevice: true };
+  strictEqual(editingWords([colleague])?.[1], "Lin is editing “Methods”");
+  strictEqual(editingWords([mine])?.[1], "You are editing “Methods” on another device");
+  strictEqual(editingWords([colleague, mine])?.[0], "2 人正在编辑");
+  strictEqual(editingWords([]), null);
 });

@@ -52,6 +52,7 @@ export type { Line, Section } from "./parts/menu/lines.ts";
 export { list, type ListProps } from "./parts/list/list.ts";
 export { Metric } from "./parts/metric/metric.ts";
 export { find, Page, type Find, type Tool } from "./parts/page/page.ts";
+export { Pair, type Half } from "./parts/pair/pair.ts";
 export { Path, type Step } from "./parts/path/path.ts";
 export { PersonMark } from "./parts/person-mark/person-mark.ts";
 export type { MatchEntry, MatchHit, MatchIndex } from "../shared/match/index.ts";

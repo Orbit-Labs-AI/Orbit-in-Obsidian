@@ -13,8 +13,8 @@ export function comparisons(context: Context, changed: () => void, guard: () => 
   const { ledger, operations } = records(context, files);
   const decisions = choices(context, ledger, files), dialog = card(context);
   if (files) context.defer(files.connect(join(context, ledger, files), changed, guard));
-  context.live(conflicts, {}, changed);
-  context.live(conflictReceipts, {}, changed);
+  context.defer(context.live(conflicts, {}, changed));
+  context.defer(context.live(conflictReceipts, {}, changed));
   return {
     ledger,
     operations: { ...operations, ...decisions.operations, ...dialog.operations },

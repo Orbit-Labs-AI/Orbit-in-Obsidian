@@ -1,11 +1,12 @@
 import { showConflicts } from "../../contracts/conflict.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
-import { followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncStatus, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
+import { chooseDevice, followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncPause, syncRelease, syncResume, syncStatus, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
 import { Refusal, updateSettings, type Draw, type Of } from "../../kernel/index.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, counted, Disclosure, EmptyState, FailedState, fill, h, list, LoadingState, mount, Page, pair, sentence, state, StateMark, toast, type Child, type From, type Words,
 } from "../../ui/index.ts";
+import { backupSection } from "./backup.ts";
 import { follow } from "./follow.ts";
 import { calm, said, stillHere, together, troubled, turns, type Said, type Status } from "./said.ts";
 import { steps, type Step } from "./ways-out.ts";
@@ -31,6 +32,7 @@ export const page: Draw = (screen, stay) => {
     surface.title(title);
     const now = state<Status | null>(null), held = state<Held | null>(null), waiting = state<readonly Waiting[]>([]), offset = state(0);
     const failure = state<Words | null>(null), told = state<Words | null>(null), busy = (error: unknown) => { failure.value = why(error); };
+    const backup = backupSection(stay, busy);
     const nothing = () => { held.value = null; };
     follow(stay, syncStatus, () => ({}), next => { now.value = calm(now.peek(), next); }, busy);
     const again = follow(stay, syncHeld, () => ({ offset: offset.peek() }), next => { held.value = next; }, nothing);
@@ -46,6 +48,7 @@ export const page: Draw = (screen, stay) => {
       again: () => stay.call(syncNow, {}), on: () => git(true), off: () => git(false),
       follow: async () => { await git(false); await git(true); },
     };
+    const recover = (enabled: boolean) => attempt(() => stay.call(chooseDevice, { enabled }));
     const button = (step: Step) => ({ label: steps[step], onPress: attempt(take[step]) });
     const choose = ({ path, version }: HeldBack, action: HeldAction) => attempt(async () => {
       const { out: { accepted } } = await stay.call(syncChoose, { path, version, action });
@@ -98,7 +101,7 @@ export const page: Draw = (screen, stay) => {
 
     const rowsOf = (label: Words, place: string, rows: Rows): Child => list({
       label, place: "sync.held." + place, rows, id: ({ path }) => path, name: ({ path }) => path, more: ({ says }) => pair(says), empty: null,
-      facts: rows.some(({ actions }) => actions.length) ? [{ id: "choose", name: ["选择", "Choose"], width: 330, draw: row => row.actions.length ? h(ActionRow, { label: asWritten(row.path) },
+      facts: rows.some(({ actions }) => actions.length) ? [{ id: "choose", name: ["选择", "Choose"], width: 380, draw: row => row.actions.length ? h(ActionRow, { label: asWritten(row.path) },
         row.actions.map(action => h(Button, { key: action, label: pair(heldActions[action]), onPress: choose(row, action) }))) : null }] : [],
     });
     const pages = (total: number, shown: number) => (offset.value > 0 || offset.value + shown < total) && h(ActionRow, { label: ["翻页", "Pages"] },
@@ -136,6 +139,7 @@ export const page: Draw = (screen, stay) => {
     return () => {
       const status = now.value, computer = surface.may(syncNow as never, {}).yes, through = status?.by.includes("git");
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
+      const summary = backup();
       const out = through ? troubled(status) : null, own = through && !out ? status.ownCommits : null, settled = through && !out && !waiting.value.length && own?.kept !== false;
       const sync = through && !out?.step, configure = { label: settings, onPress: openSetting, icon: "settings" };
       return h(Page, {
@@ -147,17 +151,37 @@ export const page: Draw = (screen, stay) => {
             label: fill(["核对 {n} 处冲突", status.conflicts === 1 ? "Review {n} conflict" : "Review {n} conflicts"], { n: status.conflicts }),
             onPress: attempt(() => stay.call(showConflicts, {})),
           },
-          more: [
-            ...sync ? [{ id: "sync.now", label: ["立即同步", "Sync now"] as Words, icon: "refresh-cw", onPress: button("again").onPress }] : [],
+          tools: [
+            ...sync && !status.holds && !status.paused ? [{ id: "sync.now", label: ["立即同步", "Sync now"] as Words, icon: "refresh-cw", onPress: button("again").onPress }] : [],
+            ...status.paused ? [{ id: "sync.resume", label: ["继续同步", "Resume sync"] as Words, icon: "play", onPress: attempt(() => stay.call(syncResume, {})) }] : [],
             ...status.by.length ? [{ id: "sync.settings", ...configure }] : [],
           ],
-        } : sync ? {
+        } : status.paused ? {
+          act: { label: ["继续同步", "Resume sync"], icon: "play", onPress: attempt(() => stay.call(syncResume, {})) },
+          tools: [{ id: "sync.settings", ...configure }],
+        } : sync && !status.holds ? {
           act: { label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress },
-          more: [{ id: "sync.settings", ...configure }],
+          tools: [
+            { id: "sync.pause-hour", label: ["暂停一小时", "Pause for an hour"], icon: "clock", onPress: attempt(() => stay.call(syncPause, { minutes: 60 })) },
+            { id: "sync.pause", label: ["暂停", "Pause"], icon: "pause", onPress: attempt(() => stay.call(syncPause, {})) },
+            { id: "sync.settings", ...configure },
+          ],
         } : status.by.length ? { act: configure } : {},
       },
       failure.value && h(AlertBar, { tone: "crit", text: failure.value }), told.value && h(AlertBar, { tone: "warn", text: told.value }),
-      !status.by.length && none(computer),
+      status.damaged && h(AlertBar, { tone: "warn", text: ["无法读取本机同步设置，Git 同步已关闭。原文件不会被替换。", "Git sync is off because this device’s settings could not be read. The original file will not be replaced."] }),
+      status.damaged && h(ActionRow, { label: ["本机同步方式", "Sync on this device"] },
+        h(Button, { label: ["保持关闭", "Keep sync off"], onPress: recover(false) }),
+        h(Button, { label: ["用 Git 同步此仓库", "Sync this vault with Git"], onPress: recover(true) })),
+      status.paused?.long && h(AlertBar, { tone: "warn", text: ["同步已暂停超过一天。继续同步后，其他设备才能收到这里的修改。", "Sync has been paused for more than a day. Resume to share your changes with other devices."] }),
+      status.holds?.map(row => h(ActionRow, { key: row.operation, label: pair(row.for) },
+        h(StateMark, { state: "waiting", label: fill(row.interrupted ? ["{name}未完成", "{name} was interrupted"] : ["正在{name}", "{name} in progress"], { name: pair(row.for) }) }),
+        row.interrupted && h(Button, { label: ["继续同步现有修改", "Resume with the changes so far"], onPress: attempt(() => stay.call(syncRelease, { token: row.token })) }))),
+      status.teamGit && !status.damaged && h(EmptyState, {
+        kind: "off", icon: "git-branch", reason: ["需要 Git 同步", "Git sync required"], detail: pair(status.teamGit),
+        ...(computer && { primary: { label: settings, onPress: openSetting } }),
+      }),
+      !summary && !status.by.length && !status.damaged && !status.teamGit && none(computer),
       out && stopped(status, out),
       settled && [
         stands(said(status)),
@@ -165,7 +189,8 @@ export const page: Draw = (screen, stay) => {
       ],
       through && waiting.value.map(question),
       own && branch(status),
-      through && held.value && held.value.total > 0 && apart(held.value));
+      through && held.value && held.value.total > 0 && apart(held.value),
+      summary);
     };
   });
 };

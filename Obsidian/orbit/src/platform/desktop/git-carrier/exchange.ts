@@ -34,6 +34,7 @@ interface Parts {
   readonly team: DesktopGuard;
   readonly signing: Pick<Settings, "signs" | "sshKey">;
   readonly guard: Guard;
+  ignoresChanged(): void;
   readonly receive: ((paths: readonly string[]) => Promise<void>) | undefined;
   readonly port: CarrierPort;
   readonly now: () => number;
@@ -117,7 +118,7 @@ export class Exchange {
   invalidateRules() {
     this.#coverage.clear();
     this.#refresh = true;
-    this.#is.guard.ignoresChanged(this.ignored);
+    this.#is.ignoresChanged();
   }
 
   #authorized() {

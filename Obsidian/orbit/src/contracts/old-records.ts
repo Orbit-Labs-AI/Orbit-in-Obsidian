@@ -34,6 +34,8 @@ export interface OldSource {
   pause(): Promise<void>;
 }
 export interface RecordHost extends Pick<OldSource, "person" | "private" | "pause" | "roster"> {
+  readonly device?: OldDevice | null;
+  readonly movedAt?: string | null;
   readonly workspace: "solo" | "team";
   readonly maintainer: boolean;
   settled(): Promise<boolean>;

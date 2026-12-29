@@ -1,3 +1,4 @@
+import { oldKinds, oldWriter } from "./old-records.ts";
 import { itemKind, items } from "./detail.ts";
 import { documentModule } from "./document.ts";
 import {
@@ -116,12 +117,13 @@ export const toBuild = {
   others: { alarms: true, collections: [news, pulls, requests], operations: { checkRequests, getHead }, settings: [tellNews, watchByItself] },
   connection: { operations: { clearCopies, getAccount }, settings: [hostAddress, signInWith], signals: [copiesCleared] },
 } as const;
+export const oldPublicationWriter = oldWriter(publications, "forge.published-list");
 export const forgeModule = contract({
   id: "forge", name: { zh: "GitHub", en: "GitHub" },
   what: { zh: "查看项目的议题和拉取请求，把它们和任务关联起来，并把笔记发布到 GitHub。", en: "Read project issues and pull requests, link them to tasks, and publish notes to GitHub." },
   needs: [projectModule, taskModule, documentModule], reads: [projects, tasks], collections: [attempts, connection, publications], signals: [changed],
   operations: {
-    rotate, checkNote, copyLink, createComment, createIssue, getPull, getRepository, keepAttempt, keepCopies,
+    rotate, checkNote, copyLink, createComment, createIssue, getPull, getRepository, importTeamPublications: oldPublicationWriter.team, importSoloPublications: oldPublicationWriter.solo, keepAttempt, keepCopies,
     linkItem, listPublished, mergePull, openGitHub, openPublish, publishNote, react, readGitHub, recordPublication,
     resolveThread, reviewPull, settleAttempt, updateItem,
   }, points: [gitHubEntry],
@@ -130,6 +132,7 @@ export const forgeModule = contract({
     github,
     give(items, { id: "forge.item", feature: "forge.item", data: details }),
     way("link", openGitHub, { id: "forge.link" }),
+    give(oldKinds, { id: "forge.old", feature: "forge.published-list", data: { feature: "forge.published-list" } }),
     command(openGitHub, { icon: "github", replaces: ["team/orbit-projects/command/open", "personal/orbit-projects/command/open-projects"] }),
     way("menu", openGitHub, { id: "forge.project", at: "project", icon: "github" }),
     way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload" }),
