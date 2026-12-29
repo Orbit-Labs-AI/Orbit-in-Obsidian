@@ -1,7 +1,7 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert";
 import { describe, test } from "node:test";
 import {
-  contract, give, implement, list, named, offer, one, operation, Refusal, shape, text, view, writes,
+  contract, give, implement, list, maybe, named, offer, one, operation, Refusal, shape, text, view, writes,
   type Module, type Revision, type Screen, type Setup, type Stamp, type Stay, type When,
 } from "../../../src/kernel/index.ts";
 import { pathPrivacy, privateFolder } from "../../../src/contracts/guard.ts";
@@ -109,13 +109,14 @@ const seedRosterOp = operation({
   name: { en: "Seed roster", zh: "写入测试维护者名单" },
   what: { en: "Test helper to seed maintainerRoster.", zh: "用于测试写入维护者名单。" },
   input: shape({
+    administrator: maybe(text(120)),
     members: list(text(120), 100),
     written: list(text(120), 100),
     logins: named(text(120), 100, text(80)),
     source: one("store", "git", "old"),
   }),
   output: shape({ ok: text(10) }),
-  writes: [writes(maintainerRoster, { create: true, fields: ["members", "written", "logins", "source"] })],
+  writes: [writes(maintainerRoster, { create: true, fields: ["members", "administrator", "written", "logins", "source"] })],
   says: (_, lang) => lang === "zh" ? "写入测试名单" : "Seed test roster",
 });
 
@@ -504,7 +505,7 @@ describe("guard-team G1: authority, recordRule and #8496 asks defaults", () => {
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"], written: [] } }, maintActor).yes, false);
     strictEqual(checkMaintainerRecord({ is: "change", key: TEAM_ROSTER_KEY, field: "members", old: ["alice"], new: ["dave"], before: existing }, maintActor).yes, true);
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: [] } }, maintActor).yes, false);
-    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"] } }, maintActor).yes, true);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"] } }, maintActor, "alice").yes, true);
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["me"] } }, soloActor).yes, true);
   });
 
@@ -653,7 +654,44 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     await mac.close();
   });
 
-  test("mutual concurrent self/peer removal keeps both maintainers on all devices including a cold restart, flagging diverged until settled", { tags: ["guard.hand-over-maintainers", "guard.maintainer-chain"] }, async () => {
+  test("one verified administrator appoints several maintainers; a peer cannot take over, even through the record rule", { tags: ["guard.hand-over-maintainers"] }, async () => {
+    const world = new World(206), hub = new Hub(world);
+    const alice = makeGuardTestModule(), bob = makeGuardTestModule();
+    const first = new WorkspaceDevice(world, [fakeIdentityModule().module, alice.module], "alice", "team");
+    const second = new WorkspaceDevice(world, [fakeIdentityModule().module, bob.module], "bob", "team");
+    const a = await first.open(), b = await second.open();
+    const stop = new AbortController();
+    attachRole(a, stop.signal);
+    attachRole(b, stop.signal);
+    try {
+      await world.finish(a.part("guard").start());
+      await world.finish(a.me.call(seedRosterOp, { members: ["alice"], written: ["alice"], logins: {}, source: "old" }));
+      await world.finish(a.still());
+      await world.finish(a.me.call(handOverMaintainers, { add: ["bob", "carol"] }, { press: a.press() }));
+      await world.finish(hub.meet(first, "sync"));
+      await world.finish(hub.meet(second, "sync"));
+      await world.finish(b.part("guard").start());
+      await world.finish(b.still());
+      deepStrictEqual(bob.getApi()!.people(), ["alice", "bob", "carol"]);
+      await rejects(world.finish(b.me.call(handOverMaintainers, { remove: ["alice"] }, { press: b.press() })), reason("denied"));
+      strictEqual(bob.getApi()!.administrator(), "alice");
+      const before = b.store.table(maintainerRoster).get(TEAM_ROSTER_KEY)!;
+      const change = { is: "change", key: TEAM_ROSTER_KEY, before, field: "administrator", old: "alice", new: "bob" } as const;
+      strictEqual(checkMaintainerRecord(change, { person: "bob", maintains: true, solo: false }).yes, false);
+      strictEqual(checkMaintainerRecord(change, { person: "alice", maintains: true, solo: false, agent: {} }).yes, false);
+      strictEqual(resolveRoster({ ...before, administrator: undefined }).administrator, null);
+      await world.finish(a.me.call(handOverMaintainers, { successor: "carol" }, { press: a.press() }));
+      await world.finish(a.still());
+      strictEqual(alice.getApi()!.administrator(), "carol");
+      await rejects(world.finish(a.me.call(handOverMaintainers, { remove: ["bob"] }, { press: a.press() })), reason("denied"));
+    } finally {
+      stop.abort();
+      await first.close();
+      await second.close();
+    }
+  });
+
+  test("legacy concurrent removals retain both maintainers on cold restart until the administrator confirms", { tags: ["guard.hand-over-maintainers", "guard.maintainer-chain"] }, async () => {
     const world = new World(203);
     const hub = new Hub(world);
     const makeDev = (person: string) => {
@@ -672,9 +710,8 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     await world.finish(oc.part("identity").start());
     await world.finish(oc.part("guard").start());
 
-    // Initial verified roster: ["alice", "carol"]
     await world.finish(oa.me.call(seedRosterOp, {
-      members: ["alice", "carol"],
+      administrator: "alice", members: ["alice", "carol"],
       written: ["alice", "carol"],
       logins: {},
       source: "store",
@@ -686,9 +723,8 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     strictEqual(alice.guard.getApi()!.maintains("alice"), true);
     strictEqual(carol.guard.getApi()!.maintains("carol"), true);
 
-    // Offline mutual removal: Alice removes Carol, Carol removes Alice
-    await world.finish(oa.me.call(handOverMaintainers, { remove: ["carol"] }, { press: oa.press() }));
-    await world.finish(oc.me.call(handOverMaintainers, { remove: ["alice"] }, { press: oc.press() }));
+    await world.finish(oa.me.call(seedRosterOp, { members: ["alice"], written: ["alice"], logins: {}, source: "old" }));
+    await world.finish(oc.me.call(seedRosterOp, { members: ["carol"], written: ["carol"], logins: {}, source: "old" }));
 
     // Sync both through hub
     await world.finish(hub.meet(alice.dev, "sync"));
@@ -758,16 +794,16 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     await world.finish(oc.part("guard").start());
 
     await world.finish(oa.me.call(seedRosterOp, {
-      members: ["alice", "carol"], written: ["alice", "carol"], logins: {}, source: "store",
+      administrator: "alice", members: ["alice", "carol"], written: ["alice", "carol"], logins: {}, source: "store",
     }));
     await world.finish(hub.meet(alice.dev, "sync"));
     await world.finish(hub.meet(carol.dev, "sync"));
     await world.finish(oa.still());
     await world.finish(oc.still());
 
-    // Offline: Alice removes Carol; Carol concurrently adds Erin
+    const legacy = ["alice", "carol", "erin"];
     await world.finish(oa.me.call(handOverMaintainers, { remove: ["carol"] }, { press: oa.press() }));
-    await world.finish(oc.me.call(handOverMaintainers, { add: ["erin"] }, { press: oc.press() }));
+    await world.finish(oc.me.call(seedRosterOp, { members: legacy, written: legacy, logins: {}, source: "old" }));
     await world.finish(hub.meet(alice.dev, "sync"));
     await world.finish(hub.meet(carol.dev, "sync"));
     await world.finish(hub.meet(alice.dev, "sync"));
@@ -850,7 +886,7 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     await world.finish(oa.still());
 
     await world.finish(oa.me.call(seedRosterOp, {
-      members: ["alice", "bob"], written: ["alice", "bob"], logins: {}, source: "store",
+      administrator: "alice", members: ["alice", "bob"], written: ["alice", "bob"], logins: {}, source: "store",
     }));
     await world.finish(oa.still());
 
