@@ -6,8 +6,8 @@ import {
 } from "../../../contracts/memory.ts";
 import { digest, filesChanged, Refusal, type Context, type Draw, type Of, type Stay } from "../../../kernel/index.ts";
 import {
-  AlertBar, asWritten, Button, EmptyState, fill, FilterChip, FootLine, formatMonthTitle, h, list, LoadingState, mount,
-  openDialog, Page, pair, Picker, screens, sentence, state, TextField, together, type From, type Line, type Words,
+  AlertBar, asWritten, Button, derived, EmptyState, fill, FilterChip, FootLine, formatMonthTitle, h, list, LoadingState, mount,
+  openDialog, Page, pair, Picker, screens, state, StateMark, TextField, together, type From, type Line, type Words,
 } from "../../../ui/index.ts";
 import type { Actions } from "./actions.ts";
 import { recentlyRemembered, sumUp, timeline } from "./presentation.ts";
@@ -43,6 +43,14 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
     const seenKey = `memory.seen:${digest(stay.me)}`, last = ui.host.keep.read(seenKey);
     const watermark = state(typeof last === "string" ? last : "");
     const recent = surface.watch(show => stay.live(entries, { where: row => recentlyRemembered(row, stay.me) }, rows => show(rows.map(row => row.$.made.at ?? ""))), [] as readonly string[]);
+    const unseen = derived(() => recent.value.filter(at => at > watermark.value));
+    life.effect(() => {
+      if (!agents.value) return;
+      const newer = unseen.peek();
+      if (!newer.length) return;
+      const newest = newer.reduce((a, b) => a > b ? a : b);
+      if (ui.host.keep.write(seenKey, newest)) watermark.value = newest;
+    });
     const turn = (work: () => void) => together(() => { pages.value = []; chosen.value = new Set(); work(); });
     const clear = () => turn(() => {
       about.value = ""; view.value = "current"; search.value = ""; ended.value = false; look.value = false; agents.value = false; scope.value = undefined;
@@ -138,7 +146,7 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
       const selectedRows = selected(), subject = about.value;
       const items: Line[] = [
         { id: "memory.subject", label: aboutLabel, icon: "filter", onPress: subjectsMenu },
-        { id: "memory.agents", label: agentLabel, checked: agents.value, onPress: () => { agents.value = !agents.value; } },
+        { id: "memory.agents", label: agentLabel, count: unseen.value.length, checked: agents.value, onPress: () => { agents.value = !agents.value; } },
         { id: "memory.ahead", label: ["尚未开始", "Coming up"], checked: view.value === "future", onPress: () => { clear(); view.value = "future"; } },
       ];
       if (team) for (const id of ["mine", "shared"] as const) items.push({
@@ -153,6 +161,9 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
       items.push({ id: "memory.clear", label: clearLabel, onPress: clear });
       return items;
     };
+    const privacy = (row: EntryShown) => team && !row.shared && h(StateMark, {
+      state: "locked", words: "hidden", label: ["仅自己：只保存在这台设备，不同步给团队", "Only me: stored on this device, not synced to the team"],
+    });
     const body = (result: Results) => {
       const narrowed = !!(about.value || scope.value || search.value.trim() || agents.value || look.value || ended.value || pages.value.length);
       const empty = narrowed ? h(EmptyState, { kind: "filtered", reason: ["没有符合条件的记忆。", "No matching memories."], primary: { label: clearLabel, onPress: clear } })
@@ -163,7 +174,7 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
         return list<LineOfTime>({
           place: "memory.time", label: viewLabel, rows: dates, empty, group: one => one.month,
           groups: months.map(id => ({ id, name: [formatMonthTitle(`${id}-01`, "zh"), formatMonthTitle(`${id}-01`, "en")] })),
-          id: one => `${one.row.entry}/${one.ended ? "end" : "start"}`, name: one => one.row.text,
+          id: one => `${one.row.entry}/${one.ended ? "end" : "start"}`, name: one => one.row.text, sign: one => privacy(one.row),
           facts: [
             { id: "about", name: aboutLabel, width: 144, draw: one => who(one.row) },
             { id: "day", name: ["日期", "Day"], width: 160, end: true, draw: one => fill(one.ended ? ["结束于 {day}", "Ended {day}"] : ["开始于 {day}", "Began {day}"], { day: one.day }) },
@@ -172,7 +183,7 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
         });
       }
       return list<EntryShown>({
-        place: "memory.list", label: viewLabel, rows: result.entries, empty, chosen, id: one => one.entry, name: one => one.text,
+        place: "memory.list", label: viewLabel, rows: result.entries, empty, chosen, id: one => one.entry, name: one => one.text, sign: privacy,
         title: one => one.look ? fill(["{text}（待核对）", "{text} (needs a look)"], { text: one.text }) : one.text,
         facts: [
           { id: "about", name: aboutLabel, width: 152, draw: who },
@@ -183,12 +194,7 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
     };
     return () => {
       const result = answer(), count = subjects.value.value, selectedRows = selected();
-      const newer = recent.value.filter(at => at > watermark.value), problem = found.error.value || subjects.error.value;
-      const mark = () => {
-        const newest = newer.reduce((a, b) => a > b ? a : b, watermark.value);
-        if (ui.host.keep.write(seenKey, newest)) watermark.value = newest;
-        agents.value = true;
-      };
+      const newer = unseen.value, problem = found.error.value || subjects.error.value;
       const cause: Words | null = error.value ?? (problem instanceof Refusal ? pair(problem.says) : problem ? ["读取记忆失败。", "Could not read memories."] : null);
       return h(Page, {
         title: name, find: { label: ["搜索记忆", "Search memories"], value: search },
@@ -198,8 +204,10 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
         counts: [
           !!about.value && h(FilterChip, { label: asWritten(selectedName()), onRemove: () => choose("") }),
           scope.value && h(FilterChip, { label: scope.value === "mine" ? ["仅自己", "Only mine"] : ["已共享", "Shared"], onRemove: () => { scope.value = undefined; } }),
-          agents.value && h(FilterChip, { label: agentLabel, onRemove: () => { agents.value = false; } }),
-          !!newer.length && !agents.value && h(Button, { label: fill(["Agent 新记了 {n} 条", "{n} new from agents"], { n: newer.length }), onPress: mark }),
+          (agents.value || !!newer.length) && h(FilterChip, {
+            label: agents.value ? agentLabel : ["Agent 新记", "New from agents"], on: agents,
+            ...!agents.value && { count: newer.length },
+          }),
           h(FilterChip, { label: ["待核对", "Needs a look"], count: count?.look ?? 0, on: look }),
           h(FilterChip, { label: ["已结束", "Ended"], count: count?.ended ?? 0, on: ended }),
         ],
@@ -213,7 +221,6 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
         foot: h(FootLine, {}, [
           pages.value.length > 0 && h(Button, { label: ["上一页", "Previous"], onPress: () => { pages.value = pages.value.slice(0, -1); chosen.value = new Set(); } }),
           !!result?.more && h(Button, { label: ["下一页", "Next"], onPress: () => { pages.value = [...pages.value, result.more!]; chosen.value = new Set(); } }),
-          team && sentence(["私密记忆仅保留在此设备上。", "Private memories stay on this device."], {}, "side"),
         ]),
       }, result ? body(result) : !cause && h(LoadingState, { shape: "rows", count: 8 }));
     };

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checkForget } from "../../../src/contracts/memory.ts";
+import { reviewForget } from "../../../src/modules/memory/page/actions.ts";
 import { batches, fromSelection, inItem, recentlyRemembered, sumUp, timeline } from "../../../src/modules/memory/page/presentation.ts";
 import { desk } from "./fixture.ts";
 
@@ -50,4 +51,42 @@ test("Forget keeps the exact revisions and separates the private summaries from 
   const groups = batches(out.goes.map(one => ({ ...one, shared: one.entry === a })));
   assert.deepEqual(groups.map(group => group.entries), [[b], [a]]);
   assert.deepEqual(groups.map(group => group.expect), [here.revision(b), here.revision(a)]);
+});
+
+test("Private forget previews dependent summaries first, rejects a stale approval and prompts for hidden details", async t => {
+  const here = await desk();
+  t.after(() => here.close());
+  const original = await here.write("Invoice");
+  const summary = await here.write({ text: "Total", sources: [{ at: original, title: "Invoice" }] });
+  const review = (entry: typeof original) => here.world.finish(reviewForget(here.me, [{ entry, revision: here.row(entry)!.$.revision }], () => {}));
+  const dialog = await review(original);
+  assert.ok(dialog);
+  assert.deepEqual(dialog.items, ["Total", "Invoice"]);
+  assert.ok(here.row(original) && here.row(summary));
+  await here.correct(summary, { text: "Revised total" });
+  await assert.rejects(here.world.finish(dialog.act.onPress()), { code: "changed" });
+  assert.ok(here.row(original) && here.row(summary));
+  const next = await review(original);
+  assert.ok(next);
+  await here.world.finish(next.act.onPress());
+  assert.ok(!here.row(original) && !here.row(summary));
+  const detailed = await here.write({ text: "Terms", details: "Do not erase without reviewing." });
+  assert.ok(await review(detailed));
+  assert.ok(here.row(detailed));
+});
+
+test("An explicitly chosen private sentence without dependencies still has one-press Undo and no Git warning", async t => {
+  const here = await desk();
+  t.after(() => here.close());
+  const entry = await here.write("Single entry");
+  const undo: string[] = [];
+  const result = await here.world.finish(reviewForget(here.me, [{ entry, revision: here.row(entry)!.$.revision }], (_text, act, detail) => {
+    assert.equal(detail, undefined);
+    if (act) undo.push(act);
+  }));
+  assert.equal(result, undefined);
+  assert.ok(!here.row(entry));
+  assert.equal(undo.length, 1);
+  await here.undo(undo[0]!);
+  assert.equal(here.row(entry)?.text, "Single entry");
 });

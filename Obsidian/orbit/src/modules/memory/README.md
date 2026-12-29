@@ -45,7 +45,7 @@ The [Memory page](page/index.ts) shows current entries and a timeline of beginni
 
 [Remember this](ways/remember.ts) previews selected note text, a comment, a task or an answer before saving privately. Selections over 300 characters go into the details; quotes keep at most 400 characters. **Sum up** prepares a question about the selected entries or the current page in AlphainO. You review it before sending. The [answer line](ways/beside.ts) offers Undo and Change for private entries from that run. Tasks show entries sourced from them; projects show entries about them.
 
-[Sharing](page/actions.ts) previews the text and eligible sources. It never publishes earlier conversations. Forgetting keeps the reviewed revisions and runs separately for private and shared entries, with separate Undo actions.
+[Sharing](page/actions.ts) previews the text and eligible sources. It counts withheld sources without showing their quotes and never publishes earlier conversations. Forgetting a private sentence takes one press with Undo. Orbit asks first if the selection has hidden details, includes shared entries, affects dependent summaries or leaves entries owned by others. The preview lists dependent summaries first. Private and shared steps use the reviewed revisions and have separate Undo actions.
 
 ## Tests
 

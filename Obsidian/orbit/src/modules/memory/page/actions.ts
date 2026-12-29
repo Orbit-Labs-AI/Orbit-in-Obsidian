@@ -7,7 +7,7 @@ import { digest, Refusal, undo, type ActId, type Day, type Revision, type Stay }
 import { isDay, localDay } from "../../../shared/day.ts";
 import {
   asWritten, confirm, DateField, fill, h, openDialog, pair, sentence, TextField, toast,
-  type From, type Screens, type ToolbarAction, type Words,
+  type ConfirmSpec, type From, type Screens, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { canForget, type teamEntries } from "../team.ts";
 import { batches } from "./presentation.ts";
@@ -19,6 +19,44 @@ const changed = { zh: "记忆已改变，请重新查看。", en: "The memory ch
 const limits: Words = ["Orbit 无法清除 Git 历史、同步版本、备份和离线设备上的副本。", "Orbit cannot erase Git history, sync versions, backups or copies on offline devices."];
 const forgetLabel: Words = ["忘掉", "Forget"];
 const entryOf = (row: Memory): Seen => ({ entry: row.key, revision: row.$.revision });
+
+export async function reviewForget(stay: Stay, selected: readonly Seen[], done: (text: Words, act?: ActId, detail?: Words) => void) {
+  const { out: { goes, stays } } = await stay.call(checkForget, { entries: selected.map(one => one.entry) });
+  const reviewed = new Map(goes.map(one => [one.entry, one.revision]));
+  for (const { entry, revision } of selected) {
+    if (!reviewed.has(entry)) throw new Refusal("not-author", memoryRefusals["not-author"]);
+    if (reviewed.get(entry) !== revision) throw new Refusal("changed", changed);
+  }
+  const steps = batches(goes);
+  const apply = async () => {
+    if (goes.some(one => stay.get(entries, one.entry)?.$.revision !== one.revision)) throw new Refusal("changed", changed);
+    for (const step of steps) {
+      const { act } = await stay.call(forgetEntries, { entries: step.entries }, { expect: step.expect });
+      const text: Words = step.shared ? ["已忘掉 {n} 条共享记忆", "Forgot {n} shared memories"] : ["已忘掉 {n} 条记忆", "Forgot {n} memories"];
+      done(fill(text, { n: step.entries.length }), act, step.shared ? limits : undefined);
+    }
+  };
+  if (!stays.length && !goes.some(one => !one.chosen || one.more || one.shared)) {
+    await apply();
+    return;
+  }
+  const summaries = goes.filter(one => !one.chosen);
+  return {
+    title: goes.length === 1 ? ["忘掉这条记忆？", "Forget this memory?"] : fill(["忘掉这 {n} 条记忆？", "Forget these {n} memories?"], { n: goes.length }),
+    says: goes.some(one => one.more)
+      ? ["下列记忆和未展开的说明都会移除。可在操作后撤销。", "The following memories and their hidden details will be removed. You can undo this."]
+      : ["下列记忆都会移除。可在操作后撤销。", "The following memories will be removed. You can undo this."],
+    items: [...summaries, ...goes.filter(one => one.chosen)].map(one => one.text),
+    also: [
+      summaries.length === 1 ? sentence(["包括由它们总结出的 1 条记忆。", "Includes one summary based on your selection."], {})
+        : summaries.length > 1 && sentence(fill(["包括由它们总结出的 {n} 条记忆。", "Includes {n} summaries based on your selection."], { n: summaries.length }), {}),
+      steps.length > 1 && sentence(["先移除私密记忆，再移除共享记忆。两步可分别撤销。", "Private memories go first, then shared memories. Undo each step separately."], {}),
+      !!stays.length && sentence(["另有 {n} 条属于其他成员，会保留。", "{n} memories belonging to other members will remain."], { n: asWritten(String(stays.length)) }),
+      steps.some(step => step.shared) && sentence(limits, {}, "side"),
+    ],
+    act: { label: forgetLabel, onPress: apply },
+  } satisfies ConfirmSpec;
+}
 
 export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSources, now: () => number) {
   const open = (item: MemoryKey, at?: string) => stay.call(openItem, { item, ...at && { at } });
@@ -35,29 +73,8 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
     toast(ui.here, { text, detail, ...act && { key: `memory:${act}`, action: { label: ["撤销", "Undo"], onPress: from => reverse(act, from) } } });
   };
   const forget = async (selected: readonly Seen[], from: From) => {
-    selected.forEach(current);
-    const { out: { goes, stays } } = await stay.call(checkForget, { entries: selected.map(one => one.entry) });
-    if (selected.some(one => !goes.some(row => row.entry === one.entry && row.revision === one.revision))) {
-      selected.forEach(current);
-      throw new Refusal("not-author", memoryRefusals["not-author"]);
-    }
-    const steps = batches(goes);
-    const apply = async () => {
-      for (const { entries, expect, shared } of steps) {
-        const { act } = await stay.call(forgetEntries, { entries }, { expect });
-        done(fill(shared ? ["已忘掉 {n} 条共享记忆", "Forgot {n} shared memories"] : ["已忘掉 {n} 条记忆", "Forgot {n} memories"], { n: entries.length }), act, limits);
-      }
-    };
-    if (steps.every(step => !step.shared) && !stays.length) return apply();
-    confirm({
-      title: fill(["忘掉这 {n} 条记忆？", "Forget these {n} memories?"], { n: goes.length }),
-      says: limits, items: goes.map(one => one.text),
-      also: [
-        steps.length > 1 && sentence(["先移除私密记忆，再移除共享记忆。两步可分别撤销。", "Private memories go first, then shared memories. Undo each step separately."], {}),
-        !!stays.length && sentence(["另有 {n} 条属于其他成员，会保留。", "{n} memories belonging to other members will remain."], { n: asWritten(String(stays.length)) }),
-      ],
-      act: { label: forgetLabel, onPress: apply },
-    })(from);
+    const review = await reviewForget(stay, selected, done);
+    if (review) confirm(review)(from);
   };
   const move = async (seen: Seen, from: From) => {
     const { entry, revision } = seen;
@@ -67,10 +84,11 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
     const key = `memory-move-${digest(JSON.stringify([entry, revision, share]))}`;
     const sources = () => publicSources(stay, row.sources);
     const shown = share ? sources() : [];
+    const hidden = share ? row.sources.length - shown.length : 0;
     const label: Words = share ? ["共享给团队", "Share with the team"] : ["收回", "Keep private"];
     confirm({
       title: label, tone: "main",
-      says: share ? ["团队成员都能阅读和更正以下内容。私密来源不会共享。", "Everyone on the team can read and correct the following. Private sources stay private."]
+      says: share ? ["团队成员都能阅读和更正以下内容。", "Everyone on the team can read and correct the following."]
         : ["已有的阅读记录和副本无法收回。", "This cannot take back what others already read or copied."],
       also: [
         sentence(["{text}", "{text}"], { text: asWritten(row.text) }),
@@ -79,6 +97,8 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
         row.since && sentence(["从 {day} 起", "Since {day}"], { day: asWritten(row.since) }),
         row.until && sentence(["到 {day} 为止", "Until {day}"], { day: asWritten(row.until) }),
         row.always && sentence(["提问时一定带上", "Always included when relevant"], {}),
+        hidden === 1 ? sentence(["1 个私密来源不会共享，也不显示引文。", "One private source will not be shared. Its quote is hidden."], {}, "side")
+          : hidden > 1 && sentence(fill(["{n} 个私密来源不会共享，也不显示引文。", "{n} private sources will not be shared. Their quotes are hidden."], { n: hidden }), {}, "side"),
         ...shown.map(source => sentence(["来源：{title}（{at}）{quote}", "Source: {title} ({at}) {quote}"], { title: asWritten(source.title), at: asWritten(source.at), quote: asWritten(source.words ?? "") })),
       ],
       act: { label, onPress: async ({ event }) => {
@@ -157,7 +177,7 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
         return confirm({ title: ["允许用于共享回答？", "Allow use in shared answers?"], says: ["记忆仍然私密，但他人能从回答中读到相关内容。", "The memory stays private, but others may read its contents in an answer."], items: [row.text], tone: "main", act: { label: ["允许", "Allow"], onPress: run } })(from);
       },
     });
-    if (canForget(row, stay.me, stay.role() === "maintainer")) actions.push({ id: "memory.forget", icon: "trash-2", tone: "danger", label: forgetLabel, onPress: from => forget([seen], from) });
+    if (canForget(row, stay.me)) actions.push({ id: "memory.forget", icon: "trash-2", tone: "danger", label: forgetLabel, onPress: from => forget([seen], from) });
     return actions;
   };
   return { open, tools, forget, still, replace, merge, rename, reverse, done };
