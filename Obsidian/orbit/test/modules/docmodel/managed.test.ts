@@ -65,7 +65,7 @@ test("of the regions that modules keep only its own is open to a module", { tags
   assert.equal(one.pages.files.get(PAGE), KEPT.replace("old", "new\nlines").replace("Mine.", "Ours."))
   assert.equal(await refused(one, notes.create({ path: "Orbit/Votes.md", text: "<vote>\n9\n</vote>\n" }, forWork(me))), "managed")
   assert.equal(one.pages.files.has("Orbit/Votes.md"), false)
-  assert.equal(await refused(one, notes.write(asTask({ file: PAGE, make: () => [{ from: 0, to: 0, insert: "<poll>\n" }, { from: 9, to: 9, insert: "<vote>\n9\n</vote>\n\n" }] }), forWork(me))), "managed", "nor does a new one come into a note that is there")
+  assert.equal(await refused(one, notes.write(asTask({ file: PAGE, make: () => [{ from: 0, to: 0, insert: "<poll>\n" }, { from: 9, to: 9, insert: "<property>\n9\n</property>\n\n" }] }), forWork(me))), "managed", "nor does a new one come into a note that is there")
   assert.equal(await refused(one, notes.write(at("new", "x"), forWork(me, "x", "vote"))), "not-allowed", "the operation of another module")
   assert.ok((await one.world.finish(doors.vote.write(at("3", "4"), forWork(me, "x", "vote")))).saved)
   await one.close()
@@ -201,6 +201,19 @@ for (const isOpen of [true, false]) for (const key of ["k", undefined]) for (con
   assert.deepEqual([one.pages.files.get(DELTA), pane?.text ?? TEXT], [TEXT, TEXT])
   assert.equal((await one.world.finish(write(run("ao", all).speaker))).already, false)
   assert.equal(one.pages.files.get(DELTA), TEXT.replace("call Anna", "call Bo"))
+  await one.close()
+})
+
+test("a right that ends between the turns ends the write, also inside the module's own region and before a new note is made", { tags: ["docmodel.managed-regions"] }, async () => {
+  const { one, notes, run, bounded } = await start({ [PAGE]: KEPT }), stopped = run("ao", [getBlocks, updates.task])
+  let reads = 0
+  one.pages.meanwhile = moment => { if (moment === "read" && ++reads === 2) stopped.stop.abort() }
+  assert.equal(await refused(one, notes.write(asTask({ file: PAGE, key: "k", make: swap("old", "new") }), forWork(stopped.speaker))), "over")
+  assert.equal(one.pages.files.get(PAGE), KEPT)
+  one.pages.meanwhile = () => {}
+  const loses = bounded("bo", ({ operation }) => operation !== patchNote || intentsOf(one).length < 2).speaker
+  assert.equal(await refused(one, notes.create({ path: "New.md", key: "n", text: "x\n" }, forWork(loses))), "not-allowed")
+  assert.deepEqual([intentsOf(one), one.pages.files.has("New.md")], [["meant", "meant"], false])
   await one.close()
 })
 
