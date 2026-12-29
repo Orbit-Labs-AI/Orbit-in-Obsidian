@@ -117,16 +117,19 @@ export function linesOf(known: Known): readonly Line[] {
 }
 
 type SearchWork = "vectors" | "ranking";
-function searchAction(work: SearchWork, { choice, terms, blocked }: Out<typeof status>): Line {
+export function searchAction(work: SearchWork, { choice, terms, blocked }: Out<typeof status>): Line {
   const zh = work === "vectors" ? "语义检索" : "结果排序", en = work === "vectors" ? "Semantic search" : "Result ranking";
   const input = { work }, id = "model." + work;
   const select: Press = { opens: choosing, input, name: { zh: `选择${zh}模型`, en: `Choose a model for ${en.toLowerCase()}` } };
   if (!choice) return { kind: "act", id, act: select };
   const model = { words: called(choice.name), act: select };
   const off = { words: { zh: "停用", en: "Turn off" }, act: { by: choose, input: { work, model: null } } };
-  if (!terms || blocked && blocked.why !== "consent") return say(id, `${zh}：{model}。{reason} {off}`, `${en}: {model}. {reason} {off}`, {
-    model, reason: { words: blocked!.says }, off,
-  });
+  if (!terms || blocked && blocked.why !== "consent") {
+    const limit = blocked?.why === "month-limit" ? settingOf(monthLimit) : null, exit = limit ? "{limit} · {off}" : "{off}";
+    return say(id, `${zh}：{model}。{reason} ${exit}`, `${en}: {model}. {reason} ${exit}`, {
+      model, reason: { words: blocked!.says }, ...limit && { limit: { words: limit.name!, act: limit } }, off,
+    });
+  }
   const review = blocked?.why === "consent" ? { zh: "待授权", en: "Review before sending" }
     : terms.here ? { zh: "本机处理", en: "On this device" } : { zh: "查看发送范围", en: "Review data sharing" };
   return say(id, `${zh}：{model} · {review} · {off}`, `${en}: {model} · {review} · {off}`, {
