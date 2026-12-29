@@ -13,7 +13,7 @@ import { Button } from "../button/button.ts";
 import { Toolbar, type ToolbarAction } from "../toolbar/toolbar.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
-const WIDTH_PX = { small: 420, medium: 640, large: 920 }, LEAST = { width: 300, height: 180 };
+const WIDTH_PX = { small: 420, medium: 640, large: 920, full: 9999 }, LEAST = { width: 300, height: 180 };
 /** Below this width a second dialog cannot stand beside the first. */
 export const PAGE_BELOW_PX = 600;
 /** With less room than this for the content, everything scrolls together and only Close and the foot stay. */
@@ -67,7 +67,8 @@ export const Dialog = component({
     title: s.words(),
     /** The name under which place and size are remembered. */
     place: s.text(),
-    width: s.preset(s.choice("small", "medium", "large"), "medium"),
+    /** "full" takes the window, for a picture that one looks at closely. */
+    width: s.preset(s.choice("small", "medium", "large", "full"), "medium"),
     layer: s.own<Layer>(),
     news: s.preset(s.own<readonly News[]>(), []),
     foot: s.optional(s.slot()),

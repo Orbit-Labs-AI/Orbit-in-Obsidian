@@ -38,7 +38,7 @@ depth: 2
 
 ## Enlarge and copy
 
-Enlarge a diagram when labels are small, or copy a diagram or image as PNG. Move the pointer onto a diagram to reveal **Copy image** and **Full size**. Inside **Full size**, use the buttons, scroll wheel, drag, double-click (**Fit to window** / **Actual size**), or `+`, `-` and `0` to zoom and pan. Copying an embedded SVG, WebP, GIF, AVIF, BMP or TIFF from Obsidian's image menu converts it to PNG.
+Press a diagram to see it large, on a phone too. The window carries the name of the diagram or of the heading above it. Zoom with the wheel, two fingers, the buttons or `+` and `-`, and drag to move. The number between the two zoom buttons is the present scale: press it, or double-click the diagram, to change between its real size and the whole picture; `0` shows the whole picture as well. **Copy image** and **Save image** stand beside it. On a computer you can also move the pointer onto a diagram in the note and press **Copy image** there, or the sign beside it that shows the diagram large. Copying an embedded SVG, WebP, GIF, AVIF, BMP or TIFF from Obsidian's image menu converts it to PNG.
 
 ## When nothing is drawn
 
