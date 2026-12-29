@@ -1,6 +1,7 @@
 import { changed } from "../../contracts/forge.ts";
 import { copiesCleared } from "../../contracts/forge-act.ts";
 import type { Context, Point } from "../../kernel/index.ts";
+import { isObj, textOf } from "./facts.ts";
 import type { Session } from "./session.ts";
 
 export interface GitHubLookupHit {
@@ -21,8 +22,7 @@ type CardTarget =
   | { readonly kind: "issue" | "pull"; readonly repo: string; readonly number: number };
 
 const GONE_MS = 600_000, REUSE_MS = 3_600_000, MOST_MEMO = 200;
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown, max = 4_000): string => typeof v === "string" ? v.slice(0, max) : "";
+const str = (v: unknown, max = 4_000): string => textOf(v).slice(0, max);
 
 export function cardTarget(raw: string, host = "github.com"): CardTarget | null {
   let u: URL;
