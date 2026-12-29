@@ -26,7 +26,7 @@ export const Segmented = component({
     label: s.words(),
     options: s.own<readonly Option[]>(),
     value: s.bound(s.text()),
-    along: s.preset(s.choice("row", "column", "pictures"), "row"),
+    along: s.preset(s.choice("row", "well", "column", "pictures"), "row"),
     /** After a choice, also when it was the same as before: a slip closes with it. */
     onPick: s.optional(s.act<[id: string, event: Event]>()),
   },
@@ -38,6 +38,7 @@ export const Segmented = component({
   ],
   states: {
     rest: ["一行，选中的有一条线", "A row; a line marks the chosen one"],
+    well: ["一个控件里并排两三项", "Two or three side by side in one control"],
     column: ["一列，带说明", "A column with explanations"],
     pictures: ["并排的小图，名称在下面", "Pictures side by side, each with its name below"],
     blocked: ["有一项暂时不能选", "One option cannot be chosen now"],
@@ -76,7 +77,7 @@ export const Segmented = component({
         onClick: (event: Event) => pick(option.id, event),
       },
       along === "pictures" && option.picture,
-      along !== "row" && createElement("i", ui.at("ring")),
+      (along === "column" || along === "pictures") && createElement("i", ui.at("ring")),
       option.icon && createElement(Icon, { name: option.icon }),
       createElement("span", ui.at("words"), createElement("span", { ...ui.at("name"), "data-words": ui.say(option.label) }, ui.say(option.label)),
         option.count !== undefined && createElement("span", ui.at("count"), " ", option.count),

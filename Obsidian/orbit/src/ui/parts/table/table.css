@@ -260,7 +260,7 @@
 
   @media (hover: none) {
     .orbit-table-line {
-      --orbit-stem: calc((44px - 1.6em) / 2);
+      --orbit-stem: calc((44px - var(--orbit-lead)) / 2);
       block-size: 44px;
     }
 
