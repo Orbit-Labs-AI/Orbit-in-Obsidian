@@ -65,7 +65,13 @@ test("the bundled worker lists what Pi's own providers offer without storage, ne
     const expected = offered.map(model => ({
       id: model.id, name: model.name, provider: provider.id, api: model.api, input: model.input, reasoning: model.reasoning,
       supportedThinkingLevels: getSupportedThinkingLevels(model), contextWindow: model.contextWindow, maxTokens: model.maxTokens, cost: model.cost,
-      inputLimits: { maxRequestBytes: model.inputLimits?.maxRequestBytes, images: { maxPerRequest: model.inputLimits?.images?.maxPerRequest } },
+      inputLimits: {
+        ...(model.inputLimits?.maxRequestBytes !== undefined && { maxRequestBytes: model.inputLimits.maxRequestBytes }),
+        images: {
+          ...(model.inputLimits?.images?.maxPerRequest !== undefined && { maxPerRequest: model.inputLimits.images.maxPerRequest }),
+          ...(model.inputLimits?.images?.maxPerMessage !== undefined && { maxPerMessage: model.inputLimits.images.maxPerMessage }),
+        },
+      },
     }));
     assert.ok(expected.length > 0);
     assert.deepEqual(snapshot.providers.find(({ id }) => id === provider.id)!.models, expected);

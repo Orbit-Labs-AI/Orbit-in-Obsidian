@@ -106,9 +106,10 @@ export const openai: ProviderRoute = {
   cut: (body, longest) => ({ ...body, max_output_tokens: longest }),
 };
 
+const imageData = (value: unknown): boolean => typeof value === "string" && value.startsWith("data:image/");
 const inline = (part: unknown, pictures: boolean): boolean => isPart(part) && (
   part.type === "text" && typeof part.text === "string" ||
-  pictures && part.type === "image_url" && isPart(part.image_url) && typeof part.image_url.url === "string" && part.image_url.url.startsWith("data:image/")
+  pictures && part.type === "image_url" && imageData(isPart(part.image_url) ? part.image_url.url : part.image_url)
 );
 
 export function chatMessages({ messages, tools = [] }: Part, pictures: boolean): boolean {

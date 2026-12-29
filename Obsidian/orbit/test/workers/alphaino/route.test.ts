@@ -939,7 +939,8 @@ parentPort.on("message", data => self.onmessage({ data }));
         const event = await nextMsg();
         if (event.kind === "used") counted = event.usage.status === "known" && event.usage.written === 3;
         if (event.kind !== "settled") continue;
-        assert.deepEqual([event.status, event.text, counted], ["done", "Hello " + provider, true], provider);
+        assert.equal(event.status, "done", provider);
+        assert.deepEqual([event.text, counted], ["Hello " + provider, true], provider);
         break;
       }
     }

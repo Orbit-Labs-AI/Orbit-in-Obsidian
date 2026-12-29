@@ -7,6 +7,7 @@ import { choose, chooseAccount, consents, createConsent, deleteConsent, exchange
 import { net, secrets, workers, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit, Refusal, updateSettings, type AnyOperation } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
+import { createObsidianNet } from "../../../src/platform/services/index.ts";
 import { STREAM_WINDOW_BYTES } from "../../../src/shared/model/exchange.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
@@ -24,11 +25,32 @@ const bodyOf = (asked: number, more: object = {}) => JSON.stringify({
 });
 const code = (wanted: string) => (error: unknown) => (error as { readonly code?: string }).code === wanted;
 
-async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, level = NEON.level as string, consent = true, longest = 0, month = 0, device = "computer" as "computer" | "phone" | "tablet", worker = listsModels } = {}) {
+async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, level = NEON.level as string, phoneWire = false, consent = true, longest = 0, month = 0, device = "computer" as "computer" | "phone" | "tablet", worker = listsModels } = {}) {
   const world = new World(7), here = new Device(world, real), got: { door?: ModelDoor; entry?: KeyEntry } = {};
   const providers = new StandInProviders(), end = new AbortController(), raw = new Map<string, string>(), fake = createFakeWorkers({ signal: end.signal });
   t.after(() => { end.abort(); });
   const web = createFakeNet({ signal: end.signal, handler: (request, signal) => providers.answer(request, signal) });
+  const network = phoneWire ? (await createObsidianNet({ desktop: false, signal: end.signal, isOnline: () => true })).service : web.service;
+  if (phoneWire) {
+    const send: typeof fetch = async (input, init) => {
+      const request = new Request(input, init);
+      strictEqual(request.credentials, "omit");
+      strictEqual(request.redirect, "manual");
+      const headers = Object.fromEntries(request.headers.entries());
+      const reply = await providers.answer({ url: request.url, headers, body: await request.text() }, request.signal);
+      const response = { status: reply.status, headers: reply.headers };
+      if ("body" in reply) return new Response(new Uint8Array(reply.body), response);
+      const pieces = reply.out[Symbol.asyncIterator]();
+      return new Response(new ReadableStream<Uint8Array>({
+        async pull(stream) {
+          const piece = await pieces.next();
+          if (piece.done) stream.close();
+          else stream.enqueue(piece.value);
+        },
+      }), response);
+    };
+    t.mock.method(globalThis, "fetch", send);
+  }
   fake.register("alphaino", worker);
   const vault = { waits: Promise.resolve() };
   const keychain: Secrets = {
@@ -36,7 +58,7 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
     async set(name, value) { await world.pause(1); if (value === null) raw.delete(name); else raw.set(name, value); },
   };
   const begin = async (withKeys = true) => {
-    here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device: device === "tablet" ? "phone" : device }, services: [offer(net, web.service), ...withKeys ? [offer(secrets, keychain)] : [], offer(workers, fake.service), modelHost(end.signal, device)] }));
+    here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device: device === "tablet" ? "phone" : device }, services: [offer(net, network), ...withKeys ? [offer(secrets, keychain)] : [], offer(workers, fake.service), modelHost(end.signal, device)] }));
     await world.finish(here.orbit.caughtUp());
     delete got.door;
     const stops = [here.orbit.me.items(modelDoor, ([item]) => { if (item) void item.load().then(door => { got.door = door; }); }),
@@ -115,7 +137,7 @@ async function start(it: Opened, model: string, level: string) {
 for (const [provider, id, path] of hosted) for (const device of ["computer", "phone"] as const) {
   test(`${provider} on ${device}: a checked key streams only to its own address and settles the capped answer`, { tags: ["auth.api-key", "model.disclosure", "model.longest-answer", "model.usage", "alphaino.live-answer"] }, async t => {
     const model = provider + "/" + id, level = provider === "mistral" ? "off" : "high", longest = 4_000;
-    const it = await open(t, { provider, model, device, level, longest, month: 1 });
+    const it = await open(t, { provider, model, device, level, longest, month: 1, phoneWire: device === "phone" });
     const { events, draft, answer, seen } = await start(it, model, level);
     await it.until(() => it.providers.answers.length === 1 || seen("settled"), provider);
     const asking = it.providers.answers[0];
