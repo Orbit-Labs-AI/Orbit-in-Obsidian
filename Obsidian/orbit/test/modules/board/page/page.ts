@@ -1,6 +1,7 @@
 import { boardModule, createView, deleteView, listViews, updateView, views as savedViews, type BoardView } from "../../../../src/contracts/board.ts"
 import { detailModule } from "../../../../src/contracts/detail.ts"
 import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts"
+import { inboxModule } from "../../../../src/contracts/inbox.ts"
 import { projectModule } from "../../../../src/contracts/project.ts"
 import { createTask, moveTask, taskModule, tasks, updateTask, type Task, type TaskKey } from "../../../../src/contracts/task.ts"
 import { offer, Orbit, views, type Disk, type Draw, type Host as Kernel, type Json, type Module } from "../../../../src/kernel/index.ts"
@@ -107,7 +108,7 @@ export async function start() {
     await code({ el: place, signal, input, title() {}, close() {}, pressed, host } as never, stay)
   }
   const guard = rights()
-  orbit = await Orbit.open(kernel(), [...modules, ...asked.has("rights") ? [guard.module] : [], ...asked.has("guests") ? guests : []], {
+  orbit = await Orbit.open(kernel(), [...modules, ...asked.has("inbox") ? [{ of: inboxModule, load: () => import("../../../../src/modules/inbox/index.ts") }] : [], ...asked.has("rights") ? [guard.module] : [], ...asked.has("guests") ? guests : []], {
     person: me, language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
     services: [
       offer(screens, {
@@ -116,7 +117,7 @@ export async function start() {
         pressed,
         lines: (at: string, about?: Json) => [...(asked.has("guests") ? lines(about => { opened.push(about) })(at, about) : []), ...extraLines(at, about)],
         notes: { show: async (path: string) => { revealedNotes.push(path) } },
-        open: async (_: unknown, input?: Json) => { opened.push(input); await show(input) },
+        open: async (what: unknown, input?: Json) => { const id = (what as { id?: string } | undefined)?.id; if (id === "inbox.main") { opened.push({ open: id }); return } opened.push(input); await show(input) },
       } as never),
       offer(fields, standIn as unknown as FieldsService),
     ],

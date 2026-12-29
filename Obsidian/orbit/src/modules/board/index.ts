@@ -4,10 +4,8 @@ import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } fr
 import { implement, Refusal, type Json } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
 import { mount, toast, type Words } from "../../ui/index.ts"
-import { localDay } from "../../shared/day.ts"
 import { listBoardRows } from "./list.ts"
 import { callsOf } from "./moves.ts"
-import { Tasks } from "./tasks.ts"
 import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView } from "./views.ts"
 import { draw } from "./view/screen.ts"
 
@@ -37,11 +35,6 @@ export default implement(boardModule, context => {
         if (!by.agent) { await open(); return { shown: "here" } }
         toast(ui.here, { key: "board.open", text: words.offered, action: { label: words.show, onPress: open }, lasting: true })
         return { shown: "offered" }
-      },
-      countWaiting(_, eye) {
-        const today = localDay(context.now())
-        const { items } = new Tasks([...eye.all(taskRecords)], { look: eye, me: context.me, device: context.device, workspace: context.workspace.kind, today, ties })
-        return { count: items.reduce((sum, item) => sum + Number(item.today === "for-me"), 0) }
       },
       moveCard(tx, { task, to }) {
         const row = tx.visible.get(taskRecords, task) ? tx.get(taskRecords, task) : undefined, refuse = (code: keyof typeof refusals, as: string = code): never => { throw new Refusal(as, refusals[code]) }

@@ -174,7 +174,7 @@ export interface LayoutSeat<Rows, Read> {
 export const boardLayouts = point<LayoutData, Draw>({ id: "board.layouts", feature: "board.layouts", name: { zh: "看板的其他布局", en: "Other layouts of the board" } })
 
 export const todayParts = {
-  "for-me": { zh: "等我处理", en: "Waiting for you" }, overdue: { zh: "逾期", en: "Overdue" }, going: { zh: "接着做", en: "Go on with" }, ready: { zh: "可开始", en: "Ready" },
+  overdue: { zh: "逾期", en: "Overdue" }, going: { zh: "接着做", en: "Go on with" }, ready: { zh: "可开始", en: "Ready" },
   waiting: { zh: "在等待", en: "Waiting" }, later: { zh: "待规划", en: "Backlog" },
 } as const satisfies Record<string, Name>
 export type TodayPart = keyof typeof todayParts
@@ -464,12 +464,6 @@ export const listViews = operation({
   example: { input: {} },
 })
 
-export const countWaiting = operation({
-  id: "board.count-waiting", feature: "board.waiting", does: "read", agent: "may",
-  name: { zh: "统计等我处理的条目", en: "Count what waits for you" }, what: { zh: "等本人验收的任务数，不必打开看板。", en: "How many tasks wait for this person to accept, without opening the board." },
-  input: shape({}), output: shape({ count: whole(0, 100_000) }), example: { input: {} },
-})
-
 export const copyViewLink = operation({
   id: "board.copy-link", feature: "board.visit-view", does: "reach", agent: "never", uses: [clipboard],
   name: { zh: "复制视图的链接", en: "Copy a link to the view" }, what: { zh: "链接打开这个视图；没有保存过的样子写在链接里。", en: "The link opens this view; how it looks stands in the link if it isn't saved." },
@@ -492,7 +486,7 @@ export const boardModule = contract({
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
   points: [boardLayouts],
-  operations: { countWaiting, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
+  operations: { createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
   gives: [
     way("link", openBoard, { id: "board.link", replaces: ["personal/orbit-board/link/obsidian://orbit-board", "team/orbit-board/link/obsidian://orbit-board"] }),
     boardMain,

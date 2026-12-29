@@ -66,7 +66,8 @@ class Page {
 describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
   test("Today says why each task stands there; typing goes to the list, and emptying the search comes back", { timeout: 40_000, tags: ["board.today", "board.search"] }, () => stand({ lang: "en" }, async page => {
     const words = await page.text()
-    for (const part of ["Today", "Waiting for you", "Overdue", "Go on with", "Waits for you to accept"]) ok(words.includes(part), part)
+    for (const part of ["Today", "Overdue", "Go on with"]) ok(words.includes(part), part)
+    ok(!words.includes("Waiting for you"), "Today has no duplicate Waiting for you section")
     await page.screen.click(await page.screen.at("input"))
     await page.screen.type("TideLog")
     await page.until("the list with its words", () => document.querySelector("h2")!.innerText === "All tasks" && document.querySelectorAll(".orbit-list-line[data-kind=row]").length > 2)

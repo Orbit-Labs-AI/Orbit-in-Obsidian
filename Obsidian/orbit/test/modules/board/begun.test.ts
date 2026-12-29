@@ -4,14 +4,15 @@ import { boardModule, taskKind } from "../../../src/contracts/board.ts"
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject, projects } from "../../../src/contracts/project.ts"
-import { createTask, finishTask, tasks, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { createTask, finishTask, submitTask, tasks, type Task, type TaskKey } from "../../../src/contracts/task.ts"
+import { inboxModule } from "../../../src/contracts/inbox.ts"
 import type { Module } from "../../../src/kernel/index.ts"
 import { collectFaults } from "../../../src/modules/board/view/faults.ts"
 import { Rows } from "../../../src/modules/board/view/rows.ts"
 import { Board, type Around } from "../../../src/modules/board/view/board.ts"
 import { folding } from "../../../src/ui/folds.ts"
 import { Device, World } from "../../kit/world/world.ts"
-import { module as taskMod, project as projectMod } from "../task/fixture.ts"
+import { Device as Member, module as taskMod, project as projectMod } from "../task/fixture.ts"
 import { around, boardOn } from "./stand.ts"
 import { effect } from "@preact/signals"
 
@@ -179,4 +180,35 @@ test("board.filter: when field filters by overdue, today, week, later and none, 
   deepStrictEqual(visible(["none"]), new Set([kNone]))
   deepStrictEqual(visible(["overdue", "today", "none"]), new Set([kOver, kToday, kNone]))
   close()
+})
+
+test("board.waiting: Today reads waiting count solely from Inbox and shows nothing when Inbox is absent or off", { tags: ["board.today", "board.waiting"] }, async () => {
+  const inboxMod: Module = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") }
+  // 1) Without Inbox module: inboxWaiting stays 0 even when a task awaits my acceptance
+  const w1 = new World(8), o1 = await new Member(w1, modules, "ada").open(), end1 = new AbortController(), stops1: (() => void)[] = []
+  await w1.finish(o1.part("board").start())
+  const k1 = (await w1.finish(o1.me.call(createTask, { title: "Waiting without inbox" }))).out.tasks[0] as TaskKey
+  await w1.finish(o1.me.call(submitTask, { tasks: [k1] }))
+  const b1 = boardOn(o1, o1.me, end1.signal, stops1, { start: "today" })
+  await w1.run()
+  strictEqual(b1.inboxWaiting.value, 0, "no waiting count when Inbox module is absent")
+  for (const s of stops1) s()
+  end1.abort()
+
+  // 2) With Inbox module: inboxWaiting mirrors inbox.count-waiting live and resets to 0 when Inbox turns off
+  const w2 = new World(9), o2 = await new Member(w2, [...modules, inboxMod], "ada").open(), end2 = new AbortController(), stops2: (() => void)[] = []
+  await w2.finish(o2.part("board").start())
+  await w2.finish(o2.part("inbox").start())
+  const b2 = boardOn(o2, o2.me, end2.signal, stops2, { start: "today" })
+  await w2.run()
+  strictEqual(b2.inboxWaiting.value, 0)
+  const k2 = (await w2.finish(o2.me.call(createTask, { title: "Waiting for ada" }))).out.tasks[0] as TaskKey
+  await w2.finish(o2.me.call(submitTask, { tasks: [k2] }))
+  await w2.run()
+  strictEqual(b2.inboxWaiting.value, 1, "reflects Inbox waiting count live")
+  await w2.finish(o2.part("inbox").stop())
+  await w2.run()
+  strictEqual(b2.inboxWaiting.value, 0, "clears waiting count when Inbox stops")
+  for (const s of stops2) s()
+  end2.abort()
 })

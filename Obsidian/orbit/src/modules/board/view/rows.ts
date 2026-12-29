@@ -111,7 +111,7 @@ export class Rows {
   }
   today(): readonly Row[] {
     const seen = new Map<unknown, number>()
-    return this.items().filter(row => { const n = (seen.get(row.group) ?? 0) + 1; seen.set(row.group, n); return row.group === "for-me" || n <= SEVEN })
+    return this.items().filter(row => { const n = (seen.get(row.group) ?? 0) + 1; seen.set(row.group, n); return n <= SEVEN })
   }
   items(): readonly Row[] { return this.board.shown.value?.rows.filter((row): row is Row => row.kind === "item" && !row.context) ?? [] }
 }

@@ -11,6 +11,7 @@ declare const board: {
   readonly orbit: { readonly me: { get(of: unknown, key: string): Task | undefined; all(of: unknown): Iterable<Task> } }
   readonly errors: string[]
   readonly keys: ReadonlyMap<string, string>
+  readonly opened: unknown[]
   readonly revealedNotes: string[]
   advance(ms: number): void
   releaseLoad(): void
@@ -70,16 +71,18 @@ type Ask = {
   readonly data?: string
   readonly view?: BoardView
   readonly team?: true
+  readonly inbox?: true
   readonly lang?: "en" | "zh"
   readonly stall?: true
   readonly size?: readonly [number, number, boolean?]
   readonly waitReady?: boolean
 }
 
-async function open({ data = "ugly", view, team, lang = "en", stall, size = [1280, 900], waitReady = true }: Ask, work: (screen: Screen, keys: Map<string, string>) => Promise<void>) {
+async function open({ data = "ugly", view, team, inbox, lang = "en", stall, size = [1280, 900], waitReady = true }: Ask, work: (screen: Screen, keys: Map<string, string>) => Promise<void>) {
   const ask = new URLSearchParams({
     data, lang,
     ...team && { team: "" },
+    ...inbox && { inbox: "" },
     ...stall && { stall: "1" },
     ...view && { view: JSON.stringify(view) },
   })
@@ -379,4 +382,23 @@ ${expandedText}`)
       ok(result.rows > 0 && result.rows < 100, `expected virtualized rows, got ${result.rows}`)
       console.log(`2000-task list mount: ${result.ms} ms, ${result.nodes} DOM nodes, ${result.rows} drawn rows`)
     }))
+
+  test("Today: no Waiting for you section; links to Inbox with Inbox count when Inbox is running, silent without Inbox", { timeout: 55_000, tags: ["board.today", "board.waiting"] }, async () => {
+    // Without Inbox module: no "Waiting for you" section and no "wait for you" word
+    await open({ data: "ugly", team: true, view: { layout: "today" } }, async screen => {
+      const body = await screen.run(() => document.body.innerText)
+      ok(!body.includes("Waiting for you"), "no Waiting for you section on Today")
+      strictEqual(await screen.run(() => document.querySelector(".orbit-page-says")?.textContent?.trim() ?? ""), "", "no inbox link when Inbox module is absent")
+    })
+    // With Inbox module: Today's sentence links to Inbox using Inbox's own count
+    await open({ data: "ugly", team: true, inbox: true, view: { layout: "today" } }, async screen => {
+      await until(screen, "inbox waiting link on Today", () => /\d+ waits? for you/.test(document.querySelector(".orbit-page-says")?.textContent ?? ""))
+      const text = await screen.run(() => document.body.innerText)
+      ok(!text.includes("Waiting for you"), "still no duplicate Waiting for you section on Today")
+      const saysBtn = await screen.run(() => document.querySelector<HTMLElement>(".orbit-page-says button")!.innerText.trim())
+      ok(/^\d+ waits? for you$/.test(saysBtn), `unexpected Today inbox word: ${saysBtn}`)
+      await press(screen, saysBtn, ".orbit-page-says")
+      await until(screen, "inbox opened", () => board.opened.some(one => (one as { open?: string })?.open === "inbox.main"))
+    })
+  })
 })

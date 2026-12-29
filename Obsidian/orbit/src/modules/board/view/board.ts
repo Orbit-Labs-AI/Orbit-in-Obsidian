@@ -1,6 +1,7 @@
 import { boardLayouts, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { act, amongOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
+import { countWaiting as inboxCountWaiting, inboxModule, openInbox as openInboxOp } from "../../../contracts/inbox.ts"
 import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
 import { createTask, deletedPlaces, listDeleted, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, TieSources, type Assignee, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../contracts/task.ts"
 import { Refusal, undo, type Draw, type Item as Contributed, type Json, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
@@ -73,6 +74,7 @@ export class Board {
   readonly widths: State<Widths>
   readonly deleted = state<{ readonly all: number; readonly places: ReadonlyMap<string, DeletedPlace> }>({ all: 0, places: new Map() })
   readonly loadFailed = state<Words | null>(null)
+  readonly inboxWaiting = state(0)
   /** The rows that are chosen, by their IDs, to be changed in one act. */
   readonly chosen = state<ReadonlySet<string>>(new Set())
   readonly trash = state(0)
@@ -88,6 +90,8 @@ export class Board {
   readonly #moving = new Map<string, Promise<unknown>>()
   #watchStops: (() => void)[] = []
   #watch: () => void = () => {}
+  #inboxOn = false
+  #stopInbox: (() => void) | undefined
   #now = new WeakMap<Item, ItemNow | null>()
   #cameFromToday = false
   #last: { readonly key: string; readonly back: Back } | null = null
@@ -126,6 +130,12 @@ export class Board {
       late.clear()
     })
     const clearFail = () => { if (this.loadFailed.peek()) this.loadFailed.value = null }
+    const watchInbox = () => {
+      this.#stopInbox?.()
+      this.#stopInbox = undefined
+      if (!this.#inboxOn) { this.inboxWaiting.value = 0; return }
+      this.#stopInbox = stay.answer(inboxCountWaiting, {}, ({ count }) => show(this.inboxWaiting, count), () => show(this.inboxWaiting, 0))
+    }
     this.#watch = () => {
       for (const stop of this.#watchStops) stop()
       this.#watchStops = [
@@ -135,9 +145,18 @@ export class Board {
         stay.answer(deletedPlaces, {}, ({ all, places }) => show(this.deleted, { all, places: new Map(places.map(one => [one.key, one])) }), () => {}),
         stay.items(itemPages, all => { this.#now = new WeakMap(); this.code.value = all.find(one => one.data.kind === taskKind.of)?.code }),
       ]
+      if (this.#inboxOn) watchInbox()
     }
     this.#watch()
-    life.own(() => { for (const stop of this.#watchStops) stop(); this.#watchStops = [] })
+    if (typeof stay.modules === "function") {
+      life.own(stay.modules(all => {
+        const on = all.some(one => one.of.id === inboxModule.id && one.state === "running")
+        if (on === this.#inboxOn) return
+        this.#inboxOn = on
+        watchInbox()
+      }))
+    }
+    life.own(() => { this.#stopInbox?.(); this.#stopInbox = undefined; for (const stop of this.#watchStops) stop(); this.#watchStops = [] })
     life.effect(() => {
       const limit = this.trash.value
       if (limit) return stay.answer(listDeleted, { limit }, found => { this.inTrash.value = found })
@@ -215,6 +234,10 @@ export class Board {
     if (!show) return false
     void show(path)
     return true
+  }
+  openInbox() {
+    if (!this.#inboxOn) return
+    return this.stay.call(openInboxOp, {})
   }
   get alone() { return this.stay.workspace.kind === "solo" }
   get people() { return !this.alone || this.known.value.length > 0 }
