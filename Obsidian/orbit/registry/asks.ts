@@ -77,6 +77,7 @@ export const stays = [
   { kind: "operation", id: "comment.import-threads", gate: "never", zone: "talk", rule: "rights", why: "Imports team records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "comment.import-threads-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal records with historical authorship; only a person may run the takeover writer." },
   { kind: "operation", id: "decision.conclude", gate: "never", zone: "work", rule: "final-acts", why: "Concludes a decision; one press by a person with Undo." },
+  { kind: "operation", id: "decision.object", gate: "never", zone: "work", rule: "final-acts", why: "Raises or withdraws a personal objection to a vote outcome." },
   { kind: "operation", id: "decision.reopen", gate: "never", zone: "work", rule: "final-acts", why: "Reopens a concluded decision; opening a final act again stays with a person." },
   { kind: "operation", id: "decision.vote", gate: "never", zone: "work", rule: "final-acts", why: "Casts or changes the person’s own vote." },
   { kind: "operation", id: "decision.withdraw-vote", gate: "never", zone: "work", rule: "final-acts", why: "Takes back the person’s own vote." },
@@ -117,11 +118,6 @@ export const stays = [
 ] as const satisfies readonly StaysAsk[];
 
 export const goes = [
-  { kind: "operation", id: "decision.apply", gate: "never", zone: "work", instead: "Allow agents with Undo, retaining the decision’s access rules." },
-  { kind: "operation", id: "decision.correct", gate: "never", zone: "work", instead: "Allow agents with Undo, retaining the decision’s access rules." },
-  { kind: "operation", id: "decision.object", gate: "never", zone: "work", instead: "Allow agents with Undo, retaining the decision’s access rules." },
-  { kind: "operation", id: "decision.reword", gate: "never", zone: "work", instead: "Allow agents with Undo, retaining the decision’s access rules." },
-  { kind: "operation", id: "decision.start", gate: "asks", zone: "work", instead: "Allow agents with Undo, retaining the decision’s access rules." },
   { kind: "confirm", id: "src/modules/review/line.ts#attachReviewLine.drawLine.pressOf", zone: "work", instead: "Show the effect on requested changes next to Approve, without a second press." },
 
   { kind: "operation", id: "identity.link-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; name attribution gives no right." },
