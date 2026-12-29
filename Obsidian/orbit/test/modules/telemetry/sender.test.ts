@@ -15,12 +15,14 @@ import { linesOf, map } from "../../server/telemetry/kit.ts";
 
 const day = 86_400_000, mark = "MARK-PRIVATE-秘密", version = "0.1.0-dev.91";
 const words = { en: "Test", zh: "测试" };
+const read = operation({ name: "trial.read", words, does: "read", input: shape({}) });
 const fail = operation({ name: "trial.fail", words, does: "read", input: shape({ title: text(200) }) });
-const trial = contract({ id: "trial", words, operations: { fail } });
+const trial = contract({ id: "trial", words, operations: { fail, read } });
 const parts: Module[] = [
   ...modules,
   { of: config, load: async () => ({ default: implement(config, () => ({ operations: { beginStart: begun, finishStart: finished, open: () => {} }, gives: { "config.switch-off": () => {} } })) }) },
   { of: trial, load: async () => ({ default: implement(trial, () => ({ operations: {
+    read: { do: () => {} },
     fail: { do: (_, { title }) => {
       const method = { [title]() { throw new TypeError(title); } };
       method[title]!();
@@ -186,6 +188,29 @@ test("a crash before sending, in flight and between receipt and save always repl
   ok(d.calls.every(call => call.request.body === first.request.body));
   deepStrictEqual(await linesOf(d.remote.place.folder), [first.request.body]);
   strictEqual((await d.list()).filter(row => row.state === "sent").length, 1);
+});
+
+test("the first call schedules one save in five minutes; a new error and leaving save immediately", { tags: ["telemetry.send"] }, async t => {
+  const d = await device(t);
+  await d.tell();
+  await d.run(d.orbit.me.call(read, {}));
+  await d.run(d.orbit.me.call(save, {}));
+  await d.tick(300_000);
+  const writes = d.mac.local.count.write;
+  for (let i = 0; i < 20; i++) await d.run(d.orbit.me.call(read, {}));
+  await d.tick(290_000);
+  strictEqual(d.mac.local.count.write, writes);
+  await d.tick(6_000);
+  strictEqual(d.mac.local.count.write, writes + 1);
+  d.orbit.report("trial", new TypeError(mark));
+  await d.tick();
+  strictEqual(d.mac.local.count.write, writes + 2);
+  d.orbit.report("trial", new TypeError(mark));
+  await d.tick();
+  strictEqual(d.mac.local.count.write, writes + 2);
+  await d.run(d.orbit.leaving());
+  strictEqual(d.mac.local.count.write, writes + 3);
+  ok(d.orbit.work.open.timers <= 1);
 });
 
 test("a reply about an ended version leaves a newly installed version counting", { tags: ["telemetry.send", "telemetry.sent"] }, async t => {

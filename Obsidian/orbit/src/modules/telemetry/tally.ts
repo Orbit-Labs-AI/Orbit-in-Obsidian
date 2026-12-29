@@ -1,4 +1,4 @@
-import { Refusal, type OperationEnd } from "../../kernel/index.ts";
+import type { OperationEnd } from "../../kernel/index.ts";
 import {
   classOf, errorKey, floors, framesOf, kindOf, limits, useKey, type Build, type Count, type Fault, type Use,
 } from "../../shared/usage.ts";
@@ -22,7 +22,6 @@ export function call(sums: Sums, event: OperationEnd, build: Build) {
 }
 
 export function fault(sums: Sums, where: string, error: unknown, build: Build) {
-  if (error instanceof Refusal) return false;
   const module = where.split(".", 1)[0]!;
   const place = build.operations.includes(where) ? where : build.modules.includes(module) ? module : "orbit";
   const at = error instanceof Error && typeof error.stack === "string" ? framesOf(error.stack) : [];

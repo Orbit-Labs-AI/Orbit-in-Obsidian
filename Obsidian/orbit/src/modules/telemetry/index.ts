@@ -1,7 +1,7 @@
 import { start } from "../../contracts/config.ts";
 import { net, surroundings, surroundingsChanged } from "../../contracts/services.ts";
 import { days, messages, save, send, telemetryModule } from "../../contracts/telemetry.ts";
-import { files, implement, leaving, operationEnded, thrown, type Context, type Tx, type Values } from "../../kernel/index.ts";
+import { files, implement, leaving, operationEnded, Refusal, thrown, type Context, type Tx, type Values } from "../../kernel/index.ts";
 import { check, classOf, firstOf, floors, limits, reaction, route, waits, type Build, type Message } from "../../shared/usage.ts";
 import { answered, cleared, counts, flagged, isOn, nothing, taken, type Counted } from "./rules.ts";
 import { call, empty, fault, grouped, totals, type Sums } from "./tally.ts";
@@ -44,7 +44,7 @@ class Sender {
       this.#changed();
     });
     context.hear(thrown, ({ where, error }) => {
-      if (where.startsWith("telemetry")) return;
+      if (error instanceof Refusal || where.startsWith("telemetry")) return;
       const sums = this.#today();
       if (sums) this.#changed(fault(sums, where, error, build));
     });
@@ -147,13 +147,9 @@ class Sender {
     this.#schedule();
   }
 
-  async #body(row: Row) {
+  #body(row: Row) {
     const c = this.#context, { app, system, carrier } = c.use(surroundings);
-    let notes = 0, scanned = 0;
-    if (c.has(files)) for (const file of c.use(files).all()) {
-      if (!file.folder && /\.md$/i.test(file.path) && ++notes >= floors.notes.at(-1)!) break;
-      if (++scanned % 1000 === 0) await c.work.breathe();
-    }
+    const notes = c.has(files) ? c.use(files).notes ?? 0 : 0;
     return JSON.stringify(flagged({
       v: 1, id: id(), day: row.day, version: row.version, app, system, carrier: carrier ?? "none",
       workspace: c.workspace.kind, notes: classOf(notes, floors.notes) as Message["notes"],
@@ -169,7 +165,7 @@ class Sender {
     c.work.forget("day");
     let next = false;
     try {
-      const body = waiting.body || await this.#body(waiting);
+      const body = waiting.body || this.#body(waiting);
       if (request.signal.aborted || !this.#rows.includes(waiting)) return;
       const checked = check(body, version => version === waiting.version ? { ...this.#build, version } : undefined, date(c.now()));
       const row: Row = { ...waiting, body: checked.ok ? body : "", sums: null };
