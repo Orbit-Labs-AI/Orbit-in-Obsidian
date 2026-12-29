@@ -28,6 +28,84 @@ test("project roles remain an explicit decision after the first import", { tags:
   await device.close();
 });
 
+test("project names are settled across both editions before either reader writes", { tags: ["project.legacy-records"] }, async () => {
+  for (const reverse of [false, true]) {
+    const { request, files, reads, run, device, orbit } = await setup("team-dev23", undefined, "linwei", reverse);
+    files.clear();
+    request.edition = "mixed";
+    files.set(path, page("Alpha"));
+    files.set("Orbit/projects.json", Buffer.from(JSON.stringify({ projects: [{ id: "alpha", name: "Alpha", folder: "Alpha" }] })));
+    files.set("Orbit/data/tasks/2026-09/local--one.jsonl", Buffer.from(JSON.stringify({
+      schema: 1, id: uuid(91), op: "create", rev: 1, at: "2026-09-01T00:00:00Z", values: { title: "Check", project: "alpha" },
+    })));
+    await run();
+    assert.deepEqual([...orbit.me.all(projects)].map(row => row.key), ["project:alpha"]);
+    for (const n of [80, 91]) assert.equal(orbit.me.get(tasks, key(n))?.project, "project:alpha");
+    assert.equal(reads.filter(p => p === path).length, 1);
+    assert.deepEqual((await run()).added, []);
+    await device.close();
+  }
+});
+
+test("two old definitions of the same folded name keep both sources and resolve both IDs", { tags: ["project.legacy-records"] }, async () => {
+  const { request, files, run, device, reports, orbit } = await setup("team-dev23");
+  files.clear();
+  request.edition = "mixed";
+  files.set(path, page("One", "alpha", "two"));
+  files.set(bindings, Buffer.from(JSON.stringify({ projects: { One: { name: "Alpha", folder: "Docs" } } })));
+  files.set("Orbit/projects.json", Buffer.from(JSON.stringify({ projects: [{ id: "two", name: "ALPHA", folder: "Extra" }] })));
+  await run();
+  assert.deepEqual([...orbit.me.all(projects)].map(one => one.name), ["Alpha"]);
+  for (const n of [80, 81, 82]) assert.equal(orbit.me.get(tasks, key(n))?.project, "project:One");
+  assert.deepEqual((reports[0]!.later.get("project:One") as { folders: string[] }).folders.sort(), ["Docs", "Extra"]);
+  await device.close();
+});
+
+test("a project first mentioned in tasks keeps its identity and spellings when defined later", { tags: ["project.legacy-records"] }, async () => {
+  const { files, run, reports, orbit, world, device } = await setup("team-dev23", undefined, "linwei");
+  files.clear();
+  files.set(path, page("Garden", "garden"));
+  await run();
+  const project = orbit.me.get(tasks, key(80))!.project!;
+  await world.finish(orbit.me.call(updateProject, { project, set: { name: "Botanical" } }));
+  files.set(path, page("Atlas", "garden"));
+  await run();
+  const row = orbit.me.get(projects, project)!;
+  assert.equal(row.name, "Botanical");
+  assert.ok(row.formerNames.includes("garden"));
+  assert.equal(row.$.open.length, 0);
+  files.set(bindings, Buffer.from(JSON.stringify({ projects: { beds: { name: "Garden", folder: "Outside" } } })));
+  files.set(path, page("Atlas", "garden", "beds"));
+  await run();
+  const live = [...orbit.me.all(projects)];
+  assert.equal(live.length, 2);
+  assert.equal(orbit.me.get(tasks, key(81))?.project, project);
+  assert.equal(orbit.me.get(tasks, key(82))?.project, project);
+  assert.ok(reports.at(-1)!.later.has(project));
+  assert.ok(!reports.at(-1)!.remarks.some(one => one.is === "missing"));
+  assert.deepEqual((await run()).added, []);
+  files.set(bindings, Buffer.from(JSON.stringify({ projects: { beds: { name: "Plants", folder: "Inside" } } })));
+  files.set(path, page("Atlas", "Plants", "beds"));
+  await run();
+  assert.equal([...orbit.me.all(projects)].length, 2);
+  assert.ok(reports.at(-1)!.later.has(project));
+  await device.close();
+});
+
+test("a moved private page cannot disclose its project through preparation", { tags: ["project.legacy-records"] }, async () => {
+  const { files, host, run, orbit, device } = await setup("team-dev23");
+  files.clear();
+  files.set("Docs/Old.md", note("Private work"));
+  files.set("Docs/Here.md", note("Public work"));
+  host.file = p => p === "Docs/Old.md" ? null : `file:${p}`;
+  host.moved = p => p === "Docs/Old.md" ? "Secret/Current.md" : null;
+  host.private = p => p.startsWith("Secret/");
+  await run();
+  assert.deepEqual([...orbit.me.all(projects, "shared")].map(row => row.name), ["Public work"]);
+  assert.ok(!device.disk.names("log").some(path => device.disk.peek(path)?.includes("Private work")));
+  await device.close();
+});
+
 test("two maintainers import the same projects from bindings, tasks, journal and ordinary pages in either reader and file order", { tags: ["project.legacy-records", "task.legacy-records"] }, async () => {
   const world = new World(), hub = new Hub(world);
   const a = await setup("team-dev23", world, "first"), b = await setup("team-dev23", world, "second", true);

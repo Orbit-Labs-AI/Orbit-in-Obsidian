@@ -84,8 +84,9 @@ export class Table {
       const { by, ...unknown } = stamp;
       return unknown;
     }
+    const bound = made ? row.snapshots?.findLast(s => s.origin.bound)?.origin.bound : origin.bound;
     const { from, place, edition } = origin, { by, at } = (made ? origin.made : origin) ?? {};
-    return { act: stamp.act, n: stamp.n, device: null, old: { from, place, ...(edition && { edition }), ...(namedAuthor(stamp.by) && { broughtBy: stamp.by }) },
+    return { act: stamp.act, n: stamp.n, device: null, old: { from, place, ...(bound && { bound }), ...(edition && { edition }), ...(namedAuthor(stamp.by) && { broughtBy: stamp.by }) },
       ...(namedAuthor(by) && { by }), ...(at !== undefined && { at }) };
   }
   #track(stamp: Stamp): void {

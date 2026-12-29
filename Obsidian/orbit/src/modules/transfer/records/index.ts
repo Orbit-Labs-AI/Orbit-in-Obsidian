@@ -62,11 +62,8 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
       }
       if (!await host.settled()) { warnings.add("sync-pending"); return done("partial"); }
       await pause(true);
-      const personalNotes = edition === "mixed" ? new Map<string, string>() : undefined;
-      for (const store of edition === "mixed" ? ["team", "personal"] as const : [edition] as const) {
-        const source = await sources(host, store, kinds, note, pause, personalNotes);
-        if (store === "personal") personalNotes?.clear();
-        for (const kind of kinds) {
+      for (const { store, kinds: readers, source } of await sources(host, edition, kinds, note, pause)) {
+        for (const kind of readers) {
           const { input, read } = source(kind), { writer } = kind, row = count(writer.of.id), operation = host.workspace === "team" ? writer.team : writer.solo;
           counts.push(row);
           const found = new Set<string>();
@@ -86,7 +83,7 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
             const { record, deletedAt } = item;
             let key = item.key;
             const write = async (old: OldRecord<AnyCollection>) => {
-              const { out } = await caller.call(operation, { key, ...(mine && { private: true }), record: { ...old, edition: store } }, { dry: dryRun });
+              const { out } = await caller.call(operation, { key, ...(mine && { private: true }), record: { ...old, edition: old.edition ?? store } }, { dry: dryRun });
               if (typeof out === "string") return out;
               key = out.key;
               return out.outcome;
@@ -154,7 +151,7 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
           for (const record of caller.all(writer.of, "shared")) {
             await pause();
             const origin = record.$.made.old, id = record[field] as string;
-            if (origin?.edition !== store || record.$.private || found.has(id)) continue;
+            if (!origin || origin.edition !== store && !(kind.projects && edition === "mixed") || record.$.private || found.has(id)) continue;
             warnings.add("missing");
             remarks.push({ is: "missing", says: missing, id, path: origin.place });
           }

@@ -209,7 +209,7 @@ export class Tx {
       if (live) candidates.push(live);
     }
     const bases = importing || candidates.length === 1 ? candidates : [], prior = bases.at(-1);
-    if (values === null && !prior) return "nothing-new";
+    if (values === null && !prior || importing && values && prior?.origin.bound && !source.bound) return "nothing-new";
     const edit = this.#edit(of, key, mine);
     edit.table = all.source(key, bases);
     edit.old = { ...source, values };
@@ -252,7 +252,7 @@ export class Tx {
       if (!importing(field, value, prior?.origin.marks?.[field], here, path.startsWith(ORDER), unresolved)) delete edit.set[path];
     }
     const paths = Object.keys(edit.set);
-    if (importing && prior && !deleted && !paths.length && (bases.length > 1 ||
+    if (importing && prior && !deleted && !paths.length && (bases.length > 1 || source.bound && source.bound !== prior.origin.bound ||
         source.rev && source.rev > (prior.origin.rev ?? 0) ||
         source.at && (!prior.origin.at || Date.parse(source.at) > Date.parse(prior.origin.at)))) return "nothing-new";
     if (importing && (deleted || !edit.made && !paths.length)) {

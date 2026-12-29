@@ -59,7 +59,7 @@ export const oldKinds = point<{ feature: Feature }, OldKind>({
 const by = maybe(shape({ person: text(200), agent: maybe(shape({ id: text(200), model: maybe(text(200)), session: maybe(text(200)) })) }));
 const signed = { by, at: maybe(text(100)) };
 const input = shape({ key: text(200), private: maybe(flag()), sum: maybe(text(20)), record: shape({
-  from: text(200), rev: maybe(whole(1, Number.MAX_SAFE_INTEGER)), edition: maybe(one(["team", "personal"])), place: text(4096), ...signed, made: maybe(shape(signed)), marks: maybe(named(text(20), 200)), unresolved: maybe(list(text(100), 200)), previous: maybe(text(20)), values: json(),
+  from: text(200), bound: maybe(text(200)), rev: maybe(whole(1, Number.MAX_SAFE_INTEGER)), edition: maybe(one(["team", "personal"])), place: text(4096), ...signed, made: maybe(shape(signed)), marks: maybe(named(text(20), 200)), unresolved: maybe(list(text(100), 200)), previous: maybe(text(20)), values: json(),
 }) });
 const outcome = one(["taken", "nothing-new", "deleted-here", "already-deleted", "no-predecessor", "earlier", "review", "taken-review", "private-collision"]);
 const output = either(outcome, shape({ key: text(200), outcome }));
