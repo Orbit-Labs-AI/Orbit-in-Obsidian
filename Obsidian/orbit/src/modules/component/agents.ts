@@ -65,7 +65,7 @@ function withOffModule(
     level: "wrong",
     says: words(
       `“${off.kind.words.en}” belongs to “${modName.en}”, which is switched off.`,
-      `“${off.kind.words.zh}”属于已关闭的模块“${modName.zh}”。`,
+      `“${off.kind.words.zh}”属于已停用的模块“${modName.zh}”。`,
     ),
   };
   return [offFinding, ...findings.filter(one => !(one.line === 1 && one.code === "kind"))];
@@ -165,7 +165,7 @@ export function createAgentOperations(context: Context, registry: BlockRegistry,
         const translated = fence === "orbit" ? { block: rawBody } : readOldBlock(fence, rawBody);
         const extra: Finding[] = block.closed ? [] : [{ line: 1, from: 0, to: 0, code: "line", level: "wrong", says: unclosedFence }];
         if (!translated) {
-          const invalid: Finding = { line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong", says: words("This old decision block has an invalid ID. Check its id.", "这个旧决策块里的编号格式不对，请检查 ID。") };
+          const invalid: Finding = { line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong", says: words("This old decision block has an invalid ID. Check its ID.", "这个旧决策块的编号格式无效，请检查编号。") };
           return { at: placeFor(tree, block), kind: "decision", title: "", findings: formatFindings([...extra, invalid], lang) };
         }
         const body = translated.block;
@@ -265,7 +265,7 @@ async function renderBlock(
   const rawBody = blockBody(tree, block);
   const translated = fence === "orbit" ? { block: rawBody } : readOldBlock(fence, rawBody);
   if (!translated) {
-    const invalid: Finding = { line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong", says: words("This old decision block has an invalid ID. Check its id.", "这个旧决策块里的编号格式不对，请检查 ID。") };
+    const invalid: Finding = { line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong", says: words("This old decision block has an invalid ID. Check its ID.", "这个旧决策块的编号格式无效，请检查编号。") };
     return { note, localPlace, hasWrong: true, out: { kind: "decision", title: "", says: invalid.says[lang], markdown: "", since: note.version, findings: formatFindings([invalid], lang) } };
   }
   const body = translated.block;
@@ -287,7 +287,7 @@ async function renderBlock(
       out: {
         kind: reading.kind?.name ?? "",
         title: reading.title.slice(0, blockLimits.characters),
-        says: allFindings[0]?.says[lang] ?? say(here, "Not understood.", "看不懂这一块。"),
+        says: allFindings[0]?.says[lang] ?? say(here, "Could not understand this block.", "无法识别这个块。"),
         markdown: "",
         since: note.version,
         findings: formatFindings(allFindings, lang),

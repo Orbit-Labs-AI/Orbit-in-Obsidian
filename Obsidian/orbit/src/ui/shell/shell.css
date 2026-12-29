@@ -41,4 +41,8 @@
   .workspace-leaf-content:has(> .view-content.orbit-view .orbit-page) > .view-header > .view-header-title-container {
     visibility: hidden;
   }
+
+  ::highlight(orbit-place) {
+    background-color: var(--orbit-touched);
+  }
 }
