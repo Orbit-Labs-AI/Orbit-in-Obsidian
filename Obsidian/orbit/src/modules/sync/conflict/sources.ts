@@ -1,13 +1,19 @@
 import type { ConflictVersion, Divergence, Landing } from "../../../contracts/conflict.ts";
 import { registerChanged, type FileKey, type FileRegister } from "../../../contracts/document.ts";
 import { getVersion, historyModule, listVersions } from "../../../contracts/history.ts";
-import { filesChanged, Refusal, type Context, type Speaker } from "../../../kernel/index.ts";
-import type { JoiningFiles } from "./join.ts";
+import { files as vaultFiles, filesChanged, Refusal, type Context, type Speaker } from "../../../kernel/index.ts";
+import { checksum, type CompareHooks, type JoiningFiles } from "./join.ts";
 
 type Candidate = { from: string; path: string; moved?: FileKey };
-type Compare = (entry: Divergence, who: Speaker, current?: (created?: FileKey) => boolean) => Promise<Landing>;
+type Done = { key: FileKey | null; path: string; sum: string };
+type Compare = (entry: Divergence, who: Speaker, hooks?: CompareHooks) => Promise<Landing>;
 type Permit = (paths: readonly string[], signal: AbortSignal) => (() => boolean) | undefined;
 const encoder = new TextEncoder();
+const historyRefusals = new Set(["no-note", "gone", "too-large", "unreadable", "off"]);
+
+function bytesEqual(a: Uint8Array, b: Uint8Array) {
+  return a.length === b.length && a.every((value, i) => value === b[i]);
+}
 
 function copyOf(path: string) {
   const hit = /^(.+) \(Conflicted copy [^/\\\r\n]+ (\d{4})(\d\d)(\d\d)(\d\d)(\d\d)\)\.md$/.exec(path);
@@ -20,39 +26,65 @@ function copyOf(path: string) {
 
 async function ancestor(context: Context, candidate: Candidate, caller: Speaker) {
   if (!context.isOn(historyModule) || ![candidate.path, candidate.from].every(path => caller.may(listVersions, { path }).yes)) return null;
-  const list = async (path: string) => (await caller.call(listVersions, { path, from: ["obsidian-sync"], most: 32 })).out.versions;
-  const [here, there] = await Promise.all([list(candidate.path), list(candidate.from)]);
-  const same = here.find(one => one.source === "obsidian-sync" && (one.path === candidate.path || one.path === candidate.from) &&
-    there.some(other => one.id === other.id && other.source === one.source && one.path === other.path));
-  if (!same) return null;
-  const read = async (path: string) => (await caller.call(getVersion, { path, version: same.id })).out.text;
-  const [a, b] = await Promise.all([read(candidate.path), read(candidate.from)]);
-  return a === b ? { id: same.id, bytes: encoder.encode(a) } : null;
+  try {
+    const list = async (path: string) => (await caller.call(listVersions, { path, from: ["obsidian-sync"], most: 32 })).out.versions;
+    const [here, there] = await Promise.all([list(candidate.path), list(candidate.from)]);
+    const same = here.find(one => one.source === "obsidian-sync" && (one.path === candidate.path || one.path === candidate.from) &&
+      there.some(other => one.id === other.id && other.source === one.source && one.path === other.path));
+    if (!same) return null;
+    if (![candidate.path, candidate.from].every(path => caller.may(getVersion, { path, version: same.id }).yes)) return null;
+    const read = async (path: string) => (await caller.call(getVersion, { path, version: same.id })).out.text;
+    const [a, b] = await Promise.all([read(candidate.path), read(candidate.from)]);
+    return a === b ? { id: same.id, bytes: encoder.encode(a) } : null;
+  } catch (error) {
+    if (caller.signal.aborted) throw error;
+    if (error instanceof Refusal && historyRefusals.has(error.code)) return null;
+    throw error;
+  }
 }
 
 export function sources(context: Context, files: JoiningFiles, register: () => FileRegister | undefined, permitted: Permit, compare: Compare) {
-  const pending = new Map<string, Candidate>(), recent = new Set<string>(), done = new Map<string, string>();
+  const pending = new Map<string, Candidate>(), done = new Map<string, Done>();
   const atTarget = new Map<string, Set<Candidate>>();
-  function forget(from: string) {
-    const candidate = pending.get(from);
-    if (!candidate) return;
-    const group = atTarget.get(candidate.path)!;
+  function retire(candidate: Candidate) {
+    const group = atTarget.get(candidate.path);
+    if (!group) return;
     group.delete(candidate);
     if (!group.size) atTarget.delete(candidate.path);
-    pending.delete(from);
-    done.delete(from);
   }
-  function track(candidate: Candidate) {
-    forget(candidate.from);
-    pending.set(candidate.from, candidate);
+  function activate(candidate: Candidate) {
     const group = atTarget.get(candidate.path) ?? new Set();
     group.add(candidate);
     atTarget.set(candidate.path, group);
   }
-  const remember = (path: string) => {
-    recent.delete(path);
-    recent.add(path);
-    if (recent.size > 256) recent.delete(recent.values().next().value!);
+  function forget(from: string) {
+    const candidate = pending.get(from);
+    if (!candidate) return;
+    retire(candidate);
+    pending.delete(from);
+    done.delete(from);
+  }
+  function track(candidate: Candidate) {
+    const previous = pending.get(candidate.from);
+    if (previous) retire(previous);
+    pending.set(candidate.from, candidate);
+    activate(candidate);
+  }
+  function absorbed(from: string, key: FileKey | undefined, path: string, sum: string, index: FileRegister) {
+    const seen = done.get(from);
+    if (!seen || seen.sum !== sum) return false;
+    return seen.path === path || !!seen.key && !!key && index.same(seen.key, key);
+  }
+  function finish(candidate: Candidate, key: FileKey | undefined, sum: string) {
+    done.set(candidate.from, { key: key ?? null, path: candidate.path, sum });
+    retire(candidate);
+  }
+  const exists = (path: string, caller: Speaker) => {
+    if (!context.has(vaultFiles)) return true;
+    const vault = context.use(vaultFiles, caller);
+    const normalized = path.normalize("NFC");
+    const info = vault.get(path) ?? (normalized !== path ? vault.get(normalized) : undefined);
+    return !!info && !info.folder;
   };
 
   async function assess(candidate: Candidate, caller: Speaker) {
@@ -71,9 +103,19 @@ export function sources(context: Context, files: JoiningFiles, register: () => F
     if (!allowed || !stillHere()) return;
     const inspect = (target: string) => files.inspect(target, by, signal);
     const [ours, theirs] = await Promise.all([inspect(path), inspect(from)]);
-    if (!ours.bytes || !theirs.bytes || ours.sum === theirs.sum || !allowed() || !stillHere()) return;
-    const fingerprint = (left: string) => JSON.stringify([key, path, left, theirs.sum]);
-    if (done.get(from) === fingerprint(ours.sum)) return;
+    if (!theirs.bytes || !allowed() || !stillHere()) return;
+    const index = register();
+    if (!index) return;
+    if (absorbed(from, key, path, theirs.sum, index)) {
+      retire(candidate);
+      return;
+    }
+    activate(candidate);
+    if (!ours.bytes) return;
+    if (ours.sum === theirs.sum) {
+      finish(candidate, key, theirs.sum);
+      return;
+    }
     const trusted = !!moved || files.syncCopy?.(path) === true;
     const base = trusted ? await ancestor(context, candidate, caller) : null;
     const valid = (created?: FileKey) => {
@@ -82,38 +124,71 @@ export function sources(context: Context, files: JoiningFiles, register: () => F
     };
     const current = async (target: string, seen: ConflictVersion) => valid() && (await inspect(target)).sum === seen.sum;
     if (!await current(path, ours) || !await current(from, theirs)) return;
-    const result = await compare({ path, generation: base?.id ?? "sync-copy", base: base?.bytes ?? null, ours, theirs }, caller, valid);
-    if ("hold" in result) throw new Refusal("waiting", {
-      en: `Both versions of ${path} are still here. Retry after the sync issue clears.`,
-      zh: `${path} 的两版内容均已保留。同步问题解决后请重试。`,
-    });
-    if (!valid()) return;
-    if (!base || !result.bytes || result.bytes.length === ours.bytes.length && result.bytes.every((value, i) => value === ours.bytes[i])) {
-      done.set(from, fingerprint(ours.sum));
-      return;
+    let didReplace = false;
+    const applyTarget = async (next: Uint8Array | null) => {
+      if (!await current(from, theirs) || !await current(path, ours) || !valid()) return false;
+      if (!next || bytesEqual(next, ours.bytes)) return true;
+      if (!await files.replace(path, ours, next, by, signal)) return false;
+      didReplace = true;
+      return true;
+    };
+    const rollbackTarget = async (written: Uint8Array) => {
+      if (!didReplace) return;
+      didReplace = false;
+      try {
+        const sum = await checksum(written);
+        await files.replace(path, { by: ours.by, bytes: written, sum }, ours.bytes, by, signal);
+      } catch {}
+    };
+    let result: Landing;
+    try {
+      result = await compare(
+        { path, generation: base?.id ?? "sync-copy", base: base?.bytes ?? null, ours, theirs },
+        caller,
+        { current: valid, keepTarget: !base, apply: applyTarget, rollback: rollbackTarget },
+      );
+    } catch (error) {
+      if (!signal.aborted && error instanceof Refusal && error.code === "changed") return;
+      throw error;
     }
-    if (!await current(from, theirs) || !await current(path, ours) || !valid()) return;
-    if (!await files.replace(path, ours, result.bytes, by, signal)) return;
-    const after = await inspect(path);
-    if (after.bytes && after.bytes.length === result.bytes.length && after.bytes.every((value, i) => value === result.bytes![i])) done.set(from, fingerprint(after.sum));
+    if ("hold" in result || !valid()) return;
+    finish(candidate, key, theirs.sum);
   }
 
   const check = async (candidates: Set<Candidate>, from: Speaker) => {
     if (!candidates.size) return;
     await context.work.run({ keys: ["conflict-join"], from, signal: from.signal }, async caller => {
-      for (const one of candidates) await assess(one, caller);
+      let failure: unknown;
+      let failed = false;
+      for (const one of candidates) {
+        caller.signal.throwIfAborted();
+        try { await assess(one, caller); }
+        catch (error) {
+          caller.signal.throwIfAborted();
+          if (!failed) { failure = error; failed = true; }
+        }
+      }
+      if (failed) throw failure;
     });
   };
   context.hear(registerChanged, async ({ moved }, caller) => {
     const candidates = new Set<Candidate>();
     for (const { from, to: path, key } of moved) {
       if (!/\.md$/i.test(path) || from === path) continue;
-      const candidate = { from, path, moved: key };
-      for (const previous of atTarget.get(from) ?? []) {
-        if (previous.moved === key) track({ ...previous, path });
+      for (const previous of [...pending.values()]) {
+        if (previous.moved !== key || previous.path !== from) continue;
+        const wasActive = atTarget.get(from)?.has(previous) ?? false;
+        retire(previous);
+        const next: Candidate = { ...previous, path };
+        pending.set(previous.from, next);
+        if (wasActive) {
+          activate(next);
+          if (exists(next.from, caller)) candidates.add(next);
+        }
       }
+      const candidate: Candidate = { from, path, moved: key };
       track(candidate);
-      if (recent.has(from)) candidates.add(candidate);
+      if (exists(from, caller)) candidates.add(candidate);
     }
     await check(candidates, caller);
   });
@@ -121,18 +196,20 @@ export function sources(context: Context, files: JoiningFiles, register: () => F
     const candidates = new Set<Candidate>();
     for (const { path, is, origin } of changed) {
       if (is === "deleted") {
-        recent.delete(path);
         done.delete(path);
-        if (!pending.get(path)?.moved) forget(path);
+        const prior = pending.get(path);
+        if (!prior?.moved) forget(path);
+        else retire(prior);
         continue;
       }
+      for (const item of atTarget.get(path) ?? []) {
+        if (exists(item.from, caller)) candidates.add(item);
+      }
       if (origin.is !== "carrier" && origin.is !== "other") continue;
-      remember(path);
       const original = copyOf(path);
       if (original && !pending.has(path)) track({ from: path, path: original });
       const matching = pending.get(path);
       if (matching) candidates.add(matching);
-      for (const item of atTarget.get(path) ?? []) if (recent.has(item.from)) candidates.add(item);
     }
     await check(candidates, caller);
   });
