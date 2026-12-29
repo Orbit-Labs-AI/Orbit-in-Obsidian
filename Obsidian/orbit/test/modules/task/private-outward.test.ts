@@ -93,9 +93,9 @@ test("outward-path privacy audit covers every read/reach way out of task, projec
 
   await world.finish(alice.me.call(writePage, {}));
   const pageText = aliceDev.pages.files.get(readablePath) ?? "";
-  ok(pageText.includes("Team task"), "Orbit/Tasks.md includes shared task");
+  ok(pageText.includes("Team task"), `${readablePath} includes shared task`);
   for (const leak of [CANARY, privTask, privSub, privUnderShared, privDeleted]) {
-    ok(!pageText.includes(leak), "Orbit/Tasks.md never contains " + leak);
+    ok(!pageText.includes(leak), `${readablePath} never contains ${leak}`);
   }
 
   for (let i = 0; i < 2; i++) {
