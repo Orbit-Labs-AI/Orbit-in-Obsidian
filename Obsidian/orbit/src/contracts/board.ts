@@ -1,6 +1,7 @@
 import { collection, command, contract, either, files, flag, give, json, key, list, maybe, named, number, one, operation, orNull, point, shape, text, view, way, whole, writes } from "../kernel/index.ts"
 import type { Draw, Key, Language, Look, Of, Rec, Revision, Stay, Stop, Type } from "../kernel/index.ts"
 import { detailModule, noRoom, type Act, type Line, type Mark } from "./detail.ts"
+import { touching } from "./access-touches.ts"
 import { cardLines, GITHUB_LOGIN, personOfLogin } from "./identity.ts"
 import { projects } from "./project.ts"
 import { clipboard } from "./services.ts"
@@ -542,6 +543,7 @@ export const boardModule = contract({
   operations: { copyViewLink, createMemberNote, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
   gives: [
     give(cardLines, { id: "board.card", feature: "identity.member-card", data: { opens: openBoard } }),
+    touching(createMemberNote, ({ folder }) => [{ does: "create", path: folder ?? "" }]),
     boardLink,
     boardMain,
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
