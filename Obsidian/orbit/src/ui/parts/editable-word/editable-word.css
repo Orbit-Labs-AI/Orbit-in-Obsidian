@@ -141,6 +141,13 @@
       padding-inline: 5px;
     }
 
+    .orbit-editable-word:not(.orbit-sentence-pattern *) {
+      display: inline-block;
+      min-block-size: 44px;
+      max-inline-size: 100%;
+      vertical-align: middle;
+    }
+
     .orbit-editable-word:focus-visible {
       outline-offset: -3px;
     }

@@ -37,6 +37,31 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
+  { name: "wrapped editable facts in a list neither cover one another nor steal the first tap", async run({ screen }) {
+    await screen.size(360, 740, true);
+    await screen.run(() => {
+      document.body.style.setProperty("--font-text-size", "20px");
+      const names = [["状态", "Status"], ["负责人", "Agent"]] as const;
+      const facts = names.map((name, index) => ({
+        id: name[1], name, width: 220, draw: () => orbit.createElement(orbit.EditableWord, {
+          name, value: index ? ["项目助理智能体小林", "Assistant agent Lin"] : ["等待项目审核通过", "Awaiting project review"],
+          change: { slip: () => orbit.createElement("span", { id: "chosen" }, name[1]) },
+        }),
+      }));
+      orbit.stand("list", () => orbit.list({ label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "wrapped", rows: ["修订手册"], id: row => row, name: row => row, facts }), "width:328px");
+    });
+    await screen.rest();
+    const words = "#list .orbit-list-under .orbit-editable-word";
+    const gap = await screen.run((selector: string) => {
+      const [first, second] = [...document.querySelectorAll(selector)].map(word => word.getBoundingClientRect());
+      return second!.top - first!.bottom;
+    }, words);
+    assert.ok(gap >= 0, `vertical gap between editable facts: ${gap}px`);
+    await screen.touch("touchStart", await screen.at(words));
+    await screen.touch("touchEnd");
+    await screen.rest(320);
+    assert.equal(await screen.run(() => document.querySelector("#chosen")?.textContent), "Status");
+  } },
   { name: "of ten thousand rows only the seen ones are in the page, in the scroll bar of the place around it, and the last one can be reached", async run({ screen }) {
     await screen.run(long, 10_000);
     await screen.rest(60);
