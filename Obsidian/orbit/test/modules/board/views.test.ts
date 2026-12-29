@@ -477,7 +477,7 @@ test("two people may both have an agent of the same name: each has a face, a cou
     await from.world.run()
     opened.select("all")
     const faces = board.counts.value.values["assignees"]!.filter(one => one.count > 0)
-    deepStrictEqual(faces.map(one => [one.value, one.label, one.count]).sort(), [["ada/alphaino", "alphaino (我)", 1], ["bob/alphaino", "alphaino (bob)", 1]])
+    deepStrictEqual(faces.map(one => [one.value, one.label, one.count]).sort(), [["ada/alphaino", "AlphainO (Me)", 1], ["bob/alphaino", "AlphainO (Somebody not known yet)", 1]])
     board.only("assignees", "bob/alphaino")
     deepStrictEqual(rows(), [key["bob"]])
     opened.select("agents")

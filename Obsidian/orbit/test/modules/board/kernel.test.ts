@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict"
 import { test } from "node:test"
-import { boardModule, countWaiting, looks, moveCard, refusals, updateLook } from "../../../src/contracts/board.ts"
+import { boardModule, listBoard, looks, moveCard, refusals, updateLook } from "../../../src/contracts/board.ts"
 import { detailModule, type Act } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
@@ -92,12 +92,13 @@ test("no agent moves a card, whatever it changes", async () => {
   await rejects(world.finish(agent.call(moveCard, { task: key, to: { priority: "high" } })))
 })
 
-test("what waits for a person is counted without a board, and in a team only what he accepts himself", async () => {
+test("board.count-waiting is retired and items awaiting acceptance live in Inbox rather than Today", { tags: ["board.waiting"] }, async () => {
+  strictEqual("countWaiting" in boardModule.operations, false)
   const { world, me, make } = await desk(Member), key = await make({ title: "Mine to accept" })
   await make({ title: "Something else" })
-  strictEqual((await world.finish(me.call(countWaiting, {}))).out.count, 0)
   await world.finish(me.call(submitTask, { tasks: [key] }))
-  strictEqual((await world.finish(me.call(countWaiting, {}))).out.count, 1)
+  const today = (await world.finish(me.call(listBoard, { start: "today" }))).out
+  strictEqual(today.rows.some(r => r.kind === "item" && r.id === key), false)
 })
 
 test("the board remembers on this device how it looked, including table fields, grouping, order and levels, and forgets it on demand", async () => {
@@ -404,7 +405,7 @@ test("a row goes between two others, below another, to another person and into a
     board.set({ group: "project" })
     deepStrictEqual([await go(a, { at: "group", id: guide }), row(a).project, await go(d, { at: "group", id: "" }), row(d).project], ["Move to Guide", guide, "Move to No project", null])
     board.set({ group: "assignees" })
-    deepStrictEqual([await go(c, { at: "group", id: "ada" }), row(c).assignees.map(one => one.person)], ["Move to 我", ["ada"]])
+    deepStrictEqual([await go(c, { at: "group", id: "ada" }), row(c).assignees.map(one => one.person)], ["Move to Me", ["ada"]])
     deepStrictEqual([await go(c, { at: "group", id: "" }), row(c).assignees], ["Move to Nobody yet", []])
     deepStrictEqual(await go(c, { at: "onto", id: "gone" }), refusals["missing-id"].en)
   } finally { ctrl.abort(); for (const stop of stops) stop() }

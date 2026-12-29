@@ -129,10 +129,10 @@ export class Life {
     };
   }
 
-  /** Whether any part of the element can be seen, also behind the edge of a list that scrolls, optionally with a margin in pixels or CSS rootMargin syntax. */
-  seen(element: Element, run: (seen: boolean) => void, margin?: number | string): End {
+  /** Whether any part of the element can be seen, also behind the edge of a list that scrolls. `within` names that list and/or how near its edge counts as seen. */
+  seen(element: Element, run: (seen: boolean) => void, within?: number | string | { readonly root?: Element | null; readonly rootMargin?: string }): End {
     return this.#inWindow(win => {
-      const options = margin !== undefined ? { rootMargin: typeof margin === "number" ? `${margin}px` : margin } : undefined;
+      const options = typeof within === "number" ? { rootMargin: `${within}px` } : typeof within === "string" ? { rootMargin: within } : within;
       const watch = new win.IntersectionObserver(entries => { const last = entries.at(-1); if (last) this.#safely(() => run(last.isIntersecting)); }, options);
       watch.observe(element);
       return () => watch.disconnect();
