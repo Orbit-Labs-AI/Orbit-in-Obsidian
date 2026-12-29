@@ -501,9 +501,13 @@ export const Diagram = component({
         { id: "full", icon: "external-link", label: WORDS.fullView, onPress: openFull },
         { id: "copy", icon: "copy", label: WORDS.copyPng, onPress: doCopy },
         { id: "zoom-in", icon: "plus", label: WORDS.zoomIn, onPress: () => { zoom.value = round1(clamp(zoom.peek() * 1.25, MIN_ZOOM, MAX_ZOOM)); } },
-        { id: "zoom-out", icon: "minus", label: WORDS.zoomOut, onPress: () => { zoom.value = round1(clamp(zoom.peek() * 0.8, MIN_ZOOM, MAX_ZOOM)); } },
-        { id: "zoom-fit", icon: "target", label: WORDS.zoomReset, onPress: () => { zoom.value = 1; } },
       );
+      if (zoom.value !== 1) {
+        actions.push(
+          { id: "zoom-out", icon: "minus", label: WORDS.zoomOut, onPress: () => { zoom.value = round1(clamp(zoom.peek() * 0.8, MIN_ZOOM, MAX_ZOOM)); } },
+          { id: "zoom-fit", icon: "target", label: WORDS.zoomReset, onPress: () => { zoom.value = 1; } },
+        );
+      }
     }
     if (hasSource && !loading) {
       actions.push({

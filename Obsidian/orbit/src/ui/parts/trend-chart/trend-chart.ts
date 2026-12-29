@@ -405,7 +405,7 @@ export const TrendChart = component({
                     const y = round1(yOf(tick));
                     return createElement("g", { key: `y-${tick}` },
                       createElement("line", { x1: padLeft, x2: padLeft + plotW, y1: y, y2: y, stroke: tick === 0 ? "var(--orbit-edge)" : "var(--orbit-line)", "stroke-width": 1 }),
-                      createElement("text", { x: padLeft - 8, y, "text-anchor": "end", "dominant-baseline": "central", fill: "var(--orbit-soft)", class: "orbit-trend-chart-tick" },
+                      createElement("text", { x: padLeft - 8, y, "text-anchor": "end", "dominant-baseline": "central", fill: "var(--orbit-soft)", class: "orbit-trend-chart-tick", "data-axis": "y" },
                         yTickTexts[tIdx]));
                   }),
                   ...placedXTicks.map(tick => createElement("text", {
@@ -415,6 +415,7 @@ export const TrendChart = component({
                     "text-anchor": tick.anchor,
                     fill: "var(--orbit-soft)",
                     class: "orbit-trend-chart-tick",
+                    "data-axis": "x",
                   }, tick.text)),
                   selectedIdx >= 0 && createElement("line", {
                     x1: round1(xOf(selectedIdx)),

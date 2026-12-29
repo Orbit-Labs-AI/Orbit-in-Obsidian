@@ -449,7 +449,6 @@ export const BarChart = component({
                 fill: "var(--orbit-soft)",
                 class: "orbit-bar-chart-tick",
               },
-                createElement("title", null, col.full),
                 ...col.lines.map((line, lIdx) => createElement("tspan", {
                   key: lIdx,
                   x: col.x,

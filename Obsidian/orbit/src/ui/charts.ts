@@ -143,6 +143,17 @@ export function readChartFont(el: Element | null): ChartFont {
   return { px: Math.max(13, px), family: cs.fontFamily || "sans-serif" };
 }
 
+function autospaceTransitions(text: string): number {
+  let count = 0, prev = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    const kind = (cp >= 0x2e80 && cp <= 0x9fff) || (cp >= 0xf900 && cp <= 0xfaff) ? 1 : /[A-Za-z0-9]/.test(ch) ? 2 : 0;
+    if (prev && kind && prev !== kind) count += 1;
+    prev = kind;
+  }
+  return count;
+}
+
 export function createTextMeasurer(el: Element | null, font: ChartFont): TextMeasure {
   const doc = el?.ownerDocument;
   if (!doc) return (text, px = font.px, weight = 400) => estimateTextWidth(text, px, weight);
@@ -166,7 +177,7 @@ export function createTextMeasurer(el: Element | null, font: ChartFont): TextMea
       if (entry.cache.size >= 4000) entry.cache.clear();
       entry.cache.set(key, scaled);
     }
-    return (scaled * px) / 100;
+    return ((scaled * px) / 100) * 1.12 + autospaceTransitions(text) * px * 0.2 + 2;
   };
 }
 

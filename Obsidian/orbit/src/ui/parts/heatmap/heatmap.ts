@@ -381,9 +381,9 @@ export const Heatmap = component({
       : clamp(fitCellW, Math.max(14, Math.ceil(maxColW) + 4), 28);
     const cellH = Math.max(Math.ceil(fontPx * 1.25), clamp(cellW, 18, 26));
     const stepX = cellW + gap, stepY = cellH + gap;
-    const maxHeaderLen = useVerticalCols ? Math.min(116, Math.max(44, Math.ceil(maxColW) + 2)) : 0;
+    const maxHeaderLen = useVerticalCols ? Math.min(124, Math.max(44, Math.ceil(maxColW) + 4)) : 0;
     const shownColTexts = useVerticalCols ? colTexts.map(t => truncateText(measure, t, maxHeaderLen, fontPx, 400)) : colTexts;
-    const topPad = useVerticalCols ? maxHeaderLen + 10 : Math.ceil(fontPx * 1.45) + 6;
+    const topPad = useVerticalCols ? maxHeaderLen + 16 : Math.ceil(fontPx * 1.45) + 6;
     const firstColHalf = nCols > 0 ? (useVerticalCols ? fontPx / 2 : measure(shownColTexts[0]!, fontPx, 400) / 2) : 0;
     const lastColHalf = nCols > 0 ? (useVerticalCols ? fontPx / 2 : measure(shownColTexts[nCols - 1]!, fontPx, 400) / 2) : 0;
     const gridLeft = Math.ceil(Math.max(2, firstColHalf - cellW / 2 + 2));
@@ -527,9 +527,7 @@ export const Heatmap = component({
                           fill: "var(--orbit-soft)",
                           class: "orbit-heatmap-tick",
                           "aria-hidden": "true",
-                        },
-                          createElement("title", null, inLanguage(col.label, lang)),
-                          shownColTexts[cIdx]);
+                        }, shownColTexts[cIdx]);
                       }),
                       ...rows.map((row, rIdx) => createElement("g", {
                         key: `r-${row.id}`,
