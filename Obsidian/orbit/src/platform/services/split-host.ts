@@ -1,5 +1,6 @@
 import { TFile, TFolder, type App } from "obsidian";
 import { explorerHooks } from "./obsidian-explorer.ts";
+import { readPrevious } from "./split-old.ts";
 import type { NoteMeta, SplitHostAdapter } from "../../contracts/split.ts";
 
 export function createObsidianSplitHost(app: App, options: { readonly desktop: boolean }): SplitHostAdapter {
@@ -7,6 +8,7 @@ export function createObsidianSplitHost(app: App, options: { readonly desktop: b
     configDir: app.vault.configDir || ".obsidian",
     storeRoot: "Orbit",
     desktop: options.desktop,
+    readPrevious: () => readPrevious(app),
     ...explorerHooks(app, options.desktop),
     topFolders: () => app.vault.getRoot().children.filter(f => f instanceof TFolder).map(f => f.path).sort(),
     async showExplorer() {

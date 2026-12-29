@@ -11,6 +11,7 @@ import { guardModule, policyChanged, transferGuard, type Guard } from "../../con
 import { mergeLines, mergePatterns, privateRefusal, replaceMap, sharedKey, type PlaceWrite } from "./share.ts";
 import { screens, type Screens } from "../../ui/index.ts";
 import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
+import { previousSplit } from "./old.ts";
 import { importDifference, legacyUnion, takeoverLegacyRules } from "./legacy.ts";
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
 import { follow, promotedPlaces } from "./records.ts";
@@ -300,6 +301,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     },
 
     operations: {
+      ...previousSplit(engine, host),
       restoreStep: {
         ...review,
         do(tx, { snapshot, stage }) {
@@ -472,6 +474,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
         const dRules = engine.readDeviceRules(eye);
         const snaps = [...eye.all(snapshots)];
         const combined = [
+          ...(engine.readDeviceState(eye).oldHistory ?? []).map(entry => ({ ...entry, summary: entry.summary.en, source: "device-rule" as const, undoable: false })),
           ...dRules.history.map(entry => ({
             id: entry.id,
             source: "device-rule" as const,
@@ -482,7 +485,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
           ...snaps.map(snap => ({
             id: snap.key,
             source: "snapshot" as const,
-            at: snap.$.made.at ? Date.parse(snap.$.made.at) : 0,
+            at: snap.savedAt ?? (snap.$.made.at ? Date.parse(snap.$.made.at) : 0),
             summary: snap.name,
             undoable: false,
           })),

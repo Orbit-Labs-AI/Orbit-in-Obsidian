@@ -101,7 +101,17 @@ export interface NativeLists {
     close(): void;
   };
 }
+export interface PreviousSplit {
+  readonly settings: string | null;
+  readonly scope: unknown;
+  readonly sections: readonly unknown[];
+  readonly device: string | null;
+  readonly own: unknown;
+  readonly history: AsyncIterable<{ path: string; text: string }>;
+  readonly pending: string | null;
+}
 export interface SplitHostAdapter {
+  readPrevious?(): Promise<PreviousSplit>;
   readonly dots?: ((show: (path: string) => boolean, report: (error: unknown) => void) => { ready: Promise<void>; stop(): Promise<void> }) | undefined;
   explorer?(mount: (lists: NativeLists) => () => void, unavailable: (filesOff?: boolean) => void): () => void;
   readonly configDir: string;
@@ -158,6 +168,8 @@ export const deviceState = collection({
     legacySource: maybe(text(100)),
     legacyLines: maybe(list(globRuleShape, 10_000)),
     teamMigrated: maybe(flag()),
+    takenOver: maybe(flag()),
+    oldHistory: maybe(list(shape({ id: text(120), at: number(0, 9_999_999_999_999), summary: nameShape }), 100)),
     pending: maybe(shape({ snapshot: key("split-snapshot"), token: key("restore") })),
   },
 });
@@ -190,6 +202,7 @@ export const snapshots = collection({
   shownAs: "name",
   fields: {
     name: text(120),
+    savedAt: maybe(number(0, 9_999_999_999_999)),
     panes: list(paneConfigShape, 8),
     vaultPlaces: named(placeEntryShape, 10_000, pathText),
     vaultPatterns: list(globRuleShape, 500),
@@ -564,6 +577,18 @@ export const importRules = operation({
   says: (_, lang) => lang === "zh" ? "读取 .split-explorer" : "Read .split-explorer",
 });
 
+export const keepPrevious = operation({
+  id: "split.keep-previous", feature: "split.section-history", does: "write", agent: "may", silent: true,
+  name: { zh: "保存接管的分栏记录", en: "Keep previous pane records" },
+  what: { zh: "将旧设备上的一组记录保存在本机。", en: "Stores one part of this device's previous Split View data locally." },
+  input: shape({ part: one(["folders", "snapshots", "moves", "state"]) }), output: emptyInput,
+  writes: [
+    writes(deviceRules, { create: true, fields: ["paneFolders"] }),
+    writes(deviceState, { create: true, fields: ["weights", "collapsed", "scope", "takenOver", "oldHistory"] }),
+    writes(moves, { create: true }), writes(snapshots, { create: true }),
+  ],
+});
+
 export const applyLocalRules = operation({
   id: "split.apply-local-rules", feature: "split.section-rules", does: "write", agent: "may", silent: true,
   name: { zh: "保存本机私有分区规则", en: "Save device-local split rules" },
@@ -867,7 +892,7 @@ export const revealFile = operation({
 });
 
 export const settingNewestFirst = setting({
-  id: "split.newest-first", feature: "split.hidden-extensions-and-sort",
+  id: "split.newest-first", feature: "split.hidden-extensions-and-sort", agent: "may",
   type: flag(), normal: true, for: "person", level: "main",
   at: "files/file-list", order: 30,
   name: { zh: "日期最新的在前", en: "Newest dates first" },
@@ -884,7 +909,7 @@ export const settingNewestFirst = setting({
 });
 
 export const settingMemberFolders = setting({
-  id: "split.member-folders", feature: "split.member-folders",
+  id: "split.member-folders", feature: "split.member-folders", agent: "may",
   type: flag(), normal: true, for: "person", level: "advanced", when: { workspace: "team" },
   at: "files/file-list-more", order: 5,
   name: { zh: "展开自己的成员文件夹", en: "Unfold your own member folder" },
@@ -938,7 +963,7 @@ export function touchesOf(asked: { readonly operation: Operation; readonly input
 
 export const splitToBuild = {
   strip: { operations: { expandAll, setSort } },
-  moving: { collections: [moves, movedLinks], operations: { keepMove, moveFiles } },
+  moving: { collections: [movedLinks], operations: { keepMove, moveFiles } },
   goingBack: {
     operations: { continueMove, undoLast, undoMove },
     gives: [command(undoLast, { replaces: replaces("undo-last-change") })],
@@ -954,7 +979,6 @@ export const splitToBuild = {
     ],
   },
   finding: { operations: { revealFile }, settings: [settingMemberFolders, settingNewestFirst] },
-  takingOver: { operations: { takeOver } },
 } as const;
 
 export const dialogPaneManager = dialog({
@@ -983,11 +1007,11 @@ export const splitModule = contract({
   alarms: true,
   name: { zh: "分栏视图", en: "Split view" },
   what: { zh: "把文件分栏列出，人和 Agent 的分开。", en: "Lists vault files in collapsible panes separated into Human and Agent sections without moving files on disk." },
-  collections: [deviceRules, deviceState, panes, places, snapshots, vaultRules],
+  collections: [deviceRules, deviceState, moves, panes, places, snapshots, vaultRules],
   operations: {
-    applyLocalRules, createInPane, createSnapshot, followPaths, importRules, inspectPath, listHistory, listPanes, markKind,
+    applyLocalRules, createInPane, createSnapshot, followPaths, importRules, inspectPath, keepPrevious, listHistory, listPanes, markKind,
     moveDeviceRulesToVault, openAgent, openFiles, openFolderPicker, openHistory, restoreSnapshot, restoreStep, scopePane,
-    status, switchSection, toggleKindVisibility, togglePane, toggleUnified, undoDeviceChange, undoLastChange,
+    status, switchSection, takeOver, toggleKindVisibility, togglePane, toggleUnified, undoDeviceChange, undoLastChange,
     updatePane, updateRules,
   },
   events: [panesChanged, placeChanged, rulesChanged],

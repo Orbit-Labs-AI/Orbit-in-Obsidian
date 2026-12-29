@@ -142,7 +142,7 @@ const outcome = shape({
 export type MoveOutcome = Of<typeof outcome>;
 
 export const moveFiles = operation({
-  id: "split.move", feature: "split.drag-drop", does: "reach", agent: "asks",
+  id: "split.move", feature: "split.drag-drop", does: "reach", agent: "may",
   name: { zh: "移动文件或文件夹", en: "Move files or folders" },
   what: {
     zh: "把文件和文件夹移进一个文件夹，指向它们和它们里面的链接保持有效。有一项不能移动时，全部留在原处。同名文件会加上编号，从不覆盖。",
@@ -164,7 +164,7 @@ export const moveFiles = operation({
 });
 
 export const copyFiles = operation({
-  id: "split.copy", feature: "split.paste-and-import", does: "reach", agent: "asks",
+  id: "split.copy", feature: "split.paste-and-import", does: "reach", agent: "may",
   name: { zh: "复制文件或文件夹", en: "Copy files or folders" },
   what: {
     zh: "把文件和文件夹复制进一个文件夹。同名时加上编号，从不覆盖；有一项不能复制时，一项也不复制。",
@@ -180,7 +180,7 @@ export const copyFiles = operation({
 });
 
 export const continueMove = operation({
-  id: "split.continue-move", feature: "split.drag-drop", does: "reach", agent: "asks",
+  id: "split.continue-move", feature: "split.drag-drop", does: "reach", agent: "may",
   name: { zh: "处理中断的移动", en: "Finish an interrupted move" },
   what: {
     zh: "移动中断后，继续移动其余文件、把已移动的移回，或保持现状。Orbit 自己不会做这个选择。",
@@ -199,7 +199,7 @@ export const continueMove = operation({
 });
 
 export const undoMove = operation({
-  id: "split.undo-move", feature: "split.section-history", does: "reach", agent: "asks",
+  id: "split.undo-move", feature: "split.section-history", does: "reach", agent: "may",
   name: { zh: "撤销一次移动", en: "Undo a move" },
   what: {
     zh: "把一次移动的文件移回原来的文件夹，链接恢复原文，分区也一起恢复。之后又被移动的文件留在现在的位置，并逐一说明。",
@@ -211,7 +211,7 @@ export const undoMove = operation({
 });
 
 export const undoLast = operation({
-  id: "split.undo-last", feature: "split.section-history", does: "reach", agent: "asks",
+  id: "split.undo-last", feature: "split.section-history", does: "reach", agent: "may",
   name: { zh: "撤销文件列表中的上一步", en: "Undo the last step in the file list" },
   what: {
     zh: "撤销你在这台设备的文件列表中最近做的一步，无论是移动文件、更换分区、标记还是修改本机规则。给出历史中的一条时，从最近的一步开始，一直撤销到这一条为止。",
@@ -233,7 +233,7 @@ export const undoLast = operation({
 });
 
 export const keepMove = operation({
-  id: "split.keep-move", feature: "split.drag-drop", does: "write", silent: true, agent: "asks",
+  id: "split.keep-move", feature: "split.drag-drop", does: "write", silent: true, agent: "may",
   name: { zh: "记下一次移动", en: "Record a move" },
   what: {
     zh: "在这台设备上记下一次移动的计划、移动前的链接和结果，中断后才能认出并撤销。",

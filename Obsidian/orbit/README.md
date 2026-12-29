@@ -47,6 +47,8 @@ In a solo vault, a note keeps its section when you rename it or move it into `Pr
 
 When you connect a team, Orbit checks each path separately. If you select both shared and private notes, teammates see the section changes and marks for the shared notes. Private paths and paths whose status is unknown stay on your device. The same check applies to pane folders, rules and restored snapshots. When a path becomes private, Orbit removes it from the current shared arrangement. This automatic change cannot be undone. Earlier log entries remain.
 
+When you take over an older Split View on this device, Orbit keeps the pane folders, their icons, scopes and heights, and which panes were collapsed. History shows the last 100 earlier steps and up to 50 named snapshots. If the same snapshot was saved locally and in the team log, Orbit uses the complete local copy. An interrupted move stays stopped. Orbit neither moves files nor changes the old records during takeover.
+
 On supported desktop versions, turn on “Show dot-prefixed items” to let Obsidian index hidden files. Configuration, Git, trash and split-rule files stay out. Turning this option off removes the extra entries from the index without deleting the files.
 
 ## Decisions in a solo workspace

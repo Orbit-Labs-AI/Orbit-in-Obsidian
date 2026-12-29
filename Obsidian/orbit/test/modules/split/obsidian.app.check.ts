@@ -5,7 +5,7 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
 
 const [scenario = "ground", shots] = process.argv.slice(2);
-assert.ok(["ground", "menus", "looks", "native", "solo", "solo-private", "team", "scale", "manager", "hidden", "mobile", "legacy"].includes(scenario), scenario);
+assert.ok(["ground", "menus", "looks", "native", "solo", "solo-private", "takeover", "team", "scale", "manager", "hidden", "mobile", "legacy"].includes(scenario), scenario);
 const seedFiles: Record<string, string> = {
   ...scenario === "hidden" && { ".claude/notes.md": "# Guide", ".git/internal.md": "# Not a note" },
   ...scenario === "team" && { "Collaboration/team/guide.md": "# Guide" },
@@ -92,6 +92,55 @@ if (scenario === "solo-private") {
     });
     await settle();
     await hand.picture("restart");
+  });
+} else if (scenario === "takeover") {
+  step("take over folders, folds and a named device snapshot once without changing old files", async () => {
+    await sidebar();
+    const state = await hand.run(async () => {
+      const app = (window as any).app, { vault } = app;
+      const { orbit } = app.plugins.plugins.orbit.running;
+      const old = vault.configDir + "/plugins/orbit-split-explorer";
+      await vault.adapter.mkdir(old);
+      await vault.adapter.write(old + "/data.json", JSON.stringify({ switcher: "Notes = book\n\nDrafts = pencil" }));
+      app.saveLocalStorage("split-explorer-sections", { v: 1, folded: ["middle"], sizes: { upper: 50, middle: 30, agent: 20 } });
+      app.saveLocalStorage("split-explorer-scope", { upper: "Notes" });
+      await vault.adapter.mkdir(".split-explorer-history");
+      const file = ".split-explorer-history/2026-12-cafe1234.jsonl";
+      const original = JSON.stringify({ v: 1, id: "draft-cafe1234-1", device: "cafe1234", type: "snapshot", name: "Before review",
+        time: "2026-12-25T10:00:00.000Z", state: { vault: null, device: ["/Notes/plan.md"], properties: {} } }) + "\n";
+      await vault.adapter.write(file, original);
+      const result = (await orbit.me.call(orbit.named("split.take-over"), {}, { press: orbit.press() })).out;
+      const panes = (await orbit.me.call(orbit.named("split.list-panes"), {})).out.panes;
+      const upper = panes.find((r: any) => r.pane.id === "upper"), middle = panes.find((r: any) => r.pane.id === "middle");
+      await orbit.still();
+      return { result, scope: upper.activeScope, icons: upper.pane.folders, folded: middle.collapsed, unchanged: await vault.adapter.read(file) === original };
+    });
+    assert.deepEqual(state.result.left, []);
+    assert.deepEqual(state.icons, [{ path: "Notes", icon: "book" }]);
+    assert.equal(state.scope, "Notes");
+    assert.equal(state.folded, true);
+    assert.ok(state.unchanged);
+    await hand.run(() => (window as any).app.saveLocalStorage("split-explorer-scope", { upper: "Drafts" }));
+    await session.relaunch();
+    await ready();
+    await sidebar();
+    const kept = await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const again = (await orbit.me.call(orbit.named("split.take-over"), {}, { press: orbit.press() })).out;
+      const panes = (await orbit.me.call(orbit.named("split.list-panes"), {})).out.panes;
+      const rows = (await orbit.me.call(orbit.named("split.list-history"), {})).out.entries;
+      return { again, scope: panes.find((r: any) => r.pane.id === "upper").activeScope, names: rows.map((r: any) => r.summary) };
+    });
+    assert.deepEqual(kept, { again: { taken: [], left: [] }, scope: "Notes", names: ["Before review"] });
+    await settle();
+    await hand.picture("restored");
+    await hand.run(() => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      void orbit.me.call(orbit.named("split.open-history"), {});
+    });
+    await hand.until("snapshot in section history", () => document.querySelector(".orbit-dialog")?.textContent?.includes("Before review"));
+    await settle();
+    await hand.picture("history");
   });
 } else if (scenario === "legacy") {
   step("the old Agent and middle tabs lead to native Files without destroying their saved state", async () => {
