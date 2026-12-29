@@ -215,6 +215,18 @@ export const tones: readonly Proof[] = [
     });
     assert.deepEqual(problems, []);
   } },
+  { name: "in the drawer of a phone our ground is the one of the drawer, in every recorded theme", async run({ screen }) {
+    assert.deepEqual(await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>, before = document.body.style.cssText, out: string[] = [], drawer = document.body.appendChild(Object.assign(document.createElement("div"), { className: "workspace-drawer", innerHTML: '<div class="orbit orbit-root"><i class="orbit" style="background:var(--orbit-ground)"></i><i class="orbit" style="background:var(--mobile-sidebar-background)"></i></div>' })), [ours, theirs] = drawer.querySelectorAll("i");
+      for (const [theme, values] of Object.entries(themes)) {
+        document.body.style.cssText = Object.entries(values).map(([key, value]) => `${key}:${value}`).join(";");
+        if (getComputedStyle(ours!).backgroundColor !== getComputedStyle(theirs!).backgroundColor) out.push(theme);
+      }
+      drawer.remove();
+      document.body.style.cssText = before;
+      return out;
+    }), []);
+  } },
   { name: "a rich field stands on one soft ground with a line below it that takes the accent while one writes, never in a frame", async run({ screen }) {
     const problems = await screen.run(async () => {
       const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
