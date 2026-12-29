@@ -3,7 +3,7 @@ import { Orbit, type Clock, type Module, type Setup } from "../../kernel/index.t
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
-import { kernel, type Host } from "./kernel.ts";
+import { deviceServices, kernel, type Host } from "./kernel.ts";
 import { busy, changed, failed, lost, type Tell } from "./messages.ts";
 import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
@@ -116,10 +116,16 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const storage = guarded(place.files, memory.writable, tell, status.paused);
     const files = await recover(storage, memory.local, () => tell(changed));
     const identity = await device(memory.local, async (id, why) => {
-      await memory.registration?.remember(id);
-      if (why === "copied" && !signal.aborted) {
-        tell({ en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" });
-        options.restart();
+      try { await memory.registration?.remember(id); }
+      finally {
+        if (why !== "team" && !signal.aborted) {
+          options.restart();
+          tell(why === "copied"
+            ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" }
+            : why === "person"
+              ? { en: "Orbit is restarting with a new author and comparison code; drafts stay on this device.", zh: "Orbit 正以新作者和新核对码重新启动，草稿保留在本机。" }
+              : { en: "Orbit is restarting with a new comparison code; your drafts stay on this device.", zh: "Orbit 正以新核对码重新启动，你的草稿保留在本机。" });
+        }
       }
     });
     await memory.registration?.remember(identity.id);
@@ -148,7 +154,17 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       lacks: null, form: place.mobile ? "phone" : "computer", hash, random,
     };
     signal.throwIfAborted();
-    orbit = await Orbit.open(kernel(host), modules, { ...setup, workspace: space, person: host.person.id, language: options.language, environment: { ...setup.environment, device: host.form } });
+    const form = place.mobile && Platform.isTablet ? "tablet" : host.form;
+    const name = place.mobile
+      ? Platform.isIosApp ? (form === "tablet" ? "iPad" : "iPhone") : "Android"
+      : Platform.isMacOS ? "Mac" : Platform.isWin ? "Windows" : "Linux";
+    const called = typeof userName === "string" ? userName.trim().slice(0, 80).toWellFormed() : "";
+    const services = memory.writable() ? deviceServices(identity, { name, form, called }) : [];
+    orbit = await Orbit.open(kernel(host), modules, {
+      ...setup, workspace: space, person: host.person.id, language: options.language,
+      environment: { ...setup.environment, device: host.form },
+      services: [...setup.services ?? [], ...services],
+    });
     await orbit.settled;
     const offer = memory.registration?.offer;
     if (offer && offer.device !== identity.id) for (const [path, file] of orbit.store.log.files) {

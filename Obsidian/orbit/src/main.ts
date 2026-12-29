@@ -82,6 +82,7 @@ export default class OrbitPlugin extends Plugin {
     });
     const restart = () => {
       const previous = this.#window;
+      if (previous) shown.clear();
       this.running = undefined;
       this.services = undefined;
       this.pages = undefined;

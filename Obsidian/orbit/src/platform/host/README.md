@@ -25,6 +25,12 @@ While Orbit runs solo, an arriving Team path pauses vault writes immediately, in
 
 A new location gets a separate image and key. When the log identifies one previous device here, Orbit asks once. Choose "Use previous device" only if you moved the vault. This brings its drafts, key and author to the new location. Reopening the old folder creates a fresh device and tells you. "Keep as copy", "New vault" or no answer leaves the original untouched. If another writer starts using this device’s own log folder after a disk copy, Orbit creates a new device and key and restarts.
 
+## Starting this device anew
+
+In **Identity and devices**, open **Advanced** and choose **Start anew…**. If you wrote here before, Orbit keeps your author ID. If somebody else did, it assigns a new one. Both choices give this device a new ID, signing key and comparison code. The change is one local transaction. Orbit restarts, keeps drafts here and asks you to compare codes again on your other devices.
+
+The [device service](kernel.ts) gives only `identity` and `delivery` the public key and a way to sign for their own purpose. Neither can sign a log entry or read the private key. Signing stops when the module ends or renewal starts. Only `identity` can request renewal. Only after an explicit same-author renewal does it receive the preceding public key with the new one. A copy or a change of author carries no such link.
+
 ## When work runs
 
 Startup and wake check the log. Vault events name individual changed paths. On desktop, returning to a visible window does not trigger another scan unless the clock or time zone changed. Phones also check on return. Without a resume or time-change event, a clock jump in a window that stays focused may go unnoticed until the next focus or visibility change. There is no polling.
