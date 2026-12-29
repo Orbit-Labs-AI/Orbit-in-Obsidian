@@ -4,7 +4,7 @@ import { deleteThread, draftOf, openList, openNew, openThread, replyTo, resolveT
 import { setDraft } from "../../../src/contracts/editor.ts";
 import { asking, type Asker, type AskingBox } from "../../../src/contracts/mention.ts";
 import { contract, give, implement } from "../../../src/kernel/index.ts";
-import { mount } from "../../../src/ui/index.ts";
+import { asWritten, mount, sentence } from "../../../src/ui/index.ts";
 import { A, B, C, side, TEAM, TEXTS } from "./side-stand.ts";
 
 test("Escape releases a mounted reply contribution and the next thread gets a working composer", { tags: ["comment.side-view"] }, async t => {
@@ -13,7 +13,7 @@ test("Escape releases a mounted reply contribution and the next thread gets a wo
   const box: Pick<AskingBox, "send" | "under"> = {
     send: () => async () => { throw new Error("unexpected send"); },
     under(source, place) {
-      const panel = mount(h.dom.host, place, () => "Under " + source);
+      const panel = mount(h.dom.host, place, () => sentence(["在 {source} 下方", "Under {source}"], { source: asWritten(source) }));
       panel.life.own(() => { cleared.push(source); });
       return panel.end;
     },
