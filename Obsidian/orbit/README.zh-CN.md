@@ -7,7 +7,7 @@
 
 `orbit` 插件可在 Obsidian 1.15.0 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。原有的十个插件仍单独构建。npm 仓库没有 1.15 版的类型声明，因此类型检查使用此前发布的 1.14.4 版，防止误用新版接口。
 
-[同步保护](src/modules/guard/README.zh-CN.md)介绍了私有文件夹、发送文件前必须完成的团队设置，以及本人如何核对删除。
+[Git 同步](src/platform/desktop/git-carrier/README.zh-CN.md)使用私有 Git 引用，不改动已经检出的分支。[同步保护](src/modules/guard/README.zh-CN.md)介绍了私有文件夹、发送文件前必须完成的团队设置，以及本人如何核对删除。
 
 ## 构建与测试
 
