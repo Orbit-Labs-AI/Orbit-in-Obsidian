@@ -13,6 +13,7 @@ import {
   AlertBar, asWritten, EmptyState, fill, FilterChip, find, FootLine, h, list, mount, Page, popover, screens, Segmented, sentence, state, Time, toast,
   type Child, type Fact, type Group, type Tool, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
+import { waitsInInbox } from "./waiting.ts";
 import {
   bodyStart, dayBucket, dayBucketName, messageConcern, mineOf, pair, recipientsWords, senderWords, words, type NamingContext,
 } from "./words.ts";
@@ -80,6 +81,7 @@ type BoardEntry =
     readonly read: boolean;
     readonly away: boolean;
     readonly expired: boolean;
+    readonly markable: boolean;
     readonly waiting: boolean;
     readonly atMs: number;
     readonly bucket: string;
@@ -227,7 +229,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
       }
       const keys = shownEntries.filter((one): one is Extract<BoardEntry, { readonly is: "message" }> => one.is === "message").map(one => one.row.message);
       const opened = await guarded(() => stay.call(openItem, { item: entry.row.message, among: amongOf(keys, entry.row.message) }));
-      if (opened && !entry.read && entry.concern !== "from-me") {
+      if (opened && !entry.read && entry.markable && entry.concern !== "from-me") {
         await setEntryMarks([entryMarkKey(entry)], { read: true });
       }
     };
@@ -239,7 +241,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
       if (event.key === "/") { take(); find(el); return; }
       const id = at.closest<HTMLElement>("[data-id]")?.dataset["id"];
       const entry = id ? shownEntries.find(one => entryId(one) === id) : undefined;
-      if (!entry) return;
+      if (!entry || (entry.is === "message" && !entry.markable)) return;
       const key = event.key.toLowerCase();
       if (key === "e") {
         take();
@@ -320,6 +322,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         const mark = readMarkState(stay, entry, round, meBy, alone, row.$.private, row.asWritten?.read);
         const atMs = row.$.made.at ? Date.parse(row.$.made.at) : Number.NaN;
         const expired = standsUntil(row) <= now;
+        const markable = !expired || waitsInInbox(row, meBy, mine, stay, alone, concern, mark);
         allEntries.push({
           is: "message",
           row,
@@ -327,6 +330,7 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
           read: mark.read,
           away: mark.away,
           expired,
+          markable,
           waiting: waitingKeys.has(row.message),
           atMs,
           bucket: dayBucket(row.$.made.at, now),
@@ -403,28 +407,30 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
       const actions = (one: BoardEntry): readonly ToolbarAction[] => {
         const items: ToolbarAction[] = [];
         const markKey = entryMarkKey(one);
-        if (one.away) {
-          items.push({
-            id: "put-back",
-            icon: "archive-restore",
-            label: words.putBack,
-            onPress: () => setEntryMarks([markKey], { away: false }, words.putBackOne),
-          });
-        } else {
-          if (one.is === "update" || one.concern !== "from-me") {
+        if (one.is === "update" || one.markable) {
+          if (one.away) {
             items.push({
-              id: "toggle-read",
-              icon: one.read ? "circle-dot" : "check",
-              label: one.read ? words.markUnread : words.markRead,
-              onPress: () => setEntryMarks([markKey], { read: !one.read }),
+              id: "put-back",
+              icon: "archive-restore",
+              label: words.putBack,
+              onPress: () => setEntryMarks([markKey], { away: false }, words.putBackOne),
+            });
+          } else {
+            if (one.is === "update" || one.concern !== "from-me") {
+              items.push({
+                id: "toggle-read",
+                icon: one.read ? "circle-dot" : "check",
+                label: one.read ? words.markUnread : words.markRead,
+                onPress: () => setEntryMarks([markKey], { read: !one.read }),
+              });
+            }
+            items.push({
+              id: "put-away",
+              icon: "archive",
+              label: words.putAway,
+              onPress: () => setEntryMarks([markKey], { away: true }, words.putAwayOne),
             });
           }
-          items.push({
-            id: "put-away",
-            icon: "archive",
-            label: words.putAway,
-            onPress: () => setEntryMarks([markKey], { away: true }, words.putAwayOne),
-          });
         }
         if (one.is === "message" && mayWithdraw(one.row, meBy, mine)) {
           items.push({

@@ -17,7 +17,7 @@ const call = (who: "me" | "agent", name: string, input: object) => hand.run(asyn
 }, who, name, input);
 
 interface Place { readonly name: string; readonly module: string; readonly box: string; open(): Promise<void> }
-const COMPOSER = ".orbit-dialog .orbit-composer .cm-content", INBOX = ".workspace-leaf-content[data-type='orbit-inbox.main']";
+const COMPOSER = form === "phone" ? ".orbit-dialog .orbit-composer .cm-content" : ".orbit-margin-card[data-open] .orbit-composer .cm-content", INBOX = ".workspace-leaf-content[data-type='orbit-inbox.main']";
 const note = async () => { await hand.run(async () => {
   const { app } = window as any, leaf = app.workspace.getLeaf(false);
   await leaf.openFile(app.vault.getAbstractFileByPath("Forms.md"));
