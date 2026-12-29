@@ -153,5 +153,22 @@
       grid-template-columns: minmax(0, 1fr);
       padding-block: 4px 8px;
     }
+
+    .orbit-property-list[data-along="row"] .orbit-property-list-lines {
+      flex-wrap: wrap;
+    }
+
+    .orbit-property-list[data-along="row"] .orbit-property-list-line {
+      flex: 0 1 auto;
+    }
+
+    .orbit-property-list[data-along="row"] .orbit-property-list-part:has(> .orbit-item-link) {
+      overflow: visible;
+    }
+
+    .orbit-property-list[data-along="row"] .orbit-property-list-part:has(> .orbit-item-link) > .orbit-item-link {
+      overflow: visible;
+      white-space: normal;
+    }
   }
 }

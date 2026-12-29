@@ -240,7 +240,7 @@ export const TrendChart = component({
     }, renderTable, () => [
       showLegendAbove && createElement("div", ui.at("legend"),
         ...endMeta.map(m => seriesLabel("legend", items[m.sIdx]!, m.value))),
-      !frozen && createElement("div", { ...ui.at("readout", { active: idx !== null }), "aria-live": "polite" },
+      !frozen && createElement("div", { ...ui.at("readout", { active: idx !== null }), style: { paddingInlineStart: `${padLeft}px` }, "aria-live": "polite" },
         focusPoint && createElement("span", ui.at("readout-date"),
           idx === null ? `${ui.say("latest")} · ${inLanguage(focusPoint.label, lang)}` : inLanguage(focusPoint.label, lang)),
         ...(focusPoint ? items.map(item => seriesLabel("readout", item, focusIdx !== null ? item.values[focusIdx] : null)) : [])),

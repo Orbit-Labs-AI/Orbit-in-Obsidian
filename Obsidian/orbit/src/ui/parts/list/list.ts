@@ -16,7 +16,7 @@ import { fill, inLanguage, type Words } from "../../words.ts";
 /** Lengths in letters, so that larger type makes fewer columns instead of a shorter name. */
 const LEAST_NAME = 20.6, GAP = 1.1429, SLIM = 34, SIGNS = 3, SAMPLE = 50, SIGN_EM = 2;
 /** What gives way in a narrow place shows itself in full to whoever points at it. */
-const CUT = ".orbit-list-words, .orbit-list-after, .orbit-list-belongs, .orbit-list-cell, .orbit-list-fact";
+const CUT = ".orbit-list-words, .orbit-list-after, .orbit-list-belongs, .orbit-list-cell, .orbit-list-fact, .orbit-list-heading, .orbit-list-counts";
 const WORDS = { ...entryWords, under: ["标题下：{names}", "Below the title: {names}"] } as const satisfies Record<string, Words>;
 
 type How = EntryLayout & Pick<Entries<Row>, "more"> & { readonly beside: number; readonly signs: number; readonly slim: boolean; readonly finger: boolean };
@@ -111,9 +111,21 @@ export const List = component({
         if (size !== em.peek()) { em.value = size; measure(); }
         room.value = Math.floor(width / size * 10) / 10;
       });
+      const size = parseFloat(ground.win.peek().getComputedStyle(root.current).fontSize);
+      if (size > 0) { em.value = size; room.value = Math.floor(root.current.getBoundingClientRect().width / size * 10) / 10; measure(); }
     }
     set.settle();
     measure();
+  });
+  ui.life.effect(() => {
+    void ui.host.css?.value;
+    if (!root.current) return;
+    const size = parseFloat(ground.win.peek().getComputedStyle(root.current).fontSize);
+    if (!(size > 0)) return;
+    const changed = size !== em.peek();
+    em.value = size;
+    room.value = Math.floor(root.current.getBoundingClientRect().width / size * 10) / 10;
+    if (changed) measure();
   });
 
   return ({ label, name, heads, empty, chosen, facts, onOpen }) => {

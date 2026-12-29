@@ -496,22 +496,6 @@
     "limit": 2
   },
   {
-    "page": "gallery/list#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/list#6",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 3,
-    "limit": 2
-  },
-  {
     "page": "gallery/loading-state#3",
     "size": "1100x800",
     "owner": "ui",
@@ -560,22 +544,6 @@
     "limit": 2
   },
   {
-    "page": "gallery/page#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 6,
-    "limit": 2
-  },
-  {
-    "page": "gallery/page#1",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 4,
-    "limit": 2
-  },
-  {
     "page": "gallery/page#2",
     "size": "1100x800",
     "owner": "ui",
@@ -590,46 +558,6 @@
     "metric": "columns",
     "count": 2,
     "limit": 1
-  },
-  {
-    "page": "gallery/property-list#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/property-list#0",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/property-list#3",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/property-list#3",
-    "size": "390x844",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 3,
-    "limit": 2
-  },
-  {
-    "page": "gallery/table#0",
-    "size": "1100x800",
-    "owner": "ui",
-    "metric": "accent",
-    "count": 3,
-    "limit": 2
   },
   {
     "page": "gallery/thread#0",
@@ -800,35 +728,11 @@
     "limit": 1
   },
   {
-    "page": "identity",
-    "size": "390x844",
-    "owner": "talk",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
     "page": "settings/agents",
     "size": "1100x800",
     "owner": "agent",
     "metric": "lineKinds",
     "count": 6,
-    "limit": 4
-  },
-  {
-    "page": "settings/agents",
-    "size": "390x844",
-    "owner": "agent",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
-    "page": "settings/notify",
-    "size": "1100x800",
-    "owner": "talk",
-    "metric": "lineKinds",
-    "count": 5,
     "limit": 4
   }
 ]
