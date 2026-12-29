@@ -219,27 +219,28 @@ const IdentityPage = component(
         { opens: "dialog" as const },
       );
 
-    const trusting = (row: DeviceRow, label: Words, tone: "main" | "quiet" = "main", person?: string) =>
+    const trusting = (row: DeviceRow, label: Words, tone: "main" | "quiet", person?: string) =>
       h(Button, { label, tone, onPress: answer(row.source, by => stay.call(trustDevice, { key: row.source, seen: [...row.stoppedBy], ...person && { person } }, by)) });
     const removal = (row: DeviceRow) => h(UnfoldingAction, { icon: "x", label: W.remove, toward: "start", onPress: removing(row) });
     const linking = (source: Source, linked: boolean) =>
       h(Button, { label: linked ? W.takeBack : W.iWroteThat, onPress: async ({ event }) => { await stay.call(linked ? unlinkRecords : linkRecords, { source }, pressed(event)); } });
 
-    const actsOf = (row: DeviceRow, info: Here): Child => {
+    const actsOf = (row: DeviceRow, info: Here, leads: boolean): Child => {
       const owner = focusSource === row.source ? claimPerson(row.source) : null;
+      if (row.is === "stopped" || row.removedBefore) return [
+        trusting(row, W.stillMine, "quiet"),
+        h(Button, { label: W.remove, tone: leads ? "danger" : "quiet", onPress: removing(row) }),
+      ];
       switch (row.is) {
         case "this":
           return renaming(row.name, (device, by) => stay.call(update, { device }, by));
         case "waiting":
-          if (row.removedBefore) return [trusting(row, W.stillMine, "quiet"), h(Button, { label: W.remove, tone: "danger", onPress: removing(row) })];
           return [
-            trusting(row, W.itsMine),
+            trusting(row, W.itsMine, leads ? "main" : "quiet"),
             owner && owner !== info.person ? trusting(row, W.belongsOther, "quiet", owner) : null,
             h(Button, { label: W.notMine, onPress: answer(row.source, by => stay.call(unlinkRecords, { source: row.source }, by)) }),
             removal(row),
           ];
-        case "stopped":
-          return [trusting(row, W.stillMine), h(Button, { label: W.remove, tone: "danger", onPress: removing(row) })];
         case "was-mine":
         case "not-mine":
           return [trusting(row, W.itsMine, "quiet"), removal(row)];
@@ -249,8 +250,8 @@ const IdentityPage = component(
           return removal(row);
       }
     };
-    const lineOf = ({ row, beside, notes }: Line, info: Here) => {
-      const acts = actsOf(row, info);
+    const lineOf = ({ row, beside, notes }: Line, info: Here, leads: string | null) => {
+      const acts = actsOf(row, info, row.source === leads);
       return h(
         SettingItemRow,
         { key: row.source, id: row.source, icon: row.former ? "history" : deviceIcon(row.form), name: asWritten(row.name), beside, notes, waits: row.is === "waiting" || row.is === "stopped" },
@@ -310,7 +311,6 @@ const IdentityPage = component(
               { label: asWritten(name) },
               turn && h(Button, {
                 label: turn === "on" ? W.turnOn : W.turnOff,
-                tone: turn === "on" ? "main" : "quiet",
                 onPress: async ({ event }) => { await stay.call(updateAgent, { agent: id, answers: turn === "on" }, pressed(event)); },
               }),
               renaming(name, (next, by) => stay.call(updateAgent, { agent: id, name: next }, by)),
@@ -322,12 +322,12 @@ const IdentityPage = component(
           { key: "elsewhere", title: W.remoteAgentsHead, open: elsewhereOpen },
           page.elsewhere.map(({ place, beside }) => h(SettingItemRow, { key: `${place.key}:${place.agent}`, icon: "sparkles", name: asWritten(place.name), beside })),
         ),
-        h(Disclosure, { key: "devices", title: W.myDevices, open: devicesOpen }, page.devices.map(line => lineOf(line, info))),
+        h(Disclosure, { key: "devices", title: W.myDevices, open: devicesOpen }, page.devices.map(line => lineOf(line, info, page.leads))),
         rows.length === 1 && h(SettingIntro, { key: "hint", text: info.key ? W.oneDeviceHint : W.notYetHint }),
         page.removed.length > 0 && h(
           Disclosure,
           { key: "removed", title: W.removedDevices, open: removedOpen },
-          page.removed.map(line => lineOf(line, info)),
+          page.removed.map(line => lineOf(line, info, page.leads)),
           h(SettingIntro, { text: W.vaultCopy }),
         ),
         h(
@@ -342,7 +342,7 @@ const IdentityPage = component(
           silent.map(row => h(
             SettingItemRow,
             { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: asWritten(row.name), beside: W.silentDays },
-            h(Button, { label: W.remove, tone: "danger", onPress: removing(row) }),
+            h(Button, { label: W.remove, onPress: removing(row) }),
           )),
           info.key !== null && h(
             SettingItemRow,

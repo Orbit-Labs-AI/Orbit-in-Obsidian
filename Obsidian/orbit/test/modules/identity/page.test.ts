@@ -341,6 +341,22 @@ test("if Orbit can't check what had been removed, the bar says that the list is 
   assert.doesNotMatch(bars[0]!.text.join(""), /备份|backup/);
 });
 
+test("the page has one main act: what a bar asks, else the answer about the first device that waits, else none", { tags: ["identity.overview"] }, async t => {
+  const [mac, pad, phone] = await seats(t, "Mac", "iPad", "iPhone") as [Seat, Seat, Seat];
+  const asked = await page(mac), first = asked.devices[0]!.row;
+  assert.deepEqual([first.is, asked.leads], ["waiting", first.source]);
+  await yes(mac, first.name === "iPad" ? pad : phone);
+  const other = first.name === "iPad" ? phone : pad;
+  assert.equal((await page(mac)).leads, other.host.key);
+  await yes(mac, other);
+  assert.equal((await page(mac)).leads, null, "nothing waits; allowing requests is his choice and no duty");
+  await mac.orbit.close();
+  await mac.host.renew("copied");
+  await mac.open();
+  const renewed = await page(mac);
+  assert.deepEqual([renewed.bars.length, renewed.devices[0]!.row.is, renewed.leads], [1, "waiting", null], "the bar asks first");
+});
+
 test("no sentence of the page speaks of keys, signatures, cards or other people, and none is empty", { tags: ["identity.overview", "ui.solo-copy-guard"] }, async t => {
   const [mac, pad, phone] = await seats(t, "Mac", "iPad", "iPhone") as [Seat, Seat, Seat];
   const seen: Words[] = [], look = async () => { seen.push(...all(await page(mac))); };

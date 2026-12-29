@@ -67,6 +67,7 @@ describe("the page Identity and devices in a window, on real kernels with real s
     const page = await Page.open(t, language), { screen } = page, { mine } = W[language];
     await screen.run(() => identity.bring("iPad", "iPhone"));
     await page.until("both ask", () => document.querySelectorAll(".orbit-setting-item[data-waits]").length === 2);
+    assert.equal(await screen.run(() => document.querySelectorAll("#view button:is([data-tone=main], [data-tone=danger])").length), 1, "one filled button, although two devices wait");
     await screen.run(() => { document.querySelector<HTMLElement>("#view button")!.focus(); });
     for (let turn = 0; turn < 20 && (await page.focused()).words !== mine; turn += 1) await screen.key("Tab");
     const asked = await page.focused();
@@ -158,6 +159,8 @@ describe("the page Identity and devices in a window, on real kernels with real s
             }
             if (other && other.top < box.bottom - 1 && other.bottom > box.top + 1 && other.left < box.right - 1) found.push(`covered: ${main.innerText.slice(0, 40)}`);
           }
+          const filled = [...view.querySelectorAll<HTMLElement>("button:is([data-tone=main], [data-tone=danger])")].filter(one => one.getClientRects().length > 0);
+          if (filled.length > 1) found.push(`more than one main act: ${filled.map(one => one.innerText).join(", ")}`);
           return found.slice(0, 5);
         });
         assert.deepEqual(wrong, [], `${name} at ${width}`);
