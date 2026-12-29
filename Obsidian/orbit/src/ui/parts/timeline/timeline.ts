@@ -75,7 +75,7 @@ const WORDS = {
   missingOne: ["未完整读取（{source}：{why}）", "{source} could not be read in full ({why})"],
   missingMany: ["有 {count} 个来源未完整读取：{list}", "{count} sources could not be read in full: {list}"],
   stepSummary: ["{actor}，{kind}，第 {round} 轮，{when}", "{actor}, {kind}, round {round}, {when}"],
-  stepSummaryNoRound: ["{actor}，{kind}，{when}", "{actor}, {kind}, {when}"],
+  stepSummaryNoRound: ["{actor} 记录：{kind}，{when}", "{actor}, {kind}, {when}"],
   unknownTime: ["时间未知", "unknown time"],
 } as const satisfies Record<string, Words>;
 

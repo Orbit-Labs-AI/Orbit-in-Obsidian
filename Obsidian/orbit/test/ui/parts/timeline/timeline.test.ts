@@ -35,7 +35,7 @@ test("timeline labels and step summaries are visually hidden, and summary and mi
   await Promise.resolve();
   env.flushFrames();
   const zhStep = root.querySelector<HTMLElement>("[data-timeline-step]")!;
-  assert.equal(doc.getElementById(zhStep.getAttribute("aria-labelledby")!)!.textContent, "Ada，批准，时间未知");
+  assert.equal(doc.getElementById(zhStep.getAttribute("aria-labelledby")!)!.textContent, "Ada 记录：批准，时间未知");
   assert.ok(root.textContent!.includes("2 个来源未完整读取"), root.textContent ?? "");
   mounted.end();
 });
