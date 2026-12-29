@@ -1,5 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { deviceHands } from "../../src/ui/program.ts";
+
+test("a tablet distinguishes attached keys from the screen keyboard and changes form without a width rule", () => {
+  const tablet = { isPhone: false, isTablet: true, isIosApp: false };
+  assert.deepEqual(deviceHands(tablet, false, 0), { form: "tablet", keyboard: "screen" });
+  assert.deepEqual(deviceHands({ ...tablet, hasPhysicalKeyboard: true }, false, 0), { form: "tablet", keyboard: "keys" });
+  assert.equal(deviceHands(tablet, true, 0).keyboard, "keys");
+  assert.equal(deviceHands({ ...tablet, hasPhysicalKeyboard: false }, true, 0).keyboard, "screen");
+  assert.equal(deviceHands({ ...tablet, isIosApp: true }, false, 90).keyboard, "keys");
+  assert.equal(deviceHands({ ...tablet, isIosApp: true }, true, 360).keyboard, "screen");
+  assert.equal(deviceHands({ ...tablet, isPhone: true }, false, 0).form, "phone");
+});
 import { goesDown, sheetIn, standsAs, worksOn, type Hands } from "../../src/ui/frame.ts";
 
 const forms: readonly Hands["form"][] = ["computer", "tablet", "phone"];

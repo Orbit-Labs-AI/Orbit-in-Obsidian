@@ -365,7 +365,7 @@ class DialogWindow {
     if (!layer?.open) return;
     if (open?.open) open.focus();
     else if (this.#second?.layer?.open) this.#second.go(spec);
-    else if (layer.partner || layer.element.ownerDocument.body.classList.contains("is-phone") || roomOf(this.#ground.win.peek()).width < PAGE_BELOW_PX) this.go(spec);
+    else if (layer.partner || layer.hands.peek().form === "phone" || roomOf(this.#ground.win.peek()).width < PAGE_BELOW_PX) this.go(spec);
     else this.#second = new DialogWindow(this.#ground, this.#owner, spec as unknown as DialogSpec<Values>, layer);
   }
 
