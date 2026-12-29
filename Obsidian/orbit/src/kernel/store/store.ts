@@ -85,6 +85,14 @@ class Live {
   }
 }
 
+export class Unopened extends Refusal {
+  readonly collection: string;
+  constructor(collection: string) {
+    super("failed", `the records "${collection}" are not open here; name them in "reads"`);
+    this.collection = collection;
+  }
+}
+
 export class Store {
   readonly #host: Host;
   readonly #work: Work;
@@ -380,7 +388,11 @@ export class Store {
 
   table(of: AnyCollection): Table {
     const table = this.#tables.get(of.id);
-    if (!table) throw new Refusal("failed", `the records "${of.id}" are not open here; name them in "reads"`);
+    if (!table) {
+      const error = new Unopened(of.id);
+      this.#work.report(of.id, error);
+      throw error;
+    }
     return table;
   }
 
