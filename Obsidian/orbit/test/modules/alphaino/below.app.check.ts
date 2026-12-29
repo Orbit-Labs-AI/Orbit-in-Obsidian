@@ -115,7 +115,7 @@ const steps: [string, () => Promise<void>][] = [
     for (const ch of "check fees") await hand.type(ch);
     await hand.press("comment", "评论").catch(() => hand.press("comment", "Comment"));
 
-    const asking = await asked();
+    await asked();
     const info = await hand.run(async () => {
       const { app } = window as any;
       const { orbit } = app.plugins.plugins.orbit.running;
@@ -150,13 +150,15 @@ const steps: [string, () => Promise<void>][] = [
         earlier: 1,
       });
     }, { ...info, placeH });
-    asking.say("Done.");
-    asking.end();
-    await hand.until("request answered", () => {
+    await hand.run(async (request: string) => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("agent.stop-request"), { request });
+    }, info.req);
+    await hand.until("request stopped", (request: string) => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       const col = orbit.part("agent").of.collections.find((one: any) => one.id === "agent.requests");
-      return [...orbit.me.all(col)].some((row: any) => row.state === "answered");
-    });
+      return [...orbit.me.all(col)].some((row: any) => row.request === request && row.state === "stopped");
+    }, info.req);
     if (await hand.run(() => Boolean(document.querySelector(".orbit-dialog")))) {
       await hand.press("close dialog", "Close").catch(() => hand.press("close dialog", "关闭"));
       await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
