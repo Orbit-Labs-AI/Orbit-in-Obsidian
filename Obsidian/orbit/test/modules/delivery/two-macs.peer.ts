@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { git, noreply, prepareProfile } from "../../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
 import { openAndPlaceCursor, pollUntil } from "../../../../orbit-collab-core/e2e/lib.mjs";
+import { guideOffSettings, seedGuideOffProfile } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, shows } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders, type Asking } from "../../kit/accounts.ts";
 import { OrbitAdapter, resolvePendingIdentity } from "../../kit/two-host/app.ts";
@@ -193,6 +194,7 @@ async function launch(firstBoot: boolean): Promise<void> {
   host = new Host({ name: order.role, home, userdata, vault, port, log: logFile }, { log });
   await host.launch({ earlyAttach: !firstBoot });
   await host.openVault();
+  await host.eval(seedGuideOffProfile, guideOffSettings(), false);
   hand = new Hand((method, params) => host!.cdp!.send(method, params), undefined, 15_000);
   await hand.run(() => { localStorage.setItem("language", "en"); });
   await hand.run(routeToStandIn, standIn.port, Object.values(hosts));

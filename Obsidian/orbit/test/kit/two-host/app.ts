@@ -8,6 +8,7 @@ import { Host, listProcesses, ownsProcess } from "../../../../orbit-collab-core/
 import {
   actor, openAndPlaceCursor, pauseSync, pluginRequest, pollUntil, readNote, resumeSync, runCommand, syncNow, syncStatus, waitSynced
 } from "../../../../orbit-collab-core/e2e/lib.mjs";
+import { guideOffSettings, seedGuideOffProfile } from "../../e2e/app.ts";
 import { DAY_OPEN_NOTE } from "./day-of-work.ts";
 import { hasMarkers, renderedBodyLines } from "./journeys.ts";
 import { startOrbitTeam } from "./team-guard.ts";
@@ -311,7 +312,7 @@ export function parseCommentAuthorLabel(label: string, viewer: string): string {
   if (!clean) return "";
   const at = /@([A-Za-z0-9][A-Za-z0-9_.-]*)/.exec(clean);
   if (at) return at[1]!;
-  if (/^(?:你|You)$/i.test(clean)) return viewer;
+  if (/^(?:你|You|我|Me)$/i.test(clean)) return viewer;
   return clean;
 }
 
@@ -1289,6 +1290,7 @@ export class OrbitAdapter implements PeerAdapter {
     this.host = host;
     await host.launch({ earlyAttach: !firstBoot });
     await host.openVault();
+    await host.eval(seedGuideOffProfile, guideOffSettings(), false);
     const { missing } = await host.enablePlugins(plugins);
     if (missing.length) throw new Error(`plugins that did not start: ${missing.join(", ")}`);
     await this.waitKernelReady(host);

@@ -189,7 +189,7 @@ export function guideOffSettings(): string {
   return body.slice(0, -1) + `,"sum":"${sha256Of(body).slice(0, 20)}"}`;
 }
 
-async function seedGuideOffProfile(record: string, mobile: boolean): Promise<string> {
+export async function seedGuideOffProfile(record: string, mobile: boolean): Promise<string> {
   const app = (globalThis as unknown as { app: { appId?: string; isMobile?: boolean; vault: { adapter: { getBasePath?: () => string } } } }).app;
   const folder = mobile ? app.appId : app.vault.adapter.getBasePath?.();
   if (!folder) return "no-folder";
