@@ -12,14 +12,14 @@ export interface CommitInfo {
   at?: number;
 }
 
-type First = { expected: null; create: "empty" | "backup" };
+type First = { expected: null; include?: never; create: "empty" | "backup" };
 type Offer = {
   remote: string;
   branch: string;
   approve(commit: string): Promise<boolean>;
   prepare?(commit: string): Promise<boolean>;
 }
-  & ({ expected: string; create?: never } | First);
+  & ({ expected: string; include?: string; create?: never } | First);
 
 export interface Transfer {
   progress?: (percent: number) => void;
@@ -175,7 +175,7 @@ export abstract class Recorder {
     if (offer) {
       offer = { ...offer, approve: offer.approve.bind(offer) };
       const { branch, expected, create } = offer;
-      if (expected !== parent) throw new GitError("invalid-input");
+      if (expected !== parent || expected === null && offer.include !== undefined) throw new GitError("invalid-input");
       if (expected === null) {
         if (create !== "empty" && (create !== "backup" || !/^orbit\/(?:history|device\/[a-zA-Z0-9][a-zA-Z0-9_-]{0,127})$/.test(branch))) {
           throw new GitError("invalid-input");
@@ -186,7 +186,8 @@ export abstract class Recorder {
     }
     const header = this.#header(parent, info);
     const pending = snapshot(pages);
-    if (!pending.size) return null;
+    if (offer?.include) header.prelude += "merge " + oid(offer.include, this.objectFormat) + "\n";
+    if (!pending.size) return offer?.include ? this.#import(header, [], signal, offer) : null;
     const entries = new Map<string, { oid: string; mode: string }>();
     if (parent) {
       for await (const entry of tree(this.#git, parent, signal, [...pending.keys()])) entries.set(entry.path, entry);
@@ -217,7 +218,7 @@ export abstract class Recorder {
           Buffer.from(page.bytes.buffer, page.bytes.byteOffset, page.bytes.length), Buffer.from("\n"));
       }
     }
-    if (!remove.length && !add.length) return null;
+    if (!remove.length && !add.length && !offer?.include) return null;
     return this.#import(header, [...remove, ...add], signal, offer);
   }
 

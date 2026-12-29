@@ -22,7 +22,7 @@ interface AgentRun {
   omitted(id: string, title: unknown): void;
 }
 const privateContent = Symbol("private content");
-export interface Caller { readonly importing?: boolean; readonly own?: Home | "view"; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly noteStep?: boolean; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string | typeof privateContent, id?: string) => false | void; readonly signal: AbortSignal }
+export interface Caller { readonly pressed?: { owner: string; operation: string; take(): boolean } | undefined; readonly importing?: boolean; readonly own?: Home | "view"; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly noteStep?: boolean; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string | typeof privateContent, id?: string) => false | void; readonly signal: AbortSignal }
 export interface Options {
   readonly key?: string;
   readonly expect?: Revision | readonly Revision[] | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -172,6 +172,8 @@ export class Gate {
   readonly #protectedModules = new Set<string>();
   readonly #dependants = new Map<string, Set<string>>();
   readonly #rules = new Map<string, [Operation, Writes][]>();
+  readonly #inspections = new WeakMap<Eye, Caller>();
+  inspecting(eye: Eye): Caller | undefined { return this.#inspections.get(eye); }
   readonly #presses = new WeakMap<Gesture, string | { note: string } | undefined>();
   press(plan?: string): Gesture {
     const press = Object.freeze({}) as Gesture;
@@ -771,6 +773,11 @@ export class Gate {
       if (other?.on && !other.living) await other.start();
     }
     const living = home.living ?? await home.start(), doing = living.doing.get(operation.id)!;
+    let taken = false;
+    const press = !options.dry && pressed && options.press ? {
+      owner: home.id, operation: operation.id,
+      take() { if (taken) return false; taken = true; return true; },
+    } : undefined;
     stopped();
     if (caller.own || caller.run && !doing.look) allow(this.may(caller, operation, input));
     const step = <T>(work: () => T): T => {
@@ -804,10 +811,12 @@ export class Gate {
       let last = this.#host.clock.now(), seen: unknown;
       try {
         seen = await this.#work.limit(60_000, signal, async turn => {
-          await this.#enter(living.signal, { ...caller, observe, signal: turn });
+          const active = { ...caller, observe, signal: turn, pressed: press };
+          await this.#enter(living.signal, active);
           stopped();
           allow(this.may(caller, operation, input));
           const eye = Object.freeze({ signal: turn, ...this.look(by, turn, observe, of => home.owns(of)), may: (other: Operation) => this.may(caller, other) });
+          this.#inspections.set(eye, active);
           return this.#look(look(value, eye), call, () => { last = this.#host.clock.now(); });
         }, () => last);
       }
@@ -1000,7 +1009,7 @@ export class Gate {
       let last = this.#host.clock.now(), began = false;
       try {
         const result = await this.#work.limit(60_000, signal, async turn => {
-          const active = { ...caller, importing: pressed && !!operation.imports, signal: turn, noteStep: via === "note", hops: (caller.hops ?? 0) + 1 };
+          const active = { ...caller, pressed: press, importing: pressed && !!operation.imports, signal: turn, noteStep: via === "note", hops: (caller.hops ?? 0) + 1 };
           await this.#enter(living.signal, active, true);
           admit(turn);
           if (key && !this.#store.lookUp.get(reaches, key)) {

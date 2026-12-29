@@ -141,7 +141,7 @@ function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: s
     getViewType() { return "markdown"; }
     getMode() { return this.mode; }
     getViewData() { return this.mode === "preview" ? this.page : this.editor.cm.text; }
-    setViewData(data: string, _clear: boolean) { this.data = data; if (this.mode === "preview") this.page = data; }
+    setViewData(data: string, clear: boolean) { if (!clear && this.data === data) return; this.data = data; if (this.mode === "preview") this.page = data; }
     requestSave() { this.dirty = true; }
     async save(clear = false) {
       this.dirty = false;
@@ -247,7 +247,14 @@ function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: s
       check(path) { if (this.excluded(path)) throw new Error("read only"); },
       keep,
     },
-    clashes: deviceClashes(() => undefined),
+    clashes: deviceClashes(() => ({
+      read: async keys => new Map(keys.map(k => [k, files.get("device:" + k)])),
+      async write(put, remove = []) {
+        for (const k of remove) files.delete("device:" + k);
+        for (const [k, v] of put) files.set("device:" + k, String(v));
+      },
+      keys: async prefix => [...files.keys()].filter(k => k.startsWith("device:" + prefix)).map(k => k.slice("device:".length)),
+    })),
     keptAside: () => {},
     outlived: () => {},
   });
@@ -1170,5 +1177,38 @@ describe("Pages integration with Orbit kernel and #2584 mixed-revision taint", (
     }, "A\n");
     assert.equal(await kit.save("notes/rank.md"), true);
     assert.equal(kit.readRaw("notes/rank.md"), "A12\n");
+  });
+
+  it("Reading view refreshes on carrier update, and Source plus Reading panes never erase a colleague's words", { tags: ["sync.delivery-status"] }, async t => {
+    const h = createObsidianHarness(undefined, false);
+    t.after(() => h.dispose());
+    const init = "Para one.\n\nPara two.\n";
+    const remote = "Para one.\n\nPara two from Ann.\n";
+    const seen = (raw: string) => (bytes: Uint8Array | null) => bytes !== null && new TextDecoder().decode(bytes) === raw;
+    const encode = (text: string) => new TextEncoder().encode(text);
+
+    h.seed("notes/reading.md", init);
+    const readingOnly = h.openPane("notes/reading.md", "win-r");
+    const readingState = h.read(readingOnly);
+    assert.equal(await h.note("notes/reading.md", seen(init), encode(remote), {
+      guard: { async beforeWrite() {} },
+      async install() { h.setRawDiskQuietly("notes/reading.md", remote); },
+    }), true);
+    assert.deepEqual(readingState(), [remote, remote, remote]);
+
+    h.seed("notes/both.md", init);
+    const sourcePane = h.openPane("notes/both.md", "win-s");
+    const previewPane = h.openPane("notes/both.md", "win-p");
+    const previewState = h.read(previewPane);
+    sourcePane.type(" from Ben", 8);
+    assert.equal(await h.note("notes/both.md", seen(init), encode(remote), {
+      guard: { async beforeWrite() {} },
+      async install() { h.setRawDiskQuietly("notes/both.md", remote); },
+    }), true);
+    assert.equal(await h.save("notes/both.md"), true);
+    const expected = "Para one from Ben.\n\nPara two from Ann.\n";
+    assert.equal(h.readDisk("notes/both.md"), expected);
+    assert.equal(sourcePane.text(), expected);
+    assert.deepEqual(previewState(), [expected, expected, expected]);
   });
 });

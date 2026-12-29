@@ -1,4 +1,5 @@
 import { agentModule, cannot, requests, requestsOn, stopRequest, type RequestsShown } from "../../contracts/agent.ts";
+import { crewRefusals } from "../../contracts/crew.ts";
 import { fields } from "../../contracts/editor.ts";
 import type { NewRequest } from "../../contracts/mention.ts";
 import type { PartCode } from "../../contracts/detail.ts";
@@ -7,6 +8,9 @@ import { screens } from "../../ui/host.ts";
 import { admit, itemsOf, trim } from "./admission.ts";
 import { Answers } from "./answers.ts";
 import { drawBounds } from "./bounds.ts";
+import { once } from "./once.ts";
+import { ProgramDriver, Starts } from "./program-driver.ts";
+import { offered, Programs } from "./programs.ts";
 import { Runs } from "./requests.ts";
 import { drawRequests, undoBeside } from "./view.ts";
 
@@ -16,8 +20,19 @@ export default implement(agentModule, async context => {
   const answers = new Answers(context, runs);
   const draw = drawRequests(answers, () => ({ host: context.use(screens).host, fields: context.use(fields) }));
   const asked: PartCode["rows"] = (item, stay, show) => requestsOn(stay, item, found => { show(found.map(({ request }) => ({ key: request, title: "" }))); });
+  const known = new Programs(context), starts = new Starts(), parts = { programs: known, answers, starts };
   return {
-    gives: { "agent.rules": drawBounds, "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) }, "agent.here": { session: runs.session }, "agent.answers-here": answers, "agent.below-comment": { draw, acts: undoBeside(answers) }, "agent.requests-here": { draw } },
+    gives: {
+      "agent.rules": drawBounds,
+      "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) },
+      "agent.here": { session: runs.session },
+      "agent.answers-here": answers,
+      "agent.below-comment": { draw, acts: undoBeside(answers) },
+      "agent.requests-here": { draw },
+      "agent.programs-now": known,
+      "agent.program-claude": new ProgramDriver(context, "claude", { ...parts, harness: once }),
+      "agent.program-codex": new ProgramDriver(context, "codex", { ...parts, harness: once }),
+    },
     operations: {
       ...answers.operations,
       settleRequest(tx, { request, answer }) {
@@ -25,17 +40,22 @@ export default implement(agentModule, async context => {
         const row = tx.get(requests, request);
         if (row?.state === "failed" || row?.state === "publishing") tx.change(requests, request, { state: "answered", why: null, answer });
       },
+      listPrograms: (_input, eye) => ({ canRunHere: known.canRunHere, note: known.canRunHere ? null : crewRefusals["desktop-only"], programs: [...known.list(eye)] }),
+      scanPrograms: { look: ({ kinds }, eye) => known.check(kinds, eye), do: (tx, _input, found) => ({ programs: [...known.keep(tx, found)] }) },
+      connectProgram(tx, input) { known.connect(tx, input); },
+      disconnectProgram(tx, { kind }) { known.disconnect(tx, kind); },
+      askProgram: { run: ({ run }) => starts.begin(run) },
       createRequest: {
         async look(input, eye) {
           const request = input as NewRequest;
-          admit(request, context.me, runs.session, context.now(), eye);
+          admit(request, context.me, runs.session, context.now(), eye, agent => runs.hasAgent(agent));
           return { terms: await runs.terms(request, eye.signal), now: context.now() };
         },
         do(tx, input, { terms, now }) {
           const request = input as NewRequest, { ask, until } = request;
-          admit(request, context.me, runs.session, now, tx);
+          admit(request, context.me, runs.session, now, tx, agent => runs.hasAgent(agent));
           tx.create(requests, {
-            state: "working", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request),
+            agent: ask.to.agent, state: "working", on: itemsOf(request), digest: ask.digest, until, terms, session: runs.session, run: runs.take(tx, request),
           }, { key: ask.request });
           return { device: context.device, pays: context.me, stays: "device" as const, starts: "at-once" as const, change: "suggest" as const, ...terms };
         },

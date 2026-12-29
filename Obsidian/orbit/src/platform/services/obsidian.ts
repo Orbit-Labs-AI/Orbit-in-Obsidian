@@ -1,14 +1,16 @@
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
 import { editorInfoField, getLanguage, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
-import { offer, type Module, type Orbit, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
+import { offer, type Clock, type Module, type Orbit, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
 import type { Local } from "../host/local.ts";
+import { hostDevice } from "../host/form.ts";
 import { clock as createClock } from "../host/clock.ts";
 import { createSignalBridge, type SignalBridge } from "./bridge.ts";
+import { DeviceAccess } from "./access.ts";
 import { createObsidianClipboard } from "./clipboard.ts";
 import { patchImageCopyMenu, type ImageFileLike, type MenuLike } from "./image-copy.ts";
 import {
@@ -53,8 +55,11 @@ import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian
 import { createObsidianLinks, type ObsidianLinksController } from "./links.ts";
 import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 
+declare const ORBIT_USAGE: false | { readonly to: string };
+
 export interface HostServicesRuntime {
   readonly desktop: boolean;
+  readonly clock: Clock;
   readonly borrowed: BorrowedReport;
   readonly bridge: SignalBridge;
   readonly modules: readonly Module[];
@@ -165,16 +170,17 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const { app } = options;
   const signal = options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal;
   const borrowed = probeBorrowed(app, { desktop: false });
-  const desktop = !Platform.isMobile && !borrowed.get("appMobileFlag");
+  const device = hostDevice(Platform, borrowed.get("appMobileFlag"));
+  const desktop = device.form === "computer";
   let detectGit: (() => boolean) | undefined;
-  let defaultCwd: string | undefined;
+  let vault: string | undefined;
   if (desktop) {
     const desktopProbes = await import("../desktop/probes.ts");
     borrowed.checkDesktop(await desktopProbes.probeDesktopInternals());
     const adapter = app.vault.adapter as Partial<FileSystemAdapter>;
     if (typeof adapter.getBasePath === "function") {
       const basePath = adapter.getBasePath();
-      defaultCwd = basePath;
+      vault = basePath;
       detectGit = () => desktopProbes.hasGitRepository(basePath);
     }
   }
@@ -198,7 +204,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   let refreshSyncOnline: (() => void) | undefined;
   const surroundingsCtrl = createObsidianSurroundings({
     app,
-    form: desktop ? "computer" : Platform.isTablet ? "tablet" : "phone",
+    device,
     clock: time,
     borrowed,
     getLanguage,
@@ -217,6 +223,8 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   });
   refreshSyncOnline = () => { obsidianSyncCtrl.refreshOnline(); };
 
+  const access = new DeviceAccess(typeof ORBIT_USAGE !== "undefined" && ORBIT_USAGE
+    ? { module: "telemetry", setting: "telemetry.send", url: ORBIT_USAGE.to + "/v1/days" } : undefined);
   const netCtrl = await createObsidianNet({
     desktop,
     isOnline: () => surroundingsCtrl.service.online,
@@ -227,7 +235,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const processesCtrl = await createObsidianProcesses({
     desktop,
     signal,
-    ...(defaultCwd !== undefined ? { defaultCwd } : {}),
+    ...(vault !== undefined ? { vault } : {}),
   });
   const workersCtrl = createObsidianWorkers({ desktop, signal });
   const clipboardSvc = await createObsidianClipboard({ desktop });
@@ -266,16 +274,16 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     offer<VaultIgnores>(vaultIgnores, ignoresSvc),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),
-    offer<Net>(net, netCtrl.service),
+    offer<Net>(net, access.net(netCtrl.service)),
     offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
-    offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
+    offer<Web>(web, access.web(createObsidianWeb(desktop, time, signal, netCtrl))),
     offer<PrivateFiles>(privateFiles, createPrivateFiles(() => attachedOrbit?.store)),
   ];
-  if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
-  if (processesCtrl) entries.push(offer<Processes>(processes, processesCtrl.service));
+  if (secretsSvc) entries.push(offer<Secrets>(secrets, access.secrets(secretsSvc)));
+  if (processesCtrl) entries.push(offer<Processes>(processes, access.processes(processesCtrl.service)));
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));
-  if (saveAsSvc) entries.push(offer<SaveAs>(saveAs, saveAsSvc));
+  if (saveAsSvc) entries.push(offer<SaveAs>(saveAs, access.saveAs(saveAsSvc)));
   if (printingCtrl) entries.push(offer<Printing>(printing, printingCtrl.service));
 
   let disposed = false;
@@ -302,6 +310,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   async function attach(orbit: Orbit): Promise<void> {
     if (disposed || signal.aborted) return;
     attachedOrbit = orbit;
+    access.attach(orbit);
     orbit.me.items(transferGuard, items => { guard = items.find(item => item.module === "guard")?.code; });
     await orbit.part(bridge.module.of.id).start();
   }
@@ -309,6 +318,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   options.registerEditorExtension(pageInput(filesCtrl));
   return {
     desktop,
+    clock: time,
     borrowed,
     bridge,
     modules: [bridge.module],

@@ -4,6 +4,8 @@ import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSy
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { handback, transferHost, type TransferSupport } from "./contracts/transfer.ts";
 import { transferDevice } from "./platform/services/transfer.ts";
+import { registerCommand } from "./platform/command.ts";
+import { takeOutside } from "./ui/shell/external.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import { storeInspection } from "./contracts/store.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
@@ -183,7 +185,9 @@ export default class OrbitPlugin extends Plugin {
         return;
       }
       const pages = createObsidianPages({
+        mobile: services.surroundings.service.form !== "computer",
         app: this.app,
+        clock: services.clock,
         emit: (sig, change) => { services.bridge.emit(sig, change); },
         origins: services.files.origins,
         protection: services.protection,
@@ -200,6 +204,7 @@ export default class OrbitPlugin extends Plugin {
       active.register(() => tab.dispose());
       const layout = createObsidianLayoutHost(active, this.app, { desktop: services.desktop });
       active.register(() => layout.dispose());
+      if (services.desktop) registerCommand(active, async () => { await this.ready; return this.running?.orbit; }, takeOutside, language);
       const setup = mergeSetup(this.setup, services), editor = this.#editor = createEditorServices(this.app, {
         registerEditorExtension: extension => active.registerEditorExtension(extension),
         report: (where, error) => {
@@ -244,7 +249,7 @@ export default class OrbitPlugin extends Plugin {
           runtime.setup = automatic;
         }
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
-        this.#window = start(this.app, modules, setup, tell, { language, pages, desktop: services.desktop, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
+        this.#window = start(this.app, modules, setup, tell, { language, pages, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         if (modules.some(({ of }) => of.id === guardModule.id)) {

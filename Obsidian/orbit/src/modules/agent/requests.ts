@@ -2,11 +2,12 @@ import {
   brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, type Driver, type DriverData, type Handoff, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Reader } from "../../contracts/context.ts";
+import { maxMinutes, type CostRecord } from "../../contracts/crew.ts";
 import { isWhole, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { agentEntry, digest, Refusal, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { isPast, keepsWish, placeOf, trim } from "./admission.ts";
 
-const LONGEST = 15 * 60_000, LAST_WRITE = 60_000, AGAIN = 5_000;
+const LAST_WRITE = 60_000, AGAIN = 5_000;
 const ONLY_READS = { zh: "Agent 在这次运行中只能读取", en: "The agent may only read in this run" };
 const DOUBTFUL: ReadonlySet<string> = new Set(["uncertain", "cancelled", "off", "over", "too-long", "not-saved"]);
 const ANY_END_IS_HEARD = Promise.resolve();
@@ -25,6 +26,7 @@ interface Run {
   why: Why | null;
   ended: boolean;
   unread: number;
+  cost?: CostRecord;
   written?: Promise<void>;
 }
 
@@ -43,7 +45,7 @@ export class Runs {
   async open(): Promise<void> {
     this.#context.defer(() => { this.#asked.clear(); this.#begun.clear(); });
     await new Promise<void>(ready => this.#context.items(drivers, all => {
-      this.#drivers = all.filter(({ data }) => data.agent === BUILT_IN);
+      this.#drivers = all;
       if (this.#live && !this.#drivers.some(({ id }) => id === this.#live!.driver)) this.#break(this.#live, "unavailable");
       ready();
     }));
@@ -63,41 +65,46 @@ export class Runs {
     return run;
   }
 
+  hasAgent(agent: string): boolean {
+    return agent === BUILT_IN || this.#drivers.some(({ data }) => data.agent === agent);
+  }
+
   async terms(request: NewRequest, signal: AbortSignal): Promise<Terms> {
-    const driver = await this.#only().load();
-    const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: BUILT_IN }, signal, placeOf(request.ask, this.#context))));
+    const agent = request.ask.to.agent, item = this.#only(agent), driver = await item.load();
+    const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: agent }, signal, item, placeOf(request.ask, this.#context))));
     keepsWish(request, terms);
     return terms;
   }
 
   /** `at`: where the answer will stand. Within a run that place is known already. */
-  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal, at?: Key): Reader {
-    const { sends } = this.#only().data, entry = this.#context.use(agentEntry), run = entry.open({
+  #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal, item: Item<DriverData, Driver>, at?: Key): Reader {
+    const { sends } = item.data, entry = this.#context.use(agentEntry), run = entry.open({
       agent, from, signal, ...(at && { answer: { at } }), bounds: ({ operation }) => operation.does === "read" || operation === sends ? { yes: true } : { yes: false, code: "not-allowed", says: ONLY_READS },
     });
     return { ...run, get: (of, key) => entry.get(run, of, key) };
   }
 
-  #only(): Item<DriverData, Driver> {
-    const [one, more] = this.#drivers;
+  #only(agent: string): Item<DriverData, Driver> {
+    const matches = this.#drivers.filter(({ data }) => data.agent === agent);
+    const [one, more] = matches;
     if (!one || more) throw cannot("unavailable");
     return one;
   }
 
-  move(tx: Tx, { request, run, to, why, answer, unread }: Of<typeof moveRequest.input>): readonly RequestKey[] {
+  move(tx: Tx, { request, run, to, why, answer, unread, cost }: Of<typeof moveRequest.input>): readonly RequestKey[] {
     const row = tx.get(requests, request);
     if (!row || row.run !== run || !this.#moving.has(`${run}/${to}`)) throw cannot("over");
     if (!isActive(row.state) && to === "failed") return [];
     if (to !== "failed" && row.state !== (to === "publishing" ? "working" : "publishing")) throw cannot("over");
-    tx.change(requests, request, to === "publishing" ? { state: to, unread } : { state: to, why, answer });
+    tx.change(requests, request, { ...cost && { cost }, ...to === "publishing" ? { state: to, unread } : { state: to, why, answer } });
     return to === "publishing" ? [] : trim(tx);
   }
 
-  async #move({ request, run, unread = 0 }: Pick<Run, "request" | "run"> & Partial<Run>, to: "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
+  async #move({ request, run, unread = 0, cost }: Pick<Run, "request" | "run"> & Partial<Run>, to: "publishing" | "answered" | "failed", why: Why | null = null, answer: Key | null = null): Promise<void> {
     const mark = `${run}/${to}`;
     this.#moving.add(mark);
     try {
-      for (;;) try { return await this.#context.work.run({ lane: "now" }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer, unread }); }); }
+      for (;;) try { return await this.#context.work.run({ lane: "now" }, async caller => { await caller.call(moveRequest, { request, run, to, why, answer, unread, ...cost && { cost } }); }); }
       catch (error) { if (!(error instanceof Refusal && error.code === "stale")) throw error; }
     } finally { this.#moving.delete(mark); }
   }
@@ -133,10 +140,12 @@ export class Runs {
   }
 
   async #work({ request, until, terms }: RequestRow, run: RunKey, asked: Asked | undefined): Promise<void> {
-    const { work, signal: open } = this.#context, deadline = this.#context.now() + LONGEST;
-    const live: Run = this.#live = { request, run, driver: this.#drivers[0]?.id, stop: new AbortController(), deadline, why: null, ended: false, unread: 0 };
+    const { work, signal: open } = this.#context, longest = this.#context.setting(maxMinutes) * 60_000, deadline = this.#context.now() + longest;
+    const targetAgent = asked?.ask.to.agent ?? BUILT_IN;
+    const matchedDriver = this.#drivers.filter(({ data }) => data.agent === targetAgent);
+    const live: Run = this.#live = { request, run, driver: matchedDriver.length === 1 ? matchedDriver[0]!.id : undefined, stop: new AbortController(), deadline, why: null, ended: false, unread: 0 };
     const signal = AbortSignal.any([open, live.stop.signal]);
-    work.after(LONGEST, "limit", () => this.#break(live, "time"));
+    work.after(longest, "limit", () => this.#break(live, "time"));
     work.at(new Date(deadline).toISOString(), "wake-limit", () => this.#break(live, "time"));
     await Promise.race([this.#run(live, signal, until, asked, terms), over(signal)]);
     this.#clear();
@@ -154,14 +163,15 @@ export class Runs {
   async #run(live: Run, signal: AbortSignal, until: string, { ask, planned = 0 }: Partial<Asked> = {}, terms: Terms | null | undefined): Promise<void> {
     const { request, run } = live;
     try {
-      const code = await this.#only().load();
       if (!ask || !terms || !isWhole(ask) || this.#runOf({ ask, until }, planned) !== run) throw cannot("unavailable");
-      const by = { person: this.#context.me, agent: { id: BUILT_IN, model: terms.model, session: run } };
+      const item = this.#only(ask.to.agent), code = await item.load();
+      const by = { person: this.#context.me, agent: { id: ask.to.agent, model: terms.model, session: run } };
       const at = placeOf(ask, this.#context), outer = await this.#context.work.run({ lane: "now", signal }, async from =>
         this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, ...(at && { answer: { at } }), bounds: () => ({ yes: true }) }));
       const handoff: Handoff = Object.freeze({
-        request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal),
+        request, run, session: this.session, by: outer.by, ask, terms, signal, as: this.#reader(outer, by.agent, signal, item),
         unread: (replies: number) => { live.unread = replies; },
+        used: (cost: CostRecord) => { live.cost = cost; },
         publish: (write: Write) => this.#publish(live, signal, write),
       });
       this.#outer.set(handoff, outer);

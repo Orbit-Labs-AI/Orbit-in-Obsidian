@@ -1,0 +1,158 @@
+import { requests, type RequestRow } from "../../contracts/agent.ts";
+import {
+  crewCannot, OWN_MODEL, probes, programKinds, programPaths, programs, type connectProgram, type ProgramBound, type ProgramKind, type ProgramModel, type ProgramRow, type ProgramSummary, type SignIn,
+} from "../../contracts/crew.ts";
+import { processes, type Processes } from "../../contracts/services.ts";
+import { digest, Refusal, type Context, type Eye, type Look, type Of, type Tx, type Words } from "../../kernel/index.ts";
+
+interface Program {
+  readonly provider: string | null;
+  readonly receives: Words;
+  readonly bounds: ProgramBound;
+  /** What it can reach by itself while it answers. */
+  readonly reaches: Words;
+  /** The first line that only this program gives for its version. */
+  readonly version: RegExp;
+  readonly levels: readonly string[];
+  /** Names that the program itself documents and that stay when its models change. */
+  readonly models: readonly string[];
+}
+const own = (name: string): Words => ({ zh: name, en: name });
+
+export const PROGRAMS = {
+  claude: {
+    provider: "anthropic", receives: own("Anthropic"), bounds: "read-only", version: /^(\d\S*) \(Claude Code\)$/m,
+    levels: ["low", "medium", "high", "xhigh", "max"], models: ["sonnet", "opus", "fable"],
+    reaches: { zh: "它的工具全部关闭，读不到这台电脑上的其他文件。", en: "All its tools are switched off, so it can’t read other files on this computer." },
+  },
+  codex: {
+    provider: "openai", receives: own("OpenAI"), bounds: "unbounded-own", version: /^codex(?:-cli)? (\d\S*)$/m,
+    levels: ["low", "medium", "high", "xhigh"], models: [],
+    reaches: { zh: "Orbit 会逐项关闭它的工具，但不能保证新版本没有增加别的工具。", en: "Orbit switches off each of its tools, but can’t promise that a newer version has no others." },
+  },
+} as const satisfies Partial<Record<ProgramKind, Program>>;
+export type Offered = keyof typeof PROGRAMS;
+export const offered = Object.keys(PROGRAMS) as readonly Offered[];
+const isOffered = (kind: ProgramKind): kind is Offered => Object.hasOwn(PROGRAMS, kind);
+
+const PATIENCE = 15_000;
+const keyOf = (kind: ProgramKind): ProgramRow["program"] => `program:${kind}`;
+const NAMES: readonly (readonly [RegExp, ProgramKind])[] = [[/^claude(?:-code)?$/i, "claude"], [/^codex$/i, "codex"], [/^(?:agy|antigravity)$/i, "agy"], [/^pi$/i, "pi"]];
+const kindOf = (name: string): ProgramKind | undefined => NAMES.find(([is]) => is.test(name))?.[1];
+
+/** Where the person says that programs are: a path that ends in the program's name, or `pi=` before any other. */
+export function placesOf(entries: readonly string[]): Readonly<Partial<Record<ProgramKind, string>>> {
+  const found: Partial<Record<ProgramKind, string>> = {};
+  for (const entry of entries.map(one => one.trim())) {
+    const [, name = "", path = ""] = /^([\w-]+)\s*=\s*(.+)$/.exec(entry) ?? [], named = kindOf(name);
+    if (named) { found[named] = path; continue; }
+    const last = entry.split(/[\\/]/).at(-1)!.replace(/\.\w+$/, ""), guessed = kindOf(last);
+    if (guessed) found[guessed] = entry;
+  }
+  return found;
+}
+
+function noticeOf(kind: Offered, isTeam: boolean): ProgramSummary["notice"] {
+  const { receives, reaches, bounds } = PROGRAMS[kind], name = programKinds[kind].en, waits = isTeam && bounds !== "read-only";
+  const says = {
+    zh: `你的问题，以及 Orbit 为它读到的笔记，会由这台电脑上的 ${name} 发给 ${receives.zh}。它使用你在 ${name} 中的登录，用量算在那个账号上。它在一个空文件夹里运行。${reaches.zh}${waits ? "回答要写到别人能看到的地方时，会先等你确认。" : ""}`,
+    en: `Your questions, and the notes that Orbit reads for them, go to ${receives.en} through ${name} on this computer. It uses your sign-in in ${name}, and that account pays. It runs in an empty folder. ${reaches.en}${waits ? " An answer for a place that others can read waits for you first." : ""}`,
+  };
+  return { id: digest(JSON.stringify([kind, says])), says };
+}
+
+function standing({ kind, status, connected, signIn, version }: Pick<ProgramSummary, "kind" | "status" | "connected" | "signIn" | "version">, isRenewed: boolean): Words {
+  const name = programKinds[kind].en;
+  switch (status) {
+    case "unchecked": return { zh: `还没有在这台电脑上检查过 ${name}。`, en: `${name} hasn’t been checked on this computer yet.` };
+    case "missing": return { zh: `这台电脑上没有找到 ${name}。`, en: `${name} wasn’t found on this computer.` };
+    case "refused-wrapper": return {
+      zh: `找到的 ${name} 是启动脚本或不受支持的文件，Orbit 不能启动它。请在设置中填写程序本身或它的 Node.js 脚本的位置。`,
+      en: `What was found for ${name} is a launcher script or an unsupported file, which Orbit can’t start. In the settings, enter where the program itself or its Node.js script is.`,
+    };
+    case "failed": return { zh: `找到了 ${name}，但它没有正常回应检查。`, en: `${name} was found but didn’t answer the check.` };
+    case "ready":
+      if (isRenewed) return { zh: `关于 ${name} 的说明有变化，请再看一遍。`, en: `The notice about ${name} has changed. Please read it again.` };
+      if (!connected) return { zh: `${name} ${version} 已安装，还没有连接。`, en: `${name} ${version} is installed but not connected yet.` };
+      if (signIn === "out") return { zh: `${name} 已连接，但上次提问时没有登录。请打开它登录，再问一次。`, en: `${name} is connected but wasn’t signed in when it was last asked. Open it and sign in, then ask again.` };
+      if (signIn === "in") return { zh: `${name} 已连接，上次提问时正常回答。`, en: `${name} is connected and answered when it was last asked.` };
+      return { zh: `${name} 已连接。第一次提问后才知道它是否已登录。`, en: `${name} is connected. The first question will show whether it is signed in.` };
+  }
+}
+
+type Checked = Pick<ProgramRow, "status" | "executable" | "version" | "models" | "why" | "place"> & { readonly kind: Offered };
+type Seen = Pick<Look, "get" | "all">;
+
+/** The agent programs of this computer: whether each is there, and whether the person has connected it. A program is started here only for his own press on Check. */
+export class Programs {
+  readonly #context: Context;
+  constructor(context: Context) { this.#context = context; }
+
+  get canRunHere(): boolean { return this.#context.has(processes); }
+  #places(): ReturnType<typeof placesOf> { return placesOf(this.#context.setting(programPaths)); }
+
+  #signIn(kind: Offered, seen: Seen): SignIn {
+    let last: RequestRow | undefined;
+    for (const row of seen.all(requests)) {
+      if (row.agent === kind && (row.state === "answered" || row.why === "signed-out") && (!last || row.$.made.n > last.$.made.n)) last = row;
+    }
+    return !last ? "unknown" : last.state === "answered" ? "in" : "out";
+  }
+
+  /** A check holds for the place that it looked at. After another one is entered, the program counts as not checked. */
+  about(kind: Offered, seen: Seen = this.#context): ProgramSummary {
+    const { provider, bounds, levels } = PROGRAMS[kind], row = seen.get(programs, keyOf(kind)), notice = noticeOf(kind, this.#context.workspace.kind === "team");
+    const now = row && (row.place ?? null) === (this.#places()[kind] ?? null) ? row : undefined, status = now?.status ?? "unchecked", isReady = status === "ready";
+    const connected = isReady && row?.agreed === notice.id, signIn = this.#signIn(kind, seen), version = now?.version ?? null;
+    return {
+      kind, agent: kind, name: programKinds[kind].en, provider, status, connected, signIn, bounds, notice, version,
+      says: standing({ kind, status, connected, signIn, version }, isReady && !connected && !!row?.agreed),
+      act: !isReady ? "check" : connected ? null : "choose",
+      executable: now?.executable ?? null, why: now?.why ?? null, checkedAt: now?.checkedAt ?? null,
+      models: isReady ? [{ model: OWN_MODEL, name: OWN_MODEL, levels: [...levels], blocked: null }, ...now!.models] : [],
+    };
+  }
+  list(seen: Seen): readonly ProgramSummary[] { return this.canRunHere ? offered.map(kind => this.about(kind, seen)) : []; }
+
+  async check(kinds: readonly ProgramKind[] | null | undefined, eye: Eye): Promise<readonly Checked[]> {
+    if (!this.canRunHere) throw crewCannot("desktop-only");
+    const service = this.#context.use(processes, eye), places = this.#places(), wanted = kinds?.filter(isOffered) ?? offered;
+    return Promise.all(wanted.map(kind => this.#ask(kind, places[kind] ?? null, service, eye.signal)));
+  }
+
+  async #ask(kind: Offered, place: string | null, service: Processes, signal: AbortSignal): Promise<Checked> {
+    const { levels, models, version: form }: Program = PROGRAMS[kind], nothing = { kind, place, executable: null, version: null, models: [], why: null };
+    const late = new AbortController(), timer = `check:${kind}`, life = AbortSignal.any([signal, late.signal]);
+    this.#context.work.after(PATIENCE, timer, () => { late.abort(); });
+    try {
+      const told = await service.run({ program: place ?? kind, args: probes.version }, life);
+      const version = told.code === 0 ? form.exec(new TextDecoder().decode(told.out).replaceAll("\r", ""))?.[1] : undefined;
+      if (!version || !told.program) return { ...nothing, status: "failed" };
+      const named: readonly ProgramModel[] = models.map(model => ({ model, name: model, levels: [...levels], blocked: null }));
+      return { ...nothing, status: "ready", executable: told.program, version: version.slice(0, 80), models: [...named] };
+    } catch (error) {
+      if (signal.aborted || !(error instanceof Refusal)) throw error;
+      return { ...nothing, status: error.code === "missing" ? "missing" : error.code === "forbidden" ? "refused-wrapper" : "failed", why: error.says };
+    } finally { this.#context.work.forget(timer); }
+  }
+
+  keep(tx: Tx, found: readonly Checked[]): readonly ProgramSummary[] {
+    for (const { kind, ...now } of found) {
+      const program = keyOf(kind), row = { ...now, checkedAt: tx.now };
+      if (tx.get(programs, program)) tx.change(programs, program, row);
+      else tx.create(programs, row, { key: program });
+    }
+    return found.map(({ kind }) => this.about(kind, tx));
+  }
+
+  connect(tx: Tx, { kind, notice }: Of<typeof connectProgram.input>): void {
+    const now = isOffered(kind) ? this.about(kind, tx) : undefined;
+    if (now?.status !== "ready") throw crewCannot("not-connected");
+    if (now.notice.id !== notice) throw crewCannot("notice-changed");
+    tx.change(programs, keyOf(kind), { agreed: notice });
+  }
+
+  disconnect(tx: Tx, kind: ProgramKind): void {
+    if (tx.get(programs, keyOf(kind))?.agreed) tx.change(programs, keyOf(kind), { agreed: null });
+  }
+}

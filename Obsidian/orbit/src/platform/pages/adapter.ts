@@ -4,6 +4,7 @@ import type { App, EventRef, MarkdownView, TAbstractFile, TFile, WorkspaceLeaf }
 import type { Protection } from "../host/protection.ts";
 import { Refusal, type Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath, type OriginTracker } from "../services/files.ts";
+import { carriedMoves } from "./carried-moves.ts";
 import type { ClashStore } from "./clash.ts";
 import { pageChanged, type PageChange, type Pages, type Pane } from "./contract.ts";
 import { PagesEngine, type LooseWords, type ManagedPane } from "./engine.ts";
@@ -20,6 +21,7 @@ export interface ObsidianPagesController {
   readonly service: Pages;
   readonly engine: PagesEngine;
   readonly note: PagesEngine["note"];
+  readonly carriedMoves: ReturnType<typeof carriedMoves>;
   readonly extension: Extension;
   readonly internals: PageInternalsReport;
   recover(): Promise<RecoveryReport>;
@@ -250,7 +252,7 @@ export function createObsidianPages(options: {
       try {
         changeEditor(cm, next, opts);
         bring(next);
-        return cm.state.doc.toString() === next;
+        return cm.state.doc.toString() === next && text() === next;
       } catch {
         return false;
       }
@@ -275,8 +277,8 @@ export function createObsidianPages(options: {
   const viewPane = (view: InternalMarkdownView, cm: Editor) => managedPane(view, cm, () => shownIn(view), next => {
     const isPreview = view.getMode?.() === "preview";
     if (!isPreview && (typeof view.data !== "string" || plain(view.data) === next)) return;
-    view.data = next;
     if (isPreview) view.setViewData?.(next, false);
+    view.data = next;
     view.loadFrontmatter?.(next);
   });
   const cardPane = (card: Card, cm: Editor) => managedPane(card, cm, () => cm.state.doc.toString(), next => {
@@ -711,6 +713,7 @@ export function createObsidianPages(options: {
     service: engine.service,
     engine,
     note: engine.note.bind(engine),
+    carriedMoves: carriedMoves({ engine, vault: app.vault, origins }),
     extension,
     internals,
     recover: () => engine.recover(),

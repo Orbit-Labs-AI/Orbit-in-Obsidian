@@ -69,6 +69,10 @@ Agent 或用户通过命令、菜单调用 `review.submit` 发起审阅后，笔
 
 Orbit 的每个页面上方有一行，写出可以去的地方，当前所在的加粗。点一下，就在同一个标签页里换页；用 Obsidian 的“返回”会回到原来的页面，筛选和布局都在。已固定的标签页不会被换掉，会另开一个。按住 Cmd（Windows 和 Linux 上是 Ctrl）或用鼠标中键时，由 Obsidian 决定在哪里打开。手机和平板没有状态栏，用这一行和命令可以到达同样的地方。放不下的收进“更多”，“Orbit 的设置”也在那里。状态栏里的 *Orbit* 随时打开同一份位置菜单，Obsidian 隐藏功能区时也能用。命令和功能区图标会先切到当前窗口里已打开的页面，没有就切到最近用过的那个，再没有才新开标签页，绝不替换笔记。
 
+## 从电脑发送请求
+
+在源码中的本包目录下运行 `node agent.mjs --vault "My vault" --path "/absolute/path/to/My vault" --input request.json`。使用与构建时相同的 Node 版本，并启用 Obsidian 命令行。[宿主](src/platform/host/README.zh-CN.md#外部请求)会核对注册的仓库和已打开的仓库的实际路径。如果 Orbit 请你决定，在该仓库中回答。超时不代表修改失败。把返回的凭据交给 `--became` 查询，不要重复发送。
+
 ## 构建与测试
 
 [在 Obsidian 中检查触摸操作](test/e2e/README.zh-CN.md)介绍如何运行手机或平板检查，以及如何为模块添加步骤。

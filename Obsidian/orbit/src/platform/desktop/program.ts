@@ -1,0 +1,118 @@
+import { access, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
+import type { ProcessOpenCommand } from "../../contracts/services.ts";
+import { Refusal } from "../../kernel/index.ts";
+
+const system = ["PATH", "HOME", "USERPROFILE", "SystemRoot", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"];
+const agents = /^(?:claude|codex|agy|pi|echo|git|node)(?:\.exe)?$/i;
+const script = /\.[cm]?js$/i;
+
+function refused(): never {
+  throw new Refusal("forbidden", {
+    en: "Choose the installed program (.exe on Windows) or its Node.js script outside the vault, not a batch file or command.",
+    zh: "请选择仓库外已安装的程序（Windows 上为 .exe）或它的 Node.js 脚本，不要选择批处理文件或命令。",
+  });
+}
+
+export function environment(supplied?: Readonly<Record<string, string>>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = Object.create(null);
+  env.NODE_V8_COVERAGE = undefined;
+  const source = supplied ?? process.env;
+  for (const name of system) {
+    if (supplied && name !== "LANG" && name !== "LC_ALL") continue;
+    if (Object.hasOwn(source, name) && source[name] !== undefined) env[name] = source[name];
+  }
+  return env;
+}
+
+async function outside(path: string, vault?: string) {
+  if (!isAbsolute(path)) refused();
+  const actual = await realpath(path);
+  if (vault) {
+    const rel = relative(await realpath(vault), actual);
+    if (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + sep)) refused();
+  }
+  if (!(await stat(actual)).isFile()) refused();
+  return actual;
+}
+
+const inHome = [".local/bin", ".npm-global/bin", ".bun/bin", ".pi/agent/bin"];
+const forAll = ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"];
+
+/** An app that was opened from the Dock or a menu gets a PATH without the folders in which these programs install themselves. */
+async function folders(): Promise<readonly string[]> {
+  const home = homedir(), { PATH = "", APPDATA, LOCALAPPDATA } = process.env, nvm = join(home, ".nvm", "versions", "node");
+  const known = process.platform === "win32"
+    ? [join(home, ".local", "bin"), ...APPDATA ? [join(APPDATA, "npm")] : [], ...LOCALAPPDATA ? [join(LOCALAPPDATA, "Programs")] : []]
+    : [...inHome.map(dir => join(home, dir)), ...forAll,
+      ...(await readdir(nvm).catch(() => [])).toSorted((a, b) => b.localeCompare(a, "en", { numeric: true })).map(version => join(nvm, version, "bin"))];
+  return [...new Set([...PATH.split(delimiter), ...known])].filter(isAbsolute);
+}
+
+/** Pi's own installer puts a shell script there, which starts the release that a file beside it names. */
+async function released(path: string): Promise<string> {
+  if (basename(path) !== "pi") return path;
+  const root = join(dirname(dirname(path)), "install"), version = (await readFile(join(root, "current-version"), "utf8").catch(() => "")).trim();
+  return /^\w[\w.+-]*$/.test(version) ? realpath(join(root, "releases", version, "node_modules", ".bin", "pi")) : path;
+}
+
+/** `at` is the name that stays when the program updates itself, `file` what stands behind it now. */
+interface Found { readonly at: string; readonly file: string }
+async function startable(at: string, vault?: string): Promise<Found> {
+  const file = await released(await outside(at, vault));
+  return { at, file: script.test(file) ? file : await verifyNative(file) };
+}
+const absent = (error: unknown) => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+async function locate(name: string, vault?: string, first: readonly string[] = []): Promise<Found> {
+  if (isAbsolute(name)) return startable(name, vault);
+  if (!agents.test(name)) refused();
+  const windows = process.platform === "win32";
+  let isWrapped = false;
+  for (const dir of [...first, ...await folders()]) {
+    try { return await startable(join(dir, windows && !/\.exe$/i.test(name) ? `${name}.exe` : name), vault); }
+    catch (error) {
+      if (error instanceof Refusal) isWrapped = true;
+      else if (!absent(error)) throw error;
+      else if (windows) isWrapped ||= await access(join(dir, `${name}.cmd`)).then(() => true, () => false);
+    }
+  }
+  if (isWrapped) refused();
+  throw new Refusal("missing", { en: `Program not found: ${name}`, zh: `找不到程序：${name}` });
+}
+
+const versionOfClaude = /[\\/]claude[\\/]versions[\\/][^\\/]+$/;
+async function verifyNative(path: string) {
+  if (!agents.test(basename(path)) && !versionOfClaude.test(path)) refused();
+  const file = await open(path, "r");
+  try {
+    const bytes = Buffer.alloc(4);
+    await file.read(bytes, 0, 4, 0);
+    if (process.platform === "win32" ? /\.exe$/i.test(path) && bytes.readUInt16BE() === 0x4d5a
+      : [0x7f454c46, 0xcafebabe, 0xcafebabf, 0xcffaedfe, 0xfeedfacf].includes(bytes.readUInt32BE())) return path;
+    refused();
+  } finally { await file.close(); }
+}
+
+export async function entry(command: ProcessOpenCommand, vault?: string) {
+  const { program, args } = command;
+  if (!agents.test(basename(program)) && !script.test(program)) refused();
+  const { at, file } = await locate(program, vault);
+  if (script.test(file)) {
+    const node = await locate("node", vault, [dirname(at)]).catch((error: unknown) => {
+      if (!(error instanceof Refusal && error.code === "missing")) throw error;
+      throw new Refusal("failed", { en: "This program needs Node.js, which was not found on this computer.", zh: "这个程序需要 Node.js，但这台电脑上没有找到。" });
+    });
+    return { at, path: node.file, args: [file, ...args] };
+  }
+  if (/^node(?:\.exe)?$/i.test(basename(file))) {
+    const first = args[0];
+    if (!first || !script.test(first)) refused();
+    const own = await outside(first, vault);
+    if (!script.test(own)) refused();
+    return { at, path: file, args: [own, ...args.slice(1)] };
+  }
+  if (/^git(?:\.exe)?$/i.test(basename(file)) && (args.length !== 1 || args[0] !== "--version")) refused();
+  return { at, path: file, args };
+}

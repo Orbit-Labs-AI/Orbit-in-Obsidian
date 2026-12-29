@@ -1,20 +1,19 @@
 import { BUILT_IN, cannot, requests, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
 import { answerLength, instructions, sendQuestion } from "../../contracts/alphaino.ts";
 import { answering, type Answering, type Draft } from "../../contracts/answer.ts";
-import { packer, type Packer, type Reader } from "../../contracts/context.ts";
+import { packer, type Reader } from "../../contracts/context.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor } from "../../contracts/door.ts";
-import type { Ask, NewRequest } from "../../contracts/mention.ts";
+import type { NewRequest } from "../../contracts/mention.ts";
 import { workers } from "../../contracts/services.ts";
-import { Refusal, type Context, type Item, type Key, type Of, type Point, type Speaker } from "../../kernel/index.ts";
-import { askingIn, isConfirmed, questionFor, sentOf, withQuestion, type Reading } from "./question.ts";
+import { Refusal, type Context, type Item, type Of, type Point, type Speaker } from "../../kernel/index.ts";
+import { isConfirmed, Readings, sentOf } from "../../shared/agent/question.ts";
+import { questionFor, withQuestion } from "./question.ts";
 import { talk, whyOf, type Ended, type Errand, type Talk } from "./talk.ts";
 
 const MOST_READ = 60_000;
 /** Bytes by which the question may still grow, while the door waits, through what somebody types beside it. */
 const ROOM = 4_000;
 const PATIENCE = 5_000;
-const NOT_THERE = { zh: "所问的内容已修改或找不到，没有发给 Agent", en: "What the question is about has changed or can’t be found; nothing was sent to the agent" };
-const OTHER_WORDS = { zh: "评论的文字与这个问题不一致，没有发给 Agent", en: "The comment doesn’t have the words of this question; nothing was sent to the agent" };
 
 /** `leaves`: asked at once before the text goes out, whether it may go as it is. */
 interface Question { readonly text: string; readonly leaves: () => boolean }
@@ -38,20 +37,19 @@ export class Program implements Driver {
   readonly #context: Context;
   readonly #door: Only<ModelDoor>;
   readonly #answers: Only<Answering>;
-  readonly #packer: Only<Packer>;
+  readonly #readings: Readings;
   readonly #starts = new Map<RunKey, () => Promise<unknown>>();
-  /** The lines that stood in the discussions when the terms of this ask were looked at. */
-  readonly #there = new WeakMap<Ask, ReadonlySet<Key>>();
   #last: Promise<void> = Promise.resolve();
 
-  private constructor(context: Context, door: Only<ModelDoor>, answers: Only<Answering>, packer: Only<Packer>) {
+  private constructor(context: Context, door: Only<ModelDoor>, answers: Only<Answering>, readings: Readings) {
     this.#context = context;
     this.#door = door;
     this.#answers = answers;
-    this.#packer = packer;
+    this.#readings = readings;
   }
   static async open(context: Context): Promise<Program> {
-    return new Program(context, ...await Promise.all([only(context, modelDoor), only(context, answering), only(context, packer)]));
+    const [door, answers, packers] = await Promise.all([only(context, modelDoor), only(context, answering), only(context, packer)]);
+    return new Program(context, door, answers, new Readings(packers, MOST_READ));
   }
 
   async terms({ ask }: NewRequest, as: Reader): Promise<Terms> {
@@ -59,9 +57,8 @@ export class Program implements Driver {
     if (!may.yes) throw cannot("rule", may.says);
     try {
       const { model, level, account, destination, seal } = await door.terms({ model: wish.model ?? undefined, level: wish.thinking ?? undefined }, as.signal);
-      const there = new Set<Key>(), reading = await this.#read(as, ask, () => { there.clear(); return line => !!there.add(line); }), isPosted = !askingIn(ask) || reading.said !== null;
-      if (isPosted && !isConfirmed(ask, reading)) throw cannot("unavailable", reading.said === null ? NOT_THERE : OTHER_WORDS);
-      this.#there.set(ask, there);
+      const changed = await this.#readings.before(as, ask);
+      if (changed) throw cannot("unavailable", changed);
       return { model, thinking: level, account, destination, seal };
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
@@ -70,8 +67,7 @@ export class Program implements Driver {
   }
 
   async run(handoff: Handoff): Promise<Why | null> {
-    const { ask, as, signal } = handoff, there = this.#there.get(ask), newer = new Set<Key>();
-    const read = (): Promise<Reading> => this.#read(as, ask, () => { newer.clear(); return line => there?.has(line) || !newer.add(line); });
+    const { ask, as, signal } = handoff, { newer, read } = this.#readings.during(as, ask);
     await this.#last;
     signal.throwIfAborted();
     const answers = await this.#answers();
@@ -108,21 +104,6 @@ export class Program implements Driver {
   /** Whether the person and his agent may both send it at this moment, and nobody has stopped it. */
   #may(me: Speaker, { request, run, as }: Handoff): boolean {
     return this.#context.get(requests, request)?.state === "working" && [me, as].every(one => one.may(sendQuestion, { request, run }).yes);
-  }
-
-  async #read(as: Reader, ask: Ask, takes: () => (line: Key) => boolean): Promise<Reading> {
-    const asking = askingIn(ask), packer = await this.#packer();
-    let said: string | null = null;
-    const packet = await packer.pack(as, ask, MOST_READ, () => {
-      const isTaken = takes();
-      said = null;
-      return ({ key, text }) => {
-        if (key !== asking) return isTaken(key);
-        said = text.slice(text.indexOf("\n") + 1);
-        return true;
-      };
-    });
-    return { packet, said, isCurrent: () => packer.isCurrent(packet) };
   }
 
   /** `question` is asked for the size of a request, and once more when the door has nothing left to wait for. */
