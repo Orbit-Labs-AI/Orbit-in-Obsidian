@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { EditorView } from "@codemirror/view";
+import { eraseCopies, type EraseCopyScrubber } from "../../../src/contracts/erase.ts";
+import { Writing } from "../../../src/ui/rich-field/drafts.ts";
+import { fakeKeep } from "../../ui/fakes.ts";
+import { FakeClock } from "../../ui/rich-field/test-standins.ts";
 import {
   deleteDraft,
   draftChanged,
@@ -129,12 +134,12 @@ function consumerPair() {
 async function openDevice(
   world: World,
   modules: readonly Module[],
-  options: { language?: "zh" | "en"; person?: string; personName?: string; device?: Device } = {},
+  options: { language?: "zh" | "en"; person?: string; personName?: string; device?: Device; keep?: ReturnType<typeof fakeKeep> } = {},
 ) {
   const person = options.person ?? "ada";
   const personName = options.personName ?? "Ada Lovelace";
   const device = options.device ?? new Device(world, modules, person, { person: { id: person, name: personName } });
-  const fake = createFakeEditorServices();
+  const fake = createFakeEditorServices(options.keep);
   const setup = {
     workspace: { kind: "solo", name: "" } as const,
     person,
@@ -714,6 +719,55 @@ test("editor module is fixed and stays on when switchModule attempts to disable 
   await device.close();
   assert.equal(fake.disposed(), true, "editor disposes cleanly on close after switchModule");
   assert.equal(orbit.problems.length, 0, "no shutdown errors in kernel after switchModule");
+});
+
+for (const erase of [false, true]) test(`editor.composer: ${erase ? "private erasure without a draft row" : "committed deletion"} removes the interrupted IME copy before reopening`, async () => {
+  const world = new World(101), keep = fakeKeep(), clock = new FakeClock(world.now);
+  const key = ["comment", "ada", "reply", "thread:priv-99"] as const;
+  const checkpoint = { keep, person: "ada" };
+  const first = await openDevice(world, [editor], { keep });
+  const store = first.fake.store();
+  if (!erase) await world.finish(store.put({ key, text: "我们明天去", at: new Date(world.now).toISOString() }));
+  const interrupted = new Writing({ ...store, put: () => new Promise(() => {}) }, key, clock, checkpoint);
+  await world.finish(interrupted.load(draft => interrupted.adopt(draft)));
+  interrupted.views.add({
+    composing: true,
+    state: { doc: { toString: () => "我们明天去hai'bian" }, field: () => undefined },
+  } as unknown as EditorView);
+  interrupted.touch();
+  assert.equal(keep.size, 1);
+  await first.device.close();
+
+  const { orbit, device, fake } = await openDevice(world, [editor], { device: first.device, keep });
+  const id = JSON.stringify(key);
+  if (erase) {
+    assert.equal(orbit.me.get(drafts, id), undefined);
+    let scrubber: EraseCopyScrubber | undefined;
+    orbit.me.items(eraseCopies, items => { scrubber = items.find(item => item.module === "editor")?.code; })();
+    assert.ok(scrubber);
+    const targets = [{ id: key[3], in: "comment.threads" }];
+    assert.equal(await scrubber.count?.(targets), 1);
+    const result = await world.finish(scrubber.scrub(targets, new AbortController().signal));
+    assert.equal(result.scrubbed, 1);
+    assert.equal(await scrubber.count?.(targets), 0);
+  } else {
+    const before = orbit.me.get(drafts, id);
+    assert.ok(before);
+    await world.finish(fake.store().put({ key, text: "我们明天去hai", at: before.at! }));
+    await assert.rejects(world.finish(orbit.me.call(deleteDraft, { draft: id }, { expect: before.$.revision })), Refusal);
+    assert.equal(keep.size, 1);
+    const row = orbit.me.get(drafts, id);
+    assert.ok(row);
+    await world.finish(orbit.me.call(deleteDraft, { draft: id }, { expect: row.$.revision }));
+    assert.equal((await world.finish(orbit.me.call(listDrafts, {}))).out.drafts.length, 0);
+  }
+  const reopened = new Writing(fake.store(), key, clock, checkpoint);
+  await world.finish(reopened.load(draft => reopened.adopt(draft)));
+  if (reopened.kept === "only here") await world.finish(reopened.flush());
+  assert.equal(reopened.read(), "");
+  assert.equal(keep.size, 0);
+  assert.equal((await world.finish(orbit.me.call(listDrafts, {}))).out.drafts.length, 0);
+  await device.close();
 });
 
 test("editor.delete-draft deletes an existing draft and refuses missing", { tags: ["editor.find-drafts"] }, async () => {

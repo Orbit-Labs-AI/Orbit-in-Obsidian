@@ -52,7 +52,7 @@ bash ./install.sh --vault "/path/to/Orbit Test" --dry-run
 
 ## 确认安装成功
 
-关闭设置。如果看到“Orbit 可以用了”，请选择外观并点“开始使用”。在 macOS 上按 `Cmd+P`，在 Windows 和 Linux 上按 `Ctrl+P` 打开命令面板。运行“打开看板”，新建一个测试任务，重启 Obsidian 后检查任务是否还在。Orbit 把记录存放在仓库根目录的 `Orbit-Ob/` 中，笔记仍是 Markdown 文件。
+关闭设置。Orbit 会直接启动，不会改动你当前的主题（如果因某项设置需要选择而弹出“Orbit 可以用了”，请点“开始使用”）。在 macOS 上按 `Cmd+P`，在 Windows 和 Linux 上按 `Ctrl+P` 打开命令面板。运行“打开看板”，新建一个测试任务，重启 Obsidian 后检查任务是否还在。Orbit 把记录存放在仓库根目录的 `Orbit-Ob/` 中，笔记仍是 Markdown 文件。
 
 ## 在 iPhone 与 iPad 上安装
 
