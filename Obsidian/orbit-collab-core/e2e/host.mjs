@@ -462,21 +462,25 @@ export class Host {
     };
   }
   async targets() { return (await fetch(`http://127.0.0.1:${this.device.port}/json`)).json(); }
-  async attach(target) {
+  async attach(target, { native = false } = {}) {
     this.cdp?.close();
     this.cdp = await Cdp.connect(target.webSocketDebuggerUrl);
-    await this.cdp.send('Runtime.enable'); await this.cdp.send('Page.enable');
-    await this.cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
-    await this.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: this.documentScript });
     this.cdp.on('Runtime.exceptionThrown', params => this.consoleErrors.push(params.exceptionDetails?.exception?.description || params.exceptionDetails?.text || 'exception'));
     this.cdp.on('Runtime.consoleAPICalled', params => { if (params.type === 'error') this.consoleErrors.push(params.args.map(arg => arg.value ?? arg.description ?? '').join(' ').slice(0, 500)); });
+    await this.cdp.send('Runtime.enable'); await this.cdp.send('Page.enable');
+    if (native) return;
+    await this.cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {});
+    await this.cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: this.documentScript });
     await this.raw(this.documentScript);
+  }
+  async vaultTarget() {
+    const vaultName = path.basename(this.device.vault);
+    return (await this.targets()).find(t => t.type === 'page' && t.title.includes(vaultName) && /^app:\/\/obsidian\.md\/index\.html(?:[?#]|$)/.test(t.url));
   }
   async openVault() {
     const vaultName = path.basename(this.device.vault);
-    const vaultTarget = async () => (await this.targets()).find(t => t.type === 'page' && t.title.includes(vaultName)) || null;
     let target = null;
-    for (const end = Date.now() + (this.early ? LAUNCH_WAIT_MS : 0); !target && Date.now() < end;) { target = await vaultTarget(); if (!target) await sleep(PROCESS_POLL_MS); }
+    for (const end = Date.now() + (this.early ? LAUNCH_WAIT_MS : 0); !target && Date.now() < end;) { target = await this.vaultTarget(); if (!target) await sleep(PROCESS_POLL_MS); }
     if (!target) {
       let starter = null;
       for (let i = 0; i < 80 && !starter; i++) { starter = (await this.targets()).find(t => t.type === 'page'); if (!starter) await sleep(250); }
@@ -487,7 +491,7 @@ export class Host {
         catch (error) { if (!/closed/.test(error.message)) throw error; }
         cdp.close();
       }
-      for (let i = 0; i < 120 && !target; i++) { target = await vaultTarget(); if (!target) await sleep(250); }
+      for (let i = 0; i < 120 && !target; i++) { target = await this.vaultTarget(); if (!target) await sleep(250); }
     }
     if (!target) throw new Error(`${this.name}: the vault window did not open.`);
     await this.attach(target);
@@ -536,8 +540,7 @@ export class Host {
     return state;
   }
   async reattach() {
-    const vaultName = path.basename(this.device.vault);
-    const target = (await this.targets()).find(t => t.type === 'page' && t.title.includes(vaultName));
+    const target = await this.vaultTarget();
     if (!target) throw new Error(`${this.name}: vault window not found`);
     await this.attach(target);
   }
