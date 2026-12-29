@@ -8,6 +8,7 @@ import { build, type Metafile, type Plugin } from "esbuild";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import { packGuide } from "./guide-pack.ts";
+import { packText } from "./pack-text.ts";
 import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
 import { validateOrbitManifest } from "./release.ts";
@@ -361,7 +362,9 @@ export async function compileBundle(dir = root, usage = false) {
   const packed = Object.fromEntries(Object.entries(workers.sources).map(([id, source]) =>
     [id, gzipSync(source, { level: 9 }).toString("base64")]));
   const guide = packGuide(resolve(dir, "../.."), { usage });
+  const table = join(dir, "src/platform/text-table.ts"), pack = existsSync(table);
   const result = await build({
+    inject: pack ? [table] : [],
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
@@ -372,7 +375,13 @@ export async function compileBundle(dir = root, usage = false) {
   });
   checkPhoneGraph(result.metafile);
   const files = new Map([[manifest, description]]);
-  for (const output of result.outputFiles) if (!output.path.endsWith(".map")) files.set(basename(output.path), Buffer.from(output.contents));
+  for (const output of result.outputFiles) {
+    if (output.path.endsWith(".map")) continue;
+    const name = basename(output.path);
+    const file = pack && name === "main.js" ? Buffer.from(packText(output.text)) : Buffer.from(output.contents);
+    result.metafile.outputs[relative(dir, output.path).split(sep).join("/")]!.bytes = file.length;
+    files.set(name, file);
+  }
   const metafiles = workers.metafile ? [result.metafile, workers.metafile] : [result.metafile];
   if (!usage) return { files, metafiles };
   const [{ modules }, { usageBuild }] = await Promise.all([import("../src/modules/index.ts"), import("../src/modules/usage.ts")]);
