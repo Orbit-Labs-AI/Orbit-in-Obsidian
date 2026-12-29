@@ -13,7 +13,7 @@ import { denied, Voices } from "./voices.ts";
 import { Refusal, type Key, type Moment, type Json, type JsonSchema, type Words } from "./store/schema.ts";
 import { created, type Seen } from "./store/seen.ts";
 import type { LiveIndex, Query } from "./store/live.ts";
-import { memory, Store, Unopened, type Head } from "./store/store.ts";
+import { ERASE_ATTACHMENTS, memory, Store, Unopened, type Head } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, FieldOf, KeyOf, Look, Revision } from "./store/record.ts";
 import type { EraseRights } from "./store/erase-auth.ts";
@@ -442,6 +442,10 @@ export class Orbit {
       ...(this.#soloPerson && { soloPerson: this.#soloPerson }),
     }));
     for (const file of await this.host.local.list("kernel")) {
+      if (file === ERASE_ATTACHMENTS) {
+        await this.store.loadPendingAttachments();
+        continue;
+      }
       if (/^kernel\/\.device\.[^/]+\.[1-9]\d*\.part$/.test(file)) {
         await this.host.local.remove(file);
         continue;

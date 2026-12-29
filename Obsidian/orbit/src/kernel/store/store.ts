@@ -34,7 +34,7 @@ export interface Head {
   since: [ActId, string][]; skips: string[]; names: [string, string][]; first: [string, Stamp][]; keys: [string, Receipt][]; images: [string, Image][]; more: unknown;
 }
 const HEAD = "kernel/head.json";
-const ERASE_ATTACHMENTS = "kernel/erase-attachments.json";
+export const ERASE_ATTACHMENTS = "kernel/erase-attachments.json";
 const QUESTIONS = "ops.questions";
 export const IMAGES = "kernel:images";
 const DELTA = 200;
@@ -326,7 +326,7 @@ export class Store {
     const pending = targets.map(t => this.#reserved.get(targetKey(t))).filter(p => p !== undefined);
     return pending.length ? Promise.allSettled(pending).then(() => undefined) : undefined;
   }
-  async #loadPendingAttachments(): Promise<void> {
+  async loadPendingAttachments(): Promise<void> {
     const raw = await this.#host.local.read(ERASE_ATTACHMENTS).catch(error => {
       this.#work.report(ERASE_ATTACHMENTS, error);
       return undefined;
@@ -898,7 +898,6 @@ export class Store {
 
   async open(head: Head | undefined, more: () => unknown): Promise<void> {
     this.#more = more;
-    await this.#loadPendingAttachments();
     if (!head) return this.saveNow();
     this.#began = head.began;
     const order = this.#order;
