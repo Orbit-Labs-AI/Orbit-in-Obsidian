@@ -7,7 +7,9 @@ import { createInstaller, run, supported, tree } from "./helpers/one-step-instal
 
 const snap = "snap/obsidian/current/.config/obsidian";
 const flatpak = ".var/app/md.obsidian.Obsidian/config/obsidian";
-const pwsh = supported && process.env.PATH.split(path.delimiter).map(dir => path.join(dir, "pwsh")).find(existsSync);
+const pwsh = supported
+  ? process.env.PATH.split(path.delimiter).map(dir => path.join(dir, "pwsh")).find(existsSync)
+  : path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 const label = "0.1.0-dev.24";
 
 function fixture(t, registry) {
@@ -45,10 +47,15 @@ function fixture(t, registry) {
     const script = path.join(release, windows ? "install.ps1" : "install.sh");
     const args = ["--offline", release, "--yes", ...(explicit ? ["--vault", target] : [])];
     const env = { ...probes, PATH: bin + path.delimiter + process.env.PATH, ORBIT_INSTALL_API: "https://127.0.0.1:9", ORBIT_INSTALL_WEB: "https://127.0.0.1:9" };
-    if (windows && supported) {
+    if (windows) {
+      const probe = "function Get-Process {}\n& $env:INSTALLER -Offline $env:RELEASE -Yes" +
+        (explicit ? " -Vault $env:TARGET" : "") + "; exit $LASTEXITCODE";
       try {
-        const result = await run(pwsh, ["-NoProfile", "-File", script, ...args.map(a => a.replace(/^--/, "-"))],
-          { cwd: root, env: { ...env, HOME: homeDir, APPDATA: homeDir, TMPDIR: root }, timeout: 40000 });
+        const result = await run(pwsh, ["-NoProfile", "-NonInteractive", "-Command", probe], {
+          cwd: root, timeout: 40000,
+          env: { ...process.env, ...env, HOME: homeDir, APPDATA: homeDir, TEMP: root, TMP: root, TMPDIR: root,
+            INSTALLER: script, RELEASE: release, TARGET: target },
+        });
         return { code: 0, out: result.stdout + result.stderr };
       } catch (error) {
         if (typeof error.code !== "number") throw error;
@@ -85,7 +92,7 @@ async function installed({ target, apply }, env) {
   assert.deepEqual(JSON.parse(read("community-plugins.json")), ["other-plugin", "orbit"]);
 }
 
-const needsPowerShell = { skip: supported && !pwsh && "PowerShell unavailable" };
+const needsPowerShell = { skip: !pwsh && "PowerShell unavailable" };
 it("Windows refuses a classic, Store or renderer process before changing an open vault", needsPowerShell, async t => {
   const f = fixture(t, "obsidian");
   for (const processEntry of [
