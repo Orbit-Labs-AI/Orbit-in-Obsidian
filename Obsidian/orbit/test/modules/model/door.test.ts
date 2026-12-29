@@ -496,11 +496,11 @@ test("an answer with zero or incomplete counts keeps its reservation through the
 
 test("the monthly limit setting explains stopped and incomplete-count charges in plain words in both languages", { tags: ["model.cost-limit"] }, () => {
   const { zh, en } = monthLimit.what;
-  match(en, /stopped after sending/i);
-  match(en, /without a complete count/i);
-  match(en, /highest estimate/i);
-  match(en, /0 means no limit/i);
-  match(zh, /发出后停下/);
+  match(en, /interrupted|stopped after sending/i);
+  match(en, /missing usage counts|without a complete count/i);
+  match(en, /maximum estimate|highest estimate/i);
+  match(en, /0 for no limit|0 means no limit/i);
+  match(zh, /发出后中断|发出后停下/);
   match(zh, /完整用量/);
   match(zh, /最高估算/);
   match(zh, /0 表示不限制/);

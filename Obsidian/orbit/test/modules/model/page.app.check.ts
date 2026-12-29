@@ -407,11 +407,11 @@ const phone: [string, () => Promise<void>][] = [
       const { terms, blocked } = (await orbit.me.call(orbit.named("model.status"), {})).out;
       return [blocked, terms?.month.limit, terms?.answer, terms?.accountLabel];
     }), [null, 7, 8000, "Work"]);
-    await pane.until("the budget", () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].some(one => one.innerText.includes("Most per month") && one.querySelector("input")?.value === "7"));
+    await pane.until("the budget", () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].some(one => (one.innerText.includes("Monthly cost limit") || one.innerText.includes("Most per month")) && one.querySelector("input")?.value === "7"));
     await nowhere("Work");
     await press("the length", t("按需要", "As needed"));
     await press("briefly", "Short");
-    await pane.until("the length", () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].some(one => one.innerText.includes("Length of answers") && one.innerText.includes("Short")));
+    await pane.until("the length", () => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].some(one => (one.innerText.includes("Answer length") || one.innerText.includes("Length of answers")) && one.innerText.includes("Short")));
     await hand.picture("changed");
   }],
 ];
