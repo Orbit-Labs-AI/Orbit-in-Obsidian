@@ -3950,7 +3950,8 @@
           "zh": "别人看到你的什么",
           "for": "team",
           "from": [
-            "identity"
+            "identity",
+            "alphaino"
           ],
           "owns": [
             "identity.alias",
