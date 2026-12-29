@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { requestsOn } from "../../../src/contracts/agent.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
-import { keptWhys } from "../../../src/contracts/answer.ts";
+import { dropAnswer, keptWhys } from "../../../src/contracts/answer.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import { placeOf, spotOf, type FileKey } from "../../../src/shared/markdown/place.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
@@ -205,6 +205,8 @@ test("a file that takes nothing leaves the request unclear and the answer kept, 
   assert.deepEqual([desk.kept(sent)?.state, desk.kept(sent)?.why, desk.kept(sent)?.text], ["writing", "unclear", TEXT]);
   await assert.rejects(desk.look(sent), refused("being-written"));
   await assert.rejects(desk.place(sent, "another"), refused("being-written"));
+  await assert.rejects(desk.soon(desk.orbit.me.call(dropAnswer, { request: sent.ask.request })), refused("being-written"));
+  assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
 });
 
 test("instead of the passage waits for the person, and replaces it only as it was seen", { tags: ["agent.answer-in-note"] }, async () => {
