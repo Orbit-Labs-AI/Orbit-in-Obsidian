@@ -15,7 +15,8 @@ const COMMAND = process.platform === "darwin" ? 4 : 2, wait = (ms: number) => ne
 const letters = async (text: string) => { for (const one of text) await hand.type(one); };
 const enter = (modifiers = 0) => hand.key("Enter", "Enter", 13, modifiers);
 const text = () => hand.run(() => (window as any).app.workspace.activeEditor.editor.getValue() as string);
-const asks = () => hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-pick-action")].filter(one => one.getClientRects().length).map(one => one.innerText.trim()));
+const ASK = '.orbit-note-panel .orbit-action-row-end > .orbit-button[data-tone="main"]';
+const asks = () => hand.run((ask: string) => [...document.querySelectorAll<HTMLElement>(ask)].filter(one => one.getClientRects().length).map(one => one.innerText.trim()), ASK);
 const waits = async (count: number) => {
   let is: readonly string[] = [];
   for (const end = Date.now() + 4000; Date.now() < end; await wait(50)) if ((is = await asks()).length === count) return;
@@ -55,8 +56,8 @@ const ask: readonly (readonly [string, () => Promise<void>])[] = [
     await pick("", "how many boats pay?");
     await waits(1);
     await lined();
-    const lines = await hand.run(() => [".orbit-pick-chip", ".orbit-note-pick-action"].map(one => document.querySelector(one)!.getBoundingClientRect()).map(({ top, bottom }) => (top + bottom) / 2));
-    assert.ok(Math.abs(lines[0]! - lines[1]!) < 6, `Ask stands in the line of the name: ${lines}`);
+    const [ask, panel] = await hand.run((ask: string) => [ask, ".orbit-note-panel"].map(one => document.querySelector(one)!.getBoundingClientRect().right), ASK);
+    assert.ok(Math.abs(ask! - panel!) < 1, `Ask ends where the line below the question ends: ${ask} ${panel}`);
     await hand.picture("1-waits");
     assert.equal(await text(), body("@AlphainO how many boats pay?"));
     await states();
@@ -84,7 +85,7 @@ const ask: readonly (readonly [string, () => Promise<void>])[] = [
     await pick("- ", "and at night?");
     await waits(1);
     await lined();
-    await hand.clickOn(".orbit-note-pick-action");
+    await hand.clickOn(ASK);
     await states("answered", "working");
     await enter(); await enter(); await enter();
     await letters("Meanwhile.");
@@ -211,7 +212,7 @@ const pictures = async (name: string) => {
     await show(night, language, width);
     await hand.run(() => { const { workspace } = (window as any).app; if (innerWidth < 500) workspace.leftSplit.collapse(); workspace.rightSplit.collapse(); });
     await wait(250);
-    const outside = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-panel, .orbit-note-pick-action")].filter(one => one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > innerWidth).length);
+    const outside = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-panel")].filter(one => !one.hasAttribute("data-beside") && one.scrollWidth > one.clientWidth + 1 || one.getBoundingClientRect().right > innerWidth).length);
     await hand.picture(`${name}-${width}-${night ? "dark" : "light"}-${language}`);
     assert.equal(outside, 0, `${name} ${width}: something stands outside`);
   }
@@ -225,7 +226,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await caret(4);
     await pick("", "how many boats pay?");
     await waits(1);
-    await hand.until("the line", shows, "AlphainO answers with stand-in on the account nobody");
+    await hand.until("the line", shows, "stand-in, on the account nobody");
     await pictures("line");
   }],
   ["terms that change unseen are shown first: nothing goes out, and the name waits again", async () => {
@@ -233,7 +234,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await caret(4);
     await enter(COMMAND);
     await hand.until("the reason", shows, "so nothing was sent. Look at them");
-    await hand.until("the new terms", shows, "AlphainO answers with stand-in on the account somebody");
+    await hand.until("the new terms", shows, "stand-in, on the account somebody");
     await waits(1);
     await states();
     assert.equal(await hand.run(() => (window as any).standIn.asked.length), 0);
@@ -242,7 +243,7 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
   ["the model that is chosen there goes with the request, once", async () => {
     await hand.press("the model", "stand-in", "left", 0);
     await hand.press("a model", "Large");
-    await hand.until("the choice", shows, "AlphainO answers with Large");
+    await hand.until("the choice", shows, "Large, on the account");
     await caret(4);
     await enter(COMMAND);
     await states("working");
@@ -256,7 +257,11 @@ const line: readonly (readonly [string, () => Promise<void>])[] = [
     await hand.until("the reason", shows, "Another request is being worked on");
     await waits(1);
     await states("working");
+    const isOff = () => hand.run((ask: string) => document.querySelector(ask)?.getAttribute("aria-disabled") === "true", ASK);
+    assert.equal(await isOff(), true, "Ask is off beside its reason");
     await pictures("refused");
+    await answer("Nine of them pay.");
+    await hand.until("Ask is on once the other one has answered", (ask: string) => !!document.querySelector(ask + ":not([aria-disabled])"), ASK);
   }],
 ];
 
@@ -286,10 +291,10 @@ const asked: readonly (readonly [string, () => Promise<void>])[] = [
     await wait(300);
     await pictures("answered");
   }],
-  ["Hide takes the box away and leaves the text", async () => {
-    await hand.press("the box", "Hide");
-    await hand.until("no box", () => !document.querySelector(".orbit-note-panel"));
-    assert.equal(await text(), body("@AlphainO how many boats pay? Tell me", "Nine of the twelve boats pay."));
+  ["nothing stands between the question and its answer; Undo is a sign at the end of the question", async () => {
+    await hand.until("only the sign", () => { const all = [...document.querySelectorAll<HTMLElement>(".orbit-note-panel")]; return all.length === 1 && all[0]!.hasAttribute("data-beside"); });
+    const lines = await hand.run(() => [".orbit-pick-chip", ".orbit-note-panel button"].map(one => document.querySelector(one)!.getBoundingClientRect()).map(({ top, bottom }) => (top + bottom) / 2));
+    assert.ok(Math.abs(lines[0]! - lines[1]!) < 6, `Undo stands in the line of the question: ${lines}`);
   }],
 ];
 
