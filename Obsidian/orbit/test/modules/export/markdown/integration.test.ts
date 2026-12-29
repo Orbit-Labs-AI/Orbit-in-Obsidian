@@ -557,3 +557,62 @@ test("export.markdown: dialog, properties, Leave them out AlertBar, folder/zip/m
   const mobileZip = readZipEntries(vaultWritten.get("Harbour.zip")!);
   assert.ok(mobileZip.has("Harbour.md"));
 });
+
+test("export.markdown: real export keeps the vault name, source-looking prose, kept frontmatter and code examples, and falls back from the vault root", { tags: ["export.markdown"] }, async () => {
+  const roadmap = [
+    "---",
+    "title: Orbit Roadmap",
+    "url: https://orbit.example.org/home/roadmap",
+    "---",
+    "",
+    "# Orbit Roadmap",
+    "",
+    "We use Orbit here. Please wait for the email.",
+    "",
+    "```text",
+    "file:///Users/demo/x",
+    "obsidian://open?vault=Elsewhere",
+    "```",
+    "",
+    "`file:///Users/demo/x` and `/Users/demo/notes`",
+  ].join("\n");
+  const notes = new Map([["Orbit Roadmap.md", roadmap]]);
+  const source: MarkdownSource = {
+    language: "en", vault: "Orbit", breaks: false,
+    shared: () => true,
+    async read(path) { return { text: notes.get(path)!, version: "1" }; },
+    follow: () => null,
+    asset: () => null,
+  };
+  const bundle = await makeBundle(source, realTools)([noteRef("Orbit Roadmap.md")], "Orbit Roadmap", {
+    reader: "github", as: "folder", several: "separate", properties: ["title", "url"],
+  }, watch);
+  assert.equal(bundle.name, "Orbit Roadmap");
+  assert.equal(bundle.texts[0]!.to, "Orbit Roadmap.md");
+  assert.match(bundle.texts[0]!.text, /title: Orbit Roadmap/);
+  assert.match(bundle.texts[0]!.text, /We use Orbit here\. Please wait for the email\./);
+  assert.match(bundle.texts[0]!.text, /file:\/\/\/Users\/demo\/x/);
+  assert.match(bundle.texts[0]!.text, /obsidian:\/\/open\?vault=Elsewhere/);
+  assert.match(bundle.texts[0]!.text, /`file:\/\/\/Users\/demo\/x`/);
+  const fallback = await makeBundle({ ...source, vault: "ForbiddenVault" }, realTools)([noteRef("Orbit Roadmap.md")], "ForbiddenVault", {
+    reader: "plain", as: "archive", several: "separate", properties: [],
+  }, watch);
+  assert.equal(fallback.name, "Notes");
+});
+
+test("export.markdown: a vault named AI keeps ordinary prose and filenames that contain it", { tags: ["export.markdown"] }, async () => {
+  const notes = new Map([["Daily.md", "# Daily\n\nPlease wait for the email about the details."]]);
+  const source: MarkdownSource = {
+    language: "en", vault: "AI", breaks: false,
+    shared: () => true,
+    async read(path) { return { text: notes.get(path)!, version: "1" }; },
+    follow: () => null,
+    asset: () => null,
+  };
+  const bundle = await makeBundle(source, realTools)([noteRef("Daily.md")], "Daily", {
+    reader: "github", as: "folder", several: "separate", properties: [],
+  }, watch);
+  assert.equal(bundle.name, "Daily");
+  assert.equal(bundle.texts[0]!.to, "Daily.md");
+  assert.match(bundle.texts[0]!.text, /Please wait for the email about the details\./);
+});

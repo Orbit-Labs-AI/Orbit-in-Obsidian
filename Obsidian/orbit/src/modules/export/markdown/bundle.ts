@@ -4,6 +4,7 @@ import { folderKey } from "../../../shared/home.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { apply, areSafeChanges, FileText } from "../../../shared/markdown/text.ts";
 import type { Span } from "../../../shared/markdown/tree.ts";
+import { findCloseTag, htmlTagAt, URL_ATTRS, type HtmlLimits } from "../../../shared/outgoing/helpers.ts";
 import { isWhole, listTaken, type Cut, type FileRef, type NoteRef, type Outgo, type Outgoing, type Ways } from "../../../shared/outgoing.ts";
 import type { Diagram, Join, Slugs, Travel } from "../../../shared/travel.ts";
 import { planNames, relativeLink } from "./names.ts";
@@ -70,13 +71,164 @@ function excerpt(text: string, ref: NoteRef): string | null {
   return text.slice(from, to);
 }
 
-function checkText(text: string, vault: string, paths: Iterable<string>) {
-  const unfolded = text.replace(/(?:%[\da-f]{2})+/gi, word => {
-    try { return decodeURIComponent(word); } catch { return word; }
-  }).replaceAll("\\", "/").normalize("NFC").toLowerCase();
-  if (/\b(?:file|obsidian|app|vscode):\/|(?:^|[\s("'=])(?:[a-z]:|\/users|\/home)\//im.test(unfolded)) unsafe();
-  if (vault && unfolded.includes(vault.normalize("NFC").toLowerCase())) unsafe();
-  for (const path of paths) if (path.includes("/") && unfolded.includes(folderKey(path))) unsafe();
+interface CheckContext {
+  readonly vaultKey: string;
+  readonly vaultFolder: boolean;
+  readonly localKeys: readonly string[];
+}
+
+const URL_ATTRS_WITH_SET = new Set<string>([...URL_ATTRS, "srcset"]);
+const BARE_LOCAL_SCHEME = /\b(?:file|obsidian|app|vscode):\//;
+const BARE_LOCAL_PATH = /(?:^|[\s("'=])(?:[a-z]:|\/users|\/home)\//m;
+
+function unfold(raw: string): string {
+  let current = raw;
+  for (let round = 0; round < 4; round++) {
+    const next = current.replace(/(?:%[\da-f]{2})+/gi, word => {
+      try { return decodeURIComponent(word); } catch { return word; }
+    });
+    if (next === current) break;
+    current = next;
+  }
+  return current.replaceAll("\\", "/").normalize("NFC").toLowerCase();
+}
+
+function bareUnsafe(text: string): boolean {
+  const unfolded = unfold(text);
+  return BARE_LOCAL_SCHEME.test(unfolded) || BARE_LOCAL_PATH.test(unfolded);
+}
+
+function destinationUnsafe(raw: string, context: CheckContext): boolean {
+  const dest = unfold(raw);
+  if (!dest) return false;
+  if (/^(?:https?|ftps?):\/\//.test(dest) || /^(?:mailto|tel|doi):/.test(dest)) return false;
+  if (/(?:^|[^a-z0-9+.-])(?:file|obsidian|app|vscode):/.test(dest)) return true;
+  if (/^(?:[a-z]:\/|\/users\/|\/home\/)/.test(dest) || /(?:^|\/)[a-z]:\//.test(dest)) return true;
+  const param = /[?&]vault=([^&#]*)/.exec(dest);
+  if (param && context.vaultKey && folderKey(param[1]!) === context.vaultKey) return true;
+  const folded = folderKey(dest);
+  if (context.vaultKey && !context.vaultFolder && folded.split("/").includes(context.vaultKey)) return true;
+  for (const key of context.localKeys) if (folded.includes(key)) return true;
+  return false;
+}
+
+function contentUnsafe(raw: string, context: CheckContext): boolean {
+  if (bareUnsafe(raw)) return true;
+  const folded = folderKey(unfold(raw));
+  for (const key of context.localKeys) if (folded.includes(key)) return true;
+  return false;
+}
+
+function htmlUnsafe(text: string, from: number, to: number, skip: readonly Span[], context: CheckContext): boolean {
+  const limits: HtmlLimits = { noDoubleQuote: Infinity, noSingleQuote: Infinity, noCloseTag: new Map() };
+  let pos = from;
+  while (pos < to) {
+    const at = text.indexOf("<", pos);
+    if (at < 0 || at >= to) break;
+    if (skip.some(span => at >= span.from && at < span.to)) { pos = at + 1; continue; }
+    const tag = htmlTagAt(text, at, to, limits);
+    if (!tag) { pos = at + 1; continue; }
+    for (const attr of tag.attrs) {
+      if (attr.name === "srcset") {
+        for (const part of attr.value.split(",")) {
+          const url = part.trim().split(/\s+/)[0];
+          if (url && destinationUnsafe(url, context)) return true;
+        }
+      } else if (URL_ATTRS_WITH_SET.has(attr.name) && destinationUnsafe(attr.value, context)) return true;
+    }
+    pos = tag.end;
+  }
+  return false;
+}
+
+function htmlCodeSpans(text: string, from: number, to: number, skip: readonly Span[]): Span[] {
+  const limits: HtmlLimits = { noDoubleQuote: Infinity, noSingleQuote: Infinity, noCloseTag: new Map() };
+  const spans: Span[] = [];
+  let pos = from;
+  while (pos < to) {
+    const at = text.indexOf("<", pos);
+    if (at < 0 || at >= to) break;
+    if (skip.some(span => at >= span.from && at < span.to)) { pos = at + 1; continue; }
+    const tag = htmlTagAt(text, at, to, limits);
+    if (!tag) { pos = at + 1; continue; }
+    if (!tag.close && (tag.name === "code" || tag.name === "pre")) {
+      const closer = findCloseTag(text, tag.name, tag.end, to, limits);
+      const end = closer ? closer.start : to;
+      if (tag.end < end) spans.push({ from: tag.end, to: end });
+      pos = closer ? closer.end : to;
+      continue;
+    }
+    pos = tag.end;
+  }
+  return spans;
+}
+
+function mergedSpans(spans: readonly Span[]): Span[] {
+  const sorted = spans.filter(span => span.to > span.from).sort((a, b) => a.from - b.from || a.to - b.to);
+  const merged: { from: number; to: number }[] = [];
+  for (const span of sorted) {
+    const last = merged.at(-1);
+    if (last && span.from <= last.to) last.to = Math.max(last.to, span.to);
+    else merged.push({ from: span.from, to: span.to });
+  }
+  return merged;
+}
+
+function checkText(text: string, context: CheckContext) {
+  const tree = parse(text);
+  if (tree.properties && contentUnsafe(text.slice(tree.properties.from, tree.properties.to), context)) unsafe();
+  const skip: Span[] = [];
+  for (const block of tree.blocks()) {
+    const loc = tree.locate(block);
+    if (block.kind === "code" || block.kind === "formula" || block.kind === "properties") {
+      skip.push({ from: loc.from, to: loc.to });
+      continue;
+    }
+    if (block.kind === "linkDefinition") {
+      if (destinationUnsafe(block.address, context)) unsafe();
+      continue;
+    }
+    if (block.kind === "html") {
+      if (htmlUnsafe(text, loc.from, loc.to, [], context)) unsafe();
+      skip.push(...htmlCodeSpans(text, loc.from, loc.to, []));
+      continue;
+    }
+    if (block.kind === "paragraph" || block.kind === "cell" || block.kind === "heading" || block.kind === "callout") {
+      const codeSpans: Span[] = [];
+      for (const token of tree.inline(block)) {
+        if (token.kind === "code" || token.kind === "formula") {
+          codeSpans.push(token);
+          skip.push(token);
+        } else if (token.kind === "link" || token.kind === "address") {
+          if (destinationUnsafe(token.address, context)) unsafe();
+        } else if (token.kind === "wikilink") {
+          if (destinationUnsafe(token.target, context)) unsafe();
+        }
+      }
+      if (htmlUnsafe(text, loc.own.from, loc.own.to, codeSpans, context)) unsafe();
+      skip.push(...htmlCodeSpans(text, loc.own.from, loc.own.to, codeSpans));
+    }
+  }
+  let masked = "", at = 0;
+  for (const span of mergedSpans(skip)) {
+    if (span.from > at) masked += text.slice(at, span.from);
+    masked += " ".repeat(span.to - Math.max(at, span.from));
+    at = Math.max(at, span.to);
+  }
+  if (at < text.length) masked += text.slice(at);
+  if (bareUnsafe(masked)) unsafe();
+}
+
+function checkPaths(name: string, tos: readonly string[], context: CheckContext) {
+  for (const value of [name, ...tos]) {
+    if (value.includes("\\") || /^(?:\/|[a-z]:[\\/])/i.test(value)) unsafe();
+    if (value.split("/").some(part => part === ".." || part === ".")) unsafe();
+    if (/(?:^|[^a-z0-9+.-])(?:file|obsidian|app|vscode):/.test(unfold(value))) unsafe();
+  }
+  if (!context.vaultKey) return;
+  if (folderKey(name) === context.vaultKey) unsafe();
+  if (context.vaultFolder) return;
+  for (const to of tos) if (folderKey(to).split("/")[0] === context.vaultKey) unsafe();
 }
 
 function filterPrivate(out: Outgoing, from: string, resolved: ReadonlyMap<string, string | null>): Outgoing {
@@ -268,8 +420,14 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
     check();
     const destinations = new Set([...texts, ...files.values()].map(entry => folderKey(entry.to)));
     const local = [...touched].filter(source => !destinations.has(folderKey(source)));
-    for (const output of texts) checkText(output.text, source.vault, local);
-    checkText([names.name, ...texts.map(t => t.to), ...[...files.values()].map(f => f.to)].join("\n"), source.vault, []);
+    const vaultKey = folderKey(source.vault);
+    const context: CheckContext = {
+      vaultKey,
+      vaultFolder: vaultKey !== "" && roots.some(path => folderKey(path).startsWith(vaultKey + "/")),
+      localKeys: local.filter(path => path.includes("/")).map(folderKey),
+    };
+    for (const output of texts) checkText(output.text, context);
+    checkPaths(names.name, [...texts.map(t => t.to), ...[...files.values()].map(f => f.to)], context);
     return { name: names.name, texts, files: [...files.values()], notes: [...included], addresses: [...addresses], missing: [...missing], stays: listTaken({ cuts }), check };
   };
 }
