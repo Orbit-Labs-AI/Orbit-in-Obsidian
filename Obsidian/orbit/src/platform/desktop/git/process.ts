@@ -38,6 +38,11 @@ function describe(error: unknown): string {
   return "";
 }
 
+function plainWords(message: string) {
+  return safeWords(message).split(" ").map(word => word.replace(/^[,.;:=()+-]+|[,.;:=()+-]+$/g, ""))
+    .filter(word => /^[a-z]{1,24}$/.test(word)).slice(0, 8).join(" ");
+}
+
 export function failure(message: string, args: string[] = [], code?: number | null) {
   const command = args.find(arg => /^(?:fetch|push|rev-parse|log|cat-file|ls-tree|update-ref|check-ignore|worktree|fast-import|init|diff|for-each-ref|merge-base)$/.test(arg));
   const kind =
@@ -57,7 +62,9 @@ export function failure(message: string, args: string[] = [], code?: number | nu
     : /no such ref: HEAD|corrupt|bad (?:object|tree|config|revision|ref)|invalid object|unable to read (?:tree|object|[a-f0-9]{40,64})|inflate:|unable to unpack|broken ref|missing (?:blob|tree|commit)|not a valid object/i.test(message) ? "damaged"
     : "failed";
   const detail = code === undefined ? "" : (command ?? "git") + ", exit " + (code ?? "signal");
-  return new GitError(kind, detail ? " (" + detail + ")" : "");
+  const words = kind === "failed" ? plainWords(message) : "";
+  const text = [detail, words].filter(Boolean).join(": ");
+  return new GitError(kind, text ? " (" + text + ")" : "");
 }
 
 export const gitNull = (platform: NodeJS.Platform = process.platform) => platform === "win32" ? "NUL" : "/dev/null";
@@ -66,6 +73,7 @@ export function gitPrefix(platform: NodeJS.Platform = process.platform) {
   const safeConfig = [
     "core.hooksPath=" + gitNull(platform), "core.fsmonitor=false", "core.precomposeUnicode=false", "credential.interactive=false",
     "gc.auto=0", "maintenance.auto=false", "core.filesRefLockTimeout=1000", "core.packedRefsTimeout=1000",
+    ...(platform === "win32" ? ["core.longpaths=true"] : []),
   ];
   return ["--no-pager", "--no-replace-objects", "--no-optional-locks", ...safeConfig.flatMap(value => ["-c", value])];
 }
@@ -141,9 +149,9 @@ export class GitProcess {
     views.add(view);
     this.#view = { GIT_DIR: gitDir, GIT_COMMON_DIR: view, GIT_WORK_TREE: this.root };
     try {
-      const config = "[core]\nrepositoryformatversion=1\n[extensions]\nobjectformat=" + format + "\nrefstorage=" + storage + "\n";
-      await writeFile(join(view, "config"), config);
       const windows = process.platform === "win32";
+      const config = "[core]\nrepositoryformatversion=1\n" + (windows ? "longpaths=true\n" : "") + "[extensions]\nobjectformat=" + format + "\nrefstorage=" + storage + "\n";
+      await writeFile(join(view, "config"), config);
       for (const name of ["objects", "refs", "reftable", "logs", "info", "worktrees"]) {
         await symlink(join(common, name), join(view, name), windows ? "junction" : "dir");
       }
