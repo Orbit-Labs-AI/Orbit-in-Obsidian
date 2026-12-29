@@ -5,7 +5,7 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
 const [scenario = "ground", shots] = process.argv.slice(2);
-assert.ok(["ground", "menus"].includes(scenario), scenario);
+assert.ok(["ground", "menus", "looks"].includes(scenario), scenario);
 const seedFiles: Record<string, string> = {
   "Notes/plan.md": "# Q4 Plan\n",
   "Notes/2026-12-28-brief.md": "# Brief\n",
@@ -15,11 +15,46 @@ const seedFiles: Record<string, string> = {
 };
 const session = await openOrbitApp({ name: "split-" + scenario, deadlineMs: 90_000, seedFiles });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, scenario + "-"));
-const ready = () => hand.until("Orbit kernel", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
+const ready = async () => {
+  await hand.until("Orbit kernel", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
+  console.log("Obsidian", await hand.run(() => (window as any).require("electron").ipcRenderer.sendSync("version")));
+};
+const settle = () => hand.run(async () => {
+  await new Promise(requestAnimationFrame);
+  await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished));
+});
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 
-if (scenario === "ground") {
+if (scenario === "looks") {
+  for (const language of ["en", "zh"]) step("history in " + language + " fits light and dark from 360 to 1100 pixels", async () => {
+    await hand.run(lang => localStorage.setItem("language", lang), language);
+    await session.relaunch();
+    await ready();
+    await hand.run(async () => {
+      const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("split.create-snapshot"), { name: "Reading" });
+      app.commands.executeCommandById("orbit:split.open-history");
+    });
+    await hand.until("localized history dialog", zh => [...document.querySelectorAll<HTMLElement>(".orbit-dialog")]
+      .some(el => el.innerText.includes(zh ? "恢复快照" : "Restoring replaces")), language === "zh");
+    for (const dark of [false, true]) {
+      await hand.run(dark => (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"), dark);
+      for (const width of [1100, 760, 360]) {
+        await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 820, deviceScaleFactor: 1, mobile: width === 360 });
+        await settle();
+        const overflow = await hand.run(() => {
+          const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
+          const rect = dialog.getBoundingClientRect();
+          const body = dialog.querySelector<HTMLElement>(".orbit-dialog-body")!;
+          return Math.max(body.scrollWidth - body.clientWidth, rect.right - innerWidth, -rect.left);
+        });
+        assert.ok(overflow <= 2, "horizontal overflow: " + overflow);
+        await hand.picture(language + "-" + (dark ? "dark" : "light") + "-" + width);
+      }
+    }
+  });
+} else if (scenario === "ground") {
   step("Obsidian reads the dot file at startup and follows outside edits without writing it", async () => {
     const file = join(session.vault, ".split-explorer");
     const expect = (path: string, section: string, kind: string | null) =>
@@ -92,6 +127,33 @@ if (scenario === "ground") {
     });
   });
 } else {
+  step("the native folder menu marks, clears and restores inheritance", async () => {
+    const folder = "Notes";
+    const openMenu = async () => {
+      const at = await hand.run(folder => {
+        const row = document.querySelector<HTMLElement>(`.nav-folder-title[data-path="${folder}"]`)!;
+        const box = row.getBoundingClientRect();
+        return { x: box.left + 50, y: box.top + box.height / 2 };
+      }, folder);
+      await hand.click(at.x, at.y, "right");
+      await hand.until("Obsidian folder menu", () => document.querySelector(".menu .menu-item"));
+    };
+    const expect = (kind: string | null) => hand.until("folder mark " + kind, async kind => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      return (await orbit.me.call(orbit.named("split.inspect-path"), { path: "Notes/plan.md" })).out.kind === kind;
+    }, kind);
+    await openMenu();
+    await hand.press("mark folder", "Mark as Agent log");
+    await expect("record");
+    await openMenu();
+    assert.ok(!await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].some(e => e.innerText === "Mark as Agent log")));
+    await hand.picture("clear");
+    await hand.press("clear folder mark", "Clear mark and make ordinary");
+    await expect(null);
+    await openMenu();
+    await hand.press("inherit", "Use inherited kind");
+    await expect(null);
+  });
   step("file/folder/files-multi menus offer dev.23 entries and hide Agent items when Agent pane is hidden", async () => {
     const menuCheck = async () => hand.run(async () => {
       const app = (window as any).app;
@@ -143,7 +205,6 @@ if (scenario === "ground") {
     assert.ok(visibleMenus.folder.some(t => t.includes("New note") || t.includes("新建笔记")), "folder menu missing New note");
     assert.ok(!visibleMenus.multi.some(t => t.includes("New note") || t.includes("新建笔记")), "files-multi must omit single-folder New note");
 
-    // Hide Agent pane on device -> Agent-only menu entries vanish from file, folder, and files-multi
     await hand.run(async () => {
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("split.update-pane"), { action: "hide", pane: "agent", scope: "device" });
@@ -166,6 +227,7 @@ if (scenario === "ground") {
       const text = document.body.innerText;
       return text.includes("Current counts:") || text.includes("当前统计：");
     });
+    await settle();
     await hand.picture("settings");
   });
 }
