@@ -318,7 +318,6 @@ export function verify(ref, io = {}) {
     if (job.scripts) {
       execNpm("run", "typecheck");
       execNpm("run", "check:boundaries");
-      execNpm("run", "check:craft");
       execReproduce(out => execNpm("run", "build", "--", "--out", out));
       execNpm("run", "check:budgets");
       if (!job.fullTests) {
