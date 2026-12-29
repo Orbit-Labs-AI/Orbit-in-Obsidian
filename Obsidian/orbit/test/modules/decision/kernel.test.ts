@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { archiveDecision, conclude, createDecision, decisions, deleteDecision, getDecision, listDecisions, reopenDecision, restoreDecision, updateDecision, type DecisionKey } from "../../../src/contracts/decision.ts";
+import { items, type ItemCode, type ItemNow } from "../../../src/contracts/detail.ts";
 import { createTask, getTask, tasks, TieSources } from "../../../src/contracts/task.ts";
 import { resolveConflict, undo, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -31,7 +32,7 @@ async function desk() {
   return { a, world, task, decision, meet, open };
 }
 
-test("a task and its board card wait, become ready, wait again and follow a replacement through trash and archive", async () => {
+test("a task and its board card wait, become ready, wait again and follow a replacement through trash and archive", { tags: ["decision.waits","decision.archive","decision.delete"] }, async () => {
   const { a: { me, orbit, get, call, decide }, task, decision, world } = await desk();
   const ties = new TieSources(me);
   await world.run();
@@ -67,7 +68,7 @@ test("a task and its board card wait, become ready, wait again and follow a repl
   }
 });
 
-test("a person answers only the wording shown; corrections keep the answer and the reason can be found after restart", async () => {
+test("a person answers only the wording shown; corrections keep the answer and the reason can be found after restart", { tags: ["decision.edit","decision.query","decision.outcome"] }, async () => {
   const { a, open, world, decision } = await desk(), { wording } = await a.get(decision);
   await a.call(updateDecision, { decision, set: { question: "Which press?" }, closes: "2027-02-10" });
   await assert.rejects(a.call(conclude, { decision, wording, words: "North" }), only("reworded"));
@@ -87,7 +88,7 @@ test("a person answers only the wording shown; corrections keep the answer and t
   await assert.rejects(world.finish(b.orbit.as({ person: b.me.me, agent: { id: "alphaino" } }, "agent").call(undo, { act: act! })), only("person-only|forbidden"));
 });
 
-test("concurrent options and points survive, and two decisions still offer both answers", async () => {
+test("concurrent options and points survive, and two decisions still offer both answers", { tags: ["decision.record","decision.outcome"] }, async () => {
   const { a, open, world, decision, meet } = await desk(), b = await open();
   await meet(b);
   const option = (await a.get(decision)).options[0]!.id;
@@ -110,4 +111,55 @@ test("concurrent options and points survive, and two decisions still offer both 
   await assert.rejects(world.finish(a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent").call(resolveConflict, input, { expect: row.$.revision })), only("person-only"));
   await a.call(resolveConflict, input, { expect: row.$.revision });
   assert.deepEqual(a.me.get(decisions, decision)!.outcome, other.value);
+});
+
+test("the dialog refreshes the consequences of Delete and restores the same question and reason from the trash", { tags: ["decision.delete"] }, async () => {
+  const { a: { me, call, decide }, world, decision } = await desk();
+  let code: ItemCode | undefined;
+  me.items(items, all => { code = all.find(one => one.id === "decision.item")?.code; });
+  await world.run();
+  const shown: ItemNow[] = [];
+  const stop = code!.watch(decision, me, now => shown.push(now));
+  const step = (id: string) => {
+    const now = shown.at(-1)!;
+    assert.ok("steps" in now, now.fate);
+    return now.steps.find(one => one.id === id)!;
+  };
+  const take = async (id: string) => {
+    const { by, input, expect } = step(id).act({ words: "", along: [] });
+    await call(by, input, { expect });
+    await world.run();
+  };
+  await world.run();
+  assert.equal(step("delete").says?.[1]?.with?.["title"], "Send files");
+  await call(createTask, { title: "Bind the book", prerequisites: [decision] });
+  await world.run();
+  assert.equal(step("delete").says?.length, 3);
+  await decide(decision, 1, "Less waste");
+  await world.run();
+  assert.equal(step("delete").says?.length, 1);
+  await take("delete");
+  assert.equal(shown.at(-1)?.fate, "deleted");
+  await take("restore");
+  const restored = shown.at(-1)!;
+  assert.ok(restored.fate === "here");
+  assert.equal(restored.texts["reason"]?.text, "Less waste");
+  stop();
+});
+
+test("an agent prepares points, a deadline is local, and the list finds a due decision and pages by priority", { tags: ["decision.create","decision.browse","decision.query"] }, async () => {
+  const { a, world, decision, task } = await desk();
+  const agent = a.orbit.as({ person: a.me.me, agent: { id: "alphaino" } }, "agent");
+  const { decisions: [key] } = (await world.finish(agent.call(createDecision, { question: "Binding?", options: [{ words: "Glue", against: ["Not flat"] }], closes: "2028-02-29", priority: "high" }))).out;
+  const binding = await a.get(key!);
+  assert.equal(binding.options[0]?.against[0]?.words, "Not flat");
+  assert.equal(new Date(binding.closes!).getHours(), 23);
+  await a.call(updateDecision, { decision, closes: "2028-02-29", set: { again: "2020-02-01" } });
+  const { decisions: rows, more } = (await a.call(listDecisions, { limit: 1 })).out;
+  assert.equal(rows[0]?.key, key);
+  assert.ok(more);
+  assert.equal((await a.call(listDecisions, { after: more })).out.decisions[0]?.key, decision);
+  await a.decide(decision, 0, "Ready");
+  assert.deepEqual((await a.call(listDecisions, { due: true, about: task })).out.decisions.map(row => row.key), [decision]);
+  await assert.rejects(a.call(updateDecision, { decision, closes: "2027-02-29" }), only("invalid"));
 });

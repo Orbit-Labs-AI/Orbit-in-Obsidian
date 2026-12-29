@@ -362,7 +362,7 @@ export class PageView extends View {
   }
   part(part: Part): Child {
     const { page, screen } = this, { name, data, code } = part, title = pair(data.name);
-    if (data.as === "text") return this.written(name, "long");
+    if (data.as === "text") return page.data.fields[name]?.shown === "set" && !page.text(name)?.text ? undefined : this.written(name, "long");
     if (data.as === "own") {
       const draw = code?.draw;
       if (!draw) return h(AlertBar, { key: name, text: words.failed });
@@ -447,7 +447,7 @@ export class BlankView extends View {
       waits && h(AlertBar, { key: "waits", text: fill(words.unfinished, { title: waits.title ? asWritten(waits.title) : words.untitled }), exits: [{ label: words.goOn, onPress: () => screen.desk.resume(waits.key) }, { label: words.discard, onPress: () => screen.desk.forget(waits.key) }] }),
       this.sentence(said.words, stateWord),
       this.facts([...path.filter(name => hasValue(values[name])), ...facts]),
-      ...Object.entries(parts).filter(([, part]) => part.as === "text").map(([name, part]) => this.typing(name, "long", part.empty)),
+      ...Object.entries(parts).filter(([name, part]) => part.as === "text" && blank.may(name)).map(([name, part]) => this.typing(name, "long", part.empty)),
       trouble && h(AlertBar, { key: "trouble", tone: "crit", text: pair(trouble) }),
       h(ActionRow, { key: `${kind}:foot`, label: words.doable },
         h(Button, { key: "create", tone: "main", label: words.create, ...(blank.missing && { blocked: pair(creates!.missing) }), onPress: (from: From) => this.create(from.event) }),

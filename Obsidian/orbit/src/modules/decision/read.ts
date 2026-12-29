@@ -27,14 +27,15 @@ export const source: TieSource = {
     const first = key as DecisionKey, row = look.get(decisions, first);
     if (!row) return look.fate(decisions, first) === "deleted" ? { title: "", state: "canceled" } : undefined;
     if (row.archived) return { title: row.question, state: "canceled" };
+    if (standing(row)) return { title: row.question, state: "finished" };
     const next = links(look.all(decisions)), seen = new Set([row]);
     for (const one of seen) {
       if (one.archived || standing(one)) continue;
       const after = next.get(one.key);
-      if (!after?.length || after.some(other => seen.has(other))) return { title: one.question, state: "open" };
+      if (!after?.length) return { title: one.question, state: "open" };
       for (const other of after) seen.add(other);
     }
-    return { title: row.question, state: "finished" };
+    return { title: row.question, state: [...seen].some(one => one.archived || standing(one)) ? "finished" : "open" };
   },
 };
 
@@ -85,7 +86,7 @@ export function reads(context: Context): Pick<Implementation<typeof decisionModu
         const outcome = answer(row);
         if (states && !states.includes(state) || onlyDue && !soon || query && ![question, ...row.options.map(o => o.words), ...outcome, background?.get(key), reason?.get(key)].some(s => s && fold(s).includes(query))) return [];
         const group = state === "open" ? 0 : soon ? 1 : state === "decided" ? 2 : 3;
-        const at = group === 0 ? Date.parse(closes ?? "") || Infinity : group === 1 ? Date.parse(again!) : -Date.parse((eye.wrote(decisions, key, "outcome") ?? row.$.last).at);
+        const at = group === 0 ? (closes ? Date.parse(closes) : Infinity) : group === 1 ? Date.parse(again!) : -Date.parse((eye.wrote(decisions, key, "outcome") ?? row.$.last).at);
         return [{ group, at, row: { key, revision: row.$.revision, state, question, outcome, priority, closes, again, archived, due: soon, waiting: counts.get(key) ?? 0 } }];
       }).sort((a, b) => a.group - b.group || a.at - b.at || rank[a.row.priority] - rank[b.row.priority] || a.row.key.localeCompare(b.row.key));
       const start = after ? found.findIndex(one => one.row.key === after) + 1 : 0;

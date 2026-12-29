@@ -9,7 +9,7 @@ The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](s
 
 ## Decisions in a solo workspace
 
-Use **New decision** to record the question, then **Open decisions** to find it. Open its row, add options and the points for and against each, choose one or **Something else**, and confirm with **Decide**. Choosing alone saves no answer. **Decide again** keeps the reason and puts dependent tasks back on hold. A new decision can replace an earlier one. Open the archive or trash in the same list to restore an item.
+Use **New decision** to record the question. The dialog stays open. Add options and the points for and against each, choose one or **Something else**, and confirm with **Decide**. Choosing alone saves no answer. **Decide again** keeps the reason and puts dependent tasks back on hold. A new decision can replace an earlier one. Use **Open decisions** to search the list or restore an item from its archive or trash.
 
 Agents can prepare a question with `decision.create` and `decision.update` and read it with `decision.get` and `decision.list`. Only a person's press can call `decision.conclude` with the wording returned by [the decision contract](src/contracts/decision.ts). A task names the decision in its prerequisites. The [task contract](src/contracts/task.ts) supplies the same answer to the task and the board through `task.ties`.
 

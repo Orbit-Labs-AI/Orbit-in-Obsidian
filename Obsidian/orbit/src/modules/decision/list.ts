@@ -1,6 +1,7 @@
 import { createDecision, decisionStates, listDecisions } from "../../contracts/decision.ts";
 import { amongOf, openItem, openNew, sends } from "../../contracts/detail.ts";
 import { Refusal, type Draw, type Name, type Of } from "../../kernel/index.ts";
+import { localDay } from "../../shared/day.ts";
 import { AlertBar, asWritten, Button, EmptyState, formatDay, h, list, mount, Page, Segmented, state, TextField, type From, type Words } from "../../ui/index.ts";
 
 export const pair = ({ zh, en }: Name): Words => [zh, en];
@@ -38,7 +39,7 @@ export const listView: Draw = (screen, stay) => {
         group: row => row.due ? "due" : row.state, groups,
         more: row => row.outcome.length ? asWritten(row.outcome.join(language.value === "zh" ? "、" : ", ")) : null,
         facts: [{ id: "when", name: ["日期", "Date"], width: 120, draw: row => {
-          const day = row.state === "open" ? row.closes?.slice(0, 10) : row.again;
+          const day = row.state === "open" ? row.closes && localDay(row.closes) : row.again;
           return day ? asWritten(formatDay(day, language.value)) : null;
         } }],
         empty: h(EmptyState, { reason: search.value ? ["没有匹配的决策", "No matching decisions"] : tab.value === "current" ? ["写下问题和选项，以后还能查到当初为什么这样决定。", "Keep a question and its options so you can look up why you chose one."] : ["这里还没有决策", "No decisions here"] }),

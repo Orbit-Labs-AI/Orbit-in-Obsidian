@@ -60,6 +60,7 @@ export interface ItemData {
     readonly by: AnyOperation;
     readonly name: Name;
     readonly needs: readonly string[];
+    readonly stays?: true;
     readonly missing: Name;
     readonly states?: { readonly field: string; readonly options: Readonly<Record<string, Name>>; readonly normal: string };
     readonly act: (values: never) => Act;

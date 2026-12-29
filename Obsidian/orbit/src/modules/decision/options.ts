@@ -24,6 +24,7 @@ export const options = (context: Context): Draw => (screen, stay) => {
     let shown = "";
     life.effect(() => {
       const row = current.value, wording = row && wordingOf(row);
+      if (!shown && row && !row.options.length) life.frame(() => screen.el.querySelector<HTMLElement>("[data-first]")?.focus());
       if (wording !== shown || row && standing(row)) { choose.value = ""; shown = wording ?? ""; }
       for (const one of [...row?.options ?? [], ...row?.points ?? []]) {
         const value = entries.get(one.id);
@@ -51,7 +52,7 @@ export const options = (context: Context): Draw => (screen, stay) => {
       const input = (id: string, label: Words, change: (words: string) => Changes, drop?: Changes) => {
         if (!entries.has(id)) entries.set(id, state(""));
         return h(PlainField, {
-          key: id, label, kind: "words", value: entries.get(id)!, keep: keep(id), clears: !drop,
+          key: id, label, first: id === "new", kind: "words", value: entries.get(id)!, keep: keep(id), clears: !drop,
           validate: (words: string) => !words.trim() && drop ? ["请写下内容", "Enter some text"] : undefined,
           onCommit: async (words: string) => { if (words.trim()) await update(change(words)); },
         });
@@ -65,7 +66,7 @@ export const options = (context: Context): Draw => (screen, stay) => {
         const words = row.points.filter(p => p.option === id && p.side === side).map(p => p.words);
         return words.length ? [stay.say(sides[side]) + ": " + words.join(stay.say({ zh: "；", en: "; " }))] : [];
       });
-      const option = (id: string, side: Point["side"]) => [
+      const pointFields = (id: string, side: Point["side"]) => [
         ...row.points.filter(p => p.option === id && p.side === side).map(p => change(p.id, pair(sides[side]), true)),
         input(id + side, side === "for" ? ["添加优点", "Add a point for"] : ["添加缺点", "Add a point against"], words => ({ points: { add: [{ option: id, side, words }] } })),
       ];
@@ -83,9 +84,9 @@ export const options = (context: Context): Draw => (screen, stay) => {
           h(ActionRow, { label: pair(decisionFields.options) },
             h(Button, { label: add, icon: "plus", onPress: () => { adding.value = !adding.value; } }),
             !!row.options.length && h(Button, { label: edit, icon: "pencil", onPress: () => { editing.value = !editing.value; } })),
-          (adding.value || !row.options.length) && input("new", ["新选项，按回车添加", "New option, Enter to add"], words => ({ options: { add: [{ words }] } })),
+          !deciding && (adding.value || !row.options.length) && input("new", ["新选项，按回车添加", "New option, Enter to add"], words => ({ options: { add: [{ words }] } })),
           editing.value && row.options.map(one => [
-            change(one.id, pair(decisionFields.options)), option(one.id, "for"), option(one.id, "against"),
+            change(one.id, pair(decisionFields.options)), pointFields(one.id, "for"), pointFields(one.id, "against"),
           ]),
         ],
         deciding && choice === other && h(PlainField, { kind: "words", value: ownWords, label: own, keep: keep("own") }),

@@ -252,6 +252,27 @@ test("where the device can keep nothing more, the person is told as he leaves, u
   ok(await world.finish(desk.create(blank(), undefined)));
 });
 
+test("a kind that stays after Create replaces the blank in the same dialog; the message can undo creation", { tags: ["detail.new"] }, async () => {
+  const sample = { ...taskItem, creates: { ...taskItem.creates!, stays: true as const } };
+  const withSample = modules.map(module => module.of.id !== "task" ? module : {
+    ...module, of: { ...module.of, gives: module.of.gives!.map(gift => gift.id === "task.item" ? { ...gift, data: sample } : gift) },
+  });
+  const { world, desk, blank, shown, me, told, calls } = await begin(new Device(new World(31), withSample, "ada"));
+  await world.finish(desk.openNew(createTask.id, { title: "Print" }));
+  const key = await world.finish(desk.create(blank(), "click")) as TaskKey;
+  strictEqual(shown.at(-1)?.how, "instead");
+  strictEqual(desk.top?.key, key);
+  strictEqual(desk.top?.title, "Print");
+  ok(![...me.all(blanks)].length);
+  const note = told.at(-1)!;
+  await world.finish(desk.closed(desk.top!));
+  strictEqual(me.get(tasks, key)?.title, "Print");
+  ok(note.undo);
+  await world.finish(note.undo("click"));
+  ok(calls.some(([id, pressed]) => id === "ops.undo" && pressed));
+  ok(!me.get(tasks, key));
+});
+
 test("a new task without a title is not sent and says so; one that is refused keeps everything, and what is empty is left out", async () => {
   const { world, desk, blank, me, errors } = await alone();
   await world.finish(desk.openNew("task.create", {}));

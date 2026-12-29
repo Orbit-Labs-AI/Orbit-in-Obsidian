@@ -1,8 +1,8 @@
-import { blanks, items, openItem, openNew, parts, showing, type BlankKey, type ItemCode, type ItemData, type PartCode, type PartData, type Values } from "../../contracts/detail.ts";
+import { blanks, items, openItem, openNew, parts, sends, showing, type BlankKey, type ItemCode, type ItemData, type PartCode, type PartData, type Values } from "../../contracts/detail.ts";
 import { Refusal, type Item, type Key, type Name } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
-import { onlyHere, Page, type Home, type Note, type Part, type Ports } from "./page.ts";
+import { onlyHere, Page, undoWrite, type Home, type Note, type Part, type Ports } from "./page.ts";
 import { along, fitting, sameDraft } from "./rules.ts";
 
 export type Shown = Page | Blank;
@@ -128,8 +128,16 @@ export class Desk {
   async create(blank: Blank, event: unknown): Promise<Key | null> {
     const item = await blank.create(event);
     if (!item) return null;
-    this.ports.tell({ key: `${item}:done`, title: blank.title, says: made, item });
+    const kind = blank.data.creates?.stays && this.#kinds.find(one => one.data === blank.data);
+    const id = blank.madeBy, send = sends(this.ports.stay, event => this.ports.pressed(event));
+    this.ports.tell({ key: `${item}:done`, title: blank.title, says: made, item,
+      ...kind && id && { undo: (event: unknown) => undoWrite(send, id, event, this.ports, item, blank.title) },
+    });
     this.#made.add(blank);
+    if (kind && this.top === blank) {
+      blank.busy.value = true;
+      if (await this.#show(kind, item, "instead", null, ++this.#turn)) return item;
+    }
     if (this.#ground.peek().length === 1 && this.top === blank) this.ports.say({ item, open: false });
     this.#clear();
     return item;

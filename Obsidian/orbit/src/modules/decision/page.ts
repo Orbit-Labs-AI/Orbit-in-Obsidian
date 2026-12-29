@@ -4,6 +4,7 @@ import {
 } from "../../contracts/decision.ts";
 import { act, type ItemCode, type ItemNow, type Line, type PartCode, type Row, type Seen, type Step } from "../../contracts/detail.ts";
 import { tasks, updateTask, type Task } from "../../contracts/task.ts";
+import { screens } from "../../ui/index.ts";
 import type { Context, Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { closed } from "../../shared/tasks.ts";
@@ -77,7 +78,14 @@ export function page(context: Context): ItemCode {
         const now: ItemNow = { ...base, fate: "here", lines, steps: actions, open, mayNot: archived ? [...Object.keys(decisionFields), "waiting"] : [] };
         show(now);
       };
-      const stop = follow(stay, () => { void tell().catch(() => { if (!stay.signal.aborted) show({ fate: "on-its-way" }); }); });
+      const stop = follow(stay, () => {
+        void tell().catch(error => {
+          if (stay.signal.aborted) return;
+          show({ fate: "unknown" });
+          const ui = context.use(screens);
+          ui.host.report(error, ui.here);
+        });
+      });
       return () => { generation++; stop(); };
     },
     parts: {
