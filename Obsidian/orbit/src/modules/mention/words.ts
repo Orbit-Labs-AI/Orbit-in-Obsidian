@@ -10,6 +10,8 @@ export const words = {
   going: ["发送后会请求谁", "Who is asked when you send"],
   runs: ["{model}，{account}", "{model}, {account}"],
   runsOf: ["{agent}：{model}，{account}", "{agent}: {model}, {account}"],
+  remoteMine: ["{agent} 在你的 {device} 上用你的模型账号读取共享讨论和相关内容，并在这里回答。", "{agent} on your {device} uses your model account to read the shared discussion and related material and reply here."],
+  remote: ["{agent} 在 {device} 上用 {payer} 的模型账号读取共享讨论和相关内容，并在这里回答。", "{agent} on {device} uses {payer}’s model account to read the shared discussion and related material and reply here."],
   looking: ["正在查看账号", "looking up the account"],
   why: ["{why}", "{why}"],
   noAccount: ["还没有连接模型账号，所以 AlphainO 还不能回答。", "No model account is connected yet, so AlphainO can’t answer."],

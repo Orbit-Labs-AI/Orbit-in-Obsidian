@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checkFile, checkMessage, checkTitle, checkTracked } from "./repo-check.mjs";
-import { apply, rulesets } from "./rulesets.mjs";
+import { apply, rulesets, validateRulesets } from "./rulesets.mjs";
 
 const checker = fileURLToPath(new URL("repo-check.mjs", import.meta.url));
 const credential = "ghp_" + "A".repeat(36);
@@ -325,6 +325,34 @@ test("a range judges whitespace and conflict markers by what is left at its head
     git("add", "note");
     commit("fix(core): repair the note");
     assert.equal(warnings("HEAD~2", "HEAD"), "");
+  }
+});
+
+test("offline ruleset validation rejects missing fields, incomplete branch coverage and a weakened Verify check", () => {
+  const reversed = [...rulesets].reverse();
+  assert.deepEqual(validateRulesets(structuredClone(reversed)), reversed);
+  for (const bad of [null, [], [null], [rulesets[0]], [...rulesets, rulesets[0]]]) {
+    assert.throws(() => validateRulesets(bad), /ruleset|review|Verify/i);
+  }
+  for (const mutate of [
+    review => { delete review.name; },
+    review => { review.target = "tag"; },
+    review => { review.enforcement = "disabled"; },
+    review => { review.bypass_actors.push({ actor_type: "Team" }); },
+    review => { review.conditions.ref_name.include.pop(); },
+    review => { review.conditions.ref_name.include.push("refs/heads/wrong"); },
+    review => { review.conditions.ref_name.exclude.push("refs/heads/next"); },
+    review => { review.rules = []; },
+    review => { review.rules.find(rule => rule.type === "pull_request").parameters.required_approving_review_count = 0; },
+    (_, next) => { next.conditions.ref_name.include = ["refs/heads/main"]; },
+    (_, next) => { next.rules[0].parameters.required_status_checks[0].context = "Verify (no-op)"; },
+    (_, next) => { next.rules[0].parameters.required_status_checks[0].integration_id = 1; },
+    (_, next) => { next.rules[0].parameters.strict_required_status_checks_policy = false; }
+  ]) {
+    const copy = structuredClone(rulesets);
+    const review = copy.find(row => row.rules.some(rule => rule.type === "pull_request"));
+    mutate(review, copy.find(row => row !== review));
+    assert.throws(() => validateRulesets(copy), /ruleset|review|Verify/i, String(mutate));
   }
 });
 
