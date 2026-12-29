@@ -10,7 +10,7 @@ import { isRenameTurn, pageChanged, type PageChange, type Pages, type Pane } fro
 import { PagesEngine, type LooseWords, type ManagedPane } from "./engine.ts";
 import { bytesEqual, encodeUtf8, isTruncatedBytes, isTruncatedText, sameStamp, type FileStamp, type RecoveryReport, type WriteJournal } from "./journal.ts";
 import type { JoinFn } from "./join.ts";
-import { bare, cursorBehindSplit, minimalChanges, plain } from "./text.ts";
+import { bare, cursorBehindSplit, minimalChanges, plain, type TextChange } from "./text.ts";
 
 export interface PageInternalsReport {
   readonly available: readonly string[];
@@ -148,8 +148,8 @@ function bringAround(card: Card, was: string, whole: string): boolean {
   return true;
 }
 
-function changeEditor(cm: Editor, nextText: string, options: { readonly addToHistory: boolean; readonly userEvent: string }): void {
-  const changes = minimalChanges(cm.state.doc.toString(), nextText);
+function changeEditor(cm: Editor, nextText: string, options: { readonly addToHistory: boolean; readonly userEvent: string; readonly changes?: readonly TextChange[] }): void {
+  const changes = options.changes ?? minimalChanges(cm.state.doc.toString(), nextText);
   if (!changes.length) return;
   const { addToHistory } = cm.Transaction ?? Transaction;
   cm.dispatch({

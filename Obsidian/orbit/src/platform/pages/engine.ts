@@ -9,7 +9,7 @@ import { bytesEqual, decodeBytes, decodeUtf8, encodeBytes, encodeUtf8, isTruncat
 import { joinPages, type Clash, type JoinFn } from "./join.ts";
 import { PageRestEmitter } from "./rest.ts";
 import { originalBytes } from "../../shared/markdown/text.ts";
-import { bare, patchRaw, plain, styleOf, takeBack } from "./text.ts";
+import { bare, editorChanges, patchRaw, plain, styleOf, takeBack, type TextChange, type TextSpan } from "./text.ts";
 import { Written, type Edited } from "./withdraw.ts";
 
 export interface ManagedPane {
@@ -19,7 +19,7 @@ export interface ManagedPane {
   base?(): string | undefined;
   holds(path: string): boolean;
   isComposing(): boolean;
-  apply(nextText: string, options: { readonly addToHistory: boolean; readonly userEvent: string }): boolean;
+  apply(nextText: string, options: { readonly addToHistory: boolean; readonly userEvent: string; readonly changes?: readonly TextChange[] }): boolean;
   /** As if it had never been written. false: not everything was seen, and nothing has changed. */
   withdraw(written: Written): boolean;
   markSaved?(raw: string, plainText: string): void;
@@ -155,6 +155,8 @@ export class PagesEngine {
   readonly #paneKnown = new WeakMap<Pane, string>();
   readonly #paneHistory = new WeakMap<Pane, string[]>();
   readonly #paneTick = new WeakMap<Pane, number>();
+  readonly #typed = new WeakMap<Pane, TextSpan[]>();
+  readonly #paneChange = new WeakMap<Pane, Edited>();
   #tick = 0;
   readonly #composePollMs: number;
   readonly service: Pages;
@@ -235,6 +237,12 @@ export class PagesEngine {
   onPaneChanged(path: string, pane: Pane, edited: Edited): void {
     const page = this.#known(path);
     page?.written?.get(pane)?.add(edited, page.turning);
+    this.#paneChange.set(pane, edited);
+    const mapped = (this.#typed.get(pane) ?? []).flatMap(span => {
+      const from = edited.changes.mapPos(span.from, -1), to = edited.changes.mapPos(span.to, -1);
+      return to > from ? [{ from, to }] : [];
+    });
+    if (mapped.length) this.#typed.set(pane, mapped); else this.#typed.delete(pane);
   }
 
   onPaneEdited(path: string, pane: Pane, text: string, typed: boolean, isComposing: boolean, before?: () => string): void {
@@ -243,6 +251,7 @@ export class PagesEngine {
     const page = this.#page(clean);
     const isTyped = typed && page.composed?.typed !== false;
     const was = this.#paneKnown.get(pane) ?? before?.();
+    if (typed) this.#rememberTyped(pane);
     if (was !== undefined && !page.composed) {
       this.#pushHistory(pane, was);
       const told = this.#rest.latest(clean);
@@ -974,7 +983,9 @@ export class PagesEngine {
       for (const item of panes) {
         const was = item.text();
         if (was !== target) {
-          if (!item.apply(target, { addToHistory: false, userEvent }) || item.text() !== target) {
+          const spans = this.#typed.get(item.pane);
+          const changes = spans?.length ? editorChanges(was, target, spans) : undefined;
+          if (!item.apply(target, { addToHistory: false, userEvent, ...(changes ? { changes } : {}) }) || item.text() !== target) {
             for (const done of changed.reverse()) {
               done.item.apply(done.was, { addToHistory: false, userEvent: "orbit.rollback" });
               this.#seen(done.item.pane, done.item.text());
@@ -1165,6 +1176,21 @@ export class PagesEngine {
     this.#paneKnown.set(pane, text);
     this.#paneTick.set(pane, tick);
     this.#paneHistory.set(pane, [text]);
+  }
+
+  #rememberTyped(pane: Pane): void {
+    const last = this.#paneChange.get(pane);
+    if (!last || last.state.doc !== pane.state.doc) return;
+    const spans = [...(this.#typed.get(pane) ?? [])];
+    last.changes.iterChanges((_fromA, _toA, fromB, toB, inserted) => {
+      if (toB <= fromB) return;
+      const item = { from: fromB, to: fromB + inserted.length };
+      const hit = spans.findIndex(span => item.from <= span.to && item.to >= span.from);
+      if (hit < 0) spans.push(item);
+      else spans[hit] = { from: Math.min(spans[hit]!.from, item.from), to: Math.max(spans[hit]!.to, item.to) };
+    });
+    spans.sort((a, b) => a.from - b.from);
+    if (spans.length) this.#typed.set(pane, spans.slice(-32));
   }
 
   #pushHistory(pane: Pane, text: string): void {
