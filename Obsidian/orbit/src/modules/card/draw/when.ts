@@ -2,38 +2,24 @@ import type { CardLook } from "../parts.ts";
 import type { Language } from "../../../ui/index.ts";
 
 const DAY: Intl.DateTimeFormatOptions = { year: "numeric", month: "short", day: "numeric" };
-const localeOf = (language: Language): string => (language === "zh" ? "zh-CN" : "en");
+class Formats {
+  readonly locale: string;
+  #count?: Intl.NumberFormat;
+  #number?: Intl.NumberFormat;
+  #cal?: Intl.DateTimeFormat;
+  #day?: Intl.DateTimeFormat;
+  #dt?: Intl.DateTimeFormat;
 
-type FmtKind = "count" | "number" | "cal" | "day" | "dt";
-const formatters = new Map<string, Intl.NumberFormat | Intl.DateTimeFormat>();
+  constructor(locale: string) { this.locale = locale; }
 
-function numberFmt(kind: "count" | "number", language: Language): Intl.NumberFormat {
-  const locale = localeOf(language);
-  const key = `${locale}\0${kind}`;
-  let cached = formatters.get(key) as Intl.NumberFormat | undefined;
-  if (!cached) {
-    cached = kind === "count"
-      ? new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 })
-      : new Intl.NumberFormat(locale);
-    formatters.set(key, cached);
-  }
-  return cached;
+  get count() { return this.#count ??= new Intl.NumberFormat(this.locale, { notation: "compact", maximumFractionDigits: 1 }); }
+  get number() { return this.#number ??= new Intl.NumberFormat(this.locale); }
+  get cal() { return this.#cal ??= new Intl.DateTimeFormat(this.locale, { ...DAY, timeZone: "UTC" }); }
+  get day() { return this.#day ??= new Intl.DateTimeFormat(this.locale, DAY); }
+  get dt() { return this.#dt ??= new Intl.DateTimeFormat(this.locale, { ...DAY, hour: "numeric", minute: "2-digit" }); }
 }
 
-function dateFmt(kind: "cal" | "day" | "dt", language: Language): Intl.DateTimeFormat {
-  const locale = localeOf(language);
-  const key = `${locale}\0${kind}`;
-  let cached = formatters.get(key) as Intl.DateTimeFormat | undefined;
-  if (!cached) {
-    cached = kind === "cal"
-      ? new Intl.DateTimeFormat(locale, { ...DAY, timeZone: "UTC" })
-      : kind === "day"
-        ? new Intl.DateTimeFormat(locale, DAY)
-        : new Intl.DateTimeFormat(locale, { ...DAY, hour: "numeric", minute: "2-digit" });
-    formatters.set(key, cached);
-  }
-  return cached;
-}
+const formats = { en: new Formats("en"), zh: new Formats("zh-CN") };
 
 export function formatDuration(ms: number | undefined): string {
   const total = Math.max(0, Math.round((ms || 0) / 1000));
@@ -44,17 +30,17 @@ export function formatDuration(ms: number | undefined): string {
 }
 
 export const formatCount = (value: number, language: Language): string =>
-  numberFmt("count", language).format(value);
+  formats[language].count.format(value);
 
 export const formatNumber = (value: number, language: Language): string =>
-  numberFmt("number", language).format(value);
+  formats[language].number.format(value);
 
 export function formatDate(iso: string, dateFormat: CardLook["dateFormat"], language: Language): string {
   if (!iso) return "";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  const kind: FmtKind = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? "cal" : dateFormat === "date" ? "day" : "dt";
-  return dateFmt(kind, language).format(date);
+  const kind = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? "cal" : dateFormat === "date" ? "day" : "dt";
+  return formats[language][kind].format(date);
 }
 
 export const langAttr = (raw: string): string | null =>

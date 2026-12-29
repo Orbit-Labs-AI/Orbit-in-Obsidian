@@ -34,6 +34,8 @@ test("a long flag in a page tag cannot stall card metadata parsing", { tags: ["c
 test("X post normalization keeps emoji, entities, replies, polls, quotes, videos, articles, community notes and sanitizes hostile text", { tags: ["card.x-post", "card.x-article"] }, () => {
   assert.equal(syndicationToken("2061747648764530968"), "4zx65ymnem5");
 
+  const malformed = prunePost({ text: "Keep this", entities: { media: {}, user_mentions: false, urls: [null] } });
+  assert.deepEqual(malformed.segments, [{ text: "Keep this" }]);
   const post = prunePost(fixtures.entities);
   assert.equal(
     plain(post.segments),

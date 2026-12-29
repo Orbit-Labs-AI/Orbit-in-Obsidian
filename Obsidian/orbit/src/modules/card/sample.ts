@@ -233,7 +233,7 @@ const LookDialogView = component({
     const device: Record<string, Json> = {};
     let anyLocked = false;
     for (const item of DIALOG_SETTINGS) {
-      const exp = renderer.explain(item as unknown as Setting);
+      const exp = renderer.explain(item);
       if (exp.locked) { anyLocked = true; continue; }
       if (exp.from !== "person" && exp.from !== "device") continue;
       if (exp.from === "device") device[item.id] = null;
@@ -309,7 +309,7 @@ const LookDialogView = component({
       ...LOOK_GROUP.map(item => h(SettingSlot, {
         key: item.id,
         rows: renderer,
-        setting: item as unknown as Setting,
+        setting: item,
         as: "lines",
         onChanged: sync,
       })),
@@ -317,7 +317,7 @@ const LookDialogView = component({
       ...X_GROUP.map(item => h(SettingSlot, {
         key: item.id,
         rows: renderer,
-        setting: item as unknown as Setting,
+        setting: item,
         as: "checks",
         onChanged: sync,
       })),

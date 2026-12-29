@@ -17,6 +17,7 @@ import type {
   XUser,
 } from "../../contracts/card.ts";
 import { bomEncoding, headScanner } from "../../shared/web-head.ts";
+import { plain } from "../../shared/old.ts";
 import {
   cleanHandle,
   cleanText,
@@ -91,10 +92,16 @@ export const canAutoFetch = (channel: Web): boolean => !channel.needsPress;
 
 const statusUrl = (id: string, handle = ""): string => `https://x.com/${handle || "i"}/status/${id}`;
 const isGone = (status: unknown): boolean => status === 404 || status === 410;
-const unwrapTweet = (raw: any): any =>
-  raw?.__typename === "TweetWithVisibilityResults" && raw.tweet ? raw.tweet : raw;
+type Fields = Record<string, unknown>;
+const fields = (value: unknown): Fields => plain(value) ? value : {};
+const rows = (value: unknown): Fields[] => Array.isArray(value) ? value.filter(plain) : [];
 
-const decodeJson = (bytes: Uint8Array): any => {
+function unwrapTweet(value: unknown): Fields | null {
+  if (!plain(value)) return null;
+  return value.__typename === "TweetWithVisibilityResults" && plain(value.tweet) ? value.tweet : value;
+}
+
+const decodeJson = (bytes: Uint8Array): unknown => {
   try {
     return JSON.parse(new TextDecoder("utf-8").decode(bytes));
   } catch {
@@ -206,21 +213,21 @@ function splitAtMarks<M extends { from: number; to: number; href: string | null 
   return segs;
 }
 
-function textSegments(raw: any, hidden: (e: any) => "" | "card" | "quote" | "article"): XSegment[] {
+function textSegments(raw: Fields, hidden: (e: Fields) => "" | "card" | "quote" | "article"): XSegment[] {
   const chars = Array.from(String(raw?.text ?? ""));
-  const ent = raw?.entities ?? {};
+  const ent = fields(raw.entities);
   const rng = Array.isArray(raw?.display_text_range) ? raw.display_text_range : [0, chars.length];
   const start = Math.min(Math.max(rng[0] | 0, 0), chars.length);
   let end = Math.min(Math.max(Number.isFinite(rng[1]) ? Number(rng[1]) : chars.length, start), chars.length);
-  for (const m of ent.media ?? []) {
-    if (m?.indices?.[0] >= start) end = Math.min(end, m.indices[0]);
+  for (const m of rows(ent.media)) {
+    if (Array.isArray(m.indices) && m.indices[0] >= start) end = Math.min(end, m.indices[0]);
   }
   const marks: { from: number; to: number; text: string; href: string | null; h?: "card" | "quote" | "article" }[] = [];
   const add = (
-    list: any[] | undefined,
-    fn: (e: any, sl: string) => { text: string; href: string | null; h?: "card" | "quote" | "article" } | null,
+    list: unknown,
+    fn: (e: Fields, sl: string) => { text: string; href: string | null; h?: "card" | "quote" | "article" } | null,
   ) => {
-    for (const e of list ?? []) {
+    for (const e of rows(list)) {
       const [from, to] = Array.isArray(e?.indices) ? e.indices : [];
       if (!(from >= start && to <= end && from < to)) continue;
       const mark = fn(e, chars.slice(from, to).join(""));
@@ -231,7 +238,7 @@ function textSegments(raw: any, hidden: (e: any) => "" | "card" | "quote" | "art
     if (sl !== e?.url) return null;
     const h = hidden(e);
     return {
-      text: e.display_url || e.expanded_url || e.url,
+      text: String(e.display_url || e.expanded_url || e.url),
       href: safeUrl(e.expanded_url) ?? safeUrl(e.url),
       ...(h ? { h } : {}),
     };
@@ -268,11 +275,11 @@ function textSegments(raw: any, hidden: (e: any) => "" | "card" | "quote" | "art
   return out;
 }
 
-function pruneMedia(item: any): XMedia | null {
+function pruneMedia(item: Fields): XMedia | null {
   const src = safeUrl(item?.media_url_https, IMAGE_HOSTS);
   if (!src) return null;
-  const info = item?.original_info ?? {};
-  const vid = item?.video_info ?? {};
+  const info = fields(item.original_info);
+  const vid = fields(item.video_info);
   const kind: XMedia["kind"] = item.type === "photo" ? "photo" : item.type === "animated_gif" ? "gif" : "video";
   const ar = (!Number(info.width) || !Number(info.height)) && kind !== "photo" && Array.isArray(vid.aspect_ratio)
     ? vid.aspect_ratio
@@ -286,23 +293,23 @@ function pruneMedia(item: any): XMedia | null {
     h: Number(ar ? ar[1] : info.height) || 0,
   };
   if (kind === "photo") return base;
-  const mp4 = (Array.isArray(vid.variants) ? vid.variants : [])
-    .filter((v: any) => v?.content_type === "video/mp4" && safeUrl(v.url, VIDEO_HOSTS))
-    .sort((a: any, b: any) => (Number(a.bitrate) || 0) - (Number(b.bitrate) || 0));
-  const chosen = mp4.filter((v: any) => (Number(v.bitrate) || 0) <= 2_500_000).at(-1) ?? mp4[0];
-  return { ...base, video: chosen?.url ?? "", duration: Number(vid.duration_millis) || 0 };
+  const mp4 = rows(vid.variants)
+    .filter(v => v?.content_type === "video/mp4" && safeUrl(v.url, VIDEO_HOSTS))
+    .sort((a, b) => (Number(a.bitrate) || 0) - (Number(b.bitrate) || 0));
+  const chosen = mp4.filter(v => (Number(v.bitrate) || 0) <= 2_500_000).at(-1) ?? mp4[0];
+  return { ...base, video: safeUrl(chosen?.url, VIDEO_HOSTS) ?? "", duration: Number(vid.duration_millis) || 0 };
 }
 
-function pruneCard(card: any, urls: readonly any[]): XCardEmbed | null {
-  const vals = card?.binding_values ?? {};
-  const name = String(card?.name ?? "");
-  const str = (k: string) => String(vals[k]?.string_value ?? "");
-  const imgOf = (k: string) => vals[k]?.image_value ?? null;
+function pruneCard(card: Fields, urls: readonly Fields[]): XCardEmbed | null {
+  const vals = fields(card.binding_values);
+  const name = String(card.name ?? "");
+  const str = (k: string) => String(fields(vals[k]).string_value ?? "");
+  const imgOf = (k: string) => fields(fields(vals[k]).image_value);
   const poll = /^poll(\d)choice/.exec(name);
   if (poll) {
     return {
       kind: "poll",
-      final: vals.counts_are_final?.boolean_value === true,
+      final: fields(vals.counts_are_final).boolean_value === true,
       choices: Array.from({ length: Number(poll[1]) }, (_, i) => ({
         label: cleanText(str(`choice${i + 1}_label`), 120),
         votes: Number(str(`choice${i + 1}_count`)) || 0,
@@ -330,12 +337,12 @@ function pruneCard(card: any, urls: readonly any[]): XCardEmbed | null {
   };
 }
 
-function pruneArticle(art: any): XArticle | null {
-  if (!art || typeof art !== "object") return null;
+function pruneArticle(art: unknown): XArticle | null {
+  if (!plain(art)) return null;
   const title = cleanText(art.title, 200);
   const text = cleanText(art.preview_text, 400);
   if (!title && !text) return null;
-  const cov = art.cover_media?.media_info ?? {};
+  const cov = fields(fields(art.cover_media).media_info);
   return {
     id: String(art.rest_id ?? ""),
     title,
@@ -346,8 +353,8 @@ function pruneArticle(art: any): XArticle | null {
   };
 }
 
-function pruneCommunityNote(pivot: any): XCommunityNote | null {
-  const sub = pivot?.subtitle;
+function pruneCommunityNote(value: unknown): XCommunityNote | null {
+  const pivot = fields(value), sub = fields(pivot.subtitle);
   const text: string = typeof sub?.text === "string" ? sub.text : "";
   if (!text) return null;
   const pts = Array.from(text);
@@ -359,10 +366,10 @@ function pruneCommunityNote(pivot: any): XCommunityNote | null {
   offs.push(text.length);
   const edge = (c?: string) => !c || !/[\p{L}\p{N}]/u.test(c);
   const marks: { from: number; to: number; href: string }[] = [];
-  for (const e of sub.entities ?? []) {
-    const href = safeUrl(e?.ref?.url?.url);
-    const { fromIndex: from, toIndex: to } = e ?? {};
-    if (!href || !(from >= 0 && to > from)) continue;
+  for (const e of rows(sub.entities)) {
+    const href = safeUrl(fields(fields(e.ref).url).url);
+    const { fromIndex: from, toIndex: to } = e;
+    if (!href || typeof from !== "number" || typeof to !== "number" || !(from >= 0 && to > from)) continue;
     const candidates: readonly [number, number][] = to <= pts.length
       ? [[from, to], [offs[from]!, offs[to]!]]
       : [[from, to]];
@@ -390,19 +397,18 @@ function pruneCommunityNote(pivot: any): XCommunityNote | null {
   };
 }
 
-export function prunePost(raw: any, quoted = false): XCardData {
-  const u = raw?.user ?? {};
-  const ent = raw?.entities ?? {};
+export function prunePost(value: unknown, quoted = false): XCardData {
+  const raw = fields(value), u = fields(raw.user), ent = fields(raw.entities);
   const handle = cleanHandle(u.screen_name);
   const id = String(raw?.id_str ?? "");
   const qRaw = !quoted ? unwrapTweet(raw?.quoted_tweet) : null;
   const quote: XCardData["quote"] = qRaw
     ? (qRaw.user && qRaw.id_str ? prunePost(qRaw, true) : { unavailable: true })
     : null;
-  const card = !quoted && raw?.card ? pruneCard(raw.card, ent.urls ?? []) : null;
+  const card = !quoted && plain(raw.card) ? pruneCard(raw.card, rows(ent.urls)) : null;
   const article = pruneArticle(raw?.article);
-  const hidden = (e: any): "" | "card" | "quote" | "article" => {
-    if (card && card.kind !== "poll" && e?.url === raw.card.url) return "card";
+  const hidden = (e: Fields): "" | "card" | "quote" | "article" => {
+    if (card && card.kind !== "poll" && e?.url === fields(raw.card).url) return "card";
     if (quote && !("unavailable" in quote) && quote.id && String(e?.expanded_url ?? "").includes(`/status/${quote.id}`)) {
       return "quote";
     }
@@ -410,15 +416,16 @@ export function prunePost(raw: any, quoted = false): XCardData {
     return "";
   };
   const start = Array.isArray(raw?.display_text_range) ? Number(raw.display_text_range[0]) || 0 : 0;
-  const replyTo: string[] = (ent.user_mentions ?? [])
-    .filter((m: any) => m?.indices?.[1] <= start)
-    .map((m: any) => cleanHandle(m.screen_name))
+  const replyTo: string[] = rows(ent.user_mentions)
+    .filter(m => Array.isArray(m.indices) && m.indices[1] <= start)
+    .map(m => cleanHandle(m.screen_name))
     .filter(Boolean);
   if (!replyTo.length && raw?.in_reply_to_screen_name && start > 0) {
     const fallback = cleanHandle(raw.in_reply_to_screen_name);
     if (fallback) replyTo.push(fallback);
   }
-  const lastEdit = Array.isArray(raw?.edit_control?.edit_tweet_ids) ? raw.edit_control.edit_tweet_ids.at(-1) : null;
+  const edits = fields(raw.edit_control).edit_tweet_ids;
+  const lastEdit = Array.isArray(edits) ? edits.at(-1) : null;
   const badge: XUser["badge"] = u.verified_type === "Business"
     ? "gold"
     : u.verified_type === "Government"
@@ -433,7 +440,7 @@ export function prunePost(raw: any, quoted = false): XCardData {
     square: u.profile_image_shape === "Square",
     badge,
   };
-  const media = (Array.isArray(raw?.mediaDetails) ? raw.mediaDetails : [])
+  const media = rows(raw.mediaDetails)
     .map(pruneMedia)
     .filter((m: XMedia | null): m is XMedia => m !== null)
     .slice(0, 4);
@@ -475,8 +482,9 @@ async function fetchFixedWeb(
   }
 }
 
-function parseOEmbed(id: string, data: any): XCardData | null {
-  const html = typeof data?.html === "string" ? data.html : "";
+function parseOEmbed(id: string, data: unknown): XCardData | null {
+  if (!plain(data)) return null;
+  const html = typeof data.html === "string" ? data.html : "";
   const pMatch = /<p([^>]*)>([\s\S]*?)<\/p>/i.exec(html);
   if (!pMatch) return null;
   const lang = /\blang\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(pMatch[1] ?? "");
@@ -548,7 +556,8 @@ export const ghWebUrl = (t: GitHubTarget): string => {
   return `https://github.com/${t.owner}/${t.repo}${tail}`;
 };
 
-export function ghItem(t: GitHubTarget, src: any, fromApi: boolean): GitHubCardData {
+export function ghItem(t: GitHubTarget, value: unknown, fromApi: boolean): GitHubCardData {
+  const src = fields(value);
   const pick = <T>(a: T, b: T) => (fromApi ? a : b);
   const repo = cleanText(pick(src?.full_name, src?.repo) || `${t.owner}/${t.repo}`, 140);
   const itemKind = fromApi
@@ -570,19 +579,20 @@ export function ghItem(t: GitHubTarget, src: any, fromApi: boolean): GitHubCardD
       ...base,
       title: cleanText(pick(src?.full_name, src?.title) || repo, 200),
       description: cleanText(pick(src?.description, src?.description ?? src?.text), 400),
-      author: cleanText(pick(src?.owner?.login, src?.author ?? src?.handle) ?? t.owner, 60),
+      author: cleanText(pick(fields(src.owner).login, src?.author ?? src?.handle) ?? t.owner, 60),
       date,
       stars: Number(pick(src?.stargazers_count, src?.stars)) || 0,
       language: cleanText(src?.language, 40),
     };
   }
   if (itemKind === "commit") {
+    const commit = fields(src.commit), author = fields(commit.author);
     return {
       ...base,
-      title: cleanText(pick(String(src?.commit?.message ?? "").split("\n")[0], src?.title), 200),
+      title: cleanText(pick(String(commit.message ?? "").split("\n")[0], src?.title), 200),
       description: "",
-      author: cleanText(pick(src?.author?.login || src?.commit?.author?.name, src?.author ?? src?.handle), 60),
-      date: String(pick(src?.commit?.author?.date, src?.date ?? src?.updated ?? src?.updatedAt) ?? ""),
+      author: cleanText(pick(fields(src.author).login || author.name, src?.author ?? src?.handle), 60),
+      date: String(pick(author.date, src?.date ?? src?.updated ?? src?.updatedAt) ?? ""),
       sha: String(src?.sha || t.sha || "").slice(0, 40),
     };
   }
@@ -592,7 +602,7 @@ export function ghItem(t: GitHubTarget, src: any, fromApi: boolean): GitHubCardD
     ...base,
     title: cleanText(src?.title, 200),
     description: cleanText(pick(src?.body, src?.description ?? src?.text ?? src?.body), 400),
-    author: cleanText(pick(src?.user?.login, src?.author ?? src?.handle), 60),
+    author: cleanText(pick(fields(src.user).login, src?.author ?? src?.handle), 60),
     date,
     number: fromApi ? (t.number ?? null) : (Number(src?.number) || t.number || null),
     state: merged ? "merged" : (src?.draft && rawState === "open" ? "draft" : rawState),
@@ -665,11 +675,11 @@ export async function fetchGitHub(ref: CardRef, ctx: FetchContext): Promise<Card
   if (!source?.connected()) return ghPublicFetch(t, ctx, Boolean(source));
   const hit = !ctx.force ? ghLocalLookup(ref, source, ctx.clock?.now() ?? Date.now()) : null;
   if (hit?.state === "ok" && !hit.stale) return { state: "ok", data: hit.data };
-  let ans: any;
+  let ans: GitHubLookupHit | null;
   try {
     ans = await source.fetchCard(ghWebUrl(t), ctx.force ? { force: true, status: true } : { status: true });
-  } catch (err: any) {
-    if (isGone(err?.status)) return { state: "gone" };
+  } catch (err) {
+    if (plain(err) && isGone(err.status)) return { state: "gone" };
     throw err instanceof Error ? err : new Error("projects-miss");
   }
   if (ans?.state === "gone" || isGone(ans?.status)) return { state: "gone" };

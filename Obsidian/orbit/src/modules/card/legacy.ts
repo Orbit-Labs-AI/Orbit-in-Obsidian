@@ -7,6 +7,7 @@ import type {
   XSegment,
   XUser,
 } from "../../contracts/card.ts";
+import { plain } from "../../shared/old.ts";
 import { cleanHandle, cleanText, ghTarget, isSafeExternalUrl, safeUrl } from "./links.ts";
 import { buildXCard, ghItem, hostOf, resolveCard } from "./sources.ts";
 
@@ -34,9 +35,36 @@ const clampTime = (v: unknown): number => {
   return Math.min(MAX_TIME, Math.max(0, Math.floor(v)));
 };
 
-function normalizeX(raw: any, fallbackUrl: string, quoted = false): XCardData | null {
+function segmentsOf(raw: unknown): XSegment[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((s: unknown): XSegment[] => {
+    if (!plain(s) || typeof s.text !== "string") return [];
+    const href = safeUrl(s.href);
+    const shownAs = s.shownAs === "card" || s.shownAs === "quote" || s.shownAs === "article" ? s.shownAs : undefined;
+    return [{ text: s.text, ...(href ? { href } : {}), ...(shownAs ? { shownAs } : {}) }];
+  });
+}
+
+function oldCard(card: unknown): XCardData["card"] {
+  if (!plain(card)) return null;
+  if (card.kind === "poll" && Array.isArray(card.choices)) {
+    const choices = card.choices.filter(plain).map(choice => ({
+      label: cleanText(choice.label, 120), votes: Number(choice.votes) || 0, image: safeUrl(choice.image, IMG_HOSTS) ?? "",
+    }));
+    return { kind: "poll", choices, final: Boolean(card.final) };
+  }
+  const href = safeUrl(card.href);
+  if (!href || (card.kind !== "small" && card.kind !== "large")) return null;
+  return {
+    kind: card.kind, href, player: Boolean(card.player), image: safeUrl(card.image, IMG_HOSTS) ?? "",
+    w: Number(card.w) || 0, h: Number(card.h) || 0, domain: cleanText(card.domain, 100),
+    title: cleanText(card.title, 200), description: cleanText(card.description, 400),
+  };
+}
+
+function normalizeX(raw: Record<string, unknown>, fallbackUrl: string, quoted = false): XCardData | null {
   if (!/^\d{1,20}$/.test(String(raw.id ?? ""))) return null;
-  const u = raw.user ?? raw.poster ?? {};
+  const u = plain(raw.user) ? raw.user : plain(raw.poster) ? raw.poster : {};
   const handle = cleanHandle(u.handle);
   const badge: XUser["badge"] = u.badge === "blue" || u.badge === "gold" || u.badge === "gray" ? u.badge : "";
   const user: XUser = {
@@ -46,25 +74,20 @@ function normalizeX(raw: any, fallbackUrl: string, quoted = false): XCardData | 
     square: Boolean(u.square),
     badge,
   };
-  const segments: XSegment[] = Array.isArray(raw.segments)
-    ? raw.segments
-      .filter((s: any) => s && typeof s.text === "string")
-      .map((s: any) => {
-        const href = safeUrl(s.href);
-        const shownAs = s.shownAs === "card" || s.shownAs === "quote" || s.shownAs === "article" ? s.shownAs : undefined;
-        return {
-          text: s.text,
-          ...(href ? { href } : {}),
-          ...(shownAs ? { shownAs } : {}),
-        };
-      })
+  const segments = Array.isArray(raw.segments) ? segmentsOf(raw.segments)
     : (typeof raw.text === "string" && raw.text ? [{ text: raw.text }] : []);
-  const media: XMedia[] = (Array.isArray(raw.media) ? raw.media : []).flatMap((m: any): XMedia[] => {
-    const src = safeUrl(typeof m === "string" ? m : m?.src, IMG_HOSTS);
+  const media = (Array.isArray(raw.media) ? raw.media : []).flatMap((m: unknown): XMedia[] => {
+    const item = plain(m) ? m : {};
+    const src = safeUrl(typeof m === "string" ? m : item.src, IMG_HOSTS);
     if (!src) return [];
-    if (typeof m === "string") return [{ kind: "photo", src, href: null, alt: "", w: 0, h: 0 }];
-    return [m as XMedia];
+    const video = safeUrl(item.video, ["video.twimg.com"]);
+    return [{
+      kind: item.kind === "video" || item.kind === "gif" ? item.kind : "photo", src, href: safeUrl(item.href),
+      alt: String(item.alt ?? ""), w: Number(item.w) || 0, h: Number(item.h) || 0,
+      ...(video ? { video } : {}), ...(typeof item.duration === "number" ? { duration: item.duration } : {}),
+    }];
   }).slice(0, 4);
+  const { article, communityNote } = raw;
   return buildXCard(
     String(raw.id),
     safeUrl(raw.url, ["x.com", "twitter.com"]) ?? fallbackUrl,
@@ -73,15 +96,20 @@ function normalizeX(raw: any, fallbackUrl: string, quoted = false): XCardData | 
     String(raw.lang ?? ""),
     segments,
     {
-      title: raw.title,
-      description: raw.description,
-      date: raw.date,
+      ...(typeof raw.title === "string" ? { title: raw.title } : {}),
+      ...(typeof raw.description === "string" ? { description: raw.description } : {}),
+      ...(typeof raw.date === "string" ? { date: raw.date } : {}),
       media,
-      card: raw.card ?? null,
-      article: raw.article ?? null,
-      quote: quoted || !raw.quote ? null : raw.quote.unavailable ? { unavailable: true }
+      card: oldCard(raw.card),
+      article: plain(article) ? {
+        id: String(article.id ?? ""), title: cleanText(article.title, 200), text: cleanText(article.text, 400),
+        image: safeUrl(article.image, IMG_HOSTS) ?? "", w: Number(article.w) || 0, h: Number(article.h) || 0,
+      } : null,
+      quote: quoted || !plain(raw.quote) ? null : raw.quote.unavailable ? { unavailable: true }
         : normalizeX(raw.quote, `https://x.com/i/status/${raw.quote.id}`, true),
-      communityNote: raw.communityNote ?? null,
+      communityNote: plain(communityNote) ? {
+        title: cleanText(communityNote.title, 160), href: safeUrl(communityNote.href), segments: segmentsOf(communityNote.segments),
+      } : null,
       note: Boolean(raw.note),
       sensitive: Boolean(raw.sensitive),
       edited: Boolean(raw.edited),
@@ -94,7 +122,7 @@ function normalizeX(raw: any, fallbackUrl: string, quoted = false): XCardData | 
   );
 }
 
-function urlFromLegacyKey(key: string, data: any): string {
+function urlFromLegacyKey(key: string, data: Record<string, unknown>): string {
   if (/^https?:\/\//i.test(key)) return key;
   if (key.startsWith("web:")) return key.slice(4);
   if (typeof data?.url === "string") return data.url;
@@ -108,9 +136,10 @@ function urlFromLegacyKey(key: string, data: any): string {
   return `https://github.com/${m[2]!.slice(0, sep)}/${seg}/${m[2]!.slice(sep + 1)}`;
 }
 
-function convertOne(key: string, payload: any, fetchedRaw: unknown, usedRaw: unknown, isPublic: boolean): LegacyCardEntry | null {
+function convertOne(key: string, payload: unknown, fetchedRaw: unknown, usedRaw: unknown, isPublic: boolean): LegacyCardEntry | null {
+  if (!plain(payload)) return null;
   const ref = resolveCard(urlFromLegacyKey(key, payload), true);
-  if (!ref || !payload || typeof payload !== "object") return null;
+  if (!ref) return null;
   let data: CardData | null = null;
   if (ref.provider === "x") {
     data = normalizeX(payload, ref.url);
@@ -124,8 +153,8 @@ function convertOne(key: string, payload: any, fetchedRaw: unknown, usedRaw: unk
         site,
         title: cleanText(payload.title, 200),
         description: cleanText(payload.description ?? payload.text ?? "", 400),
-        picture: isSafeExternalUrl(payload.picture ?? payload.image ?? "", ref.url),
-        icon: isSafeExternalUrl(payload.icon ?? "", ref.url),
+        picture: isSafeExternalUrl(String(payload.picture ?? payload.image ?? ""), ref.url),
+        icon: isSafeExternalUrl(String(payload.icon ?? ""), ref.url),
         author: cleanText(payload.author, 100),
         date: cleanText(payload.date, 64),
       };
@@ -163,16 +192,15 @@ export function convertLegacyCaches(sources: readonly unknown[]): ConvertedLegac
     if (better) merged.set(entry.refId, entry);
   };
 
-  for (const saved of sources) {
-    const raw = saved && typeof saved === "object" ? (saved as Record<string, any>) : null;
-    if (!raw) continue;
-    if (raw.v === 3 && raw.entries && typeof raw.entries === "object" && !Array.isArray(raw.entries)) {
-      for (const [k, item] of Object.entries<any>(raw.entries)) {
-        if (item && typeof item === "object") {
+  for (const raw of sources) {
+    if (!plain(raw)) continue;
+    if (raw.v === 3 && plain(raw.entries)) {
+      for (const [k, item] of Object.entries(raw.entries)) {
+        if (plain(item)) {
           keep(convertOne(k, item.data, item.fetched, item.used, item.public === true));
         }
       }
-      const rawHeights = raw.heights && typeof raw.heights === "object" && !Array.isArray(raw.heights) ? raw.heights : {};
+      const rawHeights = plain(raw.heights) ? raw.heights : {};
       for (const [k, h] of Object.entries<unknown>(rawHeights)) {
         if (typeof h !== "number" || !Number.isFinite(h) || h <= 0 || heights.size >= 500) continue;
         const width = /[|:](\d{2,4})$/.exec(k);
@@ -183,9 +211,10 @@ export function convertLegacyCaches(sources: readonly unknown[]): ConvertedLegac
       }
     } else if (raw.schema === 1 && Array.isArray(raw.entries)) {
       for (const row of raw.entries) {
-        if (Array.isArray(row) && typeof row[0] === "string" && row[1] && typeof row[1] === "object") {
-          const isPublic = row[1].public === true || row[1].card?.public === true;
-          keep(convertOne(row[0], row[1].card, row[1].fetched, row[1].fetched, isPublic));
+        if (Array.isArray(row) && typeof row[0] === "string" && plain(row[1])) {
+          const item = row[1];
+          const isPublic = item.public === true || (plain(item.card) && item.card.public === true);
+          keep(convertOne(row[0], item.card, item.fetched, item.fetched, isPublic));
         }
       }
     }
