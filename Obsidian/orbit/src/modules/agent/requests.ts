@@ -110,7 +110,7 @@ export class Runs {
       const ask = this.#asks.get(run);
       this.#drop(run);
       if (session !== this.session) void this.#end({ request, run }, brokeOff(state));
-      else if (this.#live) void this.#end({ request, run }, "limit");
+      else if (this.#live) void this.#end({ request, run }, "busy");
       else void this.#work(row, run, ask);
     }
   }

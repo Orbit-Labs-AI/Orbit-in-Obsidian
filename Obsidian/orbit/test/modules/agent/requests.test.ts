@@ -181,7 +181,7 @@ test("two clicks at the same moment on two requests start one run, and the other
     const states = bench.rows().map(row => row.state).toSorted();
     assert.equal(bench.program.runs.length, 1, `seed ${seed}`);
     assert.deepEqual(states.filter(state => state === "working"), ["working"]);
-    assert.equal(said.filter(one => one === "limit").length + bench.rows().filter(row => row.why === "limit").length, 1, `seed ${seed}: ${states}`);
+    assert.equal(said.filter(one => one === "limit").length + bench.rows().filter(row => row.why === "busy").length, 1, `seed ${seed}: ${states}`);
   }
 });
 

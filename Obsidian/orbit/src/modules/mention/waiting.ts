@@ -7,7 +7,7 @@ import { parse } from "../../shared/markdown/parser.ts";
 import { placeOf, spotOf, type FileKey as PlaceFile, type Place } from "../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 import { isUnit } from "../../shared/markdown/units.ts";
-import { ActionRow, AlertBar, Button, h, mount, Native, state, type Child, type Host, type Life, type Words } from "../../ui/index.ts";
+import { AlertBar, h, mount, Native, state, type Child, type Host, type Life, type Words } from "../../ui/index.ts";
 import type { Going } from "./strip.ts";
 import { words } from "./words.ts";
 
@@ -26,7 +26,7 @@ export interface Ground {
   fileOf(path: string): Promise<FileKey>;
   read(path: string, at: Place): Promise<{ readonly version: string; readonly text: string }>;
   hasChoice(): boolean;
-  draw(request: RequestKey, el: HTMLElement, life: Life): void;
+  draw(request: RequestKey, el: HTMLElement, life: Life, hide: () => void): void;
   lines(going: readonly Going[], change: (id: string, value: string) => void, label: Words): Child;
 }
 interface Pane { note: string; picks: readonly PickedItem[]; text: (() => string) | null; refresh: () => void; panels: NotePanelHost | null }
@@ -153,13 +153,10 @@ export class Waiting {
     }
     const asked = new Set(picks.flatMap(({ id }) => this.#asked.get(id) ?? []));
     return [
-      ...[...asked].flatMap(request => [
-        h(Native, { key: request, mount: (el: HTMLElement, life: Life) => this.#ground.draw(request, el, life) }),
-        h(ActionRow, { key: `hide ${request}`, label: words.asked }, h(Button, { label: words.hide, onPress: () => {
-          for (const [id, of] of this.#asked) if (of === request) this.#asked.delete(id);
-          this.#look(one);
-        } })),
-      ]),
+      ...[...asked].map(request => h(Native, { key: request, mount: (el: HTMLElement, life: Life) => this.#ground.draw(request, el, life, () => {
+        for (const [id, of] of this.#asked) if (of === request) this.#asked.delete(id);
+        this.#look(one);
+      }) })),
       said && h(AlertBar, { key: "said", tone: "warn", text: [said.zh, said.en] }),
       this.#ground.hasChoice() && this.#ground.lines([...going.values()], (id, value) => { this.#values.set(id, value); this.#look(one); }, words.asked),
     ];

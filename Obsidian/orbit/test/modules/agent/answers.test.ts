@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Handoff, Why } from "../../../src/contracts/agent.ts";
 import { dropAnswer, keepAnswer, placeAnswer } from "../../../src/contracts/answer.ts";
+import { requestsOn } from "../../../src/contracts/agent.ts";
 import { commentOf, comments, createComment, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
 import { TASK } from "./bench.ts";
@@ -199,4 +200,13 @@ test("one press takes the answer back out of the thread, and a reply that was wr
   await desk.soon(undo!(desk.orbit.press()));
   assert.deepEqual([desk.by(TEXT).length, desk.by("Thank you").length], [0, 1]);
   assert.equal(await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me)), null);
+});
+
+test("a request that was asked in a thread on a task stands below its comment and not on the task as well", { tags: ["agent.progress"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question(), seen = { comment: 0, task: 0 };
+  requestsOn(desk.orbit.me, question, found => { seen.comment = found.length; });
+  requestsOn(desk.orbit.me, TASK, found => { seen.task = found.length; });
+  await desk.send(desk.request({ about: [question, TASK].map(item => ({ on: { to: "item", item }, seen: null, words: null, why: "here" })) as never }));
+  await desk.pass();
+  assert.deepEqual(seen, { comment: 1, task: 0 });
 });

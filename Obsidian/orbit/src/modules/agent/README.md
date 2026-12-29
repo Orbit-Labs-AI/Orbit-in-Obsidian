@@ -25,7 +25,7 @@ Hands one request that a person has confirmed to the built-in agent on this devi
 
 ## What a person sees
 
-[`view.ts`](view.ts) draws every request, and nothing else does. The point `agent.requests-view` gives it as `{ draw }` with the input `RequestsShown`: `on` is an item, a note or one request, and `done` also shows those whose answer stands elsewhere. A comment has it below itself (`comment.below`), a task as a part of its page that is there only when there is a request (`detail.parts`).
+[`view.ts`](view.ts) draws every request, and nothing else does. The point `agent.requests-view` gives it as `{ draw }` with the input `RequestsShown`: `on` is an item, a note or one request, `done` also shows those whose answer stands elsewhere, and `end` puts what the place itself offers, such as Hide, into the same line. A request stands where it was asked, so one from a thread on a task isn't repeated on the page of the task. A comment has it below itself (`comment.below`), a task as a part of its page that is there only when there is a request (`detail.parts`).
 
 - While the agent works: the state, Stop, and the words as they grow. They are no part of the thread or the note until the answer is written. Once writing has begun there is no Stop.
 - Without an answer: the reason in words. What was kept stands there with Replace the passage or Put it in its place, and Throw it away. If the passage has changed, a press writes nothing and the page shows what stands there now.
