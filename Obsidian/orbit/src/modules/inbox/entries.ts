@@ -1,11 +1,9 @@
-import { clock, kinds, marks, ring, theClock, waiting, type Kind, type Listed, type MarkKey, type Waiting, type WaitingSource } from "../../contracts/inbox.ts";
-import { digest, Refusal, type Context, type Eye, type Item } from "../../kernel/index.ts";
+import { clock, kinds, readMarkState, ring, theClock, waiting, type Kind, type Listed, type Waiting, type WaitingSource } from "../../contracts/inbox.ts";
+import { Refusal, type Context, type Eye, type Item } from "../../kernel/index.ts";
 import { foldText } from "../../shared/match/fold.ts";
 
 type Source = Item<Record<never, never>, WaitingSource>;
 const ranks = new Map(Object.keys(kinds).map((id, at) => [id as Kind, at]));
-
-export const markOf = (person: string, agent: string | null, entry: string): MarkKey => `mark:${digest(JSON.stringify([person, agent, entry]))}`;
 
 const text = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 export function inOrder(a: Listed, b: Listed): number {
@@ -27,11 +25,15 @@ export class Entries {
   constructor(context: Context) {
     this.#context = context;
     context.defer(() => { this.#known.resolve(); });
-    context.items(waiting, async (sources, caller) => {
+    context.items(waiting, (sources, caller) => {
       const ids = (all: readonly Source[]) => all.map(one => one.id).join(), before = this.#sources;
       this.#sources = sources;
       this.#known.resolve();
-      if (before && ids(before) !== ids(sources)) await caller.call(ring, { at: new Date(context.now()).toISOString() });
+      if (before && ids(before) !== ids(sources)) {
+        context.work.once("inbox.sources", "now", async from => {
+          await from.call(ring, { at: new Date(context.now()).toISOString() });
+        }, caller);
+      }
     });
   }
 
@@ -45,7 +47,7 @@ export class Entries {
   async read(look: Eye) {
     await this.#known.promise;
     look.get(clock, theClock);
-    const missing: { source: string; why: string }[] = [], here: Listed[] = [], away: Listed[] = [], { person, agent } = look.by;
+    const missing: { source: string; why: string }[] = [], here: Listed[] = [], away: Listed[] = [], alone = this.#context.workspace.kind === "solo";
     const found = await Promise.all((this.#sources ?? []).map(async (source): Promise<readonly [string, Waiting]> => {
       try { return [source.id, await (source.code ?? await source.load()).read(look)]; }
       catch (error) {
@@ -59,11 +61,11 @@ export class Entries {
     for (const [source, { entries, next: change }] of found) {
       next = Math.min(next, ahead(change));
       for (const one of entries) {
-        const kept = look.get(marks, markOf(person, null, one.entry)), mark = kept?.round === one.round ? kept : undefined;
-        const own = agent ? look.get(marks, markOf(person, agent.id, one.entry)) : mark;
-        const until = mark?.until && ahead(mark.until) < Infinity ? mark.until : null;
+        const isPrivate = one.private !== false;
+        const state = readMarkState(look, one.entry, one.round, look.by, alone, isPrivate);
+        const until = state.until && ahead(state.until) < Infinity ? state.until : null;
         next = Math.min(next, ahead(until));
-        (mark?.away || until ? away : here).push({ ...one, source, read: own?.round === one.round && own.read, until });
+        (state.away || until ? away : here).push({ ...one, private: isPrivate, source, read: state.read, until });
       }
     }
     this.#wake(next);
