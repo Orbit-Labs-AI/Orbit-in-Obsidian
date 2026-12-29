@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { boardModule } from "../../../src/contracts/board.ts";
 import { checkRelations, explainTask, graphModule, listNext, listSteps } from "../../../src/contracts/graph.ts";
 import { createProject, type ProjectKey } from "../../../src/contracts/project.ts";
 import {
@@ -17,8 +18,9 @@ import { Hub } from "../../kit/world/carriers.ts";
 import { Device as SoloDevice, World } from "../../kit/world/world.ts";
 import { Device as TeamDevice, taskModules } from "../task/fixture.ts";
 
+const boardMod: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") };
 const graphMod: Module = { of: graphModule, load: () => import("../../../src/modules/graph/index.ts") };
-const allModules: readonly Module[] = [...taskModules, graphMod];
+const allModules: readonly Module[] = [...taskModules, boardMod, graphMod];
 
 interface FixtureTask {
   readonly id: string;
@@ -424,7 +426,7 @@ test("an agent of somebody else gets nothing private: no key, no title, no delet
       })),
     }),
   };
-  const device = new TeamDevice(world, [...allModules, guard], "alice");
+  const device = new TeamDevice(world, [...allModules.filter(module => module.of.id !== of.id), guard], "alice");
   const orbit = await device.open();
   await world.finish(orbit.part("task").start());
   await world.finish(orbit.part("graph").start());

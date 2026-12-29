@@ -503,7 +503,7 @@ abstract class View {
   }
 
   word(name: string): Child | Words {
-    const field = this.source.data.fields[name]!, said = inside(this.said(name, this.source.values()[name])), missing = pair(field.empty ?? nameOfField(field, this.workspace));
+    const field = this.source.data.fields[name]!, value = this.said(name, this.source.values()[name]), said = ["choice", "day"].includes(controlOf(field.type)) ? inside(value) : value, missing = pair(field.empty ?? nameOfField(field, this.workspace));
     if (!field.write || !this.source.may(name)) return said ?? missing;
     return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
   }

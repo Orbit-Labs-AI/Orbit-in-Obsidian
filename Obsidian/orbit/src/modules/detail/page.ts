@@ -295,7 +295,7 @@ export class Page {
     try {
       if (actKey && (await this.#ports.stay.became(act.by, actKey)).is === "done") return true;
       const undoing = await this.#do(act, step.item.key === this.key ? ["state"] : [], event, actKey);
-      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: cameOf(step), undo: event => this.#undoTold(step, undoing, event) });
+      if (undoing) this.#ports.tell({ key: `${step.item.key}:done`, title: step.item.title, says: cameOf(step), undo: event => this.#undoTold(step, step.back ? event => this.#do(step.back!(), ["state"], event) : undoing, event) });
       return true;
     } catch (error) { this.#fail(step.id, error); return false; } finally { this.#doing.delete(doing); }
   }
