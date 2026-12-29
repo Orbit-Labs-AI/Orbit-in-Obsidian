@@ -594,6 +594,10 @@ export class Triggers extends EditorSuggest<Row> {
   }
 
   #take(row: Row, now: boolean, by: "key" | "click" = "key"): void {
+    if (by === "key" && this.#open) {
+      const view = this.#open.view as unknown as { observer?: { forceFlush(): void } };
+      view.observer?.forceFlush();
+    }
     const open = this.#current();
     if (!open || row.trigger !== open.trigger) return this.close();
     const { trigger, asking, view } = open;

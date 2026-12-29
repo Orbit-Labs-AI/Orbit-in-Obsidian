@@ -128,6 +128,7 @@ test("fast Enter replaces through the live caret, but a stale menu cannot erase 
 
 for (const [how, suffix, expected] of [
   ["Enter", "a", "@Alan Wu "],
+  ["pending input", "a", "@Alan Wu "],
   ["Enter", "x", "@Alx"],
   ["late", "a", "@Ala"],
   ["Mod+Enter", "a", "@Alan Wu "],
@@ -152,7 +153,9 @@ for (const [how, suffix, expected] of [
     assert.ok(list.onTrigger({ line: 0, ch: 3 }, fake.editor));
     const rows = await list.getSuggestions();
     (list as unknown as SuggestList).suggestions!.setSuggestions!(rows);
-    fake.view.dispatch({ changes: { from: 3, insert: suffix }, selection: { anchor: 4 } });
+    const type = () => fake.view.dispatch({ changes: { from: 3, insert: suffix }, selection: { anchor: 4 } });
+    if (how === "pending input") Object.assign(fake.view, { observer: { forceFlush: type } });
+    else type();
     if (how === "late") list.onTrigger({ line: 0, ch: 4 }, fake.editor);
     if (how === "Mod+Enter") {
       const keys = (list.scope as unknown as { keys: { key: string; modifiers: string[]; func(e: unknown): unknown }[] }).keys;
