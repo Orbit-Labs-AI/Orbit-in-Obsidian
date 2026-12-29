@@ -107,7 +107,6 @@ test("PNG, JPEG, WebP and HEIC words come from local OCR at page 1, once per con
   assert.equal(calls.length, 5);
 
   const pngPath = "Pics/photo.png";
-  const oldBytes = vault.meta(pngPath)!.bytes;
   const changed = vault.seed(pngPath, Uint8Array.of(7, 9, 9), vault.meta(pngPath)!.changed + 10);
   assert.equal((await files.words(changed, life.signal)).text, "旧的潮汐");
   assert.equal(calls.length, 6);
@@ -119,7 +118,6 @@ test("PNG, JPEG, WebP and HEIC words come from local OCR at page 1, once per con
   const movedMeta = vault.meta(renamedPath)!;
   assert.equal((await files.words(movedMeta, life.signal)).text, "旧的潮汐");
   assert.equal(calls.length, 6, "rename of the same bytes does not run OCR again");
-  assert.ok(oldBytes.byteLength > 0);
 
   await files.forget(changeOf(renamedPath, "deleted"));
   vault.drop(renamedPath);
@@ -190,7 +188,7 @@ test("OCR words stand in search by words and by meaning with their page, and van
   const picMeta = vault.seed("Attachments/Beacon.png", picBytes), pdfMeta = vault.seed("Attachments/WhaleScan.pdf", scanBytes);
   const pdfService = fakePdf([null, null], { images: new Map([[1, Uint8Array.of(81)], [2, Uint8Array.of(82)]]) });
   const engine = fakeOcr(image => {
-    if (image[0] === 71) return "Beacon over the quay";
+    if (image[0] === 71) return "Lighthouse over the quay";
     if (image[0] === 82) return "Whales rest in the deep harbour.";
     return "Front cover drawing";
   }, calls);
@@ -198,7 +196,7 @@ test("OCR words stand in search by words and by meaning with their page, and van
 
   const events: FromIndex[] = [], passages: Wanted[] = [];
   const post = createIndex({
-    store: disk.store(), ...sheetEngine(), now: () => clock.now, later: (ms, run) => world.later(ms, run),
+    store: disk.store(), ...sheetEngine(), now: () => clock.now(), later: (ms, run) => { world.later(ms, run); },
     send(event) { events.push(event); if (event.is === "passages") passages.push(...event.passages); },
   });
   const settle = async () => { for (let turn = 0; turn < 4; turn++) { await world.run(); await new Promise(resolve => setImmediate(resolve)); await world.run(); } };
@@ -208,7 +206,7 @@ test("OCR words stand in search by words and by meaning with their page, and van
   await settle();
   for (const meta of [picMeta, pdfMeta]) {
     const read = await ocrFiles.words(meta, life.signal);
-    assert.notEqual(read.text, null);
+    if (read.text === null) assert.fail("expected OCR words");
     post({ do: "text", ...meta, text: read.text, parts: read.parts });
   }
   await settle();
@@ -227,7 +225,7 @@ test("OCR words stand in search by words and by meaning with their page, and van
     return events.filter((event): event is Extract<FromIndex, { is: "found" }> => event.is === "found" && event.ask === n && event.last).at(-1)?.answer ?? { found: [], left: [] };
   };
 
-  const picHits = await ask(1, { words: "Beacon", kinds: ["file"] });
+  const picHits = await ask(1, { words: "Lighthouse", kinds: ["file"] });
   assert.deepEqual(picHits.found.map(row => [row.file, row.places[0]?.at]), [["Attachments/Beacon.png", "page=1"]]);
 
   const scanWord = await ask(2, { words: "harbour", kinds: ["file"] });
@@ -235,6 +233,7 @@ test("OCR words stand in search by words and by meaning with their page, and van
 
   const meant = await ask(3, { words: "cetacean nap", kinds: ["file"] }, vectorOf("cetacean nap"));
   assert.deepEqual(meant.found.map(row => [row.file, row.matches, row.places[0]?.at]), [["Attachments/WhaleScan.pdf", 0, "page=2"]]);
+  assert.match(meant.found[0]!.places[0]!.excerpt, /Whales rest in the deep harbour/);
   assert.ok(calls.length === 3, "three images OCR'd once");
 
   post({ do: "files", files: [], gone: [pdfMeta.path, picMeta.path] });
@@ -250,7 +249,7 @@ test("without local OCR on a computer pictures and scans are found by name and r
     const world = new World(), clock = new Device(world, []).clock, life = new AbortController();
     const events: FromIndex[] = [];
     const post = createIndex({
-      store: new VectorDisk().store(), ...sheetEngine(), now: () => clock.now, later: (ms, run) => world.later(ms, run),
+      store: new VectorDisk().store(), ...sheetEngine(), now: () => clock.now(), later: (ms, run) => { world.later(ms, run); },
       send: event => { events.push(event); },
     });
     const vault = new VaultMem(), calls: Uint8Array[] = [];
@@ -373,7 +372,7 @@ test("browserOcrGate follows battery charging and window visibility with event l
   assert.equal(typeof factory, "function", "browserOcrGate is provided");
   const life = new AbortController();
   const doc = new FakeTarget(), battery = new FakeBattery(false);
-  const gate = factory(life, { doc, battery: async () => battery });
+  const gate = factory(life.signal, { doc, battery: async () => battery });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(gate.paused, true, "starts paused on battery");
 

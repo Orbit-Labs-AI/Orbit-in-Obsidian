@@ -1,7 +1,7 @@
 import { settingsTab } from "../../contracts/config.ts";
 import { registeredFiles, type FileKey } from "../../contracts/document.ts";
 import { fileReaders, listExcerpts, limits, type FilePart, type FileReader, type LeftOut } from "../../contracts/search.ts";
-import { pdf, type Pdf } from "../../contracts/services.ts";
+import { ocr, pdf, type Ocr, type Pdf, type PdfPageImage } from "../../contracts/services.ts";
 import { digest, files, Refusal, type Context, type Eye, type Item, type Of } from "../../kernel/index.ts";
 import { hash } from "../../shared/markdown/units.ts";
 import type { FileChange, Files } from "../../kernel/index.ts";
@@ -15,6 +15,127 @@ export const UNPACKED_BYTES = 200_000_000;
 
 const STOP = { en: "Reading stopped.", zh: "读取已停止。" };
 const TEXT_ENDINGS = ["txt", "csv", "tsv", "json", "yaml", "yml", "log", "xml", "html", "htm"] as const;
+const PICTURE_ENDINGS: readonly string[] = ["png", "jpg", "jpeg", "webp", "heic"];
+const OCR_BATCH = 8;
+
+export class OcrGate {
+  readonly #causes = new Set<string>();
+  readonly #waiters = new Set<() => void>();
+  #run = new AbortController();
+
+  get paused(): boolean { return this.#causes.size > 0; }
+
+  pause(cause: string, on: boolean) {
+    const was = this.#causes.size > 0;
+    if (on) this.#causes.add(cause);
+    else this.#causes.delete(cause);
+    const now = this.#causes.size > 0;
+    if (!was && now) this.#run.abort();
+    else if (was && !now) {
+      this.#run = new AbortController();
+      for (const wake of [...this.#waiters]) wake();
+    }
+  }
+
+  async run<T>(signal: AbortSignal, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    for (;;) {
+      if (signal.aborted) throw new Refusal("stopped", STOP);
+      if (this.paused) {
+        await this.#open(signal);
+        continue;
+      }
+      const run = this.#run.signal;
+      try { return await fn(AbortSignal.any([signal, run])); }
+      catch (error) {
+        if (signal.aborted) throw new Refusal("stopped", STOP);
+        if (!run.aborted) throw error;
+      }
+    }
+  }
+
+  #open(signal: AbortSignal): Promise<void> {
+    if (!this.paused) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      const cleanup = () => { this.#waiters.delete(done); unwatch(); };
+      const done = () => { cleanup(); resolve(); };
+      const stop = () => { cleanup(); reject(new Refusal("stopped", STOP)); };
+      this.#waiters.add(done);
+      const unwatch = onStop(signal, stop);
+      if (!this.paused) done();
+    });
+  }
+}
+
+interface GateBattery extends EventTarget { readonly charging: boolean }
+interface GateDocument extends EventTarget { readonly hidden: boolean }
+
+export function browserOcrGate(life: AbortSignal, env?: {
+  readonly doc?: GateDocument | undefined;
+  readonly battery?: (() => Promise<GateBattery | undefined>) | undefined;
+}): OcrGate {
+  const gate = new OcrGate();
+  const doc = env && "doc" in env ? env.doc : typeof document === "undefined" ? undefined : document;
+  const getBattery = env?.battery ?? (() => {
+    if (typeof navigator === "undefined") return Promise.resolve(undefined);
+    const nav = navigator as { getBattery?: () => Promise<GateBattery> };
+    return nav.getBattery ? nav.getBattery() : Promise.resolve(undefined);
+  });
+  let onBattery = false, hidden = Boolean(doc?.hidden), frozen = false;
+  const sync = () => {
+    gate.pause("battery", onBattery);
+    gate.pause("window", hidden || frozen);
+  };
+  sync();
+  doc?.addEventListener("visibilitychange", () => { hidden = doc.hidden; sync(); }, { signal: life });
+  doc?.addEventListener("freeze", () => { frozen = true; sync(); }, { signal: life });
+  doc?.addEventListener("resume", () => { frozen = false; sync(); }, { signal: life });
+  void Promise.resolve().then(getBattery).then(battery => {
+    if (!battery || life.aborted) return;
+    const update = () => { onBattery = !battery.charging; sync(); };
+    update();
+    battery.addEventListener("chargingchange", update, { signal: life });
+  }, () => undefined);
+  return gate;
+}
+
+async function* picturePartsWithOcr(service: Ocr, bytes: Uint8Array, signal: AbortSignal, gate?: OcrGate): AsyncGenerator<FilePart> {
+  if (signal.aborted) throw new Refusal("stopped", STOP);
+  const text = gate ? await gate.run(signal, local => service.recognize(bytes, local)) : await service.recognize(bytes, signal);
+  yield { at: "page=1", page: 1, text: text.trim() };
+}
+
+async function* pdfPartsWithOcr(pdfService: Pdf, service: Ocr, bytes: Uint8Array, signal: AbortSignal, gate?: OcrGate): AsyncGenerator<FilePart> {
+  const pages: { readonly page: number; readonly text: string }[] = [];
+  for await (const page of pdfService.read(bytes, signal)) {
+    if (signal.aborted) throw new Refusal("stopped", STOP);
+    pages.push({ page: page.page, text: page.text });
+  }
+  const render = pdfService.render;
+  const blank = pages.filter(page => !page.text.trim()).map(page => page.page);
+  const recognized = new Map<number, string>();
+  if (render && blank.length) {
+    const bind = render.bind(pdfService);
+    for (let at = 0; at < blank.length; at += OCR_BATCH) {
+      if (signal.aborted) throw new Refusal("stopped", STOP);
+      let images: readonly PdfPageImage[] = [];
+      try { images = await bind(bytes, blank.slice(at, at + OCR_BATCH), signal); }
+      catch (error) {
+        if (signal.aborted || error instanceof Refusal && error.code === "stopped") throw new Refusal("stopped", STOP);
+      }
+      for (const item of images) {
+        try {
+          const text = gate ? await gate.run(signal, local => service.recognize(item.image, local)) : await service.recognize(item.image, signal);
+          recognized.set(item.page, text.trim());
+        } catch (error) {
+          if (signal.aborted || error instanceof Refusal && error.code === "stopped") throw new Refusal("stopped", STOP);
+        }
+      }
+    }
+  }
+  for (const page of pages) {
+    yield { at: `page=${page.page}`, page: page.page, text: page.text.trim() ? page.text : recognized.get(page.page) ?? "" };
+  }
+}
 
 type ReaderKind = "pdf" | "word" | "canvas" | "text" | "picture";
 export type ListInput = Of<typeof listExcerpts.input>;
@@ -46,6 +167,8 @@ export interface FilesHome {
   readonly mobile: boolean;
   readonly signal: AbortSignal;
   readonly pdf?: Pdf | undefined;
+  readonly ocr?: Ocr | undefined;
+  readonly gate?: OcrGate | undefined;
   readonly given?: () => readonly Source[];
   readonly store?: WordKeep | undefined;
 }
@@ -291,6 +414,7 @@ export class SearchFiles {
   readonly #home: FilesHome;
   readonly #builtin: readonly Builtin[];
   #given: readonly Source[] = [];
+  #ocrChecked: Promise<Ocr | undefined> | undefined;
   #queue: Promise<unknown> = Promise.resolve();
   readonly #memory = memoryKeep();
   readonly #keys = new Map<string, string>();
@@ -348,6 +472,12 @@ export class SearchFiles {
 
   get #limit() { return this.#home.mobile ? MOBILE_BYTES : COMPUTER_BYTES; }
 
+  #ocrService(): Promise<Ocr | undefined> {
+    if (this.#home.mobile || !this.#home.ocr) return Promise.resolve(undefined);
+    const service = this.#home.ocr;
+    return this.#ocrChecked ??= service.supported().then(ok => ok ? service : undefined, () => undefined);
+  }
+
   async #readerFor(path: string) {
     const ending = endingOf(path);
     if (!ending) return null;
@@ -356,8 +486,29 @@ export class SearchFiles {
       const reader = await source.read();
       if (reader) return { read: reader.read, key: [source.id ?? "contributed", source.what, ending] };
     }
+    if (PICTURE_ENDINGS.includes(ending)) {
+      const service = await this.#ocrService();
+      if (!service) return null;
+      const gate = this.#home.gate;
+      return {
+        read: (file: { readonly path: string; readonly bytes: Uint8Array }, signal: AbortSignal) => picturePartsWithOcr(service, file.bytes, signal, gate),
+        key: ["ocr-picture", service.kind, ending],
+      };
+    }
     for (const built of this.#builtin) {
-      if (built.endings.includes(ending)) return { read: built.read, key: ["builtin", built.what, ending] };
+      if (!built.endings.includes(ending)) continue;
+      if (built.what === "pdf") {
+        const service = await this.#ocrService();
+        const pdfService = this.#home.pdf;
+        if (service && pdfService?.render) {
+          const gate = this.#home.gate;
+          return {
+            read: (file: { readonly path: string; readonly bytes: Uint8Array }, signal: AbortSignal) => pdfPartsWithOcr(pdfService, service, file.bytes, signal, gate),
+            key: ["ocr-pdf", service.kind, ending],
+          };
+        }
+      }
+      return { read: built.read, key: ["builtin", built.what, ending] };
     }
     return null;
   }
@@ -546,10 +697,13 @@ function decodeAfter(after: string, version: string, count: number): { readonly 
 export function searchFiles(context: Context, options: { readonly closed: (path: string) => boolean }): SearchFiles {
   const vault = context.use(files);
   const pdfService = context.has(pdf) ? context.use(pdf) : undefined;
+  const ocrService = context.has(ocr) ? context.use(ocr) : undefined;
   const mobile = !context.has(settingsTab) || context.use(settingsTab).device.form !== "computer";
+  const gate = !mobile && ocrService ? browserOcrGate(context.signal) : undefined;
   const home = digest(JSON.stringify([context.device, context.me, context.workspace.name]));
   const found = new SearchFiles({
     vaultFiles: vault, closed: options.closed, mobile, signal: context.signal, pdf: pdfService,
+    ...(ocrService ? { ocr: ocrService } : {}), ...(gate ? { gate } : {}),
     store: indexedKeep(`orbit:file-words:${home}`),
   });
   context.defer(context.items(fileReaders, items => { found.given(items); }));

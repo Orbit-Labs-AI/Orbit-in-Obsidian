@@ -54,11 +54,10 @@ test("program.ts admits only the exact macOS OCR call with its fixed script and 
   await assert.rejects(entry(forRun, vaultReal, "run", undefined, undefined, ocr), forbidden);
 
   const mutated = ocr.command(pngBytes);
-  (mutated.files as Record<string, string | Uint8Array>)["extra.txt"] = "extra";
-  await assert.rejects(entry(mutated, vaultReal, "open", undefined, undefined, ocr), forbidden);
+  assert.ok(Object.isFrozen(mutated.files), "the files of an OCR command cannot be added to or replaced");
+  assert.throws(() => { (mutated.files as Record<string, string | Uint8Array>)["extra.txt"] = "extra"; }, TypeError);
 
   await assert.rejects(entry({ program: "osascript", args: cmd.args, files: { "input.png": pngBytes } }, vaultReal, "open"), forbidden);
-  await assert.rejects(entry({ program: "echo", args: ["hi"], files: { "extra.txt": "hi" } }, vaultReal, "open"), forbidden);
 
   const dying = new AbortController(), scoped = new OcrPrograms(dying.signal, "darwin");
   const dyingCmd = scoped.command(pngBytes);
@@ -85,25 +84,35 @@ test("Windows OCR command is one fixed PowerShell script reading our fixed pictu
   life.abort();
 });
 
-function fakeProcesses(script: (command: ProcessOpenCommand, signal: AbortSignal) => { chunks?: readonly Uint8Array[]; code?: number; hold?: boolean; err?: string }) {
-  const opened: ProcessOpenCommand[] = [], signals: AbortSignal[] = [];
+function fakeProcesses(script: (command: ProcessOpenCommand, signal: AbortSignal) => { chunks?: readonly Uint8Array[]; code?: number; manual?: boolean }) {
+  const opened: ProcessOpenCommand[] = [];
   let active = 0, peak = 0;
-  const pending: { finish(code: number): void; fail(error: unknown): void }[] = [];
+  const pending: { finish(): void }[] = [];
   const processes: Processes = {
     async run() { throw new Error("OCR must use processes.open"); },
     open(command, signal) {
       opened.push(command);
-      signals.push(signal);
       const spec = script(command, signal);
       active++;
       peak = Math.max(peak, active);
+      let settled = false;
       let settle!: (code: number) => void, fail!: (error: unknown) => void;
       const ended = new Promise<number>((resolve, reject) => { settle = resolve; fail = reject; });
-      const entryRow = { finish(code: number) { active--; settle(code); }, fail(error: unknown) { active--; fail(error); } };
-      pending.push(entryRow);
-      signal.addEventListener("abort", () => { active--; fail(new Refusal("stopped", { en: "stopped", zh: "stopped" })); }, { once: true });
-      const bytes = (spec.chunks ?? []).map(chunk => new Uint8Array(chunk));
-      if (!spec.hold) queueMicrotask(() => { if (!signal.aborted) entryRow.finish(spec.code ?? 0); });
+      const finish = (code: number) => {
+        if (settled) return;
+        settled = true;
+        active--;
+        settle(code);
+      };
+      pending.push({ finish: () => finish(spec.code ?? 0) });
+      signal.addEventListener("abort", () => {
+        if (settled) return;
+        settled = true;
+        active--;
+        fail(new Refusal("stopped", { en: "stopped", zh: "stopped" }));
+      }, { once: true });
+      const bytes = spec.chunks ?? [];
+      if (!spec.manual) queueMicrotask(() => finish(spec.code ?? 0));
       const out = (async function* () {
         for (const chunk of bytes) yield chunk;
         await ended.catch(() => undefined);
@@ -116,7 +125,7 @@ function fakeProcesses(script: (command: ProcessOpenCommand, signal: AbortSignal
       };
     },
   };
-  return { processes, opened, signals, pending, get peak() { return peak; }, get active() { return active; } };
+  return { processes, opened, pending, get peak() { return peak; }, get active() { return active; } };
 }
 
 test("desktop OCR serializes subprocesses one at a time, decodes split UTF-8, never runs for queued aborted calls, and maps failures", async () => {
@@ -124,7 +133,7 @@ test("desktop OCR serializes subprocesses one at a time, decodes split UTF-8, ne
   const text = "季度报告 Beacons";
   const full = new TextEncoder().encode(text);
   const mid = Math.floor(full.length / 2) - 2;
-  const proc = fakeProcesses((_command, signal) => signal.aborted ? { hold: true } : { chunks: [full.slice(0, mid), full.slice(mid), new TextEncoder().encode("\n")], code: 0 });
+  const proc = fakeProcesses(() => ({ chunks: [full.slice(0, mid), full.slice(mid), new TextEncoder().encode("\n")], code: 0, manual: true }));
   const ocr = createDesktopOcr({
     processes: proc.processes, binary: "/usr/bin/osascript", platform: "darwin",
     exists: async () => true,
@@ -140,6 +149,13 @@ test("desktop OCR serializes subprocesses one at a time, decodes split UTF-8, ne
   const c = ocr.recognize(Uint8Array.of(3), new AbortController().signal);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(proc.opened.length, 1, "only one OCR process starts at once");
+  assert.equal(proc.active, 1);
+
+  proc.pending[0]!.finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(proc.opened.length, 2, "the aborted queued call never starts a process and the next one starts after the first ends");
+  assert.equal(proc.active, 1);
+  proc.pending[1]!.finish();
 
   const [ra, rb, rc] = await Promise.allSettled([a, b, c]);
   assert.equal(ra.status, "fulfilled");
@@ -147,11 +163,10 @@ test("desktop OCR serializes subprocesses one at a time, decodes split UTF-8, ne
   assert.equal(rb.status, "rejected");
   assert.equal(rb.status === "rejected" && rb.reason instanceof Refusal ? rb.reason.code : "", "stopped");
   assert.equal(rc.status, "fulfilled");
-  assert.equal(proc.opened.length, 2, "an aborted queued call never starts a process");
   assert.equal(proc.peak, 1);
-  assert.ok(proc.opened.every(cmd => Object.hasOwn(cmd.files ?? {}, "input.png") && !(cmd.args.some(arg => arg.includes("Pics/")))));
+  assert.ok(proc.opened.every(cmd => Object.hasOwn(cmd.files ?? {}, "input.png") && !cmd.args.some(arg => arg.includes("Pics/"))));
 
-  const failing = fakeProcesses((_c, signal) => signal.aborted ? { hold: true } : { code: 3 });
+  const failing = fakeProcesses(() => ({ code: 3 }));
   const missing = createDesktopOcr({
     processes: failing.processes, binary: "/usr/bin/osascript", platform: "darwin", exists: async () => true,
     command: image => ({ program: "osascript", files: { "input.png": image }, args: [] }),

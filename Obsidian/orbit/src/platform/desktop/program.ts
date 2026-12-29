@@ -5,6 +5,7 @@ import { isPiCheck, piFolder, probes } from "../../contracts/crew.ts";
 import type { ProcessCommand, ProcessOpenCommand } from "../../contracts/services.ts";
 import { forgePrompt, isForgeCredentialProbe } from "../services/processes.ts";
 import { Refusal } from "../../kernel/index.ts";
+import { MAC_OCR_SCRIPT, WINDOWS_OCR_SCRIPT } from "./ocr-script.ts";
 
 const system = ["PATH", "HOME", "USERPROFILE", "SystemRoot", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"];
 const agents = /^(?:claude|codex|agy|pi|echo|git|gh|node)(?:\.exe)?$/i;
@@ -88,8 +89,11 @@ async function locate(name: string, vault?: string, first: readonly string[] = [
 }
 
 const versionOfClaude = /[\\/]claude[\\/]versions[\\/][^\\/]+$/;
-async function verifyNative(path: string, embedding = false) {
-  if (embedding ? !/^llama-embedding(?:\.exe)?$/i.test(basename(path)) : !agents.test(basename(path)) && !versionOfClaude.test(path)) refused();
+async function verifyNative(path: string, kind: "agent" | "embedding" | "ocr" = "agent") {
+  const named = kind === "ocr" ? /^(?:osascript|powershell\.exe)$/.test(basename(path))
+    : kind === "embedding" ? /^llama-embedding(?:\.exe)?$/i.test(basename(path))
+      : agents.test(basename(path)) || versionOfClaude.test(path);
+  if (!named) refused();
   const file = await open(path, "r");
   try {
     const bytes = Buffer.alloc(4);
@@ -141,7 +145,7 @@ export async function embeddingProgram(vault: string, directories: readonly stri
     try {
       const file = await outside(join(dir, windows ? "llama-embedding.exe" : "llama-embedding"), vault);
       await access(file, windows ? 0 : 1);
-      return await verifyNative(file, true);
+      return await verifyNative(file, "embedding");
     } catch (error) {
       if (!absent(error) && !(error instanceof Refusal) && (error as NodeJS.ErrnoException).code !== "EACCES") throw error;
     }
@@ -173,9 +177,64 @@ export class EmbeddingPrograms {
   }
 }
 
-export async function entry(command: ProcessCommand | ProcessOpenCommand, vault?: string, mode: "run" | "open" = "run", home?: string, embeddings?: EmbeddingPrograms): Promise<{
+export function ocrBinaryPath(platform = process.platform, systemRoot = process.env.SystemRoot ?? "C:\\Windows"): string {
+  if (platform === "darwin") return "/usr/bin/osascript";
+  if (platform === "win32") return join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+  return "";
+}
+
+interface OcrCall { readonly program: string; readonly at: string; readonly args: readonly string[]; readonly life: AbortSignal }
+
+export class OcrPrograms {
+  readonly #signal: AbortSignal;
+  readonly #handles = new WeakMap<object, OcrCall>();
+  readonly #program: string;
+  readonly #args: readonly string[] | undefined;
+  readonly binary: string;
+
+  constructor(signal: AbortSignal, platform = process.platform, systemRoot = process.env.SystemRoot ?? "C:\\Windows") {
+    this.#signal = signal;
+    this.binary = ocrBinaryPath(platform, systemRoot);
+    this.#program = platform === "darwin" ? "osascript" : platform === "win32" ? "powershell.exe" : "";
+    this.#args = platform === "darwin"
+      ? Object.freeze(["-l", "JavaScript", "-e", MAC_OCR_SCRIPT, "input.png"])
+      : platform === "win32"
+        ? Object.freeze(["-NoProfile", "-NonInteractive", "-STA", "-Command", WINDOWS_OCR_SCRIPT])
+        : undefined;
+  }
+
+  readonly command = (image: Uint8Array): ProcessOpenCommand => {
+    const args = this.#args;
+    if (this.#signal.aborted || !args) refused();
+    const files = Object.freeze({ "input.png": new Uint8Array(image) });
+    this.#handles.set(files, { program: this.#program, at: this.binary, args, life: this.#signal });
+    return { program: this.#program, files, args: [...args] };
+  };
+
+  take(files: object): OcrCall | undefined {
+    const call = this.#handles.get(files);
+    this.#handles.delete(files);
+    return call;
+  }
+}
+
+export async function entry(command: ProcessCommand | ProcessOpenCommand, vault?: string, mode: "run" | "open" = "run", home?: string, embeddings?: EmbeddingPrograms, ocr?: OcrPrograms): Promise<{
   at: string; path: string; args: readonly string[]; env: NodeJS.ProcessEnv; check?(): void;
 }> {
+  const ocrCall = "files" in command && command.files && ocr?.take(command.files);
+  if (ocrCall) {
+    const keys = command.files ? Object.keys(command.files) : [];
+    if (mode !== "open" || command.cwd !== undefined || command.env !== undefined
+      || ocrCall.life.aborted || keys.length !== 1 || keys[0] !== "input.png"
+      || command.program !== ocrCall.program || !matchesArgs(command.args, ocrCall.args)) refused();
+    const path = await outside(ocrCall.at, vault);
+    await verifyNative(path, "ocr");
+    if (ocrCall.life.aborted) refused();
+    return {
+      at: ocrCall.at, path, args: [...ocrCall.args], env: environment(),
+      check: () => { if (ocrCall.life.aborted) refused(); },
+    };
+  }
   const embedding = "files" in command && command.files && embeddings?.take(command.files);
   if (embedding && vault && mode === "open" && !command.cwd && command.program === "llama-embedding" && !command.args.length) {
     const path = await embeddingProgram(vault);

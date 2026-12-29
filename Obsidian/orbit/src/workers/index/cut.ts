@@ -1,5 +1,5 @@
 import { hash } from "../../shared/markdown/units.ts";
-import { blockKinds, type Sheet } from "../../shared/search/types.ts";
+import { blockKinds, type Sheet, type WordPart } from "../../shared/search/types.ts";
 
 export interface Piece { readonly digest: string; readonly from: number; readonly to: number }
 const PROPERTIES = blockKinds.indexOf("properties"), HEADING = blockKinds.indexOf("heading");
@@ -24,7 +24,26 @@ function endOf(text: string, from: number, to: number, most: number): number {
  * A text in pieces of at most `most` characters for a model of vectors: neighbouring blocks below one heading together, a long block by itself in several.
  * Each has the title and the headings above it in front, because a paragraph alone often doesn't say what it is about.
  */
-export function* piecesOf(title: string, { text, blocks }: Pick<Sheet, "text" | "blocks">, most: number): Generator<Piece & { readonly words: string }> {
+function* cutParts(title: string, text: string, parts: readonly WordPart[], most: number): Generator<Piece & { readonly words: string }> {
+  const head = title.slice(0, Math.floor(most / 2)), room = most - head.length - 1;
+  let count = 0;
+  for (let index = 0; index < parts.length && count < MOST_PIECES; index++) {
+    const start = parts[index]!.from;
+    const end = index + 1 < parts.length ? Math.max(start, parts[index + 1]!.from) : text.length;
+    for (let at = start; at < end && count < MOST_PIECES;) {
+      const next = endOf(text, at, end, room), said = spoken(text.slice(at, next));
+      if (/[\p{L}\p{N}]{2}/u.test(said)) {
+        const words = `${head}\n${said}`;
+        count++;
+        yield { digest: digestOf(words), from: at, to: next, words };
+      }
+      at = next;
+    }
+  }
+}
+
+export function* piecesOf(title: string, { text, blocks, parts }: Pick<Sheet, "text" | "blocks" | "parts">, most: number): Generator<Piece & { readonly words: string }> {
+  if (parts?.length) { yield* cutParts(title, text, parts, most); return; }
   const above: { readonly level: number; readonly words: string }[] = [];
   let start = -1, end = -1, count = 0;
   function* close() {

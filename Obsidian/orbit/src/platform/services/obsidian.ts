@@ -24,6 +24,7 @@ import {
   clipboard,
   localEmbeddings,
   net,
+  ocr,
   web,
   pdf,
   printing,
@@ -36,6 +37,7 @@ import {
   workers,
   type Clipboard,
   type LocalEmbeddings,
+  type Ocr,
   type Net,
   type Web,
   type Pdf,
@@ -419,6 +421,13 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   if (desktop && processesCtrl && vault) {
     const { desktopEmbeddings } = await import("../desktop/local-embeddings.ts");
     entries.push(offer<LocalEmbeddings>(localEmbeddings, desktopEmbeddings(vault, processesCtrl.service, netCtrl, processesCtrl.embeddingCommand)));
+  }
+  if (desktop && processesCtrl && (Platform.isMacOS || Platform.isWin)) {
+    const { createDesktopOcr } = await import("../desktop/ocr.ts");
+    entries.push(offer<Ocr>(ocr, createDesktopOcr({
+      processes: processesCtrl.service, command: processesCtrl.ocrCommand, binary: processesCtrl.ocrBinary,
+      platform: Platform.isMacOS ? "darwin" : "win32",
+    })));
   }
   if (workersCtrl) entries.push(offer<Workers>(workers, workersCtrl.service));
   if (clipboardSvc) entries.push(offer<Clipboard>(clipboard, clipboardSvc));

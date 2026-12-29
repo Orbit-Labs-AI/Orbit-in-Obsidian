@@ -112,6 +112,14 @@ export const platformSupport = {
       zh: "这里按文字、名称和拼音查找。本地按意思查找需要电脑。",
     } } },
   },
+  ocr: {
+    feature: "search.files",
+    name: { en: "Local picture text recognition", zh: "本机图片文字识别" },
+    platforms: { mobile: { kind: "another way", says: {
+      en: "On a phone or tablet pictures are found by their names; words inside pictures are read on a Mac or Windows computer.",
+      zh: "手机和平板上按名称查找图片；图片中的文字在 Mac 或 Windows 电脑上识别。",
+    } } },
+  },
   processes: {
     feature: "agent.programs", name: { en: "External programs", zh: "外部程序" },
     platforms: { mobile: { kind: "another way", says: {
