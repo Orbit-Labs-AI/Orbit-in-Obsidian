@@ -311,34 +311,20 @@ try {
   await host.eval(() => {
     const mod = window.app.plugins.plugins.orbit.exportModule;
     const note = mod.adapter.getNoteByPath("Notes/zh-report.md");
-    mod.openDialog([note], { format: "pdf" });
+    mod.open([note], "docx");
   });
-  await host.waitFor(() => Boolean(document.querySelector('.orbit-pdf-dialog .orbit-export-format button[data-id="docx"]')), [], { timeout: 15_000, label: "format switcher visible" });
-
-  // Click Word format button in the one dialog
-  await host.eval(() => {
-    const btn = document.querySelector('.orbit-pdf-dialog .orbit-export-format button[data-id="docx"]');
-    btn.click();
-  });
-  await host.waitFor(() => Boolean(document.querySelector(".orbit-pdf-dialog .orbit-word-omissions-list")), [], { timeout: 15_000, label: "zh word omissions shown" });
-
-  const zhDialogInfo = await host.eval(() => ({
-    format: document.querySelector(".orbit-pdf-dialog")?.dataset.format,
-    omissions: Array.from(document.querySelectorAll(".orbit-word-omission-item")).map(el => el.textContent),
-    pills: Array.from(document.querySelectorAll(".orbit-word-pill")).map(el => el.textContent),
-  }));
-  console.log("ZH Dialog Info:", JSON.stringify(zhDialogInfo));
-  assert.equal(zhDialogInfo.format, "docx");
-  assert.ok(zhDialogInfo.omissions.length >= 4, "expected omissions listed in dialog");
+  await host.waitFor(() => Boolean(document.querySelector(".orbit-dialog .orbit-export-sheet")), [], { timeout: 15_000, label: "zh look at Word shown" });
   await shot(host, "dialog-zh-light");
 
   const zhOutPath = path.join(exportsDir, "zh-note.docx");
   await answerDialogs(host, zhOutPath);
   await host.eval(async () => {
     const mod = window.app.plugins.plugins.orbit.exportModule;
-    const dlg = Array.from(mod.dialogs)[0];
-    dlg.s.openAfterExport = false;
-    await dlg.doExport();
+    const press = words => [...document.querySelectorAll(".orbit-dialog button, .orbit-dialog [role=switch]")].find(one => words.includes(one.textContent.trim()) || one.getAttribute("role") === "switch" && words.includes("switch") && one.getAttribute("aria-checked") === "true")?.click();
+    press(["switch"]);
+    press(["导出", "Export"]);
+    for (let turn = 0; turn < 300 && mod.dialogs.size; turn++) await new Promise(done => setTimeout(done, 100));
+    if (mod.dialogs.size) throw new Error("the dialog stayed: " + document.querySelector(".orbit-dialog").innerText);
   });
 
   const zhBytes = new Uint8Array(await readFile(zhOutPath));
@@ -365,18 +351,20 @@ try {
     document.body.classList.add("theme-dark");
     const mod = window.app.plugins.plugins.orbit.exportModule;
     const note = mod.adapter.getNoteByPath("Notes/en-report.md");
-    mod.openDialog([note], { format: "docx" });
+    mod.open([note], "docx");
   });
-  await host.waitFor(() => Boolean(document.querySelector(".orbit-pdf-dialog .orbit-word-omissions-list")), [], { timeout: 15_000, label: "en word omissions shown" });
+  await host.waitFor(() => Boolean(document.querySelector(".orbit-dialog .orbit-export-sheet")), [], { timeout: 15_000, label: "en word omissions shown" });
   await shot(host, "dialog-en-dark");
 
   const enOutPath = path.join(exportsDir, "en-note.docx");
   await answerDialogs(host, enOutPath);
   await host.eval(async () => {
     const mod = window.app.plugins.plugins.orbit.exportModule;
-    const dlg = Array.from(mod.dialogs)[0];
-    dlg.s.openAfterExport = false;
-    await dlg.doExport();
+    const press = words => [...document.querySelectorAll(".orbit-dialog button, .orbit-dialog [role=switch]")].find(one => words.includes(one.textContent.trim()) || one.getAttribute("role") === "switch" && words.includes("switch") && one.getAttribute("aria-checked") === "true")?.click();
+    press(["switch"]);
+    press(["导出", "Export"]);
+    for (let turn = 0; turn < 300 && mod.dialogs.size; turn++) await new Promise(done => setTimeout(done, 100));
+    if (mod.dialogs.size) throw new Error("the dialog stayed: " + document.querySelector(".orbit-dialog").innerText);
   });
 
   const enBytes = new Uint8Array(await readFile(enOutPath));
@@ -401,7 +389,7 @@ try {
   const runOutPath = path.join(exportsDir, "run-op-test.docx");
   const runResult = await host.eval(async outPath => {
     const plugin = window.app.plugins.plugins.orbit;
-    return plugin.runExport({
+    return plugin.exportModule.run({
       files: ["Notes/en-report.md"],
       format: "docx",
       destination: outPath,

@@ -1,7 +1,7 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict"
 import { test } from "node:test"
-import { boardModule, countWaiting, looks, moveCard, refusals, updateLook } from "../../../src/contracts/board.ts"
-import { detailModule } from "../../../src/contracts/detail.ts"
+import { boardModule, listBoard, looks, moveCard, refusals, updateLook } from "../../../src/contracts/board.ts"
+import { detailModule, type Act } from "../../../src/contracts/detail.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { createProject } from "../../../src/contracts/project.ts"
 import { archiveTask, cancelTask, createTask, deletedPlaces, deleteTask, finishTask, listDeleted, moveTask, submitTask, taskItem, tasks, updateTask, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../src/contracts/task.ts"
@@ -11,11 +11,12 @@ import { Board } from "../../../src/modules/board/view/board.ts"
 import { actionsOf, stateWord, StepSlip } from "../../../src/modules/board/view/change.ts"
 import { Rows } from "../../../src/modules/board/view/rows.ts"
 import { RestoreSlip } from "../../../src/modules/board/view/trash.ts"
-import { lineOf } from "../../../src/modules/board/view/words.ts"
-import { Tasks } from "../../../src/modules/board/tasks.ts"
+import { dayWords, dueOf, lineOf } from "../../../src/modules/board/view/words.ts"
+import { Tasks, whenOf } from "../../../src/modules/board/tasks.ts"
+import { addDays, localDay } from "../../../src/shared/day.ts"
 import type { Spot } from "../../../src/ui/index.ts"
 import { footShelf } from "../../../src/ui/parts/toast/toast.ts"
-import { boardOn } from "./stand.ts"
+import { around, boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
 import { Device as Member, module, project } from "../task/fixture.ts"
@@ -28,7 +29,7 @@ async function desk(Kind: typeof Alone = Alone) {
   const world = new World(5), device = new Kind(world, [project, module, ...beside, board], "ada"), orbit: Orbit = await device.open(), { me } = orbit
   await world.finish(orbit.part("board").start())
   const make = async (input: object) => (await world.finish(me.call(createTask, input as never))).out.tasks[0] as TaskKey, row = (key: TaskKey) => me.get(tasks, key)!
-  const seen = () => new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: me.workspace.kind, today: "2026-12-29" })
+  const seen = (today = "2026-12-29") => new Tasks([...me.all(tasks)], { look: me, me: me.me, device: orbit.store.device, workspace: me.workspace.kind, today })
   const drop = (key: TaskKey, to: Parameters<typeof dropOf>[1], shown = seen(), along = shown.openBelow(key)) => {
     const found = dropOf({ key, status: shown.byKey.get(key)!.row.status }, to, to.status === "done" ? along.map(one => one.key) : [])
     if ("refused" in found) throw new Error(found.refused)
@@ -59,6 +60,23 @@ test("a card with open subtasks goes to Done only together with those that were 
   deepStrictEqual([row(book).status, row(page).status], ["done", "done"])
 })
 
+test("when a task was closed is one value for its heading and its card, also in the archive: canceled today is not an earlier one, and what is finished is never late again", async () => {
+  const { world, orbit, me, make, row, seen } = await desk(), due = "2024-03-07", closed: Record<string, readonly Act["by"][]> = {
+    "Finished Today": [finishTask], "Finished Today, archived": [finishTask, archiveTask], "Canceled Today": [cancelTask], "Canceled Today, archived": [cancelTask, archiveTask],
+  }
+  for (const [title, acts] of Object.entries(closed)) {
+    const key = await make({ title, due })
+    for (const by of acts) await world.finish(me.call(by, { tasks: [key] }, { expect: row(key).$.revision, press: orbit.press() }))
+    const day = localDay(me.wrote(tasks, key, "status")!.at!), item = seen(day).byKey.get(key)!, said = title.split(",")[0]!
+    deepStrictEqual([title, whenOf(item, day), whenOf(item, addDays(day, 6)), whenOf(item, addDays(day, 7)), dueOf(item, day)], [title, "just", "just", "before", { said: [said.startsWith("Finished") ? "今天完成" : "今天取消", said], late: false }])
+    deepStrictEqual([title, dueOf(item, day, true), item.finished !== null], [title, { said: dayWords(due, day), late: false }, said.startsWith("Finished")])
+  }
+  const put = await make({ title: "Put off", due }), today = localDay(row(put).$.made.at!)
+  strictEqual(whenOf(seen(today).byKey.get(put)!, today), "overdue")
+  await world.finish(me.call(archiveTask, { tasks: [put] }, { expect: row(put).$.revision, press: orbit.press() }))
+  deepStrictEqual([whenOf(seen(today).byKey.get(put)!, today), dueOf(seen(today).byKey.get(put)!, today).late], ["before", false])
+})
+
 test("moveCard refuses what is not here, what is archived and what changes nothing", async () => {
   const { world, orbit, me, make, row } = await desk(), key = await make({ title: "One" }), move = (task: TaskKey, to: object) => world.finish(me.call(moveCard, { task, to }, { press: orbit.press() }))
   await rejects(move("task:nowhere" as TaskKey, { priority: "high" }), code("missing"))
@@ -74,12 +92,13 @@ test("no agent moves a card, whatever it changes", async () => {
   await rejects(world.finish(agent.call(moveCard, { task: key, to: { priority: "high" } })))
 })
 
-test("what waits for a person is counted without a board, and in a team only what he accepts himself", async () => {
+test("board.count-waiting is retired and items awaiting acceptance live in Inbox rather than Today", { tags: ["board.waiting"] }, async () => {
+  strictEqual("countWaiting" in boardModule.operations, false)
   const { world, me, make } = await desk(Member), key = await make({ title: "Mine to accept" })
   await make({ title: "Something else" })
-  strictEqual((await world.finish(me.call(countWaiting, {}))).out.count, 0)
   await world.finish(me.call(submitTask, { tasks: [key] }))
-  strictEqual((await world.finish(me.call(countWaiting, {}))).out.count, 1)
+  const today = (await world.finish(me.call(listBoard, { start: "today" }))).out
+  strictEqual(today.rows.some(r => r.kind === "item" && r.id === key), false)
 })
 
 test("the board remembers on this device how it looked, including table fields, grouping, order and levels, and forgets it on demand", async () => {
@@ -297,7 +316,7 @@ function boardSurface(orbit: Orbit) {
   const ground = { host, view, clock: { now: () => 0, after: () => () => {} }, win: { value: {}, peek: () => ({}) }, report: (error: unknown) => { throw error } }
   const shelf = footShelf(ground as never, life as never, () => true)
   const stay = orbit.stay(orbit.me, end.signal)
-  const viewBoard = new Board({ stay, ground, life, screen: { el: {}, signal: end.signal, title() {}, close() {}, input: { view: { layout: "list" } }, pressed: (event: unknown) => event ? orbit.press() : undefined } } as never, orbit.store.device)
+  const viewBoard = new Board({ stay, ground, life, screen: { el: {}, signal: end.signal, title() {}, close() {}, input: { view: { layout: "list" } }, pressed: (event: unknown) => event ? orbit.press() : undefined } } as never, orbit.store.device, around)
   return {
     board: viewBoard, ground, shelf,
     close() { host.life.ended = true; end.abort(); for (const stop of cleanups.splice(0).reverse()) stop() },
@@ -386,7 +405,7 @@ test("a row goes between two others, below another, to another person and into a
     board.set({ group: "project" })
     deepStrictEqual([await go(a, { at: "group", id: guide }), row(a).project, await go(d, { at: "group", id: "" }), row(d).project], ["Move to Guide", guide, "Move to No project", null])
     board.set({ group: "assignees" })
-    deepStrictEqual([await go(c, { at: "group", id: "ada" }), row(c).assignees.map(one => one.person)], ["Move to 我", ["ada"]])
+    deepStrictEqual([await go(c, { at: "group", id: "ada" }), row(c).assignees.map(one => one.person)], ["Move to Me", ["ada"]])
     deepStrictEqual([await go(c, { at: "group", id: "" }), row(c).assignees], ["Move to Nobody yet", []])
     deepStrictEqual(await go(c, { at: "onto", id: "gone" }), refusals["missing-id"].en)
   } finally { ctrl.abort(); for (const stop of stops) stop() }

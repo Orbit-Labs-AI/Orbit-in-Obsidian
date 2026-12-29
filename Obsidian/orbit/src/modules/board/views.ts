@@ -4,6 +4,7 @@ import {
 } from "../../contracts/board.ts"
 import { Refusal, type By, type Look, type Tx } from "../../kernel/index.ts"
 import { identities } from "../../shared/held.ts"
+import { forWorkspace } from "./looks.ts"
 
 export interface ViewContext { readonly workspace: "solo" | "team"; readonly me: string; readonly device: string }
 export type Saved = SavedView | OwnSavedView
@@ -78,7 +79,7 @@ export const savedView = (look: Look, context: ViewContext, key: string): Saved 
 /** The one place that knows how the board begins, for the screen, a visit, an agent and a note. */
 export function startOf(look: Look, context: ViewContext, { start, view }: { readonly start?: string | undefined; readonly view?: BoardView | undefined }): { readonly start: string; readonly view: BoardView; readonly saved?: Saved } | null {
   const id = start ?? (view?.layout === "today" ? "today" : "all"), built = builtins(context.workspace).find(one => one.start === id), saved = built ? undefined : savedView(look, context, id)
-  return built || saved ? { start: id, view: { ...built?.view ?? viewOf(saved!), ...view }, ...saved && { saved } } : null
+  return built || saved ? { start: id, view: forWorkspace({ ...built?.view ?? viewOf(saved!), ...view }, context.workspace), ...saved && { saved } } : null
 }
 export function ofTasks(of = "task") { if (of !== "task") throw new Refusal("no-kind", openBoard.refuses!["no-kind"]!) }
 
