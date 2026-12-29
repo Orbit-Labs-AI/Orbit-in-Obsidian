@@ -25,7 +25,7 @@
   }
 
   .orbit-diagram-tools {
-    flex: 1 1 280px;
+    flex: 1 1 240px;
     min-inline-size: 0;
   }
 
@@ -34,24 +34,21 @@
     min-inline-size: 0;
   }
 
-  .orbit-diagram-notice {
-    color: var(--orbit-here);
-    font-size: var(--orbit-small);
-  }
-
   .orbit-diagram-viewport {
     display: block;
     inline-size: 100%;
+    max-inline-size: 100%;
+    overflow: auto;
   }
 
   .orbit-diagram-holder {
     display: block;
-    inline-size: 100%;
+    inline-size: fit-content;
+    min-inline-size: 100%;
   }
 
   .orbit-diagram-svg {
     display: block;
-    max-inline-size: 100%;
     block-size: auto;
   }
 
@@ -69,23 +66,6 @@
     color: var(--orbit-here);
     cursor: pointer;
     text-decoration: underline;
-  }
-
-  .orbit-diagram-error {
-    padding-block: 8px;
-  }
-
-  .orbit-diagram-error-head {
-    color: var(--orbit-crit);
-    font-weight: 600;
-    font-size: var(--orbit-side);
-  }
-
-  .orbit-diagram-error-msg {
-    margin-block-start: 4px;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
-    overflow-wrap: anywhere;
   }
 
   .orbit-diagram-source {
@@ -120,8 +100,6 @@
     min-block-size: 300px;
     max-block-size: 65vh;
     overflow: hidden;
-    border: 1px solid var(--orbit-line);
-    border-radius: var(--radius-s);
     cursor: grab;
     touch-action: none;
     user-select: none;

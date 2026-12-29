@@ -1,34 +1,38 @@
 import { createElement } from "preact";
-import type { Example } from "../../../../src/ui/parts/../../../src/ui/component.ts";
+import type { Example } from "../../../../src/ui/component.ts";
 import { Diagram } from "../../../../src/ui/parts/diagram/diagram.ts";
 
-const syncSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 150" font-family="var(--font-text)" font-size="13">
+const syncSvg = `<svg xmlns="http://www.w3.org/2000/svg" id="m-sync" viewBox="0 0 560 150" font-family="var(--font-text)" font-size="13">
+  <style>#m-sync .nodeLabel { color: var(--orbit-ink); font-size: 13px; line-height: 1.35; text-align: center; } #m-sync .edgeLabel { color: var(--orbit-soft); font-size: 12px; }</style>
   <defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--orbit-soft)"/></marker></defs>
-  <rect x="16" y="42" width="136" height="58" rx="6" fill="var(--orbit-ground)" stroke="var(--orbit-ink)" stroke-width="1.5"/>
-  <text x="84" y="67" text-anchor="middle" fill="var(--orbit-ink)" font-weight="600">本地笔记</text>
-  <text x="84" y="86" text-anchor="middle" fill="var(--orbit-soft)" font-size="11">Local note</text>
+  <g class="node" transform="translate(16, 40)">
+    <rect width="136" height="62" rx="6" fill="var(--orbit-ground)" stroke="var(--orbit-ink)" stroke-width="1.5"/>
+    <foreignObject x="8" y="10" width="120" height="44"><div xmlns="http://www.w3.org/1999/xhtml"><span class="nodeLabel"><p>本地笔记<br>Local note</p></span></div></foreignObject>
+  </g>
   <line x1="152" y1="71" x2="210" y2="71" stroke="var(--orbit-soft)" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <rect x="212" y="42" width="136" height="58" rx="6" fill="var(--orbit-ground)" stroke="var(--orbit-here)" stroke-width="1.8"/>
-  <text x="280" y="67" text-anchor="middle" fill="var(--orbit-here)" font-weight="600">同步层</text>
-  <text x="280" y="86" text-anchor="middle" fill="var(--orbit-soft)" font-size="11">Sync / Git</text>
+  <g class="node" transform="translate(212, 40)">
+    <rect width="136" height="62" rx="6" fill="var(--orbit-ground)" stroke="var(--orbit-here)" stroke-width="1.8"/>
+    <foreignObject x="8" y="10" width="120" height="44"><div xmlns="http://www.w3.org/1999/xhtml"><span class="nodeLabel"><p>审阅并同步<br>Review &amp; sync</p></span></div></foreignObject>
+  </g>
   <line x1="348" y1="71" x2="406" y2="71" stroke="var(--orbit-soft)" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <rect x="408" y="42" width="136" height="58" rx="6" fill="var(--orbit-ground)" stroke="var(--orbit-ai)" stroke-width="1.5"/>
-  <text x="476" y="67" text-anchor="middle" fill="var(--orbit-ai)" font-weight="600">另一台设备</text>
-  <text x="476" y="86" text-anchor="middle" fill="var(--orbit-soft)" font-size="11">Second device</text>
+  <g class="node" transform="translate(408, 40)">
+    <rect width="136" height="62" rx="6" fill="var(--orbit-ground)" stroke="var(--orbit-ai)" stroke-width="1.5"/>
+    <foreignObject x="8" y="10" width="120" height="44"><div xmlns="http://www.w3.org/1999/xhtml"><span class="nodeLabel"><p>发布<br>到团队</p></span></div></foreignObject>
+  </g>
 </svg>`;
 
 const syncSource = `flowchart LR
-  A[本地笔记 / Local note] --> B[同步层 / Sync]
-  B --> C[另一台设备 / Second device]`;
+  A[本地笔记<br>Local note] --> B{审阅并同步<br>Review & sync}
+  B -->|通过| C[发布<br>到团队]`;
 
 const noop = () => {};
 
 export const examples: readonly Example[] = [
   {
-    name: ["随主题同步的内联示意图", "Theme-synchronized inline diagram"],
+    name: ["随主题同步的 Mermaid 流程图", "Theme-synchronized Mermaid flowchart"],
     shows: ["rest"],
     draw: () => createElement(Diagram, {
-      title: ["笔记经同步层送达另一台设备", "Notes travel through the sync layer to a second device"],
+      title: ["笔记经审阅后发布到团队", "Notes go through review before reaching the team"],
       svg: syncSvg,
       source: syncSource,
       onEdit: noop,
@@ -38,7 +42,7 @@ export const examples: readonly Example[] = [
     name: ["点开全屏缩放与平移弹窗", "Open full-view pan and zoom dialog"],
     shows: ["full"],
     draw: () => createElement(Diagram, {
-      title: ["全屏查看双设备同步流程", "Full-view two-device sync flow"],
+      title: ["全屏查看发布流程", "Full-view publish flow"],
       svg: syncSvg,
       source: syncSource,
     }),
@@ -64,7 +68,7 @@ export const examples: readonly Example[] = [
     name: ["用于导出的静态示意图", "Frozen diagram for export"],
     shows: ["frozen"],
     draw: () => createElement(Diagram, {
-      title: ["双设备同步流程快照", "Two-device sync flow snapshot"],
+      title: ["发布流程快照", "Publish flow snapshot"],
       svg: syncSvg,
       frozen: true,
     }),

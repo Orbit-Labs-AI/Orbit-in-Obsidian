@@ -1,12 +1,23 @@
 import { createElement, createRef } from "preact";
-import { clamp, isolateSvgText, round1 } from "../../charts.ts";
-import { component, state, type Ground } from "../../component.ts";
+import {
+  clamp,
+  isSafeImageHref,
+  isSafeLinkHref,
+  isolateSvgText,
+  normalizeSvgForeignObjects,
+  round1,
+  sanitizeCssDeclarations,
+  scopeSvgCss,
+} from "../../charts.ts";
+import { component, derived, state, type Ground, type Live } from "../../component.ts";
 import { drag } from "../../drag.ts";
 import { composing, openLayer, type Layer } from "../../layers.ts";
 import { px } from "../../place.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
 import { Dialog } from "../dialog/dialog.ts";
+import { FailedState } from "../failed-state/failed-state.ts";
+import { toast } from "../toast/toast.ts";
 import { Toolbar, type ToolbarAction } from "../toolbar/toolbar.ts";
 
 export type DiagramError = {
@@ -14,7 +25,7 @@ export type DiagramError = {
   readonly message: Words;
 };
 
-const MIN_ZOOM = 0.25, MAX_ZOOM = 4, PAN_STEP = 36;
+const MIN_ZOOM = 0.25, MAX_ZOOM = 4, PAN_STEP = 36, MIN_TEXT_PX = 10.5;
 const WORDS = {
   zoomOut: ["缩小", "Zoom out"],
   zoomReset: ["适应画布", "Fit to frame"],
@@ -30,29 +41,193 @@ const WORDS = {
   loading: ["正在绘制示意图…", "Rendering diagram…"],
   errorAt: ["第 {line} 行语法有误", "Syntax error on line {line}"],
   errorHead: ["示意图源码有误", "Diagram syntax error"],
+  invalidSvg: ["无法读取示意图内容。", "Could not read this diagram."],
   controls: ["示意图操作", "Diagram actions"],
 } as const satisfies Record<string, Words>;
 
-function mountSafeSvg(holder: HTMLElement, svgText: string, tag: string): SVGSVGElement | null {
-  const view = holder.ownerDocument, win = view.defaultView;
-  if (!win) return null;
-  const isolated = isolateSvgText(svgText, tag);
-  const parsed = new win.DOMParser().parseFromString(isolated, "image/svg+xml");
-  const root = parsed.documentElement;
-  if (!root || root.tagName.toLowerCase() !== "svg" || parsed.querySelector("parsererror")) {
-    holder.replaceChildren();
-    return null;
-  }
-  for (const bad of [...root.querySelectorAll("script, foreignObject")]) bad.remove();
-  for (const el of [root, ...root.querySelectorAll("*")]) {
-    for (const attr of [...el.attributes]) {
-      if (attr.name.toLowerCase().startsWith("on")) el.removeAttribute(attr.name);
+const FORBIDDEN_ELEMENTS = new Set([
+  "script", "iframe", "object", "embed", "applet", "audio", "video", "source", "track",
+  "form", "input", "button", "textarea", "select", "option", "link", "meta", "base",
+  "animate", "set", "animatemotion", "animatetransform", "handler", "listener", "canvas", "template", "portal",
+]);
+
+const SAFE_HTML_TAGS = new Set([
+  "div", "span", "p", "br", "b", "strong", "i", "em", "u", "s", "del", "ins",
+  "code", "pre", "sub", "sup", "small", "ul", "ol", "li", "dl", "dt", "dd",
+  "table", "thead", "tbody", "tfoot", "tr", "th", "td", "a", "hr", "wbr",
+  "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "mark", "kbd", "abbr", "cite", "q",
+]);
+
+const UNSAFE_ATTRS = new Set(["src", "srcdoc", "srcset", "action", "formaction", "background", "poster", "ping", "dynsrc", "lowsrc"]);
+const PAINT_URL_ATTRS = new Set(["fill", "stroke", "clip-path", "mask", "filter", "marker-start", "marker-mid", "marker-end", "cursor"]);
+const XLINK_NS = "http://www.w3.org/1999/xlink";
+
+type MountedSvg = {
+  readonly svg: SVGSVGElement;
+  readonly width: number;
+  readonly height: number;
+  readonly minFont: number;
+};
+
+function readHref(el: Element): string | null {
+  return el.getAttribute("href") ?? el.getAttributeNS(XLINK_NS, "href") ?? el.getAttribute("xlink:href");
+}
+
+function clearHref(el: Element) {
+  el.removeAttribute("href");
+  el.removeAttributeNS(XLINK_NS, "href");
+  el.removeAttribute("xlink:href");
+}
+
+function sanitizeForeignSubtree(container: Element) {
+  const walk = (parent: Element) => {
+    for (const child of [...parent.children]) {
+      const tag = child.localName.toLowerCase();
+      if (FORBIDDEN_ELEMENTS.has(tag) || tag === "img" || tag === "style" || tag === "svg") {
+        child.remove();
+        continue;
+      }
+      if (!SAFE_HTML_TAGS.has(tag)) {
+        walk(child);
+        while (child.firstChild) parent.insertBefore(child.firstChild, child);
+        child.remove();
+        continue;
+      }
+      for (const attr of [...child.attributes]) {
+        const name = attr.name.toLowerCase();
+        if (name.startsWith("on") || UNSAFE_ATTRS.has(name)) { child.removeAttribute(attr.name); continue; }
+        if (name === "style") {
+          const clean = sanitizeCssDeclarations(attr.value);
+          if (clean.trim()) child.setAttribute("style", clean);
+          else child.removeAttribute("style");
+          continue;
+        }
+        if (name === "href" || name === "xlink:href") {
+          if (tag !== "a" || !isSafeLinkHref(attr.value)) child.removeAttribute(attr.name);
+        }
+      }
+      if (tag === "a") {
+        const href = readHref(child);
+        if (href && /^https?:/i.test(href.trim())) child.setAttribute("rel", "noopener noreferrer");
+      }
+      walk(child);
+    }
+  };
+  walk(container);
+}
+
+function parseIntrinsicSize(svg: SVGSVGElement): { readonly width: number; readonly height: number; readonly minFont: number } {
+  let width = 0, height = 0;
+  const vb = svg.getAttribute("viewBox");
+  if (vb) {
+    const nums = vb.trim().split(/[\s,]+/).map(Number);
+    if (nums.length === 4 && Number.isFinite(nums[2]) && Number.isFinite(nums[3]) && nums[2]! > 0 && nums[3]! > 0) {
+      width = nums[2]!;
+      height = nums[3]!;
     }
   }
+  if (width <= 0 || height <= 0) {
+    const wAttr = parseFloat(svg.getAttribute("width") ?? "");
+    const hAttr = parseFloat(svg.getAttribute("height") ?? "");
+    if (Number.isFinite(wAttr) && wAttr > 0) width = wAttr;
+    if (Number.isFinite(hAttr) && hAttr > 0) height = hAttr;
+  }
+  if (width <= 0) width = 600;
+  if (height <= 0) height = 300;
+  let minFont = Infinity;
+  const rootFont = parseFloat(svg.getAttribute("font-size") ?? "");
+  if (Number.isFinite(rootFont) && rootFont >= 8) minFont = Math.min(minFont, rootFont);
+  for (const el of svg.querySelectorAll("text, tspan")) {
+    const fs = parseFloat(el.getAttribute("font-size") ?? "");
+    if (Number.isFinite(fs) && fs >= 8) minFont = Math.min(minFont, fs);
+  }
+  if (!Number.isFinite(minFont)) minFont = 14;
+  return { width, height, minFont: clamp(minFont, 10, 24) };
+}
+
+function mountSafeSvg(holder: HTMLElement, svgText: string, tag: string): MountedSvg | null {
+  const view = holder.ownerDocument, win = view.defaultView;
+  if (!win || !svgText.trim()) { holder.replaceChildren(); return null; }
+  const isolated = isolateSvgText(svgText, tag);
+  const normalized = normalizeSvgForeignObjects(isolated);
+  const parser = new win.DOMParser();
+  const xmlDoc = parser.parseFromString(normalized, "image/svg+xml");
+  let root: Element | null = xmlDoc.documentElement;
+  if (!root || root.localName.toLowerCase() !== "svg" || xmlDoc.querySelector("parsererror")) {
+    if (!/<svg\b/i.test(normalized)) { holder.replaceChildren(); return null; }
+    const htmlDoc = parser.parseFromString(normalized, "text/html");
+    const found = htmlDoc.querySelector("svg");
+    if (!found || (found.childElementCount === 0 && !found.textContent?.trim())) {
+      holder.replaceChildren();
+      return null;
+    }
+    root = found;
+  }
+
+  const scopeSel = `[data-diagram-scope="${tag}"]`;
+  const rootId = root.getAttribute("id") ?? "";
+  root.setAttribute("data-diagram-scope", tag);
+
+  const walkSvg = (parent: Element) => {
+    for (const child of [...parent.children]) {
+      const name = child.localName.toLowerCase();
+      if (FORBIDDEN_ELEMENTS.has(name)) { child.remove(); continue; }
+      if (name === "foreignobject") {
+        sanitizeForeignSubtree(child);
+        continue;
+      }
+      if (name === "style") {
+        child.textContent = scopeSvgCss(child.textContent ?? "", scopeSel, rootId);
+        continue;
+      }
+      if (name === "image" || name === "feimage") {
+        const href = readHref(child);
+        if (!isSafeImageHref(href)) { child.remove(); continue; }
+      }
+      if (name === "use") {
+        const href = readHref(child);
+        if (href && !href.trim().startsWith("#")) { child.remove(); continue; }
+      }
+      walkSvg(child);
+    }
+  };
+  walkSvg(root);
+
+  for (const el of [root, ...root.querySelectorAll("*")]) {
+    if (el.closest("foreignObject")) continue;
+    const tagName = el.localName.toLowerCase();
+    for (const attr of [...el.attributes]) {
+      const lower = attr.name.toLowerCase();
+      if (lower.startsWith("on") || UNSAFE_ATTRS.has(lower)) { el.removeAttribute(attr.name); continue; }
+      if (lower === "style") {
+        const clean = sanitizeCssDeclarations(attr.value);
+        if (clean.trim()) el.setAttribute("style", clean);
+        else el.removeAttribute("style");
+        continue;
+      }
+      if (PAINT_URL_ATTRS.has(lower) && /url\s*\(/i.test(attr.value)) {
+        const clean = sanitizeCssDeclarations(attr.value);
+        if (clean !== attr.value) el.setAttribute(attr.name, clean);
+        continue;
+      }
+      if (lower === "href" || lower === "xlink:href") {
+        if (tagName === "a") {
+          if (!isSafeLinkHref(attr.value)) clearHref(el);
+          else if (/^https?:/i.test(attr.value.trim())) el.setAttribute("rel", "noopener noreferrer");
+        } else if (tagName === "image" || tagName === "feimage") {
+          if (!isSafeImageHref(attr.value)) clearHref(el);
+        } else if (!attr.value.trim().startsWith("#")) {
+          clearHref(el);
+        }
+      }
+    }
+  }
+
   const adopted = view.adoptNode(root) as unknown as SVGSVGElement;
   adopted.classList.add("orbit", "orbit-diagram-svg");
+  const size = parseIntrinsicSize(adopted);
   holder.replaceChildren(adopted);
-  return adopted;
+  return { svg: adopted, ...size };
 }
 
 async function copySvgPng(ground: Ground, svg: SVGSVGElement): Promise<boolean> {
@@ -88,14 +263,30 @@ async function copySvgPng(ground: Ground, svg: SVGSVGElement): Promise<boolean> 
   }
 }
 
+async function runCopy(ground: Ground, key: string, svgEl: SVGSVGElement | null, custom?: (svg: SVGSVGElement) => unknown) {
+  if (!svgEl) return;
+  let ok = false;
+  try {
+    if (custom) {
+      const result = await custom(svgEl);
+      ok = result !== false;
+    } else {
+      ok = await copySvgPng(ground, svgEl);
+    }
+  } catch {
+    ok = false;
+  }
+  toast(ground, { key, text: ok ? WORDS.copied : WORDS.copyFailed, ...(ok ? {} : { tone: "crit" as const }) });
+}
+
 const FullDiagram = component({
   id: "diagram-full",
   name: ["全屏示意图", "Full diagram"],
   purpose: ["在弹窗中平移和缩放示意图。", "Pans and zooms a diagram inside a dialog."],
   props: {
-    title: s.words(),
-    svg: s.text(),
-    onCopy: s.optional(s.act<[svg: SVGSVGElement]>()),
+    title: s.own<Live<Words>>(),
+    svg: s.own<Live<string | undefined>>(),
+    onCopy: s.optional(s.own<Live<((svg: SVGSVGElement) => unknown) | undefined>>()),
   },
   words: WORDS,
   role: "group",
@@ -103,14 +294,15 @@ const FullDiagram = component({
   states: { rest: ["平时", "At rest"] },
 }, ui => {
   const stage = createRef<HTMLElement>(), canvas = createRef<HTMLElement>();
-  const zoom = state(1), panX = state(0), panY = state(0), notice = state<Words | null>(null);
+  const zoom = state(1), panX = state(0), panY = state(0), broken = state(false);
   let lastSvg = "", boundStage: HTMLElement | null = null, stopDrag: (() => void) | null = null;
 
   ui.drawn(() => {
-    const hostEl = canvas.current, svgText = ui.props.peek().svg;
+    const hostEl = canvas.current, svgText = ui.props.peek().svg.peek() ?? "";
     if (hostEl && svgText !== lastSvg) {
       lastSvg = svgText;
-      mountSafeSvg(hostEl, svgText, ui.id("full"));
+      const mounted = mountSafeSvg(hostEl, svgText, ui.id("full"));
+      broken.value = !mounted;
     }
     const stageEl = stage.current;
     if (stageEl && stageEl !== boundStage) {
@@ -147,41 +339,40 @@ const FullDiagram = component({
   };
 
   const doCopy = async () => {
-    const svgEl = canvas.current?.querySelector("svg");
-    if (!svgEl) return;
-    const custom = ui.props.peek().onCopy;
-    if (custom) { await custom(svgEl); notice.value = WORDS.copied; return; }
-    const ok = await copySvgPng(ui.ground, svgEl);
-    notice.value = ok ? WORDS.copied : WORDS.copyFailed;
+    const svgEl = canvas.current?.querySelector("svg") ?? null;
+    await runCopy(ui.ground, ui.id("copy"), svgEl, ui.props.peek().onCopy?.peek());
   };
 
-  return ({ title }) => {
+  return ({ title, svg }) => {
+    const liveTitle = title.value;
+    const liveSvg = svg.value ?? "";
     const actions: ToolbarAction[] = [
       { id: "zoom-out", icon: "minus", label: WORDS.zoomOut, onPress: () => stepZoom(0.8) },
       { id: "zoom-fit", icon: "target", label: WORDS.zoomReset, onPress: reset },
       { id: "zoom-in", icon: "plus", label: WORDS.zoomIn, onPress: () => stepZoom(1.25) },
       { id: "copy", icon: "copy", label: WORDS.copyPng, onPress: doCopy },
     ];
-    return createElement("div", ui.at(),
+    return createElement("div", { ...ui.at(), "data-svg-len": String(liveSvg.length) },
       createElement("div", ui.at("bar"),
         createElement("span", ui.at("zoom-label"), `${Math.round(zoom.value * 100)}%`),
-        notice.value && createElement("span", { ...ui.at("notice"), role: "status" }, ui.say(notice.value)),
         createElement("div", ui.at("bar-tools"), createElement(Toolbar, { label: WORDS.controls, actions }))),
-      createElement("div", {
-        ...ui.at("stage"),
-        ref: stage,
-        role: "img",
-        tabIndex: 0,
-        "aria-labelledby": ui.id("label"),
-        onKeyDown: onKey,
-        onWheel,
-      },
-        createElement("span", { ...ui.at("unseen", { unseen: true }), id: ui.id("label") }, ui.say(title)),
-        createElement("div", {
-          ...ui.at("canvas"),
-          ref: canvas,
-          style: { transform: `translate(${px(panX.value)}, ${px(panY.value)}) scale(${zoom.value})` },
-        })));
+      broken.value
+        ? createElement(FailedState, { cause: WORDS.invalidSvg, density: "inline", live: "alert" })
+        : createElement("div", {
+            ...ui.at("stage"),
+            ref: stage,
+            role: "img",
+            tabIndex: 0,
+            "aria-labelledby": ui.id("label"),
+            onKeyDown: onKey,
+            onWheel,
+          },
+          createElement("span", { ...ui.at("unseen", { unseen: true }), id: ui.id("label") }, ui.say(liveTitle)),
+          createElement("div", {
+            ...ui.at("canvas"),
+            ref: canvas,
+            style: { transform: `translate(${px(panX.value)}, ${px(panY.value)}) scale(${zoom.value})` },
+          })));
   };
 });
 
@@ -218,54 +409,100 @@ export const Diagram = component({
   },
 }, ui => {
   const holder = createRef<HTMLElement>();
-  const zoom = state(1), showSource = state(false), notice = state<Words | null>(null);
+  const viewport = createRef<HTMLElement>();
+  const zoom = state(1), showSource = state(false), parseFailed = state(false);
+  const viewWidth = state(560);
+  const liveTitle = derived(() => ui.props.value.title);
+  const liveSvg = derived(() => ui.props.value.svg);
+  const liveCopy = derived(() => ui.props.value.onCopy);
   let lastSvg = "", fullLayer: Layer | null = null;
+  let intrinsic: { width: number; height: number; minFont: number } | null = null;
+  let watchedViewport: Element | null = null;
+  let stopSize: (() => void) | null = null;
+
+  const applyInlineSize = () => {
+    const svgEl = holder.current?.querySelector("svg");
+    if (!svgEl || !intrinsic) return;
+    const vw = Math.max(160, viewWidth.peek());
+    const minScale = clamp(MIN_TEXT_PX / intrinsic.minFont, 0.5, 1);
+    const fitW = intrinsic.width <= vw ? intrinsic.width : Math.max(vw, Math.round(intrinsic.width * minScale));
+    const displayW = Math.max(80, Math.round(fitW * zoom.peek()));
+    const displayH = Math.max(40, Math.round((displayW / intrinsic.width) * intrinsic.height));
+    svgEl.style.inlineSize = px(displayW);
+    svgEl.style.blockSize = px(displayH);
+    svgEl.style.maxInlineSize = "none";
+  };
 
   ui.drawn(() => {
+    const vp = viewport.current;
+    if (vp && vp !== watchedViewport) {
+      stopSize?.();
+      watchedViewport = vp;
+      const measured = Math.round(vp.clientWidth);
+      if (measured > 0) viewWidth.value = measured;
+      stopSize = ui.life.size(vp, size => {
+        const next = Math.round(size.width);
+        if (next > 0 && Math.abs(next - viewWidth.peek()) > 2) {
+          viewWidth.value = next;
+          applyInlineSize();
+        }
+      });
+    }
     const el = holder.current, { svg, loading, error } = ui.props.peek();
-    if (!el || loading || error || showSource.peek() || !svg) { lastSvg = ""; return; }
-    if (svg === lastSvg && el.childElementCount > 0) return;
-    lastSvg = svg;
-    mountSafeSvg(el, svg, ui.id("inline"));
+    if (!el || loading || error || showSource.peek() || !svg || !svg.trim()) {
+      lastSvg = "";
+      intrinsic = null;
+      if (!svg || !svg.trim() || loading || error) parseFailed.value = false;
+      return;
+    }
+    if (svg !== lastSvg || el.childElementCount === 0) {
+      lastSvg = svg;
+      const mounted = mountSafeSvg(el, svg, ui.id("inline"));
+      if (!mounted) {
+        intrinsic = null;
+        parseFailed.value = true;
+        return;
+      }
+      intrinsic = { width: mounted.width, height: mounted.height, minFont: mounted.minFont };
+      parseFailed.value = false;
+    }
+    applyInlineSize();
   });
 
   const openFull = () => {
-    const { title, svg, onCopy } = ui.props.peek();
-    if (!svg) return;
+    if (!ui.props.peek().svg) return;
     if (fullLayer?.open) return fullLayer.focus();
     fullLayer = openLayer(ui.ground, ui.life, {
       kind: "dialog",
       draw: layer => createElement(Dialog, {
-        title,
+        title: liveTitle.value,
         place: `diagram-${ui.id("full")}`,
         width: "large",
         layer,
-        pages: [{ key: "full", body: createElement(FullDiagram, { title, svg, onCopy }), returns: null }],
+        pages: [{ key: "full", body: createElement(FullDiagram, { title: liveTitle, svg: liveSvg, onCopy: liveCopy }), returns: null }],
       }),
       onClose: () => { fullLayer = null; },
     });
   };
 
   const doCopy = async () => {
-    const svgEl = holder.current?.querySelector("svg");
-    if (!svgEl) return;
-    const custom = ui.props.peek().onCopy;
-    if (custom) { await custom(svgEl); notice.value = WORDS.copied; return; }
-    const ok = await copySvgPng(ui.ground, svgEl);
-    notice.value = ok ? WORDS.copied : WORDS.copyFailed;
+    const svgEl = holder.current?.querySelector("svg") ?? null;
+    await runCopy(ui.ground, ui.id("copy"), svgEl, ui.props.peek().onCopy);
   };
 
   return ({ title, svg, source, error, loading, height, frozen, onEdit }) => {
     const hasSvg = Boolean(svg && svg.trim());
     const hasSource = Boolean(source && source.trim());
+    const unreadable = hasSvg && !loading && !error && (parseFailed.value || !/<svg\b/i.test(svg!));
+    const inError = Boolean(error) || unreadable;
     const actions: ToolbarAction[] = [];
-    if (hasSvg && !error && !loading && !showSource.value) {
+    if (hasSvg && !inError && !loading && !showSource.value) {
       actions.push(
         { id: "full", icon: "external-link", label: WORDS.fullView, onPress: openFull },
+        { id: "copy", icon: "copy", label: WORDS.copyPng, onPress: doCopy },
         { id: "zoom-in", icon: "plus", label: WORDS.zoomIn, onPress: () => { zoom.value = round1(clamp(zoom.peek() * 1.25, MIN_ZOOM, MAX_ZOOM)); } },
         { id: "zoom-out", icon: "minus", label: WORDS.zoomOut, onPress: () => { zoom.value = round1(clamp(zoom.peek() * 0.8, MIN_ZOOM, MAX_ZOOM)); } },
         { id: "zoom-fit", icon: "target", label: WORDS.zoomReset, onPress: () => { zoom.value = 1; } },
-        { id: "copy", icon: "copy", label: WORDS.copyPng, onPress: doCopy },
       );
     }
     if (hasSource && !loading) {
@@ -280,14 +517,21 @@ export const Diagram = component({
       actions.push({ id: "edit", icon: "pencil", label: WORDS.editSource, onPress: () => onEdit() });
     }
 
+    const errorCause: Words = error
+      ? error.line
+        ? [`${fill(WORDS.errorAt, { line: error.line })[0]}：${error.message[0]}`, `${fill(WORDS.errorAt, { line: error.line })[1]}: ${error.message[1]}`]
+        : error.message
+      : WORDS.invalidSvg;
+    const errorDetails = hasSource ? { raw: source!, module: "diagram" } : error ? { raw: ui.say(error.message), module: "diagram" } : undefined;
+    const baseHeight = intrinsic ? Math.round((Math.max(160, viewWidth.value) / intrinsic.width) * intrinsic.height) : 240;
+
     return createElement("figure", {
-      ...ui.at(undefined, { loading, error: Boolean(error), empty: !loading && !error && !hasSvg, frozen }),
+      ...ui.at(undefined, { loading, error: inError, empty: !loading && !inError && !hasSvg, frozen }),
       role: "group",
       "aria-labelledby": ui.id("title"),
     },
       !frozen && createElement("figcaption", ui.at("head"),
         createElement("span", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
-        notice.value && createElement("span", { ...ui.at("notice"), role: "status" }, ui.say(notice.value)),
         actions.length > 0 && createElement("div", ui.at("tools"),
           createElement(Toolbar, { label: WORDS.controls, actions }))),
       frozen && createElement("figcaption", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
@@ -297,11 +541,17 @@ export const Diagram = component({
             role: "status",
             style: height ? { minBlockSize: px(height) } : undefined,
           }, ui.say("loading"))
-        : error
-          ? createElement("div", { ...ui.at("error"), role: "alert" },
-              createElement("p", ui.at("error-head"), error.line ? ui.say(fill(WORDS.errorAt, { line: error.line })) : ui.say("errorHead")),
-              createElement("p", ui.at("error-msg"), ui.say(error.message)),
-              showSource.value && hasSource && createElement("pre", ui.at("source"), source))
+        : inError
+          ? [
+              createElement(FailedState, {
+                cause: errorCause,
+                density: "inline",
+                live: "alert",
+                details: errorDetails,
+                exits: onEdit ? [{ label: WORDS.editSource, icon: "pencil", onPress: () => onEdit() }] : undefined,
+              }),
+              showSource.value && hasSource && createElement("pre", ui.at("source"), source),
+            ]
           : !hasSvg
             ? createElement("div", ui.at("empty"),
                 onEdit
@@ -310,14 +560,17 @@ export const Diagram = component({
             : showSource.value && hasSource
               ? createElement("pre", ui.at("source"), source)
               : createElement("div", {
-                  ...ui.at("viewport"),
+                  ...ui.at("viewport", { zoomed: zoom.value !== 1 }),
+                  ref: viewport,
                   role: "img",
                   "aria-labelledby": ui.id("title"),
+                  style: zoom.value !== 1 ? { maxBlockSize: px(Math.max(220, Math.min(420, baseHeight + 32))) } : undefined,
                 },
                   createElement("div", {
                     ...ui.at("holder"),
                     ref: holder,
-                    style: zoom.value !== 1 ? { transform: `scale(${zoom.value})`, transformOrigin: "top left" } : undefined,
+                    "data-zoom": String(zoom.value),
+                    "data-vw": String(viewWidth.value),
                   })));
   };
 });
