@@ -401,6 +401,21 @@
     padding: 0 0 7px 7px;
   }
 
+  /* Beside the press that sends there is no room for words in a sidebar. */
+  @container orbit (inline-size < 320px) {
+    .orbit-thread-foot-extra[data-inside] .orbit-unfolding-action {
+      padding-inline: var(--orbit-inset);
+    }
+
+    .orbit-thread-foot-extra[data-inside] .orbit-unfolding-action-words {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+
   .orbit-thread-resolved {
     flex: none;
     display: flex;

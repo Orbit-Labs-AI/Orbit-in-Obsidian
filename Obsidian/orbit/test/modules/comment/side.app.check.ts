@@ -89,7 +89,9 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
   ["a word from another note is found in three steps, and what hides it is said", async () => {
     await hand.reach("the way back", view => [...document.querySelectorAll<HTMLElement>(view + " button")].find(one => one.innerText.trim() === "All threads"), VIEW);
     await shows("the list", "Resolved 1");
-    await hand.reach("the search", view => [...document.querySelectorAll<HTMLElement>(view + " .orbit-page-find input, " + view + " .orbit-page-seek > button")].find(one => one.getClientRects().length), VIEW);
+    await hand.run(view => { document.querySelector<HTMLElement>(view + " [role=row][tabindex='0']")!.focus(); }, VIEW);
+    await hand.key("/", "Slash", 191);
+    await until("the search has the keyboard", view => !!document.activeElement?.closest(view + " .orbit-page-find"), VIEW);
     await hand.type("half past");
     await shows("nothing fits here", "No thread fits", "In all notes and items: 1");
     await hand.picture("5-nothing-fits");
@@ -123,6 +125,7 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await new Promise(done => setTimeout(done, 1500));
     await until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running && document.body.classList.contains("is-phone"));
     await pastFirstPage(hand);
+    await hand.press("the device is another one", "Keep as copy").catch(() => {});
     await note(A);
     await command("comment.open-list");
     await shows("the list", "Harbour", "Who checks the cargo?");
