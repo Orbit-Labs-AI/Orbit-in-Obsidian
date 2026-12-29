@@ -699,6 +699,22 @@ export const OLD_SETTINGS: readonly OldSettingEntry[] = [
     "to": "system.guide-note",
     "for": "team",
     "fromOld": "Copy stored relative note path guidePage directly; empty string means no custom team link."
+  },
+  {
+    "edition": "team",
+    "plugin": "orbit-notify",
+    "key": "openIn",
+    "to": "detail.open-notes",
+    "for": "device",
+    "fromOld": "reuse is the tab that shows it, tab is a new one."
+  },
+  {
+    "edition": "personal",
+    "plugin": "orbit-notify",
+    "key": "openIn",
+    "to": "detail.open-notes",
+    "for": "device",
+    "fromOld": "reuse is the tab that shows it, tab is a new one."
   }
 ] as const;
 
@@ -1304,13 +1320,6 @@ export const DROPPED_SETTINGS: readonly DroppedSettingEntry[] = [
     "key": "comments.marginWidth",
     "reason": "remembered-instead",
     "fate": "Carried over once as the width on this device; dragging the edge changes it."
-  },
-  {
-    "edition": "both",
-    "plugin": "orbit-notify",
-    "key": "openIn",
-    "reason": "remembered-instead",
-    "fate": "Carried over once as the remembered target tab for opening notifications on this device (reuse, current, or new-tab); afterwards clicks follow that choice and Mod+click opens a new tab."
   },
   {
     "edition": "team",
