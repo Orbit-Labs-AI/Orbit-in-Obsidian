@@ -113,6 +113,7 @@ const EntryView = component({
     const steps: Step[] = [...top ? [{ id: "\ngroup", name: top }] : [], ...path.map(step => ({ id: step.id, name: asWritten(how.name(step.row)), onOpen: (beside: boolean) => doing.open(step.row, beside) }))];
     const { facts } = how, last = facts.slice(-2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell)), before = how.dense || depth > 0 ? [] : facts.slice(0, -2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell));
     const after = how.after?.(row), more = lead && !how.dense ? how.more?.(row) : null, belongs = lead && card.apart ? how.belongs?.(row, true) : null;
+    const lined = last.length > 0 || !isNothing(after), finger = ui.ground.win.value.matchMedia("(hover: none)").matches;
     const fact = ([one, cell]: typeof last[number]) => createElement("span", { ...at("fact", { end: one.end === true }), key: one.id }, createElement("span", { ...at("fact-name"), "data-unseen": one.named ? undefined : "" }, say(one.name), " "), drawCell(say, cell));
     return createElement("div", about,
       cell("line",
@@ -120,8 +121,8 @@ const EntryView = component({
         createElement("span", { ...at("name", { whole: whole.value }), ref: name }, how.unread?.(row) && createElement("span", { class: "orbit", "data-unseen": "" }, say(WORDS.unread), " "), drawnName(how.title ? how.title(row) : how.name(row), how.formatted, say, ui.host)),
         how.acts && createElement(UnfoldingAction, { icon: "ellipsis", label: WORDS.more, words: "icon", toward: "start", onPress: () => doing.menu(id) })),
       cut.value && !whole.value && cell("full", createElement("button", { ...at("full-word"), type: "button", onClick: () => { whole.value = true; } }, say(WORDS.whole))),
-      (last.length > 0 || !isNothing(after)) && cell("main", last.map(fact), !isNothing(after) && createElement("span", at("fact"), drawCell(say, after))),
-      lead && steps.length > 0 && cell("path", createElement(Path, { steps, most: 1, line: true })),
+      lined && cell("main", last.map(fact), !isNothing(after) && createElement("span", at("fact"), drawCell(say, after))),
+      lead && steps.length > 0 && !(finger && lined) && cell("path", createElement(Path, { steps, most: 1, line: true })),
       !isNothing(belongs) && cell("path", drawCell(say, belongs)),
       (before.length > 0 || own !== top && own !== undefined) && cell("quiet", own !== top && own !== undefined && createElement("span", at("fact"), say(own)), before.map(fact)),
       !isNothing(more) && cell("quiet", drawCell(say, more)));
