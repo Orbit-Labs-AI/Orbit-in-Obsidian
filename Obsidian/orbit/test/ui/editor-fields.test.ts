@@ -132,13 +132,18 @@ function fakeElement(tagName = "div", lang = "zh"): HTMLElement {
 }
 
 function fakeApp() {
-  const registered: unknown[] = [];
+  const registered: unknown[] = [], listening = new Set<unknown>();
   const scope = new Scope();
   const app = {
     scope,
     vault: {
       getFileByPath: () => null,
       getAbstractFileByPath: () => null,
+      on(_name: string, run: unknown) {
+        listening.add(run);
+        return run;
+      },
+      offref: (ref: unknown) => listening.delete(ref),
     },
     workspace: {
       editorSuggest: {
@@ -156,12 +161,12 @@ function fakeApp() {
       executeCommandById: () => false,
     },
   } as unknown as App;
-  return { app, registered, scope };
+  return { app, registered, listening, scope };
 }
 
 test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to kernel drafts and cleans up on life.end and close", async () => {
   const world = new World(17);
-  const { app, registered, scope } = fakeApp();
+  const { app, registered, listening, scope } = fakeApp();
   let opened = false;
   scope.register(["Mod"], "Enter", () => { opened = true; });
   const editor = {
@@ -226,6 +231,7 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
   await world.finish(orbit.me.call(openProbe, {}));
   assert.ok(gotFields, "consumer module gets editor.fields from real offerEditorServices");
   assert.equal(registered.length, 1, "Triggers EditorSuggest is registered on Obsidian workspace");
+  assert.equal(listening.size, 1, "a renamed note is heard of");
 
   const keys = (scope as unknown as { keys: { key: string | null; modifiers: string[] | null; func(event: KeyboardEvent): unknown }[] }).keys;
   for (const binding of keys) {
@@ -254,6 +260,7 @@ test("offerEditorServices binds real OrbitField/OrbitComposer/OrbitText/Shown to
 
   await device.close();
   assert.equal(registered.length, 0, "Triggers EditorSuggest is unregistered on Orbit.close()");
+  assert.equal(listening.size, 0, "nothing listens to the vault after Orbit.close()");
   assert.throws(() => gotFields!(createFakeLife()), Refusal, "fields service refuses after close");
   assert.equal(device.disk.names().length, 0, "no synced files written");
   const listAfter = device.local.names("kernel/device.editor.drafts");

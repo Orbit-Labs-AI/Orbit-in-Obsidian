@@ -4,17 +4,27 @@ English | [简体中文](README.zh-CN.md)
 
 When a file’s sharing scope is known, the register gives the file a lasting key (`file:<10 base36>`). It stores that key in the corresponding [Orbit log](../../kernel/store/README.md), not in the note. This applies to Markdown notes, Canvas, PDF, pictures and other attachments.
 
+Vault lookups treat forward and backward slashes alike and collapse repeated separators. A write still rejects an empty path component, and a privacy check treats an ambiguous path as unknown. Note titles omit the final `.md` regardless of case.
+
 ## Contract
 
 Declared in `Obsidian/orbit/src/contracts/document.ts`:
 
+- `document.check-name` previews a title in an existing folder or beside a note. `document.create` applies the same checks and never overwrites a file, including names that differ only by case or Unicode form. Retry with the same `key` and input. Use the returned `version` with `docmodel.patch`; in a team, `missed` lists co-authors who could not be added.
 - `FileKey`: `Key<"file">` (assignable to `docmodel` and `task` without casts).
 - `fileRegister`: eager contribution point exposing the synchronous in-memory `FileRegister` (`keyOf`, `about`, `canonical`, `keysOf`, `same`, `watch`).
 - `ensureFile` (`document.ensure-key`): synchronous write operation composable via `with` (`tx.do(ensureFile, { path })`) so a comment, task, or anchor and the key of its note commit in one act.
-- `getFile` (`document.get-key`): read operation for CLI, MCP, and agents returning one of `here`, `on-its-way`, `deleted`, or `unknown`.
+- `getFile` (`document.get-key`): read operation for CLI, MCP, and agents returning `here` (including `archived` via `lifecycle.archive-folder`), `on-its-way`, `deleted` (including `at` and `by` from the register or `lifecycle.moves`/`lifecycle.outcomes`), or `unknown`.
+- `noteScope` (`document.scope`): eager contribution point exposing `NoteScope` (`why`, `watch`) as the single answer to whether Orbit reads a note, covering hidden folders, the configured archive folder, Orbit's excluded and watched folders, the `Orbit/` store folder, and Obsidian's own excluded files (`vaultIgnores`).
+- `checkNote` (`document.check`): read operation explaining whether Orbit reads a note and, if not, why and which setting decides it.
+- `watchedFolders` (`document.watched-folders`) and `excludedFolders` (`document.excluded-folders`): advanced folder scope settings under Files; unusable values are refused at write time and never block the workspace.
 - `updateRegister` (`document.update-register`): batches renames, folder moves, deletions, returns and duplicate-key merges separately for each log.
 - `registeredFiles` (`document.files`, `shownAs: "path"`): store collection so `nameOf(fileKey)` automatically shows the current path.
 - `registerChanged` (`document.changed`): signal emitted when mappings change.
+
+## New note
+
+Run **New note** or choose it from a file or folder menu. The preview shows the destination as you type. Choose an existing folder, add co-authors if you work in a team, and press Enter to create and open the note. Escape keeps the draft on this device, even after restarting Obsidian.
 
 ## Behaviour
 

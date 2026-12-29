@@ -6,6 +6,7 @@ import { readyCanvas } from "../../pages/canvas.ts";
 import type { PagesRuntime } from "../../pages/obsidian.ts";
 import { blobId } from "../git/index.ts";
 import { fileIssue } from "./folder.ts";
+import { importGitTimers as bringTimers } from "../git-backup/automation.ts";
 import { GitCarrier, type GitCarrierOptions } from "./index.ts";
 import { isNote } from "./left-out.ts";
 
@@ -23,6 +24,10 @@ async function deviceDir(): Promise<string> {
   const folder = join(remote.app.getPath("userData"), "orbit");
   await mkdir(folder, { recursive: true, mode: 0o700 });
   return folder;
+}
+
+export function importGitTimers(root: string, configDir: string, signal: AbortSignal) {
+  return bringTimers({ root, configDir, deviceDir }, signal);
 }
 
 const sameVersion = (seen: string | null) => (now: Uint8Array | null) => now === null ? seen === null :
@@ -58,7 +63,7 @@ export function isBlockingView(view: unknown, path: string): boolean {
   return !/\.md$/i.test(path) || type !== "markdown";
 }
 
-export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place): GitCarrier {
+export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place) {
   const { vault, workspace } = app;
   function blocked(path: string): boolean {
     let found = false;
@@ -67,21 +72,38 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place): 
     });
     return found;
   }
-  const carrier = new GitCarrier({
+  const plugins = (app as App & {
+    plugins?: {
+      plugins?: Record<string, import("../git-backup/automation.ts").RunningGit>;
+      disablePlugin?(id: string): Promise<void>;
+      enablePlugin?(id: string): Promise<void>;
+    };
+  }).plugins;
+  const options: GitCarrierOptions = {
     root: (vault.adapter as FileSystemAdapter).getBasePath(), configDir: vault.configDir, deviceDir, clock, obsidianSync,
+    runningGit: () => plugins?.plugins?.["obsidian-git"] ?? null,
+    ...((plugins?.disablePlugin && plugins.enablePlugin) && {
+      async reloadGit() {
+        await plugins.disablePlugin!("obsidian-git");
+        await plugins.enablePlugin!("obsidian-git");
+      },
+    }),
     ...incomingNotes(pages, blocked),
     ...(pages && { carriedMoves: (pairs, verify, journal) => pages.carriedMoves(
       pairs.map(({ from, to, seen }) => ({ from, to, isSeen: sameVersion(seen) })), verify, fileIssue, journal,
     ) }),
-  });
+  };
+  const carrier = new GitCarrier(options);
   const attend = (win: Window) => {
     win.addEventListener("focus", () => carrier.attended(true), { signal });
     for (const event of ["compositionend", "pointerup"]) win.addEventListener(event, () => carrier.closed(), { signal, capture: true });
-    for (const event of ["keydown", "pointerdown"]) win.addEventListener(event, () => carrier.attended(), { signal, passive: true });
+    for (const event of ["keydown", "pointerdown", "input"]) {
+      win.addEventListener(event, () => carrier.attended(false, event === "input"), { signal, passive: true });
+    }
   };
   attend(window);
   window.addEventListener("online", () => carrier.online(), { signal });
   const refs = [workspace.on("window-open", (_, win) => attend(win)), workspace.on("layout-change", () => carrier.closed())];
   signal.addEventListener("abort", () => { for (const ref of refs) workspace.offref(ref); }, { once: true });
-  return carrier;
+  return { carrier, options };
 }

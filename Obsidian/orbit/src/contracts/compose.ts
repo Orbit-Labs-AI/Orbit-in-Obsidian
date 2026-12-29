@@ -221,7 +221,7 @@ export const listWorks = operation({
 });
 
 export const leaveSetting = setting({
-  id: "compose.leave", feature: "compose.take-out", for: "person", level: "advanced", at: "general/work", order: 40, normal: "link",
+  id: "compose.leave", feature: "compose.take-out", for: "person", agent: "may", level: "advanced", at: "general/work", order: 40, normal: "link",
   type: one(leaves),
   name: { zh: "取出内容后，原处留下", en: "After taking text out, leave" }, short: { zh: "原处留下", en: "Left in place" },
   what: { zh: "把内容变成新笔记或移走以后，原来的地方留下什么。", en: "What stays in the old place when text becomes a note of its own." },
@@ -238,7 +238,7 @@ export const leaveSetting = setting({
 
 const openAs = one({ move: { zh: "移到另一篇笔记", en: "Move to another note" }, split: { zh: "拆分笔记", en: "Split the note" }, join: { zh: "合并笔记", en: "Join notes" }, show: { zh: "在另一篇笔记里显示", en: "Show in another note" } });
 export const openCompose = operation({
-  id: "compose.open", feature: "compose.choose", does: "read", agent: "never",
+  id: "compose.open", feature: "compose.choose", does: "read", agent: "may",
   name: { zh: "整理笔记", en: "Rearrange notes" },
   what: { zh: "打开选择：移到哪里、拆成哪几篇，或合并哪几篇。", en: "Opens the choice: where to move, what to split, or what to join." },
   input: shape({ as: openAs, path: maybe(text(1_100, { zh: "哪篇笔记", en: "Which note" })), paths: maybe(list(text(1_100), limits.notes, { zh: "哪些笔记", en: "Which notes" })) }),

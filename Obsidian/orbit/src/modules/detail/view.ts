@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts";
 import { placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { ComposerHandle, DraftBase } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
@@ -609,12 +610,7 @@ export class PageView extends View {
     });
     life.effect(() => { if (reveal.value) this.#unfolded.value = reveal.value; });
     if (typeof stay.items === "function") {
-      life.own(stay.items(identityReads, items => {
-        const item = items[0];
-        if (!item) { this.#identity.value = undefined; return; }
-        if (item.code) { this.#identity.value = item.code; return; }
-        void item.load().then(code => { if (!life.ended) this.#identity.value = code; }, () => {});
-      }));
+      life.own(watchPoint(stay, identityReads, code => { this.#identity.value = code; }).dispose);
     }
     if (typeof stay.on === "function") {
       stay.on(identityChanged, () => { this.#identityTick.value += 1; });
@@ -907,7 +903,8 @@ export class PageView extends View {
     if (data.as === "own") {
       const draw = code?.draw;
       if (!draw) return h(AlertBar, { key: name, text: words.failed });
-      return h(Native, { key: name, mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, { item: page.key, at: screen.desk.at.peek() }); } });
+      const at = screen.desk.at.value, here = at === name || at?.startsWith(`${name}/`) ? at : null;
+      return h(Native, { key: here ? `${name}:${here}` : name, mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, { item: page.key, at: here }); } });
     }
     const pendingAdd = data.add?.typed && page.may(name) ? this.restoredDraft(`add:${name}`) : undefined;
     return [

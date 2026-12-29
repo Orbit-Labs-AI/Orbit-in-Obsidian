@@ -26,7 +26,7 @@ test("a pulled chain, swap and change of case reach Pages as pairs even for shor
   await ann.write("X.md", "right");
   await ann.write("Y.md", "left");
   await ann.now();
-  await at(seed, "pull", "-q", "--ff-only");
+  await at(seed, "pull", "-q", "--ff-only", "origin", "main");
   await at(seed, "mv", "Name.md", "name.md");
   await at(seed, "commit", "-qm", "case");
   await at(seed, "push", "-q", "origin", "main");
@@ -200,7 +200,7 @@ test("an incoming case-only rename deferred by IME completes after compositionen
   });
   benRoot = ben.root;
   await Promise.all([ann.now(), ben.now()]);
-  await at(seed, "pull", "-q", "--ff-only");
+  await at(seed, "pull", "-q", "--ff-only", "origin", "main");
   await at(seed, "mv", "Note.md", "note.md");
   await at(seed, "commit", "-qm", "case");
   await at(seed, "push", "-q", "origin", "main");

@@ -7,6 +7,7 @@ import { blobId, GitError, type GitRepository, type Page, type Settings } from "
 import { fileIssue, type Folder } from "./folder.ts";
 import { isNote, isPrivate, most, neverMoves } from "./left-out.ts";
 import { differences, noteRenames, type Rename } from "./renames.ts";
+import { commitTitle, Conversions, empty, freezeBatch, ignoredPaths, pathIssue, reversions, shareIssue, Spellings, unchanged } from "./outgoing.ts";
 import { Trouble } from "./trouble.ts";
 import type { WorkingCopy } from "./working-copy.ts";
 
@@ -34,10 +35,7 @@ interface Parts {
   readonly passed: (step: Step) => void | Promise<void>;
 }
 
-const pointer = "version https://git-lfs.github.com/spec/";
-const lfs = (bytes: Uint8Array) => bytes.length < 1024 && Buffer.from(bytes).toString("latin1").startsWith(pointer);
-const empty = (bytes: Buffer) => !bytes.length || bytes.subarray(-16).every(byte => !byte)
-  || (bytes.length <= 65_536 && !bytes.toString().replace(/^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\n)?---[ \t]*(?:\r?\n|$)/, "").trim());
+
 const away = (error: unknown): never => {
   throw error instanceof GitError && error.kind === "not-repository" ? new GitError("offline") : error;
 };
@@ -64,8 +62,7 @@ export class Exchange {
   #generation = -1;
   #guard?: Guard;
   readonly #attributes = new Set<string>();
-  readonly #localEnds = new Set<string>();
-  readonly #remoteEnds = new Set<string>();
+  #conversions = new Conversions();
   readonly #touched = new Set<string>();
   readonly #open = new Set<string>();
   readonly #picks = new Map<string, { version: string; action: HeldAction; applied: boolean }>();
@@ -83,6 +80,8 @@ export class Exchange {
   constructor(parts: Parts) { this.#is = parts; }
   get tip() { return this.#tip; }
   get apart() { return this.#is.copy.apart; }
+  get ownCommits() { return this.#is.copy.ownCommits; }
+  decide(head: string, follow: boolean, signal: AbortSignal) { return this.#is.copy.decide(head, follow, signal); }
   get pendingIncoming() { return this.#apart.size > 0; }
   get waiting() { return this.#open.size - this.held.size; }
 
@@ -134,13 +133,14 @@ export class Exchange {
     const { folder, copy } = this.#is;
     try {
       await copy.verify(signal, true);
+      await copy.finishSaving(signal);
       if (!this.#started && copy.points.shared) await this.#begin(signal);
       else if (folder.pending) await this.#resume(signal);
       for (let tries = 0; ; tries++) {
         const touched = [...this.#touched], policy = folder.policy;
         this.#touched.clear();
         try {
-          for (const path of await folder.look(all || this.#refresh ? "all" : new Set([...touched, ...this.#open]), signal, path => this.#open.add(path), this.#there)) {
+          for (const path of await folder.look(all || this.#refresh || copy.previousHead ? "all" : new Set([...touched, ...this.#open]), signal, path => this.#open.add(path), this.#there)) {
             this.#open.add(path);
             if (this.held.get(path) !== "uncertain") this.held.delete(path);
           }
@@ -296,9 +296,43 @@ export class Exchange {
     }
   }
 
+  async #checkouts(signal: AbortSignal) {
+    const { repo, copy, folder } = this.#is;
+    const versions = copy.checkouts;
+    let changed = !!copy.previousHead;
+    for (const [path, expected] of versions) {
+      if (folder.blocked.has(path) || this.#touched.has(path)) continue;
+      if (expected !== (folder.files.get(path)?.oid ?? null) || expected === (this.#there.get(path) ?? null)) {
+        versions.delete(path);
+        changed = true;
+      }
+    }
+    for (const head of [copy.previousHead, this.apart ? copy.head : undefined]) {
+      if (!head) continue;
+      const paths = this.#list("out");
+      const base = paths.length && await repo.mergeBase(head, this.#tip, signal);
+      if (!base || base === this.#tip) continue;
+      const specs = paths.flatMap(path => [{ oid: head, path }, { oid: base, path }]);
+      let i = 0, checkout: string | undefined;
+      for await (const item of repo.objects(specs, { signal, check: true })) {
+        const path = paths[i >> 1]!;
+        if (i++ % 2 === 0) checkout = item?.oid;
+        else if (checkout === folder.files.get(path)?.oid && item?.oid !== this.#there.get(path) && !versions.has(path)) {
+          versions.set(path, checkout ?? null);
+          changed = true;
+        }
+      }
+    }
+    for (const path of versions.keys()) if (this.#open.has(path) && !this.held.has(path)
+      && this.#picks.get(path)?.version !== this.#version(path)) this.held.set(path, "checkout");
+    if (changed) {
+      copy.previousHead = undefined;
+      await copy.save();
+    }
+  }
+
   async #plan(signal: AbortSignal) {
-    this.#localEnds.clear();
-    this.#remoteEnds.clear();
+    this.#conversions = new Conversions();
     const { folder } = this.#is;
     const folding = new Set<string>();
     if (this.#is.carriedMoves) {
@@ -318,49 +352,28 @@ export class Exchange {
     for (const path of this.#there.keys()) {
       if (!folder.files.has(path) && this.#way(path) === "out") outgoingGone.add(path);
     }
-    const names = new Map<string, string | null>();
+    let names = new Spellings();
     if (this.#open.size) {
-      for (const [paths, skip] of [[folder.files.keys(), folding], [this.#there.keys(), outgoingGone]] as const) {
-        for (const path of paths) {
-          if (folding.has(path) || skip.has(path)) continue;
-          for (let end = path.length; end > 0; end = path.lastIndexOf("/", end - 1)) {
-            const key = foldPath(path.slice(0, end)), spelling = path.slice(0, end + 1);
-            const other = names.get(key);
-            if (other === spelling) break;
-            names.set(key, other === undefined ? spelling : null);
-          }
-        }
+      names.add(this.#there.keys());
+      let stop = false;
+      for (const path of this.#there.keys()) if (names.conflicts(path)) {
+        this.#open.add(path);
+        this.held.set(path, "name");
+        stop = true;
       }
+      if (stop) throw new Trouble("name-clash");
+      names = new Spellings();
+      names.add([...this.#there.keys()].filter(path => !folding.has(path) && !outgoingGone.has(path)));
+      names.add([...folder.files.keys()].filter(path => !folding.has(path)));
     }
     for (const path of this.#open) {
       if (folder.doubtful(path)) this.held.set(path, "uncertain");
       const prior = this.held.get(path);
       if (prior === "uncertain" && this.#picks.get(path)?.version !== this.#version(path)) continue;
-      let end = path.length;
-      while (end > 0 && names.get(path.slice(0, end).normalize("NFC").toLowerCase()) !== null) end = path.lastIndexOf("/", end - 1);
-      if (end > 0 || this.#occupied.has(path) || folder.blocked.has(path)) { this.held.set(path, folder.blocked.get(path) ?? "name"); continue; }
-      this.held.delete(path);
-      let eligible;
-      try { eligible = await folder.eligible(path); } catch (error) { this.held.set(path, fileIssue(error)); continue; }
-      const why = neverMoves(path) ?? (this.#links.has(path) ? "type-off" :
-        (folder.files.get(path)?.bytes ?? 0) > most ? "too-large" :
-        !eligible ? "name" : null);
-      if (why) this.held.set(path, why);
+      const why = this.#occupied.has(path) || names.conflicts(path) ? "name" : await pathIssue(folder, path, this.#links.has(path));
+      if (why) this.held.set(path, why); else this.held.delete(path);
     }
-    if (this.apart) {
-      const { repo, copy } = this.#is, paths = this.#list("out");
-      const base = paths.length && await repo.mergeBase(copy.head, this.#tip, signal);
-      if (base && base !== this.#tip) {
-        const specs = paths.flatMap(path => [{ oid: copy.head, path }, { oid: base, path }]);
-        let i = 0, checkout: string | undefined;
-        for await (const item of repo.objects(specs, { signal, check: true })) {
-          const path = paths[i >> 1]!;
-          if (i++ % 2 === 0) checkout = item?.oid;
-          else if (checkout === folder.files.get(path)?.oid && item?.oid !== this.#there.get(path) && this.#picks.get(path)?.version !== this.#version(path))
-            this.held.set(path, "checkout");
-        }
-      }
-    }
+    await this.#checkouts(signal);
     await this.#inspect(signal);
     const current = await this.#readLog(signal);
     await this.#judge("coming", this.#list("in").concat(this.#list("clash")), signal);
@@ -424,7 +437,7 @@ export class Exchange {
   }
 
   async #inspect(signal: AbortSignal, extra?: readonly string[]) {
-    const { repo, folder, guard, excludes, ignoreCase } = this.#is;
+    const { folder, guard } = this.#is;
     this.#guard = guard;
     this.#generation = guard.generation;
     const candidates = extra ?? (this.#refresh ? new Set([...folder.files.keys(), ...this.#there.keys(), ...this.#open]) : this.#open);
@@ -433,23 +446,16 @@ export class Exchange {
       return !why || why === "name" && folder.blocked.has(path) && Buffer.from(path).toString() === path;
     });
     if (!paths.length) return;
-    const ignored = await repo.ignored(paths, { signal, noIndex: true, excludes, ignoreCase }, folder.matches(this.#rules) ? undefined : this.#rules).catch(error => {
-      if (error instanceof GitError && ["failed", "unsupported", "submodule"].includes(error.kind)) return null;
-      throw error;
-    });
+    const ignored = await ignoredPaths(this.#is, paths, this.#rules, signal);
     this.#authorized();
-    const blocked = new Set(ignored);
-    for (const path of paths) this.#coverage.set(path, ignored && blocked.has(path));
+    for (const path of paths) this.#coverage.set(path, ignored && ignored.has(path));
     if (!extra) this.#refresh = !ignored;
   }
 
   async #judge(way: "going" | "coming", list: string[], signal: AbortSignal) {
     const { repo, folder, guard, copy } = this.#is;
-    const [converted, remote] = await Promise.all([
-      repo.converted(list, signal, undefined, this.#localEnds),
-      this.#attributes.size ? repo.converted(list, signal, this.#tip, this.#remoteEnds) : [],
-    ]);
-    for (const path of [...converted, ...remote]) this.held.set(path, "type-off");
+    const converted = await this.#conversions.inspect(repo, list, this.#attributes.size ? [this.#tip] : [], signal);
+    for (const path of converted) this.held.set(path, "type-off");
     if (way === "coming") {
       await this.#objects(list.filter(path => this.#there.has(path)), signal);
       for (const path of await folder.inUse(list.filter(path => folder.files.has(path)))) this.held.set(path, "busy");
@@ -459,10 +465,7 @@ export class Exchange {
       }
     }
     const candidates = way === "going" ? list.filter(path => folder.files.has(path) && this.#way(path) === "out") : [];
-    const earlier = new Set<string>();
-    if (candidates.length > guard.limit) for await (const commit of repo.history(this.#tip, { paths: candidates, signal })) {
-      for (const diff of commit.diffs) for (const { path, before } of diff.changes) if (before === folder.files.get(path)?.oid) earlier.add(path);
-    }
+    const earlier = await reversions(this.#is, this.#tip, candidates, guard.limit, signal);
     const files = list.filter(path => !this.held.has(path)).map((path): Moving => {
       const here = folder.files.get(path)?.oid, there = this.#there.get(path);
       const [arriving, current] = way === "going" ? [here, there] : [there, here], version = arriving ?? current;
@@ -480,10 +483,8 @@ export class Exchange {
       else this.held.set(path, why);
     }
     for (const path of list) if (!this.held.has(path)) {
-      if (isPrivate(path)) this.held.set(path, "private");
-      else if (this.ignored(path) === null) this.held.set(path, "unknown");
-      else if (this.ignored(path)) this.held.set(path, "excluded");
-      else if (way === "going" && guard.privacy(path, false) !== "shared") this.held.set(path, "unknown");
+      const why = shareIssue(path, this.ignored(path), way === "going" ? guard : undefined);
+      if (why) this.held.set(path, why);
     }
     this.#decisions.set(way, files.filter(file => (file.gone || file.earlier) && !this.held.has(file.path)).map(file => file.path));
     return turned;
@@ -520,41 +521,86 @@ export class Exchange {
     return { removed, kept };
   }
 
-  async #converted(path: string, bytes: Uint8Array, signal: AbortSignal) {
-    if (lfs(bytes)) return true;
-    const local = this.#localEnds.has(path), remote = this.#remoteEnds.has(path);
-    if (!(local || remote) || !Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).includes("\r\n")) return false;
-    const { repo } = this.#is;
-    return local && await repo.normalizes(path, bytes, signal) || remote && await repo.normalizes(path, bytes, signal, this.#tip);
+  async #history(signal: AbortSignal): Promise<string[] | HeldWhy> {
+    const { repo, copy, folder, guard } = this.#is;
+    const edits: Omit<Moving, "ignored">[] = [], blobs = new Map<string, { path: string; replaced: boolean }[]>();
+    let found = false;
+    for await (const commit of repo.history(copy.head, { after: this.#tip, signal })) {
+      found ||= commit.oid === copy.head;
+      for (const { changes } of commit.diffs) for (const { path, oldPath, status, mode, before, after } of changes) {
+        if (before && (!after || status === "R")) edits.push({ path: oldPath, gone: true, tracked: this.#there.has(oldPath), version: before });
+        if (!after) continue;
+        if (mode !== "100644" && mode !== "100755") return "type-off";
+        const replaced = !!before && oldPath === path;
+        edits.push({ path, gone: false, tracked: this.#there.has(path), version: after, ...!replaced && { created: true } });
+        const uses = blobs.get(after) ?? [];
+        uses.push({ path, replaced });
+        blobs.set(after, uses);
+      }
+    }
+    if (!found) return "unknown";
+    const names = [...new Set(edits.map(edit => edit.path))];
+    if (!names.length) return names;
+    for (const path of names) {
+      const why = neverMoves(path);
+      if (why) return why;
+      if (!await folder.eligible(path)) return "name";
+    }
+    const ignored = await ignoredPaths(this.#is, names, this.#rules, signal);
+    if (!ignored) return "unknown";
+    const files = edits.map(edit => ({ ...edit, ignored: ignored.has(edit.path) }));
+    const held = await guard.going(files, signal, undefined, "history");
+    this.#authorized();
+    for (const path of names) {
+      const why = held.get(path) ?? shareIssue(path, ignored.has(path), guard);
+      if (why) return why;
+    }
+    if ((await this.#conversions.inspect(repo, names, this.#attributes.size ? [this.#tip] : [], signal)).size) return "type-off";
+    const specs = [...blobs.keys()].map(oid => ({ oid }));
+    for await (const blob of repo.objects(specs, { signal, check: true })) {
+      if (blob?.type !== "blob") return "unknown";
+      if (blob.size > most) return "too-large";
+    }
+    for await (const blob of repo.objects(specs, { signal })) {
+      if (!blob) return "unknown";
+      for (const { path, replaced } of blobs.get(blob.oid)!) {
+        if (await this.#conversions.changes(repo, path, blob.bytes, signal)) return "type-off";
+        if (replaced && empty(blob.bytes)) return "emptied";
+      }
+    }
+    return names;
   }
 
   async #send(signal: AbortSignal) {
     const { repo, folder, copy, remote, author, now, passed, port } = this.#is;
     const paths = this.#list("out");
-    for (let offset = 0; offset < paths.length;) {
-      const pages: Page[] = [];
-      for (let size = 0; offset < paths.length && size < 64 * 1024 * 1024 && pages.length < 5000;) {
-        const path = paths[offset++]!;
-        let bytes;
-        try { bytes = await folder.frozen(path); }
-        catch (error) { this.held.set(path, fileIssue(error)); continue; }
-        if (bytes && await this.#converted(path, bytes, signal)) this.held.set(path, "type-off");
-        else if (bytes && this.#there.has(path) && empty(bytes) && this.#picks.get(path)?.version !== this.#version(path)) this.held.set(path, "emptied");
-        else { pages.push({ path, bytes }); size += bytes?.length ?? 0; }
-      }
-      if (!pages.length) continue;
+    let history: string[] | undefined;
+    if (await copy.unpublished(signal)) {
+      const result = await this.#history(signal);
+      if (typeof result === "string") copy.refuse(result);
+      else history = result;
+    }
+    for (let offset = 0; offset < paths.length || history;) {
+      const batch = await freezeBatch(this.#is, this.#conversions, paths, offset, this.held,
+        path => this.#there.has(path) && this.#picks.get(path)?.version !== this.#version(path), signal);
+      const { pages } = batch;
+      offset = batch.offset;
+      if (!pages.length && !history) continue;
+      const checked = history;
+      history = undefined;
       const names = pages.map(page => page.path);
       await copy.verify(signal);
-      if (!await this.#approved(names, signal)) continue;
+      if (!await this.#approved(names, signal, checked)) continue;
       this.#authorized();
-      const message = "docs(sync): " + (names.length === 1 ? "1 file" : names.length + " files");
+      const at = now(), message = commitTitle("sync", at, names);
       let commit;
       try {
-        commit = await repo.build(this.#tip, pages, { author, message, at: now() }, signal, {
-          remote: remote.push, branch: remote.branch, expected: this.#tip, approve: async to => {
+        commit = await repo.build(this.#tip, pages, { author, message, at }, signal, {
+          remote: remote.push, branch: remote.branch, expected: this.#tip, ...checked && { include: copy.head }, approve: async to => {
             await passed("built");
-            if (!await this.#approved(names, signal)) return false;
-            await copy.verify(signal);
+            if (!await this.#approved(names, signal, checked)) return false;
+            await copy.publishing(signal);
+            if (checked && await repo.staged(copy.head, signal)) return false;
             this.#authorized();
             copy.pending = { from: this.#tip, to };
             await copy.save();
@@ -587,15 +633,11 @@ export class Exchange {
     return true;
   }
 
-  async #approved(paths: string[], signal: AbortSignal) {
-    const { folder } = this.#is;
-    signal.throwIfAborted();
-    if (!await folder.unchangedRules(paths)) { this.invalidateRules(); return false; }
-    for (const path of paths) if (this.#touched.has(path) || !await folder.unchanged(path)) {
-      this.touch(path);
-      return false;
-    }
-    return true;
+  async #approved(paths: string[], signal: AbortSignal, history?: string[]) {
+    const issue = await unchanged(this.#is.folder, paths, signal, this.#touched, history);
+    if (!issue) return true;
+    if (issue.changed === "rules") this.invalidateRules(); else this.touch(issue.path);
+    return false;
   }
 
   async #objects(paths: string[], signal: AbortSignal) {
@@ -619,7 +661,7 @@ export class Exchange {
     for await (const object of repo.objects(targets.map(({ to }) => ({ oid: this.#there.get(to)! })), { signal })) {
       if (!object) throw new GitError("damaged");
       const { to } = targets[at++]!;
-      if (await this.#converted(to, object.bytes, signal)) this.held.set(to, "type-off");
+      if (await this.#conversions.changes(repo, to, object.bytes, signal)) this.held.set(to, "type-off");
     }
     const pairs: Rename[] = [];
     for (const group of moveGroups(this.#moves)) {
@@ -710,7 +752,7 @@ export class Exchange {
     for await (const object of repo.objects(wanted.map(path => ({ oid: this.#there.get(path)! })), { signal })) {
       const path = wanted[at++]!;
       if (!object) throw new GitError("damaged");
-      if (await this.#converted(path, object.bytes, signal)) this.held.set(path, "type-off");
+      if (await this.#conversions.changes(this.#is.repo, path, object.bytes, signal)) this.held.set(path, "type-off");
       else batch.push({ path, bytes: object.bytes });
       if (batch.length >= 8 || (size += object.bytes.length) >= most) { await flush(); size = 0; }
     }
@@ -761,15 +803,15 @@ export class Exchange {
         const ours = await folder.prior(path);
         const entry = await versions(repo, path, ours, base, peer, signal);
         if (!entry) { this.held.set(path, "too-large"); continue; }
-        if (ours && await this.#converted(path, ours, signal) ||
-            entry.theirs.bytes && await this.#converted(path, entry.theirs.bytes, signal)) {
+        if (ours && await this.#conversions.changes(repo, path, ours, signal) ||
+            entry.theirs.bytes && await this.#conversions.changes(repo, path, entry.theirs.bytes, signal)) {
           this.held.set(path, "type-off"); continue;
         }
         const land = async (name: string, bytes: Uint8Array | null) => {
           if (name !== path || installed || !current() || !await this.#approved([path], signal)) return false;
           const expected = bytes && blobId(repo.objectFormat, bytes);
           if (pending && pending.result !== expected) return false;
-          if (bytes && (bytes.length > most || await this.#converted(path, bytes, signal))) return false;
+          if (bytes && (bytes.length > most || await this.#conversions.changes(repo, path, bytes, signal))) return false;
           await verify();
           if (!current()) return false;
           if (expected === seen) return installed = true;

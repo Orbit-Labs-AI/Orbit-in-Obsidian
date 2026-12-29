@@ -1,11 +1,14 @@
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
+import * as obsidian from "obsidian";
 import { editorInfoField, getLanguage, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
-import { offer, type Module, type Orbit, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
+import { offer, type Clock, type Module, type Orbit, type Pages, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
+import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
 import { protection, type Protection } from "../host/protection.ts";
 import type { Local } from "../host/local.ts";
+import { hostDevice } from "../host/form.ts";
 import { clock as createClock } from "../host/clock.ts";
 import { createSignalBridge, type SignalBridge } from "./bridge.ts";
 import { createObsidianClipboard } from "./clipboard.ts";
@@ -35,6 +38,8 @@ import {
   type Workers,
 } from "../../contracts/services.ts";
 import { createObsidianFiles, type ObsidianFilesController } from "./files.ts";
+import { installLinkGuard, type LinkGuardHost } from "./link-guard.ts";
+import { createObsidianIgnores } from "./ignores.ts";
 import { bindObsidianLeaving, createLeavingController, type LeavingController } from "./leaving.ts";
 import { createObsidianNet, type NetController } from "./net.ts";
 import { createObsidianWeb } from "../net/obsidian.ts";
@@ -53,6 +58,7 @@ import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian
 
 export interface HostServicesRuntime {
   readonly desktop: boolean;
+  readonly clock: Clock;
   readonly borrowed: BorrowedReport;
   readonly bridge: SignalBridge;
   readonly modules: readonly Module[];
@@ -143,6 +149,7 @@ function pageInput(files: ObsidianFilesController): Extension {
 
 interface HostServicesOptions {
   readonly versions: () => Local | undefined;
+  readonly pages?: () => Pages | undefined;
   readonly signal?: AbortSignal;
   readonly registerEditorExtension: (extension: Extension) => void;
   readonly app: App;
@@ -162,8 +169,9 @@ export async function createHostServices(options: HostServicesOptions): Promise<
 async function prepareServices(options: HostServicesOptions, lifetime: AbortController): Promise<HostServicesRuntime> {
   const { app } = options;
   const signal = options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal;
-  const borrowed = probeBorrowed(app, { desktop: false });
-  const desktop = !Platform.isMobile && !borrowed.get("appMobileFlag");
+  const borrowed = probeBorrowed(app, { desktop: false, platform: Platform });
+  const device = hostDevice(Platform, borrowed.get("appMobileFlag"));
+  const desktop = device.form === "computer";
   let detectGit: (() => boolean) | undefined;
   let defaultCwd: string | undefined;
   if (desktop) {
@@ -196,7 +204,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   let refreshSyncOnline: (() => void) | undefined;
   const surroundingsCtrl = createObsidianSurroundings({
     app,
-    form: desktop ? "computer" : Platform.isTablet ? "tablet" : "phone",
+    device,
     clock: time,
     borrowed,
     getLanguage,
@@ -242,6 +250,20 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     signal,
   });
   const unbindLeaving = bindObsidianLeaving(app, leavingCtrl, signal);
+  const obsApi = obsidian as Partial<typeof obsidian>;
+  const linkGuardHost: LinkGuardHost = {
+    parseYaml: typeof obsApi.parseYaml === "function" ? obsApi.parseYaml : undefined,
+    getFrontMatterInfo: typeof obsApi.getFrontMatterInfo === "function" ? obsApi.getFrontMatterInfo : undefined,
+    notice: (message, timeoutMs) => { new Notice(message, timeoutMs); },
+    language: () => getLanguage(),
+  };
+  const uninstallLinkGuard = installLinkGuard(app, {
+    host: linkGuardHost,
+    pages: options.pages,
+    excluded: protectedFiles.excluded,
+    signal,
+    onWarn: (event, data) => { attachedOrbit?.report(event, data); },
+  });
   const fileMenuRef = app.workspace.on("file-menu", (menu, file) => {
     const ext = typeof (file as ImageFileLike | null)?.extension === "string" ? (file as ImageFileLike).extension!.toLowerCase() : "";
     if (!ext || ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "md") return;
@@ -256,10 +278,12 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     });
   });
 
+  const ignoresSvc = createObsidianIgnores(app, signal);
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
     offer<NoteLinks>(noteLinks, linksCtrl.service),
     offer(keptVersions, protectedFiles),
+    offer<VaultIgnores>(vaultIgnores, ignoresSvc),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Themes>(themes, createObsidianThemes({ app, borrowed, emit: (sig, theme) => { bridge.emit(sig, theme); }, signal })),
     offer<Net>(net, netCtrl.service),
@@ -279,6 +303,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     if (disposed) return;
     disposed = true;
     attachedOrbit = undefined;
+    uninstallLinkGuard();
     app.workspace.offref(fileMenuRef);
     unbindLeaving();
     lifetime.abort();
@@ -305,6 +330,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   options.registerEditorExtension(pageInput(filesCtrl));
   return {
     desktop,
+    clock: time,
     borrowed,
     bridge,
     modules: [bridge.module],

@@ -53,7 +53,7 @@ test("worktrees are detached outside the vault, populated without repository com
   assert.equal(await readFile(marker, "utf8").catch(err => { if (err.code === "ENOENT") return ""; throw err; }), "");
 });
 
-test("a shell's Git repository, tracing and config cannot redirect reads or receive edits", async t => {
+test("a shell's Git repository, tracing and config cannot redirect reads or receive edits", { tags: ["git.own-repository"] }, async t => {
   const { root, home, write, commit, at } = await lab(t);
   await write("file", "right");
   const current = await commit();
@@ -76,7 +76,7 @@ test("a shell's Git repository, tracing and config cannot redirect reads or rece
   await assert.rejects(stat(trace), { code: "ENOENT" });
 });
 
-test("Git from the user's PATH is checked, a too-old one is skipped and the vault never supplies Git", { skip: process.platform === "win32" }, async t => {
+test("Git from the user's PATH is checked, a too-old one is skipped and the vault never supplies Git", { tags: ["git.program"], skip: process.platform === "win32" }, async t => {
   const { home, root, write } = await lab(t);
   const old = process.env.PATH;
   process.env.PATH = [root, home, old].join(":");

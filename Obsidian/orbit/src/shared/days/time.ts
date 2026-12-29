@@ -3,11 +3,6 @@ import type { Day, Weekday } from "../day.ts";
 
 export type Moment = number;
 
-export interface LocalTime {
-  readonly hour: number;
-  readonly minute: number;
-}
-
 export interface DayParts {
   readonly year: number;
   readonly month: number;
