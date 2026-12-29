@@ -28,17 +28,17 @@ const teamLines: Lines = (stay, show) => {
       if (!s.verified) lines.push({ kind: "todo", id: "unverified", says: handOverMaintainers.refuses.unverified });
       if (s.diverged) lines.push({ kind: "todo", id: "diverged", says: { zh: "多台设备的名单不一致，请超级管理员核对。", en: "The lists differ across devices. The super administrator needs to check them." } });
       const people = s.maintainers.join(", ");
-      lines.push({ kind: "item", id: "maintainers", name: roster, ...people && { beside: { zh: people, en: people } },
-        acts: admin(s, stay) ? [{ opens: handOverDialog, name: handOverDialog.name, icon: handOverDialog.icon }] : [] });
+      lines.push({ kind: "row", id: "maintainers", name: roster, what: people ? { zh: people, en: people } : { zh: "还没有维护者。", en: "There is no maintainer yet." },
+        ...admin(s, stay) && { control: { words: handOverDialog.name, act: { opens: handOverDialog, name: handOverDialog.name } } } });
       const n = s.protection.paths.length;
-      lines.push({ kind: "item", id: "paths", name: protectedPathsDialog.name,
-        beside: s.fallbackActive ? fallback : s.protection.topLevel
+      lines.push({ kind: "row", id: "paths", name: protectedPathsDialog.name,
+        what: s.fallbackActive ? fallback : s.protection.topLevel
           ? { zh: `${n} 条路径及一级文件夹`, en: `${n === 1 ? "1 path" : `${n} paths`} and top-level folders` } : { zh: `${n} 条路径`, en: `Paths: ${n}` },
-        acts: verified(s) ? [{ opens: protectedPathsDialog, name: { zh: "编辑规则", en: "Edit rules" }, icon: "pencil" }] : [] });
+        ...verified(s) && { control: { words: { zh: "编辑规则", en: "Edit rules" }, act: { opens: protectedPathsDialog, name: { zh: "编辑规则", en: "Edit rules" } } } } });
       const available = git(stay);
-      lines.push({ kind: "item", id: "signatures", name: signersDialog.name,
-        beside: available ? signerStates[s.signerState] : { zh: "需在使用 Git 的电脑上查看。", en: "Available on a computer using Git." },
-        acts: available ? [{ opens: signersDialog, name: signerStatusOp.name, icon: signersDialog.icon }] : [] });
+      lines.push({ kind: "row", id: "signatures", name: signersDialog.name,
+        what: available ? signerStates[s.signerState] : { zh: "需在使用 Git 的电脑上查看。", en: "Available on a computer using Git." },
+        ...available && { control: { words: { zh: "查看", en: "Show" }, act: { opens: signersDialog, name: signerStatusOp.name } } } });
       if (s.heldConfigCount) lines.push({ kind: "todo", id: "held", says: {
         zh: `暂缓应用 ${s.heldConfigCount} 项团队设置或插件文件。`, en: `Team settings or plugin files on hold: ${s.heldConfigCount}.`,
       } });

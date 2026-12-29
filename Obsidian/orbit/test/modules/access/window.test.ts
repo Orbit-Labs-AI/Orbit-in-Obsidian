@@ -58,10 +58,11 @@ test("Team settings show each folder's current sentence and give a lost folder a
   });
   await one.press(updateRule, { path: "Finance", edits: "owners", owners: { add: ["dan"] } });
   await one.world.run();
-  const line = lines.find(row => row.kind === "says");
-  assert.ok(line && line.kind === "says");
-  assert.ok(JSON.stringify(line).includes("Dan Chen"));
-  assert.ok(Object.values(line.places).some(word => "act" in word && word.act && "opens" in word.act && word.act.opens === accessWindow));
+  assert.equal(lines[0]?.kind, "row", "above the folders stands what their rules do, with the way to one more");
+  const line = lines.find(row => row.kind === "item");
+  assert.ok(line?.kind === "item");
+  assert.deepEqual([line.name.en, line.beside?.en], ["Finance", "Can edit: Dan Chen"]);
+  assert.ok(line.acts?.some(act => "opens" in act && act.opens === accessWindow));
   await one.move("Finance", "Budget", { is: "carrier" });
   await one.world.run();
   assert.ok(lines.some(row => row.kind === "todo" && row.says.en.includes("Finance") && row.act));

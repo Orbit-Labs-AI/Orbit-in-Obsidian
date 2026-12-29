@@ -1,5 +1,6 @@
 import {
   PluginSettingTab,
+  setIcon,
   type App,
   type Plugin,
   type Setting,
@@ -219,25 +220,23 @@ export function createObsidianSettingsTab(
       cls: "orbit-settings" + (group.look ? " orbit-settings-" + group.look : ""),
       ...(group.heading && features?.length && options.guide ? {
         extraButtons: [btn => {
-          const placeholder = btn.extraSettingsEl;
           const link = !disposed && options.guide!.find(features);
           if (!link) {
-            placeholder.remove();
+            btn.extraSettingsEl.remove();
             return;
           }
-          const doc = placeholder.ownerDocument;
-          const button = doc.createElement("button");
+          const button = btn.extraSettingsEl.ownerDocument.createElement("button");
           button.type = "button";
-          button.className = "orbit orbit-button orbit-guide-help";
-          button.dataset.tone = "quiet";
-          button.textContent = (options.language?.() ?? "en") === "zh" ? "怎么用" : "How this works";
+          button.className = "clickable-icon orbit-guide-help";
+          button.setAttribute("aria-label", (options.language?.() ?? "en") === "zh" ? "怎么用" : "How this works");
+          setIcon(button, "circle-help");
+          btn.extraSettingsEl.replaceWith(button);
           button.addEventListener("click", event => {
             event.preventDefault();
             event.stopPropagation();
             (manager() as { close?(): void } | undefined)?.close?.();
             void options.guide!.open({ page: link.page, section: link.section }, event);
           });
-          placeholder.replaceWith(button);
         }],
       } : {}),
       items: group.rows.map((row, at) => toItem(row, at === 0 ? group : undefined)),

@@ -1,4 +1,4 @@
-import { accessWindow, edits, places, type About, type Place } from "../../contracts/access.ts";
+import { accessWindow, edits, foldersPart, places, type About, type Place } from "../../contracts/access.ts";
 import { filesChanged, type Files, type Line, type Lines, type Name } from "../../kernel/index.ts";
 import { isSet, type Places } from "./places.ts";
 import { inherited } from "./confirm.ts";
@@ -24,8 +24,8 @@ const editFolder = (row: Place, path: string, here: Places, vault: Files | undef
   const about = here.reads.about(path);
   const who = about ? editorsOf(about, here) : { zh: "正在读取规则", en: "Checking the rule" };
   return {
-    kind: "says", id, says: { zh: "在“{folder}”里，{who}可以修改。", en: "{who} can edit “{folder}”." },
-    places: { folder: { words: { zh: path, en: path } }, who: { words: who, act: { opens: accessWindow, input: { path } } } },
+    kind: "item", id, name: { zh: path, en: path }, beside: { zh: `可以修改：${who.zh}`, en: `Can edit: ${who.en}` },
+    acts: [{ opens: accessWindow, input: { path }, icon: "pencil", name: { zh: "修改规则", en: "Change the rule" } }],
   };
 };
 
@@ -39,10 +39,12 @@ export const folderSentences = (here: Places, vault: Files | undefined): Lines =
     for (const { row, path } of here.all() ?? []) {
       if (!row.note && !row.$.private && isSet(row) && stay.get(places, row.place)) rows.push(editFolder(row, path, here, vault));
     }
-    if (stay.role() === "maintainer") rows.push({ kind: "act", id: "access.choose", act: {
-      opens: accessWindow, input: {}, name: { zh: "选择文件夹", en: "Choose a folder" },
-    } });
-    show(rows);
+    const maintains = stay.role() === "maintainer";
+    show([...maintains || rows.length ? [{
+      kind: "row", id: "access.choose", name: foldersPart.name,
+      what: { zh: "指定哪些成员可以修改文件夹中的笔记。没有单独规则的子文件夹沿用上级文件夹的规则。", en: "Sets which members may change the notes in a folder. A subfolder without a rule of its own follows the folder above." },
+      ...maintains && { control: { words: { zh: "选择文件夹", en: "Choose a folder" }, act: { opens: accessWindow, input: {}, name: { zh: "选择文件夹", en: "Choose a folder" } } } },
+    } as const] : [], ...rows]);
   };
   stay.on(filesChanged, render);
   const stop = here.reads.watch(render);

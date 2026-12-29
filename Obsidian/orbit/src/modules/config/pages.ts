@@ -18,25 +18,14 @@ export const PAGES: readonly Page[] = [
       topic(["system.guide"], "指南", "the guide")
     ],
     "tells": "identity.workspace",
+    "parts": ["identity.workspace"],
     "groups": [
       {
         "id": "basics",
         "level": "main",
-        "parts": [
-          {
-            "part": "ui.look",
-            "after": "ui.language"
-          },
-          {
-            "part": "identity.workspace",
-            "after": "ui.look"
-          },
-          {
-            "part": "system.guide",
-            "after": "identity.workspace"
-          }
-        ]
+        "parts": [{ "part": "ui.look", "after": "ui.language" }]
       },
+      { "id": "help", "level": "main" },
       {
         "id": "window",
         "level": "advanced",

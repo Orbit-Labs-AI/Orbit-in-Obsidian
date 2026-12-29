@@ -11,10 +11,9 @@ import type {
 } from "../../contracts/config.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { SettingField } from "./field.ts";
-import { picturedIn, PicturedChoice, type Offers } from "./pictures.ts";
+import { isPictured, PicturedChoice, type Offers } from "./pictures.ts";
 import {
   Button,
-  EditableWord,
   Segmented,
   SettingIntro,
   SettingItemRow,
@@ -26,9 +25,7 @@ import {
   SettingSelect,
   SettingState,
   SettingSwitches,
-  SettingTodoRow,
   Switch,
-  Toolbar,
   UnfoldingAction,
   component,
   fitBeside,
@@ -47,7 +44,6 @@ import {
   type Host,
   type Keep,
   type Option,
-  type Place,
   type State,
   type Words,
 } from "../../ui/index.ts";
@@ -393,7 +389,7 @@ function changedBy(foreign: SettingExplain | null, { me }: SettingsStay): { read
 const PartControl = component({
   id: "config-part-control",
   name: ["部件行的控件", "Control of a part's row"],
-  purpose: ["模块以数据给出的一行，右边的控件：并排的两三项、下拉选择，或显示当前值、按下后打开的按钮。", "The control of a row that a module hands over as data: two or three side by side, a menu, or a button that shows the value and opens what changes it."],
+  purpose: ["模块以数据给出的一行，右边的控件：并排的两三项、下拉选择，或一个按钮，写明要做的事或当前值。", "The control of a row that a module hands over as data: two or three side by side, a menu, or a button that says what it does or shows the value it changes."],
   props: { word: s.own<LineWord>(), name: s.words(), stay: s.own<SettingsStay>() },
   words: {},
   role: "group",
@@ -409,60 +405,6 @@ const PartControl = component({
     return fitBeside(options) ? h(Segmented, { label: name, along: "well", value: now, options, onPick: pick }) : h(SettingSelect, { label: name, value: now, options, onPick: pick });
   };
 });
-
-const PartChoiceWord = component({
-  id: "config-part-choice",
-  name: ["部件选项词", "Part choice word"],
-  purpose: ["设置页部件句子里的可改选项词。", "Editable choice word inside a settings page part sentence."],
-  props: {
-    word: s.own<Extract<LineWord, { readonly choose: readonly unknown[] }>>(),
-    stay: s.own<SettingsStay>(),
-  },
-  words: {},
-  role: "button",
-  keys: [],
-  states: { rest: ["平时", "At rest"] },
-}, ui => {
-  const active = state(ui.props.peek().word.now);
-  return ({ word, stay }) => {
-    if (active.peek() !== word.now) active.value = word.now;
-    const currentOpt = word.choose.find(c => c.id === word.now) ?? word.choose[0];
-    return h(EditableWord, {
-      name: toWords(word.name),
-      value: currentOpt ? toWords(currentOpt.words) : [" ", " "],
-      change: {
-        slip: close => h(Segmented, {
-          label: toWords(word.name),
-          along: "column",
-          value: active,
-          options: word.choose.map(c => ({ id: c.id, label: toWords(c.caption) })),
-          onPick: (id, event) => {
-            const picked = word.choose.find(c => c.id === id);
-            if (picked) void attempt(ui.ground, () => stay.invoke?.(picked.act, { event }));
-            close();
-          },
-        }),
-      },
-    });
-  };
-});
-
-function renderLineWord(word: LineWord, stay: SettingsStay, ground: Ground): Place {
-  if ("choose" in word) {
-    return h(PartChoiceWord, { word, stay });
-  }
-  if (word.act) {
-    const act = word.act;
-    if ("opens" in act) return h(EditableWord, { name: toWords(act.name ?? word.words), value: toWords(word.words), change: { turn: () => attempt(ground, () => stay.invoke?.(act)) } });
-    return h(UnfoldingAction, {
-      icon: act.icon ?? "chevron-right",
-      label: toWords(word.words),
-      words: "shown",
-      onPress: from => attempt(ground, () => stay.invoke?.(act, from)),
-    });
-  }
-  return toWords(word.words);
-}
 
 export const PartRowView = component({
   id: "config-part-row",
@@ -484,8 +426,6 @@ export const PartRowView = component({
   const slow = state(false);
   const failed = state(false);
   const { part, stay, offers } = ui.props.peek();
-  /** A choice that began in pictures stays so until the page closes, also when the window wears something else. */
-  const pictured = new Set<string>();
 
   ui.life.effect(() => {
     const empty = !failed.value && (lines.value === null ? !slow.value : lines.value.length === 0);
@@ -525,69 +465,35 @@ export const PartRowView = component({
     if (failed.value) return h(SettingIntro, { text: FAILED_PART });
     const current = lines.value;
     if (current === null) return slow.value ? h(SettingIntro, { text: LOADING_PART }) : null;
-    const acts = current.filter((line): line is Extract<Line, { kind: "act" }> => line.kind === "act");
-    const rest = current.filter(line => line.kind !== "act");
-    const nodes: Child[] = rest.map(line => {
-      if (line.kind === "state") {
+    return current.map((line): Child => {
+      if (line.kind === "state" || line.kind === "todo") {
         const acts = [...line.act ? [line.act] : [], ...line.or ?? []].filter(act => act.name);
-        return h(SettingState, { key: line.id, tone: line.tone, name: toWords(line.name), ...line.says && { says: toWords(line.says) } },
-          ...acts.map((act, at) => h(Button, { key: act.name!.en, label: toWords(act.name!), ...at === 0 && line.tone === "warn" && { tone: "main" as const }, onPress: from => attempt(ui.ground, () => currentStay.invoke?.(act, from)) })));
+        const [tone, name] = line.kind === "todo" ? ["warn", line.says] as const : [line.tone, line.name] as const;
+        return h(SettingState, { key: line.id, tone, name: toWords(name), ...line.kind === "state" && line.says && { says: toWords(line.says) } },
+          ...acts.map((act, at) => h(Button, { key: act.name!.en, label: toWords(act.name!), ...at === 0 && tone === "warn" && { tone: "main" as const }, onPress: from => attempt(ui.ground, () => currentStay.invoke?.(act, from)) })));
       }
       if (line.kind === "section") {
         const scope = line.scope && (line.scope !== "team" || currentStay.workspace.kind === "team") ? toWords(SCOPES[line.scope]) : undefined;
         return h(SettingPart, { key: line.id, title: toWords(line.name), ...line.says && { says: toWords(line.says) }, ...scope && { scope } });
       }
-      if (line.kind === "row" && offers && "choose" in line.control) return h(PicturedChoice, { key: line.id, id: line.id, word: line.control, offers, choose: act => attempt(ui.ground, () => currentStay.invoke?.(act)) });
-      if (line.kind === "row") return h(SettingRow, { key: line.id, name: toWords(line.name), what: toWords(line.what), ...line.note && { notes: [{ icon: "info", text: toWords(line.note) }] } }, h(PartControl, { word: line.control, name: toWords(line.name), stay: currentStay }));
-      if (line.kind === "todo") {
-        return h(SettingTodoRow, {
-          key: line.id,
-          says: toWords(line.says),
-          actions: [...line.act ? [line.act] : [], ...line.or ?? []].flatMap(act => act.name ? [{ label: toWords(act.name), onPress: (from: From) => attempt(ui.ground, () => currentStay.invoke?.(act, from)) }] : []),
-        });
+      if (line.kind === "row") {
+        const { control } = line, row = { key: line.id, name: toWords(line.name), what: toWords(line.what), ...line.note && { notes: [{ icon: "info", text: toWords(line.note) }] } };
+        if (!control) return h(SettingRow, { ...row, wide: true });
+        if (offers && isPictured(control)) return h(SettingRow, { ...row, wide: true }, h(PicturedChoice, { id: line.id, word: control, offers, choose: act => attempt(ui.ground, () => currentStay.invoke?.(act)) }));
+        return h(SettingRow, row, h(PartControl, { word: control, name: toWords(line.name), stay: currentStay }));
       }
-      if (line.kind === "says") {
-        const shown = offers && (picturedIn(line.places) ?? (pictured.has(line.id) ? Object.values(line.places).find(word => "choose" in word) : undefined));
-        if (shown) {
-          pictured.add(line.id);
-          return h(PicturedChoice, { key: line.id, id: line.id, word: shown, offers, choose: act => attempt(ui.ground, () => currentStay.invoke?.(act)) });
-        }
-        const placeMap: Record<string, Place> = {};
-        for (const [k, v] of Object.entries(line.places)) placeMap[k] = renderLineWord(v, currentStay, ui.ground);
-        return sentence(toWords(line.says) as unknown as readonly [`${string}`, `${string}`], placeMap as never);
-      }
-      const choices = (line.acts ?? []).map((act: Press, index) => ({
+      const phone = currentStay.form === "phone", acts = (line.acts ?? []).map((act: Press, index) => ({
         id: String(index), icon: act.icon ?? "chevron-right", label: act.name ? toWords(act.name) : ["打开", "Open"] as Words,
         onPress: (from: From) => attempt(ui.ground, () => currentStay.invoke?.(act, from)),
       }));
-      const phone = currentStay.form === "phone";
-      const actNodes = phone && choices.length > 1
-        ? [h(UnfoldingAction, { icon: "ellipsis", label: ["更多", "More"], words: "icon", onPress: menu(choices, { label: toWords(line.name) }) })]
-        : choices.map(({ id, ...action }) => h(UnfoldingAction, { key: id, ...action, toward: "start", words: phone ? "slip" : "unfold" }));
       return h(SettingItemRow, {
-        key: line.id,
-        ...(line.icon ? { icon: line.icon } : {}),
-        name: toWords(line.name),
-        ...(line.beside ? { beside: toWords(line.beside) } : {}),
-        waits: Boolean(line.waits),
-      }, ...actNodes);
+        key: line.id, name: toWords(line.name), ...line.beside && { beside: toWords(line.beside) }, waits: Boolean(line.waits),
+      }, ...phone && acts.length > 1
+        ? [h(UnfoldingAction, { icon: "ellipsis", label: ["更多", "More"], words: "icon", onPress: menu(acts, { label: toWords(line.name) }) })]
+        : acts.map(({ id, icon, label, onPress }, at) => line.acts![at]!.icon
+          ? h(UnfoldingAction, { key: id, icon, label, onPress, toward: "start", words: phone ? "slip" : "unfold" })
+          : h(Button, { key: id, label, onPress })));
     });
-    if (acts.length > 0) {
-      nodes.push(h(Toolbar, {
-        key: "acts",
-        label: ["操作", "Actions"],
-        words: "shown",
-        edge: "start",
-        along: "column",
-        actions: acts.map(a => ({
-          id: a.id,
-          icon: a.act.icon ?? "chevron-right",
-          label: a.act.name ? toWords(a.act.name) : ["执行", "Run"],
-          onPress: from => attempt(ui.ground, () => currentStay.invoke?.(a.act, from)),
-        })),
-      }));
-    }
-    return nodes;
   };
 });
 

@@ -256,7 +256,7 @@ async function connectModelAccount(): Promise<void> {
   await hand.until("disclosure", shows, "go to Google");
   await pressBelow("agree", "Agree");
   await closed();
-  await hand.until("model in use", () => !document.querySelector(".orbit-setting-todo") && document.body.innerText.includes("Google, in use"));
+  await hand.until("model in use", () => !document.querySelector(".orbit-setting-state[data-tone=warn]") && document.body.innerText.includes("Google, in use"));
   await hand.run(() => { (window as any).app.setting.close(); });
   await hand.until("settings closed", () => !document.querySelector(".modal-container .vertical-tab-content"));
 }

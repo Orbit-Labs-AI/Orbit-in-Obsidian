@@ -534,7 +534,7 @@ export const workspacePart = settingsPart({
   feature: "identity.overview",
   name: { zh: "工作空间", en: "Workspace" },
   icon: "user-round",
-  at: "general/basics",
+  at: "general",
   order: 30,
   tells: ({ kind }: { readonly kind: "solo" | "team" }) => kind === "team" ? { zh: "团队空间", en: "Team workspace" } : { zh: "个人空间", en: "Personal workspace" },
 });

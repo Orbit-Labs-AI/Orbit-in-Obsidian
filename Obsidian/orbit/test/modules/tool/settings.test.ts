@@ -205,6 +205,12 @@ test("buildProgramCommand matches verified CLI --help syntax for Claude Code, Co
   assert.ok(tricky.includes('a\\"b\\$c\\`d\\\\e'));
 });
 
+/** What the button of a row does. */
+const pressed = (line: Line) => {
+  const act = line.kind === "row" && line.control && "act" in line.control ? line.control.act : undefined;
+  return act && ("opens" in act ? act.opens.id : act.by.id);
+};
+
 test("tool.approvals shows one solo-safe default sentence, orders AlphainO first, and enforces saw-time revision on delete", { tags: ["tool.without-asking"] }, async () => {
   const desk = await openSettingsDesk({ workspace: "solo" });
   try {
@@ -214,11 +220,10 @@ test("tool.approvals shows one solo-safe default sentence, orders AlphainO first
     const stop = render(desk.orbit.me, next => { lines = next; });
 
     assert.equal(lines.length, 1);
-    assert.equal(lines[0]!.kind, "says");
-    if (lines[0]!.kind === "says") {
-      assert.doesNotMatch(lines[0]!.says.en, /team|colleague|private|others/i);
-      assert.doesNotMatch(lines[0]!.says.zh, /团队|同事|私密|别人/);
-    }
+    const [rule] = lines;
+    assert.ok(rule?.kind === "row" && !rule.control);
+    assert.doesNotMatch(rule.what.en, /team|colleague|private|others/i);
+    assert.doesNotMatch(rule.what.zh, /团队|同事|私密|别人/);
 
     await desk.world.finish(desk.orbit.me.call(createApproval, {
       agent: "claude-code",
@@ -265,11 +270,10 @@ test("tool.approvals mentions private sharing only in a team workspace and place
     const render = part.code ?? await desk.world.finish(part.load());
     let lines: readonly Line[] = [];
     const stop = render(desk.orbit.me, next => { lines = next; });
-    assert.equal(lines[0]!.kind, "says");
-    if (lines[0]!.kind === "says") {
-      assert.match(lines[0]!.says.en, /private/i);
-      assert.match(lines[0]!.says.zh, /私密/);
-    }
+    const [rule] = lines;
+    assert.ok(rule?.kind === "row");
+    assert.match(rule.what.en, /private/i);
+    assert.match(rule.what.zh, /私密/);
     stop?.();
 
     const groups = buildTabGroups({
@@ -301,9 +305,7 @@ test("tool.programs lists connected programs, updates last-used live, refuses st
     let lines: readonly Line[] = [];
     const stop = render(desk.orbit.me, next => { lines = next; });
 
-    assert.ok(lines.some(line => line.kind === "says" && line.id === "tool.programs.empty"));
-    assert.ok(lines.some(line => line.kind === "act" && "opens" in line.act && line.act.opens.id === connectDialog.id));
-    assert.ok(lines.some(line => line.kind === "act" && "by" in line.act && line.act.by.id === saveSkill.id));
+    assert.deepEqual(lines.map(pressed), [connectDialog.id, saveSkill.id], "how to connect a program stands first, and the instructions last");
 
     const { out: created } = await desk.world.finish(desk.orbit.me.call(
       createAccess,
@@ -350,12 +352,7 @@ test("tool.programs lists connected programs, updates last-used live, refuses st
     let lines: readonly Line[] = [];
     const stop = render(phone.orbit.me, next => { lines = next; });
     await phone.world.finish(phone.orbit.still());
-    assert.equal(lines.length, 1);
-    assert.equal(lines[0]!.kind, "says");
-    if (lines[0]!.kind === "says") {
-      assert.equal(lines[0]!.says.en, localDoor.missing.en);
-      assert.equal(lines[0]!.says.zh, localDoor.missing.zh);
-    }
+    assert.deepEqual(lines.map(line => line.kind === "row" && [line.what, line.control]), [[localDoor.missing, undefined]]);
     stop?.();
   } finally {
     await phone.close();
@@ -367,8 +364,7 @@ test("tool.programs lists connected programs, updates last-used live, refuses st
     const render = part.code ?? await withoutOutside.world.finish(part.load());
     let lines: readonly Line[] = [];
     const stop = render(withoutOutside.orbit.me, next => { lines = next; });
-    assert.ok(lines.some(line => line.kind === "says" && line.id === "tool.programs.empty"));
-    assert.ok(lines.some(line => line.kind === "act" && "by" in line.act && line.act.by.id === saveSkill.id));
+    assert.ok(lines.some(line => pressed(line) === saveSkill.id));
     stop?.();
   } finally {
     await withoutOutside.close();

@@ -61,13 +61,13 @@ async function device({ own = "", prepare, without, late }: Setting = {}) {
   };
 }
 const says = (lines: readonly Line[]) => lines.map(line => {
-  assert.equal(line.kind, "says");
-  const { says, places } = line as Extract<Line, { kind: "says" }>, word = places["look"] as Extract<LineWord, { choose: unknown }> | undefined, now = word?.choose.find(({ id }) => id === word.now)?.words;
-  return { says: { zh: says.zh.replace("{look}", `{${now?.zh}}`), en: says.en.replace("{look}", `{${now?.en}}`) }, offer: word?.offer, choose: word?.choose };
+  assert.ok(line.kind === "row" && line.control && "choose" in line.control);
+  const { what, note, control: { now, offer, choose } } = line;
+  return { what, note, says: choose.find(({ id }) => id === now)?.words, offer, choose };
 });
 type Pair = { readonly zh: string; readonly en: string };
 /** The words of the register of the settings. */
-const register = JSON.parse(readFileSync(new URL("../../../scripts/settings/parts.jsonl", import.meta.url), "utf8").split("\n").find(line => line.includes('"ui.look"'))!) as { readonly name: Pair; readonly says: Record<"plain" | "theme" | "orbit", Pair>; readonly captions: Record<"plain" | "theme" | "orbit", Pair>; readonly notes: { readonly kept: Pair } };
+const register = JSON.parse(readFileSync(new URL("../../../scripts/settings/parts.jsonl", import.meta.url), "utf8").split("\n").find(line => line.includes('"ui.look"'))!) as { readonly name: Pair; readonly what: Pair; readonly says: Record<"plain" | "theme" | "orbit", Pair>; readonly captions: Record<"plain" | "theme" | "orbit", Pair>; readonly notes: { readonly kept: Pair } };
 const named = ({ zh, en }: Pair, text: string, english = text) => ({ zh: zh.replace("<text>", text), en: en.replace("<text>", english) });
 
 test("Orbit's look goes on whole, and one's own theme comes back as it was", { tags: ["ui.look"] }, async () => {
@@ -267,7 +267,7 @@ test("the settings say what the window wears, whoever changed it, and never mark
   const seen = () => row.now().map(({ says, offer }) => [says, offer]);
   assert.deepEqual(seen(), [[register.says.plain, undefined]]);
   assert.deepEqual(row.now()[0]!.choose!.map(({ sample, caption }) => [sample, caption]), [["now", register.captions.plain], [samples.light, register.captions.orbit]]);
-  assert.deepEqual(lookPart.name, register.name);
+  assert.deepEqual([lookPart.name, row.now()[0]!.what], [register.name, register.what]);
   plain.turnDark();
   await plain.world.run();
   assert.deepEqual(row.now()[0]!.choose![1]!.sample, samples.dark);
@@ -297,7 +297,7 @@ test("the settings say what the window wears, whoever changed it, and never mark
     if (key === "accentColor") assert.equal((one.now()[0]!.choose![1]!.sample as Record<string, string>)["--interactive-accent"], value, "one's own accent counts in every look");
   }
   const changed = await device({ prepare: obsidian => { obsidian.install("Orbit", "a {}"); obsidian.config["cssTheme"] = "Orbit"; obsidian.customCss.theme = "Orbit"; } });
-  assert.deepEqual((await shown(changed)).now()[1]!.says, named(register.notes.kept, "theme.css、manifest.json", "theme.css and manifest.json"));
+  assert.deepEqual((await shown(changed)).now()[0]!.note, named(register.notes.kept, "theme.css、manifest.json", "theme.css and manifest.json"));
 });
 
 test("an agent asks before it changes the look", { tags: ["ui.look"] }, async () => {

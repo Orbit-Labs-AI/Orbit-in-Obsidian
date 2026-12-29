@@ -12,10 +12,9 @@ const words = {
   computer: ["以后从右下角的 Orbit 打开看板、收件箱和设置。", "Orbit at the bottom right opens the board, your inbox and the settings."],
   tablet: ["以后从左侧边栏打开看板和收件箱。", "The left sidebar has the board and your inbox."],
   phone: ["以后从右下角的菜单打开看板和收件箱。", "The menu at the bottom right has the board and your inbox."],
-  found: ["它按这台设备的情况设成这样，带下划线的词可以改。", "This is how it is set for this device. Any underlined word can be changed."],
+  found: ["下面的设置已按这台设备的情况选好，可以直接修改。", "The settings below fit this device and can be changed right here."],
   updated: ["Orbit 更新了", "Orbit was updated"],
-  brought: ["更新带来了下面的设置，带下划线的词可以改。", "This is new. Any underlined word can be changed."],
-  choice: ["更新带来了下面的选择。", "The update brings this choice."],
+  brought: ["更新带来了下面的设置，可以直接修改。", "The update brings these settings, which can be changed right here."],
   go: ["开始使用", "Start"],
   on: ["继续", "Continue"],
 } satisfies Record<string, Words>;
@@ -46,12 +45,9 @@ export function finished(tx: Tx, { settings }: Settings): void {
 
 type Line = { readonly first: number; readonly id: string } & ({ readonly setting: Setting; readonly feature: Name } | { readonly part: SettingsPartItem });
 
-/** Where Orbit is found on this device, and what stands below. Only a setting has underlined words; a choice in pictures says itself what a press does. */
-export function introWords(again: boolean, lines: readonly Line[], form: Surroundings["form"]): readonly Words[] {
-  const underlined = lines.some(line => "setting" in line);
-  if (again) return [underlined ? words.brought : words.choice];
-  return [words[form], ...underlined ? [words.found] : []];
-}
+/** Where Orbit is found on this device, and what stands below. */
+export const introWords = (again: boolean, lines: readonly Line[], form: Surroundings["form"]): readonly Words[] =>
+  again ? [words.brought] : [words[form], ...lines.length ? [words.found] : []];
 
 /** The settings themselves and the parts of pages that are marked `first`, of the modules that are there and on. */
 export function firstLines(stay: SettingsStay, modules: readonly ModuleState[], parts: readonly SettingsPartItem[]): readonly Line[] {

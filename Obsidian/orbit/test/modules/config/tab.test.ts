@@ -533,14 +533,14 @@ test("Maintenance follows a waiting record on the phone without opening the page
   assert.equal(stopped, 1);
 });
 
-test("General tells which kind of workspace the vault is, and says it below the look of the window", { tags: ["identity.overview"] }, () => {
+test("General tells which kind of workspace the vault is, at its top and above every setting", { tags: ["identity.overview"] }, () => {
   const modules: ModuleState[] = [{ id: "ui", name: { zh: "界面", en: "UI" }, what: { zh: "界面", en: "UI" }, state: "running", takes: [], settings: loadRegisterSettings(["ui.language"]) }];
   const parts = [workspacePart, lookPart].map(({ id, data }): SettingsPartItem => ({ id, module: id.split(".")[0]!, data: data as never, code: () => {}, load: async () => () => {} }));
   for (const [workspace, words] of [[{ kind: "solo" }, "个人空间"], [{ kind: "team", name: "海岸鸟类", role: "member" }, "团队空间"]] as const) {
     const { stay } = createStandinStay({ workspace, modules });
     const general = buildTabGroups({ host: fakeHost("zh"), stay, modules, parts })[0]!.rows.filter(isPage).find(({ id }) => id === "general")!;
     assert.equal(general.value(), words);
-    assert.deepEqual(general.groups.find(({ id }) => id === "general/basics")!.rows.map(({ id }) => id), ["ui.language", "part:ui.look", "part:identity.workspace"]);
+    assert.deepEqual(general.groups.slice(1).map(({ rows }) => rows.map(({ id }) => id)), [["part:identity.workspace"], ["ui.language", "part:ui.look"]]);
   }
 });
 

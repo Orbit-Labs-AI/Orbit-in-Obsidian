@@ -115,13 +115,13 @@ test("a settings contribution supplies sentences at the declared place, not a dr
   const part = settingsPart({ id: "sample.lines", feature, name, icon: "sliders", at, order: 5, first: 2 });
   const of = contract({ id: "sample", settings: [width], gives: [part] });
   const world = new World(), device = new Device(world, [{ of, load: async () => ({ default: implement(of, () => ({ gives: {
-    "sample.lines": (stay, show) => show([{ kind: "says", id: width.id, says: width.says![stay.setting(width)], places: {} }]),
+    "sample.lines": (stay, show) => show([{ kind: "row", id: width.id, name: width.name, what: width.says![stay.setting(width)] }]),
   } })) }) }]);
   const orbit = await device.open();
   await world.finish(orbit.part(of.id).start());
   let sentence = "";
   orbit.me.items(settingsParts, items => {
-    items[0]!.code!(orbit.me, lines => { if (lines[0]?.kind === "says") sentence = lines[0].says.zh; });
+    items[0]!.code!(orbit.me, lines => { if (lines[0]?.kind === "row") sentence = lines[0].what.zh; });
   });
   await world.run();
   deepStrictEqual([width.at, width.order, width.first, width.short.zh, sentence], [at, 4, 1, "笔记宽度", "适应窗口"]);

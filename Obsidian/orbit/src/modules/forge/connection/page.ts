@@ -16,10 +16,10 @@ export const accountLines = (ctx: Context, session: Session): Lines => (stay, sh
     const gate = session.identityGate();
     if (gate.waiting) {
       show([{
-        kind: "item", id: "forge.connection", icon: "github",
+        kind: "state", id: "forge.connection", tone: "warn",
         name: { zh: "等待身份就绪", en: "Waiting for verified identity" },
-        beside: { zh: "完成身份核验后再连接 GitHub", en: "Verify vault identity before connecting GitHub" },
-        acts: [{ by: openIdentity, input: {}, name: { zh: "打开身份状态", en: "Open identity status" }, icon: "user-round" }],
+        says: { zh: "完成身份核验后再连接 GitHub。", en: "Verify vault identity before connecting GitHub." },
+        act: { by: openIdentity, input: {}, name: { zh: "打开身份状态", en: "Open identity status" } },
       }]);
       return;
     }
@@ -28,22 +28,26 @@ export const accountLines = (ctx: Context, session: Session): Lines => (stay, sh
     const method = session.method === "gh" ? "GitHub CLI" : session.method === "git" ? "Git" : "";
     const kept = ctx.has(secrets) ? { zh: " · 钥匙串", en: " · keychain" } : { zh: " · 仅本次会话", en: " · session only" };
     show([{
-      kind: "item", id: "forge.connection", icon: "github",
+      kind: "state", id: "forge.connection", tone: profile ? "good" : rejected ? "warn" : "off",
       name: profile ? { zh: who, en: who } : rejected
         ? { zh: "GitHub 令牌已失效", en: "GitHub token rejected" }
         : { zh: "还没有连接 GitHub", en: "Not connected to GitHub" },
-      ...(profile ? { beside: { zh: (method || "访问令牌") + kept.zh, en: (method || "Token") + kept.en } }
-        : !rejected && phone(ctx) ? { beside: mobile } : {}),
-      acts: profile
-        ? [{ opens: connectGitHub, name: { zh: "更换账号", en: "Switch account" }, icon: "repeat" }, { by: disconnectGitHub, input: {}, name: { zh: "断开连接", en: "Disconnect" }, icon: "log-out" }]
-        : [{ opens: connectGitHub, name: { zh: "连接 GitHub", en: "Connect GitHub" }, icon: "log-in" }],
+      says: profile ? { zh: (method || "访问令牌") + kept.zh, en: (method || "Token") + kept.en }
+        : phone(ctx) ? mobile
+        : { zh: "连接后，任务和项目可以关联议题与拉取请求，收件箱会列出等待你审阅的内容。", en: "Once connected, tasks and projects can be linked to issues and pull requests, and the Inbox lists what waits for your review." },
+      ...profile
+        ? { act: { opens: connectGitHub, name: { zh: "更换账号", en: "Switch account" } }, or: [{ by: disconnectGitHub, input: {}, name: { zh: "断开连接", en: "Disconnect" } }] }
+        : { act: { opens: connectGitHub, name: { zh: "连接 GitHub", en: "Connect GitHub" } } },
     }]);
   };
   stay.on(changed, draw);
   stay.on(identityChanged, draw);
   stay.answer(getAccount, {}, draw);
 };
-export const clearLines: Lines = (_, show) => show([{ kind: "act", id: "forge.cache", act: { by: clearCopies, input: {}, icon: "eraser" } }]);
+export const clearLines: Lines = (_, show) => show([{
+  kind: "row", id: "forge.cache", name: { zh: "GitHub 本机副本", en: "GitHub copies on this device" }, what: clearCopies.what,
+  control: { words: { zh: "清除", en: "Clear" }, act: { by: clearCopies, input: {}, name: clearCopies.name } },
+}]);
 
 export const connectDialog = (ctx: Context, session: Session): Draw => (screen, stay) => {
   const base = session.base, host = session.host, initial = session.account;

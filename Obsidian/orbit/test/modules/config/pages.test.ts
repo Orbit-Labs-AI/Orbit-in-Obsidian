@@ -165,7 +165,7 @@ describe("config settings pages in Chrome", () => {
       await screen.run(() => { (window as any).cfg.openPage("sync"); });
       await waitForText(screen, "正在加载…");
       const syncStateMid = await screen.run(() => ({
-        todo: document.querySelector(".orbit-setting-todo")?.textContent ?? "",
+        todo: document.querySelector(".orbit-setting-state[data-tone=warn]")?.textContent ?? "",
         item: document.querySelector(".orbit-setting-item")?.textContent ?? "",
         loading: document.body.textContent?.includes("正在加载…") ?? false,
         broken: document.body.textContent?.includes("这一部分暂时无法显示。") ?? false,
@@ -188,7 +188,7 @@ describe("config settings pages in Chrome", () => {
       assert.equal(syncStateReady.loading, false);
       assert.equal(syncStateReady.ready, true);
 
-      await screen.click(await screen.at(".orbit-setting-todo button"));
+      await screen.click(await screen.at(".orbit-setting-state[data-tone=warn] button"));
       await screen.rest(40);
       assert.equal(await screen.run(() => (window as any).cfg.standin.stats.invokeCalls.length), 1);
       const summary = () => screen.run(() => document.querySelector<HTMLElement>('[data-row-id="sync.advanced"] .orbit-setting-fold-says')!.offsetHeight);

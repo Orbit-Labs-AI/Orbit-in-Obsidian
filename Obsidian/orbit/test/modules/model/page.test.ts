@@ -131,8 +131,8 @@ test("semantic search and ranking have distinct settings and switching one off l
   await it.press(choose, { model: neon.model, level: neon.level });
   const action = (id: string) => {
     const line = it.lines().find(one => one.id === id);
-    ok(line?.kind === "act");
-    return line.act;
+    ok(line?.kind === "row" && line.control && "act" in line.control && line.control.act);
+    return line.control.act;
   };
   for (const work of ["vectors", "ranking"]) {
     const select = action("model." + work);
@@ -141,20 +141,18 @@ test("semantic search and ranking have distinct settings and switching one off l
   }
   await it.press(choose, { model: "google/gemini-embedding-2", work: "vectors" });
   const line = it.lines().find(one => one.id === "model.vectors");
-  ok(line?.kind === "says");
-  const { review, off } = line.places;
-  ok(review && "act" in review && review.act && "opens" in review.act && review.act.opens === reading);
-  deepStrictEqual(review.act.input, { work: "vectors" });
+  ok(line?.kind === "state" && line.tone === "warn");
+  const review = line.act, off = line.or?.at(-1);
+  ok(review && "opens" in review && review.opens === reading);
+  deepStrictEqual(review.input, { work: "vectors" });
   const { out: selected } = await it.world.finish(it.orbit.me.call(status, { work: "vectors" }));
   const says = { zh: "已达到限额。", en: "Monthly limit reached." };
   const limited = searchAction("vectors", { ...selected, blocked: { why: "month-limit", says } });
-  ok(limited.kind === "says" && !limited.places.review);
-  const { reason, limit } = limited.places;
-  ok(reason && "words" in reason && reason.words === says);
-  ok(limit && "act" in limit && limit.act);
-  deepStrictEqual(limit.act.input, { page: "agents", setting: "model.month-limit" });
-  ok(off && "act" in off && off.act);
-  await it.take(off.act);
+  ok(limited.kind === "state" && limited.says === says);
+  ok(![limited.act, ...limited.or ?? []].some(act => act && "opens" in act && act.opens === reading), "what it sends is no matter while the limit is reached");
+  deepStrictEqual(limited.act?.input, { page: "agents", setting: "model.month-limit" });
+  ok(off);
+  await it.take(off);
   deepStrictEqual(action("model.vectors").input, { work: "vectors" });
   const { out } = await it.world.finish(it.orbit.me.call(status, {}));
   strictEqual(out.choice?.model, neon.model);
@@ -217,6 +215,6 @@ test("the row of an account can be used by its name, and choosing a model opens 
   await it.take(way!);
   deepStrictEqual(it.rows().sort(), [["Home", "Google, in use"], ["Work", "Google, ready"]]);
   const pays = it.lines().find(one => one.id === "model.pays"), answers = it.lines().find(one => one.id === "model.answers");
-  ok(pays?.kind === "row" && "choose" in pays.control && pays.control.choose.length === 2);
-  ok(answers?.kind === "row" && !("choose" in answers.control) && answers.control.act && "opens" in answers.control.act && answers.control.act.opens === choosing);
+  ok(pays?.kind === "row" && pays.control && "choose" in pays.control && pays.control.choose.length === 2);
+  ok(answers?.kind === "row" && answers.control && !("choose" in answers.control) && answers.control.act && "opens" in answers.control.act && answers.control.act.opens === choosing);
 });

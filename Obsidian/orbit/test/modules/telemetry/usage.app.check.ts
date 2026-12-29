@@ -25,19 +25,18 @@ test("the first page and Maintenance control the sender and the receipt shows ex
   try {
     await session.launch({ enableOrbit: true });
     const resize = (width: number) => session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 780, deviceScaleFactor: 1, mobile: false });
-    await hand.until("the usage switch on the first page", () => /sends its makers|会向开发者发送/.test(document.querySelector<HTMLElement>(".orbit-setting-sheet")?.innerText ?? ""));
+    await hand.until("the usage switch on the first page", () => /Sends Orbit's makers.*never contains note text|向开发者发送.*从不包含笔记内容/s.test(document.querySelector<HTMLElement>(".orbit-setting-sheet")?.innerText ?? ""));
     assert.equal(await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.part("telemetry").state), "running");
     await resize(360);
     await hand.picture("first");
-    const zh = await hand.run(() => document.body.innerText.includes("会向开发者发送"));
-    const on = zh ? "会向开发者发送" : "sends its makers", off = zh ? "不发送" : "sends no";
-    await hand.press("usage data", on);
-    await hand.press("off", off);
-    await hand.until("off takes effect", () => /sends no usage data|不发送.*任何使用数据/.test(document.body.innerText));
+    const turn = async (on: boolean) => {
+      await hand.click("usage switch", () => document.querySelector<HTMLElement>(".orbit-setting-sheet [role=switch]")!);
+      await hand.until(on ? "it is on" : "it is off", on => document.querySelector(".orbit-setting-sheet [role=switch]")?.getAttribute("aria-checked") === String(on), on);
+    };
+    if (await hand.run(() => document.querySelector(".orbit-setting-sheet [role=switch]")?.getAttribute("aria-checked") !== "true")) await turn(true);
+    await turn(false);
     assert.equal((await linesOf(place.folder)).length, 0);
-    await hand.press("change the choice", off);
-    await hand.press("on", zh ? "恢复默认" : "Use default");
-    await hand.until("the switch is back on", () => /sends its makers|会向开发者发送/.test(document.querySelector<HTMLElement>(".orbit-setting-sheet")?.innerText ?? ""));
+    await turn(true);
     await pastFirstPage(hand);
     await hand.run(async () => {
       const { app } = window as any;

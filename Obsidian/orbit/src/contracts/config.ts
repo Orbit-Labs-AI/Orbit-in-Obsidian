@@ -289,25 +289,22 @@ export type LineWord =
 export type Word = LineWord;
 
 export type Line =
-  | { readonly kind: "says"; readonly id: string; readonly says: Name; readonly places: Readonly<Record<string, LineWord>> }
+  /** One of several of a kind: an account, a device, an automation. */
   | {
       readonly kind: "item";
       readonly id: string;
-      readonly icon?: string;
       readonly name: Name;
       readonly beside?: Name;
       readonly waits?: true;
-      readonly opens?: Press;
       readonly acts?: readonly Press[];
     }
   | { readonly kind: "todo"; readonly id: string; readonly says: Name; readonly act?: Press; readonly or?: readonly Press[] }
-  | { readonly kind: "act"; readonly id: string; readonly act: Press }
   /** How it stands with what the page governs, at its top, with the act that runs or mends it. */
   | { readonly kind: "state"; readonly id: string; readonly tone: "good" | "warn" | "busy" | "off"; readonly name: Name; readonly says?: Name; readonly act?: Press; readonly or?: readonly Press[] }
   /** A heading; what follows stands in its box. */
   | { readonly kind: "section"; readonly id: string; readonly name: Name; readonly says?: Name; readonly scope?: "device" | "person" | "team" }
-  /** As a setting stands: its name, the full explanation, and its control at the right. */
-  | { readonly kind: "row"; readonly id: string; readonly name: Name; readonly what: Name; readonly control: LineWord; readonly note?: Name };
+  /** As a setting stands: its name, the full explanation, and at the right its control, or the button of what it does. A rule that nobody can change has none. */
+  | { readonly kind: "row"; readonly id: string; readonly name: Name; readonly what: Name; readonly control?: LineWord; readonly note?: Name };
 
 export type Lines = (stay: SettingsStay, show: (lines: readonly Line[]) => void) => Stop | void;
 

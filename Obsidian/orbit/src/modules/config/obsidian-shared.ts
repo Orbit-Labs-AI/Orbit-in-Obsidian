@@ -83,19 +83,17 @@ export function drawSharedPart(stay: Stay): Lines {
     const names = rows.filter(row => row.content !== null).map(row => row.path).sort();
     const lines: Line[] = names.length
       ? [{
-          kind: "says",
+          kind: "state",
           id: "config.shared.summary",
-          says: { zh: "团队共享了 {count} 项 Obsidian 设置（{list}）。", en: "The team shares {count} Obsidian settings files ({list})." },
-          places: {
-            count: { words: { zh: String(names.length), en: String(names.length) } },
-            list: { words: { zh: names.join("、"), en: names.join(", ") } },
-          },
+          tone: "good",
+          name: { zh: `团队共享了 ${names.length} 项 Obsidian 设置`, en: names.length === 1 ? "The team shares 1 Obsidian settings file" : `The team shares ${names.length} Obsidian settings files` },
+          says: { zh: names.join("、"), en: names.join(", ") },
         }]
       : [{
-          kind: "says",
+          kind: "state",
           id: "config.shared.empty",
-          says: { zh: "团队还没有共享 Obsidian 设置文件。", en: "No Obsidian settings files are shared by the team yet." },
-          places: {},
+          tone: "off",
+          name: { zh: "团队还没有共享 Obsidian 设置文件", en: "The team shares no Obsidian settings files yet" },
         }];
     show(lines);
   });
@@ -111,14 +109,11 @@ export function drawRevertAppearancePart(stay: Stay): Lines {
         return;
       }
       show([{
-        kind: "act",
+        kind: "row",
         id: "config.revert-appearance.button",
-        act: {
-          by: revertAppearance,
-          input: {},
-          name: { zh: "恢复为团队外观", en: "Revert to team appearance" },
-          icon: "rotate-ccw",
-        },
+        name: revertAppearance.name,
+        what: revertAppearance.what,
+        control: { words: { zh: "恢复", en: "Revert" }, act: { by: revertAppearance, input: {}, name: revertAppearance.name } },
       }]);
     };
     const stopA = stay.settings([keepOwnAppearance], render);
