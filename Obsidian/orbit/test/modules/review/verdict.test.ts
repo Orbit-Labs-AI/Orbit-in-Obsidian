@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { documentModule, ensureFile, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
-import { approveReview, checkReview, listReviews, reviewModule, reviews, reviewTexts, sendBackReview, submitReview, versionOf } from "../../../src/contracts/review.ts";
+import { approveReview, checkReview, listReviews, reviews, reviewTexts, sendBackReview, submitReview, versionOf } from "../../../src/contracts/review.ts";
 import { createTask } from "../../../src/contracts/task.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import {
-  agentEntry, contract, files, filesChanged, implement, offer, undo, updateSettings,
-  type AgentEntry, type FileChange, type Module, type Stay,
+  agentEntry, contract, files, filesChanged, implement, offer, operation, shape, undo, writes, updateSettings,
+  type AgentEntry, type FileChange, type Module, type Stay, type Tx,
 } from "../../../src/kernel/index.ts";
 import { changesOf } from "../../../src/modules/review/diff.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -297,9 +297,26 @@ test("work-49: opening and closing 50 note panes or 50 follow watchers leaves no
   assert.equal(itemsCount, 0);
 });
 
+const alterText = operation({
+  id: "review.alter-text", feature: "review.check", does: "write", agent: "may", name: bridgeContract.name, what: bridgeContract.what,
+  input: shape({}), writes: [writes(reviewTexts, { fields: ["text"] })], says: () => "Replace the approved text",
+});
+
 async function teamDesk(t: TestContext, seed = 61) {
   const world = new World(seed), hub = new Hub(world);
-  const { when: _soloOnly, ...teamReview } = reviewModule;
+  const teamMods = modules.map((m): Module => {
+    if (m.of.id !== "review") return m;
+    const { when: _soloOnly, ...team } = m.of;
+    return {
+      of: { ...team, operations: { ...team.operations, alterText } },
+      load: async () => ({ default: async (context, caller) => {
+        const real = await (await m.load()).default(context, caller);
+        return { ...real, operations: { ...real.operations, alterText: { do: (tx: Tx) => {
+          for (const row of tx.all(reviewTexts)) tx.change(reviewTexts, row.kept, { text: "different" });
+        } } } };
+      } }),
+    };
+  });
   const openDevice = async (person: string, seedNotes: Record<string, string>) => {
     let emitChange: ((c: FileChange) => void) | undefined;
     const vault = new VaultFiles(() => world.now, c => emitChange?.(c));
@@ -308,7 +325,6 @@ async function teamDesk(t: TestContext, seed = 61) {
       of: bridgeContract,
       load: async () => ({ default: implement(bridgeContract, ctx => { emitChange = c => { if (!ctx.signal.aborted) ctx.emit(filesChanged, c); }; return {}; }) }),
     };
-    const teamMods = modules.map(m => m.of.id === "review" ? { ...m, of: teamReview } as Module : m);
     const dev = new Device(world, [...teamMods, bridge], person);
     const baseSetup = dev.setup.bind(dev);
     dev.setup = () => ({ ...baseSetup(), workspace: { kind: "team", name: "Crew" }, services: [...(baseSetup().services ?? []), offer(files, vault.service)] });
@@ -360,6 +376,7 @@ test("team decide refuses unasked person with not-asked; Bob+Carol 1 MB approve 
 
   const bobAct = await world.finish(bob.orbit.me.call(approveReview, { path: "Notes/Big.md", version: sub.version }, { press: bob.orbit.press() }));
   assert.equal(bobAct.out.state, "approved");
+  await assert.rejects(world.finish(bob.orbit.me.call(alterText, {})), { code: "not-allowed" });
   await world.finish(hub.meet(bob.dev, "sync"));
   await world.finish(hub.meet(carol.dev, "sync"));
 

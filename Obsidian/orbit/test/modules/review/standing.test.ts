@@ -8,7 +8,8 @@ import type { Context, Eye, FileInfo, Files, Look, Stamp } from "../../../src/ke
 import { countedReviews } from "../../../src/modules/review/counted.ts";
 import { Reviews } from "../../../src/modules/review/read.ts";
 import { heldOf, mayDo, type Actor } from "../../../src/modules/review/rights.ts";
-import { mayChangeReview, mayChangeReviewText, type AccessActor, type RecordChange } from "../../../src/modules/review/rule.ts";
+import type { Actor as AccessActor, RecordChange } from "../../../src/contracts/access.ts";
+import { mayChangeReview, mayChangeReviewText } from "../../../src/modules/review/rule.ts";
 import { reviews, reviewTexts } from "../../../src/contracts/review.ts";
 import { Versions } from "../../../src/modules/review/versions.ts";
 import { identities } from "../../../src/shared/held.ts";

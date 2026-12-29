@@ -14,7 +14,8 @@ import {
   type FileChange, type Module, type Operation, type Options, type Stay,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { mayChangeReview, type AccessActor, type RecordChange } from "../../../src/modules/review/rule.ts";
+import type { Actor as AccessActor, RecordChange } from "../../../src/contracts/access.ts";
+import { mayChangeReview } from "../../../src/modules/review/rule.ts";
 import { VaultFiles } from "../document/harness.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";

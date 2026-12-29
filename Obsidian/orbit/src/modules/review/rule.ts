@@ -2,35 +2,11 @@ import {
   evaluateReview, reviewRefusals, reviewRights, reviews, reviewTexts,
   type Review, type ReviewAction, type ReviewDecision, type ReviewRequest,
 } from "../../contracts/review.ts";
-import type { AnyCollection, By, FieldOf, KeyOf, LongText, May, Rec, Stamp } from "../../kernel/index.ts";
+import type { Actor as AccessActor, Known as KnownRecord, MayChange } from "../../contracts/access.ts";
+import type { FieldOf, May, Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { identities, type Who } from "../../shared/held.ts";
 import { askerOf, heldOf, mayDo, teamOf } from "./rights.ts";
-
-export interface AccessActor extends By {
-  readonly device: NonNullable<Stamp["device"]>;
-  readonly maintains: boolean;
-  readonly solo: boolean;
-  readonly now: number;
-  readonly restores: boolean;
-}
-
-type Written<T> = T extends LongText ? string : T;
-export interface KnownRecord<C extends AnyCollection> {
-  readonly before: Rec<C>;
-  readonly wrote: (field: FieldOf<C>, member?: string) => Stamp | null;
-}
-
-export type RecordChange<C extends AnyCollection, R extends AnyCollection = never> = {
-  readonly key: KeyOf<C>;
-  readonly other: <O extends C | R>(of: O, key: KeyOf<O>, include?: "restoring") => KnownRecord<O> | "new" | null;
-} & (
-  | { readonly is: "create"; readonly set: { readonly [F in FieldOf<C>]?: Written<Rec<C>[F]> } }
-  | KnownRecord<C> & { readonly is: "delete" | "restore" }
-  | KnownRecord<C> & { [F in FieldOf<C>]: { readonly is: "change"; readonly field: F; readonly old: Rec<C>[F]; readonly new: Written<Rec<C>[F]> } }[FieldOf<C>]
-);
-
-export type MayChange<C extends AnyCollection, R extends AnyCollection = never> = (change: RecordChange<C, R>, by: AccessActor) => May;
 
 const yes: May = { yes: true };
 const no = (code: string, zh: string, en: string): May => ({ yes: false, code, says: { zh, en } });
@@ -63,8 +39,8 @@ function standingFor(before: Review, wrote: KnownRecord<typeof reviews>["wrote"]
   const evaluation = evaluateReview(held, null, team && { team });
   const actor = { person: by.person, solo: by.solo, maintains: by.maintains, writes: true, ...by.agent && { agent: by.agent } };
   const asker = team ? team.asker : askerOf(held)?.by ?? null;
-  const can = mayDo(actor, evaluation, asker);
-  return { held, team, evaluation, asker, can };
+  const can = (version: ReviewRequest["version"]) => mayDo(actor, evaluateReview(held, version, team && { team }), asker);
+  return { held, evaluation, asker, can };
 }
 
 function decisionEntryAllowed(entry: ReviewDecision, by: AccessActor, who: Who): boolean {
@@ -174,7 +150,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
     for (const [id, next] of newMap) {
       if (oldMap.has(id)) continue;
       touched++;
-      const allowed = by.restores ? reviewRights[requestAction(next.kind)].agent !== "never" || !by.agent : requestEntryAllowed(next, by, who, can);
+      const allowed = by.restores ? reviewRights[requestAction(next.kind)].agent !== "never" || !by.agent : requestEntryAllowed(next, by, who, can(next.version));
       if (!allowed) return by.agent && reviewRights[requestAction(next.kind)].agent === "never" ? personOnly : notAllowed;
       if (by.restores && !by.solo && who(next.by, { device: by.device }) !== by.person) return notAllowed;
     }
