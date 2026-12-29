@@ -73,3 +73,33 @@ test("cite.rules: all thirteen findings read actual footnotes, not code", () => 
   const note="[^tyack2024deep] [^2] ^[words] [^missing]\n\n[^2]: test\n[^tyack2024deep]: "+entry(work,"plain")+"\n[^unused]: extra\n\n## More\n";
   assert.deepEqual(new Set(problems(read(note),new Map([[work.label,w],["2",w]]),"apa","").map(x=>x.rule)),new Set(citeRules.map(x=>x.id)));
 });
+
+test("cite.check-online: DOI fallback only after 404, markup removed, retraction visible",async()=>{
+  const urls:string[]=[];
+  const results=await lookup("10.1000/182",async url=>{
+    urls.push(url);
+    return urls.length===1?{status:404,data:null}:{status:200,data:{type:"article-journal",title:"<i>Deep</i> dives",DOI:"10.1000/182","updated-by":[{type:"retraction",DOI:"10.1000/184"}]}};
+  });
+  assert.deepEqual(urls.map(u=>new URL(u).hostname),["api.crossref.org","api.datacite.org"]);
+  assert.deepEqual([results[0]?.title,results[0]?.notice,results[0]?.sure],["Deep dives","retracted",true]);
+});
+
+test("cite.zotero: only local GET, no redirect, each failure rests thirty seconds",async()=>{
+  let clock=0;
+  const requests:string[]=[];
+  const search=zotero(()=>clock);
+  for (const [status,state] of [[302,"stranger"],[403,"locked"],[0,"closed"]] as const) {
+    const ask=()=>search("Deep dives",async request=>{
+      requests.push(request.method+" "+request.url);
+      if(!status) throw Error();
+      return {status, headers:{},out:(async function*(){yield new Uint8Array();})()};
+    });
+    assert.equal((await ask()).state,state);
+    const n=requests.length;
+    clock+=29999;
+    await ask();
+    assert.equal(requests.length,n);
+    clock++;
+  }
+  assert.deepEqual(requests,Array(3).fill("GET http://127.0.0.1:23119/api/users/0/items?q=Deep%20dives&include=data,csljson&limit=30"));
+});
