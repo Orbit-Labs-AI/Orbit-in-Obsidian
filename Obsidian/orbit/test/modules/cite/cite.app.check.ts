@@ -30,18 +30,25 @@ const saveTitle = async (before: string, title: string) => {
   await hand.until("the reference title is editable", (field, before) => document.querySelector<HTMLInputElement>(field)?.value === before, field, before);
   await hand.reach("title", field => document.querySelector(field), field);
   await replace(title);
+  const unset = await hand.run(() => document.querySelector(".orbit-dialog .orbit-property-list")?.textContent?.includes("Not set"));
   if (!before) await hand.picture("new-reference");
   await hand.press("save the reference", "Save");
   await closed();
   await hand.until("the saved title appears in the library", row, library, title);
+  return unset;
 };
 const open = async (path: string) => {
   await hand.run(async path => {
     const { workspace, vault } = (window as any).app, leaf = workspace.getLeaf(false);
     await leaf.openFile(vault.getFileByPath(path), { state: { mode: "source", source: false } });
     const editor = leaf.view.editor;
-    editor.setCursor(editor.offsetToPos(editor.getValue().indexOf(".")));
+    editor.setCursor(editor.offsetToPos(editor.getValue().indexOf(".") + 1));
     editor.focus();
+  }, path);
+  await hand.key("ArrowLeft", "ArrowLeft", 37);
+  await hand.until("the caret is before the full stop", path => {
+    const { file, editor } = (window as any).app.workspace.activeLeaf.view;
+    return file?.path === path && editor.posToOffset(editor.getCursor()) === editor.getValue().indexOf(".");
   }, path);
 };
 const saved = async (path: string, expected: string) => {
@@ -78,7 +85,7 @@ await walk(session, hand, "cite", ready, [
   ["keep a reference, filter the desktop library and correct the selected title", async () => {
     await command("open");
     await hand.press("add to the library", "Add reference");
-    await saveTitle("", original);
+    const unset = await saveTitle("", original);
     await layout(false);
     await hand.picture("library-en");
     await hand.searchPage();
@@ -88,6 +95,13 @@ await walk(session, hand, "cite", ready, [
     await hand.reach("open the search result", row, library, original);
     await saveTitle(original, corrected);
     await hand.picture("corrected");
+    assert.ok(unset, "empty reference facts show Not set, not broken controls");
+  }],
+  ["tidying updates an older entry without dropping the reader's own words", async () => {
+    await open("Crossing.md");
+    await command("tidy");
+    await saved("Crossing.md", earlier.replace(original, corrected));
+    await hand.picture("tidy");
   }],
   ["a reference kept for a private note is offered there but not in a shared note", async () => {
     await hand.run(async title => {
@@ -107,8 +121,13 @@ await walk(session, hand, "cite", ready, [
     await hand.picture("shared-picker");
   }],
   ["one selection writes the marker and bibliography; one Undo restores every byte", async () => {
+    const before = session.host.consoleErrors.length;
     await hand.reach("cite the selected work", row, ".orbit-dialog", corrected);
-    await closed();
+    await hand.until("the citation dialog closed", () => !document.querySelector(".orbit-dialog")).catch(error => {
+      const reason = session.host.consoleErrors.slice(before).join("\n");
+      if (reason) throw new Error(reason, { cause: error });
+      throw error;
+    });
     await saved("Ferry.md", cited);
     await hand.picture("footnote");
     await hand.run(() => (window as any).app.workspace.activeLeaf.view.editor.focus());
@@ -116,13 +135,8 @@ await walk(session, hand, "cite", ready, [
     await saved("Ferry.md", draft);
     await hand.picture("undo");
   }],
-  ["tidying updates an older entry without dropping the reader's own words", async () => {
-    await open("Crossing.md");
-    await command("tidy");
-    await saved("Crossing.md", earlier.replace(original, corrected));
-    await hand.picture("tidy");
-  }],
   ["after restart the Chinese library fits one toolbar and a list at 390 px", async () => {
+    const errors: string[] = session.host.consoleErrors.slice();
     await hand.run(() => { localStorage.setItem("language", "zh"); });
     await session.relaunch();
     await ready();
@@ -135,7 +149,9 @@ await walk(session, hand, "cite", ready, [
       app.changeTheme("obsidian");
     });
     await command("open");
+    await hand.until("the sidebars have settled", () => !document.getAnimations().some(animation => animation.playState === "running" && animation.effect?.getTiming().iterations !== Infinity));
     await layout(true);
     await hand.picture("library-zh-390");
+    assert.equal(errors.length, 0, [...new Set(errors.map(error => error.split("\n")[0]))].join("\n"));
   }],
 ]);
