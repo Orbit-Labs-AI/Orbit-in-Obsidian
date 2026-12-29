@@ -34,7 +34,7 @@ export interface RosterTerm {
   readonly atMs: number;
   readonly before: readonly string[];
   readonly after: readonly string[];
-  readonly frontier?: Readonly<Record<string, number>>;
+  readonly pinned?: ReadonlySet<string>;
 }
 
 export interface ResolvedRoster {
@@ -73,14 +73,13 @@ function extractTerms(record: MaintainerRoster): readonly RosterTerm[] {
   const out: RosterTerm[] = [], seen = new Set<string>();
   const push = (id: string, value: unknown): void => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return;
-    const { at, before: b, after: a, frontier: f } = value as Record<string, unknown>;
+    const { at, before: b, after: a, pinned: p } = value as Record<string, unknown>;
     const atMs = typeof at === "string" ? Date.parse(at) : NaN;
     const before = parseWrittenList(b), after = parseWrittenList(a);
     if (!Number.isFinite(atMs) || (!before.length && !after.length)) return;
-    const frontier = f && typeof f === "object" && !Array.isArray(f) && Object.values(f).every(n => Number.isSafeInteger(n) && (n as number) >= 0)
-      ? f as Readonly<Record<string, number>> : undefined;
-    const dedup = `${atMs}|${before}=>${after}|${JSON.stringify(frontier ?? null)}`;
-    if (!seen.has(dedup)) { seen.add(dedup); out.push({ id, at: at as string, atMs, before, after, ...frontier && { frontier } }); }
+    const pinned = Array.isArray(p) && p.every(sum => typeof sum === "string") ? new Set(p as string[]) : undefined;
+    const dedup = `${atMs}|${before}=>${after}|${pinned ? [...pinned].sort().join(",") : "-"}`;
+    if (!seen.has(dedup)) { seen.add(dedup); out.push({ id, at: at as string, atMs, before, after, ...pinned && { pinned } }); }
   };
   for (const [id, entry] of Object.entries(record.terms ?? {})) push(id, entry);
   for (const open of record.$.open) if (open.is === "other-value" && open.field.startsWith("terms/")) push(open.field.slice(6), open.value);

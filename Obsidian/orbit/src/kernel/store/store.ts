@@ -875,11 +875,6 @@ export class Store {
   has(of: AnyCollection): boolean { return this.#tables.has(of.id); }
   knows(id: ActId): boolean { return this.#order.seen.has(id); }
   get known(): string { return this.#order.seen.toString(); }
-  frontier(): Record<string, number> {
-    const frontier: Record<string, number> = {};
-    for (const [writer, from, to] of this.#order.seen.runs()) if (from === 1 && !this.#order.personal.hasWriter(writer)) frontier[writer] = to;
-    return frontier;
-  }
 
   #sharedTable(of: AnyCollection, recovery?: Recovery) {
     const rule = of.teamRight, rights = this.teamRights;

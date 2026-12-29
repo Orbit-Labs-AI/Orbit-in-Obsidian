@@ -1,4 +1,4 @@
-import { knew, looking, personalRow, Refusal, settings, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type TeamReview, type TeamWrite, type Tx } from "../../kernel/index.ts";
+import { looking, personalRow, Refusal, settings, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type TeamReview, type TeamWrite, type Tx } from "../../kernel/index.ts";
 import {
   beginTeam, guardGit, handOverMaintainers, importMaintainers, maintainerRoster, maintainersChanged, teamOrigin,
   type GitMaintainerSnapshot, type GuardGit, type Maintainers, type MaintainerRoster,
@@ -26,7 +26,8 @@ export interface MaintainersPart {
   readonly begin: ReturnType<typeof looking<Of<typeof beginTeam.input>, void, never, boolean>>;
 }
 
-type TermEntry = { at: string; before: string[]; after: string[]; frontier: Record<string, number> };
+type TermEntry = { at: string; before: string[]; after: string[]; pinned: string[] };
+const MAX_PINNED = 1_000;
 
 const OID_RE = /^[0-9a-f]{40,64}$/i;
 const MAX_TERMS = 200;
@@ -42,16 +43,16 @@ function legacyLoginFromOld(wrote: Stamp): string | null {
 
 /**
  * Three-valued evaluation of a person maintainer status when they wrote, against persisted Orbit roster transitions.
- * A write lies before a transition exactly when the transition's signed frontier covers its act, so neither a
- * backdated clock nor an omitted parent moves it; transitions without a frontier, or frontiers that do not grow
- * with the transitions, fail closed (null).
+ * A write lies before a transition exactly when the transition pinned the digest of its act, so neither a backdated
+ * clock, an omitted parent nor a second act under a used ID moves it; transitions without pins, or pins that do not
+ * grow with the transitions, fail closed (null).
  */
 function judgeStoreTerms(
   terms: readonly RosterTerm[],
   currentMaintainers: readonly string[],
   disputed: ReadonlySet<string>,
   person: string,
-  wrote: Stamp,
+  sum: string | undefined,
 ): boolean | null {
   const currentlyMaintains = currentMaintainers.includes(person);
   const roleChanged = terms.some(
@@ -63,8 +64,8 @@ function judgeStoreTerms(
   }
 
   const moves = terms.filter(t => t.before.includes(person) !== t.after.includes(person));
-  if (!moves.length || moves.some(t => !t.frontier)) return null;
-  const covered = moves.map(t => knew(t.frontier!, wrote.act));
+  if (!moves.length || moves.some(t => !t.pinned)) return null;
+  const covered = moves.map(t => sum !== undefined && t.pinned!.has(sum));
   const first = covered.indexOf(true);
   if (first < 0) return !disputed.has(person) && moves.at(-1)!.after.includes(person) === currentlyMaintains ? currentlyMaintains : null;
   return covered.slice(first).every(Boolean) ? moves[first]!.before.includes(person) : null;
@@ -264,13 +265,13 @@ export function createMaintainersPart(
       return state.disputed.has(person) ? null : state.maintainers.includes(person);
     }
 
-    return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, wrote);
+    return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, review?.sum(wrote.act));
   };
 
   const gitUnsettled = () => context.has(guardGit) && !gitSnapshot
     || !!(gitSnapshot?.maintainers.length || gitSnapshot?.terms.length || gitSnapshot?.diverged || gitSnapshot?.reason);
 
-  const authorized = ({ role, wrote, operation, local, signedBy, previous, change, via, teamApproval, concurrent }: TeamWrite): boolean => {
+  const authorized = ({ role, wrote, operation, local, signedBy, previous, change, via, teamApproval, concurrentHere }: TeamWrite): boolean => {
     const by = wrote.by;
     if (!by || !wrote.device) return false;
     if (!local && (!signedBy || !identity?.vouches?.(signedBy, wrote.device, by.person))) return false;
@@ -287,7 +288,7 @@ export function createMaintainersPart(
       const record = previous as MaintainerRoster | undefined;
       if (!change.made) return yields(change.set, record, by.person);
       return !change.seen.length && !change.over && !change.for && (!record || !!record.founding)
-        && !concurrent?.some(write => write.operation === handOverMaintainers.id) && founds(change.set, by.person);
+        && !concurrentHere?.some(write => write.operation === handOverMaintainers.id) && founds(change.set, by.person);
     }
     if (role === "roster") {
       if (local && operation === importMaintainers.team.id && change.old) return true;
@@ -379,7 +380,13 @@ export function createMaintainersPart(
         for (const [oldKey] of entries.slice(0, entries.length - (MAX_TERMS - 1))) patch[oldKey] = null;
       }
       const key = `${at}|${context.device}|${entries.length}_${++termSeq}`.slice(0, 120);
-      patch[key] = { at, before: [...current.maintainers], after: [...plan.members], frontier: { ...context.frontier() } };
+      const added = plan.members.filter(person => !current.maintainers.includes(person));
+      const removed = current.maintainers.filter(person => !plan.members.includes(person));
+      const pinned = review?.sums((write, accepted) => {
+        const author = resolveCanonical(write.wrote.by?.person ?? "");
+        return added.includes(author) || accepted && removed.includes(author);
+      }) ?? [];
+      patch[key] = { at, before: [...current.maintainers], after: [...plan.members], pinned: pinned.slice(-MAX_PINNED) };
       termsPatch = patch;
     }
 
