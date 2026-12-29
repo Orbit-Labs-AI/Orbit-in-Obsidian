@@ -86,12 +86,13 @@ interface Page {
   composed: { readonly pane: Pane; readonly typed: boolean } | undefined;
   base: string | undefined;
   joined?: boolean;
+  superseded?: boolean;
   closing: LooseWords[];
   torn: TornWrite | undefined;
   waiting: Origin | undefined;
   turning: boolean;
   told: boolean;
-  readonly kept: Map<string, { readonly id: string; readonly other: string }>;
+  readonly kept: Map<string, { readonly id: string; readonly other: string; readonly draft?: boolean }>;
   readonly settled: Set<string>;
   readonly outlived: Set<string>;
   users: number;
@@ -253,7 +254,10 @@ export class PagesEngine {
     this.#paneTick.set(pane, ++this.#tick);
     this.#pushHistory(pane, text);
     page.composed = isComposing ? { pane, typed: isTyped } : undefined;
-    if (!isComposing) this.#rest.schedule(clean, text, isTyped ? TYPED : OTHER, false);
+    if (!isComposing) {
+      this.#rest.schedule(clean, text, isTyped ? TYPED : OTHER, false);
+      this.#clearDrafts(page);
+    }
   }
 
   onCompositionEnd(path: string): void {
@@ -262,6 +266,7 @@ export class PagesEngine {
     const { composed } = page;
     page.composed = undefined;
     if (composed) this.#rest.schedule(page.path, this.#paneKnown.get(composed.pane)!, composed.typed ? TYPED : OTHER, false);
+    this.#clearDrafts(page);
     for (const wake of [...page.wakes]) wake();
     const origin = page.waiting;
     page.waiting = undefined;
@@ -322,6 +327,8 @@ export class PagesEngine {
     const page = this.#pages.get(cleanFrom);
     if (page) {
       this.#pages.delete(cleanFrom);
+      const replaced = this.#pages.get(cleanTo);
+      if (replaced && replaced !== page) replaced.superseded = true;
       page.path = cleanTo;
       this.#pages.set(cleanTo, page);
     }
@@ -621,6 +628,48 @@ export class PagesEngine {
     else this.#settle(page, disk, panes, plan, origin);
   }
 
+  async moving(paths: readonly string[], move: (ready: () => boolean) => Promise<void>): Promise<void> {
+    const names = [...new Set(paths)].sort();
+    const checks: (() => boolean)[] = [];
+    const reserve = async (at: number): Promise<void> => {
+      if (at === names.length) return move(() => checks.every(check => check()));
+      const path = names[at]!;
+      if (isValidPagePath(path) !== path) return;
+      await this.#on(path, async page => {
+        if (page.gone || page.path !== path || this.#adapter.signal.aborted || this.#adapter.panesOf(path).some(item => item.isComposing())) return;
+        const drafts = this.#unsaved(page);
+        checks.push(() => page.superseded ? !drafts.length && !this.#adapter.signal.aborted : this.#ready(page, drafts));
+        await this.#keepDrafts(page, drafts);
+        await reserve(at + 1);
+      });
+    };
+    await reserve(0);
+  }
+
+  #ready(page: Page, drafts: readonly LooseWords[]): boolean {
+    if (page.gone || this.#adapter.signal.aborted || this.#adapter.panesOf(page.path).some(item => item.isComposing())) return false;
+    const latest = this.#unsaved(page);
+    return latest.length === drafts.length && latest.every(({ text, base }, i) => text === drafts[i]!.text && base === drafts[i]!.base);
+  }
+
+  async #keepDrafts(page: Page, drafts: readonly LooseWords[]): Promise<void> {
+    for (const draft of drafts) await this.#keep(page, wholeClashes([draft]), draft.text, true);
+  }
+
+  #clearDrafts(page: Page): void {
+    if (this.#unsaved(page).length) return;
+    for (const [key, entry] of [...page.kept]) {
+      if (!entry.draft) continue;
+      page.kept.delete(key);
+      void this.#adapter.clashes.remove(entry.id).catch(() => {});
+    }
+  }
+
+  async matches(path: string, isSeen: (bytes: Uint8Array | null) => boolean) {
+    const clean = isValidPagePath(path);
+    return !!clean && clean === path && !this.#adapter.signal.aborted && isSeen(await this.#adapter.readBytes(clean));
+  }
+
   async note(path: string, isSeen: (now: Uint8Array | null) => boolean, bytes: Uint8Array | null, landing?: NoteLanding): Promise<boolean> {
     const clean = isValidPagePath(path);
     const { signal, protection } = this.#adapter;
@@ -638,19 +687,15 @@ export class PagesEngine {
       const plan = this.#plan(page, next ?? now ?? "", current);
       const drafts = this.#unsaved(page);
       if (plan.clashes.length || next === null && (page.leaving.size || drafts.length || plan.text !== plain(now ?? ""))) return false;
-      const ready = () => {
-        if (page.gone || page.path !== clean || signal.aborted || this.#adapter.panesOf(clean).some(item => item.isComposing())) return false;
-        const latest = this.#unsaved(page);
-        return latest.length === drafts.length && latest.every(({ text, base }, i) => text === drafts[i]!.text && base === drafts[i]!.base);
-      };
+      const ready = () => page.path === clean && this.#ready(page, drafts);
       if (found && landing) await landing.guard.beforeWrite(clean, found, "carrier");
       else if (found && protection) await protection.keep(clean, found, "carrier");
       if (landing && drafts.length) {
         if (!ready()) return false;
-        for (const draft of drafts) await this.#keep(page, wholeClashes([draft]), draft.text);
+        await this.#keepDrafts(page, drafts);
       }
       if (found && (landing || protection) || landing && drafts.length) {
-        if (!isSeen(await this.#adapter.readBytes(clean)) || !ready()) return false;
+        if (!await this.matches(clean, isSeen) || !ready()) return false;
       }
       if (now !== null) this.#rest.seedKnown(clean, plain(now));
       if (found && bytes && next !== null && bytesEqual(found, bytes)) {
@@ -751,12 +796,12 @@ export class PagesEngine {
     return false;
   }
 
-  async #keep(page: Page, open: Iterable<[string, Clash]>, whole?: string): Promise<void> {
+  async #keep(page: Page, open: Iterable<[string, Clash]>, whole?: string, draft = false): Promise<void> {
     for (const [key, clash] of open) {
       if (whole === undefined) await this.#adapter.protection?.keep(page.path, new TextEncoder().encode(clash.ours), "merge");
       const id = page.kept.get(key)?.id ?? crypto.randomUUID();
       await this.#adapter.clashes.write(id, clashRecord(id, page.path, clash, whole ?? clash.ours, this.#adapter.clock.now()));
-      page.kept.set(key, { id, other: clash.theirs });
+      page.kept.set(key, { id, other: clash.theirs, ...(draft ? { draft: true } : {}) });
     }
   }
 
@@ -1119,6 +1164,7 @@ export class PagesEngine {
 
   #release(page: Page): void {
     if (this.#adapter.panesOf(page.path).length) return;
+    if (!page.closing.length) this.#clearDrafts(page);
     page.base = undefined;
     if (!page.users && !page.closing.length && !page.torn && this.#pages.get(page.path) === page) {
       this.#pages.delete(page.path);

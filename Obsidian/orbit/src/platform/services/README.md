@@ -37,6 +37,7 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 - For `net.open` the body may be a function. It is asked once, after a place has become free and the `signal` has been looked at, and nothing is awaited between its answer and the request: whoever must decide at the last moment decides there. If it throws, the call rejects with that refusal and `sent: false`, and the place is free again.
 - `net.open` follows no redirect. It rejects with `sent: false` only if no connection came about; without that mark, the server may have received the request. A phone cannot tell once it has started, so its failures carry no mark.
 - `fetch` and `open` end with `too-long` after 5 minutes without a byte from the server while somebody waits for one, and after 30 minutes in total. An answer that nobody begins to read is left after the same 5 minutes.
+- `surroundings.platform` selects the route for this device. Its `system` and `macKeys` distinguish an iPad from an Android tablet. `form` stays the same in split screen. The kernel groups both mobile forms under `phone`. Pages, services and the store share one clock. A burst of resume, focus, visibility and reconnect events wakes it once, after the window is visible.
 - `surroundingsChanged`: observes `css-change`, body class/style mutations, `prefers-reduced-motion`, `online`/`offline`, `languagechange`, `clock.woke`, and every popout window (`window-open`/`window-close`) without polling.
 - `leaving`: fires on Obsidian `quit`, `window-close`, `pagehide`, `freeze`, and hidden `visibilitychange`. Direct listeners, kernel subscribers and pending writes share one 3-second deadline. A hanging listener does not delay the start of another save.
 - `secrets`: maps every key name through a SHA-256 ID (`orbit-` + 56 hex characters) and never includes secret values or raw backend error text in errors or logs.
@@ -44,7 +45,9 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 
 ## One desktop process runner
 
-`Processes` ([desktop implementation](../desktop/processes.ts)) shares slots and an unread-output limit between `run()` and interactive `open()`. When a leader exits, its helpers are stopped before waiting for their output pipes. A command gets only its explicit environment, or a small list of system paths, temporary directories and locale variables. Git supplies its own allowlist, flags, error classification and progress parsing; it does not need a second process manager.
+`Processes` ([desktop implementation](../desktop/processes.ts)) shares slots and an unread-output limit between `run()` and interactive `open()`. When a leader exits, its helpers are stopped before waiting for their output pipes. A program gets only system paths, temporary directories and locale variables. An explicit environment may set only `LANG` and `LC_ALL`. Git supplies its own allowlist, flags, error classification and progress parsing.
+
+Choose the installed agent executable outside the vault. For a Windows installation that offers only a `.cmd` or `.bat` shortcut, choose the underlying `.exe` or the Node.js entry file (`.js`, `.mjs` or `.cjs`). Orbit passes arguments literally and does not run shell commands or inline scripts. On Windows, Orbit prepares a private kill-on-close Job with the system .NET Framework compiler (`csc.exe`). If that is unavailable, the program does not start. On macOS and Linux, each run owns a separate process group.
 
 ## Verification
 

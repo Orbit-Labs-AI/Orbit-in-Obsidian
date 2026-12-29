@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { test } from "node:test";
@@ -5,6 +6,8 @@ import { Refusal } from "../../../src/kernel/index.ts";
 import { desktopNetTransport } from "../../../src/platform/desktop/net.ts";
 import { createDesktopProcesses } from "../../../src/platform/desktop/processes.ts";
 import { createNetController, createObsidianNet } from "../../../src/platform/services/net.ts";
+
+const programFile = join(import.meta.dirname, "program.mjs");
 
 function isAlive(pid: number): boolean {
   try {
@@ -22,7 +25,7 @@ test("desktop processes counts starts, enforces concurrency and output limits, s
   const results = await Promise.all([1, 2, 3, 4].map(n =>
     proc.service.run({
       program: process.execPath,
-      args: ["-e", `setTimeout(() => process.stdout.write("item-${n}"), 25)`],
+      args: [programFile, "item", String(n)],
     }, new AbortController().signal),
   ));
   assert.equal(results.length, 4);
@@ -34,7 +37,7 @@ test("desktop processes counts starts, enforces concurrency and output limits, s
   await assert.rejects(
     proc.service.run({
       program: process.execPath,
-      args: ["-e", 'process.stdout.write("x".repeat(8192))'],
+      args: [programFile, "large"],
     }, new AbortController().signal),
     err => err instanceof Refusal && err.code === "too-large",
   );
@@ -42,7 +45,7 @@ test("desktop processes counts starts, enforces concurrency and output limits, s
   const streamStop = new AbortController();
   const handle = proc.service.open({
     program: process.execPath,
-    args: ["-e", 'process.stdin.on("data", d => { process.stdout.write("echo:" + d.toString().trim() + String.fromCharCode(10)); process.exit(0); });'],
+    args: [programFile, "echo"],
   }, streamStop.signal);
   await handle.write("hello\n");
   const chunks: string[] = [];
@@ -52,7 +55,7 @@ test("desktop processes counts starts, enforces concurrency and output limits, s
 
   const eofHandle = proc.service.open({
     program: process.execPath,
-    args: ["-e", 'let s = ""; process.stdin.setEncoding("utf8"); process.stdin.on("data", d => { s += d; }); process.stdin.on("end", () => { process.stdout.write("eof:" + s.length); process.stderr.write("e".repeat(300 * 1024) + "TAIL"); });'],
+    args: [programFile, "eof"],
   }, new AbortController().signal);
   await eofHandle.write("a".repeat(2048));
   await eofHandle.closeInput?.();
@@ -65,19 +68,21 @@ test("desktop processes counts starts, enforces concurrency and output limits, s
 
   const sleeper = proc.service.open({
     program: process.execPath,
-    args: ["-e", 'const { spawn } = require("node:child_process"); const kid = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }); process.stdout.write(process.pid + "," + kid.pid + String.fromCharCode(10)); setInterval(() => {}, 1000);'],
+    args: [programFile, "tree"],
   }, new AbortController().signal);
   const firstChunk = await sleeper.out[Symbol.asyncIterator]().next();
   assert.equal(firstChunk.done, false);
-  const [parentPid, childPid] = new TextDecoder().decode(firstChunk.value).trim().split(",").map(Number);
-  assert.ok(parentPid && childPid);
+  const [parentPid, childPid, grandchildPid] = new TextDecoder().decode(firstChunk.value).trim().split(",").map(Number);
+  assert.ok(parentPid && childPid && grandchildPid);
   assert.equal(isAlive(parentPid), true);
   assert.equal(isAlive(childPid), true);
+  assert.equal(isAlive(grandchildPid), true);
 
   await proc.dispose();
   assert.equal(proc.stats.active, 0);
   assert.equal(isAlive(parentPid), false);
   assert.equal(isAlive(childPid), false);
+  assert.equal(isAlive(grandchildPid), false);
 });
 
 test("desktop net enforces streaming size limit, redirects without leaking auth headers, and aborts sockets", async t => {

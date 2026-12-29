@@ -1,3 +1,4 @@
+import type { HostDevice } from "./platform.ts";
 import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
 
 export interface NetRequest {
@@ -128,8 +129,7 @@ export const workers: Service<Workers> = service<Workers>("workers", {
   zh: "此设备不支持后台工作线程。",
 }, "named", ["start"]);
 
-export interface Surroundings {
-  readonly form: "computer" | "tablet" | "phone";
+export interface Surroundings extends HostDevice {
   readonly language: Language;
   readonly dark: boolean;
   readonly fontSize: number;
