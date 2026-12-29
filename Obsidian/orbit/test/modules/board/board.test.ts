@@ -105,7 +105,7 @@ test("a parent steps back for its open subtask, however deep, but never when it 
   deepEqual(parts(one("a", { parent: "b", overdue: true }), one("b", { parent: "a", overdue: true })), { a: "overdue", b: "overdue" })
 })
 
-test("heads count tasks, done ones too, and a subtask that has a project of its own stands there with its whole path", { tags: ["board.layout-list"] }, () => {
+test("heads count tasks, done ones too, and a subtask that has a project of its own stands there with its whole path", () => {
   const { items, source } = reading(data("ugly")), rows = boardRows(items, source, { group: "status", done: "all", levels: true }), real = items.filter(one => one.status === "done").length
   equal(rows.groups.find(one => one.value === "done")!.count, real)
   const byProject = boardRows(items, source, taskKind.views.list), five = byProject.rows.find(one => one.kind === "item" && one.id === "task:U-005" && !one.context)
@@ -121,7 +121,7 @@ test("a finished task moved to the archive is found by asking for the archive, a
   equal(shown({ done: "all", showCanceled: true }).includes(away), false)
 })
 
-test("finished, canceled and archived tasks are each shown at a word, and counted as hidden until then", { tags: ["board.hidden-said", "board.show-closed"] }, () => {
+test("finished, canceled and archived tasks are each shown at a word, and counted as hidden until then", () => {
   const away = "task:U-001", { items, source } = reading(data("ugly"), "linche", rows => rows.map(row => row.key === away ? { ...row, archived: true } : row)), view = { ...taskKind.views.columns, levels: false }
   equal(boardRows(items, source, view).hidden.archived, 1)
   const shown = boardRows(items, source, { ...view, showArchived: true })
@@ -129,13 +129,13 @@ test("finished, canceled and archived tasks are each shown at a word, and counte
   equal(tally(items, source, { ...taskKind.views.list, showArchived: true }, { chips: { all: {} } }).chips["all"], boardRows(items, source, { ...taskKind.views.list, showArchived: true }).count)
 })
 
-test("the overdue number of a column counts the cards that stand in it", { tags: ["board.layout-lanes"] }, () => {
+test("the overdue number of a column counts the cards that stand in it", () => {
   const { items, source } = reading(data("ugly")), shown = (view: BoardView) => boardRows(items, source, { ...taskKind.views.columns, ...view }).rows.flatMap(row => row.kind === "item" && !row.context ? [row.item] : [])
   ok(lateIn(shown({})).get("in-progress")! > 0)
   deepEqual([...lateIn(shown({ filters: { status: ["todo"] } })).keys()], ["todo"])
 })
 
-for (const name of ["ugly", "solo"] as const) test(`on Today of ${name} the number at a person or agent is what a press on it shows`, { tags: ["board.filter"] }, () => {
+for (const name of ["ugly", "solo"] as const) test(`on Today of ${name} the number at a person or agent is what a press on it shows`, () => {
   const { items, source, known } = reading(data(name)), counts = tally(items, source, countedIn({ layout: "today" }), { fields: ["assignees"] }).values["assignees"]!
   ok(known.length > 1)
   for (const { value, open } of counts) equal(open, boardRows(items, source, askedOf({ layout: "list", filters: { assignees: [value] } })).count, String(value))
@@ -185,7 +185,7 @@ test("alone, no word of the board names a colleague and no field of the team can
   deepEqual(["acceptor", "concerns"].filter(name => name in source.fields), [])
 })
 
-test("the trash asks for older ones up to what the operation gives, and offers no more than that", { tags: ["board.show-closed"] }, () => {
+test("the trash asks for older ones up to what the operation gives, and offers no more than that", () => {
   const asked = [200]
   for (let next; (next = older(asked.at(-1)!, true)) !== null;) asked.push(next)
   deepEqual([asked.at(-1), Math.max(...asked) <= limits.trash, older(200, false)], [limits.trash, true, null])

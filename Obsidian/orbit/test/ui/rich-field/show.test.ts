@@ -160,7 +160,7 @@ test("boxesIn matches parse() item blocks across 200 randomized Markdown documen
   }
 });
 
-test("configureCheckboxes and handleCheckboxTick enforce read-only without onTick and hand ticks to caller with revert on refusal", { tags: ["editor.edit-in-place"] }, async () => {
+test("configureCheckboxes and handleCheckboxTick enforce read-only without onTick and hand ticks to caller with revert on refusal", async () => {
   function makeCheckbox(checked: boolean) {
     const attrs = new Map<string, string>();
     const classes = new Set<string>();
