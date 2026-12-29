@@ -2,8 +2,7 @@ import { accountFacts, type AccountFacts, type Blocked } from "../../contracts/m
 import type { Surroundings } from "../../contracts/services.ts";
 import type { Words } from "../../kernel/index.ts";
 import { isChatModel, type CatalogueSnapshot, type PiChatModel, type PiModelCost, type PiThinkingLevel } from "../../shared/model/catalogue.ts";
-import type { SupportedWorkerRoute } from "../../shared/model/exchange.ts";
-import { minEnforcedOutputTokens } from "./capabilities.ts";
+import type { ProviderRoute } from "../../shared/model/routes.ts";
 
 export interface Choice { readonly model: string; readonly name: string; readonly level: string | null }
 export interface Payer { readonly provider: string; readonly account: AccountFacts["account"] | null; readonly label: string }
@@ -11,7 +10,7 @@ export interface Wanted { readonly model?: string | undefined; readonly level?: 
 export interface Facts {
   readonly form: Surroundings["form"];
   readonly catalogue: CatalogueSnapshot;
-  readonly routes: readonly SupportedWorkerRoute[];
+  readonly routes: readonly ProviderRoute[];
   readonly accounts: readonly AccountFacts[] | Blocked | null;
   readonly choice: Choice | undefined;
   readonly payers: readonly Payer[];
@@ -19,6 +18,7 @@ export interface Facts {
 }
 export interface Plan {
   readonly model: PiChatModel;
+  readonly route: ProviderRoute;
   readonly level: PiThinkingLevel;
   /** The most tokens of one answer with its thinking, or null where the model decides. */
   readonly answer: number | null;
@@ -57,11 +57,6 @@ export function readAccounts(raw: unknown): readonly AccountFacts[] | Blocked {
   return frozen;
 }
 
-const addresses: Readonly<Record<string, (model: string) => string>> = {
-  "anthropic/anthropic-messages": () => "https://api.anthropic.com/v1/messages",
-  "google/google-generative-ai": model => `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent`,
-  "openai/openai-responses": () => "https://api.openai.com/v1/responses",
-};
 const states: Readonly<Record<Exclude<AccountFacts["state"], "ready">, (label: string) => Words>> = {
   missing: label => ({ zh: `钥匙串里没有“${label}”的密钥。`, en: `The keychain has no key for “${label}”.` }),
   unchecked: label => ({ zh: `还没有检查过“${label}”能不能用。`, en: `“${label}” hasn't been checked yet.` }),
@@ -130,8 +125,8 @@ export function selection({ form, catalogue, routes, accounts, choice, payers, l
   };
 
   const planFor = (model: PiChatModel, { pictures = 0, bytes = 0 }: Wanted, wanted: string | undefined): Plan | Blocked => {
-    const address = addresses[`${model.provider}/${model.api}`], providerName = nameOf(model.provider), levels = model.supportedThinkingLevels;
-    if (!address || !model.maxTokens || !routes.some(one => one.provider === model.provider && one.api === model.api && one.methods.includes("api-key"))) {
+    const route = routes.find(one => one.provider === model.provider && one.api === model.api), providerName = nameOf(model.provider), levels = model.supportedThinkingLevels;
+    if (!route || !model.maxTokens) {
       return blockedBy("unsupported-provider", `AlphainO 还不能用 ${providerName} 的 ${model.name} 回答，所以不会发送。请换一个模型。`, `AlphainO can't answer with ${model.name} of ${providerName} yet, so nothing is sent. Choose another model.`);
     }
     const payer = payerOf(model.provider);
@@ -140,16 +135,16 @@ export function selection({ form, catalogue, routes, accounts, choice, payers, l
     if (!level) return lacks("unsupported-thinking-level");
     const over = tooMuch(model, pictures, bytes);
     if (over) return over;
-    const answer = longest > 0 ? Math.min(longest, model.maxTokens) : null, least = minEnforcedOutputTokens(model, level);
+    const answer = longest > 0 ? Math.min(longest, model.maxTokens) : null, least = route.least(model, level);
     if (answer !== null && answer < least) {
-      const thinks = least > minEnforcedOutputTokens(model);
+      const thinks = least > route.least(model, null);
       return longest < least
         ? blockedBy("hard-output-limit-unsupported",
           `${thinks ? "开着思考时，" : ""}这个模型的一次回答上限请选择 0（由模型决定），或者至少 ${least} 个 Token。`,
           `${thinks ? "With thinking on, choose" : "Choose"} 0 or at least ${least} tokens for this model (0 lets the model decide).`)
         : blockedBy("hard-output-limit-unsupported", "这个模型不能限制一次回答的长度。请选择 0 由模型决定，或者换一个模型。", "This model can't keep an answer length limit. Choose 0 to let the model decide, or choose another model.");
     }
-    return { model, level, answer, payer, providerName, destination: address(model.id), pictures, bytes };
+    return { model, route, level, answer, payer, providerName, destination: route.address(model.id), pictures, bytes };
   };
 
   return {

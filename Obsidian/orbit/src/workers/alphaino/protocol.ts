@@ -4,26 +4,9 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { isHostRefusalReason, type WorkerStreamReply } from "../../shared/model/exchange.ts";
 import type * as Wire from "../../shared/model/session.ts";
 
-export type {
-  ExchangeEvidence,
-  ExchangeUsage,
-  HostRefusalReason,
-  KnownExchangeUsage,
-  ModelRoute,
-  RouteFailureReason,
-  SupportedWorkerRoute,
-  UnknownExchangeUsage,
-  UnknownUsageReason,
-  WorkerModelApi,
-  WorkerModelMethod,
-  WorkerModelSend,
-  WorkerModelUsed,
-  WorkerRefusalReason,
-  WorkerStreamRead,
-  WorkerStreamReply,
-} from "../../shared/model/exchange.ts";
+export type { RouteFailureReason, WorkerStreamReply } from "../../shared/model/exchange.ts";
 
-export type { Call, Decision, Receipt, Uncertain } from "../../shared/model/session.ts";
+export type { Call, Decision, Uncertain } from "../../shared/model/session.ts";
 export type Route = Omit<Wire.Call, "text">;
 export type Operation = Wire.Operation<JsonObject>;
 export type HostReply = Wire.HostReply<JsonObject>;

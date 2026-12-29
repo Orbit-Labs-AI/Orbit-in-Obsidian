@@ -3,7 +3,8 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/e
 import { createRegistry, defineExtension, defineSignal, defineTool, hook, ToolTask, type ToolExecutionResult } from "@earendil-works/pi-durable";
 import { bool, map, obj, str, unknown } from "@earendil-works/pi-schema";
 import { isStreamReply, operationOf, type HostReply, type Reply, type Route, type RouteFailureReason, type Send, type WorkerStreamReply } from "./protocol.ts";
-import { createRoutedStream, resolveRouteModel, type ActiveStreamBridge } from "./route.ts";
+import { resolveRouteModel } from "./providers.ts";
+import { createRoutedStream, type ActiveStreamBridge } from "./stream.ts";
 
 const provider = "orbit";
 const modelId = "host";

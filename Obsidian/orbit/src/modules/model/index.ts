@@ -7,7 +7,7 @@ import { doorOf, isUsedUp, type Standing } from "./door.ts";
 import { lister } from "./listing.ts";
 import { drawAccounts } from "./page.ts";
 import type { CatalogueSnapshot } from "../../shared/model/catalogue.ts";
-import { SUPPORTED_WORKER_ROUTES } from "../../shared/model/exchange.ts";
+import { routes } from "../../shared/model/routes.ts";
 import { accountsFailed, accountsOf, accountsOff, accountsUnreadable, blockedBy, readAccounts, selection, type Choice, type Wanted } from "./selection.ts";
 
 const catalogueOff = blockedBy("catalogue-off", "模型目录现在读不到，请稍后再试。", "The list of models can't be read now. Try again in a moment.");
@@ -23,7 +23,7 @@ interface LoadedSupply {
 export default implement(modelModule, async context => {
   let items: readonly Item<SupplyRole, Supply>[] = [];
   await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });
-  const catalogueFacts = (catalogue: CatalogueSnapshot) => ({ catalogue, routes: SUPPORTED_WORKER_ROUTES, form: context.use(surroundings).form });
+  const catalogueFacts = (catalogue: CatalogueSnapshot) => ({ catalogue, routes, form: context.use(surroundings).form });
   const list = lister(context, catalogue =>
     listModels.output.fields!.models!.check(selection({ ...catalogueFacts(catalogue), accounts: [], choice: undefined, payers: [], longest: 0 }).models()).ok);
 

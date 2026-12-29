@@ -4,9 +4,10 @@ import { consents, exchanges, reserveRequest, settleRequest, type Blocked, type 
 import { net, type NetAnswer } from "../../contracts/services.ts";
 import { digest, leaving, Refusal, type Context, type Look, type Of, type Rec, type Tx } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
-import { DEFAULT_MAX_REQUEST_BYTES, isHostRefusalReason } from "../../shared/model/exchange.ts";
+import { isHostRefusalReason } from "../../shared/model/exchange.ts";
+import { mostBytes, outgoing } from "../../shared/model/routes.ts";
+import { Flow } from "./flow.ts";
 import type { Plan, Wanted } from "./selection.ts";
-import { Flow, formats, outgoing } from "./transport.ts";
 
 const MOST_ANSWER_BYTES = 64_000_000, TURNS = 20;
 const utf8 = new TextEncoder();
@@ -136,10 +137,10 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
     async open({ request, seal, model, level, signal, reply }): Promise<ModelAnswer> {
       if (draining > 0) throw ended("stopped");
       const until = AbortSignal.any([signal, context.signal]);
-      const { all, terms, plan } = await find({ model, level, seal }, until), { payer, model: { id, api, maxTokens, inputLimits } } = plan;
+      const { all, terms, plan } = await find({ model, level, seal }, until), { payer, route: format, model: { id, api, maxTokens } } = plan;
       if (draining > 0) throw ended("stopped");
       if (leftOf(context, request, terms, session) < 1) throw new Refusal("answer-full", reserveRequest.refuses["answer-full"]);
-      const wanted = { model: terms.model, ...(terms.level !== null && { level: terms.level }), seal }, format = formats[api as keyof typeof formats]!;
+      const wanted = { model: terms.model, ...(terms.level !== null && { level: terms.level }), seal };
       const longest = Math.min(terms.answer ?? Infinity, maxTokens);
       const route = { handle: `handle:${digest(JSON.stringify([request, seal]))}`, model: terms.model, level: terms.level, longest, method: payer.method };
       const flows = new Map<string, Flow>(), open = new Set<Promise<void>>(), counts = new Set<Promise<void>>();
@@ -159,7 +160,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
         try {
           const body = event.handle === route.handle && event.model === route.model && event.api === api ? outgoing(format, event.body, id) : null;
           if (!last || !body || /server-side-fallback/i.test(event.headers["anthropic-beta"] ?? "")) throw ended("not-allowed");
-          if (bytes > (inputLimits?.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES)) throw ended("too-large");
+          if (bytes > mostBytes(plan.model)) throw ended("too-large");
           if (!keys) throw ended("no-keychain");
           asksKey = true;
           await keys.use({ account: payer.account, revision: payer.revision, address: terms.destination }, async (signIn, live) => {
