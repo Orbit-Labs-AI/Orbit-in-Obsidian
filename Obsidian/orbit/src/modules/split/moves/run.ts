@@ -121,7 +121,7 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
     },
     check(into, names) {
       if (into === null) throw new Refusal("missing", { en: "Drop onto a folder.", zh: "请放到文件夹上。" });
-      if (engine.gate.team) throw refused("rights-unknown");
+      if (engine.gate.waitingForRights) throw refused("rights-unknown");
       if (into) allowed(engine, ui.actor, into, into, true);
       for (const name of names) {
         if (!name || name.includes("/") || name.includes("\\")) throw refused("not-allowed-here");
@@ -157,7 +157,7 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
     return row;
   };
   const services = () => {
-    if (engine.gate.team) throw refused("rights-unknown");
+    if (engine.gate.waitingForRights) throw refused("rights-unknown");
     if (!engine.files || !ctx.has(moveHost) || !ctx.has(linkHost)) throw new Refusal("missing", { en: "Files are not available.", zh: "当前无法访问文件。" });
     return { files: engine.files, disk: ctx.use(moveHost), links: ctx.use(linkHost) };
   };

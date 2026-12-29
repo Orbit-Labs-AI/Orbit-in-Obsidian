@@ -3,6 +3,7 @@ import {
   operation, orNull, property, service, setting, settingsPart, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Files, Json, Key, Of, Operation, Words } from "../kernel/index.ts";
+import { touching, type Touch } from "./access-touches.ts";
 import { deviceTakers, taken } from "./transfer.ts";
 import {
   continueMove, copyFiles, fileSection as sectionType, keepMove, moveFiles, moves, takeOver, undoLast, undoMove, vaultPath as pathText,
@@ -976,7 +977,12 @@ export function touchesOf(asked: { readonly operation: Operation; readonly input
   return paths.map(path => ({ does, path, into }));
 }
 
-
+const fileChanges = <I>(operation: Operation<I>) => touching(operation, input =>
+  touchesOf({ operation, input }).flatMap<Touch>(({ does, path, into }) => {
+    if (does === "create") return [{ does, path: into }];
+    if (does === "copy") return [{ does, path, into }];
+    return [{ does: "edit", path }, { does, path, into }];
+  }));
 
 export const dialogPaneManager = dialog({
   id: "split.pane-manager", feature: "split.manage-panes",
@@ -1019,6 +1025,8 @@ export const splitModule = contract({
   ],
   properties: [workspaceProperty],
   gives: [
+    fileChanges(copyFiles),
+    fileChanges(createInPane),
     command(createSnapshot, { replaces: replaces("save-split") }),
     dialogHistory,
     visibilityMenu("audit", false), visibilityMenu("record", false),
@@ -1035,6 +1043,7 @@ export const splitModule = contract({
     visibilityMenu("audit", true), visibilityMenu("record", true),
     menuSwitchAgent,
     menuSwitchHuman,
+    fileChanges(moveFiles),
     dialogMoveTo,
     command(switchSection, {
       id: "split.move-to-agent", name: { zh: "把这个文件换到 Agent 分区", en: "Put this file into the Agent file section" },

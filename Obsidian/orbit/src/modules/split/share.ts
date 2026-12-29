@@ -1,4 +1,4 @@
-import { localRights } from "../../contracts/access.ts";
+import { accessReads, localRights } from "../../contracts/access.ts";
 import type { pagePrivacy } from "../../contracts/document.ts";
 import {
   deviceRules, legacyShape, paneConfigShape, panes, places, applyLocalRules, vaultRules,
@@ -77,6 +77,7 @@ function without(entry: PlaceEntry, field: "section" | "kind") {
 
 export class ShareGate {
   readonly team: boolean;
+  #accessReady = false;
   readonly #engine: SplitEngine;
   readonly #privacy: typeof pagePrivacy;
   readonly #staged = new Map<string, Staged>();
@@ -87,7 +88,12 @@ export class ShareGate {
     this.#engine = engine;
     this.#privacy = privacy;
     this.team = engine.context.workspace.kind !== "solo";
+    if (this.team) engine.context.items(accessReads, items => {
+      this.#accessReady = items.some(item => item.module === "access" && item.code !== undefined);
+    });
   }
+
+  get waitingForRights(): boolean { return this.team && !this.#accessReady; }
 
   canManage(by: By): boolean {
     return !this.team || localRights(this.#engine.context, by).maintains;

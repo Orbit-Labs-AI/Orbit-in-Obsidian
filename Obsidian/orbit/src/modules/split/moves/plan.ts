@@ -15,7 +15,7 @@ export const refused = (code: keyof typeof refusals) => new Refusal(code, refusa
 export const note = (path: string) => /\.(?:md|markdown|canvas)$/i.test(path);
 
 export function allowed(engine: SplitEngine, caller: Speaker, path: string, into: string, copy = false) {
-  if (engine.gate.team) throw refused("rights-unknown");
+  if (engine.gate.waitingForRights) throw refused("rights-unknown");
   for (const item of [path, into]) {
     if (item && (item.length > 1000 || engine.isStoreRoot(item) || engine.isProtected(item) || /[\\:\x00-\x1f]/.test(item)
       || item.split("/").some(part => !part || part.startsWith(".") || /[. ]$/.test(part)))) throw refused("not-allowed-here");

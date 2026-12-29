@@ -410,6 +410,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
             throw new Refusal("protected", { zh: "不能在此处新建文件或文件夹。", en: "Files and folders cannot be created here." });
           }
           if (team) {
+            if (gate.waitingForRights) throw refused("rights-unknown");
             const allowed = guard?.mayCreate?.(outPath, caller.by);
             if (!allowed) throw refused("rights-unknown");
             if (!allowed.yes) throw new Refusal(allowed.code, allowed.says);
