@@ -369,6 +369,22 @@ test("sync.holds: ending one batch cannot release another, and a crash leaves it
   strictEqual(road.suspended, false);
 });
 
+test("an active sync hold refuses settle and duplicate holds with a complete bilingual sentence", { tags: ["sync.holds"] }, async t => {
+  const { call } = await open(t);
+  await call(syncHold, { operation: "lifecycle.archive", for: { zh: "归档", en: "Archive" } });
+  const refused = await call(syncSettle, {});
+  strictEqual(refused.settled, false);
+  deepStrictEqual(refused.says, {
+    en: "Archive is still in progress. Wait for it to finish, then try again.",
+    zh: "“归档”仍在进行中，请等待完成后再试。",
+  });
+  await rejects(call(syncHold, { operation: "lifecycle.archive", for: { zh: "归档", en: "Archive" } }), (error: Refusal) => {
+    strictEqual(error.code, "busy");
+    ok(error.message.includes("in progress") || error.message.includes("进行中"));
+    return true;
+  });
+});
+
 test("a cancelled move releases only its own reservation, never a saved sync hold", { tags: ["sync.holds"] }, async t => {
   const { orbit, road, call } = await open(t);
   let owner: SyncBoundary | undefined;

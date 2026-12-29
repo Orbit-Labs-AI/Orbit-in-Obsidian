@@ -10,8 +10,9 @@ import { noteLinks } from "./lifecycle.ts";
 import { ties } from "./task.ts";
 import { reference } from "./reference.ts";
 import { counted, units, type Metric } from "./metrics.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
-  collection, command, contract, day, dialog, digest, each, event, files, flag, give, key, list, long, maybe, moment, one, operation, orNull, setting, shape, text, way, whole, writes,
+  collection, command, contract, day, dialog, digest, each, either, event, files, flag, give, key, list, long, maybe, moment, one, operation, orNull, setting, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Key, Language, Name, Of, Rec, Revision } from "../kernel/index.ts";
 
@@ -46,24 +47,25 @@ export const enoughs = {
 export type Enough = keyof typeof enoughs;
 
 /** All but `give-back` begin a round, and only the verdicts of the present round count. */
+const reviewTime = either(moment(), one([""]));
 const requestKind = one(["submit", "revise", "reopen", "withdraw", "give-back"]), decisionKind = one(["approve", "send-back"]);
 
 export const reviewRequest = shape({
   id: entryId, round: whole(1, 100_000), kind: requestKind, version: versionDigest,
-  versionAt: whole(0, 10_000_000_000_000), note: text(limits.note), by: text(120), agent: orNull(text(120)), at: moment(),
+  versionAt: whole(0, 10_000_000_000_000), note: text(limits.note), by: text(120), agent: orNull(text(120)), at: reviewTime,
 });
 export type ReviewRequest = Of<typeof reviewRequest>;
 
 export const reviewDecision = shape({
   id: entryId, round: whole(1, 100_000), kind: decisionKind, version: versionDigest,
-  versionAt: whole(0, 10_000_000_000_000), reason: text(limits.reason), by: text(120), at: moment(),
+  versionAt: whole(0, 10_000_000_000_000), reason: text(limits.reason), by: text(120), at: reviewTime,
   supersedes: list(entryId, limits.supersedes),
 });
 export type ReviewDecision = Of<typeof reviewDecision>;
 
 export const reviews = collection({
   id: "review.reviews", feature: "review.flow", name: { zh: "审阅记录", en: "Reviews" },
-  key: { review }, shownAs: "file",
+  key: { review }, shownAs: "file", oldRights: { asked: "remove", enough: [] },
   fields: {
     file: maybe(fileKey),
     requests: each(reviewRequest, limits.entries, one => one.id, { zh: "发起、修改与重新打开记录", en: "Submit, revision and reopen steps" }),
@@ -74,6 +76,7 @@ export const reviews = collection({
   },
 });
 export type Review = Rec<typeof reviews>;
+export const oldReviewWriter = oldWriter(reviews, "review.legacy");
 
 const textKey = key("review-text");
 const shownPart = shape({
@@ -217,7 +220,7 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions">, curr
   return {
     round, state, holding, others: open.filter(one => answers.get(whose(one)) !== one), latestRequest,
     approvedVersion, reason: holding?.reason ?? "", note: latestRequest?.note ?? "", waiting,
-    since: !waiting ? null : state === "changed" ? holding?.at ?? null : latestRequest?.at ?? null, people, turn,
+    since: !waiting ? null : state === "changed" ? holding?.at ?? null : latestRequest?.at || null, people, turn,
   };
 }
 
@@ -282,7 +285,7 @@ const saysNote = (verb: Name) => (input: { readonly review?: ReviewKey; readonly
 const writtenReview = shape({ review, file: fileKey, round: whole(1, 100_000), state: one(reviewStates), version: versionDigest });
 const decisionSummary = shape({
   id: entryId, round: whole(1, 100_000), kind: decisionKind, version: versionDigest,
-  versionAt: whole(0, 10_000_000_000_000), reason: text(limits.reason), by: text(120), at: moment(),
+  versionAt: whole(0, 10_000_000_000_000), reason: text(limits.reason), by: text(120), at: reviewTime,
 });
 
 /** The same in a list, on the page, for an agent and for publishing. */
@@ -578,7 +581,7 @@ export const reviewModule = contract({
   id: "review", name: { zh: "审阅", en: "Reviews" },
   what: { zh: "跟踪 Agent 或你修改后的笔记审阅状态，按版本通过、要求修改，并自动发现通过后的变动。", en: "Tracks review rounds on a note by its lasting file key, approves one version, requests changes with a reason, and flags later edits without Git." },
   needs: [detailModule, documentModule, editorModule], uses: [files, noteLinks], collections: [reviews, reviewSeen, reviewTexts], reads: [registeredFiles, threads, comments],
-  operations: { approveReview, checkReview, giveBackReview, handIn, keepSeen, listReviews, listSteps, openReview, openWaiting, openAsk, reopenReview, reviseReview, sendBackReview, submitReview, updateReview, withdrawReview },
+  operations: { approveReview, checkReview, giveBackReview, handIn, importTeam: oldReviewWriter.team, importSolo: oldReviewWriter.solo, keepSeen, listReviews, listSteps, openReview, openWaiting, openAsk, reopenReview, reviseReview, sendBackReview, submitReview, updateReview, withdrawReview },
   settings: [enoughApprovals, freeProperties],
   events: [reviewChanged, reviewCreated],
   gives: [
@@ -590,6 +593,7 @@ export const reviewModule = contract({
     give(items, { id: "review.item", feature: "detail.item", data: reviewItem }),
     give(startsWithOrbit, { id: "review.line", feature: "review.line", data: null }),
     reviewLink,
+    give(oldKinds, { id: "review.old", feature: "review.legacy", data: { feature: "review.legacy" } }),
     command(openWaiting, { icon: "list-checks", replaces: ["team/orbit-split-explorer/command/show-review", "personal/orbit-split-explorer/command/show-review"] }),
     command(openAsk, { needs: "note", icon: "user-round-check" }),
     way("menu", openAsk, { at: "file", group: "change", icon: "user-round-check" }),

@@ -30,6 +30,7 @@ export const oldPublications: OldKind<typeof publications> = {
         yield { remark: { is: "publication", path, words: text, says: issue }, unread: true, private: true };
         continue;
       }
+      await source.ensure?.(old.page, old.at);
       const file = source.file(old.page, old.at), person = source.person(old.login);
       yield {
         key: `publication:${old.id}`, private: source.edition === "personal" || source.private(old.page),

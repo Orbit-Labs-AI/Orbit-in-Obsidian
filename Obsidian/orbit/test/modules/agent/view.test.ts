@@ -169,7 +169,7 @@ test("replacing inline replies releases their watches without taking Stop from o
 
 test("the person reads the current note before confirming; copying never places the answer", { tags: ["agent.answer-in-note", "agent.progress"] }, async () => {
   const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
-  desk.notes.turn = async (_path, _origin, work) => { const { write, then } = work({ raw: pane.text, panes: [pane] }); return then(write === null); };
+  desk.notes.turn = async (_path, _origin, work) => { const { write, then } = work({ path: _path, raw: pane.text, panes: [pane] }); return then(write === null); };
   await desk.go();
   const { host, life, win, dispose, flushFrames, errors } = domHost(), el = win.document.createElement("div");
   let copied = "";

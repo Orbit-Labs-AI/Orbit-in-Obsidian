@@ -1,5 +1,5 @@
 import { deviceDrafts, localStatus } from "./device.ts";
-import { fileRegister } from "../../contracts/document.ts";
+import { canRegisterPath, ensureFile, fileRegister } from "../../contracts/document.ts";
 import { oldKinds, type ImportCount, type ImportReport, type OldKind, type OldRemark, type RecordHost } from "../../contracts/old-records.ts";
 import { GITHUB_LOGIN, personOfLogin } from "../../contracts/identity.ts";
 import { syncModule, syncSettle, withSyncHold } from "../../contracts/sync.ts";
@@ -8,7 +8,7 @@ import {
   transferRefusals, transferStatus, updateRemark, type OldStore, type Remark, type Run,
 } from "../../contracts/transfer.ts";
 import { Refusal, type Context, type Eye, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
-import { shorten } from "../../shared/old.ts";
+import { hiddenEvent, shorten } from "../../shared/old.ts";
 import { trackMoves } from "./records/moves.ts";
 import { watchItems, watchPoint } from "../../shared/points.ts";
 import { recordMigrator } from "./records/index.ts";
@@ -87,8 +87,13 @@ export function migration(context: Context) {
           return GITHUB_LOGIN.test(name) ? personOfLogin(name) : null;
         },
         file: path => register.now?.keyOf(path, turn) ?? null,
+        async ensure(path) {
+          if (!canRegisterPath(path) || !register.now || register.now.keyOf(path, turn)) return;
+          if (!permitted(store)) throw refused("maintainer-first");
+          await turn.call(ensureFile, { path }, { signal });
+        },
         private(path) {
-          if (/^(?:Collaboration|Agent\/collaboration|Tools\/obsidian)\//.test(path)) return false;
+          if (hiddenEvent.test(path) || /^(?:Collaboration|Agent\/collaboration|Tools\/obsidian)\//.test(path)) return false;
           if (path.startsWith("Orbit/")) return context.workspace.kind === "team";
           return register.now?.privacy(path, turn) !== "shared";
         },

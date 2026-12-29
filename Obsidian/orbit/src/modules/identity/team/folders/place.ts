@@ -5,7 +5,7 @@ import { folded, usernameOf } from "../members/naming.ts";
 export const KINDS = ["own", "weekly"] as const satisfies readonly WhichFolder[];
 export type Folders = Readonly<Record<WhichFolder, string>>;
 /** What dev.23 left in the folders it had made. It is read once and never written. */
-export const MARKER = "orbit-member-folder.json";
+export { oldFolderMarker as MARKER } from "../../../../shared/old.ts";
 
 const called = (key: PersonId, name: string) => { const username = usernameOf(key); return username ? `${name} (@${username})` : name; };
 export const below = (path: string, folder: string) => path.startsWith(`${folder}/`);
