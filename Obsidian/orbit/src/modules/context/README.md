@@ -2,22 +2,20 @@
 
 English | [简体中文](README.zh-CN.md)
 
-The `context` module assembles a bounded, citable, revision-checked packet of local context for one agent request (`Ask`) coming from a note, a passage, a table, a comment thread, a task, or a project.
+When someone asks about a figure in a table, the agent gets the row and its column names, then the nearby rows. The same packet can cite a paragraph, a comment thread, a task or a project.
 
 ## Contract
 
-Declared in `Obsidian/orbit/src/contracts/context.ts`:
+The [context contract](../../contracts/context.ts) exposes the `context.packer` contribution point. Load its `context.pack` contribution and call `pack(as, ask, limit)` with the read-only speaker of this preview or run. The packer never opens a speaker of its own. A malformed request or a digest mismatch is refused as `invalid`. If even the question and the packet that describes what is missing cannot fit, the refusal is `too-long`.
 
-- `packContext` (`context.pack`, read, `agent: "may"`): takes `{ ask: Ask, limit: number }` (importing `Ask` and `asked` from `./mention.ts`) and returns a `ContextPacket`.
-- `ContextPacket`: `{ request, words, limit, used, hasPrivate, sources, omitted }`, guaranteeing `used === words.length + sum(source.chars) <= limit`.
-- `ContextSource`: `{ id, kind, address, revision, seen, changed, private, why, title, text, chars }`, where `id` (`S1`, `S2`, …) lets the model cite each source and `revision` lets the program check later whether it has changed.
-- `ContextOmitted`: `{ kind, address, title, why, seen, private, detail }` with `why` in `gone | changed | too-long | not-allowed`.
-- `privacy` (`context.privacy`): optional contribution point (`PrivacyClassifier`) for note visibility classification.
+- `ContextPacket` contains `request`, `words`, `limit`, `used`, `hasPrivate`, `sources` and `omitted`. The limit covers the whole serialized packet. `used` is the length of `JSON.stringify(packet)`, including titles, addresses, revisions, escaping and omissions.
+- Each source has a citation such as `S1`, a kind, an address, a plain title, the text and its character count. The reason is `here`, `chosen`, `parent` or `around`. Compare `revision` with a later packet for the same address. A changed source carries the current text, the earlier `seen` value and `changed: true`.
+- An omission says `gone`, `changed`, `too-long`, `not-allowed`, `unsupported` or `unavailable`. A hidden record looks like a missing one. A refused read discloses no title or private flag. When individual omissions would crowd out the question, the packet groups them by reason and kind.
 
 ## Behaviour
 
-- Reads only through declared operations (`document.get-key`, `task.get`, `task.get-description`, `project.get`), the `files` service, Orbit's shared Markdown parser (`src/shared/markdown/`), and kernel-filtered collection reads (`eye.get`, `eye.all`) for `comment` threads and comments.
-- Orders content strictly by priority: the request words first, then `here` handles, then `chosen` handles, then structural `parent` sources (headings above a passage, parent task, project, note or task a thread hangs on), then nearest `around` sources (neighboring whole blocks, task comment threads, direct relations).
-- Never slices a block, table row, or comment silently mid-sentence; anything that does not fit is recorded in `omitted` with `why: "too-long"`.
-- Sources changed since `seen` are returned in their current state with `changed: true` and their new `revision`; ambiguous passages are omitted with `why: "changed"` and deleted targets with `why: "gone"`.
-- Private notes and records may go to the device owner's own agent marked `private: true` (and `hasPrivate: true`) so later writers never copy them into a shared place. Disallowed sources are omitted with `why: "not-allowed"`, `title: null`, `private: false`, and generic detail without disclosing their title or content.
+The question and the selected passages come first. The packer reads headings, then nearby blocks, starting inside the list, table, quotation or callout. Selections in one note share the same neighbourhood. Blocks, table rows and comments stay whole.
+
+- `document.get-key` resolves the file before the packer asks for any text. Only Markdown notes go to `docmodel.get`. All pages must describe the same version, including edits that have not yet reached disk. A refusal never triggers a disk read. Other file types are listed as omissions.
+- `task.get`, `task.get-description` and `project.get` supply the task, its full description, dates, state, parent, project and direct relations. An unreadable description and further pages of a task section are named as omissions. `context.discussion` reads the caller’s visible threads and replies. A thread without an anchor refers to the whole note or task. If an anchor cannot be looked up, its passage is marked `unavailable`.
+- `context.record-privacy` checks the record flags in the caller’s view. The optional `context.privacy` classifiers can mark further sources private. In a team an unclassified note is private. Only the device owner asking their own agent can receive private sources. The packet marks them with `private` and sets `hasPrivate`. Never copy them into shared answers.
