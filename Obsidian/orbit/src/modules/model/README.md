@@ -32,7 +32,7 @@ await answer.close();
 
 `selection` alone decides whether this build can send to a model, from the providers in [routes.ts](../../shared/model/routes.ts). So `model.status`, `model.list` and the door all say `unsupported-provider`, before anybody is asked for an account or a yes. Another provider needs its entry there, which the door and the worker both read, and one in [providers.ts](../../workers/alphaino/providers.ts), which says how Pi asks it.
 
-For [OpenRouter](https://openrouter.ai/docs/guides/routing/provider-selection) the worker asks for one model, requires the selected host to support the request parameters and disables provider fallback. OpenRouter still chooses the first host. The notice explains this before sending. The build selects five named chat models from the pinned Pi catalogue; no automatic router or list of alternate models is sent. Checked against the routing guide on 29 December 2026.
+For [OpenRouter](https://openrouter.ai/docs/guides/routing/provider-selection) the worker asks for one model, requires the selected host to support the request parameters and disables provider fallback. OpenRouter still chooses the first host. The notice explains this before sending. The build selects five named chat models from the pinned Pi catalogue; no automatic router or list of alternate models is sent. Checked against the routing guide on 2026-12-29.
 
 At Google, the budget for thinking is cut to what is left of the answer, less 1,024 tokens for words. With thinking on, a limit below 1,536 tokens is refused before anything is sent.
 
