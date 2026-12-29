@@ -1,4 +1,4 @@
-import { taskKind, type BoardField, type Layout, type ShownField } from "../../../contracts/board.ts"
+import { taskKind, type BoardField, type ShownField } from "../../../contracts/board.ts"
 import { localDay } from "../../../shared/day.ts"
 import { closed } from "../../../shared/tasks.ts"
 import { asWritten, EditableWord, fill, h, sentence, StateMark, type Child, type Fact, type Words } from "../../../ui/index.ts"
@@ -48,7 +48,7 @@ function cell(board: Board, item: Item, field: BoardField, dense: boolean): Chil
 }
 
 /** The fields that a view shows, in its order; a card says who does it and how urgent it is in one place. */
-export function factsOf(board: Board, fields: readonly BoardField[], layout: Layout): readonly Fact<Row>[] {
+export function factsOf(board: Board, fields: readonly BoardField[], layout: string): readonly Fact<Row>[] {
   const facts = fields.map((id): Fact<Row> => ({ id, name: fieldLabel(board, id), width: (taskKind.fields[id] as ShownField).width ?? 0, draw: row => cell(board, row.item, id, layout === "table"), ...AT_END.has(id) && { end: true } }))
   const who = facts.find(one => one.id === "assignees"), urgent = facts.find(one => one.id === "priority")
   if (layout !== "columns" || !who || !urgent) return facts

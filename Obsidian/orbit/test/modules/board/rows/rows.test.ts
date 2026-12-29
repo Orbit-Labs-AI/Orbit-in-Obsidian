@@ -456,15 +456,15 @@ test("Duplicate IDs are told apart by parent and declared fields alone, never wa
   const elapsed = performance.now() - start
   assert.ok(elapsed < 100, "Expected fast duplicate tie-break without graph traversal, took " + elapsed.toFixed(1) + " ms")
   const titles = (res: typeof forward) => res.cells[0]!.rows.filter(r => r.id === "dup").map(r => [r.key, r.item.title])
-  assert.deepEqual(titles(forward), [["item:0:dup", "first"], ["item:1:dup", "second"]])
-  assert.deepEqual(titles(backward), [["item:0:dup", "first"], ["item:1:dup", "second"]])
+  assert.deepEqual(titles(forward), [["dup", "first"], ["item:1:dup", "second"]])
+  assert.deepEqual(titles(backward), [["dup", "first"], ["item:1:dup", "second"]])
 
   const parentDiff: Linked[] = [
     { id: "dup", parent: "p2", title: "same", links: [], secret: "a" },
     { id: "dup", parent: "p1", title: "same", links: [], secret: "z" },
   ]
   const byParent = boardRows(parentDiff, linkedSource, {})
-  assert.deepEqual(byParent.cells[0]!.rows.map(r => [r.key, r.item.parent]), [["item:0:dup", "p1"], ["item:1:dup", "p2"]])
+  assert.deepEqual(byParent.cells[0]!.rows.map(r => [r.key, r.item.parent]), [["dup", "p1"], ["item:1:dup", "p2"]])
 })
 
 test("Of tasks finished on the same day the same ones are shown, whatever the order of the view", () => {

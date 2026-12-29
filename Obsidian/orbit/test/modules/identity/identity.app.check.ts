@@ -240,7 +240,7 @@ const steps: [string, () => Promise<void>][] = [
       assert.deepEqual(offered[0], { words: ["AlphainO"], buttons: [L.rename] });
       assert.deepEqual([offered[1]!.words[1], offered[1]!.buttons], [L.thisDevice, [L.rename]]);
       const statusHidden = await hand.run(() => {
-        const item = document.querySelector<HTMLElement>(".orbit-status-item");
+        const item = document.querySelector<HTMLElement>("[data-status-id='identity.status']");
         return !item || item.style.display === "none" || item.textContent?.trim() === "";
       });
       assert.equal(statusHidden, true, "status bar item stays hidden when alone");
@@ -339,7 +339,7 @@ const steps: [string, () => Promise<void>][] = [
       await hand.until(
         "live status bar shows waiting iPad",
         expected => {
-          const el = document.querySelector<HTMLElement>(".orbit-status-item");
+          const el = document.querySelector<HTMLElement>("[data-status-id='identity.status']");
           return Boolean(el && el.style.display !== "none" && el.textContent?.includes(expected) && el.dataset["tone"] === "attention");
         },
         L.statusWaitingOne,
