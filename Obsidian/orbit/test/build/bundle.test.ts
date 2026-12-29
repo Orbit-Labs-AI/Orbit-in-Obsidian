@@ -29,7 +29,7 @@ test("the shipped text table preserves bilingual data, object identity, escapes 
   assert.equal(metafiles[0]!.outputs["dist/main.js"]!.bytes, main.length);
   const exports = {} as { read(): typeof words; mixed(): { flag: boolean; items: unknown[] }; keyed: Record<string, string>; tagged: string; other: string[] };
   const module = { exports };
-  runInNewContext(main.toString(), { module, atob, TextDecoder, Uint8Array }, { codeGeneration: { strings: false, wasm: false } });
+  runInNewContext(main.toString(), { module, atob, TextDecoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
   assert.equal(JSON.stringify(module.exports.read()), JSON.stringify(words));
   assert.notEqual(module.exports.read(), module.exports.read());
   const mixed = module.exports.mixed();
