@@ -9,7 +9,7 @@
 | 模块 | `diagram` |
 | 依赖 | [`component`](component.zh-CN.md) |
 | 适用范围 | 可开关 |
-| 平台 | 15 全平台，4 有差异（[详情](platforms.zh-CN.md)） |
+| 平台 | 13 全平台，4 有差异（[详情](platforms.zh-CN.md)） |
 
 ## 设置
 

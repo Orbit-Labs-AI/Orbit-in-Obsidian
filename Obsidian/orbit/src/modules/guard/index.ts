@@ -330,7 +330,7 @@ export default implement(guardModule, (context, caller) => {
     gives: {
       ...teamUi,
       "guard.roster": maintainersPart.maintainers,
-      "guard.maintainers": (change, by) => checkMaintainerRecord(change, by, maintainersPart.maintainers.administrator()),
+      "guard.maintainers": (change, by) => checkMaintainerRecord(change, by, maintainersPart.snapshot()),
       "guard.places": team.place,
       "guard.protected": checkTeamRule,
       "guard.signers": checkTeamRule,

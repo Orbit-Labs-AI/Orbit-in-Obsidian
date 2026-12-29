@@ -1,5 +1,5 @@
 import type { HostDevice } from "./platform.ts";
-import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
+import { service, signal, type Gesture, type Json, type Key, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
 
 export const deviceAccess = {
   auth: { net: "key" },
@@ -23,6 +23,12 @@ export interface NetRequest {
 /** `body` may be a function: it is asked once a place is free, and nothing is awaited between its answer and the request. If it throws, nothing was sent. */
 export interface NetOpening extends Omit<NetRequest, "body"> {
   readonly body?: string | Uint8Array | (() => string | undefined);
+  readonly modelServer?: {
+    readonly id: Key<"server">;
+    readonly revision: number;
+    readonly account?: Key<"account">;
+    readonly consent?: { readonly model: string; readonly work: string; readonly notice: string };
+  };
 }
 
 export interface NetResponse {

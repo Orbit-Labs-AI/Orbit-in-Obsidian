@@ -1,5 +1,5 @@
 import { Refusal, type Gesture, type Of, type Stay } from "../../kernel/index.ts";
-import { devicePlaces, deviceTakers, listRemarks, start, stop, transferStatus, updateRemark, type DeviceSummary, type DeviceTaker, type LegacyEdition, type Taken } from "../../contracts/transfer.ts";
+import { devicePlaces, deviceTakers, listRemarks, retry, start, stop, transferStatus, updateRemark, type DeviceSummary, type DeviceTaker, type LegacyEdition, type Taken } from "../../contracts/transfer.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, counted, Disclosure, fill, h, openDialog, pair, PropertyList, sentence, SettingIntro, state,
   type Fold, type Host, type From, type Property, type Words,
@@ -163,17 +163,24 @@ export function openSwitch(
     if (!press) throw new Refusal("person-only", { zh: "请在本窗口确认。", en: "Confirm in this window." });
     return press;
   };
-  const deviceRows = () => !session || sleeping || !history.value?.store ? null : takers.value.map(({ name, take }) => {
-    const report = localResults.value.get(take.id);
-    return [
+  const outcome = (report: Taken | undefined) => report && [
+    h(SettingIntro, { text: fill(["已导入 {n} 项。原文件保持不变。", "Imported {n}. The original files are unchanged."], { n: report.taken }) }),
+    ...report.left.map(({ what, why }, index) => h(AlertBar, { key: index, tone: "warn", text: fill(["{path}：{reason}", "{path}: {reason}"], { path: asWritten(what), reason: pair(why) }) })),
+  ];
+  const deviceRows = () => !session || sleeping || !history.value?.store ? null : [
+    session.stay.may(retry, {}).yes && h(Button, { label: pair(retry.name), onPress: invoke(async ({ event }) => {
+      await session.stay.call(retry, {}, { press: confirm(event) });
+      await loadHistory();
+    }) }),
+    ...history.value.things.map(outcome),
+    ...takers.value.map(({ name, take }) => [
       h(Button, { key: take.id, label: pair(name), onPress: invoke(async ({ event }) => {
         const { out } = await session.stay.call(take, {}, { press: confirm(event) });
         localResults.value = new Map(localResults.peek()).set(take.id, out);
       }) }),
-      report && h(SettingIntro, { text: fill(["已导入 {n} 项。原文件保持不变。", "Imported {n}. The original files are unchanged."], { n: report.taken }) }),
-      ...report?.left.map(({ what, why }) => h(AlertBar, { key: what, tone: "warn", text: fill(["{path}：{reason}", "{path}: {reason}"], { path: asWritten(what), reason: pair(why) }) })) ?? [],
-    ];
-  });
+      outcome(localResults.value.get(take.id)),
+    ]),
+  ];
   const bring = (trial: boolean) => invoke(async ({ event }) => {
     if (!session || importing.peek()) return;
     const press = confirm(event);

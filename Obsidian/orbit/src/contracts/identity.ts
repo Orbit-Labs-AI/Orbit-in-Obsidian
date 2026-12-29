@@ -1,4 +1,5 @@
 import { touching } from "./access-touches.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   checked, collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, way, whole, writes,
 } from "../kernel/index.ts";
@@ -584,6 +585,12 @@ export const weeklyFolder = setting({
   replaces: [{ key: "team/orbit-identity/setting/weeklyFolder" }],
 });
 
+export const earlierNames = collection({
+  id: "identity.earlier-names", feature: "identity.alias", oldRights: {}, place: "device",
+  name: { zh: "旧版作者名", en: "Earlier bylines" }, key: { login: text(40) },
+  fields: { label: text(80), aliases: list(text(80), 100), device: maybe(text(64)) },
+});
+export const oldNameWriter = oldWriter(earlierNames, "identity.alias");
 export const rosterNote = setting({
   id: "identity.roster-note", feature: "identity.expected-members", for: "team", level: "advanced", agent: "may", when: team,
   type: text(200), normal: "",
@@ -605,7 +612,7 @@ export const identityModule = contract({
   fixed: true,
   name: { zh: "身份", en: "Identity" },
   what: { zh: "谁在这里做事：我、我的设备和我的 Agent。", en: "Who acts here: I, my devices and my agents." },
-  collections: [devices, folderMoves, memberFolders, groups, known, people],
+  collections: [devices, earlierNames, folderMoves, memberFolders, groups, known, people],
   settings: [memberFolder, rosterNote, weeklyFolder],
   points: [cardLines, members, identityReads],
   signals: [identityChanged],
@@ -617,6 +624,7 @@ export const identityModule = contract({
     deleteMember,
     getIdentity,
     getCard,
+    importNames: oldNameWriter.team,
     invite,
     join,
     keepFolders,
@@ -644,6 +652,7 @@ export const identityModule = contract({
     cardDialog,
     identityLink,
     give(members, { id: "identity.members", feature: "identity.members", data: {}, when: team }),
+    give(oldKinds, { id: "identity.old", feature: "identity.alias", data: { feature: "identity.alias" }, when: team }),
     command(openIdentity, { replaces: ["team/orbit-identity/command/open-identity", "team/orbit-identity/command/publish-member-card"] }),
     command(openMembers, { id: "identity.open-groups", input: { groups: true }, name: { zh: "查看小组", en: "Show groups" }, when: team }),
     command(openMembers, { when: team }),

@@ -381,14 +381,14 @@ test("only access guards, and each shared collection is accounted for by its own
   }
   assert.deepEqual(unguarded.sort(), [
     "access.crossings", "activity.here", "activity.notes", "agent.answers", "agent.parts", "agent.programs", "agent.requests",
-    "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns", "anchor.passages",
+    "alphaino.nexts", "alphaino.readings", "anchor.passages",
     "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views", "cite.references",
     "component.device", "config.appearance-state", "config.device-settings",
     "config.start", "decision.drafts", "delivery.choices", "delivery.evidence", "delivery.letters",
     "delivery.set-aside", "detail.blanks", "docmodel.intents", "document.files", "document.snapshot",
     "editor.drafts", "export.memory", "forge.attempts", "forge.connection", "forge.news", "forge.publications",
     "forge.pulls", "forge.requests", "git.receipts", "graph.places", "guard.held-config",
-    "guard.private-moves", "guard.signer-pin", "history.looks", "identity.folder-moves",
+    "guard.private-moves", "guard.signer-pin", "history.looks", "identity.earlier-names", "identity.folder-moves",
     "identity.groups", "identity.known", "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots",
     "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template", "lifecycle.copied",
     "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes", "lint.aside", "logs.incidents", "logs.runs",
@@ -397,7 +397,7 @@ test("only access guards, and each shared collection is accounted for by its own
     "model.servers", "notify.here", "notify.told", "ops.questions", "project.projects", "review.reviews",
     "review.texts", "search.recent", "search.saved", "store.pending-erases", "sync.conflict-receipts",
     "sync.decisions", "sync.editing", "sync.stops", "template.runs", "tool.approvals", "tool.plans",
-    "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "ui.looks",
+    "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "transfer.things", "ui.looks",
   ]);
 });
 

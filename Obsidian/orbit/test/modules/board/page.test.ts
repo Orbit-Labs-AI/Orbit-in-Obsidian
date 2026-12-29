@@ -338,6 +338,84 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.is(child, "status", was.status)
   }))
 
+  test("swimlanes hold every shown task once in the band of its own value, also a subtask in the column of its parent; a card goes to another cell in one act", { timeout: 40_000, tags: ["board.swimlanes"] }, () => stand({ data: "order", lang: "en", size: [1600, 900], view: { layout: "columns", swimlane: "priority" } }, async page => {
+    const { screen } = page
+    for (const [id, priority] of [["proof", "high"], ["send", "high"], ["cover", "low"]] as const) await screen.run((id: string, priority: string) => board.change(id, { priority }), id, priority)
+    await page.until("three bands", () => document.querySelectorAll(".orbit-columns section[data-band]").length === 3)
+    const bands = () => screen.run(() => Object.fromEntries([...document.querySelectorAll<HTMLElement>(".orbit-columns section[data-band]")].map(one => [one.dataset["band"], {
+      count: Number(one.querySelector(".orbit-columns-count")!.textContent),
+      cards: [...one.querySelectorAll<HTMLElement>("[role=row][data-id]")].map(card => [...board.keys].find(([, key]) => key === card.dataset["id"])![0]).sort(),
+    }])))
+    deepStrictEqual(await bands(), {
+      high: { count: 2, cards: ["proof", "send"] },
+      low: { count: 1, cards: ["cover"] },
+      none: { count: 4, cards: ["ad", "index", "print", "wrap"] },
+    })
+    await screen.drag(await screen.at(`${lineOf(page.key("print"))} .orbit-columns-name`), await screen.at('[data-lane="in-progress"][data-band="high"]'))
+    await page.is("print", "status", "in-progress")
+    await page.is("print", "priority", "high")
+    await page.press("Undo", ".orbit-foot-line")
+    await page.is("print", "status", "todo")
+    await page.is("print", "priority", "none")
+    await screen.size(400, 900)
+    await page.until("one column with its bands", () => document.querySelector(".orbit-columns section[data-band][data-lane]"))
+    await page.press("Todo", ".orbit-columns")
+    await page.until("the column Todo", () => document.querySelector('.orbit-columns section[data-band][data-lane="todo"]'))
+    deepStrictEqual(await bands(), {
+      high: { count: 1, cards: ["proof"] },
+      low: { count: 1, cards: ["cover"] },
+      none: { count: 2, cards: ["print", "wrap"] },
+    })
+  }))
+  test("several chosen from the menu of a row change in one act: hidden ones stay out, a refused one is named in one language and stays chosen, one Undo takes the rest back", { timeout: 40_000, tags: ["board.many", "board.menu"] }, () => stand({ data: "order", lang: "en", view: { layout: "list", group: null, done: "all" } }, async page => {
+    const { screen } = page, row = (id: string) => `.orbit-list-line${lineOf(page.key(id))}`
+    const foot = (words: string) => page.until(words, (words: string) => document.querySelector(".orbit-foot-line")?.textContent?.includes(words), words)
+    const marked = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[aria-selected=true]")].map(one => [...board.keys].find(([, key]) => key === one.dataset["id"])![0]).sort())
+    await page.acts(row("proof"))
+    await page.press("Choose several", ".orbit-layer")
+    await foot("1 chosen")
+    for (const id of ["print", "index"]) await screen.click(await screen.at(`${row(id)} [data-pick]`))
+    await foot("3 chosen")
+    deepStrictEqual(await marked(), ["index", "print", "proof"])
+
+    await page.press("Status", ".orbit-foot-line")
+    await page.press("In progress", ".orbit-layer")
+    await page.until("the question", () => document.querySelector("[role=dialog]")?.textContent?.includes("Check the index"))
+    strictEqual(await screen.run(() => /\p{Script=Han}/u.test(document.querySelector<HTMLElement>("[role=dialog]")!.innerText)), false)
+    deepStrictEqual([(await page.get("proof")).status, (await page.get("print")).status], ["todo", "todo"])
+    await page.press("Change 2 allowed", "[role=dialog]")
+    await page.is("proof", "status", "in-progress")
+    await page.is("print", "status", "in-progress")
+    strictEqual((await page.get("index")).status, "done")
+    deepStrictEqual(await marked(), ["index"])
+    await foot("2 changed, 1 not: “Check the index”")
+    await page.press("Undo", ".orbit-foot-line")
+    await page.is("proof", "status", "todo")
+    await page.is("print", "status", "todo")
+    deepStrictEqual(await marked(), ["index"])
+    await page.until("the bar or a message that closes", () => { const line = document.querySelector<HTMLElement>(".orbit-foot-line"), close = [...line?.querySelectorAll<HTMLElement>("button") ?? []].find(one => one.innerText.trim() === "Close" || one.getAttribute("aria-label") === "Close"); close?.click(); return line?.textContent?.includes("1 chosen") })
+    const picker = async () => {
+      await page.press("Project", ".orbit-foot-line")
+      await page.until("the search of the picker", () => document.activeElement?.matches(".orbit-layer input"))
+      return screen.run(() => (document.activeElement as HTMLInputElement).value)
+    }
+    strictEqual(await picker(), "")
+    await screen.type("zz")
+    await screen.click({ x: 640, y: 700 })
+    await page.until("the picker is closed", () => !document.querySelector(".orbit-layer input"))
+    strictEqual(await picker(), "")
+    await screen.key("Escape")
+    await page.until("the picker is closed again", () => !document.querySelector(".orbit-layer input"))
+
+    await screen.click(await screen.at(`${row("print")} [data-pick]`))
+    await page.search()
+    await screen.type("Print")
+    await foot("(1 more hidden by filter)")
+    await page.press("Priority", ".orbit-foot-line")
+    await page.press("High", ".orbit-layer")
+    await page.is("print", "priority", "high")
+    strictEqual((await page.get("index")).priority, "none")
+  }))
   test("Done and Archive take the subtasks along at once and say how many; one that somebody changes in the same moment stops it, and nothing is written", { timeout: 40_000 }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list", fields: ["status", "due"] } }, async page => {
     const [parent, child] = await page.screen.run(() => { const keys = [...board.keys], open = (id: string) => !["done", "canceled"].includes(board.get(id).status); for (const [id, key] of keys) if (open(id) && document.querySelector(`[data-id="${key}"]`)) { const below = keys.filter(([one]) => board.get(one).parent === key); const child = below.find(([one]) => open(one)); if (child) return [id, child[0]] as const } throw new Error("no such family") })
     const line = lineOf(page.key(parent)), menu = async (words: string) => {

@@ -7,7 +7,7 @@ import { readJournalTask, rosterOf, type OldPage, type OldTask } from "./index.t
 import { logSteps, type Gone } from "./events.ts";
 import { settleSteps } from "./settle.ts";
 import { readField } from "./fields.ts";
-import { oldDocuments, policyFile } from "../../../shared/old-documents.ts";
+import { readPolicyDocuments, policyFile } from "../../../shared/old-documents.ts";
 import { loginOf } from "./people.ts";
 import { noteSteps, personalNote } from "./note.ts";
 import { prepareRecords, sourceOf, taskKey } from "./record.ts";
@@ -44,7 +44,7 @@ function *journalTasks(files: OldFile[], remarks: Remark[]): Generator<void, Old
 }
 
 function *documents(files: OldFile[], source: OldSource, remarks: Remark[]) {
-  const { byNote, entries } = yield* oldDocuments(files, source, remarks, unread, sha256);
+  const { byNote, entries } = yield* readPolicyDocuments(files, source, remarks, unread, sha256);
   return (task: OldTask): OldTask => {
     if (task.kind !== "document" || task.edition !== "team") return task;
     const lines = byNote.get(source.file(task.place.path, task.updatedAt) ?? task.place.path);

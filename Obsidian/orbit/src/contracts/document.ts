@@ -1,3 +1,4 @@
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   isOrbitRoot,
   checked,
@@ -92,6 +93,7 @@ export const registeredFiles = collection({
   id: "document.files",
   feature: "document.move-tracking",
   name: { en: "Registered files", zh: "已登记的文件" },
+  oldRights: {},
   key: { file: fileKey },
   shownAs: "path",
   fields: {
@@ -387,6 +389,8 @@ export const newNoteDialog = dialog({
   id: "document.new", feature: "document.create-attributed", name: { zh: "新建笔记", en: "New note" }, icon: "file-plus-2", size: "small",
   main: createNote, input: shape({ path: maybe(where) }),
 });
+export const oldFileWriter = oldWriter(registeredFiles, "document.move-tracking");
+
 export const documentModule = contract({
   id: "document",
   fixed: true,
@@ -399,7 +403,7 @@ export const documentModule = contract({
   reads: [settings, deviceSettings],
   collections: [registeredFiles, fileSnapshot],
   settings: [excludedFolders, watchedFolders],
-  operations: { checkNote, checkName, createNote, ensureFile, getFile, saveSnapshot, updateRegister },
+  operations: { checkNote, checkName, createNote, ensureFile, getFile, importFiles: oldFileWriter.team, importSoloFiles: oldFileWriter.solo, saveSnapshot, updateRegister },
   signals: [registerChanged],
   points: [fileRegister, noteScope, noteBirth],
   gives: [
@@ -409,6 +413,7 @@ export const documentModule = contract({
     newNoteDialog,
     way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),
     give(managedNotes, { id: "document.notes", feature: "document.agent-create-update", data: {} }),
+    give(oldKinds, { id: "document.old", feature: "document.move-tracking", data: { feature: "document.move-tracking" }, order: -100 }),
     give(privacy, { id: "document.privacy", feature: "document.move-tracking", data: {} }),
     give(fileRegister, {
       id: "document.register",

@@ -3,7 +3,7 @@ import type { OldFile, OldKind, OldSource, Reading } from "../../contracts/old-r
 import { sha256, type Values } from "../../kernel/index.ts";
 import { folderKey } from "../../shared/home.ts";
 import { login } from "../../shared/old-discussion.ts";
-import { oldDocuments, policyFile, type DocumentLine } from "../../shared/old-documents.ts";
+import { readPolicyDocuments, policyFile, type DocumentLine } from "../../shared/old-documents.ts";
 import { inTurns, plain, type Remark } from "../../shared/old.ts";
 import { placeKey } from "./key.ts";
 
@@ -102,7 +102,7 @@ export const oldPlaces: OldKind<typeof places> = {
       if (!folderRules) yield { unread: true, remark: { path: rules, is: "damaged", says: damaged } };
     }
     if (folderRules) yield* folderRules.items;
-    const { entries, byNote } = await inTurns(oldDocuments(logs, source, remarks, damaged, sha256), source.pause);
+    const { entries, byNote } = await inTurns(readPolicyDocuments(logs, source, remarks, damaged, sha256), source.pause);
     for (const { words: _words, ...remark } of remarks) yield { unread: true, remark };
     for (const [key, lines] of byNote) {
       await source.pause();
