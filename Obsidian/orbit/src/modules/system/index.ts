@@ -1,6 +1,7 @@
 import { clipboard } from "../../contracts/services.ts";
 import { diagnostic, diagnosticFields, flush, logDialog, problems, recordHealth, systemModule } from "../../contracts/system.ts";
 import { implement, leaving } from "../../kernel/index.ts";
+import { buildHandlers } from "./build/index.ts";
 import { careHandlers } from "./care/index.ts";
 import { DeviceLog } from "./log.ts";
 
@@ -16,9 +17,10 @@ export default implement(systemModule, (context, caller) => {
   if (context.has(recordHealth)) context.defer(context.use(recordHealth).watch(count =>
     context.emit(diagnostic, { step: "store.aside", count, level: count ? "warning" : "resolved" })));
 
+  const build = buildHandlers(context, caller);
   return {
     operations: {
-      ...care.operations,
+      ...build.operations, ...care.operations,
       recent: filter => log.recent(filter),
       stats: (_, eye) => log.stats(eye),
       flush: tx => log.save(tx),
@@ -27,7 +29,7 @@ export default implement(systemModule, (context, caller) => {
       } },
     },
     gives: {
-      ...care.gives,
+      ...build.gives, ...care.gives,
       "system.status": (stay, show) => {
         const stop = log.watch(() => show({ words: log.aside ? stay.say({ zh: "Orbit 有记录暂时读不了", en: "Orbit: unreadable records" }) : "", tone: "quiet" }));
         stay.signal.addEventListener("abort", stop, { once: true });

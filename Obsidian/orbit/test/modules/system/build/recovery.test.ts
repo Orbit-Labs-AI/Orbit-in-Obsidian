@@ -1,7 +1,7 @@
 import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { BuildMemory, type BuildStorage } from "../../../../src/platform/services/system-build.ts";
+import { BuildMemory, markAttempt, type BuildStorage } from "../../../../src/platform/services/system-build.ts";
 import type { Release, BuildFile } from "../../../../src/contracts/system-build.ts";
 import { MemoryDisk, World } from "../../../kit/world/world.ts";
 
@@ -15,6 +15,28 @@ function build(version: string) {
 }
 const good = build("0.1.0-dev.24"), bad = build("0.1.0-dev.25");
 const files = Object.keys(good.contents) as BuildFile[];
+
+test("two consecutive failures are counted by version; host sleep and stale callbacks cannot fake an attachment", {
+  tags: ["system.build-rollback"],
+}, () => {
+  const device = new Map<string, unknown>();
+  const app = {
+    loadLocalStorage(key: string) { return device.get(key); },
+    saveLocalStorage(key: string, value: unknown) { device.set(key, value); },
+  };
+  const first = markAttempt(app, "0.1.0-dev.25");
+  equal(first.failures, 0);
+  const sleeping = markAttempt(app, "0.1.0-dev.25");
+  sleeping.settle(true);
+  const second = markAttempt(app, "0.1.0-dev.25");
+  equal(second.failures, 1);
+  first.settle(false);
+  const third = markAttempt(app, "0.1.0-dev.25");
+  equal(third.failures, 2);
+  third.settle(false);
+  equal(markAttempt(app, "0.1.0-dev.25").failures, 0);
+  equal(markAttempt(app, "0.1.0-dev.26").failures, 0);
+});
 
 async function setup() {
   const world = new World(), disk = new MemoryDisk(world);

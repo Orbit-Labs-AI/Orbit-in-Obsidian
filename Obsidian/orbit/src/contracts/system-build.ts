@@ -1,4 +1,4 @@
-import { dialog, operation, service, settingsPart, shape, type Stop } from "../kernel/index.ts";
+import { dialog, maybe, one, operation, service, settingsPart, shape, text, type Of, type Stop } from "../kernel/index.ts";
 import { clipboard, net } from "./services.ts";
 
 export const buildFiles = ["styles.css", "manifest.json", "main.js"] as const;
@@ -17,6 +17,7 @@ export function newer(version: string, than: string): boolean {
 
 export interface BuildHost {
   readonly version: string;
+  rollback(): "restored" | "failed" | undefined;
   installed(): Promise<string>;
   accepts(minimum: string): boolean;
   verify(release: Release, signal: AbortSignal): Promise<void>;
@@ -35,12 +36,28 @@ export const builds = service<BuildHost>("system.builds", {
 export const buildPart = settingsPart({ id: "system.build", feature: news, name: { zh: "版本与更新", en: "Version and updates" }, icon: "package" });
 export const buildDialog = dialog({ id: "system.version", name: buildPart.name, icon: buildPart.icon, feature: news, size: "small" });
 
+export const buildStatus = shape({
+  phase: one({
+    unchecked: { zh: "尚未核实，联网后可检查。", en: "Not checked yet. Connect to check for updates." },
+    checking: { zh: "正在核对官方发布信息…", en: "Checking the official release…" },
+    current: { zh: "本机文件与官方版本一致。", en: "The installed files match the official release." },
+    available: { zh: "有新版本可用。", en: "A newer release is available." },
+    ready: { zh: "已核实本机的新版本，可在空闲时重启。", en: "The new files are verified. Restart when idle." },
+    waiting: { zh: "关闭弹窗和编辑器后会自动重启。", en: "Waiting for dialogs and edits to finish before restarting." },
+    restarting: { zh: "正在重启 Obsidian…", en: "Restarting Obsidian…" },
+    incompatible: { zh: "请先更新 Obsidian。", en: "Update Obsidian first." },
+    failed: { zh: "未能安全更新，仍使用当前版本。", en: "The update could not be applied safely. This version is still running." },
+  }, { zh: "更新状态", en: "Update status" }),
+  version: maybe(text(40)),
+});
+export type BuildStatus = Of<typeof buildStatus>;
+
 export const checkBuild = operation({
   id: "system.check-build", feature: delivery, does: "reach", agent: "may", uses: [builds, net],
   name: { zh: "检查更新", en: "Check for updates" },
   what: { zh: "只从 Orbit 官方发布页获取版本清单和校验值，核对本机文件。", en: "Check local files against metadata and checksums from official Orbit releases only." },
   says: (_, language) => language === "zh" ? "核对 Orbit 官方版本" : "Verify the official Orbit release",
-  input: shape({}), example: { input: {} },
+  input: shape({}), output: buildStatus, example: { input: {} },
 });
 export const restartBuild = operation({
   id: "system.restart", feature: reload, does: "reach", agent: "may", uses: [builds],

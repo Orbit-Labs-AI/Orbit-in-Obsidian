@@ -1,4 +1,5 @@
-import { getLanguage, Notice, Plugin } from "obsidian";
+import { getLanguage, Notice, Platform, Plugin, requireApiVersion } from "obsidian";
+import { beginBuild } from "./platform/services/system-build.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import { checkDiagrams, diagramFitWidth, diagramFullSizeButton, diagramHost, diagramOrbitTheme } from "./contracts/diagram.ts";
@@ -44,6 +45,10 @@ export default class OrbitPlugin extends Plugin {
     };
     const missing = lacks();
     if (missing) return tell(missing);
+    const updateProblem = { zh: "无法核实程序文件。如果 Orbit 启动不了，请用官方安装程序恢复。", en: "Could not verify the plugin files. If Orbit cannot start, use the official installer." };
+    let boot: ReturnType<typeof beginBuild> | undefined;
+    try { boot = beginBuild(this.app, this.manifest.version, requireApiVersion, !Platform.isMobile, this.#opening.signal); }
+    catch { tell(updateProblem); }
     this.registerEvent(this.app.workspace.on("quit", tasks => tasks.add(() => this.close())));
     const loaded = Promise.all([
       import("./platform/host/start.ts"),
@@ -60,6 +65,23 @@ export default class OrbitPlugin extends Plugin {
       if (this.#closing) return;
       this.registerEditorExtension(noteLayer);
       const shell = this.shell = this.addChild(new Shell(this, modules, language));
+      if (boot) {
+        const build = boot;
+        const recovery = await build.recovery().catch(() => { tell(updateProblem); return "unavailable"; });
+        if (recovery === "unavailable") return;
+        if (recovery !== "start") {
+          const resume = async () => {
+            if (!await build.restart()) tell({ zh: "上个版本已恢复。保存工作后重启 Obsidian 即可使用。", en: "Previous build restored. Save your work and restart Obsidian to use it." });
+          };
+          if (recovery === "restored") await resume();
+          else (await import("./ui/index.ts")).toast(shell.here, {
+            key: "system.rollback", lasting: true,
+            text: ["新版 Orbit 已有两次未能启动。要恢复上次可用的版本吗？", "Orbit failed to start twice. Restore the last working version?"],
+            action: { label: ["恢复", "Restore"], onPress: async () => { await build.restore(); await resume(); } },
+          });
+          return;
+        }
+      }
       const services = await createHostServices({
         app: this.app,
         signal: this.#opening.signal,
@@ -98,7 +120,7 @@ export default class OrbitPlugin extends Plugin {
         clipboard: services.clipboard,
       });
       diagrams.start();
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout)], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [...boot ? [boot.entry] : [], pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout)], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = () => {
       const previous = this.#window;
@@ -143,6 +165,9 @@ export default class OrbitPlugin extends Plugin {
         tell(failed);
         await this.close();
       });
+      void opening.then(() => {
+        if (!this.#closing && this.ready === opening && this.running?.orbit) return boot?.attached(true);
+      }).catch(() => tell(updateProblem));
     };
     restart();
   }
