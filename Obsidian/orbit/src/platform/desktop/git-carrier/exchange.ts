@@ -169,7 +169,7 @@ export class Exchange {
         const touched = [...this.#touched], policy = folder.policy;
         this.#touched.clear();
         try {
-          for (const path of await folder.look(all || this.#refresh || copy.previousHead ? "all" : new Set([...touched, ...this.#open]), signal, path => this.#open.add(path), this.#there)) {
+          for (const path of await folder.look(all || this.#refresh || copy.previousHead ? "all" : new Set([...touched, ...this.#open]), signal, path => this.#open.add(path), this.#there, new Set(touched))) {
             this.#open.add(path);
             if (this.held.get(path) !== "uncertain") this.held.delete(path);
           }
@@ -331,8 +331,14 @@ export class Exchange {
     return [...this.#open].filter(path => !this.#touched.has(path) && !this.held.has(path) && this.#way(path) === way).sort();
   }
 
+  #underBlocked(path: string): boolean {
+    const blocked = this.#is.folder.blocked;
+    for (let at = path.indexOf("/"); at >= 0; at = path.indexOf("/", at + 1)) if (blocked.has(path.slice(0, at))) return true;
+    return false;
+  }
+
   #settle() {
-    for (const path of this.#open) if (!this.#occupied.has(path) && !this.#touched.has(path) && !this.#is.folder.blocked.has(path) && !this.#pendingLog(path) && this.#way(path) === "settled") {
+    for (const path of this.#open) if (!this.#occupied.has(path) && !this.#touched.has(path) && !this.#is.folder.blocked.has(path) && !this.#underBlocked(path) && !this.#pendingLog(path) && this.#way(path) === "settled") {
       if (this.#is.folder.doubtful(path) || this.held.get(path) === "uncertain") {
         const pick = this.#picks.get(path);
         if (!pick?.applied && pick?.version !== this.#version(path)) { this.held.set(path, "uncertain"); continue; }
