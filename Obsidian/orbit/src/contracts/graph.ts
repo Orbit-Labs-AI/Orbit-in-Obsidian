@@ -33,11 +33,11 @@ export const tieSteps = {
   contains: { zh: "“{a}”包含“{b}”", en: "“{a}” contains “{b}”" }, related: { zh: "“{a}”与“{b}”相关", en: "“{a}” is related to “{b}”" },
 } as const satisfies Record<string, Name>;
 
-/** What contradicts itself, said at {task}; {other} is the other one, {n} a number of days. */
+/** What contradicts itself, said at the task; {other} is the other one, {days} a number with its noun, such as "3 days". */
 export const faults = {
   loop: { zh: "互相等待，谁都无法开始：{path}", en: "They wait for each other, so none can begin: {path}" },
-  late: { zh: "截止日期比它等待的“{other}”早 {n} 天", en: "Due {n} days before “{other}”, for which it waits" },
-  "parent-early": { zh: "截止日期比自己的子任务“{other}”早 {n} 天", en: "Due {n} days before its own subtask “{other}”" },
+  late: { zh: "截止日期比它等待的“{other}”早 {days}", en: "Due {days} before “{other}”, for which it waits" },
+  "parent-early": { zh: "截止日期比自己的子任务“{other}”早 {days}", en: "Due {days} before its own subtask “{other}”" },
   missing: { zh: "等待的内容还没到这台设备", en: "Waits for something that isn't here yet" },
   deleted: { zh: "前置“{other}”已删除，不再等它", en: "Its prerequisite “{other}” was deleted and no longer counts" },
   canceled: { zh: "前置“{other}”已取消，不再等它", en: "Its prerequisite “{other}” was canceled and no longer counts" },
@@ -160,23 +160,23 @@ export const cardMoved = event({
   replaces: ["team/orbit-identity/event/orbit-board-layout:changed", "personal/orbit-personal/event/orbit-board-layout:changed"],
 });
 
-const chosen = list(task, graphLimits.canvas, { zh: "哪些任务，最多 200 项", en: "Which tasks, 200 at most" });
+const chosen = list(item, graphLimits.canvas, { zh: "看板上的哪些条目，最多 200 项", en: "Which of what the board shows, 200 at most" });
 export const createCanvas = operation({
   id: "graph.create-canvas", feature: "graph.canvas-export", does: "reach", agent: "may", uses: [files],
   name: { zh: "导出为白板", en: "Export to a canvas" },
-  what: { zh: "把选中的任务连同笔记和前置关系写成一个新的 Obsidian 白板。从不覆盖已有文件，之后的修改也不会回到任务里。", en: "Writes the chosen tasks with their notes and prerequisites into a new Obsidian canvas. It never overwrites a file, and what is changed there doesn't come back into the tasks." },
-  input: shape({ tasks: chosen, name: text(graphLimits.name, { zh: "白板的名称", en: "Name of the canvas" }), folder: maybe(text(400, { zh: "放在哪个文件夹；不写就用新笔记的位置", en: "In which folder; without it where new notes go" })) }),
-  output: shape({ path: text(1_000), left: list(task, graphLimits.canvas, { zh: "仅自己可见，没有写进去的", en: "Those that only you can see, which were left out" }) }),
+  what: { zh: "把选中的任务和其他条目连同笔记和前置关系写成一个新的 Obsidian 白板。从不覆盖已有文件，之后的修改也不会回到任务里。", en: "Writes the chosen tasks and other items with their notes and prerequisites into a new Obsidian canvas. It never overwrites a file, and what is changed there doesn't come back into the tasks." },
+  input: shape({ items: chosen, name: text(graphLimits.name, { zh: "白板的名称", en: "Name of the canvas" }), folder: maybe(text(400, { zh: "放在哪个文件夹；不写就用新笔记的位置", en: "In which folder; without it where new notes go" })) }),
+  output: shape({ path: text(1_000), left: list(item, graphLimits.canvas, { zh: "仅自己可见，没有写进去的", en: "Those that only you can see, which were left out" }) }),
   refuses: {
-    nothing: { zh: "请至少选一项任务", en: "Choose at least one task" }, unnamed: { zh: "请写名称", en: "It needs a name" },
-    private: { zh: "这些任务仅自己可见，不能写进共享的文件", en: "Only you can see these tasks, so they can't go into a file that others read" }, "not-written": { zh: "没有写成，请再试一次", en: "It could not be written; try again" },
+    nothing: { zh: "请至少选一项", en: "Choose at least one" }, unnamed: { zh: "请写名称", en: "It needs a name" },
+    private: { zh: "这些内容仅自己可见，不能写进别人能读到的文件", en: "Only you can see these, so they can't go into a file that others read" }, "not-written": { zh: "没有写成，请再试一次", en: "It could not be written; try again" },
   },
-  says: ({ name, tasks: which }, language) => language === "zh" ? `把 ${which.length} 项任务导出为白板“${name}”` : `Export ${which.length} ${which.length === 1 ? "task" : "tasks"} to the canvas ${name}`,
+  says: ({ name, items: which }, language) => language === "zh" ? `把 ${which.length} 项导出为白板“${name}”` : `Export ${which.length} ${which.length === 1 ? "item" : "items"} to the canvas ${name}`,
   replaces: ["team/orbit-identity/operation/workspace.canvas", "personal/orbit-personal/operation/workspace.canvas"],
 });
 export const canvasDialog = dialog({
   id: "graph.canvas", feature: "graph.canvas-export", name: createCanvas.name, icon: "layout-dashboard", size: "medium", main: createCanvas,
-  input: shape({ tasks: list(task, limits.places, { zh: "看板上显示的任务", en: "The tasks that the board shows" }) }),
+  input: shape({ items: list(item, limits.places, { zh: "看板上显示的条目", en: "What the board shows" }) }),
 });
 
 /** What each part of the module gives; it goes into `graphModule` together with the code that does it. */
@@ -189,7 +189,7 @@ export const planeLayout = give(boardLayouts, {
   id: "graph.plane", feature: "graph.whiteboard", order: 20,
   data: { layout: "whiteboard", name: { zh: "自由摆放", en: "Free arrangement" }, of: ["task"], begins: { layout: "whiteboard", order: [{ field: "due" }, { field: "rank" }], fields: ["assignees", "status", "due"], done: 0 }, takes: ["closed", "fields"], level: "advanced" },
 });
-/** On the board under Display, Advanced: it opens the dialog with the tasks that are shown. */
+/** On the board under Display, Advanced: it opens the dialog with what is shown. */
 export const canvasWay = way("menu", createCanvas, { id: "graph.export", at: "board", group: "copy", icon: "layout-dashboard" });
 
 export const graphModule = contract({

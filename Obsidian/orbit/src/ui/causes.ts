@@ -36,6 +36,8 @@ export interface DependencyGraphProps<T> extends Pictured<T> {
   /** Stands in place of the map where a step has no room for a name. */
   readonly narrow: () => Child;
   readonly onCollapse: (parent: string, collapsed: boolean) => void;
+  /** More is said (1) or less (-1): two fingers apart or together, or the wheel with the command key. The text keeps its size. */
+  readonly onDepth: (way: 1 | -1) => void;
   /** Shows what has ended, for a project or below a parent. */
   readonly onClosed: (within: string | null) => unknown;
 }

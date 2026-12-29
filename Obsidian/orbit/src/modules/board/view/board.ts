@@ -80,12 +80,12 @@ export class Board {
   #cameFromToday = false
   #last: { readonly key: string; readonly back: Back } | null = null
 
-  /** What other modules offer for the tasks that are shown, such as an export. */
+  /** What other modules offer for what is shown, such as an export: their operations get it as `items`. */
   readonly offered: () => readonly MenuLine[]
 
   constructor(surface: Surface<Screen, Stay>, device: string, lines: (about: Json) => readonly MenuLine[] = () => []) {
     this.surface = surface
-    this.offered = () => lines({ tasks: this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.id] : []) ?? [] })
+    this.offered = () => lines({ items: this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.id] : []) ?? [] })
     this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay

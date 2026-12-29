@@ -25,7 +25,7 @@ async function desk(modules: readonly Module[]) {
   const world = new World(5), orbit = await new Device(world, modules, "ada").open(), { me } = orbit, end = new AbortController(), stops: (() => void)[] = []
   await world.finish(orbit.part("board").start())
   const make = async (title: string) => (await world.finish(me.call(createTask, { title }))).out.tasks[0] as TaskKey
-  const open = async (input?: object) => { const board = boardOn(orbit, me, end.signal, stops, input); await world.run(); return board }
+  const open = async (input?: object, lines?: Parameters<typeof boardOn>[6]) => { const board = boardOn(orbit, me, end.signal, stops, input, undefined, lines); await world.run(); return board }
   return { world, orbit, me, make, open, close: () => { for (const stop of stops) stop(); end.abort() } }
 }
 
@@ -64,5 +64,13 @@ test("the seat hands over the rows that the view shows and the reading of all ta
   await world.finish(board.undo(event))
   await world.run()
   deepStrictEqual([me.get(tasks, ink)!.prerequisites, me.get(tasks, paper)!.prerequisites], [[], []])
+  close()
+})
+
+test("what other modules offer on the board is given exactly what is shown", { tags: ["board.layouts"] }, async () => {
+  const { make, open, close } = await desk(others), ink = await make("Order ink"), asked: unknown[] = []
+  await make("Order paper")
+  const board = await open({ view: { layout: "list", search: "ink" } }, about => { asked.push(about); return [] })
+  deepStrictEqual([board.offered(), asked], [[], [{ items: [ink] }]])
   close()
 })
