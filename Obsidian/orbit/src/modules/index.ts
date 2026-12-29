@@ -27,6 +27,7 @@ import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
+import { storeModule } from "../contracts/store.ts";
 import { systemModule } from "../contracts/system.ts";
 import { taskModule, tasks } from "../contracts/task.ts";
 import { transferModule } from "../contracts/transfer.ts";
@@ -69,6 +70,7 @@ export const modules: readonly Module[] = [
   { of: modelModule, load: () => import("./model/index.ts") },
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: reviewModule, load: () => import("./review/index.ts") },
+  { of: storeModule, load: () => import("./store/index.ts") },
   { of: systemModule, load: () => import("./system/index.ts") },
   { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
   { of: transferModule, load: () => import("./transfer/index.ts") },
@@ -77,3 +79,4 @@ export const modules: readonly Module[] = [
 
 export type { ExportModule } from "./export/module.ts";
 export const loadTransfer = () => import("./transfer/dialog.ts");
+export { inspectOrbitStore } from "./store/status.ts";

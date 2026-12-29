@@ -753,10 +753,11 @@ export const PAGES: readonly Page[] = [
     "what": [
       {
         "of": [
-          "system."
+          "system.",
+          "store."
         ],
-        "zh": "记录状态与本机诊断",
-        "en": "record status and device diagnostics"
+        "zh": "记录、存储与本机诊断",
+        "en": "records, storage and device diagnostics"
       },
       ...(typeof ORBIT_USAGE === "undefined" || ORBIT_USAGE ? [{
         "of": ["telemetry."],
@@ -766,7 +767,8 @@ export const PAGES: readonly Page[] = [
     ],
     "parts": [
       "system.state",
-      "system.build"
+      "system.build",
+      "store.state"
     ],
     "tells": "system.state",
     "groups": [

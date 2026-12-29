@@ -2,7 +2,9 @@ import { Platform, type App, type Events, type FileSystemAdapter } from "obsidia
 import { recordHealth } from "../../contracts/system.ts";
 import { deviceCare } from "../services/system-care.ts";
 import { personChangeUnavailable } from "../../contracts/identity.ts";
-import { anonymous, offer as provide, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { anonymous, offer as offerService, Orbit, profile, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
+import { createPrivateFiles, isDefaultPrivateFiles } from "../services/private-files.ts";
 import { clock } from "./clock.ts";
 import { device, hash, person, random } from "./device.ts";
 import { phone, type Disk } from "./disk.ts";
@@ -236,8 +238,13 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       : Platform.isMacOS ? "Mac" : Platform.isWin ? "Windows" : "Linux";
     const called = typeof userName === "string" ? userName.trim().slice(0, 80).toWellFormed() : "";
     const services = memory.writable() ? deviceServices(identity, { name, form, called }) : [];
+    const configured = setup.services ?? [];
+    const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
+    const supplied = hasCustomPrivateFiles
+      ? configured
+      : [...configured.filter(([service]) => service !== privateFiles), offerService<PrivateFiles>(privateFiles, createPrivateFiles(() => orbit?.store))];
     let aside = 0, update = false, changedAside: ((count: number, newer: boolean) => void) | undefined;
-    const health = provide(recordHealth, { version: options.version, watch(show) {
+    const health = offerService(recordHealth, { version: options.version, watch(show) {
       changedAside = show;
       show(aside, update);
       return () => { changedAside = undefined; };
@@ -245,7 +252,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     orbit = await Orbit.open(kernel(host), modules, {
       ...setup, workspace: space, person: host.person.id, language: options.language,
       environment: { ...setup.environment, device: host.form },
-      services: [...setup.services ?? [], ...services, health, deviceCare(() => orbit)],
+      services: [...supplied, ...services, health, deviceCare(() => orbit)],
       onAside(count, newer) {
         aside = count;
         update = newer;

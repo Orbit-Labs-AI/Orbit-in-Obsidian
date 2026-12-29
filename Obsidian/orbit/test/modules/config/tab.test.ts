@@ -287,7 +287,7 @@ test("Section 10 cost budgets: building definitions does 0 reads, 0 part loads, 
   assert.equal(standin.stats.activeSettingListeners, 0);
 });
 
-test("changed settings survive a simulated restart through persistent storage", async () => {
+test("changed settings survive a simulated restart through persistent storage", { tags: ["config.unified-settings"] }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-config-persist-"));
   const file = path.join(dir, "settings.json");
   try {
