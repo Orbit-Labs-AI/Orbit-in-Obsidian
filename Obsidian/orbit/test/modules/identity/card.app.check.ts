@@ -13,9 +13,9 @@ const says = async (words: string) => {
   await hand.until(`"${words}" stands there`, (words: string) => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].some(one => one.getClientRects().length && one.innerText.includes(words)), words);
 };
 const discussion = async () => {
-  await hand.run(() => (window as any).app.commands.executeCommandById("orbit:comment.open-new"));
+  await hand.run(async (path: string) => { const { app } = window as any; await app.workspace.openLinkText(path, "", false); app.commands.executeCommandById("orbit:comment.open-new"); }, NOTE);
   await says("White, two coats.");
-  await hand.reach("the discussion", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.includes("White, two coats.")));
+  if (!await hand.run(() => !!document.querySelector(".orbit-thread-who-btn"))) await hand.reach("the discussion", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] .orbit-item-link')].find(one => one.innerText.includes("White, two coats.")));
   await hand.until("its names stand there", () => document.querySelector(".orbit-thread-who-btn"));
 };
 
@@ -30,7 +30,8 @@ await walk(session, hand, "the card behind a name", async () => { await pastFirs
       const agent = { to: "agent", person: orbit.me.me, agent: "alphaino" };
       for (const [title, assignees] of [["Paint the lighthouse", [agent]], ["Order the paint", [agent]], ["Call the harbour", []]]) await orbit.me.call(by("task", "task.create"), { title, assignees });
       const alphaino = orbit.as({ person: orbit.me.me, agent: { id: "alphaino", model: "Astra" } }, "agent");
-      await alphaino.call(by("comment", "comment.create"), { on: { item: key }, text: "White, two coats." });
+      const { thread } = (await alphaino.call(by("comment", "comment.create"), { on: { item: key }, text: "White, two coats." })).out;
+      await orbit.me.call(by("comment", "comment.reply"), { thread, text: "On Friday, then." });
       return key;
     }, NOTE);
     assert.match(made, /^file:/);
@@ -44,6 +45,11 @@ await walk(session, hand, "the card behind a name", async () => { await pastFirs
     console.log(words);
     assert.match(words, /AlphainO.*Your agent, with the model Astra\..*2 open tasks.*Why this name/);
     assert.doesNotMatch(words, TEAM);
+    const room = await hand.run(() => {
+      const parts = [...document.querySelector(".orbit-identity-card > .orbit-root")!.children].filter(one => one.getClientRects().length).map(one => one.getBoundingClientRect());
+      return Math.min(...parts.slice(1).map(({ top }, at) => top - parts[at]!.bottom));
+    });
+    assert.ok(room >= 10, `the parts of the card stand ${room} px apart`);
     await hand.picture("card");
     await hand.press("the reason", "Why this name");
     await says("It was written on this device.");
@@ -58,13 +64,28 @@ await walk(session, hand, "the card behind a name", async () => { await pastFirs
     assert.doesNotMatch(await front(), /2 open tasks/);
     await hand.picture("board");
   }],
+  ["my own name says at once why it stands there, and leads to my identity", async () => {
+    await discussion();
+    await hand.reach("my name", () => [...document.querySelectorAll<HTMLElement>(".orbit-thread-who-btn")].find(one => one.innerText.trim().endsWith("Me")));
+    await says("It was written on this device.");
+    const words = await front();
+    assert.doesNotMatch(words, /Why this name|tasks/);
+    assert.doesNotMatch(words, TEAM);
+    await hand.picture("me");
+    await hand.press("my identity", "Identity and devices");
+    await hand.until("the page of my identity stands", () => [...document.querySelectorAll<HTMLElement>(".workspace-leaf-content")].some(one => one.getClientRects().length && one.innerText.includes("Only you and your agents use this vault")));
+    assert.doesNotMatch(await front(), /It was written/);
+  }],
   ["at 390 by touch the name is as good to press", async () => {
+    await session.host.cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: true });
     await size(390, 844, true);
     await discussion();
     await hand.reach("the name", () => document.querySelector(".orbit-thread-who-btn"));
     await says("2 open tasks");
     const wide = await hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter(one => one.scrollWidth > one.clientWidth + 1 && one.getClientRects().length).length);
     assert.equal(wide, 0, "a dialog is wider than the phone");
+    const height = await hand.run(() => document.querySelector(".orbit-thread-who-btn")!.getBoundingClientRect().height);
+    assert.ok(height >= 44, `the name is ${height} px high`);
     await hand.picture("phone");
   }],
 ]);

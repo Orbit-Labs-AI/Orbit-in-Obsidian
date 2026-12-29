@@ -4,6 +4,7 @@ import { ActionRow, AlertBar, asWritten, Button, Disclosure, FailedState, fill, 
 import { W } from "./words.ts";
 
 export const drawCard: Draw = (screen, stay) => {
+  screen.el.classList.add("orbit-identity-card");
   mount(screen, stay, surface => {
     const of = screen.input as CardOf, turn = state(0);
     const card = surface.answer<CardShown>(getCard, () => { turn.value; return of; }), ways = surface.items<Item<CardLineData, CardLine>>(cardLines);
@@ -19,7 +20,7 @@ export const drawCard: Draw = (screen, stay) => {
       });
       const because = [
         ...now.because.map(words => h(SettingIntro, { key: words, text: asWritten(words) })),
-        h(Button, { key: "devices", label: W.toDevices, onPress: () => go(stay.call(openIdentity, now.source ? { source: now.source } : {})) }),
+        h(ActionRow, { key: "devices", label: W.toDevices }, [h(Button, { key: "open", label: W.toDevices, onPress: () => go(stay.call(openIdentity, now.source ? { source: now.source } : {})) })]),
       ];
       return [
         now.says === null ? null : h(SettingIntro, { key: "says", text: asWritten(now.says) }),
