@@ -266,6 +266,44 @@ test("core-72: an offline edit at the old name follows the key into the moved no
   assert.equal(d.writes.length, 1);
 });
 
+test("core-168: a post-rename Sync upload at the old path does not become the merge base of the moved note", { tags: ["sync.merge-text"] }, async () => {
+  const d = bench();
+  await d.move(trip, moved);
+  d.disk.set(moved, side(main, "a"));
+  d.disk.set(trip, side(edit, "b"));
+  const shared = [
+    { path: trip, id: "obsidian-sync:491", text: edit },
+    { path: trip, id: "obsidian-sync:490", text: main },
+    { path: trip, id: "obsidian-sync:487", text: original },
+  ];
+  for (const path of [moved, trip]) d.history.set(path, shared);
+  await d.changed(trip);
+  assert.deepEqual(d.writes, [moved]);
+  assert.equal(new TextDecoder().decode(d.disk.get(moved)!.bytes!), "South\n\nJuly\n");
+  assert.equal(d.saves.size, 0);
+});
+
+test("core-168: overlapping edits across a rename record a conflict instead of fast-forwarding to one side", { tags: ["sync.merge-text"] }, async () => {
+  const ours = "North\n\nAugust\n", theirs = "North\n\nJuly\n";
+  const d = bench();
+  await d.move(trip, moved);
+  d.disk.set(moved, side(ours, "a"));
+  d.disk.set(trip, side(theirs, "b"));
+  const shared = [
+    { path: trip, id: "obsidian-sync:491", text: theirs },
+    { path: trip, id: "obsidian-sync:490", text: ours },
+    { path: trip, id: "obsidian-sync:487", text: original },
+  ];
+  for (const path of [moved, trip]) d.history.set(path, shared);
+  await d.changed(trip);
+  assert.equal(d.saves.size, 1);
+  const [saved] = d.saves.values();
+  assert.ok(saved && "issue" in saved && saved.issue.anchor);
+  const words = `${saved.issue.first.words ?? ""}\n${saved.issue.second.words ?? ""}`;
+  assert.match(words, /August/);
+  assert.match(words, /July/);
+});
+
 test("only a host-attested copy with a common history may join automatically; a name alone only offers comparison", { tags: ["sync.merge-text"] }, async () => {
   const d = bench();
   versions(d, trip, copy);
