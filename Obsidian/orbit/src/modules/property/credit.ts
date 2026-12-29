@@ -1,10 +1,12 @@
-import { auto, creditNote, refusals, type About } from "../../contracts/property.ts";
+import { noteBirth, type NoteBirth } from "../../contracts/document.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { agentAuthor, auto, creditNote, refusals, type About } from "../../contracts/property.ts";
 import { pageChanged } from "../../contracts/services.ts";
 import { digest, Refusal, type Day, type Speaker } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { editYaml, type YamlMap, type YamlOperation } from "../../shared/markdown/yaml.ts";
-import { boardKindOf, login, person } from "./names.ts";
-import { ownerNames } from "./owner.ts";
+import { agentLabel, boardKindOf, login, person } from "./names.ts";
+import { grantsRights, ownerNames } from "./owner.ts";
 import type { CreditPart, Desk, NoteAt, Scheme, SetValues } from "./parts.ts";
 import { headOf, sameValue } from "./rules.ts";
 
@@ -38,6 +40,11 @@ function takeBack(head: string, current: YamlMap, applied: Applied, me: string):
   return result.ok ? result.text : head;
 }
 
+function initial(scheme: Scheme, updated: Day, who: string, agent?: string): SetValues {
+  const fields = { added: updated, updated, Agent: agent ? [agent] : [], Types: [] };
+  return scheme === "seven" ? { ...fields, Author: [agent ? agentAuthor : who], Owner: who, Reviewer: [who] } : fields;
+}
+
 function contribution(desk: Desk, note: NoteAt, episode: Episode, head: string, current: YamlMap, about: About): string {
   const { context } = desk, me = context.me;
   if (episode.applied && head !== episode.applied.after) return head;
@@ -47,7 +54,7 @@ function contribution(desk: Desk, note: NoteAt, episode: Episode, head: string, 
   if (note.scheme === "seven" && context.workspace.kind === "team") {
     const authors = about.people?.authors ?? [];
     if (episode.fresh && !head) {
-      values = { added: updated, updated, Author: [me], Owner: me, Agent: [], Reviewer: [me], Types: [] };
+      values = initial(note.scheme, updated, me);
     } else if (!authors.includes(me) && !Object.hasOwn(current, "author") && !Object.hasOwn(current, "authors")) {
       const owner = about.people?.owner;
       const inherited = owner && Object.hasOwn(current, "orbit_author") && !Object.hasOwn(current, "Owner") && !Object.hasOwn(current, "orbit_owner");
@@ -61,6 +68,11 @@ function contribution(desk: Desk, note: NoteAt, episode: Episode, head: string, 
 export const credit: CreditPart = desk => {
   const { context, host } = desk;
   const episodes = new Map<string, Episode>();
+  let birth: NoteBirth | undefined, identity: IdentityReads | undefined;
+  context.defer(context.items(noteBirth, items => { birth = items.find(item => item.module === "document")?.code; }));
+  context.defer(context.items(identityReads, items => { identity = items.find(item => item.module === "identity")?.code; }));
+  const member = () => context.workspace.kind === "team" && person(context.me) === context.me
+    && desk.members().some(member => member.key === context.me && !member.left);
   const eligible = (path: string) => /\.md$/i.test(path) && !desk.isLeftAlone(path)
     && (context.workspace.kind !== "team" || context.setting(auto)) && desk.schemeOf(path) !== "none";
   const end = (path: string) => {
@@ -103,14 +115,34 @@ export const credit: CreditPart = desk => {
     const { path } = input, episode = episodes.get(path), notes = await desk.notes;
     const live = () => episode && episodes.get(path) === episode && !turn.by.agent && turn.by.person === context.me
       && turn.via === "automatic" && context.now() - episode.last >= REST && eligible(path) && desk.schemeOf(path) === episode.scheme
-      && (episode.scheme !== "seven" || context.workspace.kind === "team" && person(context.me) === context.me
-        && desk.members().some(member => member.key === context.me && !member.left));
+      && (episode.scheme !== "seven" || member());
     const now = await notes.read({ file: path }, turn);
     const note = { path, text: now.text, scheme: desk.schemeOf(path) };
     const { before, body } = headOf(note.text), read = editYaml(before, []);
     if (!read.ok) throw new Refusal("unclear", refusals.unclear);
     const current = desk.rules.read(note, read.values);
-    if (!episode || !live() || digest(now.text) !== episode.expected || boardKindOf(path, read.values)) return current;
+    if (boardKindOf(path, read.values)) return current;
+    if (!episode || !live() || digest(now.text) !== episode.expected) {
+      const cert = birth?.(path, turn);
+      if (!cert) return current;
+      let result = current;
+      await notes.write({ file: path, undo: "none", make(now) {
+        result = current;
+        if (now.path !== path || now.text !== cert.text || now.text !== note.text || !eligible(path) || turn.by.person !== context.me
+          || desk.schemeOf(path) !== note.scheme || !(note.scheme === "four" || note.scheme === "seven" && member())) return [];
+        if (read.keys.some(key => grantsRights(key)) || current.unclear.some(key => grantsRights(key))) return [];
+        const name = turn.by.agent && agentLabel(identity?.byline({ by: turn.by, device: context.device }).agent?.name);
+        if (name === null || cert.valid() !== true) return [];
+        const values = initial(note.scheme, localDay(context.now()) as Day, turn.by.person, name);
+        const plan = desk.rules.set(note, values);
+        if (plan.refused || plan.before === plan.after) return [];
+        const after = editYaml(plan.after, []);
+        if (!after.ok) return [];
+        result = desk.rules.read(note, after.values);
+        return [{ from: 0, to: plan.before.length, insert: plan.after }];
+      } }, { operation: creditNote, input, turn });
+      return result;
+    }
     if (host.isEditing(path)) {
       schedule(path, episode, turn);
       return current;

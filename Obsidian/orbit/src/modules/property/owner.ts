@@ -9,16 +9,18 @@ import { editYaml } from "../../shared/markdown/yaml.ts";
 /** Where it is read whose note this is, the first that stands there counts. The two old names say it in notes that were never tidied. */
 export const ownerNames: readonly string[] = ["Owner", "orbit_owner", "orbit_author"];
 
+export function grantsRights(name: string, authorsMayHandOver = true): boolean {
+  const key = name.toLowerCase();
+  return ownerNames.some(owner => owner.toLowerCase() === key) || authorsMayHandOver && OTHER_NAMES["Author"]!.includes(key);
+}
+
 /** The lines that say whose note it is. The whole head, if it is said in a way that belongs to no line, as in `{Owner: ada}` or with a name in escapes. */
 export function ownerRegions(text: string): readonly NoteRegion[] {
   const head = /^\uFEFF?---[ \t]*\r?\n(?:[^\n]*\n)*?---[ \t]*(?=\r?\n|$)/.exec(text)?.[0];
   if (!head) return [];
   const read = editYaml(head, []);
   const authorsMayHandOver = !read.ok || !person(Object.hasOwn(read.values, "Owner") ? read.values["Owner"] : read.values["orbit_owner"]);
-  const grants = (name: string) => {
-    const key = name.toLowerCase();
-    return ownerNames.some(owner => owner.toLowerCase() === key) || authorsMayHandOver && OTHER_NAMES["Author"]!.includes(key);
-  };
+  const grants = (name: string) => grantsRights(name, authorsMayHandOver);
   const lines = parse(head).properties?.keys.filter(({ key }) => grants(key)) ?? [];
   if (read.ok && read.keys.filter(grants).length > lines.length) return [{ from: 0, to: head.length }];
   return lines.map(({ from, to }) => ({ from, to }));
