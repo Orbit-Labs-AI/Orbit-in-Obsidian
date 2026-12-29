@@ -3,7 +3,7 @@ import { act } from "../../contracts/detail.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { projects } from "../../contracts/project.ts";
 import {
-  archiveTask, assignTask, cancelTask, defaultDue, deleteTask, finishTask, moveTask, reopenTask, restoreTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
+  archiveTask, assignTask, cancelTask, defaultDue, deleteTask, finishTask, moveTask, reopenTask, restoreTask, skipTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
   type Assignee, type Prerequisite, type Related, type Status, type Task, type TaskAction, type TaskKey,
 } from "../../contracts/task.ts";
 import type { Day, Key, LongText, Name, Stay, Stop } from "../../kernel/index.ts";
@@ -148,7 +148,7 @@ function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boole
   const all: Step[] = found.sort((a, b) => place(a) - place(b)).map(id => ({ ...stepOf(id, row, index), ...(!shown.includes(id) && { rare: true as const }) }));
   if (row.repeat && may("cancel")) all.push({
     id: "skip", name: { zh: "跳过本次", en: "Skip this occurrence" }, after: { zh: "已跳过本次", en: "Occurrence skipped" }, icon: "skip-forward", item, rare: true,
-    act: () => act(cancelTask, { ...only, skip: true }, [revision]),
+    act: () => act(skipTask, only, [revision]),
   });
   if (may("archive")) {
     all.push({
