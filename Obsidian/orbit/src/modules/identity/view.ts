@@ -74,8 +74,8 @@ const IdentityPage = component(
     id: "identity-page",
     name: W.title,
     purpose: [
-      "查看我、我的 Agent 和我的设备，确认或移除设备，并管理本机 Agent 是否接受其他设备的请求。",
-      "Shows me, my agents and my devices, confirms or removes devices, and controls whether local agents answer other devices.",
+      "查看我、我的 Agent 和我的设备，确认或移除设备，并管理这台设备上的 Agent 是否接受其他设备的请求。",
+      "Shows me, my agents, and my devices, confirms or removes devices, and controls whether agents on this device answer other devices.",
     ],
     props: { deps: s.own<ViewDeps>() },
     words: W,
@@ -276,7 +276,8 @@ const IdentityPage = component(
       const own = rows.find(row => row.is === "this")?.source ?? info.device, nowMs = ground.clock.now();
       const silent = rows.filter(row => (row.is === "mine" || row.is === "other") && row.lastSeen && nowMs - Date.parse(row.lastSeen) >= SILENT_MS);
 
-      return h(Page, { title: W.title, says: h(SettingIntro, { text: page.lead }) }, [
+      return h(Page, { title: W.title }, [
+        h(SettingIntro, { key: "lead", text: page.lead }),
         ...page.bars.map(bar => barOf(bar, page, info, own)),
         fold(
           "agents",

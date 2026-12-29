@@ -38,7 +38,6 @@ export interface RecordHost extends Pick<OldSource, "person" | "private" | "paus
   readonly movedAt?: string | null;
   readonly workspace: "solo" | "team";
   readonly maintainer: boolean;
-  now(): number;
   settled(): Promise<boolean>;
   paths(): AsyncIterable<string> | Iterable<string>;
   read(path: string): Promise<string | undefined>;

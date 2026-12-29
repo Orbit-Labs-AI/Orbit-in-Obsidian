@@ -137,15 +137,21 @@ export const page: Draw = (screen, stay) => {
       const status = now.value, computer = surface.may(syncNow as never, {}).yes, through = status?.by.includes("git");
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
       const out = through ? troubled(status) : null, own = through && !out ? status.ownCommits : null, settled = through && !out && !waiting.value.length && own?.kept !== false;
+      const sync = through && !out?.step, configure = { label: settings, onPress: openSetting, icon: "settings" };
       return h(Page, {
-        title, ...status.by.length && !out && { says: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
-        tools: [
-          through && !status.paused && !status.holds && !out?.step && h(Button, { key: "now", icon: "refresh-cw", label: ["立即同步", "Sync now"], onPress: button("again").onPress }),
-          through && !status.paused && !status.holds && h(Button, { key: "hour", label: ["暂停一小时", "Pause for an hour"], onPress: attempt(() => stay.call(syncPause, { minutes: 60 })) }),
-          through && !status.paused && !status.holds && h(Button, { key: "pause", label: ["暂停", "Pause"], onPress: attempt(() => stay.call(syncPause, {})) }),
-          status.paused && h(Button, { key: "resume", label: ["继续同步", "Resume sync"], onPress: attempt(() => stay.call(syncResume, {})) }),
-          status.by.length > 0 && h(Button, { key: "settings", icon: "settings", label: settings, onPress: openSetting }),
-        ],
+        title,
+        ...status.by.length && !out && { news: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
+        ...status.paused ? {
+          act: { label: ["继续同步", "Resume sync"], icon: "play", onPress: attempt(() => stay.call(syncResume, {})) },
+          more: [{ id: "sync.settings", ...configure }],
+        } : sync && !status.holds ? {
+          act: { label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress },
+          more: [
+            { id: "sync.pause-hour", label: ["暂停一小时", "Pause for an hour"], icon: "clock", onPress: attempt(() => stay.call(syncPause, { minutes: 60 })) },
+            { id: "sync.pause", label: ["暂停", "Pause"], icon: "pause", onPress: attempt(() => stay.call(syncPause, {})) },
+            { id: "sync.settings", ...configure },
+          ],
+        } : status.by.length ? { act: configure } : {},
       },
       failure.value && h(AlertBar, { tone: "crit", text: failure.value }), told.value && h(AlertBar, { tone: "warn", text: told.value }),
       status.damaged && h(AlertBar, { tone: "warn", text: ["无法读取本机同步设置，Git 同步已关闭。原文件不会被替换。", "Git sync is off because this device’s settings could not be read. The original file will not be replaced."] }),

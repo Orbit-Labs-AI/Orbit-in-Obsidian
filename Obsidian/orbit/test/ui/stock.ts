@@ -67,10 +67,8 @@ import { examples as page } from "./parts/page/examples.ts";
 import { Pair } from "../../src/ui/parts/pair/pair.ts";
 import { examples as pair } from "./parts/pair/examples.ts";
 import { Page } from "../../src/ui/parts/page/page.ts";
-import { examples as places } from "./parts/places/examples.ts";
 import { examples as windowSketch } from "./parts/window-sketch/examples.ts";
 import { WindowSketch } from "../../src/ui/parts/window-sketch/window-sketch.ts";
-import { Places } from "../../src/ui/parts/places/places.ts";
 import { examples as path } from "./parts/path/examples.ts";
 import { Path } from "../../src/ui/parts/path/path.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
@@ -181,7 +179,6 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "charts", declaration: Heatmap.declaration, examples: heatmap },
   { group: "charts", declaration: Diagram.declaration, examples: diagram },
   { group: "charts", declaration: ChartGrid.declaration, examples: chartGrid },
-  { group: "patterns", declaration: Places.declaration, examples: places },
   { group: "patterns", declaration: WindowSketch.declaration, examples: windowSketch },
   { group: "patterns", declaration: Page.declaration, examples: page },
   { group: "patterns", declaration: Margin.declaration, examples: margin },

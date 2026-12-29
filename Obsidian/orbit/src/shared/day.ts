@@ -58,6 +58,9 @@ export function daysBetween(from: Day, to: Day): number {
   return (timeOf(to) - timeOf(from)) / dayLength
 }
 
+/** A day of another year is said with its year, unless it is less than half a year away. */
+export const saysYear = (day: Day, today: Day): boolean => day.slice(0, 4) !== today.slice(0, 4) && Math.abs(daysBetween(today, day)) > 182
+
 export function weekday(day: Day): Weekday {
   return (new Date(timeOf(day)).getUTCDay() || 7) as Weekday
 }

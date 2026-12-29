@@ -19,7 +19,7 @@ The preview shows the pages whole, as they will come out. Press a page to read i
 Press the number of pages to choose **All pages** or **Some pages** and enter ranges such as `2-5, 8`. You can also press the number below a page to leave that page out or take it back; with Shift, all pages since the last number you pressed follow.
 
 - Under **Paper**, pick a preset size, **Custom size**, or **One long page** when you want no page breaks for reading on a screen. Under **Margins and scale**, use **Same lines as the note** to match line endings in Obsidian.
-- Under **Content and colours**, **Properties of the note** starts off so internal frontmatter stays out of handed-on files; turn it on to print icons, colored tags and links as Obsidian shows them.
+- Under **Content and colors**, **Properties of the note** starts off so internal frontmatter stays out of handed-on files; turn it on to print icons, colored tags and links as Obsidian shows them.
 - Under **Fonts**, Orbit keeps Chinese, Japanese and Korean text selectable. On macOS, **Chosen for you** picks a matching fallback automatically; on Windows and Linux, select a CJK font under **Chinese, Japanese, Korean**.
 - Under **Header and footer**, each left, center and right slot takes a built-in value or your own text with `{{title}}`, `{{date}}`, `{{page}}`, and `{{pages}}`.
 - Under **Page breaks**, **Start a new page** controls breaks at headings or horizontal lines, while **Wrap long lines of code** and **Shrink wide tables and formulas** stop wide content from clipping.

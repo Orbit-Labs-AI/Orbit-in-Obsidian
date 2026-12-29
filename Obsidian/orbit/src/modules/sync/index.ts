@@ -96,6 +96,7 @@ export default implement(syncModule, async context => {
     },
     gives: {
       "sync.boundary": { settle: signal => actions.settle(carrier, signal), pending: actions.pending },
-      "sync.editing-item": presence.status, "sync.page": page, "sync.status-item": statusItem(context.say({ zh: "zh", en: "en" }) === "zh" ? 0 : 1) },
+      "sync.editing-item": presence.status, "sync.page": page, "sync.status-item": statusItem,
+    },
   };
 });

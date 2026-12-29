@@ -277,7 +277,7 @@ export const taskKind = {
   },
   views: {
     today: { layout: "today" },
-    list: { layout: "list", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["status", "due"], levels: true, done: 0 },
+    list: { layout: "list", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["status", "assignees", "due"], levels: true, done: 0 },
     table: { layout: "table", group: "project", order: [{ field: "due" }, { field: "rank" }], fields: ["status", "assignees", "due", "priority", "project", "waits"], levels: true, done: 0 },
     columns: { layout: "columns", group: "status", order: [{ field: "due" }, { field: "rank" }], fields: ["waits", "assignees", "priority", "due"], levels: true, done: "all", showCanceled: true },
   },
@@ -330,7 +330,7 @@ export type MoveInput = Of<typeof moveCard.input>
 export const refusals = {
   ...moveCard.refuses, "to-archive": { zh: "归档请用任务的“更多”", en: "Archive it under More of the task" },
   sorted: { zh: "按手动排序时才能调整先后", en: "The order can be changed only in manual order" },
-  "different-parents": { zh: "这两行属于不同的父任务", en: "These two rows have different parents" }, "different-cells": { zh: "这两行在不同的分组里", en: "These two rows stand in different groups" },
+  "different-parents": { zh: "这两行属于不同的父任务", en: "These two rows have different parents" }, "different-cells": { zh: "这两行在不同的分组里", en: "These two rows are in different groups" },
   "no-group": { zh: "这里没有分组", en: "There are no groups here" }, "would-clear-others": { zh: "它在这个字段里有几个值，请在任务里修改", en: "It has several values here; change them in the task" },
   closed: { zh: "它已经结束，请先重新打开", en: "It is closed; reopen it first" }, "only-done": { zh: "放到这里只会改状态，其他请另外修改", en: "Here only the state changes; change the rest by itself" },
   cycle: { zh: "不能放到它自己的子任务下面", en: "It can't go below its own subtask" }, "read-only": { zh: "这里不能修改", en: "This can't be changed here" },
@@ -526,7 +526,7 @@ export const boardModule = contract({
   ],
   labels: refusals,
   skill: {
-    zh: "要知道一个人看到什么，用 board.list，数量和他屏幕上的一致；按条件查任务用 task.list。只有使用者想看时才用 board.open。改任务用 task 的操作，不要移动卡片。保存视图用 board.create-view，不要替团队设为共享。",
-    en: "Use board.list for what a person sees; its counts are those on his screen. To find tasks by a condition use task.list. Use board.open only when the person wants to look. Change tasks with the operations of task, never by moving cards. Save a view with board.create-view, and share one with the team only when he says so.",
+    zh: "要了解使用者看到什么，用 board.list，数量与屏幕上的显示一致；按条件查任务用 task.list。只有使用者想看时才用 board.open。改任务用 task 的操作，不要移动卡片。保存视图用 board.create-view，不要擅自替团队设为共享。",
+    en: "Use board.list for what a person sees; its counts match what is on their screen. To find tasks by a condition, use task.list. Use board.open only when the person wants to view it. Change tasks with task operations rather than moving cards. Save a view with board.create-view, and share it with the team only when they ask.",
   },
 })

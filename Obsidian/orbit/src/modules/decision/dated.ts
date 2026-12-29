@@ -26,7 +26,7 @@ export const datedDecisions = (context: Context): DatedSource => ({
   },
   move({ item, sort, revision }, to, stay) {
     const row = stay.get(decisions, item as DecisionKey);
-    if (!row || !revision) return { zh: "决策已改变，请重新查看", en: "The decision changed. Review it again." };
+    if (!row || !revision) return { zh: "决策已改变，请重新查看", en: "The decision changed. Check it again." };
     if (sort === "closes" && stay.workspace.kind === "team") return { zh: "请在决策里修改截止时间", en: "Change the deadline in the decision itself" };
     return act(updateDecision, sort === "closes" ? { decision: row.key, closes: to } : { decision: row.key, set: { again: to } }, [revision]);
   },
