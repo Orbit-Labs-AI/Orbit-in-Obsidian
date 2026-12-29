@@ -30,6 +30,8 @@ const said = (context: Context, told: Told | null): string | null => {
   return context.say({ zh, en });
 };
 
+const withNote = (told: string | null, note: string): string | null => told && note.trim() ? `${told} ${note}` : told;
+
 /** Whoever gave the review back in this round and has not been asked again since. */
 function givenBackBy(one: ReviewNow): readonly string[] {
   const last = new Map<string, (typeof one.held.requests)[number]>();
@@ -89,7 +91,7 @@ export function waitingReviews(context: Context, reads: Reviews, names: Names): 
               !solo && sender ? { person: sender, agent: null } : null);
           }
         } else if (state === "waiting" || state === "revised") {
-          if (askedMe) push("review", `${round}:ask:${digest(JSON.stringify([...one.held.asked].sort()))}`, said(context, toldOf(standing, looker)), fromAsker);
+          if (askedMe) push("review", `${round}:ask:${digest(JSON.stringify([...one.held.asked].sort()))}`, withNote(said(context, toldOf(standing, looker)), one.note), fromAsker);
           else if (!solo && ((one.askedBy?.person === me && (nobodyLeft || backs.length > 0)) || (nobodyLeft && turn.includes(me)))) {
             push("settle", `${round}:settle:${digest(JSON.stringify(backs.length ? backs : ["nobody"]))}`, context.say(settleWords), fromAsker);
           }

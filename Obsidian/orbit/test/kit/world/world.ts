@@ -90,6 +90,7 @@ export class MemoryDisk implements Disk {
   #moves: ((names: Map<string, Node>) => void)[] = [];
   readonly #looks = new Set<() => void>();
   readonly count = { list: 0, read: 0, write: 0, flush: 0, rename: 0, remove: 0, characters: 0 };
+  readonly #leaving = new Set<(signal: AbortSignal) => Promise<unknown>>();
   slow = 1;
   fails = 0;
 
@@ -109,6 +110,12 @@ export class MemoryDisk implements Disk {
   }
   #move(change: (names: Map<string, Node>) => void): void { change(this.#names); this.#moves.push(change); }
 
+  leaving(prepare: (signal: AbortSignal) => Promise<unknown>, signal: AbortSignal): void {
+    if (signal.aborted) return;
+    this.#leaving.add(prepare);
+    signal.addEventListener("abort", () => this.#leaving.delete(prepare), { once: true });
+  }
+  async leave(signal = new AbortController().signal): Promise<void> { for (const prepare of [...this.#leaving]) await prepare(signal); }
   logs(): Promise<string[]> { return this.list("log", "private/log"); }
   list(...folders: string[]): Promise<string[]> { return this.#step("list", () => folders.flatMap(folder => this.names(folder)).map(name => ({ name, order: this.#world.random() })).sort((a, b) => a.order - b.order).map(({ name }) => name)); }
   read(path: string): Promise<string | undefined> {

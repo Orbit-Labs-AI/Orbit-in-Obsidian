@@ -19,6 +19,7 @@ export interface RecordHost extends Proof {
   mixed(): boolean;
   paused(): boolean;
   approved(repo: GitRepository, signal: AbortSignal): Promise<string | null>;
+  prepare(signal: AbortSignal): Promise<void>;
 }
 
 interface Changes {
@@ -121,6 +122,7 @@ export class Recorder {
         if (!parent) { paths = undefined; removed.clear(); }
         const policy = await fetch(remote.branch);
         const now = clock.now(), vault = await host.scope();
+        await host.prepare(signal);
         const batch = await snapshot(source, { parent, policy, at: now, ...(paths && { paths }), removed }, signal);
         this.held = batch.held;
         this.more = batch.more;
