@@ -51,6 +51,9 @@ export interface FormSession {
   readonly strings: Map<string, State<string>>;
   readonly checks: Map<string, State<boolean>>;
   readonly problems: Map<string, State<Words | undefined>>;
+  readonly stringPool: State<string>[];
+  readonly checkPool: State<boolean>[];
+  readonly problemPool: State<Words | undefined>[];
   readonly submitting: State<boolean>;
   readonly lockedState: State<boolean>;
   frame: BlockFrame | null;
@@ -64,16 +67,27 @@ export interface FormSession {
   dispose(): void;
 }
 
-export function createFormSession(): FormSession {
+export function createFormSession(reserve = 16): FormSession {
   const strings = new Map<string, State<string>>();
   const checks = new Map<string, State<boolean>>();
   const problems = new Map<string, State<Words | undefined>>();
+  const stringPool: State<string>[] = [];
+  const checkPool: State<boolean>[] = [];
+  const problemPool: State<Words | undefined>[] = [];
+  for (let i = 0; i < reserve; i += 1) {
+    stringPool.push(state(""));
+    checkPool.push(state(false));
+    problemPool.push(state<Words | undefined>(undefined));
+  }
   const submitting = state(false);
   const lockedState = state(false);
   return {
     strings,
     checks,
     problems,
+    stringPool,
+    checkPool,
+    problemPool,
     submitting,
     lockedState,
     frame: null,
@@ -113,12 +127,21 @@ function sessionFor(placeKey: string, provided?: FormSession): FormSession {
   return existing;
 }
 
+function takeState<T>(pool: State<T>[], initial: T): State<T> {
+  const existing = pool.pop();
+  if (existing) {
+    if (existing.peek() !== initial) existing.value = initial;
+    return existing;
+  }
+  return state(initial);
+}
+
 function ensureFieldSignals(session: FormSession, fields: readonly Asked[], draft: BlockDraft): void {
   for (const field of fields) {
     const startVal = Object.hasOwn(draft.values, field.name) ? draft.values[field.name]! : (field.start ?? "");
-    if (!session.strings.has(field.name)) session.strings.set(field.name, state(startVal));
-    if (field.as === "yes" && !session.checks.has(field.name)) session.checks.set(field.name, state(isYes(startVal)));
-    if (!session.problems.has(field.name)) session.problems.set(field.name, state<Words | undefined>(undefined));
+    if (!session.strings.has(field.name)) session.strings.set(field.name, takeState(session.stringPool, startVal));
+    if (field.as === "yes" && !session.checks.has(field.name)) session.checks.set(field.name, takeState(session.checkPool, isYes(startVal)));
+    if (!session.problems.has(field.name)) session.problems.set(field.name, takeState<Words | undefined>(session.problemPool, undefined));
   }
 }
 
