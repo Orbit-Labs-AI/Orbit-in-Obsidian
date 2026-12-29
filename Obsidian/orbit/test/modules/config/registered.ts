@@ -19,12 +19,13 @@ export const registered = (register: readonly unknown[], module: string): Settin
 
 
 /** A module with the settings of the register, a view and a command, and one that needs it. */
-export function cards(register: readonly unknown[]): readonly Module[] {
+const together = (rows: readonly Setting[], declared: readonly Setting[]) => [...rows, ...declared.filter(one => !rows.some(row => row.id === one.id))];
+export function cards(register: readonly unknown[], declared: readonly Setting[] = []): readonly Module[] {
   const cardView = view({ id: "card.list", feature: "card.show", name: { zh: "卡片清单", en: "Cards" }, icon: "link", place: "main" });
   const refresh = operation({ id: "card.refresh", feature: "card.show", name: { zh: "打开卡片清单", en: "Open the cards" }, what: { zh: "测试", en: "Test" }, does: "read", agent: "may", input: shape({}) });
   const card = contract({
     id: "card", name: { zh: "链接卡片", en: "Link cards" }, what: { zh: "把链接显示成卡片", en: "Shows links as cards" },
-    settings: registered(register, "card"), operations: { refresh }, gives: [cardView, command(refresh)],
+    settings: together(registered(register, "card"), declared), operations: { refresh }, gives: [cardView, command(refresh)],
   });
   const showThumbs = operation({ id: "genui.show", feature: "genui.show", name: { zh: "查看缩略图", en: "Show thumbnails" }, what: { zh: "测试", en: "Test" }, does: "read", agent: "may", input: shape({}) });
   const thumbs = contract({ id: "genui", name: { zh: "缩略图", en: "Thumbnails" }, what: { zh: "卡片上的图", en: "The pictures of cards" }, needs: [card], operations: { showThumbs }, gives: [command(showThumbs)] });
@@ -35,8 +36,8 @@ export function cards(register: readonly unknown[]): readonly Module[] {
 }
 
 /** A module that holds nothing but its settings of the register. */
-export function holds(register: readonly unknown[], id: string, name: string): Module {
-  const of = contract({ id, name: { zh: name, en: name }, fixed: true, settings: registered(register, id) });
+export function holds(register: readonly unknown[], id: string, name: string, declared: readonly Setting[] = []): Module {
+  const of = contract({ id, name: { zh: name, en: name }, fixed: true, settings: together(registered(register, id), declared) });
   return { of, load: async () => ({ default: implement(of, () => ({})) }) };
 }
 

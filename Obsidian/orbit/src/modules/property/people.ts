@@ -1,5 +1,4 @@
 import { localRights } from "../../contracts/access.ts";
-import { startsWithOrbit } from "../../contracts/config.ts";
 import { patchNote, type ManagedWork, type ManagedWrite, type NoteText } from "../../contracts/docmodel.ts";
 import { ensureFile } from "../../contracts/document.ts";
 import {
@@ -8,6 +7,7 @@ import {
 import { digest, Refusal, type Caller, type Day, type Key, type Of } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { editYaml } from "../../shared/markdown/yaml.ts";
+import { screens } from "../../ui/index.ts";
 import { agentLabel, login, person } from "./names.ts";
 import { handoverHistory, ownerNames } from "./owner.ts";
 import type { Desk, NoteAt, PeoplePart, SetValues } from "./parts.ts";
@@ -112,13 +112,16 @@ async function write<Input>(desk: Desk, file: string, key: string, work: Managed
 export const people: PeoplePart = desk => {
   const { context } = desk, history = handoverHistory();
   const { reads, getProperties, shared } = readProperties(desk);
-  async function resume(caller: Caller) {
+  async function resume(caller: Caller, session?: AbortSignal) {
+    if (session?.aborted) return;
     const eye = context.look(caller);
     for (const row of eye.all(handovers)) {
       await context.work.breathe(caller);
+      if (session?.aborted) return;
       if (!row.file || row.done || row.$.made.device !== context.device || row.$.made.by?.person !== context.me) continue;
       try {
         const now = await (await desk.notes).read({ file: row.file }, caller);
+        if (session?.aborted) return;
         if (!shared(now.path, eye) || desk.isLeftAlone(now.path)) continue;
         const current = read(desk, { ...now, scheme: desk.schemeOf(now.path) });
         if (current.people?.owner === row.to && !unclear(current, ...ownerNames)) await history.complete(caller, row.key);
@@ -128,11 +131,15 @@ export const people: PeoplePart = desk => {
     }
   }
   if (context.workspace.kind === "team") {
+    const ui = context.has(screens) ? context.use(screens) : undefined;
     let started = false;
-    context.defer(context.items(startsWithOrbit, (_, from) => {
-      if (!started) context.work.once("handovers", "idle", resume, from);
+    const start = (session?: AbortSignal) => {
+      if (started || context.signal.aborted || session?.aborted) return;
       started = true;
-    }));
+      context.work.once("handovers", "idle", caller => resume(caller, session));
+    };
+    if (ui?.whenAttached) context.defer(ui.whenAttached(start));
+    else start();
   }
   return {
     reads, getProperties,

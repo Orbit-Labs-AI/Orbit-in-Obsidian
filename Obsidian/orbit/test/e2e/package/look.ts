@@ -1,5 +1,6 @@
 import type { WalkWindow } from "./window.ts";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { openOrbitApp } from "../app.ts";
 import { observe } from "./kit.ts";
 
@@ -23,7 +24,7 @@ const shot = async (step: string) => {
   await wait(450);
   await hand.picture(step);
   const seen = await hand.run(() => {
-    const box = [...document.querySelectorAll<HTMLElement>(".orbit-dialog, .orbit-pdf-dialog, .modal")].at(-1) ?? document.querySelector<HTMLElement>(".orbit-page, .orbit-toast-card"), out: string[] = [], words = new Set<string>();
+    const box = [...document.querySelectorAll<HTMLElement>(".orbit-dialog, .orbit-pdf-dialog, .modal")].at(-1) ?? document.querySelector<HTMLElement>(".orbit-margin-card[data-open], .orbit-page, .orbit-toast-card"), out: string[] = [], words = new Set<string>();
     if (!box)
       return { out, words: [] as string[] };
     for (const one of [box, ...box.querySelectorAll<HTMLElement>("*")]) {
@@ -80,20 +81,38 @@ const leave = async () => {
 
 try {
   await session.launch({ enableOrbit: true });
+  const resetFresh = async (setZh: boolean) => {
+    await running();
+    await hand.run(async (setZh: boolean) => {
+      if (setZh) localStorage.setItem("language", "zh");
+      const plugin = window.app.plugins.plugins.orbit;
+      await window.app.plugins.disablePlugin("orbit");
+      await plugin?.close?.();
+      await new Promise<void>(resolve => {
+        const req = indexedDB.deleteDatabase("orbit:profile");
+        req.onsuccess = req.onerror = req.onblocked = () => resolve();
+      });
+    }, setZh);
+  };
   if (zh) {
-    await wait(1500);
-    await hand.run(() => { localStorage.setItem("language", "zh"); });
-    await session.relaunch();
+    await resetFresh(true);
+    await session.keepStored("language");
+    await session.quit();
+    rmSync(join(session.vault, "Orbit-Ob"), { recursive: true, force: true });
+    await session.launch({ enableOrbit: true });
   }
   await cdp().send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: phone ? 2 : 1, mobile: phone });
   if (phone) {
+    await resetFresh(false);
+    rmSync(join(session.vault, "Orbit-Ob"), { recursive: true, force: true });
+    const before = await hand.run(() => performance.timeOrigin);
     await hand.run(() => { setTimeout(() => window.app.emulateMobile(true), 0); });
-    await wait(2500);
-    ok("phone stands", await until(() => window.app?.isMobile && window.app.workspace.layoutReady));
+    ok("phone stands", await until((origin: number) => performance.timeOrigin !== origin && Boolean(window.app?.isMobile && window.app.workspace.layoutReady), before));
+    await hand.run(async () => { await window.app.plugins.enablePlugin("orbit"); });
   }
   ok("Orbit runs", await running());
   ok("the look", await hand.run((look: string) => document.body.classList.contains("theme-" + look), look));
-  ok("quiet first-start notice", await until(() => /Orbit has a look of its own|Orbit 有一套自己的外观/.test([...document.querySelectorAll<HTMLElement>(".orbit-toast-card")].at(-1)?.innerText ?? "")));
+  ok("quiet first-start notice", await until((want: string) => [...document.querySelectorAll<HTMLElement>(".orbit-toast-card")].some(one => one.innerText.includes(want)), W("Orbit 有一套自己的外观", "Orbit has a look of its own")));
   ok("no first-start dialog", !await hand.run(() => !!document.querySelector(".orbit-setting-sheet, .orbit-dialog")));
   if (phone && await until((words: string) => [...document.querySelectorAll<HTMLElement>("button")].some(one => one.innerText.trim() === words), W("这是副本", "Keep as copy"))) {
     await press("this is a copy", W("这是副本", "Keep as copy"));
@@ -129,19 +148,19 @@ try {
   await hand.run(async () => { await window.app.workspace.getLeaf(false).openFile(window.app.vault.getAbstractFileByPath("Harbour.md")); });
   await wait(500);
   await command("orbit:comment.open-new");
-  ok("comment window", await until(() => !!document.querySelector(".orbit-dialog .cm-content, .orbit-dialog textarea")));
+  ok("comment window", await until(() => !!document.querySelector(".orbit-dialog .cm-content, .orbit-dialog textarea, .orbit-margin-card[data-open] .cm-content")));
   await wait(300);
   await hand.type(W("**费用**涨到 *45 克朗*", "The **fee** rises to *45 crowns*"));
   await shot("5-draft");
   await hand.key("Enter", "Enter", 13, 4);
-  ok("the comment stands with its bold", await until(() => [...document.querySelectorAll(".orbit-dialog strong")].some(one => /费用|fee/.test(one.textContent!))));
-  if (phone)
-    await hit(".orbit-dialog .orbit-composer .cm-content");
+  ok("the comment stands with its bold", await until(() => [...document.querySelectorAll(".orbit-dialog strong, .orbit-margin-card[data-open] strong")].some(one => /费用|fee/.test(one.textContent!))));
+  if (phone || !await hand.run(() => !!document.querySelector(".orbit-dialog .orbit-composer, .orbit-margin-card[data-open] .orbit-composer")?.contains(document.activeElement)))
+    await hit(".orbit-dialog .orbit-composer .cm-content, .orbit-margin-card[data-open] .orbit-composer .cm-content");
   await wait(200);
   await hand.type(W("确认", "Confirmed"));
   await wait(200);
   await hand.key("Enter", "Enter", 13, 4);
-  ok("reply", await until((word: string) => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-shown")].some(one => one.innerText.includes(word)), W("确认", "Confirmed")));
+  ok("reply", await until((word: string) => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-shown, .orbit-margin-card[data-open] .orbit-shown")].some(one => one.innerText.includes(word)), W("确认", "Confirmed")));
   await shot("6-thread");
   await leave();
   await hand.run(() => { window.app.vault.setConfig("settingsPopoutWindow", false); });

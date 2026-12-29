@@ -7,6 +7,7 @@ import { asks } from "../../../src/contracts/mention.ts";
 import type { Key } from "../../../src/kernel/index.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, shows, walk } from "../../e2e/hand.ts";
+import { VIEW } from "../comment/side-walk.ts";
 
 const [shots] = process.argv.slice(2), dir = mkdtempSync(join(tmpdir(), "orbit-program-walk-")), program = join(dir, "claude.mjs");
 copyFileSync(join(import.meta.dirname, "fixtures/program.mjs"), program);
@@ -32,6 +33,11 @@ const ask = async (key: string) => {
   return call("agent.create-request", { ask: one, until: new Date(Date.now() + 3_600_000).toISOString() }, true, true);
 };
 const until = async (what: string, is: () => boolean) => { for (const end = Date.now() + 8_000; !is(); await new Promise(next => setTimeout(next, 30))) assert.ok(Date.now() < end, what); };
+const SURFACE = `:is(${VIEW}, .orbit-margin-card[data-open], .orbit-dialog)`;
+const composerFocused = (surface: string) => {
+  const active = document.activeElement as HTMLElement | null;
+  return !!active?.classList.contains("cm-content") && active.getClientRects().length > 0 && !!active.closest(".orbit-composer")?.closest(surface);
+};
 
 const ready = () => hand.until("Orbit", () => !!(window as any).app.plugins.plugins.orbit?.running?.orbit);
 try {
@@ -53,11 +59,11 @@ try {
         await new Promise(next => setTimeout(next, 300));
         app.commands.executeCommandById("orbit:comment.open-new");
       });
-      await hand.until("the box", () => !!document.activeElement?.closest('[role="dialog"] .orbit-composer'));
+      await hand.until("the box", composerFocused, SURFACE);
       await hand.type(WORDS);
       await hand.press("send", "Comment");
-      await hand.until("the comment", () => !!document.querySelector('[role="dialog"] [data-entry]'));
-      question = await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"] [data-entry]')!.dataset.entry!);
+      await hand.until("the comment", (surface: string) => !!document.querySelector(surface)?.querySelector("[data-entry]"), SURFACE);
+      question = await hand.run((surface: string) => document.querySelector<HTMLElement>(surface)!.querySelector<HTMLElement>("[data-entry]")!.dataset.entry!, SURFACE);
       me = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.me);
       assert.equal((await ask("early")).refused, "unavailable");
       assert.equal(seen().length, 1);
@@ -78,7 +84,10 @@ try {
     ["the next answer stands below the question, and the program has gone", async () => {
       writeFileSync(join(dir, "act"), "lingers");
       done(await ask("answered"));
-      await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2 && document.body.innerText.includes("Nine boats pay."));
+      await hand.until("the answer", (surface: string) => {
+        const box = document.querySelector<HTMLElement>(surface);
+        return !!box && box.querySelectorAll("[data-entry]").length === 2 && document.body.innerText.includes("Nine boats pay.");
+      }, SURFACE);
       await hand.picture("2-answer");
       const last = seen().findLast(one => one.pid)!;
       assert.ok(seen().findLast(one => one.input !== undefined)!.input!.includes("nine of them pay"));
