@@ -127,6 +127,19 @@ test("a new session can answer a pending move but an empty phone vault is never 
   assert.equal((await open("copy", ["old"])).offer, undefined);
 });
 
+test("a pending restore warns in both languages about drafts written since the move", { tags: ["identity.devices"] }, async () => {
+  const registry = projection(), signal = new AbortController().signal;
+  const open = (number: string) => register(registry, { folder: "/vault", number }, ["original", "recent"], signal);
+  await (await open("vol:1")).remember("original");
+  const pending = await open("vol:2");
+  await pending.remember("recent");
+  const again = await open("vol:2");
+  assert.equal(again.image, pending.image);
+  assert.equal(again.offer?.device, "original");
+  assert.match(again.offer!.question.en, /drafts and device settings.*since.*unavailable/i);
+  assert.match(again.offer!.question.zh, /草稿和设备设置.*无法/);
+});
+
 test("a second vault cannot take over a running device or use a stale confirmation", async () => {
   const registry = projection(), signal = new AbortController().signal;
   const open = (folder: string) => register(registry, { folder }, ["dev"], signal);
