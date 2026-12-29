@@ -2,7 +2,7 @@ import type { Menu, Plugin } from "obsidian";
 import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type ViewData, type Way } from "../../kernel/index.ts";
 import type { Line, Section } from "../parts/menu/lines.ts";
 import { inLanguage, pair, type Language, type Words } from "../words.ts";
-import { absence, gone } from "./absence.ts";
+import { absence, deviceRefusal, gone } from "./absence.ts";
 import { taken, type Declared } from "./stage.ts";
 
 export type AnyWay = Item<Way, never>;
@@ -57,7 +57,10 @@ function checkFits(offers: Offers, way: AnyWay, about?: Json): Refusal | undefin
 }
 /** The entry itself comes first: one that is withdrawn is refused without a word about it, whatever its operation would say. */
 export function goes(offers: Offers, way: AnyWay, about?: Json): Go | Refusal {
-  if (absence(offers.orbit, way.module, way.data.when)) return gone();
+  const found = absence(offers.orbit, way.module, way.data.when);
+  if (found) return found.is === "elsewhere" && found.unmet === "device"
+    ? deviceRefusal(pair(way.data.name ?? way.data.invokes.name), found.on ?? "computer", way.data.invokes.feature)
+    : gone();
   const base = ask(offers, way, about);
   if (base instanceof Refusal) return base;
   return checkFits(offers, way, about) ?? base;

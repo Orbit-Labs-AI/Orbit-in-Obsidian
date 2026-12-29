@@ -2,7 +2,7 @@ import { getLanguage, Notice, Plugin } from "obsidian";
 import { filesHeld, guardModule, restoreKept } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
-import { handback, transferHost, type TransferSupport } from "./contracts/transfer.ts";
+import { handback, listDevices, transferHost, type TransferSupport } from "./contracts/transfer.ts";
 import { transferDevice } from "./platform/services/transfer.ts";
 import { layoutHost } from "./contracts/layout.ts";
 import { storeInspection } from "./contracts/store.ts";
@@ -112,7 +112,10 @@ export default class OrbitPlugin extends Plugin {
     const open = () => openSwitch(dialog ??= obsidianHost(this.app, {
       language: state(language), leaving: life.signal, report: error => console.error(error),
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
-    }), gate, sleeping, back, device.details);
+    }), gate, sleeping, back, device.details, async () => {
+      const orbit = this.running?.orbit;
+      return orbit ? (await orbit.me.call(listDevices, {})).out : null;
+    });
     const status = (words: Name) => {
       if (life.signal.aborted) return;
       if (!line) {
@@ -226,7 +229,7 @@ export default class OrbitPlugin extends Plugin {
           return checks.filter((p): p is string => p !== null);
         },
       ));
-      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = (newAuthor = false) => {
       const previous = this.#window;
@@ -236,6 +239,7 @@ export default class OrbitPlugin extends Plugin {
       this.pages = undefined;
       this.fields = undefined;
       this.shell?.detach();
+      this.shell?.setPictures(null);
       const opening = this.ready = loaded.then(async runtime => {
         if (!runtime || this.#closing || this.ready !== opening) return;
         if (previous) {
@@ -248,7 +252,12 @@ export default class OrbitPlugin extends Plugin {
           runtime.setup = automatic;
         }
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
-        this.#window = start(this.app, modules, setup, tell, { language, pages, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
+        shell.setRestart(() => restart());
+        this.#window = start(this.app, modules, setup, tell, {
+          language, pages, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart,
+          onPictures: pictures => { if (!this.#closing && this.ready === opening) shell.setPictures(pictures); },
+          get carrier() { return services.surroundings.service.carrier; },
+        });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         if (modules.some(({ of }) => of.id === guardModule.id)) {
@@ -310,7 +319,7 @@ export default class OrbitPlugin extends Plugin {
       }).catch(async error => {
         if (this.#closing || this.ready !== opening) return;
         console.error(error);
-        if (this.shell) this.shell.detach([failed.zh, failed.en]);
+        if (this.shell) { this.shell.detach([failed.zh, failed.en]); this.shell.setPictures(null); }
         tell(failed);
         await this.close();
       });
