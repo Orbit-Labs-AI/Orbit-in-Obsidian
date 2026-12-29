@@ -469,12 +469,17 @@ class Stack {
   #take(event: KeyboardEvent): boolean {
     if (composing(event) || event.defaultPrevented) return false;
     for (const claim of [...this.claims].reverse()) if (claim(event)) return true;
-    const top = this.#top("message", "hint");
-    if (!top) return false;
     if (event.key === "Escape") {
       const { activeElement: at, body } = this.win.document;
+      const hint = this.#top("message", "dialog", "popover", "menu");
+      if (hint && !this.layers.some(layer => layer.kind === "dialog") && (!at || at === body || hint.holds(at))) {
+        hint.close("escape");
+        return true;
+      }
+      const top = this.#top("message", "hint");
+      if (!top) return false;
       const under = top.stays && (!at || !top.element.contains(at))
-        ? [...this.layers].reverse().find(layer => layer !== top && layer.kind !== "message" && !layer.stays)
+        ? [...this.layers].reverse().find(layer => layer !== top && layer.kind !== "message" && layer.kind !== "hint" && !layer.stays)
         : undefined;
       if (under) {
         under.close("escape");

@@ -82,6 +82,7 @@ const waitCard = async (label = "the coach card") => {
     const layer = document.querySelector<HTMLElement>(".orbit-layer[data-kind='popover']:not([data-leaving])");
     return !!layer && layer.getClientRects().length > 0;
   });
+  await hand.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   return await hand.run(findCard) as NonNullable<ReturnType<typeof findCard>>;
 };
 const noCard = async (label: string, ms = 800) => {
@@ -186,12 +187,16 @@ step("Settings General omits the missing search box, Settings Home rings each ex
   assert.equal(general.target?.isIntro, false, "the ring never lands on the page description");
   await pressCard("Skip this guide");
   await hand.until("the General card has gone", () => !document.querySelector(".orbit-layer[data-kind='popover']:not([data-leaving])"));
-  await hand.until("the skip notice appears with Don't show again", () => {
-    const card = document.querySelector<HTMLElement>(".orbit-toast-card");
-    return Boolean(card?.innerText.includes("Skipped. Guides still appear") && card.innerText.includes("Don't show again"));
+  await hand.until("the skip notice waits while Settings covers every corner", () => {
+    const card = document.querySelector<HTMLElement>(".orbit-toast-card[data-waits]");
+    return Boolean(card?.textContent?.includes("Skipped. Guides still appear") && card.textContent.includes("Don't show again"));
   });
   await hand.run(() => { (window as any).app.setting?.close?.(); });
   await hand.until("settings closed", () => !document.querySelector(".modal.mod-settings"));
+  await hand.until("the skip notice appears with Don't show again", () => {
+    const card = document.querySelector<HTMLElement>(".orbit-toast-card:not([data-waits])");
+    return Boolean(card?.innerText.includes("Skipped. Guides still appear") && card.innerText.includes("Don't show again"));
+  });
 
   await call("system.reset-module-guides");
   await call("config.open");

@@ -24,12 +24,12 @@ export function comparison({ screen, stay, ground }: Surface<Screen, Stay>, memb
     tool(count: number, onPress: () => void): Tool {
       return { id: "identity.compare", icon: "shield-check", label: W.compare, count, onPress: () => { for (const check of checked.values()) check.value = false; onPress(); } };
     },
-    draw(rows: readonly DeviceRow[], info: Here, source?: string) {
+    draw(rows: readonly DeviceRow[], info: Here, source?: string, invitedBy?: string) {
       const waiting = rows.filter(available), one = source ? waiting.find(row => row.source === source) : undefined;
       const shown = !source ? waiting : one ? waiting.filter(row => row.person === one.person) : [];
       const picked = shown.filter(row => mark(row.source).value), [first, ...also] = picked;
       const target = first ?? one;
-      const ownerOf = (row: DeviceRow) => row.person ? colleague(members, row.person, info.person) : null;
+      const ownerOf = (row: DeviceRow) => row.person ? colleague(members, row.person, info.person, row.person === one?.person ? invitedBy : undefined) : null;
       const owner = target && ownerOf(target);
       const confirm = async (from: From, whose?: string) => {
         if (!first) return;

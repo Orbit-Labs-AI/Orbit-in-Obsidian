@@ -4,8 +4,8 @@ import {
 } from "../../../contracts/comment.ts";
 import type { Key, Stamp } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, counted, derived, EmptyState, fill, h, KeptAfterDelete, menu, sentence, state, Thread as ThreadPart, Toolbar, UnfoldingAction,
-  type Child, type Live, type ToolbarAction, type Words,
+  ActionRow, AlertBar, counted, derived, EmptyState, fill, h, KeptAfterDelete, menu, sentence, state, Thread as ThreadPart, UnfoldingAction,
+  type Child, type Line, type Live, type Words,
 } from "../../../ui/index.ts";
 import { checkDeleteThreadRight, standingOf } from "../rules.ts";
 import { replyIn } from "../window/sending.ts";
@@ -127,19 +127,16 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
       label: resolved ? words.reopen : words.resolve,
       onPress: pressStanding(resolved ? reopenThread : resolveThread, row),
     } as const : null;
-    const others: ToolbarAction[] = [];
+    const others: Line[] = [];
     if (canPoint && row.on.startsWith("file:") && row.anchors.length < mostPassages) {
       others.push({ id: "add-passage", icon: "text-quote", label: words.another, onPress: () => env.away(() => choose({ on: row.on, thread })) });
     }
     if (again) others.push({ id: "choose-again", icon: "text-select", label: words.choose, onPress: again });
-    if (canDeleteThread) others.push({ id: "delete-thread", icon: "trash-2", label: words.deleteThread, tone: "danger", onPress: () => removal.remove("thread", row) });
-    const finger = env.ground.win.value.matchMedia("(hover: none)").matches;
+    if (canDeleteThread) others.push({ id: "delete-thread", icon: "trash-2", label: words.deleteThread, section: "danger", onPress: () => removal.remove("thread", row) });
     const footer: Child = (changeStanding || others.length > 0) && h(ActionRow, { key: "about", label: words.doable },
       changeStanding && h(UnfoldingAction, { key: "resolve", words: "shown", toward: "start", ...changeStanding }),
-      others.length > 0 && (finger
-        ? h(UnfoldingAction, { key: "thread-more", icon: "ellipsis", words: "icon", toward: "start", label: words.moreActions,
-            onPress: menu(others.map(({ tone, ...line }) => ({ ...line, section: tone === "danger" ? "danger" : "other" })), { label: words.moreActions }) })
-        : h(Toolbar, { key: "others", label: words.moreActions, actions: others, edge: "start" })));
+      others.length > 0 && h(UnfoldingAction, { key: "thread-more", icon: "ellipsis", words: "icon", toward: "start", label: words.moreActions,
+        onPress: menu(others, { label: words.moreActions }) }));
 
     return [
       deleter && h(KeptAfterDelete, {
