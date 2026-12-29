@@ -1,8 +1,9 @@
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert";
+import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert";
 import { test } from "node:test";
 import { commentToTask, comments, postComment } from "../kit/world/contracts/comments.ts";
 import { changeTask, createTask, moveBranch, tasks } from "../kit/world/contracts/tasks.ts";
 import type { Orbit } from "../../src/kernel/index.ts";
+import { writeWhole } from "../../src/kernel/store/host.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { carrier } from "../kit/world/carriers.ts";
 import { Device, World, type Cut } from "../kit/world/world.ts";
@@ -30,6 +31,22 @@ async function days(world: World, orbit: Orbit, said: Said): Promise<void> {
   said.made.add((await me.call(createTask, { title: "Next day" })).out.id);
   await orbit.store.saveNow();
 }
+
+test("reopening after a split device save removes only the interrupted private staging copy", { tags: ["store.atomic-staging"] }, async () => {
+  const world = new World(), device = new Device(world, modules), local = device.local;
+  const path = "kernel/device.agent.requests", other = "kernel/.device.agent.requests.backup.part";
+  local.put(path, "{}");
+  local.put(other, "keep");
+  local.rename = async () => { throw new Error("interrupted"); };
+  await rejects(world.finish(writeWhole(local, path, "private question")), /interrupted/);
+  device.cut("killed");
+  ok(device.local.names("kernel").some(name => device.local.peek(name) === "private question"));
+  await device.open();
+  deepStrictEqual(device.local.names("kernel").filter(name => device.local.peek(name) === "private question"), []);
+  strictEqual(device.local.peek(path), "{}");
+  strictEqual(device.local.peek(other), "keep");
+  await device.close();
+});
 
 test("one failed directory flush cannot lose an acknowledged comment on a power cut", { tags: ["store.atomic-staging"] }, async () => {
   const world = new World(1), mac = new Device(world, modules, "me");
