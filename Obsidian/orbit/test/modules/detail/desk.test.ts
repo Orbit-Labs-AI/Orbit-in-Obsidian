@@ -1009,8 +1009,10 @@ test("W1: plain-field, date, and subtask drafts persist immediately in editor.dr
   strictEqual(view2.drafts.get("add:tags")?.text, "coastal");
   strictEqual(view2.drafts.get("add:project")?.text, "Guide");
   ok(view2.arranged.peek().main.includes("subtasks") || view2.arranged.peek().beside.includes("subtasks"));
-  const bars = view2.restoredBars() as readonly unknown[];
-  strictEqual(bars.length, 3);
+  ok(view2.restoredFieldLine("due", true), "due draft stands beside the sentence");
+  ok(view2.restoredFieldLine("tags", false), "tags draft stands in its property row");
+  ok(view2.restoredFieldLine("project", false), "project draft stands in its property row");
+  ok(view2.arranged.peek().facts.includes("tags") && view2.arranged.peek().facts.includes("project"));
 
   for (const slot of ["estimate", "due", "add:subtasks", "add:tags", "add:project"]) view2.drafts.clear(slot);
   await world.run(world.now + 50);
@@ -1034,25 +1036,26 @@ test("W1: a plain-field or date draft never auto-overwrites a foreign change; Ke
 
   const restored = view.restoredPlain("estimate", view.drafts.get("estimate")) as readonly unknown[];
   const pf = given(restored[0]);
-  const bar = given(restored[2]);
+  const note = given(restored[2]);
   ok(pf.changed, "foreign change must be flagged on PlainField");
   strictEqual(pf.changed.who, undefined, "team mode does not force Elsewhere");
-  strictEqual(bar.exits, undefined, "overtaken bar must not offer Save before deciding");
+  strictEqual(note.places.save, undefined, "overtaken note must not offer Save before deciding");
 
-  const dateBar = given((view.restoredBars() as readonly unknown[])[0]);
-  deepStrictEqual(dateBar.exits.map((one: { label: readonly string[] }) => one.label[1]), ["Keep mine", "Throw it away"]);
+  const dateNote = given(view.restoredFieldLine("due", true));
+  strictEqual(given(dateNote.places.keep).label[1], "Keep mine");
+  strictEqual(given(dateNote.places.discard).label[1], "Throw it away");
 
   pf.changed.keep();
   await world.run();
   const afterRebase = view.restoredPlain("estimate", view.drafts.get("estimate")) as readonly unknown[];
   strictEqual(given(afterRebase[0]).changed, undefined);
-  const saveExit = given(afterRebase[2]).exits[0];
-  strictEqual(saveExit.label[1], "Save");
-  await world.finish(saveExit.onPress({ event: click }));
+  const saveBtn = given(given(afterRebase[2]).places.save);
+  strictEqual(saveBtn.label[1], "Save");
+  await world.finish(saveBtn.onPress({ event: click }));
   strictEqual(a.me.get(tasks, key)?.estimate, 42);
   strictEqual(view.drafts.get("estimate"), undefined);
 
-  dateBar.exits[1].onPress({ event: click });
+  given(dateNote.places.discard).onPress({ event: click });
   await world.run();
   strictEqual(a.me.get(tasks, key)?.due, "2027-01-20");
   strictEqual(view.drafts.get("due"), undefined);
