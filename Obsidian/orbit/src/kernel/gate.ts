@@ -880,6 +880,7 @@ export class Gate {
         if (of && reviewed(rule, of).length && !hasSeen(rule.in)) throw new Refusal("unseen", "review the record before deciding");
       }
     };
+    const saved: (() => void)[] = [];
     const tx = new Tx(this.#store, by, now, key ?? (salt || undefined), length => this.#host.random(length),
       of => home.owns(of) || !!undoing || resolving, (inner, used, value) => {
         const found = this.#homes.get(used.id), doing = found?.home.living?.doing.get(used.id);
@@ -898,7 +899,7 @@ export class Gate {
       }, () => {
         const owner = this.#homes.get(outer.id)!.home;
         return this.look(by, call.signal, observe, of => owner.owns(of));
-      }, this.look(by, call.signal, observe, () => true, "internal"), shared);
+      }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved);
     const hasSeen = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string };
@@ -1046,7 +1047,11 @@ export class Gate {
     const isPrivate = tx.private || onPages(operation) && (readPrivate || !!caller.run?.reads.signal.aborted) || this.#store.privateEvent(cause);
     const act = await this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
       ...(tx.words && { words: tx.words }), ...(key && sum && { req: key, sum, ...(!reaching && { out }) }), ...(because && { cause: because }), ...(skips && { skips }),
-      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, deviceOnly, isPrivate);
+      ...(caller.hops !== undefined ? { hops: caller.hops + 1 } : {}) }, signal, deviceOnly, isPrivate, () => {
+      for (const fn of saved) {
+        try { fn(); } catch (error) { this.#report(operation.id, error); }
+      }
+    });
     return deviceOnly ? { out } : { out, act: act.act };
   }
 
