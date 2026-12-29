@@ -56,7 +56,7 @@ test("a pending review without a submission date cannot hide submitted reviews",
   fake.reviews = [
     { ...comment(10), submitted_at: "2026-11-28T11:00:00Z", state: "APPROVED" },
     { ...comment(11), state: "PENDING" },
-  ] as ReturnType<typeof comment>[];
+  ] satisfies (ReturnType<typeof comment> & { state: string; submitted_at?: string })[];
   const answer = await client.read(repo, 1);
   assert.deepEqual(answer.conversation.flatMap(c => c.review ?? []), ["APPROVED"]);
   assert.equal(answer.partial, false);

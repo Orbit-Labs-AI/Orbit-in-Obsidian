@@ -117,7 +117,7 @@ export class Session implements Entry {
     if (revision !== this.#sync() || client !== this.#client) return empty(this.#problem);
     const point = { repository: repo, ...(number && { number }) };
     if (answer.source === "live") this.#ctx.emit(changed, { ...point, reset: false });
-    else if (withdrawn)
+    else if (withdrawn && answer.problem)
       this.#ctx.emit(changed, { ...point, reset: true, problem: answer.problem });
     return answer;
   }

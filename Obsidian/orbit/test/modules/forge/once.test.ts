@@ -1,9 +1,15 @@
-import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import { attempts, keepAttempt, settleAttempt, type Account } from "../../../src/contracts/forge-act.ts";
 import { contract, implement, operation, shape, text, whole, type Module } from "../../../src/kernel/index.ts";
-import { doings, keyOf, once, refuse, type Act, type Line, type Reply } from "../../../src/modules/forge/once.ts";
+import { answered, doings, keyOf, once, refuse, type Act, type Line, type Reply } from "../../../src/modules/forge/once.ts";
 import { Device, World } from "../../kit/world/world.ts";
+
+test("a preflight read with no reply is offline, not an uncertain write; a refusal keeps its reason", () => {
+  throws(() => answered({ is: "unsure" }), { code: "offline" });
+  throws(() => answered({ is: "refused", why: "limited", until: 500 }), { code: "limited" });
+  strictEqual(answered({ is: "done", data: 7 }), 7);
+});
 
 const name = { zh: "说一句", en: "Say it" }, account: Account = { host: "github.test", login: "ada", connection: 1 };
 const say = operation({
