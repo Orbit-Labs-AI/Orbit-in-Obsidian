@@ -62,8 +62,8 @@ export function summaryOf(sources: readonly CheckedSource[]): Words | null {
   }
   if (notHere) {
     clauses.push(notHere === 1
-      ? ["1 处未同步到本机", "1 is not on this device yet"]
-      : [`${notHere} 处未同步到本机`, `${notHere} are not on this device yet`]);
+      ? ["1 处未同步到这台设备", "1 is not on this device yet"]
+      : [`${notHere} 处未同步到这台设备`, `${notHere} are not on this device yet`]);
   }
   if (denied) {
     clauses.push(denied === 1
