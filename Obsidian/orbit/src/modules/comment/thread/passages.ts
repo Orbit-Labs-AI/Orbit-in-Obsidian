@@ -11,7 +11,7 @@ import {
 } from "../../../ui/index.ts";
 import type { SelectionRow } from "../selections.ts";
 import { startOnPassages } from "../window/sending.ts";
-import { drawnQuote, passageView } from "../window/standing.ts";
+import { foldQuote, passageView } from "../window/standing.ts";
 import { words } from "../window/words.ts";
 import { storiesOf } from "./compare.ts";
 import type { CommentEnv } from "./ground.ts";
@@ -157,7 +157,7 @@ export function createPassages(
           const now = writingAt.value.get(read);
           return {
             key: String(index),
-            text: drawnQuote(quoteOf(read)),
+            ...foldQuote(quoteOf(read)),
             ...(now?.changed ? { says: words.whileWriting } : {}),
             ...(now?.span ? { onJump: () => env.away(() => goTo(about, now.span, now.version)) } : {}),
             ...(row && reads.length > 1
