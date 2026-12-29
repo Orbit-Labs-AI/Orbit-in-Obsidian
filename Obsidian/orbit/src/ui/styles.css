@@ -31,6 +31,7 @@
 @import "./parts/toast/toast.css";
 @import "./parts/foot-line/foot-line.css";
 @import "./parts/alert-bar/alert-bar.css";
+@import "./parts/diff/diff.css";
 @import "./parts/disclosure/disclosure.css";
 @import "./parts/confirm/confirm.css";
 @import "./parts/dialog/dialog.css";
