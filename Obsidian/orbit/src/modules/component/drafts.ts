@@ -1,7 +1,7 @@
 import { blockDrafts, dropDraft, keepDraft, type Attempt, type BlockDraft, type Bound, type DraftKey, type FormDraft } from "../../contracts/component.ts";
 import { digest, files, same, type Caller, type Context, type FileChange, type Rec, type Stop } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
-import { find, spanOf, type Place } from "../../shared/markdown/place.ts";
+import { find, follow, spanOf, spotOf, type Found, type Place } from "../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
 
 type Typed = Readonly<Record<string, string>>;
@@ -12,17 +12,34 @@ export interface FormPlace { readonly note: string; readonly tree: MarkdownTree;
 
 const KEPT_DAYS = 30, DAY = 86_400_000, WRITES = "drafts";
 
-/** The blocks of this kind that a place can mean now; more than one where nobody can tell them apart. A `strict` one still says the very same. */
-function meant(tree: MarkdownTree, place: string, kind: "code" | "table", strict = false): readonly Block[] {
-  const found = find(tree, `file:here${place}` as Place), spots = "at" in found ? (strict && found.state !== "same" ? [] : [found.at]) : found.state === "unsure" ? found.candidates : [], spans = spots.map(spot => spanOf(tree, spot));
+type Kind = "code" | "table";
+/** The form and the table of a draft in one text of its note; several where nobody can tell them apart, none where they are gone. */
+interface Standing { readonly tree: MarkdownTree; readonly code: readonly Block[]; readonly table: readonly Block[] }
+
+/** The blocks of this kind that were found. */
+function blocksOf(tree: MarkdownTree, found: Found, kind: Kind): readonly Block[] {
+  const spans = ("at" in found ? [found.at] : found.state === "unsure" ? found.candidates : []).map(spot => spanOf(tree, spot));
   return spans.length ? [...tree.blocks()].filter(block => {
     const own = block.kind === kind ? tree.locate(block) : null;
     return own && spans.some(at => at.from >= own.from && at.to <= own.to);
   }) : [];
 }
+/** What a block has become in the next text. Among several that say the same it is the one of the same rank, as long as they are as many as before: words that are only typed may follow so far, nothing that is written may. */
+function followed(before: MarkdownTree, after: MarkdownTree, block: Block, kind: Kind): readonly Block[] {
+  const found = blocksOf(after, follow(before, after, spotOf([block]), null), kind);
+  if (found.length === 1) return found;
+  const says = (tree: MarkdownTree, one: Block) => tree.source(kind === "table" ? one.children[0]! : one), all = (tree: MarkdownTree) => [...tree.blocks()].filter(one => one.kind === kind && says(tree, one) === says(before, block));
+  const was = all(before), now = all(after);
+  return was.length === now.length ? [now[was.indexOf(block)]!] : found;
+}
+/** What a kept place means now. A form that says something else by now is another form; for the table it is enough that it can be the one, since nothing is written here. */
+function placed(tree: MarkdownTree, place: string | null | undefined, kind: Kind): readonly Block[] {
+  const found = place ? find(tree, `file:here${place}` as Place) : null;
+  return !found || kind === "code" && found.state === "changed" ? [] : blocksOf(tree, found, kind);
+}
 
 /**
- * Half-filled forms on this device. A draft belongs to one form, one table and one set of questions, and is found again where the lines still say the same.
+ * Half-filled forms on this device. A draft belongs to one form, one table and one set of questions. It follows them through what was seen to change, and is found again where the lines still say the same.
  * Words that have lost their form are offered to one like it, never put in. All writes go one after the other, by the module's own voice.
  */
 export class Drafts {
@@ -35,6 +52,9 @@ export class Drafts {
   readonly #after = new Map<DraftKey, DraftKey>();
   /** Drafts of which a press is under way, with the words that it took. */
   readonly #held = new Map<DraftKey, Typed>();
+  /** Where the drafts stood in the text of their note that was seen last. */
+  readonly #seen = new Map<DraftKey, Standing>();
+  readonly #drawn = new WeakMap<Spot, Standing>();
   readonly #hearers = new Set<() => void>();
   constructor(context: Context) { this.#context = context; }
 
@@ -46,19 +66,29 @@ export class Drafts {
   /** The draft of a form as it is drawn. `owner` is what lives as long as this drawing of the block. */
   at(owner: object, { note, tree, block, at, table, bound }: FormPlace): FormDraft {
     const asks = digest(JSON.stringify([bound.act.does, bound.asked.map(({ name, as }) => [name, as])])), spot: Spot = { note, asks, block: at, table };
-    const { mine, lost } = this.#found(spot, tree, block), id = mine?.key ?? this.#fresh(owner);
+    const target = placed(tree, table, "table")[0], { mine, lost } = this.#found(note, asks, tree, block, target), id = mine?.key ?? this.#fresh(owner);
+    if (mine && mine.asks === asks && (mine.block !== at || (mine.table ?? null) !== table)) this.#context.work.once(`place:${id}`, "soon", () => this.#replace(id, spot));
     const draft: BlockDraft = {
       id, values: this.#typed.get(id)?.values ?? mine?.values ?? {}, state: mine?.sent?.asked ? "uncertain" : mine?.sent || this.#held.has(id) ? "sending" : "typing",
       ...(lost && { lost: { id: lost.key, values: lost.values } }),
     };
+    this.#drawn.set(spot, { tree, code: [block], table: target ? [target] : [] });
     return { id, spot, draft, keep: values => this.#keep(id, spot, values), drop: one => { void this.drop(one as DraftKey); } };
   }
-  #found({ note, asks, table }: Spot, tree: MarkdownTree, here: Block): { readonly mine?: Row; readonly lost?: Row } {
+  /** Once it was seen in one text, a draft is followed into the next, also where its lines were changed; before that its place is looked up. */
+  #standing(row: Row, tree: MarkdownTree): Standing {
+    const was = this.#seen.get(row.key);
+    if (was?.tree === tree) return was;
+    const go = (kind: Kind, place: string | null | undefined) => was?.[kind].length === 1 ? followed(was.tree, tree, was[kind][0]!, kind) : placed(tree, place, kind);
+    const now = { tree, code: go("code", row.block), table: go("table", row.table) };
+    this.#seen.set(row.key, now);
+    return now;
+  }
+  #found(note: string, asks: string, tree: MarkdownTree, here: Block, target: Block | undefined): { readonly mine?: Row; readonly lost?: Row } {
     const vault = this.#context.has(files) ? this.#context.use(files) : null, rows = this.all.filter(row => row.note === note || vault && !vault.get(row.note)).sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
-    if (!rows.length) return {};
-    const target = table === null ? undefined : meant(tree, table, "table")[0], near: Row[] = [], own: Row[] = [];
+    const near: Row[] = [], own: Row[] = [];
     for (const row of rows) {
-      const forms = row.block ? meant(tree, row.block, "code", true) : [], tables = row.table ? meant(tree, row.table, "table") : [], isHere = forms.includes(here);
+      const { code: forms, table: tables } = this.#standing(row, tree), isHere = forms.includes(here);
       const fills = !tables.length || !!target && tables.includes(target);
       if (isHere && row.note === note && row.asks === asks && fills && (forms.length === 1 || tables.length === 1)) own.push(row);
       else if ((isHere || forms.length !== 1) && (isHere || row.asks === asks || !!target && tables.includes(target))) near.push(row);
@@ -111,10 +141,19 @@ export class Drafts {
       if (this.#typed.get(id) === typed) this.#typed.delete(id);
     }
   }
-  async #put(own: Caller, draft: DraftKey, spot: Pick<Row, "note" | "asks"> & { readonly block?: string | null; readonly table?: string | null }, values: Typed, sent: Attempt | null): Promise<void> {
+  async #put(own: Caller, draft: DraftKey, spot: Pick<Row, "note" | "asks"> & { readonly block?: string | null; readonly table?: string | null }, values: Typed, sent: Attempt | null, standing = this.#drawn.get(spot as Spot)): Promise<void> {
+    if (standing && !this.#seen.has(draft)) this.#seen.set(draft, standing);
     await own.call(keepDraft, { draft, note: spot.note, asks: spot.asks, block: spot.block ?? null, table: spot.table ?? null, values, sent });
   }
+  /** The place of a draft as it is drawn now, so that it is found again after the app was closed. */
+  #replace(id: DraftKey, spot: Spot): Promise<void> {
+    return this.#write(async own => {
+      const row = this.get(id);
+      if (row && (row.block !== spot.block || (row.table ?? null) !== spot.table)) await this.#put(own, id, spot, row.values, row.sent ?? null);
+    });
+  }
   async #remove(own: Caller, id: DraftKey): Promise<void> {
+    this.#seen.delete(id);
     const row = this.get(id);
     if (row) await own.call(dropDraft, { draft: id }, { expect: row.$.revision });
     this.#over.set(id, row?.values ?? this.#over.get(id) ?? {});
@@ -144,7 +183,7 @@ export class Drafts {
   anew(id: DraftKey): Promise<void> {
     return this.#write(async own => {
       const row = this.get(id);
-      if (row) { await this.#put(own, this.#new(), row, row.values, null); await this.#remove(own, id); }
+      if (row) { await this.#put(own, this.#new(), row, row.values, null, this.#seen.get(id)); await this.#remove(own, id); }
       this.#told();
     });
   }
@@ -176,7 +215,7 @@ export class Drafts {
     for (const row of this.all) {
       if (this.#context.now() - Date.parse(row.at ?? "") < KEPT_DAYS * DAY) continue;
       const text = row.block ? await read(row.note) : null;
-      if (row.block && text !== null && meant(parse(text), row.block, "code", true).length) continue;
+      if (text !== null && placed(parse(text), row.block, "code").length) continue;
       await this.#write(async own => {
         if (this.get(row.key)?.at !== row.at) return;
         if (row.block) await this.#put(own, row.key, { ...row, block: null }, row.values, row.sent ?? null);

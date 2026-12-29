@@ -1,10 +1,10 @@
 import { acts, addRow, blockDrafts, type componentModule, type DraftKey, type FormDraft, type PressAct, type PressHands, type PressOutcome, type ReadyAct, type RowWritten } from "../../contracts/component.ts";
-import { patchNote, type ManagedNotes } from "../../contracts/docmodel.ts";
+import type { ManagedNotes } from "../../contracts/docmodel.ts";
 import { digest, filesChanged, Refusal, undo, type Caller, type Context, type Done, type Implementation, type Json, type NotePress, type Operation, type Stay, type Words } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { isUnsaid } from "../../ui/shell/refusal.ts";
 import { Drafts } from "./drafts.ts";
-import { writeRow } from "./row.ts";
+import { takeBack, writeRow } from "./row.ts";
 
 const SAYS = {
   own: { zh: "只有本人在笔记中点击才会执行。", en: "Only a person's own press does this." },
@@ -173,7 +173,7 @@ export class Presses {
     const undone = async (event: unknown): Promise<PressOutcome> => {
       const ui = this.#context.use(screens), stay = this.#lasting ??= ui.stay(this.#context.signal), press = ui.pressed(event);
       try {
-        const saved = row ? (await stay.call(patchNote, { file: row.path, since: row.since, edits: row.back })).out.saved : (await stay.call(undo, { act: act! }, press ? { press } : {})).out.undone > 0 || null;
+        const saved = row ? await takeBack(row, stay) : (await stay.call(undo, { act: act! }, press ? { press } : {})).out.undone > 0 || null;
         if (saved === null) return this.#no("stale", SAYS.kept);
         if (form) await this.drafts.restore(form.at.spot, form.typed);
         return { done: true, says: this.#context.say(saved ? SAYS.undone : SAYS.undoneSoon) };
