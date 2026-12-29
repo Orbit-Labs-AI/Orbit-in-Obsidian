@@ -1,5 +1,6 @@
 import { createElement } from "preact";
 import type { Example } from "../../../../src/ui/component.ts";
+import { worksOn } from "../../../../src/ui/frame.ts";
 import { EmptyState } from "../../../../src/ui/parts/empty-state/empty-state.ts";
 
 const nothing = () => {};
@@ -45,6 +46,15 @@ export const examples: readonly Example[] = [
       detail: ["林澈在团队设置中关闭了外部抓取，以免在离线环境中产生失败记录。", "Lin Che disabled external link fetching in team settings to avoid offline failures."],
       primary: { label: ["启用网页卡片", "Enable link cards"], blocked: ["由维护者林澈锁定", "Locked by maintainer Lin Che"], onPress: nothing },
       exits: [{ label: ["查看团队设置", "Open team settings"], onPress: nothing }],
+    }),
+  },
+  {
+    name: ["这台设备用不了的功能", "Function that works on another device"],
+    shows: ["elsewhere"],
+    draw: () => createElement(EmptyState, {
+      kind: "elsewhere",
+      reason: worksOn({ name: ["命令行", "The command line"], on: "computer" }),
+      detail: ["Obsidian 命令行需要电脑，请在这里直接使用 Orbit 的对应功能。", "Use Orbit’s actions here; the Obsidian command line needs a computer."],
     }),
   },
   {
