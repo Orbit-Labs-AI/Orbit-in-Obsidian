@@ -1,7 +1,11 @@
 import type { Api, AssistantMessage, Context, Model, SimpleStreamOptions, ThinkingLevel, TranscriptContext } from "@earendil-works/pi-ai";
+import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
+import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { getSupportedThinkingLevels, isModelType } from "@earendil-works/pi-ai/models";
+import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
 import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
+import { OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
 import {
   DEFAULT_MAX_REQUEST_BYTES,
@@ -9,7 +13,6 @@ import {
   SUPPORTED_WORKER_ROUTES,
   type ExchangeEvidence,
   type ExchangeUsage,
-  type HostRefusalReason,
   type ModelRoute,
   type RouteFailureReason,
   type WorkerModelApi,
@@ -20,7 +23,9 @@ import {
 import type { Route, Send } from "./protocol.ts";
 
 const utf8 = new TextEncoder();
-const PLACEHOLDER_API_KEY = "orbit-host-injected";
+const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16;
+const ANTHROPIC_THINKING_MIN_BUDGET = 1024;
+const ANTHROPIC_BUDGET_MIN_OUTPUT_TOKENS = ANTHROPIC_THINKING_MIN_BUDGET + 1;
 const VALID_METHODS: ReadonlySet<string> = new Set<WorkerModelMethod>(["api-key", "plan", "none"]);
 
 const ALLOWED_HEADERS: Readonly<Record<WorkerModelApi, readonly string[]>> = {
@@ -37,25 +42,104 @@ interface RouteDriver {
   readonly api: WorkerModelApi;
   readonly methods: readonly WorkerModelMethod[];
   readonly models: Readonly<Record<string, Model<Api>>>;
+  readonly placeholderApiKey: string;
   readonly expectedUrl: (model: Model<Api>) => string;
   readonly streamSimple: PiStreamSimple;
+  readonly preparePayload?: (payload: unknown, cap: number) => unknown;
+  readonly verifyLimit: (body: Readonly<Record<string, unknown>>, cap: number) => boolean;
 }
 
-let googleApiInstance: ReturnType<typeof googleGenerativeAIApi> | undefined;
+function lazyApi<T>(factory: () => T): () => T {
+  let instance: T | undefined;
+  return () => (instance ??= factory());
+}
 
-function getGoogleApi() {
-  googleApiInstance ??= googleGenerativeAIApi();
-  return googleApiInstance;
+const getGoogleApi = lazyApi(googleGenerativeAIApi);
+const getAnthropicApi = lazyApi(anthropicMessagesApi);
+const getOpenAIApi = lazyApi(openAIResponsesApi);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function hasText(value: unknown): boolean {
+  return typeof value === "string" && value.length > 0;
+}
+
+function optCount(value: unknown): unknown {
+  return value === null ? undefined : value;
+}
+
+function routeMethods(provider: string): readonly WorkerModelMethod[] {
+  return SUPPORTED_WORKER_ROUTES.find(one => one.provider === provider)?.methods ?? [];
+}
+
+function usesAnthropicBudgetThinking(model: Model<Api>, level: string | null): boolean {
+  return (
+    model.api === "anthropic-messages" &&
+    model.reasoning &&
+    level !== null &&
+    level !== "off" &&
+    (model as { readonly compat?: { readonly forceAdaptiveThinking?: boolean } }).compat?.forceAdaptiveThinking !== true
+  );
 }
 
 const DRIVERS: Readonly<Record<string, RouteDriver>> = {
   google: {
     provider: "google",
     api: "google-generative-ai",
-    methods: SUPPORTED_WORKER_ROUTES[0]!.methods,
+    methods: routeMethods("google"),
     models: GOOGLE_MODELS as Readonly<Record<string, Model<Api>>>,
+    placeholderApiKey: "orbit-host-injected",
     expectedUrl: model => `${model.baseUrl.replace(/\/+$/, "")}/models/${encodeURIComponent(model.id)}:streamGenerateContent?alt=sse`,
     streamSimple: (model, context, options) => getGoogleApi().streamSimple(model as Model<"google-generative-ai">, context, options),
+    verifyLimit: (body, cap) => isRecord(body.generationConfig) && body.generationConfig.maxOutputTokens === cap,
+  },
+  anthropic: {
+    provider: "anthropic",
+    api: "anthropic-messages",
+    methods: routeMethods("anthropic"),
+    models: ANTHROPIC_MODELS as Readonly<Record<string, Model<Api>>>,
+    placeholderApiKey: "sk-ant-api03-orbit-host-injected",
+    expectedUrl: model => `${model.baseUrl.replace(/\/+$/, "")}/v1/messages?beta=true`,
+    streamSimple: (model, context, options) => getAnthropicApi().streamSimple(model as Model<"anthropic-messages">, context, options),
+    preparePayload(payload, cap) {
+      if (!isRecord(payload)) return payload;
+      const body: Record<string, unknown> = { ...payload, max_tokens: cap };
+      delete body.fallbacks;
+      if (Array.isArray(body.betas)) {
+        const betas = body.betas.filter((beta): beta is string => typeof beta === "string" && !beta.startsWith("server-side-fallback-"));
+        if (betas.length > 0) body.betas = betas;
+        else delete body.betas;
+      }
+      if (isRecord(body.thinking) && body.thinking.type === "enabled") {
+        const rawBudget = isNonNegativeSafeInt(body.thinking.budget_tokens) ? body.thinking.budget_tokens : ANTHROPIC_THINKING_MIN_BUDGET;
+        const maxBudget = Math.max(ANTHROPIC_THINKING_MIN_BUDGET, cap - ANTHROPIC_THINKING_MIN_BUDGET);
+        body.thinking = {
+          ...body.thinking,
+          budget_tokens: Math.max(ANTHROPIC_THINKING_MIN_BUDGET, Math.min(rawBudget, maxBudget)),
+        };
+      }
+      return body;
+    },
+    verifyLimit(body, cap) {
+      if (body.max_tokens !== cap || body.fallbacks !== undefined) return false;
+      if (isRecord(body.thinking) && body.thinking.type === "enabled") {
+        const budget = body.thinking.budget_tokens;
+        return isNonNegativeSafeInt(budget) && budget >= ANTHROPIC_THINKING_MIN_BUDGET && budget < cap;
+      }
+      return true;
+    },
+  },
+  openai: {
+    provider: "openai",
+    api: "openai-responses",
+    methods: routeMethods("openai"),
+    models: OPENAI_MODELS as Readonly<Record<string, Model<Api>>>,
+    placeholderApiKey: "sk-orbit-host-injected",
+    expectedUrl: model => `${model.baseUrl.replace(/\/+$/, "")}/responses`,
+    streamSimple: (model, context, options) => getOpenAIApi().streamSimple(model as Model<"openai-responses">, context, options),
+    verifyLimit: (body, cap) => body.max_output_tokens === cap,
   },
 };
 
@@ -126,6 +210,12 @@ export function validateSubmitRoute(callModel: string, text: string, raw: unknow
   }
 
   if (longest > piModel.maxTokens) return { ok: false, reason: "invalid" };
+  if (driver.api === "openai-responses" && longest < OPENAI_RESPONSES_MIN_OUTPUT_TOKENS) {
+    return { ok: false, reason: "invalid" };
+  }
+  if (usesAnthropicBudgetThinking(piModel, level) && longest < ANTHROPIC_BUDGET_MIN_OUTPUT_TOKENS) {
+    return { ok: false, reason: "invalid" };
+  }
 
   const maxRequestBytes = piModel.inputLimits?.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES;
   if (utf8.encode(text).byteLength > maxRequestBytes) return { ok: false, reason: "oversized" };
@@ -295,41 +385,197 @@ export function evaluateUsageCounts(
   };
 }
 
-interface RawGoogleUsage {
-  readonly promptTokenCount?: unknown;
-  readonly cachedContentTokenCount?: unknown;
-  readonly candidatesTokenCount?: unknown;
-  readonly thoughtsTokenCount?: unknown;
-  readonly totalTokenCount?: unknown;
+const OPENAI_DELTA_EVENTS = new Set([
+  "response.output_text.delta",
+  "response.refusal.delta",
+  "response.reasoning_summary_text.delta",
+  "response.reasoning_text.delta",
+  "response.function_call_arguments.delta",
+  "response.custom_tool_call_input.delta",
+]);
+
+function googleHasOutput(chunk: Record<string, unknown>): boolean {
+  if (!Array.isArray(chunk.candidates)) return false;
+  for (const candidate of chunk.candidates) {
+    if (!isRecord(candidate) || !isRecord(candidate.content) || !Array.isArray(candidate.content.parts)) continue;
+    for (const part of candidate.content.parts) {
+      if (!isRecord(part)) continue;
+      if (
+        hasText(part.text) ||
+        part.functionCall != null ||
+        part.executableCode != null ||
+        part.codeExecutionResult != null ||
+        part.inlineData != null
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function anthropicHasOutput(event: Record<string, unknown>): boolean {
+  if (event.type === "content_block_start" && isRecord(event.content_block)) {
+    const block = event.content_block;
+    return (
+      (block.type === "text" && hasText(block.text)) ||
+      (block.type === "thinking" && hasText(block.thinking)) ||
+      block.type === "redacted_thinking" ||
+      block.type === "tool_use"
+    );
+  }
+  if (event.type === "content_block_delta" && isRecord(event.delta)) {
+    const delta = event.delta;
+    return (
+      (delta.type === "text_delta" && hasText(delta.text)) ||
+      (delta.type === "thinking_delta" && hasText(delta.thinking)) ||
+      (delta.type === "input_json_delta" && hasText(delta.partial_json))
+    );
+  }
+  return false;
+}
+
+function openaiItemHasOutput(item: Record<string, unknown>): boolean {
+  if (item.type === "function_call" || item.type === "custom_tool_call") return true;
+  if (item.type === "message") {
+    return Array.isArray(item.content) && item.content.some(part => isRecord(part) && (hasText(part.text) || hasText(part.refusal)));
+  }
+  if (item.type === "reasoning") {
+    return (
+      (Array.isArray(item.summary) && item.summary.some(part => isRecord(part) && hasText(part.text))) ||
+      (Array.isArray(item.content) && item.content.some(part => isRecord(part) && hasText(part.text))) ||
+      hasText(item.encrypted_content)
+    );
+  }
+  return false;
+}
+
+function openaiHasOutput(event: Record<string, unknown>): boolean {
+  const type = event.type;
+  if (typeof type !== "string") return false;
+  if (OPENAI_DELTA_EVENTS.has(type)) return hasText(event.delta);
+  if (type === "response.function_call_arguments.done") return hasText(event.arguments);
+  if (type === "response.custom_tool_call_input.done") return hasText(event.input);
+  if (type === "response.output_item.added" || type === "response.output_item.done") {
+    return isRecord(event.item) && openaiItemHasOutput(event.item);
+  }
+  return false;
 }
 
 export class UsageObserver {
   private sawUsage = false;
+  private stale = false;
   private ambiguousRaw = false;
   private lastCounts: ReportedCounts | undefined;
+  private anthropicBase: { read?: unknown; reread?: unknown; cacheWrite?: unknown } = {};
 
-  observe(api: WorkerModelApi, event: unknown): void {
-    if (api !== "google-generative-ai" || !event || typeof event !== "object") return;
-    const chunk = event as { usageMetadata?: unknown };
-    if (chunk.usageMetadata === undefined) return;
-    if (!chunk.usageMetadata || typeof chunk.usageMetadata !== "object" || Array.isArray(chunk.usageMetadata)) {
-      this.sawUsage = true;
-      this.ambiguousRaw = true;
-      return;
-    }
+  private record(counts: ReportedCounts, fresh: boolean): void {
     this.sawUsage = true;
-    const raw = chunk.usageMetadata as RawGoogleUsage;
-    const counts: ReportedCounts = {
-      input: raw.promptTokenCount,
-      reread: raw.cachedContentTokenCount,
-      answer: raw.candidatesTokenCount,
-      thinking: raw.thoughtsTokenCount,
-      total: raw.totalTokenCount,
-    };
     this.lastCounts = counts;
-    for (const field of [counts.input, counts.reread, counts.answer, counts.thinking, counts.total]) {
+    if (fresh) this.stale = false;
+    for (const field of [counts.input, counts.read, counts.reread, counts.cacheWrite, counts.written, counts.answer, counts.thinking, counts.total]) {
       if (field !== undefined && !isNonNegativeSafeInt(field)) {
         this.ambiguousRaw = true;
+      }
+    }
+  }
+
+  observe(api: WorkerModelApi, event: unknown): void {
+    if (!isRecord(event)) return;
+    if (api === "google-generative-ai") {
+      const meta = event.usageMetadata;
+      if (meta === undefined || meta === null) {
+        if (googleHasOutput(event)) this.stale = true;
+        return;
+      }
+      if (!isRecord(meta)) {
+        this.sawUsage = true;
+        this.ambiguousRaw = true;
+        this.stale = false;
+        return;
+      }
+      this.record({
+        input: optCount(meta.promptTokenCount),
+        reread: optCount(meta.cachedContentTokenCount),
+        answer: optCount(meta.candidatesTokenCount),
+        thinking: optCount(meta.thoughtsTokenCount),
+        total: optCount(meta.totalTokenCount),
+      }, true);
+      return;
+    }
+
+    if (api === "anthropic-messages") {
+      if (anthropicHasOutput(event)) {
+        this.stale = true;
+        return;
+      }
+      if (event.type === "message_start") {
+        const usage = isRecord(event.message) ? event.message.usage : undefined;
+        if (usage === undefined || usage === null) return;
+        if (!isRecord(usage)) {
+          this.sawUsage = true;
+          this.ambiguousRaw = true;
+          return;
+        }
+        this.anthropicBase = {
+          read: optCount(usage.input_tokens),
+          reread: optCount(usage.cache_read_input_tokens),
+          cacheWrite: optCount(usage.cache_creation_input_tokens),
+        };
+        this.stale = true;
+        this.record({ ...this.anthropicBase, written: optCount(usage.output_tokens) }, false);
+        return;
+      }
+      if (event.type === "message_delta") {
+        const usage = event.usage;
+        if (usage === undefined || usage === null) return;
+        if (!isRecord(usage)) {
+          this.sawUsage = true;
+          this.ambiguousRaw = true;
+          return;
+        }
+        if (usage.input_tokens !== undefined && usage.input_tokens !== null) this.anthropicBase.read = usage.input_tokens;
+        if (usage.cache_read_input_tokens !== undefined && usage.cache_read_input_tokens !== null) this.anthropicBase.reread = usage.cache_read_input_tokens;
+        if (usage.cache_creation_input_tokens !== undefined && usage.cache_creation_input_tokens !== null) this.anthropicBase.cacheWrite = usage.cache_creation_input_tokens;
+        const details = usage.output_tokens_details;
+        if (details !== undefined && details !== null && !isRecord(details)) this.ambiguousRaw = true;
+        const written = optCount(usage.output_tokens);
+        this.record({
+          ...this.anthropicBase,
+          written,
+          thinking: isRecord(details) ? optCount(details.thinking_tokens) : undefined,
+        }, written !== undefined);
+      }
+      return;
+    }
+
+    if (api === "openai-responses") {
+      if (openaiHasOutput(event)) {
+        this.stale = true;
+        return;
+      }
+      if (event.type === "response.completed" || event.type === "response.incomplete") {
+        const usage = isRecord(event.response) ? event.response.usage : undefined;
+        if (usage === undefined || usage === null) return;
+        if (!isRecord(usage)) {
+          this.sawUsage = true;
+          this.ambiguousRaw = true;
+          return;
+        }
+        const inDet = usage.input_tokens_details;
+        const outDet = usage.output_tokens_details;
+        if ((inDet !== undefined && inDet !== null && !isRecord(inDet)) || (outDet !== undefined && outDet !== null && !isRecord(outDet))) {
+          this.ambiguousRaw = true;
+        }
+        const written = optCount(usage.output_tokens);
+        this.record({
+          input: optCount(usage.input_tokens),
+          reread: isRecord(inDet) ? optCount(inDet.cached_tokens) : undefined,
+          cacheWrite: isRecord(inDet) ? optCount(inDet.cache_write_tokens) : undefined,
+          written,
+          thinking: isRecord(outDet) ? optCount(outDet.reasoning_tokens) : undefined,
+          total: optCount(usage.total_tokens),
+        }, written !== undefined);
       }
     }
   }
@@ -360,10 +606,10 @@ export class UsageObserver {
     if (!streamComplete) {
       return { usage: evaluateUsageCounts(undefined, evidence, model, message.usage), evidence };
     }
-    if (api !== "google-generative-ai") {
+    if (api !== "google-generative-ai" && api !== "anthropic-messages" && api !== "openai-responses") {
       return { usage: { status: "unknown", reason: "ambiguous" }, evidence };
     }
-    const counts = !this.sawUsage
+    const counts = !this.sawUsage || this.stale
       ? undefined
       : this.ambiguousRaw
         ? { ...(this.lastCounts ?? {}), malformed: true }
@@ -379,6 +625,7 @@ export interface ActiveStreamBridge {
   readonly exchangeId: string;
   readonly callId: string;
   receive(reply: WorkerStreamReply): "ok" | "stale" | "invalid";
+  fail(reason: RouteFailureReason): void;
   abort(): void;
 }
 
@@ -387,6 +634,7 @@ export interface RoutedStreamCallbacks {
   readonly attach: (bridge: ActiveStreamBridge) => void;
   readonly detach: (exchangeId: string) => void;
   readonly onFailureReason: (reason: RouteFailureReason) => void;
+  readonly isCancelling?: () => boolean;
 }
 
 export function createRoutedStream(
@@ -487,10 +735,6 @@ export function createRoutedStream(
         }
         case "status": {
           if (streamState !== "awaiting-status" || !statusResolve) return "invalid";
-          streamState = "streaming";
-          const resolve = statusResolve;
-          statusResolve = undefined;
-          statusReject = undefined;
           const contentType = reply.contentType ?? (reply.status >= 200 && reply.status < 300 ? "text/event-stream" : "application/json");
           const bodyStream = new ReadableStream<Uint8Array>({
             start(ctrl) {
@@ -506,7 +750,19 @@ export function createRoutedStream(
               }
             },
           }, { highWaterMark: 0 });
-          resolve(new Response(bodyStream, { status: reply.status, headers: { "content-type": contentType } }));
+          let response: Response;
+          try {
+            response = new Response(bodyStream, { status: reply.status, headers: { "content-type": contentType } });
+          } catch {
+            callbacks.onFailureReason("broken");
+            terminateBridge(new Error("Invalid status response"), false);
+            return "invalid";
+          }
+          streamState = "streaming";
+          const resolve = statusResolve;
+          statusResolve = undefined;
+          statusReject = undefined;
+          resolve(response);
           return "ok";
         }
         case "bytes": {
@@ -533,6 +789,10 @@ export function createRoutedStream(
           return "ok";
         }
       }
+    },
+    fail(reason) {
+      callbacks.onFailureReason(reason);
+      terminateBridge(new Error("Invalid host reply"), false);
     },
     abort() {
       terminateBridge(new Error("Request aborted"), false);
@@ -579,9 +839,14 @@ export function createRoutedStream(
       callbacks.onFailureReason("unsupported-provider");
       throw new Error("Non-JSON request payload");
     }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    if (!isRecord(parsed)) {
       callbacks.onFailureReason("unsupported-provider");
       throw new Error("Non-object request payload");
+    }
+    const cap = Math.min(route.longest, model.maxTokens);
+    if (!driver.verifyLimit(parsed, cap)) {
+      callbacks.onFailureReason("longest");
+      throw new Error("Outgoing answer limit mismatch");
     }
 
     const headers: Record<string, string> = {};
@@ -590,7 +855,7 @@ export function createRoutedStream(
       if (value !== null) headers[name] = value;
     }
 
-    if (controller.signal.aborted || request.signal.aborted) throw new Error("Request aborted");
+    if (controller.signal.aborted || request.signal.aborted || callbacks.isCancelling?.()) throw new Error("Request aborted");
 
     return new Promise<Response>((resolve, reject) => {
       statusResolve = resolve;
@@ -618,13 +883,15 @@ export function createRoutedStream(
   const reasoning: ThinkingLevel | undefined =
     route.level !== null && route.level !== "off" ? (route.level as ThinkingLevel) : undefined;
 
+  const cap = Math.min(route.longest, model.maxTokens);
   const piStream = driver.streamSimple(model, normalizeContext(context), {
-    apiKey: PLACEHOLDER_API_KEY,
+    apiKey: driver.placeholderApiKey,
     signal: controller.signal,
     maxRetries: 0,
-    maxTokens: Math.min(route.longest, model.maxTokens),
+    maxTokens: cap,
     fetch: portFetch,
     ...(reasoning !== undefined ? { reasoning } : {}),
+    ...(driver.preparePayload ? { onPayload: payload => driver.preparePayload!(payload, cap) } : {}),
     onProviderStreamEvent(event) {
       observer.observe(api, event);
     },

@@ -1,7 +1,7 @@
 import { choices, choose, chooseAccount, consents, createConsent, listAccounts, listModels, modelModule, monthLimit, longestAnswer, payers, supplies, theChoice, type AccountFacts, type Blocked, type Supply, type SupplyRole } from "../../contracts/model.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Words } from "../../kernel/index.ts";
 import { termsOf, withheld } from "./consent.ts";
-import { doorOf, usedIn, type Standing } from "./door.ts";
+import { doorOf, type Standing } from "./door.ts";
 import { lister } from "./listing.ts";
 import type { CatalogueSnapshot } from "../../shared/model/catalogue.ts";
 import { SUPPORTED_WORKER_ROUTES } from "../../shared/model/exchange.ts";
@@ -94,7 +94,7 @@ export default implement(modelModule, async context => {
     const terms = termsOf(plan, month);
     return { terms, plan, blocked: withheld(terms, [...look.all(consents)], seal, problem) };
   };
-  const { door, keyed, reserve, settle } = doorOf(context, { known: need, stands });
+  const { door, keyed, reserve, settle, used } = doorOf(context, { known: need, stands });
 
   return {
     operations: {
@@ -157,6 +157,6 @@ export default implement(modelModule, async context => {
         for (const row of [...tx.all(consents)]) if (row.account === account && row.notice) tx.change(consents, row.key, { notice: "" });
       },
     },
-    gives: { "model.here": door, "model.sends": keyed, "model.used": { used: (look: Look) => usedIn(look, context.now()) } },
+    gives: { "model.here": door, "model.sends": keyed, "model.used": { used } },
   };
 });

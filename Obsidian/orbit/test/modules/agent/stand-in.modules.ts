@@ -52,7 +52,7 @@ const driver = implement(standIn, context => {
     },
   };
   return { gives: { "standin.on-task": onTask, "standin.driver": {
-    terms: async ({ ask: { wish } }) => ({ model: wish.model ?? "stand-in", thinking: wish.thinking, account: "nobody", destination: "nowhere.example", seal: "s", source: "1" }),
+    terms: async ({ ask: { wish } }) => ({ model: wish.model ?? "stand-in", thinking: wish.thinking, account: "nobody", destination: "nowhere.example", seal: "s" }),
     async run(handoff: Handoff) {
       const draft = (await writer!).begin(handoff);
       page.asked.push({ request: handoff.request, ask: handoff.ask });

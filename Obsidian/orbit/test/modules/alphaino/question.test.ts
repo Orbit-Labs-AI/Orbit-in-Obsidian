@@ -1,7 +1,8 @@
-import { deepStrictEqual, doesNotMatch, match, notStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, notStrictEqual, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import type { ContextPacket, ContextSource } from "../../../src/contracts/context.ts";
-import { partsOf, questionFor, versionOf } from "../../../src/modules/alphaino/question.ts";
+import type { Ask } from "../../../src/contracts/mention.ts";
+import { isConfirmed, questionFor, withQuestion } from "../../../src/modules/alphaino/question.ts";
 import type { FakeWorkerBehavior } from "../../kit/services/workers.ts";
 import { Lab } from "./lab.ts";
 
@@ -30,29 +31,24 @@ test("text that was read can't close its own frame, and the frame differs with w
   match(asked, /title="A \\"quoted\\"\\ntitle"/);
 });
 
-test("the terms cover what the person named and every line of the threads, but not his own question and what only stands around", { tags: ["agent.offer"] }, () => {
-  const own = "[focus] [comment:asked] ada (2026-12-29T08:00:00.000Z):\nHow many pay?", old = "[comment:old] bob (2026-12-29T07:00:00.000Z):\nNine.\n\n[1] is a source.";
-  const ask = { about: [{ on: { to: "item", item: "comment:asked" }, seen: null, words: null, why: "here" }], words: "How many pay?" } as const;
-  const of = (...sources: readonly ContextSource[]) => versionOf(partsOf(ask, packet(sources))), talk = (...lines: readonly string[]) => source({ id: "S2", kind: "thread", address: "thread:asked", text: lines.join("\n\n") });
-  const before = of(source({}), talk(old));
-  strictEqual(of(source({}), talk(own, old)), before);
-  strictEqual(of({ ...talk(old), why: "around" }, source({}), source({ id: "S4", why: "around", address: "task:next" })), before);
-  strictEqual(of(source({}), talk(old), source({ address: "file:salaries", why: "chosen", private: true })), before, "what is private and left out");
-  for (const lines of [[old, "[comment:late] bob (2026-12-29T09:00:00.000Z):\nTen."], [old.replace("Nine", "Ten")], [own], [own + " Really?", old], [old, "[comment:other] bob (2026-12-29T09:00:00.000Z):\nHow many pay?"]])
-    notStrictEqual(of(source({}), talk(...lines)), before, lines.join(" | "));
-  notStrictEqual(of(source({ revision: "r2" }), talk(old)), before);
-  notStrictEqual(of(source({}), talk(old), source({ why: "chosen", address: "file:tide" })), before);
-  const passage = (more: Partial<ContextSource>) => of(source({ kind: "passage", address: "file:harbour/b1", text: "Nine pay.", ...more }));
-  strictEqual(passage({ revision: "r2" }), passage({}), "typing elsewhere in the note");
-  notStrictEqual(passage({ text: "Ten pay." }), passage({}));
+test("what the person confirmed is his comment with its words, or the very passage, note or task", { tags: ["agent.offer"] }, () => {
+  const ask = (on: Ask["about"][0]["on"]) => ({ about: [{ on, seen: null, words: null, why: "here" }], words: "How many pay?" }) as const;
+  const comment = ask({ to: "item", item: "comment:asked" }), thread = source({ kind: "thread", address: "thread:asked" });
+  strictEqual(isConfirmed(comment, { packet: packet([thread]), said: "How many pay?" }), true);
+  for (const said of [null, "", "How many pay? "]) strictEqual(isConfirmed(comment, { packet: packet([thread]), said }), false, String(said));
+  const place = ask({ to: "place", place: "file:harbour/b1" }), read = (...sources: readonly ContextSource[]) => ({ packet: packet(sources), said: null });
+  strictEqual(isConfirmed(place, read(source({ kind: "passage", address: "file:harbour/b1" }))), true);
+  for (const other of [source({ kind: "passage", address: "file:harbour/b2" }), source({ kind: "around", why: "around" }), source({ kind: "passage", address: "file:harbour/b1", why: "chosen" })]) strictEqual(isConfirmed(place, read(other)), false, other.address);
+  strictEqual(isConfirmed(ask({ to: "file", file: "file:harbour" }), read(source({ revision: "r2" }))), true, "a note is read as it is now");
+  strictEqual(isConfirmed(ask({ to: "item", item: "task:gone" }), read()), false);
 });
 
-test("what changed between the click and the start is not sent", { tags: ["agent.offer", "agent.once"] }, async () => {
-  let revision = "r1", read = 0;
-  const lab = await new Lab({ packet: () => { if (++read === 3) revision = "r2"; return packet([source({ revision })]); } }).open(), request = await lab.ask();
-  await lab.ends(request);
-  deepStrictEqual(lab.state(request), ["failed", "changed"]);
-  deepStrictEqual([lab.door.opened, lab.workers.started], [[], []]);
+test("the question takes the one place of its name in the request, and without that place nothing leaves", { tags: ["agent.once"] }, () => {
+  const event = { kind: "send", callId: "run:1", exchangeId: "x", handle: "h", model: "m", api: "google-generative-ai", headers: {}, bytes: 0 } as const, text = 'Nine "boats"\n\\ 🚤';
+  const { body, bytes } = withQuestion({ ...event, body: JSON.stringify({ contents: [{ parts: [{ text: "run:1" }] }], generationConfig: { temperature: 1 } }) }, "run:1", text);
+  deepStrictEqual(JSON.parse(body), { contents: [{ parts: [{ text }] }], generationConfig: { temperature: 1 } });
+  strictEqual(bytes, new TextEncoder().encode(body).byteLength);
+  for (const parts of [[], [{ text: "about run:1" }], [{ text: "run:1" }, { text: "run:1" }]]) throws(() => withQuestion({ ...event, body: JSON.stringify({ parts }) }, "run:1", text), /places for the question/);
 });
 
 const deaf: FakeWorkerBehavior = ({ post, onMessage }) => onMessage(message => { if ((message as { kind: string }).kind === "open") post({ kind: "ready" }); });

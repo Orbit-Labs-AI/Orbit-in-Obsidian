@@ -34,7 +34,7 @@ export default implement(contextModule, context => {
       }),
     },
     gives: {
-      "context.pack": { pack: (as, ask, limit) => pack(context, as, ask, limit, classified) },
+      "context.pack": { pack: (as, ask, limit, takes) => pack(context, as, ask, limit, classified, takes) },
     },
   };
 });

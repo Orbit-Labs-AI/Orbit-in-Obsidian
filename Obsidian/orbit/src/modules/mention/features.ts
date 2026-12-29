@@ -15,7 +15,7 @@ export const features = [
   {"id":"mention.reference","zh":"引用到一句话","en":"Point at one sentence","what":"Go from a note into its headings, paragraphs and sentences and name exactly one of them, without changing that note."},
   {"id":"mention.resend","zh":"再次通知被提及的人","en":"Tell those named again","what":"Whoever may edit a note and is its owner, a contributor, a maintainer or named in orbit_notify_senders tells everybody named in it once more, by one comment on the whole note.","solo":"hidden"},
   {"id":"mention.tool","zh":"指定 Agent 用哪个工具","en":"Name a tool for an agent","what":"Name a tool or a skill with @ so that the agent that is asked uses it; an @ alone never starts a tool."},
-  {"id":"mention.unasked","zh":"没有发出的请求","en":"Not asked yet","what":"If Orbit ends between the words and the request, the sender sees at that place who has not been asked, and asks with one click or discards it; nothing is sent by itself."},
+  {"id":"mention.unasked","zh":"没有发出的请求","en":"Not asked yet","what":"If the words are posted and the request is refused, or Orbit ends between the two, the sender sees at that place that they are posted, who has not been asked and why, and asks with one click or discards it; nothing is sent by itself."},
   {"id":"mention.unclear","zh":"检查意思不明的名字","en":"Check unclear names","what":"List names in a note, a comment or a task that mean nobody or several, and links to what is deleted or not here yet, and offer the right ones.","solo":"changed: only my agents","level":"advanced"},
   {"id":"mention.wish","zh":"为一次请求选模型","en":"Model for one request","what":"Choose the model and the thinking level for this request alone."},
 ] as const satisfies readonly Feature<"mention">[];

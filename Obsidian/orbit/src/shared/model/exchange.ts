@@ -17,6 +17,16 @@ export const SUPPORTED_WORKER_ROUTES: readonly SupportedWorkerRoute[] = Object.f
     api: "google-generative-ai" as const,
     methods: Object.freeze(["api-key"] as const),
   }),
+  Object.freeze({
+    provider: "anthropic",
+    api: "anthropic-messages" as const,
+    methods: Object.freeze(["api-key"] as const),
+  }),
+  Object.freeze({
+    provider: "openai",
+    api: "openai-responses" as const,
+    methods: Object.freeze(["api-key"] as const),
+  }),
 ]);
 
 export const STREAM_WINDOW_BYTES = 65_536;

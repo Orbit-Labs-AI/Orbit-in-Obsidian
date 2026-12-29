@@ -4,10 +4,10 @@ import { stopRequest } from "../../../src/contracts/agent.ts";
 import { answers } from "../../../src/contracts/answer.ts";
 import { commentOf, type CommentAct } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
-import { lineOf, pressOf, undoBeside } from "../../../src/modules/agent/view.ts";
-import { Desk, no, TEXT } from "./desk.ts";
+import { lineOf, pressOf, undoBeside, unreadSays } from "../../../src/modules/agent/view.ts";
+import { Desk, no, refused, TEXT } from "./desk.ts";
 
-const kept = { how: "instead", whole: true, was: "Nine pay.", now: "Nine pay.", seen: "1" } as const;
+const kept = { how: "instead", whole: true, was: "Nine pay.", now: "Nine pay.", over: null, seen: "1" } as const;
 const changed = { ...kept, now: "Ten pay.", seen: "2" } as const;
 
 test("a passage that has changed is replaced only by a press on just the text that the person has looked at", { tags: ["agent.answer-in-note"] }, () => {
@@ -16,6 +16,7 @@ test("a passage that has changed is replaced only by a press on just the text th
   assert.equal(pressOf(changed, "1")?.does, "review", "nor does a look at an older text");
   assert.deepEqual([pressOf(changed, "2")?.does, pressOf(changed, "2")?.seen], ["place", "2"]);
   assert.equal(pressOf({ ...changed, was: null }, undefined)?.does, "review", "a passage that could not be read when the question was asked counts as changed");
+  assert.equal(pressOf({ ...kept, over: "# Fees" })?.does, "review", "so does the same passage in a place that is not certain");
   assert.equal(pressOf({ ...kept, seen: null }), null);
 });
 
@@ -28,9 +29,18 @@ test("the button names what will happen, also for an answer that is not finished
 });
 
 test("the line at a request says what became of the answer, apart from how the run ended", { tags: ["agent.progress"] }, () => {
+  for (const state of ["writing", "undoing"] as const) {
+    const pending = lineOf("answered", { state });
+    assert.equal(pending.mark, "waiting");
+    assert.match(pending.says[1], state === "writing" ? /saved/ : /taken back/);
+  }
   const says = (state: "answered" | "stopped", became: "placed" | "dropped" | "undone" | null) => lineOf(state, became ? { state: became } : undefined).says[1];
   assert.deepEqual([says("answered", "placed"), says("answered", "dropped"), says("answered", "undone")], ["Answered", "The answer was thrown away", "The answer was taken back"]);
   assert.deepEqual([says("stopped", null), says("stopped", "placed"), says("stopped", "dropped")], ["Stopped", "Stopped; the unfinished answer was added", "The answer was thrown away"]);
+});
+
+test("the line of an answer says in both languages how many newer replies it doesn't know", { tags: ["agent.progress"] }, () => {
+  assert.deepEqual([0, 1, 2].map(unreadSays), [null, ["有 1 条更新的回复没有读到", "1 newer reply wasn’t read"], ["有 2 条更新的回复没有读到", "2 newer replies weren’t read"]]);
 });
 
 /** What a window with these comments offers beside them, and for which requests it has asked. */
@@ -70,9 +80,17 @@ test("an answer that was kept and then placed by a press can be taken back in ev
 
 test("what Undo keeps in memory goes with the details of an old request", { tags: ["agent.answer-in-note"] }, async () => {
   const desk = await new Desk().open(), sent = await desk.ask(await desk.question()), { request } = sent.ask, by = desk.orbit.me;
+  const old = await desk.soon(desk.answering.undoing(request, by));
+  assert.ok(old);
+  const answer = commentOf(`${request}/reply`), shows = window(desk, () => [answer]);
+  shows.open();
+  await desk.pass();
+  const { run } = shows.seen.acts.get(answer)![0]!;
   assert.ok(await desk.soon(desk.answering.undoing(request, by)));
   for (let i = 0; i < 500; i++) await desk.soon(by.call(stopRequest, { request: `request:later-${i}` as never }));
   assert.equal(desk.row(request)?.answer, null);
+  await assert.rejects(desk.soon(old(desk.orbit.press())));
   assert.equal(await desk.soon(desk.answering.undoing(request, by)), null);
+  await assert.rejects(desk.soon(run(desk.orbit.press())), refused("no-undo"), "nor does the button of a window that was open all the time");
   assert.equal(desk.by(TEXT).length, 1);
 });

@@ -1,39 +1,43 @@
-import type { KeptAnswer } from "../../contracts/answer.ts";
-import { commentOf, createComment, replyTo, type CommentKey } from "../../contracts/comment.ts";
+import type { Inverse, KeptAnswer } from "../../contracts/answer.ts";
+import { commentOf, comments, createComment, replyTo, type CommentKey } from "../../contracts/comment.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
-import { undo, type Gesture, type Key, type Operation, type Speaker } from "../../kernel/index.ts";
+import { Refusal, undo, type Gesture, type Key, type Operation, type Speaker } from "../../kernel/index.ts";
 import { isNote, noteWay } from "./note.ts";
 
-export type Fate = { readonly is: "written"; readonly answer: Key | null } | { readonly is: "never" } | { readonly is: "unclear" };
-
-export type Undo = (caller: Speaker, how: { readonly dry: true } | { readonly press: Gesture | undefined }) => PromiseLike<unknown>;
-export interface Placed { readonly answer: Key | null; readonly undo: Undo | null }
-
+export type Undo = (caller: Speaker) => Promise<Inverse>;
+export interface Written { readonly is: "written"; readonly answer: Key | null; readonly undo?: Undo }
+export type Fate = Written | { readonly is: "never" | "unclear" };
 export interface Way {
   readonly allows: readonly Operation[];
   became(run: Speaker): Promise<Fate>;
-  put(run: Speaker, pause: () => Promise<void>): Promise<Placed>;
+  put(run: Speaker, pause: () => Promise<void>, press?: Gesture): Promise<Written>;
 }
 
-function saying<I>(operation: Operation<I, { readonly comment: CommentKey }>, input: I, key: string): Way {
+function threadWay<I, O extends { readonly comment: CommentKey } | { readonly undone: number }>(operation: Operation<I, O>, input: I, key: string, seal?: string): Way {
   return {
-    allows: [createComment, replyTo],
+    allows: [operation],
     async became(run) {
       const past = await run.became(operation, key);
-      return past.is === "done" ? { is: "written", answer: past.out.comment } : { is: past.is === "never" ? "never" : "unclear" };
+      return past.is === "done" ? { is: "written", answer: "comment" in past.out ? past.out.comment : null } : { is: past.is === "never" ? "never" : "unclear" };
     },
-    async put(run) {
-      const { out, act } = await run.call(operation, input, { key });
-      return { answer: out.comment, undo: act ? (caller, how) => caller.call(undo, { act }, how) : null };
+    async put(run, _, press) {
+      const { out, act } = await run.call(operation, input, { key, ...seal && { plan: seal, press } });
+      if (!("comment" in out)) return { is: "written", answer: null };
+      return { is: "written", answer: out.comment, ...act && { undo: async (caller: Speaker) => {
+        const { plan, would } = await caller.call(undo, { act }, { key: key + "/undo", dry: true });
+        if (!plan || !would?.some(c => c.in === comments.id && c.id === out.comment)) throw new Refusal("changed", { zh: "原评论已变，无法撤销", en: "The comment changed and cannot be taken back" });
+        return { act, plan: plan.seal };
+      } } };
     },
   };
 }
 
-/** In a note each press is a piece of work of its own, so that a doubtful one doesn’t block the next; a comment has one key for ever. */
-export function wayTo(request: RequestKey, { to, text, press }: Pick<KeptAnswer, "to" | "text"> & Partial<Pick<KeptAnswer, "press">>): Way | null {
+export function wayTo(request: RequestKey, { to, text, press, inverse }: Pick<KeptAnswer, "to" | "text"> & Partial<Pick<KeptAnswer, "press" | "inverse">>): Way | null {
   const key = `${request}/reply`, comment = commentOf(key);
+  if (inverse && "act" in inverse) return threadWay(undo, { act: inverse.act }, key + "/undo", inverse.plan);
+  if (inverse) return noteWay(inverse, "", key + "/undo");
   if (!to) return null;
   if (isNote(to)) return noteWay(to, text, press ? `${key}/${press}` : key);
-  if (to.how === "reply") return saying(replyTo, { thread: to.thread, ...(to.after !== null && { after: to.after }), text, comment }, key);
-  return saying(createComment, { on: to.on, text, comment }, key);
+  if (to.how === "reply") return threadWay(replyTo, { thread: to.thread, ...(to.after !== null && { after: to.after }), text, comment }, key);
+  return threadWay(createComment, { on: to.on, text, comment }, key);
 }

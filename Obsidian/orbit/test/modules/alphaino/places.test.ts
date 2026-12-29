@@ -41,7 +41,7 @@ test("a paragraph that can't be found is not asked about, because no answer coul
   const lab = await harbour(), { type, save, request } = await aboutLine(lab, "gone");
   type(LINE, "");
   save();
-  deepStrictEqual(await lab.soon(lab.port().offer(request)), { cannot: "unavailable", says: { zh: "找不到提问的那段原文，没有发出任何内容", en: "The passage of the question can’t be found; nothing was sent" } });
+  deepStrictEqual(await lab.soon(lab.port().offer(request)), { cannot: "unavailable", says: { zh: "所问的内容已修改或找不到，没有发给 Agent", en: "What the question is about has changed or can’t be found; nothing was sent to the agent" } });
 });
 
 test("a paragraph that is typed and not yet saved is read as it stands in the note", { tags: ["agent.offer", "context.freshness"] }, async () => {

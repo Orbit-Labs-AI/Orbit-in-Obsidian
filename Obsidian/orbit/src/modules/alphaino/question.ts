@@ -1,4 +1,5 @@
 import type { ContextPacket, ContextSource } from "../../contracts/context.ts";
+import type { WorkerModelSend } from "../../contracts/door.ts";
 import type { AnswerPlace, Ask } from "../../contracts/mention.ts";
 import { digest } from "../../kernel/index.ts";
 
@@ -8,34 +9,20 @@ const places: Readonly<Record<AnswerPlace, string>> = {
   instead: "Your answer is offered in place of the passage, so write only the new passage, without a greeting or an explanation.",
 };
 
-export const placeOf = ({ sources }: ContextPacket): ContextSource | undefined => sources.find(({ why }) => why === "here");
-function readOf(packet: ContextPacket): readonly ContextSource[] {
-  const isPrivate = !!placeOf(packet)?.private;
-  return packet.sources.filter(one => isPrivate || !one.private);
+function readOf({ sources }: ContextPacket): readonly ContextSource[] {
+  const isPrivate = !!sources.find(({ why }) => why === "here")?.private;
+  return sources.filter(one => isPrivate || !one.private);
 }
 
-const NEXT_LINE = /\n\n(?=(?:\[focus\] )?\[comment:[^\]\s]+\] )/;
-interface Part { readonly is: string; readonly isAgreed: boolean }
-/**
- * What the model gets, piece by piece: every line of a thread, and each other source by its version. A passage counts by its text, because its
- * revision is that of the whole note, and what only stands around it by being there. The person agrees to what he named and to the threads;
- * his own question is no part of that, because it is posted after the terms were shown and its digest covers it.
- */
-export function partsOf({ about: [{ on }], words }: Pick<Ask, "about" | "words">, packet: ContextPacket): readonly Part[] {
-  const own = on.to === "item" ? `[${on.item}] ` : null;
-  return readOf(packet).flatMap(({ kind, why, address, revision, text }) => {
-    if (kind === "thread") return text.split(NEXT_LINE).map((unit: string): Part => {
-      const is = unit.replace(/^\[focus\] /, "");
-      return { is, isAgreed: own === null || !is.startsWith(own) || is.slice(is.indexOf("\n") + 1) !== words };
-    });
-    const isAgreed = why === "here" || why === "chosen";
-    return [{ is: JSON.stringify([kind, address, !isAgreed ? "" : kind === "passage" || kind === "table" ? text : revision]), isAgreed }];
-  });
-}
-export const versionOf = (parts: readonly Part[]): string => digest(JSON.stringify(parts.flatMap(({ is, isAgreed }) => isAgreed ? [is] : []).sort()));
-export function stillStands(sent: readonly Part[], now: readonly Part[]): boolean {
-  const there = new Set(now.map(({ is }) => is));
-  return sent.every(({ is }) => there.has(is));
+/** `said`: the words of the comment that asks, or null if the agent can't read it. */
+export interface Reading { readonly packet: ContextPacket; readonly said: string | null }
+export const askingIn = ({ about: [{ on }] }: Pick<Ask, "about">): string | null => on.to === "item" && on.item.startsWith("comment:") ? on.item : null;
+
+/** What the person confirmed: his comment with its words, or the item or passage itself. The address of a passage holds the hash of its words, so another one at that place has another address. */
+export function isConfirmed(ask: Pick<Ask, "about" | "words">, { packet, said }: Reading): boolean {
+  if (askingIn(ask)) return said === ask.words;
+  const { on } = ask.about[0], asked = on.to === "place" ? on.place : on.to === "file" ? on.file : on.to === "item" ? on.item : null;
+  return packet.sources.some(({ why, address }) => why === "here" && address === asked);
 }
 
 export function questionFor({ answer }: Pick<Ask, "answer">, packet: ContextPacket): string {
@@ -50,4 +37,13 @@ export function questionFor({ answer }: Pick<Ask, "answer">, packet: ContextPack
     ...left ? [`Not everything could be read: ${left} ${left === 1 ? "part is" : "parts are"} missing here.`] : [],
     `Question:\n${words}`,
   ].join("\n\n");
+}
+
+const utf8 = new TextEncoder();
+/** The worker knows the question only by a name. Its words take the place of that name in the request that is about to leave. */
+export function withQuestion(event: WorkerModelSend, name: string, text: string): WorkerModelSend {
+  let places = 0;
+  const body = JSON.stringify(JSON.parse(event.body, (_, value: unknown) => value === name ? (places++, text) : value));
+  if (places !== 1) throw new Error(`The request has ${places} places for the question`);
+  return { ...event, body, bytes: utf8.encode(body).byteLength };
 }

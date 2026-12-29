@@ -12,10 +12,12 @@ import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import { createFakeWorkers, type FakeWorkerBehavior, type FakeWorkers } from "../../kit/services/workers.ts";
 import { Device } from "../../kit/world/world.ts";
-import { Bench, TASK } from "../agent/bench.ts";
+import { Bench, instruction } from "../agent/bench.ts";
 import type { MemoryPages } from "../docmodel/pages.ts";
 import { doorPart, StandInDoor } from "./door.ts";
 
+/** Without the module of tasks the agent could not check whether a task is private, and would read nothing of what is said on it. */
+const ABOUT = "project:labels" as Key;
 function vaultOf(notes: MemoryPages): Files {
   const info = (path: string): FileInfo => ({ path, bytes: notes.files.get(path)!.length, changed: 1, folder: false });
   return {
@@ -104,13 +106,14 @@ export class Lab extends Bench {
     return this;
   }
 
-  async question(text = "How many labels? @AlphainO", key = "asked"): Promise<CommentKey> {
-    return (await this.soon(this.orbit.me.call(createComment, { on: { item: TASK }, text, comment: commentOf(key) }))).out.comment;
+  async question(text = instruction.words, key = "asked"): Promise<CommentKey> {
+    return (await this.soon(this.orbit.me.call(createComment, { on: { item: ABOUT }, text, comment: commentOf(key) }))).out.comment;
   }
   #port: ReturnType<Bench["port"]> | undefined;
   override port() { return this.#port ??= super.port(); }
   override async again(): Promise<this> { this.#port = undefined; return super.again(); }
-  on(item: Key, key: string = item): NewRequest { return this.request({ key, about: [{ on: { to: "item", item }, seen: null, words: null, why: "here" }] }); }
+  /** Asks in the comment `item`, so with its words. */
+  on(item: Key, key: string = item): NewRequest { return this.request({ key, words: this.orbit.me.get(comments, item as CommentKey)?.said.text ?? instruction.words, about: [{ on: { to: "item", item }, seen: null, words: null, why: "here" }] }); }
   async ask(item?: Key): Promise<NewRequest> { return this.send(this.on(item ?? await this.question())); }
   async until(what: string, is: () => boolean, ms = 4_000): Promise<void> {
     for (const end = this.world.now + ms; !is(); ) {

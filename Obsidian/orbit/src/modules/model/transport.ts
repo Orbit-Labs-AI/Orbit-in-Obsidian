@@ -7,12 +7,29 @@ export interface Outgoing { readonly asked: number; readonly least: number; with
 export interface Format {
   readonly query: string;
   readonly headers: readonly string[];
-  read(body: Part): Outgoing | null;
+  read(body: Part, modelId?: string): Outgoing | null;
 }
 
 const isPart = (value: unknown): value is Part => typeof value === "object" && value !== null && !Array.isArray(value);
 const only = (value: unknown, names: readonly string[]): value is Part => isPart(value) && Object.keys(value).every(name => names.includes(name));
 const listOf = (value: unknown, fits: (one: unknown) => boolean): boolean => Array.isArray(value) && value.every(fits);
+const wholeAtLeast = (value: unknown, min: number): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= min;
+
+const anthropicClientTool = (one: unknown): boolean => isPart(one) && (one.type === undefined || one.type === "custom");
+const anthropicBlockSafe = (part: unknown): boolean => {
+  if (!isPart(part) || part.type === "document" || "file_id" in part || "url" in part) return false;
+  if (isPart(part.source) && part.source.type !== "base64") return false;
+  if (part.type === "tool_result" && Array.isArray(part.content) && !listOf(part.content, anthropicBlockSafe)) return false;
+  if (part.type === "tool_addition" && !anthropicClientTool(part.tool)) return false;
+  return true;
+};
+
+const openaiClientTool = (one: unknown): boolean => isPart(one) && (one.type === "function" || one.type === "custom");
+const openaiPartSafe = (part: unknown): boolean => {
+  if (!isPart(part) || part.type === "input_file" || "file_id" in part || "file_url" in part) return false;
+  if ("image_url" in part && (typeof part.image_url !== "string" || !part.image_url.startsWith("data:"))) return false;
+  return true;
+};
 
 export const formats: Readonly<Partial<Record<WorkerModelApi, Format>>> = {
   "google-generative-ai": {
@@ -25,7 +42,7 @@ export const formats: Readonly<Partial<Record<WorkerModelApi, Format>>> = {
         && listOf(tools, one => only(one, ["functionDeclarations"]));
       if (!plain || !only(how, ["maxOutputTokens", "thinkingConfig", "temperature"])) return null;
       const { maxOutputTokens: asked, thinkingConfig: thinking = {} } = how;
-      if (typeof asked !== "number" || !Number.isSafeInteger(asked) || asked < 1 || !isPart(thinking)) return null;
+      if (!wholeAtLeast(asked, 1) || !isPart(thinking)) return null;
       const budget = typeof thinking.thinkingBudget === "number" ? thinking.thinkingBudget : 0;
       if (budget <= 0) return { asked, least: 1, within: longest => JSON.stringify({ ...body, generationConfig: { ...how, maxOutputTokens: longest } }) };
       return {
@@ -36,12 +53,60 @@ export const formats: Readonly<Partial<Record<WorkerModelApi, Format>>> = {
       };
     },
   },
+  "anthropic-messages": {
+    query: "?beta=true",
+    headers: ["anthropic-version", "anthropic-beta"],
+    read(body, modelId) {
+      const { model, messages, max_tokens: asked, stream, tools = [], thinking } = body;
+      const plain = only(body, ["model", "messages", "max_tokens", "stream", "system", "tools", "tool_choice", "thinking", "output_config", "temperature"])
+        && typeof model === "string" && model.length > 0 && (modelId === undefined || model === modelId)
+        && stream === true
+        && listOf(messages, one => isPart(one) && (typeof one.content === "string" || listOf(one.content, anthropicBlockSafe)))
+        && listOf(tools, anthropicClientTool);
+      if (!plain || !wholeAtLeast(asked, 1)) return null;
+      if (thinking !== undefined && !isPart(thinking)) return null;
+      if (isPart(thinking) && thinking.type === "enabled") {
+        const budget = thinking.budget_tokens;
+        if (!wholeAtLeast(budget, 1024) || asked < 1025 || budget >= asked) return null;
+        return {
+          asked,
+          least: 1025,
+          within: longest => JSON.stringify({
+            ...body,
+            max_tokens: longest,
+            thinking: { ...thinking, budget_tokens: Math.max(1024, Math.min(budget, Math.max(1024, longest - 1024))) },
+          }),
+        };
+      }
+      return { asked, least: 1, within: longest => JSON.stringify({ ...body, max_tokens: longest }) };
+    },
+  },
+  "openai-responses": {
+    query: "",
+    headers: [],
+    read(body, modelId) {
+      const { model, input, stream, store, max_output_tokens: asked, tools = [] } = body;
+      const plain = only(body, ["model", "input", "stream", "store", "max_output_tokens", "tools", "tool_choice", "reasoning", "include", "temperature"])
+        && typeof model === "string" && model.length > 0 && (modelId === undefined || model === modelId)
+        && stream === true && store === false
+        && listOf(tools, openaiClientTool)
+        && listOf(input, one => {
+          if (!isPart(one)) return false;
+          if ((one.type === "additional_tools" || one.type === "tool_search_output") && !listOf(one.tools, openaiClientTool)) return false;
+          if (Array.isArray(one.content) && !listOf(one.content, openaiPartSafe)) return false;
+          if (Array.isArray(one.output) && !listOf(one.output, openaiPartSafe)) return false;
+          return true;
+        });
+      if (!plain || !wholeAtLeast(asked, 16)) return null;
+      return { asked, least: 16, within: longest => JSON.stringify({ ...body, max_output_tokens: longest }) };
+    },
+  },
 };
 
-export function outgoing(format: Format, body: string): Outgoing | null {
+export function outgoing(format: Format, body: string, modelId?: string): Outgoing | null {
   try {
     const read: unknown = JSON.parse(body);
-    return isPart(read) ? format.read(read) : null;
+    return isPart(read) ? format.read(read, modelId) : null;
   } catch { return null; }
 }
 

@@ -33,7 +33,7 @@ test("a click on the terms that were shown starts one run, and its answer is wri
 });
 
 test("each term that changes after it was shown needs a new look, and nothing starts", { tags: ["agent.request"] }, async () => {
-  for (const [name, value] of Object.entries({ model: "large-2", thinking: "high", account: "account-2", destination: "other.example", seal: "seal-2", source: "v2" } satisfies Terms)) {
+  for (const [name, value] of Object.entries({ model: "large-2", thinking: "high", account: "account-2", destination: "other.example", seal: "seal-2" } satisfies Terms)) {
     const bench = await new Bench().open(), request = bench.request(), seal = await bench.sealed(request);
     bench.program.current = { ...bench.program.current, [name]: value };
     assert.equal(await bench.soon(bench.port().create(request, seal)), "plan-changed", name);
@@ -371,7 +371,7 @@ test("nobody but the run itself can say how far it came, and an agent may not st
   await bench.open();
   const { ask } = await bench.send(), { run } = bench.row(ask.request)!;
   for (const to of ["publishing", "answered", "failed"] as const) {
-    await assert.rejects(bench.soon(bench.orbit.me.call(moveRequest, { request: ask.request, run: run!, to, why: null, answer: null })), code("over"), to);
+    await assert.rejects(bench.soon(bench.orbit.me.call(moveRequest, { request: ask.request, run: run!, to, why: null, answer: null, unread: 0 })), code("over"), to);
   }
   const agent = bench.orbit.as({ person: "ada", agent: { id: "other" } }, "agent");
   await assert.rejects(bench.soon(agent.call(stopRequest, { request: ask.request }, { expect: bench.row(ask.request)!.$.revision })), code("ask-first"));
@@ -425,6 +425,28 @@ test("nothing begins after its latest start, however long the device takes to sa
     const { state, why } = bench.row(request.ask.request)!, begun = bench.program.runs.length;
     assert.deepEqual([state, why ?? null, bench.replies().length], begun ? ["answered", null, 1] : ["failed", "expired", 0], `${left} ms left`);
     ends.add(state);
+  }
+  assert.equal(ends.size, 2, "some were in time and some were not");
+});
+
+test("the time that runs out while the agent gets its speaker keeps the program from beginning", { tags: ["agent.request"] }, async () => {
+  const ends = new Set<string>();
+  for (let left = 244; left <= 262; left++) {
+    const bench = new Bench(), host = bench.device.host(), { now } = host.clock;
+    let looks = 0, began: number | null = null;
+    const time = () => Math.floor(now()) + looks;
+    bench.device.host = () => ({ ...host, clock: { ...host.clock, now: () => { looks++; return time(); } } });
+    await bench.open();
+    const until = Math.floor(bench.world.now) + 2_000 + left, request = { ...bench.request(), until: new Date(until).toISOString() }, seal = await bench.sealed(request), { work } = bench.program;
+    bench.device.local.slow = 300;
+    bench.program.work = handoff => { began = time(); return work(handoff); };
+    await bench.soon(bench.port().create(request, seal), 10_000);
+    await bench.pass();
+    const { state, why } = bench.row(request.ask.request)!;
+    assert.ok(began === null || began < until, `${left} ms left: it began ${began! - until} ms late`);
+    assert.deepEqual([state, why ?? null, bench.replies().length], began === null ? ["failed", "expired", 0] : ["answered", null, 1], `${left} ms left`);
+    ends.add(state);
+    await bench.device.close();
   }
   assert.equal(ends.size, 2, "some were in time and some were not");
 });

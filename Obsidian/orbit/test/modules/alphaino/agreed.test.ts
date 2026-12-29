@@ -1,18 +1,19 @@
 import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { reasons, type Why } from "../../../src/contracts/agent.ts";
+import { reasons, requestsOn, type RequestSeen, type Why } from "../../../src/contracts/agent.ts";
 import { sendQuestion } from "../../../src/contracts/alphaino.ts";
 import { commentOf, comments, createComment, deleteComment, replyTo, type CommentKey, type ThreadKey } from "../../../src/contracts/comment.ts";
-import { privacy, readDiscussion, type PrivacyClassifier, type Visibility } from "../../../src/contracts/context.ts";
+import { privacy, readDiscussion, type ContextPacket, type PrivacyClassifier, type Visibility } from "../../../src/contracts/context.ts";
+import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import type { Handle, NewRequest } from "../../../src/contracts/mention.ts";
 import { contract, give, implement, type Guard, type Key, type Module } from "../../../src/kernel/index.ts";
 import { piece } from "./door.ts";
-import { about, aboutLine, harbour, LINE, NOTE, taskIn, type Harbour } from "./harbour.ts";
+import { about, aboutLine, harbour, here, LINE, NOTE, taskIn, type Harbour } from "./harbour.ts";
 
-const WORDS = "@AlphainO Which paint?", LATE = "LATE: take the green one";
+const WORDS = "@AlphainO Which paint?", OLD = "The old paint peels.", DRY = "It has to dry for a day.", LATE = "LATE: take the green one", REST = "The rest is typed later.";
 const SAYS = { zh: "这个 Agent 不能联系模型", en: "This agent may not reach a model" };
-const sent = (lab: Harbour): string => lab.door.sent.map(({ event }) => event.body).join("\n");
+const sent = (lab: Harbour, nth?: number): string => (nth === undefined ? lab.door.sent : [lab.door.sent[nth]!]).map(({ event }) => event.body).join("\n");
 
 class Rules {
   denies: (asked: Parameters<Guard["may"]>[0]) => boolean = () => false;
@@ -25,7 +26,7 @@ class Rules {
 const forbids = (operation: { readonly id: string }, who: "agent" | "person"): Rules["denies"] => asked => asked.operation.id === operation.id && who === (asked.by.agent ? "agent" : "person");
 
 async function discussed(lab: Harbour, on: Key): Promise<{ readonly thread: ThreadKey; readonly first: CommentKey }> {
-  const { comment, thread } = (await lab.soon(lab.orbit.me.call(createComment, { on: { item: on }, text: "The old paint peels." }))).out;
+  const { comment, thread } = (await lab.soon(lab.orbit.me.call(createComment, { on: { item: on }, text: OLD }))).out;
   return { thread, first: comment };
 }
 const reply = (lab: Harbour, thread: ThreadKey, text: string, comment?: CommentKey) => lab.soon(lab.orbit.me.call(replyTo, { thread, text, ...(comment && { comment }) }));
@@ -38,31 +39,79 @@ async function endsAs(lab: Harbour, request: NewRequest, why: Why, sends = 0): P
   deepStrictEqual([lab.state(request), lab.door.sent.length, lab.said()], [["failed", why], sends, []]);
 }
 
-const asking = commentOf("asking"), shapes: Record<string, (task: Key, thread: ThreadKey, first: CommentKey) => readonly [Handle, ...Handle[]]> = {
-  "in the thread that is replied to": (task, thread) => [about(asking), about(thread), about(task)],
-  "in a thread on the task that is asked about": task => [about(asking), about(task)],
+const unread = (lab: Harbour, { ask }: NewRequest) => lab.row(ask.request)?.unread ?? 0;
+async function answers(lab: Harbour, request: NewRequest, newer = 0): Promise<string> {
+  await lab.ends(request, 9_000);
+  await lab.pass();
+  deepStrictEqual([lab.state(request), lab.door.sent.length, unread(lab, request)], [["answered", null], 1, newer]);
+  return sent(lab);
+}
+
+const asking = commentOf("asking");
+const asked = (lab: Harbour, ...more: readonly Handle[]): NewRequest => lab.request({ key: asking, words: WORDS, about: [about(asking), ...more] });
+const shapes: Record<string, (task: Key, thread: ThreadKey, first: CommentKey) => readonly Handle[]> = {
+  "in the thread that is replied to": (task, thread) => [about(thread), about(task)],
+  "in a thread on the task that is asked about": task => [about(task)],
   "in a thread that was chosen": (task, thread) => [about(task), about(thread, "chosen")],
   "in the thread of a comment that was chosen": (task, _, first) => [about(task), about(first, "chosen")],
 };
-for (const [where, handles] of Object.entries(shapes)) test(`a reply that comes ${where} after the terms were shown isn't sent before the person has agreed again`, { tags: ["agent.offer", "alphaino.program"] }, async () => {
+for (const [where, handles] of Object.entries(shapes)) test(`a reply that comes ${where} after the terms were shown is left out, and the first press is enough`, { tags: ["agent.offer", "alphaino.program"] }, async () => {
   const lab = await harbour(), task = await taskIn(lab), { thread, first } = await discussed(lab, task);
-  const request = lab.request({ key: asking, words: WORDS, about: handles(task, thread, first) }), seal = await lab.sealed(request);
+  const request = asked(lab, ...handles(task, thread, first)), seal = await lab.sealed(request);
   await reply(lab, thread, LATE);
   await reply(lab, thread, WORDS, asking);
-  strictEqual(await create(lab, request, seal), "plan-changed");
-  untouched(lab);
-  await lab.send(request);
-  await lab.ends(request);
-  deepStrictEqual(lab.state(request), ["answered", null]);
-  match(sent(lab), /The old paint peels[^]*LATE|LATE[^]*The old paint peels/);
+  await reply(lab, thread, LATE);
+  strictEqual(await create(lab, request, seal), null);
+  const out = await answers(lab, request, 2);
+  match(out, /The old paint peels/);
+  doesNotMatch(out, /LATE/);
 });
 
-test("a reply that was deleted after the terms were shown asks the person again", { tags: ["agent.offer"] }, async () => {
-  const lab = await harbour(), task = await taskIn(lab), { thread } = await discussed(lab, task), { comment } = (await reply(lab, thread, "It has to dry for a day.")).out;
-  const request = lab.request({ key: asking, words: WORDS, about: [about(asking), about(thread), about(task)] }), seal = await lab.sealed(request);
+test("a thread that was begun on the task after the terms were shown is left out as a whole", { tags: ["agent.offer"] }, async () => {
+  const lab = await harbour(), task = await taskIn(lab), request = asked(lab, about(task)), seal = await lab.sealed(request);
+  await lab.soon(lab.orbit.me.call(createComment, { on: { item: task }, text: LATE }));
+  await lab.soon(lab.orbit.me.call(createComment, { on: { item: task }, text: WORDS, comment: asking }));
+  strictEqual(await create(lab, request, seal), null);
+  doesNotMatch(await answers(lab, request, 1), /LATE/);
+});
+
+test("a line that was deleted after the terms were shown isn't in the question, and the first press is enough", { tags: ["agent.offer"] }, async () => {
+  const lab = await harbour(), task = await taskIn(lab), { thread } = await discussed(lab, task), { comment } = (await reply(lab, thread, DRY)).out;
+  const request = asked(lab, about(thread), about(task)), seal = await lab.sealed(request);
   await remove(lab, comment);
-  strictEqual(await create(lab, request, seal), "plan-changed");
-  untouched(lab);
+  await reply(lab, thread, WORDS, asking);
+  strictEqual(await create(lab, request, seal), null);
+  const out = await answers(lab, request);
+  match(out, /The old paint peels/);
+  doesNotMatch(out, /dry for a day/);
+});
+
+test("the press agrees to the lines of the terms that it seals, also when somebody has looked at them again since", { tags: ["agent.offer"] }, async () => {
+  const lab = await harbour(), task = await taskIn(lab), { thread } = await discussed(lab, task), request = asked(lab, about(thread), about(task)), seal = await lab.sealed(request);
+  await reply(lab, thread, LATE);
+  await lab.sealed(request);
+  await reply(lab, thread, WORDS, asking);
+  strictEqual(await create(lab, request, seal), null);
+  doesNotMatch(await answers(lab, request, 1), /LATE/);
+});
+
+test("after a further look at the terms the press agrees to the lines that stand there then, also after a press that was refused", { tags: ["agent.offer", "agent.ask-again"] }, async () => {
+  for (const isRefused of [false, true]) {
+    const lab = await harbour(), task = await taskIn(lab), { thread } = await discussed(lab, task), request = asked(lab, about(thread), about(task)), first = await lab.sealed(request);
+    await reply(lab, thread, DRY);
+    if (isRefused) {
+      const { terms } = lab.door;
+      lab.door.terms = async (...of) => ({ ...await terms(...of), seal: "seal-2" });
+      strictEqual(await create(lab, request, first), "plan-changed");
+    }
+    const last = await lab.sealed(request);
+    await reply(lab, thread, LATE);
+    await reply(lab, thread, WORDS, asking);
+    strictEqual(await create(lab, request, last), null);
+    const out = await answers(lab, request, 1);
+    match(out, /dry for a day/);
+    doesNotMatch(out, /LATE/);
+  }
 });
 
 for (const on of ["task", "note"]) test(`the person confirms his own reply on a ${on} once, though it is posted after the terms were shown`, { tags: ["agent.offer", "agent.request"] }, async () => {
@@ -75,47 +124,41 @@ for (const on of ["task", "note"]) test(`the person confirms his own reply on a 
   match(sent(lab), /The old paint peels/);
 });
 
-test("a question whose posted words aren't the confirmed ones asks the person again", { tags: ["agent.offer"] }, async () => {
-  const lab = await harbour(), task = await taskIn(lab), { thread } = await discussed(lab, task);
-  const request = lab.request({ key: asking, words: WORDS, about: [about(asking), about(thread), about(task)] }), seal = await lab.sealed(request);
+test("a question whose posted words aren't the confirmed ones is refused, and the person reads why", { tags: ["agent.offer"] }, async () => {
+  const lab = await harbour(), task = await taskIn(lab), { thread } = await discussed(lab, task), request = asked(lab, about(thread), about(task)), seal = await lab.sealed(request);
   await reply(lab, thread, `${LATE}:\n${WORDS}`, asking);
-  strictEqual(await create(lab, request, seal), "plan-changed");
+  const says = { zh: "评论的文字与这个问题不一致，没有发给 Agent", en: "The comment doesn’t have the words of this question; nothing was sent to the agent" };
+  deepStrictEqual(await create(lab, request, seal), { cannot: "unavailable", says });
+  deepStrictEqual(await lab.soon(lab.port().offer(request)), { cannot: "unavailable", says });
   untouched(lab);
 });
 
+type Meanwhile = (lab: Harbour, rules: Rules, thread: ThreadKey, first: CommentKey) => unknown;
+const lost: Record<string, Meanwhile> = {
+  "was deleted": lab => remove(lab, asking, 50),
+  "may no longer be read by the agent": (_, rules) => { rules.denies = forbids(readDiscussion, "agent"); },
+};
+/** Posts the question as a reply, or as the first comment on the task. */
+async function posted(rules: Rules, isFirst = false) {
+  const lab = await harbour([rules.part]), task = await taskIn(lab), { thread, first } = await discussed(lab, isFirst ? (await taskIn(lab)) : task);
+  if (isFirst) await lab.soon(lab.orbit.me.call(createComment, { on: { item: task }, text: WORDS, comment: asking }));
+  else await reply(lab, thread, WORDS, asking);
+  return { lab, thread, first, request: asked(lab, ...(isFirst ? [] : [about(thread)]), about(task)) };
+}
 /** Stops a question whose worker is still opening, so that the next one is agreed to and has to wait for that worker. */
-async function waiting(rules = new Rules()) {
-  const lab = await harbour([rules.part]), task = await taskIn(lab), { thread, first } = await discussed(lab, task), gate = Promise.withResolvers<void>();
+async function waiting(rules = new Rules(), isFirst = false) {
+  const all = await posted(rules, isFirst), { lab, first, request } = all, gate = Promise.withResolvers<void>();
   lab.fault.open = () => gate.promise;
-  const old = await lab.send(lab.request({ key: "old", about: [about(first), about(task)] }));
+  const old = await lab.send(lab.on(first, "old"));
   await lab.until("the old worker opens", () => lab.locks.size === 1);
   await lab.soon(lab.port().stop(old.ask.request), 100);
   lab.fault.open = undefined;
-  const request = lab.request({ key: asking, words: WORDS, about: [about(first), about(task)] }), offered = await lab.soon(lab.port().offer(request), 100);
+  const offered = await lab.soon(lab.port().offer(request), 100);
   strictEqual("seal" in offered && await lab.soon(lab.port().create(request, offered.seal), 100), null);
   deepStrictEqual([lab.workers.started.length, lab.door.sent.length], [1, 0]);
-  return { lab, request, thread, first };
+  return all;
 }
-test("what the agent may no longer read when the worker before has gone isn't sent", { tags: ["agent.once", "agent.offer"] }, async () => {
-  const rules = new Rules(), { lab, request } = await waiting(rules);
-  rules.denies = forbids(readDiscussion, "agent");
-  await endsAs(lab, request, "changed");
-  strictEqual(lab.workers.started.length, 1);
-  match(reasons.changed.en, /may read have changed/);
-});
-for (const who of ["agent", "person"] as const) test(`a rule against the ${who} that comes while the run waits for the worker before starts no other worker`, { tags: ["agent.once"] }, async () => {
-  const rules = new Rules(), { lab, request } = await waiting(rules);
-  rules.denies = forbids(sendQuestion, who);
-  await endsAs(lab, request, "rule");
-  strictEqual(lab.workers.started.length, 1);
-});
-test("a reply that comes while the run waits for the worker before isn't sent unseen", { tags: ["agent.offer"] }, async () => {
-  const { lab, request, thread } = await waiting();
-  await lab.soon(lab.orbit.me.call(replyTo, { thread, text: LATE }), 50);
-  await endsAs(lab, request, "changed");
-});
-
-/** Holds the worker while it opens its storage: everything has been read, and nothing has gone out. */
+/** Holds the worker while it opens its storage: all is agreed to, and nothing has gone out. */
 async function opening(lab: Harbour, request: NewRequest, meanwhile: () => unknown): Promise<void> {
   const gate = Promise.withResolvers<void>();
   lab.fault.open = () => gate.promise;
@@ -124,46 +167,121 @@ async function opening(lab: Harbour, request: NewRequest, meanwhile: () => unkno
   await meanwhile();
   gate.resolve();
 }
-test("a paragraph that is deleted before the question leaves isn't sent", { tags: ["agent.offer", "agent.once"] }, async () => {
-  const lab = await harbour(), { request, type } = await aboutLine(lab, "gone-later");
-  await opening(lab, request, () => type(LINE, ""));
-  await endsAs(lab, request, "changed");
+for (const [what, meanwhile] of Object.entries(lost)) for (const isFirst of [false, true]) {
+  const name = `a question ${isFirst ? "in a first comment " : ""}that ${what}`;
+  test(`${name} while it waits for the worker before isn't sent`, { tags: ["agent.once", "agent.offer"] }, async () => {
+    const rules = new Rules(), { lab, request, thread, first } = await waiting(rules, isFirst);
+    await meanwhile(lab, rules, thread, first);
+    await endsAs(lab, request, "changed");
+    match(reasons.changed.en, /question or its passage changed, or the agent may no longer read/);
+  });
+  test(`${name} while its worker opens isn't sent`, { tags: ["agent.once", "agent.offer"] }, async () => {
+    const rules = new Rules(), { lab, request, thread, first } = await posted(rules, isFirst);
+    await opening(lab, request, () => meanwhile(lab, rules, thread, first));
+    await endsAs(lab, request, "changed");
+  });
+}
+for (const who of ["agent", "person"] as const) test(`a rule against the ${who} that comes while the run waits for the worker before starts no other worker`, { tags: ["agent.once"] }, async () => {
+  const rules = new Rules(), { lab, request } = await waiting(rules);
+  rules.denies = forbids(sendQuestion, who);
+  await endsAs(lab, request, "rule");
+  strictEqual(lab.workers.started.length, 1);
 });
-for (const [what, meanwhile] of Object.entries({
-  "a line of the thread that is deleted": (lab, first) => remove(lab, first, 50),
-  "the question itself, deleted": lab => remove(lab, asking, 50),
-} satisfies Record<string, (lab: Harbour, first: CommentKey) => Promise<unknown>>)) test(`${what} before the question leaves isn't sent`, { tags: ["agent.offer", "agent.once"] }, async () => {
-  const lab = await harbour(), task = await taskIn(lab), { thread } = await discussed(lab, task), { comment } = (await reply(lab, thread, "It has to dry for a day.")).out;
-  await reply(lab, thread, WORDS, asking);
-  const request = lab.request({ key: asking, words: WORDS, about: [about(asking), about(thread), about(task)] });
-  await opening(lab, request, () => meanwhile(lab, comment));
-  await endsAs(lab, request, "changed");
+test("a reply that comes while the run waits, while the worker opens or while the model writes isn't sent, and the line of the answer counts it", { tags: ["agent.offer", "agent.progress"] }, async () => {
+  const { lab, request, thread } = await waiting(), gate = Promise.withResolvers<void>(), late = () => lab.soon(lab.orbit.me.call(replyTo, { thread, text: LATE }), 50);
+  let seen: readonly RequestSeen[] = [];
+  requestsOn(lab.orbit.me, asking, found => { seen = found; });
+  await late();
+  lab.fault.open = () => gate.promise;
+  await lab.until("the worker opens", () => lab.locks.size === 1 && lab.workers.started.length === 2, 9_000);
+  await late();
+  lab.door.play = out => { out.say("Blue."); };
+  gate.resolve();
+  await lab.until("it is sent", () => lab.door.sent.length === 1);
+  await late();
+  lab.door.sent[0]!.end();
+  doesNotMatch(await answers(lab, request, 3), /LATE/);
+  deepStrictEqual(seen.map(({ state, unread }) => [state, unread]), [["answered", 3]]);
 });
-test("a reply that comes after everything was read is neither sent nor a reason to give up", { tags: ["agent.offer"] }, async () => {
-  const lab = await harbour(), task = await taskIn(lab), { thread, first } = await discussed(lab, task), request = lab.request({ key: asking, about: [about(first), about(task)] });
-  await opening(lab, request, () => lab.soon(lab.orbit.me.call(replyTo, { thread, text: LATE }), 50));
-  await lab.ends(request);
-  deepStrictEqual(lab.state(request), ["answered", null]);
-  doesNotMatch(sent(lab), /LATE/);
+test("a line of the thread that is deleted while the worker opens isn't sent, and the question is", { tags: ["agent.offer", "agent.once"] }, async () => {
+  const { lab, request, first } = await posted(new Rules());
+  await opening(lab, request, () => remove(lab, first, 50));
+  doesNotMatch(await answers(lab, request), /The old paint peels/);
 });
 
-test("each sending is judged anew: what is withdrawn after the first keeps the second from leaving", { tags: ["agent.offer", "agent.once"] }, async () => {
-  const rules = new Rules(), lab = await harbour([rules.part]), task = await taskIn(lab), { first } = await discussed(lab, task);
+for (const [what, now] of Object.entries({ deleted: "", rewritten: "Nine of the boats sank." })) test(`a passage that is ${what} before the question leaves isn't sent`, { tags: ["agent.offer", "agent.once"] }, async () => {
+  const lab = await harbour(), { request, type } = await aboutLine(lab, "gone-later");
+  await opening(lab, request, () => type(LINE, now));
+  await endsAs(lab, request, "changed");
+});
+for (const [what, now] of Object.entries({ deleted: "", rewritten: "Another person is editing." })) test(`a paragraph beside the passage that is ${what} before the question leaves goes out as it stands then`, { tags: ["agent.offer", "context.freshness"] }, async () => {
+  const lab = await harbour(), { request, type } = await aboutLine(lab, "beside");
+  type(REST, `${REST}\n\nA last paragraph stays.`);
+  await opening(lab, request, () => type(REST, now));
+  const out = await answers(lab, request);
+  doesNotMatch(out, /typed later/);
+  match(out, /A last paragraph stays/);
+  if (now) match(out, /Another person is editing/);
+});
+test("a question about a whole note goes out at the first press while somebody types in it, with the note as it stands then", { tags: ["agent.offer", "context.freshness"] }, async () => {
+  const lab = await harbour(), pane = lab.notes.open(NOTE), { file } = (await lab.soon(lab.orbit.me.call(ensureFile, { path: NOTE }))).out, { thread } = await discussed(lab, file);
+  const request = asked(lab, about(thread), here({ to: "file", file })), seal = await lab.sealed(request);
+  pane.type({ from: pane.text.indexOf(REST), to: pane.text.indexOf(REST) + REST.length, insert: "More text elsewhere." });
+  await reply(lab, thread, WORDS, asking);
+  strictEqual(await create(lab, request, seal), null);
+  const out = await answers(lab, request);
+  match(out, /More text elsewhere/);
+  doesNotMatch(out, /typed later/);
+});
+
+/** Has the model ask for a tool that isn't there, so that the worker sends a second time. */
+async function twice(rules: Rules, between: (lab: Harbour, type: Awaited<ReturnType<typeof aboutLine>>["type"]) => void) {
+  const lab = await harbour([rules.part]), { request, type } = await aboutLine(lab, "twice"), begin = lab.answering.begin.bind(lab.answering), told: string[] = [];
+  const tell = (packet: ContextPacket | undefined): void => { told.push(packet!.sources.map(({ text }) => text).join("\n")); };
+  lab.answering.begin = (handoff, packet) => {
+    const draft = begin(handoff, packet), read = draft.read.bind(draft);
+    tell(packet);
+    return Object.assign(draft, { read: (next: ContextPacket) => { tell(next); read(next); } });
+  };
   lab.door.play = out => {
-    rules.denies = forbids(readDiscussion, "agent");
-    out.bytes(piece([{ functionCall: { name: "invoke", args: { operation: "comment.list", input: {} } } }]));
+    if (lab.door.sent.length > 1) out.say("Nine.");
+    else {
+      between(lab, type);
+      out.bytes(piece([{ functionCall: { name: "invoke", args: { operation: "comment.list", input: {} } } }]));
+    }
     out.end();
   };
-  const request = await lab.send(lab.request({ key: asking, about: [about(first), about(task)] }));
+  await lab.send(request);
+  await lab.ends(request);
+  return { lab, request, told };
+}
+test("a second sending carries what stands there then, nothing of the first reading, and the answer learns of both", { tags: ["agent.offer", "agent.once"] }, async () => {
+  const { lab, request, told } = await twice(new Rules(), (_, type) => type(REST, "Now it is typed."));
+  deepStrictEqual([lab.state(request), lab.door.sent.length], [["answered", null], 2]);
+  match(sent(lab, 0), /typed later/);
+  match(sent(lab, 1), /Now it is typed/);
+  doesNotMatch(sent(lab, 1), /typed later/);
+  deepStrictEqual(told.map(text => [/typed later/.test(text), /Now it is typed/.test(text)]), [[true, false], [false, true]]);
+});
+test("each sending is judged anew: what is withdrawn after the first keeps the second from leaving", { tags: ["agent.offer", "agent.once"] }, async () => {
+  const rules = new Rules(), { lab, request } = await twice(rules, () => { rules.denies = forbids(getBlocks, "agent"); });
   await endsAs(lab, request, "changed", 1);
 });
+test("the storage of the worker never holds the question or what was read for it", { tags: ["alphaino.program", "context.privacy"] }, async () => {
+  const lab = await harbour(), { request } = await aboutLine(lab, "stored");
+  await lab.send(request);
+  match(await answers(lab, request), /Nine of the boats pay/);
+  const kept = JSON.stringify([...lab.disks.values()].map(({ writes }) => writes));
+  match(kept, /Twelve/);
+  doesNotMatch(kept, /Nine of the boats|typed later|Which paint/);
+});
 
-test("Stop while the sources are looked at once more sends nothing", { tags: ["agent.stop"] }, async () => {
+test("Stop while the sources are read sends nothing", { tags: ["agent.stop"] }, async () => {
   const of = contract({ id: "slow", gives: [give(privacy, { id: "slow.privacy", feature: "context.privacy", data: {} })] }), looks = Promise.withResolvers<void>(), goOn = Promise.withResolvers<void>();
   let isSlow = false;
   const slow: PrivacyClassifier = { classify: async (): Promise<Visibility> => { if (isSlow) { looks.resolve(); await goOn.promise; } return "shared"; } };
   const lab = await harbour([{ of, load: async () => ({ default: implement(of, () => ({ gives: { "slow.privacy": slow } })) }) }]), task = await taskIn(lab), { first } = await discussed(lab, task);
-  const request = lab.request({ key: asking, about: [about(first), about(task)] });
+  const request = lab.on(first);
   await opening(lab, request, () => { isSlow = true; });
   await lab.soon(looks.promise, 100);
   await lab.soon(lab.port().stop(request.ask.request), 100);

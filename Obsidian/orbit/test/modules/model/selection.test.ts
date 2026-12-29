@@ -190,6 +190,17 @@ test("an OpenAI answer limit below 16 tells a person what to choose in plain wor
   strictEqual(/路线|长度提示/.test(found.says.zh), false);
 });
 
+test("an Anthropic budget-thinking answer limit below 1025 tells a person what to choose in plain words in both languages", { tags: ["model.longest-answer"] }, () => {
+  const found = plan({ longest: 1_024 }, { model: "anthropic/claude-haiku-4-5", level: "high" });
+  ok("why" in found && found.why === "hard-output-limit-unsupported");
+  match(found.says.en, /1025/);
+  match(found.says.zh, /1025/);
+  const allowed = plan({ longest: 1_025 }, { model: "anthropic/claude-haiku-4-5", level: "high" });
+  ok(!("why" in allowed));
+  const offAllowed = plan({ longest: 500 }, { model: "anthropic/claude-haiku-4-5", level: "off" });
+  ok(!("why" in offAllowed));
+});
+
 test("duplicate account IDs or more than 100 accounts are refused as unreadable", { tags: ["model.why-not"] }, () => {
   strictEqual(why({ accounts: [work, { ...work, state: "missing" }] }), "accounts-unreadable");
   const over = Array.from({ length: 101 }, (_, i) => ({ ...work, account: `account:m${i}` as const, label: `Key ${i}` }));

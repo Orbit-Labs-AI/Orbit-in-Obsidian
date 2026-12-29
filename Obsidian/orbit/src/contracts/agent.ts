@@ -1,6 +1,6 @@
 import {
   agentEntry, collection, contract, give, key, list, maybe, moment, one, operation, orNull, point, Refusal, shape, text, writes,
-  type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
+  whole, type AnyOperation, type By, type Draw, type Gesture, type Key, type Of, type Rec, type Speaker, type Stop, type Watch, type Words,
 } from "../kernel/index.ts";
 import { answerGift, answering, answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "./answer.ts";
 import { below, comments } from "./comment.ts";
@@ -10,20 +10,20 @@ import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type 
 export const BUILT_IN = "alphaino";
 
 const item = text<Key>(400);
+const replies = whole(0, 1_000_000);
 const terms = shape({
   model: text(400),
   thinking: orNull(text(80)),
   account: text(400),
   destination: text(400),
   seal: text(400),
-  source: text(4_000),
 });
 export type Terms = Of<typeof terms>;
 
 export const refusals = {
   "not-trusted": { zh: "目前只能请求自己的 Agent", en: "Only your own agent can be asked for now" },
   "no-home": { zh: "这台设备上没有这个 Agent", en: "This agent isn’t on this device" },
-  unavailable: { zh: "Agent 现在无法在这里工作，没有发出任何内容", en: "The agent can’t work here now; nothing was sent" },
+  unavailable: { zh: "Agent 现在无法在这里工作，没有向它发出任何内容", en: "The agent can’t work here now; nothing was sent to it" },
   limit: { zh: "已有一个请求在处理，或额度已用完", en: "Another request is being worked on, or the limit is reached" },
   over: { zh: "请求已撤回或已过期", en: "The request was withdrawn or its time has passed" },
   reused: { zh: "这个请求已经交给 Agent，内容不能再改", en: "The agent already has this request; it can’t be changed" },
@@ -33,8 +33,8 @@ export const refusals = {
 export const cannot = (code: keyof typeof refusals, says: Words = refusals[code]): Refusal => new Refusal(code, says, { cannot: code });
 
 const other = {
-  no: { zh: "你选择了返回，没有发送", en: "You went back; nothing was sent" },
-  closed: { zh: "窗口已关闭，没有发送", en: "The window was closed; nothing was sent" },
+  no: { zh: "你选择了返回，没有发给 Agent", en: "You went back; nothing was sent to the agent" },
+  closed: { zh: "窗口已关闭，没有发给 Agent", en: "The window was closed; nothing was sent to the agent" },
 };
 
 export function whyNot(why: string, { dropped = [], says }: Pick<Stopped, "dropped" | "says"> = {}): Words {
@@ -64,7 +64,7 @@ export const reasons = {
   model: { zh: "模型服务出错，或连接中断", en: "The model provider reported an error, or the connection broke" },
   steps: { zh: "达到步数上限", en: "It reached the number of steps one run may take" },
   time: { zh: "超过时间上限", en: "It took longer than one run may take" },
-  changed: { zh: "提问之后，条件或 Agent 可以读到的内容有变化，此后没有再发出任何内容", en: "The terms or what the agent may read have changed since the question; nothing was sent after that" },
+  changed: { zh: "提问之后，条件、问题或所问的原文有变化，或 Agent 已不能读取，没有再发出任何内容", en: "The terms, the question or its passage changed, or the agent may no longer read them; nothing more was sent" },
   rule: { zh: "有规则不允许把这个问题发给模型，此后没有再发出任何内容", en: "A rule doesn’t allow this question to go to a model; nothing was sent after that" },
   cut: { zh: "回答到了长度上限，没有写完", en: "The answer reached its longest length before it was finished" },
   "no-answer": { zh: "Agent 结束了，但没有给出回答", en: "The agent ended without an answer" },
@@ -88,6 +88,7 @@ export const requests = collection({
     session: text(80),
     run: maybe(key("run")),
     answer: maybe(item),
+    unread: maybe(replies),
   },
 });
 export type RequestRow = Rec<typeof requests>;
@@ -136,8 +137,8 @@ export const moveRequest = operation({
   agent: "asks",
   name: { zh: "记录请求的进度", en: "Record the progress of a request" },
   what: { zh: "只由处理这个请求的运行自己记录。", en: "Recorded only by the run that works on the request." },
-  input: shape({ request: key("request"), run: key("run"), to: one(["publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item) }),
-  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms"] })],
+  input: shape({ request: key("request"), run: key("run"), to: one(["publishing", "answered", "failed"]), why: orNull(one(reasons)), answer: orNull(item), unread: replies }),
+  writes: [writes(requests, { fields: ["state", "why", "answer", "on", "terms", "unread"] })],
   refuses: { over: refusals.over },
 });
 
@@ -154,6 +155,7 @@ export const settleRequest = operation({
   refuses: { over: refusals.over },
 });
 
+/** `ask`: the very one whose terms were looked at last. `unread`: how many newer replies the answer doesn't know. */
 export interface Handoff {
   readonly request: RequestKey;
   readonly run: RunKey;
@@ -163,6 +165,7 @@ export interface Handoff {
   readonly terms: Terms;
   readonly signal: AbortSignal;
   readonly as: Speaker;
+  unread(replies: number): void;
   publish(write: (signal: AbortSignal) => PromiseLike<Key | null>): Promise<void>;
 }
 export interface Driver {
@@ -210,12 +213,13 @@ export interface RequestSeen {
   readonly at: string;
   readonly model: string | null;
   readonly answer: Key | null;
+  readonly unread: number;
 }
 export const brokeOff = (state: State): Why => state === "working" ? "interrupted" : "unclear";
 export function seen(row: RequestRow, session: string | null): RequestSeen {
   const lost = isActive(row.state) && row.session !== session;
   return {
-    request: row.request, at: row.$.last.at!, model: row.terms?.model ?? null, answer: row.answer ?? null,
+    request: row.request, at: row.$.last.at!, model: row.terms?.model ?? null, answer: row.answer ?? null, unread: row.unread ?? 0,
     state: lost ? "failed" : row.state, why: lost ? brokeOff(row.state) : row.why ?? null,
   };
 }
@@ -238,6 +242,7 @@ const ofKernel: Readonly<Record<string, CannotAsk | "plan-changed">> = {
 };
 const isBusy = (error: unknown): boolean => error instanceof Refusal && error.code === "stale";
 const isOwn = (error: unknown): error is Refusal & { readonly detail: { readonly cannot: CannotAsk } } => error instanceof Refusal && !!(error.detail as { readonly cannot?: CannotAsk } | null)?.cannot;
+const ownSays = (error: unknown): Words | undefined => isOwn(error) && error.says !== refusals[error.detail.cannot as keyof typeof refusals] ? error.says : undefined;
 const codeOf = (error: unknown): CannotAsk | "plan-changed" | null => isOwn(error) ? error.detail.cannot : error instanceof Refusal ? ofKernel[error.code] ?? null : null;
 
 export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live">, press: () => Gesture | undefined): Requests {
@@ -252,9 +257,9 @@ export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live">, press: (
   const offer: Requests["offer"] = async request => {
     try { const { out, plan } = await stay.call(createRequest, request, { dry: true }); return plan ? { offer: out, seal: plan.seal } : { cannot: "unavailable" }; }
     catch (error) {
-      const code = codeOf(error), known = refusals[code as keyof typeof refusals] as Words | undefined;
+      const code = codeOf(error), says = ownSays(error);
       if (!code || code === "plan-changed") throw error;
-      return { cannot: code, ...(isOwn(error) && error.says !== known && { says: error.says }) };
+      return { cannot: code, ...(says && { says }) };
     }
   };
   return {
@@ -269,9 +274,9 @@ export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live">, press: (
         if (isBusy(error)) await offer(request);
         const now = had(request);
         if (now !== undefined) return now;
-        const code = codeOf(error);
+        const code = codeOf(error), says = ownSays(error);
         if (!code) throw error;
-        return code;
+        return says && code !== "plan-changed" ? { cannot: code, says } : code;
       }
     },
     known(request) { const row = rowOf(request); return row ? "here" : row === null ? "never" : "unsure"; },

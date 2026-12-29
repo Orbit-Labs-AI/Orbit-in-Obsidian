@@ -143,22 +143,16 @@ test("nothing is opened on terms that no longer hold, and a provider that the pr
   deepStrictEqual([silent, it].map(one => one.providers.answers.length), [0, 0]);
 });
 
-test("status, the list and the door agree on what this build can send, and nobody is asked for a yes that leads nowhere", { tags: ["model.why-not", "model.disclosure"] }, async t => {
+test("status, the list and the door agree on what this build can send, and a yes leads to an open door at every provider", { tags: ["model.why-not", "model.disclosure"] }, async t => {
   for (const [provider, model] of [["anthropic", "anthropic/claude-opus-5-6"], ["google", NEON.model], ["openai", "openai/gpt-6.3-astra"]] as const) {
-    const it = await open(t, { provider, model, consent: false }), sends = SUPPORTED_WORKER_ROUTES.some(one => one.provider === provider);
-    const { out } = await it.world.finish(it.here.orbit.me.call(listModels, {})), state = await it.ask(), nowhere = "unsupported-provider";
+    const it = await open(t, { provider, model, consent: false });
+    const { out } = await it.world.finish(it.here.orbit.me.call(listModels, {})), state = await it.ask(), door = () => it.world.finish(it.got.door!.terms({}, new AbortController().signal));
     const listed = out.models.find(one => one.model === model)!;
-    deepStrictEqual([listed.blocked?.why ?? null, state.blocked?.why, state.terms === null], sends ? [null, "consent", false] : [nowhere, nowhere, true], model);
-    const opened = it.world.finish(it.got.door!.terms({}, new AbortController().signal));
-    if (!sends) {
-      await rejects(opened, code(nowhere));
-      await rejects(it.agree({ account: it.account, model, notice: "any" }), code(nowhere));
-      continue;
-    }
-    await rejects(opened, code("consent"));
+    deepStrictEqual([listed.blocked, state.blocked?.why], [null, "consent"], model);
+    await rejects(door(), code("consent"));
     ok(formats[SUPPORTED_WORKER_ROUTES.find(one => one.provider === provider)!.api]);
     await it.agree({ account: it.account, model, notice: it.terms.notice });
-    strictEqual((await it.world.finish(it.got.door!.terms({}, new AbortController().signal))).notice, it.terms.notice);
+    deepStrictEqual(await door(), it.terms);
   }
 });
 
@@ -542,4 +536,274 @@ test("an agent can't reserve or settle by itself", { tags: ["model.cost-limit"] 
   const input = { request: "request:one", exchange: "one", model: NEON.model, level: NEON.level, seal: it.terms.seal, bytes: 10, asked: 10 } as const;
   await rejects(it.world.finish(agent.call(reserveRequest, input)), code("not-allowed"));
   deepStrictEqual(it.rows(), []);
+});
+
+test("Google, Anthropic and OpenAI settle real amounts through the real worker and door and survive restart, while stale counts keep their full reservation and block a second send", { tags: ["model.usage", "model.cost-limit", "alphaino.program", "alphaino.live-answer"] }, async t => {
+  const cases = [
+    { provider: "google" as const, model: "google/gemini-4-neon", path: "/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse", longest: 60_000 },
+    { provider: "anthropic" as const, model: "anthropic/claude-opus-5-6", path: "/v1/messages?beta=true", longest: 40_000 },
+    { provider: "openai" as const, model: "openai/gpt-5.4", path: "/v1/responses", longest: 40_000 },
+  ] as const;
+
+  const longText = "B".repeat(20_000);
+  const sse = (payload: object) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+  const sseEv = (name: string, payload: object) => encoder.encode(`event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`);
+
+  for (const spec of cases) {
+    for (const mode of ["stale", "complete"] as const) {
+      const it = await open(t, { provider: spec.provider, model: spec.model, longest: spec.longest, month: 1 }), events: WorkerEvent[] = [];
+      let post!: (command: Command) => void;
+      const answer = await it.world.finish(it.got.door!.open({
+        request: `request:${spec.provider}-${mode}`,
+        model: spec.model,
+        level: NEON.level,
+        seal: it.terms.seal,
+        signal: new AbortController().signal,
+        reply: message => post(message),
+      }));
+      post = createWorker({
+        send: event => {
+          events.push(event);
+          if (event.kind === "send" || event.kind === "read" || event.kind === "used" || event.kind === "abort") answer.take(event);
+        },
+        open: async () => new MemoryStorage(),
+        own: async (_name, use) => { await use(true); },
+      });
+      const seen = (kind: WorkerEvent["kind"]) => events.some(one => one.kind === kind);
+      post({ kind: "open", vaultId: "door", agentId: "one" });
+      await it.until(() => seen("ready"), "ready");
+      post({ kind: "submit", callId: "call-1", revision: "1", model: spec.model, text: "Explain ocean currents.", route: answer.route });
+      await it.until(() => it.providers.answers.length === 1, `request for ${spec.provider} ${mode}`);
+      const [asking] = it.providers.answers, before = it.rows();
+      strictEqual(asking!.path, spec.path);
+      strictEqual(before.length, 1);
+      strictEqual(before[0]!.written, spec.longest);
+      ok(before[0]!.cost <= 1_000_000 && before[0]!.cost * 2 > 1_000_000, `${spec.provider} single reservation fits $1 but two exceed it`);
+      strictEqual(before[0]!.counted, false);
+
+      if (spec.provider === "google") {
+        asking!.raw(sse({ candidates: [{ content: { role: "model", parts: [{ text: "A" }] }, index: 0 }], usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 1, totalTokenCount: 31 } }));
+        asking!.raw(sse({ candidates: [{ content: { role: "model", parts: [{ text: longText }] }, index: 0 }] }));
+        asking!.raw(sse({
+          candidates: [{ content: { role: "model", parts: [{ text: "" }] }, finishReason: "STOP", index: 0 }],
+          ...(mode === "complete" ? { usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 5_001, totalTokenCount: 5_031 } } : {}),
+        }));
+        asking!.raw(null as never);
+      } else if (spec.provider === "anthropic") {
+        asking!.raw(sseEv("message_start", { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5-6", content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 30, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 1 } } }));
+        asking!.raw(sseEv("content_block_start", { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }));
+        asking!.raw(sseEv("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "A" } }));
+        asking!.raw(sseEv("content_block_delta", { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: longText } }));
+        asking!.raw(sseEv("content_block_stop", { type: "content_block_stop", index: 0 }));
+        asking!.raw(sseEv("message_delta", {
+          type: "message_delta",
+          delta: { stop_reason: "end_turn", stop_sequence: null },
+          ...(mode === "complete" ? { usage: { input_tokens: null, cache_read_input_tokens: null, cache_creation_input_tokens: null, output_tokens: 5_001 } } : {}),
+        }));
+        asking!.raw(sseEv("message_stop", { type: "message_stop" }));
+        asking!.raw(null as never);
+      } else {
+        asking!.raw(sse({ type: "response.created", response: { id: "resp_1", status: "in_progress", output: [] } }));
+        asking!.raw(sse({ type: "response.output_item.added", output_index: 0, item: { id: "msg_1", type: "message", role: "assistant", status: "in_progress", content: [] } }));
+        asking!.raw(sse({ type: "response.output_text.delta", item_id: "msg_1", output_index: 0, content_index: 0, delta: "A" }));
+        asking!.raw(sse({ type: "response.completed", response: { id: "resp_1", status: "completed", output: [], usage: { input_tokens: 30, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 }, output_tokens: 1, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 31 } } }));
+        asking!.raw(sse({ type: "response.output_text.delta", item_id: "msg_1", output_index: 0, content_index: 0, delta: longText }));
+        asking!.raw(sse({ type: "response.output_item.done", output_index: 0, item: { id: "msg_1", type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text: "A" + longText }] } }));
+        asking!.raw(sse({
+          type: "response.completed",
+          response: {
+            id: "resp_1",
+            status: "completed",
+            output: [],
+            ...(mode === "complete" ? { usage: { input_tokens: 30, input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 }, output_tokens: 5_001, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 5_031 } } : {}),
+          },
+        }));
+        asking!.raw(null as never);
+      }
+
+      await it.until(() => seen("settled"), `settled for ${spec.provider} ${mode}`);
+      await it.world.finish(answer.close());
+      const settled = events.find((one): one is Extract<WorkerEvent, { kind: "settled" }> => one.kind === "settled");
+      strictEqual(settled?.status, "done");
+      strictEqual(settled.text.length, 20_001);
+      const used = events.find((one): one is Extract<WorkerEvent, { kind: "used" }> => one.kind === "used")!;
+      ok(!JSON.stringify(events).includes(sampleKeys[spec.provider]));
+
+      await it.world.finish(it.here.orbit.close());
+      await it.begin();
+      const after = it.rows();
+      if (mode === "stale") {
+        strictEqual(used.usage.status, "unknown", `${spec.provider} stale must be unknown`);
+        deepStrictEqual(after, before, `${spec.provider} stale keeps full reservation after restart`);
+        const secondNo: string[] = [];
+        const second = await it.world.finish(it.got.door!.open({
+          request: `request:${spec.provider}-second`,
+          model: spec.model,
+          level: NEON.level,
+          seal: it.terms.seal,
+          signal: new AbortController().signal,
+          reply: message => { if (message.kind === "no") secondNo.push(message.reason); },
+        }));
+        const dummyBody = spec.provider === "google"
+          ? bodyOf(spec.longest)
+          : spec.provider === "anthropic"
+            ? JSON.stringify({ model: "claude-opus-5-6", messages: [{ role: "user", content: "Next" }], max_tokens: spec.longest, stream: true })
+            : JSON.stringify({ model: "gpt-5.4", input: [{ role: "user", content: [{ type: "input_text", text: "Next" }] }], max_output_tokens: spec.longest, stream: true, store: false });
+        const api = spec.provider === "google" ? "google-generative-ai" : spec.provider === "anthropic" ? "anthropic-messages" : "openai-responses";
+        second.take({
+          kind: "send", callId: "c2", exchangeId: "ex-2", handle: second.route.handle, model: second.route.model, api,
+          headers: spec.provider === "anthropic" ? { "anthropic-version": "2023-06-01" } : {}, bytes: sizeOf(dummyBody), body: dummyBody,
+        });
+        await it.settle();
+        await it.world.finish(second.close());
+        strictEqual(it.providers.answers.length, 1, `${spec.provider} stale reservation blocks second send`);
+        deepStrictEqual(secondNo, ["month-limit"]);
+      } else {
+        strictEqual(used.usage.status, "known", `${spec.provider} complete must be known`);
+        strictEqual(used.usage.written, 5_001);
+        strictEqual(after.length, 1);
+        strictEqual(after[0]!.written, 5_001);
+        strictEqual(after[0]!.counted, true);
+        strictEqual(after[0]!.cost, used.usage.costMicrodollars);
+        ok(after[0]!.cost < before[0]!.cost);
+        strictEqual((await it.ask()).terms?.month.used, after[0]!.cost);
+      }
+    }
+  }
+});
+
+test("Anthropic and OpenAI door formats block disallowed payloads, clamp budget thinking, refund below-minimum remaining allowance and handle refused keys", { tags: ["model.disclosure", "model.longest-answer", "auth.key-check", "model.why-not"] }, async t => {
+  const anth = await open(t, { provider: "anthropic", model: "anthropic/claude-haiku-4-5", longest: 2_000 });
+  const anthNo: string[] = [];
+  const anthAns = await anth.world.finish(anth.got.door!.open({
+    request: "request:anth-guards", model: "anthropic/claude-haiku-4-5", level: NEON.level, seal: anth.terms.seal,
+    signal: new AbortController().signal, reply: message => { if (message.kind === "no") anthNo.push(message.reason); },
+  }));
+  const sendAnth = (bodyObj: object, headers: Readonly<Record<string, string>> = { "anthropic-version": "2023-06-01" }, exId = `a-${anthNo.length}-${Math.random()}`) => {
+    const body = JSON.stringify(bodyObj);
+    anthAns.take({ kind: "send", callId: "c", exchangeId: exId, handle: anthAns.route.handle, model: anthAns.route.model, api: "anthropic-messages", headers, bytes: sizeOf(body), body });
+  };
+  const validAnth = { model: "claude-haiku-4-5", messages: [{ role: "user", content: "Hi" }], max_tokens: 2_000, stream: true, thinking: { type: "enabled", budget_tokens: 1_500 } };
+  sendAnth({ ...validAnth, fallbacks: [{ model: "claude-opus-5-6" }] });
+  sendAnth(validAnth, { "anthropic-version": "2023-06-01", "anthropic-beta": "server-side-fallback-2026-07-01" });
+  sendAnth({ ...validAnth, tools: [{ type: "web_search_20250305", name: "web_search" }] });
+  sendAnth({ ...validAnth, messages: [{ role: "user", content: [{ type: "document", source: { type: "url", url: "https://example.org/a.pdf" } }] }] });
+  sendAnth({ ...validAnth, model: "claude-opus-5-6" });
+  sendAnth({ ...validAnth, stream: false });
+  sendAnth({ ...validAnth, thinking: { type: "enabled", budget_tokens: 2_000 } });
+  await anth.settle();
+  deepStrictEqual(anthNo, Array.from({ length: 7 }, () => "not-allowed"));
+  deepStrictEqual([anth.providers.answers.length, anth.rows()], [0, []]);
+
+  anth.providers.refuse(401);
+  sendAnth(validAnth, { "anthropic-version": "2023-06-01" }, "anth-401");
+  await anth.settle();
+  strictEqual(anthNo.at(-1), "key-refused");
+  deepStrictEqual(anth.rows(), [{ written: 0, cost: 0, counted: true }]);
+
+  sendAnth(validAnth, { "anthropic-version": "2023-06-01" }, "anth-ok-1");
+  await anth.until(() => anth.providers.answers.length === 1, "anth-ok-1");
+  const firstAnthBody = anth.providers.answers[0]!.parsed;
+  strictEqual(firstAnthBody.max_tokens, 2_000);
+  strictEqual(firstAnthBody.thinking.budget_tokens, 1_024);
+  anth.providers.answers[0]!.say("Short");
+  anth.providers.answers[0]!.end({ read: 10, written: 1_500 });
+  await anth.settle();
+  anthAns.take({
+    kind: "used", callId: "c", exchangeId: "anth-ok-1",
+    usage: { status: "known", read: 10, reread: 0, cacheWrite: 0, written: 1_500, thinking: 0, costMicrodollars: 7_510 },
+    evidence: { streamComplete: true, producedText: true, producedThinking: false, producedToolCall: false, stopReason: "stop" },
+  });
+  await anth.settle();
+
+  sendAnth(validAnth, { "anthropic-version": "2023-06-01" }, "anth-too-little-left");
+  await anth.settle();
+  strictEqual(anthNo.at(-1), "answer-full");
+  strictEqual(anth.providers.answers.length, 1);
+  await anth.world.finish(anthAns.close());
+
+  const oai = await open(t, { provider: "openai", model: "openai/gpt-5.4", longest: 100 });
+  const oaiNo: string[] = [];
+  const oaiAns = await oai.world.finish(oai.got.door!.open({
+    request: "request:oai-guards", model: "openai/gpt-5.4", level: NEON.level, seal: oai.terms.seal,
+    signal: new AbortController().signal, reply: message => { if (message.kind === "no") oaiNo.push(message.reason); },
+  }));
+  const sendOai = (bodyObj: object, exId = `o-${oaiNo.length}-${Math.random()}`) => {
+    const body = JSON.stringify(bodyObj);
+    oaiAns.take({ kind: "send", callId: "c", exchangeId: exId, handle: oaiAns.route.handle, model: oaiAns.route.model, api: "openai-responses", headers: {}, bytes: sizeOf(body), body });
+  };
+  const validOai = { model: "gpt-5.4", input: [{ role: "user", content: [{ type: "input_text", text: "Hi" }] }], max_output_tokens: 100, stream: true, store: false };
+  sendOai({ ...validOai, tools: [{ type: "web_search" }] });
+  sendOai({ ...validOai, input: [{ role: "user", content: [{ type: "input_file", file_id: "file-1" }] }] });
+  sendOai({ ...validOai, input: [{ role: "user", content: [{ type: "input_image", image_url: "https://example.org/x.png" }] }] });
+  sendOai({ ...validOai, model: "gpt-6.3-astra" });
+  sendOai({ ...validOai, store: true });
+  sendOai({ ...validOai, stream: false });
+  sendOai({ ...validOai, max_output_tokens: 15 });
+  await oai.settle();
+  deepStrictEqual(oaiNo, Array.from({ length: 7 }, () => "not-allowed"));
+  deepStrictEqual([oai.providers.answers.length, oai.rows()], [0, []]);
+
+  oai.providers.refuse(401);
+  sendOai(validOai, "oai-401");
+  await oai.settle();
+  strictEqual(oaiNo.at(-1), "key-refused");
+  deepStrictEqual(oai.rows(), [{ written: 0, cost: 0, counted: true }]);
+
+  sendOai(validOai, "oai-ok-1");
+  await oai.until(() => oai.providers.answers.length === 1, "oai-ok-1");
+  strictEqual(oai.providers.answers[0]!.parsed.max_output_tokens, 100);
+  oai.providers.answers[0]!.say("Done");
+  oai.providers.answers[0]!.end({ read: 10, written: 90 });
+  await oai.settle();
+  oaiAns.take({
+    kind: "used", callId: "c", exchangeId: "oai-ok-1",
+    usage: { status: "known", read: 10, reread: 0, cacheWrite: 0, written: 90, thinking: 0, costMicrodollars: 1_375 },
+    evidence: { streamComplete: true, producedText: true, producedThinking: false, producedToolCall: false, stopReason: "stop" },
+  });
+  await oai.settle();
+
+  sendOai(validOai, "oai-too-little-left");
+  await oai.settle();
+  strictEqual(oaiNo.at(-1), "answer-full");
+  strictEqual(oai.providers.answers.length, 1);
+  await oai.world.finish(oaiAns.close());
+
+  for (const [provider, model] of [["anthropic", "anthropic/claude-opus-5-6"], ["openai", "openai/gpt-5.4"]] as const) {
+    const it = await open(t, { provider, model, longest: 4_000 }), events: WorkerEvent[] = [];
+    let post!: (command: Command) => void;
+    const answer = await it.world.finish(it.got.door!.open({
+      request: `request:standin-${provider}`, model, level: NEON.level, seal: it.terms.seal,
+      signal: new AbortController().signal, reply: message => post(message),
+    }));
+    post = createWorker({
+      send: event => {
+        events.push(event);
+        if (event.kind === "send" || event.kind === "read" || event.kind === "used" || event.kind === "abort") answer.take(event);
+      },
+      open: async () => new MemoryStorage(),
+      own: async (_name, use) => { await use(true); },
+    });
+    post({ kind: "open", vaultId: "door", agentId: "one" });
+    await it.until(() => events.some(e => e.kind === "ready"), "ready");
+    post({ kind: "submit", callId: "s1", revision: "1", model, text: "Think and reply", route: answer.route });
+    await it.until(() => it.providers.answers.length === 1, provider);
+    const [asking] = it.providers.answers;
+    asking!.think("Step one.");
+    asking!.say("Answer ");
+    asking!.say("here.");
+    asking!.end({ read: 20, written: 15, thinking: 5 });
+    await it.until(() => events.some(e => e.kind === "settled"), provider);
+    await it.world.finish(answer.close());
+    const settled = events.find((e): e is Extract<WorkerEvent, { kind: "settled" }> => e.kind === "settled");
+    strictEqual(settled?.status, "done");
+    strictEqual(settled.text, "Answer here.");
+    const used = events.find((e): e is Extract<WorkerEvent, { kind: "used" }> => e.kind === "used")!;
+    strictEqual(used.usage.status, "known");
+    strictEqual(used.usage.read, 20);
+    strictEqual(used.usage.written, 20);
+    strictEqual(used.usage.thinking, 5);
+    strictEqual(it.rows()[0]?.written, 20);
+    strictEqual(it.rows()[0]?.counted, true);
+  }
 });

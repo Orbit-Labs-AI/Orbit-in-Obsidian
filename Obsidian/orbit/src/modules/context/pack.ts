@@ -1,6 +1,6 @@
 import {
   contextLimits, contextRefusals, isWhole, readDiscussion, recordPrivacy,
-  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type OmissionReason,
+  type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type OmissionReason, type Packer,
 } from "../../contracts/context.ts";
 import { documentModule, getFile, type FileKey } from "../../contracts/document.ts";
 import { asked } from "../../contracts/mention.ts";
@@ -32,7 +32,7 @@ const different = (seen: string | null, revision: string) => !!seen && seen !== 
 const denied = () => new Refusal("not-allowed", "Not allowed");
 type Classify = (key: Key, path?: string) => Promise<boolean>;
 
-export async function pack(context: Context, as: Speaker, ask: Ask, limit: number, classify: Classify): Promise<ContextPacket> {
+export async function pack(context: Context, as: Speaker, ask: Ask, limit: number, classify: Classify, takes: Parameters<Packer["pack"]>[3] = () => true): Promise<ContextPacket> {
   if (!asked.check(ask).ok || !isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
     throw new Refusal("invalid", contextRefusals.invalid);
   }
@@ -100,8 +100,8 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
       hidden ||= await privacy(out.key, out.path);
     }
     if (hidden && !own) throw denied();
-    const lines = row.lines;
-    if (!lines.length) throw new Refusal("missing", "Not found");
+    if (!row.lines.length) throw new Refusal("missing", "Not found");
+    const lines = row.lines.filter(takes);
     const focusIndex = lines.findIndex(line => line.key === address);
     const picked = new Set<number>();
     const order: number[] = [];

@@ -130,7 +130,7 @@ export function selection({ catalogue, routes, accounts, choice, payers, longest
     });
     if (!found.ok) {
       if (found.code === "hard-output-limit-unsupported") {
-        const least = minEnforcedOutputTokens(model, level);
+        const least = minEnforcedOutputTokens(model, level as PiThinkingLevel | undefined);
         const thinks = least > minEnforcedOutputTokens(model);
         return longest < least
           ? blockedBy(found.code,

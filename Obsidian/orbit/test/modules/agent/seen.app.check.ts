@@ -1,4 +1,4 @@
-// What a person sees of a request in the real Obsidian, with a stand-in for the program that answers: node test/modules/agent/seen.app.check.ts grow|stop|restart|task|decide [folder for pictures]; the parts can run side by side
+// What a person sees of a request in the real Obsidian, with a stand-in for the program that answers: node test/modules/agent/seen.app.check.ts grow|stop|restart|task|decide|hidden [folder for pictures]; the parts can run side by side
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { asks, type AnswerPlace } from "../../../src/contracts/mention.ts";
@@ -39,7 +39,7 @@ const looks = async (name: string) => {
       (window as any).app.plugins.plugins.orbit.shell.host.language.value = lang;
     }, lang, dark);
     await new Promise(done => setTimeout(done, 250));
-    const over = await hand.run(() => [...document.querySelectorAll<HTMLElement>("[data-entry] *, .orbit-disclosure .orbit-native *")].filter(one => one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).overflowX === "visible" && one.clientWidth > 0 && getComputedStyle(one).display !== "inline").map(one => `${one.className || one.tagName} ${one.scrollWidth}/${one.clientWidth}`));
+    const over = await hand.run(() => [...document.querySelectorAll<HTMLElement>("[data-entry] *, .orbit-disclosure .orbit-native *, .orbit-agent-text, .orbit-agent-text *")].filter(one => one.scrollWidth > one.clientWidth + 1 && getComputedStyle(one).overflowX === "visible" && one.clientWidth > 0 && getComputedStyle(one).display !== "inline").map(one => `${one.className || one.tagName} ${one.scrollWidth}/${one.clientWidth}`));
     assert.deepEqual(over, [], `${name} ${lang} ${width}: wider than its place`);
     await hand.picture(`${name}-${lang}-${dark ? "dark" : "light"}${width ? "-narrow" : ""}`);
   }
@@ -48,6 +48,7 @@ const looks = async (name: string) => {
 };
 
 const LINE = "Twelve boats lie in the harbour, and nine of them pay.";
+const HIDDEN = ' <span title="old">Ask Jon.</span> [the list](Fees.md "of May") %% Verify account 42 before invoicing. %% ^fees';
 const call = (id: string, input: unknown) => hand.run(async (id: string, input: unknown) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named(id), input)).out; }, id, input) as Promise<any>;
 const edit = (was: string, now: string) => hand.run(async (was: string, now: string) => { const { vault } = (window as any).app; await vault.process(vault.getFileByPath("Notes/Harbour.md"), (text: string) => text.replace(was, now)); }, was, now);
 const note = () => hand.run(() => { const { vault } = (window as any).app; return vault.read(vault.getFileByPath("Notes/Harbour.md")) as Promise<string>; });
@@ -213,7 +214,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await said("Undo the answer");
     await edit("All of them pay. Nine berth here.", "Nine berth here.");
     await hand.press("undo", "Undo the answer");
-    await said("The answer, or the text around it, was changed after it was written, so it stays as it is");
+    await said("it or the text around it was changed since");
     assert.ok((await note()).includes("\n\nNine berth here."));
     await hand.picture("9-task-undo-refused");
   }],
@@ -224,7 +225,7 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     await standIn("say", "Nine of twelve boats pay.");
     await standIn("finish");
     await said("Waits for your decision");
-    await said("What stands there now");
+    await said("This will be removed");
     await inDialog(LINE);
     await said("Replace the passage");
     assert.ok((await note()).includes(LINE));
@@ -279,6 +280,47 @@ const parts: Readonly<Record<string, readonly [string, () => Promise<void>][]>> 
     assert.equal(await hand.run(shows, "AlphainO · Answered"), false);
     assert.ok((await note()).includes(LINE));
     await looks("14-decide-dropped");
+  }],
+], hidden: [
+  ["before Replace everything that goes is in sight, also what a drawn text hides, and nothing that stays is among it", async () => {
+    task = await taskPage();
+    await askOnTask(task, "instead");
+    await standIn("say", "Twelve boats lie in the harbour, and **ten** of them pay.");
+    await standIn("finish");
+    await said("Replace the passage");
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("the page is closed", () => !document.querySelector('[role="dialog"]'));
+    await edit(LINE, LINE + HIDDEN);
+    await call("detail.open", { item: task });
+    await hand.press("review", "Review replacement");
+    await said("Replace what stands there now");
+    const showing = await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')!.innerText);
+    for (const one of HIDDEN.trim().split(/ (?=<|\[|%|\^)/)) assert.ok(showing.includes(one), `not in sight: ${one}`);
+    const [goes, comes, ...more] = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-agent-text")].map(one => one.textContent!));
+    assert.deepEqual([goes, comes, more], [LINE + HIDDEN, "Twelve boats lie in the harbour, and **ten** of them pay.", []]);
+    await looks("15-hidden");
+  }],
+  ["the press, here from the keyboard, replaces just that, and Undo brings all of it back", async () => {
+    await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.trim() === "Replace what stands there now")!.focus(); });
+    await hand.key("Enter", "Enter", 13);
+    await reads("the replaced passage", text => text.trim() === "# Harbour fees\n\nTwelve boats lie in the harbour, and **ten** of them pay.");
+    await hand.press("undo", "Undo the answer");
+    await reads("all of it is back", text => text.trim() === "# Harbour fees\n\n" + LINE + HIDDEN);
+  }],
+  ["a long passage and a long answer are shown whole, with the few words that differ marked", async () => {
+    const long = Array.from({ length: 60 }, (_, i) => `Boat ${i + 1} has paid the fee for its berth.`).join(" "), line = LINE + HIDDEN;
+    await edit(line, LINE);
+    await askOnTask(task, "instead");
+    await edit(LINE, long);
+    await standIn("say", long.replace("Boat 30 has paid", "Boat 30 owes"));
+    await standIn("finish");
+    await said("Review replacement");
+    await hand.run(() => [...document.querySelectorAll<HTMLElement>('[role="dialog"] button')].find(one => one.innerText.trim() === "Review replacement")!.scrollIntoView({ block: "center" }));
+    await hand.press("review", "Review replacement");
+    await said("Replace what stands there now");
+    const [goes, comes] = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-agent-text")].map(one => [one.textContent!, [...one.querySelectorAll("del, ins")].map(mark => mark.textContent!)] as const));
+    assert.deepEqual([goes, comes], [[long, ["has paid"]], [long.replace("Boat 30 has paid", "Boat 30 owes"), ["owes"]]]);
+    await looks("16-long");
   }],
 ] };
 await walk(session, hand, `what is seen of a request, ${part}`, () => hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running), parts[part!]!);
