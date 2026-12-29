@@ -352,7 +352,8 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classifier
     checks.push(privateChat);
     const provider = beside.find(item => item.module === "memory");
     if (!provider) return omitAll("unavailable");
-    const saved = new Map(turn.about.flatMap(h => h.why === "chosen" && h.on.to === "item" ? [[h.on.item, h.seen] as const] : []));
+    const selected = [...(as.get(chats, chat)?.about ?? []), ...turn.about];
+    const saved = new Map(selected.flatMap(h => h.why === "chosen" && h.on.to === "item" ? [[h.on.item, h.seen] as const] : []));
     for (const [entry, seen] of memories) {
       const allowed = () => as.may(getEntry, { entry }).yes;
       if (saved.get(entry) === seen && getEntry.input.check({ entry }).ok && allowed()) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import { createQuestion, readingOf, readings } from "../../../src/contracts/alphaino.ts";
+import { chats, createQuestion, readingOf, readings } from "../../../src/contracts/alphaino.ts";
 import { checkSources, packer, type Handle, type Packer } from "../../../src/contracts/context.ts";
 import { createEntry, entries, goesAlong, mostAlong, updateEntry } from "../../../src/contracts/memory.ts";
 import { updateSettings } from "../../../src/kernel/index.ts";
@@ -40,6 +40,32 @@ test("a private summary cites chosen memories in order, without details, quotes 
   assert.equal(read.left, 0);
   const checked = await lab.soon(me.call(checkSources, { sources: read.sources.map(({ address, revision }) => ({ address, revision })) }));
   assert.deepEqual(checked.out.sources.map(s => s.state), ["same", "same"]);
+});
+
+test("a private summary follow-up cites the chat's pinned memory without accepting unsaved selections", { tags: ["context.pack", "context.privacy", "alphaino.answer-sources"] }, async t => {
+  const { lab, me } = await chat(t);
+  const { entry } = (await lab.soon(me.call(createEntry, { text: "Atlas prints in June.", ...hidden }))).out;
+  const pinned = about(entry, "chosen");
+  const first = (await lab.soon(me.call(createQuestion, { words, about: [pinned] }))).out;
+  const initial = await lab.send(lab.request({ key: first.turn, words, about: [about(first.turn), pinned] }));
+  await lab.ends(initial);
+
+  const followUp = "When does printing start?";
+  const { turn } = (await lab.soon(me.call(createQuestion, { chat: first.chat, words: followUp, about: [] }))).out;
+  const saved = me.get(chats, first.chat)!.about!;
+  const extra = (await lab.soon(me.call(createEntry, { text: "UNSELECTED" }))).out.entry;
+  const forged = lab.request({ key: "unsaved", words: followUp, about: [about(turn), ...saved, about(extra, "chosen")] });
+  assert.ok("cannot" in await lab.soon(lab.port().offer(forged)));
+
+  lab.door.play = sent => { sent.say("In June ⟦1⟧."); sent.end(); };
+  const next = await lab.send(lab.request({ key: turn, words: followUp, about: [about(turn), ...saved] }));
+  await lab.ends(next);
+  const body = lab.door.sent[1]!.event.body;
+  assert.match(body, /Atlas prints in June/);
+  assert.doesNotMatch(body, /UNSELECTED|HIDDEN_DETAILS|PRIVATE_QUOTE|SECRET_TITLE/);
+  const read = me.get(readings, readingOf(next.ask.request))!;
+  assert.deepEqual(read.sources.map(s => [s.address, s.private, s.cited]), [[entry, true, true]]);
+  assert.equal(read.left, 0);
 });
 
 test("a shared question never includes a chosen private memory, even if ranked first, or its private source", { tags: ["context.privacy", "memory.along"] }, async t => {
