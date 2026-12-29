@@ -43,17 +43,13 @@ async function start() {
   }));
   await world.finish(device.orbit.caughtUp());
   const me = () => device.orbit.me;
-  const entry = async () => {
-    let load: (() => Promise<Entry>) | undefined;
-    const stop = me().items(gitHubEntry, all => { load = all[0]?.load; });
-    await world.run();
-    stop();
-    return await world.finish(load!());
-  };
-  const change = async (token: string | null) => {
-    const got = await (await entry()).change(token, me(), device.orbit.press());
-    return "login" in got ? got.login : got.problem;
-  };
+  let loadedEntry: Entry | undefined;
+  let loadEntry: (() => Promise<Entry>) | undefined;
+  const stopEntry = me().items(gitHubEntry, all => { loadedEntry = all[0]?.code; loadEntry = all[0]?.load; });
+  await world.run();
+  stopEntry();
+  const entry = loadedEntry ?? await world.finish(loadEntry!());
+  const change = (token: string | null) => entry.change(token, me(), device.orbit.press()).then(got => "login" in got ? got.login : got.problem);
   const { out: { project } } = await world.finish(me().call(createProject, {
     name: "Guide",
     repositories: [repo],
@@ -83,13 +79,16 @@ test("item detail exposes PR metadata lines, contextual steps, merge tool, chang
   notes.set("docs/other.md", "Unrelated note");
   notes.set("Orbit-Ob/private/secret.md", `Private ref ${repo}#7`);
 
+  let itemCode: ItemCode | undefined;
   let loadItem: (() => Promise<ItemCode>) | undefined;
   const stopItem = me().items(items, all => {
-    loadItem = all.find(x => x.id === "forge.item")?.load;
+    const one = all.find(x => x.id === "forge.item");
+    itemCode = one?.code;
+    loadItem = one?.load;
   });
   await world.run();
   stopItem();
-  const code = await world.finish(loadItem!());
+  const code = itemCode ?? await world.finish(loadItem!());
   assert.ok(code.parts.conversation?.draw);
   assert.ok(code.parts.changes?.draw);
   assert.ok(code.parts.tasks?.draw);

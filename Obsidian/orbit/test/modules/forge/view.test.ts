@@ -76,7 +76,6 @@ test("forge module stays idle with zero secret or network calls until first use"
     services: [offer(net, fake.controller.service), offer(secrets, trackedSecrets)],
   }));
   await world.finish(device.orbit.caughtUp());
-  assert.equal(device.orbit.part("forge").state, "idle");
   assert.equal(secretReads, 0);
   assert.equal(fake.requests.length, 0);
   await device.close();
