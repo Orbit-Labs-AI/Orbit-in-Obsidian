@@ -38,6 +38,7 @@ import {
   type Module,
   type Setup,
 } from "../../../src/kernel/index.ts";
+import { Tx } from "../../../src/kernel/store/tx.ts";
 import { createNoteManager } from "../../../src/modules/anchor/notes.ts";
 import { choiceHistoryOf, digest, digestOld, pick, projectNow, shownOf, spotAt, spotSpan, stepOf, versionOf, type EngineStep } from "../../../src/modules/anchor/rules.ts";
 import { Edits } from "../../../src/shared/markdown/edits.ts";
@@ -1875,5 +1876,84 @@ test("acknowledgement of our own older autosave keeps newer live editor text, wh
         await ann.close();
       }
     }
+  }
+});
+
+test("anchor.get-passage returns a mixed batch of dated and undated migrated passages, with and without author, and undated chosen places", { tags: ["anchor.find", "anchor.choose-again"] }, async () => {
+  const world = new World(107);
+  const h = await startNode(world, "gh-ann");
+  const importer = { person: "gh-importer" };
+  const originalBy = { person: "gh-original" };
+  const originalAt = "2026-11-10T08:00:00.000Z";
+  try {
+    const { out: { file } } = await h.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const from = INITIAL_TEXT.indexOf("40 crowns");
+    const select = async (phrase: string) => {
+      const p = INITIAL_TEXT.indexOf(phrase);
+      return (await h.anchors.read(file, h.anchors.versionOf(INITIAL_TEXT), { from: p, to: p + phrase.length })).read;
+    };
+    const read = await select("40 crowns");
+    const chosen = await select("northern gate");
+    const { out: { anchor: freshAnchor } } = await h.call<any, { anchor: AnchorKey }>(createAnchor, { file, read });
+
+    const cases = [
+      { label: "known", source: { by: originalBy, at: originalAt }, expectBy: "gh-original", expectAt: originalAt },
+      { label: "unknownAuthor", source: { at: originalAt }, expectBy: "", expectAt: originalAt },
+      { label: "unknownTime", source: { by: originalBy }, expectBy: "gh-original", expectAt: undefined },
+      { label: "neither", source: {}, expectBy: "", expectAt: undefined },
+      { label: "unknownOriginalTime", source: { by: originalBy, at: originalAt, made: { by: originalBy } }, expectBy: "gh-original", expectAt: undefined, useRead: true },
+      { label: "unknownRevisionTime", source: { by: originalBy, made: { by: originalBy, at: originalAt } }, expectBy: "gh-original", expectAt: originalAt, useChosen: true },
+    ] as const;
+
+    const keys: AnchorKey[] = [freshAnchor];
+    for (let i = 0; i < cases.length; i += 1) {
+      const entry = cases[i]!;
+      const id = `anchor:undated0${i + 1}` as AnchorKey;
+      keys.push(id);
+      const tx = new Tx(h.orbit.store, importer, world.now, undefined, () => "fixed", c => c === passages, () => {
+        throw new Error("unexpected nested operation");
+      });
+      tx.takeOver(passages, id, {
+        from: "team/orbit-comments",
+        place: `state/anchors/legacy${i + 1}.json`,
+        ...entry.source,
+        made: "made" in entry.source ? entry.source.made : entry.source,
+        values: {
+          file,
+          ...("useChosen" in entry && entry.useChosen ? { chosen } : {}),
+          ...("useRead" in entry && entry.useRead
+            ? { read }
+            : { old: { first: { text: digestOld(INITIAL_TEXT), from, length: 9, quote: "40 crowns", before: "The fee is ", after: " for every boat.", headings: [] }, last: null } }),
+        },
+      });
+      const changes = await world.finish(tx.end());
+      await world.finish(h.orbit.store.commit({ by: importer, via: "migration", op: "transfer.take-over", do: changes }, h.orbit.me.signal));
+    }
+
+    const batch = (await h.call<any, any>(getPassage, { anchors: keys })).out.passages;
+    assert.equal(batch.length, keys.length);
+    assert.equal(batch[0].was.pointedBy, "gh-ann");
+    assert.equal(typeof batch[0].was.at, "string");
+
+    for (let i = 0; i < cases.length; i += 1) {
+      const entry = cases[i]!;
+      const report = batch[i + 1];
+      assert.equal(report.now.is, "here", `${entry.label}: passage should resolve`);
+      assert.equal(report.was.pointedBy, entry.expectBy, `${entry.label}: pointedBy`);
+      if (entry.expectAt === undefined) {
+        assert.equal(Object.hasOwn(report.was, "at"), false, `${entry.label}: was.at must be omitted when unknown`);
+        assert.equal(report.was.at, undefined);
+      } else {
+        assert.equal(report.was.at, entry.expectAt, `${entry.label}: was.at`);
+      }
+      if ("useChosen" in entry && entry.useChosen) {
+        assert.equal(report.choices.length, 1);
+        assert.equal(report.choices[0].by, "gh-original");
+        assert.equal(Object.hasOwn(report.choices[0], "at"), false, "undated choice must omit at");
+        assert.equal(report.choices[0].at, undefined);
+      }
+    }
+  } finally {
+    await h.close();
   }
 });
