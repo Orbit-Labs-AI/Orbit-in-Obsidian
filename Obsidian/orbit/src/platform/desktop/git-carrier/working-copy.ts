@@ -68,6 +68,7 @@ export class WorkingCopy {
     ]);
     if (unresolved) throw new Trouble("unfinished");
     if (!branch) throw new Trouble("detached");
+    await repo.requireSingleCheckout(branch, signal);
     if (!remote) throw new Trouble("no-remote");
     if (this.#refs && (this.#branch !== branch || !starting && this.#head !== head)) throw new Trouble("moved");
     if (!head) throw new Trouble("no-branch");
@@ -128,6 +129,11 @@ export class WorkingCopy {
       ref: this.#refs + k, value: next[k]!, expected: this.#points[k] ?? null,
     })), signal);
     Object.assign(this.#points, next);
+  }
+
+  async publishing(signal: AbortSignal) {
+    await this.verify(signal);
+    await this.#repo.requireSingleCheckout(this.#branch, signal);
   }
 
   async unpublished(signal: AbortSignal) {

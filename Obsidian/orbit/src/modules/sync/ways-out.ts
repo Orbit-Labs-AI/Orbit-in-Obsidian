@@ -34,6 +34,7 @@ export const waysOut: Readonly<Record<StopCause, WayOut>> = {
   moved: you("如果是有意更换的，就改用现在的分支。如果不是，请换过它的人切换回去。", "If that was on purpose, use the present branch. If it wasn't, ask whoever changed it to switch back.", "follow"),
   "separate-history": helper("这个文件夹和服务器上的可能不是同一个仓库。请熟悉这个仓库的人核对地址。", "This folder and the one on the server may be different vaults. Ask somebody who knows the repository to check the address."),
   rewritten: helper("请改写历史的人说明原因，并核对这里有没有还没发出的内容。", "Ask whoever rewrote it for the reason, and whether anything here hasn't been sent yet."),
+  "checked-out": you("请先在另一个工作树切换到其他分支，再重试。", "Switch to a different branch in the other worktree, then try again."),
   unfinished: you("如果你正在另一个 Git 程序里操作，请在那里完成或取消。如果不是你做的，请把详情发给熟悉这个仓库的人。", "If you are using another Git program, finish or cancel there. If it wasn't you, send the details to somebody who knows the repository."),
   conversion: helper("请熟悉这个仓库的人关闭自动转换换行符。", "Ask somebody who knows the repository to switch off the conversion of line endings."),
   signs: helper("请熟悉这个仓库的人为它关闭签名，或继续用平时的 Git 程序发送。", "Ask somebody who knows the repository to switch off signing for it, or go on sending with your usual Git program."),

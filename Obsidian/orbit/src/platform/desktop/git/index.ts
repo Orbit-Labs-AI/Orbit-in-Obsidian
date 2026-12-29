@@ -133,6 +133,18 @@ class Repository extends Recorder {
     if (await twins(lock, join(this.folder, ".orbit-index"))) await rm(lock);
   }
 
+  async requireSingleCheckout(branch: string, signal: AbortSignal) {
+    const linked = await stat(join(this.#commonDir, "worktrees")).catch(error => {
+      if (error.code !== "ENOENT") throw error;
+      return null;
+    });
+    if (!linked) return;
+    const ref = refName("refs/heads/" + branch);
+    let count = 0;
+    for await (const tree of this.worktrees(signal)) if (tree.branch === ref && !tree.bare) count++;
+    if (count !== 1) throw new GitError("checked-out");
+  }
+
   async staged(commit: string, signal: AbortSignal) {
     return !!await this.#git.text(["diff-index", "--cached", "--name-only", "--no-renames", "-z", oid(commit, this.objectFormat), "--"], { signal });
   }
@@ -160,6 +172,7 @@ class Repository extends Recorder {
         to = match;
       }
       await verify();
+      await this.requireSingleCheckout(branch, signal);
       if (await this.head(signal) !== from || await this.#git.text(["symbolic-ref", "HEAD"], { signal }) !== ref) return;
       if (!installed) {
         if (await twins(staged, next)) await rm(staged);
