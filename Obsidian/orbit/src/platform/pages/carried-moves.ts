@@ -1,6 +1,6 @@
 import type { TAbstractFile, TFile, TFolder, Vault } from "obsidian";
 import type { HeldWhy } from "../../contracts/sync.ts";
-import type { OriginTracker } from "../services/files.ts";
+import { readVaultBytes, type OriginTracker } from "../services/files.ts";
 import type { PagesEngine } from "./engine.ts";
 
 export interface CarriedMove {
@@ -151,7 +151,7 @@ export function carriedMoves({ vault, origins, engine }: Host) {
               || descendantFiles(currentFolder).some(file => !covered.has(file.path))) { reason = "busy"; return; }
             for (const item of affected) {
               const file = vault.getFileByPath(item.from);
-              if (!file || file.path !== item.from || !item.isSeen(new Uint8Array(await adapter.readBinary(item.from)))) { reason = "busy"; return; }
+              if (!file || file.path !== item.from || !item.isSeen(await readVaultBytes(vault, item.from))) { reason = "busy"; return; }
             }
             const slash = oldDir.lastIndexOf("/");
             const parent = slash >= 0 ? oldDir.slice(0, slash + 1) : "";
@@ -171,7 +171,7 @@ export function carriedMoves({ vault, origins, engine }: Host) {
             for (let i = 0; i < affected.length; i++) {
               const tempPath = temporary + childSuffixes[i]!;
               const file = vault.getFileByPath(tempPath);
-              if (!file || file.path !== tempPath || !affected[i]!.isSeen(new Uint8Array(await adapter.readBinary(tempPath)))) { reason = "busy"; return; }
+              if (!file || file.path !== tempPath || !affected[i]!.isSeen(await readVaultBytes(vault, tempPath))) { reason = "busy"; return; }
             }
             if (!ready()) return;
             origins.markCarrier(newDir);
@@ -225,7 +225,7 @@ export function carriedMoves({ vault, origins, engine }: Host) {
             const terminal = !cycle && !changeCase;
             if (terminal && (vault.getAbstractFileByPath(first.to) || await adapter.exists(first.to))) { reason = "name"; return; }
             for (const { from, isSeen } of group) {
-              if (!vault.getFileByPath(from) || !isSeen(new Uint8Array(await adapter.readBinary(from)))) { reason = "busy"; return; }
+              if (!vault.getFileByPath(from) || !isSeen(await readVaultBytes(vault, from))) { reason = "busy"; return; }
             }
             async function move(pair: ActiveMove, from: string, to: string) {
               const file = vault.getFileByPath(from);
@@ -238,7 +238,7 @@ export function carriedMoves({ vault, origins, engine }: Host) {
               }
               await verify();
               if (vault.getAbstractFileByPath(to) || await adapter.exists(to)) { reason = "name"; return false; }
-              if (file.path !== from || !pair.isSeen(new Uint8Array(await adapter.readBinary(from)))) { reason = "busy"; return false; }
+              if (file.path !== from || !pair.isSeen(await readVaultBytes(vault, from))) { reason = "busy"; return false; }
               if (!ready()) return false;
               origins.markCarrier(to);
               await vault.rename(file, to);
