@@ -191,7 +191,7 @@ export function createIndex(worker: Worker) {
       const item = items.get(sets.get(id) ?? "")?.get(id.slice(1));
       return item && { title: item.title, sheet: { text: (item.texts ?? []).map(({ text }) => text).join("\n"), blocks: { from: none, to: none, kind: new Uint8Array(0), level: new Uint8Array(0) } } };
     },
-    whose: (id): Wanted["of"] => sets.has(id) ? { item: id.slice(1), set: sets.get(id)! } : { path: id },
+    whose: (id): Wanted["of"] => sets.has(id) ? { item: id.slice(1), set: sets.get(id)! } : { path: id, revision: shelf.get(id)?.meta.revision },
     wake() {
       for (const search of active.values()) if (search.paused) { search.paused = false; ready.add(search); }
       schedule();

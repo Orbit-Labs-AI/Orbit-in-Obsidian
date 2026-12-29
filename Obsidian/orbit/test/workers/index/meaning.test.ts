@@ -14,7 +14,7 @@ const by = (fingerprint: string) => ({ do: "meaning", home: "home", by: { finger
 function open(disk = new VectorDisk(), notes = new Map<string, string>()) {
   const asked: (readonly Wanted[])[] = [], told: Exclude<FromIndex, { is: "passages" }>[] = [];
   const meaning = new Meaning({
-    store: disk.store(), now: () => 0, wake: () => undefined, whose: path => ({ path }),
+    store: disk.store(), now: () => 0, wake: () => undefined, whose: path => ({ path, revision: 1 }),
     read: path => { const text = notes.get(path); return text === undefined ? undefined : { title: "Log", sheet: sheetOf(path, text, () => null) }; },
     send: message => { if (message.is === "passages") asked.push(message.passages); else told.push(message); },
   });

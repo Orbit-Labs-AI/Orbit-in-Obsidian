@@ -52,6 +52,7 @@ export class SearchKeep {
   #unwatch: Stop | undefined;
   #hidden = closedBy([]);
   #version = 0;
+  #revision = 0;
   #awake = false;
   #listed = false;
   #reading: NamedFile | undefined;
@@ -116,6 +117,9 @@ export class SearchKeep {
   isCurrent(path: string) {
     const sent = this.#files.get(path), live = this.#file(path);
     return !!sent && !!live && same(sent, live);
+  }
+  holds(path: string, revision: number | undefined) {
+    return revision !== undefined && this.#files.get(path)?.revision === revision && this.isCurrent(path);
   }
   isFresh({ found }: Answer) { return found.every(({ file }) => !file || this.isCurrent(file)); }
 
@@ -227,8 +231,9 @@ export class SearchKeep {
         if (!file || force) gone.push(path);
       }
       if (file) {
-        files.push(file);
-        this.#files.set(path, file);
+        const next = { ...file, revision: ++this.#revision };
+        files.push(next);
+        this.#files.set(path, next);
       }
     }
     flush();

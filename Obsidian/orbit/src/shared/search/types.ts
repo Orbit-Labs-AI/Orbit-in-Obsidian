@@ -2,6 +2,7 @@ import type { Answer, Findable, FindInput, limits, Place } from "../../contracts
 
 /** A file that can be found by its name. Its words count only as long as `changed` and `bytes` are the same. */
 export interface NamedFile {
+  readonly revision?: number;
   readonly path: string;
   readonly changed: number;
   readonly created: number | null;
@@ -71,7 +72,7 @@ export function* batches<T>(rows: Iterable<T>) {
   if (part.length) yield part;
 }
 /** A piece of a note or an item whose vector is missing. `of` is the path of the note, or the key of the item with the set in which it came. */
-export interface Wanted { readonly digest: string; readonly of: { readonly path: string } | { readonly item: string; readonly set: string }; readonly words: string }
+export interface Wanted { readonly digest: string; readonly of: { readonly path: string; readonly revision: number | undefined } | { readonly item: string; readonly set: string }; readonly words: string }
 export type ToIndex =
   /** Files that may be found, new or changed since, and the paths of those that are gone. */
   | { readonly do: "files"; readonly files: readonly NamedFile[]; readonly gone: readonly string[]; readonly whole?: true }

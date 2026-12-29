@@ -21,7 +21,7 @@ export default implement(searchModule, async context => {
   const meaning = new Meaning(context, {
     meaning: message => keep.meaning(message),
     tell: message => keep.tell(message),
-    isCurrent: of => "path" in of ? keep.isCurrent(of.path) : items.holds(of.set),
+    isCurrent: of => "path" in of ? keep.holds(of.path, of.revision) : items.holds(of.set),
     changed,
   }, mobile), ranking = new Ranking(context, mobile);
   keep.onReset(() => items.reset());
