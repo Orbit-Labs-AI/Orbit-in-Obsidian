@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { probes } from "../../../src/contracts/crew.ts";
 import { deviceAccess, net, processes, web, type Net, type Processes, type Web } from "../../../src/contracts/services.ts";
 import { contract, flag, implement, Orbit, Refusal, setting, updateSettings, type Module, type ServiceCall } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -153,8 +154,10 @@ test("the chosen program check can probe versions but cannot start an agent", { 
   const { sent, programs } = device();
   const scan = programs.for(call("agent", "agent.scan-programs"));
   await scan.run({ program: "program", args: ["--version"] }, signal);
+  await scan.run({ program: "program", args: probes.models }, signal);
   await assert.rejects(scan.run({ program: "program", args: ["work"] }, signal), denied);
+  await assert.rejects(scan.run({ program: "program", args: ["--list-models"] }, signal), denied);
   assert.throws(() => scan.open({ program: "program", args: [] }, signal), denied);
   await assert.rejects(programs.for(call("other", "agent.scan-programs")).run({ program: "program", args: ["--version"] }, signal), denied);
-  assert.equal(sent.length, 1);
+  assert.equal(sent.length, 2);
 });

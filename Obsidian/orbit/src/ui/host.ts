@@ -72,9 +72,16 @@ export interface Picked {
   /** More than one with several cursors. Empty: words are selected, but nobody can say for certain where they stand in the note. */
   readonly spans: readonly { readonly from: number; readonly to: number }[];
 }
+export interface Cursor {
+  readonly path: string;
+  readonly text: string;
+  readonly offset: number | null;
+}
 export interface Notes {
   /** What is selected at this moment; null where nothing is. */
   picked(): Picked | null;
+  /** The open note and where the cursor stands in it; null where no Markdown note is open. */
+  cursor(): Cursor | null;
   /**
    * The last place of the cursor in this note, counted as in `Picked`: in whichever pane or window it was used last, carried along through later edits, and kept while a dialog, the palette or a menu has the focus.
    * Null in Reading view, when the note is closed, and where nobody has set a cursor. It is never guessed.
@@ -83,7 +90,7 @@ export interface Notes {
   /** The text as it stands in the window of notes, also before it is saved, else in the file; null for no such note. */
   text(path: string): Promise<string | null>;
   /** Opens the note, or brings it forward, and shows this place selected. */
-  show(path: string, span?: { readonly from: number; readonly to: number }, current?: (text: string) => boolean): Promise<void>;
+  show(path: string, span?: { readonly from: number; readonly to: number }, current?: (text: string) => boolean, target?: { readonly beside?: "here" | "tab" | "split" | "window"; readonly page?: number }): Promise<void>;
 }
 
 /** The strip beside the text of one open note, in the editor as well as in the reading view. It scrolls with the text, and only the strip knows where a line stands. */
@@ -120,6 +127,7 @@ export interface Screens {
   /** The note that the person came from; null where none is open. It stays while he is in a dialog, the sidebar or another window. */
   readonly note: Live<OpenNote | null>;
   readonly notes: Notes;
+  searchVault?(query: string): Promise<void>;
   /** Lets a module that could not start try it again, together with what it stands on: the act behind "Try again" beside such a failure. */
   again(module: string): void;
   /** Shows a declared view or dialog. What is open with the same input comes forward. */

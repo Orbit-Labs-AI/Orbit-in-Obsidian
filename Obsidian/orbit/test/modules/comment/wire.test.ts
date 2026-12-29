@@ -282,6 +282,7 @@ async function createHarness(options: HarnessOptions = {}) {
     },
     notes: {
       picked: () => activeNote.value?.selected ? { path: activeNote.value.path, text: NOTE_BODY, spans: picked.now } : null,
+      cursor: () => activeNote.value ? { path: activeNote.value.path, text: NOTE_BODY, offset: 0 } : null,
       text: async () => NOTE_BODY,
       show: async () => {},
     },

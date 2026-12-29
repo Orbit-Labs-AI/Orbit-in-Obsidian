@@ -142,9 +142,12 @@ export function manageProcesses(options: {
         throw failure ?? error;
       }));
       const err = opened.then(handle => handle.err ?? handle.ended.then(() => "", () => "")).catch(() => "");
+      const folder = opened.then(handle => handle.folder ?? "");
+      void folder.catch(() => undefined);
       return {
         ended,
         err,
+        folder,
         async write(data) {
           const handle = await opened;
           if (signal.aborted) throw stoppedProcess();
@@ -189,7 +192,7 @@ export async function createObsidianProcesses(options: {
   readonly signal: AbortSignal;
   readonly maxConcurrent?: number;
   readonly maxOutputBytes?: number;
-  readonly defaultCwd?: string;
+  readonly vault?: string;
 }): Promise<ProcessesController | undefined> {
   if (!options.desktop) return undefined;
   const mod = await import("../desktop/processes.ts");
@@ -197,6 +200,6 @@ export async function createObsidianProcesses(options: {
     signal: options.signal,
     ...(options.maxConcurrent !== undefined ? { maxConcurrent: options.maxConcurrent } : {}),
     ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: options.maxOutputBytes } : {}),
-    ...(options.defaultCwd !== undefined ? { defaultCwd: options.defaultCwd } : {}),
+    ...(options.vault !== undefined ? { vault: options.vault } : {}),
   });
 }

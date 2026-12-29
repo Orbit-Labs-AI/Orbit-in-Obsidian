@@ -34,8 +34,10 @@ test("the person's own placing answers a failed request, and leaves a stopped on
   const other = await new Desk().open(), gate = Promise.withResolvers<Why | null>();
   other.program.work = handoff => { other.begin(handoff).say("Twelve la"); return gate.promise; };
   const stopped = await other.ask(await other.question());
+  other.gate.may = no;
   await other.soon(other.port().stop(stopped.ask.request));
   await other.pass();
+  other.gate.may = () => ({ yes: true });
   await other.place(stopped, (await other.look(stopped)).seen!);
   assert.deepEqual([other.by("Twelve la").length, other.state(stopped)[0]], [1, "stopped"]);
 });
