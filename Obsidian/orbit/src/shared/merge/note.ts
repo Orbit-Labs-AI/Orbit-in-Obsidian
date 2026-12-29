@@ -1,3 +1,4 @@
+import { banner, verdict } from "./old/review.ts"
 import { parse } from "../markdown/parser.ts"
 import { each, pick, newline, ordered, type Dispute, type Three, type Work } from "./types.ts"
 
@@ -9,81 +10,62 @@ const plain = (s: string) => s.replace(/^(["'])(.*)\1$/, "$2")
 function items(raw = "") {
   const v = value(raw)
   if (!v) return []
-  if (v.startsWith("[") && v.endsWith("]")) {
-    const rest = v.slice(1, -1)
-    if (!rest.trim()) return []
-    const parts = rest.match(/(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'\[\]{},#])+/g)
-    if (parts?.join(",") === rest && parts.every(p => p.trim())) return parts.map(s => s.trim())
-  } else if (/^- .+(?:\n[ \t]*- .+)*$/.test(v) && !/[#\[\]{},]|:\s/.test(v)) return v.slice(2).split(/\n\s*- /)
-  else if (!/[\n,#\[\]{}]|:\s/.test(v)) return [v]
-  return null
+  const flow = v.startsWith("[") && v.endsWith("]")
+  const content = flow ? v.slice(1, -1).trim() : v
+  if (!content) return []
+  const parts = flow ? content.split(",") : content.startsWith("- ") ? content.slice(2).split(/\n[ \t]*- /) : [content]
+  const names = parts.map(p => p.trim())
+  return names.every(s => /^[\p{L}\p{N}_][\p{L}\p{N}\p{M}_. /+-]*$/u.test(s)) ? names : null
 }
 
 function union(base?: string, a?: string, b?: string) {
   const old = items(base), x = items(a), y = items(b)
   if (!old || !x || !y) return null
-  const kept = new Map<string, string>()
-  const before = new Set(old.map(plain)), other = new Set(y.map(plain))
-  for (const s of x) if (!before.has(plain(s)) || other.has(plain(s))) kept.set(plain(s), s)
-  for (const s of y) if (!before.has(plain(s)) && !kept.has(plain(s))) kept.set(plain(s), s)
-  if (!kept.size && (!a || !b)) return
+  const before = new Set(old), left = new Set(x), right = new Set(y)
+  const out = [...ordered(before, left, right)].filter(k => !before.has(k) || left.has(k) && right.has(k))
+  if (!out.length && (!a || !b)) return
   const model = base ?? a ?? b!, head = model.slice(0, model.indexOf(":") + 1)
-  const out = [...ordered(before, kept.keys(), [])].flatMap(k => kept.get(k) ?? [])
   return head + (out.length && !value(model).startsWith("[") ? "\n  - " + out.join("\n  - ") : " [" + out.join(", ") + "]")
 }
 
 function page(s: string) {
-  const banner = s.includes("|orbit-review-")
-  const end = !banner && s.startsWith("---") ? /\n---[ \t]*(?=\n|$)/.exec(s) : null
+  const hasBanner = s.includes("|orbit-review-")
+  const end = !hasBanner && s.startsWith("---") ? /\n---[ \t]*(?=\n|$)/.exec(s) : null
   const tree = s.startsWith("---") ? parse(end ? s.slice(0, end.index + end[0].length) : s) : null, props = tree?.properties
   const fields = new Map<string, string>()
   if (!tree || !props) return { fields, body: s }
-  let cursor = props.body.from
+  let cursor = props.body.from, duplicate = false
   for (const { key, from, to } of props.keys) {
-    if (fields.has(key)) return null
+    if (fields.has(key)) duplicate = true
     if (from > cursor) fields.set("\n" + key, s.slice(cursor, from - 1))
     fields.set(key, s.slice(from, to))
     cursor = to + 1
   }
   if (cursor < props.body.to) fields.set("\n\n", s.slice(cursor, props.body.to - 1))
-  let review
-  if (banner && !(fields.has("orbit_reviewers") && value(fields.get("origin") ?? "") === "agent")) {
-    const who = items(fields.get("Reviewer") ?? fields.get("orbit_reviewers"))?.map(plain)
-    const banners = Array.from(tree.blocks()).filter(b => b.kind === "callout" && b.type.includes("|orbit-review-"))
-    if (who?.length && banners.length === 1) {
-      const pos = tree.locate(banners[0]!), line = s.slice(pos.from, pos.own.to)
-      const m = /^> \[!(info|danger|success|warning)\|orbit-review-([a-f0-9]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12})\]([+-]?) Agent 撰写 · (.+)$/.exec(line)
-      if (m) {
-        const [, type, id, fold, title] = m, names = who.join("、")
-        const yes = type === "success", no = type === "warning"
-        if (yes || no ? who.some(w => title === w + (yes ? " 已审阅通过" : " 要求修改"))
-          : title === (type === "info" ? "已修改，待 " + names + " 复审" : "待 " + names + " 审阅"))
-          review = { line, key: id! + fold, verdict: yes || no, no, at: pos.from - props.to - 1 }
-      }
-    }
-  }
-  return { fields, body: s.slice(props.to + 1), review, props }
+  const review = hasBanner && !(fields.has("orbit_reviewers") && value(fields.get("origin") ?? "") === "agent")
+    ? banner(s, tree, items(fields.get("Reviewer") ?? fields.get("orbit_reviewers"))) : undefined
+  return { fields, body: s.slice(props.to + 1), review, props, duplicate }
 }
 
 export function header(input: Three<string>, work: Work) {
   const pages = each(input, page)
-  if (pages.some(v => !v)) return null
-  const [base, a, b] = each(pages, p => p!.fields)
-  const [old, x, y] = each(pages, p => p!.review)
-  if (old && !old.verdict && x?.verdict && y?.verdict && old.key === x.key && x.key === y.key) {
-    const winner = y.no ? y : x
-    for (const p of pages) {
-      const { at, line } = p!.review!
-      p!.body = p!.body.slice(0, at) + winner.line + p!.body.slice(at + line.length)
-    }
-  }
-  let text = "---\n"
   const conflicts: Dispute[] = []
+  if (pages.some(p => p.duplicate)) {
+    const body = each(pages, p => p.body)
+    const headers = each(input, (s, i) => s.slice(0, s.length - body[i]!.length))
+    const [base, ours, theirs] = headers, side = pick(...headers)
+    const text = side ? headers[side] : ours && (!theirs || ours < theirs) ? ours : theirs
+    if (!side) conflicts.push({ kind: "frontmatter", base, ours, theirs, from: 0, to: text.length })
+    return { text, body, conflicts }
+  }
+  verdict(pages)
+  const [base, a, b] = each(pages, p => p.fields)
+  let text = "---\n"
   const keys = ordered(base.keys(), a.keys(), b.keys())
   const fields = [...keys].filter(k => !k.startsWith("\n")).flatMap(k => keys.has("\n" + k) ? ["\n" + k, k] : [k])
   if (keys.has("\n\n")) fields.push("\n\n")
   for (const key of fields) {
-    const v = each(pages, p => p!.fields.get(key))
+    const v = each(pages, p => p.fields.get(key))
     const [was, o, t] = v, side = pick(...v)
     let chosen: string | undefined | null = side ? v[side] : null
     if (o && t && latest.test(key)) {
@@ -99,7 +81,7 @@ export function header(input: Three<string>, work: Work) {
     }
     if (chosen !== undefined) text += chosen + "\n"
   }
-  const body = each(pages, p => p!.body)
-  const keep = text !== "---\n" || (pages[0]!.props ? pages[1]!.props && pages[2]!.props : pages.some(p => p!.props))
+  const body = each(pages, p => p.body)
+  const keep = text !== "---\n" || (pages[0].props ? pages[1].props && pages[2].props : pages.some(p => p.props))
   return { text: keep ? text + (newline(input, work) || body.some(Boolean) ? "---\n" : "---") : "", conflicts, body }
 }

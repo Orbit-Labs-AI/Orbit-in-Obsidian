@@ -1,6 +1,6 @@
-import { align } from "./align.ts"
-import { mergeText } from "./text.ts"
-import { each, type Draft, type Three, type Work } from "./types.ts"
+import { align } from "../align.ts"
+import { mergeText } from "../text.ts"
+import { each, type Draft, type Three, type Work } from "../types.ts"
 
 type Task = { start: number; data: { id: string; createdAt?: string; createdBy?: string } }
 type Context = ReturnType<typeof context>

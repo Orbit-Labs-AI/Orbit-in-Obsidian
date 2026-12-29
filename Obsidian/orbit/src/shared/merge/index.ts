@@ -1,5 +1,5 @@
 import { each, pick, style, type Clash, type Draft, type Kind, type Result, type Three, type Versions, type Work } from "./types.ts"
-import { context } from "./tasks.ts"
+import { context } from "./old/tasks.ts"
 import { structured, jsonChoice } from "./json.ts"
 import { header } from "./note.ts"
 import { mergeText } from "./text.ts"
@@ -41,7 +41,6 @@ function body(v: Three<string>, kind: Kind, work: Work): Draft | null {
   if (kind === "json" || kind === "canvas") return structured(v, work)
   if (kind === "note" && v.some(s => s.startsWith("---"))) {
     const h = header(v, work)
-    if (!h) return null
     const rest = mergeText(h.body, kind, work), n = h.text.length
     return { text: h.text + rest.text, conflicts: [...h.conflicts, ...rest.conflicts.map(c => ({ ...c, from: c.from + n, to: c.to + n }))] }
   }

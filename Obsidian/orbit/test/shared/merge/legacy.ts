@@ -1,5 +1,5 @@
 import { createRequire } from "node:module"
-import { follow } from "../../../src/shared/merge/tasks.ts"
+import { follow } from "../../../src/shared/merge/old/tasks.ts"
 import { locate, preview, type Clash } from "../../../src/shared/merge/index.ts"
 import { read } from "../../../src/shared/merge/rows.ts"
 import { space } from "../../../src/shared/merge/keep.ts"
