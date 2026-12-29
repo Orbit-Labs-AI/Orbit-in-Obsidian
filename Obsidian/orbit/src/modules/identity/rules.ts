@@ -36,6 +36,7 @@ export interface Row {
   readonly source: Source;
   readonly self: boolean;
   readonly autoName?: boolean | null;
+  readonly beforeJoin?: string | null;
   readonly answer: "yes" | "words" | "no" | null;
   readonly whose: PersonId | null;
   readonly gone: boolean;
@@ -286,7 +287,7 @@ export function begin(
   const seeded = new Map<Source, Row>([
     ...rows.filter(row => whole || isOld(row.source)).map(row => [row.source, row] as const),
     [me.key, {
-      ...blank(me.key, card), self: true, autoName: was ? Boolean(was.autoName) : autoName, heard: whole ? was!.heard : {}, conflict: !!previous && !whole,
+      ...blank(me.key, card), self: true, ...was?.beforeJoin != null && { beforeJoin: was.beforeJoin }, autoName: was ? Boolean(was.autoName) : autoName, heard: whole ? was!.heard : {}, conflict: !!previous && !whole,
       agents: (was ? agentsOf(was) : DEFAULT_AGENTS).map(one => ({ ...one, answers: false })),
     }],
   ]);

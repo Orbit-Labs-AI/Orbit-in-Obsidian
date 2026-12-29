@@ -84,6 +84,7 @@ export const known = collection({
     home: maybe(keyText),
     self: flag(),
     autoName: maybe(flag()),
+    beforeJoin: maybe(text(80)),
     answer: maybe(one(["yes", "words", "no"])),
     whose: maybe(person),
     gone: flag(),
@@ -171,7 +172,7 @@ export const place = shape({
 });
 export type Place = Of<typeof place>;
 
-const editList = writes(known, { create: true, fields: ["home", "self", "autoName", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
+const editList = writes(known, { create: true, fields: ["home", "self", "autoName", "beforeJoin", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
 
 export const confirmDevice = operation({
   id: "identity.confirm-device",
@@ -356,7 +357,7 @@ export const updateKnown = operation({
   name: { zh: "读取设备记录", en: "Read the device records" },
   what: { zh: "由 Orbit 自己调用。", en: "Called by Orbit itself." },
   input: shape({}),
-  writes: [writes(known, { create: true, fields: ["home", "self", "autoName", "card", "agents", "heard", "conflict"] })],
+  writes: [writes(known, { create: true, fields: ["home", "self", "autoName", "beforeJoin", "card", "agents", "heard", "conflict"] })],
 });
 
 export type Verdict =

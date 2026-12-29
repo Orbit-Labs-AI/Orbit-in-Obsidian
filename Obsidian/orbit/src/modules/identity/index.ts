@@ -199,8 +199,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     const keep = (tx: Tx, list: Map<Source, Row>, found: Found) => {
       if (team) {
-        const own = list.get(me.key)!, called = myself()?.name;
-        if (called !== undefined && own.card && own.card.called !== called) list.set(me.key, { ...own, card: { ...own.card, called } });
+        const own = list.get(me.key)!, called = myself()?.name ?? own.beforeJoin ?? first.called;
+        if (own.card && own.card.called !== called) list.set(me.key, { ...own, card: { ...own.card, called } });
       }
       const card = rules.ownCard(list, me, found.get(me.key), tx.get(known, me.key)?.card);
       save(tx, list.set(me.key, { ...list.get(me.key)!, card }).values());
@@ -425,6 +425,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           return {
             ...own,
             autoName: explicit ? false : (own.autoName ?? null),
+            ...team && called != null && !myself() && { beforeJoin: called },
             card: { ...card, called: called ?? card.called, name: device ?? card.name },
           };
         }),
