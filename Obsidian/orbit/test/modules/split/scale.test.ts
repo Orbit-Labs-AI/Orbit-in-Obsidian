@@ -51,11 +51,13 @@ test("a burst of sibling changes relists one folder and crosses its parent only 
   const breathe = async () => true;
   await index.scan(reports, breathe);
   touched.length = 0;
-  const paths = notes.map(f => f.path);
+  const paths = new Map(notes.map(f => [f.path, false]));
+  const metadata = new Map(notes.map(f => [f.path, true]));
+  assert.deepEqual(await index.changed(metadata, find, breathe), new Set());
   assert.deepEqual(await index.changed(paths, find, breathe), new Set(["Reports/Day"]));
   assert.deepEqual(touched, ["Reports/Day"]);
   agent = true;
-  assert.deepEqual(await index.changed(paths, find, breathe), new Set(["", "Reports", "Reports/Day"]));
+  assert.deepEqual(await index.changed(metadata, find, breathe), new Set(["", "Reports", "Reports/Day"]));
   assert.ok(index.includes("agent", reports));
 });
 

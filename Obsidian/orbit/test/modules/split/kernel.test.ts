@@ -578,7 +578,8 @@ test("menus distinguish a mark, an ordinary exception and inheriting again", { t
 });
 
 test("the old command IDs reach the open note, including undo and another switch", { tags: ["split.move-section", "split.section-history"] }, async () => {
-  const { world, orbit } = await openSplit();
+  let revealed = 0;
+  const { world, orbit } = await openSplit({ host: { async showExplorer() { revealed++; return true; } } });
   const path = "Notes/plan.md";
   let all: readonly AnyWay[] = [];
   orbit.me.items(waysPoint, items => { all = items; });
@@ -602,6 +603,7 @@ test("the old command IDs reach the open note, including undo and another switch
     assert.equal(state.panes.find(p => p.pane.id === pane)?.collapsed, true);
   }
   await use("show-agent-section");
+  assert.equal(revealed, 1);
   assert.equal((await world.finish(orbit.me.call(listPanes, {}))).out.panes.find(p => p.pane.id === "agent")?.collapsed, false);
   for (const [name, kind] of [["show-records", "record"], ["show-audits", "audit"]] as const) {
     await world.finish(orbit.me.call(markKind, { paths: [path], kind }));

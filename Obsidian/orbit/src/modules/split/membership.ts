@@ -30,16 +30,16 @@ export function membership(ids: readonly PaneId[], owner: (item: ExplorerItem) =
       const before = masks.get(item);
       return collect(item) !== before;
     },
-    async changed(paths: readonly string[], find: (path: string) => ExplorerItem | null, breathe: () => Promise<boolean>) {
+    async changed(paths: ReadonlyMap<string, boolean>, find: (path: string) => ExplorerItem | null, breathe: () => Promise<boolean>) {
       const dirty = new Set<string>();
       let level = new Set<string>(), n = 0;
-      for (const path of paths) {
+      for (const [path, metadataOnly] of paths) {
+        if (!(++n % 64) && !await breathe()) return null;
         const item = find(path);
         if (item?.children) {
           if (!await this.scan(item, breathe, dirty)) return null;
-        } else if (item) this.refresh(item);
+        } else if (item && !this.refresh(item) && metadataOnly) continue;
         level.add(parentOf(path));
-        if (!(++n % 64) && !await breathe()) return null;
       }
       while (level.size) {
         const parents = new Set<string>();

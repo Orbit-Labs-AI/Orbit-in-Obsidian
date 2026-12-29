@@ -105,7 +105,7 @@ export default implement(splitModule, (context, owner) => {
   if (host?.explorer && context.has(screens)) mountSidebar(engine, context.use(screens), host.explorer);
   if (host?.watchMeta) context.defer(host.watchMeta(path => {
     engine.classifier.forgetPath(path);
-    engine.notify("place", [path]);
+    engine.notify("kind", [path]);
   }));
   if (team) context.defer(context.rights(caller => {
     if (engine.localLegacy.length && canManage(caller)) refreshRules();

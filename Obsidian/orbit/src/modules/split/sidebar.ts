@@ -103,7 +103,7 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
   const { context, classifier } = engine;
   let actor: Stay | undefined;
   const person = () => actor ??= ui.stay(context.signal);
-  let refresh: ((all: boolean, paths?: readonly string[]) => void) | undefined, warned = false;
+  let refresh: ((all: boolean, paths?: readonly string[], metadata?: boolean) => void) | undefined, warned = false;
   const unavailable = (filesOff = false) => {
     if (!warned) toast(ui.here, { key: "split", tone: "warn", text: filesOff
       ? ["请先启用 Obsidian 的文件列表，再使用分栏。", "Enable Files in Obsidian to use split view."]
@@ -111,13 +111,14 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
     warned = true;
   };
   context.hear(splitChangedSignal, ({ reason, paths }) =>
-    refresh?.(reason !== "unified" && (reason !== "place" || paths === "all"), paths === "all" || reason === "unified" ? [] : paths));
+    refresh?.(reason !== "unified" && (paths === "all" || reason !== "place" && reason !== "kind"),
+      paths === "all" || reason === "unified" ? [] : paths, reason === "kind"));
   context.defer(context.settings([settingLayout, settingHiddenExtensions, settingHiddenExceptions, settingHiddenSection,
     settingDeviceRules, settingSectionProperty, settingShowHidden], () => refresh?.(true)));
   context.defer(explorer(source => {
     let active: ReturnType<typeof controls> | undefined, lists: Lists | undefined, masks: ReturnType<typeof membership> | undefined;
     let rebuild = true, previous = "", ended = false;
-    const changes = new Set<string>();
+    let changes = new Map<string, boolean>();
     const breathe = async () => { await context.work.breathe(); return !ended && !rebuild; };
     const draw = async () => {
       if (ended) return;
@@ -154,17 +155,17 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
         first = undefined;
       }
       if (changes.size) {
-        const pending = [...changes];
-        changes.clear();
+        const pending = changes;
+        changes = new Map();
         const dirty = await masks.changed(pending, source.find, breathe);
         if (!dirty || ended) return;
-        lists.refresh(dirty);
+        if (dirty.size) lists.refresh(dirty);
       }
       active.update(engine.readDeviceState(context));
     };
-    refresh = (all, paths) => {
+    refresh = (all, paths, metadata = false) => {
       rebuild ||= all;
-      for (const path of paths ?? []) changes.add(path);
+      for (const path of paths ?? []) changes.set(path, metadata && changes.get(path) !== false);
       context.work.once("sidebar", "soon", async () => {
         try { await draw(); }
         catch (error) {

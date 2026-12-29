@@ -96,6 +96,7 @@ if (scenario === "legacy") {
     if (await hand.run(() => document.body.innerText.includes("Keep as copy"))) await hand.press("keep isolated profile", "Keep as copy");
     for (const [width, height] of [[390, 844], [820, 1180], [1180, 820], [620, 820]] as const) {
       await size(width, height);
+      await hand.run(() => (window as any).app.workspace.leftSplit.collapse());
       await settle();
       await hand.run(async () => {
         const { workspace } = (window as any).app;
@@ -116,7 +117,7 @@ if (scenario === "legacy") {
       await hand.picture(String(width));
       assert.ok(fit.left >= -1 && fit.width > 0 && fit.right <= width + 1 && fit.overflow <= 2 && fit.button >= 44);
     }
-    await hand.press("fold Files", "Files");
+    await hand.clickOn("#orbit-split-head-middle button");
     await hand.until("only Files folded", () => document.querySelector('[data-orbit-pane="middle"][data-folded]') &&
       document.querySelectorAll("[data-orbit-pane][data-folded]").length === 1);
   });
