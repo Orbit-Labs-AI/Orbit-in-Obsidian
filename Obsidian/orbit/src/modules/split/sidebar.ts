@@ -1,12 +1,13 @@
 import {
-  dialogPaneManager, settingDeviceRules, settingHiddenExceptions, settingHiddenExtensions, settingHiddenSection,
+  dialogPaneManager, expandAll, settingDeviceRules, settingHiddenExceptions, settingHiddenExtensions, settingHiddenSection,
   settingLayout, settingSectionProperty, settingShowHidden, splitChangedSignal, toggleKindVisibility, togglePane, toggleUnified,
-  type NativeLists, type PaneConfig, type SplitHostAdapter,
+  type NativeLists, type PaneConfig, type PaneId, type SplitHostAdapter,
 } from "../../contracts/split.ts";
 import type { Stay } from "../../kernel/index.ts";
 import { parentOf } from "../../shared/paths.ts";
 import { Button, h, menu, mount, state, toast, UnfoldingAction, type Screens } from "../../ui/index.ts";
 import type { SplitEngine } from "./engine.ts";
+import { hearsOf } from "./hears.ts";
 import { visibilityOf } from "./hidden.ts";
 import { membership } from "./membership.ts";
 import { keyboardResizeDelta, moveBoundary, toPercentWeights } from "./panes.ts";
@@ -16,12 +17,12 @@ type Lists = ReturnType<NativeLists["attach"]>;
 
 function controls(ui: Screens, actor: () => Stay, panes: readonly PaneConfig[], lists: Lists) {
   const { host } = ui;
-  const items = lists.panes.map(({ head, body, collapse }, i) => {
+  const items = lists.panes.map(({ head, body, show, unfoldAll }, i) => {
     const pane = panes[i]!, folded = state(false);
     const manager = () => ui.open(dialogPaneManager);
     const options = menu([
       { id: "manage", label: ["管理分栏", "Manage panes"], icon: "panels-top-left", onPress: manager },
-      { id: "collapse", label: ["全部收起", "Collapse all"], icon: "fold-vertical", onPress: collapse },
+      { id: "collapse", label: ["全部收起", "Collapse all"], icon: "fold-vertical", onPress: () => actor().call(expandAll, { pane: pane.id, open: false }) },
       ...pane.section === "human" && panes.some(p => p.section === "agent") ? (["record", "audit"] as const).map(kind => ({
         id: kind, label: (kind === "record" ? ["显示或收起 Agent 日志", "Show or hide Agent logs"] : ["显示或收起 Agent 笔记", "Show or hide Agent notes"]) as [string, string],
         onPress: () => actor().call(toggleKindVisibility, { kind, pane: pane.id }),
@@ -80,13 +81,14 @@ function controls(ui: Screens, actor: () => Stay, panes: readonly PaneConfig[], 
       bar.onpointercancel = () => drag(0, false);
       bar.onlostpointercapture = () => { bar.onpointermove = bar.onpointerup = bar.onpointercancel = null; };
     };
-    return { title, folded, bar, body };
+    return { title, folded, bar, body, show, unfoldAll };
   });
   return {
     update(layout: Layout) {
       let first = true;
-      items.forEach(({ bar, folded, body }, i) => {
+      items.forEach(({ bar, folded, body, show }, i) => {
         const id = panes[i]!.id;
+        show({ folder: layout.scope[id] ?? null, order: layout.sortOrder[id] ?? null });
         folded.value = Boolean(layout.collapsed[id]);
         body.toggleAttribute("data-folded", folded.value);
         body.style.setProperty("--orbit-share", String(layout.weights[id] ?? 100 / panes.length));
@@ -95,6 +97,7 @@ function controls(ui: Screens, actor: () => Stay, panes: readonly PaneConfig[], 
         if (open) first = false;
       });
     },
+    unfoldAll: (id: PaneId, open: boolean, breathe: () => Promise<boolean>) => items[panes.findIndex(p => p.id === id)]?.unfoldAll(open, breathe),
     close() { for (const item of items) item.title.end(); lists.close(); },
   };
 }
@@ -115,8 +118,10 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
       paths === "all" || reason === "unified" ? [] : paths, reason === "kind"));
   context.defer(context.settings([settingLayout, settingHiddenExtensions, settingHiddenExceptions, settingHiddenSection,
     settingDeviceRules, settingSectionProperty, settingShowHidden], () => refresh?.(true)));
+  const hears = hearsOf(engine, person), unfolding = new Map<PaneId, object>();
+  let active: ReturnType<typeof controls> | undefined;
   context.defer(explorer(source => {
-    let active: ReturnType<typeof controls> | undefined, lists: Lists | undefined, masks: ReturnType<typeof membership> | undefined;
+    let lists: Lists | undefined, masks: ReturnType<typeof membership> | undefined;
     let rebuild = true, previous = "", ended = false;
     let changes = new Map<string, boolean>();
     const breathe = async () => { await context.work.breathe(); return !ended && !rebuild; };
@@ -149,7 +154,7 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
         if (!await next.scan(source.root, breathe) || ended) return;
         active?.close();
         masks = next;
-        lists = source.attach(ids, resolved.catchAllId, next.includes);
+        lists = source.attach(ids, resolved.catchAllId, next.includes, hears);
         active = controls(ui, person, panes, lists);
         lists.refresh(first);
         first = undefined;
@@ -178,6 +183,16 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
       });
     };
     refresh(true);
-    return () => { ended = true; refresh = undefined; active?.close(); };
+    return () => { ended = true; refresh = undefined; active?.close(); active = undefined; };
   }, unavailable));
+  return {
+    async unfoldAll(pane: PaneId, open: boolean) {
+      const mine = {}, on = active;
+      unfolding.set(pane, mine);
+      return on?.unfoldAll(pane, open, async () => {
+        await context.work.breathe();
+        return active === on && unfolding.get(pane) === mine;
+      });
+    },
+  };
 }

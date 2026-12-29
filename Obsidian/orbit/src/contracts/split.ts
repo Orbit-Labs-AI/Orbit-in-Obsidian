@@ -92,11 +92,19 @@ export interface NoteMeta {
 }
 
 export interface ExplorerItem { readonly path: string; readonly children?: readonly ExplorerItem[] }
+export interface PaneShows { readonly folder: string | null; readonly order: SortOrder | null }
+export interface PaneList {
+  readonly head: HTMLElement;
+  readonly body: HTMLElement;
+  show(what: PaneShows): void;
+  unfoldAll(open: boolean, breathe: () => Promise<boolean>): Promise<number>;
+}
 export interface NativeLists {
   readonly root: ExplorerItem;
+  readonly follows?: { readonly on: boolean; toggle(): void };
   find(path: string): ExplorerItem | null;
-  attach(ids: readonly PaneId[], primary: PaneId, includes: (id: PaneId, item: ExplorerItem) => boolean): {
-    readonly panes: readonly { readonly head: HTMLElement; readonly body: HTMLElement; collapse(): void }[];
+  attach(ids: readonly PaneId[], primary: PaneId, includes: (id: PaneId, item: ExplorerItem) => boolean, hears: ListHears): {
+    readonly panes: readonly PaneList[];
     refresh(folders: ReadonlySet<string>): void;
     close(): void;
   };
@@ -814,9 +822,9 @@ export interface ListHears {
   drop?(pane: PaneId, place: ListPlace, what: Dragged): void;
   paste?(pane: PaneId, place: ListPlace, what: { readonly paths: readonly string[]; readonly cut: boolean }): Promise<readonly string[]>;
   order?(rows: readonly ListRow[]): readonly ListRow[];
+  sorted?(): void;
 }
 export interface ListHost {
-  dropTarget(el: HTMLElement, place: ListPlace, hears: ListHears): () => void;
   watchReveal(route: (path: string) => Promise<boolean>): () => void;
   select(pane: PaneId, paths: readonly string[]): void;
   unfold(pane: PaneId, folder: string, open: boolean): void;
@@ -885,9 +893,12 @@ export const dialogMoveTo = dialog({
 export const setSort = operation({
   id: "split.set-sort", feature: "split.pane-options", does: "write", agent: "may", silent: true,
   name: { zh: "更改一栏的排序", en: "Sort a pane" },
-  what: { zh: "更改一栏在这台设备上的排序方式，其他栏不变。", en: "Changes how one pane is sorted on this device; the others stay as they are." },
-  input: shape({ pane: paneIdText, order: sortOrderType }),
-  output: shape({ pane: paneIdText, order: sortOrderType }),
+  what: {
+    zh: "更改一栏在这台设备上的排序方式，其他栏不变。不写排序方式时，跟随 Obsidian 文件列表的排序；不写栏时，对所有栏生效。",
+    en: "Changes how one pane is sorted on this device; the others stay as they are. Without an order it is sorted like Obsidian's file list; without a pane this holds for all panes.",
+  },
+  input: shape({ pane: maybe(paneIdText), order: maybe(sortOrderType) }),
+  output: shape({ sorted: list(paneIdText, 32) }),
   writes: [writes(deviceState, { create: true, fields: ["sortOrder"] })],
 });
 
@@ -914,7 +925,6 @@ export function touchesOf(asked: { readonly operation: Operation; readonly input
 }
 
 export const splitToBuild = {
-  strip: { operations: { expandAll, setSort } },
   moving: { collections: [moves, movedLinks], operations: { keepMove, moveFiles } },
   goingBack: {
     operations: { continueMove, undoLast, undoMove },
@@ -962,9 +972,9 @@ export const splitModule = contract({
   what: { zh: "把文件分栏列出，人和 Agent 的分开。", en: "Lists vault files in collapsible panes separated into Human and Agent sections without moving files on disk." },
   collections: [deviceRules, deviceState, panes, places, snapshots, vaultRules],
   operations: {
-    createInPane, createSnapshot, followPaths, importRules, inspectPath, listHistory, listPanes, markKind,
+    createInPane, createSnapshot, expandAll, followPaths, importRules, inspectPath, listHistory, listPanes, markKind,
     moveDeviceRulesToVault, openAgent, openFiles, openFolderPicker, openHistory, restoreSnapshot, restoreStep, scopePane,
-    status, switchSection, toggleKindVisibility, togglePane, toggleUnified, undoDeviceChange, undoLastChange,
+    setSort, status, switchSection, toggleKindVisibility, togglePane, toggleUnified, undoDeviceChange, undoLastChange,
     updatePane, updateRules,
   },
   events: [panesChanged, placeChanged, rulesChanged],

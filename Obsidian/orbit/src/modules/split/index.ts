@@ -104,7 +104,7 @@ export default implement(splitModule, (context, owner) => {
   };
   const refreshRules = () => { if (ready) context.work.once("legacy", "soon", importLegacy); };
   if (host?.watchLegacyRules) context.defer(host.watchLegacyRules(refreshRules));
-  if (host?.explorer && context.has(screens)) mountSidebar(engine, context.use(screens), host.explorer);
+  const sidebar = host?.explorer && context.has(screens) ? mountSidebar(engine, context.use(screens), host.explorer) : undefined;
   if (host?.watchMeta) context.defer(host.watchMeta(path => {
     engine.classifier.forgetPath(path);
     engine.notify("kind", [path]);
@@ -377,6 +377,14 @@ export default implement(splitModule, (context, owner) => {
         return { snapshot };
       },
 
+      expandAll: {
+        async run({ pane, open }) {
+          const folders = await sidebar?.unfoldAll(pane, open);
+          if (folders === undefined) throw new Refusal("missing", { zh: "这一栏现在没有显示在文件列表里。", en: "This pane isn't in the file list now." });
+          return { folders };
+        },
+      },
+
       followPaths(tx, { scope, moves }) {
         if (scope === "vault" && !observed.has(batch(moves))) checkTeam(tx);
         if (scope === "vault" && moves.some(m => engine.isPrivate(m.to))) {
@@ -578,6 +586,14 @@ export default implement(splitModule, (context, owner) => {
         engine.ensureDeviceState(tx);
         tx.change(deviceState, context.device, { scope: { [pane]: folder } });
         return { pane, folder };
+      },
+
+      setSort(tx, { pane, order }) {
+        const { sortOrder } = engine.ensureDeviceState(tx), sorted = pane ? [pane] : engine.readConfiguredPanes(tx).map(p => p.id);
+        tx.change(deviceState, context.device, {
+          sortOrder: { ...!pane && replaceMap(sortOrder, {}), ...Object.fromEntries(sorted.map(id => [id, order ?? null])) },
+        });
+        return { sorted };
       },
 
       status(_, eye) { return engine.status(eye); },

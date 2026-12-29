@@ -30,7 +30,8 @@ import { createObsidianNet, type NetController } from "./net.ts";
 import { createObsidianPrinting, type PrintingController } from "./printing.ts";
 import { createObsidianProcesses, type ProcessesController } from "./processes.ts";
 import { createObsidianSaveAs } from "./save-as.ts";
-import { splitHost, type SplitHostAdapter } from "../../contracts/split.ts";
+import { listHost, splitHost, type ListHost, type SplitHostAdapter } from "../../contracts/split.ts";
+import { openPanes } from "./explorer-parts.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSplitHost } from "./split-host.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
@@ -208,12 +209,14 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   });
   const unbindLeaving = bindObsidianLeaving(app, leavingCtrl, signal);
 
-  const splitHostSvc = createObsidianSplitHost(app, { desktop });
+  const onScreen = openPanes();
+  const splitHostSvc = createObsidianSplitHost(app, { desktop, onScreen });
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Net>(net, netCtrl.service),
     offer<SplitHostAdapter>(splitHost, splitHostSvc),
+    offer<ListHost>(listHost, onScreen.host),
   ];
   if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
   if (processesCtrl) entries.push(offer<Processes>(processes, processesCtrl.service));

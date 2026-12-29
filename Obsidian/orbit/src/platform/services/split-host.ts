@@ -1,13 +1,14 @@
 import { TFile, TFolder, type App } from "obsidian";
+import type { OpenPanes } from "./explorer-parts.ts";
 import { explorerHooks } from "./obsidian-explorer.ts";
 import type { NoteMeta, SplitHostAdapter } from "../../contracts/split.ts";
 
-export function createObsidianSplitHost(app: App, options: { readonly desktop: boolean }): SplitHostAdapter {
+export function createObsidianSplitHost(app: App, options: { readonly desktop: boolean; readonly onScreen: OpenPanes }): SplitHostAdapter {
   return {
     configDir: app.vault.configDir || ".obsidian",
     storeRoot: "Orbit",
     desktop: options.desktop,
-    ...explorerHooks(app, options.desktop),
+    ...explorerHooks(app, options.desktop, options.onScreen),
     topFolders: () => app.vault.getRoot().children.filter(f => f instanceof TFolder).map(f => f.path).sort(),
     async showExplorer() {
       const leaf = app.workspace.getLeavesOfType("file-explorer")[0];
