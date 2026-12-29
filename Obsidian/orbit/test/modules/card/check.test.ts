@@ -10,6 +10,8 @@ import {
   showIn,
   showInArchive,
 } from "../../../src/contracts/card.ts";
+import { accessModule } from "../../../src/contracts/access.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { documentModule, ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
 import { web as webService } from "../../../src/contracts/services.ts";
@@ -26,6 +28,7 @@ import {
   type FileInfo,
   type Files,
   type Module,
+  type Speaker,
 } from "../../../src/kernel/index.ts";
 import { judge } from "../../../src/modules/config/finder.ts";
 import { FINDS, type Trouble } from "../../../src/modules/config/finds.ts";
@@ -35,6 +38,8 @@ import { MemoryPages } from "../docmodel/pages.ts";
 import * as fixtures from "./fixtures.ts";
 
 const cardDef: Module = { of: cardModule, load: () => import("../../../src/modules/card/index.ts") };
+const accessDef: Module = { of: accessModule, load: () => import("../../../src/modules/access/index.ts") };
+const guardDef: Module = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
 const docDef: Module = { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") };
 const filesDef: Module = { of: documentModule, load: () => import("../../../src/modules/document/index.ts") };
 const cardComplaint = FINDS.find((one): one is Trouble => one.kind === "complaint" && one.id === "card.not-shown")!;
@@ -220,4 +225,52 @@ test("card.check checks network offline, excluded folders, protected blocks, and
     err => err instanceof Refusal && err.code === "no-note",
   );
   void isOnline;
+});
+
+test("team archived-note fix follows real maintainer rights, while a solo workspace keeps the personal fix", { tags: ["card.refused-reason", "card.skip-archive"] }, async t => {
+  const notes = { "Archive/Old.md": "https://x.com/sample/status/1001\n" };
+  const { world, orbit } = await openCheckWorld(t, notes, {
+    workspace: { kind: "team", name: "Studio" },
+    extraModules: [accessDef, guardDef],
+  });
+  orbit.setRole("maintainer");
+  await world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+  orbit.setRole(undefined);
+  const findingFor = async (speaker: Speaker = orbit.me) => {
+    const result = await world.finish(speaker.call(checkCards, { note: "Archive/Old.md" }));
+    return result.out.findings.find(f => f.id === "archived-note")!;
+  };
+  const agent = orbit.as({ person: orbit.me.by.person, agent: { id: "alphaino" } } as never, "agent");
+
+  const member = await findingFor();
+  assert.equal(member.fix, undefined);
+  assert.match(member.says.en, /only a maintainer can change this/i);
+  assert.match(member.says.zh, /维护者/);
+  const memberAgent = await findingFor(agent);
+  assert.equal(memberAgent.fix, undefined);
+  assert.match(memberAgent.says.en, /only a maintainer can change this/i);
+  await assert.rejects(
+    () => world.finish(orbit.me.call(updateSettings, { set: { [showInArchive.id]: true }, for: "team" })),
+    (err: unknown) => err instanceof Refusal && err.code === "not-allowed",
+  );
+
+  orbit.setRole("maintainer");
+  const expectedFix = (layer: "team" | "person") => ({
+    operation: updateSettings.id,
+    input: { set: { [showInArchive.id]: true }, for: layer },
+    name: { zh: "归档笔记中也显示卡片", en: "Show cards in archived notes" },
+  });
+  const maintainer = await findingFor();
+  assert.deepEqual(maintainer.fix, expectedFix("team"));
+  const maintainerAgent = await findingFor(agent);
+  assert.deepEqual(maintainerAgent.fix, expectedFix("team"));
+  const otherPerson = orbit.as({ person: "bob" } as never, "window");
+  assert.equal((await findingFor(otherPerson)).fix, undefined);
+
+  orbit.setRole(undefined);
+  assert.equal((await findingFor()).fix, undefined);
+
+  const solo = await openCheckWorld(t, notes);
+  const soloResult = await solo.world.finish(solo.orbit.me.call(checkCards, { note: "Archive/Old.md" }));
+  assert.deepEqual(soloResult.out.findings.find(f => f.id === "archived-note")!.fix, expectedFix("person"));
 });
