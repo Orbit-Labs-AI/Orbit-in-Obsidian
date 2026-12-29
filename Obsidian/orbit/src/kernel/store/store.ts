@@ -4,7 +4,7 @@ import { redact, targetKey, validRedaction, type ErasePlan, type EraseResult, ty
 import type { Rec, Stamp } from "../declare.ts";
 import type { Plan } from "../gate.ts";
 import type { AnyCollection, Archive, Difference, Health, KeyOf, Look, PastAsk, Revision } from "./record.ts";
-import { collectRowPrivateFiles, FileUses } from "./file-uses.ts";
+import { collectChangePrivateFiles, collectRowPrivateFiles, FileUses } from "./file-uses.ts";
 import { decoded, wasUnpublished, writeWhole, type Host } from "./host.ts";
 import { Lives, type LiveIndex, type Query } from "./live.ts";
 import { Log } from "./log.ts";
@@ -177,6 +177,8 @@ export class Store {
   readonly #copyWork = new Map<ActId, Target[]>();
   readonly #pendingAttachments = new Set<string>();
   #pendingAttachmentsDirty = false;
+  readonly #erasedImageBackups = new Map<string, { readonly image: Image; readonly ids: Set<string> }>();
+  #erasedPrivateScan = false;
   readonly #deferred = new Map<ActId, [Act, boolean]>();
   readonly #sharedFiles = new Set<string>();
   readonly #recheck = new Set<string>();
@@ -476,9 +478,69 @@ export class Store {
     }
   }
 
+  #queuePendingAttachments(hashes: Iterable<string>): void {
+    for (const hash of hashes) {
+      if (!this.#pendingAttachments.has(hash)) {
+        this.#pendingAttachments.add(hash);
+        this.#pendingAttachmentsDirty = true;
+      }
+    }
+  }
+  #collectErasedActAttachments(act: Act): void {
+    if (!this.#order.erasedPrivate.size || act.erase) return;
+    const found = new Set<string>();
+    for (const change of act.do) {
+      if (change.redacted || !this.#order.erasedPrivate.has(targetKey(change))) continue;
+      const fileFields = this.#privateFileCols.get(change.in)?.fields;
+      if (fileFields) collectChangePrivateFiles(fileFields, change, found);
+    }
+    this.#queuePendingAttachments(found);
+  }
+  async #collectErasedPrivateAttachments(): Promise<void> {
+    if (!this.#erasedImageBackups.size && !this.#erasedPrivateScan) return;
+    const images = [...this.#erasedImageBackups];
+    this.#erasedImageBackups.clear();
+    const scanLogs = this.#erasedPrivateScan;
+    this.#erasedPrivateScan = false;
+    const found = new Set<string>();
+    for (const [collectionId, { image, ids }] of images) {
+      const info = this.#privateFileCols.get(collectionId);
+      if (!info) continue;
+      try {
+        const table = new Table(info.of);
+        const text = image.file ? await this.#host.local.read(image.file) : "";
+        if (text) table.overlay(text);
+        if (image.delta) table.overlay(image.delta, true);
+        for (const id of ids) {
+          const row = table.rows.get(id);
+          if (row) collectRowPrivateFiles(table, row, info.fields, found);
+        }
+      } catch (error) {
+        this.#work.report(image.file || collectionId, error);
+      }
+    }
+    this.#queuePendingAttachments(found);
+    if (scanLogs && this.#order.erasedPrivate.size) {
+      const privatePaths = [...this.log.files.keys()].filter(path => path.startsWith("private/log/"));
+      if (privatePaths.length) {
+        for await (const [, acts] of this.log.look(privatePaths)) {
+          for (const act of acts) this.#collectErasedActAttachments(act);
+          await this.#work.breathe();
+        }
+      }
+    }
+    if (this.#pendingAttachmentsDirty) {
+      this.#pendingAttachmentsDirty = false;
+      await this.#persistPendingAttachments().catch(error => this.#work.report(ERASE_ATTACHMENTS, error));
+    }
+  }
+
   #rewrite(signal?: AbortSignal): Promise<RedactResult> {
     const scopes = { private: this.#order.erasedPrivate.size > 0, shared: this.#order.erasedShared.size > 0 };
-    return this.log.redactOwn((act, mine) => redact(act, this.#order.erasedScope(mine), this.#order.name), scopes, signal);
+    return this.log.redactOwn((act, mine) => {
+      if (mine) this.#collectErasedActAttachments(act);
+      return redact(act, this.#order.erasedScope(mine), this.#order.name);
+    }, scopes, signal);
   }
 
   async #redactOwnFiles(signal?: AbortSignal): Promise<RedactResult> {
@@ -635,22 +697,24 @@ export class Store {
       if (!this.#order.markErased(key, act.act, mine)) continue;
       this.#queueCopies(act.act, target);
       const table = this.#tables.get(target.in);
-      if (mine && table) {
-        const fileFields = this.#privateFileCols.get(target.in)?.fields;
-        const row = table.rows.get(target.id);
-        if (fileFields && row) {
-          const found = new Set<string>();
-          collectRowPrivateFiles(table, row, fileFields, found);
-          for (const hash of found) {
-            if (!this.#pendingAttachments.has(hash)) {
-              this.#pendingAttachments.add(hash);
-              this.#pendingAttachmentsDirty = true;
-            }
+      const image = this.#images.get(target.in);
+      if (mine && this.#privateFileCols.has(target.in)) {
+        if (table) {
+          const fileFields = this.#privateFileCols.get(target.in)!.fields;
+          const row = table.rows.get(target.id);
+          if (row) {
+            const found = new Set<string>();
+            collectRowPrivateFiles(table, row, fileFields, found);
+            this.#queuePendingAttachments(found);
           }
+        } else {
+          const existing = this.#erasedImageBackups.get(target.in);
+          if (existing) existing.ids.add(target.id);
+          else if (image) this.#erasedImageBackups.set(target.in, { image, ids: new Set([target.id]) });
         }
+        this.#erasedPrivateScan = true;
       }
       if (table?.erase(target.id, mine)) this.#lives.touch(target.in, target.id, act);
-      const image = this.#images.get(target.in);
       if (image?.file) this.#obsolete.add(image.file);
       this.#images.delete(target.in);
       this.#scrubEpoch++;
@@ -678,6 +742,7 @@ export class Store {
   async #scrubErased(): Promise<void> {
     while (this.#scrubbedEpoch < this.#scrubEpoch) {
       const epoch = this.#scrubEpoch;
+      await this.#collectErasedPrivateAttachments();
       let failed = false;
       for await (const batch of this.log.all(() => { failed = true; })) {
         for (const act of batch) if (act.req && act.redacted?.by.length) {

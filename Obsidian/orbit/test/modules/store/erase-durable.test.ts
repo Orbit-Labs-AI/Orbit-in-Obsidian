@@ -363,6 +363,115 @@ test("a crash after committing a private erase act and before removing attachmen
   }
 });
 
+test("a peer receiving a private erase act while the collection is unloaded removes exclusive attachments from cached images and raw logs while keeping shared ones", { tags: ["store.erase-private"] }, async t => {
+  await t.test("peer with pre-erase local image and already-redacted disk cleans exclusive attachment before loading the collection", async () => {
+    const { orbit, disk, local } = await openHarness({ seed: 924, carrierKind: "obsidian-sync", workspace: "solo" });
+    try {
+      await orbit.store.load(notes);
+      const exclusive = await orbit.store.putPrivateFile(new TextEncoder().encode("peer-only-erased-image"));
+      const shared = await orbit.store.putPrivateFile(new TextEncoder().encode("peer-shared-survivor-image"));
+      const table = orbit.store.table(notes);
+      await orbit.store.commit({
+        by: { person: "ann" },
+        via: "window",
+        op: "priv.create",
+        do: [
+          table.change("note:peer", { title: "Peer erased", file: exclusive, shared }, true),
+          table.change("note:keep", { title: "Peer kept", file: shared }, true),
+        ],
+      }, undefined, undefined, true);
+      await orbit.store.saveNow();
+
+      const exclusiveRel = "private/files/" + exclusive + ".bin";
+      const sharedRel = "private/files/" + shared + ".bin";
+      const exclusiveBytes = (await disk.readBytes(exclusiveRel)) ?? (await local.readBytes(exclusiveRel));
+      const sharedBytes = (await disk.readBytes(sharedRel)) ?? (await local.readBytes(sharedRel));
+      ok(exclusiveBytes && sharedBytes);
+      const beforeLocal = local.fork();
+      const rev = table.revision("note:peer");
+
+      await orbit.store.erase({
+        scope: "private",
+        by: { person: "ann" },
+        targets: [{ in: notes.id, id: "note:peer" }],
+        revisions: new Map<string, Revision>([[notes.id + "/note:peer", rev]]),
+      });
+
+      const peerDisk = disk.fork();
+      const peerLocal = beforeLocal.fork();
+      peerDisk.binaries.set(exclusiveRel, { bytes: exclusiveBytes, changed: Date.now() });
+      peerLocal.binaries.set(exclusiveRel, { bytes: exclusiveBytes, changed: Date.now() });
+      peerDisk.binaries.set(sharedRel, { bytes: sharedBytes, changed: Date.now() });
+      peerLocal.binaries.set(sharedRel, { bytes: sharedBytes, changed: Date.now() });
+
+      const peer = await openHarness({ seed: 925, disk: peerDisk, local: peerLocal, carrierKind: "obsidian-sync", workspace: "solo" });
+      try {
+        equal(peer.orbit.store.isErased(notes.id, "note:peer"), true);
+        equal(peer.disk.binaries.has(exclusiveRel) || peer.local.binaries.has(exclusiveRel), false);
+        equal(await peer.orbit.store.getPrivateFile(exclusive), undefined);
+        const kept = await peer.orbit.store.getPrivateFile(shared);
+        ok(kept);
+        equal(new TextDecoder().decode(kept), "peer-shared-survivor-image");
+      } finally {
+        await peer.orbit.close();
+      }
+    } finally {
+      await orbit.close();
+    }
+  });
+
+  await t.test("peer with no cached local image harvests attachment hashes from unredacted private logs before redaction", async () => {
+    const { orbit, disk, local } = await openHarness({ seed: 926, carrierKind: "obsidian-sync", workspace: "solo" });
+    try {
+      await orbit.store.load(notes);
+      const exclusive = await orbit.store.putPrivateFile(new TextEncoder().encode("peer-only-erased-log"));
+      const shared = await orbit.store.putPrivateFile(new TextEncoder().encode("peer-shared-survivor-log"));
+      const table = orbit.store.table(notes);
+      await orbit.store.commit({
+        by: { person: "ann" },
+        via: "window",
+        op: "priv.create",
+        do: [
+          table.change("note:peer-log", { title: "Peer log erased", file: exclusive, shared }, true),
+          table.change("note:keep-log", { title: "Peer log kept", file: shared }, true),
+        ],
+      }, undefined, undefined, true);
+      const exclusiveRel = "private/files/" + exclusive + ".bin";
+      const sharedRel = "private/files/" + shared + ".bin";
+      const exclusiveBytes = (await disk.readBytes(exclusiveRel)) ?? (await local.readBytes(exclusiveRel));
+      const sharedBytes = (await disk.readBytes(sharedRel)) ?? (await local.readBytes(sharedRel));
+      ok(exclusiveBytes && sharedBytes);
+      const preEraseLogs = new Map([...disk.data].filter(([path]) => path.startsWith("private/log/")));
+      const rev = table.revision("note:peer-log");
+
+      await orbit.store.erase({
+        scope: "private",
+        by: { person: "ann" },
+        targets: [{ in: notes.id, id: "note:peer-log" }],
+        revisions: new Map<string, Revision>([[notes.id + "/note:peer-log", rev]]),
+      });
+
+      const peerDisk = disk.fork();
+      for (const [path, raw] of preEraseLogs) peerDisk.data.set(path, raw);
+      peerDisk.binaries.set(exclusiveRel, { bytes: exclusiveBytes, changed: Date.now() });
+      peerDisk.binaries.set(sharedRel, { bytes: sharedBytes, changed: Date.now() });
+
+      const peer = await openHarness({ seed: 927, disk: peerDisk, local: new Disk(), carrierKind: "obsidian-sync", workspace: "solo" });
+      try {
+        equal(peer.orbit.store.isErased(notes.id, "note:peer-log"), true);
+        equal(peer.disk.binaries.has(exclusiveRel) || peer.local.binaries.has(exclusiveRel), false);
+        const kept = await peer.orbit.store.getPrivateFile(shared);
+        ok(kept);
+        equal(new TextDecoder().decode(kept), "peer-shared-survivor-log");
+      } finally {
+        await peer.orbit.close();
+      }
+    } finally {
+      await orbit.close();
+    }
+  });
+});
+
 for (const kind of ["checksum", "malformed"] as const) {
   test(`a ${kind}-damaged first device file is set aside and told once while healthy device files after it, save and image cleanup complete`, { tags: ["store.erase-private", "store.erase-copies"] }, async t => {
     const secret = "SecretDeviceLeak-" + kind;
