@@ -18,4 +18,4 @@
 
 ## 限制
 
-- `numbers`、`chart` 与 `contents` 由 `block-figures`（第 4 块）补入；斜杠插入、修改面板与技能页由 `block-hand`（第 8 块）补入。
+- 本模块注册了按钮和表单。契约还定义了 `numbers`、`chart` 和 `contents`，但本模块没有注册这些块、斜杠触发器或块编辑器。可用 `component.list-kinds` 查看可用的块。
