@@ -323,6 +323,7 @@ export const alphainoModule = contract({
   gives: [
     way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit" }),
     give(noteMarks, { id: "alphaino.asked-about", feature: "alphaino.kept-passage", data: { order: 40, modes: ["live", "source"] } }),
+    chatView, driverGift,
     give(eraseDependents, { id: "alphaino.erase-chat-dependents", feature: "store.erase-private", data: { of: chats.id } }),
     give(eraseCopies, {
       id: "alphaino.erase-copies",
@@ -330,6 +331,6 @@ export const alphainoModule = contract({
       data: { collections: [nexts.id], label: { en: "Next question attachments", zh: "下一个问题的附件" } },
     }),
     give(eraseDependents, { id: "alphaino.erase-turn-dependents", feature: "store.erase-private", data: { of: turns.id } }),
-    chatView, driverGift, command(openChat), command(openNew, { needs: "note", icon: "orbit" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit" }), sourcesGift,
+    command(openChat), command(openNew, { needs: "note", icon: "orbit" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit" }), sourcesGift,
   ],
 });

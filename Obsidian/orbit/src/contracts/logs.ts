@@ -580,14 +580,14 @@ export const logsModule = contract({
   points: [stateSources, runSources],
   gives: [
     give(runJournal, { id: "logs.agent-run", feature: "logs.runs", data: {} }),
-    command(openLogs, { icon: "scroll-text" }),
-    command(openLogs, { id: "logs.open-state", name: { zh: "查看当前状态", en: "Open current state" }, input: { tab: "state" }, icon: "activity" }),
-    logsPage,
     give(eraseCopies, {
       id: "logs.erase-copies",
       feature: "store.erase-copies",
       data: { collections: [runs.id, incidentDays.id], label: { en: "Local run traces and error log", zh: "本机运行记录与错误日志" } },
     }),
+    command(openLogs, { icon: "scroll-text" }),
+    command(openLogs, { id: "logs.open-state", name: { zh: "查看当前状态", en: "Open current state" }, input: { tab: "state" }, icon: "activity" }),
+    logsPage,
     give(runSources, { id: "logs.usage", feature: "logs.runs", data: {} }),
     give(stateSources, { id: "logs.work", feature: "logs.state", data: { changes: [syncChanged] } }),
   ],
