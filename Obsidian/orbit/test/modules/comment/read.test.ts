@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { anchorModule, passages, seen, type AnchorKey } from "../../../src/contracts/anchor.ts";
+import { itemRules, type ItemRule, type ItemTalk } from "../../../src/contracts/comment-items.ts";
 import {
-  commentModule, comments, createComment, deleteComment, deleteThread, getThread, itemRules,
+  commentModule, comments, createComment, deleteComment, deleteThread, getThread,
   listThreads, replyTo, resolveThread, threads,
-  type CommentKey, type ItemRule, type ItemTalk, type ThreadKey,
+  type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import { documentModule, ensureFile, registeredFiles, type FileKey } from "../../../src/contracts/document.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";

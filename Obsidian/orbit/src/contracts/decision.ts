@@ -1,4 +1,4 @@
-import { itemRules } from "./comment.ts";
+import { itemRules } from "./comment-items.ts";
 import { dated } from "./calendar.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 import { waiting } from "./inbox.ts";

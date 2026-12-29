@@ -1,10 +1,11 @@
-import { boardLink, boardMain, boardModule, looks, ownViews, refusals, views } from "../../contracts/board.ts"
+import { boardLink, boardMain, boardModule, listBoard, looks, ownViews, refusals, views } from "../../contracts/board.ts"
 import { clipboard } from "../../contracts/services.ts"
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts"
 import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } from "../../contracts/task.ts"
-import { implement, Refusal, type Json } from "../../kernel/index.ts"
+import { implement, Refusal, type Eye, type Json, type Of } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
 import { linkAddress, mount, toast, type Words } from "../../ui/index.ts"
+import { openTasks } from "./card.ts"
 import { listBoardRows } from "./list.ts"
 import { forWorkspace } from "./looks.ts"
 import { callsOf } from "./moves.ts"
@@ -32,6 +33,7 @@ export default implement(boardModule, context => {
     const { promise, resolve, reject } = Promise.withResolvers<readonly DeletedPlace[]>(), stop = context.answer(deletedPlaces, {}, ({ places }) => resolve(places), reject)
     try { return await promise } finally { stop() }
   }
+  const read = async (eye: Eye, input: Of<typeof listBoard.input>) => listBoardRows(eye, { ...info(), now: context.now(), ties, places: await deleted() }, input)
   return {
     operations: {
       copyViewLink: {
@@ -87,12 +89,10 @@ export default implement(boardModule, context => {
         ofTasks(input.of)
         return { views: listViewsOf(eye, info(), info().say) }
       },
-      async listBoard(input, eye) {
-        const places = await deleted()
-        return listBoardRows(eye, { ...info(), now: context.now(), ties, places }, input)
-      },
+      listBoard: (input, eye) => read(eye, input),
     },
     gives: {
+      "board.card": openTasks(async (eye, view) => (await read(eye, { view, limit: 1 })).count),
       "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens), cache)) },
     },
   }

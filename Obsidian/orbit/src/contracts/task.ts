@@ -1,4 +1,4 @@
-import { itemRules } from "./comment.ts";
+import { itemRules } from "./comment-items.ts";
 import { dated } from "./calendar.ts";
 import { reference } from "./reference.ts";
 import { createProject, noPerson, projects } from "./project.ts";

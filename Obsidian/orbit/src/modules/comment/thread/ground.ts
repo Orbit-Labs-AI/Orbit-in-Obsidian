@@ -1,9 +1,10 @@
 import { localRights } from "../../../contracts/access.ts";
 import type { Anchors, Evidence } from "../../../contracts/anchor.ts";
-import { comments, threads, type Comment, type CommentPassages, type ItemTalk, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
+import type { ItemTalk } from "../../../contracts/comment-items.ts";
+import { comments, threads, type Comment, type CommentPassages, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
-import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
+import { cardFor, identityChanged, identityReads, openCard, type IdentityReads } from "../../../contracts/identity.ts";
 import type { Asker, TermsShown } from "../../../contracts/mention.ts";
 import { listModels, modelModule } from "../../../contracts/model.ts";
 import { barrierOf, isItem, itemScope, watchItem } from "../items.ts";
@@ -204,9 +205,10 @@ export function createCommentEnv(
     const displayName = say(named.name);
     const behalf = named.behalf ? say(named.behalf) : undefined;
     const model = named.model && displayModel(named.model, models.value);
+    const of = cardFor(made), opens = of ? { onOpen: () => stay.call(openCard, of) } : {};
     const author: ThreadAuthor = named.kind === "agent"
-      ? { kind: "agent", name: displayName, ...(model ? { model } : {}), ...(behalf ? { behalf } : {}) }
-      : { kind: named.kind, name: displayName };
+      ? { kind: "agent", name: displayName, ...(model ? { model } : {}), ...(behalf ? { behalf } : {}), ...opens }
+      : { kind: named.kind, name: displayName, ...opens };
     const labelWords = authorLabel(named);
     return { author, label: say(labelWords), words: labelWords, you: named.you };
   };

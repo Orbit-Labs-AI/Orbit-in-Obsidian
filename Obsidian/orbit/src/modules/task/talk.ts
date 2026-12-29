@@ -1,4 +1,4 @@
-import { talkAbout } from "../../contracts/comment.ts";
+import { talkAbout } from "../../contracts/comment-items.ts";
 import { nameOfAssignee, tasks } from "../../contracts/task.ts";
 import type { Context } from "../../kernel/index.ts";
 import { heldOf, identities } from "../../shared/held.ts";

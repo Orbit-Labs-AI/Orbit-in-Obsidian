@@ -17,6 +17,8 @@ export interface Collection<K extends string = string, N extends string = string
   readonly oldStates?: readonly (keyof F & string)[];
   readonly oldRights?: { readonly [P in keyof F]?: "remove" | readonly (Of<F[P]> | null)[] };
   readonly quiet?: readonly (keyof F & string)[];
+  /** Fields whose words hold by who says them: the same value written again is said anew, by its new author. */
+  readonly signed?: readonly (keyof F & string)[];
   readonly replaces?: readonly string[];
 }
 export type AnyCollection = Collection<any, any, any, any>;

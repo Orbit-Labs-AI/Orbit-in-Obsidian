@@ -8,6 +8,7 @@ import {
   known,
   linkRecords,
   page,
+  people,
   removeDevice,
   personChangeUnavailable,
   renewDevice,
@@ -34,6 +35,11 @@ import { implement, Refusal } from "../../kernel/index.ts";
 import type { Draw, Eye, Of, Rec, Revision, Tx } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { screens } from "../../ui/host.ts";
+import { cardOperations } from "./card/index.ts";
+import { directory } from "./team/members/list.ts";
+import { joinTeam } from "./team/join/join.ts";
+import { acceptDevices, invitation } from "./team/devices/devices.ts";
+import { drawCard } from "./card/view.ts";
 import { drawOverview } from "./overview.ts";
 import * as rules from "./rules.ts";
 import type { Found, List, Me, No, Proven, Row } from "./rules.ts";
@@ -83,10 +89,13 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const seed = context.has(identitySeed) ? context.use(identitySeed) : null;
     const language: "zh" | "en" = context.say({ zh: "zh", en: "en" }) === "zh" ? "zh" : "en";
     const form: Card["form"] = options.first?.form ?? provided?.form ?? seed?.form ?? "computer";
+    const team = context.workspace.kind === "team";
+    const supplied = options.first?.called ?? provided?.called ?? seed?.called ?? "";
+    const suggested = team ? rules.loginFromEmail(supplied) : null;
     const first: FirstCard = {
       name: options.first?.name ?? provided?.name ?? seed?.name ?? defaultDeviceName(form, language),
       form,
-      called: options.first?.called ?? provided?.called ?? seed?.called ?? "",
+      called: suggested ? "" : supplied,
     };
 
     const keyNow = () => host.key ?? rules.unsignedKey(host.id);
@@ -163,19 +172,25 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     };
 
     const keep = (tx: Tx, list: Map<Source, Row>, found: Found) => {
+      if (team) {
+        const own = list.get(me.key)!, called = roster.list().find(member => member.me)?.name ?? first.called;
+        if (own.card && own.card.called !== called) list.set(me.key, { ...own, card: { ...own.card, called } });
+      }
       const card = rules.ownCard(list, me, found.get(me.key), tx.get(known, me.key)?.card);
       save(tx, list.set(me.key, { ...list.get(me.key)!, card }).values());
     };
 
-    const byHand = <I>(change: (list: List, input: I, found: Found, tx: Tx) => Row | No) => ({
+    const byHand = <I>(change: (list: List, input: I, found: Found, tx: Tx) => Row | Row[] | No) => ({
       look: read,
       do(tx: Tx, input: I) {
         const found = foundIn(tx), list = open(tx, found);
         if (!list) throw new Refusal("over", identityRefusals.over);
         const row = change(list, input, found, tx);
         if (typeof row === "string") throw new Refusal(row, identityRefusals[row]);
-        list.set(row.source, row);
-        keep(tx, row.source === me.key ? list : rules.hear(list, me, found, [row.source]), found);
+        const changed = Array.isArray(row) ? row : [row];
+        for (const one of changed) list.set(one.source, one);
+        const others = changed.filter(one => one.source !== me.key).map(one => one.source);
+        keep(tx, others.length ? rules.hear(list, me, found, others) : list, found);
       },
     });
 
@@ -184,14 +199,15 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       context.work.once("publish", "soon", turn => turn.call(setDevice, {}).then(() => undefined));
     };
 
-    context.live(devices, {}, () =>
-      context.work.once("hear", "soon", async turn => {
+    const roster = directory(context, now, me);
+    const refresh = () => context.work.once("hear", "soon", async turn => {
         const before = claimsFingerprint, act = context.newest(known)?.act;
         await turn.call(updateKnown, {});
         if (claimsFingerprint !== before && context.newest(known)?.act === act) context.emit(identityChanged, null, turn);
         schedulePublish();
-      }),
-    );
+      });
+    context.live(devices, {}, refresh);
+    if (team) context.live(people, {}, refresh);
     context.live(known, {}, (_, __, caller) => {
       if (over()) return;
       const own = now().get(me.key);
@@ -233,7 +249,11 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       byline: wrote => rules.byline(now(), me, first, wrote, claimOf, language),
       who: (id, written) => rules.who(now(), me, id, written),
       author: wrote => rules.author(now(), me, wrote),
-      mine: () => rules.mine(now(), me),
+      mine: () => {
+        const ids = rules.mine(now(), me);
+        if (!team || over()) return ids;
+        return [...new Set([...ids, ...roster.list().filter(member => member.me).map(member => member.key)])];
+      },
       places: () => rules.places(now(), me),
       verify: (purpose, signed) => rules.verify(now, me, purpose, signed),
       isHere: to => host.key !== null && !over() && to.key === me.key && to.device === me.device,
@@ -256,6 +276,14 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           rules.confirmSelf(list, me, seen ?? []),
         ),
         getIdentity: () => reads.here(),
+        invite: () => {
+          if (!team || over() || !host.key) throw new Refusal("off", thisDevice.missing);
+          return invitation(host.key, reads.here(), context.workspace.name);
+        },
+        join(tx, input) {
+          if (!team || over() || !host.key) throw new Refusal("off", thisDevice.missing);
+          return joinTeam(tx, input, listOf(tx), me);
+        },
         linkRecords: byHand<Of<typeof linkRecords.input>>((list, { source }, found) =>
           rules.claim(list, me, source, found.get(source), true),
         ),
@@ -265,13 +293,13 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           const seenAt = (key: KeyText) => eye.get(devices, key)?.$.last.at ?? null;
           return [...rules.rows(listOf(eye), me, first, foundIn(eye).values(), seenAt)];
         },
-        openIdentity({ source }) {
+        openIdentity({ source, invitedBy }) {
           if (options.open) {
             options.open(source ?? null);
             return;
           }
           if (context.has(screens)) {
-            void context.use(screens).open(page, source ? { source } : undefined);
+            void context.use(screens).open(page, source ? { source, ...team && invitedBy && { invitedBy } } : undefined);
             return;
           }
           throw new Refusal("off", identityModule.name);
@@ -303,8 +331,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
             } else tx.create(devices, { line, signature }, { key });
           },
         },
-        trustDevice: byHand<Of<typeof trustDevice.input>>((list, { key, seen, person }, found) =>
-          rules.trust(list, me, key, found.get(key), person ?? context.me, seen ?? []),
+        trustDevice: byHand<Of<typeof trustDevice.input>>((list, input, found) =>
+          acceptDevices(list, me, input, found, team),
         ),
         unlinkRecords: byHand<Of<typeof unlinkRecords.input>>((list, { source }, found) =>
           rules.claim(list, me, source, found.get(source), false),
@@ -333,10 +361,13 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
             if (list) keep(tx, list, found);
           },
         },
+        ...cardOperations(context, reads, eye => ({ list: listOf(eye), me, team, claimOf, member: roster.of })),
       },
       gives: {
+        "identity.card": drawCard,
         "identity.reads": reads,
-        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null),
+        "identity.members": roster,
+        "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested } : undefined),
         "identity.overview": drawOverview(reads, unanswered),
         "identity.status": drawStatus(reads, unanswered, language),
       },
