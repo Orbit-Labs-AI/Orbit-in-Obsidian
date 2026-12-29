@@ -167,6 +167,31 @@ test("judge: attachment linked by another note between preview and deletion stay
   await device.close();
 });
 
+test("an equal-size replacement after approval is left on disk even when its timestamp is unchanged", { tags: ["lifecycle.attachments", "lifecycle.delete"] }, async t => {
+  const world = new World(58);
+  const links = makeLinks(true);
+  const device = new AttachmentsDevice(world, { services: [offer(noteLinks, links.service)] });
+  t.after(() => device.close());
+  const { vault } = device;
+  const path = "Plans/Launch.md", image = "media/only.png";
+  vault.seed(path, "![[media/only.png]]");
+  vault.seed(image, "before", 123);
+  links.setEdges(path, [image]);
+  const { me } = await device.open();
+  const preview = (await world.finish(me.call(impact, { path, action: "delete" }))).out;
+  assert.equal(preview.attachments?.[0]?.stays, null);
+  const trash = vault.service.trash;
+  vault.service.trash = async target => {
+    await trash(target);
+    if (target === path) vault.seed(image, "after!", 123);
+  };
+  const { out: { tickets: [ticket] } } = await world.finish(me.call(deleteNote, { path, stamp: preview.stamp }, { expect: preview.expect }));
+  await world.run();
+  assert.equal(vault.has(path), false);
+  assert.equal(vault.textOf(image), "after!");
+  assert.deepEqual(me.get(outcomes, ticket!)?.left, [image]);
+});
+
 test("judge: links in properties, reference style, HTML and canvas keep attachments from going or counting as unused", { tags: ["lifecycle.attachments"] }, async () => {
   const world = new World(52);
   const device = new AttachmentsDevice(world);
