@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { authModule } from "../../../src/contracts/auth.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
+import { identityModule } from "../../../src/contracts/identity.ts";
 import { connection, forgeModule, gitHubEntry, readGitHub } from "../../../src/contracts/forge.ts";
 import type { Account } from "../../../src/contracts/forge-act.ts";
 import { checkNote, listPublished, publishNote, recordPublication } from "../../../src/contracts/forge-publish.ts";
@@ -54,7 +56,7 @@ class MemoryVault implements Files {
 async function desk(t: TestContext, kind: "solo" | "team" = "team", fake = new FakeGitHub()) {
   const world = new World();
   const vault = new MemoryVault();
-  const mods = [...taskModules, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
+  const mods = [...taskModules, { of: authModule, load: () => import("../../../src/modules/auth/index.ts") }, { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") }, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
   const device = new Device(world, mods, "alice");
   const secretStore = new Map<string, string>();
   const sec: Secrets = {
