@@ -200,7 +200,7 @@ export interface ItemCode {
   readonly choices: (of: string, item: Key | null, stay: Stay) => readonly Choice[];
   readonly nameOf: (of: string, value: unknown, stay: Stay) => string;
   /** What the empty page of a new one begins with, from the settings of its module. What is known already comes before it. */
-  readonly begins?: (stay: Stay) => Values;
+  readonly begins?: (stay: Stay, known?: Values) => Values;
 }
 
 export const items = point<ItemData, ItemCode>({ id: "detail.items", feature: "detail.item", name: { zh: "能打开的条目", en: "Items that open" } });

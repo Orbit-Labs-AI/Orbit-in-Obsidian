@@ -168,7 +168,7 @@ test("board.filter: when field filters by overdue, today, week, later and none, 
   const kToday = await makeTask({ title: "Due today", due: today })
   const kWeek = await makeTask({ title: "Due in 4 days", due: shift(4) })
   const kLater = await makeTask({ title: "Due later", due: shift(20) })
-  const kNone = await makeTask({ title: "No due date" })
+  const kNone = await makeTask({ title: "No due date", due: null })
   const visible = (when: readonly string[]) => {
     board.set({ filters: { when: [...when] } })
     return new Set(board.shown.value!.rows.flatMap(r => r.kind === "item" && !r.context ? [r.id] : []))

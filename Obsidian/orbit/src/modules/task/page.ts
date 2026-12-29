@@ -3,12 +3,12 @@ import { act } from "../../contracts/detail.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { projects } from "../../contracts/project.ts";
 import {
-  archiveTask, assignTask, cancelTask, deleteTask, finishTask, moveTask, reopenTask, restoreTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
+  archiveTask, assignTask, cancelTask, defaultDue, deleteTask, finishTask, moveTask, reopenTask, restoreTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
   type Assignee, type Prerequisite, type Related, type Status, type Task, type TaskAction, type TaskKey,
 } from "../../contracts/task.ts";
 import type { Day, Key, LongText, Name, Stay, Stop } from "../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
-import { localDay } from "../../shared/day.ts";
+import { addDays, localDay } from "../../shared/day.ts";
 import { rankKey } from "../../shared/rank.ts";
 import { holidayWarning, previewRepeat } from "../../shared/days/repeat.ts";
 import { closed, stayedInTrash, type TaskIndex } from "../../shared/tasks.ts";
@@ -442,5 +442,10 @@ export function page(work: Work): ItemCode {
       });
     },
     nameOf,
+    begins(stay, known) {
+      if (known?.["parent"]) return {};
+      const days = stay.setting(defaultDue);
+      return days > 0 ? { due: addDays(work.today, days) } : {};
+    },
   };
 }
