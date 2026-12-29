@@ -1,3 +1,4 @@
+import { commentModule } from "../../../../src/contracts/comment.ts";
 import { detailModule, openItem, openNew } from "../../../../src/contracts/detail.ts";
 import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts";
 import { createProject, projectModule } from "../../../../src/contracts/project.ts";
@@ -40,9 +41,9 @@ export async function start() {
   let orbit!: Orbit;
   const writing = ((life: Parameters<typeof standIn>[0]) => standIn(life, host.home)) as unknown as FieldsService;
   const guard = rights();
-  orbit = await Orbit.open(kernel(), [...modules, named(new Map([["bob", "Bob Chen"]]), "ada"), ...asked.has("rights") ? [guard.module] : []], {
+  orbit = await Orbit.open(kernel(), [...modules, ...asked.has("comments") ? [{ of: commentModule, load: () => import("../../../../src/modules/comment/wire.ts") }] : [], named(new Map([["bob", "Bob Chen"]]), "ada"), ...asked.has("rights") ? [guard.module] : []], {
     person: "ada", language: around.host.language.value, workspace: { kind: team ? "team" : "solo", name: "Spring guide" },
-    services: [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, text: async () => null, show: async () => {} }, open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), again: () => {}, pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }), offer(fields, writing)],
+    services: [offer(screens, { host, here: host.home, note: state(null), notes: { picked: () => null, text: async () => null, show: async () => "shown" as const }, open: async () => {}, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), again: () => {}, pressed: event => (event as Event | undefined)?.isTrusted ? orbit.press() : undefined }), offer(fields, writing)],
   });
   await orbit.caughtUp();
   const { me } = orbit;
