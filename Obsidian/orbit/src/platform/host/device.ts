@@ -1,4 +1,4 @@
-import { receiptLine } from "../../contracts/git-backup.ts";
+import { readReceipt } from "../../contracts/git-backup.ts";
 import { profilePrefix, type Keys } from "../../kernel/index.ts";
 import type { Local } from "./local.ts";
 
@@ -40,11 +40,9 @@ export function backupProof(remote: () => string | null, device: ThisDevice) {
   return {
     scope,
     async sign(line: string) {
-      const { vault, commit, at, partial } = receiptLine.check(JSON.parse(line), "receipt");
-      if (line !== JSON.stringify({ vault, commit, at, partial }) || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) {
-        throw new Error("Invalid backup receipt");
-      }
-      return device.key && vault === await scope() ? device.sign("git-backup", line) : null;
+      const receipt = readReceipt(line);
+      if (!receipt) throw new Error("Invalid backup receipt");
+      return device.key && receipt.vault === await scope() ? device.sign("git-backup", line) : null;
     },
   };
 }
