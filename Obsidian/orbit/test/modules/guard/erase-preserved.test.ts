@@ -1,7 +1,7 @@
 import { equal } from "node:assert/strict";
 import { test } from "node:test";
 import { orbitFolder } from "../../../src/shared/orbit-root.ts";
-import { decode } from "../../kernel/store/adapter.ts";
+import { decode, encode } from "../../kernel/store/adapter.ts";
 import { hash } from "../../kernel/store/disk.ts";
 import { team } from "../store/erase-team.ts";
 
@@ -17,6 +17,12 @@ test("guard requires a proven erase of that exact target and an unchanged redact
   await bob.receive([replacement]);
   equal((await bob.guard.coming(files, signal, { removed, kept: bob.pieces() })).get(path), "unexpected");
   const [act] = decode(replacement);
+  const [marker, proof] = [...kept].find(([, text]) => decode(["", text]).some(one => one.erase))!;
+  const [copyName, copy] = encode(decode([marker, proof]), "log/" + ann.store.device + "/joined");
+  const lostProof = new Map([[marker, proof]]);
+  const dropped = [{ ...files[0]!, path: marker }];
+  const unsealed = new Map([[orbitFolder + copyName, copy]]);
+  equal((await ann.guard.going(dropped, signal, { removed: lostProof, kept: unsealed })).get(marker), "unexpected");
   const lines = JSON.stringify({ ...act, n: act!.n + 1 }) + "\n";
   const raw = lines + JSON.stringify({ seal: ann.keys.id, of: 1, sum: hash(lines).slice(0, 20), sig: await ann.keys.sign("orbit/log/1\n" + lines) }) + "\n";
   kept.delete(orbitFolder + replacement[0]);

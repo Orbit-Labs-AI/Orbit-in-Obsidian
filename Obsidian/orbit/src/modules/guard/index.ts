@@ -1,6 +1,6 @@
 import {
   ambiguousPart, decideDeletions, deletionDecided, deletionLimit, filesHeld, guardModule, guardReasons, keptVersions, oldFolder, pathPrivacy, policyChanged, privateFolder,
-  rollback, setupFolder, type Guard, type GuardReason, type HeldFile, type LogPieces, type Moving,
+  rollback, setupFolder, type Guard, type GuardReason, type HeldFile, type Moving,
 } from "../../contracts/guard.ts";
 import { protectedRules } from "../../contracts/guard-team.ts";
 import { excludedFolders } from "../../contracts/document.ts";
@@ -9,6 +9,7 @@ import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
 import { createMaintainersPart } from "./maintainers.ts";
 import { createSignerPart } from "./signers.ts";
 import { privateSorting } from "./private-sort.ts";
+import { logPath, preserved } from "./preserved.ts";
 import { GUARD_PROTECTED_KEY, guardOldKindGifts, guardOldTakeHandlers } from "./old.ts";
 
 type Direction = "going" | "coming";
@@ -32,23 +33,7 @@ interface Review {
   decided: Decision | null; applied?: boolean;
 }
 
-const log = /^Orbit\/log\//i;
 const legacy = /^(?:Agent\/)?Collaboration\//i;
-
-async function preserved(context: Context, { removed, kept }: LogPieces, signal: AbortSignal) {
-  const covered = new Set<string>(), acts = new Set<string>();
-  for (const files of [kept, removed]) for (const [path, raw] of files) {
-    signal.throwIfAborted();
-    if (!path.startsWith("Orbit/log/") || files === kept && removed.has(path)) continue;
-    const content = await context.inspectLog(path.slice(6), raw);
-    if (content.warning || !content.acts.length) continue;
-    const device = path.split("/")[2]!;
-    const keys = content.acts.map(act => device + ":" + JSON.stringify(act));
-    if (files === kept) for (const key of keys) acts.add(key);
-    else if (keys.every(key => acts.has(key))) covered.add(path);
-  }
-  return covered;
-}
 
 function policy(context: Context) {
   const team = context.workspace.kind === "team", folders = new Set<string>(), excluded = new Set<string>();
@@ -129,7 +114,7 @@ class Moves {
     const pendingMoves: string[] = [], missing = new Map<string, Loss>();
     for (const file of this.#gone) {
       const { path, version } = file;
-      const name = path.replaceAll("\\", "/"), piece = log.test(name);
+      const name = path.replaceAll("\\", "/"), piece = logPath(name);
       const record = piece || legacy.test(name) && !/\.tmp$/i.test(name);
       if (record && version && (piece ? covered?.has(name) : file.byOrbit)) continue;
       const prior = reverse?.applied && reverse.decided === "restore" && reverse.files.get(path);

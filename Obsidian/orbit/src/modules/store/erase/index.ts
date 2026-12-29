@@ -32,6 +32,7 @@ import {
   type Speaker,
 } from "../../../kernel/index.ts";
 import { createEraseScheduler } from "./schedule.ts";
+import { sharedErase } from "./shared.ts";
 import { eraseStatusOperation } from "./status.ts";
 
 export type EraseLocalCopiesFn = (
@@ -45,6 +46,7 @@ export function createStoreErase(
   scrubCopies?: EraseLocalCopiesFn,
 ) {
   const kernel = context.use(kernelErase);
+  sharedErase(context, kernel);
   let copyItems: readonly Item<EraseCopyData, EraseCopyScrubber>[] = [];
   let dependentItems: readonly Item<EraseDependentData, EraseDependentResolver>[] = [];
   const handledActs = new Set<ActId>();
@@ -139,7 +141,6 @@ export function createStoreErase(
   ): Promise<Of<typeof eraseNow.output>> => {
     if (!input.targets.length) throw new Refusal("empty", eraseRefusals.empty);
     if (input.targets.length > eraseLimits.maxTargets) throw new Refusal("too-many", eraseRefusals["too-many"]);
-    if (input.scope !== "private") throw new Refusal("mixed-scope", eraseRefusals["mixed-scope"]);
     const revisions = new Map<string, Revision>();
     const eraseTargets: EraseRecordTarget[] = [];
     for (const target of input.targets) {
@@ -148,7 +149,7 @@ export function createStoreErase(
       revisions.set(id, target.revision as Revision);
       eraseTargets.push({ in: target.of, id: target.key });
     }
-    const attachments = await resolveAttachments(input.targets);
+    const attachments = input.scope === "private" ? await resolveAttachments(input.targets) : [];
     const result = await kernel.erase({
       scope: input.scope,
       targets: eraseTargets,
@@ -190,7 +191,6 @@ export function createStoreErase(
     const scopes = new Set(inspected.map(item => item.scope));
     if (scopes.size > 1) throw new Refusal("mixed-scope", eraseRefusals["mixed-scope"]);
     const scope: EraseScope = inspected[0]!.scope;
-    if (scope !== "private") throw new Refusal("not-allowed", eraseRefusals["not-allowed"]);
     const allAttachments = new Set<string>(extraAttachments);
     const items = inspected.map((item, i) => {
       for (const hash of item.attachments) allAttachments.add(hash);

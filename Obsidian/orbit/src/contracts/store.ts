@@ -281,8 +281,8 @@ export const storeModule = contract({
   points: [eraseCopies, eraseDependents],
   name: storeTitle,
   what: {
-    zh: "查看存储健康、容量、布局与记录集目录，维护存储说明笔记，并支持彻底抹除私密记录。",
-    en: "Inspect store health, capacity, layout and collection catalog, maintain the store guide note, and permanently erase private records.",
+    zh: "查看存储健康、容量、布局与记录集目录，维护存储说明笔记，并支持彻底抹除私密记录和获准抹除的共享任务与评论。",
+    en: "Inspect store health, capacity, layout and collection catalog, maintain the store guide note, and permanently erase private records and authorized shared tasks and comments.",
   },
   operations: {
     cancelErase,

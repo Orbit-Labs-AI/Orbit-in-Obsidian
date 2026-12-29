@@ -14,6 +14,9 @@ test("the author's shared erase wins on a peer and a cold rebuild; an unsigned t
   const masked = author.piece(id), marker = author.files().find(f => decode(f).some(a => a.erase))!;
   ok(decode(masked)[0]?.redacted);
   const forged = [masked, marker].map(file => encode(decode(file), "log/" + author.store.device + "/joined"));
+  const missingErase = decode(marker).map(({ erase, ...rest }) => rest);
+  await peer.receive([encode(missingErase, "log/" + author.store.device + "/joined")]);
+  equal(peer.title(id), "shared words");
   await peer.receive(forged);
   equal(peer.title(id), "shared words");
   const restored = await open("cy");
@@ -24,7 +27,7 @@ test("the author's shared erase wins on a peer and a cold rebuild; an unsigned t
   equal((await peer.store.log.find(decode(whole)[0]!.act))?.words, undefined);
   equal(peer.title(id + "-sibling"), "still here");
   const cold = await open("dee", { disk: author.disk.fork() });
-  ok(cold.store.isErased("tasks", id));
+  ok(cold.store.isErased("task.tasks", id));
   equal(cold.title(id + "-sibling"), "still here");
   await cold.receive([whole]);
   equal(cold.title(id), undefined);

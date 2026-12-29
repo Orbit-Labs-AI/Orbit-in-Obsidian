@@ -4,15 +4,20 @@ import { eraseNow, previewErase } from "../../../src/contracts/erase.ts";
 import { guardModule, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { guardGit, type GuardGit } from "../../../src/contracts/guard-team.ts";
 import { storeModule } from "../../../src/contracts/store.ts";
-import { Orbit, offer, type Host, type Module } from "../../../src/kernel/index.ts";
+import { Orbit, contract, implement, offer, type Host, type Module } from "../../../src/kernel/index.ts";
 import { orbitFolder } from "../../../src/shared/orbit-root.ts";
 import { decode, keysOf, newKeys } from "../../kernel/store/adapter.ts";
 import { Disk, hash, random, Time, type File } from "../../kernel/store/disk.ts";
-import { tasks } from "../../kit/world/contracts/tasks.ts";
-import { modules } from "../../kit/world/modules/index.ts";
+import { tasks } from "../../../src/contracts/task.ts";
+import { comments } from "../../../src/contracts/comment.ts";
+
+const records = contract({
+  id: "records", collections: [tasks, comments],
+  name: { en: "Records", zh: "记录" }, what: { en: "Shared records", zh: "共享记录" },
+});
 
 const parts: Module[] = [
-  ...modules.filter(m => m.of.collections?.includes(tasks)),
+  { of: records, load: async () => ({ default: implement(records, () => ({})) }) },
   { of: storeModule, load: () => import("../../../src/modules/store/index.ts") },
   { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
 ];
@@ -64,9 +69,10 @@ export function team(t: TestContext) {
       orbit, store, disk, keys, guard, files, receive, preview, erase,
       create: async (title: string) => {
         const id = "task:" + person, table = store.table(tasks);
+        const fields = { status: "todo", priority: "none", rank: "", archived: false };
         await store.commit({ by: { person }, op: "tasks.create", via: "window", words: title, do: [
-          table.change(id, { title, status: "open" }, true),
-          table.change(id + "-sibling", { title: "still here", status: "open" }, true),
+          table.change(id, { title, ...fields }, true),
+          table.change(id + "-sibling", { title: "still here", ...fields }, true),
         ] });
         return id;
       },

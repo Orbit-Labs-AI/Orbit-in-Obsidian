@@ -10,6 +10,7 @@ import { created } from "./store/seen.ts";
 import { memory, pendingReceipt, Store, Unopened, type Head, type LiveIndex, type Query } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, FieldOf, KeyOf, Look, Revision } from "./store/record.ts";
+import type { EraseRights } from "./store/erase-auth.ts";
 import type { ErasePlan, EraseResult, EraseStatusInfo, RedactResult, Rule as RedactRule, Target as EraseTarget } from "./store/erase.ts";
 import { freeze, same } from "./store/table.ts";
 import { held } from "./held.ts";
@@ -43,6 +44,7 @@ export interface AgentEntry {
 }
 export const agentEntry = freeze(service<AgentEntry>("agentEntry", { en: "An agent run is not available here.", zh: "此处无法启动 Agent。" }, ["agent", "tool"]));
 export interface KernelErase {
+  share(rights: EraseRights, signal: AbortSignal): () => void;
   readonly device: string;
   isErased(collection: string, id: string): boolean;
   erasedTargets(): ReadonlySet<string>;
@@ -114,6 +116,7 @@ export interface Context extends Watch {
   readonly keptSoloSettings: boolean;
   receiveLog(paths: readonly string[]): Promise<void>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
+  preservesLog(original: Act, candidate: Act): boolean;
   readonly own: Speaker & Pick<Look, "get" | "all">;
   readonly device: string;
   readonly work: Jobs;
@@ -1057,6 +1060,7 @@ export class Orbit {
         if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");
       },
       inspectLog: (name, raw) => this.store.log.decode(name, raw),
+      preservesLog: (original, candidate) => this.store.preservesLog(original, candidate),
       work: this.work.jobs(prefix, signal, named => {
         const from = source(named, "job");
         return turn => this.#speaker(this.#bind(signal, { ...from, via: from.own ? "module" : "automatic", signal: turn }, true));
@@ -1082,6 +1086,7 @@ export class Orbit {
         if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
         if (service === kernelErase) return slot(services, service, (): KernelErase => ({
           device: this.store.device,
+          share: (rights, stop) => this.store.shareErase(rights, stop),
           isErased: (col, id) => this.store.isErased(col, id),
           erasedTargets: () => this.store.erasedTargets(),
           erase: (input, fromSpeaker, stop) => {
