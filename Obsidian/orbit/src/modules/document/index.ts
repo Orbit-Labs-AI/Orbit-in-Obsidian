@@ -1,6 +1,8 @@
 import {
+  checkNote,
   documentModule,
   ensureFile,
+  fileKey,
   fileSnapshot,
   getFile,
   pagePrivacy,
@@ -8,12 +10,14 @@ import {
   registeredFiles,
   saveSnapshot,
   updateRegister,
+  vaultIgnores,
   type FileAnswer,
   type FileKey,
   type FileRegister,
   type RegisterChange,
 } from "../../contracts/document.ts";
 import { guardModule, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
+import { moves as lifecycleMoves, outcomes as lifecycleOutcomes } from "../../contracts/lifecycle.ts";
 import {
   digest,
   files,
@@ -22,10 +26,23 @@ import {
   leaving,
   Refusal,
   type Files,
+  type Look,
   type Speaker,
   type Tx,
 } from "../../kernel/index.ts";
-import { RegisterIndex, type FileRecord } from "./index-state.ts";
+import {
+  extractDeletionMeta,
+  findLifecycleDeletionMeta,
+  moreRecent,
+  RegisterIndex,
+  resolveLifecycleByKey,
+  resolveLifecycleByPath,
+  type FileRecord,
+  type LifecycleMoveRow,
+  type LifecycleOutcomeRow,
+} from "./index-state.ts";
+import { newNotes } from "./create.ts";
+import { createScopeController } from "./scope.ts";
 import { assertValidPath, findFileInfo, isFolderOnDisk, normalizePath, samePath } from "./paths.ts";
 import {
   canRestore,
@@ -66,6 +83,49 @@ export default implement(documentModule, context => {
   const guarded = context.isOn(guardModule);
   let guard: Guard | undefined;
   const privacy = (path: string) => guarded && !guard ? "unknown" : pagePrivacy(context.workspace, path, guard);
+  const noteScope = createScopeController(context, context.has(vaultIgnores) ? context.use(vaultIgnores) : undefined);
+  let lifecycleRunning = false;
+  let lifecycleMovesOpen = false;
+  let lifecycleOutcomesOpen = false;
+  let stopLifecycleMoves: (() => void) | undefined;
+  let stopLifecycleOutcomes: (() => void) | undefined;
+  const stopModulesWatch = context.modules(parts => {
+    const lifecyclePart = parts.find(part => part.of.id === "lifecycle");
+    const active = !!lifecyclePart && lifecyclePart.state !== "off";
+    lifecycleRunning = lifecyclePart?.state === "running";
+    if (active && !stopLifecycleMoves && !context.signal.aborted) {
+      context.work.once("document:lifecycle", "idle", () => {
+        if (context.signal.aborted || stopLifecycleMoves) return;
+        stopLifecycleMoves = context.live(lifecycleMoves, {}, () => { lifecycleMovesOpen = true; });
+        stopLifecycleOutcomes = context.live(lifecycleOutcomes, {}, () => { lifecycleOutcomesOpen = true; });
+      });
+    } else if (!active) {
+      stopLifecycleMoves?.();
+      stopLifecycleMoves = undefined;
+      stopLifecycleOutcomes?.();
+      stopLifecycleOutcomes = undefined;
+      lifecycleMovesOpen = false;
+      lifecycleOutcomesOpen = false;
+    }
+  });
+  context.defer(() => {
+    stopModulesWatch();
+    stopLifecycleMoves?.();
+    stopLifecycleOutcomes?.();
+  });
+
+  const readLifecycle = (eye: Look): {
+    readonly moves: readonly LifecycleMoveRow[];
+    readonly outcomeOf: (ticket: LifecycleMoveRow["ticket"]) => LifecycleOutcomeRow | undefined;
+  } | undefined => {
+    if (!lifecycleRunning && !(lifecycleMovesOpen && lifecycleOutcomesOpen)) return undefined;
+    const allMoves = [...eye.all(lifecycleMoves)];
+    if (!allMoves.length) return undefined;
+    return {
+      moves: allMoves,
+      outcomeOf: ticket => eye.get(lifecycleOutcomes, ticket),
+    };
+  };
   const requireScope = (path: string, mine?: boolean) => {
     const scope = privacy(path);
     if (scope === "unknown" || mine !== undefined && mine !== (scope === "private")) throw new Refusal("private", ensureFile.refuses!.private!);
@@ -483,12 +543,14 @@ export default implement(documentModule, context => {
     }
   };
 
+  const creation = newNotes(context, noteScope, register);
   return {
     guard: {
       may: () => ({ yes: true }),
       sees: (_by, of, _id, row) => of === registeredFiles && typeof row?.path === "string" && privacy(row.path) === "shared",
     },
     operations: {
+      ...creation.operations,
       ensureFile(tx, { path }) {
         const clean = assertValidPath(path), mine = requireScope(clean);
         if (mine && !tx.readPrivate()) throw new Refusal("private", ensureFile.refuses!.private!);
@@ -540,29 +602,132 @@ export default implement(documentModule, context => {
         return { file: createdKey, created: true };
       },
 
+      checkNote({ path }, eye) {
+        return noteScope.check(path, eye);
+      },
+
       getFile(input, eye) {
+        const lifecycle = readLifecycle(eye);
         const answerForKey = (key: FileKey): FileAnswer => {
           const row = index.rowOf(key);
           const scope = row && privacy(row.path);
           if (scope === "unknown") return { is: "unknown", key, path: null };
           const state = index.about(key, eye, vault, scope === "private" && eye.readPrivate() ? "owner" : "shared");
           if (state.is === "unknown") return { ...state, path: null };
-          if (state.is !== "here") return state;
-          const { file, ...here } = state;
-          return { ...here, bytes: file.bytes, changed: file.changed };
+          if (state.is === "here") {
+            const { file, ...here } = state;
+            return {
+              ...here,
+              bytes: file.bytes,
+              changed: file.changed,
+              archived: noteScope.isArchived(here.path, eye),
+            };
+          }
+          if (state.is === "deleted") {
+            const root = state.key;
+            const liveRow = eye.get(registeredFiles, root);
+            const deletedRow = liveRow ? undefined : eye.deleted(registeredFiles, root);
+            const goneStamp = eye.wrote(registeredFiles, root, "gone") ?? liveRow?.$.last ?? deletedRow?.$.last;
+            const meta = lifecycle
+              ? findLifecycleDeletionMeta(lifecycle.moves, lifecycle.outcomeOf, state.keys, state.path, goneStamp)
+              : extractDeletionMeta(goneStamp);
+            return {
+              ...state,
+              ...(meta.at !== undefined ? { at: meta.at } : {}),
+              ...(meta.by !== undefined ? { by: meta.by } : {}),
+            };
+          }
+          return state;
+        };
+
+        const answerFromLifecycle = (
+          resolved: ReturnType<typeof resolveLifecycleByPath>,
+          fallbackKey: FileKey | null,
+          fallbackPath: string | null,
+        ): FileAnswer | undefined => {
+          if (!resolved) return undefined;
+          if (resolved.is === "moved") {
+            if (privacy(resolved.to) === "unknown") return undefined;
+            const destMine = privacy(resolved.to) === "private";
+            if (destMine && !eye.readPrivate()) return undefined;
+            const destKey = originalAt(resolved.to)
+              ?? index.keyOf(resolved.to, destMine)
+              ?? index.deletedKeyOf(resolved.to, destMine);
+            if (destKey) {
+              const destAnswer = answerForKey(destKey);
+              if (destAnswer.is !== "unknown") return destAnswer;
+            }
+            if (resolved.file) {
+              const byFile = answerForKey(resolved.file);
+              if (byFile.is !== "unknown") return byFile;
+            }
+            const info = findFileInfo(vault, resolved.to);
+            if (info) {
+              return {
+                is: "here",
+                key: resolved.file ?? fallbackKey,
+                path: resolved.to,
+                keys: resolved.file ? [resolved.file] : [],
+                bytes: info.bytes,
+                changed: info.changed,
+                archived: noteScope.isArchived(resolved.to, eye),
+              };
+            }
+            return {
+              is: "on-its-way",
+              key: resolved.file ?? fallbackKey,
+              path: resolved.to,
+              keys: resolved.file ? [resolved.file] : [],
+            };
+          }
+          if (fallbackPath && findFileInfo(vault, fallbackPath) && !resolved.file) return undefined;
+          if (resolved.file) {
+            const byFile = answerForKey(resolved.file);
+            if (byFile.is === "deleted") {
+              return {
+                ...byFile,
+                ...(byFile.at === undefined && resolved.at !== undefined ? { at: resolved.at } : {}),
+                ...(byFile.by === undefined && resolved.by !== undefined ? { by: resolved.by } : {}),
+              };
+            }
+            if (byFile.is !== "unknown") return byFile;
+          }
+          return {
+            is: "deleted",
+            key: resolved.file ?? fallbackKey,
+            path: resolved.path,
+            keys: resolved.file ? [resolved.file] : [],
+            ...(resolved.at !== undefined ? { at: resolved.at } : {}),
+            ...(resolved.by !== undefined ? { by: resolved.by } : {}),
+          };
         };
 
         if ("file" in input) {
-          return answerForKey(input.file);
+          const answer = answerForKey(input.file);
+          if (answer.is !== "unknown" || !lifecycle) return answer;
+          return answerFromLifecycle(resolveLifecycleByKey(lifecycle.moves, lifecycle.outcomeOf, [input.file]), input.file, null) ?? answer;
         }
+
         const clean = assertValidPath(input.path);
         if (privacy(clean) === "unknown") return { is: "unknown", key: null, path: clean };
         for (const _ of eye.all(registeredFiles)) break;
         const mine = privacy(clean) === "private";
-        const found = originalAt(clean) ?? index.keyOf(clean, mine) ?? (mine && eye.readPrivate() ? index.keyOf(clean, false) : undefined);
-        if (!found) return { is: "unknown", key: null, path: clean };
-        const answer = answerForKey(found);
-        return answer.is === "unknown" ? { is: "unknown", key: null, path: clean } : answer;
+        if (mine && !eye.readPrivate()) return { is: "unknown", key: null, path: clean };
+        const found = originalAt(clean) ?? index.keyOf(clean, mine) ?? (mine ? index.keyOf(clean, false) : undefined);
+        if (found) {
+          const answer = answerForKey(found);
+          if (answer.is !== "unknown") return answer;
+        }
+        const deletedFound = index.deletedKeyOf(clean, mine);
+        if (deletedFound) {
+          const answer = answerForKey(deletedFound);
+          if (answer.is !== "unknown") return answer;
+        }
+        if (lifecycle) {
+          const fromLifecycle = answerFromLifecycle(resolveLifecycleByPath(lifecycle.moves, lifecycle.outcomeOf, clean), null, clean);
+          if (fromLifecycle) return fromLifecycle;
+        }
+        return { is: "unknown", key: null, path: clean };
       },
 
       updateRegister(tx, input) {
@@ -687,7 +852,20 @@ export default implement(documentModule, context => {
       },
     },
     gives: {
+      "document.new": async (screen, stay) => (await import("./dialog.ts")).drawNewNote(context)(screen, stay),
+      "document.notes": creation.receive,
+      "document.privacy": {
+        classify(target, path) {
+          const key = fileKey.check(target);
+          if (!path || !key.ok) return "unknown";
+          const current = register.about(key.value, context);
+          if (current.is !== "here") return "unknown";
+          const live = register.privacy(current.path, context);
+          return live === "shared" && !samePath(path, current.path) ? "unknown" : live;
+        },
+      },
       "document.register": register,
+      "document.scope": noteScope.service,
     },
   };
 });
