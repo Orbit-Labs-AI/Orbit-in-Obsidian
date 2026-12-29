@@ -331,6 +331,7 @@ test("in a solo vault a second person identity cannot submit, approve or send ba
   await assert.rejects(world.finish(bobRun.call(submitReview, { path, note: "bob note" }, { press: a.orbit.press() })), { code: "not-yours" });
   await assert.rejects(world.finish(bobRun.call(approveReview, { path, version: submitted.version }, { press: a.orbit.press() })), { code: "not-yours" });
   await assert.rejects(world.finish(bobRun.call(sendBackReview, { path, version: submitted.version, reason: "bob says no" }, { press: a.orbit.press() })), { code: "not-yours" });
+  assert.deepEqual((await world.finish(bobRun.call(checkReview, { path }))).out.can, []);
   const now = await a.check();
   assert.equal(now.note, "original ask");
   assert.equal(now.state, "waiting");
