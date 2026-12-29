@@ -1,5 +1,5 @@
 import { noteRegions } from "./docmodel.ts";
-import { noteOperations } from "./task-notes.ts";
+import { at as boxAt, noteOperations } from "./task-notes.ts";
 import { createProject, noPerson, projects } from "./project.ts";
 import {
   collection, command, contract, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, shape, text, whole, writes,
@@ -224,6 +224,15 @@ export const createTask = operation({
   says: ({ title: name, ...more }, language, nameOf) => says({ zh: "新建任务", en: "Make a task" })({ tasks: [name], ...more }, language, nameOf),
   replaces: ["team/orbit-identity/operation/task.create", "personal/orbit-personal/operation/task.create"],
   example: { input: { title: "Book the room", due: "2026-12-31" } },
+});
+
+export const promoteCheckbox = operation({
+  id: "task.promote-checkbox", feature: "task.checkbox", does: "reach", agent: "may", resumes: true,
+  name: { zh: "把复选框变成任务", en: "Turn a checkbox into a task" },
+  what: { zh: "为普通复选框安排日期、优先级、负责人或子任务，把任务编号写回原来的那一行。", en: "Give a plain checkbox a date, priority, assignee or subtask. Mark its original line with the task ID." },
+  input: shape({ file, at: boxAt, due, priority: maybe(priority), assignees: maybe(assignees), subtasks: maybe(list(newTask, limits.members)) }),
+  output: shape({ task, line: one(["written", "changed"]) }),
+  says: ({ file }, language, name) => (language === "zh" ? "在笔记中创建任务：" : "Make a task in ") + name(file),
 });
 
 export const splitTask = operation({
@@ -624,7 +633,7 @@ export const taskModule = contract({
   needs: [detailModule], collections: [tasks], reads: [projects],
   operations: {
     archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription, listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, splitTask, submitTask,
-    updateTask, ...noteOperations,
+    updateTask, promoteCheckbox, ...noteOperations,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],
   points: [

@@ -46,7 +46,7 @@ function fields(text: string, shown: string, start: number, parent: TaskKey | nu
   const body = start - from + lead[0].length, tick = start - from + lead[0].indexOf("[") + 1;
   const read = tokens(raw.slice(body), shown.slice(from + body, from + raw.length));
   const task = read.id?.startsWith("orbit-") ? read.id.slice(6) : NOTE_ID.exec(raw)?.[1];
-  return { ...read, raw, from, tick, body, ticked: lead[1] !== " ", at: digest(raw), parent, task: task ? `task:${task}` as TaskKey : null };
+  return { ...read, raw, from, start: start - from, tick, body, ticked: lead[1] !== " ", at: digest(raw), parent, task: task ? `task:${task}` as TaskKey : null };
 }
 
 export function boxes(text: string) {

@@ -1,3 +1,4 @@
+import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { beside, tasks, TieSources, type Beside, type Task, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Item, type Look } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
@@ -8,6 +9,7 @@ export const changed = () => new Refusal("changed", { zh: "任务已改变，请
 
 export class Work {
   readonly context: Context;
+  register?: FileRegister | undefined;
   readonly sources: TieSources;
   #beside: readonly Item<Record<never, never>, Beside>[] = [];
 
@@ -15,6 +17,7 @@ export class Work {
 
   constructor(context: Context) {
     this.context = context;
+    context.items(fileRegister, items => { this.register = items[0]?.code; });
     this.sources = new TieSources(context);
     context.items(beside, items => {
       if (items.length === this.#beside.length && items.every((item, n) => item.code === this.#beside[n]?.code && item.id === this.#beside[n]?.id)) return;

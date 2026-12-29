@@ -3,11 +3,12 @@ import { projects } from "../../contracts/project.ts";
 import { tasks, type taskModule, type TaskKey } from "../../contracts/task.ts";
 import { writePage, type noteOperations } from "../../contracts/task-notes.ts";
 import { Refusal, type Item, type Eye, type Implementation, type Speaker, type Stop } from "../../kernel/index.ts";
+import { lines } from "./lines.ts";
 import { boxes, change, hasSigns, plain } from "./checkbox.ts";
 import { firstPage, pageChange, path, readable } from "./readable.ts";
 import type { Work } from "./work.ts";
 
-type Actions = Pick<Implementation<typeof taskModule>["operations"], keyof typeof noteOperations>;
+type Actions = Pick<Implementation<typeof taskModule>["operations"], keyof typeof noteOperations | "promoteCheckbox">;
 type Turn = Speaker & Eye & { readonly key: string };
 const unavailable = { en: "Notes are not available yet.", zh: "暂时无法读写笔记。" };
 
@@ -81,6 +82,7 @@ export function notes(work: Work): Actions {
     }
   }
   return {
+    ...lines(work, open),
     checkboxes: { async run({ file, marked, after = 0 }, turn) {
       const page = await (await open()).read({ file }, turn);
       const list = boxes(page.text).filter(box => !box.task && (!marked || hasSigns(box)));

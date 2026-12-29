@@ -1,4 +1,4 @@
-import { day, flag, key, list, maybe, one, operation, orNull, shape, text, whole } from "../kernel/index.ts";
+import { day, flag, key, list, maybe, one, operation, orNull, shape, text, whole, type Revision } from "../kernel/index.ts";
 
 export const writePage = operation({
   id: "task.write-page", feature: "task.readable-copy", does: "reach", agent: "may", resumes: true,
@@ -16,8 +16,8 @@ export const replacePage = operation({
   says: (_, language) => language === "zh" ? "舍弃 Orbit/Tasks.md 标记内的手写内容" : "Discard manual edits between the marks in Orbit/Tasks.md",
 });
 
-const file = key("file", { zh: "笔记编号", en: "The lasting key of the note" });
-const at = text(40, { zh: "读取时这一行的指纹", en: "Fingerprint of the line as read" });
+export const file = key("file", { zh: "笔记编号", en: "The lasting key of the note" });
+export const at = text(40, { zh: "读取时这一行的指纹", en: "Fingerprint of the line as read" });
 const box = shape({
   at, title: text(2_000), ticked: flag(), repeats: flag(), priority: one(["none", "low", "medium", "high", "urgent"]),
   due: orNull(day()), names: list(text(80), 100), parent: orNull(key("task")),
@@ -37,4 +37,36 @@ export const updateCheckbox = operation({
   input: shape({ file, at, ticked: maybe(flag()), words: maybe(text(2_000)) }),
   says: ({ file, words }, language, name) => (language === "zh" ? "更改复选框：" : "Change a checkbox in ") + name(file) + (words ? ": " + words : ""),
 });
-export const noteOperations = { writePage, replacePage, checkboxes, updateCheckbox };
+const task = key("task");
+export const writeLine = operation({
+  id: "task.write-line", feature: "task.minimal-rewrite", does: "reach", agent: "may", resumes: true,
+  name: { zh: "把任务写回原文", en: "Update the task line" },
+  what: { zh: "只写回可唯一识别且未被改写的任务行。", en: "Only write a unique task line whose previous text still matches." },
+  input: shape({ task }),
+  output: shape({ line: one(["written", "missing-id", "duplicate-id", "changed"]) }),
+  says: ({ task }, language, name) => (language === "zh" ? "更新原文：" : "Update the line for ") + name(task),
+});
+export const readSource = operation({
+  id: "task.open-source", feature: "task.open-source", does: "reach", agent: "may",
+  name: { zh: "查看任务原文", en: "Show the source of a task" },
+  what: { zh: "按笔记编号查找原文，找不到时保留原来的文字。", en: "Find the current note by its key or show the original words when it is gone." },
+  input: shape({ task }),
+  output: shape({ at: orNull(at), path: orNull(text(1_100)), line: orNull(whole(0, 10_000_000)), words: text(2_000),
+    state: one(["here", "changed", "missing-id", "duplicate-id", "gone"]) }),
+  says: ({ task }, language, name) => (language === "zh" ? "查看原文：" : "Read the source of ") + name(task),
+});
+export const reconcileNote = operation({
+  id: "task.check-line", feature: "task.hand-edit", does: "reach", agent: "may",
+  name: { zh: "核对手动勾选的任务", en: "Check a tick made in a note" },
+  what: { zh: "只把原文中新勾选的任务提交验收，不自动验收、取消勾选或改写任务。", en: "A new tick submits the task. Never accept, reopen or retitle it automatically." },
+  input: shape({ file }),
+  says: ({ file }, language, name) => (language === "zh" ? "核对勾选：" : "Check ticks in ") + name(file),
+});
+export const takeLine = operation({
+  id: "task.take-line", feature: "task.hand-edit", does: "reach", agent: "never",
+  name: { zh: "采用原文的改动", en: "Use the changes from the note" },
+  what: { zh: "核对原文后，将新标题或取消勾选的状态用于任务。", en: "Confirm the new title or an untick after checking the changed line." },
+  input: shape({ task, at, revision: text<Revision>(1_600) }),
+  says: ({ task }, language, name) => (language === "zh" ? "采用原文的改动：" : "Use the reviewed changes for ") + name(task),
+});
+export const noteOperations = { takeLine, writePage, replacePage, checkboxes, updateCheckbox, writeLine, readSource, reconcileNote };
