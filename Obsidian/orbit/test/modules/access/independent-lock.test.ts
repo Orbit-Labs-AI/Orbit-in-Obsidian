@@ -14,7 +14,7 @@ import { World } from "../../kit/world/world.ts";
 import { named } from "../identity/named.ts";
 import { home, type Home } from "./home.ts";
 
-const doc = "Work/Plan.md", leaf = "Work/Restricted/a.png", free = "Free.md";
+const doc = "Work/Plan.md", leaf = "Work/Attachments/Restricted/a.png", free = "Work/Free.md";
 const files = { [doc]: "Draft", [leaf]: "bytes", [free]: "Start" };
 const acts = ["archive", "delete", "restore"] as const;
 function witness(): Module {
@@ -62,6 +62,7 @@ test("a file lock survives role and caller changes until explicitly cleared", {t
     assert.equal(rule(h)(action, doc, h.agent.by), "locked");
     assert.equal(rule(h)(action, free), "yes");
   }
+  assert.equal(rule(ben)("delete", "Root.md"), "protected");
   await assert.rejects(ben.press(protectPlace, { path: doc, locked: false }));
   await ana.protect(doc, { locked: false });
   await sync();
@@ -69,7 +70,7 @@ test("a file lock survives role and caller changes until explicitly cleared", {t
 });
 test("a restricted attachment inside an otherwise open folder keeps its own rule in both directions", {tags:["access.lifecycle-right"]}, async t => {
   const { ana, ben, sync } = await pair(t);
-  await ana.press(updateRule, { path: "Work/Restricted", edits: "chosen", editors: {add:["sam"]}, owners: {add:["jo"]} });
+  await ana.press(updateRule, { path: "Work/Attachments/Restricted", edits: "chosen", editors: {add:["sam"]}, owners: {add:["jo"]} });
   await sync();
   const check = rule(ben);
   for (const act of acts) {
@@ -80,8 +81,10 @@ test("a restricted attachment inside an otherwise open folder keeps its own rule
     assert.equal(rule(ana)(act, leaf), "yes");
     assert.equal(check(act, doc), "yes");
   }
-  assert.equal(check("archive", "Work"), "in-charge");
-  assert.equal(check("delete", "Work"), "in-charge");
+  for (const action of ["archive", "delete"] as const) {
+    assert.equal(check(action, "Work/Attachments"), "in-charge");
+    assert.equal(check(action, "Work"), "protected");
+  }
 });
 test("an agent asks the named owner once and cannot grant edit rights through a request", {tags:["access.ask"]}, async t => {
   const { ana, ben, sync } = await pair(t);

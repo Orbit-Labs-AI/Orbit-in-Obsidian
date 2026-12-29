@@ -53,6 +53,10 @@ const openNote = async (path: string) => {
 };
 const openBoard = async () => { await command("orbit:board.open"); await hand.until("the board", () => document.querySelector(".orbit-page")); };
 const rows = (count: number) => hand.until(count + " tasks in the list", count => document.querySelectorAll("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row]").length === count, count);
+const dueLabel = (day: string) => {
+  const text = formatDay(day, "en");
+  return "Due " + (/^(?:Today|Tomorrow|Yesterday)\b/.test(text) ? text[0]!.toLowerCase() + text.slice(1) : text);
+};
 const shownDue = (expected: string) => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-editable-word")].some(one => {
   if (!one.getClientRects().length || one.hasAttribute("data-missing") || getComputedStyle(one).visibility === "hidden") return false;
   const [labelId, valueId] = (one.getAttribute("aria-labelledby") ?? "").split(/\s+/), value = valueId ? document.getElementById(valueId) : one, rect = value?.getClientRects()[0];
@@ -226,19 +230,19 @@ try {
     await hand.key(...ESCAPE);
     await until("the description", async () => (await holds()).tasks[0]!["description"] === TEXT);
     assert.equal(await field("due"), defaultDue);
-    const shown = formatDay(defaultDue, "en");
+    const shown = dueLabel(defaultDue);
     await hand.until("the new task is due in seven days", shownDue, shown);
     await press(shown);
     await hand.reach("the 15th", () => [...document.querySelectorAll("[role=grid] [data-day$='-15']")].at(-1));
     due = await until("the due day", async () => { const day = await field("due"); return typeof day === "string" && /-15$/.test(day) ? day : ""; });
-    await hand.until("the due day on screen", shownDue, formatDay(due, "en"));
+    await hand.until("the due day on screen", shownDue, dueLabel(due));
     await press("Start");
     await until("in progress", async () => await field("status") === "in-progress");
     await press("Undo", "body");
     await until("todo again", async () => await field("status") === "todo");
     await press("Start");
     await until("in progress once more", async () => await field("status") === "in-progress");
-    await hand.until("the due day stays on screen", shownDue, formatDay(due, "en"));
+    await hand.until("the due day stays on screen", shownDue, dueLabel(due));
     await look("3-task", ".orbit-dialog");
     await leave();
     await call("task.create", { title: CHILD, parent: task });
@@ -343,7 +347,7 @@ try {
     await look("8-board-again", ".orbit-page");
     await hand.reach("the name in the row", () => [...document.querySelectorAll<HTMLElement>("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row] .orbit-list-name")].find(one => one.innerText.includes("整理秋季观鸟记录")));
     await hand.until("its description", shows, ".orbit-dialog", "forty");
-    await hand.until("the due day after restart", shownDue, formatDay(due, "en"));
+    await hand.until("the due day after restart", shownDue, dueLabel(due));
     await look("9-task-again", ".orbit-dialog");
     await leave();
     await press("Columns", ".orbit-page");

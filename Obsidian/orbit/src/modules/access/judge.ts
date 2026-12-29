@@ -1,5 +1,5 @@
 import { refusals, type About, type Actor, type Edits, type Place, type PlaceCode, type PlaceMay, type Touch, type Why } from "../../contracts/access.ts";
-import { cleaned, folderKey } from "../../shared/home.ts";
+import { cleaned, destinationIn, folderKey } from "../../shared/home.ts";
 
 /** Who wrote a word of a rule, if this device can tell. `maintained`: he looked after the workspace when he wrote it. */
 export interface Writer { readonly person: string; readonly maintained: boolean }
@@ -37,7 +37,6 @@ type Counts = (by: Writer | null) => boolean;
 
 const yes: PlaceMay = { yes: true };
 const leaves = /(?:^|\/)\.\.?(?:\/|$)|^[a-z]:\/|\0/i, hasEmpty = /^\/|\/\/|\/$/;
-const nameIn = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const byMaintainer: Counts = by => by?.maintained === true;
 const named = (names: readonly Name[], person: string, counts: Counts) => names.some(one => one.person === person && counts(one.by));
 /** What somebody without the right wrote only closes. An older version's "everyone" closed nothing, so it says nothing. */
@@ -71,7 +70,7 @@ export class Judge {
   }
   get isEmpty(): boolean { return !this.#folders.size && !this.#files.size; }
 
-  may(touch: Touch, by: Asker): PlaceMay {
+  may(touch: Touch, by: Asker, prior?: People): PlaceMay {
     const isFree = by.solo || by.maintains;
     if (touch.does === "look-after") return isFree ? yes : this.#no("maintainers", null, this.#facts.maintainers());
     const spots = this.#spots(touch);
@@ -87,7 +86,7 @@ export class Judge {
     if (isFree) return yes;
     if (touch.does === "hand-over") return this.#handOver(touch.path, by.person);
     for (const spot of spots) for (const at of [spot, ...spot.within.filter(rule => rule.edits).map(rule => this.#spot(rule.key, rule.path))]) {
-      const why = this.#closed(at, by.person);
+      const why = this.#closed(at, by.person, prior);
       if (why) return this.#facts.enforced ? { yes: false, ...why } : { yes: true, reminds: why };
     }
     return yes;
@@ -144,7 +143,7 @@ export class Judge {
     if (!keys) return null;
     const here = does === "copy" ? [] : keys.map(key => this.#spot(key, path, { deep: does !== "create", whole: does === "move", isNew: does === "create" }));
     if (does !== "move" && does !== "copy") return here;
-    const to = [cleaned(touch.into), nameIn(cleaned(path))].filter(Boolean).join("/"), into = keysOf(touch.into) && keysOf(to);
+    const to = destinationIn(path, touch.into), into = keysOf(touch.into) && keysOf(to);
     if (!into) return null;
     return [...here, ...into.map(key => {
       const spot = this.#spot(key, to, { isNew: true });
@@ -172,12 +171,12 @@ export class Judge {
     return says === "chosen" ? false : says === "everyone" ? true : null;
   }
   /** Something new gets nothing from a note that is open at the same place. */
-  #closed({ way, files, path, isNew }: Spot, person: string): Why | null {
+  #closed({ way, files, path, isNew }: Spot, person: string, prior?: People): Why | null {
     if (isInCharge(way, person)) return null;
     const shut = way.findLast(here => here.some(rule => rule.says))?.find(rule => !letsIn(rule, person));
     if (!shut && !files.length) return null;
     if (shut && isNew) return this.#why(shut, way, []);
-    const { owner } = this.#facts.people(path), own = files.map(rule => this.#file(rule, way, person, owner)), no = files[own.indexOf(false)];
+    const { owner } = prior ?? this.#facts.people(path), own = files.map(rule => this.#file(rule, way, person, owner)), no = files[own.indexOf(false)];
     if (no) return this.#why(no, way, [...owner ? [owner] : [], ...no.owners.filter(one => this.#counts(way, owner)(one.by)).map(one => one.person)]);
     return !shut || (files.length ? own.every(Boolean) : person === owner) ? null : this.#why(shut, way, []);
   }

@@ -218,7 +218,14 @@ export default implement(docmodelModule, context => {
         async run(input, turn) {
           const { file, since, edits, key, dryRun } = input
           const note = await writable(file, turn, turn), { path, check, mayWrite } = note, asked = editsIn(note, edits)
-          const result = await notes!.patch({ path, check: mayWrite, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn, key), dryRun, life: turn.signal, ask: () => mustBeAllowed(turn.may(patchNote, input), turn) })
+          const puts = edits.every(edit => edit.do === "insert") ? edits.map(edit => edit.text ?? "") : []
+          const [access] = puts.length ? await rights() : []
+          const ask = (before?: string, after?: string) => {
+            mustBeAllowed(turn.may(patchNote, input), turn)
+            if (access && before !== undefined && after !== undefined && before !== after)
+              mustBeAllowed(access.code.may({ does: "edit", path, puts, change: { before, after } }, turn.by), turn)
+          }
+          const result = await notes!.patch({ path, check: mayWrite, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn, key), dryRun, life: turn.signal, ask })
           check()
           return answered(path, result)
         },

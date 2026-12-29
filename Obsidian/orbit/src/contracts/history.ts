@@ -7,6 +7,7 @@ import { versionHistory } from "./anchor.ts";
 import { docmodelModule, managedNotes } from "./docmodel.ts";
 import { registeredFiles } from "./document.ts";
 
+
 export const sources = {
   git: { zh: "Git", en: "Git" },
   "obsidian-sync": { zh: "Obsidian Sync", en: "Obsidian Sync" },

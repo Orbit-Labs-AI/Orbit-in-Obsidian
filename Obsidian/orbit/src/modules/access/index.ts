@@ -1,11 +1,14 @@
-import { accessModule, localRights, recordRules, sightRules, type Actor, type RecordRule } from "../../contracts/access.ts";
+import { accessModule, crossings, localRights, noteCrossings, oldPlaceWriter, places, recordRules, sightRules, type Actor, type HeldBack, type RecordRule } from "../../contracts/access.ts";
 import { oldMessageWriter } from "../../contracts/message.ts";
 import { files, implement, personSettings, resolveConflict, settings, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState, type Words } from "../../kernel/index.ts";
 import { askToEditHere } from "./ask.ts";
+import { accessBlock } from "./block.ts";
 import { changesOf } from "./change.ts";
 import { confirmHere } from "./confirm.ts";
 import { watchLocks } from "./lock.ts";
 import { effects } from "./effects.ts";
+import { outgoing, remember } from "./going.ts";
+import { oldPlaces } from "./old.ts";
 import { placesOf } from "./places.ts";
 import { readsOf } from "./read.ts";
 import { sightOf } from "./sight.ts";
@@ -61,7 +64,9 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
         if (at < 0) {
           if (!actor.maintains) return { yes: false, code: "not-allowed", says: { en: "Only a maintainer can change team settings.", zh: "只有维护者可以修改团队设置。" } };
         } else {
-          const own = personSettings(change.id.slice(0, at), false, actor.person);
+          const module = change.id.slice(0, at), own = personSettings(module, false, actor.person);
+          if (!restores && !change.made && context.keptSoloSettings && by.person === context.me && change.id === module + "@me"
+            && Object.entries(change.set).every(([key, value]) => key.startsWith("values/") && value === null)) continue;
           if (!own || change.id !== own && change.id !== own + "/private") return {
             yes: false, code: "not-allowed", says: { en: "Only the person concerned can change personal settings.", zh: "只有本人可以修改个人设置。" },
           };
@@ -72,6 +77,7 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
       if (entry === null) return ambiguous;
       if (!entry || entry.rule.of.place === "device") continue;
       const { owner, rule } = entry;
+      if (change.old && rule.of === places && actor.maintains && !by.agent && !restores) continue;
       if (owner.state === "starting" || owner.state === "failed" || !context.isOn(owner.of)) return waiting;
       if (change.old && rule.of === oldMessageWriter.of && actor.maintains && !by.agent && operation === (actor.solo ? oldMessageWriter.solo : oldMessageWriter.team)) continue;
       ask ??= effects(context, changes, actor, visible);
@@ -98,6 +104,8 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
     may(asked, visible) {
       const { by, changes, past, operation } = asked;
       if (past) return yes;
+      if (operation === noteCrossings && (asked.via !== "module" || by.agent))
+        return { yes: false, code: "not-allowed", says: { zh: "仅由同步过程记录。", en: "Only sync records these changes." } };
       if (changes && checked?.changes === changes && checked.by === by) return checked.answer;
       try {
         const first = touched(asked);
@@ -117,10 +125,14 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
 
 export default implement(accessModule, context => {
   const vault = context.has(files) ? context.use(files) : undefined, here = placesOf(context, vault), { may, refuses, operations } = changesOf(context, here, vault);
+  const held = new Map<string, HeldBack>();
   watchLocks(context, here);
   return {
     guard: guard(context, asked => refuses(asked) ?? here.asked(asked)),
     gives: {
+      "access.block": accessBlock,
+      "access.going": outgoing(context, here, held),
+      "access.old": oldPlaces,
       "access.places": may,
       "access.reads": here.reads,
       "access.path-rule": (by, action, path) => here.reads.may({ does: action === "restore" ? "create" : "delete", path }, by),
@@ -129,7 +141,16 @@ export default implement(accessModule, context => {
     },
     operations: {
       ...operations, ...readsOf(context, here, vault),
-      askToEdit: askToEditHere(context, here, vault),
+      importTeamPlaces: oldPlaceWriter.take, importSoloPlaces: oldPlaceWriter.take,
+      noteCrossings: remember,
+      listCrossings(_, eye) {
+        return { rows: [...eye.all(crossings)].flatMap(({ crossing, path, person, at, rule, commit, $ }) =>
+          at && here.scope(path, false) === "shared" ? [{ crossing, path, person, at, rule, commit, revision: $.revision }] : []).sort((a, b) => b.at.localeCompare(a.at)) };
+      },
+      clearCrossings(tx, { seen }) {
+        for (const key of new Set(seen)) if (tx.get(crossings, key)) tx.delete(crossings, key);
+      },
+      askToEdit: askToEditHere(context, here, vault, held),
       confirmPeople: confirmHere(here),
       openAccess: openHere(context, here),
     },

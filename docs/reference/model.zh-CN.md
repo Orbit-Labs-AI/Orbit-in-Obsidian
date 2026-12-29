@@ -55,8 +55,8 @@
 
 | 属性 | 值 |
 | --- | --- |
-| 类型 | 静默本机写入 |
-| 权限 | 本人或 Agent；依赖服务 `net` |
+| 类型 | 外部操作 |
+| 权限 | 仅限本人；依赖服务 `net` |
 | 所属功能 | `model.own-server` |
 
 #### 输入
@@ -344,6 +344,102 @@
   "input": {}
 }
 ```
+
+### 查看本地搜索模型 (`model.local-info`)
+
+只查看本机的运行程序、模型大小和可用空间，不联网。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或智能体；依赖服务 `localEmbeddings` |
+| 所属功能 | `model.search-models` |
+
+#### 输入
+
+无输入参数。
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `supported` | `boolean` | 是 | — |
+| `storageBlocked` | `boolean` | 否 | 本机无法在库外安全存放模型文件 |
+| `free` | `integer (>= 0)` | 是 | — |
+| `bytes` | `integer (>= 0)` | 是 | — |
+| `sha` | `string (<= 64)` | 是 | — |
+
+#### 示例
+
+```json
+{
+  "input": {}
+}
+```
+
+### 管理本地搜索模型 (`model.manage-local`)
+
+查看 EmbeddingGemma 2 的许可和大小，确认后下载并启用，或移除本机的模型文件。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 外部操作 |
+| 权限 | 仅限本人；依赖服务 `localEmbeddings` |
+| 所属功能 | `model.search-models` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `action` | `enum: review \| install \| remove` | 是 | — |
+| `ticket` | `string (<= 80)` | 否 | 下载确认编号，或要移除的文件的 SHA-256 |
+
+#### 返回
+
+`object | null`
+
+#### 示例
+
+```json
+{
+  "input": {
+    "action": "review"
+  }
+}
+```
+
+### 保存模型服务检查结果 (`model.record-server-check`)
+
+仅由 Orbit 在这台设备上保存刚刚查询到的模型列表或检查结果。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 静默本机写入 |
+| 权限 | 仅限本人 |
+| 所属功能 | `model.own-server` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | 是 | 哪个模型服务 |
+| `revision` | `integer (>= 1)` | 是 | — |
+| `models` | `array<object> (<= 200)` | 否 | — |
+| `trouble` | `enum: unreachable \| refused \| no-list` | 否 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `models` | `integer (0..200)` | 是 | — |
+| `trouble` | `enum: unreachable \| refused \| no-list \| null` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `gone` | 这台设备上没有这个模型服务了。 |
+| `not-allowed` | 只有 Orbit 能保存检查结果。 |
 
 ### 为一次请求预留额度 (`model.reserve-request`)
 

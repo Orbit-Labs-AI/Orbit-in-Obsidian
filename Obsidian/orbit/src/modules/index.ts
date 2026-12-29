@@ -2,7 +2,7 @@ import { accessModule, recordRule } from "../contracts/access.ts";
 import { activityModule } from "../contracts/activity.ts";
 import { agentModule } from "../contracts/agent.ts";
 import { anchorModule } from "../contracts/anchor.ts";
-import { alphainoModule } from "../contracts/alphaino.ts";
+import { alphainoModule, chats, turns } from "../contracts/alphaino.ts";
 import { authModule } from "../contracts/auth.ts";
 import { boardModule } from "../contracts/board.ts";
 import { calendarModule } from "../contracts/calendar.ts";
@@ -50,6 +50,7 @@ import { templateModule } from "../contracts/template.ts";
 import { transferModule } from "../contracts/transfer.ts";
 import { uiModule } from "../contracts/ui.ts";
 import type { Contract, Given, Module } from "../kernel/index.ts";
+import { mayChangeChat, mayChangeTurn } from "./alphaino/chats.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
 import { mayChangeDecision } from "./decision/write.ts";
 import { mayChangeLink } from "./mention/convert/rights.ts";
@@ -78,7 +79,7 @@ export const modules: readonly Module[] = [
   { of: activityModule, load: () => import("./activity/index.ts") },
   { of: agentModule, load: () => import("./agent/index.ts") },
   { of: anchorModule, load: () => import("./anchor/index.ts") },
-  { of: alphainoModule, load: () => import("./alphaino/index.ts") },
+  { of: guarded(alphainoModule, recordRule(chats, mayChangeChat), recordRule(turns, mayChangeTurn, [chats])), load: () => import("./alphaino/index.ts") },
   { of: authModule, load: () => import("./auth/index.ts") },
   { of: boardModule, load: () => import("./board/index.ts") },
   { of: calendarModule, load: () => import("./calendar/index.ts") },

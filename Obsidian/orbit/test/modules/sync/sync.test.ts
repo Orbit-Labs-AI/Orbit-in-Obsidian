@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
 import {
   chooseDevice, syncBoundary, type SyncBoundary, syncDevice, syncHold, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
-  followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
+  followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, takeHeld, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../../src/contracts/sync.ts";
 import { offer, Refusal, updateSettings, type Operation } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -143,6 +143,19 @@ test("a branch needs a decision once and both actions name only the head shown",
   strictEqual(kept.ownCommits?.kept, true);
   deepStrictEqual(await call(followAgain, { head }), { accepted: true });
   strictEqual((await call(syncStatus, {})).ownCommits, null);
+});
+
+test("a held edit can only be replaced with the other version and a changed version stops the batch", { tags: ["access.held-actions", "access.conflict-right"] }, async t => {
+  const { road, call } = await open(t);
+  road.files.set("a.md", "rights").set("b.md", "rights").set("c.md", "rights");
+  road.versions.set("a.md", "first").set("b.md", "first").set("c.md", "first");
+  const { files } = await call(syncHeld, {});
+  deepStrictEqual(files[0]!.actions, ["take"]);
+  deepStrictEqual(await call(syncChoose, { path: "a.md", version: "first", action: "send" }), { accepted: false });
+  road.versions.set("b.md", "later");
+  const taken = await call(takeHeld, { files: files.map(({ path, version }) => ({ path, version })) });
+  deepStrictEqual(taken, { done: 1, stopped: "b.md" });
+  deepStrictEqual(road.chosen, ["take a.md"]);
 });
 
 test("what somebody keeps on this device on purpose is never called out of step, and can still be looked up", { tags: ["sync.status-op", "sync.skipped-files"] }, async t => {

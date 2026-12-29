@@ -89,7 +89,7 @@ export interface PatchRequest {
   readonly key?: string | undefined
   readonly dryRun?: boolean | undefined
   readonly life?: AbortSignal | undefined
-  ask?(): void
+  ask?(before?: string, after?: string): void
 }
 export interface WriteRequest {
   readonly rawBack?: readonly Change[] | undefined

@@ -24,12 +24,14 @@ The **Acceptor** defaults to **Asked by**, or to the creator when that is unknow
 
 In a team, the board shows **Assignee** instead of **Agent**. Press `a` on a focused task row to change the assignee. In **List**, **Table**, and **Columns**, you can filter by **Assignee** and group by **Assignee**, **Acceptor**, or **Asked by**. Use **Mine to accept** to focus on tasks waiting for your acceptance.
 
-When you save a view in a team workspace, check **Show it to everybody in the team** to create a **Shared** view; leave it unchecked to keep the view **Only for me** on this device. Only the view's editor can replace, rename, or delete a shared view; everyone else saves a copy with **Save as…**.
+When you save a view in a team workspace, check **Show it to everybody in the team** to create a **Shared** view; leave it unchecked to keep the view **Only for me** on this device. Only the person who created a shared view can replace, rename, or delete it; everyone else saves a copy with **Save as…**.
 
 ## Know who may change a task
 
 Under **Advanced** on a task, set **Permission** to the whole team (**The whole team**), participants only, or the asker only. **Can edit** lists extra people who may edit when permission is limited to participants. Orbit checks current editing rights before saving changes, undo, redo, or conflict choices.
 
+If a task belongs to a note, you must also be able to edit that note. Moving it to another note checks both locations. Attaching a note as a reference does not make it the task’s home. A maintainer can manage a restricted task, and the history names the person who made the change.
+
 ## Know whom to ask about a project
 
-In a team workspace, a project keeps **Lead** and **Project members** to show whom to ask and who works on it. Creating a project names you as its **Lead** without granting extra editing rights.
+In a team workspace, a project keeps **Lead** and **Project members** to show whom to ask and who works on it. Creating a project names you as its **Lead**; today, the **Lead** (along with maintainers, and the creator for updates and archiving) holds the rights to edit, archive, change people on, or delete and restore the project.

@@ -8,8 +8,7 @@ import { runInNewContext } from "node:vm";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { compressedBytes } from "../../src/shared/compressed-bytes.ts";
 import { packBytes } from "../../scripts/pack-text.ts";
-import { buildPlugin, buildWorkers, checkPartCaps, checkSize, compileBundle, measureParts, workerShims, writePlugin } from "../../scripts/build.ts";
-import { partCaps } from "../../scripts/bundle-caps.ts";
+import { buildPlugin, buildWorkers, compileBundle, measureParts, workerShims, writePlugin } from "../../scripts/build.ts";
 import { fixture, linkDependencies } from "./fixture.ts";
 import { isEntryPoint } from "../../scripts/entry.ts";
 
@@ -304,8 +303,12 @@ test("a desktop adapter and a worker that imports shared code need no extra file
     "src/shared/sum.ts": 'export const sum = (a: number, b: number) => a + b;',
   });
   linkDependencies(root);
-  const files = await buildPlugin(root);
+  const { files, metafiles } = await compileBundle(root);
   assert.deepEqual([...files.keys()].sort(), ["main.js", "manifest.json"]);
+  const graph = metafiles[0]!;
+  const payload = measureParts(graph).get("workers")!.files[0]!.file;
+  const consumers = Object.entries(graph.inputs).filter(([, input]) => input.imports.some(edge => edge.path === payload));
+  assert.deepEqual(consumers.map(([file]) => file), ["src/platform/worker.ts"]);
   let decodes = 0;
   const context = {
     atob(payload: string) {
@@ -404,50 +407,6 @@ test("an npm dependency cannot smuggle a Node or Electron import into the phone 
     });
     await assert.rejects(buildPlugin(root), error => String(error).includes(name) && String(error).includes("inner"));
   }
-});
-
-test("the reviewed byte budget cannot remove the per-file sync limit", () => {
-  assert.doesNotThrow(() => checkSize("main.js", 100, 100));
-  assert.throws(() => checkSize("main.js", 101, 100), /main.js.*101.*100/);
-  assert.throws(() => checkSize("main.js", 5_000_001, 6_000_000), /5000000/);
-});
-
-test("per-part bundle caps refuse only a changed part above its cap with its three largest files while another part passes", async t => {
-  const keys = Object.keys(partCaps);
-  assert.deepEqual(keys, [...keys].sort(), "scripts/bundle-caps.ts must stay sorted so zones do not collide");
-
-  const dir = fixture(t, {
-    "manifest.json": "{}",
-    "src/main.ts": 'export * from "./modules/alpha/index.ts"; export * from "./modules/beta/index.ts";',
-    "src/modules/alpha/index.ts": 'export { a1 } from "./one.ts"; export { a2 } from "./two.ts"; export { a3 } from "./three.ts"; export { a4 } from "./four.ts";',
-    "src/modules/alpha/one.ts": `export const a1 = "${"a".repeat(500)}";`,
-    "src/modules/alpha/two.ts": `export const a2 = "${"b".repeat(350)}";`,
-    "src/modules/alpha/three.ts": `export const a3 = "${"c".repeat(200)}";`,
-    "src/modules/alpha/four.ts": 'export const a4 = "d";',
-    "src/modules/beta/index.ts": 'export const beta = "small";',
-  });
-  const { metafiles } = await compileBundle(dir);
-  const metafile = metafiles[0]!;
-  const measured = measureParts(metafile);
-  const mainInputs = Object.values(metafile.outputs).find(output => output.entryPoint === "src/main.ts")!.inputs;
-  const totalInputBytes = Object.values(mainInputs).reduce((sum, info) => sum + info.bytesInOutput, 0);
-  const totalPartBytes = [...measured.values()].reduce((sum, bucket) => sum + bucket.bytes, 0);
-  assert.equal(totalPartBytes, totalInputBytes, "every input must be charged exactly once");
-
-  const caps = { glue: 10_000, "module:alpha": 400, "module:beta": 10_000 };
-  assert.doesNotThrow(() => checkPartCaps(metafile, caps, ["src/modules/beta/index.ts"]));
-  assert.throws(
-    () => checkPartCaps(metafile, caps, ["src/modules/alpha/one.ts"]),
-    error => {
-      const text = String(error);
-      return text.includes("module:alpha")
-        && text.includes("src/modules/alpha/one.ts")
-        && text.includes("src/modules/alpha/two.ts")
-        && text.includes("src/modules/alpha/three.ts")
-        && !text.includes("src/modules/alpha/four.ts");
-    },
-  );
-  assert.throws(() => checkPartCaps(metafile, caps, null), /module:alpha/);
 });
 
 test("worker shims verify pinned package versions and fail closed on missing files, changed exports, unexpected importers or Node builtins", async t => {

@@ -1,5 +1,5 @@
 import type { HostDevice } from "./platform.ts";
-import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
+import { service, signal, type Gesture, type Json, type Key, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
 
 export const deviceAccess = {
   auth: { net: "key" },
@@ -10,6 +10,34 @@ export const deviceAccess = {
   export: { net: "never" },
   agent: { processes: "agent.programs" },
 } as const;
+
+export interface LocalInventory {
+  readonly supported: boolean;
+  readonly storageBlocked?: boolean;
+  readonly free: number;
+  readonly bytes: number;
+  readonly sha: string;
+}
+
+export interface LocalOffer {
+  readonly bytes: number;
+  readonly reserve: number;
+  readonly free: number;
+  readonly ticket: string;
+}
+
+export interface LocalEmbeddings {
+  inspect(): Promise<LocalInventory>;
+  review(): Promise<LocalOffer>;
+  install(ticket: string, stop?: AbortSignal): AsyncGenerator<number, void>;
+  remove(sha: string): Promise<void>;
+  embed(sha: string, texts: readonly string[], asking: { readonly signal: AbortSignal; leaves(): boolean }): Promise<readonly (readonly number[])[]>;
+}
+
+export const localEmbeddings = service<LocalEmbeddings>("localEmbeddings", {
+  en: "Local search by meaning needs llama-embedding on a computer. Search by words still works.",
+  zh: "本地按意思查找需要电脑上的 llama-embedding。仍然可以按文字查找。",
+}, "named", ["install"]);
 
 export interface NetRequest {
   readonly url: string;
@@ -23,6 +51,12 @@ export interface NetRequest {
 /** `body` may be a function: it is asked once a place is free, and nothing is awaited between its answer and the request. If it throws, nothing was sent. */
 export interface NetOpening extends Omit<NetRequest, "body"> {
   readonly body?: string | Uint8Array | (() => string | undefined);
+  readonly modelServer?: {
+    readonly id: Key<"server">;
+    readonly revision: number;
+    readonly account?: Key<"account">;
+    readonly consent?: { readonly model: string; readonly work: string; readonly notice: string };
+  };
 }
 
 export interface NetResponse {

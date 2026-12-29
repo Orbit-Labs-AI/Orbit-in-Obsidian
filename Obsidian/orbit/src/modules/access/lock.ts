@@ -1,6 +1,6 @@
 import { accessWindow, askToEdit, noteLock, protectPlace, type Why } from "../../contracts/access.ts";
 import { openItem, sends } from "../../contracts/detail.ts";
-import { undo, type Context } from "../../kernel/index.ts";
+import { filesChanged, undo, type Context } from "../../kernel/index.ts";
 import { AlertBar, h, menu, screens, state, toast, type Exit, type Screens, type Words } from "../../ui/index.ts";
 import type { Places } from "./places.ts";
 
@@ -9,10 +9,25 @@ export function watchLocks(context: Context, here: Places) {
   const { reads } = here;
   const by = { person: context.me };
   const check = (path: string) => reads.may({ does: "edit", path }, by);
+  const refreshes = new Set<() => void>();
+  context.hear(filesChanged, ({ files, moved }) => {
+    if (files.some(file => file.origin.is === "carrier" || file.origin.is === "other") || moved.length)
+      for (const refresh of refreshes) refresh();
+  });
   context.defer(context.use(noteLock).watch(pane => {
     const refresh = () => pane.lock(!check(pane.path()).yes);
     refresh();
-    return reads.watch(refresh);
+    refreshes.add(refresh);
+    const stop = reads.watch(refresh);
+    return () => { refreshes.delete(refresh); stop(); };
+  }, path => {
+    const about = reads.about(path);
+    if (!about) return null;
+    const lock = about.locked && context.say({ zh: "只读", en: "Read only" });
+    if (context.workspace.kind === "solo") return lock || null;
+    const owners = [...new Set(about.owners.map(one => context.say(here.nameOf(one.person))))];
+    const people = owners.length && context.say({ zh: "负责人：{names}", en: "In charge: {names}" }, { names: owners.join(context.say({ zh: "、", en: ", " })) });
+    return [lock, people, about.duty?.says].filter(Boolean).join(" · ") || null;
   }));
   if (!context.has(screens)) return;
   const ui = context.use(screens);

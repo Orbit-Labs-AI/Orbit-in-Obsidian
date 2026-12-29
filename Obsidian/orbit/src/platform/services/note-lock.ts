@@ -83,17 +83,50 @@ function follow(page: Page, path: string, cm: EditorView | undefined, slot: Comp
   } };
 }
 
+function hints(root: HTMLElement, hint: (path: string) => string | null) {
+  let clear = () => {};
+  const end = () => { clear(); clear = () => {}; };
+  const show = (event: Event) => {
+    end();
+    const row = (event.target as Element | null)?.closest?.<HTMLElement>(".nav-folder-title[data-path], .nav-file-title[data-path]");
+    const text = row && hint(row.dataset.path!);
+    if (!row || !text) return;
+    const title = row.getAttribute("title"), description = row.getAttribute("aria-description");
+    row.setAttribute("title", text);
+    row.setAttribute("aria-description", text);
+    clear = () => {
+      for (const [name, prior] of [["title", title], ["aria-description", description]] as const) {
+        if (row.getAttribute(name) !== text) continue;
+        if (prior === null) row.removeAttribute(name);
+        else row.setAttribute(name, prior);
+      }
+    };
+  };
+  const events = { pointerover: show, focusin: show, pointerout: end, focusout: end };
+  for (const [name, listener] of Object.entries(events)) root.addEventListener(name, listener, true);
+  return () => {
+    end();
+    for (const [name, listener] of Object.entries(events)) root.removeEventListener(name, listener, true);
+  };
+}
+
 export function createNoteLock(app: App, install: (extension: Extension) => void, watchEditors?: (refresh: () => void) => () => void): NoteLock {
   const slot = new Compartment();
   install(slot.of(open));
-  return { watch(shown) {
+  return { watch(shown, hint) {
+    const explorers = new Map<HTMLElement, () => void>();
     const pages = new Map<Page, ReturnType<typeof follow>>();
     let active = true, queued = false;
     const refresh = () => {
       queued = false;
       if (!active) return;
-      const gone = new Set(pages.keys());
+      const gone = new Set(pages.keys()), absent = new Set(explorers.keys());
       app.workspace.iterateAllLeaves(({ view }) => {
+        if (hint && view.getViewType() === "file-explorer") {
+          const root = view.containerEl;
+          absent.delete(root);
+          if (!explorers.has(root)) explorers.set(root, hints(root, hint));
+        }
         if (view.getViewType() !== "markdown") return;
         const page = view as Page, path = page.file?.path;
         if (!path || !page.contentEl?.ownerDocument.defaultView) return;
@@ -105,6 +138,7 @@ export function createNoteLock(app: App, install: (extension: Extension) => void
           pages.set(page, follow(page, path, cm, slot, shown));
         }
       });
+      for (const root of absent) { explorers.get(root)!(); explorers.delete(root); }
       for (const page of gone) {
         pages.get(page)!.end();
         pages.delete(page);
@@ -131,6 +165,8 @@ export function createNoteLock(app: App, install: (extension: Extension) => void
       app.vault.offref(renamed);
       for (const page of pages.values()) page.end();
       pages.clear();
+      for (const stop of explorers.values()) stop();
+      explorers.clear();
     };
   } };
 }

@@ -2,7 +2,9 @@ import {
   accessWindow, confirmPeople, deleteRule, edits, priorities, protectPlace, refusals, setPriority, updateRule,
   type Edits, type Place,
 } from "../../contracts/access.ts";
+import { openActivity } from "../../contracts/activity.ts";
 import { sends } from "../../contracts/detail.ts";
+import { openHistory } from "../../contracts/history.ts";
 import { filesChanged, Refusal, undo, type AnyOperation, type Context, type Draw, type Eye, type Files, type Of, type Revision } from "../../kernel/index.ts";
 import { takesRule } from "./change.ts";
 import { folderKey } from "../../shared/home.ts";
@@ -139,7 +141,15 @@ export const accessDialog = (context: Context, here: Places, vault: Files | unde
             [option("may", ["允许修改", "Allow edits"]), option("never", ["不允许修改", "Keep agents out"]), option("above", above)],
             [row?.agents ?? "above"], (id, event) => protect({ agents: id as "may" | "never" | "above" }, event)),
         });
-      if (solo) return protection();
+      const history = () => h(Button, {
+        label: ["修改记录", "Edit history"], icon: "history",
+        onPress: async () => {
+          if (file.folder) await stay.call(openActivity, { where: at });
+          else await stay.call(openHistory, { path: at });
+          screen.close();
+        },
+      });
+      if (solo) return [protection(), history()];
       const verdict = here.reads.may({ does: "edit", path: at }, stay.by);
       const why = verdict.yes ? verdict.reminds : verdict;
       const ask = why && requestAction(ui, context, at, why);
@@ -168,7 +178,7 @@ export const accessDialog = (context: Context, here: Places, vault: Files | unde
             about.priority ? pair(priorities[about.priority]) : ["无", "None"],
             [option("none", ["无", "None"]), ...Object.entries(priorities).map(([id, title]) => option(id, pair(title)))],
             [about.priority ?? "none"], (priority, event) => commit(setPriority, { path: at, priority }, event, expect)) }),
-          protection(),
+          protection(), history(),
           canSet && row && (row.edits || row.owners.length || row.editors.length || duty) ? h(Button, {
             label: ["移除本条规则", "Remove this rule"], onPress: ({ event }) => commit(deleteRule, { path: at }, event, expect),
           }) : null,

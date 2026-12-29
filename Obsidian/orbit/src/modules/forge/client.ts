@@ -3,10 +3,10 @@ import type { Net } from "../../contracts/services.ts";
 import { copyLimit, type Item, type Message, type Mode, type Problem, type Reading, type Snapshots } from "../../contracts/forge.ts";
 import { Refusal, type Context } from "../../kernel/index.ts";
 import type { Account, Facts } from "../../contracts/forge-act.ts";
-import { Failure, Wire } from "./line.ts";
+import { Failure, following, Wire } from "./line.ts";
 import { defaultBase } from "./connection/host.ts";
 import { lifetime } from "./limits.ts";
-import { basic, checks, more, object, query, string } from "./facts.ts";
+import { basic, checks, more, object, positiveInt, query, string } from "./facts.ts";
 
 export { lifetime };
 type RecordOf = Record<string, unknown>;
@@ -19,8 +19,9 @@ export const empty = (why?: Problem): Reading => ({
   source: "none", checked: 0, partial: false, items: [], conversation: [], ...(why && { problem: why }),
 });
 const idOf = (id: unknown): number => {
-  if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) throw new Failure();
-  return id;
+  const value = positiveInt(id);
+  if (!value) throw new Failure();
+  return value;
 };
 function when(date: unknown) {
   const time = string(date, 40);
@@ -53,21 +54,6 @@ function comment(raw: RecordOf, review: boolean): Comment {
     author: who(raw), body: raw.body === null ? "" : string(raw.body),
     at: when(review ? raw.submitted_at : raw.created_at), ...(review && { review: string(raw.state, 32) }),
   } };
-}
-
-function following(link: string, start: string, page: number): string {
-  const match = /<([^>]+)>;\s*rel="next"/i.exec(link);
-  if (!match) {
-    if (/;\s*rel\s*=\s*"?next\b/i.test(link.replace(/<[^>]*>/g, ""))) throw new Failure();
-    return "";
-  }
-  const next = new URL(match[1]!), base = new URL(start);
-  const alias = /^\/repositories\/\d+(\/.*)$/.exec(next.pathname)?.[1];
-  if (next.origin !== base.origin || next.username || next.password || next.hash || next.href.length > 1024 ||
-    (next.pathname !== base.pathname && alias !== base.pathname.replace(/^\/repos\/[^/]+\/[^/]+\//, "/")) ||
-    ![...base.searchParams].every(([key, value]) => next.searchParams.get(key) === value) ||
-    !(next.searchParams.get("page") === String(page + 1) || (!next.searchParams.has("page") && next.searchParams.has("after")))) throw new Failure();
-  return next.href;
 }
 
 const bytes = (reading: Reading) => new TextEncoder().encode(JSON.stringify(reading)).length;
@@ -147,10 +133,14 @@ export class GitHub {
     old.abort();
   }
 
+  #scope(...signals: AbortSignal[]) {
+    return AbortSignal.any([this.#ctx.signal, this.#life.signal, ...signals]);
+  }
+
   async verify(): Promise<{ login: string; id: number } | { problem: Problem }> {
     if (this.#closed || this.#ctx.signal.aborted) return { problem: "signed-out" };
     try {
-      const { data } = await this.#ctx.work.run({ signal: AbortSignal.any([this.#ctx.signal, this.#life.signal]) }, caller => this.#ask(this.#wire.base + "/user", caller.signal));
+      const { data } = await this.#ctx.work.run({ signal: this.#scope() }, caller => this.#ask(this.#wire.base + "/user", caller.signal));
       const login = string(object(data).login, 100);
       if (!login || this.#closed) throw new Failure();
       this.#viewer = login;
@@ -213,7 +203,7 @@ export class GitHub {
     const active = this.#running.get(key);
     if (active) return active.reading;
     const stop = new AbortController(), withdrawn = new Set<number>();
-    const signal = AbortSignal.any([this.#ctx.signal, this.#life.signal, stop.signal]), order = ++this.#serial;
+    const signal = this.#scope(stop.signal), order = ++this.#serial;
     const reading = this.#ctx.work.run({ signal }, caller => this.#load(repo, number, caller.signal, order, saved))
       .then((copy): Reading => {
         if (signal.aborted) return empty(stop.signal.reason ?? "signed-out");
@@ -239,7 +229,7 @@ export class GitHub {
   }
 
   line(account: Account, current: () => boolean) {
-    return this.#wire.line(account, AbortSignal.any([this.#ctx.signal, this.#life.signal]), current, () => this.#reject());
+    return this.#wire.line(account, this.#scope(), current, () => this.#reject());
   }
 
   retryUntil(): number | null {
@@ -252,7 +242,7 @@ export class GitHub {
       return { ok: false, problem: "denied" };
     }
     try {
-      const scope = AbortSignal.any([this.#ctx.signal, this.#life.signal, signal]);
+      const scope = this.#scope(signal);
       const reply = await this.#ctx.work.run({ signal: scope }, caller =>
         this.#wire.request(this.#wire.base + path, caller.signal, "GET", undefined, "", undefined, true));
       return { ok: true, status: reply.status, data: reply.data };

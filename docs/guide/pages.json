@@ -2226,7 +2226,7 @@
             "alphaino.chat-list",
             "alphaino.follow-devices"
           ],
-          "says": "Which way of keeping in step carries it."
+          "says": "How to find and restore private chats and protect their history."
         }
       ]
     },
@@ -2420,7 +2420,7 @@
           "owns": [
             "model.disclosure"
           ],
-          "says": "Who receives what; when Orbit asks again."
+          "says": "Checking a server only lists its models. Who receives what when you agree to send content, and when Orbit asks again."
         },
         {
           "id": "limit",
@@ -2579,7 +2579,7 @@
             "memory.sum-up",
             "memory.write"
           ],
-          "says": "Choose a person, project, time or custom subject; review sources and open a draft summary in chat."
+          "says": "Choose a person, project, time or custom subject; review sources and open a private draft summary of the selected entries in chat."
         },
         {
           "id": "correct",
@@ -3906,7 +3906,8 @@
       "group": "team",
       "adds": [
         "start",
-        "settings"
+        "settings",
+        "chat"
       ],
       "en": "Join a team",
       "zh": "加入团队",
@@ -3954,13 +3955,14 @@
           "zh": "别人看到你的什么",
           "for": "team",
           "from": [
-            "identity"
+            "identity",
+            "alphaino"
           ],
           "owns": [
             "identity.alias",
             "identity.member-card"
           ],
-          "says": "Name, card, and that everybody in the vault can read everything in it."
+          "says": "Name, card and which chats the team can read, who can continue a chat or resolve conflicts and what stays private."
         },
         {
           "id": "yours",
@@ -4300,7 +4302,7 @@
             "delivery.catch-up",
             "delivery.send"
           ],
-          "says": "Sent, arrived, started, refused; asleep or offline.",
+          "says": "Sent, arrived, started, refused; asleep or offline. When to retry after a device reaches its daily request limit.",
           "platforms": "A phone can ask and follow; a computer does the work unless AlphainO can do it over the web."
         },
         {
@@ -4740,7 +4742,6 @@
         "decision.state",
         "diagram.cache",
         "diagram.fit",
-        "diagram.language",
         "diagram.lazy",
         "diagram.pele",
         "export.pdf-engine",
@@ -4893,7 +4894,6 @@
     {
       "why": "It concerns only records of an earlier Orbit and ends with them.",
       "features": [
-        "diagram.old-crop",
         "sync.merge-tasks"
       ]
     },

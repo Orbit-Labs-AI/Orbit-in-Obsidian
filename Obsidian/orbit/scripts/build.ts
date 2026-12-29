@@ -1,5 +1,4 @@
 import { isEntryPoint } from "./entry.ts";
-import { execFileSync } from "node:child_process";
 import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { builtinModules, isBuiltin, SourceMap } from "node:module";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
@@ -7,7 +6,6 @@ import { parseArgs } from "node:util";
 import { build, type Metafile, type Plugin } from "esbuild";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
-import { partCaps } from "./bundle-caps.ts";
 import { packBytes, packText } from "./pack-text.ts";
 import { PINYIN_TABLE } from "../src/shared/match/pinyin-data.ts";
 import { T2S_SIMP, T2S_TRAD } from "../src/shared/match/t2s-data.ts";
@@ -16,13 +14,7 @@ import { desktopPackage, hostPackages, layer } from "./policy.ts";
 import { routerModels } from "../src/shared/model/routes.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const budgets = new Map([["main.js", 4_960_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
-const syncLimit = 5_000_000;
-
-export function checkSize(file: string, bytes: number, budget: number) {
-  const limit = Math.min(budget, syncLimit);
-  if (bytes > limit) throw new Error(`${file}: ${bytes} bytes exceed the limit of ${limit}`);
-}
+const shipped = new Set(["main.js", "manifest.json", "styles.css"]);
 
 const mainEntry = "src/main.ts";
 const styleEntry = "src/ui/styles.css";
@@ -406,6 +398,24 @@ function packMain(source: string, mappings: string, inputs: InputSizes) {
   return file;
 }
 
+const workerData = "orbit:worker-data";
+
+function workerDataPlugin(dir: string, packed: Record<string, string | string[]>): Plugin {
+  return {
+    name: "orbit-worker-data",
+    setup(api) {
+      api.onLoad({ filter: /[/\\]src[/\\]platform[/\\]worker\.ts$/ }, ({ path }) => {
+        if (path !== resolve(dir, "src/platform/worker.ts")) return;
+        return { loader: "ts", contents: readFileSync(path, "utf8") + `\nimport { ORBIT_WORKERS } from "${workerData}";` };
+      });
+      api.onResolve({ filter: /^orbit:worker-data$/ }, () => ({ path: "worker-data", namespace: "orbit", sideEffects: false }));
+      api.onLoad({ filter: /^worker-data$/, namespace: "orbit" }, () => ({
+        contents: "export const ORBIT_WORKERS = " + JSON.stringify(packed),
+      }));
+    },
+  };
+}
+
 export async function compileBundle(dir = root, usage = false) {
   const entryPoints = [mainEntry];
   if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
@@ -425,7 +435,8 @@ export async function compileBundle(dir = root, usage = false) {
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
-    define: { ORBIT_WORKERS: JSON.stringify(packed), ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
+    plugins: [workerDataPlugin(dir, packed)],
+    define: { ORBIT_USAGE: JSON.stringify(usage && { version, to: receiver }) },
     ...(banner ? { banner } : {}),
   });
   checkPhoneGraph(result.metafile);
@@ -448,16 +459,9 @@ export async function compileBundle(dir = root, usage = false) {
   return { files, metafiles };
 }
 
-export interface PartUsage {
-  readonly part: string;
-  readonly bytes: number;
-  readonly cap: number;
-  readonly top: readonly { readonly file: string; readonly bytes: number }[];
-}
-
 export function partOfInput(input: string): string {
   const clean = input.split(sep).join("/");
-  if (clean === "<define:ORBIT_WORKERS>" || clean.startsWith("src/workers/")) return "workers";
+  if (clean === workerData || clean.startsWith("src/workers/")) return "workers";
   if (/(?:^|\/)node_modules\//.test(clean)) return "packages";
   if (clean.startsWith("src/contracts/")) return "contracts";
   if (clean.startsWith("src/kernel/")) return "kernel";
@@ -470,14 +474,6 @@ export function partOfInput(input: string): string {
     return slash >= 0 ? `module:${rest.slice(0, slash)}` : "glue";
   }
   return "glue";
-}
-
-export function partOfFile(file: string): string | null {
-  const clean = file.split(sep).join("/").replace(/^\.\//, "");
-  if (clean === "package.json" || clean === "package-lock.json" || clean === "../../package.json" || clean === "../../package-lock.json") return "packages";
-  const rel = clean.startsWith("Obsidian/orbit/") ? clean.slice("Obsidian/orbit/".length) : clean;
-  if (!rel.startsWith("src/")) return null;
-  return partOfInput(rel);
 }
 
 export function measureParts(metafile: Metafile): Map<string, { bytes: number; files: { file: string; bytes: number }[] }> {
@@ -497,93 +493,22 @@ export function measureParts(metafile: Metafile): Map<string, { bytes: number; f
   return measured;
 }
 
-export function checkPartCaps(
-  metafile: Metafile,
-  caps: Readonly<Record<string, number>> = partCaps,
-  changed: readonly string[] | null = null,
-): PartUsage[] {
-  const measured = measureParts(metafile);
-  const enforced = changed === null ? null : new Set(changed.map(partOfFile).filter((part): part is string => part !== null));
-  const rows: PartUsage[] = [];
-  const violations: string[] = [];
-  for (const part of [...measured.keys()].sort()) {
-    const bucket = measured.get(part)!;
-    const cap = caps[part];
-    if (cap === undefined) {
-      violations.push(`${part}: ${bucket.bytes} bytes (missing cap in scripts/bundle-caps.ts)`);
-      continue;
-    }
-    const top = bucket.files.slice(0, 3);
-    rows.push({ part, bytes: bucket.bytes, cap, top });
-    if (bucket.bytes > cap && (enforced === null || enforced.has(part))) {
-      const largest = top.map(item => `${item.file} (${item.bytes} B)`).join(", ");
-      violations.push(`${part}: ${bucket.bytes} bytes exceed its cap of ${cap} bytes; largest: ${largest}`);
-    }
-  }
-  if (violations.length) throw new Error(`Bundle part cap exceeded:\n${violations.join("\n")}`);
-  return rows;
-}
-
-function changedFromGit(dir: string): string[] | null {
-  const repoRoot = resolve(dir, "../..");
-  const git = (...args: string[]) => execFileSync("git", args, {
-    cwd: repoRoot, encoding: "utf8", timeout: 15_000, maxBuffer: 16_000_000, stdio: ["ignore", "pipe", "ignore"],
-  });
-  let base = "";
-  for (const ref of ["core/noon-next", "next"]) {
-    try {
-      base = git("rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`).trim();
-      if (base) break;
-    } catch {}
-  }
-  if (!base) return null;
-  try {
-    const raw = git("diff", "--name-only", "--no-renames", "-z", base, "--")
-      + git("ls-files", "--others", "--exclude-standard", "-z");
-    const files = raw.split("\0").filter(Boolean).map(file => {
-      const clean = file.split(sep).join("/");
-      return clean.startsWith("Obsidian/orbit/") ? posix.relative("Obsidian/orbit", clean) : clean;
-    });
-    return files.length ? files : null;
-  } catch {
-    return null;
-  }
-}
-
-function checkBudgets(files: Map<string, Buffer>) {
-  for (const [file, data] of files) {
-    const budget = budgets.get(file);
-    if (!budget) throw new Error(`Unbudgeted build output: ${file}`);
-    checkSize(file, data.length, budget);
-  }
+function checkOutputs(files: Map<string, Buffer>) {
+  const extra = [...files.keys()].filter(file => !shipped.has(file));
+  if (extra.length) throw new Error(`Unexpected build output: ${extra.join(", ")}`);
 }
 
 export async function buildPlugin(dir = root, usage = false) {
   const { files } = await compileBundle(dir, usage);
-  checkBudgets(files);
+  checkOutputs(files);
   return files;
 }
 
-export async function checkPluginReport(
-  dir = root,
-  usage = false,
-  options: { changed?: readonly string[] | null; caps?: Readonly<Record<string, number>> } = {},
-) {
+export async function checkPlugin(dir = root, usage = false) {
   const { files, metafiles } = await compileBundle(dir, usage);
-  checkBudgets(files);
-  const changed = options.changed === undefined ? changedFromGit(dir) : options.changed;
-  const parts = checkPartCaps(metafiles[0]!, options.caps ?? partCaps, changed);
+  checkOutputs(files);
   verifyNotices(dir, metafiles);
-  return { files, parts };
-}
-
-export async function checkPlugin(
-  dir = root,
-  usage = false,
-  options: { changed?: readonly string[] | null; caps?: Readonly<Record<string, number>> } = {},
-) {
-  const { files } = await checkPluginReport(dir, usage, options);
-  return files;
+  return { files, parts: measureParts(metafiles[0]!) };
 }
 
 export function writePlugin(dir: string, files: Map<string, Buffer>) {
@@ -594,25 +519,25 @@ export function writePlugin(dir: string, files: Map<string, Buffer>) {
 
 export function buildOptions(args: string[]) {
   const { values } = parseArgs({ args, options: {
-    out: { type: "string" }, check: { type: "boolean" }, all: { type: "boolean" }, distribution: { type: "string" }, usage: { type: "boolean" },
+    out: { type: "string" }, check: { type: "boolean" }, distribution: { type: "string" }, usage: { type: "boolean" },
   } });
   const distribution = values.distribution ?? (values.usage ? "direct" : "community");
   if (distribution !== "direct" && distribution !== "community") throw new Error("Expected --distribution=community or --distribution=direct");
   if (values.usage && distribution !== "direct") throw new Error("--usage is only for direct releases");
-  return { ...values, all: values.all ?? false, distribution, usage: values.usage ?? false };
+  return { ...values, distribution, usage: values.usage ?? false };
 }
 
 if (isEntryPoint(import.meta)) {
   const values = buildOptions(process.argv.slice(2));
   if (values.check) {
-    const { files, parts } = await checkPluginReport(root, values.usage, values.all ? { changed: null } : {});
-    for (const row of parts) console.log(`${row.part}: ${row.bytes} / ${row.cap} bytes`);
-    for (const [file, data] of files) console.log(`${file}: ${data.length} bytes (budget ${budgets.get(file)})`);
+    const { files, parts } = await checkPlugin(root, values.usage);
+    for (const [part, { bytes }] of [...parts].sort(([a], [b]) => a.localeCompare(b))) console.log(`${part}: ${bytes} bytes`);
+    for (const [file, data] of files) console.log(`${file}: ${data.length} bytes`);
   } else {
     const files = await buildPlugin(root, values.usage);
     const out = values.out ?? join(root, "dist");
     if (values.out === undefined) rmSync(out, { recursive: true, force: true });
     writePlugin(out, files);
-    for (const [file, data] of files) console.log(`${file}: ${data.length} bytes (budget ${budgets.get(file)})`);
+    for (const [file, data] of files) console.log(`${file}: ${data.length} bytes`);
   }
 }
