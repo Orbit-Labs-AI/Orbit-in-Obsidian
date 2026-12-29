@@ -23,6 +23,10 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 - Testing AlphainO with live provider APIs, clarifying billing and API key errors, and checking that prompts for shared notes exclude private note text before the next preview ships.
 - Testing the unified plugin on real Windows, iPhone, and iPad devices.
 
+### Changed
+
+- On wide boards, search now shows only a magnifying glass until you hover over it, click it, or focus it with Tab or `/`. The search box opens without covering the view name or moving the other tools.
+
 ### Fixed
 
 - Only the author can remove or merge shared memories. Sharing or taking back a changed entry requires another review. Shared answers can use lent sentences without exposing private sources, details or state errors.
