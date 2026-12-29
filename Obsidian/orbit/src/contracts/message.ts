@@ -257,7 +257,7 @@ export const messageModule = contract({
   ],
   labels: messageFields,
   skill: {
-    zh: "做完一件值得让使用者知道的事，用 message.create 写给他：不写 to 就是写给他；用 notes 和 about 写明该看哪些笔记、任务和决策。留话给另一个 Agent 时写明 to。消息不会让任何 Agent 开始工作。开始工作前用 message.list { unread: true } 看有没有写给你的，读过用 inbox.update 标记。定期的报告用固定的 sending，例如 weekly-2026-52，重试不会多出一条。",
-    en: "When you have done something your person should know, write to him with message.create: without to it goes to him; name the notes, tasks and decisions to look at in notes and about. To leave words for another agent, name him in to. A message starts nobody. Before you begin work, look with message.list { unread: true } whether something was written to you, and mark it with inbox.update once you have read it. For a report that comes regularly use a fixed sending, such as weekly-2026-52, so that trying again makes no second one.",
+    zh: "做完一件值得让使用者知道的事，用 message.create 写给他：不写 to 就是写给他；用 notes 和 about 写明该看哪些笔记、任务和决策。留话给另一个 Agent 时写明 to。消息不会让任何 Agent 开始工作。定期的报告用固定的 sending，例如 weekly-2026-52，重试不会多出一条。",
+    en: "When you have done something your person should know, write to him with message.create: without to it goes to him; name the notes, tasks and decisions to look at in notes and about. To leave words for another agent, name him in to. A message starts nobody. For a report that comes regularly use a fixed sending, such as weekly-2026-52, so that trying again makes no second one.",
   },
 });

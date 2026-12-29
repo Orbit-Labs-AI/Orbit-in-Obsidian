@@ -167,7 +167,7 @@ export const page: Draw = (screen, stay) => {
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
       const out = through ? troubled(status) : null, own = through && !out ? status.ownCommits : null, settled = through && !out && !waiting.value.length && own?.kept !== false;
       return h(Page, {
-        title, ...status.by.length && !out && { says: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
+        title, ...status.by.length && !out && { news: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
         ...through && !out?.step && { act: { label: ["立即同步", "Sync now"], icon: "refresh-cw", tone: "quiet", onPress: button("again").onPress } },
         ...status.by.length && { more: [{ id: "settings", icon: "settings", label: settings, onPress: openSetting }] },
       },

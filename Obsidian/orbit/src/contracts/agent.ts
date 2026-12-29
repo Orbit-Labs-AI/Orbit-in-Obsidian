@@ -305,7 +305,7 @@ export const agentModule = contract({
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
     give(counted, { id: "agent.counted", feature: "agent.activity-credit", data: { metrics: agentMetrics } }),
-    give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: {} }),
+    give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: { name: { zh: "Agent 请求", en: "Agent requests" } } }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
     give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 160, as: "own" } }),
     give(requestsView, { id: "agent.requests-here", feature: "agent.progress", data: {} }),

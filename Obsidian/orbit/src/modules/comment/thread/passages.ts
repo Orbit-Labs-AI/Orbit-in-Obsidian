@@ -11,7 +11,7 @@ import {
 } from "../../../ui/index.ts";
 import type { SelectionRow } from "../selections.ts";
 import { startOnPassages } from "../window/sending.ts";
-import { foldQuote, passageView } from "../window/standing.ts";
+import { drawnQuote, foldQuote, passageView } from "../window/standing.ts";
 import { words } from "../window/words.ts";
 import { storiesOf } from "./compare.ts";
 import type { CommentEnv } from "./ground.ts";
@@ -97,7 +97,7 @@ export function createPassages(
     row.anchors.map(anchor => {
       const { shown: now } = places.value.get(anchor) ?? {};
       const file = on.value, anew = stories.says(anchor), unfold = stories.unfold(anchor, now, canPoint);
-      return passageView(anchor, quotes.value.get(anchor) ?? "…", now, {
+      return passageView(anchor, quotes.value.get(anchor) ?? (now?.was ? quoteOf(now.was) : "…"), now, {
         ...(anew ? { says: anew } : {}), ...(unfold ? { unfold } : {}),
         ...(now?.span ? { onJump: jump(anchor) } : {}),
         ...(file && canPoint ? { onChoose: () => env.away(() => choose({ on: file, thread: row.thread, anchor })) } : {}),

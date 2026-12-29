@@ -1,9 +1,40 @@
-import { PRODUCT_NAME } from "../../../kernel/brand.ts";
+import { PRODUCT_NAME } from "../../kernel/brand.ts";
+import {
+  AlignmentType,
+  Bookmark,
+  BorderStyle,
+  BuilderElement,
+  Document,
+  ExternalHyperlink,
+  Footer,
+  FootnoteReferenceRun,
+  Header,
+  ImageRun,
+  InternalHyperlink,
+  LevelFormat,
+  LevelSuffix,
+  LineRuleType,
+  Packer,
+  PageNumber,
+  PageOrientation,
+  Paragraph,
+  ShadingType,
+  Table,
+  TableCell,
+  TableLayoutType,
+  TableRow,
+  TextRun,
+  UnderlineType,
+  VerticalAlign,
+  VerticalMergeType,
+  WidthType,
+} from "docx";
 import type * as DocxModule from "docx";
-import type { StillTheme } from "../../../shared/still-theme.ts";
-import { stillTextToPlain, type Still, type StillDocument } from "../../../shared/still.ts";
+import { latexToMath, Math as DocxMath, MathParagraph } from "docx/math";
+import type { StillTheme } from "../../shared/still-theme.ts";
+import { stillTextToPlain, type Still, type StillDocument } from "../../shared/still.ts";
 import { buildBlock } from "./blocks.ts";
-import type { BuildContext, WordExportOptions, WordExportResult } from "./context.ts";
+import type { BuildContext, DocxApi, DocxMathApi, WordExportOptions, WordExportResult } from "./context.ts";
 import { buildFontTableXml, eastAsianFonts } from "./fonts.ts";
 import { collapseSingleLine, buildCoverElements, buildTocElements } from "./front-matter.ts";
 import { createNumberingConfig } from "./numbering.ts";
@@ -70,7 +101,7 @@ function makeHeadersFooters(
 }
 
 function makeSectionProperties(
-  docx: typeof DocxModule,
+  docx: DocxApi,
   theme: StillTheme,
   orientation: "portrait" | "landscape",
   differentFirst: boolean,
@@ -104,7 +135,37 @@ export async function exportWord(
   options?: WordExportOptions,
 ): Promise<WordExportResult> {
   const startedAt = performance.now();
-  const [docx, math] = await Promise.all([import("docx"), import("docx/math")]);
+  const docx: DocxApi = {
+    AlignmentType,
+    Bookmark,
+    BorderStyle,
+    BuilderElement,
+    Document,
+    ExternalHyperlink,
+    Footer,
+    FootnoteReferenceRun,
+    Header,
+    ImageRun,
+    InternalHyperlink,
+    LevelFormat,
+    LevelSuffix,
+    LineRuleType,
+    Packer,
+    PageNumber,
+    PageOrientation,
+    Paragraph,
+    ShadingType,
+    Table,
+    TableCell,
+    TableLayoutType,
+    TableRow,
+    TextRun,
+    UnderlineType,
+    VerticalAlign,
+    VerticalMergeType,
+    WidthType,
+  };
+  const math: DocxMathApi = { Math: DocxMath, MathParagraph, latexToMath };
   const theme = options?.theme ?? themeForLanguage(doc.meta.language);
   const effectiveLanguage = (doc.meta.language ?? theme.language).trim() || "en-US";
   const cjk = isCjkLanguage(effectiveLanguage);

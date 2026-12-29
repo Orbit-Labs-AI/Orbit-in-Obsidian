@@ -85,7 +85,7 @@ export function createThreadEntries(
       const custom = part.body?.(row);
       if (custom) { body = custom; break; }
     }
-    const folded = !body ? foldCommentText(row.said.text) : null;
+    const folded = body ? null : foldCommentText(row.said.text);
     const reactions = parts.flatMap(part => part.reactions?.(row) ?? []);
     return {
       id: row.comment,
@@ -94,10 +94,10 @@ export function createThreadEntries(
         key: row.$.revision,
         draw: (element, sub) => { fields(sub).show(element, { text: row.said.text, shape: "short", note: env.path }); },
       },
-      ...(folded === null ? {} : { fold: {
+      ...folded !== null && { fold: {
         key: row.$.revision + ":fold",
         draw: (element, sub) => { fields(sub).show(element, { text: folded, shape: "short", note: env.path }); },
-      } }),
+      } },
       author: threadGround.author(row.$.made),
       actions,
       ...(reactions.length > 0 ? { reactions } : {}),

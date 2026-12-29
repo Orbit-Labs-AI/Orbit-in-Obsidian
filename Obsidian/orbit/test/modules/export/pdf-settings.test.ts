@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ExportPdfModule } from "../../../src/modules/export/pdf/module.ts";
 import { DEFAULT_SETTINGS, settingsFrom } from "../../../src/modules/export/pdf/settings.ts";
-import { defaultPaperForLanguage } from "../../../src/modules/export/word/themes.ts";
+import { defaultPaperForLanguage } from "../../../src/shared/word-export.ts";
 import { createMockPdfWorld } from "./helpers/pdf-host.ts";
 
 const NOTES = {

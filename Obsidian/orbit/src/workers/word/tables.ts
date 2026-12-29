@@ -1,5 +1,5 @@
 import type * as DocxModule from "docx";
-import type { StillTableData, StillText } from "../../../shared/still.ts";
+import type { StillTableData, StillText } from "../../shared/still.ts";
 import { bookmarked } from "./bookmarks.ts";
 import type { BuildContext } from "./context.ts";
 import { buildRuns } from "./runs.ts";

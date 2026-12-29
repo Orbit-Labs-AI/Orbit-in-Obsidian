@@ -1,8 +1,9 @@
+import type { DocxApi, DocxMathApi } from "./context.ts";
 import { bookmarked } from "./bookmarks.ts";
 import type * as DocxModule from "docx";
 import type * as DocxMathModule from "docx/math";
-import type { StillImageData } from "../../../shared/still.ts";
-import type { StillTheme } from "../../../shared/still-theme.ts";
+import type { StillImageData } from "../../shared/still.ts";
+import type { StillTheme } from "../../shared/still-theme.ts";
 import { clampPictureSize, hasValidRasterSignature, makeSolidPng, validateImageData } from "./images.ts";
 import { normalizeHex, sanitizeXmlText, twipToPx } from "./sanitize.ts";
 
@@ -122,7 +123,7 @@ function restoreMathSpacingNodes(node: unknown): void {
   }
 }
 
-function applyMathFontSize(docx: typeof DocxModule, node: unknown, sizeHalfPt: number): void {
+function applyMathFontSize(docx: DocxApi, node: unknown, sizeHalfPt: number): void {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) {
     for (const item of node) applyMathFontSize(docx, item, sizeHalfPt);
@@ -159,8 +160,8 @@ function applyMathFontSize(docx: typeof DocxModule, node: unknown, sizeHalfPt: n
 }
 
 export function buildInlineMath(
-  docx: typeof DocxModule,
-  mathMod: typeof DocxMathModule,
+  docx: DocxApi,
+  mathMod: DocxMathApi,
   rawLatex: string,
   onFallback: MathFallbackReporter,
   onNotice?: MathNoticeReporter,
@@ -190,8 +191,8 @@ export function buildInlineMath(
 }
 
 export function buildDisplayMath(
-  docx: typeof DocxModule,
-  mathMod: typeof DocxMathModule,
+  docx: DocxApi,
+  mathMod: DocxMathApi,
   input: DisplayMathInput,
   theme: StillTheme,
   availableWidthTwip: number,
@@ -312,7 +313,7 @@ export function buildDisplayMath(
 }
 
 function makeImageRunForMath(
-  docx: typeof DocxModule,
+  docx: DocxApi,
   data: StillImageData,
   width: number,
   height: number,

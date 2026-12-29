@@ -5,7 +5,7 @@ import {
   type StillImageData,
   type StillRun,
   type StillText,
-} from "../../../shared/still.ts";
+} from "../../shared/still.ts";
 import type { BuildContext } from "./context.ts";
 import { clampPictureSize, hasValidRasterSignature, makeSolidPng, validateImageData } from "./images.ts";
 import { buildInlineMath } from "./math.ts";

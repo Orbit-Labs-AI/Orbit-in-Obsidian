@@ -5,7 +5,7 @@ import {
   type StillCell,
   type StillTableData,
   type StillText,
-} from "../../../shared/still.ts";
+} from "../../shared/still.ts";
 import type { WordExportWarning } from "./context.ts";
 import { visualWidth } from "./measure.ts";
 

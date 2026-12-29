@@ -1,4 +1,4 @@
-import type { StillTheme } from "../../../shared/still-theme.ts";
+import type { StillTheme } from "../../shared/still-theme.ts";
 import { eastAsianFonts } from "./fonts.ts";
 import { escapeXml, normalizeHex, ptToHalfPt, ptToTwip } from "./sanitize.ts";
 import { bold, border, shade, styleXml, value, type WordStyle } from "./style-xml.ts";
