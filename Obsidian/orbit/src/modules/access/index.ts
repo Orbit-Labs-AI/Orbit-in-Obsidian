@@ -92,7 +92,11 @@ export default implement(accessModule, context => {
   watchLocks(context, here);
   return {
     guard: guard(context, asked => refuses(asked) ?? here.asked(asked)),
-    gives: { "access.places": may, "access.reads": here.reads },
+    gives: {
+      "access.places": may,
+      "access.reads": here.reads,
+      "access.path-rule": (by, action, path) => here.reads.may({ does: action === "restore" ? "create" : "delete", path }, by),
+    },
     operations: { ...operations, ...readsOf(context, here, vault), askToEdit: askToEditHere(context, here, vault) },
   };
 });
