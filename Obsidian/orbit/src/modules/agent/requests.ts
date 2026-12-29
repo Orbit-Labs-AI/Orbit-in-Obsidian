@@ -2,11 +2,11 @@ import {
   brokeOff, BUILT_IN, cannot, drivers, isActive, moveRequest, requests, type Driver, type DriverData, type Handoff, type RequestRow, type RunKey, type Terms, type Why,
 } from "../../contracts/agent.ts";
 import type { Reader } from "../../contracts/context.ts";
-import { isWhole, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
-import { agentEntry, digest, Refusal, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
+import { isWhole, stops, type Ask, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
+import { agentEntry, digest, Refusal, same, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { isPast, keepsWish, placeOf, trim } from "./admission.ts";
 
-const LONGEST = 15 * 60_000, LAST_WRITE = 60_000, AGAIN = 5_000;
+const PREVIEWS = 128, LONGEST = 15 * 60_000, LAST_WRITE = 60_000, AGAIN = 5_000;
 const ONLY_READS = { zh: "Agent 在这次运行中只能读取", en: "The agent may only read in this run" };
 const DOUBTFUL: ReadonlySet<string> = new Set(["uncertain", "cancelled", "off", "over", "too-long", "not-saved"]);
 const ANY_END_IS_HEARD = Promise.resolve();
@@ -15,7 +15,7 @@ export const over = (signal: AbortSignal, done?: AbortSignal): Promise<void> =>
 
 type Write = Parameters<Handoff["publish"]>[0];
 /** `planned`: when the terms were shown that the press agreed to. */
-interface Asked { readonly ask: Ask; readonly planned: number }
+interface Asked { readonly ask: Ask; readonly planned: number; readonly terms: Terms }
 interface Run {
   readonly request: RequestKey;
   readonly run: RunKey;
@@ -31,6 +31,7 @@ interface Run {
 export class Runs {
   readonly session: string;
   readonly #context: Context;
+  readonly #previews = new Map<string, { readonly run: RunKey; readonly terms: Terms }>();
   readonly #asked = new Map<RunKey, Asked>();
   readonly #begun = new Set<string>();
   readonly #moving = new Set<string>();
@@ -41,7 +42,7 @@ export class Runs {
   constructor(context: Context, session: string) { this.#context = context; this.session = session; }
 
   async open(): Promise<void> {
-    this.#context.defer(() => { this.#asked.clear(); this.#begun.clear(); });
+    this.#context.defer(() => { this.#previews.clear(); this.#asked.clear(); this.#begun.clear(); });
     await new Promise<void>(ready => this.#context.items(drivers, all => {
       this.#drivers = all.filter(({ data }) => data.agent === BUILT_IN);
       if (this.#live && !this.#drivers.some(({ id }) => id === this.#live!.driver)) this.#break(this.#live, "unavailable");
@@ -55,10 +56,18 @@ export class Runs {
 
   #runOf({ ask, until }: NewRequest, planned: number): RunKey { return `run:${digest(JSON.stringify([ask.request, ask.digest, until, planned, this.session]))}`; }
 
-  take(tx: Tx, request: NewRequest): RunKey {
-    const planned = Date.parse(tx.now), run = this.#runOf(request, planned);
+  take(tx: Tx, request: NewRequest, terms: Terms): RunKey {
+    const planned = Date.parse(tx.now), run = this.#runOf(request, planned), shown = tx.shown;
+    if (shown?.preview) {
+      if (this.#previews.size >= PREVIEWS) this.#previews.delete(this.#previews.keys().next().value!);
+      this.#previews.set(shown.id, { run, terms });
+      return run;
+    }
+    const preview = shown && this.#previews.get(shown.id);
+    if (!shown || !preview || preview.run !== run || !same(preview.terms, terms)) throw new Refusal("plan-changed", stops.changed);
     tx.onSaved(() => {
-      if (!this.#context.signal.aborted) this.#asked.set(run, { ask: request.ask, planned });
+      this.#previews.delete(shown.id);
+      if (!this.#context.signal.aborted) this.#asked.set(run, { ask: request.ask, planned, terms: preview.terms });
     });
     return run;
   }
@@ -151,11 +160,11 @@ export class Runs {
     this.#live = undefined;
   }
 
-  async #run(live: Run, signal: AbortSignal, until: string, { ask, planned = 0 }: Partial<Asked> = {}, terms: Terms | null | undefined): Promise<void> {
+  async #run(live: Run, signal: AbortSignal, until: string, { ask, planned = 0, terms }: Partial<Asked> = {}, saved: Terms | null | undefined): Promise<void> {
     const { request, run } = live;
     try {
       const code = await this.#only().load();
-      if (!ask || !terms || !isWhole(ask) || this.#runOf({ ask, until }, planned) !== run) throw cannot("unavailable");
+      if (!ask || !terms || !same(terms, saved) || !isWhole(ask) || this.#runOf({ ask, until }, planned) !== run) throw cannot("unavailable");
       const by = { person: this.#context.me, agent: { id: BUILT_IN, model: terms.model, session: run } };
       const at = placeOf(ask, this.#context), outer = await this.#context.work.run({ lane: "now", signal }, async from =>
         this.#context.use(agentEntry).open({ agent: by.agent, from, signal: this.#context.signal, ...(at && { answer: { at } }), bounds: () => ({ yes: true }) }));

@@ -41,7 +41,7 @@ export class Program implements Driver {
   readonly #packer: Only<Packer>;
   readonly #starts = new Map<RunKey, { by: Speaker["by"]; request: Handoff["request"]; begin(): Promise<unknown> }>();
   /** The lines that stood in the discussions when the terms of this ask were looked at. */
-  readonly #there = new WeakMap<Ask, ReadonlySet<Key>>();
+  readonly #there = new WeakMap<Terms, ReadonlySet<Key>>();
   #last: Promise<void> = Promise.resolve();
 
   private constructor(context: Context, door: Only<ModelDoor>, answers: Only<Answering>, packer: Only<Packer>) {
@@ -61,8 +61,9 @@ export class Program implements Driver {
       const { model, level, account, destination, seal } = await door.terms({ model: wish.model ?? undefined, level: wish.thinking ?? undefined }, as.signal);
       const there = new Set<Key>(), reading = await this.#read(as, ask, () => { there.clear(); return line => !!there.add(line); }), isPosted = !askingIn(ask) || reading.said !== null;
       if (isPosted && !isConfirmed(ask, reading)) throw cannot("unavailable", reading.said === null ? NOT_THERE : OTHER_WORDS);
-      this.#there.set(ask, there);
-      return { model, thinking: level, account, destination, seal };
+      const terms = { model, thinking: level, account, destination, seal };
+      this.#there.set(terms, there);
+      return terms;
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       throw cannot(error.code === "too-long" ? "too-long" : whyOf(error.code) === "limit" ? "limit" : "unavailable", error.says);
@@ -70,7 +71,7 @@ export class Program implements Driver {
   }
 
   async run(handoff: Handoff): Promise<Why | null> {
-    const { ask, as, signal } = handoff, there = this.#there.get(ask), newer = new Set<Key>();
+    const { ask, as, signal } = handoff, there = this.#there.get(handoff.terms), newer = new Set<Key>();
     const read = (): Promise<Reading> => this.#read(as, ask, () => { newer.clear(); return line => there?.has(line) || !newer.add(line); });
     await this.#last;
     signal.throwIfAborted();
