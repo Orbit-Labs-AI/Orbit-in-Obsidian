@@ -218,7 +218,7 @@ try {
     const [first, ...others] = (await holds()).tasks;
     assert.equal(others.length, 0, "Escape made a task");
     const task = first!.key, field = async (name: string) => (await call("task.get", { task })).fields[name];
-    await hand.reach("the name in the row", () => document.querySelector(".orbit-list-line[data-kind=row] .orbit-list-name"));
+    await hand.reach("the name in the row", () => document.querySelector("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row] .orbit-list-name"));
     await hand.until("the task as a dialog", () => document.querySelectorAll(".orbit-dialog .orbit-text").length > 1);
     await into("the description", ".orbit-dialog .orbit-text", 1);
     await hand.type(TEXT);
@@ -335,9 +335,9 @@ try {
   });
   await step("the tasks after the restart", { needs: ["tasks", "close and open again"] }, async () => {
     await openBoard();
-    for (const title of [FIRST, CHILD, AFTER]) await hand.until("the task in the list", shows, ".orbit-list-line[data-kind=row]", title);
+    for (const title of [FIRST, CHILD, AFTER]) await hand.until("the task in the list", shows, "[data-type='orbit-board.main'] .orbit-list-line[data-kind=row]", title);
     await look("8-board-again", ".orbit-page");
-    await hand.reach("the name in the row", () => [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row] .orbit-list-name")].find(one => one.innerText.includes("整理秋季观鸟记录")));
+    await hand.reach("the name in the row", () => [...document.querySelectorAll<HTMLElement>("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row] .orbit-list-name")].find(one => one.innerText.includes("整理秋季观鸟记录")));
     await hand.until("its description", shows, ".orbit-dialog", "forty");
     await hand.until("the due day after restart", shownDue, formatDay(due, "en"));
     await look("9-task-again", ".orbit-dialog");
