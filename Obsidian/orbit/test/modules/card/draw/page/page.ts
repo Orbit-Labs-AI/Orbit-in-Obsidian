@@ -1,4 +1,4 @@
-import { signal } from "@preact/signals";
+import { signal, type Signal } from "@preact/signals";
 import type { CardData, CardRef, GitHubCardData, WebCardData, XCardData } from "../../../../../src/contracts/card.ts";
 import { drawCard, picturesOf } from "../../../../../src/modules/card/draw/index.ts";
 import type { CardDrawing, CardFace, CardLook, CardPicture } from "../../../../../src/modules/card/parts.ts";
@@ -48,7 +48,7 @@ export interface DemoAction {
 }
 
 export function buildShowcase(actions: DemoAction[]) {
-  const picSignals = new Map<string, ReturnType<typeof signal<CardPicture>>>();
+  const picSignals = new Map<string, Signal<CardPicture>>();
   const pressUrls = new Set<string>(["https://pbs.twimg.com/media/TAP1.jpg"]);
   const failedUrls = new Set<string>(["https://pbs.twimg.com/media/FAIL1.jpg"]);
 
