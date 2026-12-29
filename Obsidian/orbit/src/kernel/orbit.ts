@@ -471,11 +471,12 @@ export class Orbit {
     await this.host.local.remove(`kernel/starting.${id}`).catch(() => undefined);
   }
 
-  #value(module: string, name: string, person = this.person): unknown {
+  #value(module: string, name: string, person = this.person, observe?: Caller["observe"]): unknown {
     const read = (of: typeof settings | typeof deviceSettings, id: string): unknown => this.store.lookUp.get(of, id)?.values[name];
     const solo = this.#workspace.kind === "solo", hidden = this.#privateSettings.has(name), id = personSettings(module, solo, this.person, hidden);
     if (hidden) {
-      const row = id && person === this.person ? this.store.lookUp.get(settings, id) : undefined;
+      if (!id || person !== this.person || observe?.(settings.id, id) === false) return undefined;
+      const row = this.store.lookUp.get(settings, id);
       return row?.$.private ? row.values[name] : undefined;
     }
     return read(deviceSettings, module) ?? (id && read(settings, id))
@@ -672,7 +673,7 @@ export class Orbit {
         tell();
       }),
       setting: of => {
-        const value = this.#value(of.id.split(".")[0]!, of.id, by.person);
+        const value = this.#value(of.id.split(".")[0]!, of.id, by.person, observe);
         return value === undefined ? of.normal : of.type.check(value, of.id);
       },
       isOn: of => this.#parts.get(of.id)?.on ?? false,
@@ -704,7 +705,7 @@ export class Orbit {
         const ids = new Set(list.map(one => one.id.split(".")[0]));
         let previous: unknown[] | undefined;
         const tell = (_: unknown, act?: Act) => {
-          const next = list.map(one => this.#value(one.id.split(".")[0]!, one.id, by.person) ?? one.normal);
+          const next = list.map(one => this.#value(one.id.split(".")[0]!, one.id, by.person, observe) ?? one.normal);
           if (previous && next.every((value, index) => value === previous![index])) return;
           previous = next;
           draw(scope, "settings", show, act, act?.do.every(c => c.in === deviceSettings.id));
