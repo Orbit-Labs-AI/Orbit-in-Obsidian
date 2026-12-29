@@ -120,6 +120,11 @@ export class Switch {
     return { raw, map };
   }
 
+  async previousGuide(person: string) {
+    const old = (await this.device.saved())?.localGuide;
+    return old?.person === person ? old.path : undefined;
+  }
+
   async awake(stay?: Stay, pendingIdentity = false) {
     if (pendingIdentity) return;
     const d = this.device, ids = this.installed();
@@ -145,8 +150,8 @@ export class Switch {
       });
       await d.refreshKeys();
     }
-    if (stay) await old.takeSettings?.(stay);
-    const saved: Kept = { ...kept, sources: old.sources };
+    const localGuide = stay && await old.takeSettings?.(stay);
+    const saved: Kept = { ...kept, sources: old.sources, ...localGuide && { localGuide } };
     if (pendingKeys.length) saved.pendingKeys = pendingKeys;
     else delete saved.pendingKeys;
     await d.save(saved);

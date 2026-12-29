@@ -190,7 +190,7 @@ export const OLD_SETTINGS: readonly OldSettingEntry[] = [
     "key": "guidePage",
     "to": "system.guide-note",
     "for": "team",
-    "fromOld": "Copy stored relative note path guidePage directly; empty string means no custom team link."
+    "fromOld": "Keep a validated guidePage only on this device for the previous member. An explicit team setting, including blank, takes precedence."
   },
   {
     "edition": "team",

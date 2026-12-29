@@ -110,7 +110,7 @@ test("whoever waits for the tour sees its reload hold begin and release, also wh
   const { world, device, orbit } = await guideDevice(solo, { skip: ["forge"],
     services: opened => [
       offer(screens, { host: { ...host, home: { host } }, stay: (signal: AbortSignal) => opened().stay(opened().me, signal), note: state(null) } as unknown as Screens),
-      offer(guideHost, { places: name => { trace.push("places"); looked.push(name); return []; }, lastNote: () => null }),
+      offer(guideHost, { places: name => { trace.push("places"); looked.push(name); return []; }, lastNote: () => null, hasNote: () => false, previousGuide: async () => undefined }),
     ],
   });
   const off = orbit.work.onActivity(() => { trace.push("activity"); });
