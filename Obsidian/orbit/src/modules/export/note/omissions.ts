@@ -53,7 +53,7 @@ function omissionMessage(kind: ExportOmissionKind, count: number, samples: reado
       };
     case "block-id":
       return {
-        zh: `已移除块引用标记 ^id（${count} 处）`,
+        zh: `已移除块引用标记（${count} 处）`,
         en: `Block IDs (^id) omitted (${count})`,
       };
     case "orbit-mark":
@@ -84,17 +84,17 @@ function omissionMessage(kind: ExportOmissionKind, count: number, samples: reado
     case "picture-missing":
       return {
         zh: `未能读取图片（${count} 张）${sampleTail}`,
-        en: `Pictures could not be loaded (${count})${sampleTailEn}`,
+        en: `Images could not be loaded (${count})${sampleTailEn}`,
       };
     case "diagram-fallback":
       return {
-        zh: `示意图画不出来，已保留源码（${count} 处）`,
-        en: `Diagrams that could not be drawn were kept as code (${count})`,
+        zh: `无法绘制示意图，已保留源码（${count} 处）`,
+        en: `Diagrams that could not be rendered were kept as source code (${count})`,
       };
     case "orbit-block-fallback":
       return {
-        zh: `交互式 Orbit 块无法冻结，已省略（${count} 处）${sampleTail}`,
-        en: `Interactive Orbit blocks could not be frozen and were omitted (${count})${sampleTailEn}`,
+        zh: `交互式 Orbit 块无法转为静态内容，已省略（${count} 处）${sampleTail}`,
+        en: `Interactive Orbit blocks could not be rendered as static content and were omitted (${count})${sampleTailEn}`,
       };
     case "footnote-unused":
       return {

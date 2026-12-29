@@ -187,6 +187,16 @@
     margin-inline: -11px;
   }
 
+  /* In an empty page only the field in use has an edge. Its words stand in the line of the page all the time. */
+  .orbit-dialog-text .orbit-field:not(.orbit-text *, .orbit-composer *) {
+    margin-inline: -11px;
+  }
+
+  .orbit-dialog-text .orbit-field:not(.orbit-text *, .orbit-composer *, :hover, :focus-within) {
+    border-color: transparent;
+    background: none;
+  }
+
   .orbit-dialog-text {
     display: grid;
     align-content: start;

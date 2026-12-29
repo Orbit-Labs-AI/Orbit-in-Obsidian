@@ -21,8 +21,8 @@ type Repository = GitRepository & {
 };
 
 const needsTeam: Name = {
-  en: "Ask a maintainer to approve the team repository, then connect this computer to that same repository.",
-  zh: "请维护者先批准团队仓库，再把这台电脑连接到同一仓库。",
+  en: "Ask a maintainer to approve the team repository, then connect this device to that same repository.",
+  zh: "请维护者先批准团队仓库，再把这台设备连接到同一仓库。",
 };
 
 function label(address: string) {
@@ -54,9 +54,9 @@ function describe(where: Awaited<ReturnType<typeof destination>>, pause: boolean
   const branch = where.mixed ? "orbit/device/…" : "orbit/history";
   const target = where.name + " · " + branch;
   return {
-    en: target + ". Anyone with access to this repository can read earlier backups. If the branch changes, this computer saves to a separate branch."
+    en: target + ". Anyone with access to this repository can read earlier backups. If the branch changes, this device saves to a separate branch."
       + (pause ? " This pauses automatic commits, pulls and pushes in Obsidian Git." : ""),
-    zh: target + "。有权读取该仓库的人也能查看过去的备份。分支有变时，这台电脑将另开分支保存。"
+    zh: target + "。有权读取该仓库的人也能查看过去的备份。分支有变时，这台设备将另开分支保存。"
       + (pause ? " 同时暂停 Obsidian Git 的自动提交、拉取和推送。" : ""),
   };
 }
@@ -110,7 +110,7 @@ export function setup(options: GitCarrierOptions, choice: () => GitChoice | null
     const timers = await automation(options);
     const result: Checks = { backup: null, restore: null, ignore: null, lock: null };
     if (timers.canRestore) result.restore = offer("restore", stamp(timers.stamp), {
-      en: "Restore the Obsidian Git timers saved on this computer.", zh: "恢复这台电脑原先的 Obsidian Git 定时设置。",
+      en: "Restore the Obsidian Git timers saved on this device.", zh: "恢复这台设备原先的 Obsidian Git 定时设置。",
     });
     const active = choice();
     if (!active || active.runner !== "orbit") return result;

@@ -75,8 +75,8 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   await hand.picture("question");
   const edit = say("编辑选项和优缺点", "Edit options and points");
   for (const text of [north, south]) {
-    if (text === south) await hand.press("edit options", edit);
-    await into(area + " input[data-first]");
+    if (text === south) { await hand.press("what can be added", say("补充信息", "Add details")); await hand.press("edit options", edit); }
+    await into(`${area} input[placeholder="${say("新选项，按回车添加", "New option, Enter to add")}"]`);
     await hand.type(text);
     await hand.key("Enter", "Enter", 13);
     await hand.until("option " + text, (selector, text) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.innerText.includes(text)), choice, text);

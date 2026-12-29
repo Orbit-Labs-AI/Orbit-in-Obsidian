@@ -26,6 +26,7 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 | --- | --- |
 | [管理任务](guide/tasks.zh-CN.md) | 怎样记下要做的事，看清接下来做什么？ |
 | [在笔记里叫 Agent](guide/ask-agent.zh-CN.md) | 怎样在写作的地方让 Agent 做事？ |
+| [让几台设备保持同步](guide/devices.zh-CN.md) | 笔记和任务怎样到另一台电脑或手机上？ |
 
 ## 开始和设置
 
@@ -72,11 +73,20 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 | [查看等你处理的事](guide/waiting.zh-CN.md) | 有哪些事等我处理？ |
 | [收到通知，又不被打扰](guide/notices.zh-CN.md) | Orbit 什么时候弹出横幅，怎样关掉？ |
 
+## 文件和设备
+
+| 页面 | 回答的问题 |
+| --- | --- |
+| [找回以前的版本](guide/versions.zh-CN.md) | 这篇笔记以前怎么写的，怎样找回来？ |
+| [让几台设备保持同步](guide/devices.zh-CN.md) | 笔记和任务怎样到另一台电脑或手机上？ |
+| [两台设备改了同一处时](guide/two-versions.zh-CN.md) | 两台设备都改过，会不会丢内容，以哪个为准？ |
+
 ## GitHub
 
 | 页面 | 回答的问题 |
 | --- | --- |
 | [使用 GitHub](guide/github.zh-CN.md) | 怎样在笔记旁边查看和回复议题、拉取请求？ |
+| [把笔记发布到 GitHub](guide/publish.zh-CN.md) | 怎样发布一篇笔记，哪些内容不会一起发出去？ |
 <!-- guide:end -->
 
 ## 给贡献者

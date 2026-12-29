@@ -280,7 +280,7 @@ function windowOf(
     own.on(element, "click", keep, { capture: true });
     own.on(element, "keydown", event => { if (event.key === "Enter") keep(event); }, { capture: true });
     const writes = writesOf({ get asker() { return asker.peek(); }, fileOf, now: () => host.clock.now(), press: () => { const { event, terms } = last ?? { event: null, terms: new Map() }; last = null; return { press: byPerson(event), terms }; } });
-    const box = fields(own).composer(element, { ...writes, asksAgents: true, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => box.field.focus("end");
+    const box = fields(own).composer(element, { ...writes, asksAgents: true, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", get label() { return say(hint); }, get hint() { return say(hint); }, get sendLabel() { return say(send); }, note: path }), focus = () => box.field.focus("end");
     const [, , kind, id] = writes.draft;
     if (kind === "new") own.own(() => { if (box.state === "empty") release(id as SelectionKey); });
     if (!input.embedded && !pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
@@ -400,7 +400,7 @@ function windowOf(
             ...row && reads.length > 1 ? { onRemove: () => attempt(async () => stay.call(setSelection, { selection, file: row.file!, reads: row.reads.filter((_, at) => at !== index) })) } : {},
           };
         }),
-        composer: { key: `${selection} ${host.language.value}`, mount: writer(asks => startOnPassages(stay, selection, show, asks), words.placeholder, words.send, 0) },
+        composer: { key: selection, mount: writer(asks => startOnPassages(stay, selection, show, asks), words.placeholder, words.send, 0) },
       }),
     ];
   };
@@ -436,7 +436,7 @@ function windowOf(
       scope === "private" && h(AlertBar, { key: "private", text: keeping.privateStart }),
       readOnly() ? null : scope === "unknown" && !barrier.value ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown }) : selected.value
         ? h(AlertBar, { key: "selected", tone: "warn", text: scope === "private" ? words.privatePassage : words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
-        : h(Native, { key: `${aboutKey} ${host.language.value}`, mount: (element, own) => writer(asks => startOn(stay, draftedOn(stay, aboutKey, (one, other) => same(one, other) && privacy(one) === scope), show, asks), words.placeholder, words.send, 0)(element, own) }),
+        : h(Native, { key: aboutKey, mount: (element, own) => writer(asks => startOn(stay, draftedOn(stay, aboutKey, (one, other) => same(one, other) && privacy(one) === scope), show, asks), words.placeholder, words.send, 0)(element, own) }),
       unsentList(aboutKey),
       list("open", words.open, visibleThreads.filter(row => !resolved.includes(row)), true),
       list("resolved", words.resolved, resolved, false),
@@ -524,7 +524,7 @@ function windowOf(
           return passageView(anchor, quote, now, { ...now?.span ? { onJump: jump(anchor) } : {}, ...file && canPoint ? { onChoose: () => away(() => choose({ on: file, thread, anchor })) } : {} });
         }),
         key: thread, label: name.value ? fill(words.thread, { name: name.value }) : words.bare, entries: entriesOf(row, view.visible, view.deleted), place: thread, ...at ? { at } : {},
-        ...readOnly() || !writable ? {} : { composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(asks => replyIn(stay, thread, asks), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
+        ...readOnly() || !writable ? {} : { composer: { key: `${thread} ${resolved}`, mount: writer(asks => replyIn(stay, thread, asks), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
       }),
     ];
   };
@@ -541,20 +541,32 @@ export const drawWindow = (around: Around): Draw => (screen, stay) => {
 
 export interface Shell {
   readonly about: Around["about"];
-  /** The open note and what is selected in it, taken at the moment of asking. */
-  here(eye: Look): Promise<WindowInput | null>;
+  readonly signal?: AbortSignal;
+  ready?(eye?: Look): Promise<unknown>;
+  here(eye: Look, still?: () => boolean): Promise<WindowInput | null>;
   open(input: WindowInput): Promise<unknown>;
 }
 
-export const commentWindow = ({ here, open, about: locate }: Shell) => ({
-  async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
-    const about = on ? { on: writeKey(locate, on, eye) } : await here(eye);
-    if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
-    await open(about);
-    return { shown: "here" } as const;
-  },
-  async openThread(input: { readonly thread: ThreadKey; readonly comment?: CommentKey | null }) {
-    await open(input);
-    return { shown: "here" } as const;
-  },
-});
+export const commentWindow = ({ here, open, about: locate, ready, signal }: Shell) => {
+  let opening = 0;
+  const still = (turn: number) => turn === opening && !signal?.aborted;
+  return {
+    async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
+      const turn = ++opening;
+      await ready?.(eye);
+      if (!still(turn)) return { shown: "here" } as const;
+      const about = on ? { on: writeKey(locate, on, eye) } : await here(eye, () => still(turn));
+      if (!still(turn)) return { shown: "here" } as const;
+      if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
+      await open(about);
+      return { shown: "here" } as const;
+    },
+    async openThread(input: { readonly thread: ThreadKey; readonly comment?: CommentKey | null }, eye?: Look) {
+      const turn = ++opening;
+      await ready?.(eye);
+      if (!still(turn)) return { shown: "here" } as const;
+      await open(input);
+      return { shown: "here" } as const;
+    },
+  };
+};

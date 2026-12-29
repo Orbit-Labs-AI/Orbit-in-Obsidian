@@ -115,11 +115,11 @@ export const splitId = (id: ActId): [writer: string, number: number] => {
   return [id.slice(0, dot), Number(id.slice(dot + 1))];
 };
 
-export function digest(text: string): string {
+export function digest(data: string | Uint8Array): string {
   const half = (seed: number): string => {
     let a = 0xdeadbeef ^ seed, b = 0x41c6ce57 ^ seed;
-    for (let i = 0; i < text.length; i++) {
-      const c = text.charCodeAt(i);
+    for (let i = 0; i < data.length; i++) {
+      const c = typeof data === "string" ? data.charCodeAt(i) : data[i]!;
       a = Math.imul(a ^ c, 2654435761);
       b = Math.imul(b ^ c, 1597334677);
     }

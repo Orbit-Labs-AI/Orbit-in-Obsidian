@@ -78,7 +78,7 @@ export const Heatmap = component({
     pairs: ["协作矩阵", "Collaboration matrix"],
     empty: ["无活动记录", "All zero / empty"],
     loading: ["加载中", "Loading"],
-    frozen: ["静态导出", "Frozen export"],
+    frozen: ["静态导出", "Static export"],
   },
 }, ui => {
   const frame = chartFrame(ui, 540);
