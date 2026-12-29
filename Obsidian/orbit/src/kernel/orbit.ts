@@ -2,7 +2,7 @@ import { Answers } from "./answers.ts";
 import { canonical, namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
 import { Follows, type KeptFollows } from "./follow.ts";
 import { service, signal, type Collection, type Contract, type Follow, type Gesture, type Given, type Setting, type When, type Happened, type Module, type Operation, type Point, type Rec, type RequestVia, type Service, type Signal, type Stamp } from "./declare.ts";
-import { Gate, requestOf, type Call, type Caller, type Doing, type Eye, type Guard, type Looking, type May, type Options, type Outcome } from "./gate.ts";
+import { Gate, requestOf, type Call, type Caller, type Doing, type Eye, type Guard, type Looking, type May, type OperationEnd, type Options, type Outcome } from "./gate.ts";
 import { within, profile, writeWhole, type Host } from "./store/host.ts";
 import { deviceSettings, doings, layerAllowed, own, personSettings, settingLockAllowed, settings } from "./own.ts";
 import { Part, type Alive, type Around, type Ends } from "./part.ts";
@@ -135,6 +135,7 @@ export interface Stay extends Speaker, Watch {
 export interface Context extends Watch {
   look(from: Speaker): Look & { readonly requested: RequestVia | undefined; readonly sharedAnswer: boolean; confine(readers: "private" | "shared" | "unknown"): void };
   readonly keptSoloSettings: boolean;
+  readonly linked?: string | undefined;
   receiveLog(paths: readonly string[]): Promise<void>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
@@ -177,6 +178,7 @@ export const implement = <C extends Contract>(_: C, code: (context: Context, cal
 interface Kept { readonly proposals?: ReturnType<Gate["keepProposals"]>; readonly soloPerson?: string; readonly follows: KeptFollows; readonly sound: string[]; readonly active?: Pick<Stamp, "act" | "device" | "n"> }
 
 export interface Setup { readonly person?: string; readonly language?: keyof Words | (() => keyof Words); readonly environment?: Pick<When, "carrier" | "device" | "role">; readonly workspace: Watch["workspace"]; readonly services?: readonly (readonly [Service, unknown])[];
+  readonly onAside?: (count: number, newer: boolean) => void;
   /** Hears why an act of the person did not happen when nobody has awaited it. */
   readonly refused?: (error: unknown) => void }
 export type ServiceCall = { readonly module: string; readonly by: By; readonly signal: AbortSignal; readonly readPrivate?: () => boolean; readonly via?: RequestVia; readonly localOperation?: string } &
@@ -185,6 +187,9 @@ export type ServiceCall = { readonly module: string; readonly by: By; readonly s
 export type Provider<T> = T | { readonly for: (who: ServiceCall) => T };
 export const offer = <T>(service: Service<T>, it: Provider<T>): readonly [Service, unknown] => [service, it];
 
+export const operationEnded = signal<OperationEnd>("host.operationEnded");
+export const thrown = signal<{ readonly where: string; readonly error: unknown }>("host.thrown");
+type Hear = (value: any, from: Caller) => Promise<void>;
 export const leaving = signal<{ readonly until: Moment }>("host.leaving");
 const PATIENCE = 3000;
 const cycle = (path: Iterable<Part>, part: Part): Refusal => {
@@ -219,7 +224,7 @@ export class Orbit {
   readonly #parts = new Map<string, Part>();
   readonly #parentsFirst: Part[] = [];
   readonly #follows: Follows;
-  readonly #hears = new Map<Signal<any>, Set<(value: any, from: Caller) => void>>();
+  readonly #hears = new Map<Signal<any>, Set<Hear>>();
   readonly #voices: Voices;
   readonly #points = new Points();
   readonly #holds = new Map<string, number>();
@@ -234,7 +239,7 @@ export class Orbit {
   readonly #pendingAuto = new Map<string, { readonly before: unknown; readonly remote: boolean }>();
   readonly #corruptReported = new Set<string>();
 
-  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace, language = "zh", environment, refused }: Setup) {
+  private constructor(host: Host, device: string, modules: readonly Module[], { person = "me", services = [], workspace, language = "zh", environment, refused, onAside }: Setup) {
     this.#workspace = freeze(workspace);
     this.#language = typeof language === "function" ? language : () => language;
     const { role: initialRole, ...restEnv } = environment ?? {};
@@ -261,7 +266,7 @@ export class Orbit {
         if (!this.#closing) { this.#apply(); this.rightsChanged(act, local); }
       } else {
         this.#answers.refresh(act, local);
-        if (rights.size && act.do.some(c => rights.has(c.in))) this.work.frame(this.#rights, () => this.rightsChanged(act, local));
+        if (act.do.some(c => rights.has(c.in) || this.#gate.changesSight(c.in))) this.work.frame(this.#rights, () => this.rightsChanged(act, local));
       }
       if (!local && act.erase) {
         const notice = { act: act.act, scope: (this.store.privateAct(act.act) ? "private" : "shared") as "private" | "shared", targets: act.erase, at: act.at as Moment };
@@ -275,14 +280,16 @@ export class Orbit {
         const last = this.#active, mine = this.store.privateAct(act.act);
         if (!last?.n || (mine === this.store.privateAct(last.act) ? created(last, act) < 0 : !mine)) this.#active = { n: act.n, act: act.act, device: act.device };
       }
-    }, person, workspace.kind === "team");
+    }, person, workspace.kind === "team", onAside);
     this.store.onRewrite = () => { for (const hear of this.#rewriteListeners) void this.work.watch("store.erase-status", () => hear()); };
     this.#follows = new Follows(host, this.store, this.work, (owner, here, cause, signal, key, skipped) => this.#speaker(this.#voices.bind(owner, { skipped, by: here || cause.by.person === person ? cause.by : { person }, via: "automatic", cause, signal, hops: cause.hops ?? 0 }), key), (where, error) => this.report(where, error));
     this.#voices = new Voices(person, this.work, act => this.store.origin(act), caller => this.#speaker(caller));
-    this.#answers = new Answers(this.work, (operation, input, caller) => this.#gate.call(operation, input, caller));
+    this.#answers = new Answers(this.work, (operation, input, caller) => this.#gate.call(operation, input, caller),
+      (owner, act) => !!(owner.by.agent || owner.run?.shared || owner.by.person !== this.person) && this.store.privateEvent(act));
     const collections = new Map<string, AnyCollection>();
     const find = (name: string) => collections.get(name);
     this.#gate = new Gate(this.store, host, this.work, (where, error, unheard) => {
+      if (unheard?.observing) return this.#record(where, error);
       this.report(where, error);
       if (unheard?.via === "window") refused?.(error);
     }, find, (caller, eye, key) => {
@@ -419,7 +426,7 @@ export class Orbit {
       if (id === undefined) continue;
       const times = Number(await this.host.local.read(file)) || 1;
       this.#ended.set(id, times);
-      if (!part || times < 2) continue;
+      if (!part || times < 2 || part.of.guards === true) continue;
       part.failure = new Refusal("failed", `Orbit ended ${times} times while "${id}" was starting; it stays off until you start it again`, { module: id });
       await this.host.local.remove(file);
     }
@@ -499,6 +506,7 @@ export class Orbit {
 
 
 
+
   #speaker(caller: Caller, effect?: string): Speaker {
     const counts = effect ? new Map<string, number>() : undefined;
     freeze(caller.by);
@@ -535,8 +543,36 @@ export class Orbit {
     return part;
   }
 
+  #listen(heard: Signal<any>, tell: Hear): Stop {
+    const all = slot(this.#hears, heard, () => new Set<Hear>());
+    all.add(tell);
+    if (heard === operationEnded && all.size === 1) this.#gate.ended = value => this.#observe(operationEnded, value, all);
+    return () => {
+      all.delete(tell);
+      if (all.size) return;
+      this.#hears.delete(heard);
+      if (heard === operationEnded) this.#gate.ended = undefined;
+    };
+  }
+
+  #observe(heard: Signal<any>, value: object, all: Set<Hear>): void {
+    const listeners = [...all];
+    this.work.frame(value, () => {
+      const from: Caller = { observing: true, by: { person: this.person }, via: "automatic", signal: this.#stop.signal };
+      for (const hear of listeners) if (all.has(hear)) {
+        void hear(Object.freeze(value), from).catch(error => this.#record(heard.id, error));
+      }
+    });
+  }
+
   report(where: string, error: unknown): void {
     if (error instanceof Unopened && this.problems.some(problem => problem.error instanceof Unopened && problem.error.collection === error.collection)) return;
+    this.#record(where, error);
+    const all = this.#hears.get(thrown);
+    if (all) this.#observe(thrown, { where, error }, all);
+  }
+
+  #record(where: string, error: unknown): void {
     this.problems.push({ where, error });
     if (this.problems.length > 100) this.problems.shift();
     if (!this.#diagnostics.size || where.startsWith("logs.")) return;
@@ -822,11 +858,9 @@ export class Orbit {
       ...this.#speaker(cause), ...this.#watch(cause),
       on: (heard, hear) => {
         if (cause.signal.aborted) return;
-        const all = slot(this.#hears, heard, () => new Set());
         const tell = (value: unknown, from: Caller) => this.work.limit(60_000, cause.signal, turn =>
           this.#voices.hearing(cause.signal, this.#voices.heard(cause.signal, from, turn), caller => hear(value as never, caller)));
-        all.add(tell);
-        cause.signal.addEventListener("abort", () => { all.delete(tell); if (!all.size) this.#hears.delete(heard); }, { once: true });
+        cause.signal.addEventListener("abort", this.#listen(heard, tell), { once: true });
       },
       leaving: last => { if (!cause.signal.aborted) { before.add(last); this.#views.add(finish); } },
     };
@@ -951,6 +985,7 @@ export class Orbit {
     const context: Context = {
       ...watch, look, own: voice, device: this.store.device,
       keptSoloSettings: this.#soloPerson === this.person,
+      linked: this.store.log.linked,
       receiveLog: async paths => {
         await Promise.all(paths.map(path => this.store.look(path)));
         if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");
@@ -1096,17 +1131,16 @@ export class Orbit {
       newest: reads.newest,
       emit: (heard, value, from) => {
         living();
+        if (heard === operationEnded || heard === thrown) throw denied();
         const cause = source(from, "emit");
         this.#voices.step(cause);
         for (const hear of this.#hears.get(heard) ?? []) void this.work.watch(heard.id, () => hear(freeze(value), cause));
       },
       hear: (heard, hear) => {
         living();
-        const all = slot(this.#hears, heard, () => new Set());
         const tell = (value: any, from: Caller) => this.work.limit(60_000, heard === leaving ? AbortSignal.any([signal, from.signal]) : signal, turn =>
           hear(value, this.#speaker(this.#voices.heard(signal, from, turn, part))));
-        all.add(tell);
-        end.defer(() => { all.delete(tell); if (!all.size) this.#hears.delete(heard); });
+        end.defer(this.#listen(heard, tell));
       },
       give: (point, item, from) => {
         living();

@@ -13,7 +13,7 @@ import { boardRows } from "../../../src/modules/board/rows/rows.ts"
 import { toggleChosenSet } from "../../../src/ui/parts/columns/bands.ts"
 import { state } from "../../../src/ui/index.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
-import { Device as Member, module, project } from "../task/fixture.ts"
+import { anchor, Device as Member, module, project } from "../task/fixture.ts"
 
 const boardMod: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
 const beside: readonly Module[] = [
@@ -23,7 +23,7 @@ const beside: readonly Module[] = [
 
 async function desk(Kind: typeof Alone = Alone) {
   const world = new World(5)
-  const device = new Kind(world, [project, module, ...beside, boardMod], "ada")
+  const device = new Kind(world, [project, anchor, module, ...beside, boardMod], "ada")
   const orbit: Orbit = await device.open()
   const { me } = orbit
   await world.finish(orbit.part("board").start())
@@ -199,6 +199,7 @@ test("board.create-member-note is team-only, excludes private tasks, and avoids 
   const fakeEye = {
     nameOf: (id: string) => me.nameOf(id),
     all: () => [sharedRow, privateRow],
+    may: (_: unknown, input: { folder: string }) => input.folder === "Members" ? { yes: true } : { yes: false, code: "locked", says: { en: "Locked", zh: "已锁定" } },
   } as unknown as typeof me
 
   const { vault, store } = fakeVault({ "Members/ada board.md": "existing content" })
@@ -216,6 +217,8 @@ test("board.create-member-note is team-only, excludes private tasks, and avoids 
     (error: unknown) => error instanceof Refusal && error.code === "team-only",
   )
 
+  await rejects(runCreateMemberNote(teamCtx, { person: "person:ada", folder: "Locked" }, fakeEye), { code: "locked" })
+  strictEqual(store.size, 1)
   const created = await runCreateMemberNote(teamCtx, { person: "person:ada", name: "Ada", folder: "Members" }, fakeEye)
   strictEqual(created.path, "Members/Ada Board 2.md")
   strictEqual(store.get("Members/ada board.md"), "existing content")

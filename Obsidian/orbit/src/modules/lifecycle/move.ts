@@ -29,7 +29,7 @@ function isStillApproved(context: Context, row: Rec<typeof moves>): boolean {
   return !!live && live.$.made.act === row.$.made.act;
 }
 
-function wasRenamedElsewhere(
+export function wasRenamedElsewhere(
   register: FileRegister,
   context: Context,
   key: FileKey | undefined,

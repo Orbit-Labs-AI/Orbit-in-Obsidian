@@ -1,5 +1,5 @@
-import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, listUsage, localInfo, manageLocal, status, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
-import { Refusal, type Draw, type Of, type Screen, type Stay, type Words } from "../../kernel/index.ts";
+import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, listUsage, localInfo, manageLocal, status, type Blocked, type Spent, type Terms, type Work } from "../../contracts/model.ts";
+import { Refusal, type Draw, type Look, type Of, type Rec, type Screen, type Stay, type Words } from "../../kernel/index.ts";
 import {
   AlertBar, asWritten, Button, component, derived, Disclosure, fill, h, ItemLink, LoadingState, toast, mount, pair, PickerList, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, type Child, type PickerOption,
 } from "../../ui/index.ts";
@@ -39,22 +39,26 @@ const rank = ({ blocked, provider }: Option, mine: ReadonlySet<string>) => !bloc
 const priceOf = ({ price, dearest }: Pick<Option, "price" | "dearest">): Words => !dearest.read && !dearest.written ? { zh: "价格未知", en: "price unknown" }
   : { zh: `每 100 万个 Token，读约 ${price.read} 美元，写约 ${price.written} 美元`, en: `about $${price.read} to read and $${price.written} to write a million tokens` };
 
+type Approvals = (look: Look) => readonly Rec<typeof consents>[];
+const purposeOf = (screen: Screen) => (screen.input as { work?: Work } | null)?.work ?? "answers";
+type Continue = (work: Work) => Promise<void>;
+
 const PickModel = component({
-  id: "model-pick", name: ["选择模型", "Choose a model"], purpose: ["从目录里选回答用的模型和思考档位，选不了的写明原因。", "Chooses the model that answers and its thinking level; one that can't be chosen says why."], props: { ...parts, goOn: s.own<() => Promise<void>>() }, ...quiet,
+  id: "model-pick", name: ["选择模型", "Choose a model"], purpose: ["从目录里选回答用的模型和思考档位，选不了的写明原因。", "Chooses the model that answers and its thinking level; one that can't be chosen says why."], props: { ...parts, goOn: s.own<Continue>(), approvals: s.own<Approvals>() }, ...quiet,
 }, ui => {
-  const { screen, stay, goOn } = ui.props.peek(), listed = state<readonly Option[]>([]), accounts = state<Of<typeof listAccounts.output>["accounts"] | null>(null), closed = state<Words | null>(null), query = state(""), picked = state(""), level = state(""), { act, trouble } = trying(ui);
+  const { screen, stay, goOn, approvals } = ui.props.peek(), work = purposeOf(screen), listed = state<readonly Option[]>([]), accounts = state<Of<typeof listAccounts.output>["accounts"] | null>(null), closed = state<Words | null>(null), query = state(""), picked = state(""), level = state(""), { act, trouble } = trying(ui);
   const levelFor = ({ levels }: Option) => levels.find(one => one === level.peek()) ?? levels.find(one => one === "medium") ?? levels[0] ?? "";
   const pick = (one: Option) => { level.value = levelFor(one); picked.value = one.model; };
   const mine = derived(() => accounts.value && new Set(accounts.value.filter(one => one.state === "ready").map(one => one.provider)));
   const all = derived(() => { const own = mine.value; return own ? listed.value.toSorted((a, b) => rank(a, own) - rank(b, own)) : []; });
-  /** The account that this choice takes along: the dialog names it above the button. */
-  const payerOf = (one: Option) => accounts.value?.find(({ account }) => account === onlyPayer(one.blocked, one.provider, accounts.value ?? [], account => [...stay.all(consents)].some(row => row.account === account && row.notice)));
+  const payerOf = (one: Option) => accounts.value?.find(({ account }) => account === onlyPayer(one.blocked, one.provider, accounts.value ?? [], account => approvals(stay).some(row => row.account === account)));
   let begun = false;
+  const loaded = state(false);
   /** Who chooses for the first time finds the usual model of his own account marked. */
   const offer = () => { const [first] = all.peek(); if (begun && !picked.peek() && first && rank(first, mine.peek()!) < 2) pick(first); };
-  ui.life.own(stay.answer(listModels, {}, ({ models, blocked }) => { listed.value = models; closed.value = blocked?.says ?? null; offer(); }, () => { closed.value = failed; }));
+  ui.life.own(stay.answer(listModels, { work }, ({ models, blocked }) => { loaded.value = true; listed.value = models; closed.value = blocked?.says ?? null; offer(); }, () => { closed.value = failed; }));
   ui.life.own(stay.answer(listAccounts, {}, answer => { accounts.value = answer.accounts; offer(); }, () => { closed.value = failed; }));
-  ui.life.own(stay.answer(status, {}, ({ choice }) => {
+  ui.life.own(stay.answer(status, { work }, ({ choice }) => {
     if (begun) return;
     begun = true;
     if (choice && !picked.peek()) { picked.value = choice.model; level.value = choice.level ?? ""; }
@@ -62,10 +66,10 @@ const PickModel = component({
   }));
   const use = (one: Option, event: Event) => act(async () => {
     const press = screen.pressed(event), payer = payerOf(one);
-    await stay.call(choose, { model: one.model, level: level.peek() });
+    await stay.call(choose, { work, model: one.model, ...(one.levels.length && { level: level.peek() }) });
     if (payer) await stay.call(chooseAccount, { account: payer.account }, { press });
     screen.close();
-    await goOn();
+    await goOn(work);
   });
   const optionOf = (one: Option): PickerOption => {
     const { model, name, providerName, blocked } = one, refused = blocked && !lacksAccount(blocked) ? pair(blocked.says) : undefined;
@@ -79,7 +83,9 @@ const PickModel = component({
   return () => {
     const one = all.value.find(({ model }) => model === picked.value), payer = one && payerOf(one);
     if (closed.value) return h(AlertBar, { tone: "crit", text: pair(closed.value) });
-    if (!all.value.length) return h(LoadingState, { kind: "line" });
+    if (!all.value.length) return loaded.value && accounts.value
+      ? h(AlertBar, { tone: "warn", text: ["请先连接可用的模型账号或本地模型服务。", "Connect a supported account or a local model server first."] })
+      : h(LoadingState, { kind: "line" });
     return h(SettingSheet, { act: h(Button, {
       label: one ? [`用 ${one.name}`, `Use ${one.name}`] : ["使用这个模型", "Use this model"], tone: "main", blocked: one ? undefined : ["先选一个模型", "Choose a model first"],
       onPress: ({ event }) => one && use(one, event),
@@ -96,7 +102,10 @@ const PickModel = component({
   };
 });
 
-function limitsOf({ answer, month: { limit } }: Terms): Words {
+function limitsOf({ work, answer, month: { limit } }: Terms): Words {
+  if (work !== "answers") return limit
+    ? { zh: `本机的模型费用月限额为 ${limit} 美元。`, en: `The monthly model budget on this device is $${limit}.` }
+    : { zh: "本机未设置每月费用限额。", en: "This device has no monthly model budget." };
   const tokens = answer && count(answer);
   if (tokens && limit) return { zh: `一次回答最多 ${tokens} 个 Token，这台设备每月最多约 ${limit} 美元，都可以在设置里改。`, en: `An answer has at most ${tokens} tokens, and this device spends at most about $${limit} a month. Both can be changed in the settings.` };
   if (tokens) return { zh: `单次回答最多 ${tokens} 个 Token，每月费用未设限额。`, en: `An answer has at most ${tokens} tokens. No monthly limit is set.` };
@@ -105,21 +114,22 @@ function limitsOf({ answer, month: { limit } }: Terms): Words {
 }
 
 const ReadTerms = component({
-  id: "model-terms", name: ["同意发送", "Agree to send"], purpose: ["说清内容发给谁、由谁付费、多少钱，然后才能同意；也在这里收回同意。", "Says who receives what, who pays and at which price before one agrees; the yes is taken back here too."], props: parts, ...quiet,
+  id: "model-terms", name: ["同意发送", "Agree to send"], purpose: ["说清内容发给谁、由谁付费、多少钱，然后才能同意；也在这里收回同意。", "Says who receives what, who pays and at which price before one agrees; the yes is taken back here too."], props: { ...parts, approvals: s.own<Approvals>() }, ...quiet,
 }, ui => {
-  const { screen, stay } = ui.props.peek(), now = state<Of<typeof status.output> | null>(null), plan = state<{ readonly notice: string; readonly seal: string } | null>(null), before = state<Words | null>(null), { act, trouble } = trying(ui);
-  const inputOf = ({ account, model, notice }: Terms) => ({ account, model, notice });
+  const { screen, stay, approvals } = ui.props.peek(), now = state<Of<typeof status.output> | null>(null), plan = state<{ readonly notice: string; readonly seal: string } | null>(null), before = state<Words | null>(null), { act, trouble } = trying(ui);
+  const work = purposeOf(screen);
+  const inputOf = ({ work, account, model, notice }: Terms) => ({ work, account, model, notice });
   const prepare = (terms: Terms) => act(async () => {
     const { plan: made } = await stay.call(createConsent, inputOf(terms), { dry: true });
     if (made && now.peek()?.terms?.notice === terms.notice) plan.value = { notice: terms.notice, seal: made.seal };
   });
   const asks = () => now.peek()?.blocked?.why === "consent";
-  ui.life.own(stay.answer(status, {}, answer => {
+  ui.life.own(stay.answer(status, { work }, answer => {
     now.value = answer;
     const { terms } = answer;
     if (!terms) return;
     if (asks() && plan.peek()?.notice !== terms.notice) ui.life.after(0, () => { void prepare(terms); });
-    const old = [...stay.all(consents)].find(one => one.account === terms.account && one.model === terms.model && one.notice && one.notice !== terms.notice);
+    const old = approvals(stay).find(one => one.account === terms.account && one.model === terms.model && (one.work ?? "answers") === work && one.notice !== terms.notice);
     before.value = old?.read?.disclosure ?? null;
   }, () => { trouble.value = failed; }));
   const agree = (terms: Terms, event: Event) => act(async () => {
@@ -139,11 +149,11 @@ const ReadTerms = component({
     const open = blocked?.why === "consent", ready = plan.value?.notice === terms.notice;
     return h(SettingSheet, { act: open
       ? h(Button, { label: ["同意发送", "Agree"], tone: "main", blocked: ready ? undefined : ["正在准备…", "Getting ready…"], onPress: ({ event }) => agree(terms, event) })
-      : h(Button, { label: ["不再发送", "Stop sending"], onPress: ({ event }) => act(async () => { await stay.call(deleteConsent, { account: terms.account }, { press: screen.pressed(event) }); screen.close(); }) }) },
+      : h(Button, { label: ["不再发送", "Stop sending"], onPress: ({ event }) => act(async () => { await stay.call(deleteConsent, { account: terms.account, work }, { press: screen.pressed(event) }); screen.close(); }) }) },
     open && before.value !== null && h(AlertBar, { tone: "warn", text: pair(blocked.says) }),
     paragraphs(terms.disclosure),
     h(SettingIntro, { text: pair(limitsOf(terms)) }),
-    !open && h(SettingIntro, { text: [`你已经同意。选“不再发送”后，经“${terms.accountLabel}”不会再发出任何内容，直到你重新同意。`, `You have agreed. After “Stop sending”, nothing more goes out through “${terms.accountLabel}” until you agree again.`] }),
+    !open && h(SettingIntro, { text: [`“不再发送”只撤销“${terms.accountLabel}”在此用途下的授权，不影响其他用途。`, `“Stop sending” revokes permission for this use of “${terms.accountLabel}” only. Other uses are unaffected.`] }),
     open && before.value && h(Disclosure, { label: ["上次同意时读到的", "What you read last time"], place: "model.before", folds: [{ id: "before", says: ["上次同意时读到的", "What you read last time"], draw: () => before.value && paragraphs(before.value) }] }),
     said);
   };
@@ -256,6 +266,6 @@ const LocalSearch = component({
 });
 
 export const localView = (panel: LocalPanel): Draw => (screen, stay) => { mount(screen, stay, () => h(LocalSearch, { screen, stay, panel })); };
-export const picker = (goOn: () => Promise<void>): Draw => (screen, stay) => { mount(screen, stay, () => h(PickModel, { screen, stay, goOn })); };
-export const reader: Draw = (screen, stay) => { mount(screen, stay, () => h(ReadTerms, { screen, stay })); };
+export const picker = (goOn: Continue, approvals: Approvals): Draw => (screen, stay) => { mount(screen, stay, () => h(PickModel, { screen, stay, goOn, approvals })); };
+export const reader = (approvals: Approvals): Draw => (screen, stay) => { mount(screen, stay, () => h(ReadTerms, { screen, stay, approvals })); };
 export const spendingView: Draw = (screen, stay) => { mount(screen, stay, () => h(MonthUse, { screen, stay })); };

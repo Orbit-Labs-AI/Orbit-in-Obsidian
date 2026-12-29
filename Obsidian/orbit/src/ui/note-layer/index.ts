@@ -9,6 +9,18 @@ import { rememberUndo } from "../../shared/markdown/text.ts";
 import type { Change } from "../../shared/markdown/tree.ts";
 import type { InternalApp } from "../rich-field/internals.ts";
 import { caretLayer } from "./caret.ts";
+export { createStandInsExtension, standInMarks, standInsIn, type StandInEditorHost, type StandInEntry, type StandInMark } from "./stand-ins.ts";
+export {
+  createPastingExtension,
+  isAloneOnLine,
+  isPasteBlocked,
+  isPlainClipboardHtml,
+  PastingRegistry,
+  runPasteIntoState,
+  type PasteStripAnchor,
+  type PasteStripSession,
+  type PastingEditorHost,
+} from "./pasting.ts";
 
 const formatting = ["toggle-checklist-status", "toggle-bullet-list", "toggle-numbered-list", "toggle-blockquote", "toggle-comments"];
 let formattingIn: EditorView | undefined;

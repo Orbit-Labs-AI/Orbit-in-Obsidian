@@ -1,8 +1,9 @@
 import {
-  collection, command, contract, flag, key, list, maybe, moment, one, operation, setting, settingsPart, shape, text, whole, writes,
+  collection, command, contract, flag, give, key, list, maybe, moment, one, operation, setting, settingsPart, shape, text, whole, writes,
 } from "../kernel/index.ts";
 import type { Json, Key, Name, Setting } from "../kernel/index.ts";
 import type { Kind } from "./inbox.ts";
+import { reportSources } from "./old-records.ts";
 import { banners } from "./services.ts";
 
 export const limits = { remembered: 5_000, atOnce: 500, sources: 100, title: 120, line: 500, gatherSeconds: 3, reviewSeconds: 120, threadMinutes: 5 } as const;
@@ -255,7 +256,7 @@ export const notifyModule = contract({
   collections: [here, told],
   operations: { checkBanners, confirmTest, rememberTold, openSystemSettings, testBanner, withdrawTold },
   settings: [agents, comments, decisions, edits, groupMinutes, mentions, quietHours, reviews, systemBanners, tasks],
-  gives: [mobileBanners, command(testBanner, { icon: "bell-ring", replaces: [
+  gives: [mobileBanners, give(reportSources, { id: "notify.personal-reports", feature: "notify.personal-device-migration", data: {} }), command(testBanner, { icon: "bell-ring", replaces: [
     "team/orbit-notify/command/send-test-banner", "personal/orbit-notify/command/send-test-banner", "team/orbit-notify/command/request-permission", "team/orbit-notify/command/retry-banners",
   ] }), checkLine],
   skill: {

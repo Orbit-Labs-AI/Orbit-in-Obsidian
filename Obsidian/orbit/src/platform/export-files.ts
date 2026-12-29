@@ -1,14 +1,10 @@
+import { cleanName } from "../shared/export-name.ts";
 import { folderKey } from "../shared/home.ts";
 
-export type ExportExtension = "pdf" | "docx";
-
-function portableName(name: string): string {
-  const safe = name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").trim().replace(/[. ]+$/, "") || "export";
-  return /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(safe) ? "_" + safe : safe;
-}
+export type ExportExtension = "pdf" | "docx" | "zip";
 
 export function exportName(title: string, format: ExportExtension): string {
-  const name = portableName(title);
+  const name = cleanName(title);
   return name.toLowerCase().endsWith("." + format) ? name : name + "." + format;
 }
 
@@ -31,3 +27,27 @@ export function exportFolder(path: string, names: readonly string[], join: (dir:
 }
 
 export type ExportFolder = ReturnType<typeof exportFolder>;
+
+export interface VaultTarget {
+  readonly adapter: {
+    list(path: string): Promise<{ readonly files: readonly string[]; readonly folders: readonly string[] }>;
+    exists(path: string): Promise<boolean>;
+  };
+  createBinary(path: string, data: ArrayBuffer): Promise<unknown>;
+}
+
+export async function saveVaultExport(vault: VaultTarget, title: string, format: "docx" | "zip", bytes: Uint8Array, folderPath?: string, signal?: AbortSignal, check?: () => void) {
+  const dir = folderPath?.replace(/\/+$/, "") || "/";
+  const { files, folders } = await vault.adapter.list(dir);
+  const names = [...files, ...folders].map(path => path.slice(path.lastIndexOf("/") + 1));
+  const folder = exportFolder(dir, names, (parent, name) => parent === "/" ? name : parent + "/" + name);
+  let candidate = folder.reserve(title, format);
+  while (await vault.adapter.exists(candidate)) {
+    signal?.throwIfAborted();
+    candidate = folder.reserve(title, format);
+  }
+  signal?.throwIfAborted();
+  check?.();
+  await vault.createBinary(candidate, Uint8Array.from(bytes).buffer);
+  return candidate;
+}

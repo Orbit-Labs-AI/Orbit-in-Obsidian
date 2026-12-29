@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert"
+import { assertSteps, countSteps } from "../../../kit/count-steps.ts"
 import { test } from "node:test"
 import { boardRows, type RowView } from "../../../../src/modules/board/rows/rows.ts"
 import type { RowSource } from "../../../../src/contracts/board.ts"
@@ -435,7 +436,7 @@ test("Non-finite numbers count as nothing in sorting, grouping, filtering, and s
   assert.deepEqual(missingOnly.cells[0]!.rows.map(r => r.id), ["a", "d", "e"])
 })
 
-test("Duplicate IDs are told apart by parent and declared fields alone, never walking cyclic object graphs", () => {
+test("Duplicate IDs are told apart by parent and declared fields alone, never walking cyclic object graphs", t => {
   interface Linked { id: string; parent: string | null; title: string; links: Linked[]; secret: string }
   const hub: Linked[] = Array.from({ length: 24 }, (_, i) => ({
     id: i < 2 ? "dup" : "n" + i,
@@ -450,11 +451,10 @@ test("Duplicate IDs are told apart by parent and declared fields alone, never wa
     parent: x => x.parent,
     fields: { title: { read: x => x.title } },
   }
-  const start = performance.now()
+  const steps = countSteps()
   const forward = boardRows(hub, linkedSource, {})
   const backward = boardRows(hub.slice().reverse(), linkedSource, {})
-  const elapsed = performance.now() - start
-  assert.ok(elapsed < 100, "Expected fast duplicate tie-break without graph traversal, took " + elapsed.toFixed(1) + " ms")
+  assertSteps(t, steps(), 3_000, "telling two rows of the same id apart without a walk through what they link to")
   const titles = (res: typeof forward) => res.cells[0]!.rows.filter(r => r.id === "dup").map(r => [r.key, r.item.title])
   assert.deepEqual(titles(forward), [["dup", "first"], ["item:1:dup", "second"]])
   assert.deepEqual(titles(backward), [["dup", "first"], ["item:1:dup", "second"]])

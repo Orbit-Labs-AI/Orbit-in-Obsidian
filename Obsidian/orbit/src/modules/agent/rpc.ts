@@ -1,4 +1,5 @@
 import type { Why } from "../../contracts/agent.ts";
+import { crewCannot, piFolder } from "../../contracts/crew.ts";
 import { costOf, fieldsOf, isSignedOut, lastWord, listOf, textOf, whyOfStatus, type Fields, type Harness, type Line, type Said } from "./harness.ts";
 import { bridged, bridgeFile, bridgeTo } from "./orbit-bridge.ts";
 
@@ -54,13 +55,16 @@ async function modelOf(line: Line, records: AsyncGenerator<Fields, void>): Promi
 
 /** Pi over its RPC mode. Its own tools are off; it gets those of Orbit when Orbit has opened a door for the run. */
 export const rpc: Harness = {
-  command: ({ model, thinking, door }) => ({
-    args: [
-      ...ALONE, ...door ? ["--extension", bridgeFile, "--tools", bridged.join(",")] : ["--no-tools"],
-      ...model === null ? [] : ["--model", model], ...thinking === null ? [] : ["--thinking", thinking],
-    ],
-    ...door && { files: { [bridgeFile]: bridgeTo(door) } },
-  }),
+  command({ model, thinking, door, folder }) {
+    if (!folder || !piFolder(folder)) throw crewCannot("not-connected");
+    return {
+      args: [
+        "--agent-dir", folder, ...ALONE, ...door ? ["--extension", bridgeFile, "--tools", bridged.join(",")] : ["--no-tools"],
+        ...model === null ? [] : ["--model", model], ...thinking === null ? [] : ["--thinking", thinking],
+      ],
+      ...door && { files: { [bridgeFile]: bridgeTo(door) } },
+    };
+  },
   async *talk(line, { model }, question) {
     const records = line.records(), now = await modelOf(line, records);
     if (now === null) return;

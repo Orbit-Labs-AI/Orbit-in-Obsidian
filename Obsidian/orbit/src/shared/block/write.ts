@@ -4,7 +4,9 @@ import { quoted } from "./values.ts";
 
 const PLAIN = /^[^\s:：#"'[\]{}&*!|>%@`,-][^:：#]*$/u;
 /** The one written form of a block. It takes what was read, not what was placed: there the names have become keys. */
-export function write({ kind, title, values, inputs, at }: Reading, act: NoteAct | null): string {
+export function write({ kind, title, values, inputs, at }: Pick<Reading, "title" | "values" | "inputs" | "at"> & {
+  readonly kind: Pick<NonNullable<Reading["kind"]>, "name" | "lines"> | null;
+}, act: NoteAct | null): string {
   if (!kind) throw new Error("Only a block that was understood can be written.");
   const its = act ? inputLines(act) : {}, lines: { readonly line: number; readonly text: string }[] = [];
   const put = (id: string, value: string): void => { lines.push({ line: at[id]?.line ?? Infinity, text: `${id}: ${value}` }); };

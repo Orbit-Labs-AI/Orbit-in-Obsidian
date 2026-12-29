@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { find, limits, type FindInput } from "../../../src/contracts/search.ts";
 import type { FromIndex, NamedFile, Sheet, ToIndex } from "../../../src/shared/search/types.ts";
 import { createIndex, type Engine } from "../../../src/workers/index/held.ts";
-import { assertLocalBudget } from "../../kit/timing.ts";
+import { inTime } from "../../kit/timing.ts";
 import { World } from "../../kit/world/world.ts";
 import { noVectors } from "../../kit/vectors.ts";
 
@@ -65,7 +65,7 @@ test("1,200 notes yield twenty finds within a letter; totals and the next page a
   const ms = performance.now() - start;
   assert.equal(v.found()[0]?.answer.found.length, 20);
   t.diagnostic("First twenty: " + ms.toFixed(2) + " ms");
-  assertLocalBudget(t, ms, 100, "first twenty");
+  inTime(ms, 100, "first twenty");
   await v.world.run();
   const page = v.answer();
   assert.deepEqual(page.all, { found: 1_200, matches: 1_200 });

@@ -156,17 +156,22 @@ test("editor.composer: an answer never confirms words that came after its write,
 
 test("editor.composer: words that the disk refused go again when the field is left, without another key", { tags: ["editor.composer"] }, async () => {
   const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "refused"];
-  const writings = new Writings(store, clock), { writing, leave } = writings.take(key);
+  let held = 0;
+  const writings = new Writings(store, clock, undefined, () => { held++; return () => { held--; }; });
+  const { writing, leave } = writings.take(key);
   store.failPuts("device full");
   writing.text = "Last words";
   writing.touch();
+  assert.equal(held, 1);
   await clock.flushMicrotasks();
   assert.equal(writing.kept, "only here");
+  assert.equal(held, 1, "refused text still holds a restart after focus leaves the field");
   store.failPuts(null);
 
   writing.save();
   await clock.flushMicrotasks();
   assert.equal(writing.kept, "kept");
+  assert.equal(held, 0);
   assert.equal((await store.get(key))?.text, "Last words");
   const puts = () => store.events.filter(event => event.startsWith("put:start:")).length, before = puts();
   writing.save();

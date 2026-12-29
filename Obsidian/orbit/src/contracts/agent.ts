@@ -217,6 +217,26 @@ export const createRequest = operation({
   refuses: refusals,
 });
 
+/** What a person agreed to beforehand, for requests that nobody presses for. */
+export type Agreed = Pick<Terms, "model" | "thinking" | "account" | "destination">;
+/** `of`: the kind of key by which such an agreement is named. The code gives the terms that were agreed to for exactly this request, or refuses. It is asked before the request and again as it is written. */
+export const consents = point<{ readonly of: string }, (consent: Key, request: NewRequest, look: Pick<Look, "get">) => Agreed>({
+  id: "agent.consents", feature: "agent.request", name: { zh: "事先同意的请求", en: "Requests agreed to beforehand" },
+});
+
+export const startRequest = operation({
+  id: "agent.start-request",
+  feature: "agent.request",
+  does: "write",
+  silent: true,
+  agent: "asks",
+  name: { zh: "按事先的同意请求 Agent", en: "Ask the agent as agreed beforehand" },
+  what: { zh: "只由 Orbit 自己调用。本人事先同意过的请求，核对内容、模型、账号和去向都与同意时一致后才开始。", en: "Called only by Orbit itself. A request the person agreed to beforehand begins once its words, model, account and destination are proven to be those of the agreement." },
+  input: shape({ consent: item, ask: asked, until: moment({ zh: "最晚开始时间", en: "Nobody begins after this" }) }),
+  writes: [writes(requests, { create: true })],
+  refuses: { ...refusals, "not-agreed": { zh: "本人没有同意过这样的请求", en: "The person hasn’t agreed to this request" }, gone: { zh: "请求所涉及的内容已不在", en: "What the request is about is no longer there" } },
+});
+
 export interface Permit {
   readonly from: NonNullable<RequestRow["from"]>;
   readonly signal: AbortSignal;
@@ -690,10 +710,10 @@ export const agentModule = contract({
   uses: [agentEntry],
   settings: [atOnce, dailyRemote, maxMinutes, programPaths, tryAgain],
   operations: {
-    answerAskBack, applyProposal, askBack, askProgram, cancelAskBack, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dismissProposal, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, purgeAnswers, purgeRequests, receiveRequest, recordProposal, resumeRequest, scanPrograms, settleRequest, startPart, stopPart, stopRequest, undoProposal, updatePart, viewAnswer,
+    answerAskBack, applyProposal, askBack, askProgram, cancelAskBack, confirmAnswer, connectProgram, createRequest, creditActivity, describeAttribution, disconnectProgram, dismissProposal, dropAnswer, keepAnswer, listParts, listPrograms, moveRequest, noteModels, placeAnswer, purgeAnswers, purgeRequests, receiveRequest, recordProposal, resumeRequest, scanPrograms, settleRequest, startPart, startRequest, stopPart, stopRequest, undoProposal, updatePart, viewAnswer,
   },
   signals: [requestEnded],
-  points: [answering, belowAnswer, desk, drivers, permission, programsHere, requestsView, runJournal],
+  points: [answering, belowAnswer, consents, desk, drivers, permission, programsHere, requestsView, runJournal],
   gives: [
     answerGift,
     give(below, { id: "agent.below-comment", feature: "agent.progress", data: {} }),
@@ -703,7 +723,7 @@ export const agentModule = contract({
       feature: "store.erase-copies",
       data: { collections: [requests.id, answers.id], label: { en: "Agent requests and kept answers", zh: "Agent 请求与保留回答" } },
     }),
-    give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: {} }),
+    give(happened, { id: "agent.happened", feature: "agent.activity-credit", data: { name: { zh: "Agent 请求", en: "Agent requests" } } }),
     give(desk, { id: "agent.here", feature: "agent.progress", data: {} }),
     give(parts, { id: "agent.on-task", feature: "agent.progress", data: { on: ["task"], name: { zh: "AlphainO", en: "AlphainO" }, place: "folded", order: 120, as: "own" } }),
     give(drivers, { id: "agent.program-agy", feature: "agent.programs", data: { agent: "agy", sends: askProgram } }),

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { createComment, replyTo, threads } from "../../../src/contracts/comment.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
@@ -28,7 +29,7 @@ test("contextModule is registered in src/modules/index.ts", { tags: ["context.pa
   assert.ok(found, "contextModule must be registered in src/modules/index.ts");
 });
 
-test("packs Chinese and English note passage with ancestor headings and bounded surrounding blocks", { tags: ["context.pack", "context.budget"] }, async () => {
+test("packs Chinese and English note passage with ancestor headings and bounded surrounding blocks", { tags: ["context.pack", "context.budget"] }, async t => {
   const env = await openHarness();
   try {
     const note = [
@@ -60,9 +61,9 @@ test("packs Chinese and English note passage with ancestor headings and bounded 
       { on: { to: "place", place }, seen, words: tree.source(targetBlock), why: "here" },
     ]);
 
-    const t0 = performance.now();
+    const steps = countSteps();
     const packet = await env.pack(ask, 4_000);
-    const ms = performance.now() - t0;
+    const cost = steps();
 
     assertPacketAccounting(packet);
     assert.equal(packet.request, ask.request);
@@ -88,13 +89,13 @@ test("packs Chinese and English note passage with ancestor headings and bounded 
     const aroundText = around.map(s => s.text).join("\n");
     assert.match(aroundText, /12,400/);
     assert.match(aroundText, /reconcile invoices/);
-    assert.ok(ms < 1_000, `expected fast bilingual pack, took ${ms.toFixed(1)} ms`);
+    assertSteps(t, cost, 20_000, "packing a passage in two languages");
   } finally {
     await env.close();
   }
 });
 
-test("packs a Markdown table cell or row with its column headers intact", { tags: ["context.pack", "context.budget"] }, async () => {
+test("packs a Markdown table cell or row with its column headers intact", { tags: ["context.pack", "context.budget"] }, async t => {
   const env = await openHarness();
   try {
     const note = [
@@ -121,9 +122,9 @@ test("packs a Markdown table cell or row with its column headers intact", { tags
       { on: { to: "place", place: cellPlace }, seen: await env.version(file), words: "9999", why: "here" },
     ]);
 
-    const t0 = performance.now();
+    const steps = countSteps();
     const packet = await env.pack(ask, 3_000);
-    const ms = performance.now() - t0;
+    const cost = steps();
 
     assertPacketAccounting(packet);
     const tableSource = packet.sources.find(s => s.kind === "table");
@@ -132,13 +133,13 @@ test("packs a Markdown table cell or row with its column headers intact", { tags
     assert.match(tableSource.text, /小计 Subtotal/);
     assert.match(tableSource.text, /对象存储/);
     assert.match(tableSource.text, /9999/);
-    assert.ok(ms < 1_000, `expected fast table pack, took ${ms.toFixed(1)} ms`);
+    assertSteps(t, cost, 20_000, "packing a table");
   } finally {
     await env.close();
   }
 });
 
-test("packs a passage from a 500 KB note within budget without mid-sentence truncation and names omitted remainder", { tags: ["context.pack", "context.budget"] }, async () => {
+test("packs a passage from a 500 KB note within budget without mid-sentence truncation and names omitted remainder", { tags: ["context.pack", "context.budget"] }, async t => {
   const env = await openHarness();
   try {
     const sections: string[] = ["# Large Engineering Spec 大型技术文档"];
@@ -164,12 +165,12 @@ test("packs a passage from a 500 KB note within budget without mid-sentence trun
       { on: { to: "place", place }, seen: await env.version(file), words: tree.source(target), why: "here" },
     ]);
 
-    const t0 = performance.now();
+    const steps = countSteps();
     const packet = await env.pack(ask, 6_000);
-    const ms = performance.now() - t0;
+    const cost = steps();
 
     assertPacketAccounting(packet);
-    assert.ok(ms < 2_500, `500 KB note pack took ${ms.toFixed(1)} ms`);
+    assertSteps(t, cost, 3_000_000, "packing from a note of 500 KB");
     const passage = packet.sources.find(s => s.kind === "passage");
     assert.ok(passage && passage.text.includes("K-9042"));
     const headings = packet.sources.find(s => s.kind === "headings");
@@ -247,7 +248,7 @@ test("reports deleted passages and deleted files as omitted gone, and marks chan
   }
 });
 
-test("packs a comment thread with replies and the passage or note it hangs on, and detects new replies", { tags: ["context.pack", "context.freshness"] }, async () => {
+test("packs a comment thread with replies and the passage or note it hangs on, and detects new replies", { tags: ["context.pack", "context.freshness"] }, async t => {
   const env = await openHarness();
   try {
     const note = [
@@ -272,9 +273,9 @@ test("packs a comment thread with replies and the passage or note it hangs on, a
       { on: { to: "place", place }, seen: await env.version(file), words: tree.source(para), why: "chosen" },
     ]);
 
-    const t0 = performance.now();
+    const steps = countSteps();
     const packet = await env.pack(ask, 6_000);
-    const ms = performance.now() - t0;
+    const cost = steps();
 
     assertPacketAccounting(packet);
     const threadSrc = packet.sources.find(s => s.kind === "thread");
@@ -286,13 +287,13 @@ test("packs a comment thread with replies and the passage or note it hangs on, a
 
     const passageSrc = packet.sources.find(s => s.kind === "passage");
     assert.ok(passageSrc && passageSrc.text.includes("60 per minute"));
-    assert.ok(ms < 1_000, `thread pack took ${ms.toFixed(1)} ms`);
+    assertSteps(t, cost, 27_000, "packing a thread");
   } finally {
     await env.close();
   }
 });
 
-test("packs a task with full description, state, dates, parent, project, direct relations and comments", { tags: ["context.pack", "context.budget"] }, async () => {
+test("packs a task with full description, state, dates, parent, project, direct relations and comments", { tags: ["context.pack", "context.budget"] }, async t => {
   const env = await openHarness();
   try {
     const projectNote = await env.addNote("Projects/Orbit.md", "# Orbit 2026\n\nUnified plugin roadmap.");
@@ -326,9 +327,9 @@ test("packs a task with full description, state, dates, parent, project, direct 
       { on: { to: "item", item: childTask! }, seen: null, words: null, why: "here" },
     ]);
 
-    const t0 = performance.now();
+    const steps = countSteps();
     const packet = await env.pack(ask, 16_000);
-    const ms = performance.now() - t0;
+    const cost = steps();
 
     assertPacketAccounting(packet);
     const mainTask = packet.sources.find(s => s.kind === "task" && s.address === childTask);
@@ -353,7 +354,7 @@ test("packs a task with full description, state, dates, parent, project, direct 
     const commentSrc = packet.sources.find(s => s.kind === "thread");
     assert.ok(commentSrc, "task comments must be included");
     assert.match(commentSrc.text, /500 KB note timing/);
-    assert.ok(ms < 1_000, `task pack took ${ms.toFixed(1)} ms`);
+    assertSteps(t, cost, 40_000, "packing a task");
   } finally {
     await env.close();
   }

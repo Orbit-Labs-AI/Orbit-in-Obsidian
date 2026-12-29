@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
@@ -10,6 +10,7 @@ import { transferGuard, type Guard as Transfers } from "../../../src/contracts/g
 import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { processes } from "../../../src/contracts/services.ts";
 import { contract, give, implement, offer, Refusal, updateSettings, type Guard, type Module } from "../../../src/kernel/index.ts";
+import { folderFor, piOwner } from "../../../src/modules/agent/pi-profile.ts";
 import { createDesktopProcesses } from "../../../src/platform/desktop/processes.ts";
 import { DeviceAccess } from "../../../src/platform/services/access.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
@@ -67,7 +68,7 @@ export type Desk = Harbour & {
 /** A computer with real child processes behind the real admission of the host. Nothing here reaches a network. */
 export async function desk(t: TestContext, { more = [], onComputer = true, isTeam = false }: { readonly more?: readonly Module[]; readonly onComputer?: boolean; readonly isTeam?: boolean } = {}): Promise<Desk> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "orbit-crew-"))), life = new AbortController();
-  const programs = createDesktopProcesses({ signal: life.signal, maxConcurrent: 4 }), access = new DeviceAccess(), notes = new MemoryPages();
+  const programs = createDesktopProcesses({ signal: life.signal, maxConcurrent: 4, home: dir }), access = new DeviceAccess(), notes = new MemoryPages();
   notes.files.set(NOTE, NOW);
   const lab = new Lab({ notes, more: [...parts, ...more, ...isTeam ? [shares] : []] }), setup = lab.device.setup;
   lab.device.setup = () => { const base = setup.call(lab.device); return { ...base, ...isTeam && { workspace: { kind: "team", name: "Harbour" } as const }, services: [...base.services!, ...onComputer ? [offer(processes, access.processes(programs.service))] : []] }; };
@@ -88,6 +89,10 @@ export async function desk(t: TestContext, { more = [], onComputer = true, isTea
     async places(...entries: string[]) { await it.real(lab.orbit.me.call(updateSettings, { for: "device", set: { [programPaths.id]: entries } }, press())); },
     async install(...kinds: ProgramKind[]) {
       for (const kind of kinds) copyFileSync(join(import.meta.dirname, `fixtures/${standIns[kind] ?? "program"}.mjs`), join(dir, `${kind}.mjs`));
+      if (kinds.includes("pi")) {
+        const folder = folderFor(piOwner({ device: lab.orbit.store.device, me: lab.orbit.person }), { slot: 0, plans: [], ready: true });
+        mkdirSync(join(dir, folder.slice(2)), { recursive: true });
+      }
       await it.places(...kinds.map(kind => join(dir, `${kind}.mjs`)));
     },
     acts(act: string, answer = "") { writeFileSync(join(dir, "act"), act); writeFileSync(join(dir, "answer"), answer); },

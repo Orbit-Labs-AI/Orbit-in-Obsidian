@@ -145,7 +145,7 @@ if (scenario === "first") {
     await pane.until("the list stands", said, "Features");
     const list = await pane.run(() => document.querySelector<HTMLElement>(".vertical-tab-content-container")!.innerText);
     check("no unavailable features counted", !/\d+ off/.test(list), list);
-    for (const query of ["Access", "Roster", "team", "团队动态"]) {
+    for (const query of ["Crew", "Roster", "team", "团队动态"]) {
       const seen = await type(query);
       check(query, !/Access|Roster|all devices follow|Show activity on start/.test(seen), seen);
     }

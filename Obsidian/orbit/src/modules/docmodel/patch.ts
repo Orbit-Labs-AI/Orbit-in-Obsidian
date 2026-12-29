@@ -394,7 +394,7 @@ export function verify(tree: MarkdownTree, changes: readonly Change[], guards: r
   /** Every other module's region must still be recognised as the exact same region with its bytes and context. */
   for (const { guard, before } of guarded) {
     const nowRegions = [...guard.regions(after)]
-    if (extra.isSealed && nowRegions.length > before.length) return { refused: [{ edit: 0, why: "managed", use: guard.use }] }
+    if ((extra.isSealed || guard.isSealed) && nowRegions.length > before.length) return { refused: [{ edit: 0, why: "managed", use: guard.use }] }
     for (const { span, text, path } of before) {
       const mapped = span.from === span.to ? { from: moves.mapPos(span.from, 1), to: moves.mapPos(span.to, 1) } : { from: moves.mapPos(span.from, 1), to: moves.mapPos(span.to, -1) }
       const kept = nowRegions.find(r => r.from === mapped.from && r.to === mapped.to)
