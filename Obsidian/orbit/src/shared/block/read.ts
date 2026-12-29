@@ -41,6 +41,8 @@ class Reader {
   readonly inputs: Record<string, unknown> = Object.create(null);
   readonly at: Record<string, LineSpot> = Object.create(null);
   readonly written: Record<string, string> = Object.create(null);
+  /** The last line while somebody writes: the entries of its list may still follow below it. */
+  open: Pair | undefined;
   constructor(lines: readonly string[], knows: Knows, growing: boolean) {
     this.lines = lines;
     this.knows = knows;
@@ -49,8 +51,12 @@ class Reader {
 
   read(isUnfinished: boolean): Reading {
     const all = byName(this.knows.kinds), { pairs, strange, complete } = cutLines(this.lines, isUnfinished, name => find(name, all) !== null);
-    for (const line of strange) this.say({ line, from: 0, to: this.lines[line - 1]!.length }, "line", words("This line isn't `name: value`. Is the closing ``` missing above it?", "这一行不是 `名称: 值` 的写法。上面是不是漏了结尾的 ```？"));
+    for (const line of strange) this.say({ line, from: 0, to: this.lines[line - 1]!.length }, "line", words(
+      "This line isn't `name: value`. Is the closing ``` missing above it?",
+      "这一行不是 `名称: 值` 的写法。上面是不是漏了结尾的 ```？",
+    ));
     if (!pairs.length && !strange.length && !this.growing) this.say({ line: 1, from: 0, to: 0 }, "nothing", this.whatThereIs(words("The first line says what this is", "第一行写明这是什么"), this.knows.kinds));
+    this.open = this.growing ? pairs.at(-1) : undefined;
     const flat = this.unnested(pairs), first = flat.length ? this.first(flat) : null, title = first && this.body(first, flat);
     this.findings.sort((a, b) => a.line - b.line || a.from - b.from);
     if (!first || title === null) return unread(this.findings, complete);
@@ -112,11 +118,17 @@ class Reader {
     if (elsewhere) this.sayName(first, "kind", words(`The line \`${elsewhere.name}: …\` has to be the first.`, `\`${elsewhere.name}: …\` 要写在第一行。`), {
       repair: { lines: [{ line: first.line, to: line(elsewhere) }, { line: elsewhere.line, to: line(first) }] },
     });
-    else if (near) this.sayName(first, "kind", words(`There is no block called “${first.name}”. Is it ${near}?`, `没有叫“${first.name}”的块，是 ${near} 吗？`), { repair: instead(first, headed(near, first.raw)) });
+    else if (near) this.sayName(first, "kind", words(
+      `There is no block called “${first.name}”. Is it ${near}?`,
+      `没有叫“${first.name}”的块，是 ${near} 吗？`,
+    ), { repair: instead(first, headed(near, first.raw)) });
     else if (fits.length && fits.length < 4) this.say({ line: first.line, from: 0, to: 0 }, "kind", this.whatThereIs(words("The first line is missing. It says what this is", "缺了第一行。第一行写明这是什么"), fits), {
       ...(fits.length === 1 && { repair: instead(first, `${fits[0]!.name}:\n${line(first)}`) }),
     });
-    else this.sayName(first, "kind", words(`There is no block called “${first.name}”; there are ${kinds.map(one => one.name).join(", ")}.`, `没有叫“${first.name}”的块。第一行可以是：${kinds.map(one => one.name).join("、")}。`));
+    else this.sayName(first, "kind", words(
+      `There is no block called “${first.name}”; there are ${kinds.map(one => one.name).join(", ")}.`,
+      `没有叫“${first.name}”的块。第一行可以是：${kinds.map(one => one.name).join("、")}。`,
+    ));
     return null;
   }
 
@@ -149,7 +161,10 @@ class Reader {
     const id = does && this.values["does"] === undefined ? undefined : doing(kind, this.values), act = id === undefined ? null : this.knows.act(id);
     if (does && id !== undefined && !act) {
       const open = this.knows.acts(), near = nearest(id, open.map(id => ({ id })))?.id;
-      this.say(this.valueSpot(does), "operation", words(`A block can't do “${id}”. It can do: ${open.join(", ")}.`, `块里不能写“${id}”。可以写：${open.join("、")}。`), near ? { repair: instead(does, `does: ${near}`) } : {});
+      this.say(this.valueSpot(does), "operation", words(
+        `A block can't do “${id}”. It can do: ${open.join(", ")}.`,
+        `块里不能写“${id}”。可以写：${open.join("、")}。`,
+      ), near ? { repair: instead(does, `does: ${near}`) } : {});
     }
     return act;
   }
@@ -163,6 +178,7 @@ class Reader {
     this.at[id] = this.valueSpot(pair);
     this.written[id] = pair.raw;
     const { takes, needed } = line;
+    if (!pair.raw && pair === this.open) return;
     if (!pair.raw) return this.sayName(pair, "value", words(`${EMPTY.en} ${capital(takes.says.en)}.`, `${EMPTY.zh.slice(0, -1)}。可以写：${takes.says.zh}。`), { level, ...(!needed && without) });
     const got = takes.read(pair.raw);
     if ("wrong" in got) {
@@ -177,7 +193,10 @@ class Reader {
   private unknown(pair: Pair, lines: BlockLines): void {
     const all = named(lines), near = nearest(pair.name, all)?.id;
     if (near) return this.sayName(pair, "name", words(`There is no “${pair.name}” here. Is it ${near}?`, `这里没有“${pair.name}”，是 ${near} 吗？`), { repair: instead(pair, `${near}: ${pair.raw}`) });
-    this.sayName(pair, "name", words(`There is no “${pair.name}” here. There are: ${all.map(one => one.id).join(", ")}.`, `这里没有“${pair.name}”。可以写：${all.map(one => `${one.id}（${one.words!.zh}）`).join("、")}。`));
+    this.sayName(pair, "name", words(
+      `There is no “${pair.name}” here. There are: ${all.map(one => one.id).join(", ")}.`,
+      `这里没有“${pair.name}”。可以写：${all.map(one => `${one.id}（${one.words!.zh}）`).join("、")}。`,
+    ));
   }
   private finish(kind: Kind, first: Pair, title: string, { line }: Pair, lines: BlockLines): string {
     const whole = { line, from: 0, to: this.lines[line - 1]!.length }, head = { line: first.line, from: 0, to: 0 };
@@ -210,9 +229,18 @@ const OPEN = words("Is the closing ``` missing?", "是不是漏了结尾的 ```�
 /** What each line says, from the text alone, and every mistake at its place. Whether a name exists is seen by `place`. While somebody still writes, half a line is never judged. */
 export function read(source: string, knows: Knows, growing = false): Reading {
   const refuse = (line: number, to: number, code: FindingCode, en: string, zh: string): Reading => unread([{ line, from: 0, to, code, level: "wrong", says: words(en, zh) }]);
-  if (source.length > limits.characters) return refuse(1, 0, "size", `This block has ${source.length} characters; ${limits.characters} fit. ${OPEN.en}`, `这一块有 ${source.length} 个字符，最多 ${limits.characters} 个。${OPEN.zh}`);
+  if (source.length > limits.characters) return refuse(1, 0, "size",
+    `This block has ${source.length} characters; ${limits.characters} fit. ${OPEN.en}`,
+    `这一块有 ${source.length} 个字符，最多 ${limits.characters} 个。${OPEN.zh}`,
+  );
   const lines = source.split(/\r\n?|\n/);
-  if (/^\s*\{/.test(source)) return growing ? unread([]) : refuse(1, lines[0]!.length, "nested", "A block isn't JSON. Write `kind: title` in the first line and one `name: value` in each line below.", "块不用 JSON。第一行写 `种类: 标题`，下面每行写一个 `名称: 值`。");
-  if (lines.length > limits.lines + 1) return refuse(limits.lines + 1, 0, "size", `This block has ${lines.length} lines; ${limits.lines} fit. ${OPEN.en}`, `这一块有 ${lines.length} 行，最多 ${limits.lines} 行。${OPEN.zh}`);
+  if (/^\s*\{/.test(source)) return growing ? unread([]) : refuse(1, lines[0]!.length, "nested",
+    "A block isn't JSON. Write `kind: title` in the first line and one `name: value` in each line below.",
+    "块不用 JSON。第一行写 `种类: 标题`，下面每行写一个 `名称: 值`。",
+  );
+  if (lines.length > limits.lines + 1) return refuse(limits.lines + 1, 0, "size",
+    `This block has ${lines.length} lines; ${limits.lines} fit. ${OPEN.en}`,
+    `这一块有 ${lines.length} 行，最多 ${limits.lines} 行。${OPEN.zh}`,
+  );
   return new Reader(lines, knows, growing).read(growing && !source.endsWith("\n"));
 }
