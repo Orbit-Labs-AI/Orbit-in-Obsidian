@@ -254,8 +254,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     return leavingDone;
   };
 
+  let releaseStorage: (() => void) | undefined;
   function open(host: Running["host"], setup: Setup) {
-    options.pages?.bindStorage(host.local);
+    signal.throwIfAborted();
+    releaseStorage = options.pages?.bindStorage(host.local);
     return Orbit.open(kernel(host), modules, setup);
   }
 
@@ -268,7 +270,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     } finally {
       orbit = undefined;
       try { await stopCarrying(); } finally {
-        options.pages?.bindStorage(undefined);
+        releaseStorage?.();
         await memory.close();
       }
     }

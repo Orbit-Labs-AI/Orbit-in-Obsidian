@@ -12,7 +12,7 @@ import { deviceJournal } from "./journal.ts";
 
 export interface PagesRuntime extends ObsidianPagesController {
   readonly entry: readonly [Service, unknown];
-  bindStorage(local: Local | undefined): void;
+  bindStorage(local: Local): () => void;
   readonly conflicts: ConflictAccess;
   readonly module: Module;
 }
@@ -46,8 +46,8 @@ export function createObsidianPages(options: {
   readonly protection: Protection;
   readonly registerEditorExtension: (extension: Extension) => void;
 }): PagesRuntime {
-  let local: Local | undefined;
-  const storage = () => local;
+  let binding: { local: Local } | undefined;
+  const storage = () => binding?.local;
   const lifetime = new AbortController();
   const clashes = deviceClashes(storage);
   const backups = noteBackups(options.protection);
@@ -65,7 +65,10 @@ export function createObsidianPages(options: {
   });
   return {
     ...controller,
-    bindStorage(device) { local = device; },
+    bindStorage(local) {
+      const owner = binding = { local };
+      return () => { if (binding === owner) binding = undefined; };
+    },
     entry: offer<Pages>(pages, controller.service),
     module: pagesModule(clashes),
     conflicts: conflictAccess({

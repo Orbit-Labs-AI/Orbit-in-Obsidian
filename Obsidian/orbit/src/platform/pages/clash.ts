@@ -41,17 +41,16 @@ export function deviceClashes(storage: () => Local | undefined): ClashStore {
     async write(id, record) {
       const device = local();
       const records = known.get(device) ?? await load(device);
-      records.set(at(id), record);
       try {
         await device.write(new Map([[at(id), record]]));
       } catch (error) {
-        records.delete(at(id));
         if (error instanceof Refusal) throw error;
         throw new Refusal("full", {
           en: "Orbit could not keep a copy on this device. Check free space and retry. The file was not replaced.",
           zh: "无法在这台设备上保留副本。请检查可用空间后重试。文件尚未替换。",
         }, { id, cause: error instanceof Error ? error.name : "storage" });
       }
+      records.set(at(id), record);
     },
     async remove(id) {
       const device = local();
@@ -68,8 +67,8 @@ export function deviceClashes(storage: () => Local | undefined): ClashStore {
         return read.path === from ? [[key, JSON.stringify({ ...read, path: to })] as const] : [];
       }));
       if (!moved.size) return;
-      for (const [key, record] of moved) records.set(key, record);
       await device.write(moved);
+      for (const [key, record] of moved) records.set(key, record);
     },
     async all() {
       const device = local();

@@ -69,6 +69,19 @@ describe("a passage that changed here and elsewhere", () => {
     });
   }
 
+  it("keeps unsaved text after a failed clash load and saves both versions on retry", async t => {
+    const { kit, pane, records } = open(t, "one\n");
+    pane.type(" TYPED", 3);
+    await kit.externalWrite(path, "one SYNCED\n");
+    kit.fault = "device";
+    await assert.rejects(kit.save(path), /storage of this device is not open/);
+    assert.deepEqual([pane.text, pane.dirty, kit.readRaw(path), records()], ["one TYPED\n", true, "one SYNCED\n", []]);
+    kit.fault = "";
+    assert.equal(await kit.save(path), true);
+    assert.deepEqual([pane.dirty, kit.readRaw(path)], [false, "one TYPED\n"]);
+    assert.deepEqual(records().map(({ ours, theirs }) => [ours, theirs]), [["one TYPED\n", "one SYNCED\n"]]);
+  });
+
   it("is written down once, however often the note can't be saved", async t => {
     const { kit, pane, records } = open(t, "one\n");
     pane.type(" TYPED", 3);
@@ -282,14 +295,20 @@ describe("what is open and what is gone", () => {
     assert.deepEqual(await store.all(), []);
   });
 
-  it("wraps device storage quota failures as Refusal('full') without leaving ghost entries", async () => {
-    const store = deviceClashes(() => ({
-      async read() { return new Map(); },
-      async keys() { return []; },
+  it("reports full storage without losing the prior clash or leaving a ghost entry", async () => {
+    const key = "private/conflicts/saved.json", original = JSON.stringify({ path });
+    const local = {
+      async read() { return new Map([[key, original]]); },
+      async keys() { return [key]; },
       async write() { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); },
-    }));
-    await assert.rejects(store.write("id-1", "{}"), (error: unknown) => error instanceof Refusal && error.code === "full");
-    assert.deepEqual(await store.all(), []);
+    };
+    const store = deviceClashes(() => local);
+    for (const id of ["new", "saved"]) {
+      await assert.rejects(store.write(id, "replacement"), (error: unknown) => error instanceof Refusal && error.code === "full");
+      assert.deepEqual(await store.all(), [original]);
+    }
+    await assert.rejects(store.move(path, "other.md"), /quota/);
+    assert.deepEqual(await store.all(), [original]);
   });
 
   it("clears the pre-landing crash draft when undoing after a clean carrier merge returns the pane to disk", async t => {
