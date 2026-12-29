@@ -34,7 +34,7 @@ const component: Module = { of: componentModule, load: async () => ({ default: i
   const all = given = new Presses(context, () => undefined), nothing = () => {};
   return {
     alarms() { all.begin(); },
-    operations: { ...all.operations, listKinds: () => ({ kinds: [], acts: [] }), checkBlocks: () => ({ blocks: [] }), getBlock: () => { throw new Error("not here"); } },
+    operations: { ...all.operations, listKinds: () => ({ kinds: [], acts: [] }), checkBlocks: () => ({ blocks: [] }), getBlock: () => { throw new Error("not here"); }, toText: { run: () => { throw new Error("not here"); } } },
     gives: { "component.orbit": nothing, "component.old-choice": nothing, "component.old-decision": nothing, "component.notes": (notes: ManagedNotes) => all.take(notes) },
   } as never;
 }) }) };
