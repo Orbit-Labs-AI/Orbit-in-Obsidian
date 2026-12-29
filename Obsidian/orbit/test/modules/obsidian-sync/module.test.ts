@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Orbit, offer, settingsParts, type Host, type Line } from "../../../src/kernel/index.ts";
+import { Orbit, offer, settingsParts, type Host, type Item, type Line, type Lines, type PageData } from "../../../src/kernel/index.ts";
 import {
   enableObsidianSyncOtherTypes,
   obsidianSync,
@@ -59,20 +59,14 @@ test("obsidian-sync module renders truthful settings line and updates live when 
 
   try {
     let partLines: readonly Line[] = [];
-    let stopLines: (() => void) | undefined;
-
-    await new Promise<void>((resolve, reject) => {
-      const stopItems = orbit.me.items(settingsParts, items => {
-        const entry = items.find(i => i.id === "obsidian-sync.state");
-        if (!entry) return;
-        stopItems();
-        void entry.load().then(fn => {
-          const cleanup = fn(orbit.me, next => { partLines = next; });
-          if (typeof cleanup === "function") stopLines = cleanup;
-          resolve();
-        }, reject);
-      });
+    let entry: Item<PageData, Lines> | undefined;
+    const stopItems = orbit.me.items(settingsParts, items => {
+      entry = items.find(item => item.id === "obsidian-sync.state");
     });
+    stopItems();
+    assert.ok(entry);
+    const draw = await entry.load();
+    const stopLines = draw(orbit.me, next => { partLines = next; });
 
     const firstBefore: Line | undefined = partLines[0];
     assert.equal(firstBefore?.kind, "todo");
@@ -104,7 +98,7 @@ test("obsidian-sync module renders truthful settings line and updates live when 
     await orbit.me.call(openObsidianSyncSettings, {});
     assert.equal(fake.openSettingsCount, 1);
 
-    stopLines?.();
+    if (typeof stopLines === "function") stopLines();
   } finally {
     await orbit.close();
     adapter.dispose();

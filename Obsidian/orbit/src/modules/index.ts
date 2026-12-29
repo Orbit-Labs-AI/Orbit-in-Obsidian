@@ -11,6 +11,7 @@ import { docmodelModule } from "../contracts/docmodel.ts";
 import { documentModule } from "../contracts/document.ts";
 import { editorModule } from "../contracts/editor.ts";
 import { exportModule } from "../contracts/export.ts";
+import { graphModule } from "../contracts/graph.ts";
 import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
 import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
@@ -19,6 +20,7 @@ import { metricsModule } from "../contracts/metrics.ts";
 import { projectModule } from "../contracts/project.ts";
 import { reviewModule } from "../contracts/review.ts";
 import { taskModule } from "../contracts/task.ts";
+import { transferModule } from "../contracts/transfer.ts";
 import type { Module } from "../kernel/index.ts";
 
 export const modules: readonly Module[] = [
@@ -35,6 +37,7 @@ export const modules: readonly Module[] = [
   { of: documentModule, load: () => import("./document/index.ts") },
   { of: editorModule, load: () => import("./editor/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },
+  { of: graphModule, load: () => import("./graph/index.ts") },
   { of: obsidianSyncModule, load: () => import("./obsidian-sync/index.ts") },
   { of: identityModule, load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
@@ -43,6 +46,8 @@ export const modules: readonly Module[] = [
   { of: projectModule, load: () => import("./project/index.ts") },
   { of: reviewModule, load: () => import("./review/index.ts") },
   { of: taskModule, load: () => import("./task/index.ts") },
+  { of: transferModule, load: () => import("./transfer/index.ts") },
 ];
 
 export type { ExportModule } from "./export/module.ts";
+export const loadTransfer = () => import("./transfer/dialog.ts");
