@@ -73,22 +73,29 @@ export const holdsOn = ({ since, until }: Pick<Memory, "since" | "until">, today
 /** The entries that this one was made from. When one of them is forgotten, this one goes too. */
 export const restsOn = ({ sources }: Pick<Memory, "sources">): readonly MemoryKey[] => sources.flatMap(({ at }) => at.startsWith("memory:") ? [at as MemoryKey] : []);
 
-/** What an agent would remember. Private, in a collection of its own, so that nothing that reads `entries` can take one for a fact. */
+/**
+ * What an agent would remember. Private, in a collection of its own, so that nothing that reads `entries` can take one for a fact. It waits until it is `closed`, which empties its words too.
+ * It is never deleted: an operation that may delete needs a revision that was seen in each of its collections, and forgetting an entry may find no proposal.
+ */
 export const proposals = collection({
   id: "memory.proposals", feature: "memory.propose", name: { zh: "建议记住的事", en: "Proposed memories" }, key: { key: key("proposal") }, shownAs: "text",
   fields: {
     text: sentence, details: long(limits.details, details.says), about, since: maybe(since), until: maybe(until), sources,
     instead: maybe(key("memory", { zh: "要更正或结束哪一条", en: "The entry that it would correct or end" })), request: maybe(key("request", { zh: "来自哪个请求的回答", en: "The request whose answer it came with" })),
+    closed: maybe(one({ kept: { zh: "已记住", en: "Kept" }, declined: { zh: "不用记", en: "Declined" }, dropped: { zh: "来源已被忘掉", en: "Its source was forgotten" } })),
   },
 });
 export type Proposal = Rec<typeof proposals>;
 
-/** What was forgotten or declined, as digests only: of the words, and of each place with the words quoted there. Whatever has such a trace isn't proposed again. */
+/**
+ * What was forgotten or declined, as digests only: of the words, and of each place with the words quoted there. Whatever has such a trace isn't proposed again, until the person himself writes it down (`lifted`).
+ * The digest is a field and no key: a key can't be used a second time, but the same thing can be forgotten a second time.
+ */
 export const forgotten = collection({
   id: "memory.forgotten", feature: "memory.forget", name: { zh: "不再建议的事", en: "Not to be proposed again" }, key: { key: key("forgotten") },
-  fields: { declined: flag({ zh: "只是不用记，并没有记过", en: "Declined, never remembered" }) },
+  fields: { trace: text(40), declined: flag({ zh: "只是不用记，并没有记过", en: "Declined, never remembered" }), lifted: flag({ zh: "本人后来又写下了它", en: "The person has written it down again since" }) },
 });
-export const traceOf = (words: string, at = ""): Key<"forgotten"> => `forgotten:${digest(JSON.stringify([at, plainWords(words).toLowerCase()]))}`;
+export const traceOf = (words: string, at = ""): string => digest(JSON.stringify([at, plainWords(words).toLowerCase()]));
 
 /** How a quoted place stood when this device last looked. A file is read again only once it is newer than `read`. */
 export const looks = collection({
@@ -140,7 +147,7 @@ export const createEntry = operation({
   },
   input: shape({ text: sentence, ...given, always: maybe(always), shared: maybe(flag({ zh: "让这个工作空间里的每个人都能看到；不写就只有本人", en: "Lets everybody in this workspace read it; without it only the person himself" })) }),
   output: shape({ entry: key("memory"), already: flag({ zh: "之前已经记下", en: "It was there before" }) }),
-  writes: [writes(entries, { create: true }), writes(forgotten, { delete: true })],
+  writes: [writes(entries, { create: true }), writes(forgotten, { fields: ["lifted"] })],
   refuses: refuses("empty", "backwards", "secret", "alone"),
   says: ({ text }, language) => language === "zh" ? `记住${quoted(text, language)}` : `Remember ${quoted(text, language)}`,
   example: { input: { text: "North Press prints the labels, because Lotus Print can't deliver before April.", about: ["project:p4h8rs2k", "Suppliers/North Press"] } },
@@ -171,7 +178,7 @@ export const replaceEntry = operation({
 export const mergeEntries = operation({
   id: "memory.merge", feature: "memory.merge", does: "write", agent: "asks",
   name: { zh: "合并记忆", en: "Merge memories" },
-  what: { zh: "把几条合成一条：归类和来源都保留，原来的几条移走；可以撤销。", en: "Makes one of several: what they are about and their sources stay, the others go. It can be undone." },
+  what: { zh: "把几条合成一条：归类和来源都保留，原来的几条移走；可以撤销。调用时带上每一条看到的 revision。", en: "Makes one of several: what they are about and their sources stay, the others go. It can be undone. Pass the revision that was seen of each." },
   input: shape({ entries: which, text: sentence, details: maybe(details) }), output: made,
   writes: [writes(entries, { delete: true, fields: ["text", "details", "about", "since", "until", "sources", "replaces", "always"] })],
   refuses: { ...refuses("empty", "two-versions", "secret"), "not-several": { zh: "请选两条以上，并且都是只给自己的，或都是共享的", en: "Choose two or more, all of them private or all of them shared" } },
@@ -200,16 +207,29 @@ export const renameSubject = operation({
   example: { input: { from: "Suppliers", to: "Printers" } },
 });
 
+/** What the dialog shows. The person forgets exactly this, with the revisions that he saw. */
+export const checkForget = operation({
+  id: "memory.check-forget", feature: "memory.forget", does: "read", agent: "may",
+  name: { zh: "查看会一起忘掉什么", en: "See what would be forgotten" },
+  what: { zh: "列出这些记忆和由它们总结出来的全部记忆，以及同一来源的建议有几条；什么都不改。", en: "Lists these memories with all that was made from them, and how many proposals share their source. It changes nothing." },
+  input: shape({ entries: which }),
+  output: shape({
+    goes: list(shape({ entry: key("memory"), revision: text<Revision>(20_000), text: sentence, chosen: flag({ zh: "是选中的，不是由它总结出来的", en: "Chosen, not made from one that was" }) }), limits.atOnce),
+    proposals: whole(0, limits.waiting, { zh: "一起放弃几条建议", en: "Proposals that go too" }),
+    stays: list(shape({ entry: key("memory"), text: sentence, by: orNull(text(80)) }), limits.atOnce, { zh: "由它总结、但属于别人的：留下并加上标记", en: "Made from it but somebody else's: they stay and are marked" }),
+  }),
+  example: { input: { entries: [example] } },
+});
 export const forgetEntries = operation({
-  id: "memory.forget", feature: "memory.forget", does: "write", agent: "asks", shown: true,
+  id: "memory.forget", feature: "memory.forget", does: "write", agent: "asks",
   name: { zh: "忘掉", en: "Forget" },
   what: {
-    zh: "移走这些记忆、由它们总结出来的记忆，以及同一来源的建议，以后也不再建议。先试运行，看清会一起移走什么；做不到的地方（Git 历史、离线的设备、备份）由界面说明。",
-    en: "Takes these memories away with whatever was made from them and what was proposed from the same source, and nothing of it is proposed again. A dry run first shows all that goes; the interface says what can't be reached: the history of Git, devices that are offline, backups.",
+    zh: "移走 memory.check-forget 的 goes 列出的全部记忆，调用时带上每一条的 revision；同一来源的建议一起放弃，以后不再建议。做不到的地方（Git 历史、离线的设备、备份）由界面说明。",
+    en: "Takes away all that `goes` of memory.check-forget lists, with the revision of each. Proposals from the same source go too, and nothing of it is proposed again. The interface says what can't be reached: the history of Git, devices that are offline, backups.",
   },
   input: shape({ entries: which }),
-  output: shape({ gone: whole(0, 10_000, { zh: "一共移走几条", en: "How many went in all" }), stays: list(key("memory"), limits.atOnce, { zh: "由它总结、但属于别人的，留下并加标记", en: "Made from it but somebody else's: they stay and are marked" }) }),
-  writes: [writes(entries, { delete: true }), writes(proposals, { delete: true }), writes(forgotten, { create: true })],
+  writes: [writes(entries, { delete: true }), writes(proposals, { fields: ["text", "details", "sources", "closed"] }), writes(forgotten, { create: true })],
+  refuses: { more: { zh: "又有记忆是由它总结出来的，请重新看过再忘掉", en: "Something more was made from it meanwhile. Look at it again before you forget it" } },
   says: says({ zh: "忘掉", en: "Forget" }),
   example: { input: { entries: [example] } },
 });
@@ -232,7 +252,7 @@ export const unshareEntry = operation({
   example: { input: { entry: example } },
 });
 export const endCopy = operation({
-  id: "memory.end-copy", feature: "memory.share", does: "write", agent: "asks", when: { workspace: "team" },
+  id: "memory.end-copy", feature: "memory.share", does: "write", agent: "asks",
   name: { zh: "移走已换地方的一份", en: "Take away the copy that moved" },
   what: { zh: "由共享和收回自己调用：另一份确实已经写好，才移走这一份。", en: "Called by sharing and taking back: this copy goes only once the other one is written." },
   input: shape({ entry: it, copy: key("memory", { zh: "已经写好的另一份", en: "The other copy, which is written" }) }),
@@ -261,7 +281,7 @@ export const proposeEntry = operation({
     proposal: orNull(key("proposal")),
     is: one({ waiting: { zh: "等本人决定", en: "It waits for the person" }, known: { zh: "已经记着，或已经建议过", en: "It is remembered or proposed already" } }),
   }),
-  writes: [writes(proposals, { create: true })],
+  writes: [writes(proposals, { create: true, fields: ["text", "details", "about", "since", "until", "sources", "instead", "request"] })],
   refuses: refuses("empty", "backwards", "secret", "no-source", "not-there", "forgotten", "full", "enough", "not-wanted"),
   says: ({ text }, language) => language === "zh" ? `建议记住${quoted(text, language)}` : `Propose to remember ${quoted(text, language)}`,
   example: {
@@ -273,7 +293,7 @@ export const keepProposal = operation({
   name: { zh: "记住", en: "Remember" },
   what: { zh: "把一条建议记下来，可以先改几个字；它说的是更正时，改的就是原来那条。只能由本人按。", en: "Makes a proposal a memory, with other words if the person changes them first; a correction changes the entry that it names. Only the person's own press does it." },
   input: shape({ proposal, set: maybe(shape({ text: maybe(sentence), details: maybe(details), about: maybe(about), since: maybe(orNull(since)), until: maybe(orNull(until)) })) }), output: made,
-  writes: [writes(entries, { create: true, fields: ["text", "details", "about", "since", "until", "sources"] }), writes(proposals, { delete: true })],
+  writes: [writes(entries, { create: true, fields: ["text", "details", "about", "since", "until", "sources"] }), writes(proposals, { fields: ["text", "details", "sources", "closed"] })],
   refuses: refuses("empty", "backwards", "two-versions", "secret"),
   says: ({ proposal }, language, nameOf) => language === "zh" ? `记住${quoted(nameOf(proposal), language)}` : `Remember ${quoted(nameOf(proposal), language)}`,
   example: { input: { proposal: "proposal:h2k9v5mw3q" } },
@@ -283,7 +303,7 @@ export const dismissProposals = operation({
   name: { zh: "不用记", en: "Don't remember" },
   what: { zh: "放弃这些建议，以后不再提出同样的内容。", en: "Drops these proposals; the same isn't proposed again." },
   input: shape({ proposals: list(key("proposal"), limits.waiting, { zh: "哪些建议", en: "Which proposals" }) }),
-  writes: [writes(proposals, { delete: true }), writes(forgotten, { create: true })],
+  writes: [writes(proposals, { fields: ["text", "details", "sources", "closed"] }), writes(forgotten, { create: true })],
   says: ({ proposals }, language, nameOf) => says({ zh: "不用记", en: "Don't remember" })({ entries: proposals }, language, nameOf),
   example: { input: { proposals: ["proposal:h2k9v5mw3q"] } },
 });
@@ -472,7 +492,7 @@ export const toBuild = {
     ],
   },
   sources: { collections: [looks], operations: { confirmEntries, setLook } },
-  forget: { operations: { forgetEntries } },
+  forget: { operations: { checkForget, forgetEntries } },
   team: { operations: { endCopy, lendEntries, shareEntry, unshareEntry } },
   proposals: {
     collections: [proposals], operations: { dismissProposals, keepProposal, listProposals, proposeEntry }, settings: [proposesItself],
