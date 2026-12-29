@@ -196,10 +196,10 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
         toast(ui.here, {
           key: `template.done.${out.run}`,
           text: mode === "insert"
-            ? fill(["已插入模板到“{path}”", "Inserted template into {path}"], { path: asWritten(out.path) })
-            : fill(["已新建“{path}”", "Created {path}"], { path: asWritten(out.path) }),
+            ? fill(["已将模板插入“{path}”", "Inserted the template into “{path}”"], { path: asWritten(out.path) })
+            : fill(["已新建“{path}”", "Created “{path}”"], { path: asWritten(out.path) }),
           action: {
-            label: ["撤回", "Take back"],
+            label: ["撤销", "Undo"],
             onPress: from => {
               void Promise.resolve(stay.call(undoTemplate, { run: out.run, path: out.path }, { press: screen.pressed(from.event) })).catch((err: unknown) => ground.report(err));
             },
@@ -231,7 +231,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
         screen.close();
         toast(ui.here, {
           key: "template.saved",
-          text: fill(["已存为模板“{path}”", "Saved template {path}"], { path: asWritten(out.template) }),
+          text: fill(["已存为模板“{path}”", "Saved the template as “{path}”"], { path: asWritten(out.template) }),
         });
       } catch (error) {
         if (life.ended) ground.report(error);
@@ -281,10 +281,10 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
         const entries = Object.entries(blankPairs.value);
         return [
           h(TextField, { label: ["模板名称", "Template name"], value: saveName, first: true }),
-          h(TextField, { label: ["笔记里要替换成空的文字", "Words in the note to turn into a blank"], value: blankWords }),
-          h(TextField, { label: ["空的名称", "Name of the blank"], value: blankLabel }),
-          h(Button, { label: ["添加一处空", "Add blank"], onPress: addPair }),
-          ...entries.map(([w, n]) => sentence(["“{words}” → {blank}", '"{words}" -> {blank}'], { words: asWritten(w), blank: asWritten(`{{${n}}}`) }, "side")),
+          h(TextField, { label: ["笔记里要变成填空的文字", "Words in the note to turn into a blank"], value: blankWords }),
+          h(TextField, { label: ["填空的名称", "Name of the blank"], value: blankLabel }),
+          h(Button, { label: ["添加一处填空", "Add a blank"], onPress: addPair }),
+          ...entries.map(([w, n]) => sentence(["“{words}” → {blank}", "“{words}” → {blank}"], { words: asWritten(w), blank: asWritten(`{{${n}}}`) }, "side")),
           trouble.value && h(AlertBar, { tone: "warn", text: trouble.value }),
           h(ActionRow, {
             label: ["存为模板", "Save as template"],
@@ -299,7 +299,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
         return [
           h(EmptyState, {
             reason: ["模板文件夹里还没有模板", "No templates in your template folder yet"],
-            detail: ["放入 5 个现成的模板，马上可以新建会议纪要、设计方案、决策请求、周报和带表单的记录表。", "Put 5 ready-made templates into your template folder to start right away."],
+            detail: ["放入 5 个现成的模板，马上可以新建会议纪要、设计方案、决策请求、周报和带表单的记录表。", "Put 5 ready-made templates into your template folder to make a meeting note, a design plan, a decision request, a weekly report or a log sheet with a form right away."],
           }),
           h(ActionRow, {
             label: ["放入 5 个现成模板", "Add 5 ready-made templates"],
@@ -330,7 +330,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
           name: row => row.name,
           facts: [
             { id: "about", name: ["用途", "About"], width: 180, draw: row => row.about ?? null },
-            { id: "blanks", name: ["填空", "Blanks"], width: 72, end: true, draw: row => row.blanks ? fill(["{n} 处空", row.blanks === 1 ? "1 blank" : "{n} blanks"], { n: row.blanks }) : null },
+            { id: "blanks", name: ["填空", "Blanks"], width: 72, end: true, draw: row => row.blanks ? fill(["{n} 处填空", row.blanks === 1 ? "1 blank" : "{n} blanks"], { n: row.blanks }) : null },
             { id: "tasks", name: ["任务", "Tasks"], width: 72, end: true, draw: row => row.tasks ? fill(["{n} 个任务", row.tasks === 1 ? "1 task" : "{n} tasks"], { n: row.tasks }) : null },
           ],
           empty: ["没有匹配的模板", "No matching templates"],
@@ -345,7 +345,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
         info && mode === "note" ? h(TextField, { label: ["文件夹", "Folder"], value: noteFolder, placeholder: info.folder ? asWritten(info.folder) : undefined }) : null,
         ...(info ? info.blanks.map(renderBlank) : []),
         ...(info && info.tasks.length && !taskOn
-          ? [h(AlertBar, { tone: "ink", text: ["任务模块已停用，本次只写入笔记，不创建任务。", "Tasks is switched off; only the note will be written."] })]
+          ? [h(AlertBar, { tone: "ink", text: ["任务模块已停用，本次只写入笔记，不创建任务。", "The Tasks module is switched off; only the note will be written, and no tasks will be created."] })]
           : []),
         ...(info && info.tasks.length && taskOn
           ? info.tasks.map(task => {
@@ -363,7 +363,7 @@ export const drawTemplateDialog = (context: Context): Draw => (screen, stay) => 
         ...(info && info.left.length
           ? [h(AlertBar, {
               tone: "warn",
-              text: fill(["有 {n} 处 Templater 内容不会运行，已留在笔记外。", info.left.length === 1 ? "1 Templater part will not run and stays out of the note." : "{n} Templater parts will not run and stay out of the note."], { n: info.left.length }),
+              text: fill(["有 {n} 处 Templater 内容不会运行，也不会写进笔记。", info.left.length === 1 ? "1 Templater part will not run and stays out of the note." : "{n} Templater parts will not run and stay out of the note."], { n: info.left.length }),
             })]
           : []),
         tooLarge && h(AlertBar, { tone: "warn", text: pair(TOO_LARGE) }),
