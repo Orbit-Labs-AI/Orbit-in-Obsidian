@@ -154,6 +154,10 @@ export function createPassageEngine<
     spot: Spot<TBlock>,
     sure: boolean,
   ): Step<TPlace, TVersion> {
+    if (spot.words && spot.blocks.length > 1) {
+      const owner = spotAt(tree, spot.words);
+      if (owner?.blocks.length === 1) spot = spotOf(owner.blocks, false, spot.words);
+    }
     const span = spanOf(tree, spot);
     return {
       of: nameOf(basis),

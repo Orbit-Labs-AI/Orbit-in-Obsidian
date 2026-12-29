@@ -1928,6 +1928,42 @@ test("agent cannot create a passage from invented raw words or altered tail/head
   }
 });
 
+test("after an editor splits a paragraph, equal words from the last followed paragraph come before matches elsewhere", { tags: ["anchor.find"] }, async () => {
+  const initial = "# Harbour fees\n\nThe fee is 40 crowns for every boat. The pump team meets on Monday. Pay 40 now and 40 later, as [[Tide]] says.\n\nSkippers report cargo before the northern gate opens.\n";
+  const world = new World(5);
+  const ann = await startNode(world, "gh-ann", { notes: { [NOTE_PATH]: initial } });
+  try {
+    const { out: { file } } = await ann.call<any, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const from = initial.indexOf("40 later");
+    const read = await ann.anchors.read(file, ann.anchors.versionOf(initial), { from, to: from + 2 });
+    const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read);
+    let last: Shown | undefined;
+    const stop = ann.anchors.watch(file, map => { last = map.get(anchor); });
+    let text = initial;
+    ann.anchors.see(file, text);
+    await world.run();
+    for (const [before, words] of [["The fee", "Since May: "], ["Pay 40", "\n\nFrom now on please "]] as const) {
+      const pos = text.indexOf(before);
+      text = insertAt(text, pos, words);
+      ann.anchors.see(file, text, [insertStep(pos, words.length)]);
+      ann.services.files.put(NOTE_PATH, text);
+      await world.run();
+    }
+    assert.equal(last?.span?.from, text.indexOf("40 later"));
+    const disk = text.replace("# Harbour fees\n", "# Harbour fees\n\nA first paragraph from another device.\n").replace("Pay 40", "Pay just 40").replace("every boat", "each boat");
+    ann.services.files.put(NOTE_PATH, disk);
+    await world.run();
+    assert.equal(last?.target, null);
+    assert.equal(last?.standing.is, "unsure");
+    if (last?.standing.is === "unsure") {
+      assert.deepEqual(last.standing.among.map(s => s.words?.from), [disk.indexOf("40 now"), disk.indexOf("40 later")]);
+    }
+    stop();
+  } finally {
+    await ann.close();
+  }
+});
+
 test("acknowledgement of our own older autosave keeps newer live editor text, while an unrelated external change replaces it", { tags: ["anchor.follow-typing"] }, async () => {
   const put = (t: string, p: number, s: string) => t.slice(0, p) + s + t.slice(p);
   for (const withEdits of [false, true]) {
@@ -1953,8 +1989,11 @@ test("acknowledgement of our own older autosave keeps newer live editor text, wh
         if (how === "autosave") ann.services.files.put(NOTE_PATH, B);
         else ann.services.files.put(NOTE_PATH, externalText);
 
-        const C = put(B, q + 5, " and moor");
-        ann.anchors.see(file, C, withEdits ? [insertStep(q + 5, 9)] : undefined);
+        let C = B;
+        for (let i = 0; i < 80; i++) {
+          C = put(C, q + 5 + i, "x");
+          ann.anchors.see(file, C, withEdits ? [insertStep(q + 5 + i, 1)] : undefined);
+        }
         await world.run();
 
         const atC = (await ann.call<any, any>(getPassage, { anchors: [anchor] })).out.passages[0].now;

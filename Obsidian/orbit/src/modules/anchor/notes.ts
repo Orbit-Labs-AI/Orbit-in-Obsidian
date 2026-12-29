@@ -13,7 +13,6 @@ import { nameOf, normalizeText, shownOf, stepOf, toEngineStep, versionOf, type E
 
 const MAX_VERSIONS_PER_FILE = 16;
 const MAX_CACHED_CHARS = 8_000_000;
-const MAX_SEEN_DIGESTS = 64;
 
 export interface NoteSnapshot {
   readonly file: FileKey;
@@ -31,7 +30,7 @@ interface LiveEntry {
   snapshot: NoteSnapshot;
   diskStampAtSee: string | undefined;
   diskTextAtSee: string | undefined;
-  readonly seenDigests: Set<string>;
+  readonly pendingSaves: Set<string>;
 }
 
 interface CachedPassage {
@@ -257,7 +256,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
       cost += live.diskTextAtSee.length;
     }
     if (resolved) cost += resolved.entries.size * 128;
-    if (live) cost += live.seenDigests.size * 48;
+    if (live) cost += live.pendingSaves.size * 48;
     return cost;
   };
 
@@ -490,9 +489,9 @@ export function createNoteManager(context: Context): AnchorNoteManager {
         return { is: "here", snapshot: live.snapshot };
       }
       const diskKey = textDigest(diskText);
-      if (live.seenDigests.has(diskKey)) {
-        for (const seenKey of live.seenDigests) {
-          live.seenDigests.delete(seenKey);
+      if (live.pendingSaves.has(diskKey)) {
+        for (const seenKey of live.pendingSaves) {
+          live.pendingSaves.delete(seenKey);
           if (seenKey === diskKey) break;
         }
         lastDiskText.set(canon, diskText);
@@ -575,18 +574,14 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     const nextDigest = textDigest(next.text);
     if (existingLive) {
       existingLive.snapshot = next;
-      existingLive.seenDigests.delete(nextDigest);
-      existingLive.seenDigests.add(nextDigest);
-      if (existingLive.seenDigests.size > MAX_SEEN_DIGESTS) {
-        const oldest = existingLive.seenDigests.values().next().value;
-        if (oldest !== undefined) existingLive.seenDigests.delete(oldest);
-      }
+      existingLive.pendingSaves.delete(nextDigest);
+      existingLive.pendingSaves.add(nextDigest);
     } else {
       liveSnapshots.set(canon, {
         snapshot: next,
         diskStampAtSee: diskStampOf(info),
         diskTextAtSee: lastDiskText.get(canon),
-        seenDigests: new Set([nextDigest]),
+        pendingSaves: new Set([nextDigest]),
       });
     }
     touchFile(canon);
