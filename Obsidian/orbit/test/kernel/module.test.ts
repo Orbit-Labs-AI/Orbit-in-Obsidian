@@ -149,6 +149,31 @@ test("what needs somebody else is there for a person alone only while the module
   strictEqual(ours.unmet(alone), undefined);
 });
 
+test("a starting module sees declared contributions and module states immediately, and later changes on a frame", { tags: ["runtime.service-registry"] }, async () => {
+  const world = new World(71), seen: string[][] = [], enabled: boolean[] = [];
+  const mac = new Device(world, [...modules, notesPart(async () => ({ default: implement(part, context => {
+    context.items(sections, items => seen.push(items.map(item => item.title)));
+    context.modules(all => enabled.push(all.some(item => item.of.id === "comments" && item.state !== "off")));
+    context.give(sections, { title: "Later", place: 9, count: () => 0 });
+    deepStrictEqual([seen, enabled], [[["Discussion"]], [true]]);
+    return { operations: { write: { do: (tx, input) => { tx.create(notes, input); } } } };
+  }) }))]);
+  const orbit = await mac.open();
+  await world.finish(orbit.part("notes").start());
+  await world.run();
+  deepStrictEqual(seen.at(-1), ["Discussion", "Later"]);
+  await mac.close();
+});
+
+test("an unopened collection reaches problems even when the caller handles the refusal", { tags: ["store.collection-readiness"] }, async () => {
+  const world = new World(72), mac = new Device(world, modules), orbit = await mac.open();
+  let caught: unknown;
+  try { [...orbit.me.all(notes)]; } catch (error) { caught = error; }
+  ok(caught instanceof Refusal && caught.code === "failed");
+  ok(orbit.problems.some(problem => problem.where === notes.id && problem.error === caught));
+  await mac.close();
+});
+
 test("contributions and signals end with their part, and a dead part cannot act", { tags: ["runtime.service-registry"] }, async () => {
   const bell = signal<number>("bell"), seen: string[][] = [], heard: number[] = [];
   let late: (() => void) | undefined;

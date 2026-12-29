@@ -380,7 +380,11 @@ export class Store {
 
   table(of: AnyCollection): Table {
     const table = this.#tables.get(of.id);
-    if (!table) throw new Refusal("failed", `the records "${of.id}" are not open here; name them in "reads"`);
+    if (!table) {
+      const error = new Refusal("failed", `the records "${of.id}" are not open here; name them in "reads"`);
+      this.#work.report(of.id, error);
+      throw error;
+    }
     return table;
   }
 
