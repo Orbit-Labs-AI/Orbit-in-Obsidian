@@ -24,7 +24,20 @@ export interface NoteViewOptions {
   onOpenDraft(selection: SelectionKey): void;
 }
 
-export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => Child {
+/** What stands about a whole note or item: the box for a new comment, what isn't sent yet, its threads and what was deleted. */
+export interface NoteDrawer {
+  page(requested: Key): Child;
+  /** The box for a comment on all of it, or why none can be written. */
+  writer(requested: Key): Child;
+  /** Words for that box that were written and not sent. */
+  drafted(requested: Key): boolean;
+  unsent(requested: Key): Child;
+  deleted(requested: Key): Child;
+  /** One line that says what is in it and how much, and opens there; nothing where there is nothing. */
+  fold(key: string, label: Words, count: number, waits: boolean, draw: () => Child): Child;
+}
+
+export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
   const { env, all, saved, picked, selected, removal, viewOf, onOpenThread, onOpenDraft } = options;
   const { around, stay, host, barrier, canWrite, canRestore, readOnly, previewOf, say } = env;
   const { about, same, privacy } = around;
@@ -57,27 +70,12 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
       h(ItemLink, { title: titleText, to: "message", hang: true, onOpen }),
     );
 
-  const trashSection = (goneThreads: readonly Child[], goneComments: readonly Comment[]): Child => {
-    const total = goneThreads.length + goneComments.length;
-    return fold("deleted", words.deletedSection, total, false, () => [
-      ...goneThreads,
-      ...goneComments.map(row =>
-        trashRow(
-          "del-comment:" + row.comment,
-          previewOf(row.said.text),
-          () => { if (row.thread) onOpenThread(row.thread); },
-          canRestore(row) ? () => removal.restore("comment", row) : undefined,
-        ),
-      ),
-    ]);
-  };
-
-  const unsentList = (aboutKey: Key): Child => {
+  const unsent = (requested: Key): Child => {
     void saved.value;
     void picked.value;
-    const unsent = unsentOn(stay, aboutKey, same);
-    return fold("unsent", words.unsent, unsent.length, true, () =>
-      unsent.map(({ selection, preview }) =>
+    const begun = unsentOn(stay, writeKey(about, requested), same);
+    return fold("unsent", words.unsent, begun.length, true, () =>
+      begun.map(({ selection, preview }) =>
         h(ItemLink, {
           key: selection,
           title: firstWords(preview, { picture: say(words.picture), formula: say(words.formula) }),
@@ -89,34 +87,53 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
     );
   };
 
-  return (requested: Key): Child => {
+  const drafted = (requested: Key): boolean => {
     const aboutKey = writeKey(about, requested);
-    const goneThreads: Child[] = [];
-    const visibleThreads: { readonly row: Thread; readonly first: Comment }[] = [];
-    const goneComments: Comment[] = [];
+    return saved.value.some(({ parts: [, person, kind, id], preview }) =>
+      person === stay.me && kind === "on" && preview.trim() !== "" && same(id as Key, aboutKey));
+  };
+
+  const found = (aboutKey: Key) => {
+    const live: { readonly row: Thread; readonly first: Comment }[] = [], goneThreads: { readonly row: Thread; readonly first: Comment | undefined }[] = [], goneComments: Comment[] = [];
     const keys = about(aboutKey)?.keys;
     for (const row of all.value) {
       if (!keys?.includes(row.on) && !same(row.on, aboutKey)) continue;
       const view = viewOf(row.thread);
       const first = view.visible.find(one => one.after === null) ?? view.visible[0];
-      if (view.deletedThread) {
-        goneThreads.push(
-          trashRow(
-            "del-thread:" + row.thread,
-            first ? previewOf(first.said.text) : say(words.deleted),
-            () => onOpenThread(row.thread),
-            canWrite(row, "visibility") ? () => removal.restore("thread", row) : undefined,
-          ),
-        );
-      } else {
+      if (view.deletedThread) goneThreads.push({ row, first });
+      else {
         goneComments.push(...view.deleted);
-        if (first) visibleThreads.push({ row, first });
+        if (first) live.push({ row, first });
       }
     }
-    const resolved = visibleThreads.filter(({ row }) => standingOf(row).is === "resolved");
-    const scope = privacy(aboutKey);
+    return { live, goneThreads, goneComments };
+  };
+
+  const deleted = (requested: Key): Child => {
+    const { goneThreads, goneComments } = found(writeKey(about, requested));
+    return fold("deleted", words.deletedSection, goneThreads.length + goneComments.length, false, () => [
+      ...goneThreads.map(({ row, first }) =>
+        trashRow(
+          "del-thread:" + row.thread,
+          first ? previewOf(first.said.text) : say(words.deleted),
+          () => onOpenThread(row.thread),
+          canWrite(row, "visibility") ? () => removal.restore("thread", row) : undefined,
+        ),
+      ),
+      ...goneComments.map(row =>
+        trashRow(
+          "del-comment:" + row.comment,
+          previewOf(row.said.text),
+          () => { if (row.thread) onOpenThread(row.thread); },
+          canRestore(row) ? () => removal.restore("comment", row) : undefined,
+        ),
+      ),
+    ]);
+  };
+
+  const writer = (requested: Key): Child => {
+    const aboutKey = writeKey(about, requested), scope = privacy(aboutKey);
     return [
-      env.trouble(),
       scope === "private" && h(AlertBar, { key: "private", text: stay.workspace.kind === "team" ? onDevice.privateStart : words.privateStart }),
       readOnly()
         ? null
@@ -139,10 +156,20 @@ export function createNoteDrawer(options: NoteViewOptions): (requested: Key) => 
                     0,
                   )(element, own),
               }),
-      unsentList(aboutKey),
-      list("open", words.open, visibleThreads.filter(row => !resolved.includes(row)), true),
-      list("resolved", words.resolved, resolved, false),
-      trashSection(goneThreads, goneComments),
     ];
   };
+
+  const page = (requested: Key): Child => {
+    const { live } = found(writeKey(about, requested));
+    const resolved = live.filter(({ row }) => standingOf(row).is === "resolved");
+    return [
+      env.trouble(),
+      writer(requested),
+      unsent(requested),
+      list("open", words.open, live.filter(row => !resolved.includes(row)), true),
+      list("resolved", words.resolved, resolved, false),
+      deleted(requested),
+    ];
+  };
+  return { page, writer, drafted, unsent, deleted, fold };
 }

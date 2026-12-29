@@ -29,7 +29,10 @@ export type Meant = { readonly on: Key } & ({ readonly selection: SelectionKey }
 export interface Around {
   readonly passages: CommentPassages;
   choose(meant: Meant): Promise<void>;
-  show(on: Key, span: Evidence["span"], version?: string | null): Promise<void>;
+  /** `quiet`: the keyboard stays where it is. */
+  show(on: Key, span: Evidence["span"], version?: string | null, quiet?: boolean): Promise<void>;
+  /** Escape in a box of this place, where nothing else hears it. */
+  onEscape?(): void;
   release(selection: SelectionKey): void;
   snapshot(file: FileKey): Promise<{ version: string; locate(read: Evidence): ReturnType<Anchors["locate"]> } | null>;
   versionOf(file: FileKey): Promise<string | null>;
@@ -97,6 +100,10 @@ export interface CommentEnv {
   away(work: () => Promise<void>): Promise<boolean>;
   trouble(): Child;
   bumpTrash(): void;
+  /** Somebody has the keyboard in a box of this place. */
+  readonly typing: Live<boolean>;
+  /** Puts the keyboard into the box that is here. */
+  write(): void;
   writer(writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number): (element: HTMLElement, own: Life) => () => void;
   threadGround(thread: Live<Thread>, remove: ThreadGround["remove"], own: Life): ThreadGround;
 }
@@ -235,6 +242,8 @@ export function createCommentEnv(
   const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined;
   const unasked = unaskedIn(stay, life, asker, byPerson);
 
+  const typing = state(false);
+  let intoBox: (() => void) | null = null;
   const writer = (writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
     let last: { readonly event: Event; readonly terms: TermsShown } | null = null;
     const keep = (event: Event): void => { if (box.state !== "sending" && box.state !== "asking") last = { event, terms: asker.peek()?.terms() ?? new Map() }; };
@@ -258,8 +267,13 @@ export function createCommentEnv(
       hint: say(hint),
       sendLabel: say(send),
       note: path,
+      ...(around.onEscape ? { onEscape: around.onEscape } : {}),
     });
     const focus = () => box.field.focus("end");
+    intoBox = focus;
+    own.own(() => { if (intoBox === focus) intoBox = null; typing.value = false; });
+    own.on(element, "focusin", () => { typing.value = true; });
+    own.on(element, "focusout", () => { typing.value = false; });
     const [, , kind, id] = writes.draft;
     if (kind === "new") own.own(() => { if (box.state === "empty") release(id as SelectionKey); });
     if (!embedded && !pressedFlag && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
@@ -296,6 +310,6 @@ export function createCommentEnv(
     markPressed: () => { pressedFlag = true; },
     clearPressed: () => { pressedFlag = false; },
     report: text => { problem.value = text; },
-    fail, attempt, away, trouble, bumpTrash, writer, threadGround,
+    fail, attempt, away, trouble, bumpTrash, typing, write: () => intoBox?.(), writer, threadGround,
   };
 }

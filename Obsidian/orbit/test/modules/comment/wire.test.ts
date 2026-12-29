@@ -65,13 +65,13 @@ import { readThread, taskBarrier } from "../../../src/modules/comment/rules.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
 import { screens, type OpenNote, type Picked, type Screens } from "../../../src/ui/host.ts";
-import { anchorStand, read, watched } from "./anchor-stand.ts";
-import { createTestServices, type TestServicesKit } from "../../kit/services/index.ts";
+import { read, watched } from "./anchor-stand.ts";
+import { createHarness, NOTE_BODY, WiredDevice } from "./wired.ts";
+import { createTestServices } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 const NOTE_A = "Notes/Harbour.md";
 const NOTE_B = "Notes/Tide.md";
-const NOTE_BODY = "# Harbour\n\nOriginal synthetic note.\n";
 
 test("selected words become a selection that is fixed as the command runs, several cursors several passages, and the same words again find what was begun", async () => {
   const h = await createHarness({ seed: 31, initialNote: { path: NOTE_A, selected: true }, withAnchors: true, onOpen: () => { h.picked.now = []; } });
@@ -167,177 +167,6 @@ test("commentModule is registered in src/modules/index.ts", () => {
   const entry = registeredModules.find(item => item.of.id === commentModule.id);
   assert.ok(entry, "commentModule must be registered in src/modules/index.ts");
 });
-
-interface HarnessOptions {
-  readonly seed?: number;
-  readonly withTasks?: boolean;
-  readonly workspace?: { readonly kind: "solo" | "team"; readonly name: string };
-  readonly withUi?: boolean;
-  readonly initialNote?: OpenNote | null;
-  readonly withAnchors?: boolean;
-  readonly withGuard?: boolean;
-  readonly extra?: readonly Module[];
-  readonly onOpen?: (input: Json | undefined) => void;
-}
-
-class WiredDevice extends Device {
-  readonly #extraSetup: () => Setup;
-
-  constructor(world: World, modules: readonly Module[], person: string, extraSetup: () => Setup) {
-    super(world, modules, person);
-    this.#extraSetup = extraSetup;
-  }
-
-  readonly notices: string[] = [];
-
-  override host() {
-    return { ...super.host(), privacy: { tell: (words: { en: string }) => { this.notices.push(words.en); } } };
-  }
-
-  override setup(): Setup {
-    const base = super.setup();
-    const extra = this.#extraSetup();
-    return {
-      ...base,
-      ...extra,
-      services: [...(extra.services ?? []), ...(base.services ?? [])],
-    };
-  }
-}
-
-async function createHarness(options: HarnessOptions = {}) {
-  const world = new World(options.seed ?? 21);
-  let workspace = options.workspace ?? { kind: "solo" as const, name: "" };
-  const activeNote = state<OpenNote | null>(options.initialNote ?? null);
-  const picked: { now: Picked["spans"] } = { now: [] };
-  const openedDialogs: { readonly id: string; readonly input: Json | undefined }[] = [];
-  let device!: WiredDevice;
-
-  const connected = registeredModules.filter(m => ["access", documentModule.id, editorModule.id, commentModule.id].includes(m.of.id));
-
-  let servicesKit!: TestServicesKit;
-  const waitOnWorld = (ms: number, signal?: AbortSignal) => new Promise<void>(resolve => {
-    if (signal?.aborted) { resolve(); return; }
-    const cancel = world.later(ms, () => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    });
-    const onAbort = () => {
-      cancel();
-      resolve();
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-  const buildServices = () => {
-    servicesKit = createTestServices({
-      clock: {
-        now: () => world.now,
-        wait: (ms, signal) => waitOnWorld(ms, signal),
-        woke: () => {},
-        frame: () => waitOnWorld(0),
-        idle: () => waitOnWorld(0),
-      },
-      person: "me",
-    });
-    return servicesKit;
-  };
-  buildServices();
-
-  const fakeFields: FieldsService = () => ({
-    field: () => {
-      throw new Error("field not expected in headless wire test");
-    },
-    composer: () => {
-      throw new Error("composer not expected in headless wire test");
-    },
-    text: () => {
-      throw new Error("text not expected in headless wire test");
-    },
-    show: () => ({ unload() {}, async update() {} }),
-  });
-
-  const makeScreens = (): Screens => ({
-    host: {} as Screens["host"],
-    here: {} as Screens["here"],
-    get note() {
-      return activeNote;
-    },
-    notes: {
-      picked: () => activeNote.value?.selected ? { path: activeNote.value.path, text: NOTE_BODY, spans: picked.now } : null,
-      text: async () => NOTE_BODY,
-      show: async () => {},
-    },
-    stay: signal => device.orbit.stay(device.orbit.me, signal),
-    pressed: () => undefined,
-    again() {},
-    async open(what, input) {
-      openedDialogs.push({ id: what.id, input });
-      options.onOpen?.(input);
-    },
-    lines: () => [],
-  });
-
-  const guard: Module = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
-  const modules: Module[] = [...servicesKit.modules, ...options.extra ?? [], ...options.withGuard ? [guard] : [], ...connected, ...options.withAnchors ? [anchorStand] : []];
-  if (options.withTasks) modules.push(...registeredModules.filter(({ of }) => ["task", "project", "detail"].includes(of.id)));
-  device = new WiredDevice(world, modules, "me", () => {
-    const extraServices = options.withUi === false
-      ? []
-      : [offer(screens, makeScreens()), offer(fields, fakeFields)];
-    return servicesKit.setup({
-      workspace,
-      services: extraServices,
-    });
-  });
-
-  const boot = async () => {
-    await device.open();
-    await world.finish(servicesKit.attach(device.orbit));
-  };
-  const open = async () => {
-    await boot();
-    await world.finish(device.orbit.part(documentModule.id).start());
-    await world.finish(device.orbit.part(editorModule.id).start());
-    await world.finish(device.orbit.part(commentModule.id).start());
-    await world.run();
-  };
-
-  const getRegister = async (): Promise<FileRegister> => {
-    let found: FileRegister | undefined;
-    const stop = device.orbit.me.items(fileRegister, items => {
-      found = items[0]?.code;
-    });
-    await world.run();
-    stop();
-    assert.ok(found, "FileRegister must be active");
-    return found;
-  };
-
-  return {
-    world,
-    device,
-    services: servicesKit,
-    activeNote,
-    picked,
-    openedDialogs,
-    boot,
-    open,
-    getRegister,
-    async reopenIn(next: NonNullable<HarnessOptions["workspace"]>) {
-      await device.close();
-      workspace = next;
-      await open();
-    },
-    async commonLog() {
-      await world.run();
-      return Object.fromEntries(device.disk.names().map(name => [name, device.disk.peek(name)]));
-    },
-    async dispose() {
-      await device.close();
-      await servicesKit.dispose();
-    },
-  };
-}
 
 test("open-new reads screens.note before opening dialog, ensures durable key via document-register, and forwards selected flag", async () => {
   let noteChangedInsideOpen = false;

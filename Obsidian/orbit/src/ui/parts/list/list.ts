@@ -75,6 +75,8 @@ export const List = component({
     heads: s.preset(s.flag(), false),
     /** With it, rows can be chosen: Space, a click on the ring, Shift for a range. */
     chosen: s.optional(s.bound(s.own<ReadonlySet<string>>())),
+    /** Where one is in it, kept by whoever takes the list away for a while and brings it back. */
+    stay: s.optional(s.own<RowStay>()),
   },
   words: WORDS,
   role: "treegrid",
@@ -95,7 +97,7 @@ export const List = component({
   const { life, ground, host } = ui;
   const root = createRef<HTMLElement>(), top = createRef<HTMLElement>(), em = state(TEXT_PX), room = state(0);
   const slim = derived(() => room.value < SLIM);
-  const stay = (ui.props.peek() as { readonly stay?: RowStay }).stay;
+  const { stay } = ui.props.peek();
   const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : ui.props.value.dense ? 1.875 : 2.25))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", ...stay ? { stay } : {} }), { rows, steps } = set;
   const { widthOf, measure } = needing(ui, root, em, () => ui.props.peek().facts);
   const how = steady<How>(() => {
@@ -139,6 +141,6 @@ export const List = component({
   };
 });
 
-export type ListProps<T> = Entries<T> & { readonly heads?: boolean | undefined; readonly chosen?: State<ReadonlySet<string>> | undefined };
+export type ListProps<T> = Entries<T> & { readonly heads?: boolean | undefined; readonly chosen?: State<ReadonlySet<string>> | undefined; readonly stay?: RowStay | undefined };
 /** The list with the type of its rows, so that every fact knows what it draws. */
 export const list = <T>(props: ListProps<T>): Child => createElement(List, props as unknown as ListProps<Row>);

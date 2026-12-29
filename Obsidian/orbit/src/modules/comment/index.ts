@@ -1,7 +1,7 @@
 import { localRights } from "../../contracts/access.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
-  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRules, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
+  addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, forgetSelection, itemRules, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openThread, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, selections, setSelection, threadOf, threads, visibleThread,
   type CommentKey, type CommentPassages, type Said, type Thread,
 } from "../../contracts/comment.ts";
 import type { Place } from "../../contracts/detail.ts";
@@ -29,6 +29,7 @@ export type OpenThreadOutput = Of<typeof openThread.output>;
 export interface CommentWindow {
   openNew(input: OpenNewInput, eye: Eye): OpenNewOutput | Promise<OpenNewOutput>;
   openThread(input: OpenThreadInput, eye: Eye): OpenThreadOutput | Promise<OpenThreadOutput>;
+  openList(input: Of<typeof openList.input>, eye: Eye): Of<typeof openList.output> | Promise<Of<typeof openList.output>>;
 }
 
 export type { PrivacyCheck };
@@ -36,6 +37,7 @@ export type { PrivacyCheck };
 export interface CommentOptions {
   readonly window?: CommentWindow | (() => CommentWindow | undefined);
   readonly draw?: Draw;
+  readonly side?: Draw;
   readonly privacy?: PrivacyCheck;
   readonly currentPrivacy?: CurrentPrivacy;
   readonly checkTask?: TaskCheck;
@@ -235,6 +237,11 @@ export function createCommentModule(options: CommentOptions = {}) {
         if (!ui) throw new Refusal("off", windowUnavailable);
         return ui.openThread(input, eye);
       },
+      openList(input, eye) {
+        const ui = resolveWindow(options.window);
+        if (!ui) throw new Refusal("off", windowUnavailable);
+        return ui.openList(input, eye);
+      },
       async openNew(input, eye) {
         if (input.on !== undefined && input.on !== null && !isDurableKey(input.on)) {
           throw new Refusal("invalid", invalidTarget);
@@ -347,6 +354,10 @@ export function createCommentModule(options: CommentOptions = {}) {
       "comment.marks": options.marks ?? { watch: () => () => {} },
       "comment.passages": options.passages ?? { watch: (_, show) => { show([]); return () => {}; } },
       "comment.waiting": waitingThreads(context, options.nameOf, options.privacy),
+      "comment.side"(screen, stay) {
+        if (!options.side) throw new Refusal("off", windowUnavailable);
+        return options.side(screen, stay);
+      },
       "comment.window": draw,
       comments: {
         draw(screen, stay) {

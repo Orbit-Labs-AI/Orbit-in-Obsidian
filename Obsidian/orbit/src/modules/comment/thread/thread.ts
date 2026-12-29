@@ -56,6 +56,8 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
 
   let active: { readonly id: ThreadKey; readonly row: ReturnType<typeof state<Thread>>; readonly entries: ThreadEntries } | null = null;
   const clear = () => { active?.entries.end(); active = null; };
+  /** What the button of the box says. While somebody writes in it nothing is changed there, or his place in the words would be lost. */
+  let reopens = false, boxOf: ThreadKey | null = null;
   life.own(clear);
 
   const sessionFor = (row: Thread) => {
@@ -124,6 +126,7 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
     const deleter = deletedStamp ? whoOf(deletedStamp) : null;
     const canDeleteThread = canWrite(row, "visibility") && checkDeleteThreadRight(row, visibleComments, stay.by, credit.value) === null;
 
+    if (boxOf !== thread || !env.typing.value) { boxOf = thread; reopens = resolved; }
     const pointed = passages.forThread(row, canPoint);
     const several = pointed.length > 1;
     const changeStanding = writable && standing !== "resolved-unseen" ? {
@@ -218,11 +221,11 @@ export function createThreadDrawer(options: ThreadDrawerOptions): ThreadDrawer {
           ? {}
           : {
               composer: {
-                key: `${thread} ${resolved} ${host.language.value}`,
+                key: `${thread} ${reopens} ${host.language.value}`,
                 mount: env.writer(
                   asks => replyIn(stay, thread, asks),
                   words.answer,
-                  resolved ? words.replyReopen : words.reply,
+                  reopens ? words.replyReopen : words.reply,
                   at ? Infinity : NARROW_PX,
                 ),
               },

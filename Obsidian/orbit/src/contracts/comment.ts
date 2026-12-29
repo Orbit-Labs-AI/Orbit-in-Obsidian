@@ -1,6 +1,6 @@
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
-  byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
+  byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
 import { createAnchor, evidence, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
@@ -493,7 +493,6 @@ export const placeInput = shape({
   comment: maybe(key("comment")),
   anchor: maybe(key("anchor")),
 });
-export type Wanted = Of<typeof placeInput>;
 
 export const commentWindowDialog = dialog({
   id: "comment.window",
@@ -772,8 +771,11 @@ export const openList = operation({
   does: "read",
   agent: "may",
   name: { zh: "在侧边栏显示评论", en: "Show comments in the sidebar" },
-  what: { zh: "在侧边栏列出当前笔记的讨论；all 为 true 时列出所有笔记和条目的讨论。", en: "Lists the threads of the open note in the sidebar; with all, those of every note and item." },
-  input: shape({ all: maybe(flag({ zh: "所有笔记和条目", en: "Of every note and item" })) }),
+  what: { zh: "在侧边栏列出当前笔记的讨论；给出 path 时先打开那篇笔记，all 为 true 时列出所有笔记和条目的讨论。", en: "Lists the threads of the open note in the sidebar; with path it opens that note first, with all it lists those of every note and item." },
+  input: shape({
+    all: maybe(flag({ zh: "所有笔记和条目", en: "Of every note and item" })),
+    path: maybe(text(1_100, { zh: "哪篇笔记；不写则为当前打开的", en: "Which note; the open one without it" })),
+  }),
   output: shown,
   example: { input: {}, output: { shown: "here" } },
 });
@@ -893,6 +895,7 @@ export const commentModule = contract({
     importTeamThreads: oldThreadsWriter.team,
     importSoloThreads: oldThreadsWriter.solo,
     listThreads,
+    openList,
     openThread,
     openNew,
     reopenThread,
@@ -923,7 +926,11 @@ export const commentModule = contract({
         "personal/orbit-personal/command/comment-structure",
       ],
     }),
+    command(openList, { icon: "messages-square", replaces: ["team/orbit-comments/command/show-sidebar", "personal/orbit-personal/command/show-sidebar"] }),
+    command(openList, { id: "comment.open-all", name: { zh: "在侧边栏显示全部评论", en: "Show all comments in the sidebar" }, input: { all: true }, icon: "messages-square" }),
+    way("menu", openList, { id: "comment.list-here", at: "file", only: ["note"], group: "open", icon: "messages-square" }),
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
+    commentSideView,
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
     give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 150, as: "own" } }),
