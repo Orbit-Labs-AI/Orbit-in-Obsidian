@@ -6,6 +6,7 @@ import { Refusal } from "../../kernel/index.ts";
 
 export type Citation = Omit<ContextSource, "id" | "chars" | "text">;
 const size = (value: unknown) => JSON.stringify(value).length;
+const summaryReserve = 165;
 const tooLong = () => new Refusal("too-long", contextRefusals["too-long"]);
 const omission = (kind: ContextOmitted["kind"], address: string, why: OmissionReason, detail: string, seen: string | null): ContextOmitted =>
   ({ kind, address, title: null, why, seen, private: false, detail });
@@ -25,15 +26,19 @@ export class Packet {
     if (this.#left < 0) throw tooLong();
   }
 
-  omit(kind: ContextOmitted["kind"], address: string, why: OmissionReason, detail = why === "not-allowed" ? "not allowed" : why, seen: string | null = null) {
-    this.#omitted.push(omission(kind, address, why, detail, seen));
+  get full() {
+    return this.#left <= summaryReserve || this.#sources.length >= contextLimits.maxSources;
+  }
+
+  omit(kind: ContextOmitted["kind"], address: string, why: OmissionReason, detail = why === "not-allowed" ? "not allowed" : why, seen: string | null = null, title: string | null = null) {
+    this.#omitted.push({ ...omission(kind, address, why, detail, seen), title });
   }
 
   add(source: Citation, units: Iterable<string>, separator = "\n\n", detail = source.kind + " remainder") {
     const { address, kind, seen } = source;
     const id = "S" + (this.#sources.length + 1);
     const cost = size({ ...source, id, text: "", chars: 0 }) + Number(this.#sources.length > 0);
-    const budget = this.#sources.length >= contextLimits.maxSources ? 0 : this.#left - cost - (this.#omitted.length ? 165 : 0);
+    const budget = this.#sources.length >= contextLimits.maxSources ? 0 : this.#left - cost - (this.#omitted.length ? summaryReserve : 0);
     const parts: string[] = [], costs: number[] = [], sep = size(separator) - 2;
     let used = 0, chars = 0;
     for (const part of units) {
@@ -43,7 +48,7 @@ export class Packet {
       if (used + bytes + String(chars + length).length - 1 > budget) {
         const missing = omission(kind, address, "too-long", detail, seen);
         this.#omitted.push(missing);
-        const available = budget - Math.max(size(missing), 165);
+        const available = budget - Math.max(size(missing), summaryReserve);
         while (parts.length && used + String(chars).length - 1 > available) {
           used -= costs.pop()!;
           chars -= parts.pop()!.length + (parts.length ? separator.length : 0);
@@ -67,7 +72,8 @@ export class Packet {
     while (left.length > contextLimits.maxOmitted || size(left) - 2 > this.#left) {
       const counts = new Map<string, number>();
       for (const entry of left) {
-        const part = entry.kind + " " + entry.why;
+        const label = entry.detail.startsWith("more ") || entry.why === "unsupported" ? entry.detail : entry.kind;
+        const part = label + " " + entry.why;
         counts.set(part, (counts.get(part) ?? 0) + 1);
       }
       const detail = [...counts].map(([part, n]) => n + " " + part).join("; ");

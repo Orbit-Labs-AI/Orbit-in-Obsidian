@@ -48,7 +48,7 @@ export const contextLimits = {
   maxOmitted: 1_000,
   maxAddress: 4_000,
   maxRevision: 4_000,
-  maxTitle: 400,
+  maxTitle: 1_000,
   maxDetail: 400,
 } as const;
 

@@ -3,6 +3,7 @@ import {
   type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type OmissionReason,
 } from "../../contracts/context.ts";
 import { documentModule, files, getFile, type FileKey } from "../../contracts/document.ts";
+import { asked } from "../../contracts/mention.ts";
 import { getProject, projectModule, type ProjectKey } from "../../contracts/project.ts";
 import { getDescription, getTask, parts, taskModule, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
 import { digest, Refusal, type Context, type Key, type Speaker } from "../../kernel/index.ts";
@@ -30,16 +31,18 @@ const denied = () => new Refusal("not-allowed", "Not allowed");
 type Classify = (key: Key, path?: string) => Promise<boolean>;
 
 export async function pack(context: Context, as: Speaker, ask: Ask, limit: number, classify: Classify): Promise<ContextPacket> {
-  if (!isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
+  if (!asked.check(ask).ok || !isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
     throw new Refusal("invalid", contextRefusals.invalid);
   }
   const packet = new Packet(ask, limit);
   const own = ask.asker === context.me && ask.to.person === context.me && as.by.person === context.me
     && (!as.by.agent || as.by.agent.id === ask.to.agent);
   const notes = new Map<FileKey, Note>(), done = new Set<string>();
+  const taskPrivacy = new Map<TaskKey, boolean>();
   const parents: Picked[] = [], around: Picked[] = [], discussions: TaskKey[] = [];
 
   async function privacy(key: FileKey | TaskKey | ProjectKey, path?: string): Promise<boolean> {
+    if (key.startsWith("task:") && taskPrivacy.has(key as TaskKey)) return taskPrivacy.get(key as TaskKey)!;
     const { out } = await as.call(recordPrivacy, { keys: [key] });
     if (out[0] == null) throw new Refusal("missing", "Not found");
     return out[0] || await classify(key, path);
@@ -56,9 +59,10 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
     if (!/\.md$/i.test(out.path)) {
       const name = out.path.split("/").at(-1)!;
       const type = name.includes(".") ? name.split(".").at(-1)!.toLowerCase() : "no extension";
-      packet.omit("note", pick.address, "unsupported", "not a note: " + type, pick.seen);
+      packet.omit("note", pick.address, "unsupported", "not a note: " + (type.length <= 100 && type || "other"), pick.seen, privateNote ? null : name);
       return;
     }
+    if (packet.full) return packet.omit("note", pick.address, "too-long");
     const vault = context.use(files, as);
     let raw: string;
     try {
@@ -78,9 +82,10 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
     const { out } = await as.call(getProject, { project });
     const hidden = await privacy(project);
     if (hidden && !own) throw denied();
+    const team = context.workspace.kind === "team";
     const text = [`Project: ${out.name}`, out.archived && "Archived",
       out.formerNames.length && "Former names: " + out.formerNames.join(", "),
-      out.lead && "Lead: " + out.lead, out.members.length && "Members: " + out.members.join(", ")].filter(Boolean).join("\n");
+      team && out.lead && "Lead: " + out.lead, team && out.members.length && "Members: " + out.members.join(", ")].filter(Boolean).join("\n");
     packet.add({
       address: project, why: pick.why, seen: pick.seen, title: out.name, kind: "project", private: hidden,
       revision: digest(out.revision), changed: different(pick.seen, out.revision),
@@ -143,6 +148,7 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
     const fields = out.fields;
     if (!fields) throw new Refusal("missing", "Not found");
     const hidden = fields.private || await classify(task);
+    taskPrivacy.set(task, hidden);
     if (hidden && !own) throw denied();
     let description = fields.description.text;
     if (fields.description.more) {
@@ -164,6 +170,7 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
       if (parent) parents.push(related(parent.key, "parent"));
       if (out.project) parents.push(related(out.project.key, "parent"));
       discussions.push(task);
+      for (const { key } of out.threads.rows) around.push(related(key, "around"));
       for (const { key } of out.files.rows) around.push(related(key, "around"));
       for (const part of parts) if (out[part].more) packet.omit("task", task, "too-long", "more " + part);
       if (out.partial) packet.omit("task", task, "unavailable", "incomplete task profile");

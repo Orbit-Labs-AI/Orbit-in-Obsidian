@@ -4,19 +4,22 @@ import {
 } from "../../../contracts/comment.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
 import type { Asker } from "../../../contracts/mention.ts";
+import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
 import { Refusal, undo, type ActId, type By, type Draw, type Gesture, type Item, type Key, type Name, type Rec, type Stay } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Button, Disclosure, EmptyState, ItemLink, Native, Thread, asWritten, confirm, derived, fill,
   h, inlay, mount, state, toast,
   type Child, type From, type Host, type Life, type Live, type Surface, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
-import { checkDeleteRight, checkDeleteThreadRight, hasDeletedUnseen, linesOf, myIdsFor, standingOf } from "../rules.ts";
+import { authorOf, samePerson, writtenAt } from "../../../shared/author.ts";
+import { checkDeleteRight, checkDeleteThreadRight, hasDeletedUnseen, linesOf, myIdsFor, standingOf, taskBarrier } from "../rules.ts";
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, type Asks, type Writes } from "./sending.ts";
 import { unaskedIn } from "./unasked.ts";
 import { reasonOf, words } from "./words.ts";
 
 export interface WindowInput {
+  readonly embedded?: true;
   readonly on?: Key | null;
   readonly selected?: boolean | null;
   readonly thread?: ThreadKey | null;
@@ -71,6 +74,10 @@ function windowOf(
   const said = live<CommentRow>(comments, () => { const mine = new Set(ids.value.split(" ")); return { where: (row: CommentRow) => row.thread !== null && mine.has(row.thread) }; });
   life.effect(() => { on.value ??= all.value.find(row => row.thread === wanted)?.on ?? null; });
 
+  const task = on.peek()?.startsWith("task:") ? on.peek() as TaskKey : null;
+  const current = task && live<Task>(tasks, { where: (row: Task) => row.key === task });
+  const barrier = derived(() => task && current && taskBarrier(stay.workspace, task, current.value[0]));
+  const readOnly = () => barrier.value && stay.workspace.kind === "solo";
   const myIds = derived(() => myIdsFor(stay.by, extraIds?.(stay.by)));
   const note = derived(() => on.value && about(on.value));
   const name = derived(() => note.value?.name ?? "");
@@ -192,7 +199,7 @@ function windowOf(
     own.on(element, "keydown", event => { if (event.key === "Enter") last = event; }, { capture: true });
     const writes = writesOf({ get asker() { return asker.peek(); }, fileOf, now: () => host.clock.now(), press: () => { const event = last; last = null; return byPerson(event); } });
     const { field } = fields(own).composer(element, { ...writes, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => field.focus("end");
-    if (!pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
+    if (!input.embedded && !pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
     pressed = false;
     return focus;
   };
@@ -209,7 +216,7 @@ function windowOf(
     ...others.value.flatMap(({ id, code }) => code ? h(Native, { key: id, mount: (element: HTMLElement, own: Life) => inlay(code.draw, element, own, stay, { host, input: { on } satisfies BelowComment, pressed: byPerson }) }) : []),
   ];
   const entry = (row: CommentRow, threadRow: ThreadRow): ThreadEntry => {
-    const { made } = row.$, { person, agent } = made.by ?? {}, me = person === stay.me && !("old" in made && made.old);
+    const { made } = row.$, { person, agent } = authorOf(made) ?? {}, me = samePerson(made, stay.me) && !made.old;
     const known = person === undefined ? say(words.somebody) : stay.nameOf(person), name = me && known === person ? say(words.me) : known;
     const agentLabel = agent ? (agentName?.(made) ?? say(words.agent)) : undefined;
     const actions: ThreadEntryAction[] = [...actsOn(row.comment), {
@@ -222,7 +229,7 @@ function windowOf(
       },
     }];
     const deleteProblem = checkDeleteRight(row, stay.by, myIds.value);
-    if (deleteProblem === null) {
+    if (!barrier.value && deleteProblem === null) {
       actions.push({
         id: "delete",
         icon: "trash-2",
@@ -244,7 +251,7 @@ function windowOf(
     }
     return {
       id: row.comment,
-      at: made.at ?? "",
+      at: writtenAt(made) ?? "",
       body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path, names: agentsIn(row, me, say) }); } },
       author: agent ? { kind: "agent", name: agentLabel!, ...me ? {} : { behalf: name } } : { kind: me ? "me" : "person", name },
       actions,
@@ -263,7 +270,7 @@ function windowOf(
   };
 
   const goneEntry = (id: CommentKey, kind: "deleted" | "on-its-way", goneRow?: CommentRow): ThreadEntry => {
-    const canRestore = Boolean(goneRow && checkDeleteRight(goneRow, stay.by, myIds.value) === null);
+    const canRestore = !barrier.value && Boolean(goneRow && checkDeleteRight(goneRow, stay.by, myIds.value) === null);
     return {
       id,
       at: goneRow?.$.made.at ?? "",
@@ -300,9 +307,9 @@ function windowOf(
     return out;
   };
 
-  const opened = state(true);
+  const opened = state(true), byThread = derived(() => Map.groupBy(said.value, row => row.thread));
   const links = (rows: readonly ThreadRow[]) => rows.flatMap(({ thread }) => {
-    const own = said.value.filter(row => row.thread === thread), first = own.find(row => row.after === null) ?? own[0];
+    const own = byThread.value.get(thread) ?? [], first = own.find(row => row.after === null) ?? own[0];
     if (first) return h(ItemLink, { key: thread, title: previewOf(first.said.text), to: "message", hang: true, onOpen: () => show(thread) });
     const gone = deletedCommentsNow().filter(row => row.thread === thread);
     return gone.length > 0 ? h(ItemLink, { key: thread, title: say(words.gone), to: "message", hang: true, onOpen: () => show(thread) }) : [];
@@ -321,7 +328,7 @@ function windowOf(
       ...goneThreads.map(row => {
         const own = allLive.filter(one => one.thread === row.thread);
         const first = own.find(one => one.after === null) ?? own[0];
-        const canRestore = checkDeleteThreadRight(row, own, stay.by, myIds.value) === null;
+        const canRestore = !barrier.value && checkDeleteThreadRight(row, own, stay.by, myIds.value) === null;
         return h(ActionRow, {
           key: "del-thread:" + row.thread,
           label: words.deletedSection,
@@ -329,7 +336,7 @@ function windowOf(
         }, h(ItemLink, { title: first ? previewOf(first.said.text) : say(words.deleted), to: "message", hang: true, onOpen: () => show(row.thread) }));
       }),
       ...goneComments.map(row => {
-        const canRestore = checkDeleteRight(row, stay.by, myIds.value) === null;
+        const canRestore = !barrier.value && checkDeleteRight(row, stay.by, myIds.value) === null;
         return h(ActionRow, {
           key: "del-comment:" + row.comment,
           label: words.deletedSection,
@@ -341,24 +348,24 @@ function windowOf(
   };
 
   const notePage = (aboutKey: Key): Child => {
-    const goneComments = deletedCommentsNow();
-    const rows = all.value.filter(row => said.value.some(one => one.thread === row.thread) || goneComments.some(one => one.thread === row.thread));
-    const resolved = rows.filter(row => standingOf(row).is === "resolved");
+    const gone = new Set(deletedCommentsNow().map(row => row.thread));
+    const rows = all.value.filter(row => byThread.value.has(row.thread) || gone.has(row.thread));
+    const resolved = new Set(rows.filter(row => standingOf(row).is === "resolved"));
     return [
       problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value }),
-      selected.value
+      readOnly() ? null : selected.value
         ? h(AlertBar, { key: "selected", tone: "warn", text: words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
         : h(Native, { key: `${aboutKey} ${host.language.value}`, mount: (element, own) => writer(asks => startOn(stay, draftedOn(stay, aboutKey, same), show, asks), words.placeholder, words.send, 0)(element, own) }),
-      list("open", words.open, rows.filter(row => !resolved.includes(row)), true),
-      list("resolved", words.resolved, resolved, false),
+      list("open", words.open, rows.filter(row => !resolved.has(row)), true),
+      list("resolved", words.resolved, [...resolved], false),
       trashSection(aboutKey),
     ];
   };
 
   const threadPage = (thread: ThreadKey): Child => {
-    const row = all.value.find(one => one.thread === thread), rows = said.value.filter(one => one.thread === thread);
+    const row = all.value.find(one => one.thread === thread), rows = byThread.value.get(thread) ?? [];
     const goneComments = deletedCommentsNow().filter(one => one.thread === thread);
-    const at = thread === wanted ? input.comment : null, back = on.value && h(Button, { key: "back", icon: "arrow-left", label: words.back, onPress: () => show(null) });
+    const at = thread === wanted ? input.comment : null, back = on.value && h(Button, { key: "back", icon: "arrow-left", label: input.embedded ? words.taskBack : words.back, onPress: () => show(null) });
     if (!row || (!rows.length && !goneComments.length)) {
       const fate = stay.fate(threads, thread);
       if (fate === "here" && [...stay.all(comments)].some(one => one.thread === thread)) return false;
@@ -400,9 +407,9 @@ function windowOf(
       h(ActionRow, {
         key: "about",
         label: words.doable,
-        ...endActions.length > 0 ? { end: endActions } : {},
+        ...!barrier.value && endActions.length > 0 ? { end: endActions } : {},
       }, back),
-      hasDeletedUnseen(row) && h(AlertBar, {
+      !barrier.value && hasDeletedUnseen(row) && h(AlertBar, {
         key: "deleted-unseen",
         tone: "warn",
         text: words.threadDeletedUnseen,
@@ -411,8 +418,8 @@ function windowOf(
           { label: words.deleteAnyway, onPress: () => doDeleteThread(row) },
         ],
       }),
-      resolved && h(AlertBar, { key: "resolved", text: words.isResolved }),
-      standing === "resolved-unseen" && h(AlertBar, { key: "unseen", tone: "warn", text: words.unseen, exits: [{ label: words.resolveAnyway, onPress: press(resolveThread, row) }] }),
+      !barrier.value && resolved && h(AlertBar, { key: "resolved", text: words.isResolved }),
+      !barrier.value && standing === "resolved-unseen" && h(AlertBar, { key: "unseen", tone: "warn", text: words.unseen, exits: [{ label: words.resolveAnyway, onPress: press(resolveThread, row) }] }),
       problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value }),
       h(Thread, {
         key: thread,
@@ -420,11 +427,14 @@ function windowOf(
         entries: entriesOf(row, rows, goneComments),
         place: thread,
         ...at ? { at } : {},
-        composer: { key: thread + " " + resolved + " " + host.language.value, mount: writer(asks => replyIn(stay, thread, asks), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) },
+        ...readOnly() ? {} : { composer: { key: thread + " " + resolved + " " + host.language.value, mount: writer(asks => replyIn(stay, thread, asks), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
       }),
     ];
   };
-  return () => shown.value ? threadPage(shown.value) : on.value && notePage(on.value);
+  return () => [
+    barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: [barrier.value.zh, barrier.value.en] }),
+    shown.value ? threadPage(shown.value) : on.value && notePage(on.value),
+  ];
 }
 
 export const drawWindow = (around: Around): Draw => (screen, stay) => {

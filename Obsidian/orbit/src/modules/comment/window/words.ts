@@ -16,6 +16,7 @@ export const words = {
   bare: both(commentModule.name),
   about: ["评论“{name}”", "Comment on {name}"],
   thread: ["关于“{name}”的讨论", "Thread on {name}"],
+  taskBack: ["全部讨论", "All threads"],
   back: ["回到这篇笔记的全部讨论", "All threads on this note"],
   doable: ["可以做的事", "What one can do"],
   open: ["未解决的讨论", "Open threads"],

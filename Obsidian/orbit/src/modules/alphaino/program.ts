@@ -6,11 +6,12 @@ import { modelDoor, type ModelDoor } from "../../contracts/door.ts";
 import type { Ask, NewRequest } from "../../contracts/mention.ts";
 import { workers } from "../../contracts/services.ts";
 import { Refusal, type Context, type Item, type Of, type Point, type Speaker } from "../../kernel/index.ts";
-import { questionFor, versionOf } from "./question.ts";
+import { placeOf, questionFor, versionOf } from "./question.ts";
 import { talk, whyOf, type Ended, type Errand, type Talk } from "./talk.ts";
 
 const MOST_READ = 60_000;
 const PATIENCE = 5_000;
+const NO_PASSAGE = { zh: "找不到提问的那段原文，没有发出任何内容", en: "The passage of the question can’t be found; nothing was sent" };
 
 type Only<T> = () => Promise<T>;
 function only<T>(context: Context, point: Point<Record<never, never>, T>): Promise<Only<T>> {
@@ -49,7 +50,9 @@ export class Program implements Driver {
     const { wish } = ask, door = await this.#door();
     try {
       const { model, level, account, destination, seal } = await door.terms({ model: wish.model ?? undefined, level: wish.thinking ?? undefined }, as.signal);
-      return { model, thinking: level, account, destination, seal, source: versionOf(await this.#read(as, ask)) };
+      const packet = await this.#read(as, ask);
+      if (ask.answer !== "reply" && !placeOf(packet)) throw cannot("unavailable", NO_PASSAGE);
+      return { model, thinking: level, account, destination, seal, source: versionOf(packet) };
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       throw cannot(error.code === "too-long" ? "too-long" : whyOf(error.code) === "limit" ? "limit" : "unavailable", error.says);

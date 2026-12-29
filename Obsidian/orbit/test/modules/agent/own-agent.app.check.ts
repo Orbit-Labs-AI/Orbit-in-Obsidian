@@ -1,4 +1,4 @@
-// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | note]
+// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | note | task]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
@@ -23,6 +23,24 @@ const mention = async (words: string) => {
   await hand.until("the list", () => !!document.querySelector<HTMLElement>(".suggestion-container .suggestion-item")?.innerText.includes("AlphainO"));
   await hand.key("Enter", "Enter", 13);
   for (const one of words) await hand.type(one);
+};
+
+/** The same moment on a dark phone screen in Chinese: a picture, and nothing may stick out sideways. */
+const small = async (name: string) => {
+  const look = (night: boolean, language: string) => hand.run((night: boolean, language: string) => {
+    document.body.classList.toggle("theme-dark", night);
+    document.body.classList.toggle("theme-light", !night);
+    (window as any).app.plugins.plugins.orbit.shell.host.language.value = language;
+  }, night, language);
+  await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 2, mobile: true });
+  await look(true, "zh");
+  await new Promise(done => setTimeout(done, 400));
+  await hand.picture(name + "-360-dark-zh");
+  const over = await hand.run(() => { const box = document.querySelector<HTMLElement>('[role="dialog"]'); return box ? box.scrollWidth - box.clientWidth : 0; });
+  await look(false, "en");
+  await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
+  await new Promise(done => setTimeout(done, 200));
+  assert.equal(over, 0, name + " sticks out sideways by " + over);
 };
 
 let account = "", model = "", asking: Awaited<ReturnType<typeof providers.next>>;
@@ -88,6 +106,7 @@ const comment: Steps = [
     asking.end();
     await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2 && document.body.innerText.includes("Nine of the twelve boats pay.") && !document.body.innerText.includes("Working"));
     await hand.picture("3-answer");
+    await small("3-answer");
   }],
   ["Stop ends the call at the provider and writes nothing", async () => {
     await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
@@ -135,9 +154,10 @@ const note: Steps = [
     assert.equal(providers.answers.length, 0, "a picked name asks by itself");
     await hand.clickOn(".orbit-note-pick-action");
     asking = await next();
-    assert.ok(asking.body.includes("how many boats pay?") && asking.body.includes("nine of them pay"), asking.body.slice(0, 600));
     await hand.until("at work", shows, "Working");
     await hand.picture("2-at-work");
+    assert.ok(asking.body.includes("how many boats pay?"), "the question isn't in what was sent: " + asking.body.slice(0, 600));
+    assert.ok(asking.body.includes("nine of them pay"), "the note isn't in what was sent: " + asking.body.slice(asking.body.indexOf("If the material"), asking.body.indexOf("If the material") + 1000));
   }],
   ["the words grow beside the question, and the note itself keeps its text until the end", async () => {
     asking.say("Nine of ");
@@ -156,7 +176,43 @@ const note: Steps = [
     await hand.picture("5-undone");
   }],
 ];
+const BOX = ".orbit-dialog .orbit-composer .cm-content";
+const task: Steps = [
+  ["a question in the thread of a task reaches the provider with the task", async () => {
+    const [item] = done(await call("task.create", { title: "Count the boats in the harbour", description: "Nine of the twelve pay." })).tasks;
+    done(await call("detail.open", { item }));
+    await hand.until("the field of the thread", selector => !!document.querySelector(selector), BOX);
+    await hand.run(selector => { document.querySelector(selector)!.scrollIntoView({ block: "center" }); }, BOX);
+    await hand.clickOn(BOX);
+    await hand.until("the caret", selector => !!document.activeElement?.closest(selector), BOX);
+    await mention("how many boats pay?");
+    await hand.until("the line", shows, "Asks AlphainO");
+    await hand.picture("1-before-send");
+    await hand.press("send", "Comment");
+    asking = await next();
+    await hand.until("at work", shows, "Working");
+    asking.say("Nine of ");
+    await hand.until("the first words", shows, "Nine of");
+    await hand.picture("2-growing");
+    assert.ok(asking.body.includes("how many boats pay?"), "the question isn't in what was sent: " + asking.body.slice(0, 600));
+    assert.ok(asking.body.includes("Count the boats in the harbour") && asking.body.includes("Nine of the twelve pay."), "the task isn't in what was sent: " + asking.body.slice(asking.body.indexOf("If the material"), asking.body.indexOf("If the material") + 1500));
+  }],
+  ["its answer stands in the same thread on the page of the task", async () => {
+    asking.say("twelve, says the task.");
+    asking.end();
+    await hand.until("the answer", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].filter(one => one.innerText.includes("Nine of twelve, says the task.")).length === 1 && !document.body.innerText.includes("Working"));
+    assert.equal(await hand.run(() => document.querySelectorAll(".orbit-dialog").length), 1);
+    await hand.picture("3-answer");
+    await small("3-answer");
+  }],
+  ["one press takes the answer back, and the question stays", async () => {
+    await hand.press("undo", "Undo the answer");
+    await hand.until("the answer is gone", () => !document.body.innerText.includes("Nine of twelve, says the task."));
+    assert.ok(await hand.run(shows, "how many boats pay?"));
+    await hand.picture("4-undone");
+  }],
+];
 await walk(session, hand, "one's own agent", async () => {
   await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
   await hand.run(routeToStandIn, server.port, Object.values(hosts));
-}, [...begin, ...part === "note" ? note : comment]);
+}, [...begin, ...{ comment, note, task }[part as "comment" | "note" | "task"]]);

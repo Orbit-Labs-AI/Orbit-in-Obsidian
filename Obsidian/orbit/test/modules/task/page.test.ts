@@ -377,3 +377,19 @@ test("#4356: an assignee on an asker-edited task gets a give-back step across to
   strictEqual((await watch(bob)).steps.some(one => one.id === "give-back"), false);
   await device.close();
 });
+
+test("#4429: an agent page omits Start while waiting and keeps Submit in solo while a human alone still hides Submit", async () => {
+  const { orbit, world, make, me } = await desk("ada", Alone);
+  const [blocker] = await make({ title: "First" }) as [TaskKey], [waiting] = await make({ title: "Second", prerequisites: [blocker] }) as [TaskKey];
+  const [active] = await make({ title: "Active", status: "in-progress" }) as [TaskKey];
+  const ctrl = new AbortController(), agent = orbit.stay(orbit.as({ person: "ada", agent: { id: "alphaino" } }, "agent"), ctrl.signal), human = orbit.stay(me, ctrl.signal);
+  let code: ItemCode | undefined;
+  me.items(items, all => { code = all[0]?.code; });
+  await world.run();
+  const stepsFor = (key: TaskKey, stay: Stay) => { const now = code!.now!(key, stay); return now.fate === "here" ? now.steps.map(s => s.id) : []; };
+  strictEqual(stepsFor(waiting, agent).includes("start"), false);
+  strictEqual(stepsFor(waiting, human).includes("start"), true);
+  strictEqual(stepsFor(active, agent).includes("submit"), true);
+  strictEqual(stepsFor(active, human).includes("submit"), false);
+  ctrl.abort();
+});
