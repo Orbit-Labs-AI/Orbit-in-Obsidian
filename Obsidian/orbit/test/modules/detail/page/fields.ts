@@ -1,6 +1,6 @@
 import type { Ground, Life } from "../../../../src/ui/index.ts";
 import { claimKeys } from "../../../../src/ui/layers.ts";
-import type { Base, ComposerOptions, FieldOptions, Sent, TextOptions } from "../../../../src/ui/rich-field/types.ts";
+import type { Base, ComposerOptions, FieldOptions, Sent, ShowOptions, TextOptions } from "../../../../src/ui/rich-field/types.ts";
 
 const drafts = new Map<string, string>();
 export const kept = drafts;
@@ -19,7 +19,7 @@ function area(parent: HTMLElement, { shape = "short", text = "", label, hint = "
 
 export const standIn = (life: Life, ground?: Ground) => ({
   field: (parent: HTMLElement, options: FieldOptions) => { const made = area(parent, options); life.own(() => made.el.remove()); return made; },
-  show(parent: HTMLElement, { text }: { readonly text: string }) { const el = parent.ownerDocument.createElement("div"); el.className = "standin-text"; el.textContent = text; parent.append(el); },
+  show(parent: HTMLElement, { text, shape = "short" }: ShowOptions) { const el = parent.ownerDocument.createElement("div"); el.className = "standin-text"; el.dataset["shape"] = shape; el.textContent = text; parent.append(el); },
   text(parent: HTMLElement, { shape = "short", label, hint = "", draft, base: first, send }: TextOptions) {
     const el = parent.ownerDocument.createElement("div"), key = draft.join("/");
     let base: Base = first, field: ReturnType<typeof area> | null = null, errEl: HTMLElement | null = null;

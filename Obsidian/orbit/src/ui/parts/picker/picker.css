@@ -132,7 +132,7 @@
   }
 
   .orbit-picker-list-listbox {
-    max-block-size: 280px;
+    max-block-size: min(280px, calc(100vh - var(--orbit-room-top) - var(--orbit-room-bottom)));
     overflow-y: auto;
     display: grid;
     grid-auto-rows: max-content;
@@ -154,6 +154,12 @@
     padding: 6px 8px;
     border-radius: var(--radius-s);
     cursor: pointer;
+  }
+
+  @media (pointer: coarse) {
+    .orbit-picker-list-option {
+      min-block-size: max(44px, var(--orbit-target));
+    }
   }
 
   .orbit-picker-list-tick {
