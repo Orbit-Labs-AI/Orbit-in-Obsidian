@@ -159,7 +159,7 @@ function form(context:Context):Draw {
             h(PropertyList,{label:title,properties:advanced.map(field)}),
             h(PlainField,{label:["引用写法","Citation label"],value:label}),
             r && h(PlainField,{label:["仓库中 PDF 的路径","PDF path in the vault"],value:pdf,kind:"path"})),
-          problem.value && h(AlertBar,{text:asWritten(problem.value),tone:"warn"}),
+          !!problem.value && h(AlertBar,{text:asWritten(problem.value),tone:"warn"}),
           notes.length?list({place:"cite.where",label:["引用笔记","Cited in"],rows:notes,id:n=>n.path,name:n=>n.path,empty:null,
             facts:[{id:"count",name:["次数","Citations"],width:60,draw:n=>n.times}],
             onOpen:async n=>{const s=await ui.notes.text(n.path);const mark=s&&read(s).marks.find(m=>m.label===r?.label || r?.also?.includes(m.label));await ui.notes.show(n.path,mark||undefined);}}):null,

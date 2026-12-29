@@ -69,7 +69,7 @@ test("cite.files: strings, nested braces, crossrefs, a damaged record, both roun
 });
 
 test("cite.rules: all thirteen findings read actual footnotes, not code", () => {
-  const w = {...work,also:["2"], kind:"page" as const, authors:[], notice:"retracted" as const, published:"10.1000/193",unreachable:"2024-01-01"};
+  const w = {...work,also:["2"], kind:"page" as const, authors:[], notice:"retracted" as const, published:"10.1000/193",unreachable:"2024-01-01" as const};
   const note="[^tyack2024deep] [^2] ^[words] [^missing]\n\n[^2]: test\n[^tyack2024deep]: "+entry(work,"plain")+"\n[^unused]: extra\n\n## More\n";
   assert.deepEqual(new Set(problems(read(note),new Map([[work.label,w],["2",w]]),"apa","").map(x=>x.rule)),new Set(citeRules.map(x=>x.id)));
 });

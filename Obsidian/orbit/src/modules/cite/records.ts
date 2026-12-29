@@ -18,9 +18,9 @@ export function byLabel<T extends Work>(rows:readonly T[]) {
 }
 export const info=(r:Partial<Values<typeof references>>):ReferenceFacts=>Object.fromEntries(factNames.filter(k=>r[k]!=null).map(k=>[k,r[k]])) as ReferenceFacts;
 export function identity(r:Work, mine:boolean):Key<"reference"> {
-  return "reference:"+digest((mine?"private:":"shared:")+(ids(r)[0]??yearTitle(r)+":"+folded(authors(r,"plain",r.authors.slice(0,1)))));
+  return `reference:${digest((mine?"private:":"shared:")+(ids(r)[0]??yearTitle(r)+":"+folded(authors(r,"plain",r.authors.slice(0,1)))))}`;
 }
-export const status=(r:Work)=>r.notice??(r.unreachable?"unreachable":r.confirmed?"confirmed":"unconfirmed");
+export const status=(r:Work):import("../../contracts/cite.ts").ReferenceRow["state"]=>r.notice??(r.unreachable?"unreachable":r.confirmed?"confirmed":"unconfirmed");
 export const summary=(r:Work)=>compact({kind:r.kind,title:r.title,issued:r.issued!,container:r.container!,authors:authors(r).slice(0,300),state:status(r)});
 export function find<T extends Work>(rows:readonly T[],words="",limit=rows.length) {
   if (!words.trim()) return rows.slice(0,limit);
@@ -66,15 +66,25 @@ export function library(context:Context,pending:Pending) {
     }
     return register?.privacy(path,eye)??"unknown";
   }
-  const visible=(eye:Look,path:string)=>privacy(path,eye)==="shared"||eye.readPrivate();
+  const visible=(eye:Look,path:string)=>{
+    const scope=privacy(path,eye);
+    return scope==="shared"||scope==="private"&&eye.readPrivate();
+  };
+  async function readForCite(path:string,eye:Look) {
+    const scope=privacy(path,eye);
+    const info=vault?.get(path);
+    if(!vault || !info || info.folder || info.path!==path || !/\.(md|bib|json)$/i.test(path) || !visible(eye,path)) return;
+    const data=await vault.read(path);
+    if(scope===privacy(path,eye) && visible(eye,path) && vault.get(path)?.changed===info.changed) return data;
+  }
   async function index(eye:Look) {
     if(!vault) return;
     let i=0;
     for(const {path,folder} of vault.all()) {
       if (++i%64===0) await context.work.breathe();
       if (folder || !/\.md$/i.test(path) || seen.has(path) || !visible(eye,path)) continue;
-      const at=epoch, data=await vault.read(path);
-      if (at!==epoch||!visible(eye,path)) continue;
+      const at=epoch, data=await readForCite(path,eye);
+      if (data===undefined || at!==epoch) continue;
       const counts=new Map<string,number>();
       if (data.includes("[^")) for(const mark of read(data).marks) if(!mark.inline) counts.set(mark.label,(counts.get(mark.label)??0)+1);
       seen.set(path,counts);
@@ -150,6 +160,6 @@ export function library(context:Context,pending:Pending) {
       return {reference:keep,label:a.label};
     }
   };
-  return {operations,privacy,requireRef};
+  return {operations,privacy,requireRef,readForCite};
 }
 export type Library=ReturnType<typeof library>;

@@ -1,5 +1,6 @@
 import { docmodelModule, managedNotes, noteEdit } from "./docmodel.ts";
 import { noteMarks, triggers } from "./editor.ts";
+import { registeredFiles } from "./document.ts";
 import { exportNotes } from "./export.ts";
 import { lintRules } from "./lint.ts";
 import { clipboard, net, web } from "./services.ts";
@@ -61,13 +62,13 @@ export const referenceFacts = {
   issue: short({ zh: "期", en: "Issue" }),
   pages: short({ zh: "页码", en: "Pages" }),
   edition: short({ zh: "版次", en: "Edition" }),
-  version: short({ zh: "版本，如预印本的 v5", en: "Version, such as v5 of a preprint" }),
+  version: short({ zh: "版本，如预印本的第五版", en: "Version, such as v5 of a preprint" }),
   doi: short({ zh: "DOI", en: "DOI" }),
   arxiv: short({ zh: "arXiv 编号", en: "arXiv number" }),
   pmid: short({ zh: "PubMed 编号", en: "PubMed number" }),
   isbn: short({ zh: "ISBN", en: "ISBN" }),
   url: maybe(text(limits.link, { zh: "网址", en: "Address on the web" })),
-  language: short({ zh: "文献的语言，如 zh、en", en: "Its language, such as zh or en" }),
+  language: short({ zh: "文献的语言代码", en: "Its language, such as zh or en" }),
   seen: maybe(day({ zh: "访问日期", en: "The day on which it was read on the web" })),
   abstract: maybe(text(limits.abstract, { zh: "摘要", en: "Abstract" })),
   more: maybe(named(text(5_000), limits.more, text(60), { zh: "其他 CSL 字段，按原名保留", en: "Other CSL variables under their own names" })),
@@ -187,7 +188,7 @@ const asked = { registers: { zh: "登记机构", en: "Registers" }, zotero: { zh
 export const listCandidates = operation({
   id: "cite.list-candidates", feature: "cite.look-up", does: "reach", agent: "never", uses: [net, web, files],
   name: { zh: "查询文献信息", en: "Look a work up" },
-  what: { zh: "按 DOI、arXiv 编号、ISBN、PubMed 编号、网址，或标题和作者，向登记机构、这台电脑上的 Zotero 和仓库里的文献文件查询。只发出编号或这些文字，不写入任何内容。", en: "Asks registers, Zotero on this computer and reference files in the vault for a work, by DOI, arXiv number, ISBN, PubMed number, address, or title and author. Only the number or these words are sent, and nothing is written." },
+  what: { zh: "按 DOI、arXiv 编号、ISBN、PubMed 编号或标题，向登记机构、这台电脑上的 Zotero 和仓库里的文献文件查询。只发出编号或这些文字，不写入任何内容。", en: "Asks registers, Zotero on this computer and reference files in the vault for a work, by DOI, arXiv number, ISBN, PubMed number or title. Only the number or these words are sent, and nothing is written." },
   input: shape({
     text: text(limits.link, { zh: "编号、网址，或标题和作者", en: "A number, an address, or title and author" }),
     from: maybe(list(one(asked), 3, { zh: "只问这些；不写就是全部", en: "Ask only these; all unless said otherwise" })),
@@ -298,7 +299,7 @@ export const addCitation = operation({
     after: maybe(text(5_000, { zh: "写在块中的哪段文字之后，须恰好出现一次；不写就是块的末尾", en: "The words in the block behind which it goes; they stand there once. Without them it goes to the end of the block" })),
     instead: maybe(text(5_000, { zh: "换掉块中的哪段文字，例如刚粘贴的网址，须恰好出现一次", en: "The words in the block that it replaces, such as an address that was pasted; they stand there once" })),
     references: list(reference(), 20, { zh: "引用哪些文献，按顺序", en: "Which references, in order" }),
-    pages: maybe(text(60, { zh: "页码或章节，写在引用后的括号里，如 p. 7", en: "Page or section, written in brackets behind the citation, such as p. 7" })),
+    pages: maybe(text(60, { zh: "页码或章节，写在引用后的括号里，如第 7 页", en: "Page or section, written in brackets behind the citation, such as p. 7" })),
   }),
   output: shape({ path: text(1_100), version: version(), labels: list(labelText, 20), back, saved }),
   says: ({ file, references: which }, language, nameOf) => {
@@ -352,6 +353,7 @@ export const updateBibliography = operation({
 
 export const listCitations = operation({
   id: "cite.list-citations", feature: "cite.in-files", does: "reach", agent: "may",
+  says: (_, language) => language === "zh" ? "列出笔记引用的文献" : "List the sources cited in this note",
   name: { zh: "列出笔记的文献引用", en: "List the citations of a note" },
   what: { zh: "按首次出现的顺序列出一篇笔记引用的文献、编号、排好的条目和核实情况。", en: "Lists what a note cites in the order of first use, with numbers, entries in a style and how far each is confirmed." },
   input: shape({ file: noteAt, style: maybe(style) }),
@@ -465,13 +467,13 @@ export const styleSetting = setting({
   name: {"zh":"文献引用样式","en":"Citation style"},
   what: {"zh":"设置新增条目的样式，已有条目仅在整理参考文献时更新。","en":"Choose a style for new entries and for existing entries when you tidy a bibliography."},
   words: [{"zh":"参考文献 引文 国标 脚注","en":"footnotes bibliography APA IEEE GB/T"}],
-  says: {"plain":{"zh":"文献引用使用{Orbit 简明}。","en":"Citations use {Orbit plain}."},"gbt":{"zh":"文献引用使用{GB/T 7714—2025 顺序编码制}。","en":"Citations use {GB/T 7714—2025, numbered}."},"apa":{"zh":"文献引用使用{APA 第 7 版}。","en":"Citations use {APA, 7th edition}."},"ieee":{"zh":"文献引用使用{IEEE}。","en":"Citations use {IEEE}."}},
+  says: {"plain":{"zh":"文献引用使用{Orbit 简明}。","en":"Citations use {Orbit plain}."},"gbt":{"zh":"文献引用使用{GB/T 7714—2025 顺序编码制}。","en":"Citations use {the GB/T 7714—2025, numbered}."},"apa":{"zh":"文献引用使用{APA 第 7 版}。","en":"Citations use {the APA, 7th edition}."},"ieee":{"zh":"文献引用使用{IEEE}。","en":"Citations use {the IEEE style}."}},
 });
 
 export const folderStyles = setting({
   id: "cite.folder-styles", feature: "cite.styles", type: list(text(1050), 100), normal: [], for: "team", level: "advanced", agent: "may", at: "writing/citations", order: 10,
   name: {"zh":"文件夹样式","en":"Folder styles"},
-  what: {"zh":"每行填写文件夹和样式，例如 Reports = gbt，可选 plain、gbt、apa 或 ieee，优先使用最近一级的设置。","en":"Enter one folder and style per row (Reports = gbt), using plain, gbt, apa or ieee; the nearest folder takes precedence."},
+  what: {"zh":"每行填写文件夹、等号和样式代码，优先使用最近一级的设置。","en":"Enter one folder and style per row (Reports = gbt), using plain, gbt, apa or ieee; the nearest folder takes precedence."},
   words: [{"zh":"报告 文件夹 样式","en":"reports folder style override"}],
   says: {"none":{"zh":"所有文件夹{沿用默认样式}。","en":"Folders {use the default style}."},"one":{"zh":"一个文件夹使用指定样式：{<first>}。","en":"One folder has its own style: {<first>}."},"some":{"zh":"已为 {<n> 个文件夹}指定样式。","en":"Specific styles apply to {<n> folders}."}},
 });
@@ -479,7 +481,7 @@ export const folderStyles = setting({
 export const headingSetting = setting({
   id: "cite.heading", feature: "cite.bibliography", type: { ...text(100), placeholder: {"zh":"参考文献","en":"References"} }, normal: "", for: "team", level: "advanced", agent: "may", at: "writing/citations", order: 20,
   name: {"zh":"参考文献标题","en":"Bibliography heading"},
-  what: {"zh":"留空时，中文笔记使用“参考文献”，其他笔记使用“References”。","en":"Leave blank to use “参考文献” for a Chinese note or “References” otherwise."},
+  what: {"zh":"留空时，根据笔记语言自动选择标题。","en":"Leave blank to choose a heading based on the note language."},
   words: [{"zh":"文献 标题 书目","en":"references title heading"}],
   says: {"none":{"zh":"标题{随笔记语言变化}。","en":"The heading {follows the note language}."},"some":{"zh":"参考文献标题为{<text>}。","en":"The bibliography heading is {<text>}."}},
 });
@@ -493,17 +495,17 @@ export const askRegisters = setting({
 });
 
 export const referenceFiles = setting({
-  id: "cite.files", feature: "cite.files", type: list(text(1000), 20), normal: [], for: "person", level: "main", agent: "may", at: "writing/everyday", order: 62,
+  id: "cite.files", feature: "cite.files", type: list(text(1000), 20), normal: [], for: "person", level: "advanced", agent: "may", at: "writing/citations", order: 62,
   name: {"zh":"仓库里的文献文件","en":"Reference files in the vault"},
-  what: {"zh":"指定要检索的 BibTeX 或 CSL JSON 文件，包括 Zotero 导出的文件，手机也可查找。","en":"List BibTeX or CSL JSON files to search on any device, including exports from Zotero."},
+  what: {"zh":"指定要搜索的 BibTeX 或 CSL JSON 文件，包括 Zotero 导出的文件，手机也可查找。","en":"List BibTeX or CSL JSON files to search on any device, including exports from Zotero."},
   words: [{"zh":"导入 文献 文件 手机","en":"bibtex import JSON Zotero"}],
-  says: {"none":{"zh":"查找时{不检索文献文件}。","en":"Search {skips reference files}."},"one":{"zh":"查找时也检索{<first>}。","en":"Search includes {<first>}."},"some":{"zh":"查找时也检索 {<n> 个文献文件}。","en":"Search includes {<n> reference files}."}},
+  says: {"none":{"zh":"查找时{不搜索文献文件}。","en":"Search {skips reference files}."},"one":{"zh":"查找时也搜索{<first>}。","en":"Search includes {<first>}."},"some":{"zh":"查找时也搜索 {<n> 个文献文件}。","en":"Search includes {<n> reference files}."}},
 });
 
 export const zoteroSetting = setting({
-  id: "cite.zotero", feature: "cite.zotero", type: flag(), normal: false, for: "device", level: "main", agent: "asks", at: "writing/everyday", order: 63, when: { device: "computer" },
+  id: "cite.zotero", feature: "cite.zotero", type: flag(), normal: false, for: "device", level: "advanced", agent: "asks", at: "writing/citations", order: 63, when: { device: "computer" },
   name: {"zh":"在 Zotero 里查找","en":"Search in Zotero"},
-  what: {"zh":"手动查询时检索这台电脑上的 Zotero，不修改其中的文献。","en":"Look up references in Zotero on this computer without changing its library."},
+  what: {"zh":"手动查询时搜索这台电脑上的 Zotero，不修改其中的文献。","en":"Look up references in Zotero on this computer without changing its library."},
   words: [{"zh":"Zotero 本机 连接","en":"local Zotero library connection"}],
   says: {"on":{"zh":"这台设备{也查找 Zotero}。","en":"This device {searches Zotero}."},"off":{"zh":"这台设备{不查找 Zotero}。","en":"This device {skips Zotero}."}},
 });
@@ -520,7 +522,7 @@ export const printed = give(exportNotes, { id: "cite.print", feature: "cite.in-f
 export const citing = give(managedNotes, { id: "cite.notes", feature: "cite.set", data: {} });
 export const checking = give(lintRules, { id: "cite.check", feature: "cite.rules", data: { rules: citeRules } });
 export const citeModule = contract({
-  id: "cite", needs: [docmodelModule], uses: [files],
+  id: "cite", needs: [docmodelModule], uses: [files], reads: [registeredFiles],
   name: { zh: "文献引用", en: "Citations" },
   what: { zh: "文献只收录一次，输入几个字就能引用，笔记末尾自动写好参考文献，离开 Orbit 也能阅读。", en: "References are kept once, cited after a few letters, and listed at the end of the note in a way that reads well without Orbit." },
   collections: [references],

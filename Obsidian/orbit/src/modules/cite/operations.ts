@@ -1,10 +1,10 @@
-import { askRegisters, checkReferences, createReference, exportReferences, listCitations, referenceFiles, references, zoteroSetting, type Candidate } from "../../contracts/cite.ts";
+import { askRegisters, checkReferences, createReference, exportReferences, listCitations, referenceFiles, zoteroSetting, type Candidate } from "../../contracts/cite.ts";
 import { net, web } from "../../contracts/services.ts";
 import { digest, files, Refusal, type Caller, type Context, type Eye, type Words } from "../../kernel/index.ts";
 import { guidance, lookup, question, requests, sure, zotero, type Answer } from "./ask.ts";
 import { parseFile, serialize } from "./files.ts";
 import type { Writing } from "./note.ts";
-import { find, info, live, status, summary, type Library, type Ops, type Pending, type Ref } from "./records.ts";
+import { find, info, live, summary, type Library, type Ops, type Pending, type Ref } from "./records.ts";
 import { ids, same } from "./text.ts";
 
 const unavailable={zh:"未收到有效答复，请稍后重试。",en:"No valid reply. Try again later."};
@@ -49,13 +49,14 @@ export function external(context:Context,pending:Pending,lib:Library,notes:Writi
       }
       const want=(source:"files"|"zotero"|"registers")=>!from || from.includes(source);
       if(want("files") && context.setting(referenceFiles).length) {
-        const vault=context.use(files,turn);
         for(const path of context.setting(referenceFiles)) {
           if(!/\.(?:bib|json)$/i.test(path)) continue;
           const mine=lib.privacy(path,turn)!=="shared";
           if (mine&&!turn.readPrivate()) continue;
           try {
-            const data=parseFile(await vault.read(path));
+            const raw=await lib.readForCite(path,turn);
+            if(raw===undefined) continue;
+            const data=parseFile(raw);
             if (!mine && lib.privacy(path,turn)!=="shared") continue;
             for(const row of find(data.rows.map((r,i)=>({...r,label:String(i)})),q?.value??text,30)) {
               add({...info(row),origin:"file",register:/\.bib$/i.test(path)?"BibTeX":"CSL JSON",sure:!!q && ids(row).includes(q.key+":"+q.value)},mine);
@@ -107,8 +108,8 @@ export function external(context:Context,pending:Pending,lib:Library,notes:Writi
       } else if (of) rows=rows.filter(r=>of.references.includes(r.key));
       if(!rows.length) failed("none");
       const vault=context.use(files,turn);
-      const seen=replace && vault.get(path)?await vault.read(path):null;
-      if (lib.privacy(path,turn)!=="shared" || !await vault.write(path,seen,serialize(rows.map(info),/\.bib$/i.test(path)))) failed("exists");
+      const seen=replace && vault.get(path)?await lib.readForCite(path,turn):null;
+      if (seen===undefined || lib.privacy(path,turn)!=="shared" || !await vault.write(path,seen,serialize(rows.map(info),/\.bib$/i.test(path)))) failed("exists");
       return {path,count:rows.length};
     }}
   };
