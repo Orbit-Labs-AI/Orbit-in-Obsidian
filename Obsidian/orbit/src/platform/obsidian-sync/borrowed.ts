@@ -29,6 +29,7 @@ interface Native {
   on(event: string, fn: () => void): unknown;
   offref(ref: unknown): void;
   setSyncType(type: string, enabled: boolean): unknown;
+  forceSaveData?(): unknown;
   openSettings(): unknown;
 }
 
@@ -193,6 +194,25 @@ export function borrow(app: unknown, online: () => boolean) {
   }
   return {
     check, listen, progress,
+    conflicts: () => read(() => {
+      const current = plugin(), sync = current.instance;
+      if (!original || !current.enabled || !sync.initialized || vault(sync) !== original || sync.conflictAction !== "merge") return;
+      return { canChange: typeof sync.forceSaveData === "function" };
+    }),
+    saveCopies: () => read(() => {
+      const current = plugin(), sync = current.instance;
+      if (!original || !current.enabled || !sync.initialized || vault(sync) !== original ||
+        sync.conflictAction !== "merge" || typeof sync.forceSaveData !== "function") return false;
+      sync.conflictAction = "conflict";
+      let saved = false;
+      try {
+        saved = immediate(sync.forceSaveData()) === undefined && native() === sync && vault(sync) === original &&
+          sync.conflictAction === "conflict";
+        return saved;
+      } finally {
+        if (!saved && sync.conflictAction === "conflict") sync.conflictAction = "merge";
+      }
+    }) === true,
     canOpen: () => read(() => typeof native().openSettings === "function") === true,
     canEnable: () => read(() => typeof native().setSyncType === "function") === true,
     open: () => read(() => immediate(native().openSettings()) === undefined) === true,
