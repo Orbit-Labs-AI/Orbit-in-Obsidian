@@ -26,6 +26,18 @@ const together = (words: readonly Words[]): Words => {
 const amount = (rows: readonly Row[]) => together([...Map.groupBy(rows, ({ module }) => module)].map(([module, { length }]) => counted(length, ...kindOf(module).counts)));
 const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
+const upper = ([zh, en]: Words): Words => [zh, en.charAt(0).toUpperCase() + en.slice(1)];
+/** He has just chosen the note himself: so much of a long name is enough to know it again, and the question stays in sight. */
+const MOST = 56;
+function shortName(name: string) {
+  let wide = 0, end = 0;
+  for (const letter of name) {
+    wide += /[\u1100-\uffff]/.test(letter) ? 2 : 1;
+    if (wide > MOST) return name.slice(0, end).replace(/\s+\S{0,14}$/, "").replace(/[\s\p{P}]+$/u, "") + "…";
+    end += letter.length;
+  }
+  return name;
+}
 
 const says = {
   archive: {
@@ -68,7 +80,7 @@ export async function show(action: Away, screen: Screen, stay: Stay) {
   const tick = ({ id }: Row) => { let one = ticks.get(id); if (!one) ticks.set(id, one = state(true)); return one; };
 
   mount(screen, stay, surface => {
-    surface.title(fill(say.title, { name }));
+    surface.title(fill(say.title, { name: shortName(name) }));
     const { ground } = surface;
     const offered = () => plan.value.records.filter(row => !row.stays), going = () => offered().filter(row => tick(row).value);
 
@@ -94,7 +106,7 @@ export async function show(action: Away, screen: Screen, stay: Stay) {
       const outcome = await become(ticket);
       if (outcome.state !== "applied") { stuck.value = { outcome, taken }; return; }
       screen.close();
-      toast(ground, { key: ticket, text: fill(taken.length ? say.doneWith : say.done, { name, to: folderOf(outcome.destination), what: amount(taken) }) });
+      toast(ground, { key: ticket, text: fill(taken.length ? say.doneWith : say.done, { name: shortName(name), to: folderOf(outcome.destination), what: amount(taken) }) });
     };
     const again = async () => { plan.value = await read(); stuck.value = null; };
     const bringBack = ({ outcome, taken }: NonNullable<typeof stuck.value>) => async ({ event }: From) => {
@@ -116,7 +128,7 @@ export async function show(action: Away, screen: Screen, stay: Stay) {
     const staying = (): Fold | null => {
       const { records, unknown } = plan.value, rows = records.filter(row => row.stays), names = unknown.map(id => kindOf(id).all);
       if (!rows.length && !names.length) return null;
-      return { id: "stay", says: rows.length ? fill(words.stay, { what: amount(rows) }) : names.length > 2 ? fill(words.kinds, { kinds: [names.slice(0, 2).map(([zh]) => zh).join("、"), names.slice(0, 2).map(([, en]) => en).join(", ")] }) : fill(words.stay, { what: together(names) }), draw: () => [
+      return { id: "stay", says: rows.length ? fill(words.stay, { what: amount(rows) }) : names.length > 2 ? upper(fill(words.kinds, { kinds: [names.slice(0, 2).map(([zh]) => zh).join("、"), names.slice(0, 2).map(([, en]) => en).join(", ")] })) : upper(fill(words.stay, { what: together(names) })), draw: () => [
         rows.length > 0 && list({ label: words.stays, place: "lifecycle.stay", rows, id: ({ id }) => id, name: ({ title }) => title.zh, facts: [], more: ({ stays }) => stays && pair(stays), empty: null }),
         names.length > 0 && sentence(say.notYet, { kinds: together(names) }, "side"),
       ] };
