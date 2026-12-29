@@ -190,6 +190,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   let refreshSyncOnline: (() => void) | undefined;
   const surroundingsCtrl = createObsidianSurroundings({
     app,
+    form: desktop ? "computer" : Platform.isTablet ? "tablet" : "phone",
     clock: time,
     borrowed,
     language: options.language,

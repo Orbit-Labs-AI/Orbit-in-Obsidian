@@ -5,11 +5,12 @@
 
   .orbit-page {
     --orbit-page-edge: 64px;
+    --orbit-page-bottom: var(--view-bottom-spacing, 0px);
     display: grid;
     grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
     block-size: 100%;
-    /* What Obsidian's own views leave free for its floating bar on a phone. */
-    padding-block-end: var(--view-bottom-spacing, 0px);
+    /* What Obsidian's own views leave free for its floating bar on a phone, or the measured bar obstruction. */
+    padding-block-end: var(--orbit-page-bottom);
   }
 
   .orbit-page:has(> .orbit-alert-bar) {

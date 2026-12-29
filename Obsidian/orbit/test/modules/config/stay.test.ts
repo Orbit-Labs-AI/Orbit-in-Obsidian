@@ -11,7 +11,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { cards, holds, teamModules } from "./registered.ts";
 
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
-const modules = [...own.filter(({ of }) => of.id !== "ui"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
+const modules = [...own.filter(({ of }) => of.id !== "ui" && of.id !== "access"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
 async function open(person?: string, kind: "team" | "solo" = "solo") {
   const all = [...modules, ...teamModules];
@@ -91,10 +91,15 @@ test("closed by the person, only what stood there counts as told, and an update 
   assert.equal((await begin("telemetry.send", "ui.language")).show, false);
 });
 
-test("a page without any setting is over too when it is closed", async () => {
-  const { world, orbit } = await open(), begin = async () => (await world.finish(orbit.me.call(beginStart, { settings: [] }))).out.show;
-  await world.finish(orbit.me.call(finishStart, { settings: [] }));
-  assert.equal(await begin(), false);
+test("a page without any setting is over too when it is closed, and agents may call beginStart and finishStart without asking", async () => {
+  assert.equal(beginStart.agent, "may");
+  assert.equal(finishStart.agent, "may");
+  const { world, orbit } = await open("ada"), agent = orbit.as({ person: "ada", agent: { id: "helper" } }, "agent");
+  const expect = () => [orbit.me.get(start, "here")!.$.revision];
+  const started = await world.finish(agent.call(beginStart, { settings: [] }, { expect: expect() }));
+  assert.equal(started.out.show, true);
+  await world.finish(agent.call(finishStart, { settings: [] }, { expect: expect() }));
+  assert.equal((await world.finish(agent.call(beginStart, { settings: [] }, { expect: expect() }))).out.show, false);
 });
 
 test("the first page speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {

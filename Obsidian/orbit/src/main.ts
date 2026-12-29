@@ -220,14 +220,12 @@ export default class OrbitPlugin extends Plugin {
         clipboard: services.clipboard,
       });
       diagrams.start();
-      active.register(language.subscribe(() => {
-        services.surroundings.refresh();
-        diagrams.host.followLanguage();
-      }));
+      active.register(language.subscribe(() => { services.surroundings.refresh(); }));
       return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
-    const restart = () => {
+    const restart = (newAuthor = false) => {
       const previous = this.#window;
+      if (previous) shown.clear();
       this.running = undefined;
       this.services = undefined;
       this.pages = undefined;
@@ -240,6 +238,10 @@ export default class OrbitPlugin extends Plugin {
           await previous.close();
         }
         if (this.#closing || this.ready !== opening) return;
+        if (newAuthor) {
+          const { person, ...automatic } = runtime.setup;
+          runtime.setup = automatic;
+        }
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
         this.#window = start(this.app, modules, setup, tell, { language: current, desktop: services.desktop, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
@@ -302,7 +304,6 @@ export default class OrbitPlugin extends Plugin {
 
   async checkDiagrams(target: string) {
     if (this.running) return (await this.running.orbit.me.call(checkDiagrams, { target })).out;
-    if (this.#diagrams) return this.#diagrams.host.check(target);
     throw new Error("Diagrams has not started.");
   }
 

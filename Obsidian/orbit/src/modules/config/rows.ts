@@ -292,7 +292,7 @@ export const SettingRowView = component({
     const pendingRestart = isRestartPending(stay, setting, exp.value);
     const env: SettingEnv = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
     const foreignExplain = locked ? null : foreign.value;
-    const foreignWords = foreignExplain ? foreignEditWords(setting, foreignExplain, mod) : undefined;
+    const foreignWords = foreignExplain ? foreignEditWords(setting, foreignExplain, mod, stay.me) : undefined;
 
     if (as === "checks" && kind === "flag") {
       return h(Checkbox, {
@@ -348,12 +348,14 @@ export const SettingRowView = component({
       }
       if (isText) {
         const wrote = foreignExplain?.wrote;
-        const who = wrote?.by.name && !isOpaqueId(wrote.by.name, [wrote.by.id, wrote.device]) ? wrote.by.name : undefined;
+        const ownElsewhere = Boolean(stay.me && wrote?.by.id === stay.me);
+        const who = !ownElsewhere && wrote?.by.name && !isOpaqueId(wrote.by.name, [wrote.by.id, wrote.device]) ? wrote.by.name : undefined;
+        const changedBy: Words | undefined = ownElsewhere ? ["你在别处", "You elsewhere"] : who ? [who, who] : undefined;
         return h(SettingField, {
           setting,
           stored,
           keep,
-          ...(who ? { changedBy: [who, who] } : {}),
+          ...(changedBy ? { changedBy } : {}),
           onSave: next => commit(next, false, true),
           ...(resettable ? {} : { onDefault: () => {} }),
           onOpen: open => { typing.value = open; },
