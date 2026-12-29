@@ -405,11 +405,28 @@ choose_vault() {
   vault="$(real_dir "${paths[$((pick - 1))]}")"; vault_open="${opens[$((pick - 1))]}"
 }
 
+obsidian_running() {
+  if [[ "$os" == "Darwin" ]]; then pgrep -x Obsidian >/dev/null 2>&1; return; fi
+  if pgrep -ix obsidian >/dev/null 2>&1; then return 0; fi
+  local packaged apps
+  packaged="$(ps -eww -o args= | awk '
+    function obsidian(name) { return name ~ /^snap\.obsidian(\.obsidian)?$/ || name == "md.obsidian.Obsidian" }
+    $1 ~ /^\/snap\/obsidian\// || obsidian($1) { found=1 }
+    $1 ~ /(^|\/)(snap-confine|flatpak|bwrap)$/ {
+      for (i=2; i<=NF; i++) if (obsidian($i)) found=1
+    }
+    END { print found+0 }
+  ')" || die_u "cannot check running processes. Quit Obsidian and run the installer again."
+  if [[ "$packaged" == 1 ]]; then return 0; fi
+  command -v flatpak >/dev/null 2>&1 || return 1
+  apps="$(flatpak ps --columns=application)" || die_u "cannot check running Flatpak apps. Quit Obsidian and run the installer again."
+  awk '$1 == "md.obsidian.Obsidian" { found=1 } END { exit !found }' <<< "$apps"
+}
+
 wait_for_obsidian() {
   [[ "$vault_open" == "1" ]] || return 0
-  local ans flag="-ix" name="obsidian"
-  if [[ "$os" == "Darwin" ]]; then flag="-x"; name="Obsidian"; fi
-  while pgrep "$flag" "$name" >/dev/null 2>&1; do
+  local ans
+  while obsidian_running; do
     [[ $interactive -eq 1 ]] || die "Obsidian is running with this vault open. Quit Obsidian and run the installer again; nothing was changed." 3
     ans="$(ask "Obsidian is running with this vault open. Quit Obsidian, then press Enter (q stops): " || printf 'q')"
     [[ "$ans" != "q" ]] || die "nothing was changed." 3
