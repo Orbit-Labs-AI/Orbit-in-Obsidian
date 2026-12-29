@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { describe, it, type TestContext } from "node:test";
 import type { App } from "obsidian";
-import { deviceState, listHistory, listPanes, scopePane, snapshots, splitHost, splitModule } from "../../../src/contracts/split.ts";
+import { createSnapshot, deviceState, listHistory, listPanes, scopePane, snapshots, splitHost, splitModule } from "../../../src/contracts/split.ts";
 import { moves, takeOver } from "../../../src/contracts/split-moves.ts";
 import { files, offer, Orbit, Refusal, type Module } from "../../../src/kernel/index.ts";
 import { MemoryFiles } from "../../kit/services/files.ts";
@@ -153,6 +153,29 @@ describe("read Split View as dev.23 left it", { tags: ["split.section-history", 
     assert.deepEqual(["Desk/one.md", "Port/one.md", "Desk/two.md", "Port/two.md"].map(path => !!notes.service.get(path)), [false, true, true, false]);
     assert.deepEqual([...disk], before);
     assert.doesNotMatch(log(), /(?:one|two)\.md|pending-drop/);
+  });
+
+  it("ui-143: current snapshots survive a full old history; only the newest old names fill free slots", async t => {
+    const { disk, open, world } = legacy(t);
+    const older = Array.from({ length: 52 }, (_, i) => named("Draft " + (i + 1), local, i + 1));
+    const original = lines(...older.reverse());
+    disk.set(archive, original);
+    const { orbit, importOld } = await open();
+    const current = [];
+    for (const name of ["This morning", "This afternoon"]) {
+      current.push((await world.finish(orbit.me.call(createSnapshot, { name }))).out.snapshot);
+    }
+    const result = await importOld();
+    for (const key of current) assert.ok(orbit.me.get(snapshots, key), "a snapshot from this device was evicted");
+    const names = [...orbit.me.all(snapshots)].map(row => row.name);
+    assert.equal(names.length, 50);
+    assert.deepEqual(names.filter(name => name.startsWith("Draft")).sort(), older.slice(0, 48).map(e => e.name).sort());
+    assert.equal(result.taken, 48);
+    assert.equal(result.left.length, 1);
+    assert.match(result.left[0]!.why.en, /4 .*snapshots/);
+    assert.match(result.left[0]!.why.zh, /4.*快照/);
+    assert.deepEqual(await importOld(), result);
+    assert.equal(disk.get(archive), original);
   });
 
   it("an old installation writing again after takeover cannot undo a new choice or add another snapshot", async t => {
