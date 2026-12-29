@@ -15,7 +15,4 @@ Declared in `Obsidian/orbit/src/contracts/genui.ts`:
 
 - Button: validates `does` as an exact operation ID, requires all missing inputs to be supplied in the block, and displays the full operation sentence beside the button (and as its screen-reader description).
 - Form: defaults to `into: table above` and `component.add-row` when `does` is omitted; rejects combining `into` and `does`; derives fields from table columns or operation input schemas, persists drafts via the frame's `keep`/`drop`, locks fields while sending, never clears itself until the frame confirms `done`, and offers explicit recovery choices on `uncertain` outcomes.
-
-## Limits
-
-- The module registers buttons and forms. The contract also defines `numbers`, `chart` and `contents`, but the module does not register those kinds, the slash trigger or the block editor. Use `component.list-kinds` to see which blocks are available.
+- Completion (`genui.complete`): only inside an `orbit` fence, the editor offers enabled block kinds, then unused keys and their declared options. Type in English or Chinese. Picking a suggestion inserts its canonical spelling and preserves the indentation and any key already typed. Free text and note contents are not suggested.
