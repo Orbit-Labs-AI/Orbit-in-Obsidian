@@ -18,6 +18,8 @@
 - 分列每列显示一个分组（默认按状态），列底说明下面还有多少项。列后的线用来调整列宽：拖动它，或在列名上按 Shift 加方向键；双击这条线，两侧的列又平分位置。把线拖过一列，那一列就收成窄条。列宽保存在这台设备上。
 - 页面标题行按实际空间收起内容（`src/ui` 中的 `Page`）：先收起工具的文字，再把搜索收成图标，按下后铺满一行，最后工具移到名称下面。人物需要超过一行时收进一个按钮。名称放不下时，悬停、聚焦或长按会显示全名。在搜索框里输入时，标题区的内容不会移动：人物和筛选条件保持原来的样子，其他符合的人在“筛选”里找。无论多宽，输入框都保留焦点和已输入的文字，位置在原处或铺满一行。在“筛选”里选中的人总会出现在人物之中。
 - 名称下面有一行说明谁能看到已保存的视图；改过之后，这一行提供“存入”“另存为”和“恢复原样”。“另存为”之后撤销，会移除新视图。尚未处理的冲突和未保存的修改在重启后仍在。
+- 每个标签页通过 `screen.look` 和 `screen.keep` 独立记住自己的外观（无界面调用时回退到 `board.looks`），因此两个标签页可在重启和前进/后退后各自保留布局与筛选，搜索词绝不写入 `workspace.json` 或已保存的外观。
+- 视图菜单中的“复制链接”通过 `ui-links` 调用 `board.copy-link`（`obsidian://orbit?open=board&…`）：已保存的视图只写编号，未保存的视图只带布局和筛选、不带搜索词；指向不存在、已删除或不可见视图的链接会回退到全部任务并给出一条中性提示。`board.copy-link` 返回 `{ link }`，允许 Agent 调用且绝不写入本地剪贴板；仅本人调用时写入剪贴板并给出提示。`board.open` 在团队空间也接受 `person`（包括旧版 `obsidian://orbit-board?member=` 链接），且不改动已保存的标签页外观。
 - Agent 按所属的人和名称区分：两个人可以各有一个 `alphaino`，各有自己的头像和数量。
 - 每一步按下就做，相关的子任务一起，而且只针对看板当时显示的内容。如果同一时刻有人改过其中一项任务，就什么都不写入，提示会说明；再按一次时，以那时显示的内容为准。只有“退回”会先问，因为原因就是这一步本身；有人抢先修改时，已经写下的原因会保留。
 - 分组标题、人员、Agent 和筛选值旁的数字，就是点按后显示的数量。最近七天和未来七天都包含今天，按本人所在时区计算。
@@ -49,11 +51,12 @@
 ## 测试
 
 ```sh
-node --test Obsidian/orbit/test/modules/board/board.test.ts Obsidian/orbit/test/modules/board/begun.test.ts Obsidian/orbit/test/modules/board/kernel.test.ts Obsidian/orbit/test/modules/board/views.test.ts
+node --test Obsidian/orbit/test/modules/board/board.test.ts Obsidian/orbit/test/modules/board/begun.test.ts Obsidian/orbit/test/modules/board/kernel.test.ts Obsidian/orbit/test/modules/board/views.test.ts Obsidian/orbit/test/modules/board/links.test.ts
 node --test Obsidian/orbit/test/modules/board/page.test.ts Obsidian/orbit/test/modules/board/begun.page.test.ts Obsidian/orbit/test/modules/board/views.page.test.ts
 node Obsidian/orbit/test/modules/board/board.app.check.ts
 node Obsidian/orbit/test/modules/board/views.app.check.ts
+node Obsidian/orbit/test/modules/board/links.app.check.ts <folder for pictures>
 node Obsidian/orbit/test/modules/board/trash.app.check.ts <folder for pictures> [zh]
 ```
 
-第二行需要 Chrome，最后三行需要 Obsidian 桌面版。
+第二行需要 Chrome，最后四行需要 Obsidian 桌面版。

@@ -25,6 +25,8 @@
 @import "./settings-row/settings-row.css";
 @import "./parts/text-field/text-field.css";
 @import "./parts/plain-field/plain-field.css";
+@import "./parts/notes/notes.css";
+@import "./parts/people/people.css";
 @import "./parts/picker/picker.css";
 @import "./parts/date-field/date-field.css";
 @import "./parts/switch/switch.css";
@@ -66,4 +68,5 @@
 @import "../modules/layout/styles.css";
 @import "../modules/review/styles.css";
 @import "../modules/diagram/styles.css";
+@import "../modules/mention/buttons.css";
 @import "../modules/system/reader/styles.css";
