@@ -1,4 +1,15 @@
 @layer orbit.parts {
+  .orbit-thread-entry-body,
+  .orbit-thread-passage-text,
+  .orbit-thread-quote,
+  .orbit-margin-text,
+  .orbit-list-name,
+  .orbit-list-more,
+  .orbit-picker-list-title {
+    unicode-bidi: plaintext;
+    text-align: start;
+  }
+
   .orbit-editable-word[data-state="changing"],
   .orbit-segmented[data-along="well"] > .orbit-segmented-option:not([data-blocked]):hover {
     background-color: var(--orbit-near);
