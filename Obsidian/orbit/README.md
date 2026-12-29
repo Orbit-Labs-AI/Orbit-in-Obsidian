@@ -9,6 +9,12 @@ The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](s
 
 The [store](src/kernel/store/README.md) keeps private work separate. The [file register](src/modules/document/README.md) checks the path before assigning a key.
 
+## Comments on private notes
+
+When you work alone, start a discussion on a note in a folder named `Private`, `私有` or `私人` at any depth. The comment, its replies and changes to its resolved state stay in the private log. Drafts stay on this device. If Orbit cannot tell who can see the note, it does not post.
+
+Moving a note never publishes its private discussions or takes back words already shared. A discussion from the other log is read-only. Start a new discussion on the note to use its current sharing rule.
+
 ## Decisions in a solo workspace
 
 Use “New decision” to record the question. The dialog stays open. Add options and the points for and against each, then choose one or “Something else”. Write a reason and set a day to look again if you wish. If the options change, read them and choose again. Your draft stays with the question. Only “Decide” saves the answer.

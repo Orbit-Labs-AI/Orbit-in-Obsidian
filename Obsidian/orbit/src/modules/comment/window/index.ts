@@ -10,6 +10,8 @@ import {
   ActionRow, AlertBar, Button, Disclosure, EmptyState, ItemLink, Native, Thread, asWritten, derived, fill, h, mount, state,
   type Child, type Host, type Life, type Surface, type ThreadEntry, type Words,
 } from "../../../ui/index.ts";
+import type { TargetPrivacy } from "../../../shared/privacy.ts";
+import { matchesScope } from "../privacy.ts";
 import { standingOf } from "../rules.ts";
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, startOnPassages, unsentOn, type Writes } from "./sending.ts";
@@ -35,13 +37,13 @@ export interface Around {
   /** Goes to the note, so that the person can select there. */
   choose(meant: Meant): Promise<void>;
   show(on: Key, span: Evidence["span"], version?: string | null): Promise<void>;
-  shared(on: Key): boolean;
   release(selection: SelectionKey): void;
   snapshot(file: FileKey): Promise<{ version: string; locate(read: Evidence): ReturnType<Anchors["locate"]> } | null>;
   versionOf(file: FileKey): Promise<string | null>;
   readonly host: Host;
   readonly fields: FieldsService;
-  about(on: Key): { readonly name: string; readonly path: string } | null;
+  about(on: Key): { readonly name: string; readonly path: string; readonly key: Key; readonly keys: readonly Key[] } | null;
+  privacy(on: Key): TargetPrivacy;
   same(one: Key, other: Key): boolean;
 }
 
@@ -50,13 +52,16 @@ type CommentRow = Rec<typeof comments>;
 
 const NARROW_PX = 600;
 
-function windowOf({ host, fields, about, same, passages: marks, choose, show: goTo, shared, release, snapshot, versionOf }: Around, { stay, life, title, live, screen }: Surface<any, Stay>, input: WindowInput): () => Child {
+function windowOf({ host, fields, about, same, passages: marks, choose, show: goTo, privacy, release, snapshot, versionOf }: Around, { stay, life, title, live, screen }: Surface<any, Stay>, input: WindowInput): () => Child {
   const wanted = input.thread ?? null, say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
   const on = state<Key | null>(input.on ?? (wanted && stay.get(threads, wanted)?.on) ?? null);
   const writing = state<SelectionKey | null>(wanted ? null : input.selection ?? null), offered = state<SelectionKey | null>(wanted ? input.selection ?? null : null);
   life.own(() => { if (offered.peek()) release(offered.peek()!); });
   const shown = state<ThreadKey | null>(wanted), selected = state(input.selected === true), problem = state<Words | null>(null);
-  const all = live<ThreadRow>(threads, () => { const note = on.value; return { where: (row: ThreadRow) => row.thread === wanted || note !== null && same(row.on, note) }; });
+  const all = live<ThreadRow>(threads, () => {
+    const note = on.value, keys = note && about(note)?.keys;
+    return { where: (row: ThreadRow) => row.thread === wanted || note !== null && (keys?.includes(row.on) || same(row.on, note)) };
+  });
   const ids = derived(() => all.value.map(row => row.thread).join(" "));
   const said = live<CommentRow>(comments, () => { const mine = new Set(ids.value.split(" ")); return { where: (row: CommentRow) => row.thread !== null && mine.has(row.thread) }; });
   const saved = live<Rec<typeof drafts>>(drafts, { where: (row: Rec<typeof drafts>) => row.module === "comment" });
@@ -154,10 +159,10 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
   const draftPage = (selection: SelectionKey): Child => {
     const row = picked.value.find(one => one.selection === selection), about = on.value;
     if (!about) return false;
-    const reads = row?.reads ?? [], allowed = shared(about);
+    const reads = row?.reads ?? [], scope = privacy(about), allowed = scope === "shared";
     return [
       trouble(),
-      !allowed && h(AlertBar, { key: "private", tone: "warn", text: words.private }),
+      !allowed && h(AlertBar, { key: "private", tone: "warn", text: scope === "private" ? words.privatePassage : words.unknown }),
       h(Thread, {
         key: selection, label: fill(words.passages, { name: name.value }), entries: [],
         empty: reads.length ? { reason: words.pointed } : {
@@ -188,11 +193,12 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
 
   const notePage = (about: Key): Child => {
     const rows = all.value.filter(row => said.value.some(one => one.thread === row.thread)), resolved = rows.filter(row => standingOf(row).is === "resolved");
+    const scope = privacy(about);
     return [
-      about.startsWith("file:") && !shared(about) && h(AlertBar, { key: "private", tone: "warn", text: words.private }),
-      selected.value
-        ? h(AlertBar, { key: "selected", tone: "warn", text: words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
-        : h(Native, { key: `${about} ${host.language.value}`, mount: (element, own) => writer(startOn(stay, draftedOn(stay, about, same), show), words.placeholder, words.send, 0)(element, own) }),
+      scope === "private" && h(AlertBar, { key: "private", text: words.privateStart }),
+      scope === "unknown" ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown }) : selected.value
+        ? h(AlertBar, { key: "selected", tone: "warn", text: scope === "private" ? words.privatePassage : words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
+        : h(Native, { key: `${about} ${host.language.value}`, mount: (element, own) => writer(startOn(stay, draftedOn(stay, about, (one, other) => same(one, other) && privacy(one) === scope), show), words.placeholder, words.send, 0)(element, own) }),
       unsentList(about),
       list("open", words.open, rows.filter(row => !resolved.includes(row)), true),
       list("resolved", words.resolved, resolved, false),
@@ -204,7 +210,7 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
     if (!selection || !row || !first) return false;
     const { version: since, span } = first;
     const take = () => attempt(async () => {
-      if (!row.file || !shared(row.file)) throw new Refusal("private", commentRefusals.private);
+      if (!row.file || privacy(row.file) !== "shared") throw new Refusal("private", commentRefusals.private);
       if (anchor) await stay.call(moveAnchor, { anchor, to: { at: row.file, since, ...span ? { span } : {} } });
       else await stay.call(addPassage, { thread, on: { selection } });
       offered.value = null;
@@ -223,23 +229,30 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
       if (fate === "here" && [...stay.all(comments)].some(one => one.thread === thread)) return false;
       return [back, h(EmptyState, { key: "absent", reason: fate === "deleted" ? words.deleted : fate === "here" ? words.wordless : words.absent })];
     }
-    const standing = standingOf(row).is, resolved = standing === "resolved", privateNote = row.on.startsWith("file:") && !shared(row.on);
+    const standing = standingOf(row).is, resolved = standing === "resolved";
+    const target = about(row.on)?.key ?? row.on, scope = privacy(target), writable = matchesScope(scope, row) && matchesScope(privacy(row.on), row);
+    const canPoint = writable && scope === "shared";
     return [
       h(ActionRow, {
         key: "about", label: words.doable,
-        ...(privateNote || standing === "resolved-unseen") ? {} : { end: h(Button, { icon: resolved ? "rotate-ccw" : "check", label: resolved ? words.reopen : words.resolve, onPress: press(resolved ? reopenThread : resolveThread, row) }) },
-      }, back, !privateNote && row.on.startsWith("file:") && row.anchors.length < mostPassages && h(Button, { key: "add", icon: "plus", label: words.another, onPress: () => away(() => choose({ on: row.on, thread })) })),
-      resolved && h(AlertBar, { key: "resolved", text: words.isResolved }),
-      !privateNote && standing === "resolved-unseen" && h(AlertBar, { key: "unseen", tone: "warn", text: words.unseen, exits: [{ label: words.resolveAnyway, onPress: press(resolveThread, row) }] }),
+        ...(!writable || standing === "resolved-unseen") ? {} : { end: h(Button, { icon: resolved ? "rotate-ccw" : "check", label: resolved ? words.reopen : words.resolve, onPress: press(resolved ? reopenThread : resolveThread, row) }) },
+      }, back, canPoint && row.on.startsWith("file:") && row.anchors.length < mostPassages && h(Button, { key: "add", icon: "plus", label: words.another, onPress: () => away(() => choose({ on: row.on, thread })) })),
+      !writable && (scope === "unknown"
+        ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown })
+        : h(AlertBar, { key: "changed", text: row.$.private ? words.formerlyPrivate : words.formerlyShared,
+            exits: [{ label: row.$.private ? words.startShared : words.startPrivate, onPress: () => { on.value = target; show(null); } }] })),
+      writable && row.$.private && h(AlertBar, { key: "private", text: words.privateHere }),
+      writable && resolved && h(AlertBar, { key: "resolved", text: words.isResolved }),
+      writable && standing === "resolved-unseen" && h(AlertBar, { key: "unseen", tone: "warn", text: words.unseen, exits: [{ label: words.resolveAnyway, onPress: press(resolveThread, row) }] }),
       trouble(),
-      privateNote ? h(AlertBar, { key: "private", tone: "warn", text: words.private }) : offer(thread),
+      canPoint && offer(thread),
       h(Thread, {
         passages: row.anchors.map(anchor => {
           const { shown: now } = places.value.get(anchor) ?? {}, file = on.value;
-          return passageView(anchor, quotes.value.get(anchor) ?? "…", now, { ...now?.span ? { onJump: jump(anchor) } : {}, ...file && !privateNote ? { onChoose: () => away(() => choose({ on: file, thread, anchor })) } : {} });
+          return passageView(anchor, quotes.value.get(anchor) ?? "…", now, { ...now?.span ? { onJump: jump(anchor) } : {}, ...file && canPoint ? { onChoose: () => away(() => choose({ on: file, thread, anchor })) } : {} });
         }),
         key: thread, label: name.value ? fill(words.thread, { name: name.value }) : words.bare, entries: rows.map(entry), place: thread, ...at ? { at } : {},
-        ...privateNote ? {} : { composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(replyIn(stay, thread), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
+        ...!writable ? {} : { composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(replyIn(stay, thread), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
       }),
     ];
   };
