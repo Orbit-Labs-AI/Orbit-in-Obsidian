@@ -209,10 +209,11 @@ export class Notes {
     return "at" in now && [start, found].some(({ state }) => state !== "same") ? { ...now, state: "edited" } : now
   }
 
-  async #turn<T>(path: string, job: Pick<Job, "by" | "module" | "life" | "check">, work: (now: PageNow, live: Live) => PageWork<T>): Promise<T | No> {
+  async #turn<T>(path: string, job: Pick<Job, "by" | "module" | "life" | "check" | "quiet">, work: (now: PageNow, live: Live) => PageWork<T>): Promise<T | No> {
     const { pages, exists } = this.#host, signal = job.life ? AbortSignal.any([this.#host.signal, job.life]) : this.#host.signal
     job.check?.(path)
-    const answer = await this.#usingNote(path, () => pages.turn(path, { is: "orbit", by: job.by, module: job.module }, now => {
+    const via = !job.quiet && job.check?.requested
+    const answer = await this.#usingNote(path, () => pages.turn(path, { is: "orbit", by: job.by, module: job.module, ...(via && { via }) }, now => {
       job.check?.(path)
       return work(now, this.#meet(path, now))
     }, signal))

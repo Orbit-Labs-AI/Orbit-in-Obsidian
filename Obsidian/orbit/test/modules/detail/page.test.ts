@@ -343,14 +343,15 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     await screen.run(() => detail.openNew());
     await until(() => document.querySelector(".orbit-dialog") !== null && document.querySelector(".orbit-dialog .orbit-sentence-pattern .orbit-unfolding-action") !== null);
     const before = await screen.run(() => {
-      const line = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-sentence-pattern")].find(el => el.querySelector(".orbit-editable-word"))!;
-      const word = line.querySelector<HTMLElement>(".orbit-editable-word")!.getBoundingClientRect();
-      const btn = line.querySelector<HTMLElement>(".orbit-unfolding-action")!.getBoundingClientRect();
+      const line = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-sentence-pattern")].find(el => el.querySelector(".orbit-unfolding-action"))!;
+      const place = [...line.querySelectorAll<HTMLElement>(".orbit-sentence-pattern-place")].find(el => el.querySelector(".orbit-unfolding-action"))!;
+      const word = place.querySelector<HTMLElement>(".orbit-editable-word")!.getBoundingClientRect();
+      const btn = place.querySelector<HTMLElement>(".orbit-unfolding-action")!.getBoundingClientRect();
       const dlg = document.querySelector<HTMLElement>(".orbit-dialog")!.getBoundingClientRect();
-      return { text: line.innerText, w: btn.width, h: btn.height, inside: btn.left >= dlg.left && btn.right <= dlg.right, sameRow: Math.abs(btn.top + btn.height / 2 - (word.top + word.height / 2)) < 16 };
+      return { text: line.innerText, w: btn.width, h: btn.height, gap: btn.left - word.right, inside: btn.left >= dlg.left && btn.right <= dlg.right, sameRow: Math.abs(btn.top + btn.height / 2 - (word.top + word.height / 2)) < 16 };
     });
     ok(before.text.includes("due ") && !before.text.includes("no due date"), before.text);
-    ok(before.w >= 24 && before.h >= 24 && before.inside && before.sameRow, JSON.stringify(before));
+    ok(before.w >= 24 && before.h >= 24 && before.inside && before.sameRow && before.gap >= 0, JSON.stringify(before));
     await press("Clear due date");
     await until(() => {
       const line = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-sentence-pattern")].find(el => el.querySelector(".orbit-editable-word"));
@@ -372,6 +373,23 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     const secondKey = await screen.run((first: TaskKey) => detail.all().find(k => k !== first)!, firstKey);
     strictEqual(await screen.run((k: TaskKey) => detail.get(k)?.due, secondKey), week);
   }));
+
+  test("task.default-due: Clear due date button does not overlap due-date EditableWord on touch viewports", { tags: ["task.default-due"] }, t => use(t, async ({ screen, until }) => {
+    await screen.media({ hover: "none", pointer: "coarse" });
+    await screen.run(() => detail.openNew());
+    await until(() => document.querySelector(".orbit-dialog .orbit-sentence-pattern .orbit-unfolding-action") !== null);
+    for (const [w, h] of [[820, 1180], [1180, 820]] as const) {
+      await screen.size(w, h, true);
+      await screen.rest(60);
+      const box = await screen.run(() => {
+        const place = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-sentence-pattern-place")].find(el => el.querySelector(".orbit-unfolding-action"))!;
+        const word = place.querySelector<HTMLElement>(".orbit-editable-word")!.getBoundingClientRect();
+        const btn = place.querySelector<HTMLElement>(".orbit-unfolding-action")!.getBoundingClientRect();
+        return { wordRight: word.right, btnLeft: btn.left, gap: btn.left - word.right, wordH: word.height, btnH: btn.height };
+      });
+      ok(box.gap >= 0, `touch ${w}x${h}: ${JSON.stringify(box)}`);
+    }
+  }, { width: 820, height: 1180, touch: true }));
 
   test("W1: estimate draft survives reopen, Escape reverts and clears without closing dialog, foreign edit offers Keep mine / Take theirs, and click outside commits valid or preserves invalid", t => use(t, async ({ screen, make, open, press, until }) => {
     const [key] = await make({ title: "Estimate draft", estimate: 17 });
