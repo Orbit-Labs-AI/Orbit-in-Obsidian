@@ -1,4 +1,4 @@
-import { conditions, Problem, type Expression, type Scope } from "./conditions.ts";
+import { conditions, Problem, sourceName, termPattern, type Expression, type Scope } from "./conditions.ts";
 import { blockKinds, type Fit, type ReadQuestion, type Sheet, type Span } from "./types.ts";
 
 interface Source {
@@ -35,17 +35,10 @@ function ordered(spans: readonly Span[]) {
     .filter((span, i, sorted) => !i || sorted[i - 1]!.from !== span.from || sorted[i - 1]!.to !== span.to);
 }
 
-function termMatch({ value, form, from }: Term, matchCase: boolean): Match {
-  if (!value) return no;
-  let expression: RegExp;
-  try {
-    const pattern = form === "pattern" ? value : value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    expression = new RegExp(pattern, matchCase ? "gm" : "gim");
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    throw new Problem(from, false, "请检查这个正则表达式的写法。", "Check this regular expression.");
-  }
-  function find(sheet: Sheet, { field, offset, value }: Area): Fit | null {
+function termMatch(term: Term, matchCase: boolean): Match {
+  const expression = termPattern(term, matchCase);
+  if (!expression) return no;
+  const find = (sheet: Sheet, { field, offset, value }: Area): Fit | null => {
     expression.lastIndex = 0;
     let next = expression.exec(value);
     if (!next) return null;
@@ -60,7 +53,7 @@ function termMatch({ value, form, from }: Term, matchCase: boolean): Match {
       next = expression.exec(value);
     } while (next);
     return field === "title" ? { title: spans, text: [] } : { title: [], text: spans };
-  }
+  };
   return ({ sheet }, area) => {
     if (area) return find(sheet, area);
     const body = find(sheet, { field: "text", value: sheet.text, offset: 0 });
@@ -170,10 +163,7 @@ function compile(expr: Expression, matchCase: boolean, sources: Set<string>): Ma
         }) ? yes : null;
       }
       if (scope === "linked-from") {
-        if (part.kind !== "term" || part.form === "pattern") {
-          throw new Problem(part.from, false, "请填写一篇笔记的名称或路径。", "Give the name or path of one note.");
-        }
-        const path = part.value;
+        const path = sourceName(part);
         sources.add(path);
         const note = (p: string) => key(p).replace(/\.md$/, "");
         return ({ sheet, linkedFrom }) => sheet.path && linkedFrom(path).some(link => note(link) === note(sheet.path!)) ? yes : null;

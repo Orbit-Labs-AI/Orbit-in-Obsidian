@@ -171,7 +171,7 @@ export function drawForm(
   const lockedReason: Words | undefined = isSending
     ? ["正在提交，请稍等。", "Sending, please wait."]
     : isUncertain
-      ? ["请先确认上一次是否已经加上。", "Check whether the last entry was already added first."]
+      ? ["请先确认上一次操作是否已完成。", "Check whether the last action already completed first."]
       : ready.blocked ? asPair(ready.blocked) : undefined;
 
   const handleSubmit = async (from: From) => {
@@ -330,6 +330,7 @@ export function drawForm(
           controlWrap.className = "orbit orbit-block-long-control";
           const problemEl = doc.createElement("p");
           problemEl.className = "orbit orbit-field-frame-problem";
+          problemEl.id = `orbit-block-long-problem-${crypto.randomUUID()}`;
           problemEl.hidden = true;
           root.replaceChildren(labelEl, controlWrap, problemEl);
 
@@ -350,6 +351,16 @@ export function drawForm(
             problemEl.hidden = !err;
             problemEl.textContent = err ? ((session.frame?.here.language ?? frame.here.language) === "zh" ? err[0] : err[1]) : "";
             controlWrap.toggleAttribute("data-wrong", Boolean(err));
+            const textbox = handle.el.querySelector<HTMLElement>("[role='textbox'], [contenteditable='true'], textarea") ?? handle.el;
+            const described = (textbox.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(id => Boolean(id) && id !== problemEl.id);
+            if (err) {
+              textbox.setAttribute("aria-invalid", "true");
+              textbox.setAttribute("aria-describedby", [...described, problemEl.id].join(" "));
+            } else {
+              textbox.removeAttribute("aria-invalid");
+              if (described.length) textbox.setAttribute("aria-describedby", described.join(" "));
+              else textbox.removeAttribute("aria-describedby");
+            }
           });
           life.on(handle.el, "compositionend", syncProse);
           life.on(handle.el, "focusout", () => { if (!handle.composing && session.composing === 0) syncProse(); });

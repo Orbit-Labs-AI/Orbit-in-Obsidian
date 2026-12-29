@@ -14,7 +14,7 @@ The agent that lives in Orbit. It takes one request that a person has confirmed,
 | [`program.ts`](program.ts) | The one item of `agent.drivers`. Joins the request, the packet of `context`, the door of `model`, the worker and the draft of `agent` |
 | [`talk.ts`](talk.ts) | One question to one [worker](../../workers/alphaino.ts), from opening its storage to its end |
 | [`question.ts`](question.ts) | The words that the model gets, and the parts they rest on |
-| [`chats.ts`](chats.ts) | The private records of the chats and everything that writes or reads them |
+| [`chats.ts`](chats.ts) | Private chats and member-owned team chats, including access checks and retries |
 | [`page/`](page/index.ts) | The page beside the notes: the exchange, the field, what a question is about. It writes only through operations and asks only through the `box` of `mention.asking` |
 | [`page/list.ts`](page/list.ts) and [`page/attach.ts`](page/attach.ts) | Search chat titles, including by Pinyin, rename a chat, undo deletion or restore it. Attach files by button, drop or paste. The draft keeps pictures the chosen model cannot see, but the question leaves them out. |
 | [`kept-passage.ts`](kept-passage.ts) | Underline the passage while its chat is visible, including in another pane or window. Reading view uses the browser’s highlight API where available. The note itself never changes. |
@@ -23,6 +23,9 @@ The agent that lives in Orbit. It takes one request that a person has confirmed,
 Keys, addresses, accounts and limits stay in `model`; the place of the answer and the author stay in `agent`. The messages between window and worker are declared once, in [`session.ts`](../../shared/model/session.ts).
 
 ## What holds
+
+- **New team chat** uses a separate draft. The `share` field of `alphaino.create-question` identifies the sending, not the member. Orbit derives the turn from that key and the current member. Only the original member can append, with their local AlphainO. Everyone on the team can read the question and the completed answer. Record rules reserve changes and conflict resolution for the member who started the chat. Only private chats can be renamed, removed and restored.
+- Team requests include no picks, files, private instructions or source records. They read only complete exchanges from that chat. Private chats retain their original scope; there is no operation to convert one. Keep provider keys and subscription credentials in the device’s credential store, outside the vault.
 
 - A chat sends the confirmed question and the newest complete exchanges that fit together in 60,000 characters. Resuming a reply continues only the unfinished answer to that same question. The host fills picture names with the bytes of private files at the network boundary. It records the numbered sources and marks the ones the answer cited before placing it.
 
@@ -39,7 +42,7 @@ Keys, addresses, accounts and limits stay in `model`; the place of the answer an
 - A question about a passage, a note or a task that can't be found, or whose passage has changed, is refused already with the terms.
 - `alphaino.send-question` is called with the key of the run. The kernel records it before the worker starts, so a run goes out once at most. Only the run itself may call it.
 - A private source is read only for an answer that stays in a private place. Otherwise it is left out, and the model is told that something is missing.
-- `alphaino.answer-length` and `alphaino.instructions` belong to the person and stand before the material, outside its marks. They are read right before each sending. Instructions are a private setting. Re-enter earlier instructions; Orbit ignores values from shared records or device-wide settings and never rewrites shared history.
+- `alphaino.answer-length` and `alphaino.instructions` belong to the person and stand before the material, outside its marks. Team chats omit personal instructions. Instructions are a private setting. Re-enter earlier instructions; Orbit ignores values from shared records or device-wide settings and never rewrites shared history.
 - What was read stands between marks that the text can't know. Whatever it says, no operation can be reached from it: the model is offered no tool, and one that it asks for all the same isn't there.
 - An answer that reaches its longest length ends as `cut` and is never published as a finished one. Its words stay in `agent.answers`.
 - Stop, a refusal and the end of a run close the exchange at the door and the worker. A worker that doesn't end is ended after 5 seconds, and the next question waits for that.

@@ -265,6 +265,20 @@ test("cite.library BibTeX offer names adding a BibTeX entry with its title", { t
   assert.ok(buttonByText(page.el, "Add BibTeX entry: Sky Map"), "English BibTeX label has action and title");
 });
 
+test("Add reference shows Not set for empty fields and saves a title alone", { tags: ["cite.library"] }, async t => {
+  const page = await mountCite(t, "cite.reference", { lang: "en" });
+  assert.deepEqual(page.dom.errors, []);
+  assert.match(page.el.querySelector(".orbit-property-list")?.textContent ?? "", /Not set/);
+  const title = page.el.querySelector("input");
+  assert.ok(title);
+  title.value = "Sky Map";
+  title.dispatchEvent(new page.dom.win.Event("input", { bubbles: true }));
+  await page.settle();
+  await page.click(buttonByText(page.el, "Save"));
+  assert.deepEqual(page.dom.errors, []);
+  assert.deepEqual(page.calls.find(call => call.id === c.createReference.id)?.input, { title: "Sky Map", authors: [], kind: "article" });
+});
+
 test("cite.reference dialog folds duplicates into one line, has one Save in SettingSheet and delete in Toolbar", { tags: ["cite.correct"] }, async t => {
   const target = refRow("main", { title: "Deep dives", authors: [{ family: "Tyack" }], issued: "2024", doi: "10.1000/one", label: "tyack2024deep" });
   const d1 = refRow("dup1", { title: "Deep dives", authors: [{ family: "Tyack" }], issued: "2024", doi: "10.1000/two", label: "tyack2024a" });

@@ -10,6 +10,8 @@ const forms: readonly RegExp[] = [
   /\bAIza[0-9A-Za-z_-]{20,}\b/g,
   /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
   /\bxox[baprs]-[0-9A-Za-z-]{10,}\b/g,
+  /((?:\b|_)(?:(?:access|refresh|id|session|oauth|subscription)[_-]?token|api[_-]?key|client[_-]?secret)\b["']?\s*[:=]\s*["']?)(?!\[redacted\])[^"'\s,;}&#]+/gi,
+  /(?<![\w./])(?:ya29\.[A-Za-z0-9._~-]{11,}|1\/\/[A-Za-z0-9._~-]{19,})[A-Za-z0-9_~-]/g,
   /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi,
   /\bBasic\s+(?=[A-Za-z0-9+/=]*[0-9=])[A-Za-z0-9+/=]{12,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
