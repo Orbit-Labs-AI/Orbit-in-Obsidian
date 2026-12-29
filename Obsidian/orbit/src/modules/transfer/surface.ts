@@ -1,5 +1,6 @@
 import { groupMinutes } from "../../contracts/notify.ts";
 import { settingLayout } from "../../contracts/split.ts";
+import { guideNote } from "../../contracts/system-guide.ts";
 import { deviceSettings, personSettings, Refusal, settings, updateSettings, type Json, type Setting, type Stay } from "../../kernel/index.ts";
 import { plain } from "../../shared/old.ts";
 import type { Device } from "./engine.ts";
@@ -81,12 +82,13 @@ export async function readSources(host: Device, ids: readonly string[]) {
     ...["device", "local", "config-state"].map(name => plugins + "orbit-sync/" + name + ".json"),
     plugins + "obsidian-git/data.json", ".git/orbit-sync/local.json", ...TEAM_MANAGED_FILES,
   ];
-  let minutes: Json | undefined, layout: Json | undefined, active: Json | undefined;
+  let guide: Json | undefined, minutes: Json | undefined, layout: Json | undefined, active: Json | undefined;
   const found = new Set<string>();
   await Promise.all(files.map(async path => {
     const text = await host.read(path);
     if (text === null) return;
     found.add(path);
+    if (path === plugins + "orbit-identity/data.json") guide = readSettings(text).guidePage;
     if (path === plugins + "orbit-notify/data.json") minutes = readSettings(text).foldMinutes;
     if (path === plugins + "orbit-split-explorer/data.json") {
       const data = readSettings(text);
@@ -112,6 +114,7 @@ export async function readSources(host: Device, ids: readonly string[]) {
         if (result === undefined) throw damaged();
         return result;
       };
+      const localGuide = team ? read(guideNote, "orbit-identity/setting/guidePage", guide) : undefined;
       const interval = read(groupMinutes, "orbit-notify/setting/foldMinutes", minutes);
       const style = read(settingLayout, "orbit-split-explorer/setting/layout", layout);
       const split = (value?: Json) => read(settingLayout, "orbit-split-explorer/setting/splitActive", value);
@@ -123,6 +126,7 @@ export async function readSources(host: Device, ids: readonly string[]) {
       }
       await take(stay, groupMinutes, interval);
       await take(stay, settingLayout, mode === "single" ? mode : style ?? mode);
+      return localGuide ? { person: stay.me, path: localGuide } : undefined;
     },
   };
 }

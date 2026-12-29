@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { inspect, openTransfer, transferHost, transferModule, type Kept } from "../../../src/contracts/transfer.ts";
-import { contract, implement, offer, Orbit, updateSettings } from "../../../src/kernel/index.ts";
+import { systemModule } from "../../../src/contracts/system.ts";
+import { contract, implement, offer, Orbit, settings, updateSettings } from "../../../src/kernel/index.ts";
 import { groupMinutes } from "../../../src/contracts/notify.ts";
 import { settingLayout } from "../../../src/contracts/split.ts";
 import { Device as TestDevice, World } from "../../kit/world/world.ts";
@@ -126,7 +127,7 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
   });
   const notify = conf + "plugins/orbit-notify/data.json", split = conf + "plugins/orbit-split-explorer/data.json";
   async function openSettings(ids: readonly string[]) {
-    const modules = [groupMinutes, settingLayout].map(setting => {
+    const modules = [groupMinutes, settingLayout, ...systemModule.settings].map(setting => {
       const id = setting.id.split(".")[0]!;
       const of = contract({ id, name: { zh: id, en: id }, fixed: true, settings: [setting] });
       return { of, load: async () => ({ default: implement(of, () => ({})) }) };
@@ -143,6 +144,35 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
       awake: (pendingIdentity = false) => world.finish(d.start().awake(orbit.me, pendingIdentity)),
     };
   }
+
+  it("first awake keeps the old team guide local and opens it only until the team chooses, including blank", async () => {
+    const d = await openSettings(team);
+    try {
+      const file = conf + "plugins/orbit-identity/data.json", old = "帮助/" + "manual/".repeat(30) + "团队.md";
+      d.files.set(file, JSON.stringify({ guidePage: old }));
+      await d.awake();
+      const saved = await d.machine.saved();
+      assert.equal(saved?.localGuide?.path, old);
+      assert.equal(d.me.get(settings, "system"), undefined);
+      assert.equal(await d.start().previousGuide("other"), undefined);
+      d.files.delete(file);
+      const previous = await d.start().previousGuide(d.me.me);
+      assert.equal(previous, old);
+      const { teamGuide } = await import("../../../src/modules/system/guide/view.ts");
+      const opened: string[] = [];
+      const link = () => teamGuide(d.me, previous, path => path !== "Missing.md", async path => { opened.push(path); });
+      await link()!.onPress();
+      const choose = (value: string) => d.world.finish(d.me.call(updateSettings, { for: "team", set: { "system.guide-note": value } }));
+      await choose("Shared.md");
+      await link()!.onPress();
+      await choose("Missing.md");
+      assert.equal(link(), undefined);
+      await choose("");
+      assert.equal(link(), undefined);
+      assert.deepEqual(opened, [old, "Shared.md"]);
+      await assert.rejects(choose("../outside.md"));
+    } finally { await d.close(); }
+  });
 
   it("first awake defers completion until the identity has durable settings", async () => {
     const d = await openSettings(personal);
@@ -161,6 +191,7 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     ["damaged split data ahead of the local off flag", split, "{damaged private data"],
     ["a non-object", notify, "[]"],
     ["a non-finite interval", notify, '{"foldMinutes":1e309}'],
+    ["a guide outside the vault", conf + "plugins/orbit-identity/data.json", '{"guidePage":"../private.md"}'],
     ["an unknown layout", split, '{"layout":null}'],
     ["a non-boolean split choice", split, '{"splitActive":"false"}'],
   ] as const) {
@@ -170,7 +201,7 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
         d.storage["split-explorer-off"] = '"1"';
         d.files.set(notify, '{"foldMinutes":75}');
         d.files.set(split, '{"layout":"lists"}');
-        const original = d.files.get(file)!;
+        const original = d.files.get(file) ?? "{}";
         d.files.set(file, bad);
         await assert.rejects(d.awake(), { code: "unreadable" });
         assert.equal((await d.machine.saved())?.sources, undefined);

@@ -20,14 +20,14 @@ Explains what needs attention and what you can do.
 
 ## Settings
 
-### Team full guide note (`system.guide-note`)
+### Team guide note (`system.guide-note`)
 
-The built-in guide links to it.
+Vault note containing your team's custom guide, linked directly from Orbit's built-in guide. Leave blank to show the built-in guide only.
 
 | Property | Value |
 | --- | --- |
 | Normal | `""` |
-| Type and limits | `string (<= 200)` |
+| Type and limits | `string (<= 512)` |
 | Who may set it | Team (maintainers) |
 | Level | Advanced |
 | When | Team space |

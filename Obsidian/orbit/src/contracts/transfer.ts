@@ -21,6 +21,7 @@ const stores = {
 export type OldStore = keyof typeof stores;
 
 export interface Kept {
+  localGuide?: { person: string; path: string };
   sources?: string[];
   pendingKeys?: string[];
   login?: string;
