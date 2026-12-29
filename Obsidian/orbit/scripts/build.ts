@@ -382,14 +382,9 @@ export async function compileBundle(dir = root, usage = false) {
   for (const output of result.outputFiles) {
     if (output.path.endsWith(".map")) continue;
     const name = basename(output.path);
-    let file: Buffer;
-    if (pack && name === "main.js") {
-      const packedMain = packTextWithMap(output.text, rawMap?.text);
-      file = Buffer.from(packedMain.code);
-      if (packedMain.map !== undefined) usageMap = Buffer.from(packedMain.map);
-    } else {
-      file = Buffer.from(output.contents);
-    }
+    const packedMain = pack && name === "main.js" ? packTextWithMap(output.text, rawMap?.text) : undefined;
+    if (packedMain?.map !== undefined) usageMap = Buffer.from(packedMain.map);
+    const file = packedMain ? Buffer.from(packedMain.code) : Buffer.from(output.contents);
     result.metafile.outputs[relative(dir, output.path).split(sep).join("/")]!.bytes = file.length;
     files.set(name, file);
   }
