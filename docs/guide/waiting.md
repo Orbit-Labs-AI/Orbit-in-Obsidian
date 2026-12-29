@@ -27,7 +27,7 @@ The board's waiting count leaves out **Due soon** entries because they already s
 
 ## Do it right there
 
-Use the **Inbox** actions to settle straightforward items without leaving the list. For full workflows, see [tasks](tasks.md#next), [agent notes](agent-notes.md#answer), and [comments](comment.md#answer).
+Use the **Inbox** actions to settle straightforward items without leaving the list. For full workflows, see [tasks](tasks.md#see-what-comes-next), [agent notes](agent-notes.md#approve-it-or-send-it-back), and [comments](comment.md#answer-change-and-react).
 
 - Select a row (or press Enter) to open the item or jump straight to the comment thread. Opening it marks the entry as read.
 - Open the row's **More** menu for one-press actions when no extra note or subtask check is needed: **Accept**, **Accept again**, or **Done** on a task, and **Approve** on a review (for **Approved, changed since**, open the note first to check what changed).

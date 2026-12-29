@@ -38,7 +38,7 @@ depth: 2
 
 ## Enlarge and copy
 
-Enlarge a diagram when labels are small, or copy a diagram or image as PNG. Move the pointer onto a diagram to reveal **Copy image** and **Full size**. Inside **Full size**, use the buttons, scroll wheel, drag, double-click (**Fit** / **Actual**), or `+`, `-` and `0` to zoom and pan. Copying an embedded SVG, WebP, GIF, AVIF, BMP or TIFF from Obsidian's image menu converts it to PNG.
+Enlarge a diagram when labels are small, or copy a diagram or image as PNG. Move the pointer onto a diagram to reveal **Copy image** and **Full size**. Inside **Full size**, use the buttons, scroll wheel, drag, double-click (**Fit to window** / **Actual size**), or `+`, `-` and `0` to zoom and pan. Copying an embedded SVG, WebP, GIF, AVIF, BMP or TIFF from Obsidian's image menu converts it to PNG.
 
 ## When nothing is drawn
 
