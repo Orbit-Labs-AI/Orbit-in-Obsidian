@@ -149,7 +149,7 @@ export async function discussions(source: OldSource, remarks: OldRemark[], extra
       chain.add(parent.id);
       parent = posts.get(parent.parent);
     }
-    const discussion = parent && parent.target === post.target && known.get(parent.id);
+    const discussion = parent?.target === post.target ? known.get(parent.id) : undefined;
     for (const id of chain) known.set(id, discussion);
     if (!discussion) { reject(post.events); continue; }
     discussion.posts.push(post);
