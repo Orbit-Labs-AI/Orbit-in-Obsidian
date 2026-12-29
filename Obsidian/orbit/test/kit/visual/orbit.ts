@@ -1,6 +1,6 @@
 import type { InspectOptions } from "./inspect.ts";
 
-export const ORBIT_ALLOW_OVERFLOW = ".orbit-table-view, .orbit-columns-tabs, .orbit-tree-table, .orbit-heatmap-scroll";
+export const ORBIT_ALLOW_OVERFLOW = ".orbit-table-view, .orbit-columns-tabs, .orbit-tree-table, .orbit-heatmap-scroll, .orbit-heatmap-table-wrap, .orbit-diagram-viewport, .orbit-bar-chart-plot, .orbit-trend-chart-table-wrap, .orbit-bar-chart-table-wrap";
 export const ORBIT_PANNABLE = ".orbit-graph-canvas, .orbit-graph-stage";
 
 export function orbitFullTextOf(place: Element): string | null {
