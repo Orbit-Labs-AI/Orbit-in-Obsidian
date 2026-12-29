@@ -1257,6 +1257,7 @@ test("the team marker is written into a vault that has no Orbit-Ob folder yet", 
   assert.equal((await location.workspace(strict, ".obsidian", "Notes")).kind, "team");
   assert.equal(await location.markTeam(strict, words => told.push(words.en)), false);
   assert.equal(told.length, 0);
+});
 
 test("recordHealth.watch supports multiple concurrent aside observers without clobbering", async t => {
   profile(t);

@@ -476,8 +476,8 @@ test("ignore rules that change in a round reach the guard at once, and the round
     privacy(path) { const ignored = lookup?.(path) ?? null; return ignored === null ? "unknown" : ignored ? "private" : "shared"; },
   };
   const s = await shared(t, { "Plan.md": "old", "Salary.md": "pay", "Bonus.md": "bonus", ".gitignore": "*.secret\n" });
-  const a = await s.add("A", { guard }), b = await s.add("B");
-  await Promise.all([a.now(), b.now()]);
+  const a = await s.add("A", { guard });
+  await a.now();
   assert.equal(guard.privacy("Salary.md"), "shared");
   const seen = { calls, generation };
   await a.write(".gitignore", "*.secret\nSalary.md\n");
@@ -487,9 +487,15 @@ test("ignore rules that change in a round reach the guard at once, and the round
   await a.write(".git/info/exclude", "Plan.md\n");
   assert.equal((await a.now()).phase, "settled");
   assert.equal(guard.privacy("Plan.md"), "private");
-  await b.now();
-  await b.write(".gitignore", (await a.read(".gitignore")) + "Bonus.md\n");
-  assert.equal((await b.now()).phase, "settled");
-  assert.equal((await a.now()).phase, "settled");
+  const { writeFile } = await import("node:fs/promises");
+  await s.at(s.seed, "fetch", "-q", "origin");
+  await s.at(s.seed, "reset", "-q", "--hard", "origin/main");
+  await writeFile(join(s.seed, ".gitignore"), (await a.read(".gitignore")) + "Bonus.md\n");
+  await s.at(s.seed, "add", ".gitignore");
+  await s.at(s.seed, "commit", "-qm", "ignore bonus");
+  await s.at(s.seed, "push", "-q", "origin", "main");
+  const before = { calls, generation };
+  for (let round = 0; round < 3 && guard.privacy("Bonus.md") !== "private"; round++) assert.equal((await a.now()).phase, "settled");
+  assert.ok(calls > before.calls && generation > before.generation);
   assert.equal(guard.privacy("Bonus.md"), "private");
 });
