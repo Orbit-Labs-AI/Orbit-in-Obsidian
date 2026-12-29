@@ -18,11 +18,11 @@ export const getHelp = operation({
   id: "tool.get-help", feature: "tool.help", does: "read", agent: "may",
   name: { zh: "查询能做什么", en: "Find out what can be done" },
   what: {
-    zh: "不写 about：你在为谁做事、启用的模块和技能。写技能名得到这份技能；写模块名得到它的每个操作各一句；写操作名得到字段、拒绝的原因和示例；写别的词就找最相近的操作。每个操作旁写明你可以直接做、要先经本人同意还是不能做，以及原因；真正调用时会再判断一次。",
-    en: "Without `about`: whom you act for, the modules that are on, and the skills. With a skill: its text. With a module: its operations in a sentence each. With an operation: its fields, refusals and an example. With other words: the operations that fit best. Beside each operation stands whether you may do it alone, only after the person’s yes, or not, and why; the call itself is judged again.",
+    zh: "不写 about：你在为谁做事、启用的模块和技能。写技能名得到这份技能；写 `guide` 加斜杠和页面名（如 guide/start）得到那一页指南正文，与本人打开的指南一致；只写 `guide` 加斜杠则列出当前可读的指南页。写模块名得到它的每个操作各一句；写操作名得到字段、拒绝的原因和示例；写别的词就找最相近的操作。每个操作旁写明你可以直接做、要先经本人同意还是不能做，以及原因；真正调用时会再判断一次。",
+    en: "Without `about`: whom you act for, the modules that are on, and the skills. With a skill: its text. With `guide` plus a slash and a page name (such as guide/start): that guide page, the same one the person opens; with `guide` plus a slash alone: the guide pages you can read. With a module: its operations in a sentence each. With an operation: its fields, refusals and an example. With other words: the operations that fit best. Beside each operation stands whether you may do it alone, only after the person’s yes, or not, and why; the call itself is judged again.",
   },
   input: shape({
-    about: maybe(text(200, { zh: "技能、模块或操作的名称，或要找的词", en: "The name of a skill, a module or an operation, or words to look for" })),
+    about: maybe(text(200, { zh: "技能、模块或操作的名称、`guide` 加斜杠的指南页路径，或要找的词", en: "A skill, module or operation name, a `guide` page path, or words to look for" })),
     part: maybe(whole(1, limits.parts, { zh: "内容较长时要第几部分；不写就是第一部分", en: "Which part of a long text; the first without it" })),
     language: maybe(one(["zh", "en"], { zh: "用哪种语言回答；不写就用 Obsidian 的语言", en: "Language of the answer; that of Obsidian without it" })),
   }),

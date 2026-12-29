@@ -1,0 +1,32 @@
+@layer orbit.parts {
+  /* Its words begin and end where the label does. */
+  .orbit-writing-field .orbit-field .cm-content {
+    padding-inline: 0 !important;
+  }
+
+  .orbit-writing-field[data-lines="some"] .orbit-field {
+    --orbit-field-min: 2lh;
+  }
+
+  .orbit-writing-field-area {
+    display: block;
+    inline-size: 100%;
+    min-block-size: var(--orbit-target);
+    max-block-size: min(45vh, 360px);
+    padding: 7px 0;
+    resize: none;
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
+    line-height: 1.5;
+  }
+
+  @supports (field-sizing: content) {
+    .orbit-writing-field-area {
+      field-sizing: content;
+    }
+  }
+
+  .orbit-writing-field-area:focus-visible {
+    outline: none;
+  }
+}

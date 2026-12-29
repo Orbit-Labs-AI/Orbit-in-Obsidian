@@ -101,12 +101,15 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
     userdata,
     logFile: join(folder, "obsidian.log"),
     log: line => console.error(line),
+    shots: order.shots === true,
+    founding: order.seed !== undefined,
     useSsh,
     ...(useSsh ? { sshCommand: ssh } : {}),
     ...(localRemote ? { localRemote } : {}),
   });
 
   const looks: Record<string, Look> = {};
+  const shots: string[] = [];
   const checks: ReportChecks = {};
   let rememberedRevision = "";
   let rememberedRemote = "";
@@ -123,6 +126,23 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
         return;
       case "look":
         looks[step.moment] = await adapter.look(spec.note);
+        return;
+      case "shot": {
+        const file = await adapter.captureScreenshot(`${step.name}-${order.side}`);
+        if (file) shots.push(file);
+        return;
+      }
+      case "reviewConflict":
+        looks[step.moment] = await adapter.reviewConflict(spec.note);
+        return;
+      case "chooseConflict": {
+        const wording = entry.words.note;
+        if (!wording) throw new Error(`${entry.journey} (${order.side}): missing planned wording to choose`);
+        await adapter.chooseConflict(spec.note, wording);
+        return;
+      }
+      case "closeConflict":
+        await adapter.closeConflict();
         return;
       case "pause":
         await adapter.pauseSync();
@@ -220,16 +240,19 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
   };
 
   try {
-    await adapter.start({ openNote: spec.note, openQuote: spec.openQuote });
     if (order.seed) {
+      await adapter.start({ openNote: spec.note, openQuote: spec.openQuote });
+      await adapter.syncOnce();
       say(entry.journey, "started");
       await hear(entry.journey, "started");
     } else {
       await hear(entry.journey, "started");
+      await git(vault, ["pull", "--ff-only", "origin", "collab"], home);
+      await adapter.start({ openNote: spec.note, openQuote: spec.openQuote });
       await adapter.syncOnce();
       say(entry.journey, "started");
     }
-    const steps = spec.buildSteps ? spec.buildSteps(entry)[order.side] : spec.steps[order.side];
+    const steps = spec.buildSteps ? spec.buildSteps(entry, order.adapter)[order.side] : spec.steps[order.side];
     for (const step of steps) {
       await execute(step);
     }
@@ -250,6 +273,7 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       looks,
       ...(Object.keys(checks).length ? { checks } : {}),
       ...(gaps.length ? { unproven: gaps } : {}),
+      ...(shots.length ? { shots } : {}),
     };
     console.error(`ORBIT_REPORT ${JSON.stringify(report)}`);
     if (order.seed) {

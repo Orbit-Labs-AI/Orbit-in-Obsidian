@@ -10,6 +10,7 @@ import { Hand, pastFirstPage, shows } from "../../e2e/hand.ts";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders, type Asking } from "../../kit/accounts.ts";
 import { OrbitAdapter } from "../../kit/two-host/app.ts";
 import { machineTag } from "../../kit/two-host/machine.ts";
+import { ensureTeamGuard } from "../../kit/two-host/team-guard.ts";
 import type { PeerOrder } from "./two-macs.run.ts";
 
 const SSH_CMD =
@@ -206,10 +207,7 @@ async function launch(firstBoot: boolean): Promise<void> {
   await pastFirstPage(hand);
   await callOp("config.update", { set: { "ui.language": "en" }, for: "device" }, true);
   if (firstBoot) {
-    const guard = await callOp<{ setup: { operation: string; input: Record<string, unknown> } | null }>("guard.status", {});
-    if (guard.ok && guard.value?.setup) {
-      await mustOp(guard.value.setup.operation, guard.value.setup.input, true);
-    }
+    await ensureTeamGuard((operation, input, press) => callOp(operation, input, press), { canFound: order.role === "alice" });
   }
   await openAndPlaceCursor(host, NOTE, NOTE_QUOTE);
 }
@@ -1089,7 +1087,15 @@ const report: Record<string, unknown> = {
 };
 
 try {
-  await launch(true);
+  if (order.role === "alice") {
+    await launch(true);
+    await syncSettled(12);
+    say("team-founded");
+  } else {
+    await hear("team-founded");
+    await git(vault, ["pull", "--ff-only", "origin", "collab"], home);
+    await launch(true);
+  }
   await connectModelAccount();
   const pairing = await setupIdentityAndPair();
   report.pairing = pairing;

@@ -544,6 +544,15 @@
     }
   }
 
+  .orbit-settings .orbit-setting-row .orbit-setting-select {
+    margin-inline: 0;
+    max-inline-size: 100%;
+  }
+
+  .orbit-settings .orbit-unfolding-action:is([data-words="unfold"], [data-words="shown"]):first-child {
+    margin-inline-start: 0;
+  }
+
   .orbit-setting-intro {
     margin: 0 0 8px;
     color: var(--orbit-soft);

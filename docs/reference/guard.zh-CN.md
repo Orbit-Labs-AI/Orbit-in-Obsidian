@@ -182,6 +182,7 @@
 | --- | --- | --- | --- |
 | `maintainers` | `array<string (<= 120)> (<= 100)` | 是 | — |
 | `diverged` | `boolean` | 是 | — |
+| `keptAdministrator` | `boolean` | 否 | — |
 
 #### 拒绝情况
 
@@ -209,6 +210,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -232,6 +234,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -255,6 +258,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -278,6 +282,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -301,6 +306,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -324,6 +330,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -347,6 +354,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -370,6 +378,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -393,6 +402,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -416,6 +426,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -458,6 +469,32 @@
   }
 }
 ```
+
+### 续签已接受的彻底抹除清单 (`guard.keep-erases`)
+
+由 Orbit 自己调用：当某个签名密钥被移除后，由当前维护者重新签名确认此前已接受的共享抹除。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 本人或 Agent；团队空间；维护者 |
+| 所属功能 | `guard.hand-over-maintainers` |
+
+#### 输入
+
+无输入参数。
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `count` | `integer (>= 0)` | 是 | — |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `denied` | 只有已验证的维护者可以续签已接受的抹除清单。 |
 
 ### 列出保留版本 (`guard.list-versions`)
 
@@ -731,6 +768,7 @@
 | `heldConfig` | `array<object> (<= 100)` | 是 | — |
 | `hookStatus` | `enum: installed \| removed \| skipped \| off \| unavailable` | 是 | — |
 | `lastPrivateSort` | `object \| null` | 是 | — |
+| `hasAcceptedErases` | `boolean` | 否 | — |
 
 #### 示例
 

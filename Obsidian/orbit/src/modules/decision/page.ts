@@ -28,6 +28,7 @@ const restored = { zh: "已恢复", en: "Restored" };
 const given = (outcome: Outcome) => outcome.words ? { words: outcome.words } : { outcome: outcome.options };
 
 function steps(row: Decision, deleted: boolean, stay: Stay, current: Poll | null): Step[] {
+  if (row.missingPack) return [];
   const { key, $: { revision } } = row, item = seen(row), which = { decisions: [key] }, steps: Step[] = [], owner = !current || managesDecision(current.owner, stay);
   const outcome = current ? current.outcome : standing(row), wording = wordingOf(row);
   if (current && !deleted && !row.archived) {
@@ -135,7 +136,7 @@ export function page(context: Context, receipts: ProposalReads, notes: DecisionN
           });
         }
         if (gone) { show({ ...base, fate: "deleted", lines: [], steps: actions }); return; }
-        if (open.some(one => one.is === "unreadable" || one.is === "incomplete")) {
+        if (row.missingPack || open.some(one => one.is === "unreadable" || one.is === "incomplete")) {
           show({ ...base, fate: "damaged", lines: [{ tone: "warn", words: { zh: "内容不完整，暂时不能修改。", en: "This decision is incomplete. Wait for the missing parts before editing." } }] });
           return;
         }

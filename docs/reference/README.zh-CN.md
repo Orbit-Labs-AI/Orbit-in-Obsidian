@@ -73,7 +73,7 @@
 | [`search`](search.zh-CN.md) | 搜索 | 在笔记、附件、任务和评论里查找，你和 Agent 用的是同一个搜索。 | `index` | 可开关 | 15 全平台，6 有差异 |
 | `semantic` | 语义索引 | 把笔记、PDF、图片和表格切成片段，并随每次修改更新向量。 | `index`、`jobs`、[`model`](model.zh-CN.md) | — | — |
 | [`split`](split.zh-CN.md) | 分栏视图 | 把文件分栏列出，人和 Agent 的分开。 | [`ui`](ui.zh-CN.md) | 可开关 | 22 全平台，4 有差异 |
-| [`store`](store.zh-CN.md) | 存储与记录 | 查看存储健康、容量、布局与记录集目录，维护存储说明笔记，并支持彻底抹除私密记录。 | `host`、`jobs`、[`runtime`](runtime.zh-CN.md) | 可开关 | 35 全平台 |
+| [`store`](store.zh-CN.md) | 存储与记录 | 查看存储健康、容量、布局与记录集目录，维护存储说明笔记，并支持彻底抹除私密记录和获准抹除的共享任务与评论。 | `host`、`jobs`、[`runtime`](runtime.zh-CN.md) | 可开关 | 35 全平台 |
 | [`sync`](sync.zh-CN.md) | 同步与备份 | 让同一仓库的多台设备保持一致，并如实说明每个文件到了哪里。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 21 全平台，11 有差异 |
 | [`system`](system.zh-CN.md) | 诊断与维护 | 有事需要你处理时，告诉你原因和下一步。 | [`runtime`](runtime.zh-CN.md)、[`store`](store.zh-CN.md) | 可开关 | 11 全平台，19 有差异 |
 | [`task`](task.zh-CN.md) | 任务 | 任务，以及它们的状态、日期、子任务和要等的事。 | [`anchor`](anchor.zh-CN.md)、[`detail`](detail.zh-CN.md) | 可开关 | 51 全平台，1 有差异 |

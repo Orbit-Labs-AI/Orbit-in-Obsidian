@@ -242,6 +242,7 @@ Refusal codes declared by the kernel and by module operations.
 | `denied` | [`forge.review-pull`](forge.md) | GitHub doesn’t let this account do this here. |
 | `denied` | [`forge.update-item`](forge.md) | GitHub doesn’t let this account do this here. |
 | `denied` | [`guard.hand-over-maintainers`](guard.md) | Only the verified super administrator can appoint or remove maintainers. |
+| `denied` | [`guard.keep-erases`](guard.md) | Only a verified maintainer can sign accepted erases. |
 | `denied` | [`sync.resolve-conflict`](sync.md) | You cannot change this file. Both versions are kept. |
 | `depth-limit` | [`agent.start-part`](agent.md) | Swarm parts can go at most two levels deep. |
 | `details-changed` | [`memory.merge`](memory.md) | The details have changed since they were read. Read them again |

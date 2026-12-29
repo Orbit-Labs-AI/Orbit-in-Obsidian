@@ -73,7 +73,7 @@ Generated from module contracts, feature lists, settings and glossary. Regenerat
 | [`search`](search.md) | Search | Finds things in notes, attachments, tasks and comments. You and your agents use the same search. | `index` | Optional | 15 all, 6 different |
 | `semantic` | Semantic index | Cuts notes, PDF, pictures and tables into excerpts and keeps their vectors in step with every change. | `index`, `jobs`, [`model`](model.md) | — | — |
 | [`split`](split.md) | Split view | Lists vault files in collapsible panes separated into Human and Agent sections without moving files on disk. | [`ui`](ui.md) | Optional | 22 all, 4 different |
-| [`store`](store.md) | Store and records | Inspect store health, capacity, layout and collection catalog, maintain the store guide note, and permanently erase private records. | `host`, `jobs`, [`runtime`](runtime.md) | Optional | 35 all |
+| [`store`](store.md) | Store and records | Inspect store health, capacity, layout and collection catalog, maintain the store guide note, and permanently erase private records and authorized shared tasks and comments. | `host`, `jobs`, [`runtime`](runtime.md) | Optional | 35 all |
 | [`sync`](sync.md) | Sync and backup | Keeps the devices of one vault in step and says truthfully where each file has arrived. | [`docmodel`](docmodel.md) | Optional | 21 all, 11 different |
 | [`system`](system.md) | Diagnostics and maintenance | Explains what needs attention and what you can do. | [`runtime`](runtime.md), [`store`](store.md) | Optional | 11 all, 19 different |
 | [`task`](task.md) | Tasks | Tasks with state, day, subtasks and what they wait for. | [`anchor`](anchor.md), [`detail`](detail.md) | Optional | 51 all, 1 different |

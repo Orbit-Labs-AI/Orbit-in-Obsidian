@@ -10,7 +10,6 @@ export const words = {
   teamSend: ["发送到团队对话", "Send to team chat"],
   teamText: ["请移除关联内容、附件和密钥后再发送。", "Remove linked context, attachments and credentials before sending."],
   all: ["全部对话", "All chats"],
-  backToChat: ["返回对话", "Back to chat"],
   findChats: ["按标题查找对话", "Find chats by title"],
   groupNow: ["正在处理", "Now"],
   groupToday: ["今天", "Today"],

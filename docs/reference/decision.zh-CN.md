@@ -446,6 +446,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -469,6 +470,7 @@
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 

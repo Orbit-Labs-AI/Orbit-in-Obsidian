@@ -91,6 +91,30 @@ export interface DayAction {
   order: number;
 }
 
+export interface ConflictDialogEvidence {
+  shown: boolean;
+  halves: string[];
+}
+
+export interface ConflictChoiceEvidence {
+  chosen: string;
+  wording: string;
+  dialogClosed: boolean;
+  afterTotal: number;
+}
+
+export interface ConflictLook {
+  total: number;
+  conflict?: string;
+  first?: string;
+  second?: string;
+  current?: string;
+  allowed?: string[];
+  dialog?: ConflictDialogEvidence;
+  choice?: ConflictChoiceEvidence;
+  error?: string;
+}
+
 export interface Look {
   threads: number;
   comments: Comment[];
@@ -98,10 +122,13 @@ export interface Look {
   shownComments?: VisibleComment[];
   commentThreads?: CommentThreadRead[];
   note: string;
+  noteSha256?: string;
+  noteBytes?: number;
   noteShown?: string;
   blame: BlameLine[];
   places: WordingPlace[];
   conflictCards: string[];
+  conflict?: ConflictLook;
   sync: SyncSnapshot;
   vaultFiles?: VaultFileEntry[];
   notes?: Record<string, string>;
@@ -147,6 +174,7 @@ export interface Report {
   looks: Record<string, Look>;
   checks?: ReportChecks;
   unproven?: UnprovenGap[];
+  shots?: string[];
 }
 
 export interface NamedCheck {
@@ -172,6 +200,10 @@ export type Step =
   | { do: "say"; cue: string }
   | { do: "hear"; cue: string }
   | { do: "look"; moment: string }
+  | { do: "shot"; name: string }
+  | { do: "reviewConflict"; moment: string }
+  | { do: "chooseConflict" }
+  | { do: "closeConflict" }
   | { do: "pause" }
   | { do: "resume" }
   | { do: "sync" }
@@ -212,4 +244,5 @@ export interface Order {
   adapter: AdapterName;
   journeys: JourneyOrder[];
   seed?: { repository: string; host: string };
+  shots?: boolean;
 }

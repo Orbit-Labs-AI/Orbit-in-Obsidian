@@ -13,7 +13,7 @@ export const RETIRED_PLUGIN_FOLDERS = Object.freeze([
   "orbit-projects", "orbit-sync", "orbit-testkit", "split-explorer", "tweet-card",
 ]);
 export const isRetiredPluginDoc = file => RETIRED_PLUGIN_FOLDERS.some(folder => file.startsWith(`Obsidian/${folder}/`));
-const ignored = new Set(["docs/archive", "Obsidian/orbit-personal"]);
+const ignored = new Set(["docs/archive", "Obsidian/orbit-personal", "Obsidian/orbit/skills/obsidian-skills"]);
 
 function filesIn(directory) {
   const files = [];

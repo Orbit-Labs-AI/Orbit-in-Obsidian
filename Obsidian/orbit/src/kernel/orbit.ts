@@ -15,6 +15,7 @@ import type { LiveIndex, Query } from "./store/live.ts";
 import { memory, Store, Unopened, type Head } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
 import type { AnyCollection, Archive, Difference, FieldOf, KeyOf, Look, Revision } from "./store/record.ts";
+import type { EraseRights } from "./store/erase-auth.ts";
 import type { ErasePlan, EraseResult, EraseStatusInfo, RedactResult, Rule as RedactRule, Target as EraseTarget } from "./store/erase.ts";
 import { freeze, same } from "./store/table.ts";
 import { held } from "./held.ts";
@@ -65,6 +66,7 @@ export const runtimeDiagnostics = service<RuntimeDiagnostics>("runtimeDiagnostic
 
 export const agentEntry = freeze(service<AgentEntry>("agentEntry", { en: "An agent run is not available here.", zh: "此处无法启动 Agent。" }, ["agent", "tool"]));
 export interface KernelErase {
+  share(rights: EraseRights, signal: AbortSignal): () => void;
   readonly device: string;
   isErased(collection: string, id: string): boolean;
   erasedTargets(): ReadonlySet<string>;
@@ -116,6 +118,7 @@ export interface Watch extends Look, Archive {
   readonly me: string;
   readonly signal: AbortSignal;
   readonly workspace: { readonly kind: "solo" | "team"; readonly name: string };
+  readonly deviceKind: "computer" | "phone";
   role(): When["role"];
   say(words: Words, values?: Readonly<Record<string, string | number>>): string;
   modules(show: (parts: readonly ModuleState[], caller: Speaker) => void): Stop;
@@ -141,6 +144,9 @@ export interface Context extends Watch {
   reread(): Promise<void>;
   receiveLog(paths: readonly string[]): Promise<void>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
+  preservesLog(original: Act, candidate: Act): boolean;
+  acceptedErases(): ReadonlyMap<ActId, string>;
+  unbackedErases(): Promise<ReadonlyMap<ActId, string>>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
   readonly device: string;
   readonly work: Jobs;
@@ -405,7 +411,10 @@ export class Orbit {
       for (const group of account.groups ?? []) orbit.store.log.groups.add(group);
       try { await orbit.#open(await orbit.store.verified(head)); return orbit; } catch (error) { orbit.#stop.abort(); orbit.work.end(); throw error; }
     });
-    const orbit = await opening.catch(error => { Orbit.#homes.delete(host.local); throw error; });
+    const orbit = await opening.catch(error => {
+      if (Orbit.#homes.get(host.local) === opening) Orbit.#homes.delete(host.local);
+      throw error;
+    });
     if (orbit.#closing) { await orbit.#closing; return Orbit.open(host, modules, setup); }
     if (orbit.person !== (setup.person ?? "me")) throw new Refusal("forbidden", "another person owns this local image");
     orbit.#owners++;
@@ -886,7 +895,7 @@ export class Orbit {
     };
     return {
       ...this.#gate.look(by, signal, observe, of => !!part && (part.owns(of) || part.of.guards === true), part?.of.guards === true ? part : undefined),
-      me: by.person, workspace: this.#workspace, signal,
+      me: by.person, workspace: this.#workspace, deviceKind: this.#environment.device === "phone" ? "phone" : "computer", signal,
       role: () => by.person === this.person ? this.#environment.role : undefined,
       say: (words, values = {}) => words[this.#language()].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
       answer: (operation, input, show, failed) => watch(scope => this.#answers.watch(owner, operation, input, (answer, act, local, error) => {
@@ -999,6 +1008,9 @@ export class Orbit {
         if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");
       },
       inspectLog: (name, raw) => this.store.log.decode(name, raw),
+      preservesLog: (original, candidate) => this.store.preservesLog(original, candidate),
+      acceptedErases: () => this.store.acceptedErases(),
+      unbackedErases: () => this.store.unbackedErases(),
       work: this.work.jobs(prefix, signal, named => {
         const from = source(named, "job");
         return turn => this.#speaker(this.#voices.bind(signal, { ...from, via: from.own ? "module" : "automatic", signal: turn }, true));
@@ -1024,12 +1036,16 @@ export class Orbit {
         if (!this.#has(part.id, service)) throw new Refusal("off", service.missing, this.#services.has(service) ? { module: part.id, unnamed: service.id } : null);
         if (service === kernelErase) return slot(services, service, (): KernelErase => ({
           device: this.store.device,
+          share: (rights, stop) => this.store.shareErase(rights, stop),
           isErased: (col, id) => this.store.isErased(col, id),
           erasedTargets: () => this.store.erasedTargets(),
           pendingCopyScrubs: () => this.store.pendingCopyScrubs(),
           copiesScrubbed: act => this.store.copiesScrubbed(act),
           erase: (input, fromSpeaker, stop) => {
             const turn = fromSpeaker ? this.#voices.of(fromSpeaker) : undefined;
+            if (input.scope === "shared" && (turn?.via !== "window" || turn.by.agent || turn.by.person !== this.person ||
+              turn.pressed?.owner !== part.id || turn.pressed.operation !== "store.erase" || turn.signal.aborted || !turn.pressed.take()))
+              throw new Refusal("person-only", "a personal confirmation is required");
             const request = turn ? this.#gate.reachRequest(turn) : undefined;
             return this.store.erase({ ...input, ...(request && { req: request.req, sum: request.sum }) }, stop ?? signal);
           },

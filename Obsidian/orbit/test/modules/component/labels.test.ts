@@ -3,11 +3,14 @@ import { test } from "node:test";
 import { isValidElement } from "preact";
 import type { BlockFrame, FormPart, ListPart, VotePart } from "../../../src/contracts/component.ts";
 import type { FieldHandle, FieldsService } from "../../../src/contracts/editor.ts";
-import { drawForm } from "../../../src/modules/component/draw/form.ts";
+import { createFormSession, drawForm } from "../../../src/modules/component/draw/form.ts";
 import { drawList } from "../../../src/modules/component/draw/list.ts";
 import { drawVote } from "../../../src/modules/component/draw/vote.ts";
+import { signal } from "@preact/signals";
 import { mount } from "../../../src/ui/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
+
+const drawn = () => new Promise(resolve => setImmediate(resolve));
 
 const makeFrame = (language: "zh" | "en", draftState: "typing" | "uncertain" = "typing"): BlockFrame => ({
   here: {
@@ -118,14 +121,15 @@ test("long rich-text field links its problem to the textbox, marks invalid, focu
     says: "",
   };
   const frame = makeFrame("en");
-  const mounted = mount(env.host, root, () => drawForm(part, frame, "f:long", { fieldsService }));
+  const formSession = createFormSession();
+  const mounted = mount({ ...env.host, writing: signal(fieldsService) }, root, () => drawForm(part, frame, "f:long", { formSession }));
   env.flushFrames();
 
   const textbox = root.querySelector<HTMLElement>("[role='textbox']")!;
   const problemEl = root.querySelector<HTMLElement>(".orbit-field-frame-problem")!;
   assert.ok(textbox && problemEl);
   root.querySelector<HTMLButtonElement>("button.orbit-button")!.click();
-  await Promise.resolve();
+  await drawn();
   env.flushFrames();
 
   assert.ok((problemEl.textContent ?? "").includes("Fill in"), problemEl.textContent ?? "");
@@ -135,7 +139,7 @@ test("long rich-text field links its problem to the textbox, marks invalid, focu
 
   handles[0]!.value = "Done notes";
   onInput?.();
-  env.flushFrames();
+  await drawn();
   assert.equal(textbox.getAttribute("aria-invalid"), null);
   assert.ok(!(textbox.getAttribute("aria-describedby") ?? "").split(/\s+/).includes(problemEl.id));
   mounted.end();

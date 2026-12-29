@@ -10,8 +10,9 @@ import {
 } from "../../../../orbit-collab-core/e2e/lib.mjs";
 import { DAY_OPEN_NOTE } from "./day-of-work.ts";
 import { hasMarkers, renderedBodyLines } from "./journeys.ts";
+import { ensureTeamGuard } from "./team-guard.ts";
 import type {
-  AdapterName, BlameLine, Comment, CommentThreadRead, Look, PullGoal, RecordSummary, SyncSnapshot, UnprovenGap, VaultFileEntry, VisibleComment, WordingPlace
+  AdapterName, BlameLine, Comment, CommentThreadRead, ConflictChoiceEvidence, ConflictLook, Look, PullGoal, RecordSummary, SyncSnapshot, UnprovenGap, VaultFileEntry, VisibleComment, WordingPlace
 } from "./types.ts";
 
 interface Thread {
@@ -55,6 +56,8 @@ export interface AdapterContext {
   useSsh?: boolean;
   sshCommand?: string;
   localRemote?: { link: string; target: string };
+  shots?: boolean;
+  founding?: boolean;
 }
 
 export interface PeerAdapter {
@@ -82,6 +85,10 @@ export interface PeerAdapter {
   replyComment(text: string): Promise<void>;
   look(note: string): Promise<Look>;
   lookVault(readPaths: string[]): Promise<Look>;
+  reviewConflict(note: string): Promise<Look>;
+  chooseConflict(note: string, wording: string): Promise<void>;
+  closeConflict(): Promise<void>;
+  captureScreenshot(name: string): Promise<string | null>;
   revision(): Promise<string>;
   remoteTip(): Promise<string>;
   cutOff(): Promise<boolean>;
@@ -90,7 +97,6 @@ export interface PeerAdapter {
 }
 
 export const ORBIT_CARRIER_GAPS = Object.freeze({
-  pause: "orbit Git carrier exposes sync.now and sync.status but no pause/resume edit barrier (quality-30)",
   revision: "orbit Git carrier leaves local HEAD untouched and sync.status exposes no shared revision (quality-30)",
   noteAuthorship: "orbit Git carrier leaves local HEAD untouched; per-line note authorship is unproven (quality-30)",
   syncStatus: "orbit plugin does not expose sync.status in this build (quality-30)",
@@ -132,6 +138,19 @@ export async function scanSharedVault(vault: string): Promise<Array<VaultFileEnt
 
 async function waitUiSettle(host: Host): Promise<void> {
   await host.eval(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 150)))));
+}
+
+async function captureScreenshotFromHost(host: Host, name: string, log: (line: string) => void, enabled: boolean): Promise<string | null> {
+  const out = process.env.ORBIT_GATE_OUT;
+  if (!enabled || !out || !host.cdp) return null;
+  await host.eval(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  await new Promise<void>(resolve => setTimeout(resolve, 200));
+  const { data } = await host.cdp.send("Page.captureScreenshot", { format: "png" }) as { data: string };
+  const bytes = Buffer.from(data, "base64");
+  const file = name + ".png";
+  await writeFile(join(out, file), bytes, { flag: "wx" });
+  log("shot " + file + " (" + data.length + " b64)");
+  return file;
 }
 
 async function appendNoteInHost(host: Host, rel: string, line: string): Promise<void> {
@@ -568,6 +587,20 @@ class Dev23Adapter implements PeerAdapter {
     return "";
   }
 
+  async captureScreenshot(name: string): Promise<string | null> {
+    return captureScreenshotFromHost(this.activeHost(), name, this.ctx.log, this.ctx.shots === true);
+  }
+
+  async reviewConflict(note: string): Promise<Look> {
+    return this.look(note);
+  }
+
+  async chooseConflict(_note: string, _wording: string): Promise<void> {
+    throw new Error("conflict choice is only supported on the orbit adapter");
+  }
+
+  async closeConflict(): Promise<void> {}
+
   async pauseSync(): Promise<void> {
     await pauseSync(this.activeHost());
   }
@@ -994,6 +1027,8 @@ export class OrbitAdapter implements PeerAdapter {
   private savedSshCommand: string | null = null;
   private savedHomeGitconfig: string | null = null;
   private lastNote = "";
+  private lastConflict: { conflict: string; first: string; second: string } | null = null;
+  private choice: ConflictChoiceEvidence | null = null;
 
   constructor(ctx: AdapterContext) {
     this.ctx = ctx;
@@ -1017,12 +1052,14 @@ export class OrbitAdapter implements PeerAdapter {
 
   private async orbitRequest<T>(
     operation: string,
-    input: Record<string, unknown> = {}
+    input: Record<string, unknown> = {},
+    press = false
   ): Promise<{ ok: true; value: T } | { ok: false; error: string; code?: string }> {
-    return this.activeHost().eval(async (op: string, payload: Record<string, unknown>) => {
+    return this.activeHost().eval(async (op: string, payload: Record<string, unknown>, withPress: boolean) => {
       type OrbitKernel = {
         named: (name: string) => unknown;
-        me: { call: (opDef: unknown, input: unknown) => Promise<{ out?: unknown }> };
+        press?: () => unknown;
+        me: { call: (opDef: unknown, input: unknown, options?: { press?: unknown }) => Promise<{ out?: unknown }> };
       };
       type OrbitPlugin = { running?: { orbit?: OrbitKernel } };
       const plugin = (window as unknown as { app: { plugins: { plugins: Record<string, OrbitPlugin | undefined> } } }).app.plugins.plugins["orbit"];
@@ -1031,14 +1068,14 @@ export class OrbitAdapter implements PeerAdapter {
         return { ok: false as const, error: `orbit kernel unavailable for ${op}` };
       }
       try {
-        const res = await orbit.me.call(orbit.named(op), payload);
+        const res = await orbit.me.call(orbit.named(op), payload, withPress && orbit.press ? { press: orbit.press() } : undefined);
         return { ok: true as const, value: JSON.parse(JSON.stringify(res?.out ?? null)) as T };
       } catch (error) {
         const err = error as { code?: string; message?: string; says?: { en?: string } };
         const detail = err?.says?.en ? `${err.code ?? "refused"}: ${err.says.en}` : (err?.message ?? String(error));
         return { ok: false as const, error: detail, ...(err?.code ? { code: err.code } : {}) };
       }
-    }, operation, input);
+    }, operation, input, press);
   }
 
   private async waitKernelReady(host: Host): Promise<void> {
@@ -1098,11 +1135,7 @@ export class OrbitAdapter implements PeerAdapter {
     if (missing.length) throw new Error(`plugins that did not start: ${missing.join(", ")}`);
     await this.waitKernelReady(host);
     if (firstBoot) {
-      const guard = await this.orbitRequest<{ setup: { operation: string; input: Record<string, unknown> } | null }>("guard.status", {});
-      if (guard.ok && guard.value?.setup) {
-        const setupRes = await this.orbitRequest(guard.value.setup.operation, guard.value.setup.input);
-        if (!setupRes.ok) this.ctx.log(`${this.ctx.login}: guard setup refused: ${setupRes.error}`);
-      }
+      await ensureTeamGuard((operation, input, press) => this.orbitRequest(operation, input, press), { canFound: this.ctx.founding !== false });
       const cfg = await this.orbitRequest("config.update", { set: { "sync.git": true }, for: "device" });
       if (!cfg.ok) this.ctx.log(`${this.ctx.login}: config.update sync.git failed: ${cfg.error}`);
       await pollUntil(async () => {
@@ -1158,11 +1191,27 @@ export class OrbitAdapter implements PeerAdapter {
   }
 
   async pauseSync(): Promise<void> {
-    this.recordGap({ capability: "pause", step: "pause", reason: ORBIT_CARRIER_GAPS.pause });
+    const paused = await this.orbitRequest("sync.pause", {});
+    if (!paused.ok) throw new Error(`${this.ctx.login}: sync.pause failed: ${paused.error}`);
+    const settled = await pollUntil(async () => {
+      const status = await this.orbitRequest<{ paused?: unknown }>("sync.status", {});
+      return status.ok && status.value?.paused ? true : null;
+    }, { tries: 15, waitMs: 200 });
+    if (!settled) throw new Error(`${this.ctx.login}: sync.status did not report paused after sync.pause`);
   }
 
   async resumeSync(): Promise<void> {
-    this.recordGap({ capability: "pause", step: "resume", reason: ORBIT_CARRIER_GAPS.pause });
+    const resumed = await this.orbitRequest("sync.resume", {});
+    if (!resumed.ok) throw new Error(`${this.ctx.login}: sync.resume failed: ${resumed.error}`);
+    const settled = await pollUntil(async () => {
+      const status = await this.orbitRequest<{ paused?: unknown }>("sync.status", {});
+      return status.ok && !status.value?.paused ? true : null;
+    }, { tries: 15, waitMs: 200 });
+    if (!settled) throw new Error(`${this.ctx.login}: sync.status still reported paused after sync.resume`);
+  }
+
+  async captureScreenshot(name: string): Promise<string | null> {
+    return captureScreenshotFromHost(this.activeHost(), name, this.ctx.log, this.ctx.shots === true);
   }
 
   async syncOnce(): Promise<SyncSnapshot> {
@@ -1206,6 +1255,7 @@ export class OrbitAdapter implements PeerAdapter {
         stuckHeld += 1;
         if (stuckHeld >= 4) return true;
       }
+      if (snap.conflicts > 0 && !snap.onlyLocal && !snap.dirty && snap.unpushed === 0) return true;
       if (snap.onlyLocal || !snap.saysSynced) return null;
       if (options.goal.vaultWide) {
         const remote = await this.remoteTip().catch(() => "");
@@ -1455,6 +1505,7 @@ export class OrbitAdapter implements PeerAdapter {
       phase?: string;
       waiting?: number;
       held?: number;
+      conflicts?: number;
       asks?: number;
       cause?: string | null;
       file?: { at?: string; says?: { en?: string; zh?: string } | null } | null;
@@ -1483,6 +1534,7 @@ export class OrbitAdapter implements PeerAdapter {
     const phase = typeof status.phase === "string" ? status.phase : "unknown";
     const waiting = Number.isInteger(status.waiting) ? (status.waiting as number) : 0;
     const heldCount = Number.isInteger(status.held) ? (status.held as number) : 0;
+    const conflictsCount = Number.isInteger(status.conflicts) ? (status.conflicts as number) : 0;
     const asks = Number.isInteger(status.asks) ? (status.asks as number) : 0;
     const cause = typeof status.cause === "string" && status.cause ? status.cause : "";
     const fileAt = status.file?.at ?? "";
@@ -1512,7 +1564,7 @@ export class OrbitAdapter implements PeerAdapter {
       statusText: bar.text,
       statusLabel: bar.label,
       unpushed: waiting,
-      conflicts: heldCount,
+      conflicts: heldCount + conflictsCount,
       onlyLocal,
       dirty,
       dirtyFiles,
@@ -1708,26 +1760,154 @@ export class OrbitAdapter implements PeerAdapter {
       commentThreads: read.commentThreads,
     };
   }
-  private async readHeldNote(note: string): Promise<string | null> {
-    const opened = await this.orbitRequest("sync.open");
-    if (!opened.ok) {
-      this.recordGap({ capability: "conflict-ui", step: "look", reason: opened.error });
-      return null;
+  private async readConflictEvidence(
+    note: string
+  ): Promise<{ ok: true; total: number; conflict?: ConflictLook } | { ok: false; error: string }> {
+    const listed = await this.orbitRequest<{ entries?: Array<{ conflict?: string }>; total?: number }>(
+      "sync.list-conflicts",
+      note ? { path: note } : {}
+    );
+    if (!listed.ok) return { ok: false, error: listed.error };
+    const entries = Array.isArray(listed.value?.entries) ? listed.value.entries : [];
+    const total = Number.isInteger(listed.value?.total) ? (listed.value!.total as number) : entries.length;
+    const conflict = entries[0]?.conflict ?? "";
+    if (!conflict) return { ok: true, total };
+    const read = await this.orbitRequest<{
+      issue?: { first?: { words?: string | null }; second?: { words?: string | null } };
+      current?: string | null;
+      allowed?: string[];
+    }>("sync.read-conflict", { conflict });
+    if (!read.ok) return { ok: false, error: read.error };
+    const first = read.value?.issue?.first?.words ?? "";
+    const second = read.value?.issue?.second?.words ?? "";
+    this.lastConflict = { conflict, first, second };
+    return {
+      ok: true,
+      total,
+      conflict: {
+        total,
+        conflict,
+        first,
+        second,
+        current: read.value?.current ?? "",
+        allowed: Array.isArray(read.value?.allowed) ? read.value.allowed : [],
+      },
+    };
+  }
+
+  private async waitConflictDialog(first: string, second: string): Promise<{ both: boolean; halves: string[] }> {
+    const read = async () => this.activeHost().eval((wantedFirst: string, wantedSecond: string) => {
+      const squashText = (value: string) => value.replace(/\s+/g, "");
+      const dialogs = [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].filter(el => el.getClientRects().length > 0);
+      const dialog = dialogs.at(-1);
+      if (!dialog) return null;
+      const halves = [...dialog.querySelectorAll<HTMLElement>(".orbit-pair-half")]
+        .filter(el => el.getClientRects().length > 0)
+        .map(el => (el.innerText || "").trim());
+      const has = (wanted: string) => !!wanted && halves.some(half => squashText(half).includes(squashText(wanted)));
+      return { halves, both: halves.length >= 2 && has(wantedFirst) && has(wantedSecond) };
+    }, first, second);
+    const settled = await pollUntil(async () => {
+      const seen = await read();
+      return seen?.both ? seen : null;
+    }, { tries: 30, waitMs: 150 });
+    if (settled) return { both: true, halves: settled.halves.map(half => half.replace(/\s+/g, " ").trim()) };
+    const last = await read();
+    return { both: false, halves: (last?.halves ?? []).map(half => half.replace(/\s+/g, " ").trim()) };
+  }
+
+  async reviewConflict(note: string): Promise<Look> {
+    this.lastNote = note;
+    const base = await this.look(note);
+    const evidence = base.conflict;
+    if (!evidence) return base;
+    if (evidence.error) {
+      this.recordGap({ capability: "conflict-ui", step: "reviewConflict", reason: evidence.error });
+      return base;
     }
-    const visible = await pollUntil(() => this.activeHost().eval((path: string) => {
-      for (const page of document.querySelectorAll<HTMLElement>(".orbit-page")) {
-        if (page.getClientRects().length && page.innerText.includes(path)) return page.innerText;
+    if (evidence.total === 0 || !evidence.conflict) return base;
+    const shown = await this.orbitRequest("sync.show-conflicts", { conflict: evidence.conflict });
+    if (!shown.ok) {
+      this.recordGap({ capability: "conflict-ui", step: "reviewConflict", reason: shown.error });
+      return { ...base, conflict: { ...evidence, error: shown.error } };
+    }
+    const dialog = await this.waitConflictDialog(evidence.first ?? "", evidence.second ?? "");
+    return {
+      ...base,
+      conflict: { ...evidence, dialog: { shown: dialog.both, halves: dialog.halves } },
+      conflictCards: dialog.both ? dialog.halves : base.conflictCards,
+    };
+  }
+
+  async chooseConflict(note: string, wording: string): Promise<void> {
+    this.lastNote = note;
+    const squash = (value: string) => value.replace(/\s+/g, "");
+    const target = squash(wording);
+    const clicked = await this.activeHost().eval((wanted: string) => {
+      const squashText = (value: string) => value.replace(/\s+/g, "");
+      const open = [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].filter(el => el.getClientRects().length > 0);
+      const dialog = open.at(-1);
+      if (!dialog) return { ok: false as const, error: "no open .orbit-dialog" };
+      const halves = [...dialog.querySelectorAll<HTMLElement>(".orbit-pair-half")].filter(el => el.getClientRects().length > 0);
+      const half = halves.find(el => squashText(el.innerText || "").includes(wanted));
+      if (!half) return { ok: false as const, error: "no visible .orbit-pair-half shows the wanted wording" };
+      const usable = (el: HTMLElement) => {
+        if (!el.getClientRects().length) return false;
+        if (el instanceof HTMLButtonElement && el.disabled) return false;
+        const style = getComputedStyle(el);
+        return style.display !== "none" && style.visibility !== "hidden";
+      };
+      const buttons = [...half.querySelectorAll<HTMLElement>("button, [role=button]")].filter(usable);
+      const button = buttons.at(-1);
+      if (!button) return { ok: false as const, error: "no choice button inside the matching .orbit-pair-half" };
+      const label = (button.innerText || button.getAttribute("aria-label") || "").trim();
+      button.click();
+      return { ok: true as const, label };
+    }, target);
+    if (!clicked.ok) throw new Error(`${this.ctx.login}: conflict choice failed: ${clicked.error}`);
+    const closed = await pollUntil(() => this.activeHost().eval(() => (document.querySelector(".orbit-dialog") ? null : true)), { tries: 30, waitMs: 150 });
+    const cleared = await pollUntil(async () => {
+      const listed = await this.orbitRequest<{ entries?: unknown[]; total?: number }>("sync.list-conflicts", {});
+      if (!listed.ok) return null;
+      const total = Number.isInteger(listed.value?.total)
+        ? (listed.value!.total as number)
+        : (Array.isArray(listed.value?.entries) ? listed.value!.entries!.length : -1);
+      return total === 0 ? true : null;
+    }, { tries: 20, waitMs: 250 });
+    const chosen = this.lastConflict
+      ? (target && target === squash(this.lastConflict.first) ? "first" : target && target === squash(this.lastConflict.second) ? "second" : "")
+      : "";
+    this.choice = { chosen, wording, dialogClosed: Boolean(closed), afterTotal: cleared ? 0 : -1 };
+    if (!closed) throw new Error(`${this.ctx.login}: conflict dialog did not close after choosing ${wording}`);
+    if (!cleared) throw new Error(`${this.ctx.login}: sync.list-conflicts total did not reach 0 after choosing ${wording}`);
+  }
+
+  async closeConflict(): Promise<void> {
+    await this.activeHost().eval(() => {
+      const open = [...document.querySelectorAll<HTMLElement>(".orbit-dialog")].filter(el => el.getClientRects().length > 0);
+      for (const dialog of open) {
+        const controls = [...dialog.querySelectorAll<HTMLElement>(".orbit-dialog-controls button, .orbit-dialog-controls [role=button], .orbit-dialog-controls .orbit-unfolding-action")];
+        const close = controls.find(el => /close|关闭/i.test(`${el.getAttribute("aria-label") ?? ""} ${el.innerText ?? ""}`)) ?? controls.at(-1);
+        close?.click();
       }
-      return null;
-    }, note), { tries: 20, waitMs: 120 });
-    if (!visible) this.recordGap({ capability: "conflict-ui", step: "look", reason: `sync page did not show ${note}` });
-    return visible;
+      for (const target of [document, window]) {
+        target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+      }
+    });
+    await pollUntil(() => this.activeHost().eval(() => (document.querySelector(".orbit-dialog") ? null : true)), { tries: 15, waitMs: 100 });
   }
 
   async look(note: string): Promise<Look> {
     this.lastNote = note;
     const sync = await this.syncSnapshot(note);
     const text = (await readNote(this.activeHost(), note)) ?? "";
+    let disk: { sha256: string; bytes: number } | null = null;
+    try {
+      const raw = await readFile(join(this.ctx.vault, note));
+      disk = { sha256: createHash("sha256").update(raw).digest("hex"), bytes: raw.length };
+    } catch {
+      disk = null;
+    }
     const expectedLines = renderedBodyLines(text);
     const noteShown = (await pollUntil(async () => {
       const visible = await readVisibleNoteFromHost(this.activeHost(), note);
@@ -1746,8 +1926,25 @@ export class OrbitAdapter implements PeerAdapter {
     const places: WordingPlace[] = noteShown
       ? [{ place: `note:${note}`, words: noteShown, author: "", uiShown: true }]
       : [];
-    const clash = sync.state.includes("held:clash") ? await this.readHeldNote(note) : null;
-    if (clash) places.push({ place: `conflict:${note} (Sync page)`, words: clash, author: "", uiShown: true, press: "sync.open" });
+    const conflictRead = await this.readConflictEvidence(note);
+    let conflict: ConflictLook;
+    if (!conflictRead.ok) {
+      conflict = { total: 0, error: conflictRead.error };
+    } else {
+      conflict = conflictRead.conflict ?? { total: conflictRead.total };
+    }
+    if (this.choice) conflict = { ...conflict, choice: { ...this.choice } };
+    const conflictWords = conflictRead.ok && conflictRead.conflict
+      ? [conflictRead.conflict.first, conflictRead.conflict.second].filter((words): words is string => Boolean(words))
+      : [];
+    for (const words of conflictWords) {
+      places.push({
+        place: `conflict:${conflictRead.ok && conflictRead.conflict?.conflict ? conflictRead.conflict.conflict : "sync.conflicts"}`,
+        words,
+        author: "",
+        uiShown: Boolean(conflict.dialog?.shown),
+      });
+    }
     const comments = read.available ? read.comments : [];
     const shownComments = read.available ? read.shownComments : [];
     const commentThreads = read.available ? read.commentThreads : undefined;
@@ -1758,10 +1955,12 @@ export class OrbitAdapter implements PeerAdapter {
       shownComments,
       ...(commentThreads ? { commentThreads } : {}),
       note: text,
+      ...(disk ? { noteSha256: disk.sha256, noteBytes: disk.bytes } : {}),
       noteShown,
       blame: [],
       places,
-      conflictCards: clash ? [clash] : [],
+      conflictCards: conflictWords,
+      conflict,
       sync,
     };
   }

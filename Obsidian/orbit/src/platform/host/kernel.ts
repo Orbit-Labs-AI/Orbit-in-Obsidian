@@ -13,6 +13,7 @@ export interface Host {
   readonly person?: { readonly id: string; readonly name: string };
   readonly clock: Clock;
   readonly carrier: NonNullable<KernelHost["carrier"]>;
+  readonly leaving?: Files["leaving"];
   readonly privacy?: NonNullable<KernelHost["privacy"]>;
   readonly form: "computer" | "phone";
   readonly lacks: Name | null;
@@ -123,6 +124,7 @@ export function kernel(host: Host): KernelHost {
         async logs(skipped) { return (await disk.list("log", undefined, "private/log", skipped && { retry: path => skipped(path ?? "") })).map(file => file.path); },
       }),
       get keeps() { return disk.keeps; },
+      ...(host.leaving && { leaving: host.leaving }),
     },
   };
 }

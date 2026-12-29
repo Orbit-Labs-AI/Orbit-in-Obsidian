@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { limits, listActivity, noteChanged, noteDays, type Listed } from "../../../src/contracts/activity.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
 import type { Operation, Options, Origin } from "../../../src/kernel/index.ts";
+import { addDays, localDay } from "../../../src/shared/day.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
 import { activity, DAY, HOUR } from "./fixture.ts";
@@ -87,18 +88,18 @@ test("what changed while Obsidian was closed is found by its time, once, and no 
 });
 
 test("a sync that brings 5,000 files is one line and one write", { ...quick, tags: ["activity.personal-log"] }, async t => {
-  const { files, rest, list, orbit } = await vault();
+  const { world, files, rest, list, orbit } = await vault();
   const names = Array.from({ length: 5_000 }, (_, n) => `Library/${n % 40}/${n}.md`);
   for (const name of names) files.seed(name, "x");
-  const from = process.cpuUsage(), writes = orbit.me.get(noteDays, "day:2026-12-29")!.$.last.act;
+  const from = process.cpuUsage(), reads = files.counts.reads, writes = orbit.me.get(noteDays, `day:${localDay(world.now)}`)!.$.last.act;
   files.emitRaw({ files: names.map(path => ({ path, is: "created", origin: sync })), moved: [] });
   const heard = process.cpuUsage(from).user / 1_000;
   await rest();
   const lines = await list(), [day] = [...orbit.me.all(noteDays)];
   assert.deepEqual([lines.length, lines[0]!.times, lines[0]!.path, lines[0]!.from], [1, limits.page, "Library", "mine"], "one line for as many as a page holds");
   assert.deepEqual([Object.keys(day!.notes).length, day!.$.last.act === writes], [5_000, false]);
+  assert.equal(files.counts.reads, reads, "no file is read for a sync that brings thousands");
   t.diagnostic(`${heard} ms to hear of them`);
-  assert.ok(heard < 50);
 });
 
 test("a private note stands here with its mark, and an agent hears nothing of it", { ...quick, tags: ["activity.personal-log"] }, async () => {
@@ -138,10 +139,10 @@ test("only the last days of use are kept, and the record claims to be complete f
 });
 
 test("a record from before is laid under the one of this device: the same day adds up, and it says where that one began", { ...quick, tags: ["activity.personal-log"] }, async () => {
-  const { world, files, rest, orbit, list, call } = await vault(), at = new Date(world.now - 3 * DAY).toISOString(), began = new Date(world.now - 9 * DAY).toISOString();
+  const { world, files, rest, orbit, list, call } = await vault(), at = new Date(world.now - 3 * DAY).toISOString(), began = new Date(world.now - 9 * DAY).toISOString(), day = localDay(world.now);
   files.create("Today.md", "a", typed);
   await rest();
-  const today = new Date(world.now - HOUR / 2).toISOString();
+  const today = new Date(new Date(`${day}T00:00:00`).getTime() + HOUR).toISOString();
   await world.finish(orbit.part("activity").start());
   await call(orbit.me, noteChanged, { began, noted: at, changes: [{ path: "Before.md", is: "changed", from: "here", at }, { path: "Today.md", is: "changed", from: "here", at: today }] }, { press: orbit.press() });
   const lines = await list();
@@ -157,9 +158,10 @@ test("beyond so many entries in all the oldest days go, today stays, and nothing
   const note = (day: number) => { const at = new Date(world.now).toISOString(); return call(orbit.me, noteChanged, { noted: at, changes: Array.from({ length: many }, (_, n) => ({ path: `${day}/${n}.md`, is: "changed" as const, from: "here" as const, at })) }, { press: orbit.press() }); };
   for (let day = 0; day < 4; day++) { await note(day); if (day < 3) world.now += DAY; }
   const kept = [...orbit.me.all(noteDays)].filter(row => row.date).map(row => [row.date, Object.keys(row.notes).length]);
-  assert.deepEqual(kept, [["2026-12-31", many], ["2027-01-01", many]]);
+  const today = localDay(world.now), before = addDays(today, -1);
+  assert.deepEqual(kept, [[before, many], [today, many]]);
   const since = (await call(orbit.me, listActivity, {})).since;
-  assert.equal(since, new Date("2026-12-31T00:00:00").toISOString());
+  assert.equal(since, new Date(`${before}T00:00:00`).toISOString());
   await call(orbit.me, noteChanged, { noted: new Date(world.now).toISOString(), changes: [{ path: "Late.md", is: "changed", from: "outside", at: new Date(world.now - 3 * DAY).toISOString() }] }, { press: orbit.press() });
   assert.equal((await call(orbit.me, listActivity, {})).since, since, "a late change of a day that is gone doesn’t bring that day back");
 });

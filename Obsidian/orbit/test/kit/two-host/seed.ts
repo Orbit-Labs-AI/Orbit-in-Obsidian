@@ -166,7 +166,7 @@ export async function makeOrbitSeed(
   const MAINTAINER = "maint";
   const syncJson = {
     schema: 1,
-    maintainers: [MAINTAINER],
+    maintainers: [],
     plugins: {
       "orbit-identity": { policy: "shared" },
       "orbit-board": { policy: "shared" },

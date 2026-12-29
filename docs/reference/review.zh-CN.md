@@ -305,6 +305,7 @@ Agent 完成工作后调用一次：用一句话总结，列出要看的笔记�
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 
@@ -328,6 +329,7 @@ Agent 完成工作后调用一次：用一句话总结，列出要看的笔记�
 | --- | --- | --- | --- |
 | `key` | `string (<= 200)` | 是 | — |
 | `private` | `boolean` | 否 | — |
+| `hold` | `boolean` | 否 | — |
 | `sum` | `string (<= 20)` | 否 | — |
 | `record` | `object` | 是 | — |
 

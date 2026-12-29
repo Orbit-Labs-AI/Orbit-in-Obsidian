@@ -87,14 +87,14 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
           }
           const { record, deletedAt } = item;
           let key = item.key;
-          const write = async (old: OldRecord<AnyCollection>) => {
-            const { out } = await caller.call(operation, { key, ...(mine && { private: true }), record: { ...old, edition: old.edition ?? store } }, { dry: dryRun });
+          const write = async (old: OldRecord<AnyCollection>, hold = false) => {
+            const { out } = await caller.call(operation, { key, ...(mine && { private: true }), ...(hold && { hold: true }), record: { ...old, edition: old.edition ?? store } }, { dry: dryRun });
             if (typeof out === "string") return out;
             key = out.key;
             return out.outcome;
           };
           try {
-            let outcome = await write(record);
+            let outcome = await write(record, Boolean(item.hold));
             let changed = outcome === "taken" || outcome === "taken-review";
             if (outcome === "private-collision") {
               local.seen++;
@@ -163,7 +163,8 @@ export function recordMigrator(host: RecordHost, caller: Caller & Pick<Eye, "all
           await pause(true);
         };
         const retained = (key: string, place: string) => absent.get(key) === place && absent.delete(key);
-        for await (const item of read({ ...input, retained })) {
+        const imported = (key: string) => absent.has(key);
+        for await (const item of read({ ...input, retained, imported })) {
           if ("remark" in item) { await pause(); await take(item); continue; }
           absent.delete(item.key);
           if (batch.has(item.key)) await flush();

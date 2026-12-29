@@ -1,4 +1,5 @@
 import { canonical, digest, LAST_N, namedAuthor, parents, splitId, written, type Act, type ActId } from "./act.ts";
+import { ATTEST_OPS, confirmed, evidenceFor, mayErase, reviewShared, sharedMarker, unbackedByKey, type EraseRights } from "./erase-auth.ts";
 import { redact, targetKey, validRedaction, type ErasePlan, type EraseResult, type EraseStatusInfo, type RedactResult, type Rule, type Target } from "./erase.ts";
 import type { Rec, Stamp } from "../declare.ts";
 import type { Plan } from "../gate.ts";
@@ -7,6 +8,7 @@ import { collectRowPrivateFiles, FileUses } from "./file-uses.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
 import { Lives, type LiveIndex, type Query } from "./live.ts";
 import { Log } from "./log.ts";
+import { withoutCollections } from "./scrub-legacy.ts";
 import { Directory, page, type Index, type Pointer } from "./directory.ts";
 import { personal, refers, separate } from "./private.ts";
 import { hasPrivateFile, PRIVATE_FILE, Refusal, type Fields, type Type } from "./schema.ts";
@@ -19,7 +21,10 @@ type Write = Omit<Act, "v" | "act" | "device" | "n" | "at" | "after" | "solo">;
 interface Image { readonly print: string; readonly file: string; readonly since: string[]; readonly delta?: string }
 type File = [name: string, holds: string | null, length: number, joined?: number | null, pointers?: Pointer[] | Index];
 export interface Head {
-  erased?: [string, ActId][];
+  erased?: [string, ActId | ActId[]][];
+  erasedShared?: [string, ActId[]][];
+  eraseDigests?: [ActId, string][];
+  withheld?: [ActId, string[]][];
   copyWork?: { readonly device: string; readonly pending: ActId[] };
   pendingEraseFiles?: string[];
   v: 1; owner?: string; author?: string; device: string; began: boolean; origins: string; seen: string; n: number; mine?: ActId; missing: ActId[];
@@ -170,8 +175,83 @@ export class Store {
   readonly #erasedAt = new Map<ActId, string>();
   readonly #copyWork = new Map<ActId, Target[]>();
   readonly #deferred = new Map<ActId, [Act, boolean]>();
-  isErased(collection: string, id: string): boolean { return this.#order.erased.has(collection + "/" + id); }
-  erasedTargets(): ReadonlySet<string> { return new Set(this.#order.erased.keys()); }
+  readonly #sharedFiles = new Set<string>();
+  readonly #recheck = new Set<string>();
+  readonly #neededForErase = new Set<string>();
+  readonly #seenEvidence = new Set<ActId>();
+  readonly #sharedMasks = new Map<ActId, [Act, boolean]>();
+  readonly #approved = new WeakSet<Act>();
+
+  acceptedErases(): ReadonlyMap<ActId, string> {
+    const out = new Map<ActId, string>();
+    for (const [id, sum] of this.#order.erasedDigests) if (!this.privateAct(id)) out.set(id, sum);
+    return out;
+  }
+
+  async unbackedErases(): Promise<ReadonlyMap<ActId, string>> {
+    return this.log.rights ? unbackedByKey(this.log, this.acceptedErases(), this.log.rights) : new Map();
+  }
+
+  shareErase(rights: EraseRights, signal: AbortSignal): () => void {
+    this.log.rights = rights;
+    signal.addEventListener("abort", () => { if (this.log.rights === rights) this.log.rights = undefined; }, { once: true });
+    const retry = () => { if (!signal.aborted) this.#retryShared(); };
+    retry();
+    return retry;
+  }
+
+  preservesLog(original: Act, candidate: Act): boolean {
+    if ((candidate.erase || candidate.redacted) && !this.log.signed.has(candidate)) return false;
+    if (JSON.stringify(original) === JSON.stringify(candidate)) return true;
+    if (!candidate.redacted) return false;
+    const targets = new Set<string>(), eraseActs = new Set<ActId>();
+    for (const c of candidate.do) if (c.redacted) {
+      const key = targetKey(c);
+      if (!this.#order.erasedBy(key, c.redacted.by, false)) return false;
+      targets.add(key);
+      eraseActs.add(c.redacted.by);
+    }
+    return this.validRedaction(original, candidate, { targets, eraseActs });
+  }
+
+  #retryShared(): void {
+    const [first] = this.#sharedFiles;
+    if (!first) return;
+    for (const name of this.#sharedFiles) this.#recheck.add(name);
+    void this.look(first);
+  }
+
+  async #reviewShared(markers: readonly [Act, boolean, string][]): Promise<void> {
+    const rights = this.log.rights;
+    if (!markers.length) return;
+    const valid = rights && await reviewShared(this.log, markers.map(([act]) => act), rights);
+    if (this.#stop.aborted) return;
+    for (const [act, past, file] of markers) {
+      if (this.knows(act.act)) continue;
+      const sum = rights === this.log.rights ? valid?.get(act) : undefined;
+      if (!sum) {
+        this.#sharedFiles.add(file);
+        for (const change of act.do) this.#neededForErase.add(targetKey(change));
+        continue;
+      }
+      if (act.do.some(c => c.seen.some(id => this.privateAct(id)))) continue;
+      this.#order.erasedDigests.set(act.act, sum);
+      this.#approved.add(act);
+      this.#receive(act, past, false);
+    }
+  }
+
+  isErased(collection: string, id: string, scope?: "private" | "shared"): boolean {
+    const key = collection + "/" + id;
+    if (scope !== undefined) return this.#order.erasedScope(scope === "private").has(key);
+    const table = this.#tables.get(collection);
+    if (table) {
+      const row = table.rows.get(id);
+      return row ? this.#order.erasedScope(this.privateAct(row.last.act)).has(key) : this.#order.isErased(key);
+    }
+    return this.privateRecord(id) ? this.#order.erasedPrivate.has(key) : this.#order.isErased(key);
+  }
+  erasedTargets(): ReadonlySet<string> { return new Set([...this.#order.erasedPrivate.keys(), ...this.#order.erasedShared.keys()]); }
   pendingCopyScrubs(): ReadonlyMap<ActId, readonly Target[]> { return new Map(this.#copyWork); }
   async copiesScrubbed(act: ActId): Promise<void> {
     if (this.#copyWork.delete(act)) await this.saveNow();
@@ -197,10 +277,35 @@ export class Store {
     return !this.#host.keys || this.log.owns(act) || this.#provenErase.has(act.act);
   }
   #readAct = (act: Act, mine: boolean): Act | undefined => {
-    if (act.erase && (!mine || act.by.agent || act.by.person !== this.person && act.by.person !== this.log.linked || act.via !== "window"
+    if (act.op === "store.erase" && !act.erase && act.do.some(c => c.in !== "ops.reaches")) return;
+    if (!mine && act.do.some(change => this.#neverShared.has(change.in))) {
+      this.#scrubPending ||= !this.log.owns(act);
+      act = withoutCollections(this.#neverShared)(act);
+    }
+    if (mine && act.erase && (act.by.agent || act.by.person !== this.person && act.by.person !== this.log.linked || act.via !== "window"
       || !this.#eraseTrusted(act) || !this.#privateTargets(act))) return;
-    if (act.redacted && (!mine || act.do.some(c => c.redacted && this.#order.erased.get(targetKey(c)) !== c.redacted.by))) return;
-    return mine ? redact(act, this.#order.erased, this.#order.name) : act;
+    if (!mine && act.erase && !this.#approved.has(act) && (!this.#order.erasedDigests.has(act.act) && !this.log.signed.has(act) ||
+      !act.do.every(c => this.#order.erasedBy(targetKey(c), act.act, false)))) return;
+    if (act.redacted) {
+      if (mine) {
+        if (act.do.some(c => c.redacted && !this.#order.erasedBy(targetKey(c), c.redacted.by, true))) return;
+      } else {
+        const signed = this.log.signed.has(act);
+        const kept = act.do.filter(c => !c.redacted || signed && this.#order.erasedBy(targetKey(c), c.redacted.by, false));
+        if (kept.length < act.do.length) {
+          if (!kept.length) return;
+          const by = [...new Set(kept.flatMap(c => c.redacted ? [c.redacted.by] : []))].sort();
+          const { redacted, ...rest } = act;
+          const partial: Act = by.length
+            ? { ...rest, do: kept, redacted: { ...redacted, by } }
+            : redacted.job
+              ? { ...rest, do: kept, redacted: { ...redacted, by: [] } }
+              : { ...rest, do: kept };
+          return redact(partial, this.#order.erasedShared, this.#order.name);
+        }
+      }
+    }
+    return redact(act, this.#order.erasedScope(mine), this.#order.name);
   };
   async #ensureLoaded(collectionId: string): Promise<{ readonly table: Table | undefined; readonly loaded: AnyCollection | undefined }> {
     const current = this.#tables.get(collectionId);
@@ -212,12 +317,18 @@ export class Store {
   }
   async erase(input: ErasePlan, signal?: AbortSignal): Promise<EraseResult> {
     const { by, targets, revisions } = input;
-    if (by.agent || by.person !== this.person) throw new Refusal("not-allowed", "only the owner can erase private records");
+    const mine = input.scope === "private";
+    if (by.agent || by.person !== this.person) throw new Refusal("not-allowed", "only a person with erase rights may erase records");
     if (!targets.length || targets.length > 500) throw new Refusal(targets.length ? "too-many" : "empty", "choose up to 500 records");
-    if (input.scope !== "private" || targets.some(t => !this.privateRecord(t.id))) throw new Refusal("mixed-scope", "only private records can be erased together");
+    if (targets.some(t => {
+      const row = this.#tables.get(t.in)?.rows.get(t.id);
+      return (row ? this.privateAct(row.last.act) : this.privateRecord(t.id)) !== mine;
+    })) throw new Refusal("mixed-scope", "private and shared records must be erased separately");
+    if (!mine && (!this.#host.keys || targets.some(target => !this.log.rights?.allows(target.in)))) throw new Refusal("not-allowed", "this record cannot be erased");
+    const evidence = mine ? undefined : await evidenceFor(this.log, targets);
     const loaded: AnyCollection[] = [];
     const candidateAttachments = new Set<string>();
-    for (const hash of input.attachments ?? []) if (PRIVATE_FILE.test(hash)) candidateAttachments.add(hash);
+    if (mine) for (const hash of input.attachments ?? []) if (PRIVATE_FILE.test(hash)) candidateAttachments.add(hash);
     let changes: Act["do"];
     try {
       for (const target of targets) {
@@ -227,16 +338,20 @@ export class Store {
       const unique = new Set<string>();
       changes = targets.map(target => {
         const table = this.#tables.get(target.in), { id } = target, key = targetKey(target);
-        if (this.isErased(target.in, id)) throw new Refusal("erased", "already erased");
+        if (this.isErased(target.in, id, input.scope)) throw new Refusal("erased", "already erased");
         if (unique.has(key) || !table || table.of.place === "device" || table.fate(id) === "travelling" ||
-          (table.get(id) ?? table.deleted(id))?.$.private !== true || table.revision(id) !== revisions.get(key)) {
+          (table.get(id) ?? table.deleted(id))?.$.private !== mine || table.revision(id) !== revisions.get(key)) {
           throw new Refusal("stale", "review the current record before erasing");
         }
         unique.add(key);
         const fileFields = this.#privateFileCols.get(target.in)?.fields;
         const row = table.rows.get(id);
-        if (fileFields && row) collectRowPrivateFiles(table, row, fileFields, candidateAttachments);
-        return table.change(id, { [GONE]: true });
+        const change = table.change(id, { [GONE]: true });
+        if (evidence && (!mayErase(this.log.rights, by, target.in, row?.made) ||
+          !confirmed(change, evidence.get(key)!, by.person, this.log.rights?.maintains(by.person) === true)))
+          throw new Refusal("not-allowed", "only the author or a verified maintainer may erase this record");
+        if (mine && fileFields && row) collectRowPrivateFiles(table, row, fileFields, candidateAttachments);
+        return change;
       });
     } finally {
       for (const of of loaded) await this.unload(of, () => this.#isHeld(of.id));
@@ -244,7 +359,11 @@ export class Store {
     const act = await this.#commit({
       op: "store.erase", via: "window", by, erase: changes.map(({ in: of, id }) => ({ in: of, id })), do: changes,
       ...(input.req && input.sum && { req: input.req, sum: input.sum }),
-    }, signal, undefined, true, saved => input.onCommitted?.(saved.act));
+    }, signal, undefined, mine, saved => {
+      if (!mine) this.#approved.add(saved);
+      input.onCommitted?.(saved.act);
+    });
+    if (!mine) this.#order.erasedDigests.set(act.act, await this.log.fullHash(canonical(act)));
     this.#redacting = true;
     try { await this.#scrubErased(); }
     finally { this.#redacting = false; }
@@ -252,11 +371,40 @@ export class Store {
     const removedAttachments = candidateAttachments.size ? await this.#eraseUnreferencedAttachments(candidateAttachments) : 0;
     return { act: act.act, rewrittenFiles: rewrite.rewrittenFiles, pendingRemovals: rewrite.pendingRemovals, removedAttachments };
   }
-  async redactOwn(signal?: AbortSignal): Promise<RedactResult> {
-    if (!this.#order.erased.size) return { rewrittenFiles: 0, removedFiles: 0, pendingRemovals: 0 };
+  readonly #neverShared = new Set<string>();
+  async scrubShared(signal?: AbortSignal): Promise<number> {
+    if (!this.#neverShared.size || this.#stop.aborted) return 0;
     return this.#work.do([IMAGES], "now", async () => {
       await this.log.settle();
-      const result = await this.log.redactOwn(act => redact(act, this.#order.erased, this.#order.name), signal);
+      const scrubbed = await this.log.scrubShared(this.#neverShared, signal);
+      if (scrubbed && this.ready) await this.#save();
+      return scrubbed;
+    }, signal);
+  }
+  #scrubPending = false;
+  async #scrubAtOpening(): Promise<void> {
+    this.#scrubPending = false;
+    try { await this.scrubShared(); }
+    catch (error) {
+      if (!(error instanceof Error)) throw error;
+      this.#scrubPending = true;
+      this.#host.privacy?.tell?.({
+        en: "Orbit could not yet remove open tabs that an earlier build saved in shared history. It tries again before Git sends and when Orbit next opens.",
+        zh: "Orbit 暂时无法从共享历史中移除早期版本保存的已打开标签页。Git 发送前以及下次打开 Orbit 时会再次尝试。",
+      });
+    }
+  }
+
+  #rewrite(signal?: AbortSignal): Promise<RedactResult> {
+    const scopes = { private: this.#order.erasedPrivate.size > 0, shared: this.#order.erasedShared.size > 0 };
+    return this.log.redactOwn((act, mine) => redact(act, this.#order.erasedScope(mine), this.#order.name), scopes, signal);
+  }
+
+  async redactOwn(signal?: AbortSignal): Promise<RedactResult> {
+    if (!this.#order.hasErased()) return { rewrittenFiles: 0, removedFiles: 0, pendingRemovals: 0 };
+    return this.#work.do([IMAGES], "now", async () => {
+      await this.log.settle();
+      const result = await this.#rewrite(signal);
       if (result.rewrittenFiles || result.removedFiles) {
         this.#redacting = true;
         try { await this.#save(); }
@@ -295,30 +443,33 @@ export class Store {
     }
   }
   async eraseStatus(): Promise<EraseStatusInfo> {
-    if (!this.#order.erased.size) {
+    if (!this.#order.hasErased()) {
       return { erasedRecords: 0, pendingOwnRemovals: 0, pendingDevices: [], restoredBackupFiles: 0 };
     }
-    for (const eraseId of new Set(this.#order.erased.values())) {
+    const eraseIds = new Set<ActId>();
+    for (const ids of [...this.#order.erasedPrivate.values(), ...this.#order.erasedShared.values()]) for (const id of ids) eraseIds.add(id);
+    for (const eraseId of eraseIds) {
       if (!this.#erasedAt.has(eraseId)) {
         const found = await this.log.find(eraseId);
         if (found) this.#erasedAt.set(eraseId, found.at);
       }
     }
     const fallback = when(this.#host.clock.now());
-    const needsRedact = (act: Act) => redact(act, this.#order.erased, this.#order.name) !== act;
-    const eraseAtOf = (act: Act): string => {
+    const needsRedact = (act: Act, mine: boolean) => redact(act, this.#order.erasedScope(mine), this.#order.name) !== act;
+    const eraseAtOf = (act: Act, mine: boolean): string => {
       let earliest = "";
+      const erased = this.#order.erasedScope(mine);
       for (const change of act.do) {
         if (change.redacted) continue;
-        const eraseId = this.#order.erased.get(targetKey(change));
-        if (!eraseId) continue;
-        const at = this.#erasedAt.get(eraseId) ?? fallback;
-        if (!earliest || at < earliest) earliest = at;
+        for (const eraseId of erased.get(targetKey(change)) ?? []) {
+          const at = this.#erasedAt.get(eraseId) ?? fallback;
+          if (!earliest || at < earliest) earliest = at;
+        }
       }
       return earliest || fallback;
     };
     const logStatus = await this.log.eraseStatus(needsRedact, eraseAtOf);
-    return { erasedRecords: this.#order.erased.size, ...logStatus };
+    return { erasedRecords: this.#order.erasedPrivate.size + this.#order.erasedShared.size, ...logStatus };
   }
   async inspectEraseTargets(
     targets: readonly { readonly of: string; readonly key: string }[],
@@ -329,15 +480,17 @@ export class Store {
     try {
       const out: { readonly of: string; readonly key: string; readonly scope: "private" | "shared"; readonly label: string; readonly revision: Revision; readonly attachments: readonly string[] }[] = [];
       for (const { of: ofId, key } of targets) {
-        if (this.isErased(ofId, key)) throw new Refusal("not-allowed", "this item was already erased for good");
         const entry = await this.#ensureLoaded(ofId);
         if (entry.loaded) loaded.push(entry.loaded);
+        if (this.isErased(ofId, key)) throw new Refusal("not-allowed", "this item was already erased for good");
         const table = entry.table;
         if (!table || table.of.place === "device") throw new Refusal("not-allowed", "this item cannot be erased");
         const row = table.get(key) ?? table.deleted(key);
         if (!row) throw new Refusal("not-allowed", "record is not available");
         const isPrivate = row.$.private === true;
         if (isPrivate && (!allowPrivate || by.person !== this.person)) throw new Refusal("not-allowed", "private record is not visible to this caller");
+        if (!isPrivate && (!this.#host.keys || !mayErase(this.log.rights, by, ofId, table.rows.get(key)?.made)))
+          throw new Refusal("not-allowed", "only the author or a verified maintainer may erase this record");
         const shownField = table.of.shownAs;
         const rawLabel = typeof shownField === "string" ? (row as Record<string, unknown>)[shownField] : undefined;
         const label = typeof rawLabel === "string" && rawLabel.trim() ? rawLabel.trim() : key;
@@ -353,9 +506,9 @@ export class Store {
     }
   }
   async revisionOf(ofId: string, key: string): Promise<Revision | undefined> {
-    if (this.isErased(ofId, key)) return undefined;
     const entry = await this.#ensureLoaded(ofId);
     try {
+      if (this.isErased(ofId, key)) return undefined;
       const table = entry.table;
       if (!table || table.of.place === "device" || table.fate(key) === "travelling") return undefined;
       return table.revision(key);
@@ -373,36 +526,44 @@ export class Store {
     return false;
   }
   async #sweepStaleErasedImages(): Promise<void> {
-    if (!this.#order.erased.size) return;
-    const affected = new Set([...this.#order.erased.keys()].map(target => target.slice(0, target.indexOf("/"))));
+    if (!this.#order.hasErased()) return;
+    const affected = new Set([...this.erasedTargets()].map(target => target.slice(0, target.indexOf("/"))));
     for (const path of await this.#host.local.list("kernel")) {
       const old = /^kernel\/(.+)\.[a-z0-9]{8}\.json$/.exec(path)?.[1];
       if (old && affected.has(old) && !old.startsWith("device.") && path !== this.#catalog && path !== this.#index
         && path !== this.#images.get(old)?.file) await this.#host.local.remove(path);
     }
   }
-  #forget(act: Act): void {
+  #forget(act: Act, mine: boolean): void {
     this.#erasedAt.set(act.act, act.at);
     for (const target of act.erase!) {
       const key = targetKey(target);
-      if (this.#order.erased.has(key)) continue;
-      this.#order.erased.set(key, act.act);
+      if (!this.#order.markErased(key, act.act, mine)) continue;
       this.#queueCopies(act.act, target);
-      const table = this.#tables.get(target.in);
-      table?.erase(target.id);
-      this.#lives.touch(target.in, target.id, act);
+      if (this.#tables.get(target.in)?.erase(target.id, mine)) this.#lives.touch(target.in, target.id, act);
       const image = this.#images.get(target.in);
       if (image?.file) this.#obsolete.add(image.file);
       this.#images.delete(target.in);
       this.#scrubEpoch++;
     }
-    for (const [id, [line, past]] of this.#deferred) {
+    if (mine) for (const [id, [line, past]] of this.#deferred) {
       if (line.erase || !this.#readAct(line, true)) continue;
       this.#deferred.delete(id);
       this.#receive(line, past, true);
     }
+    if (!mine) {
+      for (const [id, missed] of this.#order.withheld) {
+        for (const target of act.erase!) missed.delete(targetKey(target));
+        if (!missed.size) this.#order.withheld.delete(id);
+      }
+      for (const [id, [line, past]] of this.#sharedMasks) {
+        if (!this.#readAct(line, false)) continue;
+        this.#sharedMasks.delete(id);
+        this.#receive(line, past, false);
+      }
+    }
     for (const entry of [...this.#incoming, ...this.#order.blocked.values()]) {
-      if (this.privateAct(entry[0].act)) entry[0] = redact(entry[0], this.#order.erased, this.#order.name);
+      entry[0] = redact(entry[0], this.#order.erasedScope(this.privateAct(entry[0].act)), this.#order.name);
     }
   }
   async #scrubErased(): Promise<void> {
@@ -410,13 +571,13 @@ export class Store {
       const epoch = this.#scrubEpoch;
       let failed = false;
       for await (const batch of this.log.all(() => { failed = true; })) {
-        for (const act of batch) if (act.req && act.redacted) {
+        for (const act of batch) if (act.req && act.redacted?.by.length) {
           const receipt = this.keys.get(act.req);
           if (receipt) receipt.out = undefined;
         }
         await this.#work.breathe();
       }
-      await this.purgeDeviceAnswers([...this.#order.erased.keys()].map(key => {
+      await this.purgeDeviceAnswers([...this.erasedTargets()].map(key => {
         const slash = key.indexOf("/");
         return { in: key.slice(0, slash), id: key.slice(slash + 1) };
       }));
@@ -459,7 +620,11 @@ export class Store {
   privateRecord(id: string): boolean { return this.#privateIds.has(id) || this.#pendingIds.has(id); }
   privatePlace(id: string): boolean {
     if (!this.#privateIds.has(id)) return false;
-    for (const table of this.#tables.values()) if (table.fate(id) === "deleted" || table.fate(id) === "erased") return false;
+    for (const table of this.#tables.values()) {
+      const row = table.rows.get(id);
+      if (row && !this.privateAct(row.last.act)) return false;
+      if (table.fate(id) === "deleted" || table.fate(id) === "erased") return false;
+    }
     return true;
   }
   visible(by: Act["by"], id: string): boolean { return by.person === this.person || !this.privateRecord(id); }
@@ -503,6 +668,7 @@ export class Store {
     this.#onAside = onAside;
     this.device = device;
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined, this.#readAct);
+    host.disk.leaving?.(signal => this.scrubShared(signal), stop);
     this.#files = new FileUses({
       schemas: this.#schemas, fileColumns: this.#privateFileCols, isHeld: name => this.#isHeld(name),
       log: this.log, work, stop, tables: this.#tables, order: () => this.#order, now: () => host.clock.now(), whole: () => !this.#hasUnloadedPrivateWork(),
@@ -515,8 +681,10 @@ export class Store {
     this.#isHeld = isHeld;
     this.#privateFileCols.clear();
     this.#schemas.clear();
+    this.#neverShared.clear();
     for (const of of cols) {
       this.#schemas.set(of.id, of);
+      if (of.neverShared) this.#neverShared.add(of.id);
       const fields = new Map(Object.entries(of.fields as Fields).filter(([, t]) => hasPrivateFile(t)));
       if (fields.size) this.#privateFileCols.set(of.id, { of, fields });
     }
@@ -555,13 +723,10 @@ export class Store {
     }
     order.seen = Seen.from(head.seen);
     const pending = head.copyWork?.device === this.device && Array.isArray(head.copyWork.pending) ? new Set(head.copyWork.pending) : undefined;
-    for (const [target, id] of head.erased ?? []) {
-      order.erased.set(target, id);
-      if (!pending || pending.has(id)) {
-        const slash = target.indexOf("/");
-        this.#queueCopies(id, { in: target.slice(0, slash), id: target.slice(slash + 1) });
-      }
-    }
+    this.#loadErased(head.erased, undefined, pending);
+    this.#loadErased(head.erasedShared, false, pending);
+    for (const [id, sum] of head.eraseDigests ?? []) order.erasedDigests.set(id, sum);
+    for (const [id, keys] of head.withheld ?? []) if (keys.length) order.withheld.set(id, new Set(keys));
     this.#catalog = head.catalog;
     for (const id of head.missing) this.#missing.add(id);
     for (const [name, holds, length, joined, pointers] of [...this.#base, ...head.files]) {
@@ -584,6 +749,7 @@ export class Store {
     for (const id of head.skips) order.skipped.add(id);
     for (const [act, past] of head.blocked) this.#receive(act, past);
     this.#previous = JSON.stringify(head);
+    await this.#scrubAtOpening();
   }
   origin(act: Act): boolean { return this.log.owns(act); }
   async hash(value: unknown): Promise<string> { return (await this.#host.hash(canonical(value))).slice(0, 20); }
@@ -596,19 +762,61 @@ export class Store {
     return this.#work.once("kernel:look", "now", async () => {
       const startup = !this.ready;
       if (startup) await this.log.clean();
-      const first = !this.#began, paths = !this.ready || this.#scan ? undefined : [...this.#paths], verify = this.#audit;
+      if (startup) await this.#scrubAtOpening();
+      const first = !this.#began, scan = !this.ready || this.#scan, verify = this.#audit;
+      const rechecking = new Set(this.#recheck);
+      const paths = scan ? undefined : [...new Set([...this.#paths, ...this.#recheck])];
+      const extra = scan ? [...this.#recheck] : [];
       this.#scan = this.#audit = false;
       this.#paths.clear();
-      for await (const [name, acts] of this.log.look(paths, verify)) {
-        const mine = name.startsWith("private/");
-        for (const act of acts) try {
-          if (mine && act.erase && this.#host.keys && !this.log.owns(act) && !this.#provenErase.has(act.act) && await this.log.proven(act.act)) {
-            this.#provenErase.add(act.act);
-          }
-          this.#receive(act, first && !this.origin(act), mine);
-        } catch (error) { this.log.unread.set(name, "invalid act " + act.act + ": " + String(error)); }
-        await this.#work.breathe();
+      this.#recheck.clear();
+      const markers: [Act, boolean, string][] = [], visited = new Set<string>();
+      let retryNeeded = false;
+      const ingest = async (batch?: Iterable<string>) => {
+        for await (const [name, acts] of this.log.look(batch, verify)) {
+          visited.add(name);
+          this.#sharedFiles.delete(name);
+          const mine = name.startsWith("private/"), isRecheck = rechecking.has(name);
+          for (const act of acts) try {
+            if (!mine && !isRecheck && !act.erase && !this.knows(act.act) && !this.#order.blocked.has(act.act)
+              && !this.#sharedMasks.has(act.act) && !this.#seenEvidence.has(act.act)
+              && (this.#neededForErase.size && act.do.some(c => this.#neededForErase.has(targetKey(c)))
+                || this.#sharedFiles.size && ATTEST_OPS.has(act.op))) {
+              this.#seenEvidence.add(act.act);
+              retryNeeded = true;
+            }
+            if (!mine && act.erase) {
+              if (!this.log.rights) {
+                this.#sharedFiles.add(name);
+                continue;
+              }
+              if (!this.knows(act.act)) {
+                if (sharedMarker(act, this.log.rights)) markers.push([act, first && !this.origin(act), name]);
+                continue;
+              }
+            }
+            if (!mine && act.redacted && (!this.log.signed.has(act) || !this.log.rights) && !this.knows(act.act)) {
+              if (!this.#readAct(act, false)) this.#sharedFiles.add(name);
+            }
+            if (mine && act.erase && this.#host.keys && !this.log.owns(act) && !this.#provenErase.has(act.act) && await this.log.proven(act.act)) {
+              this.#provenErase.add(act.act);
+            }
+            this.#receive(act, first && !this.origin(act), mine);
+          } catch (error) { this.log.unread.set(name, "invalid act " + act.act + ": " + String(error)); }
+          await this.#work.breathe();
+        }
+      };
+      await ingest(paths);
+      const pending = extra.filter(name => !visited.has(name));
+      if (pending.length) await ingest(pending);
+      if (retryNeeded && this.#sharedFiles.size) {
+        const recheckNow = [...this.#sharedFiles].filter(name => !visited.has(name) && !rechecking.has(name));
+        for (const name of recheckNow) rechecking.add(name);
+        if (recheckNow.length) await ingest(recheckNow);
       }
+      if (markers.length) this.#lives.flush("guard.maintainers");
+      await this.#reviewShared(markers);
+      if (!this.#sharedFiles.size) { this.#neededForErase.clear(); this.#seenEvidence.clear(); }
       for (const [id, [marker, past]] of this.#deferred) if (marker.erase && this.#readAct(marker, true)) {
         this.#deferred.delete(id);
         this.#receive(marker, past, true);
@@ -630,7 +838,8 @@ export class Store {
       }
       this.#began = this.ready = true;
       await this.#scrubErased();
-      if (this.#order.erased.size && !this.#stop.aborted) await this.redactOwn();
+      if (this.#order.hasErased() && !this.#stop.aborted) await this.redactOwn();
+      if (this.#scrubPending) await this.#scrubAtOpening();
       this.#tell();
       if (this.#onAside) {
         let count = 0, newer = false;
@@ -661,16 +870,65 @@ export class Store {
       if (row) { row.shown = undefined; this.#lives.touch(name, id, act); }
     }
   };
+  #fillWithheld(raw: Act, line: Act, history: boolean): void {
+    const order = this.#order, missed = order.withheld.get(line.act);
+    if (!missed) return;
+    if (order.blocked.has(line.act)) {
+      const prior = order.blocked.get(line.act)![0];
+      if (line.do.length <= prior.do.length) return;
+      order.blocked.delete(line.act);
+      for (const [id, waiting] of order.waiting) {
+        waiting.delete(line.act);
+        if (!waiting.size) order.waiting.delete(id);
+      }
+      for (const c of prior.do) {
+        const key = c.in + "/" + c.id, pending = this.#partial.get(key);
+        if (pending?.delete(line.act) && !pending.size) this.#partial.delete(key);
+      }
+      order.withheld.delete(line.act);
+      this.#receive(raw, history, false);
+      return;
+    }
+    const restored = line.do.filter(c => missed.has(targetKey(c)));
+    if (!restored.length) return;
+    const stamp = stampOf(line), twin = order.name(line.act) !== line.act;
+    for (const c of restored) {
+      missed.delete(targetKey(c));
+      const table = this.#tables.get(c.in);
+      if (!table) {
+        const img = this.#images.get(c.in);
+        if (img) { if (img.file) this.#obsolete.add(img.file); this.#images.delete(c.in); }
+      } else if (table.of.place !== "device") {
+        if (parents(c).some(order.absent) || table.rows.has(c.id)) this.#late = true;
+        else if (table.admits(line)) { table.fold(stamp, c, twin); this.#lives.touch(c.in, c.id, line); }
+      }
+    }
+    if (!missed.size) order.withheld.delete(line.act);
+    this.#lives.settle(line);
+    if (this.ready) this.keep();
+  }
   #receive(raw: Act, history: boolean, mine = this.privateAct(raw.act)): void {
     const order = this.#order;
+    if (!mine && order.withheld.has(raw.act) && (order.seen.has(raw.act) || order.blocked.has(raw.act))) {
+      const line = this.#readAct(raw, false);
+      if (line) this.#fillWithheld(raw, line, history);
+      return;
+    }
     if (order.seen.has(raw.act) || order.blocked.has(raw.act)) return;
     const line = this.#readAct(raw, mine);
     if (!line) {
+      if (!mine && raw.redacted && this.log.signed.has(raw)) this.#sharedMasks.set(raw.act, [raw, history]);
       if (mine && (raw.redacted || raw.erase && !raw.by.agent && (raw.by.person === this.person || raw.by.person === this.log.linked) && this.#eraseTrusted(raw))) this.#deferred.set(raw.act, [raw, history]);
       return;
     }
+    if (!mine && raw.redacted && line.do.length < raw.do.length) {
+      const keptKeys = new Set(line.do.map(targetKey));
+      const missed = new Set(raw.do.filter(c => c.redacted && !keptKeys.has(targetKey(c))).map(targetKey));
+      if (missed.size) order.withheld.set(raw.act, missed);
+    }
     this.#deferred.delete(line.act);
-    if (line.erase) this.#forget(line);
+    this.#sharedMasks.delete(line.act);
+    if (line.erase) this.#forget(line, mine);
     if (mine) { order.notePrivate(line); this.#privateRevision++; }
     let deletedPrivateFile = false;
     for (const { act, past, twin } of order.take(line, history, this.#mark)) {
@@ -706,7 +964,7 @@ export class Store {
   commit(what: Write, signal?: AbortSignal, device?: string, privateOnly = false, onSaved?: (act: Act) => void): Promise<Act> {
     const reachesOnly = what.op === "store.erase" && what.do.length > 0 && what.do.every(c => c.in === "ops.reaches");
     if (what.erase || what.redacted || (what.op === "store.erase" && !reachesOnly) || what.do.some(c => c.redacted)) throw new Refusal("not-allowed", "use the reviewed erase operation");
-    if (what.do.some(c => this.isErased(c.in, c.id))) throw new Refusal("erased", "this record was erased for good");
+    if (what.do.some(c => this.isErased(c.in, c.id, privateOnly ? "private" : undefined))) throw new Refusal("erased", "this record was erased for good");
     return this.#commit(what, signal, device, privateOnly, onSaved);
   }
   #commit(what: Write, signal?: AbortSignal, device?: string, privateOnly = false, onSaved?: (act: Act) => void): Promise<Act> {
@@ -873,13 +1131,18 @@ export class Store {
     return held;
   }
   #restore(acts: Act[]): void {
-    const { personal, privateIds, erased } = this.#order;
-    this.#order = Object.assign(new Order(), { personal, privateIds, erased });
+    const { personal, privateIds, erasedPrivate, erasedShared, erasedDigests, withheld } = this.#order;
+    this.#order = Object.assign(new Order(), { personal, privateIds, erasedPrivate, erasedShared, erasedDigests, withheld });
     this.#partial.clear();
     this.#since.clear();
     this.#missing.clear();
+    const best = new Map<ActId, Act>();
+    for (const line of acts) {
+      const prev = best.get(line.act);
+      if (!prev || line.do.length > prev.do.length) best.set(line.act, line);
+    }
     let shared: Act | undefined, mine: Act | undefined;
-    for (const line of acts) for (const { act } of this.#order.take(line, true, this.#mark)) {
+    for (const line of best.values()) for (const { act } of this.#order.take(line, true, this.#mark)) {
       if (act.after && this.#order.absent(act.after)) this.#missing.add(act.after);
       this.#missing.delete(act.act);
       this.#since.delete(act.act);
@@ -1101,13 +1364,29 @@ export class Store {
     this.#unsaved = true;
     this.#work.after(300_000, "kernel:save", () => void this.#work.once("kernel:save", "idle", () => this.#save(), [IMAGES]));
   }
+  #loadErased(entries: readonly [string, ActId | ActId[]][] | undefined, scope: boolean | undefined, pending: ReadonlySet<ActId> | undefined): void {
+    for (const [target, raw] of entries ?? []) for (const id of Array.isArray(raw) ? raw : [raw]) {
+      const first = this.#order.markErased(target, id, scope ?? this.#order.personal.has(id));
+      if (first && (!pending || pending.has(id))) {
+        const slash = target.indexOf("/");
+        this.#queueCopies(id, { in: target.slice(0, slash), id: target.slice(slash + 1) });
+      }
+    }
+  }
+  #pendingEraseFiles(): string[] {
+    const acts = [...this.#deferred.keys(), ...this.#sharedMasks.keys()];
+    return [...new Set([
+      ...[...this.#sharedFiles].filter(name => this.log.files.has(name)),
+      ...(acts.length ? [...this.log.files].flatMap(([name, file]) => acts.some(id => file.holds.has(id)) ? [name] : []) : []),
+    ])];
+  }
   #imageName(name: string): string { return `kernel/${name}.${this.#host.random(8)}.json`; }
   async #save(replace?: ReadonlySet<string>): Promise<void> {
     this.#unsaved = false;
     this.#work.forget("kernel:save");
     await this.log.settle();
-    if (!replace && !this.#redacting && this.#order.erased.size) {
-      await this.log.redactOwn(act => redact(act, this.#order.erased, this.#order.name));
+    if (!replace && !this.#redacting && this.#order.hasErased()) {
+      await this.#rewrite();
     }
     if (!replace) await this.log.tidy();
     if (this.log.waiting || this.#late) {
@@ -1154,9 +1433,12 @@ export class Store {
     const head: Head = {
       v: 1, owner: this.person, ...(this.log.linked && { author: this.log.linked }), device: this.device, began: this.#began, origins: this.log.origins.toString(), seen: this.known, n: this.#n, ...(this.log.shared.mine && { mine: this.log.shared.mine }),
       ...(this.#index && { personal: { owner: this.person, linked: this.#linked, groups: [...this.log.groups], acts: order.personal.toString(), ids: this.#index, n: this.#personalN, ...(this.log.personal.mine && { mine: this.log.personal.mine }) } }),
-      ...(order.erased.size && { erased: [...order.erased], copyWork: { device: this.device, pending: [...this.#copyWork.keys()] } }),
-      ...(this.#deferred.size && { pendingEraseFiles: [...this.log.files].flatMap(([name, file]) =>
-        [...this.#deferred.keys()].some(id => file.holds.has(id)) ? [name] : []) }),
+      ...(order.erasedPrivate.size && { erased: [...order.erasedPrivate].map(([k, ids]) => [k, [...ids]] as [string, ActId[]]) }),
+      ...(order.erasedShared.size && { erasedShared: [...order.erasedShared].map(([k, ids]) => [k, [...ids]] as [string, ActId[]]) }),
+      ...(order.erasedDigests.size && { eraseDigests: [...order.erasedDigests] }),
+      ...(order.withheld.size && { withheld: [...order.withheld].map(([k, keys]) => [k, [...keys]] as [ActId, string[]]) }),
+      ...(order.hasErased() && { copyWork: { device: this.device, pending: [...this.#copyWork.keys()] } }),
+      ...(this.#pendingEraseFiles().length && { pendingEraseFiles: this.#pendingEraseFiles() }),
       missing: [...this.#missing], ...(this.#catalog && { catalog: this.#catalog }), files: [...changes].map(file), unread: [...this.log.unread], incoming: this.#incoming,
       since: [...this.#since], keys: [...this.keys], blocked: [...order.blocked.values()], skips: [...order.skipped], names: [...order.names], first: [...order.first],
       images: [...this.#images], more: this.#more(),
@@ -1195,8 +1477,10 @@ export class Store {
 
   async history(of: AnyCollection, id: string): Promise<Act[]> {
     if (this.isErased(of.id, id)) return [];
-    const acts: Act[] = [];
-    for await (const batch of this.log.all()) for (const act of batch) if (act.do.some(c => c.in === of.id && c.id === id)) acts.push(act);
+    const key = of.id + "/" + id, acts: Act[] = [];
+    for await (const batch of this.log.all()) for (const act of batch) {
+      if (!this.#order.erasedScope(this.privateAct(act.act)).has(key) && act.do.some(c => c.in === of.id && c.id === id)) acts.push(act);
+    }
     return [...this.#order.replay(acts)].sort(this.#order.compare);
   }
   state(): string {

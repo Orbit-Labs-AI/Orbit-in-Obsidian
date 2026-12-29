@@ -233,6 +233,31 @@ export class Tx {
     return this.#store.table(of).history(key, from).map(s => s.origin.sum);
   }
 
+  oldOrigin<C extends AnyCollection>(of: C, key: KeyOf<C>, from: string, mine = false): Origin | null {
+    const view = this.visible;
+    if (!this.#owned(of) || (view.get(of, key) ?? view.deleted(of, key))?.$.private !== mine) return null;
+    const snapshots = this.#store.table(of).history(key, from);
+    const latest = snapshots.findLast(s => !s.replaced && !s.values[GONE]);
+    if (!latest) return null;
+    let rev: number | undefined;
+    for (const { origin } of snapshots) if (origin.rev && (!rev || origin.rev > rev)) rev = origin.rev;
+    let at: string | undefined;
+    for (const { origin } of snapshots) {
+      if ((rev === undefined || origin.rev === rev || origin.rev === undefined) && origin.at && (!at || Date.parse(origin.at) > Date.parse(at))) at = origin.at;
+    }
+    return {
+      from: latest.origin.from, place: latest.origin.place, sum: latest.origin.sum,
+      ...(latest.origin.by && { by: latest.origin.by }),
+      ...(latest.origin.edition && { edition: latest.origin.edition }),
+      ...(latest.origin.bound && { bound: latest.origin.bound }),
+      ...(latest.origin.marks && { marks: latest.origin.marks }),
+      ...(latest.origin.unresolved && { unresolved: latest.origin.unresolved }),
+      ...(latest.origin.made && { made: latest.origin.made }),
+      ...(rev !== undefined && { rev }),
+      ...(at !== undefined && { at }),
+    };
+  }
+
   takeOver<C extends AnyCollection>(of: C, key: KeyOf<C>, old: OldRecord<C>, importing?: ImportField, mine = false): "taken" | "nothing-new" | "deleted-here" | "earlier" {
     const all = this.#store.table(of), deleted = all.fate(key) === "deleted";
     if (this.#store.privateRecord(key) !== mine && (all.rows.has(key) || !mine)) throw privateRead();
