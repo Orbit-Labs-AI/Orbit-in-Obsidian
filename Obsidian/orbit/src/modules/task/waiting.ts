@@ -32,7 +32,7 @@ export const waitingTasks = (work: Work, page: ItemCode): WaitingSource => ({
         entry: `${kind}/${row.key}`, round: kind === "due" ? `${row.due} ${row.due! < today}` : stamp.act, kind,
         item: row.key, title: row.title, line: null, where: row.parent ? look.nameOf(row.parent) : row.project ? look.nameOf(row.project) : null,
         since: kind === "due" ? null : writtenAt(stamp), due: row.due,
-        from: kind !== "due" && author && (agent || !solo) ? { person: author.person, agent } : null, revision: row.$.revision,
+        from: kind !== "due" && author && (agent || !solo) ? { person: author.person, agent } : null, revision: row.$.revision, private: row.$.private,
       });
     }
     return { entries: found, next: next && new Date(`${next}T00:00:00`).toISOString() };

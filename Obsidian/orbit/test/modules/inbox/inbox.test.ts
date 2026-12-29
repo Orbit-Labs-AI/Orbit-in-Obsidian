@@ -127,7 +127,7 @@ test("what an agent has read is kept apart from what the person has read, and re
 
 const other = contract({ id: "other", name: { zh: "其他", en: "Other" }, gives: [give(waiting, { id: "other.waiting", feature: "inbox.open", data: {} })] });
 const giving = (read: () => readonly Found[]): Module => ({ of: other, load: async () => ({ default: implement(other, () => ({ gives: { "other.waiting": { read: () => ({ entries: read() }) } } })) }) });
-const found = (n: number): Found => ({ entry: "review/" + n, round: "1", kind: "review", item: ("file:n" + n) as Key, title: "Page " + n, line: null, where: null, since: new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString(), due: null, from: null, revision: null });
+const found = (n: number): Found => ({ entry: "review/" + n, round: "1", kind: "review", item: ("file:n" + n) as Key, title: "Page " + n, line: null, where: null, since: new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString(), due: null, from: null, revision: null, private: false });
 
 test("a source that fails is named and hides nothing of the others", async () => {
   const { agent, me } = await alone([giving(() => { throw new Refusal("off", { zh: "审阅读不到", en: "Reviews are away" }); })]);
