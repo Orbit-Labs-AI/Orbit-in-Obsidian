@@ -351,6 +351,7 @@ export async function compileBundle(dir = root, usage = false) {
   const banner = usage || bannerJs ? { js: usage ? "\n" + bannerJs : bannerJs } : undefined;
   const description = readFileSync(join(dir, manifest));
   const version: string = usage ? JSON.parse(description.toString()).version : "";
+  if (usage && (typeof version !== "string" || !version)) throw new Error("A usage build needs a manifest version");
   const workers = await buildWorkers(dir);
   const result = await build({
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
@@ -368,7 +369,7 @@ export async function compileBundle(dir = root, usage = false) {
   if (!usage) return { files, metafiles };
   const [{ modules }, { usageBuild }] = await Promise.all([import("../src/modules/index.ts"), import("../src/modules/usage.ts")]);
   const map = result.outputFiles.find(file => basename(file.path) === "main.js.map");
-  if (!map || !version) throw new Error("A usage build needs a version and source map");
+  if (!map) throw new Error("A usage build needs a source map");
   return { files, metafiles, usage: { build: usageBuild(modules, version), map: map.contents } };
 }
 
@@ -380,14 +381,14 @@ function checkBudgets(files: Map<string, Buffer>) {
   }
 }
 
-export async function buildPlugin(dir = root) {
-  const { files } = await compileBundle(dir);
+export async function buildPlugin(dir = root, usage = false) {
+  const { files } = await compileBundle(dir, usage);
   checkBudgets(files);
   return files;
 }
 
-export async function checkPlugin(dir = root) {
-  const { files, metafiles } = await compileBundle(dir);
+export async function checkPlugin(dir = root, usage = false) {
+  const { files, metafiles } = await compileBundle(dir, usage);
   checkBudgets(files);
   verifyNotices(dir, metafiles);
   return files;
@@ -405,8 +406,18 @@ export function writeUsage(folder: string, { build, map }: NonNullable<Awaited<R
   writeFileSync(join(folder, build.version + ".json"), JSON.stringify(build) + "\n");
 }
 
+export function buildOptions(args: string[]) {
+  const { values } = parseArgs({ args, options: {
+    out: { type: "string" }, check: { type: "boolean" }, distribution: { type: "string" }, usage: { type: "boolean" },
+  } });
+  const distribution = values.distribution ?? (values.usage ? "direct" : "community");
+  if (distribution !== "direct" && distribution !== "community") throw new Error("Expected --distribution=community or --distribution=direct");
+  if (values.usage && distribution !== "direct") throw new Error("--usage is only for direct releases");
+  return { ...values, distribution, usage: values.usage ?? false };
+}
+
 if (import.meta.main) {
-  const { values } = parseArgs({ options: { out: { type: "string" }, usage: { type: "boolean" }, check: { type: "boolean" } } });
+  const values = buildOptions(process.argv.slice(2));
   const { files, metafiles, usage } = await compileBundle(root, values.usage);
   checkBudgets(files);
   if (values.check) verifyNotices(root, metafiles);
