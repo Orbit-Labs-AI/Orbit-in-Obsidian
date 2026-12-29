@@ -31,8 +31,8 @@ export class Work {
     return look.fate(tasks, key) === "deleted" ? look.deleted(tasks, key) ?? this.context.deleted(tasks, key) : undefined;
   }
 
-  index(look: Look, restoring: readonly Task[] = []) {
-    function* rows() { yield* look.all(tasks); yield* restoring; }
+  index(look: Look, restoring: readonly Task[] = [], visibility?: "shared") {
+    function* rows() { yield* look.all(tasks, visibility); yield* restoring; }
     return new TaskIndex<Task, Task>(rows(), {
       today: this.today, deleted: key => this.deleted(look, key), other: this.sources.reader(look),
     });

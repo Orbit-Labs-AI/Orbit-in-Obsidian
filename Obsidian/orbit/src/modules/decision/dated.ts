@@ -11,8 +11,8 @@ const pad = (n: number) => String(n).padStart(2, "0");
 export const hourOf = (at: string, day: Day) => { const time = new Date(at); return time.toISOString() === endOfDay(day) ? null : pad(time.getHours()) + ":" + pad(time.getMinutes()); };
 
 export const datedDecisions = (context: Context): DatedSource => ({
-  read(look, { from, to, today, late }) {
-    const now = context.now(), team = context.workspace.kind === "team", me = look.by.person, rows = [...look.all(decisions)], replaced = links(rows), found: Dated[] = [];
+  read(look, { from, to, today, late, visibility }) {
+    const now = context.now(), team = context.workspace.kind === "team", me = look.by.person, rows = [...look.all(decisions, visibility)], replaced = links(rows), found: Dated[] = [];
     for (const row of rows) {
       const current = team ? poll(row, look, now) : null, closes = current?.closes ?? row.closes;
       const isDecided = settled(row, look, now, team) !== null, day = isDecided ? row.again : closes && localDay(closes) as Day;

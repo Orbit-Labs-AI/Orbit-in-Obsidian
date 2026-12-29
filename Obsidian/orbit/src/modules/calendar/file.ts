@@ -7,7 +7,7 @@ import type { StoredRepeat } from "../../contracts/repeat.ts";
 import { saveAs, surroundings } from "../../contracts/services.ts";
 import {
   files, Refusal,
-  type Context, type Day, type Draw, type Files, type Gesture, type Key, type Of, type Reach, type Stay,
+  type Context, type Day, type Draw, type Files, type Key, type Of, type Reach, type Stay,
 } from "../../kernel/index.ts";
 import { addDays, type Weekday } from "../../shared/day.ts";
 import type { RecurrenceRule } from "../../shared/days/recurrence.ts";
@@ -99,11 +99,11 @@ export function calendarEntriesOf(entries: readonly Listed[]): { readonly items:
   const seen = new Set<string>();
   let excluded = 0;
   for (const entry of entries) {
-    if (entry.private) {
+    if (!entry.day) continue;
+    if (entry.private !== false) {
       excluded++;
       continue;
     }
-    if (!entry.day) continue;
     const baseId = entry.sort === "again" ? "revisit:" + entry.item : entry.item;
     const id = seen.has(baseId) ? entry.entry : baseId;
     seen.add(id);
@@ -168,8 +168,6 @@ type ExportOutput = Of<typeof exportCalendar.output>;
 export type ExportDialogInput = Partial<Of<typeof exportDialog.input>>;
 
 export function calendarExporter(context: Context, dates: Dates) {
-  const pendingGestures: Gesture[] = [];
-
   const isComputer = () => !context.has(surroundings) || context.use(surroundings).form === "computer";
   const canSaveAs = () => isComputer() && context.has(saveAs);
   const canVault = () => context.has(files);
@@ -186,29 +184,13 @@ export function calendarExporter(context: Context, dates: Dates) {
     }
   }
 
-  const withGesture = async <T>(gesture: Gesture | undefined, run: () => PromiseLike<T>): Promise<T> => {
-    if (!gesture) return await run();
-    pendingGestures.push(gesture);
-    try {
-      return await run();
-    } finally {
-      const at = pendingGestures.indexOf(gesture);
-      if (at >= 0) pendingGestures.splice(at, 1);
-    }
-  };
-
   const operation: Reach<ExportInput, ExportOutput, never> = {
     async run(input, turn) {
       if (input.scope === "project" && !input.project) {
         throw new Refusal("no-project", exportCalendar.refuses!["no-project"]!);
       }
-      const wantsDisk = !turn.by.agent && canSaveAs();
-      const gesture = wantsDisk ? pendingGestures.shift() : undefined;
-      const useDisk = wantsDisk && gesture !== undefined;
+      const useDisk = !turn.by.agent && canSaveAs();
       if (!useDisk && !canVault()) {
-        if (wantsDisk) {
-          throw new Refusal("not-allowed", { en: "Saving a file requires a direct user action.", zh: "另存文件需要用户直接操作。" });
-        }
         throw new Refusal("no-destination", exportCalendar.refuses!["no-destination"]!);
       }
 
@@ -219,7 +201,7 @@ export function calendarExporter(context: Context, dates: Dates) {
         to,
         mine: input.scope === "mine",
         project: input.scope === "project" ? input.project : undefined,
-        undated: false,
+        visibility: turn.by.agent ? "shared" : undefined,
       }, today);
 
       const { items, excluded } = calendarEntriesOf(entries);
@@ -306,7 +288,7 @@ export function calendarExporter(context: Context, dates: Dates) {
           const input: ExportInput = currentScope === "project"
             ? { scope: "project", project: project.peek() as Key<"project"> }
             : { scope: currentScope };
-          const { out } = await withGesture(press, () => stay.call(exportCalendar, input, { press }));
+          const { out } = await stay.call(exportCalendar, input, { press });
           if (!out.saved || !out.path) return;
           const base = out.place === "disk"
             ? fill(out.count === 1 ? words.savedDiskOne : words.savedDisk, { count: out.count, path: out.path })
@@ -337,8 +319,12 @@ export function calendarExporter(context: Context, dates: Dates) {
 
         const ready = preview.ready.value && (currentScope !== "project" || Boolean(project.value));
         const rows = ready ? preview.value.value?.entries ?? [] : [];
-        const visibleCount = rows.filter(one => !one.private && one.day).length;
-        const privateCount = rows.filter(one => one.private && one.day).length;
+        let visibleCount = 0, privateCount = 0;
+        for (const row of rows) {
+          if (!row.day) continue;
+          if (row.private === false) visibleCount++;
+          else privateCount++;
+        }
         const missingSources = ready ? preview.value.value?.missing ?? [] : [];
 
         const disk = canSaveAs();
@@ -380,7 +366,7 @@ export function calendarExporter(context: Context, dates: Dates) {
     });
   };
 
-  return { operation, drawDialog, withGesture, canExport };
+  return { operation, drawDialog, canExport };
 }
 
 export function exportCalendarLine(stay: Stay, initial?: ExportDialogInput): Line {
