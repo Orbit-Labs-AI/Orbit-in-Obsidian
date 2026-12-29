@@ -52,6 +52,10 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
     "manifest.json": "{}",
     "src/main.ts": `export function read(id) { return { id, data: ${JSON.stringify(data)}, other: ${JSON.stringify(JSON.stringify(data))} }; }
       export function add(x) { ${steps} return x.longCounter; }
+      export function mixed(value) {
+        [[], [], [], [], [], [], [], []] = value;
+        return { value, label: { zh: "内容", en: "Contents" }, kind: "mixed", enabled: true, count: value.length };
+      }
       export function classify(x) {
         switch (typeof x === "string" ? x : "") { case "small value": return \`untagged text with \\\\ and 𠮷\`; default: return ""; }
       }
@@ -73,12 +77,19 @@ test("packing saves bytes on short repeated values and preserves nested copies, 
   const exports = {} as {
     read(id: number): { id: number; data: typeof data; other: string };
     add(x: unknown): number;
+    mixed(value: unknown[]): { label: { zh: string; en: string }; count: number };
     classify(x: unknown): string;
     unusual(): [{ value: number }, [number], number[], Record<string, number>];
   };
   const module = { exports };
   runInNewContext(main.toString(), { module, atob, TextDecoder, Uint8Array }, { contextCodeGeneration: { strings: false, wasm: false } });
   const api = module.exports;
+  const rows = Array.from({ length: 8 }, () => []);
+  api.mixed(rows).label.en = "Changed";
+  const fresh = api.mixed(rows);
+  assert.equal(fresh.label.en, "Contents");
+  assert.equal(fresh.count, rows.length);
+  assert.deepEqual(Object.keys(fresh), ["value", "label", "kind", "enabled", "count"]);
   const first = api.read(1);
   first.data.nested[0]!.list.push("changed");
   first.data.nested[0]!.text = "changed";

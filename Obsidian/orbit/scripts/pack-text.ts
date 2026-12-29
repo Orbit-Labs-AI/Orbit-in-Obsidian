@@ -12,7 +12,8 @@ function valuePosition(node: ts.Node) {
   return ts.isArrayLiteralExpression(parent) || ts.isVariableDeclaration(parent) || ts.isConditionalExpression(parent)
     || ts.isBinaryExpression(parent) || ts.isReturnStatement(parent) || ts.isArrowFunction(parent)
     || ts.isParenthesizedExpression(parent) || ts.isCaseClause(parent) || ts.isNewExpression(parent)
-    || ts.isElementAccessExpression(parent);
+    || ts.isElementAccessExpression(parent) || ts.isThrowStatement(parent) || ts.isTemplateSpan(parent)
+    || ts.isTypeOfExpression(parent) || ts.isSwitchStatement(parent) || ts.isComputedPropertyName(parent);
 }
 
 function data(node: ts.Node): unknown {
@@ -37,17 +38,22 @@ function data(node: ts.Node): unknown {
   }
   if (ts.isObjectLiteralExpression(node)) {
     const record: Record<string, unknown> = Object.create(null);
-    for (const field of node.properties) {
-      if (!ts.isPropertyAssignment(field) || !(ts.isIdentifier(field.name) || ts.isStringLiteral(field.name))) return;
-      const key = field.name.text;
-      if (key === "__proto__" || key in record) return;
-      const value = data(field.initializer);
-      if (value === undefined) return;
-      record[key] = value;
-    }
+    for (const field of node.properties) if (!addField(record, field)) return;
     return record;
   }
 }
+
+function addField(row: Record<string, unknown>, field: ts.ObjectLiteralElementLike) {
+  if (!ts.isPropertyAssignment(field) || !(ts.isIdentifier(field.name) || ts.isStringLiteral(field.name))) return false;
+  const key = field.name.text;
+  if (key === "__proto__" || key in row) return false;
+  const value = data(field.initializer);
+  if (value === undefined) return false;
+  row[key] = value;
+  return true;
+}
+
+type Place = "key" | "value" | "fields" | "template" | "directive";
 
 interface Entry {
   readonly value: unknown;
@@ -61,7 +67,7 @@ interface Use {
   readonly pos: number;
   readonly end: number;
   readonly entry: Entry;
-  readonly brackets: boolean;
+  readonly place: Place;
   readonly width: number;
 }
 
@@ -75,8 +81,8 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
   while (source.includes(prefix)) prefix += "_";
   const table = prefix + "Table", copy = prefix + "Copy", install = prefix + "Install";
   const entries = new Map<string, Entry>(), edits: Use[] = [];
-  function record(pos: number, end: number, value: unknown, brackets: boolean) {
-    const width = Buffer.byteLength(source.slice(pos, end)) - (brackets ? 2 : 0);
+  function record(pos: number, end: number, value: unknown, place: Place) {
+    const width = Buffer.byteLength(source.slice(pos, end)) - (place === "key" ? 2 : place === "template" || place === "fields" ? 3 : 0);
     if (width <= 2) return;
     const key = JSON.stringify(value);
     let entry = entries.get(key);
@@ -84,7 +90,7 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
       entry = { value, key, uses: [] };
       entries.set(key, entry);
     }
-    const use = { pos, end, entry, brackets, width };
+    const use = { pos, end, entry, place, width };
     edits.push(use);
     entry.uses.push(use);
   }
@@ -96,28 +102,61 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
       const tree = file.sourceFile;
       header = tree.statements[0]!.getStart(tree);
       prologue = header;
+      let strict = false;
       for (const statement of tree.statements) {
         if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) break;
+        if (statement.expression.text === "use strict") strict = true;
         prologue = statement.end;
+      }
+      function fields(node: ts.ObjectLiteralExpression) {
+        let first = 0, row: Record<string, unknown> = Object.create(null);
+        const parts = node.properties;
+        for (let index = 0; index <= parts.length; index++) {
+          const field = parts[index];
+          if (field && addField(row, field)) continue;
+          if (index > first) {
+            const pos = parts[first]!.getStart(tree), end = parts[index - 1]!.end;
+            if (index - first >= 3 && end - pos >= 26) record(pos, end, row, "fields");
+            else for (let i = first; i < index; i++) visit(parts[i]!);
+            row = Object.create(null);
+          }
+          if (field) visit(field);
+          first = index + 1;
+        }
       }
       function visit(node: ts.Node) {
         const parent = node.parent;
+        if (strict && ts.isExpressionStatement(node) && ts.isBlock(parent) && parent.statements[0] === node &&
+          ts.isStringLiteral(node.expression) && node.expression.text === "use strict") {
+          record(node.getStart(tree), node.end, null, "directive");
+          return;
+        }
+        if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) {
+          const template = ts.isTemplateSpan(parent) ? parent.parent : parent;
+          if (node.pos > start && !ts.isTaggedTemplateExpression(template.parent) && node.text.length >= 8) {
+            record(node.getStart(tree) + 1, node.end - (ts.isTemplateTail(node) ? 1 : 2), node.text, "template");
+          }
+          return;
+        }
         if (ts.isIdentifier(node) && ts.isPropertyAccessExpression(parent) && parent.name === node) {
-          record(node.getStart(tree) - (parent.questionDotToken ? 0 : 1), node.end, node.text, true);
+          record(node.getStart(tree) - (parent.questionDotToken ? 0 : 1), node.end, node.text, "key");
           return;
         }
         if ((ts.isIdentifier(node) || ts.isStringLiteral(node)) && ts.isPropertyAssignment(parent) && parent.name === node) {
-          if (node.text !== "__proto__") record(node.getStart(tree), node.end, node.text, true);
+          if (node.text !== "__proto__") record(node.getStart(tree), node.end, node.text, "key");
           return;
         }
         const object = ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node);
+        if (object && ((ts.isBinaryExpression(parent) && parent.left === node && ts.isAssignmentOperator(parent.operatorToken.kind))
+          || ts.isForOfStatement(parent) || ts.isForInStatement(parent))) return;
         const largeString = ts.isStringLiteralLikeNode(node) && node.text.length >= 2_000;
         if ((largeString || (node.pos > start && (object || ts.isStringLiteralLikeNode(node)))) && valuePosition(node)) {
           const value = data(node);
           if (value !== undefined && (!object || Buffer.byteLength(source.slice(node.pos, node.end)) >= 18)) {
-            record(node.getStart(tree), node.end, value, false);
+            record(node.getStart(tree), node.end, value, "value");
             return;
           }
+          if (ts.isObjectLiteralExpression(node)) return fields(node);
         }
         node.forEachChild(visit);
       }
@@ -129,16 +168,17 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
   const ranked = [...entries.values()].sort((a, b) => b.uses.length - a.uses.length || (a.key < b.key ? -1 : 1));
   for (const entry of ranked) {
     const { uses, key, value } = entry;
+    if (value === null) continue;
     const bytes = Buffer.byteLength(key);
     if (typeof value === "string" && uses.length > 1) {
       const gain = uses.reduce((sum, use) => sum + use.width - 2, 0);
-      if (gain > bytes + 4 && (bytes < 18 || uses.some(use => use.brackets || use.pos < start))) {
+      if (gain > bytes + 4 && (bytes < 18 || uses.some(use => use.place === "key" || use.pos < start))) {
         entry.binding = prefix + constants.length;
         constants.push(entry.binding + "=" + key);
         continue;
       }
     }
-    if (uses.some(use => use.pos > start && !use.brackets && use.width >= 14)) {
+    if (uses.some(use => use.pos > start && use.place !== "key" && use.width >= 14)) {
       entry.index = values.length;
       values.push(value);
     }
@@ -146,14 +186,19 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
   const chunks = [source.slice(header, prologue)];
   if (constants.length) chunks.push("var ", constants.join(","), ";");
   let offset = prologue;
-  for (const { pos, end, entry, brackets, width } of edits) {
+  for (const { pos, end, entry, place, width } of edits) {
     let name = entry.binding;
-    if (!name) {
-      if (entry.index === undefined || brackets || pos < start || width < 14) continue;
+    if (place === "directive") name = "";
+    else if (!name) {
+      if (entry.index === undefined || place === "key" || pos < start || width < 14) continue;
       name = typeof entry.value === "string" ? table + "[" + entry.index + "]" : copy + "(" + entry.index + ")";
     }
     replaced?.(pos, width);
-    chunks.push(source.slice(offset, pos), brackets ? "[" + name + "]" : " " + name + " ");
+    chunks.push(source.slice(offset, pos));
+    if (place === "key") chunks.push("[", name, "]");
+    else if (place === "fields") chunks.push("...", name);
+    else if (place === "template") chunks.push("${", name, "}");
+    else chunks.push(" ", name, " ");
     offset = end;
   }
   chunks.push(source.slice(offset), `\nvar ${table},${copy};function ${install}(t,c){${table}=t;${copy}=c}\n`);
