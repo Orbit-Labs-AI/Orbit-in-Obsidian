@@ -215,7 +215,7 @@ export const tones: readonly Proof[] = [
     });
     assert.deepEqual(problems, []);
   } },
-  { name: "a rich field draws one frame that becomes the focus ring, never a frame inside a frame", async run({ screen }) {
+  { name: "a rich field stands on one soft ground with a line below it that takes the accent while one writes, never in a frame", async run({ screen }) {
     const problems = await screen.run(async () => {
       const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
       const before = [document.body.className, document.body.style.cssText];
@@ -241,10 +241,12 @@ export const tones: readonly Proof[] = [
         ] as const) {
           const field = stage.querySelector<HTMLElement>(sel)!;
           const inner = field.querySelector<HTMLElement>(innerSel)!;
+          (document.activeElement as HTMLElement | null)?.blur();
+          const fs = getComputedStyle(field), rest = fs.backgroundImage;
+          if (!rest.startsWith("linear-gradient")) out.push(`${theme} ${label}: no line below at rest`);
           inner.focus();
-          const fs = getComputedStyle(field);
-          if (parseFloat(fs.borderTopWidth) < 1) out.push(`${theme} ${label}: field lacks frame border`);
-          if (fs.boxShadow === "none") out.push(`${theme} ${label}: focused field lacks focus ring`);
+          if (fs.backgroundImage === rest || !fs.backgroundSize.includes("2px")) out.push(`${theme} ${label}: the line does not show where one writes`);
+          if (fs.borderTopColor !== "rgba(0, 0, 0, 0)" || fs.boxShadow !== "none") out.push(`${theme} ${label}: a frame ${fs.borderTopColor} ${fs.boxShadow}`);
           for (const child of [field.querySelector<HTMLElement>(".cm-editor"), inner].filter(Boolean) as HTMLElement[]) {
             const cs = getComputedStyle(child);
             if (parseFloat(cs.borderTopWidth) > 0) out.push(`${theme} ${label} ${child.tagName}: inner border ${cs.borderTopWidth}`);
@@ -254,7 +256,7 @@ export const tones: readonly Proof[] = [
         }
         const titleField = stage.querySelector<HTMLElement>(".orbit-dialog-title .orbit-field")!;
         titleField.querySelector<HTMLElement>(".cm-content")!.focus();
-        if (getComputedStyle(titleField).boxShadow !== "none") out.push(`${theme} title field should stay frameless`);
+        if (getComputedStyle(titleField).backgroundImage !== "none") out.push(`${theme} title field should stay bare`);
       }
       stage.remove();
       [document.body.className, document.body.style.cssText] = before as [string, string];

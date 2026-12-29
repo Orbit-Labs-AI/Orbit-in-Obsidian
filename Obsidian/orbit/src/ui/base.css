@@ -8,9 +8,9 @@
 
 @layer orbit.base {
   body {
-    --orbit-here: color-mix(in oklab, var(--interactive-accent) 28%, var(--text-normal));
+    --orbit-here: color-mix(in oklab, var(--interactive-accent) 23%, var(--text-normal));
     --orbit-link: color-mix(in oklab, var(--link-color) 38%, var(--text-normal));
-    --orbit-soft: color-mix(in oklab, var(--text-muted) 36%, var(--text-normal));
+    --orbit-soft: color-mix(in oklab, var(--text-muted) 28%, var(--text-normal));
     --orbit-crit: color-mix(in srgb, var(--text-error) 52%, var(--text-normal));
     --orbit-warn: color-mix(in srgb, var(--text-warning) 34%, var(--text-normal));
     --orbit-good: color-mix(in srgb, var(--text-success) 34%, var(--text-normal));
