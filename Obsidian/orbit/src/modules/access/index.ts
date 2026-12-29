@@ -73,8 +73,9 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
         const first = touched(asked);
         if (!first.yes || !changes?.length) return first;
         const answer = check(by, changes, operation === undo || operation === resolveConflict);
-        checked = { changes, by, answer };
-        queueMicrotask(() => { checked = undefined; });
+        const entry = { changes, by, answer };
+        checked = entry;
+        void Promise.resolve().then(() => { if (checked === entry) checked = undefined; });
         return answer;
       } catch (error) {
         report(error);

@@ -246,10 +246,14 @@ test("only access guards, and each shared collection is accounted for by its own
       else assert.equal(found.length, 1);
     }
   }
-  const shared = (id: string) => ![...modules.flatMap(m => m.of.collections ?? []), settings, deviceSettings, questions].some(of => of.id === id && of.place === "device");
-  assert.deepEqual(unguarded.filter(shared).sort(), [
-    "alphaino.chats", "alphaino.readings", "alphaino.turns", "anchor.passages", "board.views", "config.settings", "document.files", "identity.devices", "inbox.marks", "layout.startup", "layout.tab-handoff", "layout.team-template",
-    "project.projects", "review.reviews", "review.texts",
+  assert.deepEqual(unguarded.sort(), [
+    "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns",
+    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
+    "comment.selections", "config.device-settings", "config.settings", "config.start", "detail.blanks", "docmodel.intents",
+    "document.files", "document.snapshot", "editor.drafts", "export.memory", "identity.devices", "identity.known",
+    "inbox.clock", "inbox.marks", "inbox.snapshots", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
+    "mention.put-away", "mention.sendings", "model.choices", "model.consents", "model.exchanges", "model.payers",
+    "ops.questions", "project.projects", "review.reviews", "review.texts", "ui.looks",
   ]);
 });
 

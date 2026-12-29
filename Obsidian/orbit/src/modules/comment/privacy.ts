@@ -1,4 +1,5 @@
 import { commentRefusals, comments, threads, visibleThread, type CommentKey, type Thread, type ThreadKey } from "../../contracts/comment.ts";
+import type { TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Act, type Eye, type Key, type Look, type Tx } from "../../kernel/index.ts";
 import type { TargetPrivacy } from "../../shared/privacy.ts";
 import type { DeleteRefusal } from "./rules.ts";
@@ -6,6 +7,7 @@ import type { DeleteRefusal } from "./rules.ts";
 export type DiscussionChange = "content" | "visibility";
 export type CurrentPrivacy = (target: Key, change?: DiscussionChange, eye?: Look) => TargetPrivacy;
 export type PrivacyCheck = (target: Key, eye: Eye, change?: DiscussionChange) => TargetPrivacy | Promise<TargetPrivacy>;
+export type TaskCheck = (key: TaskKey, look: Pick<Look, "get">) => void;
 export type Destination = { readonly on: Key; readonly private: boolean };
 
 export function matchesScope(scope: TargetPrivacy, row: Thread, change: DiscussionChange = "content"): boolean {
@@ -26,8 +28,13 @@ export function allowDelete(problem: DeleteRefusal | null) {
   if (problem) throw new Refusal(problem, commentRefusals[problem]);
 }
 
-export function destinations(privacy?: PrivacyCheck, current?: CurrentPrivacy, change: DiscussionChange = "content") {
+export function destinations(privacy?: PrivacyCheck, current?: CurrentPrivacy, change: DiscussionChange = "content", checkTask?: TaskCheck) {
+  const checkedTask = (on: Key, look: Pick<Look, "get">) => {
+    if (checkTask && on.startsWith("task:")) checkTask(on as TaskKey, look);
+  };
+
   const check = async (on: Key, eye: Eye, row?: Thread): Promise<Destination> => {
+    checkedTask(on, eye);
     const scope = await privacy?.(on, eye, change);
     if (!scope || scope === "unknown" || row && !matchesScope(scope, row, change)) refused();
     return { on, private: scope === "private" };
@@ -35,6 +42,7 @@ export function destinations(privacy?: PrivacyCheck, current?: CurrentPrivacy, c
 
   const verify = (plan: Destination | null, on: Key, eye: Look, row?: Thread): Destination => {
     if (!plan || plan.on !== on) refused();
+    checkedTask(on, eye);
     const scope = plan.private ? "private" : "shared";
     if (row && !matchesScope(scope, row, change)) refused();
     if (current && current(on, change, eye) !== scope) refused();

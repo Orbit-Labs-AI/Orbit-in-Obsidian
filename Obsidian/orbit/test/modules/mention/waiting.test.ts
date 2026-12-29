@@ -4,7 +4,7 @@ import { cannot } from "../../../src/contracts/agent.ts";
 import { answers, dropAnswer, viewAnswer } from "../../../src/contracts/answer.ts";
 import { docmodelModule } from "../../../src/contracts/docmodel.ts";
 import { ensureFile, registeredFiles } from "../../../src/contracts/document.ts";
-import { notePanels, triggers, type NotePanelSpec, type NotePanelsCode, type PickedItem, type TriggerCode } from "../../../src/contracts/editor.ts";
+import { fields, notePanels, triggers, type FieldsService, type NotePanelSpec, type NotePanelsCode, type PickedItem, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
 import { mentionModule, putAwayRequest, sendings, TRIGGER, type Choice } from "../../../src/contracts/mention.ts";
 import { offer, Refusal, type Gesture, type Point } from "../../../src/kernel/index.ts";
@@ -39,10 +39,11 @@ class Open extends Desk {
     ] });
     this.notes = notes;
     const bench = this, { device } = this, setup = device.setup.bind(device), seat = {
-      host, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal),
+      host, here: host.home, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal),
       pressed: (event: Event): Gesture | undefined => { if (event.type !== "real" && event.type !== "click") return undefined; bench.pressed++; return bench.orbit.press(); },
     } as unknown as Screens;
-    device.setup = () => { const has = setup(); return { ...has, workspace: { kind, name: "" }, services: [...has.services ?? [], offer(screens, seat)] }; };
+    const showFields = (() => ({ show(parent: HTMLElement, { text }: { text: string }) { parent.textContent = text; return { update: async (next: string) => { parent.textContent = next; } }; } })) as unknown as FieldsService;
+    device.setup = () => { const has = setup(); return { ...has, workspace: { kind, name: "" }, services: [...has.services ?? [], offer(screens, seat), offer(fields, showFields)] }; };
   }
   override async open(): Promise<this> {
     await super.open();
@@ -350,7 +351,8 @@ test("that box is there again after the note was closed and after a restart, unt
 });
 
 test("an end without an answer is told too, also after a restart, until it is put away; an answer in its place needs no box", { tags: ["mention.ask-here", "agent.progress"] }, async () => {
-  const failed = await new Open().open(), end = Promise.withResolvers<"model">(), { from } = await failed.pick();
+  const { host, win, dispose } = domHost();
+  const failed = await new Open(undefined, undefined, host).open(), end = Promise.withResolvers<"model">(), { from } = await failed.pick();
   failed.program.work = () => end.promise;
   await failed.press(from);
   await cut(failed, `${ASK}\n\n`);
@@ -360,12 +362,24 @@ test("an end without an answer is told too, also after a restart, until it is pu
   await failed.device.close();
   await failed.open();
   assert.deepEqual(failed.panels.map(({ id }) => id), ["left"]);
-  await failed.soon(failed.orbit.me.call(putAwayRequest, { request: failed.rows()[0]!.request, at: "2026-12-29T00:00:00.000Z" }));
+  const by = failed.orbit.as({ person: failed.orbit.me.me, agent: { id: "alphaino" } }, "agent");
+  const input = { request: failed.rows()[0]!.request, at: new Date(failed.world.now).toISOString() };
+  await failed.soon(by.call(putAwayRequest, input));
+  await failed.pass();
+  assert.deepEqual(failed.panels, []);
+  assert.match(win.document.body.textContent!, /Request hidden/);
+  const undo = [...win.document.querySelectorAll("button")].find(button => button.textContent?.trim() === "Undo");
+  assert.ok(undo);
+  undo.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+  await failed.pass();
+  assert.deepEqual(failed.panels.map(({ id }) => id), ["left"]);
+  await failed.soon(failed.orbit.me.call(putAwayRequest, input));
   await failed.pass();
   assert.deepEqual(failed.panels, []);
   await failed.device.close();
   await failed.open();
   assert.deepEqual(failed.panels, []);
+  dispose();
 
   const answered = await new Open().open(), { go } = await working(answered);
   answered.hear("closed");
@@ -476,5 +490,104 @@ test("when reading sendings fails once or during cleanup, the note reports it in
     } finally {
       dispose();
     }
+  }
+});
+
+test("after a failed answer in a note, the panel says why, shows the terms line, and offers Ask again beside Hide for one new press and sending", { tags: ["mention.ask-here", "agent.progress"] }, async () => {
+  const { host, win, dispose } = domHost();
+  const note = await new Open(undefined, undefined, host).open();
+  try {
+    const { from } = await note.pick();
+    note.program.work = async () => "provider";
+    await note.press(from);
+    assert.deepEqual([note.asked.length, note.rows().map(({ state, why }) => [state, why])], [1, [["failed", "provider"]]]);
+    await note.pass(10_000);
+    assert.equal(note.asked.length, 1, "nothing goes out by itself after a failure");
+
+    const el = win.document.createElement("div");
+    const end = note.panels[0]!.render(el as never, {} as never) as () => void;
+    try {
+      await note.pass();
+      const buttons = () => [...el.querySelectorAll("button")].map(b => b.textContent?.trim() ?? "");
+      assert.match(el.textContent ?? "", /takes no more questions/i, "shows failure words");
+      assert.match(el.textContent ?? "", /on the account/i, "shows the line of terms as at first");
+      assert.ok(buttons().includes("Ask again"), `expected Ask again beside Hide, got ${JSON.stringify(buttons())}`);
+      assert.ok(buttons().includes("Hide"), `expected Hide button, got ${JSON.stringify(buttons())}`);
+
+      (host.language as ReturnType<typeof state<string>>).value = "zh";
+      await new Promise(done => setImmediate(done));
+      assert.match(el.textContent ?? "", /不再接受请求/);
+      assert.ok(buttons().includes("再问一次"), `expected 再问一次 in Chinese, got ${JSON.stringify(buttons())}`);
+      assert.ok(buttons().includes("收起"), `expected 收起 in Chinese, got ${JSON.stringify(buttons())}`);
+
+      (host.language as ReturnType<typeof state<string>>).value = "en";
+      await new Promise(done => setImmediate(done));
+
+      const hold = Promise.withResolvers<void>();
+      note.program.work = async handoff => { const draft = note.begin(handoff); draft.say(TEXT); await hold.promise; return note.end(draft); };
+      const askAgain = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Ask again")!;
+      askAgain.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+      askAgain.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+      await note.pass();
+      assert.equal(note.asked.length, 2, "one new sending, never twice");
+      assert.notEqual(note.asked[0]!.request, note.asked[1]!.request, "new sending gets a new request key");
+
+      hold.resolve();
+      await note.pass();
+      assert.equal(note.text, around(`${ASK}\n\n${TEXT}`));
+      await note.device.close();
+      await note.open();
+      assert.deepEqual(note.panels, [], "the old failed request was put away and does not return after restart");
+    } finally {
+      end();
+    }
+  } finally {
+    dispose();
+  }
+});
+
+test("Ask again refuses unseen terms and Hide after a failure removes the panel cleanly", { tags: ["mention.ask-here", "mention.recipients"] }, async () => {
+  const { host, win, dispose } = domHost();
+  const note = await new Open(undefined, undefined, host).open();
+  try {
+    const { from } = await note.pick();
+    note.program.work = async () => "provider";
+    await note.press(from);
+    const el = win.document.createElement("div");
+    const end = note.panels[0]!.render(el as never, {} as never) as () => void;
+    try {
+      await note.pass();
+      const { terms } = note.program;
+      note.program.terms = async (...all) => ({ ...await terms(...all), account: "account-2" });
+      const askAgain = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === "Ask again")!;
+      askAgain.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+      await note.pass();
+      assert.equal(note.asked.length, 1, "changed unseen terms must not send on first press");
+      assert.deepEqual(note.waiting, ["a"], "name waits again with updated terms");
+      note.program.work = async handoff => { const draft = note.begin(handoff); draft.say(TEXT); return note.end(draft); };
+      await note.press(from);
+      assert.deepEqual([note.asked.length, note.program.runs[1]!.terms.account], [2, "account-2"]);
+    } finally {
+      end();
+    }
+
+    const hideNote = await new Open(undefined, undefined, host).open();
+    const { from: hideFrom } = await hideNote.pick();
+    hideNote.program.work = async () => "provider";
+    await hideNote.press(hideFrom);
+    const hideEl = win.document.createElement("div");
+    const endHide = hideNote.panels[0]!.render(hideEl as never, {} as never) as () => void;
+    try {
+      await hideNote.pass();
+      const hideBtn = [...hideEl.querySelectorAll("button")].find(b => b.textContent?.trim() === "Hide")!;
+      hideBtn.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+      await hideNote.pass();
+      assert.deepEqual(hideNote.panels, [], "Hide removes the failed panel completely");
+      assert.deepEqual(hideNote.waiting, [], "Hide leaves no waiting Ask chip");
+    } finally {
+      endHide();
+    }
+  } finally {
+    dispose();
   }
 });
