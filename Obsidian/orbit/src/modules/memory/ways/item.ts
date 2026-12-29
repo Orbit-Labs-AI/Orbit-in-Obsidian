@@ -48,10 +48,10 @@ function sources(context: Context, setup: Setup): PartCode {
           if (!shown) return null;
           return [
             ...shown.sources.map(one => sentence(["{link}　{quote}　{state}", "{link}  {quote}  {state}"], {
-              link: /^https?:/i.test(one.at) ? one.at : h(Button, {
+              link: /^https?:/i.test(one.at) ? asWritten(one.at) : h(Button, {
                 icon: "link", label: asWritten(one.title || one.at), onPress: () => visit(one.at, stay, context.use(screens)),
               }),
-              quote: one.words ?? "", state: pair(standings[one.state]),
+              quote: asWritten(one.words ?? ""), state: pair(standings[one.state]),
             }, "side")),
             shown.look && h(Button, { label: ["仍然成立", "Still true"], icon: "check", onPress: () => actions.still(shown) }),
           ];
@@ -80,7 +80,7 @@ export function entryItem(context: Context, setup: Setup): ItemCode {
         id, icon, name: { zh: label[0], en: label[1] },
         run(event) {
           const ground = context.use(screens).here;
-          if (event instanceof Event && event.target instanceof Element) return onPress({ at: event.target, ground, event, life: ground.view });
+          if (event instanceof ground.win.value.Event && event.target instanceof ground.win.value.Element) return onPress({ at: event.target, ground, event, life: ground.view });
         },
       })),
     };

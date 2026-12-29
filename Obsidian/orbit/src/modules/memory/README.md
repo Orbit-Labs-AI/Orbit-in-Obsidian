@@ -40,7 +40,7 @@ The [memory contract](../../contracts/memory.ts) declares three collections. `me
 
 ## Using Memory
 
-The [Memory page](page/index.ts) shows current entries and a timeline of beginnings and endings. Choose a subject, search, or filter by changed sources, ended entries or what agents remembered. In a team, **Only mine** and **Shared** filter before pagination. Open an entry to correct it, follow a source or review a change. Press **N** to write, **E** to record a change, **S** to confirm a changed source, **M** to merge selected entries or **Delete** to forget.
+The [Memory page](page/index.ts) shows current entries and a timeline of beginnings and endings. Choose a subject, search, or filter by changed sources, ended entries or what agents remembered. In a team, Only mine and Shared filter before pagination. Open an entry to correct it, follow a source or review a change. Press `N` to write, `E` to record a change, `S` to confirm a changed source, `M` to merge selected entries or `Delete` to forget.
 
 [Remember this](ways/remember.ts) previews selected note text, a comment, a task or an answer before saving privately. Selections over 300 characters go into the details; quotes keep at most 400 characters. **Sum up** prepares a question about the selected entries or the current page in AlphainO. You review it before sending. The [answer line](ways/beside.ts) offers Undo and Change for private entries from that run. Tasks show entries sourced from them; projects show entries about them.
 

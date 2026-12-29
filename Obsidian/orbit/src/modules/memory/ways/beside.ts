@@ -3,7 +3,7 @@ import type { BelowCode } from "../../../contracts/comment.ts";
 import { openItem, openNew, type PartCode } from "../../../contracts/detail.ts";
 import { createEntry, entries, rememberThis, type Memory } from "../../../contracts/memory.ts";
 import type { Draw, Key, Stay } from "../../../kernel/index.ts";
-import { Button, h, ItemLink, mount, pair, sentence } from "../../../ui/index.ts";
+import { asWritten, Button, h, ItemLink, mount, pair, sentence } from "../../../ui/index.ts";
 import type { Actions } from "../page/actions.ts";
 import { inItem, recentlyRemembered } from "../page/presentation.ts";
 
@@ -51,7 +51,7 @@ export function afterAnswer(setup: (stay: Stay) => Actions): Draw {
         const answer = asked.value[0]?.answer;
         return [
           ...rows.value.map(row => sentence(["已记住：{text} {undo} {edit}", "Remembered: {text} {undo} {edit}"], {
-            text: row.text,
+            text: asWritten(row.text),
             undo: h(Button, { label: ["撤销", "Undo"], onPress: from => actions.reverse(row.$.made.act, from) }),
             edit: h(Button, { label: ["更正", "Change"], onPress: () => actions.open(row.key) }),
           }, "side")),

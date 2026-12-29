@@ -6,7 +6,7 @@ import {
 import { digest, Refusal, undo, type ActId, type Day, type Revision, type Stay } from "../../../kernel/index.ts";
 import { isDay, localDay } from "../../../shared/day.ts";
 import {
-  confirm, DateField, fill, h, openDialog, pair, sentence, TextField, toast,
+  asWritten, confirm, DateField, fill, h, openDialog, pair, sentence, TextField, toast,
   type From, type Screens, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { canForget, type teamEntries } from "../team.ts";
@@ -54,7 +54,7 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
       says: limits, items: goes.map(one => one.text),
       also: [
         steps.length > 1 && sentence(["先移除私密记忆，再移除共享记忆。两步可分别撤销。", "Private memories go first, then shared memories. Undo each step separately."], {}),
-        !!stays.length && sentence(["另有 {n} 条属于其他成员，会保留。", "{n} memories belonging to other members will remain."], { n: stays.length }),
+        !!stays.length && sentence(["另有 {n} 条属于其他成员，会保留。", "{n} memories belonging to other members will remain."], { n: asWritten(String(stays.length)) }),
       ],
       act: { label: forgetLabel, onPress: apply },
     })(from);
@@ -73,13 +73,13 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
       says: share ? ["团队成员都能阅读和更正以下内容。私密来源不会共享。", "Everyone on the team can read and correct the following. Private sources stay private."]
         : ["已有的阅读记录和副本无法收回。", "This cannot take back what others already read or copied."],
       also: [
-        sentence(["{text}", "{text}"], { text: row.text }),
-        out.details && sentence(["{details}", "{details}"], { details: out.details }),
-        !!out.about.length && sentence(["归类：{names}", "About: {names}"], { names: out.about.map(one => one.about === "person:me" ? stay.me : one.name).join(", ") }),
-        row.since && sentence(["从 {day} 起", "Since {day}"], { day: row.since }),
-        row.until && sentence(["到 {day} 为止", "Until {day}"], { day: row.until }),
+        sentence(["{text}", "{text}"], { text: asWritten(row.text) }),
+        !!out.details && sentence(["{details}", "{details}"], { details: asWritten(out.details) }),
+        !!out.about.length && sentence(["归类：{names}", "About: {names}"], { names: asWritten(out.about.map(one => one.about === "person:me" ? stay.me : one.name).join(", ")) }),
+        row.since && sentence(["从 {day} 起", "Since {day}"], { day: asWritten(row.since) }),
+        row.until && sentence(["到 {day} 为止", "Until {day}"], { day: asWritten(row.until) }),
         row.always && sentence(["提问时一定带上", "Always included when relevant"], {}),
-        ...shown.map(source => sentence(["来源：{title}（{at}）{quote}", "Source: {title} ({at}) {quote}"], { title: source.title, at: source.at, quote: source.words ?? "" })),
+        ...shown.map(source => sentence(["来源：{title}（{at}）{quote}", "Source: {title} ({at}) {quote}"], { title: asWritten(source.title), at: asWritten(source.at), quote: asWritten(source.words ?? "") })),
       ],
       act: { label, onPress: async ({ event }) => {
         current(seen);
@@ -96,7 +96,7 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
     openDialog(ui.here, ui.host.life, {
       key: `memory.replace:${row.key}`, title: ["情况变了", "It has changed"], start: { text: "", day: String(localDay(now())) },
       draw: ({ fields }) => [
-        sentence(["之前：{text}", "Previously: {text}"], { text: row.text }),
+        sentence(["之前：{text}", "Previously: {text}"], { text: asWritten(row.text) }),
         h(TextField, { label: ["现在的情况", "What holds now"], value: fields.text, first: true }),
         h(DateField, { label: ["从哪天起", "Since"], value: fields.day, clearable: false }),
       ],
@@ -115,7 +115,7 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
     if (!first || rows.length < 2 || rows.some(row => row.$.private !== first.$.private)) throw new Refusal("not-several", memoryRefusals["not-several"]);
     openDialog(ui.here, ui.host.life, {
       key: `memory.merge:${digest(JSON.stringify(selected))}`, title: ["合成一条记忆", "Merge memories"], start: { text: first.text },
-      draw: ({ fields }) => [h(TextField, { label: ["合并后的内容", "Merged text"], value: fields.text, first: true }), ...rows.map(row => sentence(["{text}", "{text}"], { text: row.text }, "side"))],
+      draw: ({ fields }) => [h(TextField, { label: ["合并后的内容", "Merged text"], value: fields.text, first: true }), ...rows.map(row => sentence(["{text}", "{text}"], { text: asWritten(row.text) }, "side"))],
       save: { label: ["合并", "Merge"], run: async ({ text }) => {
         const { act } = await stay.call(mergeEntries, { entries: rows.map(row => row.key), text }, { expect: selected.map(row => row.revision) });
         done(["已合成一条记忆", "Memories merged"], act);

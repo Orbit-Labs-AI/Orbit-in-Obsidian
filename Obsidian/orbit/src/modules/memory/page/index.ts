@@ -165,8 +165,8 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
           groups: months.map(id => ({ id, name: [formatMonthTitle(`${id}-01`, "zh"), formatMonthTitle(`${id}-01`, "en")] })),
           id: one => `${one.row.entry}/${one.ended ? "end" : "start"}`, name: one => one.row.text,
           facts: [
-            { id: "about", name: aboutLabel, width: 14, draw: one => who(one.row) },
-            { id: "day", name: ["日期", "Day"], width: 16, end: true, draw: one => fill(one.ended ? ["结束于 {day}", "Ended {day}"] : ["开始于 {day}", "Began {day}"], { day: one.day }) },
+            { id: "about", name: aboutLabel, width: 144, draw: one => who(one.row) },
+            { id: "day", name: ["日期", "Day"], width: 160, end: true, draw: one => fill(one.ended ? ["结束于 {day}", "Ended {day}"] : ["开始于 {day}", "Began {day}"], { day: one.day }) },
           ],
           actions: one => rowActions(one.row), onOpen: one => open(one.row),
         });
@@ -175,8 +175,8 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
         place: "memory.list", label: viewLabel, rows: result.entries, empty, chosen, id: one => one.entry, name: one => one.text,
         title: one => one.look ? fill(["{text}（待核对）", "{text} (needs a look)"], { text: one.text }) : one.text,
         facts: [
-          { id: "about", name: aboutLabel, width: 15, draw: who },
-          { id: "day", name: ended.value ? ["截至", "Until"] : ["起始", "Since"], width: 11, end: true, draw: one => (ended.value ? one.until : one.since) ?? "" },
+          { id: "about", name: aboutLabel, width: 152, draw: who },
+          { id: "day", name: ended.value ? ["截至", "Until"] : ["起始", "Since"], width: 112, end: true, draw: one => (ended.value ? one.until : one.since) ?? "" },
         ],
         actions: rowActions, onOpen: open,
       });
@@ -196,7 +196,7 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
           { id: "current", label: ["当前", "Current"] }, { id: "time", label: ["时间", "Timeline"] }, ...(count?.coming || view.value === "future" ? [{ id: "future", label: ["将来", "Upcoming"] as Words }] : []),
         ] },
         counts: [
-          about.value && h(FilterChip, { label: asWritten(selectedName()), onRemove: () => choose("") }),
+          !!about.value && h(FilterChip, { label: asWritten(selectedName()), onRemove: () => choose("") }),
           scope.value && h(FilterChip, { label: scope.value === "mine" ? ["仅自己", "Only mine"] : ["已共享", "Shared"], onRemove: () => { scope.value = undefined; } }),
           agents.value && h(FilterChip, { label: agentLabel, onRemove: () => { agents.value = false; } }),
           !!newer.length && !agents.value && h(Button, { label: fill(["Agent 新记了 {n} 条", "{n} new from agents"], { n: newer.length }), onPress: mark }),
@@ -212,7 +212,7 @@ function mountPage(screen: Parameters<Draw>[0], stay: Stay, context: Context, ac
         news: cause && h(AlertBar, { tone: "crit", text: cause, exits: [{ label: ["重试", "Try again"], onPress: () => { error.value = null; tick.value++; } }] }),
         foot: h(FootLine, {}, [
           pages.value.length > 0 && h(Button, { label: ["上一页", "Previous"], onPress: () => { pages.value = pages.value.slice(0, -1); chosen.value = new Set(); } }),
-          result?.more && h(Button, { label: ["下一页", "Next"], onPress: () => { pages.value = [...pages.value, result.more!]; chosen.value = new Set(); } }),
+          !!result?.more && h(Button, { label: ["下一页", "Next"], onPress: () => { pages.value = [...pages.value, result.more!]; chosen.value = new Set(); } }),
           team && sentence(["私密记忆仅保留在此设备上。", "Private memories stay on this device."], {}, "side"),
         ]),
       }, result ? body(result) : !cause && h(LoadingState, { shape: "rows", count: 8 }));

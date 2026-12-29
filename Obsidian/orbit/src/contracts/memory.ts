@@ -49,7 +49,7 @@ export const standings = {
 export type Standing = keyof typeof standings;
 
 const at = text(limits.address, {
-  zh: "来源的位置：笔记或其中的块（docmodel.get 给出的 at）、评论、任务、决策、消息、对话中的一条，另一条记忆，或网址",
+  zh: "来源的位置：笔记或其中的块（读取笔记时返回的位置）、评论、任务、决策、消息、对话中的一条，另一条记忆，或网址",
   en: "Where it comes from: a note or a block of it as docmodel.get names it, a comment, task, decision, message, an entry of a chat, another memory, or a web address",
 });
 const quote = text(limits.quote, { zh: "那里的原话，照抄", en: "The exact words that stand there" });
@@ -115,7 +115,7 @@ export const memoryRefusals = {
   "no-name": { zh: "请写下归在哪里", en: "Say what it is about" },
   "no-person": { zh: "找不到这个人。没有账号的人写成 people/名字", en: "Nobody is known by that ID. For somebody without an account write people/NAME" },
   "no-project": { zh: "找不到这个项目", en: "This project can't be found" },
-  "no-time": { zh: "时间请写成 2026-12、2026-W52 或 2026-12-29", en: "Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29" },
+  "no-time": { zh: "时间请写成年月、年和周次或年月日，例如 2026-12 或 2026-12-29", en: "Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29" },
   secret: { zh: "这像是密码或密钥。记忆会随提问发给模型，所以没有记下", en: "This looks like a password or key. Memories go to a model with your questions, so it was not kept" },
   "not-author": { zh: "只有作者、记忆所指的人或维护者可以移走这条记忆。收回只能由作者操作。", en: "Only its author, a person it is about or a maintainer may remove this memory. Only its author may take it back." },
   "private-source": { zh: "共享的记忆只能引用大家都能看到的来源。", en: "A shared memory can only cite sources that everybody can read." },
@@ -468,11 +468,12 @@ export const memoryModule = contract({
     give(beside, { id: "memory.along", feature: "memory.along", data: {} }),
     give(belowAnswer, { id: "memory.below", feature: "memory.by-itself", data: { order: 20 } }),
     give(below, { id: "memory.comment", feature: "memory.write", data: {} }),
+    command(openBlank, { id: "memory.create", name: { zh: "新建记忆", en: "New memory" }, input: { by: createEntry.id }, icon: "brain" }),
     give(items, { id: "memory.item", feature: "detail.item", data: memoryItem }),
     give(parts, { id: "memory.on-item", feature: "memory.in-item", data: { on: ["task", "project"], name: memoryPage.name, place: "folded", order: 170, as: "own" } }),
-    command(openMemory, { icon: "brain" }), memoryPage,
-    command(openBlank, { id: "memory.create", name: { zh: "新建记忆", en: "New memory" }, input: { by: createEntry.id }, icon: "brain" }),
+    command(openMemory, { icon: "brain" }),
     command(rememberThis, { needs: "note", icon: "brain" }),
+    memoryPage,
     way("menu", rememberThis, { id: "memory.remember-here", at: "editor", group: "change", icon: "brain" }),
   ],
   labels: dimensions,

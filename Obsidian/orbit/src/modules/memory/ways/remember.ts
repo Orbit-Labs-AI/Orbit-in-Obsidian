@@ -13,7 +13,7 @@ import { FileText } from "../../../shared/markdown/text.ts";
 import { fileOfPlace, sliceSafe } from "../../../shared/passage/rules.ts";
 import { noteTitle } from "../../../shared/path.ts";
 import { watchPoint } from "../../../shared/points.ts";
-import { h, openDialog, pair, screens, sentence, TextField, toast, type Screens, type Words } from "../../../ui/index.ts";
+import { asWritten, h, openDialog, pair, screens, sentence, TextField, toast, type Screens, type Words } from "../../../ui/index.ts";
 import type { Actions } from "../page/actions.ts";
 import { fromSelection } from "../page/presentation.ts";
 import type { createPlaces } from "../places.ts";
@@ -105,9 +105,9 @@ export function memoryWays(context: Context, placeNow: PlaceNow, actions: (stay:
           title: ["记住这个", "Remember this"], start: { text: value.text },
           draw: ({ fields }) => [
             h(TextField, { label: ["记住什么", "What to remember"], value: fields.text, first: true }),
-            value.details && sentence(["说明：{text}", "Details: {text}"], { text: value.details }),
-            ...value.sources.map(one => sentence(["来源：{title} {quote}", "Source: {title} {quote}"], { title: one.title, quote: one.words ?? "" }, "side")),
-            input.about?.length && sentence(["归类：{names}", "About: {names}"], { names: input.about.join(", ") }),
+            !!value.details && sentence(["说明：{text}", "Details: {text}"], { text: asWritten(value.details) }),
+            ...value.sources.map(one => sentence(["来源：{title} {quote}", "Source: {title} {quote}"], { title: asWritten(one.title), quote: asWritten(one.words ?? "") }, "side")),
+            !!input.about?.length && sentence(["归类：{names}", "About: {names}"], { names: asWritten(input.about.join(", ")) }),
           ],
           save: {
             label: ["记住", "Remember"], refuse: ({ text }) => text.trim() ? null : pair(memoryRefusals.empty),
