@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  collection, contract, event, flag, implement, key, operation,
+  collection, contract, event, flag, implement, key, operation, Orbit,
   Refusal, resolveConflict, shape, signal, text, undo, view, writes, type Context, type Key, type Module, type Stay,
 } from "../../src/kernel/index.ts";
 import { Hub } from "../kit/world/carriers.ts";
@@ -682,4 +682,48 @@ test("a view leaving callback can save its draft before its stay caller expires"
   assert.equal(leavingError, undefined);
   assert.equal(orbit.me.get(drafts, "dr:1")?.body, "draft");
   await world.finish(orbit.close());
+});
+
+test("Orbit.open rejection cleanup does not evict a newer opening slot on the same host.local", async () => {
+  const world = new World(413);
+  const d = new Device(world, [], "ann");
+  const baseHost = d.host();
+  const firstFailure = Promise.withResolvers<string | undefined>();
+  let failOnce = true;
+  const origRead = baseHost.local.read.bind(baseHost.local);
+  baseHost.local.read = (name: string) => {
+    if (failOnce) {
+      failOnce = false;
+      return firstFailure.promise;
+    }
+    return origRead(name);
+  };
+  const host = baseHost;
+  const setup = d.setup();
+
+  const open1 = Orbit.open(host, [], setup);
+  open1.catch(() => {});
+  const open2Ready = Promise.withResolvers<{ readonly p: Promise<Orbit> }>();
+  const open3Ready = Promise.withResolvers<{ readonly p: Promise<Orbit> }>();
+  firstFailure.promise.catch(() => {
+    queueMicrotask(() => {
+      queueMicrotask(() => { open3Ready.resolve({ p: Orbit.open(host, [], setup) }); });
+      const p2 = Orbit.open(host, [], setup);
+      p2.catch(() => {});
+      open2Ready.resolve({ p: p2 });
+    });
+  });
+  firstFailure.reject(new Error("transient local read error"));
+
+  await assert.rejects(open1, /transient local read error/);
+  await assert.rejects((await open2Ready.promise).p, /transient local read error/);
+  const orbit3 = await world.finish((await open3Ready.promise).p);
+  const orbit4 = await world.finish(Orbit.open(host, [], setup));
+  try {
+    assert.equal(orbit4, orbit3);
+  } finally {
+    await world.finish(orbit4.close());
+    if (orbit4 !== orbit3) await world.finish(orbit3.close());
+    else await world.finish(orbit3.close());
+  }
 });

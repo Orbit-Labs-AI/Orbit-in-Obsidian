@@ -220,6 +220,8 @@ export interface KindData {
   readonly of: string
   readonly name: Name
   readonly icon: string
+  /** It has a page of its own among the places of Orbit, which leads to its board. */
+  readonly page?: true
   readonly fields: Readonly<Record<string, ShownField>>
   readonly chips: Readonly<Record<string, Chip>>
   /** The layouts that make sense for it, each as it begins. */

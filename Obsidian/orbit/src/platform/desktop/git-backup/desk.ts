@@ -15,7 +15,7 @@ export interface DeskHost extends Omit<RecordHost, "approved" | "guard" | "progr
   readonly backupHistory?: BackupHistory | undefined;
 }
 
-type Setup = (options: GitCarrierOptions, choice: () => GitChoice | null, guard: () => Guard | null) =>
+type Setup = (options: GitCarrierOptions, choice: () => GitChoice | null, guard: () => Guard | null, onIgnoreChanged?: () => void) =>
   Pick<GitDesk, "review" | "confirm"> & Pick<RecordHost, "approved"> & { activate?(choice: GitChoice, signal: AbortSignal): Promise<void> };
 type Catalogue = (open: (signal: AbortSignal) => Promise<{ repo: GitRepository; binding: string | null }>) =>
   Pick<GitDesk, "worktrees" | "saves">;
@@ -43,7 +43,7 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
   let mode: AbortController | undefined;
   let state = off, receipt: SignedReceipt | null = null;
   let holds = new Map<string, HeldWhy>(), revision = 0;
-  const access = setup({ ...options, obsidianSync: host.mixed }, () => choice, () => guard);
+  const access = setup({ ...options, obsidianSync: host.mixed }, () => choice, () => guard, () => carrier.touched(".gitignore", { byOrbit: true }));
   const detachHistory = host.backupHistory?.bind(options.root, access.approved);
   const browse = catalogue(async signal => {
     const deviceDir = await options.deviceDir();

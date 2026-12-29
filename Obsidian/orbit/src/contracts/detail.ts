@@ -87,6 +87,11 @@ export interface PartData {
   readonly edit?: Name;
 }
 export interface Moved { readonly rank: string; readonly order: readonly string[] }
+/** What an item is tied to and where notes name it, of whatever module, stand below one word; so does all that has happened to it. */
+export const tabs = {
+  relations: { id: "relations", name: { zh: "关联", en: "Relations" }, order: 165 },
+  history: { id: "detail.history", name: { zh: "历史", en: "History" }, order: 10_000 },
+} as const satisfies Readonly<Record<string, NonNullable<PartData["tab"]>>>;
 
 export interface ItemData {
   readonly kind: string;
@@ -344,7 +349,7 @@ export const sideView = view({ id: "detail.side", feature: "detail.side", name: 
 
 export const history = give(parts, {
   id: "detail.history", feature: "task.history",
-  data: { on: "every", name: { zh: "历史", en: "History" }, place: "folded", order: 10_000, as: "own" },
+  data: { on: "every", name: { zh: "修改记录", en: "Changes" }, place: "folded", order: 10_000, tab: tabs.history, as: "own" },
 });
 const by = shape({ person: text(80), agent: orNull(text(80)) }), value = json(1_200_010);
 export const listChanges = operation({

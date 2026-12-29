@@ -11,7 +11,7 @@ import { decisionHistory } from "./decision-history.ts";
 export { DECISION_DRAFT_UNDO_MS, decisionDrafts, discardDecisionDraft, draftSources, importLegacyDecisionDrafts, keepDecisionDraft, listDecisionDrafts, purgeDecisionDraft, restoreDecisionDraft, type DecisionDraftKey } from "./decision-drafts.ts";
 export { decisionHistory, decisionHistoryKinds, decisionHistoryStates } from "./decision-history.ts";
 export { correctionBetween, plain, sameWordings, standing, wordingOf } from "./decision-wording.ts";
-import { act, detailModule, itemKind, items, openNew, parts } from "./detail.ts";
+import { act, detailModule, tabs, itemKind, items, openNew, parts } from "./detail.ts";
 import { reference } from "./reference.ts";
 import { progress, waiting } from "./inbox.ts";
 import { ensureFile, fileKey, registeredFiles } from "./document.ts";
@@ -426,7 +426,7 @@ export const applied = event({ id: "decision.applied", feature: "decision.apply"
 export const voteCast = event({ id: "decision.vote-cast", feature: "decision.vote", name: { zh: "有人投票", en: "Vote cast" }, of: decisions, is: "changed", fields: ["ballots"] });
 export const started = event({ id: "decision.started", feature: "decision.start-end", name: { zh: "投票开始", en: "Vote started" }, of: decisions, is: "changed", fields: ["asked"] });
 export const turned = signal<{ readonly decision: DecisionKey; readonly state: DecisionState }>({ id: "decision.turned", feature: "decision.state", name: { zh: "到时间，状态变了", en: "Its time came and the state changed" } });
-const on = itemKind("decision"), relationsTab = { id: "relations", name: { zh: "关联", en: "Relations" }, order: 200 } as const;
+const on = itemKind("decision");
 export const decisionItem = on.item({
   name: { zh: "决策", en: "Decision" }, icon: "scale", addLabel: { zh: "补充信息", en: "Add details" },
   fields: {
@@ -473,24 +473,24 @@ export const decisionItem = on.item({
     votes: on.part({ name: { zh: "投票", en: "Votes" }, place: "folded", order: 140, as: "own", for: "team" }),
     objections: on.part({ name: { zh: "异议", en: "Objections" }, place: "folded", order: 150, as: "rows", for: "team", says: { one: { zh: "1 条异议", en: "1 objection" }, many: { zh: "{n} 条异议", en: "{n} objections" } } }),
     waiting: on.part<"task">({
-      name: { zh: "后续任务", en: "Dependent tasks" }, place: "folded", order: 200, tab: relationsTab, as: "rows", says: { one: { zh: "1 项后续任务", en: "1 dependent task" }, many: { zh: "{n} 项后续任务", en: "{n} dependent tasks" } },
+      name: { zh: "后续任务", en: "Dependent tasks" }, place: "folded", order: 200, tab: tabs.relations, as: "rows", says: { one: { zh: "1 项后续任务", en: "1 dependent task" }, many: { zh: "{n} 项后续任务", en: "{n} dependent tasks" } },
       add: {
         name: { zh: "添加后续任务", en: "Add a task that follows" }, typed: ({ key }, title) => act(createTask, { title, prerequisites: [key] }, []),
         chosen: ({ key, revision }, all) => act(updateTask, { tasks: all.map(one => one.key), set: { prerequisites: { add: [key] } } }, [revision, ...all.map(one => one.revision)]),
       },
     }),
-    places: on.part({ name: { zh: "所在笔记", en: "Source notes" }, place: "folded", order: 205, as: "rows" }),
+    places: on.part({ name: { zh: "所在笔记", en: "Source notes" }, place: "folded", order: 235, tab: tabs.relations, as: "rows" }),
     related: on.part<Related extends Key<infer K> ? K : never>({
-      name: decisionFields.related, place: "folded", order: 210, tab: relationsTab, as: "rows",
+      name: decisionFields.related, place: "folded", order: 210, tab: tabs.relations, as: "rows",
       add: { name: { zh: "添加相关条目", en: "Add a related item" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { related: { add: all.map(one => one.key) } } }, [revision]) },
     }),
-    follows: on.part<"decision">({ name: decisionFields.follows, place: "folded", order: 215, tab: relationsTab, as: "rows",
+    follows: on.part<"decision">({ name: decisionFields.follows, place: "folded", order: 215, tab: tabs.relations, as: "rows",
       add: { name: { zh: "添加前一条决策", en: "Add an earlier decision" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { follows: { add: all.map(one => one.key) } } }, [revision]) },
     }),
-    replaces: on.part<"decision">({ name: decisionFields.replaces, place: "folded", order: 220, tab: relationsTab, as: "rows",
+    replaces: on.part<"decision">({ name: decisionFields.replaces, place: "folded", order: 220, tab: tabs.relations, as: "rows",
       add: { name: { zh: "取代之前的决策", en: "Replace an earlier decision" }, chosen: ({ key, revision }, all) => act(updateDecision, { decision: key, set: { replaces: { add: all.map(one => one.key) } } }, [revision]) },
     }),
-    history: on.part({ name: { zh: "历史", en: "History" }, place: "folded", order: 400, as: "own" }),
+    history: on.part({ name: { zh: "决策经过", en: "Course of the decision" }, place: "folded", order: 400, tab: tabs.history, as: "own" }),
   },
   creates: {
     by: createDecision, stays: true, name: { zh: "新决策", en: "New decision" }, needs: ["question"], asks: { zh: "要决定什么？", en: "What has to be decided?" }, missing: { zh: "写好问题就能新建。", en: "It can be created once it has a question." },
@@ -511,6 +511,7 @@ export const decisionBoardKind: KindData = {
   of: "decision",
   name: { zh: "决策", en: "Decisions" },
   icon: "scale",
+  page: true,
   fields: {
     state: { name: { zh: "状态", en: "State" }, can: ["column", "group", "order", "filter"], width: 130 },
     votes: { name: { zh: "投票", en: "Votes" }, for: "team", can: ["column"], width: 96 },
