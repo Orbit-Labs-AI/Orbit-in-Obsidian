@@ -49,13 +49,14 @@ test("Obsidian Sync carries a vault only when it is connected to one, not becaus
     const app = { vault: {}, workspace: { on: () => ({}), offref() {} }, internalPlugins: { plugins: { sync: { enabled: true, instance } } } } as unknown as App;
     return createObsidianSurroundings({ app, clock, borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal, detectGit: () => true }).service.carrier;
   };
-  assert.deepEqual([undefined, { dataLoaded: false, vaultId: null }, { dataLoaded: true, vaultId: "remote" }, { dataLoaded: true, vaultId: null }].map(carrier),
-    ["obsidian-sync", "obsidian-sync", "obsidian-sync", "git"]);
-  const instance: { dataLoaded: boolean; vaultId: string | null } = { dataLoaded: false, vaultId: null };
+  const instance = { initialized: true, vaultId: "remote" as string | null, getRemoteVaultId(): string | null { return this.vaultId; } };
+  assert.deepEqual([undefined, { ...instance, initialized: false }, instance, { ...instance, getRemoteVaultId: () => "other" }, { ...instance, vaultId: null }].map(carrier),
+    ["git", "git", "obsidian-sync", "git", "git"]);
   const app = { vault: {}, workspace: { on: () => ({}), offref() {} }, internalPlugins: { plugins: { sync: { enabled: true, instance } } } } as unknown as App;
   const { service } = createObsidianSurroundings({ app, clock, borrowed: probeBorrowed(app, { desktop: false }), emit() {}, signal: stop.signal });
-  instance.dataLoaded = true;
-  assert.equal(service.carrier, null, "Obsidian says nothing when it has loaded this; whoever asks gets what holds now");
+  assert.equal(service.carrier, "obsidian-sync");
+  instance.vaultId = null;
+  assert.equal(service.carrier, null, "Obsidian says nothing on disconnect; whoever asks gets what holds now");
   stop.abort();
 });
 
@@ -114,6 +115,13 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
     detectGit: () => true,
   });
 
+  assert.equal(ctrl.service.carrier, "git");
+  const plugin = fakeApp.internalPlugins.plugins.sync;
+  plugin.enabled = true;
+  assert.equal(ctrl.service.carrier, "git");
+  Object.assign(plugin, { instance: { initialized: true, vaultId: "test", getRemoteVaultId: () => "test" } });
+  assert.equal(ctrl.service.carrier, "obsidian-sync");
+  plugin.enabled = false;
   assert.equal(ctrl.service.carrier, "git");
   assert.equal(ctrl.service.fontSize, 17);
   assert.equal(ctrl.service.reducedMotion, false);

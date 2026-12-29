@@ -1,11 +1,11 @@
-import { Component, createElement, createRef, type ComponentType } from "preact";
-import { component, state, type Child, type Ground } from "../../component.ts";
+import { createElement, createRef } from "preact";
+import { component, derived, state, type Child } from "../../component.ts";
 import { Icon } from "../../icon.ts";
 import { composing } from "../../layers.ts";
 import type { Life } from "../../life.ts";
-import { px } from "../../place.ts";
 import type { From } from "../../press.ts";
-import { Heights, seen } from "../../rows.ts";
+import { long } from "../../long.ts";
+import { Native } from "../../native.ts";
 import { s } from "../../schema.ts";
 import { fill, inLanguage, type Words } from "../../words.ts";
 import { AlertBar } from "../alert-bar/alert-bar.ts";
@@ -69,8 +69,9 @@ export type ThreadComposer = {
 
 export type ThreadEntry = {
   readonly id: string;
-  readonly author: ThreadAuthor;
-  readonly at: string;
+  readonly author?: ThreadAuthor | undefined;
+  /** Unknown for some of what an earlier version wrote. */
+  readonly at?: string | undefined;
   readonly body: ThreadBody;
   readonly anchor?: { readonly passage: string; readonly onJump?: (() => unknown) | undefined } | undefined;
   readonly steps?: ThreadSteps | undefined;
@@ -82,10 +83,16 @@ export type ThreadEntry = {
 };
 
 export type ThreadPassage = {
+  readonly key: string;
+  /** The words as they were read when somebody pointed at them. */
   readonly text: string;
-  readonly state?: "anchored" | "moved" | "detached" | undefined;
+  /** What became of them since; nothing where they stand as they were. */
+  readonly says?: Words | undefined;
+  /** Nobody can say where it stands now. */
+  readonly lost?: boolean | undefined;
   readonly onJump?: (() => unknown) | undefined;
-  readonly onReattach?: (() => unknown) | undefined;
+  readonly onChoose?: (() => unknown) | undefined;
+  readonly onRemove?: (() => unknown) | undefined;
 };
 
 export type ThreadEmpty = {
@@ -93,10 +100,7 @@ export type ThreadEmpty = {
   readonly starters?: readonly { readonly label: Words; readonly onPick: () => unknown }[] | undefined;
 };
 
-const VIRTUALIZE_AFTER = 24;
-const ROW_GUESS_PX = 96;
 const NEAR_BOTTOM_PX = 48;
-const BUFFER_ROWS = 6;
 
 export function isNearBottom(scrollTop: number, clientHeight: number, scrollHeight: number): boolean {
   return scrollHeight - (scrollTop + clientHeight) <= NEAR_BOTTOM_PX;
@@ -118,123 +122,6 @@ export function openingTarget(
   return { kind: "end" };
 }
 
-type BodyHostProps = {
-  readonly body: ThreadBody;
-  readonly life: Life;
-  readonly ground: Ground;
-  readonly attrs: { readonly class: string };
-};
-
-class BodyHost extends Component<BodyHostProps> {
-  #el: HTMLElement | null = null;
-  #child: Life | null = null;
-  #drawnKey: string | null = null;
-
-  #ref = (node: HTMLElement | null) => {
-    this.#el = node;
-  };
-
-  #sync() {
-    if (!this.#el || this.#drawnKey === this.props.body.key) return;
-    this.#child?.end();
-    this.#child = null;
-    this.#el.replaceChildren();
-    const child = this.props.life.child();
-    this.#child = child;
-    this.#drawnKey = this.props.body.key;
-    try {
-      this.props.body.draw(this.#el, child);
-    } catch (error) {
-      this.props.ground.report(error);
-    }
-  }
-
-  override shouldComponentUpdate(next: Readonly<BodyHostProps>): boolean {
-    return next.body.key !== this.props.body.key || next.life !== this.props.life;
-  }
-
-  override componentDidMount() {
-    this.#sync();
-  }
-
-  override componentDidUpdate() {
-    this.#sync();
-  }
-
-  override componentWillUnmount() {
-    this.#child?.end();
-    this.#child = null;
-    this.#drawnKey = null;
-  }
-
-  override render() {
-    return createElement("div", { ...this.props.attrs, ref: this.#ref });
-  }
-}
-
-const BodyPlace = BodyHost as unknown as ComponentType<BodyHostProps>;
-
-type ComposerHostProps = {
-  readonly composer: ThreadComposer;
-  readonly mountKey: string;
-  readonly life: Life;
-  readonly ground: Ground;
-  readonly attrs: { readonly class: string };
-  readonly onFocusHandle: (fn: (() => void) | null) => void;
-};
-
-class ComposerHost extends Component<ComposerHostProps> {
-  #el: HTMLElement | null = null;
-  #child: Life | null = null;
-  #mountedKey: string | null = null;
-
-  #ref = (node: HTMLElement | null) => {
-    this.#el = node;
-  };
-
-  #sync() {
-    if (!this.#el || this.#mountedKey === this.props.mountKey) return;
-    this.#child?.end();
-    this.#child = null;
-    this.props.onFocusHandle(null);
-    this.#el.replaceChildren();
-    const child = this.props.life.child();
-    this.#child = child;
-    this.#mountedKey = this.props.mountKey;
-    try {
-      const handle = this.props.composer.mount(this.#el, child);
-      this.props.onFocusHandle(typeof handle === "function" ? handle : null);
-    } catch (error) {
-      this.props.ground.report(error);
-    }
-  }
-
-  override shouldComponentUpdate(next: Readonly<ComposerHostProps>): boolean {
-    return next.mountKey !== this.props.mountKey || next.life !== this.props.life;
-  }
-
-  override componentDidMount() {
-    this.#sync();
-  }
-
-  override componentDidUpdate() {
-    this.#sync();
-  }
-
-  override componentWillUnmount() {
-    this.#child?.end();
-    this.#child = null;
-    this.#mountedKey = null;
-    this.props.onFocusHandle(null);
-  }
-
-  override render() {
-    return createElement("div", { ...this.props.attrs, ref: this.#ref });
-  }
-}
-
-const ComposerPlace = ComposerHost as unknown as ComponentType<ComposerHostProps>;
-
 export const Thread = component({
   id: "thread",
   name: ["讨论", "Thread"],
@@ -244,7 +131,8 @@ export const Thread = component({
     entries: s.own<readonly ThreadEntry[]>(),
     firstUnread: s.optional(s.text()),
     at: s.optional(s.text()),
-    passage: s.optional(s.own<ThreadPassage>()),
+    /** What it is about, in the order in which it was pointed at; none for a whole note. */
+    passages: s.preset(s.own<readonly ThreadPassage[]>(), []),
     status: s.preset(s.choice("open", "resolved", "working", "waiting"), "open"),
     place: s.optional(s.text()),
     empty: s.optional(s.own<ThreadEmpty>()),
@@ -260,10 +148,10 @@ export const Thread = component({
     reopen: ["重新打开", "Reopen"],
     resolvedLine: ["此讨论已标为已解决。", "This thread is resolved."],
     unread: ["以下为未读", "Unread below"],
-    detached: ["原位置已找不到对应文字，可以重新锚定到选中内容。", "The original passage could not be found; reattach it to a selection."],
-    moved: ["原文位置已移动", "Passage moved"],
-    reattach: ["重新锚定", "Reattach"],
-    jumpPassage: ["跳到原文", "Jump to passage"],
+    lost: ["未找到原文", "Passage not found"],
+    choose: ["重新选择原文", "Choose the passage again"],
+    remove: ["去掉这处原文", "Take this passage out"],
+    passages: ["所指的原文", "Passages it points at"],
     jumpLatest: ["回到最新", "Jump to latest"],
     writing: ["正在回答…", "Writing…"],
     stop: ["停止", "Stop"],
@@ -277,28 +165,79 @@ export const Thread = component({
   keys: [
     { press: "ArrowDown", does: ["移到下一条", "Moves to next entry"] },
     { press: "ArrowUp", does: ["移到上一条", "Moves to previous entry"] },
+    { press: "Home", does: ["移到第一条", "Moves to the first entry"] },
+    { press: "End", does: ["移到最后一条", "Moves to the last entry"] },
     { press: "r", does: ["移到撰写框回复", "Focuses the reply composer"] },
   ],
   states: {
     exchange: ["人与 Agent 同场讨论，带原文锚点与折叠步骤", "People and agents together with passage anchor and folded steps"],
+    passages: ["几处原文：没变的、改过的和找不到的，各说各的", "Several passages: the same, changed and lost, each for itself"],
     streaming: ["流式回答进行中，上翻阅读时不跳走", "Live streaming answer without jumping scrolled readers"],
-    long: ["四十条以上的长讨论按需绘制，撰写框常驻底部", "40+ entry thread windowed smoothly with composer pinned"],
+    long: ["长讨论随页面滚动，按需绘制，回复框固定在可见区域底部", "Long threads scroll with the page, draw only nearby entries and keep Reply in view"],
     resolved: ["已解决讨论收起为一行，展开可直接阅读而不重新打开", "Resolved thread collapsed to one line, expandable for reading without reopening"],
-    detached: ["锚点脱离时的诚实提示与重新锚定", "Detached anchor notice with Reattach"],
     empty: ["空白讨论与快捷起步提示", "Empty thread ready to start"],
   },
 }, ui => {
   const rootRef = createRef<HTMLElement>();
-  const streamRef = createRef<HTMLElement>();
-  const footRef = createRef<HTMLElement>();
-  const heights = new Heights<string>(ROW_GUESS_PX);
-  const viewHeight = state(420);
-  const scrollTop = state(0);
-  const followBottom = state(true);
-  const showLatest = state(false);
-  const announcement = state("");
-  const resolvedOpen = state(false);
-  const layoutTick = state(0);
+  const foot = state<HTMLElement | null>(null);
+  const setFoot = (element: HTMLElement | null) => { foot.value = element; };
+  const showLatest = state(false), announcement = state(""), resolvedOpen = state(false);
+  let opening = true, following = true, wasStreaming = false;
+  let previous: readonly ThreadEntry[] = [];
+  let prevStatus = ui.props.peek().status;
+  let stream: HTMLElement | null = null;
+  let composerFocusHandle: (() => void) | null = null;
+  let pendingFocus: "reopen" | "composer" | null = null, focusEntry: string | undefined;
+
+  const rows = long(ui, derived(() => ui.props.value.entries.map(entry => entry.id)), {
+    guess: state(96),
+    floor: () => foot.peek()?.getBoundingClientRect().height ?? 0,
+    followEnd(top, height, total) {
+      opening = false;
+      following = isNearBottom(top, height, total);
+      if (following) showLatest.value = false;
+      return following;
+    },
+  });
+  ui.life.effect(() => {
+    const page = rows.scroller.value, bar = foot.value;
+    if (!page) return;
+    const watching = ui.life.child();
+    const outside = (event: Event) => {
+      if (rootRef.current?.contains(event.target as Node)) return;
+      opening = following = false;
+      focusEntry = undefined;
+      rows.release();
+    };
+    watching.on(page, "focusin", outside, { capture: true });
+    watching.on(page, "pointerdown", outside, { capture: true });
+    if (bar) {
+      const before = page.style.scrollPaddingBottom;
+      const reset = () => { page.style.scrollPaddingBottom = before; };
+      const pad = () => {
+        if (!rows.body.current?.contains(page.ownerDocument.activeElement)) return reset();
+        page.style.scrollPaddingBottom = `calc(${bar.getBoundingClientRect().height}px + 2lh)`;
+      };
+      const measure = () => {
+        bar.style.setProperty("--orbit-thread-inset", ui.ground.win.peek().getComputedStyle(page).paddingBottom);
+        pad();
+        rows.settle();
+      };
+      watching.on(page, "focusin", pad, { capture: true });
+      watching.on(page, "focusout", reset, { capture: true });
+      watching.size(page, measure);
+      watching.size(bar, measure);
+      watching.own(reset);
+    }
+    return () => watching.end();
+  });
+
+  const releaseHold = () => {
+    opening = false;
+    const { at, firstUnread, entries } = ui.props.peek();
+    if (!following && (at ?? firstUnread) === entries.at(-1)?.id && rows.rest.peek() === entries.length) following = true;
+    if (!following) rows.release();
+  };
 
   const readFolded = (place: string | undefined): Readonly<Record<string, boolean>> => {
     const saved = place ? ui.host.keep.read(`threadSteps:${place}`) : null;
@@ -310,25 +249,6 @@ export const Thread = component({
   const openSteps = state<Readonly<Record<string, boolean>>>(readFolded(currentPlace));
   const openSummaries = state<Readonly<Record<string, boolean>>>({});
 
-  const seedPosition = (entries: readonly ThreadEntry[], firstUnread: string | undefined, at: string | undefined) => {
-    heights.setKeys(entries.map(entry => entry.id));
-    const target = openingTarget(entries, firstUnread, at);
-    if (entries.length > VIRTUALIZE_AFTER) {
-      if (target.kind !== "end") {
-        scrollTop.value = heights.top(target.index);
-        followBottom.value = false;
-      } else {
-        scrollTop.value = Math.max(0, heights.total - viewHeight.peek());
-        followBottom.value = true;
-      }
-    } else {
-      scrollTop.value = 0;
-      followBottom.value = target.kind === "end";
-    }
-  };
-
-  seedPosition(ui.props.peek().entries, ui.props.peek().firstUnread, ui.props.peek().at);
-
   const toggleStep = (id: string) => {
     const next = { ...openSteps.peek(), [id]: !openSteps.peek()[id] };
     openSteps.value = next;
@@ -336,100 +256,12 @@ export const Thread = component({
     if (place) ui.host.keep.write(`threadSteps:${place}`, next);
   };
 
-  type Hold =
-    | { readonly kind: "end" }
-    | { readonly kind: "at" | "unread"; readonly id: string; focused: HTMLElement | null };
-
-  let wasStreaming = false;
-  let prevIds = new Set<string>();
-  let prevLast: { readonly id: string; readonly bodyKey: string; readonly hasBlock: boolean } | null = null;
-  let prevKeys: readonly string[] = [];
-  let pendingKeyDelta = 0;
-  let prevStatus = ui.props.peek().status;
-  let holding = true;
-  let holdTarget: Hold | null = null;
-  let expectedScroll: number | null = null;
-  let lastScrollTop = 0;
-  let lastMaxScroll = 0;
-  let composerFocusHandle: (() => void) | null = null;
-  let pendingFocus: null | "reopen" | "composer" | "latest" = null;
-
-  let observedStreamEl: HTMLElement | null = null;
-  let stopStreamWatch: (() => void) | null = null;
-  let watched: ReturnType<Life["sizes"]> | null = null;
-  const observedItems = new Set<HTMLElement>();
-
-  const beginHold = () => {
-    holding = true;
-    holdTarget = null;
-    expectedScroll = null;
-  };
-
-  const releaseHold = () => {
-    holding = false;
-    holdTarget = null;
-  };
-
-  const setScroll = (el: HTMLElement, top: number) => {
-    const max = Math.max(0, el.scrollHeight - el.clientHeight);
-    const clamped = Math.max(0, Math.min(top, max));
-    const moved = Math.abs(el.scrollTop - clamped) >= 0.5;
-    const browserClamped = Math.abs(el.scrollTop - lastScrollTop) >= 0.5;
-    if (moved) el.scrollTop = clamped;
-    if (moved || browserClamped || expectedScroll !== null) expectedScroll = el.scrollTop;
-    lastScrollTop = el.scrollTop;
-    lastMaxScroll = max;
-    if (Math.abs(scrollTop.peek() - el.scrollTop) >= 0.5) scrollTop.value = el.scrollTop;
-  };
-
-  const applyHold = (el: HTMLElement) => {
-    if (!holding) return;
-    const { entries, firstUnread, at } = ui.props.peek();
-    if (entries.length === 0) return;
-    if (holdTarget === null) {
-      const target = openingTarget(entries, firstUnread, at);
-      holdTarget = target.kind === "end"
-        ? { kind: "end" }
-        : { kind: target.kind, id: target.id, focused: null };
-    }
-    const held = holdTarget;
-    if (held.kind === "end") {
-      followBottom.value = true;
-      showLatest.value = false;
-      setScroll(el, el.scrollHeight);
-      return;
-    }
-    const index = entries.findIndex(entry => entry.id === held.id);
-    if (index < 0) {
-      releaseHold();
-      return;
-    }
-    followBottom.value = false;
-    let node: HTMLElement | null = null;
-    for (const item of el.querySelectorAll<HTMLElement>("[data-item]")) {
-      if (item.dataset.item === held.id) { node = item; break; }
-    }
-    if (node) {
-      const offset = el.scrollTop + (node.getBoundingClientRect().top - el.getBoundingClientRect().top);
-      setScroll(el, offset);
-      if (held.kind === "at" && (!held.focused || !held.focused.isConnected && el.ownerDocument.activeElement === el.ownerDocument.body)) {
-        const article = node.querySelector<HTMLElement>("[data-entry]");
-        if (article) {
-          held.focused = article;
-          article.focus({ preventScroll: true });
-        }
-      }
-    } else {
-      setScroll(el, heights.top(index));
-    }
-  };
-
   const focusComposer = (): boolean => {
     if (composerFocusHandle) {
       composerFocusHandle();
       return true;
     }
-    const input = footRef.current?.querySelector<HTMLElement>("[contenteditable='true'], textarea, input:not([type='hidden'])");
+    const input = foot.peek()?.querySelector<HTMLElement>("[contenteditable='true'], textarea, input:not([type='hidden'])");
     if (input) {
       input.focus();
       return true;
@@ -437,238 +269,90 @@ export const Thread = component({
     return false;
   };
 
-  const focusFallbackInThread = () => {
-    const root = rootRef.current;
-    if (!root) return;
-    if (focusComposer()) return;
-    const entries = root.querySelectorAll<HTMLElement>("[data-entry]");
-    const last = entries[entries.length - 1];
-    if (last) {
-      last.focus();
-      return;
-    }
-    const btn = root.querySelector<HTMLElement>("button:not([disabled])");
-    btn?.focus();
-  };
-
-  const scrollToBottom = () => {
-    const el = streamRef.current;
-    if (!el) return;
-    releaseHold();
-    followBottom.value = true;
+  const followLatest = () => {
+    opening = false;
+    following = true;
     showLatest.value = false;
-    setScroll(el, el.scrollHeight);
-    pendingFocus = "latest";
+    rows.go(ui.props.peek().entries.length - 1, undefined, "end");
   };
-
-  const handleResolve = () => {
-    pendingFocus = "reopen";
-    ui.props.peek().onResolve?.();
-  };
-
-  const handleReopen = () => {
-    pendingFocus = "composer";
-    ui.props.peek().onReopen?.();
-  };
-
-  const handleStop = () => {
-    pendingFocus = "composer";
-    ui.props.peek().onStop?.();
+  const scrollToBottom = () => {
+    focusEntry = ui.props.peek().entries.at(-1)?.id;
+    followLatest();
   };
 
   const applyPendingFocus = (status: string) => {
     const root = rootRef.current;
     if (!root) return;
     const doc = root.ownerDocument;
-    if (pendingFocus === "reopen" && status === "resolved") {
+    if (status === "resolved" && (pendingFocus === "reopen" || prevStatus !== "resolved" && doc.activeElement === doc.body)) {
       pendingFocus = null;
-      const target = root.querySelector<HTMLElement>("[data-reopen] button") ?? root.querySelector<HTMLElement>(".orbit-thread-resolved-toggle");
-      target?.focus();
-      return;
-    }
-    if (pendingFocus === "composer" && status !== "resolved" && status !== "working") {
+      (root.querySelector<HTMLElement>("[data-reopen] button") ?? root.querySelector<HTMLElement>(".orbit-thread-resolved-toggle"))?.focus();
+    } else if (pendingFocus === "composer" && status !== "resolved" && status !== "working") {
       pendingFocus = null;
-      focusFallbackInThread();
-      return;
-    }
-    if (pendingFocus === "latest" && !showLatest.peek()) {
-      pendingFocus = null;
-      const articles = root.querySelectorAll<HTMLElement>("[data-entry]");
-      const last = articles[articles.length - 1];
-      if (last) last.focus();
-      else focusFallbackInThread();
-      return;
-    }
-    if (prevStatus !== "resolved" && status === "resolved" && (!doc.activeElement || doc.activeElement === doc.body)) {
-      const target = root.querySelector<HTMLElement>("[data-reopen] button") ?? root.querySelector<HTMLElement>(".orbit-thread-resolved-toggle");
-      target?.focus();
-    }
-  };
-
-  const syncMeasurements = (el: HTMLElement, pairs: readonly (readonly [string, number])[], fromObserver: boolean) => {
-    if (!pairs.length) return;
-    const anchor = heights.at(el.scrollTop);
-    const { changed, moved } = heights.measure(pairs, anchor);
-    if (holding) {
-      applyHold(el);
-      if (changed && fromObserver) layoutTick.value = layoutTick.peek() + 1;
-      return;
-    }
-    if (!changed) return;
-    if (followBottom.peek()) {
-      setScroll(el, el.scrollHeight);
-    } else if (moved !== 0) {
-      setScroll(el, el.scrollTop + moved);
-    } else if (fromObserver) {
-      layoutTick.value = layoutTick.peek() + 1;
+      if (!focusComposer()) {
+        const last = [...root.querySelectorAll<HTMLElement>("[data-entry]")].at(-1);
+        (last ?? root.querySelector<HTMLElement>("button:not([disabled])"))?.focus();
+      }
+    } else if (focusEntry) {
+      const article = rows.element(focusEntry)?.querySelector<HTMLElement>("[data-entry]");
+      if (article) {
+        article.focus({ preventScroll: true });
+        focusEntry = undefined;
+      }
     }
   };
 
   ui.drawn(() => {
     const { entries, firstUnread, at, status, place, announce } = ui.props.peek();
-
     if (place !== currentPlace) {
       currentPlace = place;
-      currentAt = at;
       openSteps.value = readFolded(place);
       openSummaries.value = {};
       resolvedOpen.value = false;
-      showLatest.value = false;
       announcement.value = "";
-      beginHold();
-      prevIds = new Set();
-      prevLast = null;
-      prevKeys = [];
-      pendingKeyDelta = 0;
+      previous = [];
       wasStreaming = false;
-      seedPosition(entries, firstUnread, at);
-    } else if (at !== currentAt) {
-      currentAt = at;
-      if (at) {
-        beginHold();
-        seedPosition(entries, firstUnread, at);
+      opening = true;
+    }
+    if (stream !== rows.body.current || (at && at !== currentAt)) opening = true;
+    currentAt = at;
+    stream = rows.body.current;
+    if (stream) {
+      rows.settle();
+      if (opening && entries.length) {
+        const target = openingTarget(entries, firstUnread, at);
+        following = target.kind === "end";
+        showLatest.value = false;
+        focusEntry = target.kind === "at" ? target.id : undefined;
+        opening = at ? target.kind !== "at" : Boolean(firstUnread && following);
+        if (target.kind === "end") rows.go(entries.length - 1, undefined, "end");
+        else rows.go(target.index, undefined, "start");
+      } else if (previous !== entries && previous.length) {
+        const was = previous.at(-1)!, last = entries.at(-1);
+        if (following) rows.go(entries.length - 1, undefined, "end");
+        else if (last && (last.id === was.id ? last.body.key !== was.body.key || Boolean(last.block) !== Boolean(was.block)
+          : !previous.some(entry => entry.id === last.id))) showLatest.value = true;
       }
     }
-
-    const el = streamRef.current;
-    if (el !== observedStreamEl) {
-      stopStreamWatch?.();
-      stopStreamWatch = null;
-      watched = null;
-      observedItems.clear();
-      observedStreamEl = el;
-      beginHold();
-      if (el) {
-        const streamLife = ui.life.child();
-        stopStreamWatch = () => streamLife.end();
-        const releaseOnGesture = () => {
-          releaseHold();
-          expectedScroll = null;
-        };
-        streamLife.on(el, "wheel", releaseOnGesture, { passive: true });
-        streamLife.on(el, "touchstart", releaseOnGesture, { passive: true });
-        if (el.clientHeight > 0) viewHeight.value = el.clientHeight;
-        streamLife.size(el, ({ height }) => {
-          if (height <= 0) return;
-          if (Math.abs(viewHeight.peek() - height) >= 0.5) viewHeight.value = height;
-          if (holding) {
-            applyHold(el);
-          } else if (followBottom.peek()) {
-            setScroll(el, el.scrollHeight);
-          }
-        });
-        watched = streamLife.sizes(measured => {
-          const pairs: [string, number][] = [];
-          for (const [node, size] of measured) {
-            const id = (node as HTMLElement).dataset.item;
-            if (id && size.height > 0) pairs.push([id, size.height]);
-          }
-          syncMeasurements(el, pairs, true);
-        });
-      }
+    if (previous !== entries) {
+      const streaming = entries.some(entry => entry.streaming);
+      if (streaming && !wasStreaming) announcement.value = "";
+      if (wasStreaming && !streaming) announcement.value = announce ? ui.say(announce) : ui.say("summaryDone");
+      wasStreaming = streaming;
+      previous = entries;
     }
-
-    if (el && watched) {
-      const items = [...el.querySelectorAll<HTMLElement>("[data-item]")];
-      const live = new Set(items);
-      for (const old of observedItems) {
-        if (!live.has(old)) {
-          watched.delete(old);
-          observedItems.delete(old);
-        }
-      }
-      const initialPairs: [string, number][] = [];
-      for (const item of items) {
-        if (!observedItems.has(item)) {
-          observedItems.add(item);
-          watched.add(item);
-        }
-        const id = item.dataset.item;
-        const h = item.getBoundingClientRect().height;
-        if (id && h > 0) initialPairs.push([id, h]);
-      }
-
-      if (holding) {
-        if (initialPairs.length) heights.measure(initialPairs, 0);
-        applyHold(el);
-      }
-      if (pendingKeyDelta !== 0) {
-        const delta = pendingKeyDelta;
-        pendingKeyDelta = 0;
-        if (!holding && !followBottom.peek()) setScroll(el, el.scrollTop + delta);
-      }
-      if (!holding) {
-        syncMeasurements(el, initialPairs, false);
-      }
-    } else {
-      pendingKeyDelta = 0;
-    }
-
-    const streamingNow = entries.some(entry => entry.streaming);
-    const last = entries.at(-1);
-    const hadEntries = prevIds.size > 0;
-    const hasNewLatest = Boolean(last) && (
-      !prevIds.has(last!.id)
-      || (prevLast !== null && last!.id === prevLast.id && (last!.body.key !== prevLast.bodyKey || Boolean(last!.block) !== prevLast.hasBlock))
-    );
-    prevIds = new Set(entries.map(e => e.id));
-    prevLast = last ? { id: last.id, bodyKey: last.body.key, hasBlock: Boolean(last.block) } : null;
-    if (hadEntries && hasNewLatest && el) {
-      if (followBottom.peek()) {
-        setScroll(el, el.scrollHeight);
-      } else {
-        showLatest.value = true;
-      }
-    }
-
-    if (streamingNow && !wasStreaming) {
-      announcement.value = "";
-    } else if (wasStreaming && !streamingNow) {
-      announcement.value = announce ? ui.say(announce) : ui.say("summaryDone");
-    }
-    wasStreaming = streamingNow;
-
     applyPendingFocus(status);
     prevStatus = status;
   });
 
-  const onStreamScroll = () => {
-    const el = streamRef.current;
-    if (!el) return;
-    const nowTop = el.scrollTop;
-    const max = Math.max(0, el.scrollHeight - el.clientHeight);
-    const wasExpected = expectedScroll !== null && Math.abs(nowTop - expectedScroll) <= 2;
-    expectedScroll = null;
-    const wasClamped = holding && max < lastMaxScroll - 1 && nowTop < lastScrollTop - 1 && Math.abs(nowTop - max) <= 2;
-    const stayed = holding && Math.abs(nowTop - lastScrollTop) < 0.5;
-    lastScrollTop = nowTop;
-    lastMaxScroll = max;
-    if (Math.abs(scrollTop.peek() - nowTop) >= 0.5) scrollTop.value = nowTop;
-    if (wasExpected || wasClamped || stayed) return;
-    releaseHold();
-    const near = isNearBottom(nowTop, el.clientHeight, el.scrollHeight);
-    followBottom.value = near;
-    if (near) showLatest.value = false;
+  const onFocusIn = (event: FocusEvent) => {
+    const element = event.target as HTMLElement;
+    const entry = element.closest<HTMLElement>("[data-entry]")?.dataset.entry;
+    if (!entry || entry === focusEntry || !element.matches(":focus-visible")) return;
+    opening = false;
+    following = entry === ui.props.peek().entries.at(-1)?.id;
+    rows.go(rows.index(entry));
+    if (element.dataset.entry !== entry) rows.reveal(element);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -680,57 +364,70 @@ export const Thread = component({
       if (focusComposer()) event.preventDefault();
       return;
     }
-    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && streamRef.current) {
-      const articles = [...streamRef.current.querySelectorAll<HTMLElement>("[data-entry]")];
-      const current = target?.closest<HTMLElement>("[data-entry]") ?? target;
-      const at = current ? articles.indexOf(current) : -1;
-      if (at < 0) return;
-      event.preventDefault();
-      const next = event.key === "ArrowDown" ? Math.min(articles.length - 1, at + 1) : Math.max(0, at - 1);
-      articles[next]?.focus();
+    const id = target?.closest<HTMLElement>("[data-entry]")?.dataset.entry;
+    if (!id || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+    const { entries, status } = ui.props.peek();
+    let index: number;
+    switch (event.key) {
+      case "ArrowDown": index = rows.index(id) + 1; break;
+      case "ArrowUp": index = rows.index(id) - 1; break;
+      case "Home": index = 0; break;
+      case "End": index = entries.length - 1; break;
+      default: return;
     }
+    event.preventDefault();
+    focusEntry = entries[index]?.id;
+    if (!focusEntry) return;
+    following = index === entries.length - 1;
+    rows.go(index, undefined, event.key === "Home" ? "start" : event.key === "End" ? "end" : undefined);
+    applyPendingFocus(status);
   };
 
   const drawEntryActions = (actions: readonly ThreadEntryAction[] | undefined) => {
     if (!actions || actions.length === 0) return null;
     const first = actions[0]!;
     const rest = actions.slice(1);
+    const words = ui.ground.win.value.matchMedia("(hover: none)").matches ? "icon" : "unfold";
+    const quietFirst = first.id === "copy";
     return createElement("div", ui.at("entry-actions"),
-      createElement(UnfoldingAction, {
-        key: first.id,
-        icon: first.icon,
-        label: first.label,
-        words: "unfold",
-        toward: "start",
-        blocked: first.blocked,
-        tone: first.danger ? "danger" : undefined,
-        onPress: first.onPress,
-      }),
-      rest.length > 0 && createElement(UnfoldingAction, {
-        key: "more",
-        icon: "ellipsis",
-        label: ui.words("moreActions"),
-        words: "unfold",
-        toward: "start",
-        onPress: menu(rest.map(action => ({
-          id: action.id,
-          label: action.label,
-          icon: action.icon,
-          section: action.section ?? (action.danger ? "danger" : "other"),
-          blocked: action.blocked,
-          onPress: action.onPress,
-        })), { label: ui.words("entryActions") }),
-      }));
+      createElement("span", ui.at("entry-action", { quiet: quietFirst }),
+        createElement(UnfoldingAction, {
+          key: first.id,
+          icon: first.icon,
+          label: first.label,
+          words,
+          toward: "start",
+          blocked: first.blocked,
+          tone: first.danger ? "danger" : undefined,
+          onPress: first.onPress,
+        })),
+      rest.length > 0 && createElement("span", ui.at("entry-action", { quiet: true }),
+        createElement(UnfoldingAction, {
+          key: "more",
+          icon: "ellipsis",
+          label: ui.words("moreActions"),
+          words,
+          toward: "start",
+          onPress: menu(rest.map(action => ({
+            id: action.id,
+            label: action.label,
+            icon: action.icon,
+            section: action.section ?? (action.danger ? "danger" : "other"),
+            blocked: action.blocked,
+            onPress: action.onPress,
+          })), { label: ui.words("entryActions") }),
+        })));
   };
 
-  const drawEntry = (entry: ThreadEntry, lang: "zh" | "en", isUnreadStart: boolean) => {
-    const isAgent = entry.author.kind === "agent";
+  const drawEntry = (entry: ThreadEntry, lang: "zh" | "en", isUnreadStart: boolean, away: number | null) => {
+    const { author } = entry;
     const stepsOpen = Boolean(openSteps.value[entry.id]);
     const summaryOpen = Boolean(openSummaries.value[entry.id]);
     return createElement("div", {
-      ...ui.at("item"),
+      ...ui.at("item", { away: away !== null }),
+      style: { insetBlockStart: away === null ? null : `${away}px` },
       key: entry.id,
-      "data-item": entry.id,
+      "data-id": entry.id,
     },
     isUnreadStart && createElement("div", { ...ui.at("unread"), role: "separator" },
       createElement("span", ui.at("unread-label"), ui.say("unread"))),
@@ -745,24 +442,24 @@ export const Thread = component({
       createElement("span", { class: "orbit" }, inLanguage(entry.summary.label, lang))),
       summaryOpen && createElement("p", ui.at("divider-body"), entry.summary.body)),
     createElement("article", {
-      ...ui.at("entry", { author: isAgent ? "agent" : entry.author.kind, streaming: Boolean(entry.streaming) }),
+      ...ui.at("entry", { author: author?.kind ?? "status", streaming: Boolean(entry.streaming) }),
       "data-entry": entry.id,
       tabIndex: 0,
-      "aria-labelledby": ui.id(`by-${entry.id}`),
+      "aria-labelledby": author ? ui.id(`by-${entry.id}`) : undefined,
     },
-    createElement("header", ui.at("entry-head"),
+    author && createElement("header", ui.at("entry-head"),
       createElement("span", { ...ui.at("who"), id: ui.id(`by-${entry.id}`) },
         createElement(PersonMark, {
-          name: entry.author.name,
-          kind: entry.author.kind,
-          behalf: entry.author.behalf,
-          model: entry.author.model,
-          left: entry.author.left,
+          name: author.name,
+          kind: author.kind,
+          behalf: author.behalf,
+          model: author.model,
+          left: author.left,
           seal: true,
         })),
       entry.streaming
         ? createElement("span", ui.at("writing"), ui.say("writing"))
-        : createElement("span", ui.at("time"), createElement(Time, { at: entry.at })),
+        : entry.at !== undefined && createElement("span", ui.at("time"), createElement(Time, { at: entry.at })),
       drawEntryActions(entry.actions)),
     entry.anchor && createElement("button", {
       ...ui.at("quote"),
@@ -785,12 +482,9 @@ export const Thread = component({
           createElement("span", ui.at("step-title"), inLanguage(step.title, lang)),
           step.detail && createElement("span", ui.at("step-detail"), step.detail),
           step.duration && createElement("span", ui.at("step-dur"), step.duration))))),
-    createElement(BodyPlace, {
-      body: entry.body,
-      life: ui.life,
-      ground: ui.ground,
-      attrs: ui.at("entry-body"),
-    }),
+    createElement("div", ui.at("entry-body"),
+      createElement(Native, { key: entry.body.key, mount: entry.body.draw })),
+    !author && drawEntryActions(entry.actions),
     entry.block && createElement("div", ui.at("entry-block"), entry.block),
     entry.reactions && entry.reactions.length > 0 && createElement("div", ui.at("reactions"),
       entry.reactions.map(r => createElement("button", {
@@ -802,104 +496,50 @@ export const Thread = component({
       }, r.mark, " ", r.count)))));
   };
 
-  const drawPassage = (passage: ThreadPassage) => {
-    if (passage.state === "detached") {
-      return createElement("div", ui.at("passage", { state: "detached" }),
-        createElement(AlertBar, {
-          tone: "warn",
-          icon: "circle-alert",
-          text: ui.words("detached"),
-          exits: passage.onReattach ? [{ label: ui.words("reattach"), onPress: passage.onReattach }] : [],
-        }));
-    }
-    return createElement("div", ui.at("passage", { state: passage.state ?? "anchored" }),
-      createElement("button", {
-        ...ui.at("passage-btn"),
-        type: "button",
-        onClick: () => passage.onJump?.(),
-      },
-      createElement(Icon, { name: "file-text" }),
-      createElement("span", ui.at("passage-text"), `「${passage.text}」`)),
-      passage.state === "moved" && createElement(StateMark, { state: "waiting", label: ui.words("moved") }));
+  const drawPassage = ({ key, text, says, lost = false, onJump, onChoose, onRemove }: ThreadPassage) => {
+    const note = says ?? (lost ? ui.words("lost") : null), quote = [createElement(Icon, { name: "file-text" }), createElement("span", ui.at("passage-text"), text)];
+    return createElement("li", { ...ui.at("passage", { lost }), key },
+      createElement("div", ui.at("passage-line"),
+        onJump
+          ? createElement("button", { ...ui.at("passage-btn"), type: "button", onClick: () => { void (async () => onJump())().catch(error => ui.ground.report(error)); } }, quote)
+          : createElement("div", ui.at("passage-btn", { still: true }), quote),
+        !lost && onChoose && createElement(UnfoldingAction, { icon: "pencil", label: ui.words("choose"), toward: "start", onPress: onChoose }),
+        onRemove && createElement(UnfoldingAction, { icon: "x", label: ui.words("remove"), toward: "start", onPress: onRemove })),
+      note && createElement("div", ui.at("passage-note"),
+        lost ? createElement(StateMark, { state: "failed", label: note }) : createElement("span", ui.at("passage-says"), ui.say(note)),
+        lost && onChoose && createElement(Button, { label: ui.words("choose"), tone: "quiet", onPress: onChoose })));
   };
+  const drawPassages = (passages: readonly ThreadPassage[]) => createElement("ul", { ...ui.at("passages"), "aria-labelledby": ui.id("passages") },
+    createElement("span", { class: "orbit", id: ui.id("passages"), hidden: true }, ui.say("passages")), passages.map(drawPassage));
 
-  return ({ label, entries, firstUnread, passage, status, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
+  return ({ label, entries, firstUnread, passages, status, place, empty, onResolve, onReopen, onStop, composer, footer }) => {
     const lang = ui.host.language.value;
-    layoutTick.value;
-
     const drawStream = () => {
-      const nextKeys = entries.map(e => e.id);
-      const keysChanged = nextKeys.length !== prevKeys.length || nextKeys.some((id, idx) => id !== prevKeys[idx]);
-      let keyDelta = 0;
-      if (keysChanged) {
-        const el = streamRef.current;
-        const nextSet = new Set(nextKeys);
-        const keepPlace = el && prevKeys.length > 0 && !followBottom.peek()
-          && (!holding || (holdTarget !== null && holdTarget.kind !== "end" && !nextSet.has(holdTarget.id)));
-        let anchorId: string | undefined;
-        let oldTop = 0;
-        if (keepPlace) {
-          const start = heights.at(el.scrollTop);
-          for (let i = start; i < prevKeys.length; i += 1) {
-            const id = prevKeys[i]!;
-            if (nextSet.has(id)) { anchorId = id; oldTop = heights.top(i); break; }
-          }
-        }
-        heights.setKeys(nextKeys);
-        if (anchorId !== undefined) {
-          const newIdx = nextKeys.indexOf(anchorId);
-          if (newIdx >= 0) {
-            keyDelta = heights.top(newIdx) - oldTop;
-            pendingKeyDelta += keyDelta;
-          }
-        }
-        prevKeys = nextKeys;
-      }
-      const useWindow = entries.length > VIRTUALIZE_AFTER;
-      let slice = entries;
-      let padTop = 0;
-      let padBottom = 0;
-      if (useWindow) {
-        const [from, to] = seen(heights, Math.max(0, scrollTop.value + keyDelta), viewHeight.value, BUFFER_ROWS);
-        slice = entries.slice(from, to);
-        padTop = heights.top(from);
-        padBottom = Math.max(0, heights.total - heights.top(to));
-      }
+      const { above, below } = rows.span.value;
+      const active = rows.body.current?.ownerDocument.activeElement?.closest<HTMLElement>("[data-entry]");
+      const focused = active && rows.body.current?.contains(active) ? rows.index(active.dataset.entry!) : -1;
       return createElement("div", {
-        ...ui.at("stream"),
-        id: ui.id("stream"),
-        ref: streamRef,
-        role: "feed",
-        "aria-labelledby": ui.id("label"),
-        onScroll: onStreamScroll,
+        ...ui.at("stream"), id: ui.id("stream"), ref: rows.body, role: "feed", "aria-labelledby": ui.id("label"), onFocusIn,
       },
+      createElement("div", { ...ui.at("spacer"), ref: rows.above, style: { blockSize: `${above}px` }, "aria-hidden": "true" }),
       entries.length === 0
         ? createElement(EmptyState, {
           density: "inline",
           reason: empty?.reason ?? ["还没有评论，可以从下面写下第一条。", "No entries yet. Start the thread below."],
           exits: empty?.starters?.slice(0, 2).map(starter => ({ label: starter.label, onPress: starter.onPick })),
         })
-        : [
-          padTop > 0 && createElement("div", { ...ui.at("spacer"), key: "top", style: { blockSize: px(padTop) }, "aria-hidden": "true" }),
-          slice.map(entry => drawEntry(entry, lang, Boolean(firstUnread && entry.id === firstUnread))),
-          padBottom > 0 && createElement("div", { ...ui.at("spacer"), key: "bottom", style: { blockSize: px(padBottom) }, "aria-hidden": "true" }),
-        ]);
+        : rows.drawn(focused).map(({ index, away }) => drawEntry(entries[index]!, lang, entries[index]!.id === firstUnread, away)),
+      createElement("div", { ...ui.at("spacer"), ref: rows.below, style: { blockSize: `${below}px` }, "aria-hidden": "true" }));
     };
 
+    const open = status === "resolved" && resolvedOpen.value;
+    const region = {
+      ...ui.at(undefined, { status, open }), ref: rootRef, role: "region", "aria-labelledby": ui.id("label"),
+      onKeyDown, onPointerDown: releaseHold, onClick: releaseHold, onInput: releaseHold, onCompositionStart: releaseHold,
+    };
+    const name = createElement("span", { class: "orbit", id: ui.id("label"), "data-unseen": "" }, ui.say(label));
     if (status === "resolved") {
-      const open = resolvedOpen.value;
-      return createElement("div", {
-        ...ui.at(undefined, { status, open }),
-        ref: rootRef,
-        role: "region",
-        "aria-labelledby": ui.id("label"),
-        onKeyDown,
-        onPointerDown: releaseHold,
-        onClick: releaseHold,
-        onInput: releaseHold,
-        onCompositionStart: releaseHold,
-      },
-      createElement("span", { class: "orbit", id: ui.id("label"), "data-unseen": "" }, ui.say(label)),
+      return createElement("div", region, name,
       createElement("div", ui.at("resolved"),
         createElement("button", {
           ...ui.at("resolved-toggle"),
@@ -913,52 +553,36 @@ export const Thread = component({
         createElement("span", ui.at("resolved-text"),
           ui.say(fill(["{count} 条记录已归档为已解决。", "{count} entries resolved."], { count: entries.length })))),
         onReopen && createElement("span", { class: "orbit", "data-reopen": "" },
-          createElement(Button, { label: ui.words("reopen"), tone: "quiet", onPress: handleReopen }))),
-      open && passage && createElement("header", ui.at("head"), drawPassage(passage)),
+          createElement(Button, { label: ui.words("reopen"), tone: "quiet", onPress: () => { pendingFocus = "composer"; onReopen(); } }))),
+      open && passages.length > 0 && createElement("header", ui.at("head"), drawPassages(passages)),
       open && drawStream());
     }
 
-    const hasHeader = Boolean(passage) || status === "working" || status === "waiting" || Boolean(onResolve);
+    const hasHeader = passages.length > 0 || status === "working" || status === "waiting" || Boolean(onResolve);
     const composerKey = composer ? (composer.key ?? place ?? "") : "";
-    const hasFoot = Boolean(footer) || Boolean(composer);
+    const hasFoot = footer || composer || showLatest.value;
 
-    return createElement("div", {
-      ...ui.at(undefined, { status }),
-      ref: rootRef,
-      role: "region",
-      "aria-labelledby": ui.id("label"),
-      onKeyDown,
-      onPointerDown: releaseHold,
-      onClick: releaseHold,
-      onInput: releaseHold,
-      onCompositionStart: releaseHold,
-    },
-    createElement("span", { class: "orbit", id: ui.id("label"), "data-unseen": "" }, ui.say(label)),
+    return createElement("div", region, name,
     createElement("span", { class: "orbit", "data-unseen": "", role: "status", "aria-live": "polite" }, announcement.value),
     hasHeader && createElement("header", ui.at("head"),
-      passage && drawPassage(passage),
+      passages.length > 0 && drawPassages(passages),
       createElement("div", ui.at("head-tools"),
         status === "working" && createElement(StateMark, { state: "running" }),
         status === "waiting" && createElement(StateMark, { state: "waiting", label: ui.words("waiting") }),
-        status === "working" && onStop && createElement(UnfoldingAction, { icon: "square", label: ui.words("stop"), words: "shown", onPress: handleStop }),
-        onResolve && createElement(UnfoldingAction, { icon: "check", label: ui.words("resolve"), words: "unfold", toward: "start", onPress: handleResolve }))),
+        status === "working" && onStop && createElement(UnfoldingAction, { icon: "square", label: ui.words("stop"), words: "shown", onPress: () => { pendingFocus = "composer"; onStop(); } }),
+        onResolve && createElement(UnfoldingAction, { icon: "check", label: ui.words("resolve"), words: "unfold", toward: "start", onPress: () => { pendingFocus = "reopen"; onResolve(); } }))),
     drawStream(),
-    showLatest.value && createElement("div", ui.at("latest-wrap"),
-      createElement(Button, {
-        label: ui.words("jumpLatest"),
-        tone: "main",
-        icon: "chevron-down",
-        onPress: scrollToBottom,
-      })),
-    hasFoot && createElement("div", { ...ui.at("foot"), ref: footRef },
+    hasFoot && createElement("div", { ...ui.at("foot"), ref: setFoot },
+      showLatest.value && createElement("div", ui.at("latest-wrap"),
+        createElement(Button, { label: ui.words("jumpLatest"), tone: "main", icon: "chevron-down", onPress: scrollToBottom })),
       footer && createElement("div", ui.at("foot-extra"), footer),
-      composer && createElement(ComposerPlace, {
-        composer,
-        mountKey: composerKey,
-        life: ui.life,
-        ground: ui.ground,
-        attrs: ui.at("composer"),
-        onFocusHandle: fn => { composerFocusHandle = fn; },
-      })));
+      composer && createElement("div", ui.at("composer"), createElement(Native, {
+        key: composerKey,
+        mount(element, life) {
+          life.on(element as EventTarget, "orbit-sent", followLatest);
+          composerFocusHandle = composer.mount(element, life) ?? null;
+          life.own(() => { composerFocusHandle = null; });
+        },
+      }))));
   };
 });
