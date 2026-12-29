@@ -215,4 +215,51 @@ export const tones: readonly Proof[] = [
     });
     assert.deepEqual(problems, []);
   } },
+  { name: "a rich field draws one frame that becomes the focus ring, never a frame inside a frame", async run({ screen }) {
+    const problems = await screen.run(async () => {
+      const themes = await (await fetch("/test/ui/host/themes.json")).json() as Record<string, Record<string, string>>;
+      const before = [document.body.className, document.body.style.cssText];
+      const stage = document.createElement("div");
+      stage.className = "orbit orbit-layer";
+      stage.dataset.kind = "dialog";
+      stage.style.cssText = "position:fixed;left:20px;top:20px;width:420px;padding:16px";
+      stage.innerHTML = [
+        '<div class="orbit-composer"><div class="orbit-field" data-shape="short"><div class="cm-editor cm-focused"><div class="cm-scroller"><div class="cm-content" contenteditable="true">Comment</div></div></div></div></div>',
+        '<div class="orbit-composer"><div class="orbit-field" data-shape="short"><textarea>Fallback</textarea></div></div>',
+        '<div class="orbit-text is-edited" data-shape="long"><div class="orbit-field" data-shape="long"><div class="cm-editor cm-focused"><div class="cm-scroller"><div class="cm-content" contenteditable="true">Description</div></div></div></div></div>',
+        '<div class="orbit-dialog-title"><div class="orbit-field" data-shape="line"><div class="cm-editor cm-focused"><div class="cm-scroller"><div class="cm-content" contenteditable="true">Title</div></div></div></div></div>',
+      ].join("");
+      document.body.append(stage);
+      const out: string[] = [];
+      for (const theme of ["orbit-light", "orbit-dark", "default-light", "default-dark"] as const) {
+        document.body.className = `theme-${theme.endsWith("-dark") ? "dark" : "light"} mod-macos`;
+        document.body.style.cssText = Object.entries(themes[theme]!).map(([k, v]) => `${k}:${v}`).join(";");
+        for (const [label, sel, innerSel] of [
+          ["comment-cm", ".orbit-composer:nth-child(1) .orbit-field", ".cm-content"],
+          ["comment-ta", ".orbit-composer:nth-child(2) .orbit-field", "textarea"],
+          ["task-desc", ".orbit-text.is-edited .orbit-field", ".cm-content"],
+        ] as const) {
+          const field = stage.querySelector<HTMLElement>(sel)!;
+          const inner = field.querySelector<HTMLElement>(innerSel)!;
+          inner.focus();
+          const fs = getComputedStyle(field);
+          if (parseFloat(fs.borderTopWidth) < 1) out.push(`${theme} ${label}: field lacks frame border`);
+          if (fs.boxShadow === "none") out.push(`${theme} ${label}: focused field lacks focus ring`);
+          for (const child of [field.querySelector<HTMLElement>(".cm-editor"), inner].filter(Boolean) as HTMLElement[]) {
+            const cs = getComputedStyle(child);
+            if (parseFloat(cs.borderTopWidth) > 0) out.push(`${theme} ${label} ${child.tagName}: inner border ${cs.borderTopWidth}`);
+            if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) > 0) out.push(`${theme} ${label} ${child.tagName}: inner outline ${cs.outline}`);
+            if (cs.boxShadow !== "none") out.push(`${theme} ${label} ${child.tagName}: inner shadow ${cs.boxShadow}`);
+          }
+        }
+        const titleField = stage.querySelector<HTMLElement>(".orbit-dialog-title .orbit-field")!;
+        titleField.querySelector<HTMLElement>(".cm-content")!.focus();
+        if (getComputedStyle(titleField).boxShadow !== "none") out.push(`${theme} title field should stay frameless`);
+      }
+      stage.remove();
+      [document.body.className, document.body.style.cssText] = before as [string, string];
+      return out;
+    });
+    assert.deepEqual(problems, []);
+  } },
 ];

@@ -143,6 +143,7 @@
   .orbit-dialog-title .orbit-field {
     border-color: transparent !important;
     background: none !important;
+    box-shadow: none !important;
   }
 
   .orbit-dialog-title .orbit-field:not(.orbit-text *) {
