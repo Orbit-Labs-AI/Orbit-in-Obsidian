@@ -131,9 +131,7 @@ function buildGroupRows(
   features: ReadonlyMap<string, Name>,
 ): TabRow[] {
   const place = `${page.id}/${group.id}`;
-  const settings = [...(settingsByPlace.get(place) ?? [])]
-    .filter(s => matchesWhen(s.when, env))
-    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id));
+  const settings = (settingsByPlace.get(place) ?? []).filter(s => matchesWhen(s.when, env));
 
   const rows: TabRow[] = [];
   const emittedParts = new Set<string>();
@@ -149,10 +147,12 @@ function buildGroupRows(
     }
   };
 
-  for (const s of settings) {
-    rows.push(makeSettingRow(s, group.as, options, env, language, drawn, features.get(s.id) ?? s.name));
-    emitPartsAfter(s.id);
-  }
+  const anchored = new Set((group.parts ?? []).map(({ part }) => part));
+  const line = [
+    ...settings.map(of => ({ id: of.id, order: of.order ?? 0, add: () => { rows.push(makeSettingRow(of, group.as, options, env, language, drawn, features.get(of.id) ?? of.name)); emitPartsAfter(of.id); } })),
+    ...(partsByPlace.get(place) ?? []).filter(({ id, data }) => !anchored.has(id) && matchesWhen(data.when, env)).map(part => ({ id: part.id, order: part.order ?? part.data.order, add: () => { rows.push(makePartRow(part, options, env, drawn)); } })),
+  ].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
+  for (const { add } of line) add();
 
   for (const ref of group.parts ?? []) {
     if (emittedParts.has(ref.part)) continue;
@@ -161,14 +161,6 @@ function buildGroupRows(
       emittedParts.add(ref.part);
       rows.push(makePartRow(part, options, env, drawn));
     }
-  }
-
-  const extraParts = [...(partsByPlace.get(place) ?? [])]
-    .filter(p => !emittedParts.has(p.id) && matchesWhen(p.data.when, env))
-    .sort((a, b) => (a.order ?? a.data.order) - (b.order ?? b.data.order) || a.id.localeCompare(b.id));
-  for (const part of extraParts) {
-    emittedParts.add(part.id);
-    rows.push(makePartRow(part, options, env, drawn));
   }
 
   return rows;

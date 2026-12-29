@@ -7,6 +7,7 @@ import { screens, type Host } from "../host.ts";
 import { Native } from "../native.ts";
 import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
+import { focusDialog } from "../layers.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
 import { menu } from "../parts/menu/menu.ts";
@@ -234,7 +235,11 @@ export class Shell extends Component {
       get title() { return title.value; },
       draw: () => h(Native, { mount: (place: HTMLElement) => this.#stage(place, declared, {
         signal: ending.signal, input, title: words => { given.value = [words, words]; }, close: () => layer?.close("done"),
-        draw: (code, screen, stay) => code(screen, stay),
+        draw: async (code, screen, stay) => {
+          await code(screen, stay);
+          const window = layer?.element;
+          if (layer?.open && window && window.ownerDocument.activeElement === window) focusDialog(layer, [window.querySelector(".orbit-dialog-body")], { skipOnTouch: true });
+        },
       }) }),
       onClose: () => ending.abort(),
     });

@@ -53,4 +53,14 @@
     padding-block: 6px 4px;
     animation: orbit-come var(--orbit-quick);
   }
+
+  /* What one ticks in an open part stands apart, so that a finger meets one at a time. */
+  .orbit-disclosure-body > .orbit-checkbox {
+    align-content: center;
+    min-block-size: var(--orbit-target);
+  }
+
+  .orbit-disclosure-body > * + .orbit-sentence-pattern {
+    margin-block-start: 8px;
+  }
 }
