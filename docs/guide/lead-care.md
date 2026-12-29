@@ -5,7 +5,7 @@ English | [简体中文](lead-care.zh-CN.md)
 > [!CAUTION]
 > An agent drafted this page. A person has not checked it yet.
 
-As a maintainer, use **Maintenance**, the sync view and **Identity and devices** to verify updates across the team, review items that need cleanup, recover unexpected deletions and close out departing members. For everyday repairs that apply to any device, see [When something is wrong](trouble.md).
+As a maintainer, use **Maintenance**, the sync view and **Identity and devices** to verify updates across the team, clean up obsolete shared files, recover unexpected deletions and close out departing members. For everyday repairs that apply to any device, see [When something is wrong](trouble.md).
 
 ## Bring a new version to everybody
 
@@ -17,7 +17,11 @@ Coordinate team updates on the same day before a format upgrade. The device read
 
 ## Clean up
 
-For items without a note, stopped moves and expired archived files, Orbit puts one summary entry in the inbox of whoever may decide about them and sends a new one only when more items appear. Each device calculates this on its own without electing a coordinator. Open **Archive, trash and attachments** in Orbit settings (see [Let Orbit look for it](trouble.md#let-orbit-look-for-it)) to settle those items or retry stopped moves, and use **Rebuild caches** under **Maintenance** if a device's local indexes need rebuilding.
+On a computer with Git sync, once migration is finished, sync is settled and active devices are compatible, open **Maintenance**, expand the advanced tools, and press **Review files** beside **Obsolete shared files**.
+
+Inspect the paths and sizes of retired indexes and silent device markers, then press **Remove in one commit** to remove only that unchanged set from the shared branch while sync is held. If files, device activity, permissions or the branch change before confirmation, or the preview expires, review again. Notes, records, settings, unsynced changes and local copies stay in place, and Git history keeps a copy.
+
+For items without a note, stopped moves and expired archived files, Orbit puts one summary entry in the inbox of whoever may decide about them and sends a new one only when more items appear. Each device calculates this on its own without electing a coordinator.
 
 ## Bring back what was deleted
 

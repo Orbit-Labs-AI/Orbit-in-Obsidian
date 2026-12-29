@@ -24,6 +24,7 @@ export interface MarkdownHost extends Pick<ExportHostAdapter, "getVaultName" | "
   picked(): Picked | null;
   readonly stay?: Speaker;
   readonly getBlock?: Live;
+  readonly prepare?: (path: string, text: string) => Promise<string>;
 }
 
 function html(text: string) {
@@ -131,6 +132,7 @@ export function markdownFor(context: Context, host: MarkdownHost, tools: Markdow
         if (now.version !== version) return null;
         return liveText(context, host.getBlock!, turn, path, block, info, version, now.text);
       } },
+      ...host.prepare && { prepare: host.prepare },
       ...host.drawDiagram && { async draw(diagram, path) {
         return (await host.drawDiagram!(diagram.info, diagram.source, path))?.png ?? null;
       } },
