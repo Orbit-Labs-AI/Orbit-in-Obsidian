@@ -32,6 +32,7 @@ export const modOf = (host: Pick<Host, "mod">): ModKey => host.mod ?? "Ctrl";
 
 export interface Host extends Pick<Frame, "hands" | "back"> {
   readonly language: ReadonlySignal<Language>;
+  readonly css?: ReadonlySignal<number>;
   readonly mod?: ModKey;
   readonly pageWarning?: State<{ readonly text: Words; readonly action?: Exit } | null>;
   readonly clock: Clock;

@@ -21,13 +21,14 @@ export type Watched = {
   readonly errors: string[];
   readonly waiting: { readonly size: number };
   speak(next: Language): void;
+  bumpCss(): void;
   /** Where the proofs stand in a window. */
   stage(view: Document): HTMLElement;
 };
 
 /** The program around the gallery when Obsidian is not there. */
 export function pageHost(language: Language = "zh"): Watched {
-  const kept = new Map<string, string>(), errors: string[] = [], waiting = new Set<number>(), tongue = signal(language);
+  const kept = new Map<string, string>(), errors: string[] = [], waiting = new Set<number>(), tongue = signal(language), css = signal(0);
   const clock: Clock = { now: () => Date.now(), after(ms, run) { const id = window.setTimeout(() => { waiting.delete(id); run(); }, ms); waiting.add(id); return () => { window.clearTimeout(id); waiting.delete(id); }; } };
   const first = { win: signal(window as Win), clock, report: (error: unknown) => host.report(error) };
   const frame = fakeFrame(), touch = window.matchMedia("(hover: none)");
@@ -38,6 +39,7 @@ export function pageHost(language: Language = "zh"): Watched {
     get home() { return { ...first, host, view: host.life }; },
     life: new Life(first),
     language: tongue,
+    css,
     notes: () => [
       { path: "东滩/候鸟手册.md", changed: 30, also: ["Flyway"] },
       { path: "Field/Autumn census.md", changed: 20 },
@@ -67,5 +69,5 @@ export function pageHost(language: Language = "zh"): Watched {
     report: error => { if (errors.length < MOST_ERRORS) errors.push(error instanceof Error ? error.message : String(error)); },
   };
   host.life.on(touch, "change", refresh);
-  return { host, kept, errors, waiting, speak: (next: Language) => { tongue.value = next; }, stage: view => view.body };
+  return { host, kept, errors, waiting, speak: (next: Language) => { tongue.value = next; }, bumpCss: () => { css.value += 1; }, stage: view => view.body };
 }

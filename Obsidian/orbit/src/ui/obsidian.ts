@@ -33,7 +33,9 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
   const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
   if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
   if (!life.ended) brand(life);
-  const win = first.win.peek(), hands = signal(deviceHands(Platform, false, 0));
+  const win = first.win.peek(), hands = signal(deviceHands(Platform, false, 0)), css = signal(0);
+  const cssRef = app.workspace.on("css-change", () => { css.value += 1; });
+  life.own(() => app.workspace.offref(cssRef));
   let typed = false;
   const update = (pressed: boolean) => {
     if (!Platform.isMobile && !Platform.isPhone && !Platform.isTablet) return;
@@ -54,6 +56,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     get home() { return { ...first, host, view: life }; },
     life,
     language: around.language,
+    css,
     mod: Platform.isMacOS || Platform.isIosApp ? "⌘" : "Ctrl",
     pageWarning: signal(null),
     *notes() {
