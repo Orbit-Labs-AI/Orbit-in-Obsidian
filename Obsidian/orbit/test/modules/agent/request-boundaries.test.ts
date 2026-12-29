@@ -1,4 +1,4 @@
-import { deepStrictEqual, equal, rejects } from "node:assert/strict";
+import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
 import { test } from "node:test";
 import { BUILT_IN, moveRequest, requestsBy, settleRequest } from "../../../src/contracts/agent.ts";
 import { dropAnswer } from "../../../src/contracts/answer.ts";
@@ -15,6 +15,7 @@ test("one Send runs once as the named agent and an outside caller cannot settle 
   const port = requestsBy(lab.orbit.me, () => { presses++; return lab.orbit.press(); });
   const shown = await lab.soon(port.offer(sent));
   if (!("offer" in shown)) throw new Error(shown.cannot);
+  ok("model" in shown.offer, "a local Send shows the model that will answer");
   equal(lab.door.sent.length, 0);
   lab.door.play = () => {};
   equal(await lab.soon(port.create(sent, shown.seal)), null);
