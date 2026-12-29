@@ -3,7 +3,7 @@ import { identityChanged, identityReads, type IdentityReads } from "../../contra
 import { Refusal, settings, type Day, type Draw, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { addDays, daysBetween, isDay } from "../../shared/day.ts";
-import { AlertBar, Button, ChartGrid, copyChartRows, uncopiedRows, DateSlip, derived, EditableWord, fill, h, LoadingState, mount, Page, sentence, state, today, type ChartTile, type Line, type State, type Tool, type Words } from "../../ui/index.ts";
+import { AlertBar, Button, ChartGrid, copyChartRows, toast, uncopiedRows, DateSlip, derived, EditableWord, fill, h, LoadingState, mount, Page, sentence, state, today, type ChartTile, type Line, type State, type Tool, type Words } from "../../ui/index.ts";
 import { alone } from "./alone.ts";
 import { byMemberAllowed } from "./population.ts";
 import { team } from "./team.ts";
