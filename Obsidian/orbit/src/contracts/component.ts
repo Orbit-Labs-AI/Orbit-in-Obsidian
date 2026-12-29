@@ -246,20 +246,22 @@ export interface BlockFrame {
   go(act: Act, event: Event): void;
   jump(line: number): void;
 }
-/** What the way from a press to its effect needs. `by` speaks as a note: the kernel then takes only a person's own event and operations with `inNotes`. */
+/** One press that a person really made in a note. `by` speaks as a note: the kernel then takes only this press and operations with `inNotes`. */
+export interface NotePress { readonly by: Caller; readonly press: Gesture }
+/** What the way from a press to its effect needs. */
 export interface PressHands {
-  readonly by: Caller;
   readonly stay: Stay;
   stands(on: BlockTarget): Promise<boolean>;
   look(says: string, plan: Plan): Promise<boolean>;
 }
-export type PressAct = (act: ReadyAct, by: Gesture | undefined, filled: Values | null, draft: string, hands: PressHands) => Promise<PressOutcome>;
-/** What the shell adds to the screen of a fence. */
-export interface NoteSeat {
+export type PressAct = (act: ReadyAct, pressed: NotePress | undefined, filled: Values | null, draft: string, hands: PressHands) => Promise<PressOutcome>;
+/** What the shell adds to the screen of a fence, as `stands`: where the block stands in its note. */
+export interface NotePlace {
   readonly path: string;
   /** The whole text around the block and its lines, counted from 0; null where Obsidian draws text that is no note. */
   around(): { readonly text: string; readonly from: number; readonly to: number } | null;
-  readonly by: Caller;
+  /** Nothing without a person's own event: a block that is only drawn, scrolled to or updated has no caller that could act. */
+  pressed(event: unknown): NotePress | undefined;
 }
 export type RowWritten = Done<Of<typeof addRow.output>>;
 
