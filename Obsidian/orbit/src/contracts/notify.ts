@@ -127,9 +127,9 @@ export interface Matter {
   /** Not before this moment. */
   readonly from: string | null;
 }
-/** What to do with what is new. It decides by its arguments alone. */
+/** What to do with what is new. It decides by its arguments alone. `told`: when a group was last told; `minutes`: how long it is quiet after that; `rest`: when the quiet hours end that run now, else null. */
 export interface Pace {
-  (fresh: readonly Matter[], told: (group: string) => string | undefined, now: string, minutes: number): {
+  (fresh: readonly Matter[], told: (group: string) => string | undefined, now: string, chosen: { readonly minutes: number; readonly rest: string | null }): {
     /** One banner for each. */
     readonly banners: readonly (readonly Matter[])[];
     /** Counts as told without a word, because its group has just been told. */
@@ -223,6 +223,14 @@ export const groupMinutes = setting({
   replaces: [{ key: "team/orbit-notify/setting/foldMinutes", read: old => typeof old === "number" ? Math.min(240, Math.max(5, Math.round(old))) : undefined }],
 });
 
+export const quietHours = setting({
+  id: "notify.quiet-hours", feature: "notify.quiet-hours", for: "person", level: "advanced", at: "notify/tuning", order: 20, normal: "none",
+  type: one({ none: { zh: "不设", en: "None" }, night: { zh: "晚上 10 点到早上 8 点", en: "From 10 pm to 8 am" }, free: { zh: "晚上 7 点到早上 9 点和周末", en: "From 7 pm to 9 am and at weekends" } }),
+  name: { zh: "免打扰时段", en: "Quiet hours" }, what: { zh: "这段时间里不弹出任何提示，结束后合成一条告诉你。收件箱照常收到。", en: "Nothing pops up in this time, and afterwards one banner says what has come. The Inbox gets everything as usual." },
+  says: { none: { zh: "有事随时告诉我，{不设免打扰时段}。", en: "Tell me at any time, {without quiet hours}." }, night: { zh: "{晚上 10 点到早上 8 点}不打扰我。", en: "Don’t disturb me {from 10 pm to 8 am}." }, free: { zh: "{晚上 7 点到早上 9 点和周末}不打扰我。", en: "Don’t disturb me {from 7 pm to 9 am and at weekends}." } },
+  words: [{ zh: "免打扰 勿扰 静音 夜间 周末 下班", en: "do not disturb quiet mute night weekend after work" }, { zh: "晚上别弹通知", en: "no notifications at night" }],
+});
+
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into notifyModule; the last one removes this.
 
 export const toBuild = {
@@ -232,7 +240,7 @@ export const toBuild = {
       "team/orbit-notify/command/send-test-banner", "personal/orbit-notify/command/send-test-banner", "team/orbit-notify/command/request-permission", "team/orbit-notify/command/retry-banners",
     ] })],
   },
-  pace: { settings: [groupMinutes] },
+  pace: { settings: [groupMinutes, quietHours] },
   news: { settings: [edits] },
 } as const;
 
