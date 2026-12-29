@@ -1,4 +1,4 @@
-import { absentNote, incompleteRead, type NoteEdit, type NoteRefusal } from "../../contracts/docmodel.ts"
+import { absentNote, inConflict, incompleteRead, type NoteEdit, type NoteRefusal } from "../../contracts/docmodel.ts"
 import { Refusal } from "../../kernel/index.ts"
 import { limitedTo, type Place } from "../../shared/markdown/place.ts"
 import type { Words } from "../../kernel/index.ts"
@@ -17,7 +17,10 @@ function reason(one: NoteRefusal, version: string | null): Words {
   const since = 'since "' + version + '"'
   switch (one.why) {
     case "cut": return incompleteRead
-    case "changed": return {
+    case "changed": return !one.now ? {
+      en: "the note does not match the original undo. Read it again before restoring it.",
+      zh: "笔记和原来的撤销记录不符，请重新读取后再恢复。",
+    } : {
       en: "the block was changed after you read it. It is now:" + block(one) + "\nDecide again with this text, then call once more with " + since + " and this place.",
       zh: "读取之后这个块已有修改，现在是：" + block(one) + "\n请根据这段文字重新判断，再用 " + since + " 和这个位置调用一次。",
     }
@@ -43,6 +46,7 @@ function reason(one: NoteRefusal, version: string | null): Words {
       zh: "这段文字会破坏笔记：内容为空、代码块、公式或注释没有结束，或重复了笔记中已有的 ^id。请补上结束标记，或去掉 ^id。",
     }
     case "managed": return { en: "Orbit keeps this part of the note by itself. Use " + one.use + " for it.", zh: "这一部分由 Orbit 自行维护，请改用 " + one.use + "。" }
+    case "in-conflict": return inConflict
     case "conflict": return {
       en: "an earlier attempt with this key was never confirmed to be in the file, and the note reads otherwise now, so nobody can tell what became of it. Read the note; if your text is not there, call again with a new key.",
       zh: "使用这个 key 的上一次写入没有确认存入文件，而笔记现在又是另一个样子，无法判断当时的结果。请先读取笔记；如果没有你的内容，换一个新的 key 再调用。",

@@ -1,6 +1,7 @@
 import { canonical, compare, isZoneDeciding, plain, timeOf, uninterrupted, UUID, type Remark } from "../../../shared/old.ts";
 import { missing, oldFields, readField, readFields, titled, type Fields, type Given, type OldField, type OldPlace, type OldTask } from "./fields.ts";
-import { linesOf, sidesOf } from "./lines.ts";
+import { conflictSides } from "../../../shared/markdown/conflict.ts";
+import { linesOf } from "./lines.ts";
 
 const operations = ["create", "update", "delete", "migrate"] as const;
 interface TaskEvent {
@@ -24,7 +25,7 @@ export interface Gone { readonly rev?: number; readonly id: string; readonly at:
 export interface OldTasks { readonly revisions?: ReadonlyMap<string, { at: string; rev?: number; deletedRev?: number }>; readonly tasks: readonly OldTask[]; readonly remarks: readonly Remark[]; readonly gone?: readonly Gone[] }
 
 function *eventsOf({ path, text }: TaskLog, remarks: Remark[], events: TaskEvent[]) {
-  const lines = linesOf(text), sides = sidesOf(lines), file = path.slice(path.lastIndexOf("/") + 1);
+  const lines = linesOf(text), sides = conflictSides(text, lines), file = path.slice(path.lastIndexOf("/") + 1);
   if (sides.includes("mark")) remarks.push({ is: "version", says: says.conflict, path, ...(sides.includes("base") && { words: text }) });
   for (const [n, { text: raw, line }] of lines.entries()) {
     yield;

@@ -253,7 +253,7 @@ function rightsOf(found: Given, roster: Roster, declared: People | null) {
 }
 export const readNote = uninterrupted(noteSteps);
 export function *noteSteps(path: string, text: string, edition: Edition, isHere: (path: string) => boolean = () => false, roster: Roster = nobody): Generator<void, OldPage> {
-  const lines = linesOf(text), versions = versionsOf(lines), place = { path, line: 0, endLine: lines.length - 1 };
+  const lines = linesOf(text), versions = versionsOf(text, lines), place = { path, line: 0, endLine: lines.length - 1 };
   const note = { path, edition, copyOf: copyOf(path, isHere) }, rest = text.trim() ? [{ from: 0, to: text.length }] : [];
   const withhold = (why: "property" | "rights"): OldPage => ({
     ...note, tasks: [], boxes: [], project: "", rest, remarks: [{ is: "damaged", says: says[why], words: text, field: why === "rights" ? "permission" : "properties", ...place }],
