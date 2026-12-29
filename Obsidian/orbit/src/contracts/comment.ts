@@ -5,7 +5,7 @@ import {
 import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop } from "../kernel/index.ts";
 import { createAnchor, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
-import { noteMarks } from "./editor.ts";
+import { drafts, noteMarks } from "./editor.ts";
 import { waiting } from "./inbox.ts";
 import { parts } from "./detail.ts";
 import { counted, units, type Metric } from "./metrics.ts";
@@ -847,7 +847,7 @@ export const commentModule = contract({
   name: { zh: "评论", en: "Comments" },
   what: { zh: "保存对笔记、块、原文或多篇笔记的讨论。", en: "Keeps threads on a note, block, passage or several notes." },
   collections: [comments, threads],
-  reads: [passages, registeredFiles, seen, tasks],
+  reads: [drafts, passages, registeredFiles, seen, tasks],
   operations: {
     addPassage,
     createComment,
