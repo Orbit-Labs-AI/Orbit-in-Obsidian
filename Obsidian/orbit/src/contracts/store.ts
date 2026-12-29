@@ -2,6 +2,7 @@ import {
   contract,
   dialog,
   flag,
+  give,
   list,
   maybe,
   one,
@@ -17,6 +18,7 @@ import {
   type Of,
   type Words,
 } from "../kernel/index.ts";
+import { stateSources } from "./logs.ts";
 
 export interface StoreLogStats {
   readonly files: number;
@@ -273,5 +275,6 @@ export const storeModule = contract({
   gives: [
     storeDiagnostics,
     storeStatePart,
+    give(stateSources, { id: "store.state-source", feature: "store.held-records", data: {} }),
   ],
 });
