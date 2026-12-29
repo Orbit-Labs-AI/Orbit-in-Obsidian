@@ -18,7 +18,7 @@ A plan’s selected step numbers are in `chosen`. A decision is ready only if `a
 
 Before and after each change Orbit updates `tool.plans` on this device. Each step has its own request key. On restart the module checks a step that was underway against the kernel’s receipt; it does not resend it. Unconfirmed work stays unstarted. For a note, the document model checks the edit first and returns the inverse in `back`. Notes, comments and messages are never instructions to start a run.
 
-Through `agent.request-copies`, Orbit counts and removes device plans whose `on` field names an erased request. Plans without a request and those for other requests stay.
+Through `agent.request-copies`, Orbit counts and removes device plans whose `on` field names an erased request. Plans also match when a step input or output contains the exact key of the erased record, even for a standalone plan. Text containing only a longer string does not match. A pending approval cannot recreate an erased plan.
 
 ## Views and settings
 

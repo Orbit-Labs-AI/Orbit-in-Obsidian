@@ -2,7 +2,7 @@ import {
   allowSteps, chooseSteps, declineSteps, forgetPlan, getSteps, keepPlan, limits, plans,
   type Became, type Change, type FromStep, type Plan, type Step,
 } from "../../contracts/tool.ts";
-import { eraseRows } from "../../contracts/erase.ts";
+import { eraseRequestKeys, eraseRows, stepReferences } from "../../contracts/erase.ts";
 import { approvalOperations } from "./approvals.ts";
 import { Refusal, type Context, type Eye, type Json, type Of, type Revision, type Tx } from "../../kernel/index.ts";
 
@@ -93,8 +93,9 @@ export class Plans {
       all: () => this.all(),
       current: row => this.get(row.plan),
       matches: targets => {
-        const keys = new Set(targets.map(target => target.id));
-        return row => !!row.on && keys.has(row.on);
+        const { exact: keys } = eraseRequestKeys(targets);
+        return row => !!row.on && (keys.has(row.on) || !!row.agent.session && keys.has(row.agent.session))
+          || stepReferences(keys, row.steps);
       },
       remove: (_, row) => this.#forget(row),
     });
