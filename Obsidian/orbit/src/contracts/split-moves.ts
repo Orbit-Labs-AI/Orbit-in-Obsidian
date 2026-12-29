@@ -69,22 +69,29 @@ export const movedLinks = collection({
   fields: { move: maybe(key("split-move")), notes: list(noteLinks, 500) },
 });
 
-export interface LinkChange { readonly n: number; readonly before: string; readonly after: string }
 export interface MoveHost {
   save(paths: readonly string[]): Promise<void>;
   rename(from: string, to: string): Promise<boolean>;
   make(folder: string): Promise<boolean>;
   clear(emptyFolder: string): Promise<boolean>;
   copy(from: string, to: string): Promise<boolean>;
+}
+export interface LinkChange { readonly n: number; readonly before: string; readonly after: string }
+export interface LinkHost {
+  readonly updatesByItself: boolean;
   linkers(paths: readonly string[]): readonly string[];
   linksIn(note: string): Promise<readonly KeptLink[]>;
   leads(note: string, target: string): string | null;
   rewrite(note: string, changes: readonly LinkChange[]): Promise<readonly LinkChange[]>;
-  readonly updatesLinks: boolean;
 }
 export const moveHost = service<MoveHost>("split.move-host", {
   zh: "这台设备上现在无法移动文件。",
   en: "Files can't be moved on this device now.",
+});
+
+export const linkHost = service<LinkHost>("split.link-host", {
+  zh: "这台设备上现在无法检查链接。",
+  en: "Links can't be checked on this device now.",
 });
 
 export interface LinkKeeper {
