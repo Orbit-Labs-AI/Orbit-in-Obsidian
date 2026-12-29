@@ -178,7 +178,7 @@ test("a model needs a known address and one route matching provider, API and pay
   ];
   strictEqual(why({ routes }), "unsupported-provider");
   const providers = catalogue.providers.map(one => ({ ...one, models: one.models.map(model => ({ ...model, api: "google-generative-ai" })) }));
-  strictEqual(why({ catalogue: { ...catalogue, providers }, routes }), "unsupported-provider");
+  strictEqual(why({ catalogue: { ...catalogue, providers } }), "unsupported-provider");
 });
 
 test("revisions start at 1, and an unknown state or malformed account row refuses cleanly without crashing", { tags: ["model.why-not"] }, () => {
