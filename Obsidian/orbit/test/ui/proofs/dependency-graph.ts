@@ -48,7 +48,9 @@ const faults = (screen: Screen) => screen.run((root: string) => {
     for (const text of texts(at)) if (text.left < box.left - 1 || text.right > box.right + 1 || text.right > place.right + 1) found.add(`beyond its place: ${short(at)}`);
     for (const said of at.querySelectorAll(`${root}-name`)) if (getComputedStyle(said).display !== "inline" && said.scrollHeight > said.clientHeight + 1 && !at.querySelector(`${root}-whole`)) found.add(`cut: ${short(said)}`);
   }
-  if (frame.scrollWidth > frame.clientWidth + 1) found.add("wider than its place");
+  for (const at of [frame, whole.closest<HTMLElement>(".bench")!, ...whole.querySelectorAll<HTMLElement>(`${root}-explains`)]) if (at.scrollWidth > at.clientWidth) found.add(`${at.className} can be scrolled sideways by ${at.scrollWidth - at.clientWidth}`);
+  const around = whole.closest<HTMLElement>(".bench")!;
+  if (around.scrollHeight > around.clientHeight) found.add(`the place around it can be scrolled by ${around.scrollHeight - around.clientHeight}`);
   const things = [...whole.querySelectorAll(`${root}-cell, ${root}-word`)].map(at => ({ at, box: at.getBoundingClientRect() })).filter(({ box }) => box.bottom > view.top && box.top < view.bottom);
   const touch = (a: DOMRect, b: DOMRect, by: number) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > by && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > by;
   things.forEach(({ at, box }, index) => { for (const other of things.slice(index + 1)) if (touch(box, other.box, 1)) found.add(`${short(at)} lies on ${short(other.at)}`); });
@@ -313,6 +315,17 @@ export const dependencyGraph: readonly Proof[] = [
     assert.deepEqual(await calls(screen), [["open", "U-111", false]]);
     await tap(leads("faults"));
     assert.deepEqual([await low(), await faults(screen)], [[], []]);
+  } },
+  { name: "a scroll bar that takes width moves no column, whether it is needed or not", async run({ screen }) {
+    await screen.run(() => { const bar = document.createElement("style"); bar.textContent = "* { scrollbar-color: auto !important } ::-webkit-scrollbar { width: 17px }"; document.head.append(bar); });
+    const columns = () => screen.run(root => { const at = document.querySelector<HTMLElement>(`${root}-scroller`)!; return { needed: at.scrollHeight > at.clientHeight, bar: at.offsetWidth - at.clientWidth, wide: getComputedStyle(at.firstElementChild!.nextElementSibling!.nextElementSibling!).gridTemplateColumns }; }, root);
+    await open(screen, 1100, {}, 1000);
+    const free = await columns();
+    await screen.size(1100, 480);
+    await screen.rest(150);
+    const tight = await columns();
+    assert.deepEqual([free.needed, tight.needed, tight.bar], [false, true, 17]);
+    assert.equal(tight.wide, free.wide);
   } },
   { name: "one changed task redraws its card and nothing of any other, after one look at the layout", async run({ screen }) {
     await open(screen, 1300);

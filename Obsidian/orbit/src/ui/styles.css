@@ -17,6 +17,7 @@
 @import "./parts/button/button.css";
 @import "./parts/action-row/action-row.css";
 @import "./parts/segmented/segmented.css";
+@import "./parts/window-sample/window-sample.css";
 @import "./parts/filter-chip/filter-chip.css";
 @import "./field/field.css";
 @import "./settings-row/settings-row.css";
@@ -44,6 +45,11 @@
 @import "./parts/property-list/property-list.css";
 @import "./parts/page/page.css";
 @import "./parts/tree-table/tree-table.css";
+@import "./parts/trend-chart/trend-chart.css";
+@import "./parts/bar-chart/bar-chart.css";
+@import "./parts/heatmap/heatmap.css";
+@import "./parts/diagram/diagram.css";
+@import "./parts/chart-grid/chart-grid.css";
 @import "./rich-field/field.css";
 @import "./parts/empty-state/empty-state.css";
 @import "./parts/failed-state/failed-state.css";
@@ -53,8 +59,7 @@
 @import "./shell/shell.css";
 @import "./note-layer/note-layer.css";
 @import "../modules/agent/compare.css";
-@import "../modules/export/pdf/styles.css";
-@import "../modules/export/styles.css";
+@import "../modules/export/dialog.css";
 @import "../modules/layout/styles.css";
 @import "../modules/review/styles.css";
 @import "../modules/diagram/styles.css";

@@ -194,7 +194,7 @@ export const DependencyGraph = component({
       body = rows.body.current;
       sizes?.end();
       sizes = body && life.child();
-      sizes?.size(body!, ({ width }) => { const next = Math.floor(width / em.peek() * 20) / 20; if (next === wide.peek()) return; wide.value = next; look(stopOf(chosen.peek())); });
+      sizes?.size(body!, ({ width }) => { const next = Math.floor(width / em.peek() * 20 - 0.5) / 20; if (next === wide.peek()) return; wide.value = next; look(stopOf(chosen.peek())); });
     }
     if (scroller.current && scroller.current !== handled) { handled = scroller.current; handle(handled); }
     if (!body) return;
@@ -249,6 +249,8 @@ export const DependencyGraph = component({
   const plane = () => {
     const { pieces } = sheet.value, { from, to, above, below: under } = rows.span.value, focused = sheet.value.places.get(stopOf(here.value)?.item.key ?? ""), away = focused && (focused.row < from || focused.row >= to) ? focused : null;
     const place = (piece: Piece): Record<string, string> => ({ gridColumn: `${2 * piece.track + 1}`, marginBlockEnd: `${below(piece.row)}em`, ...piece === away ? { position: "absolute", insetBlockStart: `${rows.top(piece.row)}px` } : { gridRow: `${piece.row - from + 2}` } });
+    /** Nothing is drawn for a width that nobody knows yet: it would be drawn a second time at once. */
+    if (!wide.value) return createElement("div", { ...at("plane"), ref: rows.body });
     return createElement("div", { ...at("plane"), ref: rows.body, style: { gridTemplateColumns: tracks.value.css } },
       createElement("i", { ...at("fill"), key: "\nabove", ref: rows.above, "aria-hidden": "true", style: { gridRow: "1", blockSize: `${above}px` } }),
       sheet.value.rows.slice(from, to).map((key, index) => createElement("i", { ...at("row"), key: `row ${key}`, "data-card": key, "aria-hidden": "true", style: { gridRow: `${index + 2}` } })),

@@ -3,7 +3,7 @@ import {
   type Gesture,
 } from "../kernel/index.ts";
 import { comments, threads } from "./comment.ts";
-import { notePanels, triggers } from "./editor.ts";
+import { notePanels, triggers, type ComposerOptions, type FieldLife } from "./editor.ts";
 
 export interface AgentRef { readonly person: string; readonly agent: string }
 
@@ -295,6 +295,29 @@ export interface Asker {
   again(key: string, terms: TermsShown, signal?: AbortSignal, press?: Gesture): Promise<Outcome | Stopped>;
   discard(key: string): Promise<Stopped | null>;
   unfinished(): Promise<readonly Unfinished[]>;
+}
+
+/** A field with Send in which an agent can be asked: of a comment, a chat or a message. */
+export interface AskingField {
+  /** The key that the written words will have, made from the key of the sending. */
+  source(sending: string): Key;
+  /** What the words are about, behind the words themselves. */
+  about(): readonly Handle[];
+  /** Who is asked where nobody was picked: the agent of a chat, with what was chosen for it; nobody in a comment. */
+  otherwise(): Recipient | null;
+  /** Writes the words under the key of the sending. A second call with the same key writes nothing new. */
+  write(said: { readonly words: string; readonly names: readonly Name[]; readonly about: readonly Handle[]; readonly source: Key }, sending: string): Promise<unknown>;
+}
+/** The one way from a field to an agent. The asker gets it as `box`, so that no module carries a sending of its own. */
+export interface AskingBox {
+  /** The `send` of the composer in `element`. The press and the terms that stood in the line go along; without them nothing leaves and the draft stays. */
+  send(element: HTMLElement, life: FieldLife, field: AskingField): ComposerOptions["send"];
+  /** Asks again about words that stand there already, on the terms that are shown; `with` names what goes along besides. Answers with the reason if nobody was asked. */
+  again(source: Key, to: Recipient, event: Event, along?: readonly Handle[]): Promise<Words | null>;
+  /** Draws below written words that nobody was asked for them, why, and Ask now and Discard; nothing once they were asked. */
+  under(source: Key, place: HTMLElement): () => void;
+  /** Draws the line of a field where nobody was picked: agent, model, account, thinking level and destination. With `change` its model and level can be chosen; null means as this device is set. */
+  line(to: Recipient, place: HTMLElement, change?: (wish: Wish) => void): () => void;
 }
 
 export const asking = point<Record<never, never>, Asker>({
