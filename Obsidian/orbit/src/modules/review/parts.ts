@@ -2,7 +2,7 @@ import { comments, openThread, threads } from "../../contracts/comment.ts";
 import { sends, type PartCode } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
 import { personStates, reviewTexts, reviews, type PersonState, type ReviewCheckOutput, type ReviewKey } from "../../contracts/review.ts";
-import type { Context, Draw, Stay, Stop } from "../../kernel/index.ts";
+import type { Context, Draw, Name, Stay, Stop } from "../../kernel/index.ts";
 import { asWritten, h, list, mount, Native, PersonMark, state, StateMark, Time, type Life, type Words } from "../../ui/index.ts";
 import { changesOf, comparedWith } from "./diff.ts";
 import { asked, checked, follow } from "./follow.ts";
@@ -18,6 +18,20 @@ const words = {
 } as const satisfies Record<string, Words>;
 const when = <T extends { readonly at: string | null }>() => ({ id: "when", name: words.when, width: 104, end: true, draw: ({ at }: T) => at && h(Time, { at }) });
 const firstLine = (text: string): string => text.split("\n").find(line => line.trim())?.trim() ?? "";
+
+const counts = {
+  approved: { zh: "人已通过", en: "approved" }, "sent-back": { zh: "人要求修改", en: "requested changes" }, changed: { zh: "人通过的是之前的版本", en: "approved an earlier version" },
+  waiting: { zh: "人还没有答复", en: "still to answer" }, left: { zh: "人已离开团队", en: "left the team" },
+} as const satisfies Record<PersonState, Name>;
+/** How the answers stand, on the one line that opens them. */
+export function answersOf({ people, enough }: Pick<ReviewCheckOutput, "people" | "enough">): Name {
+  const each = (Object.keys(counts) as PersonState[]).map(is => ({ n: people.filter(one => one.is === is).length, says: counts[is] })).filter(({ n }) => n > 0), every = enough === "every" && people.length > 1;
+  return { zh: [...each.map(({ n, says }) => `${n} ${says.zh}`), ...every ? ["每个人都要通过"] : []].join("，"), en: [...each.map(({ n, says }) => `${n} ${says.en}`), ...every ? ["everybody has to approve"] : []].join(", ") };
+}
+export function talkOf(all: readonly Pick<Remark, "resolved">[]): Name {
+  const settled = all.filter(one => one.resolved).length, open = all.length - settled;
+  return { zh: [...open ? [`${open} 段未解决`] : [], ...settled ? [`${settled} 段已解决`] : []].join("，"), en: [...open ? [`${open} open`] : [], ...settled ? [`${settled} resolved`] : []].join(", ") };
+}
 
 /** What the dialog of a review shows besides its sentence: what has changed, who has answered what, and the comments written meanwhile. */
 export function partsOf(context: Context, reads: Reviews): Readonly<Record<"changes" | "people" | "comments", PartCode>> {
@@ -62,8 +76,8 @@ export function partsOf(context: Context, reads: Reviews): Readonly<Record<"chan
     });
   };
   return {
-    changes: { draw: changes, holds: (item, stay, show) => asked(stay, () => ({ review: item as ReviewKey }), out => { show(out !== null && out.fileState === "here" && comparedWith(out) !== null); }).end },
-    people: { draw: people },
-    comments: { draw: talk, holds: (item, stay, show) => remarks(item as ReviewKey, stay, all => { show(all.length > 0); }) },
+    changes: { draw: changes, says: (item, stay, show) => asked(stay, () => ({ review: item as ReviewKey }), out => { show(!out || out.fileState !== "here" || !comparedWith(out) ? null : out.answered ? { zh: "自你上次审阅", en: "since you reviewed it" } : { zh: "自通过之后", en: "since it was approved" }); }).end },
+    people: { draw: people, says: (item, stay, show) => asked(stay, () => ({ review: item as ReviewKey }), out => { show(out?.people.length ? answersOf(out) : null); }).end },
+    comments: { draw: talk, says: (item, stay, show) => remarks(item as ReviewKey, stay, all => { show(all.length ? talkOf(all) : null); }) },
   };
 }

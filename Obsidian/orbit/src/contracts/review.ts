@@ -1,5 +1,5 @@
 import { comments, threads } from "./comment.ts";
-import { act, detailModule, itemKind, items } from "./detail.ts";
+import { detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, fileKey, registeredFiles, type FileKey } from "./document.ts";
 import { editorModule } from "./editor.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
@@ -92,8 +92,7 @@ export const reviewSeen = collection({
 });
 
 export const reviewFields = {
-  title: { zh: "笔记", en: "Note" }, path: { zh: "路径", en: "Path" }, round: { zh: "轮次", en: "Round" }, reason: { zh: "理由", en: "Reason" }, note: { zh: "说明", en: "Note" },
-  due: { zh: "希望哪天之前看完", en: "To be looked at by" }, enough: { zh: "几个人通过才算数", en: "How many have to approve" },
+  title: { zh: "笔记", en: "Note" }, path: { zh: "路径", en: "Path" }, round: { zh: "轮次", en: "Round" }, reason: { zh: "需要改什么", en: "What should change" }, note: { zh: "说明", en: "Note" },
 } as const satisfies Record<string, Name>;
 
 const oldNames = "[\\p{L}\\p{N}_.@-]*(?:、[\\p{L}\\p{N}_.@-]+)*", oldOpening = 20;
@@ -305,7 +304,7 @@ export const approveReview = operation({
   name: { zh: "通过", en: "Approve" },
   what: { zh: "由本人通过他看到的这一版笔记，并保存当时的全文；之后有修改会自动标出。只能由人操作。", en: "Approves the version of a note that the person saw and keeps its text, so later edits show up by themselves. Only a person can do this." },
   input: shape({ ...targetFields, version: seenVersion, reason: maybe(text(limits.reason, { zh: "附注理由（可选）", en: "Optional note" })) }),
-  output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "decisions"] }), writes(reviewTexts, { create: true })], with: [ensureFile],
+  output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "decisions"] }), writes(reviewTexts, { create: true, delete: true })], with: [ensureFile],
   refuses: refuses("no-target", "no-note", "changed", "deleted", "on-its-way", "folder"),
   says: saysNote({ zh: "通过", en: "Approve" }), replaces: ["personal/orbit-personal/operation/review.approve"],
   example: { input: { path: "Notes/Plan.md" } },
@@ -359,7 +358,7 @@ export const sendBackReview = operation({
   name: { zh: "要求修改", en: "Request changes" },
   what: { zh: "由本人对当前版本的笔记提出修改要求并写明理由。只能由人操作。", en: "Requests changes to the current version of a note, with a reason. Only a person can do this." },
   input: shape({ ...targetFields, version: seenVersion, reason: text(limits.reason, { zh: "需要改什么，为什么", en: "What should change, and why" }) }),
-  output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "decisions"] }), writes(reviewTexts, { create: true })], with: [ensureFile],
+  output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "decisions"] }), writes(reviewTexts, { create: true, delete: true })], with: [ensureFile],
   refuses: refuses("no-target", "no-note", "no-reason", "changed", "deleted", "on-its-way", "folder"),
   says: saysNote({ zh: "要求修改", en: "Request changes" }), replaces: ["personal/orbit-personal/operation/review.changes"],
   example: { input: { path: "Notes/Plan.md", reason: "Clarify section 2" } },
@@ -490,26 +489,19 @@ export const reviewItem = on.item({
   name: { zh: "审阅", en: "Review" }, icon: "file-check",
   fields: {
     title: on.field(text(limits.title), { name: reviewFields.title, in: "title" }),
-    path: on.field(notePath, { name: reviewFields.path, in: "facts" }),
-    round: on.field(whole(1, 100_000), { name: reviewFields.round, in: "facts" }),
     note: on.field(text(limits.note), { name: reviewFields.note, in: "text", shown: "set" }),
-    reason: on.field(text(limits.reason), { name: reviewFields.reason, in: "text", shown: "set", for: "solo" }),
-    due: on.field(maybe(day()), { name: reviewFields.due, in: "sentence", for: "team", write: ({ key, revision }, due) => act(updateReview, { review: key, due: due ?? null }, [revision]) }),
-    enough: on.field(maybe(one(enoughs)), { name: reviewFields.enough, in: "sentence", for: "team", write: ({ key, revision }, enough) => act(updateReview, { review: key, enough: enough ?? "one" }, [revision]) }),
+    reason: on.field(text(limits.reason), { name: reviewFields.reason, in: "text", shown: "set" }),
+    path: on.field(notePath, { name: reviewFields.path, in: "advanced" }),
+    round: on.field(whole(1, 100_000), { name: reviewFields.round, in: "advanced" }),
   },
-  sentences: [
-    { has: ["due", "enough"], for: "team", words: { zh: "{state}，希望在{due}前看完，{enough}。", en: "{state}, to be looked at by {due}. {enough}." } },
-    { has: ["enough"], for: "team", words: { zh: "{state}，{enough}。", en: "{state}. {enough}." } },
-    { has: ["due"], for: "team", words: { zh: "{state}，希望在{due}前看完。", en: "{state}, to be looked at by {due}." } },
-    { words: { zh: "{state}。", en: "{state}." } },
-  ],
+  sentences: [{ words: { zh: "{state}", en: "{state}" } }],
   parts: {
     note: on.part({ name: reviewFields.note, place: "main", order: 50, as: "text", empty: { zh: "没有说明", en: "No note" } }),
-    reason: on.part({ name: reviewFields.reason, for: "solo", place: "main", order: 60, as: "text", empty: { zh: "没有写理由", en: "No reason given" } }),
+    reason: on.part({ name: reviewFields.reason, place: "main", order: 60, as: "text", empty: { zh: "没有写理由", en: "No reason given" } }),
     changes: on.part({ name: { zh: "有什么变化", en: "What changed" }, place: "main", order: 100, as: "own" }),
-    people: on.part({ name: { zh: "审阅人", en: "Reviewers" }, for: "team", place: "main", order: 200, as: "own" }),
-    comments: on.part({ name: { zh: "评论", en: "Comments" }, place: "main", order: 300, as: "own" }),
-    history: on.part({ name: { zh: "历史", en: "History" }, place: "main", order: 400, as: "rows", empty: { zh: "还没有记录", en: "No steps yet" } }),
+    people: on.part({ name: { zh: "审阅人", en: "Reviewers" }, for: "team", place: "main", order: 200, as: "own", folded: true }),
+    comments: on.part({ name: { zh: "评论", en: "Comments" }, place: "main", order: 300, as: "own", folded: true }),
+    history: on.part({ name: { zh: "历史", en: "History" }, place: "main", order: 400, as: "rows", folded: true, empty: { zh: "还没有记录", en: "No steps yet" } }),
   },
 });
 

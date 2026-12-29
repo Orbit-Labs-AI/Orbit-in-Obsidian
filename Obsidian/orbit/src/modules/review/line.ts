@@ -22,7 +22,7 @@ const words = {
   label: ["审阅状态", "Review status"], more: ["更多", "More"], undo: ["撤销", "Undo"], details: ["详情", "Details"], changes: ["有什么变化", "What changed"], link: ["复制链接", "Copy link"], linked: ["已复制链接", "Link copied"],
   kept: ["之后又有改动，所以没有撤销。", "It has been changed since, so nothing was undone."], other: ["另一台设备也有结论", "Another device also decided"],
 } as const satisfies Record<string, Words>;
-/** Below this width only the first act stands beside the sentence. */
+/** Below this width the sentence has two lines. */
 const NARROW_PX = 560;
 
 interface Doing { readonly id: string; readonly icon: string; readonly label: Words; readonly note?: Words; readonly onPress: ((from: From) => unknown) | Opens }
@@ -40,7 +40,7 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       const quiet = hear(tell), end = life.effect(() => { path.value; tell(null); });
       return () => { quiet(); end(); };
     });
-    const narrow = state(false), seen = state(false), remarks = state<readonly Remark[]>([]);
+    const seen = state(false), remarks = state<readonly Remark[]>([]);
     const tell = (key: string, text: Words, more: { readonly tone?: "crit" | "warn"; readonly action?: { readonly label: Words; readonly onPress: (from: From) => unknown } } = {}) => { toast(ground, { key: `review:${key}`, text, ...more }); };
 
     const undoing = (act: ActId) => async ({ event }: From) => {
@@ -72,19 +72,17 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
     };
     const saidOf = ({ says }: Step): Words | undefined => says?.[0] && fill(pair(says[0].words), says[0].with ?? {});
 
-    /** What stands in the open, the first of it also where there is no room, and what is behind More. */
-    const offers = (out: ReviewCheckOutput): { readonly open: readonly Doing[]; readonly rest: readonly Doing[]; readonly main: string | undefined } => {
+    /** The one thing that everybody waits for from him, else the way into the review; the rest is behind More. Who has judged this note before looks at what has changed first. */
+    const offers = (out: ReviewCheckOutput): { readonly first: Doing; readonly main: boolean; readonly rest: readonly Doing[] } => {
       const review = out.review!, item: Seen = { key: review, title: out.title, revision: out.revision! };
       const { steps, next } = offeredOf({ ...out, review }, item, lookerOf(context, stay), by => stay.may(by).yes);
       const open = remarks.value.filter(one => !one.resolved), compare: Doing | null = !comparedWith(out) ? null : { id: "changes", icon: "git-compare-arrows", label: words.changes, onPress: calls(openItem, { item: review, at: "changes" }) };
-      const said: Doing | null = open[0] ? { id: "comments", icon: "message-square", label: counted(open.length, "条评论", "comment", "comments"), onPress: calls(openThread, { thread: open[0].thread }) } : null;
+      const said: Doing | null = open[0] ? { id: "comments", icon: "message-square", label: counted(open.length, "段讨论", "thread", "threads"), onPress: calls(openThread, { thread: open[0].thread }) } : null;
       const details: Doing = { id: "details", icon: "panel-top-open", label: words.details, onPress: calls(openItem, { item: review }) };
       const acts = steps.map((step): Doing => ({ id: step.id, icon: step.icon, label: pair(step.name), ...step.says && { note: saidOf(step)! }, onPress: pressOf(step) }));
-      const act = (id: string) => acts.find(one => one.id === id) ?? null, main = next ? act(next) : null;
-      const beside = next === "approve" ? compare ?? act("send-back") : next === "revise" ? said ?? act("approve") : null;
-      const chosen = (narrow.value ? [main ?? compare ?? details] : main ? beside === compare ? [beside, main] : [main, beside] : [compare ?? details]).filter(one => one !== null);
+      const first = (next === "approve" ? compare : null) ?? acts.find(one => one.id === next) ?? compare ?? details;
       const link: Doing = { id: "link", icon: "link", label: words.link, onPress: calls(copyLink, { item: review }, words.linked) };
-      return { open: chosen, rest: [...acts, compare, said, details, link].filter(one => one !== null && !chosen.includes(one)) as Doing[], main: main?.id };
+      return { first, main: next !== undefined, rest: [details, compare, said, ...acts, link].filter(one => one !== null && one !== first) as Doing[] };
     };
     const rest = menu(() => { const out = now.value; return !out?.review ? [] : offers(out).rest.map((one): Line => ({ id: `review.${one.id}`, icon: one.icon, label: one.label, ...one.note && { note: one.note }, section: one.id === "link" ? "share" : ["changes", "comments", "details"].includes(one.id) ? "open" : "change", onPress: one.onPress })); });
 
@@ -110,7 +108,7 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
     const watch = (element: HTMLElement, own: Life) => {
       const top = element.closest<HTMLElement>(".orbit-note-top"), again = () => { void look(top).catch(error => { ground.host.report(error, ground); }); };
       if (top) {
-        own.size(top, ({ width }) => { narrow.value = width < NARROW_PX; top.toggleAttribute("data-orbit-narrow", width < NARROW_PX); });
+        own.size(top, ({ width }) => { top.toggleAttribute("data-orbit-narrow", width < NARROW_PX); });
         own.seen(top, is => { seen.value = is; });
       }
       own.on(element.ownerDocument, "visibilitychange", again);
@@ -121,10 +119,14 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
     return (): Child => {
       const out = now.value;
       if (!out?.exists || !out.review || !out.revision || !out.state || out.state === "withdrawn") return null;
-      const told = toldOf(out, lookerOf(context, stay))!, { open, main, rest: more } = offers(out);
-      const end: Child[] = open.map(one => h(Button, { key: one.id, icon: one.icon, label: one.label, tone: one.id === main ? "main" : "quiet", onPress: one.onPress }));
-      if (more.length) end.push(h(UnfoldingAction, { key: "more", icon: "ellipsis", label: words.more, toward: "start", onPress: rest }));
-      return h(ActionRow, { label: words.label, end },
+      const told = toldOf(out, lookerOf(context, stay))!, { first, main } = offers(out);
+      return h(ActionRow, {
+        label: words.label,
+        end: [
+          h(Button, { key: first.id, icon: first.icon, label: first.label, tone: main ? "main" : "quiet", onPress: first.onPress }),
+          h(UnfoldingAction, { key: "more", icon: "ellipsis", label: words.more, toward: "start", onPress: rest }),
+        ],
+      },
         h(StateMark, { state: stateMarkOf(out.state), label: pair(reviewStates[out.state]), words: "hidden" }),
         sentence(pair(told.words), Object.fromEntries(Object.entries(told.with).map(([name, value]): [string, Words] => [name, typeof value === "string" ? asWritten(value) : [value.zh.trim(), value.en]]))),
         out.others.length > 0 && sentence(words.other, {}, "side"),

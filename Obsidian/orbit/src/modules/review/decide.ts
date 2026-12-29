@@ -1,11 +1,11 @@
 import {
-  evaluateReview, reviewKeyOf, reviewLimits, reviewModule, reviewRefusals, reviews, reviewTextKeyOf, reviewTexts, versionOf, type ReviewDecision,
+  evaluateReview, reviewLimits, reviewModule, reviewRefusals, reviews, reviewTextKeyOf, reviewTexts, versionOf, type ReviewDecision,
 } from "../../contracts/review.ts";
 import type { FileKey, FileRegister } from "../../contracts/document.ts";
 import { Refusal, type Archive, type Context, type Implementation, type Look, type Tx } from "../../kernel/index.ts";
 import type { Reviews } from "./read.ts";
 import { standingOf, summaryOf } from "./read.ts";
-import { entryId, filed, momentOf, noteTitle, prepare, refuse, resolveTarget, type Seen, type TargetInput } from "./state.ts";
+import { createReview, entryId, filed, momentOf, noteTitle, prepare, refuse, resolveTarget, type Seen, type TargetInput } from "./state.ts";
 
 type Ops = Implementation<typeof reviewModule>["operations"];
 
@@ -28,15 +28,15 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
   };
   const decide = (tx: Tx, seen: Seen, kind: ReviewDecision["kind"], reason: string) => {
     const { file, rows } = filed(tx, seen), { raw, version, versionAt } = seen.note, now = rows.length ? reads.of(tx, seen.register, rows, version) : null;
-    const key = rows[0]?.review ?? reviewKeyOf(file), round = now?.round ?? 1, known = (now?.held.decisions ?? []).filter(one => one.round === round);
+    const round = now?.round ?? 1, known = (now?.held.decisions ?? []).filter(one => one.round === round);
     const entry: ReviewDecision = {
-      id: entryId(context.device, tx, kind, `${key}:${round}:${version}:${known.length}`), round, kind, version, versionAt, reason, by: tx.by.person, at: momentOf(tx),
+      id: entryId(context.device, tx, kind, `${file}:${round}:${version}:${known.length}`), round, kind, version, versionAt, reason, by: tx.by.person, at: momentOf(tx),
       supersedes: known.map(one => one.id).slice(-reviewLimits.supersedes),
     };
+    const key = rows[0]?.review ?? createReview(tx, file, { requests: [], decisions: [entry] }), kept = reviewTextKeyOf(file, version), fate = tx.fate(reviewTexts, kept);
     if (rows.length) tx.change(reviews, key, { decisions: { add: [entry] } });
-    else tx.create(reviews, { file, requests: [], decisions: [entry], asked: [] }, { key });
-    const kept = reviewTextKeyOf(file, version);
-    if (!tx.get(reviewTexts, kept)) tx.create(reviewTexts, { file, version, parts: [], ...raw.length <= reviewLimits.text && { text: raw } }, { key: kept });
+    if (fate === "deleted") tx.restore(reviewTexts, kept);
+    else if (!tx.get(reviewTexts, kept)) tx.create(reviewTexts, { file, version, parts: [], ...raw.length <= reviewLimits.text && { text: raw } }, { key: kept });
     const { state } = evaluateReview({ requests: now?.held.requests ?? [], decisions: [...now?.held.decisions ?? [], entry] }, version);
     return { review: key, file, round, state, version };
   };

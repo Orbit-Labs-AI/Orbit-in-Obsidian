@@ -202,7 +202,7 @@ abstract class View {
 }
 
 function arrangedOf(page: Page) {
-  const values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => part.data.as === "own" ? page.holds[part.name]?.value ?? true : (page.rows[part.name]?.value?.length ?? 0) > 0).map(part => part.name));
+  const values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => part.data.as === "own" ? !page.told[part.name] || page.told[part.name]!.value !== null : (page.rows[part.name]?.value?.length ?? 0) > 0).map(part => part.name));
   return arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind);
 }
 export const hasBeside = (page: Page): boolean => arrangedOf(page).beside.length > 0;
@@ -222,7 +222,7 @@ export class PageView extends View {
       problem: name => { const found = page.troubles.peek().get(name); return found ? { says: found.says, changed: Boolean(found.wanted) } : null; }, forget: name => page.forget(name),
     }, stay.workspace.kind, life, page.parts.map(part => part.name));
     this.page = page;
-    this.#open = Object.fromEntries(page.parts.map(part => [part.name, state(true)]));
+    this.#open = Object.fromEntries(page.parts.map(part => [part.name, state(!part.data.folded)]));
   }
 
   path(): Child {
@@ -485,7 +485,8 @@ export class PageView extends View {
     if (data.as === "own") {
       const draw = code?.draw;
       if (!draw) return h(AlertBar, { key: name, text: words.failed });
-      return h(Disclosure, { key: name, title, open: this.#open[name]! }, h(Native, { mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, { item: page.key, at: screen.desk.at.peek() }); } }));
+      const what = page.told[name]?.value;
+      return h(Disclosure, { key: name, title, open: this.#open[name]!, ...(what && { summary: pair(what) }) }, h(Native, { mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, { item: page.key, at: screen.desk.at.peek() }); } }));
     }
     const rows = page.rows[name]!.value ?? [], over = rows.filter(row => row.over).length, can = data.add && page.may(name);
     return h(Disclosure, {
@@ -500,7 +501,7 @@ export class PageView extends View {
     if (!now) return sentence(words.loading, {});
     if (!shown) return h(AlertBar, { text: now.fate === "on-its-way" ? words.away : words.unknown });
     const { main, facts, add, advanced, sentence: said } = this.arranged.value, sign = h(StateMark, { state: shown.state.mark, words: "none" });
-    const stateWord = this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : pair(shown.state.words);
+    const stateWord = !shown.state.whole && this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : pair(shown.state.words);
     const parts = (names: readonly string[]) => names.map(name => this.part(page.parts.find(part => part.name === name)!));
     return [
       this.sentence(said.words, stateWord),

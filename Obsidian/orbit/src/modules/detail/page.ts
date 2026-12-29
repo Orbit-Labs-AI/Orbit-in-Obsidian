@@ -90,7 +90,8 @@ export class Page {
   readonly stay: Stay;
   readonly now = state<ItemNow | null>(null);
   readonly rows: Readonly<Record<string, State<readonly Row[] | null>>>;
-  readonly holds: Readonly<Record<string, State<boolean>>>;
+  /** What the parts of their own say is in them; null: nothing. */
+  readonly told: Readonly<Record<string, State<Name | null>>>;
   readonly troubles = state<ReadonlyMap<string, Trouble>>(new Map());
   readonly question = state<Question | null>(null);
   readonly rivals = state<readonly Rival[]>([]);
@@ -121,10 +122,10 @@ export class Page {
     this.parts = [...Object.entries(data.parts).map(([name, part]) => ({ name, data: part, code: code.parts[name] })), ...others];
     this.stay = ports.during(this.#end.signal);
     this.rows = Object.fromEntries(this.parts.filter(part => part.data.as === "rows").map(part => [part.name, state<readonly Row[] | null>(null)]));
-    this.holds = Object.fromEntries(this.parts.filter(part => part.code?.holds).map(part => [part.name, state(false)]));
+    this.told = Object.fromEntries(this.parts.filter(part => part.code?.says).map(part => [part.name, state<Name | null>(null)]));
     code.watch(key, this.stay, now => { this.#show(now); });
     for (const { name, data, code } of this.parts) if (data.as === "rows") code?.rows?.(key, this.stay, rows => { this.rows[name]!.value = rows; this.#compare(); this.#wake(); });
-    for (const { name, code } of this.parts) code?.holds?.(key, this.stay, something => { this.holds[name]!.value = something; });
+    for (const { name, code } of this.parts) code?.says?.(key, this.stay, what => { this.told[name]!.value = what; });
   }
 
   async ready(): Promise<void> {

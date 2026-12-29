@@ -4,6 +4,7 @@ import {
 import type { ItemCode, Line, Mark, Row, Seen } from "../../contracts/detail.ts";
 import type { Context, Day, Name, Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
+import { fill } from "../../ui/index.ts";
 import { follow } from "./follow.ts";
 import { partsOf } from "./parts.ts";
 import type { Reviews } from "./read.ts";
@@ -43,14 +44,15 @@ export function page(context: Context, reads: Reviews): ItemCode {
         const at = ++turn, { out } = await stay.call(checkReview, { review: key });
         if (at !== turn || stay.signal.aborted) return;
         if (!out.exists || !out.review || !out.state || !out.revision) { show({ fate: stay.fate(reviews, key) === "on-its-way" ? "on-its-way" : "unknown" }); return; }
-        const title = noteTitle(out.path, out.review), seen: Seen = { key, title, revision: out.revision }, looker = lookerOf(context, stay), fate = fates[out.fileState], told = looker.solo ? null : toldOf(out, looker, true);
+        const title = noteTitle(out.path, out.review), seen: Seen = { key, title, revision: out.revision }, looker = lookerOf(context, stay), fate = fates[out.fileState], told = toldOf(out, looker, { reason: false }), [zh, en] = told ? fill([told.words.zh, told.words.en], told.with) : [reviewStates[out.state].zh, reviewStates[out.state].en];
         const { steps, next } = offeredOf({ ...out, review: out.review }, seen, looker, by => stay.may(by).yes);
         show({
-          fate: "here", item: seen, state: { words: reviewStates[out.state], mark: stateMarkOf(out.state) }, path: [], steps, ...next && { next }, open: stay.get(reviews, key)?.$.open ?? [],
-          values: { title, path: out.path ?? "", round: out.round ?? 1, due: out.due, enough: out.people.length > 1 ? out.enough : null },
-          texts: { note: { text: out.note, revision: out.revision }, reason: { text: out.reason, revision: out.revision } },
-          lines: [...fate ? [{ tone: "warn" as const, words: fate }] : [], ...out.others.map(otherOf), ...told ? [told] : []],
-          mayNot: ["title", "path", "round", "note", "reason", ...out.can.includes("update") ? [] : ["due", "enough"]],
+          fate: "here", item: seen, state: { words: { zh: zh.trim(), en }, mark: stateMarkOf(out.state), whole: true }, path: [], steps, ...next && { next }, open: stay.get(reviews, key)?.$.open ?? [],
+          values: { title, path: out.path ?? "", round: out.round ?? 1 },
+          /* What was asked while it waits, what should change once somebody has said it: one text at a time. */
+          texts: { note: { text: out.state === "waiting" || out.state === "revised" ? out.note : "", revision: out.revision }, reason: { text: out.state === "sent-back" ? out.reason : "", revision: out.revision } },
+          lines: [...fate ? [{ tone: "warn" as const, words: fate }] : [], ...out.others.map(otherOf)],
+          mayNot: ["title", "path", "round", "note", "reason"],
         });
       };
       const stop = follow(stay, () => { void tell().catch(() => { if (!stay.signal.aborted) show({ fate: "unknown" }); }); });

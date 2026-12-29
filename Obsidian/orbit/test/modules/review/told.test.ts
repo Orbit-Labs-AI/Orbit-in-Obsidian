@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { reviewModule, reviewTexts, type PersonState, type ReviewCheckOutput, type ReviewState } from "../../../src/contracts/review.ts";
+import type { PersonState, ReviewCheckOutput, ReviewState } from "../../../src/contracts/review.ts";
 import type { Seen } from "../../../src/contracts/detail.ts";
 import type { AnyOperation } from "../../../src/kernel/index.ts";
 import { comparedWith, onlyProperties } from "../../../src/modules/review/diff.ts";
@@ -15,13 +15,13 @@ type Stands = Parameters<typeof toldOf>[0] & { readonly review: "review:x"; read
 const stands = (state: ReviewState, all: Record<string, PersonState>, turn: readonly string[], more: Partial<Stands> = {}): Stands => ({
   state, people: people(all), turn, askedBy: { person: "alice", agent: null }, due: null, approvedVersion: "v1", reason: "", review: "review:x", can: [], enough: "one", currentVersion: "v2", ...more,
 });
-const says = (now: Stands, by: Looker, brief = false) => { const told = toldOf(now, by, brief); return told && fill([told.words.zh, told.words.en], told.with).map(one => one.trim()); };
+const says = (now: Stands, by: Looker, more?: { readonly reason: boolean }) => { const told = toldOf(now, by, more); return told && fill([told.words.zh, told.words.en], told.with).map(one => one.trim()); };
 
 test("the same review says something else to whoever is asked, to whoever asked and to somebody else", { tags: ["review.line"] }, () => {
-  const waiting = stands("waiting", { bob: "waiting", carol: "waiting" }, ["bob", "carol"], { due: "2027-01-08" });
-  assert.deepEqual(says(waiting, looker("bob")), ["Alice 请你审阅，1月8日截止。", "Alice asks you to review this by Jan 8."]);
-  assert.deepEqual(says(waiting, looker("alice")), ["等待 Bob、Carol 审阅，1月8日截止。", "Waiting for Bob and Carol to review this by Jan 8."]);
-  assert.deepEqual(says(waiting, looker("bob"), true), ["Alice 请你审阅。", "Alice asks you to review this."], "where the day stands beside it");
+  const waiting = stands("waiting", { bob: "waiting", carol: "waiting" }, ["bob", "carol"], { due: "2026-12-30" });
+  assert.deepEqual(says(waiting, looker("bob")), ["Alice 请你审阅，明天截止。", "Alice asks you to review this by tomorrow."]);
+  assert.deepEqual(says(waiting, looker("alice")), ["等待 Bob、Carol 审阅，明天截止。", "Waiting for Bob and Carol to review this by tomorrow."]);
+  assert.match(says({ ...waiting, due: "2026-12-28" }, looker("bob"))![1]!, /by .*Dec 28/, "a day that has passed keeps its date");
   const partly = stands("waiting", { bob: "approved", carol: "waiting" }, ["carol"], { enough: "every" });
   assert.deepEqual(says(partly, looker("wang")), ["等待 Carol 审阅，已由 Bob 通过。", "Waiting for Carol, approved by Bob."]);
   assert.deepEqual(says(partly, looker("bob")), ["等待 Carol 审阅，已由你通过。", "Waiting for Carol, approved by you."]);
@@ -31,7 +31,7 @@ test("a request for changes names who asked for it, whose turn it is and why, an
   const back = stands("sent-back", { bob: "waiting", carol: "sent-back" }, ["alice"], { reason: "The fees are {wrong}" });
   assert.deepEqual(says(back, looker("alice")), ["Carol 要求修改，等你处理：The fees are {wrong}", "Changes requested by Carol, waiting for you: The fees are {wrong}"]);
   assert.deepEqual(says(back, looker("carol")), ["你要求修改，等 Alice 处理：The fees are {wrong}", "Changes requested by you, waiting for Alice: The fees are {wrong}"]);
-  assert.deepEqual(says(back, looker("alice"), true), ["Carol 要求修改，等你处理。", "Changes requested by Carol, waiting for you."]);
+  assert.deepEqual(says(back, looker("alice"), { reason: false }), ["Carol 要求修改，等你处理。", "Changes requested by Carol, waiting for you."]);
   assert.deepEqual(says(stands("sent-back", { bob: "sent-back", carol: "sent-back" }, ["alice"], { reason: "Why" }), looker("alice")), ["Bob、Carol 要求修改，等你处理。", "Changes requested by Bob and Carol, waiting for you."]);
 });
 
@@ -86,5 +86,4 @@ test("he compares with the version he answered last, else with the approved one,
   assert.deepEqual(onlyProperties("Text\n", note("Status: Draft")), ["Status"]);
   assert.equal(onlyProperties(note("Status: Draft"), note("Status: Final", "Other\n")), null);
   assert.equal(onlyProperties(note("Status: [Draft"), note("Status: Final")), null, "what can't be read is compared as text");
-  assert.ok(reviewModule.collections.includes(reviewTexts));
 });

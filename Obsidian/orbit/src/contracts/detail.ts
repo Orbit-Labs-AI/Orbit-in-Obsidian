@@ -64,6 +64,8 @@ export interface PartData {
   readonly as: "text" | "rows" | "own";
   readonly for?: Workspace;
   readonly empty?: Name;
+  /** One line at first that says what is in it; one press opens it. */
+  readonly folded?: true;
   readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string, rank: string) => Act; readonly chosen?: (item: never, all: readonly Seen<never>[], rank: string) => Act };
   readonly move?: (item: never, moved: Seen<never>, to: Moved) => Act;
 }
@@ -143,7 +145,8 @@ interface Shown {
   readonly values: Values;
   readonly texts: Readonly<Record<string, Text>>;
   readonly path: readonly { readonly title: string; readonly item?: Key }[];
-  readonly state: { readonly words: Name; readonly mark: Mark };
+  /** `whole`: the words are a sentence of their own, not one word that a step changes. */
+  readonly state: { readonly words: Name; readonly mark: Mark; readonly whole?: true };
   readonly lines: readonly Line[];
 }
 export type ItemNow =
@@ -166,8 +169,8 @@ export interface Row {
 export interface PartCode {
   readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[]) => void) => Stop;
   readonly draw?: Draw;
-  /** For a part of its own that may have nothing to show: it stands there only as long as it has. */
-  readonly holds?: (item: Key, stay: Stay, show: (something: boolean) => void) => Stop;
+  /** For a part of its own: says in words what is in it, beside its name. As long as that is null there is nothing, and the part isn't there. */
+  readonly says?: (item: Key, stay: Stay, show: (what: Name | null) => void) => Stop;
 }
 /** `refused` locks it and says why, with the way that would close a circle; it stands there all the same. */
 export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark; readonly refused?: Name }

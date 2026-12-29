@@ -8,6 +8,9 @@ import { peopleOf, type Looker } from "./told.ts";
 export type Offering = Pick<ReviewCheckOutput, "state" | "can" | "turn" | "enough" | "people"> & { readonly review: ReviewKey; readonly currentVersion: string | null };
 export interface Offered { readonly steps: readonly Step[]; /** The one that everybody waits for, if it is his. */ readonly next: string | undefined }
 
+/** More than this many acts at once and nobody finds the one that matters. */
+const IN_THE_OPEN = 2;
+
 /** What the one who looks may do now, the most important first: the same acts in the same words above the note and in the dialog. */
 export function offeredOf(now: Offering, item: Seen, looker: Looker, may: (by: AnyOperation) => boolean): Offered {
   const { review, state, can, currentVersion } = now, { me, solo } = looker, version = currentVersion ? { version: currentVersion } : {};
@@ -30,11 +33,11 @@ export function offeredOf(now: Offering, item: Seen, looker: Looker, may: (by: A
     } },
     reopen: { by: reopenReview, step: { icon: "rotate-ccw", name: { zh: "重新打开", en: "Reopen" }, after: { zh: "已重新打开审阅", en: "Review reopened" }, act: () => act(reopenReview, { review }, []) } },
     withdraw: { by: withdrawReview, step: {
-      icon: "circle-slash", rare: true, name: { zh: "撤回审阅", en: "Withdraw the review" }, after: { zh: "已撤回审阅", en: "Review withdrawn" },
+      icon: "circle-slash", name: { zh: "撤回审阅", en: "Withdraw the review" }, after: { zh: "已撤回审阅", en: "Review withdrawn" },
       words: { name: { zh: "为什么不再需要审阅", en: "Why it needs no review any more" } }, act: ({ words }) => act(withdrawReview, { review, ...words.trim() && { note: words.trim() } }, []),
     } },
   };
-  const steps = (Object.entries(all) as [ReviewAction, NonNullable<typeof all[ReviewAction]>][]).filter(([id, { by }]) => can.includes(id) && may(by)).map(([id, { step }]): Step => ({ id, item, ...step }));
+  const steps = (Object.entries(all) as [ReviewAction, NonNullable<typeof all[ReviewAction]>][]).filter(([id, { by }]) => can.includes(id) && may(by)).map(([id, { step }], at): Step => ({ id, item, ...step, ...at >= IN_THE_OPEN && { rare: true } }));
   const mine = solo || now.turn.includes(me), wanted = state === "sent-back" ? "revise" : state === "approved" ? "" : "approve";
   return { steps, next: mine && steps.some(step => step.id === wanted) ? wanted : undefined };
 }

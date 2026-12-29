@@ -21,7 +21,10 @@ function askerOf({ askedBy }: Standing, looker: Looker): Name | null {
   if (agent) return his ? { zh: "你的 Agent ", en: "Your agent" } : { zh: `${apart(looker.nameOf(person))}的 Agent `, en: `${looker.nameOf(person)}’s agent` };
   return his ? null : peopleOf([person], looker);
 }
-const dayOf = (day: Day, today: Day): Name => ({ zh: formatDay(day, "zh", { base: today, relative: day >= today }), en: formatDay(day, "en", { base: today, relative: day >= today }) });
+function dayOf(day: Day, today: Day): Name {
+  const [zh, en] = (["zh", "en"] as const).map(language => formatDay(day, language, { base: today, relative: day >= today }));
+  return { zh: zh!, en: en!.replace(/^To(?=day$|morrow$)/, "to") };
+}
 
 const waits = {
   asked: [{ zh: "{who}请你审阅。", en: "{who} asks you to review this." }, { zh: "{who}请你审阅，{day}截止。", en: "{who} asks you to review this by {day}." }],
@@ -40,18 +43,18 @@ const says = {
   changed: { zh: "{who}通过之后，笔记有修改。", en: "Approved by {who}, changed since." },
 } as const satisfies Record<string, Name>;
 
-/** One sentence: how the review stands and whose turn it is, for the one who looks. In `brief` the day and the reason stand elsewhere. */
-export function toldOf(now: Standing, looker: Looker, brief = false): Told | null {
+/** One sentence: how the review stands and whose turn it is, for the one who looks. Where the reason stands below it in full, it isn't said twice. */
+export function toldOf(now: Standing, looker: Looker, { reason: why = true }: { readonly reason?: boolean } = {}): Told | null {
   const { state, turn } = now, { me, solo } = looker, named = (all: readonly string[]) => peopleOf(all, looker);
   const who = (is: Standing["people"][number]["is"]) => solo ? [me] : now.people.filter(one => one.is === is).map(one => one.person);
   if (!state || state === "withdrawn") return null;
   if (state === "approved") return { words: now.approvedVersion ? says.approved : says.before, with: { who: named(who("approved")) } };
   if (state === "changed") return { words: says.changed, with: { who: named(who("changed")) } };
   if (state === "sent-back") {
-    const by = who("sent-back"), reason = brief || by.length > 1 ? "" : now.reason.trim(), whose = turn.length > 0;
+    const by = who("sent-back"), reason = !why || by.length > 1 ? "" : now.reason.trim(), whose = turn.length > 0;
     return { words: reason ? whose ? says.backForWhy : says.backWhy : whose ? says.backFor : says.back, with: { who: named(by), turn: named(turn), reason } };
   }
-  const own = now.people.find(one => one.person === me), asked = askerOf(now, looker), day = brief ? null : now.due;
+  const own = now.people.find(one => one.person === me), asked = askerOf(now, looker), day = now.due;
   const wait = (which: keyof typeof waits, values: Told["with"]): Told => ({ words: waits[which][day ? 1 : 0], with: { ...values, ...day && { day: dayOf(day, looker.today) } } });
   if (solo || turn.includes(me) && (own?.is === "waiting" || own?.is === "changed")) {
     const again = state === "revised" || own?.is === "changed";
