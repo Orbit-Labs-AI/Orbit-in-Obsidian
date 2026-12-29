@@ -72,6 +72,8 @@ test("the status bar says whether work is out, waits or has stopped, and is quie
   deepStrictEqual(item(now({ asks: 2 })), { words: ["已同步 · 2 项等你决定", "Synced · 2 for you to decide"], tone: "attention" });
   const at = now({ since: settled.since as Status["since"] }), asking = now({ phase: "working", since: "2026-12-29T10:09:00.000Z" as Status["since"] });
   deepStrictEqual(calm(at, asking), at);
+  const apart = { ...at, says: { zh: "分支与服务器上的不同", en: "The branch stands apart" } };
+  deepStrictEqual(calm(apart, asking), apart, "what the carrier has to say doesn't vanish while it asks for news");
   strictEqual(calm(at, now({ phase: "working", waiting: 1 })).phase, "working");
   strictEqual(calm(null, asking).phase, "working");
   strictEqual(calm(now({ phase: "offline" }), asking).phase, "working");

@@ -19,7 +19,7 @@ export const together = (why: HeldWhy) => why === "many" || why === "unexpected"
 
 /** Asking whether there is news isn't news: what was settled stays so until something waits or stops. */
 export const calm = (before: Status | null, now: Status): Status =>
-  before?.phase === "settled" && now.phase === "working" && !now.waiting && !now.cause ? { ...now, phase: "settled", since: before.since } : now;
+  before?.phase === "settled" && now.phase === "working" && !now.waiting && !now.cause ? { ...now, phase: "settled", since: before.since, says: before.says } : now;
 
 const clock = (at: string): Words => ["zh-CN", "en"].map(locale => new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(new Date(at))) as unknown as Words;
 const files = (n: number): Words => [n + " 个文件", n === 1 ? "1 file" : n + " files"];
