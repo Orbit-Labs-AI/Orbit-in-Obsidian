@@ -358,6 +358,7 @@ export default implement(guardModule, (context, caller) => {
     } },
     operations: {
       handOverMaintainers: (tx, input) => maintainersPart.handOver(tx, input),
+      keepErases: maintainersPart.keepErases,
       ...signing.operations,
       sortPrivateNow: sorting,
       ...team.operations,

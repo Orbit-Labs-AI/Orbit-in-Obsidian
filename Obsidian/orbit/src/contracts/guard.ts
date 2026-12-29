@@ -8,7 +8,7 @@ import { placeRules } from "./access-touches.ts";
 import { maintainers } from "./maintainers.ts";
 import { oldKinds } from "./old-records.ts";
 import {
-  approvedBuilds, approvePluginBuild, forgetHeldConfig, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, maintainerRoster, maintainersChanged,
+  approvedBuilds, approvePluginBuild, forgetHeldConfig, guardOldOperations, guardTeamReasons as guardReasons, handOverMaintainers, heldConfig, heldConfigChanged, keepErases, maintainerRoster, maintainersChanged,
   protectedRules, signerPin, teamGuardStatus, teamSigners, updateProtectedPaths, type GuardTeamReason as GuardReason,
   handOverDialog, protectedPathsDialog, signersDialog, teamProtectionPart,
   privateMoves, rememberGit, runInstallPreflight, signersChanged, signerStatusOp, pinSignersOp, autoSortPrivate, sortPrivateNow,
@@ -229,6 +229,7 @@ export const guardModule = contract({
     decideDeletions,
     forgetHeldConfig,
     handOverMaintainers,
+    keepErases,
     ...guardOldOperations,
     runInstallPreflight,
     listKept,

@@ -1,5 +1,5 @@
 import { canonical, digest, LAST_N, namedAuthor, parents, splitId, written, type Act, type ActId } from "./act.ts";
-import { confirmed, evidenceFor, mayErase, reviewShared, sharedMarker, type EraseRights } from "./erase-auth.ts";
+import { ATTEST_OPS, confirmed, evidenceFor, mayErase, reviewShared, sharedMarker, type EraseRights } from "./erase-auth.ts";
 import { redact, targetKey, validRedaction, type ErasePlan, type EraseResult, type EraseStatusInfo, type RedactResult, type Rule, type Target } from "./erase.ts";
 import type { Rec, Stamp } from "../declare.ts";
 import type { AnyCollection, Archive, Difference, Health, KeyOf, Look, PastAsk, Revision } from "./record.ts";
@@ -183,6 +183,22 @@ export class Store {
     const out = new Map<ActId, string>();
     for (const [id, sum] of this.#order.erasedDigests) if (!this.privateAct(id)) out.set(id, sum);
     return out;
+  }
+
+  async unbackedErases(): Promise<ReadonlyMap<ActId, string>> {
+    const accepted = this.acceptedErases();
+    if (!accepted.size || !this.log.rights) return new Map();
+    const markers = await this.log.sharedMarkers(new Set(accepted.keys()));
+    if (!markers.length) return new Map();
+    const backed = await reviewShared(this.log, markers, this.log.rights);
+    const backedIds = new Set<ActId>();
+    for (const [marker, sum] of backed) if (accepted.get(marker.act) === sum) backedIds.add(marker.act);
+    const missing = new Map<ActId, string>();
+    for (const marker of markers) {
+      const sum = accepted.get(marker.act);
+      if (sum && !backedIds.has(marker.act)) missing.set(marker.act, sum);
+    }
+    return missing;
   }
 
   shareErase(rights: EraseRights, signal: AbortSignal): () => void {
@@ -741,7 +757,7 @@ export class Store {
             if (!mine && !isRecheck && !act.erase && !this.knows(act.act) && !this.#order.blocked.has(act.act)
               && !this.#sharedMasks.has(act.act) && !this.#seenEvidence.has(act.act)
               && (this.#neededForErase.size && act.do.some(c => this.#neededForErase.has(targetKey(c)))
-                || this.#sharedFiles.size && act.op === "guard.hand-over-maintainers")) {
+                || this.#sharedFiles.size && ATTEST_OPS.has(act.op))) {
               this.#seenEvidence.add(act.act);
               retryNeeded = true;
             }

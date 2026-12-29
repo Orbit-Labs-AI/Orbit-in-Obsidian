@@ -3,6 +3,8 @@ import { canonical, type Act, type ActId, type By } from "./act.ts";
 import { targetKey, type Target } from "./erase.ts";
 import type { Log } from "./log.ts";
 
+export const ATTEST_OPS = new Set(["guard.hand-over-maintainers", "guard.keep-erases"]);
+
 export interface EraseRights {
   allows(collection: string): boolean;
   maintains(person: string): boolean | null;

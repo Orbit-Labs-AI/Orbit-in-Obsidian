@@ -1,7 +1,7 @@
 import { privateFolder } from "../../shared/orbit-root.ts";
 import { readLine, splitId, type Act, type ActId, type Seal } from "./act.ts";
 import { targetKey, type PendingEraseDeviceInfo, type RedactResult } from "./erase.ts";
-import type { EraseRights } from "./erase-auth.ts";
+import { ATTEST_OPS, type EraseRights } from "./erase-auth.ts";
 import { anonymous, wasUnpublished, writeWhole, type Host } from "./host.ts";
 import { PrivateFolder } from "./private.ts";
 import type { Archive, Health } from "./record.ts";
@@ -254,11 +254,24 @@ export class Log {
       const content = await this.#read(name, targets);
       if (typeof content === "string" || content.warning) continue;
       for (const act of content.acts) {
-        if (handovers && act.op === "guard.hand-over-maintainers" && !act.by.agent && this.signed.has(act)) handovers.push(act);
+        if (handovers && ATTEST_OPS.has(act.op) && !act.by.agent && this.signed.has(act)) handovers.push(act);
         if (!act.erase && (!act.redacted || this.signed.has(act)) &&
           act.do.some(change => targets.has(targetKey(change)))) yield act;
       }
     }
+  }
+
+  async sharedMarkers(ids: ReadonlySet<ActId>): Promise<Act[]> {
+    const found = new Map<ActId, Act>();
+    for (const [name, file] of [...this.files]) {
+      if (!name.startsWith("log/")) continue;
+      if (found.size === ids.size) break;
+      if (![...ids].some(id => !found.has(id) && file.holds.has(id))) continue;
+      const content = await this.#read(name);
+      if (typeof content === "string" || content.warning) continue;
+      for (const act of content.acts) if (act.erase && ids.has(act.act)) found.set(act.act, act);
+    }
+    return [...found.values()];
   }
 
   async #read(name: string, verify?: ReadonlyMap<string, unknown> | true): Promise<Content | string> {
@@ -275,7 +288,7 @@ export class Log {
     return decodeLog(name, raw, text => this.#host.hash(text), async (entry, seal, previous, group, damaged) => {
       if (writer === this.personal && !this.#belongs(entry)) return !this.#otherOnDevice(entry) && !this.#host.profile?.other && anonymous(entry.by.person) ? "not-allowed: unclaimed" : previous || HIDDEN;
       if (!damaged && writer === this.shared && seal.seal && seal.sig && entry.device === fileDevice &&
-        (entry.erase || entry.redacted || verify === true || verify && (entry.op === "guard.hand-over-maintainers" || entry.do.some(c => c.made && verify.has(targetKey(c))))) &&
+        (entry.erase || entry.redacted || verify === true || verify && (ATTEST_OPS.has(entry.op) || entry.do.some(c => c.made && verify.has(targetKey(c))))) &&
         await this.#host.keys?.check(PURPOSE + group, { ...seal, sig: seal.sig }, entry, this.rights?.vouches)) this.signed.add(entry);
       if (learn && seal.sum && this.#markers.has(seal.sum)) {
         if (!this.owns(entry) && entry.n > writer.recovered) { writer.mine = entry.act; writer.recovered = entry.n; }

@@ -2,7 +2,7 @@ import { ok } from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { eraseNow, previewErase } from "../../../src/contracts/erase.ts";
 import { guardModule, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
-import { guardGit, handOverMaintainers, type GuardGit } from "../../../src/contracts/guard-team.ts";
+import { guardGit, handOverMaintainers, keepErases, type GuardGit } from "../../../src/contracts/guard-team.ts";
 import { attachRole } from "../../../src/platform/host/role.ts";
 import type { MaintainerTermChange } from "../../../src/modules/guard/replay.ts";
 import { storeModule } from "../../../src/contracts/store.ts";
@@ -26,6 +26,7 @@ const parts: Module[] = [
 
 export function team(t: TestContext) {
   const trusted = new Map<string, { person: string; device: string; open: string }>();
+  const revoked = new Set<string>();
   let seed = 0;
   return async (
     person: string,
@@ -44,7 +45,8 @@ export function team(t: TestContext) {
     const pair = await newKeys(), pick = random(++seed);
     const keys = keysOf(pair, (id, act) => {
       const known = trusted.get(id);
-      return known?.person === act.by.person && known.device === act.device && !options.distrusts?.some(one => one === known.person || one === known.device) ? known : undefined;
+      const untrusted = (one: string) => one === known?.person || one === known?.device;
+      return known?.person === act.by.person && known.device === act.device && !revoked.has(known.person) && !revoked.has(known.device) && !options.distrusts?.some(untrusted) ? known : undefined;
     });
     const gitMaintainers = options.maintainers ?? (options.admin ? [options.admin] : undefined);
     const git: GuardGit = {
@@ -99,9 +101,14 @@ export function team(t: TestContext) {
     }, { press: orbit.press(), key: "erase-" + scope + "-" + key });
     const handOver = async (input: { add?: string[]; remove?: string[]; successor?: string }) =>
       orbit.me.call(handOverMaintainers, input, { press: orbit.press() });
+    const revoke = async (who: string) => {
+      revoked.add(who);
+      try { await orbit.me.call(keepErases, {}); } catch { return; }
+      await orbit.still();
+    };
     const fields = { status: "todo", priority: "none", rank: "", archived: false };
     return {
-      orbit, store, disk, local, clock, keys, guard, files, privateFiles, receive, receivePrivate, preview, erase, handOver,
+      orbit, store, disk, local, clock, keys, guard, files, privateFiles, receive, receivePrivate, preview, erase, handOver, revoke,
       create: async (title: string, id = "task:" + person) => {
         const table = store.table(tasks);
         await store.commit({ by: { person }, op: "tasks.create", via: "window", words: title, do: [

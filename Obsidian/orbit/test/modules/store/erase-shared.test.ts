@@ -1,10 +1,21 @@
-import { equal, ok, rejects } from "node:assert/strict";
+import { deepEqual, equal, ok, rejects } from "node:assert/strict";
 import { test } from "node:test";
 import { decode, encode } from "../../kernel/store/adapter.ts";
+import { accessModule } from "../../../src/contracts/access.ts";
 import { comments } from "../../../src/contracts/comment.ts";
+import { eraseNow } from "../../../src/contracts/erase.ts";
+import { guardModule } from "../../../src/contracts/guard.ts";
+import { guardGit, handOverMaintainers, keepErases, type GuardGit } from "../../../src/contracts/guard-team.ts";
+import { identityModule, identityReads, removeDevice, trustDevice, type IdentityReads } from "../../../src/contracts/identity.ts";
+import { storeModule } from "../../../src/contracts/store.ts";
 import { tasks } from "../../../src/contracts/task.ts";
+import { Orbit, contract, implement, offer, type Module } from "../../../src/kernel/index.ts";
+import { device as thisDeviceOf, logKeys } from "../../../src/platform/host/device.ts";
+import { deviceServices } from "../../../src/platform/host/kernel.ts";
+import { attachRole } from "../../../src/platform/host/role.ts";
+import { projection } from "../../../src/platform/host/storage.ts";
 import { orbitFolder } from "../../../src/shared/orbit-root.ts";
-import { Disk, hash, Time } from "../../kernel/store/disk.ts";
+import { Disk, hash, random, Time, type File } from "../../kernel/store/disk.ts";
 import { team } from "./erase-team.ts";
 
 test("the author's shared erase wins on a peer and a cold rebuild; an unsigned twin or marker cannot replace a signed act", { tags: ["store.erase-shared"] }, async t => {
@@ -348,4 +359,188 @@ test("an unauthorized redacted act keeps siblings visible while a later whole co
   equal(cold.title(id), "whole original words");
   equal(cold.store.table(tasks).get(id)?.status, "done");
   equal(cold.title(id + "-sibling"), "still here");
+});
+
+test("administrator leave keeps self while accepted erases exist until successor removes them, and still leaves in one step without erases", { tags: ["store.erase-shared", "guard.hand-over-maintainers"] }, async t => {
+  const open = team(t), admin = await open("admin", { admin: "admin" }), carol = await open("carol", { admin: "admin" }), cy = await open("cy", { admin: "admin" });
+  const id = await cy.comment("kept across two-step leave");
+  await admin.receive(cy.files());
+  await admin.erase(id, comments.id);
+  const first = await admin.handOver({ add: ["carol"], remove: ["admin"], successor: "carol" });
+  deepEqual(first.out.maintainers, ["admin", "carol"]);
+  equal(first.out.keptAdministrator, true);
+  await carol.receive([...cy.files(), ...admin.files()]);
+  equal(carol.store.isErased(comments.id, id), true);
+  const second = await carol.handOver({ remove: ["admin"] });
+  deepEqual(second.out.maintainers, ["carol"]);
+  equal(second.out.keptAdministrator, undefined);
+  const late = await open("late", { admin: "admin", disk: carol.disk.fork() });
+  equal(late.store.table(comments).get(id), undefined);
+  equal(late.store.isErased(comments.id, id), true);
+
+  const openClean = team(t), soloAdmin = await openClean("admin", { admin: "admin" });
+  const single = await soloAdmin.handOver({ add: ["carol"], remove: ["admin"], successor: "carol" });
+  deepEqual(single.out.maintainers, ["carol"]);
+  equal(single.out.keptAdministrator, undefined);
+});
+
+test("real identity device removal automatically re-attests accepted erases for cases L, M, and N while refusing post-removal erases and agents", { tags: ["store.erase-shared", "guard.hand-over-maintainers", "identity.remove-device"] }, async t => {
+  const records = contract({
+    id: "records", collections: [tasks, comments],
+    name: { en: "Records", zh: "记录" }, what: { en: "Shared records", zh: "共享记录" },
+  });
+  const modules: Module[] = [
+    { of: accessModule, load: () => import("../../../src/modules/access/index.ts") },
+    { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+    { of: records, load: async () => ({ default: implement(records, () => ({})) }) },
+    { of: storeModule, load: () => import("../../../src/modules/store/index.ts") },
+    { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
+  ];
+  let seed = 0;
+  const openReal = async (person: string, name: string, disk = new Disk()) => {
+    const local = new Disk(), clock = new Time(), secrets = projection(), pick = random(++seed * 97);
+    const host = await thisDeviceOf(secrets, async () => {});
+    const git: GuardGit = {
+      replayMaintainers: async () => ({ verified: true, genesis: "a".repeat(40), maintainers: ["admin"], diverged: false, terms: [] }),
+      signerStatus: async () => { throw new Error("unused"); },
+      verifyTeamFile: async () => { throw new Error("unused"); },
+      syncPreCommitHook: async () => { throw new Error("unused"); },
+      checkBinaryAttributes: async () => [],
+      sortPrivate: async () => ({ moved: [], removed: [], secrets: 0, waiting: 0, failed: 0 }),
+    };
+    const orbit = await Orbit.open({
+      disk, local, clock, device: { id: host.id }, keys: logKeys(host, person),
+      hash: async s => hash(s), privacy: { tell: () => {} },
+      random: length => Array.from({ length }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[pick(36)]).join(""),
+    }, modules, {
+      workspace: { kind: "team", name: "RealTeam" }, person,
+      services: [...deviceServices(host, { name, form: "computer", called: person }), offer(guardGit, git)],
+    });
+    const roleStop = new AbortController();
+    attachRole(orbit, roleStop.signal);
+    t.after(async () => { roleStop.abort(); await orbit.close(); });
+    let identity!: IdentityReads;
+    orbit.me.items(identityReads, ([item]) => { if (item?.code) identity = item.code; });
+    await orbit.caughtUp();
+    await orbit.part("access").start();
+    await orbit.part("identity").start();
+    await orbit.part("guard").start();
+    await orbit.part("store").start();
+    await orbit.still();
+    await orbit.store.load(comments);
+    const files = (): File[] => [...disk.data].filter(([n]) => n.startsWith("log/") && n.endsWith(".jsonl"));
+    const rest = async () => {
+      for (let i = 0; i < 6; i++) {
+        await orbit.still();
+        await new Promise(resolve => setImmediate(resolve));
+      }
+    };
+    await rest();
+    return {
+      person, host, orbit, disk, store: orbit.store, identity: () => identity, files, rest,
+      receive: async (batch: readonly File[]) => {
+        for (const [n, raw] of batch) disk.data.set(n, raw);
+        disk.notify();
+        await rest();
+      },
+      trust: async (other: { person: string; host: { key: string | null } }) => {
+        await orbit.me.call(trustDevice, { key: other.host.key!, ...(other.person !== person ? { person: other.person } : {}) }, { press: orbit.press() });
+        await rest();
+      },
+      remove: async (key: string) => {
+        await orbit.me.call(removeDevice, { key }, { press: orbit.press() });
+        await rest();
+      },
+      comment: async (text: string, id: string) => {
+        await orbit.store.commit({ by: { person }, op: "comment.create", via: "window", do: [
+          orbit.store.table(comments).change(id, { said: { text, names: [] } }, true),
+        ] });
+        await rest();
+      },
+      erase: async (id: string) => {
+        await orbit.me.call(eraseNow, {
+          scope: "shared", targets: [{ of: comments.id, key: id, revision: orbit.store.table(comments).revision(id) }],
+        }, { press: orbit.press(), key: "erase-real-" + id });
+        await rest();
+      },
+      handOver: async (input: { add?: string[]; remove?: string[]; successor?: string }) => {
+        await orbit.me.call(handOverMaintainers, input, { press: orbit.press() });
+        await rest();
+      },
+    };
+  };
+  const syncAll = async (...peers: Awaited<ReturnType<typeof openReal>>[]) => {
+    for (let round = 0; round < 2; round++) {
+      const all = new Map<string, string>();
+      for (const p of peers) for (const [n, raw] of p.files()) all.set(n, raw);
+      const batch = [...all] as File[];
+      for (const p of peers) await p.receive(batch);
+    }
+  };
+
+  const admin1 = await openReal("admin", "Admin-1");
+  const admin2 = await openReal("admin", "Admin-2");
+  const bob1 = await openReal("bob", "Bob-1");
+  const bob2 = await openReal("bob", "Bob-2");
+  const cyLaptop = await openReal("cy", "Cy-Laptop");
+  const cyPhone = await openReal("cy", "Cy-Phone");
+  const all = [admin1, admin2, bob1, bob2, cyLaptop, cyPhone];
+  await syncAll(...all);
+  for (const a of all) for (const b of all) if (a !== b) await a.trust(b);
+  await syncAll(...all);
+
+  await admin1.handOver({ add: ["bob"] });
+  await syncAll(...all);
+
+  await cyLaptop.comment("secret L from bob1", "comment:L");
+  await cyLaptop.comment("secret M from cyLaptop", "comment:M");
+  await cyLaptop.comment("secret N across handover", "comment:N");
+  await cyLaptop.comment("must stay after bob1 removed", "comment:after");
+  await syncAll(...all);
+
+  await bob1.erase("comment:N");
+  await syncAll(...all);
+  await admin1.handOver({ remove: ["bob"] });
+  await syncAll(...all);
+  await admin1.handOver({ add: ["bob"] });
+  await syncAll(...all);
+
+  await bob1.erase("comment:L");
+  await cyPhone.erase("comment:M");
+  await syncAll(...all);
+  equal(bob2.store.isErased(comments.id, "comment:L"), true);
+  equal(admin1.store.isErased(comments.id, "comment:M"), true);
+
+  await bob2.remove(bob1.host.key!);
+  await cyPhone.remove(cyLaptop.host.key!);
+  await syncAll(admin1, admin2, bob2, cyPhone);
+  ok(bob2.files().some(f => decode(f).some(a => a.op === keepErases.id && a.by.person === "bob")));
+  await admin2.remove(admin1.host.key!);
+  await syncAll(admin2, bob2, cyPhone);
+  ok(admin2.files().some(f => decode(f).some(a => a.op === keepErases.id && a.by.person === "admin")));
+
+  await bob1.erase("comment:after");
+  await admin2.receive(bob1.files());
+  await bob2.receive(bob1.files());
+  equal(admin2.store.isErased(comments.id, "comment:after"), false);
+  equal(bob2.store.isErased(comments.id, "comment:after"), false);
+
+  const agent = admin2.orbit.as({ person: "admin", agent: { id: "alphaino" } }, "agent");
+  await rejects(async () => { await agent.call(keepErases, {}); });
+
+  const lateDisk = admin2.disk.fork();
+  for (const [n, raw] of [...cyLaptop.files(), ...bob1.files(), ...cyPhone.files(), ...bob2.files(), ...admin2.files()]) {
+    if (!lateDisk.data.has(n)) lateDisk.data.set(n, raw);
+  }
+  const late = await openReal("late", "Late", lateDisk);
+  await late.trust(admin2);
+  await late.trust(bob2);
+  await late.trust(cyPhone);
+  equal(late.identity().vouches(bob1.host.key!, bob1.host.id, "bob"), false);
+  equal(late.identity().vouches(cyLaptop.host.key!, cyLaptop.host.id, "cy"), false);
+  equal(late.identity().vouches(admin1.host.key!, admin1.host.id, "admin"), false);
+  equal(late.store.table(comments).get("comment:L"), undefined);
+  equal(late.store.table(comments).get("comment:M"), undefined);
+  equal(late.store.table(comments).get("comment:N"), undefined);
+  equal(late.store.table(comments).get("comment:after")?.said.text, "must stay after bob1 removed");
 });

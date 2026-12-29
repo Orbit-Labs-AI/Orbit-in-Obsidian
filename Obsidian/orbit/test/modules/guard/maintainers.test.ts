@@ -519,6 +519,15 @@ describe("guard-team G1: authority, recordRule and #8496 asks defaults", () => {
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"], written: ["alice"], logins: { alice: "alice" }, genesis: null, source: "old" } }, { ...maintActor, agent: { id: "helper" } }).yes, false);
     const divergedFounding = resolveRoster(undefined, { verified: true, genesis: "a".repeat(40), maintainers: ["alice", "bob"], diverged: true, terms: [] });
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-alice", "gh-bob"], written: ["gh-alice", "gh-bob"], logins: { alice: "gh-alice", bob: "gh-bob" }, genesis: null, source: "old" } }, ghAlice, divergedFounding).yes, false);
+
+    const twoMaint = { ...existing, administrator: "alice", members: ["alice", "bob"], written: ["alice", "bob"], terms: { "t1": { at: "2026-01-01T00:00:00.000Z", before: ["alice"], after: ["alice", "bob"] } } };
+    const bobMaint = { person: "bob", device: "d2", maintains: true, solo: false, now: 2, restores: false };
+    const validEntry = { at: "2026-01-02T00:00:00.000Z", before: ["alice", "bob"], after: ["alice", "bob"], erased: [{ act: "dev.1", sum: "a".repeat(64) }] };
+    strictEqual(checkMaintainerRecord({ is: "change", key: TEAM_ROSTER_KEY, field: "terms", old: twoMaint.terms, new: { ...twoMaint.terms, "erased:d2": validEntry }, before: twoMaint }, bobMaint).yes, true);
+    strictEqual(checkMaintainerRecord({ is: "change", key: TEAM_ROSTER_KEY, field: "terms", old: twoMaint.terms, new: { "erased:d2": validEntry }, before: twoMaint }, bobMaint).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "change", key: TEAM_ROSTER_KEY, field: "terms", old: twoMaint.terms, new: { ...twoMaint.terms, "erased:d2": { ...validEntry, after: ["bob"] } }, before: twoMaint }, bobMaint).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "change", key: TEAM_ROSTER_KEY, field: "terms", old: twoMaint.terms, new: { ...twoMaint.terms, "erased:d2": validEntry }, before: twoMaint }, { ...bobMaint, agent: { id: "alphaino" } }).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "change", key: TEAM_ROSTER_KEY, field: "terms", old: twoMaint.terms, new: { ...twoMaint.terms, "erased:d2": validEntry }, before: twoMaint }, memberActor).yes, false);
   });
 
   test("guard.private-folder defaults to none without blocking while still holding unreadable legacy null (#8496)", { tags: ["guard.private-folder"] }, () => {
