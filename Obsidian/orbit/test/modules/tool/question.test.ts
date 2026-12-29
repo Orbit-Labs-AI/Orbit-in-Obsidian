@@ -19,7 +19,7 @@ import {
   targetOfStep, toggleSelection,
 } from "../../../src/modules/tool/view/words.ts";
 import { screens, type Screens } from "../../../src/ui/index.ts";
-import { add, deskModule, rename, stamp, words as kw } from "../../kernel/review/desk.ts";
+import { add, deskModule, notes, rename, stamp, words as kw } from "../../kernel/review/desk.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
 
@@ -193,7 +193,7 @@ test("reasons, always-ask detection, rewrite mark, and target extraction work in
   assert.deepEqual(target, { key: "task:t1", to: "task", openKind: "item", title: "Ask harbour office" });
 });
 
-async function openDesk(options: { readonly undoHandler?: (input: Of<typeof undoSteps.input>) => Of<typeof undoSteps.output> } = {}) {
+async function openDesk() {
   const part = modules.find(({ of }) => of === toolModule);
   assert.ok(part);
   const opened: { readonly what: unknown; readonly input: unknown }[] = [];
@@ -226,10 +226,6 @@ async function openDesk(options: { readonly undoHandler?: (input: Of<typeof undo
     name: kw("test detail"),
     operations: { openItem, openNote },
   });
-  const undoStandIn = options.undoHandler
-    ? contract({ id: "tool-back-standin", name: kw("stand-in undo"), operations: { undoSteps } })
-    : null;
-
   const mod = <C extends Parameters<typeof implement>[0]>(of: C, code: Parameters<typeof implement<C>>[1]): Module => ({
     of,
     load: async () => ({ default: implement(of, code) }),
@@ -251,11 +247,6 @@ async function openDesk(options: { readonly undoHandler?: (input: Of<typeof undo
         openNote: async input => { openedNotes.push(input); return { shown: "place" as const }; },
       },
     })),
-    ...undoStandIn ? [mod(undoStandIn, () => ({
-      operations: {
-        undoSteps: { run: async input => options.undoHandler!(input) },
-      },
-    }))] : [],
   ];
 
   const world = new World();
@@ -270,7 +261,6 @@ async function openDesk(options: { readonly undoHandler?: (input: Of<typeof undo
   const { me } = orbit;
   await world.finish(orbit.part("agent").start());
   await world.finish(orbit.part("detail").start());
-  if (undoStandIn) await world.finish(orbit.part("tool-back-standin").start());
   await world.finish(orbit.part("tool").start());
 
   const findGive = async <T>(point: unknown, id: string): Promise<T> => {
@@ -499,14 +489,7 @@ test("Don’t declines immediately, and below-answer never steals focus while ty
 });
 
 test("below-answer shows folded changes, rewrite mark, item links, and Take back / Bring back with stayed reasons", { tags: ["tool.changes", "alphaino.undo-run", "tool.rewrite-warning"] }, async () => {
-  let calls: Of<typeof undoSteps.input>[] = [];
-  const desk = await openDesk({
-    undoHandler: input => {
-      calls.push(input);
-      if (input.again) return { back: 1, stayed: [] };
-      return { back: 1, stayed: [{ plan: "plan:done-demo", step: 2, why: "changed" }] };
-    },
-  });
+  const desk = await openDesk();
   try {
     const run = desk.actor();
     const became = await desk.world.finish(desk.entry.run({
@@ -517,6 +500,10 @@ test("below-answer shows folded changes, rewrite mark, item links, and Take back
       ],
     }, new AbortController().signal));
     assert.equal(became.state, "done");
+
+    const tideRow = [...desk.me.all(notes)].find(row => row.title === "Tide table");
+    assert.ok(tideRow);
+    await desk.world.finish(desk.me.call(rename, { id: tideRow.id, title: "Tide table edited by person" }));
 
     const below = desk.mountBelow("request:done1");
     await desk.pass();
@@ -535,9 +522,9 @@ test("below-answer shows folded changes, rewrite mark, item links, and Take back
     await desk.pass();
     desk.dom.flushFrames();
 
-    assert.equal(calls.length, 1);
-    assert.deepEqual(calls[0], { request: "request:done1" });
     assert.match(below.el.textContent ?? "", /Took back 1; 1 stayed as they are/);
+    assert.equal([...desk.me.all(notes)].some(row => row.title === "Harbour fees"), false);
+    assert.equal(desk.me.get(notes, tideRow.id)?.title, "Tide table edited by person");
     below.close();
   } finally {
     desk.dispose();

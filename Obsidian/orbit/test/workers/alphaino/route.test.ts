@@ -1437,3 +1437,104 @@ test("every OpenAI chat model sends max_output_tokens equal to longest and every
 
   await peer.close();
 });
+
+test("Google toolUsePromptTokenCount is counted and priced on a second tool-use turn with dynamic worker tools", { tags: ["model.usage", "alphaino.program"] }, async () => {
+  const model = GOOGLE_MODELS["gemini-4-neon"]!;
+  const ev = { streamComplete: true, producedText: true, producedThinking: false, producedToolCall: false, stopReason: "stop" as const };
+  const baseUsage = { input: 100, output: 40, cacheRead: 20, cacheWrite: 0, totalTokens: 210, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+  const withToolUse = evaluateUsageCounts(
+    { input: 120, reread: 20, toolUseInput: 50, answer: 30, thinking: 10, total: 210 },
+    ev,
+    model,
+    baseUsage,
+  );
+  assert.equal(withToolUse.status, "known");
+  assert.equal(withToolUse.read, 150);
+  assert.equal(withToolUse.reread, 20);
+  assert.equal(withToolUse.written, 40);
+  assert.equal(withToolUse.thinking, 10);
+  assert.ok(withToolUse.costMicrodollars !== null && withToolUse.costMicrodollars > 0);
+
+  const withoutToolUse = evaluateUsageCounts(
+    { input: 120, reread: 20, answer: 30, thinking: 10, total: 160 },
+    ev,
+    model,
+    { ...baseUsage, totalTokens: 160, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: (model.cost.input * 100 + model.cost.cacheRead * 20 + model.cost.output * 40) / 1_000_000 } },
+  );
+  assert.equal(withoutToolUse.status, "known");
+  assert.ok(withToolUse.costMicrodollars! > withoutToolUse.costMicrodollars!, "toolUsePromptTokenCount adds input cost");
+
+  const badTotal = evaluateUsageCounts(
+    { input: 120, reread: 20, toolUseInput: 50, answer: 30, thinking: 10, total: 160 },
+    ev,
+    model,
+    baseUsage,
+  );
+  assert.deepEqual(badTotal, { status: "unknown", reason: "ambiguous" });
+
+  const badToolUse = evaluateUsageCounts(
+    { input: 120, reread: 20, toolUseInput: -5, answer: 30, thinking: 10, total: 155 },
+    ev,
+    model,
+    baseUsage,
+  );
+  assert.deepEqual(badToolUse, { status: "unknown", reason: "ambiguous" });
+
+  const { worker } = lab();
+  const peer = worker();
+  await peer.open();
+  const tools = [
+    { name: "read", description: "Read one operation", parameters: { type: "object", properties: { operation: { type: "string" } }, required: ["operation"] } },
+  ];
+  peer.send({ kind: "submit", callId: "g-tool-2", revision: "r1", model: neon, text: "Check tasks", route: googleRoute(), tools });
+  await peer.next("accepted");
+  const turn1 = await peer.next("send");
+  const turn1Body = JSON.parse(turn1.body);
+  assert.equal(turn1Body.tools?.[0]?.functionDeclarations?.[0]?.name, "read");
+  peer.send({ kind: "status", exchangeId: turn1.exchangeId, status: 200 });
+  peer.send({
+    kind: "bytes",
+    exchangeId: turn1.exchangeId,
+    bytes: sseData({
+      candidates: [{ content: { role: "model", parts: [{ functionCall: { name: "read", args: { operation: "task.list" } } }] }, finishReason: "STOP" }],
+      usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20, totalTokenCount: 120 },
+    }),
+  });
+  peer.send({ kind: "end", exchangeId: turn1.exchangeId });
+  const inv = await peer.collectUntil("invoke");
+  assert.equal(inv.last.operation, "read");
+  assert.deepEqual(inv.last.input, { operation: "task.list" });
+  assert.equal(inv.seen.some(e => e.kind === "waiting"), false, "dynamic host tools do not sleep on worker approval");
+  peer.send({ kind: "result", exchangeId: inv.last.exchangeId, text: "{\"tasks\":3}", isError: false });
+
+  const turn2 = await peer.next("send");
+  peer.send({ kind: "status", exchangeId: turn2.exchangeId, status: 200 });
+  peer.send({
+    kind: "bytes",
+    exchangeId: turn2.exchangeId,
+    bytes: sseData({
+      candidates: [{ content: { role: "model", parts: [{ text: "There are 3 tasks." }] }, finishReason: "STOP" }],
+      usageMetadata: {
+        promptTokenCount: 120,
+        cachedContentTokenCount: 20,
+        toolUsePromptTokenCount: 80,
+        candidatesTokenCount: 15,
+        thoughtsTokenCount: 5,
+        totalTokenCount: 220,
+      },
+    }),
+  });
+  peer.send({ kind: "end", exchangeId: turn2.exchangeId });
+  const settled = await peer.collectUntil("settled");
+  assert.equal(settled.last.status, "done");
+  assert.equal(settled.last.text, "There are 3 tasks.");
+  const turn2Used = settled.seen.find((e): e is Extract<WorkerEvent, { kind: "used" }> => e.kind === "used")!;
+  assert.equal(turn2Used.usage.status, "known");
+  assert.equal(turn2Used.usage.read, 180);
+  assert.equal(turn2Used.usage.reread, 20);
+  assert.equal(turn2Used.usage.written, 20);
+  assert.equal(turn2Used.usage.thinking, 5);
+  const expectedDollars = (model.cost.input * 180 + model.cost.cacheRead * 20 + model.cost.output * 20) / 1_000_000;
+  assert.equal(turn2Used.usage.costMicrodollars, Math.ceil(expectedDollars * 1_000_000));
+  await peer.close();
+});

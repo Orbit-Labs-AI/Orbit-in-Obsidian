@@ -69,7 +69,7 @@ export async function history(context: Context, as: Reader, ask: Ask, turn: Turn
     if (!prefix) throw new Refusal("changed", reasons.changed);
   }
   return {
-    ...await forModel(await page(turn), limits.history - ask.words.length - prefix.length, page), turn, files, prefix, from, shared,
+    ...await forModel(await page(turn), limits.history - ask.words.length - prefix.length, page), chat, turn, files, prefix, from, shared,
     current: () => pages.every(input => as.may(getChat, input).yes) && as.get(chats, chat)?.$.revision === parent.$.revision &&
       seen.every(one => as.get(turns, one.turn)?.$.revision === one.$.revision) &&
       (!from || as.get(answers, from)?.$.revision === kept?.$.revision && as.get(requests, from)?.on[0] === turn),
