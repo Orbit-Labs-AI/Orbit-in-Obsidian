@@ -180,7 +180,7 @@ async function confirmMove(host, expected) {
   assert.deepEqual(after, { person: expected.person, key: expected.key, draft: "old" });
 }
 
-async function refused(host) {
+async function refused(host, expected) {
   await disable(host);
   await host.eval(() => {
     const open = indexedDB.open.bind(indexedDB);
@@ -201,7 +201,22 @@ async function refused(host) {
       request.onerror = () => reject(request.error);
     });
   });
-  const recovered = await enable(host);
+  const pending = await enable(host);
+  assert.equal(pending.person, "unclaimed");
+  assert.equal(pending.key, null);
+  await host.waitFor(() => {
+    const group = document.querySelector(".orbit-dialog [role=radiogroup]");
+    return group?.querySelector("[role=radio]") && !group.querySelector('[aria-checked="true"]');
+  }, [], { timeout: 5000, label: "recovery without a preselected author" });
+  await host.eval(async person => window.app.plugins.plugins.orbit.running.pendingIdentity.choose(person), expected.person);
+  const recovered = await host.waitFor(person => {
+    const running = window.app.plugins.plugins.orbit.running;
+    if (running?.orbit.person !== person || !running.host.device.key) return;
+    const settings = running.orbit.part("orbit").of.collections[0];
+    return { id: running.host.device.id, key: running.host.device.key, stored: running.orbit.me.get(settings, "orbit@me")?.values ?? {} };
+  }, [expected.person], { timeout: 10000, label: "explicit author recovery" });
+  assert.notEqual(recovered.key, expected.key);
+  assert.notEqual(recovered.id, expected.id);
   assert.equal(recovered.stored["on.desktop"], false);
   assert.equal(recovered.stored["on.refused"], undefined);
   return recovered;
@@ -264,7 +279,7 @@ try {
     assert.notEqual(current.key, first.key);
     assert.deepEqual(current.stored, first.stored);
     await confirmMove(host, first);
-    const recovered = await refused(host);
+    const recovered = await refused(host, first);
     assert.notEqual(recovered.id, current.id);
     assert.ok(await act(host, "fresh"));
     console.log("A copied vault gets its own key; refused and deleted databases recover records from files");
