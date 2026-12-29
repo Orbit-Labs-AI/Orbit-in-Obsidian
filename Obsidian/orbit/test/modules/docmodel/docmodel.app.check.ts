@@ -369,6 +369,8 @@ const door: typeof steps = [
     assert.deepEqual([await file(shared), await stat(join(session.vault, "Told.md")).catch(() => "none")], [KEPT + "\nBefore it has read.\n", "none"]);
     const denied = await keeper.patch("ao", { file: diary, edits: insert("Shared edit") });
     assert.equal(denied.refused, "no-note", denied.says);
+    const upkeep = await keeper.write("me", { file: diary, was: secret, now: "Automatic edit", undo: "none" });
+    assert.equal(upkeep.refused, "forbidden", upkeep.says);
     assert.equal(await file(diary), DIARY);
     const kept = await keeper.patch("own", { file: diary, edits: insert("Private reminder.") });
     assert.equal(kept.out?.saved, true, kept.says);

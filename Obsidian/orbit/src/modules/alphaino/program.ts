@@ -116,7 +116,10 @@ export class Program implements Driver {
 
   /** Whether the person and his agent may both send it at this moment, and nobody has stopped it. */
   #may(me: Speaker, { request, run, as }: Handoff): boolean {
-    return this.#context.get(requests, request)?.state === "working" && me.may(sendQuestion, { request, run }).yes && as.may(sendQuestion, { request, run }, "permission").yes;
+    const active = this.#context.get(requests, request);
+    if (active?.state !== "working") return false;
+    const solo = this.#context.workspace.kind === "solo" && !active.from;
+    return me.may(sendQuestion, { request, run }).yes && as.may(sendQuestion, { request, run }, solo ? "permission" : undefined).yes;
   }
 
   async #read(as: Reader, ask: Ask, takes: () => (line: Key) => boolean): Promise<Reading> {
