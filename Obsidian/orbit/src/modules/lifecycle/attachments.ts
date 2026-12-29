@@ -80,6 +80,13 @@ export function uniqueArchivePath(
   return basePath;
 }
 
+function movingNotes(vault: Files, paths: readonly string[]) {
+  return new Set(paths.map(path => {
+    const clean = normalizeVaultPath(path);
+    return vault.get(clean)?.path ?? clean;
+  }));
+}
+
 function hasLiveExternalUser(
   attachmentPath: string,
   movingKeys: ReadonlySet<string>,
@@ -90,10 +97,8 @@ function hasLiveExternalUser(
   for (const user of links.usedBy(attachmentPath)) {
     const cleanUser = normalizeVaultPath(user);
     if (!cleanUser) continue;
-    if (movingKeys.has(pathKey(cleanUser))) continue;
-    if (inArchive(cleanUser, archive)) continue;
     const info = vault.get(cleanUser);
-    if (info && !info.folder) return true;
+    if (info && !info.folder && !movingKeys.has(info.path) && !inArchive(info.path, archive)) return true;
   }
   return false;
 }
@@ -125,7 +130,7 @@ export function planAttachments(options: {
     return { known: false, attachments: undefined, linksCount: undefined };
   }
 
-  const movingKeys = new Set(notePaths.map(pathKey));
+  const movingKeys = movingNotes(vault, notePaths);
   const listKeys = new Set(listPaths.map(pathKey));
   const sourceHasPrivate = notePaths.some(p => privacyOf(p) === "private");
 
@@ -135,14 +140,14 @@ export function planAttachments(options: {
   for (const notePath of notePaths) {
     for (const referrer of links.usedBy(notePath)) {
       const cleanRef = normalizeVaultPath(referrer);
-      if (!cleanRef || movingKeys.has(pathKey(cleanRef)) || inArchive(cleanRef, archive)) continue;
+      if (!cleanRef) continue;
       const refInfo = vault.get(cleanRef);
-      if (!refInfo || refInfo.folder) continue;
-      const refPrivacy = privacyOf(cleanRef);
+      if (!refInfo || refInfo.folder || movingKeys.has(refInfo.path) || inArchive(refInfo.path, archive)) continue;
+      const refPrivacy = privacyOf(refInfo.path);
       if (refPrivacy === "unknown") continue;
       if (!sourceHasPrivate && refPrivacy === "private") continue;
       if (!includePrivate && refPrivacy === "private") continue;
-      incomingNotes.add(pathKey(cleanRef));
+      incomingNotes.add(refInfo.path);
     }
 
     for (const used of links.uses(notePath)) {
@@ -209,7 +214,7 @@ export function isAttachmentExclusiveNow(options: {
   if (!clean || inArchive(clean, archive)) return false;
   const info = vault.get(clean);
   if (!info || info.folder) return false;
-  const movingKeys = new Set(movingNotePaths.map(pathKey));
+  const movingKeys = movingNotes(vault, movingNotePaths);
   return !hasLiveExternalUser(info.path, movingKeys, archive, vault, links);
 }
 
