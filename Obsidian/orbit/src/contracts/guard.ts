@@ -151,6 +151,7 @@ export const deletionLimit = setting({
   at: "sync/protection", order: 30, level: "advanced", agent: "asks",
   name: { zh: "批量删除限额", en: "Mass-deletion limit" },
   what: { zh: "10 分钟内删除或回退的文件超过此数量时，同步会暂停并等待确认，范围为 0 至 100 个。多处规则同时存在时，以最低的限额为准。", en: "Pauses sync and asks for confirmation when more than this many files are deleted or reverted within 10 minutes, from 0 to 100. Where several rules apply, the lowest limit counts." },
+  words: [{ zh: "批量 删除 误删 确认 保护 上限", en: "delete many files by mistake ask confirm protect" }],
   says: { some: { zh: "十分钟内删除超过 {<n>} 个文件需要确认。", en: "Ask before deleting more than {<n|file|files>} in ten minutes." } },
 });
 
