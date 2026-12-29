@@ -123,9 +123,11 @@ export class Notes {
 
   /** A write that was taken out of the editors again before the file had it has never been: what was read before it still holds. */
   #forget(live: Live, before: MarkdownTree) {
-    const panes = this.#host.pages.panes(live.path), [pane] = panes, mark = pane && live.marks.get(pane), [back, more] = (mark && editsSince(panes, mark)) ?? []
-    if (!pane || !back || more || live.drafts.size || live.past.at(-1)?.tree !== before || pane.state.doc.toString() !== before.text) return
-    for (const one of live.standing.values()) one.step(back.changes, back.doc)
+    const panes = this.#host.pages.panes(live.path), [pane] = panes, mark = pane && live.marks.get(pane), edits = (mark && editsSince(panes, mark)) ?? []
+    if (!pane || !edits.length || live.drafts.size || live.past.at(-1)?.tree !== before || pane.state.doc.toString() !== before.text) return
+    const back = edits.map(({ changes }) => changes).reduce((all, one) => all.compose(one))
+    if (JSON.stringify(back.desc) !== JSON.stringify(mark!.changes!.invertedDesc)) return
+    for (const one of live.standing.values()) one.step(back, edits.at(-1)!.doc)
     live.past.pop()
     live.tree = before
     this.#mark(live, panes)

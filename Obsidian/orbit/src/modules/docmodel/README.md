@@ -44,10 +44,10 @@ The box hangs in the editor at the beginning of a line and is no part of the tex
 
 An answer has one owner. While it grows, `begin` refuses its key as `busy`, also for the same request. Once it is over, the key is answered from what was kept: the same request with the same text was written `already`, also after a restart and when its paragraph has given way to the answer; another one is `reused`.
 
-An answer ends with its caller until `finish` is called. From then on it is written, or refused, whatever becomes of the caller.
+An answer ends with its caller until `finish` is called. From then on it is written, or refused, whatever becomes of the caller. While its caller lives, an answer that was refused, also by the disk, is shown again as it was.
 
 ## Limits
 
 - The box is drawn in the editor, not in Reading view.
 - `docmodel.changed`, which tells other modules what has changed in a note, comes with the first module that listens.
-- Obsidian 1.16.2 was used for the check `test/modules/docmodel/docmodel.app.check.ts`; phones have not been checked.
+- Obsidian 1.16.2 was used for the check `test/modules/docmodel/docmodel.app.check.ts`, whose phone is the one that Obsidian emulates; a real phone has not been checked.

@@ -117,6 +117,22 @@ test("an editor that puts the very same words there again has changed nothing: w
   assert.equal(pane!.text, TEXT)
 })
 
+for (const how of ["does nothing", "types elsewhere", "puts one of two equal blocks behind the other"]) test(`a write is stopped while a person ${how}: ${how.startsWith("puts") ? "what was read before is asked about again" : "for what was read before it has never been"}`, { tags: ["docmodel.patch"] }, async () => {
+  const { pages, notes, open: [pane], version } = await desk(1, "Same.\n\nSame.\n\nOther.\n"), { tree } = await reading(notes), at = placeOf(tree, FILE, spotOf([tree.roots[0]!])), stop = new AbortController(), length = "Same.\n\n".length
+  pages.meanwhile = moment => {
+    if (moment !== "decided") return
+    const from = pane!.text.indexOf("Same.")
+    if (how.startsWith("types")) typeAfter(pane!, "Other", " words")
+    if (how.startsWith("puts")) { pane!.type({ from, to: from + length, insert: "" }); pane!.type({ from: from + length, to: from + length, insert: "Same.\n\n" }) }
+    stop.abort()
+  }
+  assert.ok(!(await notes.patch({ path: PATH, edits: [{ do: "insert", at: "" as never, where: "before", text: "By Bo." }], by: AGENT, life: stop.signal })).ok)
+  pages.meanwhile = () => {}
+  const { text } = pane!, done = await notes.patch({ path: PATH, since: version, edits: [words(at, "Same", "First")], by: AGENT })
+  assert.equal(done.ok, !how.startsWith("puts"), JSON.stringify(done))
+  assert.equal(pane!.text, done.ok ? text.replace("Same", "First") : text)
+})
+
 test("a colleague copies a table and changes a row of the old one: nobody can tell which row was read", { tags: ["docmodel.patch"] }, async () => {
   const table = "| Name | State |\n| --- | --- |\n| Bo | open |\n| Eve | done |\n", { pages, notes, open: [pane], at, version } = await desk(1, `${table}\nThe end of it.\n`), later = `${table}\n${table.replace("| Bo | open |", "| Bo | shut |")}\nThe end of it.\n`
   pages.outside(PATH, later)

@@ -128,7 +128,7 @@ export class Draft implements GrowingAnswer {
   /** From here on the end of its caller doesn't take it away any more, unless it is refused. */
   finish(): Promise<NoteWritten | NoteRefused> {
     if (this.state === "dropped" && !this.#finishing) return Promise.resolve({ version: null, refused: [{ edit: 0, why: "closed" }] })
-    const reopen = () => { this.#finishing = undefined; if (this.#caller?.aborted) this.drop() }
+    const reopen = () => { this.#finishing = undefined; if (this.#caller?.aborted) this.drop(); else this.show() }
     return this.#finishing ??= this.#desk.write(this.text).then(answer => {
       if ("refused" in answer) reopen()
       else this.#end("written")

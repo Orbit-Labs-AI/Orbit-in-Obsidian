@@ -8,8 +8,8 @@ import {
 } from "../../../src/contracts/comment.ts";
 import { inboxModule, listWaiting, updateEntries } from "../../../src/contracts/inbox.ts";
 import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
-import { linesOf, readThread, standingOf, type CommentRead } from "../../../src/modules/comment/rules.ts";
-import { agentEntry, agree, contract, implement, key, operation, questions, resolveConflict, shape, undo, writes, type Act, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { linesOf, readable, readThread, standingOf, type CommentRead } from "../../../src/modules/comment/rules.ts";
+import { agentEntry, agree, contract, implement, key, operation, questions, resolveConflict, shape, undo, writes, type Act, type AgentEntry, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { Order, stampOf } from "../../../src/kernel/store/seen.ts";
 import { modules as registered } from "../../../src/modules/index.ts";
 import { Table } from "../../../src/kernel/store/table.ts";
@@ -23,8 +23,8 @@ const UNRESOLVED_NOTE: Key<"file"> = "file:pending001";
 const TASK_A: Key<"task"> = "task:it12bhwxblp5xmmv";
 const AGENT: By = { person: "gh-ann", agent: { id: "alphaino" } };
 
-const defaultPrivacy: NonNullable<CommentOptions["currentPrivacy"]> = target =>
-  target === PRIVATE_NOTE ? "private" : target === UNRESOLVED_NOTE ? "unknown" : "shared";
+const defaultPrivacy = (target: Key) =>
+  target === PRIVATE_NOTE ? "private" as const : target === UNRESOLVED_NOTE ? "unknown" as const : "shared" as const;
 
 class CommentDevice extends BaseDevice {
   override setup() {
@@ -294,6 +294,47 @@ test("private roots, receipts, replies and state changes survive a restart witho
   for (const token of [PRIVATE_NOTE, input.text, reply.text, thread, root.comment, sent.out.comment, done.act!]) assert.ok(log("private/log/").includes(token));
 });
 
+test("a shared answer sees neither private discussion keys nor words, including on direct lookup and in a live list", { tags: ["comment.agent-read", "comment.task-copy"] }, async t => {
+  const agent = contract({ id: "agent", name: { en: "Reader", zh: "阅读" }, uses: [agentEntry], reads: [threads, comments] });
+  let entry!: AgentEntry;
+  const client: Module = { of: agent, load: async () => ({ default: implement(agent, context => {
+    entry = context.use(agentEntry);
+    return {};
+  }) }) };
+  const { one, world } = await start(["me"], { extraModules: [client] });
+  const { orbit } = one.device, { me } = orbit;
+  const stop = new AbortController();
+  t.after(async () => { stop.abort(); await one.device.close(); });
+  const first = (await one.call(createComment, { on: { item: TASK_A }, text: "Harbour fees" })).out;
+  const secret = (await one.call(createComment, { on: { item: PRIVATE_NOTE }, text: "Private journal" }, { key: "personal-note" })).out;
+  const second = (await one.call(replyTo, { thread: first.thread, text: "Due today" })).out;
+  const copy = readable(one.allComments().map(row => ({ name: "Ada", day: row.$.made.at!, text: row.said.text, private: row.$.private })));
+  assert.ok(copy.includes("Harbour fees") && copy.includes("Due today"));
+  assert.ok(!copy.includes("Private journal"));
+  const open = (at?: Key) => entry.open({
+    from: me, agent: { id: "reader" }, signal: stop.signal, bounds: () => ({ yes: true }), ...at ? { answer: { at } } : {},
+  });
+  for (const at of [undefined, first.thread, first.comment, TASK_A]) {
+    const run = open(at), view = orbit.stay(run, stop.signal);
+    assert.deepEqual([...view.all(threads)].map(row => row.thread), [first.thread]);
+    assert.deepEqual([...view.all(comments)].map(row => row.comment).sort(), [first.comment, second.comment].sort());
+    assert.equal(view.fate(comments, secret.comment), "unknown");
+    assert.equal(entry.get(run, comments, secret.comment)?.said.text, undefined);
+    assert.equal(entry.get(run, threads, secret.thread)?.on, undefined);
+    assert.equal(entry.get(run, comments, first.comment)?.said.text, "Harbour fees");
+    const visible: string[][] = [];
+    const unwatch = view.live(comments, {}, rows => { visible.push(rows.map(row => row.said.text).sort()); });
+    await world.finish(orbit.still());
+    unwatch();
+    assert.deepEqual(visible, [["Due today", "Harbour fees"]]);
+    assert.equal((await world.finish(run.became(createComment, "personal-note"))).is, "never");
+    assert.equal(entry.drew(run), false);
+  }
+  const local = open(secret.thread);
+  assert.equal(entry.get(local, comments, secret.comment)?.said.text, "Private journal");
+  assert.equal(entry.drew(local), true);
+});
+
 test("a private agent reply never enters the shared inbox or prevents marking all its public replies read", { tags: ["comment.reply", "inbox.comment-relevance"] }, async () => {
   const inbox: Module = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
   let moved = false;
@@ -356,8 +397,10 @@ test("neither a receipt nor an undo can cross a change of visibility in either d
     await assert.rejects(one.call(replyTo, { thread, text: "Do not cross" }), refused("private"));
     await assert.rejects(one.call(reopenThread, { thread }), refused("private"));
     await assert.rejects(one.call(undo, { act: closed.act! }), refused("private"));
-    await assert.rejects(hide(one, thread, input.comment), refused("private"));
-    await assert.rejects(hideThread(one, thread), refused("private"));
+    if (initial === "private") {
+      await assert.rejects(hide(one, thread, input.comment), refused("private"));
+      await assert.rejects(hideThread(one, thread), refused("private"));
+    }
     assert.deepEqual(committedActs(one.device).map(line => line.act), before);
     assert.equal(one.comment(input.comment)?.said.text, input.text);
     assert.equal(one.thread(thread)?.resolved, true);
@@ -367,11 +410,30 @@ test("neither a receipt nor an undo can cross a change of visibility in either d
     const removed = await hide(one, thread, input.comment);
     const hidden = await hideThread(one, thread);
     scope = initial === "shared" ? "private" : "shared";
+    if (initial === "shared") {
+      await bringBack(one, input.comment);
+      await bringBackThread(one, thread);
+      assert.equal(viewOf(one, thread).visible[0]?.said.text, input.text);
+      continue;
+    }
     await assert.rejects(bringBack(one, input.comment), refused("private"));
     await assert.rejects(bringBackThread(one, thread), refused("private"));
     await assert.rejects(one.call(undo, { act: removed.act! }), refused("private"));
     await assert.rejects(one.call(undo, { act: hidden.act! }), refused("private"));
   }
+});
+
+test("a private-page lookup cannot authorize an earlier shared deletion once the live answer becomes unknown", { tags: ["comment.delete"] }, async () => {
+  let moved = false;
+  const { one } = await start(["me"], { moduleOptions: {
+    privacy: () => moved ? "private" : "shared",
+    currentPrivacy: () => moved ? "unknown" : "shared",
+  } });
+  const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Original" });
+  moved = true;
+  await assert.rejects(hide(one, thread, comment), refused("private"));
+  await assert.rejects(hideThread(one, thread), refused("private"));
+  assert.equal(viewOf(one, thread).visible[0]?.said.text, "Original");
 });
 
 test("unresolved targets and the default unclassified module fail closed without writing", async () => {
@@ -902,15 +964,15 @@ test("undo rechecks the thread before taking back a reply or a new discussion", 
 });
 
 test("undo of a comment-only deletion or restore checks the privacy of the note behind the thread", { tags: ["comment.delete"] }, async () => {
-  let shared = true;
-  const { one } = await start(["me"], { moduleOptions: { privacy: () => shared ? "shared" : "private" } });
+  let visible = true;
+  const { one } = await start(["me"], { moduleOptions: { privacy: () => visible ? "shared" : "unknown" } });
   const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Mine" });
   const removed = await hide(one, thread, comment);
-  shared = false;
+  visible = false;
   await assert.rejects(one.call(undo, { act: removed.act! }), refused("private"));
-  shared = true;
+  visible = true;
   const restored = await bringBack(one, comment);
-  shared = false;
+  visible = false;
   await assert.rejects(one.call(undo, { act: restored.act! }), refused("private"));
   assert.equal(one.comment(comment)?.said.text, "Mine");
 });
@@ -1264,7 +1326,11 @@ test("delete and restore enforce author, agent ask-first, unknown authors, priva
     refused("unknown-author"),
   );
 
-  for (visibility of ["private", "unknown"] as const) {
+  visibility = "private";
+  await assert.rejects(hide(two, thread, first.out.comment), refused("not-yours"));
+  await assert.rejects(hideThread(two, thread), refused("not-yours"));
+  visibility = "unknown";
+  {
     const actsBefore = committedActs(one.device).length;
     await assert.rejects(
       one.call(deleteComment, { comment: first.out.comment }, { expect: pairOf(one, first.out.comment) }),
@@ -1279,7 +1345,7 @@ test("delete and restore enforce author, agent ask-first, unknown authors, priva
   visibility = "shared";
   await one.call(deleteComment, { comment: first.out.comment }, { expect: pairOf(one, first.out.comment) });
   const deletedFirst = one.device.orbit.store.lookUp.deleted(comments, first.out.comment)!;
-  visibility = "private";
+  visibility = "unknown";
   await assert.rejects(
     one.call(restoreComment, { comment: first.out.comment }, { expect: deletedFirst.$.revision }),
     refused("private"),
@@ -1349,7 +1415,7 @@ test("choosing even the shown words requires the author's device credit", { tags
 });
 
 test("choosing keep cannot restore another person's deletion or cross today's note scope", { tags: ["comment.delete"] }, async () => {
-  let scope: "private" | "shared" = "shared";
+  let scope: "private" | "shared" | "unknown" = "shared";
   const { one, two, meet } = await start(["gh-ann", "gh-bo"], { moduleOptions: { privacy: () => scope, currentPrivacy: () => scope } });
   const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Signed" });
   await hide(one, thread, comment);
@@ -1358,14 +1424,27 @@ test("choosing keep cannot restore another person's deletion or cross today's no
     expect: who.device.orbit.store.lookUp.deleted(comments, comment)!.$.revision, press: who.device.orbit.press(),
   });
   await assert.rejects(choose(two), refused("not-yours"));
-  scope = "private";
+  scope = "unknown";
   await assert.rejects(choose(one), refused("private"));
   assert.equal(one.comment(comment), undefined);
-  scope = "shared";
+  scope = "private";
+  await assert.rejects(choose(two), refused("not-yours"));
   const kept = await choose(one);
+  await assert.rejects(wording(one, comment), refused("private"));
+  scope = "shared";
   await meet();
   await assert.rejects(two.call(undo, { act: kept.act! }, { expect: two.comment(comment)!.$.revision, press: two.device.orbit.press() }), refused("not-yours"));
   assert.equal(two.comment(comment)?.said.text, "Signed");
+
+  let soloScope: "private" | "shared" = "private";
+  const solo = await start(["me"], { moduleOptions: { privacy: () => soloScope, currentPrivacy: () => soloScope } });
+  const secret = await solo.one.call(createComment, { on: { item: NOTE_A }, text: "Private" });
+  await hide(solo.one, secret.out.thread, secret.out.comment);
+  soloScope = "shared";
+  await assert.rejects(solo.one.call(resolveConflict, { of: comments.id, key: secret.out.comment, take: "keep" }, {
+    expect: solo.one.device.orbit.store.lookUp.deleted(comments, secret.out.comment)!.$.revision, press: solo.one.device.orbit.press(),
+  }), refused("private"));
+  assert.equal(solo.one.comment(secret.out.comment), undefined);
 });
 
 test("a person alone can hide, undo and redo a discussion from another device without taking credit", { tags: ["comment.delete"] }, async () => {

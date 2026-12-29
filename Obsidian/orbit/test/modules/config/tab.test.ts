@@ -48,6 +48,15 @@ function fakeHost(lang: "zh" | "en" = "zh"): Host {
 
 const isPage = (row: TabRow | TabPage): row is TabPage => "groups" in row;
 
+test("the sync page can introduce protection without a sync module", { tags: ["guard.private-folder", "guard.mass-deletion"] }, () => {
+  const sync = PAGES.find(page => page.id === "sync")!;
+  for (const id of ["guard.private-folder", "guard.deletion-limit"]) {
+    const intro = lineOf(sync.what, [id]);
+    assert.match(intro.zh, /私有/);
+    assert.match(intro.en, /private/);
+  }
+});
+
 test("pages.ts matches pages.jsonl verbatim", () => {
   const file = path.resolve(import.meta.dirname, "../../../scripts/settings/pages.jsonl");
   const jsonl = fs.readFileSync(file, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));

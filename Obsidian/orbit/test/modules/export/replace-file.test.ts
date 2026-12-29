@@ -5,7 +5,6 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { createDesktopPdfBackend } from "../../../src/platform/desktop/pdf-desktop.ts";
 import { replaceFile, type FileSystem } from "../../../src/platform/desktop/replace-file.ts";
-import { createDesktopWordBackend } from "../../../src/platform/desktop/word-desktop.ts";
 
 const NEW = new TextEncoder().encode("new export");
 
@@ -59,10 +58,10 @@ describe("writing an exported file", () => {
   });
 
   it("is the same for PDF and Word: new file, replaced file, linked file", async () => {
-    const writers = [createDesktopPdfBackend().writeFile, createDesktopWordBackend().writeWordFile];
-    for (const write of writers) {
+    const write = createDesktopPdfBackend().writeFile;
+    for (const extension of ["pdf", "docx"]) {
       await inFolder(async dir => {
-        const target = path.join(dir, "report");
+        const target = path.join(dir, "report." + extension);
         await write(target, NEW);
         await write(target, new TextEncoder().encode("second"));
         assert.equal(await fs.readFile(target, "utf8"), "second");
@@ -71,7 +70,7 @@ describe("writing an exported file", () => {
         await write(link, NEW);
         assert.equal(await fs.readFile(target, "utf8"), "new export");
         assert.ok((await fs.lstat(link)).isSymbolicLink());
-        assert.deepEqual((await fs.readdir(dir)).sort(), ["link", "report"]);
+        assert.deepEqual((await fs.readdir(dir)).sort(), ["link", "report." + extension]);
       });
     }
   });

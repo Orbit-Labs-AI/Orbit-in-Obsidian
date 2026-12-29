@@ -5,7 +5,7 @@ import { ensureFile } from "../../contracts/document.ts";
 import { filesChanged, Refusal, type Asked, type Context, type FileInfo, type Files, type May, type Of, type Patch, type Tx, type Values, type Words } from "../../kernel/index.ts";
 import { cleaned, folderKey, movedFolder } from "../../shared/home.ts";
 import { placeKey } from "./key.ts";
-import { isPrivate, type Located, type Places } from "./places.ts";
+import type { Located, Places } from "./places.ts";
 
 type Input<O extends { readonly input: unknown }> = Of<O["input"]>;
 type Move = { readonly from: string; readonly to: string };
@@ -58,9 +58,10 @@ export function changesOf(context: Context, here: Places, vault: Files | undefin
   }
   /** Changes what is set for a place, in both records if two came to one path, or sets it for the first time. */
   function put(tx: Tx, { path, isFolder, rows }: Target, change: Patch<typeof places>, first: Omit<Values<typeof places>, "path" | "note" | "locked" | "duty"> & { readonly locked?: boolean; readonly duty?: string }) {
-    const mine = isPrivate(path, isFolder);
-    for (const { row } of rows) tx.change(places, row.place, { ...change, ...(row.note && row.path !== path && row.$.private === mine && { path }) });
+    const scope = here.scope(path, isFolder), mine = scope === "private";
+    for (const { row } of rows) tx.change(places, row.place, { ...change, ...(row.note && row.path !== path && scope !== "unknown" && row.$.private === mine && { path }) });
     if (rows.length) return;
+    if (scope === "unknown") throw new Refusal("private", ensureFile.refuses!.private!);
     const note = isFolder ? null : tx.do(ensureFile, { path }).file;
     tx.create(places, { locked: false, duty: "", ...first, path, ...(note && { note }) }, { key: freeKey(tx, note ? { note } : { folder: path }), private: mine });
   }
@@ -76,7 +77,7 @@ export function changesOf(context: Context, here: Places, vault: Files | undefin
     if (!folders.length || !here.all()?.some(one => !one.row.note && folders.some(move => isIn(one.path, move.from)))) return;
     /** Whom the rule keeps out has moved the folder only for himself: the others still have it where the rule is. */
     const moves = folders.filter(one => here.reads.may({ does: "move", path: one.from, into: parentOf(one.to) }, { person: context.me }).yes).map(({ from, to }) => ({ from, to }));
-    if (moves.length) await context.work.run({ keys: ["access:carry"], lane: "now", from }, async turn => { for (const mine of [true, false]) await turn.call(carryRules, { moves, private: mine }); });
+    if (moves.length) await context.work.run({ keys: ["access:carry"], lane: "now", from }, async turn => { for (const mine of context.workspace.kind === "solo" ? [true, false] : [false]) await turn.call(carryRules, { moves, private: mine }); });
   });
 
   /** Judged by what a change does, whichever operation makes it: a write, an undo or a choice between two values. */
@@ -132,7 +133,7 @@ export function changesOf(context: Context, here: Places, vault: Files | undefin
         const real = moves.filter(({ from, to }) => vault?.get(to)?.folder && (!vault.get(from) || moves.some(one => isSame(one.to, from))));
         let carried = 0;
         for (const { row } of here.all() ?? []) {
-          const to = row.note ? null : carriedTo(row.path, real), hides = to !== null && !row.$.private && isPrivate(to, true);
+          const to = row.note ? null : carriedTo(row.path, real), hides = to !== null && !row.$.private && here.scope(to, true) !== "shared";
           if (to === null || !hides && row.$.private !== mine) continue;
           if (!hides) tx.change(places, row.place, { path: to });
           else if (mine) tx.create(places, { path: to, duty: "", locked: row.locked, agents: row.agents }, { key: freeKey(tx, { folder: to }), private: true });

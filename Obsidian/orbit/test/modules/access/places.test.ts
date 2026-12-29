@@ -193,7 +193,7 @@ test("a question before the lasting keys are known is a no, and after a restart 
 });
 
 test("without any rule nobody waits, and neither the register nor identity starts", { tags: ["access.check"] }, async () => {
-  const one = new Home(VAULT, { only: ["access", "document", "docmodel", "identity"] });
+  const one = new Home(VAULT, { only: ["access", "document", "docmodel", "guard", "identity"] });
   await one.open();
   assert.equal(one.orbit.me.may(patchNote, { file: "Notes/Plan.md", edits: [] }).yes, true);
   assert.equal(one.reads.may({ does: "edit", path: "Notes/Plan.md" }, { person: "me", agent: { id: "alphaino" } }).yes, true);

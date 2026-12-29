@@ -16,7 +16,7 @@ export class Home extends Device {
   readonly isTeam: boolean;
   reads!: AccessReads;
 
-  constructor(texts: Readonly<Record<string, string>>, { person = "me", team = false, more = [], only = ["access", "document", "docmodel"], world = new World() }: HomeOptions = {}) {
+  constructor(texts: Readonly<Record<string, string>>, { person = "me", team = false, more = [], only = ["access", "document", "docmodel", "guard"], world = new World() }: HomeOptions = {}) {
     const kit = createTestServices({ clock: new Device(world, []).clock, person });
     const watcher: Module = { of: contract({ id: "watcher" }), load: async () => ({ default: context => { context.items(accessReads, items => { void items[0]?.load().then(code => { this.reads = code; }); }); return {}; } }) };
     super(world, [...kit.modules, ...modules.filter(one => only.includes(one.of.id)), watcher, ...more], person);
@@ -31,7 +31,7 @@ export class Home extends Device {
   override async open() {
     const orbit = await super.open();
     await this.world.finish(this.kit.attach(orbit));
-    await this.world.finish(orbit.part("watcher").start());
+    for (const id of ["guard", "watcher"]) await this.world.finish(orbit.part(id).start());
     await this.world.run();
     return orbit;
   }

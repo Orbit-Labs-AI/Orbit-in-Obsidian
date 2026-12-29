@@ -1,7 +1,7 @@
 import {
   enforceRules, localRights, placeRules, places, refusals, touches, type About, type AccessReads, type Place, type PlaceMay, type PlaceRule, type Touch, type Why,
 } from "../../contracts/access.ts";
-import { fileRegister, pagePrivacy, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { maintainers } from "../../contracts/maintainers.ts";
 import type { Asked, By, Context, Item, May, Point, Stamp } from "../../kernel/index.ts";
 import { authorOf, nameAuthor } from "../../shared/author.ts";
@@ -14,6 +14,8 @@ export interface Places {
   readonly reads: AccessReads;
   /** Where something is that is named by its path or by its lasting key. */
   placed(path: string): string | "not-ready" | "outside";
+  /** Whether the others may learn that there is such a place. Unknown, it goes into no shared record. */
+  scope(path: string, isFolder: boolean): ReturnType<FileRegister["privacy"]>;
   /** Whether an operation may do to files what it says that it does. */
   asked(asked: Asked): May;
   /** Who may say what holds for a place. In a private folder everybody does it for himself. */
@@ -28,7 +30,6 @@ export interface Places {
 
 const yes: PlaceMay = { yes: true };
 const no = (code: "not-ready" | "outside"): PlaceMay & Why => ({ yes: false, code, says: refusals[code], ask: [], from: null });
-export const isPrivate = (path: string, isFolder: boolean) => pagePrivacy({ kind: "solo" }, isFolder ? path + "/-" : path) === "private";
 export const isSet = (row: Place) => row.locked || !!(row.agents || row.edits || row.priority || row.duty || row.owners.length || row.editors.length);
 
 export function placesOf(context: Context): Places {
@@ -101,7 +102,7 @@ export function placesOf(context: Context): Places {
   /** Where a note is now. One that hasn't arrived here is taken for where it was when its rule was set; one that is deleted is nowhere. */
   function pathOf(row: Place, files: FileRegister | null | undefined): string | null {
     if (!row.note) return row.path;
-    const known = [row.note, ...files!.keysOf(row.note)].map(key => files!.about(key)), here = known.find(one => one.is === "here");
+    const known = [row.note, ...files!.keysOf(row.note, context)].map(key => files!.about(key, context)), here = known.find(one => one.is === "here");
     return here ? here.path : known.some(one => one.is === "unknown" || one.is === "on-its-way") ? row.path : null;
   }
   function now(): Judge | null {
@@ -115,13 +116,14 @@ export function placesOf(context: Context): Places {
     return judge = new Judge(located.filter(one => isSet(one.row)).map(wordOf), facts);
   }
   const all = () => now() && located;
+  const scope: Places["scope"] = (path, isFolder) => register()?.privacy(isFolder ? path + "/-" : path, context) ?? "unknown";
 
   /** A lasting key becomes the path at which its note is now. */
   function placed(path: string): string | "not-ready" | "outside" {
     if (!path.startsWith("file:")) return path;
     const files = register();
     if (!files) return "not-ready";
-    return files.keysOf(path as FileKey).map(key => files.about(key)).find(one => one.is === "here")?.path ?? "outside";
+    return files.keysOf(path as FileKey, context).map(key => files.about(key, context)).find(one => one.is === "here")?.path ?? "outside";
   }
   function may(touch: Touch, by: By): PlaceMay {
     const rules = now();
@@ -146,11 +148,12 @@ export function placesOf(context: Context): Places {
 
   now();
   return {
-    all, placed, waits: row => wordOf({ row, path: row.path }).waits, enforced: () => facts.enforced,
+    all, placed, scope, waits: row => wordOf({ row, path: row.path }).waits, enforced: () => facts.enforced,
     at: (path, isFolder) => { const key = folderKey(path); return all()?.filter(one => !one.row.note === isFolder && folderKey(one.path) === key) ?? null; },
     sets(path, isFolder, by) {
-      if (by.person === context.me && isPrivate(path, isFolder)) return yes;
-      return now()?.sets(path, isFolder, { ...by, ...localRights(context, by) }) ?? no("not-ready");
+      const may = now()?.sets(path, isFolder, { ...by, ...localRights(context, by) }) ?? no("not-ready");
+      if (may.yes || by.person !== context.me) return may;
+      return register() === null ? no("not-ready") : scope(path, isFolder) === "private" ? yes : may;
     },
     asked({ operation, input, by }) {
       now();

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkAccess, deleteRule, enforceRules, listPlaces, places, protectPlace, updateRule } from "../../../src/contracts/access.ts";
+import { privateFolder } from "../../../src/contracts/guard.ts";
 import { maintainers, type Maintainers } from "../../../src/contracts/maintainers.ts";
 import { contract, give, implement, switchModule, undo, updateSettings, type Module, type Stamp } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -11,10 +12,10 @@ const VAULT = { "Finance/Budget.md": "Budget.\n", "Finance/Secret/Pay.md": "Pay.
 /** What module `guard` will prove: who maintained when he wrote something. Without an entry nothing is known. */
 type Proof = Readonly<Record<string, { readonly from?: string; readonly until?: string } | null>>;
 const guardOf = (proof: Proof): Module => {
-  const of = contract({ id: "guard", points: [maintainers], gives: [give(maintainers, { id: "guard.maintainers", feature: maintainers.feature, data: {} })] });
+  const of = contract({ id: "keepers", points: [maintainers], gives: [give(maintainers, { id: "keepers.maintainers", feature: maintainers.feature, data: {} })] });
   const maintained = ({ by, at = "" }: Stamp) => { const one = by && proof[by.person]; return one === undefined ? null : one ? (!one.from || at >= one.from) && (!one.until || at < one.until) : false; };
   const code: Maintainers = { maintains: () => { throw new Error("only the role of the kernel says who may"); }, maintained, people: () => ["alice"], watch: () => () => {} };
-  return { of, load: async () => ({ default: implement(of, () => ({ gives: { "guard.maintainers": code } })) }) };
+  return { of, load: async () => ({ default: implement(of, () => ({ gives: { "keepers.maintainers": code } })) }) };
 };
 async function press(people: readonly string[], { proof, roles = ["alice"] }: { proof?: Proof; roles?: readonly string[] } = {}) {
   const world = new World(), hub = new Hub(world), desks: Record<string, Home> = {};
@@ -23,6 +24,8 @@ async function press(people: readonly string[], { proof, roles = ["alice"] }: { 
     if (roles.includes(person)) one.orbit.setRole("maintainer");
   }
   const meet = async () => { for (let round = 0; round < 2; round++) for (const one of Object.values(desks)) { await world.finish(one.orbit.store.log.settle()); await world.finish(hub.meet(one, "git")); await world.run(); } };
+  await desks[roles[0]!]!.press(updateSettings, { for: "team", set: { [privateFolder.id]: "" } });
+  await meet();
   return { world, desks, meet, close: async () => { for (const one of Object.values(desks)) await one.close(); } };
 }
 const enforce = (one: Home) => one.press(updateSettings, { for: "team", set: { [enforceRules.id]: true } });
@@ -43,7 +46,7 @@ test("a name that a maintainer entered opens on every device, and one from anybo
 });
 
 test("the proof of the maintainers may come and go while Orbit runs", { tags: ["access.maintainers"] }, async () => {
-  const { world, desks: { alice, bob }, meet, close } = await press(["alice", "bob"], { proof: { alice: {} } }), turn = async (on: boolean) => { await bob!.press(switchModule, { module: "guard", on, for: "device" }); await world.run(); };
+  const { world, desks: { alice, bob }, meet, close } = await press(["alice", "bob"], { proof: { alice: {} } }), turn = async (on: boolean) => { await bob!.press(switchModule, { module: "keepers", on, for: "device" }); await world.run(); };
   await enforce(alice!);
   await alice!.press(updateRule, rule);
   await meet();
@@ -83,6 +86,8 @@ test("only a maintainer sets, takes away or undoes the rule of a folder, whichev
   await enforce(alice!);
   const { act } = await alice!.press(updateRule, rule), lock = await alice!.press(protectPlace, { path: "Notes", locked: true });
   await meet();
+  await assert.rejects(bob!.press(deleteRule, { path: "Finance" }), { code: "not-ready" }, "whether it is his own private folder isn't known yet");
+  await bob!.world.run();
   const tries = [bob!.press(updateRule, { path: "Finance", editors: { add: ["bob"] } }), bob!.press(deleteRule, { path: "Finance" }), bob!.press(undo, { act: act! }), bob!.press(undo, { act: lock.act! }), bob!.press(protectPlace, { path: "Notes", locked: false }), bob!.press(protectPlace, { path: "Finance", locked: true })];
   assert.deepEqual((await Promise.allSettled(tries)).map(one => one.status === "rejected" ? one.reason.code : "done"), Array(6).fill("maintainers"));
   assert.deepEqual([...bob!.orbit.me.all(places)].map(({ path, editors, locked }) => [path, editors, locked]).sort(), [["Finance", ["bob"], false], ["Notes", [], true]]);
@@ -127,8 +132,10 @@ test("a rule for a private folder never reaches a team: its vault can't keep it 
   const { desks: { alice, bob }, meet, close } = await press(["alice", "bob"], { proof: { alice: {} } });
   bob!.kit.files.seed("Private/Diary/Today.md", "Dear diary.\n");
   bob!.pages.files.set("Private/Diary/Today.md", "Dear diary.\n");
-  await assert.rejects(bob!.protect("Private/Diary", { agents: "never" }), { code: "private" });
+  const tries = [];
+  for (let time = 0; time < 2; time++) { tries.push(await bob!.protect("Private/Diary", { agents: "never" }).then(() => "done", (error: { code?: string }) => error.code)); await bob!.world.run(); }
   await meet();
+  assert.deepEqual(tries, ["not-ready", "private"]);
   for (const one of [alice!, bob!]) { assert.equal([...one.orbit.me.all(places)].length, 0); assert.ok(!one.disk.names().some(name => one.disk.peek(name)?.includes("Private/Diary"))); }
   await assert.rejects(bob!.protect("Notes", { agents: "never" }), { code: "maintainers" });
   await close();

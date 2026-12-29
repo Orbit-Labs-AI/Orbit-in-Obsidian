@@ -1,21 +1,22 @@
 import type { MayChange } from "../../contracts/access.ts";
 import { commentRefusals, comments, readThread, threads, type Thread } from "../../contracts/comment.ts";
-import type { By, Context, Key, May } from "../../kernel/index.ts";
-import type { TargetPrivacy } from "../../shared/privacy.ts";
-import { matchesScope } from "./privacy.ts";
+import type { By, Context, May } from "../../kernel/index.ts";
+import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "./privacy.ts";
 import { canRestoreComment, checkAuthorRight, checkDeleteRight, checkDeleteThreadRight, unsettled, type AuthorCredit, type DeleteRefusal } from "./rules.ts";
 
 const yes = { yes: true } as const;
 const no = (code: DeleteRefusal | "private"): May => ({ yes: false, code, says: commentRefusals[code] });
 
-export function commentRules(context: Context, creditOf: (by: By) => AuthorCredit, current?: (on: Key) => TargetPrivacy) {
-  const inScope = (row: Thread) => !!current && !!row.on && !unsettled(row, ["on"]) && matchesScope(current(row.on), row);
+export function commentRules(context: Context, creditOf: (by: By) => AuthorCredit, current?: CurrentPrivacy) {
+  const inScope = (row: Thread, change: DiscussionChange = "content") =>
+    !!current && !!row.on && !unsettled(row, ["on"]) && matchesScope(current(row.on, change, context), row, change);
   const comment: MayChange<typeof comments, typeof threads> = (change, by) => {
     if (change.is === "create") return yes;
     const row = change.before, credit = creditOf(by);
     if (by.restores) {
       const parent = row.thread && change.other(threads, row.thread, "restoring");
-      if (!parent || parent === "new" || parent.before.$.private !== row.$.private || !inScope(parent.before)) return no("private");
+      const kind: DiscussionChange = change.is === "change" ? "content" : "visibility";
+      if (!parent || parent === "new" || parent.before.$.private !== row.$.private || !inScope(parent.before, kind)) return no("private");
     }
     if (change.is === "restore") return canRestoreComment(row, by, credit) ? yes : no("not-yours");
     if (change.is === "change") {
@@ -31,7 +32,8 @@ export function commentRules(context: Context, creditOf: (by: By) => AuthorCredi
   const thread: MayChange<typeof threads, typeof comments> = (change, by) => {
     if (change.is === "create") return yes;
     const row = change.before;
-    if (by.restores && !inScope(row)) return no("private");
+    const kind: DiscussionChange = change.is === "change" && (change.field === "covered" || change.field === "last") ? "visibility" : "content";
+    if (by.restores && !inScope(row, kind)) return no("private");
     if (change.is === "restore") return yes;
     if (change.is === "change") {
       if (change.field === "on" && !inScope({ ...row, on: change.new })) return no("private");

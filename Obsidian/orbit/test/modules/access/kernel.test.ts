@@ -235,7 +235,8 @@ test("one act of 10,000 changes asks exactly one question per record", async t =
 });
 
 test("only access guards, and each shared collection is accounted for by its owner or explicitly unguarded", () => {
-  assert.deepEqual(modules.filter(m => m.of.guards).map(m => m.of.id), ["access"]);
+  assert.deepEqual(modules.filter(m => m.of.guards === true).map(m => m.of.id), ["access"]);
+  assert.deepEqual(modules.filter(m => m.of.guards === "shared").map(m => m.of.id), ["document"]);
   const unguarded = [settings, deviceSettings, questions].map(c => c.id);
   for (const { of } of modules) {
     const rules = of.gives?.filter(g => g.to === recordRules) ?? [];
@@ -247,7 +248,7 @@ test("only access guards, and each shared collection is accounted for by its own
   }
   const shared = (id: string) => ![...modules.flatMap(m => m.of.collections ?? []), settings, deviceSettings, questions].some(of => of.id === id && of.place === "device");
   assert.deepEqual(unguarded.filter(shared).sort(), [
-    "anchor.passages", "board.views", "config.settings", "document.files", "identity.devices", "inbox.marks", "layout.startup", "layout.tab-handoff", "layout.team-template",
+    "alphaino.chats", "alphaino.readings", "alphaino.turns", "anchor.passages", "board.views", "config.settings", "document.files", "identity.devices", "inbox.marks", "layout.startup", "layout.tab-handoff", "layout.team-template",
     "project.projects", "review.reviews", "review.texts",
   ]);
 });
