@@ -15,6 +15,10 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 See the [roadmap](ROADMAP.md) for work still planned.
 
+### Fixed
+
+- Permanent erasure now validates reviewed revisions atomically with committing the erase act so edits or incoming sync changes arriving in between stop the erase and survive, persists pending private attachment removals across crashes for next-start cleanup, sets aside a damaged local device record file once without blocking remaining cleanup, and reports every unreachable copy accurately in the preview (including Obsidian Sync with Git backup, other devices on shared records, and an explicit notice when Git history of private items cannot be checked).
+
 ## [0.1.0-dev.24] — 2026-12-30
 
 Internal development build for isolated tests. [Read the limitations](docs/release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet) before testing an import or team features.

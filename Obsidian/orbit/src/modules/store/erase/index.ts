@@ -196,7 +196,7 @@ export function createStoreErase(context: Context) {
     });
     const eraseTargets: EraseRecordTarget[] = items.map(item => ({ in: item.of, id: item.key }));
     const localCopies = await countLocalCopies(context, eraseTargets, context.signal);
-    const env = kernel.environment();
+    const env = await kernel.environment(scope);
     const limits = unreachableLimits({ ...env, scope });
     return {
       scope,

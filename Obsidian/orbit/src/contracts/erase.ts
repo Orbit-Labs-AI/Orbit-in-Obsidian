@@ -104,7 +104,7 @@ export type ReviewedTarget = Of<typeof reviewedTarget>;
 
 const wordsShape = shape({ en: text(600), zh: text(600) });
 
-export const unreachableKinds = ["obsidian-sync", "git-history", "other-devices", "backups"] as const;
+export const unreachableKinds = ["obsidian-sync", "git-history", "git-unknown", "other-devices", "backups"] as const;
 export type UnreachableKind = typeof unreachableKinds[number];
 
 export interface EraseEnvironment {
@@ -113,7 +113,7 @@ export interface EraseEnvironment {
   readonly carrier: "git" | "obsidian-sync" | "folder" | "none";
   readonly gitBackup: boolean;
   readonly privateInBackup: boolean;
-  readonly privateWasTracked: boolean;
+  readonly privateWasTracked: boolean | "unknown";
   readonly otherDevices: boolean;
   readonly localOnly: boolean;
 }
@@ -127,6 +127,10 @@ export const unreachableWordings: Readonly<Record<UnreachableKind, Name>> = {
     en: "Orbit cannot remove older copies already saved in Git history or on GitHub.",
     zh: "Orbit 无法清除已进入 Git 历史或 GitHub 中的旧副本。",
   },
+  "git-unknown": {
+    en: "Orbit could not check whether Git history or GitHub still holds older copies.",
+    zh: "Orbit 无法确认 Git 历史或 GitHub 中是否仍保留旧副本。",
+  },
   "other-devices": {
     en: "Other devices keep their own copies until they come back online and sync.",
     zh: "其他设备在重新联网同步之前仍会保留各自的副本。",
@@ -137,7 +141,6 @@ export const unreachableWordings: Readonly<Record<UnreachableKind, Name>> = {
   },
 };
 
-/** Returns only the unreachable-place notices that actually apply to this erase scope and workspace setup. */
 export function unreachableLimits(env: EraseEnvironment): readonly { readonly kind: UnreachableKind; readonly says: Name }[] {
   const out: { readonly kind: UnreachableKind; readonly says: Name }[] = [];
   const leavesDevice = !env.localOnly && (env.scope === "shared" || env.workspace === "solo");
@@ -146,9 +149,11 @@ export function unreachableLimits(env: EraseEnvironment): readonly { readonly ki
   }
   const reachesGit = env.scope === "shared"
     ? (env.carrier === "git" || env.gitBackup)
-    : (env.privateInBackup || env.privateWasTracked);
+    : (env.privateInBackup || env.privateWasTracked === true);
   if (reachesGit) {
     out.push({ kind: "git-history", says: unreachableWordings["git-history"] });
+  } else if (env.scope === "private" && env.privateWasTracked === "unknown") {
+    out.push({ kind: "git-unknown", says: unreachableWordings["git-unknown"] });
   }
   if (leavesDevice && env.otherDevices && env.carrier !== "none") {
     out.push({ kind: "other-devices", says: unreachableWordings["other-devices"] });
@@ -240,7 +245,7 @@ export const previewErase = operation({
     items: list(previewItem, eraseLimits.maxTargets),
     attachments: whole(0, 100_000),
     localCopies: whole(0, 100_000),
-    limits: list(unreachableLimit, unreachableKinds.length),
+    limits: list(unreachableLimit, 4),
   }),
   refuses: {
     empty: eraseRefusals.empty,

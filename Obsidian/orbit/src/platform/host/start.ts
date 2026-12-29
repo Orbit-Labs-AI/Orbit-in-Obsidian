@@ -2,7 +2,7 @@ import { legacyPrivateFolder, orbitFolder, privateFolder } from "../../shared/or
 import type { App, Events, FileSystemAdapter } from "obsidian";
 import type { HostDevice } from "../../contracts/platform.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
-import { gitDesk, receiptScope } from "../../contracts/git-backup.ts";
+import { gitDesk, receiptScope, type GitDesk } from "../../contracts/git-backup.ts";
 import { recordHealth } from "../../contracts/system.ts";
 import type { NoteVersionsController } from "../history/index.ts";
 import { deviceCare, sharedCare } from "../services/system-care.ts";
@@ -203,6 +203,33 @@ function memoryLocal(): Local {
   };
 }
 
+export function createHostPrivacy(options: {
+  readonly tell: Tell;
+  readonly method?: "git" | "obsidian-sync" | null | undefined;
+  readonly workspace: "solo" | "team";
+  readonly hasGitDir: () => Promise<boolean>;
+  readonly desk?: () => Pick<GitDesk, "status" | "latest"> | undefined;
+  readonly privateFolderProof?: (signal: AbortSignal) => Promise<"excluded" | "tracked" | "history" | "missing">;
+  readonly signal: AbortSignal;
+}): NonNullable<Host["privacy"]> {
+  const gitBackup = () => {
+    if (options.method === "git") return true;
+    const current = options.desk?.();
+    return current !== undefined && (current.status().cause !== "off" || current.latest() !== null);
+  };
+  const privateHistory = async (): Promise<"excluded" | "tracked" | "history" | "missing" | "none" | "unknown"> => {
+    try {
+      const hasGit = await options.hasGitDir();
+      if (!hasGit && !gitBackup() && options.workspace === "solo") return "none";
+      if (!options.privateFolderProof) return "unknown";
+      return await options.privateFolderProof(options.signal);
+    } catch {
+      return "unknown";
+    }
+  };
+  return { tell: options.tell, gitBackup, privateHistory };
+}
+
 export interface Running {
   readonly host: Host & { readonly person: { readonly id: string; readonly name: string } };
   readonly orbit: Orbit;
@@ -235,7 +262,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
 
   const lifetime = new AbortController();
   let orbit: Orbit | undefined, carrying: Promise<void> | undefined;
-  let desk: { close(): Promise<void> } | undefined;
+  let desk: (Pick<GitDesk, "status" | "latest"> & { close(): Promise<void> }) | undefined;
   const stopCarrying = async () => {
     lifetime.abort();
     const active = desk;
@@ -527,7 +554,15 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       disk, carrier: forRecords(git ?? carrier, space.kind === "solo" ? sync : undefined),
       ...(git && { leaving: (prepare, signal) => git.leaving(prepare, signal) }),
       local, device: guardedDevice, clock: time,
-      privacy: { tell },
+      privacy: createHostPrivacy({
+        tell,
+        method,
+        workspace: space.kind,
+        hasGitDir: async () => Boolean(await app.vault.adapter.stat(".git")),
+        desk: () => desk,
+        ...(git && { privateFolderProof: (checkSignal: AbortSignal) => git.privateFolderProof(checkSignal) }),
+        signal: lifetime.signal,
+      }),
       ...(memory.versions && { versions: account.prefix ? local : memory.versions }),
       lacks: null, form: formBase, hash, random,
     };
