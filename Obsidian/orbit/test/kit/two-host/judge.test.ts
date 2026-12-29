@@ -801,8 +801,21 @@ test("parseConflictPaneAuthor and parseCommentAuthorLabel read only visible labe
   assert.equal(parseCommentAuthorLabel("@maint", "bob"), "maint");
   assert.equal(parseCommentAuthorLabel("bob", "maint"), "bob");
   assert.equal(parseCommentAuthorLabel("你", "maint"), "maint");
+  assert.equal(parseCommentAuthorLabel("Me", "bob"), "bob");
+  assert.equal(parseCommentAuthorLabel("我", "bob"), "bob");
   assert.equal(parseCommentAuthorLabel("Somebody not known yet", "maint"), "Somebody not known yet");
   assert.equal(parseCommentAuthorLabel("", "maint"), "");
+});
+
+test("own label Me reads as the viewer, but Me over another person's words stays attributed to the viewer", () => {
+  const run = goodOfflineRun();
+  run.here.looks.after!.shownComments = [
+    { author: "maint", words: run.plan.words.here.comment! },
+    { author: parseCommentAuthorLabel("Me", "maint"), words: run.plan.words.mini.comment! },
+  ];
+  const verdict = judge(run.plan, [run.here, run.mini], run.pair);
+  assert.equal(verdict.word, "failed");
+  assert.match(verdict.reason, /visibly attributed to maint instead of bob in the comments pane/);
 });
 
 test("quality-44: stored author ids match the two real peer identities, while unknown ids stay explicit", () => {
