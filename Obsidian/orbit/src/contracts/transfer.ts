@@ -58,7 +58,7 @@ export const openTransfer = operation({
   does: "read",
   agent: "may",
   uses: [transferHost],
-  name: { zh: "打开旧版插件接管", en: "Open legacy plugin takeover" },
+  name: { zh: "查看旧版插件", en: "Review legacy plugins" },
   what: { zh: "打开旧版插件接管状态与预览窗口。", en: "Opens the legacy plugin takeover status and preview dialog." },
   input: shape({}),
   output: shape({ shown: flag() }),
