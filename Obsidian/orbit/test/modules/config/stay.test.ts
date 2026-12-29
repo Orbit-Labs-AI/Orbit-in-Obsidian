@@ -38,7 +38,7 @@ test("the settings stand on the real kernel as soon as it runs, and config.open 
   const { world, orbit, opened, pages, rows } = await open();
   const [first, ...shown] = pages();
   assert.equal(first, "orbit.find");
-  assert.deepEqual(shown, pageIds.filter(id => shown.includes(id)));
+  assert.deepEqual(shown, pageIds.filter(id => new Set(shown).has(id)));
   assert.ok(["general", "features", "sync"].every(id => shown.includes(id)) && !shown.includes("team"));
   assert.ok(rows("sync").includes("part:obsidian-sync.state"));
   await world.finish(orbit.me.call(orbit.named("config.open"), { page: "writing", setting: "card.fetch-online" }));
