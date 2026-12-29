@@ -1,5 +1,5 @@
 import { Refusal } from "../../kernel/index.ts";
-import type { LegacyEdition } from "../../contracts/transfer.ts";
+import { devicePlaces, type DeviceSummary, type LegacyEdition } from "../../contracts/transfer.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, counted, Disclosure, fill, h, openDialog, pair, PropertyList, sentence, state,
   type Fold, type Host, type Property, type Words,
@@ -38,13 +38,33 @@ const words = {
   details: ["切换说明", "About switching"], shortcuts: ["{count}需要重新设置", "{count} to set again"],
   switches: ["旧版插件可在 Obsidian 设置的“第三方插件”中启用或停用。", "The legacy plugins can be turned on and off under Community plugins in Obsidian's settings."],
   travels: ["其他设备会同时切换", "Other devices switch too"],
+  versions: ["{count}的版本和兼容性", "Versions and compatibility of {count}"], behind: ["{count}，{old} 台仍在使用旧版", "{count}, {old} still on the old version"],
+  unread: ["无法核对", "Could not verify"], unreadDevices: ["部分设备的记录无法读取", "Some device records cannot be read"],
+  first: ["无法核对，请先检查设备记录", "Check the device records first"], ready: ["可升级", "Ready"], waiting: ["等待更新：{who}", "Waiting for an update: {who}"],
+  store: ["存储格式", "Store format"], decision: ["决策格式 2", "Decision format 2"], current: ["当前决策格式", "Current decision format"],
+  tie: ["平票裁决人", "Tie-breaker"], maintainers: ["维护者", "Maintainers"], here: ["本机", "This device"], build: ["{build} · {is} · 决策格式 {format}", "{build} · {is} · Decision format {format}"],
   list: [
     "已启用插件的列表会通过 {ways} 同步到其他设备，其他设备也会随之切换。如果只切换此设备，请勿将插件列表提交到团队仓库，并在 Obsidian Sync 中关闭“已启用的社区插件列表”。",
     "The list of active plugins travels through {ways}, so your other devices switch too. To switch only this device, keep the list out of shared commits and turn off Active community plugin list in Obsidian Sync.",
   ],
 } as const satisfies Record<string, Words>;
 
-export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: () => Promise<void>, details: () => Promise<Channels>) {
+/** Which devices still run the old version, and what a change of the format waits for. */
+function devicesFold({ devices, problems, storeWaiting, team }: DeviceSummary): Fold {
+  const list = (who: readonly string[]): Words => [who.join("、"), who.join(", ")], count = counted(devices.length, "台设备", "device", "devices"), old = devices.filter(({ is }) => is === "old").length;
+  const rule = (id: string, name: Words, waiting: readonly string[]): Property => ({ id, name, draw: problems.length || !devices.length ? words.first : waiting.length ? fill(words.waiting, { who: list(waiting) }) : words.ready });
+  const rows: Property[] = [
+    ...devices.map((one, index) => ({ id: `device-${index}`, name: one.here ? words.here : asWritten(`${one.person} · ${one.device.slice(0, 8)}`), draw: fill(words.build, { build: one.build, is: devicePlaces[one.is], format: one.decisionFormat }) })),
+    rule("store", words.store, storeWaiting),
+    ...team ? [rule("decision", words.decision, team.decisionWaiting), { id: "current", name: words.current, draw: asWritten(String(team.decisionFormat)) }] : [],
+    ...team?.tieBreaker ? [{ id: "tie", name: words.tie, draw: asWritten(team.tieBreaker) }] : [],
+    ...team?.maintainers.length ? [{ id: "maintainers", name: words.maintainers, draw: list(team.maintainers) }] : [],
+    ...problems.map((problem, index) => ({ id: `unread-${index}`, name: words.unread, draw: asWritten(problem) })),
+  ];
+  return { id: "devices", says: problems.length ? words.unreadDevices : fill(old ? words.behind : words.versions, { count, old }), draw: () => h(PropertyList, { label: words.versions, properties: rows }) };
+}
+
+export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: () => Promise<void>, details: () => Promise<Channels>, versions: () => Promise<DeviceSummary | null>) {
   const { device } = gate, installed = gate.installed(), say = sleeping ? says.asleep : says.awake;
   const problem = state<Words | null>(null), checked = state(false), busy = state(false), unsynced = state(false), folds = state<readonly Fold[]>([]);
   const report = (error: unknown) => {
@@ -62,11 +82,12 @@ export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: ()
     problem.value = null;
     checked.value = false;
     try {
-      const channels = await details(), ways = [channels.policy && "Orbit Sync", channels.git && "Git", channels.sync && "Obsidian Sync"].filter(way => way !== false);
+      const channels = await details(), summary = sleeping ? null : await versions(), ways = [channels.policy && "Orbit Sync", channels.git && "Git", channels.sync && "Obsidian Sync"].filter(way => way !== false);
       unsynced.value = !sleeping && !channels.sync && !device.support.carrierRunning?.();
       folds.value = [
         await shortcuts(),
         { id: "plugins", says: fill(editions[edition(installed, channels.team)], { count: counted(installed.length, "个旧版插件", "legacy plugin", "legacy plugins") }), draw: () => [sentence(say.settings, {}, "side"), sentence(words.switches, {}, "side")] },
+        summary && devicesFold(summary),
         ways.length > 0 && { id: "list", says: words.travels, draw: () => sentence(words.list, { ways: [ways.join("、"), ways.join(" and ")] }, "side") },
       ].filter(fold => fold !== null && fold !== false);
       if (!sleeping) return;
