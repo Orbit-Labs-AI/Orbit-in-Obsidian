@@ -1,4 +1,4 @@
-import type { ExportNoteRef, Formula, PdfPrintOptions } from "../../platform/export-adapter.ts";
+import type { ExportNoteRef, Formula, PdfPrintOptions, PdfSettings } from "../../platform/export-adapter.ts";
 import type { StillTheme } from "../../shared/still-theme.ts";
 import { asWritten, counted, derived, fill, state, type Life, type Live, type State, type Words } from "../../ui/index.ts";
 import type { ExportModule } from "./module.ts";
@@ -157,12 +157,7 @@ export class ExportSession {
       if (this.#life.ended || !preview || kept?.key === key && this.#filled === preview) return;
       if (kept?.key === key) { if (await preview.show(kept.bytes)) this.#filled = preview; continue; }
       try {
-        if (this.#job?.theme !== now.theme || !this.#job.print.ready) {
-          this.#drop();
-          this.#job = { theme: now.theme, print: this.#module.pdf.createDocument(this.files, this.title) };
-          await this.#job.print.build(now);
-        }
-        const { print } = this.#job;
+        const print = await this.#ensureJob(now);
         await print.apply(now);
         const bytes = await print.printToBytes(now), info = await preview.show(bytes);
         if (this.#life.ended) return;
@@ -173,6 +168,15 @@ export class ExportSession {
         if (this.#life.ended || isCurrent()) throw error;
       }
     }
+  }
+
+  async #ensureJob(now: PdfSettings): Promise<PrintDocument> {
+    if (this.#job?.theme !== now.theme || !this.#job.print.ready) {
+      this.#drop();
+      this.#job = { theme: now.theme, print: this.#module.pdf.createDocument(this.files, this.title) };
+      await this.#job.print.build(now);
+    }
+    return this.#job.print;
   }
 
   #drop() { this.#job?.print.destroy(); this.#job = null; }
@@ -217,12 +221,32 @@ export class ExportSession {
     if (!path) return false;
     await pdf.rememberSettings(now, desktop.dirnamePath(path));
     await this.#settle();
-    const printed = this.printed.peek(), print = this.#job?.print;
+    const printed = this.printed.peek();
     if (this.#life.ended) return true;
-    if (printed?.key !== settingsKey(now) || !print) throw new Error("The print window could not be opened.");
-    const some: PdfPrintOptions = { ...now, pageRange: range.text, pageCount: printed.info.pages };
-    let { bytes } = printed;
-    if (range.text) await (this.#work = this.#alone(async () => { bytes = await print.printToBytes(some); }));
+    let bytes: Uint8Array;
+    if (printed?.key === settingsKey(now) && this.#job?.print) {
+      bytes = printed.bytes;
+      if (range.text) {
+        const print = this.#job.print;
+        const some: PdfPrintOptions = { ...now, pageRange: range.text, pageCount: printed.info.pages };
+        await (this.#work = this.#alone(async () => { bytes = await print.printToBytes(some); }));
+      }
+    } else {
+      let out: Uint8Array | null = null;
+      try {
+        await (this.#work = this.#alone(async () => {
+          const print = await this.#ensureJob(now);
+          await print.apply(now);
+          const some: PdfPrintOptions = range.text && printed ? { ...now, pageRange: range.text, pageCount: printed.info.pages } : now;
+          out = await print.printToBytes(some);
+        }));
+      } catch (error) {
+        this.#drop();
+        throw error;
+      }
+      if (this.#life.ended || !out) return true;
+      bytes = out;
+    }
     if (this.#life.ended) return true;
     await desktop.writeFile(path, bytes);
     this.#told(1, path);

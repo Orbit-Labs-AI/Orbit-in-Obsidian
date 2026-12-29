@@ -274,10 +274,12 @@ test("settingsStay forwards lock and unlock for maintainers and enforces Setting
     settings: [anyFlag, offOnly, neverLock, deviceOnly],
   });
   const probeMod: Module = { of: probeContract, load: async () => ({ default: implement(probeContract, () => ({})) }) };
+  const accessMod = own.find(({ of }) => of.id === "access")!;
+  const installed: readonly Module[] = [accessMod, probeMod];
   const world = new World(9);
   const openRole = async (person: string, role: "maintainer" | "member") => {
-    const dev = new Device(world, [probeMod], person);
-    const orbit = await world.finish(Orbit.open(dev.host(), [probeMod], { ...dev.setup(), workspace: { kind: "team", name: "Team" }, environment: { role } }));
+    const dev = new Device(world, installed, person);
+    const orbit = await world.finish(Orbit.open(dev.host(), installed, { ...dev.setup(), workspace: { kind: "team", name: "Team" }, ...(role === "maintainer" ? { environment: { role } } : {}) }));
     const stay = settingsStay(orbit.me, { device: { form: "computer", carrier: null }, pressed: () => undefined, open: async () => {}, note: () => null });
     return { orbit, stay };
   };

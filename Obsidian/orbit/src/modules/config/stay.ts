@@ -95,7 +95,7 @@ export function settingsStay(stay: Stay, { device, pressed, open, note }: Ways):
     me: stay.me, signal: stay.signal, form: device.form,
     get carrier() { return carrier.value; },
     get workspace() {
-      return team ? { kind: "team" as const, name: workspace.name, role: stay.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
+      return team ? { kind: "team" as const, name: workspace.name, role: stay.role() === "maintainer" ? "maintainer" as const : "member" as const } : { kind: "solo" as const };
     },
     setting: of => stay.setting(of as never),
     explain: of => { void identityTick.value; return explained(stay, of, identity.value); },

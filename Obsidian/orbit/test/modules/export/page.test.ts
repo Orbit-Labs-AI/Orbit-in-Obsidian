@@ -204,8 +204,14 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     await until(() => document.querySelector(".orbit-setting-section") !== null && document.querySelector(".orbit-export-look") === null);
     await press("Normal");
     await press("Wide");
-    await until(() => bench.printed.at(-1)?.margin === "wide");
     await press("Preview");
-    await until(() => document.querySelector(".orbit-export-page canvas") !== null);
+    await until(() => bench.printed.at(-1)?.margin === "wide" && document.querySelector(".orbit-export-page canvas") !== null);
+    await press("Options");
+    await until(() => document.querySelector(".orbit-setting-section") !== null && document.querySelector(".orbit-export-look") === null);
+    await press("Wide");
+    await press("Narrow");
+    await press("Export");
+    await until(() => !document.querySelector(".orbit-dialog"));
+    deepStrictEqual(await screen.run(() => [bench.written, bench.printed.at(-1)?.margin]), [["/Users/lin/Documents/Harbour.pdf"], "narrow"]);
   }, [390, 844, true]));
 });

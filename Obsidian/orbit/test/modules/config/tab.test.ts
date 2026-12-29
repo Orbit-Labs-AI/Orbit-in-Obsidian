@@ -485,8 +485,10 @@ test("connectSettingsTab refreshes the open list of pages when a setting that a 
 });
 
 test("canLockValue and lockWords respect Setting.locks, device scope, and maintainer role", { tags: ["config.team-policy"] }, () => {
-  const [mentions, banners] = loadRegisterSettings(["notify.mentions", "notify.system-banners"]);
-  const anyLock = { ...mentions!, locks: undefined };
+  const loaded = loadRegisterSettings(["notify.mentions", "notify.system-banners"]);
+  const mentions = loaded.find(s => s.id === "notify.mentions")!;
+  const banners = loaded.find(s => s.id === "notify.system-banners")!;
+  const anyLock = { ...mentions, locks: undefined };
   const noLock = { ...mentions!, locks: [] as readonly boolean[] };
   const offOnly = { ...mentions!, locks: [false] as readonly boolean[] };
   const bothLock = { ...mentions!, locks: [true, false] as readonly boolean[] };
