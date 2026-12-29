@@ -166,7 +166,7 @@ export function createPassages(
           };
         }),
         composer: {
-          key: `${selection} ${host.language.value}`,
+          key: selection,
           mount: env.writer(asks => startOnPassages(stay, around.picks, selection, onStarted, asks), words.placeholder, words.send, 0),
         },
       }),

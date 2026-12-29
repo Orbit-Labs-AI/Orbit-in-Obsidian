@@ -141,7 +141,7 @@ export function createNoteDrawer(options: NoteViewOptions): NoteDrawer {
                 exits: [{ label: words.whole, onPress: () => { selected.value = false; } }],
               })
             : h(Native, {
-                key: `${aboutKey} ${host.language.value}`,
+                key: aboutKey,
                 mount: (element, own) =>
                   env.writer(
                     asks => startOn(stay, draftedOn(stay, aboutKey, (one, other) => same(one, other) && privacy(one) === scope), onOpenThread, asks),
