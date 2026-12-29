@@ -64,7 +64,13 @@ if (scenario === "team") {
     await hand.picture("rest");
     assert.deepEqual(await hand.run(() => ["added", "author", "owner", "reviewer", "agent", "types"].map(name => (window as any).app.metadataTypeManager.getAssignedWidget(name))), ["date", "multitext", "text", "multitext", "multitext", "multitext"]);
     assert.equal(existsSync(join(session.vault, ".obsidian/types.json")), false);
-    assert.ok(await hand.run(selector => { const own = document.querySelector<HTMLElement>(`${selector} .metadata-property-value > :not(.orbit-property-place)`)!, height = (name: string) => Math.round(document.querySelector(`.workspace-leaf.mod-active .metadata-property[data-property-key="${name}"]`)!.getBoundingClientRect().height); return own.offsetParent === null && height("author") === height("project"); }, row("Author")), "our rows are as high as Obsidian's");
+    const sizes = await hand.run(selector => {
+      const own = document.querySelector<HTMLElement>(`${selector} .metadata-property-value > :not(.orbit-property-place)`)!;
+      const height = (name: string) => Math.round(document.querySelector(`.workspace-leaf.mod-active .metadata-property[data-property-key="${name}"]`)!.getBoundingClientRect().height);
+      return { nativeHidden: own.offsetParent === null, author: height("author"), project: height("project") };
+    }, row("Author"));
+    assert.ok(sizes.nativeHidden, "the native field is hidden");
+    assert.equal(sizes.author, sizes.project, `author row ${sizes.author}px, native row ${sizes.project}px`);
   });
   step("a press opens the list where one pressed; it is written once, when the list closes, and the keyboard is back at the value", async () => {
     await press("Author");

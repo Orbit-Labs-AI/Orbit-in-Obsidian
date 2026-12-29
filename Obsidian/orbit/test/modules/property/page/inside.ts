@@ -20,6 +20,6 @@ export const modules: readonly Module[] = [{ of: propertyModule, load: async () 
       ...Object.fromEntries(Object.entries(propertyModule.operations).map(([name, { id }]) => [name, { run() { throw new Error(`${id} is not built yet`); } }])),
       ...operations,
     },
-    gives: { "property.notes": (notes: ManagedNotes) => door.resolve(notes), "property.owner": ownerRegions, "property.reads": reads, "property.tidy-window": () => {} },
+    gives: { "property.notes": (notes: ManagedNotes) => door.resolve(notes), "property.owner": ownerRegions, "property.reads": reads, "property.maintenance": () => {}, "property.tidy-window": () => {} },
   } as never;
 }) }) }];
