@@ -11,16 +11,38 @@ function exact(value: unknown, keys: readonly string[]): asserts value is Record
   check(value && typeof value === "object" && !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key)));
 }
 
-export async function official(net: Pick<Net, "fetch" | "online">, version: string | undefined, signal: AbortSignal, hash: BuildHost["hash"]): Promise<Release> {
+type Source = Pick<Net, "fetch" | "online">;
+function allowed(url: URL) {
+  return url.protocol === "https:" && !url.username && !url.password && !url.port && (
+    url.href.startsWith(releaseRoot + "/") ||
+    url.hostname === "objects.githubusercontent.com" || url.hostname === "release-assets.githubusercontent.com"
+  );
+}
+
+export function official(net: Source, version: string, signal: AbortSignal, hash: BuildHost["hash"]): Promise<Release>;
+export function official(net: Source, version: undefined, signal: AbortSignal, hash: BuildHost["hash"]): Promise<Release | undefined>;
+export async function official(net: Source, version: string | undefined, signal: AbortSignal, hash: BuildHost["hash"]): Promise<Release | undefined> {
   check(net.online && (version === undefined || versionPattern.test(version)));
   async function get(path: string) {
-    signal.throwIfAborted();
-    const response = await net.fetch({ url: releaseRoot + "/" + path, most: 32_768, why: "system.check-build" }, signal);
-    signal.throwIfAborted();
-    check(response.status === 200 && response.body.byteLength <= 32_768);
-    return decoder.decode(response.body);
+    let url = new URL(releaseRoot + "/" + path);
+    for (let hops = 0; ; hops++) {
+      signal.throwIfAborted();
+      check(hops <= 5 && allowed(url));
+      const response = await net.fetch({ url: url.href, redirect: "manual", most: 32_768, why: "system.check-build" }, signal);
+      signal.throwIfAborted();
+      if (response.status === 404 && path === "latest/download/release.json") return;
+      if ([301, 302, 303, 307, 308].includes(response.status)) {
+        const location = response.headers.location;
+        check(location && URL.canParse(location, url));
+        url = new URL(location, url);
+        continue;
+      }
+      check(response.status === 200 && response.body.byteLength <= 32_768);
+      return decoder.decode(response.body);
+    }
   }
   const raw = await get(version ? "download/orbit-v" + version + "/release.json" : "latest/download/release.json");
+  if (raw === undefined) return;
   const d: unknown = JSON.parse(raw);
   exact(d, ["schema", "id", "name", "version", "tag", "minAppVersion", "prerelease", "archive", "pluginFiles", "assets"]);
   check(d.schema === 1 && d.id === "orbit" && d.name === "Orbit in Obsidian");
@@ -33,7 +55,9 @@ export async function official(net: Pick<Net, "fetch" | "online">, version: stri
   exact(d.assets, names);
   exact(d.pluginFiles, buildFiles);
   const sums = new Map<string, string>();
-  for (const line of (await get("download/" + d.tag + "/SHA256SUMS")).replace(/\r?\n$/, "").split(/\r?\n/)) {
+  const checksum = await get("download/" + d.tag + "/SHA256SUMS");
+  check(checksum);
+  for (const line of checksum.replace(/\r?\n$/, "").split(/\r?\n/)) {
     const match = /^([a-f0-9]{64})  ([^\s/]+)$/.exec(line);
     check(match && !sums.has(match[2]!));
     sums.set(match[2]!, match[1]!);

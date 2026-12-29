@@ -139,6 +139,10 @@ for (const desktop of [true, false]) {
     const { signal } = new AbortController();
     const net = await createObsidianNet({ desktop, isOnline: () => true, signal });
     const open = { Accept: "application/json", "Accept-Language": "zh", "Content-Type": "application/json" };
+    const hop = await net.service.fetch({ url: named, redirect: "manual", most: 1024, why: "system.check-build" }, signal);
+    assert.equal(hop.status, 307);
+    assert.equal(hop.headers.location, other);
+    assert.equal(seen.length, 0);
     const ask = (headers: Record<string, string>) => net.service.fetch({ url: named, method: "POST", body: "{}", headers, most: 1024, why: "model" }, signal);
     const arrived = () => seen.map(headers => [headers.accept, headers["accept-language"], headers["content-type"]]);
 

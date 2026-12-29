@@ -71,7 +71,7 @@ export function buildHandlers(context: Context, caller: Speaker): Implementation
             }
             const latest = await official(source, undefined, signal, host.hash);
             signal.throwIfAborted();
-            if (!newer(latest.version, running)) return show({ phase: "current" });
+            if (!latest || !newer(latest.version, running)) return show({ phase: "current" });
             if (!host.accepts(latest.minAppVersion)) return show({ phase: "incompatible" });
             release = latest;
             return show({ phase: "available", version: latest.version });
@@ -81,7 +81,7 @@ export function buildHandlers(context: Context, caller: Speaker): Implementation
               throw new Refusal("cancelled", buildStatus.fields.phase.options.unchecked);
             }
             context.emit(diagnostic, { step: "system.update", level: "refused" }, turn);
-            return show({ phase: error instanceof Refusal && error.code === "failed" ? "offline" : "failed" });
+            return show({ phase: error instanceof Refusal && (error.code === "off" || error.code === "failed") ? "offline" : "failed" });
           }
         },
       },

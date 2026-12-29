@@ -57,7 +57,7 @@ export const desktopNetTransport: NetTransport = async (request, signal, follow)
     const response = await ask(url, method, headers, body, signal, redirects > 0);
     const status = response.statusCode ?? 0;
     const location = response.headers.location;
-    if (!REDIRECT_CODES.has(status) || !location) return { status, headers: normalizeHeaders(response.headers), out: response };
+    if (request.redirect === "manual" || !REDIRECT_CODES.has(status) || !location) return { status, headers: normalizeHeaders(response.headers), out: response };
     await close(response);
     if (!follow) throw elsewhereRefusal();
     if (redirects === MAX_REDIRECTS) {

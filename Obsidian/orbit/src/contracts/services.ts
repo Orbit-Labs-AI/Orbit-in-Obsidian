@@ -2,6 +2,7 @@ import { service, signal, type Gesture, type Json, type Language, type Moment, t
 
 export interface NetRequest {
   readonly url: string;
+  readonly redirect?: "manual";
   readonly method?: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: string | Uint8Array;
@@ -10,7 +11,7 @@ export interface NetRequest {
 }
 
 /** `body` may be a function: it is asked once a place is free, and nothing is awaited between its answer and the request. If it throws, nothing was sent. */
-export interface NetOpening extends Omit<NetRequest, "body"> {
+export interface NetOpening extends Omit<NetRequest, "body" | "redirect"> {
   readonly body?: string | Uint8Array | (() => string);
 }
 

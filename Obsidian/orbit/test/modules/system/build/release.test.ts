@@ -51,6 +51,20 @@ test("official metadata is bound to the exact tag and is never fetched from a su
   equal(newer("0.1.0", "0.1.1-dev.1"), false);
 });
 
+test("only visible HTTPS hops to release assets are followed and each request stays manual", { tags: ["system.verified-build-delivery"] }, async () => {
+  const f = fixture(), seen: string[] = [];
+  const assets = "https://release-assets.githubusercontent.com/release/";
+  const redirect: Pick<Net, "fetch" | "online"> = { online: true, async fetch(request, signal) {
+    equal(request.redirect, "manual");
+    seen.push(request.url);
+    if (request.url.startsWith(root)) return { status: 302, headers: { location: assets + request.url.slice(root.length) }, body: new Uint8Array() };
+    return f.network.fetch(request, signal);
+  } };
+  const result = await official(redirect, version, new AbortController().signal, hash);
+  deepStrictEqual(result.files, f.descriptor.pluginFiles);
+  deepStrictEqual(seen, [root + "release.json", assets + "release.json", root + "SHA256SUMS", assets + "SHA256SUMS"]);
+});
+
 test("release metadata never follows an unchecked redirect to another origin or clear text", { tags: ["system.verified-build-delivery"] }, async () => {
   for (const location of ["http://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases/latest", "https://not-official.invalid/asset", "https://github.com/elsewhere/release.json"]) {
     const f = fixture(), seen: string[] = [];
