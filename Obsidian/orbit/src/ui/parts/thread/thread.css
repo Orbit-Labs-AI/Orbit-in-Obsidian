@@ -94,6 +94,11 @@
     overflow: visible;
   }
 
+  .orbit-thread-passage-says {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
   .orbit-thread-who-btn {
     min-block-size: var(--orbit-target);
     margin-block: calc((1.6em - var(--orbit-target)) / 2);

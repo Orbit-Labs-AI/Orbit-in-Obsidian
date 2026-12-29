@@ -134,6 +134,7 @@ export const stays = [
   { kind: "operation", id: "forge.change-account", gate: "never", zone: "work", rule: "only-person-knows", why: "The person chooses the device account and replaces or removes its private access token." },
   { kind: "operation", id: "forge.create-comment", gate: "never", zone: "work", rule: "irreversible", why: "Posts a comment outside the vault in the person’s name." },
   { kind: "operation", id: "forge.create-issue", gate: "never", zone: "work", rule: "irreversible", why: "Publishes a new issue to GitHub in the person’s name." },
+  { kind: "operation", id: "forge.disconnect", gate: "never", zone: "work", rule: "only-person-knows", why: "Only the person may disconnect their GitHub account and clear its access token." },
   { kind: "operation", id: "forge.merge-pull", gate: "never", zone: "work", rule: "irreversible", why: "Merges outside the vault into a shared GitHub branch." },
   { kind: "operation", id: "forge.publish-note", gate: "never", zone: "work", rule: "irreversible", why: "Sends a reviewed note and files to a GitHub repository." },
   { kind: "operation", id: "forge.react", gate: "never", zone: "work", rule: "irreversible", why: "Sends a public reaction and may notify people outside the team." },
@@ -265,6 +266,9 @@ export const stays = [
   { kind: "confirm", id: "src/modules/guard/team-ui.ts#signers.action", zone: "core", rule: "rights", why: "Changes which maintainer signatures this device trusts by accepting a commit, pinning a key or clearing the pin." },
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.removing", zone: "talk", rule: "irreversible", why: "Confirms once before permanently revoking a device signing key." },
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.startingAnew", zone: "talk", rule: "irreversible", why: "Confirms once before replacing this device signing key and resetting trust." },
+  { kind: "confirm", id: "src/modules/memory/page/actions.ts#memoryActions.forget", zone: "agent", rule: "irreversible", why: "The person reviews which memories, dependent summaries and hidden details will be removed before confirming." },
+  { kind: "confirm", id: "src/modules/memory/page/actions.ts#memoryActions.move", zone: "agent", rule: "private-to-shared", why: "The author reviews the text and sources the team will see before sharing, or confirms taking the shared entry back." },
+  { kind: "confirm", id: "src/modules/memory/page/actions.ts#memoryActions.tools", zone: "agent", rule: "private-to-shared", why: "The owner reviews the private sentence before allowing the agent to use it in answers others can read." },
   { kind: "confirm", id: "src/modules/mention/question.ts#askPerson.layer", zone: "talk", rule: "rights", why: "Asks once before waking somebody else's agent for the first time, then remembers." },
   { kind: "confirm", id: "src/modules/store/erase/dialog.ts#openEraseConfirm", zone: "core", rule: "irreversible", why: "The person confirms which records and copies will be erased without undo." },
 ] as const satisfies readonly StaysAsk[];

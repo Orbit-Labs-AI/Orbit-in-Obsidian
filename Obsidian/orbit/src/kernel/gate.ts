@@ -1140,7 +1140,7 @@ export class Gate {
         return this.look(by, call.signal, observe, of => owner.owns(of));
       }, this.look(by, call.signal, observe, () => true, "internal"), shared, saved,
       () => outer.shown ? Object.freeze({ id: salt, preview: options.plan === undefined }) : undefined, via);
-    const hasSeen = this.#expect(options.expect, tx, by);
+    const { hasSeen, revisions } = this.#expect(options.expect, tx, by);
     if (resolving || operation === stopWaiting) {
       const { of, key } = input as { of: string; key: string };
       const collection = this.#find(of);
@@ -1260,6 +1260,11 @@ export class Gate {
         this.#protect(caller, operation, changes, key);
         if (turn.aborted) throw new Refusal("over", { en: "This operation ended.", zh: "本次操作已结束。" });
         if (living.signal.aborted) throw new Refusal("off", "the module was switched off");
+        for (const { of, id, revision } of revisions) {
+          const collection = this.#find(of);
+          if (!collection || !this.sees(by, collection, id) || observe(of, id) === false) throw privateRead();
+          if (this.#store.table(collection).revision(id) !== revision) throw new Refusal("changed", "the record changed since it was shown", { in: of, id });
+        }
         const note = allow(this.may(caller, operation, input, changes, undefined, visible));
         if (note) takeNotice(note);
       };
@@ -1379,8 +1384,12 @@ export class Gate {
     }
   }
 
-  #expect(expect: Options["expect"], tx: Tx, by: By): (name: string, key?: string) => boolean {
-    const revisions = typeof expect === "string" ? [tx.expect(expect)] : Array.isArray(expect) ? expect.map(rev => tx.expect(rev)) : [];
+  #expect(expect: Options["expect"], tx: Tx, by: By) {
+    const supplied: readonly Revision[] = typeof expect === "string" ? [expect] : Array.isArray(expect) ? expect : [];
+    const revisions = supplied.map(revision => {
+      const [of, id] = tx.expect(revision);
+      return { of, id, revision };
+    });
     if (expect && typeof expect === "object" && !Array.isArray(expect)) for (const [ref, saw] of Object.entries(expect)) {
       const cut = ref.indexOf("/"), table = this.#store.table({ id: ref.slice(0, cut) } as Collection), id = ref.slice(cut + 1);
       if (!this.sees(by, table.of, id)) throw privateRead();
@@ -1389,6 +1398,7 @@ export class Gate {
         .map(field => ({ field, saw: saw[field], now: now[field], by: table.heads(id, field)[0]?.stamp.by, at: table.heads(id, field)[0]?.stamp.at }));
       if (changed.length) throw new Refusal("stale", `${changed.map(one => one.field).join(", ")} of ${ref} changed meanwhile`, changed);
     }
-    return (name, key) => revisions.some(([of, id]) => of === name && (key === undefined || key === id));
+    const hasSeen = (name: string, key?: string) => revisions.some(({ of, id }) => of === name && (key === undefined || key === id));
+    return { hasSeen, revisions };
   }
 }

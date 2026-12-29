@@ -51,6 +51,7 @@ const names: Readonly<Record<string, string>> = {
   Word: "Microsoft Word documents",
   PDF: "The portable document format",
   CSS: "The style sheet language",
+  "```orbit": "The opening fence of a live block",
   API: "The interface used by model providers",
   Markdown: "Obsidian's note format",
   Mermaid: "The diagram notation",

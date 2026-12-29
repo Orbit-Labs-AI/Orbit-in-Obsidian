@@ -65,7 +65,7 @@ const waitingOf = (seat: Seat, signal: AbortSignal) => new Promise<WaitingSource
   });
 });
 
-test("waiting devices appear in Inbox with one-press It’s mine / Not mine instead of duplicating into status bar or Settings", { tags: ["identity.devices", "identity.trust", "identity.status"] }, async t => {
+test("waiting devices appear in Inbox with one-press It’s mine / Not mine instead of duplicating into status bar or Settings", { tags: ["identity.devices", "identity.trust", "identity.status", "identity.me"] }, async t => {
   const mac = await Seat.at("Mac", { language: "en" });
   const pad = await Seat.at("iPad", { form: "tablet", language: "en" });
   const phone = await Seat.at("iPhone", { form: "phone", language: "en" });
@@ -115,6 +115,7 @@ test("waiting devices appear in Inbox with one-press It’s mine / Not mine inst
   const phoneEntry = listed.find(one => one.item === `device:${phone.host.key}`)!;
   assert.equal(padEntry.title, "Is iPad yours?");
   assert.equal(padEntry.private, true);
+  assert.equal(padEntry.from, null);
 
   const padSteps = inbox.steps!({ ...padEntry, source: "identity.waiting", read: false, until: null }, stay);
   assert.deepEqual(padSteps.map(s => s.name.en), ["It’s mine", "Not mine"]);

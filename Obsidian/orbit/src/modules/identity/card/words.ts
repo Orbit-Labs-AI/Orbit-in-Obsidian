@@ -31,4 +31,6 @@ export const W = {
   disputed: ["这台设备自称是“{who}”，但你确认过的是他的另一台设备。", "This device says that it is “{who}”, but the one you confirmed is another."],
   listed: ["“{who}”在成员名单里，本人还没有加入。", "“{who}” is in the list of members and hasn’t joined yet."],
   inNote: ["“{who}”来自写有名单的笔记，本人还没有加入。", "“{who}” comes from the note with the names and hasn’t joined yet."],
+  administrator: ["超级管理员", "Super administrator"],
+  maintainer: ["维护者", "Maintainer"],
 } as const satisfies Record<string, Words>;

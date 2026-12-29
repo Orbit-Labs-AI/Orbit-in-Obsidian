@@ -282,4 +282,16 @@ test("nameAuthor and authorLabel name agents safely, forbid raw IDs and 智能�
     assert.deepEqual(authorLabel({ ...humanIdMatchesCalled, name: [text, text] }), [text, text]);
   }
   assert.deepEqual(authorLabel({ ...humanIdMatchesCalled, name: ["Alicea", "Alicea"] }), ["Alice的 Alicea", "Alice’s Alicea"]);
+
+  const soloProgram = nameAuthor(
+    { by: { person: HEX_A, agent: { id: "alphaino", program: "Claude Code", model: "Opus" } }, device: "dev-a" },
+    { me: HEX_A, workspace: "solo", device: "dev-a" },
+  );
+  assert.deepEqual(soloProgram, { kind: "agent", name: ["AlphainO", "AlphainO"], program: "Claude Code", model: "Opus", you: false, otherDevice: false });
+
+  const badProgram = nameAuthor(
+    { person: HEX_A, agent: "alphaino", program: "bad@name", model: "ok\u0007bad" },
+    { me: HEX_A, workspace: "solo", device: "dev-a" },
+  );
+  assert.deepEqual(badProgram, { kind: "agent", name: ["AlphainO", "AlphainO"], you: false, otherDevice: false });
 });

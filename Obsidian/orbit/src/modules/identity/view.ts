@@ -15,7 +15,7 @@ import {
   update,
   updateAgent,
 } from "../../contracts/identity.ts";
-import type { DeviceRow, Here, Place, Source } from "../../contracts/identity.ts";
+import type { DeviceRow, Here, Member, Place, Source } from "../../contracts/identity.ts";
 import type { Gesture, Screen, Stay } from "../../kernel/index.ts";
 import {
   ActionRow,
@@ -36,8 +36,8 @@ import {
   PlainField,
   popover,
   s,
-  SettingGroup,
   Segmented,
+  SettingGroup,
   SettingIntro,
   SettingItemRow,
   state,
@@ -97,7 +97,7 @@ interface ViewDeps {
   readonly surface: Surface<Screen, Stay>;
   readonly claimPerson: (key: string) => string | null;
   readonly oldAnswer: (source: string) => string | null;
-  readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean; readonly folders: () => Waiting | null } | undefined;
+  readonly team?: { readonly members: Directory; readonly suggestion: string | null; readonly maintains: () => boolean; readonly role: (member: Member) => "administrator" | "maintainer" | null; readonly folders: () => Waiting | null } | undefined;
 }
 interface Pressed { readonly press: Gesture | undefined }
 
@@ -127,7 +127,7 @@ const IdentityPage = component(
     const comparing = team && comparison(surface, team.members, back);
     const myself = () => team?.members.list().find(member => member.me);
     const listing = team && memberPage(surface, team.members, {
-      back, maintains: team.maintains, invite: () => myself() ? comparing!.copy() : null,
+      back, maintains: team.maintains, role: team.role, invite: () => myself() ? comparing!.copy() : undefined,
       renameMe: me => { naming!.begin(me); mode.value = "join"; }, groups: () => { mode.value = "groups"; },
     });
     const grouping = team && groupPage(surface, team.members, () => { mode.value = "members"; });
@@ -445,6 +445,7 @@ const IdentityPage = component(
             { key: `silent:${row.source}`, icon: deviceIcon(row.form), name: deviceLabel(row.name), beside: W.silentDays },
             h(Button, { label: W.remove, onPress: removing(row) }),
           )),
+          h(SettingItemRow, { key: "diagnostics", icon: "info", name: W.diagnosticsName, beside: page.diagnostics }),
           info.key !== null && h(
             SettingItemRow,
             { icon: "rotate-ccw", name: W.renewName, beside: W.renewNote },

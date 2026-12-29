@@ -2,8 +2,8 @@ import type { Host } from "../../ui/host.ts";
 import { devices, identityChanged, known } from "../../contracts/identity.ts";
 import type { Card, Here, IdentityReads } from "../../contracts/identity.ts";
 import type { Stay } from "../../kernel/index.ts";
-import { fill, type Words } from "../../ui/index.ts";
-import { deviceLabel, W } from "./words.ts";
+import type { Words } from "../../ui/index.ts";
+import { W } from "./words.ts";
 
 export type Unanswered = () => readonly Pick<Card, "name" | "person">[];
 
