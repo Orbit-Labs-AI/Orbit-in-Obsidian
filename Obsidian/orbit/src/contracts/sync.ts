@@ -125,7 +125,7 @@ export const syncNow = operation({
 
 export const syncStatus = operation({
   id: "sync.status", feature: "sync.delivery-status", does: "read", agent: "may", uses: [surroundings],
-  name: { zh: "查看同步状态", en: "See what is in step" },
+  name: { zh: "了解同步进度", en: "See what is in step" },
   what: { zh: "说明这台设备用什么同步、修改是否已发出、为什么停下、有几项等人决定；也可以只问一个文件到了哪里。", en: "Says what keeps this device in step, whether its changes are out, why it stopped and how many things wait for a person; or where one file has arrived." },
   input: shape({ file: maybe(path) }),
   output: shape({
@@ -183,6 +183,9 @@ export const syncModule = contract({
   what: { zh: "让同一仓库的多台设备保持一致，并如实说明每个文件到了哪里。", en: "Keeps the devices of one vault in step and says truthfully where each file has arrived." },
   settings: [gitCarries],
   signals: [syncChanged],
-  operations: { openSync, syncChoose, syncHeld, syncNow, syncStatus },
-  gives: [syncPage, syncItem, command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] })],
+  operations: { syncChoose, syncHeld, syncNow, openSync, syncStatus },
+  gives: [
+    command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage,
+    command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }), syncItem,
+  ],
 });
