@@ -86,7 +86,9 @@ Get-FileHash .\orbit-<version>-b845c33c1.zip -Algorithm SHA256
 
 目前尚未在真实的 iPhone 或 iPad 上完整走查。请只使用可丢弃的测试仓库，不要使用个人真实仓库。
 
-### 路径 A：通过 Obsidian Sync（推荐）
+### 路径 A：通过 Obsidian Sync（个人仓库推荐）
+
+Obsidian Sync 仅适用于个人仓库（团队空间要求在桌面端使用 Git）。
 
 1. 先按上文 macOS 或 Windows 步骤在可丢弃的 `Orbit Test` 仓库完成安装，确认能正常启动。
 2. 将桌面端 `Orbit Test` 连接到一个独立的、可丢弃的 Obsidian Sync 远程仓库。
@@ -105,7 +107,7 @@ Get-FileHash .\orbit-<version>-b845c33c1.zip -Algorithm SHA256
 
 ## Android
 
-Android 版 Orbit 尚未在真机上测试。目前只在 Android 15 模拟器（官方 Obsidian `1.16.2` APK）上做过检查。已知待修复的移动端问题包括：系统状态栏和 Obsidian 悬浮栏遮挡弹窗、任务弹窗被右侧边栏挡住、窄屏底部按钮被悬浮导航栏遮挡，以及清除 WebView 存储会导致重新生成设备编号。在真机验证完成前，请勿将 Android 作为正式使用环境。
+Android 开发与测试当前暂缓，且 Android 版 Orbit 尚未在真机上测试。目前只在 Android 15 模拟器（官方 Obsidian `1.16.2` APK）上做过检查。已知待修复的移动端问题包括：系统状态栏和 Obsidian 悬浮栏遮挡弹窗、任务弹窗被右侧边栏挡住、窄屏底部按钮被悬浮导航栏遮挡，以及清除 WebView 存储会导致重新生成设备编号。在真机验证完成前，请勿将 Android 作为正式使用环境。
 
 ## 确认安装成功
 

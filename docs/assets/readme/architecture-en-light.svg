@@ -69,7 +69,7 @@
 
     <path d="M340 276 L340 307" fill="none" stroke="#846233" stroke-width="1.4" stroke-dasharray="3 3"/>
     <path d="M328 307 L352 307" fill="none" stroke="#846233" stroke-width="2"/>
-    <text x="358" y="301" font-size="12" fill="#5a3f1a">stops in team Sync</text>
+    <text x="358" y="301" font-size="12" fill="#5a3f1a">not in team Git</text>
 
     <path d="M560 276 L560 310" fill="none" stroke="#4f5b5f" stroke-width="1.4" marker-end="url(#arr)"/>
     <text x="552" y="301" text-anchor="end" font-size="12" fill="#485156">after consent</text>
@@ -77,7 +77,7 @@
     <!-- Row 4: Sync & External Edges (exact same x=20, 240, 460; w=200 each) -->
     <rect x="20" y="313" width="200" height="50" rx="6" fill="#f7f6f2" stroke="#b9c0c4" stroke-width="1.2"/>
     <text x="120" y="335" text-anchor="middle" font-size="13" font-weight="600" fill="#1c2124">Obsidian Sync / Git</text>
-    <text x="120" y="354" text-anchor="middle" font-size="12" fill="#485156">Sync and live backup</text>
+    <text x="120" y="354" text-anchor="middle" font-size="12" fill="#485156">Personal Sync · Team Git</text>
 
     <rect x="240" y="313" width="200" height="50" rx="6" fill="#fbf5eb" stroke="#846233" stroke-width="1.1"/>
     <text x="340" y="335" text-anchor="middle" font-size="13" font-weight="600" fill="#5a3f1a">No team sync</text>
