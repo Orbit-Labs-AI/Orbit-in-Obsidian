@@ -117,26 +117,31 @@ for (const change of ["shared", "private", "unknown", getFile.id, getBlocks.id, 
   });
 }
 
+async function withSelection(t: TestContext, folder: string) {
+  const notes = new MemoryPages(), secret = "Notes/Diary/secret.md";
+  notes.files.set(NOTE, NOW);
+  notes.files.set(secret, "The private mooring code.");
+  const pane = notes.open(NOTE);
+  const lab = await team(t, notes, [{ of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }]);
+  const { me } = lab.orbit;
+  const scope = (name: string) => lab.soon(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: name } }));
+  await scope(folder);
+  const { file } = (await lab.soon(me.call(ensureFile, { path: NOTE }))).out;
+  const chosen = (await lab.soon(me.call(ensureFile, { path: secret }))).out.file;
+  const request = lab.request({
+    words: "How many boats pay?", answer: "below",
+    about: [here({ to: "file", file }), { ...here({ to: "file", file: chosen }), why: "chosen" }],
+  });
+  return { lab, me, pane, request, scope, secret };
+}
+
 for (const change of ["source", "destination"] as const) {
   test(`a chosen note is not sent to a shared answer if the ${change} changes scope at dispatch`, {
     tags: ["agent.answer-in-note", "context.privacy", "context.freshness", "alphaino.program"],
   }, async t => {
-    const notes = new MemoryPages(), secret = "Notes/Diary/secret.md";
-    notes.files.set(NOTE, NOW);
-    notes.files.set(secret, "The private mooring code.");
-    const pane = notes.open(NOTE);
-    const lab = await team(t, notes, [{ of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }]);
-    const { me } = lab.orbit;
-    const scope = (name: string) => lab.soon(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: name } }));
+    const { lab, me, pane, request, scope, secret } = await withSelection(t, change === "source" ? "" : "Notes");
     let register: FileRegister | undefined;
     me.items(fileRegister, ([item]) => { register = item?.code; });
-    await scope(change === "source" ? "" : "Notes");
-    const { file } = (await lab.soon(me.call(ensureFile, { path: NOTE }))).out;
-    const chosen = (await lab.soon(me.call(ensureFile, { path: secret }))).out.file;
-    const request = lab.request({
-      words: "How many boats pay?", answer: "below",
-      about: [here({ to: "file", file }), { ...here({ to: "file", file: chosen }), why: "chosen" }],
-    });
     lab.door.between = () => scope("Diary");
     lab.door.play = sent => {
       sent.say(sent.event.body.includes("mooring code") ? "leaked mooring code" : "Nine pay.");
@@ -156,3 +161,21 @@ for (const change of ["source", "destination"] as const) {
     }
   });
 }
+
+test("an answer based on a note made private during the run stays out of the shared note", {
+  tags: ["agent.answer-in-note", "context.privacy", "alphaino.program"],
+}, async t => {
+  const { lab, pane, request, scope } = await withSelection(t, "");
+  lab.door.play = () => {};
+  await lab.send(request);
+  await lab.until("the note is still shared when sent", () => lab.door.sent.length === 1);
+  const sent = lab.door.sent[0]!;
+  match(sent.event.body, /private mooring code/);
+  await scope("Diary");
+  sent.say("The private mooring code.");
+  sent.end();
+  await lab.ends(request);
+  doesNotMatch(pane.text, /mooring code/);
+  equal(lab.kept(request)?.state, "kept");
+  match(lab.kept(request)?.text ?? "", /mooring code/);
+});

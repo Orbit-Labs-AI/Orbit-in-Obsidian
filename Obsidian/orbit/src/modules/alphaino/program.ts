@@ -76,7 +76,8 @@ export class Program implements Driver {
     await this.#last;
     signal.throwIfAborted();
     const answers = await this.#answers();
-    const sent = this.#context.get(requests, handoff.request)?.from ? new Set<string>() : undefined;
+    const remote = !!this.#context.get(requests, handoff.request)?.from;
+    let sent = remote || this.#context.workspace.kind === "team" ? new Set<string>() : undefined;
     let draft = undefined as Draft | undefined;
     const ended = await this.#ask(handoff, async me => {
       const reading = await read();
@@ -88,6 +89,7 @@ export class Program implements Driver {
         leaves: () => {
           if (!this.#may(me, handoff) || !reading.isCurrent()) return false;
           const included = sentOf(packet);
+          if (!remote && included.hasPrivate) sent = undefined;
           if (sent) for (const source of included.sources) sent.add(source.address);
           if (draft) draft.read(included); else draft = answers.begin(handoff, included);
           return true;
@@ -101,7 +103,8 @@ export class Program implements Driver {
     handoff.unread(newer.size);
     if (!sent) return draft.finish();
     if (latest) for (const source of latest.packet.sources) if (!source.private) sent.delete(source.address);
-    return draft.finish(() => sent.size === 0 && !!latest && isConfirmed(ask, latest) && latest.isCurrent());
+    const ready = sent.size === 0 && !!latest && isConfirmed(ask, latest) && latest.isCurrent();
+    return draft.finish(() => ready && latest.isCurrent("publishing"));
   }
 
   async sendQuestion({ run, request }: Of<typeof sendQuestion.input>, by: Speaker["by"]): Promise<void> {
@@ -128,7 +131,7 @@ export class Program implements Driver {
         return true;
       };
     });
-    return { packet, said, isCurrent: () => packer.isCurrent(packet) };
+    return { packet, said, isCurrent: phase => packer.isCurrent(packet, phase) };
   }
 
   /** `question` is asked for the size of a request, and once more when the door has nothing left to wait for. */
