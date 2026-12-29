@@ -1,5 +1,5 @@
 import type { ManagedNotes } from "../../contracts/docmodel.ts";
-import type { About, NoteChange, PageType, propertyModule, PropertyHost, PropertyReads, reasons } from "../../contracts/property.ts";
+import type { About, NoteChange, PageType, propertyModule, PropertyHost, PropertyReads, reasons, Tidied } from "../../contracts/property.ts";
 import type { Context, Day, Implementation, Words } from "../../kernel/index.ts";
 
 /** Which properties a note is meant to have: by the setting of the workspace and by where the note is. */
@@ -56,7 +56,7 @@ export interface Desk {
 }
 
 type Doing = Implementation<typeof propertyModule>["operations"];
-export type TidyPart = (desk: Desk) => Pick<Doing, "continueTidy" | "getRun" | "listChanges" | "listRuns" | "saveRun" | "takeOver" | "tidyAll" | "tidyNote" | "undoTidy">;
+export type TidyPart = (desk: Desk, finished?: (result: Tidied) => void) => Pick<Doing, "continueTidy" | "getRun" | "listChanges" | "listRuns" | "saveRun" | "takeOver" | "tidyAll" | "tidyNote" | "undoTidy">;
 export type PeoplePart = (desk: Desk) => Pick<Doing, "getProperties" | "handOver" | "saveHandover" | "updatePeople" | "updateProperties"> & { readonly reads: PropertyReads };
 /** Hears what the person types, for as long as the module runs. Each callback of the context brings its own caller; the one of the start is over by then. */
 export type CreditPart = (desk: Desk) => Pick<Doing, "creditNote">;

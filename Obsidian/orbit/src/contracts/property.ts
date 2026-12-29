@@ -376,7 +376,7 @@ export const ownScheme = setting({
 export const teamScheme = setting({
   id: "property.team-scheme", ...scheme, name: { zh: "共享笔记的属性", en: "Properties of shared notes" }, for: "team", when: { workspace: "team" }, words,
   type: one(schemes), normal: "seven",
-  what: { zh: "对整个团队生效；不写属性时，Orbit 的其他功能不受影响。", en: "Holds for the whole team. Without them, everything else in Orbit works on." },
+  what: { zh: "此设置对整个团队生效，不影响其他功能。", en: "This setting applies to the whole team without affecting other features." },
   says: {
     seven: { zh: "Orbit 维护笔记的{日期、作者、所有者、审阅人、Agent 和类型}。", en: "Orbit keeps {the dates, authors, owner, reviewers, agents and kinds} of a note." },
     four: { zh: "Orbit 维护笔记的{日期、Agent 和类型}。", en: "Orbit keeps {the dates, the agents and the kinds} of a note." },

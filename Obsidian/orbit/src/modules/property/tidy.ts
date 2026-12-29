@@ -27,7 +27,7 @@ function whyLeft(error: unknown): NonNullable<Step["left"]> {
   }
 }
 
-export const tidy: TidyPart = desk => {
+export const tidy: TidyPart = (desk, finishedRun) => {
   const { context, rules, notes } = desk, looks = lookingAt(desk), refuse = tidyAll.refuses;
   const began = (run: Run) => run.original ?? run.$.made.at!;
   const newestFirst = () => [...context.own.all(runs)].reverse().sort((a, b) => Date.parse(began(b)) - Date.parse(began(a)));
@@ -134,7 +134,9 @@ export const tidy: TidyPart = desk => {
       }
       await keep(key, { name, state: to === "after" ? "done" : "undone", steps: after, stopped: false });
       isDone = true;
-      return told(kept(key, mayRead));
+      const result = told(kept(key, mayRead));
+      finishedRun?.(result);
+      return result;
     } finally {
       if (!isDone && !context.signal.aborted) await keep(key, { name, state, steps, stopped: true });
     }
@@ -193,6 +195,7 @@ export const tidy: TidyPart = desk => {
           if (!context.signal.aborted) {
             const stopped = !finished && !left;
             await keep(run, { name, state: stopped ? "writing" : "done", steps: [left ? { ...step, left } : step], stopped });
+            if (finished) finishedRun?.(told(kept(run, () => true)));
           }
         }
       } finally { isBusy = false; }

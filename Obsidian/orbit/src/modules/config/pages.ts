@@ -740,6 +740,13 @@ export const PAGES: readonly Page[] = [
     "what": [
       {
         "of": [
+          "property.maintenance"
+        ],
+        "zh": "整理笔记属性",
+        "en": "tidying note properties"
+      },
+      {
+        "of": [
           "system."
         ],
         "zh": "Orbit 的版本和修复",
@@ -754,7 +761,8 @@ export const PAGES: readonly Page[] = [
       }
     ],
     "parts": [
-      "system.state"
+      "system.state",
+      "property.maintenance"
     ],
     "tells": "system.state",
     "groups": [

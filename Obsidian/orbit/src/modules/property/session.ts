@@ -14,6 +14,7 @@ export class TidySession {
   readonly folder = state("");
   readonly busy = state<Action | null>(null);
   readonly progress = state<Progress | null>(null);
+  readonly offset = state(0);
   readonly trouble = state<Words | null>(null);
   readonly #from: Caller;
   readonly #report: (error: unknown) => void;
@@ -30,8 +31,8 @@ export class TidySession {
     return this.history.peek().find(interrupted);
   }
 
-  #show(value: Tidied) {
-    together(() => { this.preview.value = null; this.result.value = value; });
+  #show(value: Tidied, after = 0) {
+    together(() => { this.offset.value = after; this.preview.value = null; this.result.value = value; });
   }
 
   async #work(action: Action, task: () => Promise<void>) {
@@ -86,14 +87,14 @@ export class TidySession {
   }
 
   show(run: RunKey, after = 0) {
-    return this.#work("history", async () => { this.#show((await this.#from.call(getRun, { run, after })).out); });
+    return this.#work("history", async () => { this.#show((await this.#from.call(getRun, { run, after })).out, after); });
   }
 
   scan() {
     return this.#work("look", async () => {
       const folder = this.folder.peek().trim();
       const preview = await this.#follow(this.#from.call(listChanges, folder ? { folder } : {}));
-      together(() => { this.folder.value = preview.choice.folder ?? ""; this.preview.value = preview; this.result.value = null; });
+      together(() => { this.offset.value = 0; this.folder.value = preview.choice.folder ?? ""; this.preview.value = preview; this.result.value = null; });
     });
   }
 
@@ -104,6 +105,7 @@ export class TidySession {
       if (remove) values.add(name);
       else values.delete(name);
       this.preview.value = await this.#follow(this.#from.call(listChanges, { look: choice.look, [which]: [...values] }));
+      this.offset.value = 0;
     });
   }
 
@@ -111,6 +113,7 @@ export class TidySession {
     return this.#work("choices", async () => {
       const { look } = this.preview.peek()!.choice;
       this.preview.value = await this.#follow(this.#from.call(listChanges, { look, after }));
+      this.offset.value = after;
     });
   }
 

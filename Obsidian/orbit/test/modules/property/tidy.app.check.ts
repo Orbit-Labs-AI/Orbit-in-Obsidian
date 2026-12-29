@@ -39,9 +39,20 @@ step("a note that can't be tidied says what is in the way, and one press opens i
   await hand.picture("line");
 });
 step("Obsidian is killed in the middle of 300 notes: each is on one of its two sides, and the next start finishes the run", async () => {
-  const { choice } = await call<{ choice: { notes: number } }>("property.list-changes", { folder: "Notes" });
-  assert.equal(choice.notes, 300);
-  await hand.run(choice => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; void orbit.me.call(orbit.named("property.tidy-all"), choice).then(() => {}, () => {}); }, choice);
+  await hand.run(() => (window as any).app.vault.setConfig("settingsPopoutWindow", false));
+  await call("config.open", { page: "maintenance" });
+  await hand.reach("tidying in Maintenance", () => [...document.querySelectorAll("button")].find(one => one.innerText.includes("Tidy the properties of notes")));
+  await hand.until("the preview", () => document.body.innerText.includes("Tidy 300 notes"));
+  assert.ok(await hand.run(() => {
+    const button = [...document.querySelectorAll("button")].find(one => one.innerText.trim() === "Tidy 300 notes")!;
+    const rect = button.getBoundingClientRect();
+    return rect.bottom <= innerHeight && button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }), "the primary action is visible before scrolling");
+  await hand.picture("preview");
+  await hand.reach("inspect properties", () => [...document.querySelectorAll("button")].find(one => one.innerText.includes("Custom properties:")));
+  await hand.until("the example is visible", () => document.body.innerText.includes("for example: Estuary"));
+  await hand.picture("choices");
+  await hand.reach("tidy the notes", () => [...document.querySelectorAll("button")].find(one => one.innerText.trim() === "Tidy 300 notes"));
   const count = async () => (await Promise.all(Object.keys(many).map(onDisk))).filter(isTidied).length;
   await until("the first notes are tidied", async () => await count() > 20);
   await session.crash();
@@ -58,7 +69,15 @@ step("the run is taken back, and every byte is as it was, with byte order marks,
   let runs: readonly { run: string; state: string; notes: number; left: number }[] = [];
   await until("the run is done", async () => (runs = (await call<{ runs: typeof runs }>("property.list-runs", {})).runs)[0]?.state === "done");
   assert.deepEqual(runs.map(({ notes, left }) => [notes, left]), [[300, 0], [1, 0]]);
-  await call("property.undo-tidy", { run: runs[0]!.run });
+  await hand.until("the automatic finish has an undo", () => document.body.innerText.includes("Tidied 300 notes.") && document.body.innerText.includes("Undo"));
+  await hand.picture("recovered");
+  await open(DELTA);
+  await command("Undo property tidying");
+  await hand.until("history opened", () => [...document.querySelectorAll(".orbit-setting-sheet")].some(sheet => sheet.textContent?.includes("Tidied 300 notes.")));
+  assert.equal(await hand.run(() => [...document.querySelectorAll("button")].filter(one => one.innerText.trim() === "Undo" && one.offsetParent).length), 1);
+  await hand.picture("history");
+  await hand.reach("take the selected run back", () => [...document.querySelectorAll<HTMLButtonElement>(".orbit-setting-sheet button")].find(one => one.innerText.trim() === "Undo"));
+  await hand.until("taken back", () => document.body.innerText.includes("Undid tidying for 300 notes."));
   for (const [path, text] of Object.entries(many)) assert.equal(await onDisk(path), text);
   await call("property.undo-tidy", { run: runs[1]!.run });
   assert.equal(await onDisk(DELTA), old("Delta"));
