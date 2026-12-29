@@ -10,6 +10,7 @@ import { monitor } from "./location.ts";
 import { owner } from "./owner.ts";
 import { beforeFirstStore, forRecords } from "./records.ts";
 import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
+import { attachRole } from "./role.ts";
 import { guarded, offline, recover } from "./storage.ts";
 
 function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void): Disk["watch"] {
@@ -238,6 +239,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       environment: { ...setup.environment, device: host.form },
       services: [...setup.services ?? [], ...services],
     });
+    attachRole(orbit, AbortSignal.any([signal, lifetime.signal]));
     await orbit.settled;
     const offer = memory.registration?.offer;
     if (offer && offer.device !== identity.id) for (const [path, file] of orbit.store.log.files) {

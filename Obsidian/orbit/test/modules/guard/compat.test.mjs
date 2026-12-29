@@ -126,4 +126,6 @@ test("Rule 3: a readable custom folder is retained by the guard import, not left
   assert.equal(await privacy(a.dev), "private");
   await w.finish(reopened.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
   assert.equal(await privacy(a.dev), "shared");
+  await w.finish(reopened.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: null } }));
+  assert.equal(await privacy(a.dev), "private");
 });
