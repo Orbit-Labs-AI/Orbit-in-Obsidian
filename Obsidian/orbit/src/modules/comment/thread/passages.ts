@@ -1,7 +1,7 @@
 import { moveAnchor, quoteOf, type AnchorKey, type Evidence, type PassageRow } from "../../../contracts/anchor.ts";
 import {
-  addPassage, commentRefusals, mostPassages, setSelection,
-  type NotePassage, type SelectionKey, type SelectionRow, type Thread, type ThreadKey,
+  addPassage, discussionPrivacy, mostPassages,
+  type NotePassage, type SelectionKey, type Thread, type ThreadKey,
 } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { Refusal, type Key } from "../../../kernel/index.ts";
@@ -9,12 +9,16 @@ import {
   AlertBar, derived, fill, h, state, Thread as ThreadPart,
   type Child, type Live, type ThreadPassage,
 } from "../../../ui/index.ts";
+import type { SelectionRow } from "../selections.ts";
 import { startOnPassages } from "../window/sending.ts";
 import { drawnQuote, passageView } from "../window/standing.ts";
 import { words } from "../window/words.ts";
+import { storiesOf } from "./compare.ts";
 import type { CommentEnv } from "./ground.ts";
 
 export interface PassageSet {
+  /** The note whose places are known, though perhaps none of them was found. */
+  readonly located: Live<Key | null>;
   readonly places: Live<ReadonlyMap<string, NotePassage>>;
   readonly quotes: Live<ReadonlyMap<string, string>>;
   jump(anchor: AnchorKey): () => void;
@@ -37,6 +41,7 @@ export function createPassages(
   const { around, stay, life, host, on } = env;
   const { passages: marks, choose, show: goTo, release, snapshot, versionOf, privacy } = around;
   const places = state<ReadonlyMap<string, NotePassage>>(new Map());
+  const located = state<Key | null>(null);
   const writingAt = state<ReadonlyMap<Evidence, { version: string; span: Evidence["span"]; changed: boolean }>>(new Map());
 
   life.effect(() => {
@@ -48,8 +53,9 @@ export function createPassages(
       void versionOf(note as FileKey).then(version => {
         if (turn === mine) {
           places.value = new Map(found.filter(one => !one.shown.span || one.shown.version === version).map(one => [one.anchor, one]));
+          located.value = note;
         }
-      }, error => host.report(error));
+      }, error => { if (turn === mine) located.value = note; host.report(error); });
     });
     return () => { turn++; stop(); };
   });
@@ -82,11 +88,17 @@ export function createPassages(
     });
   };
 
+  const stories = storiesOf({
+    env,
+    row: anchor => pointed.value.find(one => one.key === anchor),
+    shownOf: anchor => places.value.get(anchor)?.shown,
+  });
   const forThread = (row: Thread, canPoint: boolean): readonly ThreadPassage[] =>
     row.anchors.map(anchor => {
       const { shown: now } = places.value.get(anchor) ?? {};
-      const file = on.value;
+      const file = on.value, anew = stories.says(anchor), unfold = stories.unfold(anchor, now, canPoint);
       return passageView(anchor, quotes.value.get(anchor) ?? "…", now, {
+        ...(anew ? { says: anew } : {}), ...(unfold ? { unfold } : {}),
         ...(now?.span ? { onJump: jump(anchor) } : {}),
         ...(file && canPoint ? { onChoose: () => env.away(() => choose({ on: file, thread: row.thread, anchor })) } : {}),
       });
@@ -104,7 +116,7 @@ export function createPassages(
     if (!selection || !row || !first) return false;
     const { version: since, span } = first;
     const take = () => env.attempt(async () => {
-      if (!row.file || privacy(row.file) !== "shared") throw new Refusal("private", commentRefusals.private);
+      if (privacy(row.file) !== "shared") throw new Refusal("private", discussionPrivacy(around.about(row.file)?.path));
       if (anchor) await stay.call(moveAnchor, { anchor, to: { at: row.file, since, ...(span ? { span } : {}) } });
       else await stay.call(addPassage, { thread, on: { selection } });
       offered.value = null;
@@ -130,7 +142,7 @@ export function createPassages(
     const allowed = scope === "shared";
     return [
       env.trouble(),
-      !allowed && h(AlertBar, { key: "private", tone: "warn", text: scope === "private" ? words.privatePassage : words.unknown }),
+      !allowed && h(AlertBar, { key: "private", tone: "warn", text: scope === "private" ? words.privatePassage : env.unknown() }),
       h(ThreadPart, {
         key: selection,
         label: fill(words.passages, { name: env.name.value }),
@@ -149,17 +161,17 @@ export function createPassages(
             ...(now?.changed ? { says: words.whileWriting } : {}),
             ...(now?.span ? { onJump: () => env.away(() => goTo(about, now.span, now.version)) } : {}),
             ...(row && reads.length > 1
-              ? { onRemove: () => env.attempt(() => stay.call(setSelection, { selection, file: row.file!, reads: row.reads.filter((_, at) => at !== index) })) }
+              ? { onRemove: () => env.attempt(async () => around.picks.set({ selection, file: row.file, reads: row.reads.filter((_, at) => at !== index) })) }
               : {}),
           };
         }),
         composer: {
           key: `${selection} ${host.language.value}`,
-          mount: env.writer(asks => startOnPassages(stay, selection, onStarted, asks), words.placeholder, words.send, 0),
+          mount: env.writer(asks => startOnPassages(stay, around.picks, selection, onStarted, asks), words.placeholder, words.send, 0),
         },
       }),
     ];
   };
 
-  return { places, quotes, jump, forThread, offer, drawDraft };
+  return { places, located, quotes, jump, forThread, offer, drawDraft };
 }

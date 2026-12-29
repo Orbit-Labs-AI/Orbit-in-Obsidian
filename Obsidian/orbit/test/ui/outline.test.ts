@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Group } from "../../src/ui/entries.ts";
+import { state } from "../../src/ui/component.ts";
+import { folding, foldingAt, headings } from "../../src/ui/folds.ts";
+import type { Host } from "../../src/ui/host.ts";
 import { outline, pathOf, standing, type Folds, type Line, type Shape } from "../../src/ui/outline.ts";
 import { ugly, type Task } from "./gallery/ugly.ts";
 
@@ -13,6 +16,13 @@ const groups: readonly Group[] = [{ id: "b", name: ["乙", "B"] }, { id: "a", na
 test("rows stand below their headings in the order of the headings, parts below their whole whatever project they name", () => {
   const rows: Row[] = [{ id: "1", project: "a" }, { id: "2", project: "b" }, { id: "3", project: "b", parent: "1" }, { id: "4", project: "gone" }, { id: "5" }];
   assert.deepEqual(drawn(outline(shape(rows, { group: row => row.project ?? null, groups }), open)), ["# b 1/0", "2", "# a 2/0", "1", "  3", "#  2/0", "4", "5"]);
+});
+
+test("a whole that is shut keeps its parts to itself until somebody opens it, and says that there are some", () => {
+  const rows: Row[] = [{ id: "1" }, { id: "2", parent: "1" }, { id: "3" }, { id: "4", parent: "3" }], shut = (row: Row) => row.id === "1";
+  const lines = outline(shape(rows, { shut }), open);
+  assert.deepEqual([drawn(lines), lines[0]!.open], [["1", "3", "  4"], false]);
+  assert.deepEqual(drawn(outline(shape(rows, { shut }), new Map([["1", true], ["3", false]]))), ["1", "  2", "3"], "what somebody has opened or closed himself stands above that");
 });
 
 test("a part whose whole is not here is kept and says that it stands apart", () => {
@@ -98,4 +108,39 @@ test("the last facts keep their column longest, and the name keeps what it needs
   const widths = [180, 96, 128, 112];
   assert.deepEqual([1200, 800, 700, 560, 480, 400].map(room => standing(widths, room, 330, 16)), [4, 3, 2, 1, 1, 0]);
   assert.equal(standing([], 1000, 330, 16), 0);
+});
+
+function device() {
+  const kept = new Map<string, unknown>();
+  return { kept, host: { keep: { read: (key: string) => kept.get(key), write: (key: string, value: unknown) => { kept.set(key, value); return true; } } } as unknown as Host };
+}
+test("whoever shares a place folds together, also all headings at once, and a visit keeps to itself", () => {
+  const { kept, host } = device();
+  const list = folding(host, "tasks"), rows: Row[] = [{ id: "1", project: "a" }, { id: "2", project: "b" }];
+  const seen = () => outline(shape(rows, { group: row => row.project ?? null, groups }), list.folds.peek()).filter(line => line.kind === "row").map(line => line.id);
+  assert.equal(headings(host, "tasks", ["a", "b"]).shut, false);
+  headings(host, "tasks", ["a", "b"]).turn(false);
+  assert.deepEqual([seen(), headings(host, "tasks", ["a", "b"]).shut], [[], true]);
+  list.set("group\na", true);
+  assert.deepEqual([seen(), headings(host, "tasks", ["a", "b"]).shut], [["1"], false]);
+  headings(host, "tasks", ["a", "b"]).turn(true);
+  assert.deepEqual([seen(), headings(host, "tasks", []).shut], [["2", "1"], false]);
+  const visit = folding(host, "visit:x");
+  visit.set("group\na", false);
+  assert.deepEqual([folding(host, "visit:x").folds.peek().size, [...kept.keys()]], [0, ["rows:tasks"]]);
+});
+
+test("a list that is grouped anew takes up what was collapsed in its new place, and a visit loses nothing while it stands", () => {
+  const { host } = device(), place = state("tasks.day"), list = foldingAt(host, () => place.value), shut = () => [...list.folds.peek()].filter(([, open]) => !open).map(([id]) => id);
+  headings(host, "tasks.day", ["today"]).turn(false);
+  assert.deepEqual(shut(), ["group\ntoday"]);
+  place.value = "tasks.who";
+  assert.deepEqual(shut(), []);
+  list.set("group\nada", false);
+  assert.deepEqual([shut(), headings(host, "tasks.who", ["ada"]).shut], [["group\nada"], true]);
+  place.value = "tasks.day";
+  assert.deepEqual(shut(), ["group\ntoday"]);
+  place.value = "visit:x";
+  list.set("group\na", false);
+  assert.deepEqual(shut(), ["group\na"]);
 });

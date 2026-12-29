@@ -1,6 +1,6 @@
 import { mentionFailure, type Listed } from "../../contracts/inbox.ts";
 import type { Context, Name } from "../../kernel/index.ts";
-import { asWritten, Button, derived, h, menu, pair, state, type Line, type ToolbarAction, type Words } from "../../ui/index.ts";
+import { asWritten, Button, derived, h, pair, state, type Line, type ToolbarAction, type Words } from "../../ui/index.ts";
 import type { InboxTab } from "./entries.ts";
 
 type Round = Pick<Listed, "entry" | "round">;
@@ -46,9 +46,8 @@ export function mentionView(team: boolean, issues: MentionProblems) {
     });
     return options;
   };
-  const tools = () => h(Button, { label: ["更多", "More"], icon: "more-horizontal", onPress: menu(lines) });
   const narrowed = () => mentions.value && h(Button, {
     label: !team || include.value ? label : ["提及和待决事项，不含 @all", "Mentions and decisions, excluding @all"], icon: "x", onPress: clear,
   });
-  return { of, mentions, filter, more, empty, lines, tools, narrowed };
+  return { of, mentions, filter, more, empty, lines, narrowed };
 }

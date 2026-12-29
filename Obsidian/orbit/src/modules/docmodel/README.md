@@ -62,7 +62,7 @@ An answer ends with its caller until `finish` is called. From then on it is writ
 
 ## Limits
 
-- In Obsidian the guard still refuses every write into a private folder with `forbidden`, also one that the person or his own agent asks for.
+- In Obsidian a person or their private agent can request an edit in a private note. Automatic and incoming changes to excluded folders fail with `forbidden`.
 - The box is drawn in the editor, not in Reading view.
 - `docmodel.changed`, which tells other modules what has changed in a note, comes with the first module that listens.
 - Obsidian 1.16.2 was used for the check `test/modules/docmodel/docmodel.app.check.ts`, whose phone is the one that Obsidian emulates; a real phone has not been checked.

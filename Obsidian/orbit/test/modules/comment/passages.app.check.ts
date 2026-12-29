@@ -61,8 +61,10 @@ const mode = (session: OrbitAppSession, now: "preview" | "source") => session.ho
   await new Promise(done => setTimeout(done, 400));
 }, now);
 /** Selects as a mouse does: from the first of these words as they are drawn to the end of the last. */
-const drag = (session: OrbitAppSession, first: string, last: string) => session.host.eval((from: string, to: string) => {
-  const root = (globalThis as any).app.workspace.getLeavesOfType("markdown")[0].view.previewMode.containerEl as HTMLElement, walker = document.createTreeWalker(root, 4), range = document.createRange();
+const drag = (session: OrbitAppSession, first: string, last: string) => session.host.eval(async (from: string, to: string) => {
+  const root = (globalThis as any).app.workspace.activeLeaf.view.previewMode.containerEl as HTMLElement;
+  for (const end = Date.now() + 3_000; Date.now() < end && (!root.textContent?.includes(from) || !root.textContent.includes(to)); ) await new Promise(done => setTimeout(done, 50));
+  const walker = document.createTreeWalker(root, 4), range = document.createRange();
   let begun = false;
   for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
     if (!begun && node.data.includes(from)) { range.setStart(node, node.data.indexOf(from)); begun = true; }
@@ -165,7 +167,7 @@ async function run(): Promise<void> {
     await sleep(500);
     await command(session);
     await until(session, "the note lists its thread", now => now.text.includes("These two belong together"));
-    await press(session, ["These two belong together"]);
+    await press(session, ["These two belong together"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     const later = await until(session, "each passage tells for itself what became of it", now => now.passages.length === 3 && now.passages[2]!.lost && now.passages[0]!.note !== "");
     assert.equal(later.passages[0]!.lost, false, JSON.stringify(later.passages));
     assert.equal(later.passages[1]!.note, "", "the untouched one says nothing");
@@ -225,8 +227,8 @@ async function run(): Promise<void> {
     await send(session);
     const gone = await until(session, "and goes out", now => now.entries === 1 && now.passages.length === 1 && now.passages[0]!.note === "");
     assert.equal(SOLO.test(gone.text), false, gone.text);
-    await press(session, ["回到这篇笔记的全部讨论", "All threads on this note"]);
-    await press(session, ["These two belong together"]);
+    await press(session, ["全部讨论", "All threads"]);
+    await press(session, ["These two belong together"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     await until(session, "the first thread as it was before the restart", now => now.passages.map(({ text }) => text).join() === "fee is 40,Paint the mast,last paragraph");
     await picture(session, "8-thread-after-restart");
   } catch (error) {
@@ -248,12 +250,13 @@ async function recovery(): Promise<void> {
     await selectWords(session, ["The fee"]);
     await command(session);
     await until(session, "empty passage draft", now => now.ready && now.passages.length === 1);
-    await close();
     const selections = () => session.host.eval(() => {
-      const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
-      const rows = orbit.part("comment").of.collections.find((one: any) => one.id === "comment.selections");
-      return [...orbit.me.all(rows)].length;
+      const app = (globalThis as any).app;
+      const { orbit } = app.plugins.plugins.orbit.running;
+      return app.loadLocalStorage(`orbit-ui:comment.selections:${orbit.me.me}`)?.length ?? 0;
     });
+    assert.equal(await selections(), 1, "the window keeps the passage on this device");
+    await close();
     for (const end = Date.now() + 3_000; Date.now() < end && await selections(); ) await sleep(50);
     assert.equal(await selections(), 0, "closing without writing leaves no row");
     await mode(session, "preview");
@@ -354,13 +357,18 @@ async function recovery(): Promise<void> {
     await session.launch({ enableOrbit: true });
     await openNote(session);
     assert.equal(await session.host.eval(() => (globalThis as any).app.plugins.plugins.orbit.running.orbit.me.workspace.kind), "team");
+    await session.host.eval(async (folder: string) => {
+      const { orbit } = (globalThis as any).app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("config.update"), { for: "team", set: { "guard.private-folder": folder } });
+      await orbit.still();
+    }, NOTE.split("/")[0]!);
     await command(session);
     await until(session, "private note still lists old threads", now => now.text.includes("Before the team"));
-    await press(session, ["Before the team"]);
+    await press(session, ["Before the team"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
     await until(session, "old thread", now => now.entries === 1 && now.passages.length === 1);
     await picture(session, "private");
     const privatePage = await seen(session);
-    if (!/私密笔记|Private notes/.test(privatePage.text) || await session.host.eval((labels: readonly string[]) => [...document.querySelectorAll('[role="dialog"] button')].some(b => labels.includes(b.getAttribute("aria-label") ?? "") || labels.includes(b.textContent!.trim())), [...AGAIN, ...ADD])) failures.push("private thread still offers changes or gives no reason: " + privatePage.text);
+    if (!/仍在共享记录里.*只保存在这台设备上|still shared.*stay on this device/s.test(privatePage.text) || await session.host.eval((labels: readonly string[]) => [...document.querySelectorAll('[role="dialog"] button')].some(b => labels.includes(b.getAttribute("aria-label") ?? "") || labels.includes(b.textContent!.trim())), [...AGAIN, ...ADD])) failures.push("private thread still offers changes or gives no reason: " + privatePage.text);
     assert.deepEqual(failures, []);
   } catch (error) {
     console.error(await seen(session));

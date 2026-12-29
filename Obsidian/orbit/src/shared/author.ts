@@ -89,7 +89,7 @@ export function isOpaqueId(
 }
 
 const ME_WORDS: AuthorWords = ["我", "Me"];
-const OTHER_DEVICE_WORDS: AuthorWords = ["我（另一台设备）", "Me, on another device"];
+export const OTHER_DEVICE_WORDS: AuthorWords = ["我（另一台设备）", "Me, on another device"];
 const UNKNOWN_TEAM_WORDS: AuthorWords = ["尚未识别的人", "Somebody not known yet"];
 const UNKNOWN_SOLO_WORDS: AuthorWords = ["作者未知", "Author unknown"];
 const AGENT_WORDS: AuthorWords = ["Agent", "Agent"];

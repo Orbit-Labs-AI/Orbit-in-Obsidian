@@ -257,22 +257,46 @@
     min-height: 0;
     overflow: hidden auto;
   }
+  /* One place to write: the words, what is said about sending them, and the press that sends share one edge. */
   .orbit-composer {
     display: flex;
     flex-direction: column;
     min-width: 0;
+    border: 1px solid var(--orbit-edge, var(--background-modifier-border-hover));
+    border-radius: calc(var(--orbit-round, var(--radius-m)) + 3px);
+    background: var(--background-modifier-form-field);
+  }
+  .orbit-composer:has(.orbit-field:focus-within) {
+    border-color: var(--background-modifier-border-focus);
+  }
+  .orbit-composer .orbit-field {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .orbit-composer .orbit-field .cm-content {
+    padding: 9px 12px 4px !important;
+  }
+  .orbit-composer .orbit-field[data-shape="short"] .cm-content {
+    min-height: calc(1lh + 13px) !important;
   }
   .orbit-composer:has(> .orbit-field[data-shape="long"]) {
     flex: 1 1 auto;
     min-height: 0;
+  }
+  .orbit-composer > .orbit-writing-bar,
+  .orbit-composer > .orbit-composer-strip {
+    margin-top: 0;
+    padding: 4px 12px;
   }
   .orbit-composer-foot {
     display: flex;
     align-items: center;
     justify-content: flex-end;
     flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 8px;
+    gap: 4px 8px;
+    padding: 2px 6px 6px;
   }
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta {
     min-block-size: var(--orbit-target, var(--input-height, 30px)) !important;
@@ -299,7 +323,7 @@
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled,
   :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:disabled:is(:hover, :active) {
     opacity: 1 !important;
-    background: var(--orbit-near, var(--background-modifier-hover)) !important;
+    background: color-mix(in srgb, var(--text-normal) 7%, transparent) !important;
     color: var(--orbit-soft, var(--text-muted)) !important;
     box-shadow: none !important;
     cursor: default !important;

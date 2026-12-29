@@ -1,9 +1,9 @@
 import type { MayChange } from "../../contracts/access.ts";
 import { barrierOf, isItem, itemScope, type Discussions } from "./items.ts";
-import { commentRefusals, comments, itemRefusals, readThread, threads, type Thread } from "../../contracts/comment.ts";
+import { commentRefusals, comments, itemRefusals, readThread, threads, updateComment, type Thread } from "../../contracts/comment.ts";
 import type { By, Context, Look, May } from "../../kernel/index.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "./privacy.ts";
-import { canRestoreComment, checkAuthorRight, checkDeleteRight, checkDeleteThreadRight, unsettled, type AuthorCredit, type DeleteRefusal } from "./rules.ts";
+import { canRestoreComment, checkAuthorRight, checkEditRight, checkDeleteRight, checkDeleteThreadRight, unsettled, type AuthorCredit, type DeleteRefusal } from "./rules.ts";
 
 const yes = { yes: true } as const;
 const no = (code: DeleteRefusal | "private"): May => ({ yes: false, code, says: commentRefusals[code] });
@@ -32,6 +32,10 @@ export function commentRules(context: Context, creditOf: (by: By) => AuthorCredi
     if (change.is === "change") {
       if (change.field === "reactions") return yes;
       if (change.field === "thread" && change.new !== row.thread) return no("private");
+      if (change.field === "said") {
+        const problem = checkEditRight(row, change.wrote("said"), by, credit);
+        return problem ? { yes: false, code: problem, says: updateComment.refuses[problem] } : yes;
+      }
       const problem = checkAuthorRight(row, by, credit);
       if (problem) return no(problem);
       return !credit.author && row.$.made.device !== by.device ? no("not-yours") : yes;

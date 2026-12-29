@@ -84,6 +84,8 @@ export type Entries<T> = {
   /** What the row is a part of. A part whose whole is not above it is `apart`, and `belongs` says what that is; it is asked for every row, since one may belong elsewhere than its whole. */
   readonly parent?: ((row: T) => string | null) | undefined;
   readonly belongs?: ((row: T, apart: boolean) => Cell) | undefined;
+  /** A whole whose parts are collapsed until somebody opens them. With "press" it is nothing by itself, so a press on it opens and collapses them. */
+  readonly shut?: ((row: T) => boolean | "press") | undefined;
   /** Under which heading the row stands; parts stand with their whole. */
   readonly group?: ((row: T) => string | null) | undefined;
   readonly groups?: readonly Group[] | undefined;
@@ -110,7 +112,7 @@ type Of<K extends keyof Entries<Row>> = NonNullable<Entries<Row>[K]>;
 export const entryProps = {
   label: s.words(), place: s.text(), rows: s.own<readonly Row[]>(), id: s.own<Of<"id">>(), name: s.own<Of<"name">>(), facts: s.own<Of<"facts">>(), empty: s.own<Cell>(),
   title: s.optional(s.own<Of<"title">>()), sign: s.optional(s.own<Of<"sign">>()), after: s.optional(s.own<Of<"after">>()), more: s.optional(s.own<Of<"more">>()),
-  parent: s.optional(s.own<Of<"parent">>()), belongs: s.optional(s.own<Of<"belongs">>()), group: s.optional(s.own<Of<"group">>()), groups: s.optional(s.own<Of<"groups">>()),
+  parent: s.optional(s.own<Of<"parent">>()), shut: s.optional(s.own<Of<"shut">>()), belongs: s.optional(s.own<Of<"belongs">>()), group: s.optional(s.own<Of<"group">>()), groups: s.optional(s.own<Of<"groups">>()),
   done: s.optional(s.own<Of<"done">>()), unread: s.optional(s.own<Of<"unread">>()), onOpen: s.optional(s.own<Of<"onOpen">>()), actions: s.optional(s.own<Of<"actions">>()),
   moves: s.optional(s.own<Of<"moves">>()), onAdd: s.optional(s.act<[group: string]>()), dense: s.preset(s.flag(), false),
 };

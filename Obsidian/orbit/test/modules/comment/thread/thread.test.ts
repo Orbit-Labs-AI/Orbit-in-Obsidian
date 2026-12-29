@@ -1,15 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  commentModule, createComment, replyTo, resolveThread, threads,
+  commentLink, commentModule, comments, createComment, replyTo, resolveThread, threads, updateComment,
   type ThreadKey,
 } from "../../../../src/contracts/comment.ts";
+import { openNew } from "../../../../src/contracts/detail.ts";
+import { readLink } from "../../../../src/contracts/links.ts";
 import type { FieldsService } from "../../../../src/contracts/editor.ts";
 import type { Key, Module } from "../../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../../src/modules/comment/index.ts";
+import { makeTask } from "../../../../src/modules/comment/thread/link.ts";
+import type { ThreadGround } from "../../../../src/modules/comment/thread/part.ts";
 import { displayModel } from "../../../../src/modules/comment/thread/ground.ts";
 import { commentParts, partsOf } from "../../../../src/modules/comment/thread/parts.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../../src/modules/comment/window/index.ts";
+import { selectionsFor } from "../../../../src/modules/comment/selections.ts";
 import { state } from "../../../../src/ui/component.ts";
 import { Device, World } from "../../../kit/world/world.ts";
 import { domHost } from "../../../ui/dom-host.ts";
@@ -94,6 +99,7 @@ function mountView(
     choose: async () => {},
     show: async () => {},
     release: () => {},
+    picks: selectionsFor(host.keep, stay, () => "shared", (a, b) => a === b),
     snapshot: async () => null,
     versionOf: async () => null,
     ...overrides,
@@ -132,17 +138,13 @@ test("thread view follows one-centre: quiet fact line above the words, quiet act
     try {
       await settle(world, dom);
 
-      const fact = view.root.querySelector<HTMLElement>(".orbit-sentence-pattern");
       const threadEl = view.root.querySelector<HTMLElement>(".orbit-thread");
       const actionRow = view.root.querySelector<HTMLElement>(".orbit-action-row");
-      assert.ok(fact && threadEl && actionRow, "fact line, thread, and footer action row must render");
-
-      assert.equal(
-        Boolean(fact.compareDocumentPosition(threadEl) & 4),
-        true,
-        "one line of facts stands above the thread words",
-      );
-      assert.equal(fact.textContent?.trim(), "2 comments");
+      assert.ok(threadEl && actionRow, "the thread and its one line of actions must render");
+      assert.deepEqual([...view.root.querySelectorAll(".orbit-sentence-pattern")].map(one => one.textContent), ["About the whole note"], "an open thread says what it is about, and nothing that one sees anyway");
+      const head = threadEl.querySelector<HTMLElement>(".orbit-thread-head")!, composer = threadEl.querySelector<HTMLElement>(".orbit-composer")!;
+      assert.deepEqual([...head.querySelectorAll("button")].map(b => b.textContent?.trim()), ["All threads"], "the way to all threads stands above the words");
+      assert.equal(Boolean(composer.compareDocumentPosition(actionRow) & 4), true, "from the field one comes to Reply first, then to what is done with the whole thread");
       assert.equal(view.root.querySelectorAll(".orbit-alert-bar").length, 0, "open thread at rest shows no alert boxes");
 
       assert.equal(threadEl.contains(actionRow), true, "the quiet action row stands inside the thread footer below the words, not above");
@@ -155,7 +157,7 @@ test("thread view follows one-centre: quiet fact line above the words, quiet act
 
       assert.equal(actionRow.querySelectorAll(".orbit-button").length, 0, "no purple Button controls in the thread action row");
       const rowLabels = [...actionRow.querySelectorAll("button")].map(b => b.textContent?.trim());
-      assert.deepEqual(rowLabels, ["All threads on this note", "Resolve", "More actions"]);
+      assert.deepEqual(rowLabels, ["Resolve", "More actions"]);
       assert.equal(rowLabels.includes("Add another passage"), false, "Add another passage lives behind More actions");
 
       const mainButtons = view.root.querySelectorAll('[data-tone="main"]');
@@ -188,7 +190,7 @@ test("thread view follows one-centre: quiet fact line above the words, quiet act
 
 test("partsOf exposes copy and remove parts in action order and hides remove when thread is closed", {
   tags: ["comment.copy", "comment.delete"],
-}, () => {
+}, async () => {
   let copied = "";
   const threadRow = {
     thread: "thread:t1" as ThreadKey,
@@ -228,13 +230,14 @@ test("partsOf exposes copy and remove parts in action order and hides remove whe
       remove: async () => {},
       credit: state({ device: "dev-1" }),
       notePath: () => "Notes/Harbour.md",
+      canShare: () => false,
       author: () => ({ kind: "me", name: "Me" }),
       pressed: () => undefined,
       attempt: async work => { await work(); return true; },
     });
     const openActs = parts.flatMap(part => part.acts?.(commentRow as any) ?? []);
     assert.deepEqual(openActs.map(a => a.id), ["copy", "delete"]);
-    openActs[0]!.onPress({} as any);
+    await openActs[0]!.onPress({} as any);
     assert.equal(copied, "Copy **me**");
 
     closed.value = ["只读", "Read-only"];
@@ -242,6 +245,43 @@ test("partsOf exposes copy and remove parts in action order and hides remove whe
     const closedActs = parts.flatMap(part => part.acts?.(commentRow as any) ?? []);
     assert.deepEqual(closedActs.map(a => a.id), ["copy"]);
   } finally {
+    dom.dispose();
+  }
+});
+
+test("Make a task opens only a blank page with the first words and a link; stale or private text cannot leave the discussion", { tags: ["comment.copy", "comment.jump"] }, async () => {
+  const dom = domHost(), world = new World(33);
+  const device = new Device(world, [{ of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) }], "me");
+  await device.open();
+  try {
+    const { me } = device.orbit;
+    const { thread, comment } = (await world.finish(me.call(createComment, { on: { item: NOTE_KEY }, text: "Check **depth**\n\nAll berths" }))).out;
+    const row = me.get(comments, comment)!;
+    let asked = 0, share = true;
+    const at = {
+      host: dom.host, thread: state(me.get(threads, thread)), canShare: () => share,
+      stay: {
+        get: me.get, workspace: { ...me.workspace, name: "Harbour" },
+        async call(operation: { id: string }, input: { by: string; with: { title: string; description: string } }) {
+          asked++;
+          assert.equal(operation.id, openNew.id);
+          assert.equal(input.by, "task.create");
+          assert.equal(input.with.title, "Check depth");
+          const address = input.with.description.match(/\]\(([^)]+)\)$/u)?.[1];
+          assert.ok(address);
+          assert.deepEqual(readLink(commentLink, address), { thread, comment, fromLink: true });
+        },
+      },
+    } as unknown as ThreadGround;
+    await makeTask(at, row);
+    share = false;
+    await assert.rejects(makeTask(at, row), { code: "private" });
+    share = true;
+    await world.finish(me.call(updateComment, { comment, text: "Different" }, { expect: row.$.revision }));
+    await assert.rejects(makeTask(at, row), { code: "changed" });
+    assert.equal(asked, 1);
+  } finally {
+    await device.close();
     dom.dispose();
   }
 });

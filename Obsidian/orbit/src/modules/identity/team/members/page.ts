@@ -2,8 +2,8 @@ import { openSettings } from "../../../../contracts/config.ts";
 import { createMember, deleteMember, openCard, people, rosterNote, updateMember, type Member } from "../../../../contracts/identity.ts";
 import { resolveConflict, type Screen, type Stay } from "../../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, counted, fill, h, list, menu, Page, PersonMark, PlainField, popover, SettingIntro, state, UnfoldingAction,
-  type Child, type From, type Surface, type ToolbarAction, type Words,
+  ActionRow, AlertBar, asWritten, Button, counted, fill, h, list, Page, PersonMark, PlainField, popover, SettingIntro, state,
+  type From, type Surface, type ToolbarAction, type Words,
 } from "../../../../ui/index.ts";
 import { acted, naming } from "../acting.ts";
 import { W as groupWords } from "../groups/words.ts";
@@ -16,7 +16,7 @@ export interface MemberWays {
   /** Whether I look after this team; only then I may say of somebody else who has joined that he has left. */
   maintains(): boolean;
   /** The one act of the page; nothing before I have joined myself. */
-  invite(): Child;
+  invite(): { label: Words; icon: string; tone: "main"; onPress: () => Promise<void> } | null;
   renameMe(me: Member): void;
   groups(): void;
   back(): void;
@@ -97,6 +97,7 @@ export function memberPage(surface: Surface<Screen, Stay>, members: Directory, w
   return {
     draw() {
       const note = members.note();
+      const invite = ways.invite();
       const lines = [
         { id: "identity.add-member", icon: "user-plus", label: W.add, order: 1, onPress: adding },
         { id: "identity.groups", icon: "users", label: groupWords.title, note: counted(members.groups().length, "个", "group", "groups"), order: 2, onPress: ways.groups },
@@ -104,11 +105,9 @@ export function memberPage(surface: Surface<Screen, Stay>, members: Directory, w
       ];
       return h(Page, {
         title: W.title,
-        tools: [
-          h(Button, { key: "back", icon: "arrow-left", label: joinWords.back, onPress: ways.back }),
-          h(UnfoldingAction, { key: "more", icon: "ellipsis", words: "icon", label: W.more, onPress: menu(lines, { label: W.more }) }),
-          ways.invite(),
-        ],
+        turns: [{ id: "identity.back", icon: "arrow-left", label: joinWords.back, onPress: ways.back }],
+        more: lines,
+        ...invite && { act: invite },
       }, [
         note?.trouble && h(AlertBar, { key: "note", tone: "warn", text: fill(note.trouble === "missing" ? W.missing : W.noNames, { path: note.path }), exits: [{ label: W.choose, onPress: toNote }] }),
         list({ ...shows, rows: members.list() }),

@@ -3,25 +3,38 @@
     outline: none;
   }
 
-  .orbit-view:has(> .orbit-view-line) {
-    display: flex;
-    flex-direction: column;
+  .workspace-leaf-content:has(> .view-content.orbit-view .orbit-page) > .view-header > .view-header-title-container {
+    visibility: hidden;
   }
 
-  .orbit-view-line {
+  .orbit-note-frame {
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: 1;
+    border-radius: var(--orbit-round);
+    outline: 2px solid var(--orbit-here);
+    background: color-mix(in srgb, var(--orbit-here) 8%, transparent);
+    pointer-events: none;
+  }
+
+  .orbit-note-frame[hidden] {
+    display: none;
+  }
+
+  .orbit-note-strip {
+    position: relative;
+    z-index: 2;
     flex: none;
+    background: var(--orbit-ground);
+    padding: 4px 16px;
+    border-block-end: 1px solid var(--orbit-line);
+    outline: none;
   }
 
-  .orbit-view-line > .orbit-root {
+  .orbit-note-strip > orbit-root {
+    display: block;
     block-size: auto;
   }
-
-  .orbit-view-page {
-    position: relative;
-    flex: 1 1 0;
-    min-block-size: 0;
-  }
-
   .orbit-picture {
     position: absolute;
     inset: 0;
@@ -51,25 +64,5 @@
   .orbit-picture-live {
     block-size: 100%;
     inline-size: 100%;
-  }
-
-  .orbit-view-line:has(.orbit-places) + .orbit-view-page .orbit-page-top {
-    padding-block-start: 8px;
-  }
-
-  .orbit-view-line:has(.orbit-places) + .orbit-view-page > .orbit-root > :is(.orbit-empty-state, .orbit-failed-state, .orbit-loading-state) {
-    padding: 16px 64px;
-  }
-
-  @container orbit (inline-size < 860px) {
-    .orbit-view-line:has(.orbit-places) + .orbit-view-page > .orbit-root > :is(.orbit-empty-state, .orbit-failed-state, .orbit-loading-state) {
-      padding-inline: 20px;
-    }
-  }
-
-  @container orbit (inline-size < 510px) {
-    .orbit-view-line:has(.orbit-places) + .orbit-view-page > .orbit-root > :is(.orbit-empty-state, .orbit-failed-state, .orbit-loading-state) {
-      padding-inline: 14px;
-    }
   }
 }

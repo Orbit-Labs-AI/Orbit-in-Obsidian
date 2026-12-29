@@ -21,6 +21,7 @@ export interface ThreadGround {
   readonly credit: Live<AuthorCredit>;
   readonly trash?: TrashReads;
   notePath(): string;
+  canShare(): boolean;
   author(wrote: Stamp): ThreadAuthor;
   pressed(event: unknown): Gesture | undefined;
   attempt(work: () => PromiseLike<unknown>, options?: { readonly deleting?: boolean }): Promise<boolean>;

@@ -6,7 +6,7 @@ import type { Host, MarginOwner, NoteMargin } from "../host.ts";
 import type { End, Life, Win } from "../life.ts";
 import { mount } from "../mount.ts";
 import { editorMargins } from "../note-layer/margin.ts";
-import { Places, type Room } from "../parts/margin/layout.ts";
+import { Places, roomFor, type Room } from "../parts/margin/layout.ts";
 import { Margin, type MarginLines } from "../parts/margin/margin.ts";
 import { inNotes } from "./note.ts";
 import type { Sections } from "./reading.ts";
@@ -91,7 +91,7 @@ export class Margins {
   }
 
   #open(view: MarkdownView, path: Live<string>, own: Life, win: Live<Win>, setup: (margin: NoteMargin) => MarginOwner) {
-    const box = view.contentEl.ownerDocument.createElement("div"), room = state<Room>("none"), inUse = state(false), lines = state<MarginLines | null>(null), places = new Places(), ground: Ground = { ...this.#host.home, win, view: own };
+    const box = view.contentEl.ownerDocument.createElement("div"), room = state<Room>("none"), inUse = state(false), rests = state(false), lines = state<MarginLines | null>(null), places = new Places(), ground: Ground = { ...this.#host.home, win, view: own };
     box.className = "orbit orbit-margin-box";
     let life: Life | null = null;
     const look = () => {
@@ -105,14 +105,31 @@ export class Margins {
       scroller.append(box);
       lines.value = next;
     };
-    const owner = setup({ path, room, ground, life: own, inUse, scrollTo: card => {
-      const now = lines.peek(), at = now?.places.at(card);
-      if (!now || at === undefined) return;
-      const top = at === null ? 0 : now.topOf(at);
-      if (top !== null) now.scroller.scrollTo({ top: top - now.scroller.clientHeight / 3 });
-    } });
+    const owner = setup({
+      path, room, ground, life: own, inUse, rests,
+      roomNow: width => {
+        const now = lines.peek();
+        if (!now) return "none";
+        const measured = roomFor(now.scroller.clientWidth, now.width(), width);
+        if (room.peek() !== measured) room.value = measured;
+        return measured;
+      },
+      scrollTo: card => {
+        const now = lines.peek();
+        if (!now) return;
+        if (card === "foot:") {
+          const foot = box.querySelector<HTMLElement>(".orbit-margin-foot");
+          now.scroller.scrollTo({ top: foot ? Math.max(0, foot.offsetTop - 24) : now.scroller.scrollHeight });
+          return;
+        }
+        const at = now.places.at(card);
+        if (at === undefined) return;
+        const top = at === null ? 0 : now.topOf(at);
+        if (top !== null) now.scroller.scrollTo({ top: top - now.scroller.clientHeight / 3 });
+      },
+    });
     look();
-    const mounted = mount(this.#host, box, () => createElement(Margin, { content: owner.content, lines, room, inUse, onOpen: (card, from) => owner.onOpen(card, from), onWidth: width => owner.onWidth(width) }));
+    const mounted = mount(this.#host, box, () => createElement(Margin, { content: owner.content, lines, room, inUse, rests, onOpen: (card, from) => owner.onOpen(card, from), onWidth: width => owner.onWidth(width) }));
     own.own(() => { mounted.end(); box.remove(); });
     return { look };
   }

@@ -152,10 +152,10 @@ describe("the page Identity and devices in a window, on real kernels with real s
       ["2-asked", () => identity.bring("iPad"), /是你的吗|Is it yours/],
       ["3-half", () => identity.press("Mac", "trust", {}, "iPad"), /还差一步|One step left/],
       ["4-half-allowed", () => identity.press("Mac", "agent", { agent: "alphaino", answers: true }), /同步后就能|Once it has synced/],
-      ["5-both", async () => { await identity.press("iPad", "trust", {}, "Mac"); await identity.press("iPad", "agent", { agent: "alphaino", answers: true }); await identity.meet(); }, /可以从这里请它做事|Can be asked from here/],
+      ["5-both", async () => { await identity.press("iPad", "trust", {}, "Mac"); await identity.press("iPad", "agent", { agent: "alphaino", answers: true }); await identity.meet(); }, /可以从这里请它做事|you can ask it from here/],
       ["6-three", async () => { await identity.bring("iPhone"); await identity.pair("Mac", "iPad", "iPhone"); }, /iPhone/],
       ["7-removed", () => identity.press("Mac", "remove", {}, "iPad"), /“iPhone”还接受“iPad”|iPhone still lets iPad in/],
-      ["8-removed-synced", () => identity.meet(), /已移除，不能恢复|Removed for good/],
+      ["8-removed-synced", async () => { await identity.meet(); const fold = () => document.querySelector<HTMLElement>('#view [data-fold="removed"]'); for (let turn = 0; turn < 100 && !fold(); turn += 1) await new Promise(done => setTimeout(done, 20)); fold()!.click(); }, /已移除，不能恢复|Removed for good/],
     ],
     stopped: [
       ["9-stopped", async () => { await identity.bring("iPad"); await identity.pair("Mac", "iPad"); await identity.press("iPad", "remove", {}, "Mac"); await identity.meet(); }, /已在“iPad”上移除|was removed on iPad/],

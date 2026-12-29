@@ -35,6 +35,7 @@ import { authorLabel, nameAuthor } from "../../../src/shared/author.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { checkDeleteRight, creditFor } from "../../../src/modules/comment/rules.ts";
 import * as wireModule from "../../../src/modules/comment/wire.ts";
+import { selectionsFor } from "../../../src/modules/comment/selections.ts";
 import { drawWindow, type Around } from "../../../src/modules/comment/window/index.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
 import { device as thisDeviceOf, person as personOf, random as hexRandom } from "../../../src/platform/host/device.ts";
@@ -228,6 +229,7 @@ function mountThreadWindow(peer: KernelPeer, thread: ThreadKey, lang: "zh" | "en
     show: async () => {},
     privacy: () => "shared",
     release: () => {},
+    picks: selectionsFor(host.keep, stay, () => "shared", (a, b) => a === b),
     snapshot: async () => null,
     versionOf: async () => null,
     host,

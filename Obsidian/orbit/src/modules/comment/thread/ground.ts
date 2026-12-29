@@ -1,7 +1,7 @@
 import { localRights } from "../../../contracts/access.ts";
 import type { Anchors, Evidence } from "../../../contracts/anchor.ts";
 import type { ItemTalk } from "../../../contracts/comment-items.ts";
-import { comments, threads, type Comment, type CommentPassages, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
+import { comments, discussionPrivacy, threads, type Comment, type CommentPassages, type SelectionKey, type Thread, type ThreadKey } from "../../../contracts/comment.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import type { FieldsService } from "../../../contracts/editor.ts";
 import { cardFor, identityChanged, identityReads, openCard, type IdentityReads } from "../../../contracts/identity.ts";
@@ -20,6 +20,7 @@ import {
   canRestoreComment, creditFor, resolveIdentity,
   type AuthorCredit, type IdentitySource,
 } from "../rules.ts";
+import type { Selections } from "../selections.ts";
 import { firstWords } from "../window/preview.ts";
 import type { Asks, Writes } from "../window/sending.ts";
 import { unaskedIn, type Unasked } from "../window/unasked.ts";
@@ -29,11 +30,15 @@ import type { ThreadGround, TrashReads } from "./part.ts";
 export type Meant = { readonly on: Key } & ({ readonly selection: SelectionKey } | { readonly thread: ThreadKey; readonly anchor?: import("../../../contracts/anchor.ts").AnchorKey });
 
 export interface Around {
+  readonly picks: Selections;
   readonly passages: CommentPassages;
   choose(meant: Meant): Promise<void>;
-  show(on: Key, span: Evidence["span"], version?: string | null): Promise<void>;
+  /** `quiet`: the keyboard stays where it is. */
+  show(on: Key, span: Evidence["span"], version?: string | null, quiet?: boolean): Promise<void>;
+  /** Escape in a box of this place, where nothing else hears it. */
+  onEscape?(): void;
   release(selection: SelectionKey): void;
-  snapshot(file: FileKey): Promise<{ version: string; locate(read: Evidence): ReturnType<Anchors["locate"]> } | null>;
+  snapshot(file: FileKey): Promise<{ readonly version: string; readonly text: string; locate(read: Evidence): ReturnType<Anchors["locate"]> } | null>;
   versionOf(file: FileKey): Promise<string | null>;
   readonly host: Host;
   readonly fields: FieldsService;
@@ -84,6 +89,7 @@ export interface CommentEnv {
   readonly unasked: Unasked;
   say(text: Words): string;
   path(): string;
+  unknown(): Words;
   previewOf(text: string): string;
   readOnly(): boolean;
   canWrite(row: Thread, change?: DiscussionChange): boolean;
@@ -99,6 +105,10 @@ export interface CommentEnv {
   away(work: () => Promise<void>): Promise<boolean>;
   trouble(): Child;
   bumpTrash(): void;
+  /** Somebody has the keyboard in a box of this place. */
+  readonly typing: Live<boolean>;
+  /** Puts the keyboard into the box that is here. */
+  write(): void;
   writer(writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number): (element: HTMLElement, own: Life) => () => void;
   threadGround(thread: Live<Thread>, remove: ThreadGround["remove"], own: Life): ThreadGround;
 }
@@ -154,7 +164,7 @@ export function createCommentEnv(
     if (barrier.value) return both(barrier.value);
     if (canWrite(row)) return null;
     const scope = about(row.on)?.scope ?? privacy(row.on);
-    if (scope === "unknown") return words.unknown;
+    if (scope === "unknown") return both(discussionPrivacy(about(row.on)?.path));
     if (row.$.private) return words.formerlyPrivate;
     if (scope !== "private") return words.earlierLocation;
     return stay.workspace.kind === "team" ? onDevice.formerlyShared : words.formerlyShared;
@@ -236,6 +246,8 @@ export function createCommentEnv(
   const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined;
   const unasked = unaskedIn(stay, life, asker, byPerson);
 
+  const typing = state(false);
+  let intoBox: (() => void) | null = null;
   const writer = (writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
     let last: { readonly event: Event; readonly terms: TermsShown } | null = null;
     const keep = (event: Event): void => { if (box.state !== "sending" && box.state !== "asking") last = { event, terms: asker.peek()?.terms() ?? new Map() }; };
@@ -259,8 +271,13 @@ export function createCommentEnv(
       hint: say(hint),
       sendLabel: say(send),
       note: path,
+      ...(around.onEscape ? { onEscape: around.onEscape } : {}),
     });
     const focus = () => box.field.focus("end");
+    intoBox = focus;
+    own.own(() => { if (intoBox === focus) intoBox = null; typing.value = false; });
+    own.on(element, "focusin", () => { typing.value = true; });
+    own.on(element, "focusout", () => { typing.value = false; });
     const [, , kind, id] = writes.draft;
     if (kind === "new") own.own(() => { if (box.state === "empty") release(id as SelectionKey); });
     if (!embedded && !pressedFlag && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
@@ -283,6 +300,7 @@ export function createCommentEnv(
     credit,
     ...(trash ? { trash } : {}),
     notePath: path,
+    canShare: () => !thread.value.$.private && canWrite(thread.value),
     author: wrote => whoOf(wrote).author,
     pressed: byPerson,
     attempt,
@@ -293,10 +311,11 @@ export function createCommentEnv(
   return {
     around: { ...around, privacy }, stay, life, host, ground, fields, embedded, on, item, itemTitle, barrier, credit, name, problem, trashTick, unasked,
     say, path, previewOf, readOnly, canWrite, canRestore, closedReason, whoOf,
+    unknown: () => both(discussionPrivacy(note.value?.path)),
     pressed: byPerson,
     markPressed: () => { pressedFlag = true; },
     clearPressed: () => { pressedFlag = false; },
     report: text => { problem.value = text; },
-    fail, attempt, away, trouble, bumpTrash, writer, threadGround,
+    fail, attempt, away, trouble, bumpTrash, typing, write: () => intoBox?.(), writer, threadGround,
   };
 }

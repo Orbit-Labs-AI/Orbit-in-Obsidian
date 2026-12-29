@@ -220,6 +220,9 @@ export class Table {
       || (person && left !== right ? left > right ? -1 : 1 : 0)
       || this.#order.compare(b.stamp, a.stamp);
   }
+  #stands(id: string, head: Head): boolean { return !head.unreadable && !this.#since(id, head).length; }
+  standing(id: string, path: string): Head | undefined { return this.heads(id, path).find(head => this.#stands(id, head)); }
+
   heads(id: string, path: string): readonly Head[] {
     const row = this.rows.get(id), list = row?.heads.get(path);
     if (!list) return NONE;
@@ -277,7 +280,7 @@ export class Table {
       if (path === GONE) continue;
       const field = first(path), type = this.#fields.get(field), all = this.heads(id, path);
       if (all.some(h => h.unreadable)) open.push({ is: "unreadable", field: path });
-      const good = all.filter(h => !h.unreadable && !this.#since(id, h).length), top = good[0];
+      const good = all.filter(h => this.#stands(id, h)), top = good[0];
       if (!good.some(h => h.value !== null)) for (const h of all) if (h.value !== null && h.about && !h.unreadable)
         open.push({ is: "in-question", field: path, value: h.value as Json, wrote: h.stamp, since: this.#since(id, h) });
       if (!type || !top) continue;

@@ -145,12 +145,14 @@ export const page: Draw = (screen, stay) => {
       const status = now.value, computer = surface.may(syncNow as never, {}).yes, through = status?.by.includes("git");
       if (!status) return h(Page, { title }, failure.value ? h(AlertBar, { tone: "crit", text: failure.value }) : h(LoadingState, {}));
       return h(Page, {
-        title, ...status.by.length && { says: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
-        tools: [through && !troubled(status)?.step && h(Button, { key: "now", label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress }), status.by.length > 0 && h(Button, { key: "settings", label: settings, onPress: openSetting })],
+        title,
+        ...through && !troubled(status)?.step && { act: { label: ["立即同步", "Sync now"], icon: "refresh-cw", tone: "quiet", onPress: button("again").onPress } },
+        ...status.by.length && { more: [{ id: "settings", icon: "settings", label: settings, onPress: openSetting }] },
       },
       failure.value && h(AlertBar, { tone: "crit", text: failure.value }), told.value && h(AlertBar, { tone: "warn", text: told.value }),
       !status.by.length && none(computer),
       through && stands(status),
+      status.by.length > 0 && sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}, "side"),
       through && waiting.value.map(one => [deletions(one), answers(one)]),
       through && held.value && held.value.total > 0 && files(held.value),
       through && checks.value.length > 0 && h(Disclosure, { label: pair(listCrossings.name), place: "access.crossings", folds: [{

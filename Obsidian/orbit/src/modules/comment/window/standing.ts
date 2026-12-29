@@ -16,6 +16,7 @@ export function saysOf({ standing, now }: Pick<Shown, "standing" | "now">): { re
   return { ...said && { says: [said.zh, said.en] as const }, ...now.is !== "here" && { lost: true as const } };
 }
 
-export const passageView = (key: string, quote: string, shown: Shown | undefined, acts: Pick<ThreadPassage, "onJump" | "onChoose" | "onRemove">): ThreadPassage => {
-  return { key, text: drawnQuote(quote), ...shown ? saysOf(shown) : {}, ...acts };
+export const passageView = (key: string, quote: string, shown: Shown | undefined, { says, ...acts }: Pick<ThreadPassage, "says" | "unfold" | "onJump" | "onChoose" | "onRemove">): ThreadPassage => {
+  /** Who chose it anew is said only where nothing is wrong with the place. */
+  return { key, text: drawnQuote(quote), ...says && { says }, ...shown ? saysOf(shown) : {}, ...acts };
 };

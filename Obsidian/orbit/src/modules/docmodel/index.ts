@@ -166,7 +166,8 @@ export default implement(docmodelModule, context => {
           const ask = (path = note.path) => { const may = access?.code.may({ does: "edit", path }, caller.by); if (may?.yes === false) throw new Refusal(may.code, may.says, may) }
           ask()
           if (where === "instead" && limitOf(at as Place)) return { version: since ?? null, refused: [{ edit: 0, why: "cut" }] }
-          const begun = await notes.begin({ path: note.path, check: path => { ask(path); return note.mayWrite(path) }, known: note.check, at: isWhole(at) ? WHOLE_NOTE : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
+          const check = Object.assign((path?: string) => { ask(path); return note.mayWrite(path) }, { requested: note.mayWrite.requested })
+          const begun = await notes.begin({ path: note.path, check, known: note.check, at: isWhole(at) ? WHOLE_NOTE : placeIn(note, at, 0), since: since as Version | undefined, where, by: caller.by, from: caller, key: keyOfWork(caller, key) })
           try { note.check() } catch (error) { if (begun instanceof Draft) begun.drop(); throw error }
           return begun instanceof Draft ? begun : { version: begun.version, refused: begun.refused }
         },

@@ -2,7 +2,9 @@ import { createElement } from "preact";
 import type { Example } from "../../../../src/ui/component.ts";
 import type { Life } from "../../../../src/ui/life.ts";
 import { inLanguage, type Words } from "../../../../src/ui/words.ts";
+import { sentence } from "../../../../src/ui/parts/sentence-pattern/sentence-pattern.ts";
 import { Thread, type ThreadBody, type ThreadComposer, type ThreadEntry } from "../../../../src/ui/parts/thread/thread.ts";
+import { UnfoldingAction } from "../../../../src/ui/parts/unfolding-action/unfolding-action.ts";
 
 const nothing = () => {};
 
@@ -167,6 +169,17 @@ export const examples: readonly Example[] = [
         starters: [{ label: ["核对本章数据口径", "Check chapter measurement units"], onPick: nothing }],
       },
       composer: sampleComposer(["开始讨论…", "Start thread…"], ground.host.language.value),
+    }),
+  },
+  {
+    name: ["关于整篇笔记的讨论，同一行的末尾可以去看全部讨论", "About a whole note, with the way to all threads at the end of the same line"],
+    shows: ["exchange"],
+    draw: ground => createElement(Thread, {
+      label: ["第三章讨论", "Chapter 3 thread"],
+      says: sentence(["关于整篇笔记", "About the whole note"], {}, "side"),
+      aside: createElement(UnfoldingAction, { icon: "messages-square", words: "shown", toward: "start", label: ["全部讨论", "All threads"], onPress: nothing }),
+      entries: guideEntries.slice(1, 2),
+      composer: sampleComposer(["回复讨论…", "Reply to thread…"], ground.host.language.value),
     }),
   },
 ];

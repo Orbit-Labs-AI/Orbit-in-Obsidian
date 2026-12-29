@@ -9,8 +9,8 @@ import {
 import { Refusal, undo, type ActId, type Context, type Draw } from "../../kernel/index.ts";
 import { foldText } from "../../shared/match/fold.ts";
 import {
-  AlertBar, asWritten, Button, EmptyState, fill, FilterChip, find, FootLine, h, list, mount, Page, popover, screens, Segmented, sentence, state, Time, toast,
-  type Child, type Fact, type Group, type ToolbarAction, type Words,
+  AlertBar, asWritten, EmptyState, fill, FilterChip, find, FootLine, h, list, mount, Page, popover, screens, Segmented, sentence, state, Time, toast,
+  type Child, type Fact, type Group, type Line, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import {
   bodyStart, dayBucket, dayBucketName, mineOf, pair, recipientsWords, senderWords, words, type NamingContext,
@@ -321,28 +321,12 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         activeChips.push(h(FilterChip, { key: "unread", label: words.unreadOnly, onRemove: () => { unreadOnly.value = false; } }));
       }
 
-      const tools: Child[] = [
-        h(Button, {
-          key: "write",
-          icon: "pen-line",
-          tone: "main",
-          label: words.write,
-          onPress: () => {
-            if (context.has(screens)) void context.use(screens).open(newMessage);
-          },
-        }),
-      ];
-      if (allEntries.length > 0 || hasFilter) {
-        tools.push(h(Button, { key: "filter", icon: "sliders-horizontal", label: words.filter, onPress: filterPopover }));
-      }
-      if (readToPutAway.length > 0) {
-        tools.push(h(Button, {
-          key: "archive-read",
-          icon: "archive",
-          label: fill(words.putAwayAllRead, { n: readToPutAway.length }),
-          onPress: () => setMarks(readToPutAway.map(one => one.row.message), { away: true }, fill(words.putAwayDone, { n: readToPutAway.length })),
-        }));
-      }
+      const more: Line[] = [];
+      if (allEntries.length > 0 || hasFilter) more.push({ id: "message.filter", icon: "sliders-horizontal", label: words.filter, onPress: filterPopover });
+      if (readToPutAway.length > 0) more.push({
+        id: "message.archive-read", icon: "archive", label: fill(words.putAwayAllRead, { n: readToPutAway.length }),
+        onPress: () => setMarks(readToPutAway.map(one => one.row.message), { away: true }, fill(words.putAwayDone, { n: readToPutAway.length })),
+      });
 
       const empty: Child = hasFilter
         ? h(EmptyState, {
@@ -370,8 +354,11 @@ export const boardView = ({ context }: BoardDeps): Draw => (screen, stay) => {
         {
           title: words.title,
           find: allEntries.length > 0 || hasFilter ? { label: words.search, value: search } : undefined,
-          tools: tools.length ? tools : undefined,
-          says: activeChips.length ? activeChips : undefined,
+          act: { icon: "pen-line", tone: "main", label: words.write, onPress: () => {
+            if (context.has(screens)) return context.use(screens).open(newMessage);
+          } },
+          more,
+          news: activeChips,
           foot,
         },
         problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),
