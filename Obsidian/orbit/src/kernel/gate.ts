@@ -190,6 +190,7 @@ export class Gate {
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
   readonly #owners = new Map<string, Home>();
   readonly #guards: Home[] = [];
+  readonly #sightReads = new Set<string>();
   readonly #sharedGuards = new Map<string, Home>();
   readonly #running = new Map<string, { readonly operation: Operation; readonly sum: string; readonly done: Promise<Done<any>>; readonly run: AgentRun | undefined }>();
   readonly #report: (where: string, error: unknown, unheard?: Caller) => void;
@@ -580,9 +581,11 @@ export class Gate {
     return asks;
   }
 
+  changesSight(name: string): boolean { return this.#sightReads.has(name); }
+
   async openForSight(of: AnyCollection) {
     await this.#store.load(of);
-    const opened = this.#store.table(of).rows.size && this.#openRules([{ in: of.id }], true);
+    const opened = this.#openRules([{ in: of.id }], true);
     if (opened) { await opened; this.#store.refresh(); }
   }
 
@@ -601,6 +604,7 @@ export class Gate {
         if (!Array.isArray(reads)) throw new Error("access reads must be a list");
         for (const read of reads) {
           if (!read || this.#find(read.id) !== read) throw new Error("unknown collection in access rule");
+          if (warming) this.#sightReads.add(read.id);
           if (!this.#store.has(read)) cold.add(read);
         }
       } catch (error) {

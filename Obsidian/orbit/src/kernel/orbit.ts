@@ -187,7 +187,7 @@ export class Orbit {
         if (!this.#closing) { this.#apply(); this.rightsChanged(act, local); }
       } else {
         for (const answer of this.#answers.values()) answer.refresh(act, local);
-        if (rights.size && act.do.some(c => rights.has(c.in))) this.work.frame(this.#rights, () => this.rightsChanged(act, local));
+        if (act.do.some(c => rights.has(c.in) || this.#gate.changesSight(c.in))) this.work.frame(this.#rights, () => this.rightsChanged(act, local));
       }
       if (!local && act.by.person === person && !act.by.agent && ["window", "note"].includes(act.via)) {
         const last = this.#active, mine = this.store.privateAct(act.act);

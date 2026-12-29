@@ -90,6 +90,35 @@ test("a broken reads declaration refuses writes and saved answers without exposi
   assert.equal([...me.all(notes)].length, 1);
 });
 
+test("a cold visibility dependency rechecks an open list even when the listed record has not changed", { tags: ["ops.check-access"] }, async t => {
+  const blocked = collection({ id: "links.blocked", feature: "links.link", key: { id: text(100) }, fields: { why: text(80) } });
+  const source = contract({ id: "links", collections: [blocked] });
+  const access = contract({ id: "access", guards: true });
+  const { world, device, make } = await start([
+    drive(source, () => ({})),
+    drive(access, context => ({ guard: {
+      may: () => ({ yes: true }),
+      reads: (of: Collection<any>) => of === notes ? [blocked] : [],
+      sees: (_: unknown, of: Collection<any>, id: string) => of !== notes || !context.get(blocked, id),
+    } })),
+  ]);
+  const id = await make();
+  await device.close();
+  const again = await device.open();
+  t.after(() => device.close());
+  const counts: number[] = [];
+  again.me.live(notes, {}, rows => { counts.push(rows.length); });
+  await world.finish(again.still());
+  assert.equal(counts.at(-1), 1);
+  assert.equal(again.part("links").state, "idle");
+  await world.finish(again.store.commit({ by: again.me.by, via: "test", op: "links.hide", do: [{
+    in: blocked.id, id, made: true, set: { why: "Not shared" }, seen: [],
+  }] }, again.me.signal));
+  await world.finish(again.still());
+  assert.equal(again.me.get(notes, id), undefined);
+  assert.equal(counts.at(-1), 0);
+});
+
 test("a guard sees the record it is judging once; the second guard can still refuse it", { tags: ["ops.check-access"] }, async t => {
   const access = contract({ id: "access", name: words("access"), guards: true });
   const second = contract({ id: "second", name: words("second"), guards: true });
