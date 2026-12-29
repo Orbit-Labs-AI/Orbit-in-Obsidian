@@ -37,6 +37,7 @@ Short guides for using Orbit in Obsidian on your own. Each page answers one ques
 | Page | Question |
 | --- | --- |
 | [Keep track of tasks](guide/tasks.md) | How do I write down what has to be done, and see what comes next? |
+| [Keep a project together](guide/projects.md) | How do I gather the notes, folders and tasks of one goal? |
 | [Settle a question](guide/decide.md) | How do I weigh options and later know why I chose one? |
 
 ## Agents

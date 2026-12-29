@@ -122,7 +122,12 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     const [key] = await screen.run(() => detail.all());
     strictEqual(await screen.run((key: TaskKey) => detail.get(key)!.title, key!), "Order the labels");
     await open(key!);
-    ok(await screen.run(() => document.querySelector(".orbit-dialog-text .orbit-sentence-pattern")!.textContent!.includes("in Guide.")));
+    ok(await screen.run(() => document.querySelector<HTMLElement>(".orbit-dialog-text .orbit-sentence-pattern")!.innerText.includes("in Guide.")));
+    await screen.run(() => { document.querySelector<HTMLElement>(".orbit-dialog-text .orbit-sentence-pattern [role=link]")!.focus(); });
+    await screen.key("Enter");
+    await until(() => document.querySelector<HTMLElement>(".orbit-dialog-title")!.innerText.trim() === "Guide");
+    await screen.key("Alt+ArrowLeft");
+    await until(() => document.querySelector<HTMLElement>(".orbit-dialog-title")!.innerText.trim() === "Order the labels");
     await press("Add");
     await press("Subtasks", -1);
     await until(() => document.activeElement?.matches("input, textarea") === true);

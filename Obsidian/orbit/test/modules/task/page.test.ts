@@ -131,7 +131,7 @@ test("only what the rights of the owner allow is offered, in every state, and wh
   strictEqual(mine.here.next, undefined);
   strictEqual(his.here.next, "start");
   deepStrictEqual(his.here.steps.map(step => step.id), ["start", "submit", "give-back"]);
-  deepStrictEqual(his.here.mayNot.toSorted(), ["acceptor", "assignees", "description", "due", "editing", "editors", "estimate", "parent", "prerequisites", "priority", "project", "related", "repeat", "start", "subtasks", "tags", "title"]);
+  deepStrictEqual([...his.here.mayNot].sort(), ["acceptor", "assignees", "description", "due", "editing", "editors", "estimate", "parent", "prerequisites", "priority", "project", "related", "repeat", "start", "subtasks", "tags", "title"]);
   deepStrictEqual(mine.here.mayNot, []);
   for (const step of ["start", "submit", "send-back", "finish", "reopen", "cancel"]) {
     for (const one of mine.here.steps) ok((taskRights[one.id as "finish"].from as readonly string[]).includes(orbit.me.get(tasks, key!)!.status), one.id);
