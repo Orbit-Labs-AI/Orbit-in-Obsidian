@@ -1,12 +1,46 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { DesktopExportFiles } from "../export-adapter.ts";
-import { exportFolder, exportName } from "../export-files.ts";
+import { checkPrivateExportPlace, exportFolder, exportName } from "../export-files.ts";
 import { replaceFile } from "./replace-file.ts";
 
 type Electron = typeof import("electron");
 
-export function desktopExportFiles(loadElectron: () => Promise<Electron>): DesktopExportFiles {
+export async function resolveRealPath(target: string): Promise<string> {
+  let current = path.resolve(target);
+  const missing: string[] = [];
+  let hops = 0;
+  for (;;) {
+    try {
+      const real = await fs.promises.realpath(current);
+      return missing.length ? path.join(real, ...missing.reverse()) : real;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if ((code === "ENOENT" || code === "ENOTDIR") && hops < 40) {
+        try {
+          const stat = await fs.promises.lstat(current);
+          if (stat.isSymbolicLink()) {
+            const linked = await fs.promises.readlink(current);
+            current = path.resolve(path.dirname(current), linked);
+            hops++;
+            continue;
+          }
+        } catch {
+        }
+      }
+      const parent = path.dirname(current);
+      if (parent === current) return missing.length ? path.join(current, ...missing.reverse()) : current;
+      missing.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+export function desktopExportFiles(
+  loadElectron: () => Promise<Electron>,
+  vaultRoot?: string | (() => string | null | undefined),
+): DesktopExportFiles {
+  const base = () => (typeof vaultRoot === "function" ? vaultRoot() : vaultRoot);
   const dialog = async (kind: "save" | "folder") => {
     const { remote } = await loadElectron();
     if (!remote?.dialog) throw new Error("The " + kind + " dialog is not available.");
@@ -54,5 +88,17 @@ export function desktopExportFiles(loadElectron: () => Promise<Electron>): Deskt
     },
 
     dirnamePath: path.dirname,
+
+    async checkPrivatePlace(targetPath, kind) {
+      const root = base();
+      if (!root) return;
+      await checkPrivateExportPlace(targetPath, {
+        privateCopy: true,
+        kind,
+        vaultRoot: root,
+        platform: process.platform,
+        resolve: resolveRealPath,
+      });
+    },
   };
 }

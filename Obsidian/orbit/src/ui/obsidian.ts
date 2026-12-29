@@ -173,7 +173,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
       scope.register(null, null, event => take(event) ? false : undefined);
       return whenActive(app, around.clock, win, () => { app.keymap.pushScope(scope); return () => app.keymap.popScope(scope); }, take);
     },
-    front: win => ({ elements: [...win.document.querySelectorAll(FRONT)], presses: PRESSES, bars: [...win.document.querySelectorAll(`${BARS}, .status-bar`)], dialog: win.document.querySelector(DIALOG) !== null }),
+    front: win => ({ elements: [...win.document.querySelectorAll(FRONT)], presses: PRESSES, bars: [...win.document.querySelectorAll(`${BARS}, .status-bar`)], main: win.document.querySelector(".workspace-split.mod-root"), dialog: win.document.querySelector(DIALOG) !== null }),
     clearDrawers(win) {
       if (win.document.body.classList.contains("is-sidebar-web-view")) return;
       if (!Platform.isPhone && !win.document.body.classList.contains("is-phone")) return;

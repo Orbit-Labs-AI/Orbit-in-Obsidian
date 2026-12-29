@@ -55,6 +55,17 @@ export interface PlannedEntry extends Reference {
   readonly module: string;
 }
 
+function planned(entry: Reference, module: string): PlannedEntry {
+  return {
+    id: entry.id, module, files: entry.files, stays: entry.stays,
+    get title() { return entry.title; },
+    get revisions() { return entry.revisions; },
+    get along() { return entry.along; },
+    take: (tx, action) => entry.take(tx, action),
+    ...(entry.attach ? { attach: (tx, from, to) => entry.attach!(tx, from, to) } : {}),
+  };
+}
+
 export interface PlannedAlong {
   readonly path: string;
   readonly to: string;
@@ -436,7 +447,7 @@ async function planRestore(
   const providers = await Promise.all(available.map(item => item.code ?? item.load()));
   const keys = [...allKeys];
   const entries: PlannedEntry[] = providers.flatMap((get, i) =>
-    get(keys, eye, "restore").map(entry => ({ ...entry, module: available[i]!.module })),
+    get(keys, eye, "restore").map(entry => planned(entry, available[i]!.module)),
   );
   const unknown = expectedModules.filter(name =>
     name !== "attachments" && !available.some(item => item.module === name),
@@ -616,7 +627,7 @@ export async function planAction(
   const available = deps.referenceSources();
   const providers = await Promise.all(available.map(item => item.code ?? item.load()));
   const entries: PlannedEntry[] = providers.flatMap((get, i) =>
-    get(keys, eye, action).map(entry => ({ ...entry, module: available[i]!.module })),
+    get(keys, eye, action).map(entry => planned(entry, available[i]!.module)),
   );
   const unknown = expectedModules.filter(name =>
     name === "attachments"
