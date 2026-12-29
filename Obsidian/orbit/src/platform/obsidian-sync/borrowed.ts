@@ -18,7 +18,7 @@ interface Native {
   server: { perFileMax: number; isConnected(): unknown } | null;
   localFiles: Record<string, { hash: string; size: number }>;
   serverFiles: Record<string, { path: string; uid: number; deleted: boolean; folder: boolean; hash: string; size: number }>;
-  newServerFiles: unknown[];
+  newServerFiles: Native["serverFiles"][string][];
   skippedFiles: Record<string, string>;
   fileRetry: Record<string, unknown>;
   filter: {
@@ -61,14 +61,15 @@ function vault(sync: Native) {
   return undefined;
 }
 
-function serverHash(sync: Native, path: string, bytes: number): string | undefined {
-  if (!Object.hasOwn(sync.serverFiles, path)) return;
-  const entry = sync.serverFiles[path], local = sync.localFiles[path];
+function serverHash(sync: Native, path: string, bytes: number, arriving = false): string | undefined {
+  const pending = arriving ? sync.newServerFiles.find(item => item?.path === path) : undefined;
+  const entry = pending ?? (Object.hasOwn(sync.serverFiles, path) ? sync.serverFiles[path] : undefined);
+  const local = sync.localFiles[path];
   if (!entry || entry.path !== path || entry.deleted !== false || entry.folder !== false ||
-      !Number.isSafeInteger(entry.uid) || entry.uid < 1 || entry.uid > sync.version ||
+      !Number.isSafeInteger(entry.uid) || entry.uid < 1 || !pending && entry.uid > sync.version ||
       !validNumber(bytes) || !validNumber(entry.size) || (entry.size !== bytes && entry.size !== bytes + encryptedOverhead)) return;
   const hash = entry.hash;
-  if (typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash) && (!local || local.size === bytes && local.hash === hash)) return hash;
+  if (typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash) && (!local || arriving && local.hash === "" || local.size === bytes && local.hash === hash)) return hash;
 }
 
 function matches(sync: Native, { path, bytes, sum }: Piece) {
@@ -156,11 +157,11 @@ export function syncVault(app: unknown): string | null {
 export function usesSync(app: unknown): boolean { return syncVault(app) !== null; }
 
 export function syncedNoteHash(app: unknown, path: string, bytes: number): string | undefined {
-  if (!/\.md$/i.test(path) || !usesSync(app)) return;
+  if (!/\.(?:md|markdown)$/i.test(path) || !usesSync(app)) return;
   return read(() => {
     const sync = pluginOf(app).instance;
-    if (!validNumber(sync.version) || !dictionary(sync.serverFiles) || !dictionary(sync.localFiles)) return;
-    return serverHash(sync, path, bytes);
+    if (!validNumber(sync.version) || !dictionary(sync.serverFiles) || !dictionary(sync.localFiles) || !Array.isArray(sync.newServerFiles)) return;
+    return serverHash(sync, path, bytes, true);
   });
 }
 

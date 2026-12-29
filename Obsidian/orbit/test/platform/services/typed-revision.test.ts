@@ -127,6 +127,36 @@ test("a matching Sync download is a carrier event on create or modify, even over
   assert.equal(await deliver("modify", path, "来自电脑\n"), "other");
 });
 
+for (const kind of ["create", "modify"] as const) {
+  test(`a pending Sync ${kind} is verified before the local and server hashes settle`, async t => {
+    const { sync, deliver, reads } = syncEvents(t);
+    const path = kind === "create" ? "Incoming.md" : "Updated.markdown";
+    const previous = sync.pushServerFile(path, "past");
+    const pending = sync.pushServerFile(path, "next");
+    sync.instance.version = previous.uid!;
+    if (kind === "create") delete sync.instance.serverFiles[path];
+    else sync.instance.serverFiles[path] = previous;
+    sync.putLocalFile(path, "next", { hash: "" });
+    sync.instance.newServerFiles.push({ path });
+    assert.equal(await deliver(kind, path, "next"), "other");
+    assert.deepEqual(reads, []);
+    sync.instance.newServerFiles[0] = pending;
+    assert.equal(await deliver(kind, path, "edit"), "other");
+    assert.equal(await deliver(kind, path, "next", kind === "modify" ? "local" : undefined), "carrier");
+    assert.equal(await deliver(kind, path, "next", "next"), "typed");
+  });
+}
+
+test("an overwritten local edit checks for a pending Sync download after reading the saved revision", async t => {
+  const { sync, deliver } = syncEvents(t);
+  const path = "Queue.md", pending = sync.pushServerFile(path, "next");
+  delete sync.instance.serverFiles[path];
+  const writing = deliver("modify", path, "next", "local");
+  sync.instance.newServerFiles.push(pending);
+  sync.putLocalFile(path, "next", { hash: "" });
+  assert.equal(await writing, "carrier");
+});
+
 test("Sync attribution does not read attachments, unknown notes, wrong sizes or inactive vaults", async t => {
   const { sync, deliver, reads } = syncEvents(t);
   const path = "one.md";

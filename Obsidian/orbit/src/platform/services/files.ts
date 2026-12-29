@@ -436,14 +436,20 @@ export function createObsidianFiles(options: {
   const edits = new WeakMap<TAbstractFile, { toString(): string } | null>();
   const refs: EventRef[] = [];
   let disposed = false;
-  const identify = (file: TAbstractFile, info: FileInfo, change: { origin: Origin }, edit?: { toString(): string } | null) => {
+  const identify = (file: TAbstractFile, info: FileInfo, change: { origin: Origin }) => {
+    const edit = edits.get(file);
+    edits.delete(file);
     if (change.origin.is !== "other" || info.folder || !isVaultFile(file)) return;
-    const expected = syncedNoteHash(app, info.path, info.bytes);
+    const expected = edit ? undefined : syncedNoteHash(app, info.path, info.bytes);
     if (!edit && !expected) return;
     void app.vault.read(file).then(saved => {
       if (disposed || index.get(info.path) !== info) return;
-      if (edit && saved === edit.toString()) change.origin = { is: "typed" };
-      else if (expected && expected === syncedNoteHash(app, info.path, info.bytes) && sha256(saved) === expected) change.origin = { is: "carrier" };
+      if (edit && saved === edit.toString()) {
+        change.origin = { is: "typed" };
+        return;
+      }
+      const hash = syncedNoteHash(app, info.path, info.bytes);
+      if (hash && (edit || hash === expected) && sha256(saved) === hash) change.origin = { is: "carrier" };
     }, () => { change.origin = { is: "other" }; });
   };
   const dispose = () => {
@@ -476,9 +482,7 @@ export function createObsidianFiles(options: {
       index.set(info.path, info);
       const origin = origins.consume(info.path, "changed");
       const change = { kind: "changed" as const, path: info.path, bytes: info.bytes, changed: info.changed, origin };
-      const edit = edits.get(file);
-      edits.delete(file);
-      identify(file, info, change, edit);
+      identify(file, info, change);
       batcher.push(change);
     }));
     refs.push(app.vault.on("delete", file => {
