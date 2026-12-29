@@ -8,6 +8,7 @@ import { linkAddress, mount, toast, type Words } from "../../ui/index.ts"
 import { listBoardRows } from "./list.ts"
 import { forWorkspace } from "./looks.ts"
 import { callsOf } from "./moves.ts"
+import { BoardCache } from "./cache.ts"
 import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView, viewLinkInput } from "./views.ts"
 import { draw } from "./view/screen.ts"
 
@@ -15,6 +16,8 @@ const words = { offered: ["Agent 想给你看看板", "Your agent wants to show 
 
 export default implement(boardModule, context => {
   const ties = new TieSources(context)
+  const cache = new BoardCache(context, ties, context.me)
+  context.defer(() => cache.dispose())
   let identityNow: IdentityReads | undefined
   const stopIdentity = context.items(identityReads, items => {
     const item = items[0]
@@ -89,7 +92,7 @@ export default implement(boardModule, context => {
       },
     },
     gives: {
-      "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens))) },
+      "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens), cache)) },
     },
   }
 })
