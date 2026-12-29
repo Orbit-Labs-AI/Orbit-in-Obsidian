@@ -53,7 +53,7 @@ export const Trash = component({
   const { board } = ui.props.peek()
   const facts: readonly Fact<InTrash>[] = [
     { id: "state", name: words.state, width: 120, draw: row => pair(statuses[row.status]) },
-    { id: "who", name: words.who, width: 140, draw: ({ by }) => by ? asWritten(board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent } : { to: "person", person: by.person })) : board.alone ? null : words.unknown },
+    { id: "who", name: words.who, width: 140, draw: ({ by }) => by ? board.authorWords(by.agent ? { person: by.person, agent: by.agent } : { person: by.person }) : board.alone ? null : words.unknown },
     { id: "day", name: words.day, width: 124, end: true, draw: row => row.at ? dayWords(localDay(row.at), board.today.value) : words.unknown },
   ]
   const own = {

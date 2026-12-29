@@ -1,10 +1,11 @@
-import { placesOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import { placesOf, unitOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { Repeat, StoredRepeat } from "../../contracts/repeat.ts";
 import { repeatWords } from "../../shared/days/repeat.ts";
 import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
-import { authorOf, writtenAt } from "../../shared/author.ts";
+import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
-import { newsOf, questionWords } from "../../shared/question.ts";
+import { deletionOf, endOf, newsOf, questionWords } from "../../shared/question.ts";
 import {
   ActionRow, Advanced, AlertBar, asWritten, Button, component, confirm, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Form, type From, type Life, type Line as MenuLine, type Opens, type PickerOption, type Property, type State, type ToolbarAction, type Words,
@@ -38,7 +39,6 @@ const words = {
   versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
   keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
   notNumber: ["请输入有效数字。", "Enter a valid number."], range: ["请输入 {min} 到 {max} 之间的数字。", "Enter a number from {min} to {max}."], wholeRange: ["请输入 {min} 到 {max} 之间的整数。", "Enter a whole number from {min} to {max}."], tooSmall: ["不能小于 {min}。", "Must be at least {min}."], tooLarge: ["不能大于 {max}。", "Must be at most {max}."], notSaved: ["没有保存，请检查后再试。", "Not saved. Check the value and try again."],
-  deleteTitle: ["删除“{title}”？", "Delete {title}?"],
 } satisfies Record<string, Words>;
 
 interface Held { readonly value: unknown; readonly typed: State<string>; readonly seen: Seen | null; readonly problem: State<Words | null> }
@@ -99,7 +99,7 @@ abstract class View {
     if (control === "choice") return pair(this.options(type)[String(value)] ?? { zh: String(value), en: String(value) });
     if (control === "many") { const all = (value as readonly unknown[]).map(one => this.source.nameOf(name, one)); return [all.join("、"), all.join(", ")]; }
     if (control === "words") return [(value as readonly string[]).join("、"), (value as readonly string[]).join(", ")];
-    if (typeof value === "number" && unit) { const each = value === 1 ? unit.one : unit.many; return [`${value} ${each.zh}`, `${value} ${each.en}`]; }
+    if (typeof value === "number" && unit) { const each = unitOf(value, unit); return [`${value} ${each.zh}`, `${value} ${each.en}`]; }
     return asWritten(control === "one" ? this.source.nameOf(name, value) : typeof value === "string" && !["title", "text"].includes(field.in) ? this.source.nameOf(name, value) : String(value));
   }
   options(type: Type<any>): Readonly<Record<string, Name>> { return type.options ?? type.of?.options ?? {}; }
@@ -170,7 +170,7 @@ abstract class View {
       return undefined;
     };
     return h(PlainField, {
-      label, value: held.typed, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many) }), validate, first: true,
+      label, value: held.typed, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many), unitOne: pair(unit.one) }), validate, first: true,
       onCommit: async (entered: string) => {
         const ok = await this.apply(name, () => this.commit(name, entered.trim() ? Number(entered) : null, undefined, held.seen), held, close);
         const err = held.problem.peek();
@@ -220,17 +220,30 @@ export class PageView extends View {
   readonly chosen = state<ReadonlySet<string>>(new Set());
   readonly #open: Readonly<Record<string, State<boolean>>>;
   readonly #lists = new Map<string, Omit<Parameters<typeof list<Row>>[0], "rows">>();
+  readonly #identity = state<IdentityReads | undefined>(undefined);
+  readonly #identityTick = state(0);
   form: DetailForm | null = null;
 
   constructor(screen: Screen, page: Page, life: Life) {
     const { stay } = page;
     super(screen, {
       data: page.data, key: page.key, values: () => shownOf(page.now.value)?.values ?? {}, seen: () => page.item, change: (name, value, event, seen) => page.change(name, value, event, seen ?? undefined), may: name => page.may(name), mayMake: name => page.mayMake(name), make: (name, words, event, seen) => page.make(name, words, event, seen ?? undefined),
-      choices: name => page.choices(name), nameOf: (name, value) => page.code.nameOf(name, value, stay),
+      choices: name => page.choices(name), nameOf: (name, value) => { void this.#identityTick.value; void this.#identity.value; return page.code.nameOf(name, value, stay); },
       problem: name => { const found = page.troubles.peek().get(name); return found ? { says: found.says, changed: Boolean(found.wanted) } : null; }, forget: name => page.forget(name),
     }, stay.workspace.kind, life, page.parts.map(part => part.name));
     this.page = page;
     this.#open = Object.fromEntries(page.parts.map(part => [part.name, state(true)]));
+    if (typeof stay.items === "function") {
+      life.own(stay.items(identityReads, items => {
+        const item = items[0];
+        if (!item) { this.#identity.value = undefined; return; }
+        if (item.code) { this.#identity.value = item.code; return; }
+        void item.load().then(code => { if (!life.ended) this.#identity.value = code; }, () => {});
+      }));
+    }
+    if (typeof stay.on === "function") {
+      stay.on(identityChanged, () => { this.#identityTick.value += 1; });
+    }
   }
 
   path(): Child {
@@ -283,6 +296,16 @@ export class PageView extends View {
     } });
   }
 
+  #author(input: AuthorInput) {
+    void this.#identityTick.value;
+    const { stay } = this.page;
+    return nameAuthor(input, {
+      me: stay.me,
+      workspace: this.workspace,
+      identity: this.#identity.value,
+      nameOf: id => stay.nameOf(id),
+    });
+  }
   wrote(stamp: Stamp | null): Words {
     if (!stamp) return words.nothing;
     const by = authorOf(stamp), at = writtenAt(stamp);
@@ -290,8 +313,10 @@ export class PageView extends View {
       const time = new Date(at);
       return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
     })() : null;
-    if (this.workspace === "solo" && !by?.agent) return when ?? words.unknownOrigin;
-    const who = by ? asWritten(by.agent ? by.agent.id : this.source.nameOf("person", by.person)) : words.unknownOrigin;
+    if (!by) return this.workspace === "solo" ? (when ?? words.unknownOrigin) : (when ? fill(words.wroteBy, { who: words.unknownOrigin, when }) : words.unknownOrigin);
+    const named = this.#author(stamp);
+    if (this.workspace === "solo" && named.you) return when ?? words.unknownOrigin;
+    const who = authorLabel(named);
     return when ? fill(words.wroteBy, { who, when }) : who;
   }
   version({ path, field }: Rival, { value }: Version): Words {
@@ -327,7 +352,7 @@ export class PageView extends View {
   readonly #other = state(true);
 
   lineWords(line: Line): Words {
-    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).map(([name, one]) => [name, typeof one !== "object" ? one : "day" in one ? both(language => formatDay(one.day, language)) : "person" in one ? asWritten(this.source.nameOf("person", one.person)) : one.title])));
+    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).map(([name, one]) => [name, typeof one !== "object" ? one : "day" in one ? both(language => formatDay(one.day, language)) : "person" in one ? authorLabel(this.#author({ person: one.person })) : one.title])));
   }
   line(line: Line, at: number): Child {
     const items = Object.values(line.with ?? {}).flatMap(one => typeof one === "object" && "item" in one ? [one] : []), said = this.lineWords(line);
@@ -354,31 +379,23 @@ export class PageView extends View {
       let last = this.page.question.peek();
       if (!last) return null;
       this.#confirming.value = step.id;
+      const asked = () => last = this.page.question.value ?? last!;
       const drawNews = () => {
-        const current = this.page.question.value ?? last!;
-        if (this.page.question.value) last = current;
-        const { step: now, again, gone, fields } = current, trouble = this.page.troubles.value.get(now.id);
+        const current = asked(), { step: now, again, gone, fields } = current, { news } = deletionOf(current), trouble = this.page.troubles.value.get(now.id);
         return [
-          gone ? h(AlertBar, { key: "gone", tone: "warn", text: pair(questionWords.gone) })
-            : again ? h(AlertBar, { key: "again", tone: "warn", text: pair(newsOf(current)), exits: [{ label: pair(questionWords.seen), onPress: () => { this.page.look(); } }] })
-              : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(this.workspace === "solo" ? words.sinceAlone : words.since, { names: this.fieldNames(fields) }) }),
+          news ? h(AlertBar, { key: "news", tone: "warn", text: pair(news), exits: gone ? [] : [{ label: pair(questionWords.seen), onPress: () => { this.page.look(); } }] })
+            : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(this.workspace === "solo" ? words.sinceAlone : words.since, { names: this.fieldNames(fields) }) }),
           !gone && !again && trouble && h(AlertBar, { key: "trouble", tone: "crit", text: fill(words.stepRefused, { reason: pair(trouble.says) }) }),
         ];
       };
       return confirm(() => {
-        const current = this.page.question.value ?? last!;
-        if (this.page.question.value) last = current;
-        const { step: now, again, gone } = current, along = now.along?.items ?? [];
-        const said = [...(now.says ?? []).map(one => fill(pair(one.words), one.with ?? {})), ...along.length ? [pair(now.along!.name)] : []];
+        const { title, says, items, act, blocked } = deletionOf(asked());
         return {
-          title: fill(words.deleteTitle, { title: now.item.title }),
-          says: [said.map(one => one[0]).join(""), said.map(one => one[1]).join(" ")],
-          items: along.map(one => one.title),
+          title: pair(title), says: pair(says), items,
           also: h(DeleteNews, { draw: drawNews, onLeave: () => { if (this.#confirming.peek() === step.id) this.#confirming.value = null; if (this.page.question.peek()?.step.id === step.id) this.page.drop(); this.page.forget(step.id); } }),
           tone: "danger",
           act: {
-            label: this.yes(pair(now.name), now),
-            blocked: gone ? pair(questionWords.gone) : again ? pair(questionWords.unsure) : undefined,
+            label: pair(act), blocked: blocked && pair(blocked),
             onPress: ({ event }: From) => this.page.confirm("", this.chosen.peek(), event),
           },
         };
@@ -408,7 +425,7 @@ export class PageView extends View {
     const question = this.page.question.value;
     if (!question) return undefined;
     const { step, again, gone, fields } = question, drop = () => { this.page.drop(); }, name = pair(step.name);
-    if (gone) return h(AlertBar, { key: "question", tone: "warn", text: pair(questionWords.gone), exits: [{ label: pair(questionWords.close), onPress: drop }] });
+    if (gone) return h(AlertBar, { key: "question", tone: "warn", text: pair(endOf(question)!), exits: [{ label: pair(questionWords.close), onPress: drop }] });
     const along = step.along?.items ?? [];
     return [
       again ? h(AlertBar, { key: "question", tone: "warn", text: pair(newsOf(question)), exits: [{ label: pair(questionWords.seen), onPress: () => { this.page.look(); } }, { label: pair(questionWords.drop), onPress: drop }] })
