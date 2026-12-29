@@ -876,19 +876,22 @@ test("starting anew before the sync has finished keeps the typed names and still
 test("from the press on start anew until Orbit has opened again this session writes and signs nothing about devices", { tags: ["identity.trust", "identity.devices"] }, async t => {
   const [mac, pad] = await seats(t, "Mac", "iPad") as [Seat, Seat];
   await pair(mac, pad);
+  await mac.press(update, { device: "Desk Mac" });
   await mac.press(renewDevice, { before: "me" });
   const key = mac.host.key!, list = () => [...mac.local.data].filter(([path]) => path.includes(known.id));
   const before = list();
   await pad.press(update, { device: "Pad" });
   await meet(mac, pad);
   assert.equal(mac.orbit.me.get(devices, key), undefined);
+  assert.deepEqual([mac.identity.here().name, mac.identity.owner(pad.host.key!)], ["Desk Mac", null]);
   await assert.rejects(mac.press(update, { device: "Late" }), refused("over"));
   assert.deepEqual(list(), before);
   await mac.restart();
   assert.equal(mac.identity.here().restoredConflict, false);
   await meet(mac, pad);
-  await pad.press(trustDevice, { key, person: mac.person });
-  assert.equal(await mayStart(pad, await mac.ask(pad), person => person === mac.person), "off");
+  await yes(pad, mac);
+  await pad.press(updateAgent, agent);
+  assert.equal(await mayStart(pad, await mac.ask(pad)), "start");
 });
 
 test("names and old answers from a package that could not sign are taken over, and no right with them", { tags: ["identity.me", "identity.writer", "identity.devices"] }, async t => {
