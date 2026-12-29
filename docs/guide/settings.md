@@ -2,7 +2,7 @@
 
 English | [简体中文](settings.zh-CN.md)
 
-Open Orbit in Obsidian inside Obsidian's settings to adjust how Orbit behaves, turn off features you do not need, and manage your devices. Every setting is written as a plain sentence whose underlined word saves as soon as you change it.
+Open Orbit in Obsidian inside Obsidian's settings to adjust how Orbit behaves, turn off features you do not need, and manage your devices. Every setting has a name, an explanation and a control at the right, and is saved as soon as you change it.
 
 ## Say what is wrong, or find a setting
 

@@ -77,7 +77,7 @@ export { PropertyList, type Property } from "./parts/property-list/property-list
 export { Schedule, type ScheduleCanMove, type ScheduleEntry, type ScheduleFilter, type ScheduleGroup, type ScheduleItem, type ScheduleMode, type ScheduleMove, type ScheduleMoveOutcome, type TimelineScale, type Weekday } from "./parts/schedule/schedule.ts";
 export { Segmented, type Option } from "./parts/segmented/segmented.ts";
 export { sentence, type Place } from "./parts/sentence-pattern/sentence-pattern.ts";
-export { fitBeside, SettingCause, SettingFind, SettingFold, SettingFound, SettingGroup, SettingHead, SettingIntro, SettingItemRow, SettingListEditor, SettingPart, SettingRow, SettingSection, SettingSelect, SettingSheet, SettingState, SettingSwitches, SettingTodoRow } from "./settings-row/index.ts";
+export { fitBeside, SettingCause, SettingFind, SettingFold, SettingFound, SettingGroup, SettingHead, SettingIntro, SettingItemRow, SettingListEditor, SettingPart, SettingRow, SettingSection, SettingSelect, SettingSheet, SettingState, SettingSwitches } from "./settings-row/index.ts";
 export { PriorityMark, priorityOf } from "./parts/priority-mark/priority-mark.ts";
 export { StateMark } from "./parts/state-mark/state-mark.ts";
 export { stepRows, type StepRowsProps } from "./parts/step-rows/step-rows.ts";

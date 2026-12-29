@@ -7,16 +7,20 @@ import { due } from "./files.ts";
 import { samples, version } from "./theme.ts";
 
 /** As scripts/settings/parts.jsonl has them: whole sentences, with the word that can be changed in braces. */
-const says = {
-  plain: { zh: "窗口使用 {Obsidian 自带的外观}。", en: "The window wears {Obsidian's own look}." },
-  theme: { zh: "窗口使用{主题“<text>”}。", en: "The window wears {the theme “<text>”}." },
-  orbit: { zh: "窗口使用 {Orbit 的外观}。", en: "The window wears {Orbit's own look}." },
+const short = {
+  plain: { zh: "Obsidian 默认", en: "Obsidian default" },
+  theme: { zh: "<text>", en: "<text>" },
+  orbit: { zh: "Orbit", en: "Orbit" },
 } satisfies Record<string, Words>;
+const lookSays: Words = {
+  zh: "选择 Obsidian 窗口的主题。Orbit 的外观有浅色和深色两种，跟随 Obsidian 的明暗设置；换回时恢复之前使用的主题。",
+  en: "Chooses the theme of the Obsidian window. Orbit's look comes in light and dark and follows Obsidian's color scheme; changing back restores the theme you had before.",
+};
 const captions = {
   plain: { zh: "Obsidian 自带的外观", en: "Obsidian's own look" },
   theme: { zh: "我的主题“<text>”", en: "My theme “<text>”" },
   orbit: { zh: "Orbit 的外观，有浅色和深色", en: "Orbit's own look, light and dark" },
-} satisfies Record<keyof typeof says, Words>;
+} satisfies Record<keyof typeof short, Words>;
 const keptSays: Words = {
   zh: "主题文件夹 Orbit 里的 <text> 是你改过的，更新不会替换它。想用回原来的，请删除这个文件夹，再选一次 Orbit 的外观。",
   en: "You have changed <text> in the theme folder Orbit, so updates leave it alone. To get the original back, delete that folder and choose Orbit's look again.",
@@ -31,7 +35,6 @@ const offerWords = {
 const each = ({ zh, en }: Words, change: (words: string, language: Language) => string): Words => ({ zh: change(zh, "zh"), en: change(en, "en") });
 const write = (words: Words, text: string) => each(words, one => one.replace("<text>", () => text));
 const keptWords = (kept: readonly ThemeFile[]) => each(keptSays, (one, language) => one.replace("<text>", kept.join(language === "zh" ? "、" : " and ")));
-const wordOf = (sentence: Words) => each(sentence, one => /\{(.*)\}/.exec(one)![1]!);
 
 export function lookOf(context: Context) {
   const themes = context.use(host), around = context.use(surroundings), ui = context.use(screens);
@@ -123,15 +126,15 @@ export function lookOf(context: Context) {
     let kept: readonly ThemeFile[] = [];
     const draw = () => {
       const { worn, accent } = themes, wearsOurs = worn === orbitTheme, name = wearsOurs ? own(stay) : worn ?? "";
-      const mine = name ? "theme" : "plain", sentence = write(says[wearsOurs ? "orbit" : mine], name);
-      const look: Line = { kind: "says", id: "ui.look", says: each(sentence, one => one.replace(/\{.*\}/, "{look}")), places: { look: {
+      const mine = name ? "theme" : "plain";
+      const look: Line = { kind: "row", id: "ui.look", name: lookPart.name, what: lookSays, control: {
         now: wearsOurs ? "orbit" : "own", name: lookPart.name,
         choose: [
-          { id: "own", words: wordOf(write(says[mine], name)), caption: write(captions[mine], name), act: { by: setLook, input: { look: "own" } }, ...!wearsOurs && { sample: "now" } },
-          { id: "orbit", words: wordOf(says.orbit), caption: captions.orbit, act: { by: setLook, input: { look: "orbit" } }, sample: { ...samples[around.dark ? "dark" : "light"], ...accent && { "--interactive-accent": accent } } },
+          { id: "own", words: write(short[mine], name), caption: write(captions[mine], name), act: { by: setLook, input: { look: "own" } }, ...!wearsOurs && { sample: "now" } },
+          { id: "orbit", words: short.orbit, caption: captions.orbit, act: { by: setLook, input: { look: "orbit" } }, sample: { ...samples[around.dark ? "dark" : "light"], ...accent && { "--interactive-accent": accent } } },
         ],
-      } } };
-      show(kept.length ? [look, { kind: "says", id: "ui.look-kept", says: keptWords(kept), places: {} }] : [look]);
+      }, ...kept.length && { note: keptWords(kept) } };
+      show([look]);
     };
     const follow = () => {
       draw();

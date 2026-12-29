@@ -135,10 +135,10 @@ test("the team notice explains the remote device, daily limit and account before
     parts.find(part => part.id === "agent.rules")?.code?.(stay, visible => { lines = visible; });
   });
   await alice.rest();
-  const notice = lines.find(line => line.kind === "says" && line.says.en.includes("AlphainO"));
-  assert.ok(notice?.kind === "says");
-  assert.match(notice.says.en, /allow.*device.*shared comments.*daily limit.*my account/i);
-  assert.match(notice.says.zh, /允许.*设备.*共享评论.*每日上限.*我的账号/);
+  const notice = lines.find(line => line.kind === "row" && line.what.en.includes("AlphainO"));
+  assert.ok(notice?.kind === "row");
+  assert.match(notice.what.en, /allow.*device.*shared comments.*daily limit.*my account/i);
+  assert.match(notice.what.zh, /允许.*设备.*共享评论.*每日上限.*我的账号/);
 });
 
 test("taking permission back asks again; only a refusal rule declines a later request without asking", { tags: ["delivery.check", "agent.rules"] }, async t => {
