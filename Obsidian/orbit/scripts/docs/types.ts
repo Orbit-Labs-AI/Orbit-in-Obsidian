@@ -96,5 +96,3 @@ export type PreviewHandoutSpec = {
   readonly warning: Bilingual;
   readonly untried: readonly Bilingual[];
 };
-
-export type ReferenceStaleChecker = (rootDir: string) => Promise<readonly DocFault[]> | readonly DocFault[];
