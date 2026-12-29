@@ -2072,16 +2072,29 @@ test("agent moves an anchor without asking, person Undo restores the previous pa
     const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, read1);
     const agent = ann.as({ person: "gh-ann", agent: { id: "alphaino" } });
 
-    const moved = await agent(moveAnchor, { anchor, to: { at: file, since, span: spanOfWords("northern gate") } });
+    await assert.rejects(
+      agent(moveAnchor, { anchor, to: { at: file, since, span: spanOfWords("northern gate") } }),
+      refused("unseen"),
+    );
+
+    const moved = await agent(
+      moveAnchor,
+      { anchor, to: { at: file, since, span: spanOfWords("northern gate") } },
+      { expect: ann.get(anchor)!.$.revision },
+    );
     assert.equal(ann.get(anchor)!.chosen?.words, "northern gate");
     assert.ok(moved.act);
 
     await ann.call(undo, { act: moved.act! }, { press: ann.orbit.press() });
     assert.equal(ann.get(anchor)!.chosen, null);
 
-    await agent(moveAnchor, { anchor, to: { at: file, since, span: spanOfWords("pump team") } });
+    await agent(
+      moveAnchor,
+      { anchor, to: { at: file, since, span: spanOfWords("pump team") } },
+      { expect: ann.get(anchor)!.$.revision },
+    );
     assert.equal(ann.get(anchor)!.chosen?.words, "pump team");
-    await agent(moveAnchor, { anchor });
+    await agent(moveAnchor, { anchor }, { expect: ann.get(anchor)!.$.revision });
     assert.equal(ann.get(anchor)!.chosen, null);
 
     await assert.rejects(
