@@ -75,8 +75,8 @@ test("one owner stops a branch including waiting work, then stops the request; d
   assert.equal(started.length, atOnce.normal);
   assert.match(atOnce.name.en, /Swarm subtasks/);
   assert.match(atOnce.name.zh, /Swarm 子任务/);
-  assert.match(atOnce.what.en, /one request at a time/i);
-  assert.match(atOnce.what.zh, /每次只处理一个请求/);
+  assert.match(atOnce.what.en, /all requests together/i);
+  assert.match(atOnce.what.zh, /所有请求合计/);
   const other = bench.orbit.as({ person: "lin" }, "automatic");
   await assert.rejects(bench.soon(other.call(startPart, { root, parent: root, ...assignment("denied") })), Refusal);
   await bench.soon(bench.orbit.me.call(stopPart, { part: first.part }, { press: bench.orbit.press() }));
