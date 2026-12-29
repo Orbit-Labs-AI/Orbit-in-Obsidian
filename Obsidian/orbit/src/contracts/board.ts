@@ -453,7 +453,7 @@ export const listBoard = operation({
   id: "board.list", feature: "board.list", does: "read", agent: "may",
   name: { zh: "读取看板", en: "Read the board" },
   what: { zh: "给出一个视图里的分组、条目和数量，与屏幕上看到的一致。", en: "The groups, items and counts of a view, exactly as a person sees them." },
-  input: shape({ of: kindOf, start, view: maybe(boardView), limit: maybe(whole(1, boardLimits.page, { zh: "最多几条；分组和数量总是完整的", en: "At most so many items; heads and counts are always whole" })), after: maybe(text(2_600)) }),
+  input: shape({ of: kindOf, start, view: maybe(boardView), shared: maybe(flag({ zh: "只包含共享记录，排除私密任务和私密项目", en: "Shared records only, excluding private tasks and projects" })), limit: maybe(whole(1, boardLimits.page, { zh: "最多几条；分组和数量总是完整的", en: "At most so many items; heads and counts are always whole" })), after: maybe(text(2_600)) }),
   output: shape({
     rows: list(row, 5_000), ...totals,
     hidden: shape({ done: whole(0, 1e6), canceled: whole(0, 1e6), archived: whole(0, 1e6), search: whole(0, 1e6), filters: named(whole(0, 1e6), boardLimits.filters) }),
