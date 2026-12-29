@@ -1,0 +1,27 @@
+import { equal } from "node:assert/strict";
+import { test } from "node:test";
+import { orbitFolder } from "../../../src/shared/orbit-root.ts";
+import { decode } from "../../kernel/store/adapter.ts";
+import { hash } from "../../kernel/store/disk.ts";
+import { team } from "../store/erase-team.ts";
+
+test("guard requires a proven erase of that exact target and an unchanged redaction, even under a fresh valid seal", { tags: ["store.erase-shared", "guard.mass-deletion"] }, async t => {
+  const open = team(t), ann = await open("ann"), bob = await open("bob");
+  const id = await ann.create("remove only me"), [old, body] = ann.piece(id);
+  await bob.receive([[old, body]]);
+  await ann.erase(id);
+  const path = orbitFolder + old, removed = new Map([[path, body]]);
+  const files = [{ path, gone: true, tracked: true, ignored: false, version: "old" }];
+  const signal = new AbortController().signal;
+  const replacement = ann.piece(id), kept = ann.pieces();
+  await bob.receive([replacement]);
+  equal((await bob.guard.coming(files, signal, { removed, kept: bob.pieces() })).get(path), "unexpected");
+  const [act] = decode(replacement);
+  const lines = JSON.stringify({ ...act, n: act!.n + 1 }) + "\n";
+  const raw = lines + JSON.stringify({ seal: ann.keys.id, of: 1, sum: hash(lines).slice(0, 20), sig: await ann.keys.sign("orbit/log/1\n" + lines) }) + "\n";
+  kept.delete(orbitFolder + replacement[0]);
+  kept.set(orbitFolder + replacement[0].replace(/[a-f0-9]{20}\.jsonl$/, hash(raw).slice(0, 20) + ".jsonl"), raw);
+  for (const inspect of [ann.guard.going, ann.guard.coming]) {
+    equal((await inspect(files, signal, { removed, kept })).get(path), "unexpected");
+  }
+});
