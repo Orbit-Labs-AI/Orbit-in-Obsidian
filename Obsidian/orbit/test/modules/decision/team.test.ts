@@ -227,11 +227,12 @@ test("carrying out an answer needs a reviewed plan; failed task updates roll bac
   const shown = await a.get();
   const task = (await a.call(createTask, { title: "Buy paper", related: [decision] })).out.tasks[0]!;
   const other = (await a.call(createTask, { title: "Unrelated" })).out.tasks[0]!;
-  const expected = { decision, review: shown.revision, start: [task], create: ["Order samples"] };
+  const dropped = (await a.call(createTask, { title: "Ask press B", prerequisites: [decision] })).out.tasks[0]!;
+  const expected = { decision, review: shown.revision, start: [task], cancel: [dropped], assign: [{ task, add: [{ to: "person" as const, person: "bob" }] }], create: ["Order samples"] };
   await assert.rejects(a.call(applyDecision, expected), only("plan-changed"));
   await assert.rejects(a.call(applyDecision, { ...expected, cancel: [other] }, { dry: true }), only("unrelated"));
   await assert.rejects(a.call(applyDecision, { ...expected, create: ["Order samples", "  "] }, { dry: true }), only("untitled"));
-  assert.equal([...a.me.all(tasks)].length, 2);
+  assert.equal([...a.me.all(tasks)].length, 3);
   assert.equal(a.me.get(tasks, task)!.status, "todo");
   const plan = (await a.call(applyDecision, expected, { dry: true })).plan!;
   assert.equal(a.me.get(tasks, task)!.status, "todo");
@@ -239,6 +240,8 @@ test("carrying out an answer needs a reviewed plan; failed task updates roll bac
   await a.call(applyDecision, expected, { plan: plan.seal });
   assert.equal((await a.get()).state, "applied");
   assert.equal(a.me.get(tasks, task)!.status, "in-progress");
+  assert.deepEqual(a.me.get(tasks, task)!.assignees, [{ to: "person", person: "bob" }]);
+  assert.equal(a.me.get(tasks, dropped)!.status, "canceled");
   assert.equal([...a.me.all(tasks)].find(t => t.title === "Order samples")?.related[0], decision);
   const again = await a.get();
   await assert.rejects(a.call(applyDecision, { ...expected, review: again.revision }, { dry: true }), only("decided"));

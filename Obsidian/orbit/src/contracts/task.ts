@@ -321,12 +321,23 @@ export const finishTask = operation({
 export const cancelTask = operation({
   ...authority("cancel"), feature: "task.status", does: "write",
   name: { zh: "取消任务", en: "Cancel a task" },
-  what: { zh: "取消会结束重复。只跳过本次则生成下一项。", en: "Canceling ends a repeat. Skip just this occurrence to make the next one." },
-  input: shape({ tasks: which, reason, skip: maybe(flag({ zh: "只跳过这一次", en: "Skip just this occurrence" })) }),
+  what: { zh: "取消会结束重复。只跳过一次用 task.skip。", en: "Canceling ends a repeat. To skip just one occurrence, use task.skip." },
+  input: shape({ tasks: which, reason }),
   output: written,
-  writes: [writes(tasks, { only: { status: ["canceled"], accepted: [null], repeat: [null] } }), writes(tasks, { create: true })],
+  writes: [writes(tasks, { only: { status: ["canceled"], accepted: [null], repeat: [null] } })],
+  refuses: { closed },
+  says: says({ zh: "取消任务并结束重复", en: "Cancel and stop repeating" }),
+});
+
+export const skipTask = operation({
+  ...authority("cancel"), id: "task.skip", feature: "task.repeat", does: "write",
+  name: { zh: "跳过本次", en: "Skip this occurrence" },
+  what: { zh: "取消这一次，生成下一项，重复继续。", en: "Cancels this occurrence and makes the next one. The repeat goes on." },
+  input: shape({ tasks: which, reason }),
+  output: written,
+  writes: [writes(tasks, { only: { status: ["canceled"], accepted: [null] } }), writes(tasks, { create: true })],
   refuses: { closed, "not-repeating": { zh: "只有重复任务可以跳过一次。", en: "Only a repeating task can skip an occurrence." } },
-  says: ({ skip, ...input }, language, names) => says(skip ? { zh: "跳过本次", en: "Skip this occurrence" } : { zh: "取消任务并结束重复", en: "Cancel and stop repeating" })(input, language, names),
+  says: says({ zh: "跳过本次", en: "Skip this occurrence" }),
 });
 
 export const repeatTask = operation({
@@ -691,7 +702,7 @@ export const taskModule = contract({
 
   needs: [detailModule], collections: [tasks], reads: [projects],
   operations: {
-    archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription, listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, repeatTask, splitTask, submitTask,
+    archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription, listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, repeatTask, skipTask, splitTask, submitTask,
     updateTask,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],

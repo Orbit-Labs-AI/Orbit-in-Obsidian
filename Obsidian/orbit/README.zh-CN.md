@@ -41,7 +41,7 @@ Agent 可以用 `decision.create` 和 `decision.update` 准备问题，用 `deci
 
 “完成”或“跳过本次”都最多生成一个后续任务，即使两台设备离线操作也是如此。后续任务沿用原任务的文字、人员、权限、项目和父任务，清单从未勾选状态开始。结果、讨论和原来的日期留在原任务上。撤销时两处一起撤销。重新打开后再完成，后续任务上的修改会保留，已经删除的后续任务不会恢复。取消任务会结束重复。笔记里带 🔁 的复选框仍由 Tasks 插件处理。
 
-Agent 创建任务时不设置重复，设置或结束重复前先征求同意。调用 `task.set-repeat` 时传入 `tasks` 和 `repeat`，后者是[结构化规则](src/contracts/repeat.ts)或 `null`。例如，`{"from":"due","rule":{"frequency":"monthly","monthDay":-1,"onNonWorking":"previous-working-day","end":{"count":6}}}` 表示每月最后一个工作日，含本次共六次。只跳过一次时，调用 `task.cancel` 并传入 `skip: true`。后台定时器不会创建任务。
+Agent 创建任务时不设置重复，设置或结束重复前先征求同意。调用 `task.set-repeat` 时传入 `tasks` 和 `repeat`，后者是[结构化规则](src/contracts/repeat.ts)或 `null`。例如，`{"from":"due","rule":{"frequency":"monthly","monthDay":-1,"onNonWorking":"previous-working-day","end":{"count":6}}}` 表示每月最后一个工作日，含本次共六次。只跳过一次时，调用 `task.skip`。后台定时器不会创建任务。
 
 ## 个人工作区的审阅
 

@@ -74,6 +74,21 @@ await walk(session, hand, "team decision", ready, [["start, cast and change by k
   await show(say("计票中", "Counting"));
   assert.equal((await get()).state, "counting");
   assert.deepEqual(overflow, []);
+  await hand.key("Escape", "Escape", 27);
+  await hand.until("closed while counting", () => !document.querySelector(".orbit-dialog"));
+  await hand.run(() => {
+    const { clock } = (window as any).app.plugins.plugins.orbit.running.host, now = clock.now.bind(clock);
+    clock.now = () => now() + 200_000;
+  });
+  await call("detail.open", { item: decision });
+  await show(say("已决定", "Decided"));
+  await hand.picture("decided");
+  await press(say("重新决定", "Decide again"));
+  await show(say("投票中", "Voting"));
+  const again = await get();
+  assert.equal(again.state, "open");
+  assert.ok(Date.parse(again.closes) > Date.now() + 2 * 86_400_000, "opened again for three days");
+  await hand.picture("reopened");
 }], ["several answers stay together on one ballot", async () => {
   await hand.key("Escape", "Escape", 27);
   await hand.until("first question closed", () => !document.querySelector(".orbit-dialog"));
