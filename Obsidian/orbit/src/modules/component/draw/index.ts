@@ -7,19 +7,20 @@ import { drawEmpty, drawSkipped } from "../wrong.ts";
 import { drawButton, type OutcomeHandler } from "./button.ts";
 import { drawForm, type FormSession } from "./form.ts";
 import { drawList } from "./list.ts";
-import { drawVote } from "./vote.ts";
+import { drawVote, type VoteSlot } from "./vote.ts";
 
 export interface DrawOptions {
   readonly placeKey: string;
   readonly onOutcome?: OutcomeHandler;
   readonly fieldsService?: FieldsService | null;
   readonly formSession?: FormSession;
+  readonly voteSlots?: Map<string, VoteSlot>;
 }
 
 export function drawPart(part: BlockPart, shown: Shown, frame: BlockFrame, options: DrawOptions): Child {
   switch (part.part) {
     case "list": return drawList(part, frame, options.placeKey, options.onOutcome);
-    case "vote": return drawVote(part, frame, options.placeKey, options.onOutcome);
+    case "vote": return drawVote(part, frame, options.placeKey, options.onOutcome, options.voteSlots);
     case "button": return drawButton(part, frame, options.placeKey, options.onOutcome);
     case "form": return drawForm(part, frame, options.placeKey, {
       ...(options.onOutcome ? { onOutcome: options.onOutcome } : {}),
@@ -50,9 +51,10 @@ export interface BlockViewProps {
   readonly onOutcome?: OutcomeHandler;
   readonly fieldsService?: FieldsService | null;
   readonly formSession?: FormSession;
+  readonly voteSlots?: Map<string, VoteSlot>;
 }
 
-export function drawBlock({ shown, frame, findings, placeKey, onRepair, onOutcome, fieldsService, formSession }: BlockViewProps): Child {
+export function drawBlock({ shown, frame, findings, placeKey, onRepair, onOutcome, fieldsService, formSession, voteSlots }: BlockViewProps): Child {
   const titleNode = shown.title
     ? h(Native, {
       key: `title:${shown.title}`,
@@ -72,6 +74,7 @@ export function drawBlock({ shown, frame, findings, placeKey, onRepair, onOutcom
       ...(onOutcome ? { onOutcome } : {}),
       ...(fieldsService !== undefined ? { fieldsService } : {}),
       ...(formSession ? { formSession } : {}),
+      ...(voteSlots ? { voteSlots } : {}),
     }));
 
   const notes = shown.notes ?? [];
