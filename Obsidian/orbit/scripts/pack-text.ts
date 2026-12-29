@@ -65,7 +65,7 @@ interface Use {
   readonly width: number;
 }
 
-export function packText(source: string) {
+export function packText(source: string, replaced?: (offset: number, bytes: number) => void) {
   const payload = "ORBIT_PACKED_TEXT", assignment = "ORBIT_TEXT_TABLE";
   const start = source.indexOf(payload);
   if (start < 0 || start !== source.lastIndexOf(payload) || !source.includes(assignment) || source.indexOf(assignment) !== source.lastIndexOf(assignment)) {
@@ -151,6 +151,7 @@ export function packText(source: string) {
       if (entry.index === undefined || brackets || width < 14) continue;
       name = typeof entry.value === "string" ? table + "[" + entry.index + "]" : copy + "(" + entry.index + ")";
     }
+    replaced?.(pos, width);
     chunks.push(source.slice(offset, pos), brackets ? "[" + name + "]" : " " + name + " ");
     offset = end;
   }
