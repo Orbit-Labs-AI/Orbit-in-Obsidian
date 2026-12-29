@@ -1,0 +1,5 @@
+@layer orbit.parts {
+  .orbit-notes {
+    inline-size: min(360px, calc(100vw - 56px));
+  }
+}

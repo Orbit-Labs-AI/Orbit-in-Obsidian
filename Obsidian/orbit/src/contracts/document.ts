@@ -27,9 +27,13 @@ import { pathPrivacy, type Guard } from "./guard.ts";
 
 export type FileKey = Key<"file">;
 
-export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {
+export function canRegisterPath(path: string): boolean {
   const parts = path.replaceAll("\\", "/").split("/");
-  if (parts.some(part => !part || part.startsWith(".")) || /^Orbit$/i.test(parts[0]!)) return "unknown";
+  return !parts.some(part => !part || part.startsWith(".")) && !/^Orbit$/i.test(parts[0]!);
+}
+
+export function pagePrivacy(workspace: { readonly kind: "solo" | "team" } | undefined, path: string, guard?: Pick<Guard, "privacy">): ReturnType<typeof pathPrivacy> {
+  if (!canRegisterPath(path)) return "unknown";
   return guard ? guard.privacy(path) : pathPrivacy(path, { folder: workspace?.kind === "solo" ? "" : null, ignored: false });
 }
 

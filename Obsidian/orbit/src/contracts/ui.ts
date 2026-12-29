@@ -101,6 +101,7 @@ export interface PeopleSpec<Value> extends Choosing<Changes<Value>> {
 
 /** Only adds: a note that is linked shows its own way to be taken off. The paths come in the order in which they were ticked; `document.ensure-key` gives their lasting keys within the act of the module. */
 export interface NotesSpec extends Choosing<readonly string[]> {
+  readonly archived?: (path: string) => boolean;
   readonly linked: () => readonly string[];
 }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Refusal } from "../../src/kernel/index.ts";
+import { NoteList } from "../../src/ui/parts/notes/notes.ts";
 import { choices } from "../../src/ui/parts/people/people.ts";
 import { PickerDraft } from "../../src/ui/parts/picker/draft.ts";
 import { CN_HOLIDAYS, formatDay, formatRepeat, parseNaturalDate, parseRepeat, quickDateChoices } from "../../src/ui/parts/date-field/calendar.ts";
@@ -149,6 +150,26 @@ test("a refusal preserves the ticks and its reason, prevents overlapping writes 
   assert.deepEqual([...draft.ids.peek()], ["c", "b", "a"]);
   assert.ok(await draft.finish(event));
   assert.deepEqual(calls, Array(2).fill({ add: ["c", "b", "a"], remove: [] }));
+});
+
+test("notes are read in bounded batches, searched beyond the first 150 and checked again at apply", { tags: ["ui.field-pickers"] }, () => {
+  let read = 0;
+  const latest = { path: "Shore/候鸟手册.md", changed: 8000, also: ["East flyway"] };
+  function *files() {
+    for (; read < 1024; read++) yield { path: "Log/" + read + ".md", changed: read };
+    yield latest;
+  }
+  const list = new NoteList(files(), { label: { zh: "关联笔记", en: "Link notes" }, linked: () => [], onApply: () => assert.fail() });
+  const first = list.find("");
+  assert.equal(first.next().value?.rows.length, 150);
+  assert.ok(read < 1024);
+  const alias = [...list.find("East flyway")].at(-1)!;
+  assert.equal(alias.rows[0]?.id, latest.path);
+  const all = [...list.find("")].at(-1)!;
+  assert.deepEqual([all.total, all.capped, all.rows.length, all.rows[0]?.id], [1025, true, 150, latest.path]);
+  const id = latest.path;
+  latest.path = "Orbit/Hidden.md";
+  assert.throws(() => list.apply([id], new Event("click")), Refusal);
 });
 
 test("solo shows only my agents, never names or clears hidden values, and shows nothing without agents", { tags: ["ui.solo-copy-guard", "ui.member-picker"] }, async () => {

@@ -17,7 +17,8 @@ import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { createMatchIndex, foldText, type MatchEntry, type MatchIndex } from "../../../shared/match/index.ts";
 
 const SEARCH_ABOVE = 8;
-const MAX_ROWS = 150;
+export const MAX_ROWS = 150;
+export type Matches = { readonly rows: readonly PickerOption[]; readonly total: number; readonly capped: boolean };
 const ROW_ESTIMATE_PX = 42;
 const BUFFER_ROWS = 6;
 const MAX_RECENT = 5;
@@ -93,6 +94,8 @@ type ListProps = {
   readonly wakeableOnly: boolean;
   readonly multiple: boolean;
   readonly about?: Words | undefined;
+  readonly results?: () => Matches;
+  readonly empty?: Words;
   readonly query: State<string>;
   readonly showSearch: boolean;
   readonly inline: boolean;
@@ -183,7 +186,8 @@ export const PickerList = component({
   });
 
   const matched = derived(() => {
-    const { query, recentKey } = ui.props.value.spec;
+    const { query, recentKey, results } = ui.props.value.spec;
+    if (results) return results();
     const q = query.value;
     const opts = allOptions.value;
     const byId = new Map(opts.map(o => [o.id, o]));
@@ -481,7 +485,7 @@ export const PickerList = component({
       },
       createElement("span", ui.at("tick"), createElement(Icon, { name: "plus" })),
       createElement("span", ui.at("body"), createElement("span", ui.at("title"), ui.say(fill(ui.words("create"), { query: query.value.trim() }))))),
-      rows.length === 0 && !createAllowed && createElement("p", { ...ui.at("empty"), role: "status" }, ui.say("empty"))),
+      rows.length === 0 && !createAllowed && createElement("p", { ...ui.at("empty"), role: "status" }, ui.say(spec.empty ?? "empty"))),
       capped && createElement("p", ui.at("more"), ui.say(fill(ui.words("more"), { shown: rows.length, total }))),
       thinking && thinkingLevels && thinkingLevels.length > 0 && createElement("div", ui.at("thinking"),
         createElement(Segmented, { label: ui.words("thinking"), options: thinkingLevels, value: thinking })),
