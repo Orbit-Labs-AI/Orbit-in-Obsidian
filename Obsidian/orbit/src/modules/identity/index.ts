@@ -264,10 +264,14 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const myself = () => roster.list().find(member => member.me);
     const places = team ? folders(context, myself, caller => context.emit(identityChanged, null, caller)) : null;
     const claiming = (name: string) => fill(memberWords.claiming, { name })[language() === "zh" ? 0 : 1];
+    let heard = context.newest(devices)?.read, isAwaited = false;
     const refresh = () => context.work.once("hear", "soon", async turn => {
-        const before = claimsFingerprint, act = context.newest(known)?.act;
+        const before = claimsFingerprint, act = context.newest(known)?.act, cards = context.newest(devices)?.read;
         await turn.call(updateKnown, {});
-        if (claimsFingerprint !== before && context.newest(known)?.act === act) context.emit(identityChanged, null, turn);
+        heard = cards;
+        const wasAwaited = isAwaited;
+        isAwaited = false;
+        if (wasAwaited || claimsFingerprint !== before && context.newest(known)?.act === act) context.emit(identityChanged, null, turn);
         wakeInbox(context);
         schedulePublish();
       });
@@ -368,6 +372,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       mayAsk: (purpose, signed, to) => rules.mayAsk(now, me, purpose, signed, to),
       vouches: (key, device, person, act) => act ? rules.signedFor(now(), me, claims, key, device, person, act) : rules.vouches(now(), me, key, device, person),
       wasVouched: (key, device, person) => rules.wasVouched(now(), me, key, device, person),
+      isCurrent: () => context.newest(devices)?.read === heard || (isAwaited = true, false),
     };
 
     const unanswered = () => {

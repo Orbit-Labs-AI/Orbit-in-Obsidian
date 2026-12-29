@@ -226,7 +226,7 @@ export class Store {
   async #reviewShared(markers: readonly [Act, boolean, string][]): Promise<void> {
     const rights = this.log.rights;
     if (!markers.length) return;
-    const valid = rights && await reviewShared(this.log, markers.map(([act]) => act), rights);
+    const valid = rights && rights.isCurrent?.() !== false ? await reviewShared(this.log, markers.map(([act]) => act), rights) : undefined;
     if (this.#stop.aborted) return;
     for (const [act, past, file] of markers) {
       if (this.knows(act.act)) continue;

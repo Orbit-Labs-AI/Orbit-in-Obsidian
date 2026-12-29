@@ -4,7 +4,7 @@ English | [简体中文](lead-start.zh-CN.md)
 
 This page covers what a maintainer sets up when sharing a vault with a team. For entering an existing team vault and confirming devices, see [Join a team](join.md) and [Your name and your devices](settings.md#your-name-and-your-devices).
 
-## Appoint the first administrator
+## Start team setup
 
 On a computer, open **Team** settings, choose **Advanced**, then **Start team setup**. Enter the additional private folder name, or leave it blank for none. Choose **Confirm and start** to become the first super administrator. You can then appoint several maintainers.
 

@@ -184,12 +184,15 @@ export function stops(list: List, me: Me, key: KeyText): readonly KeyText[] {
  * What each removal of a device that counts here had seen: those said by the devices of its person, unless a later yes overruled them, and the one made here.
  * About somebody else's device the word of her own devices comes first, so that everybody who trusts them reads the same.
  */
-function removals(list: List, me: Me, key: KeyText, person: PersonId | null): readonly (SeenActs | null)[] {
+function removals(list: List, me: Me, key: KeyText, person: PersonId | null, unnamed: SeenActs | null = null): readonly (SeenActs | null)[] {
   const row = list.get(key), found: (SeenActs | null)[] = [], kept = row?.kept ?? [];
   for (const { source, answer, card } of list.values()) {
     if (source === key || answer !== "yes" || !card || card.person !== person || !card.gone.includes(key)) continue;
     const by = card.heard && Object.hasOwn(card.heard, key) ? card.heard[key]! : [source];
-    if (!kept.includes(source) && !by.every(one => kept.includes(one))) found.push(card.until?.[key] ?? null);
+    if (kept.includes(source) || by.every(one => kept.includes(one))) continue;
+    const seen = card.until?.[key];
+    if (!seen && by.every(one => one !== source && list.get(one)?.answer === "yes" && !!list.get(one)?.card?.until?.[key])) continue;
+    found.push(seen ?? unnamed);
   }
   if (row?.gone && (person === me.person || !found.some(one => one !== null))) found.push(row.until ?? null);
   return found;
@@ -595,10 +598,11 @@ export function vouches(list: List, me: Me, key: KeyText, device: DeviceId, pers
 
 /**
  * Whether a signed team act counts as written by this person: her device signed it before anybody who may had removed that device.
+ * A removal that another device wrote with an older Orbit names nothing, so nothing of the removed device counts until that one is updated.
  * A device is hers by a yes given here, or by the word of another device of hers that counts; what a removal names stays named by it.
  */
 export function signedFor(list: List, me: Me, found: Found, key: KeyText, device: DeviceId, person: PersonId, act: { readonly sum: string }): boolean {
-  if (removals(list, me, key, person).some(seen => seen && !seen.sums.includes(act.sum))) return false;
+  if (removals(list, me, key, person, { acts: {}, sums: [] }).some(seen => seen && !seen.sums.includes(act.sum))) return false;
   if (key === me.key) return device === me.device && person === me.person;
   const row = list.get(key), is = (card: Card | null | undefined) => card?.key === key && card.device === device && card.person === person;
   if (row?.answer === "yes" && is(row.card)) return true;

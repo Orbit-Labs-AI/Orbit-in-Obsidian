@@ -451,6 +451,8 @@ export interface IdentityReads {
   /** Whether the key stands for this person now, or, with the digest of a signed team act, whether that act counts as hers: it does until a removal that had not seen it. */
   vouches(key: KeyText, device: DeviceId, person: PersonId, act?: { readonly sum: string }): boolean;
   wasVouched?(key: KeyText, device: DeviceId, person: PersonId): boolean;
+  /** Whether every device card that is here has been heard. If not, `identityChanged` tells when: what can't be taken back waits for that. */
+  isCurrent?(): boolean;
 }
 
 export const identityReads = point<Record<string, never>, IdentityReads>({
@@ -478,7 +480,7 @@ export interface IdentityHost {
 }
 
 export type FirstCard = Pick<Card, "name" | "form" | "called">;
-export type IdentityForCore = Pick<IdentityReads, "vouches" | "wasVouched" | "mine">;
+export type IdentityForCore = Pick<IdentityReads, "vouches" | "wasVouched" | "isCurrent" | "mine">;
 
 export const thisDevice = service<ThisDevice>(
   "host.this-device",

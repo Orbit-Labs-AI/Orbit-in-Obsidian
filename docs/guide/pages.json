@@ -4424,9 +4424,9 @@
       ],
       "sections": [
         {
-          "id": "first-administrator",
-          "en": "Appoint the first administrator",
-          "zh": "指定首位管理员",
+          "id": "team-setup",
+          "en": "Start team setup",
+          "zh": "开始团队设置",
           "for": "maintainer",
           "from": [],
           "owns": [],
