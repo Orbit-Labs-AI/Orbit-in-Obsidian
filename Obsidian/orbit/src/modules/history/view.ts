@@ -35,7 +35,7 @@ const NARROW_PX = 900;
 
 const pair = ({ zh, en }: Name): Words => [zh, en];
 const whyOf = (error: unknown): Words =>
-  error instanceof Refusal ? pair(error.says) : ["暂时无法完成操作，请重试。", "That did not work. Try again."];
+  error instanceof Refusal ? pair(error.says) : ["暂时无法完成操作，请重试。", "Could not complete this action. Try again."];
 
 interface HistoryViewDeps {
   readonly notes: () => Notes | undefined;
