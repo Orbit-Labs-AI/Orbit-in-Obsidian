@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { openOrbitApp } from "../../e2e/app.ts";
+import { Hand, pastFirstPage, walk } from "../../e2e/hand.ts";
+
+const original = "Estuary currents", corrected = "Estuary currents in winter", secret = "Unpublished soundings";
+const draft = "# Ferry\n\nThe tide turns here.\n\nKeep this paragraph.\n";
+const cited = `# Ferry\n\nThe tide turns here[^estuary].\n\nKeep this paragraph.\n\n## References\n\n[^estuary]: ${corrected}.`;
+const earlier = `At low tide[^estuary].\n\n## References\n\n[^estuary]: ${original}. See my field notes.`;
+const session = await openOrbitApp({
+  name: "cite", deadlineMs: 120_000,
+  seedFiles: { "Ferry.md": draft, "Crossing.md": earlier, "Private/Diary.md": "Soundings for the crew." },
+});
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), process.argv[2] && join(process.argv[2], "cite-"));
+const ready = () => hand.until("the library and citation commands are ready", () => {
+  const commands = (window as any).app.commands.commands;
+  return commands["orbit:cite.open"] && commands["orbit:cite.open-cite"] && commands["orbit:cite.tidy"];
+});
+const command = (id: string) => hand.run(id => (window as any).app.commands.executeCommandById("orbit:cite." + id), id);
+const closed = () => hand.until("the dialog closed", () => !document.querySelector(".orbit-dialog"));
+const library = ".workspace-leaf-content[data-type=orbit-references] .orbit-page";
+const row = (scope: string, title: string) => [...document.querySelectorAll<HTMLElement>(scope + " [role=row][data-id]")].find(el => el.innerText.includes(title));
+const field = ".orbit-dialog .orbit-text-field input";
+const saveTitle = async (before: string, title: string) => {
+  await hand.until("the reference title is editable", (field, before) => document.querySelector<HTMLInputElement>(field)?.value === before, field, before);
+  await hand.reach("title", field => document.querySelector(field), field);
+  await hand.key("a", "KeyA", 65, 4);
+  await hand.type(title);
+  await hand.press("save the reference", "Save");
+  await closed();
+  await hand.until("the saved title appears in the library", row, library, title);
+};
+const open = async (path: string) => {
+  await hand.run(async path => {
+    const { workspace, vault } = (window as any).app, leaf = workspace.getLeaf(false);
+    await leaf.openFile(vault.getFileByPath(path), { state: { mode: "source", source: false } });
+    const editor = leaf.view.editor;
+    editor.setCursor(editor.offsetToPos(editor.getValue().indexOf(".")));
+    editor.focus();
+  }, path);
+};
+const saved = async (path: string, expected: string) => {
+  await hand.until(path + " agrees in the editor and on disk", async (path, expected) => {
+    const { workspace, vault } = (window as any).app, view = workspace.activeLeaf?.view;
+    return view?.file?.path === path && view.editor.getValue() === expected && await vault.adapter.read(path) === expected;
+  }, path, expected);
+  assert.equal(await readFile(join(session.vault, path), "utf8"), expected);
+};
+const layout = async (zh: boolean) => {
+  await hand.until("the saved reference is visible", row, library, zh ? corrected : original);
+  const state = await hand.run(scope => {
+    const root = document.querySelector<HTMLElement>(scope)!;
+    const title = root.querySelector<HTMLElement>(".orbit-page-title")!, add = root.querySelector<HTMLElement>(".orbit-page-actions > button")!;
+    const a = title.getBoundingClientRect(), b = add.getBoundingClientRect();
+    const counts = root.querySelector<HTMLElement>(".orbit-page-counts")!;
+    return {
+      title: title.innerText.trim(), add: add.textContent?.trim(), search: root.querySelector<HTMLInputElement>(".orbit-page-find input")?.placeholder,
+      counts: counts.textContent, singleLine: a.width > 0 && b.width > 0 && a.right <= b.left && a.top < b.bottom && b.top < a.bottom,
+      fits: b.right <= innerWidth && root.scrollWidth <= root.clientWidth + 1,
+      rows: root.querySelector(".orbit-page-main > .orbit-table") ? "table" : root.querySelector(".orbit-page-main > .orbit-list") ? "list" : "",
+    };
+  }, library);
+  assert.equal(state.title, zh ? "文献" : "References");
+  assert.equal(state.add, zh ? "添加文献" : "Add reference");
+  assert.equal(state.search, zh ? "标题、作者或编号" : "Title, author or identifier");
+  assert.match(state.counts!, zh ? /待核实/ : /Not confirmed/);
+  assert.ok(state.singleLine && state.fits, JSON.stringify(state));
+  assert.equal(state.rows, zh ? "list" : "table");
+};
+
+await walk(session, hand, "cite", ready, [
+  ["keep a reference, filter the desktop library and correct the selected title", async () => {
+    await command("open");
+    await hand.press("add to the library", "Add reference");
+    await saveTitle("", original);
+    await layout(false);
+    await hand.picture("library-en");
+    await hand.searchPage();
+    await hand.type("zzzzzz");
+    await hand.until("no reference matches", scope => document.querySelector(scope)?.textContent?.includes("No matching references"), library);
+    await hand.key("a", "KeyA", 65, 4);
+    await hand.type("currents");
+    await hand.reach("open the search result", row, library, original);
+    await saveTitle(original, corrected);
+  }],
+  ["a reference kept for a private note is offered there but not in a shared note", async () => {
+    await hand.run(async title => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      await orbit.me.call(orbit.named("cite.create-reference"), { title, authors: [], kind: "article", note: "Private/Diary.md" });
+    }, secret);
+    await open("Private/Diary.md");
+    await command("open-cite");
+    await hand.until("the private note offers its reference", row, ".orbit-dialog", secret);
+    await hand.picture("private-picker");
+    await hand.key("Escape", "Escape", 27);
+    await closed();
+    await open("Ferry.md");
+    await command("open-cite");
+    await hand.until("the shared note offers the corrected reference", row, ".orbit-dialog", corrected);
+    assert.equal(await hand.run(title => document.querySelector(".orbit-dialog")!.textContent!.includes(title), secret), false);
+    await hand.picture("shared-picker");
+  }],
+  ["one selection writes the marker and bibliography; one Undo restores every byte", async () => {
+    await hand.reach("cite the selected work", row, ".orbit-dialog", corrected);
+    await closed();
+    await saved("Ferry.md", cited);
+    await hand.picture("footnote");
+    await hand.run(() => (window as any).app.workspace.activeLeaf.view.editor.focus());
+    await hand.key("z", "KeyZ", 90, 4);
+    await saved("Ferry.md", draft);
+    await hand.picture("undo");
+  }],
+  ["tidying updates an older entry without dropping the reader's own words", async () => {
+    await open("Crossing.md");
+    await command("tidy");
+    await saved("Crossing.md", earlier.replace(original, corrected));
+    await hand.picture("tidy");
+  }],
+  ["after restart the Chinese library fits one toolbar and a list at 390 px", async () => {
+    await hand.run(() => { localStorage.setItem("language", "zh"); });
+    await session.relaunch();
+    await ready();
+    await pastFirstPage(hand);
+    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+    await hand.run(() => {
+      const { app } = window as any;
+      app.workspace.leftSplit.collapse();
+      app.workspace.rightSplit.collapse();
+      app.changeTheme("obsidian");
+    });
+    await command("open");
+    await layout(true);
+    await hand.picture("library-zh-390");
+  }],
+]);
