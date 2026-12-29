@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   evaluateReview, reviewRights, versionOf, type Review, type ReviewDecision, type ReviewRequest, type ReviewTeam,
 } from "../../../src/contracts/review.ts";
-import type { FileInfo, Files, Look, Stamp } from "../../../src/kernel/index.ts";
+import type { Context, Eye, FileInfo, Files, Look, Stamp } from "../../../src/kernel/index.ts";
+import { countedReviews } from "../../../src/modules/review/counted.ts";
+import { Reviews } from "../../../src/modules/review/read.ts";
 import { heldOf, mayDo, type Actor } from "../../../src/modules/review/rights.ts";
 import { Versions } from "../../../src/modules/review/versions.ts";
 import { identities } from "../../../src/shared/held.ts";
@@ -112,6 +114,15 @@ test("of two records of one note, made before two devices had met, the stricter 
     assert.deepEqual([enough, due], ["every", "2027-01-05"]);
   }
   assert.deepEqual([heldOf([plain], look, identities("team", "bob", "bob"), false)].map(held => [held.enough, held.due]), [["one", null]]);
+});
+
+test("the numbers count what each person did: giving back and withdrawing are no request, and Carol's approval takes nothing from Bob's", { tags: ["review.several", "metrics.personal-reviews"] }, async () => {
+  const bob = says("bob", "send-back"), again = says("bob", "approve", { supersedes: [bob.id] }), carol = says("carol", "approve", { supersedes: [bob.id, again.id] });
+  const row = { review: "review:1", $: {}, asked: ["bob", "carol"], enough: "every", decisions: [bob, again, carol], requests: [asks("alice"), asks("bob", { kind: "give-back" }), asks("alice", { kind: "withdraw", round: 2 })] } as unknown as Review;
+  const look = { all: () => [row], wrote: (_of: unknown, _key: unknown, _field: unknown, member: string) => stamp([...row.requests, ...row.decisions].find(one => one.id === member)?.by ?? "alice") } as unknown as Eye;
+  const source = countedReviews(new Reviews({ workspace: { kind: "team", name: "Crew" }, me: "alice", device: "alice" } as unknown as Context, async () => undefined));
+  assert.deepEqual((await source.read(look)).map(one => [one.metric, one.by?.person, one.to]), [["review.requested", "alice", undefined], ["review.approved", "bob", ["alice"]], ["review.approved", "carol", ["alice"]]]);
+  assert.deepEqual(source.now!(look, "2026-12-29"), [{ metric: "review.waiting", n: 0 }]);
 });
 
 test("who may do what follows from the state, his part and what he has answered; an agent never decides", { tags: ["review.people-decide", "review.flow"] }, () => {

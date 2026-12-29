@@ -1,6 +1,7 @@
 import { detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, fileKey, registeredFiles, type FileKey } from "./document.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
+import { counted, units, type Metric } from "./metrics.ts";
 import {
   collection, command, contract, day, dialog, digest, each, event, files, flag, give, key, list, long, maybe, moment, one, operation, orNull, setting, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
@@ -502,6 +503,13 @@ export const toBuild = {
   "review-waiting": { operations: { handIn } },
 } as const;
 
+const metrics: readonly Metric[] = [
+  { id: "review.requested", name: { zh: "提交审阅", en: "Review requests" }, unit: units.reviews, how: { zh: "提交审阅的次数，修改后再次提交的也算。", en: "How often a note was submitted for review, also again after changes." } },
+  { id: "review.approved", name: { zh: "审阅通过", en: "Approved" }, unit: units.reviews, how: { zh: "通过的审阅，算在通过的那一天。被后来的结论取代的不算。", en: "Reviews that ended with Approve, on that day. One that a later verdict replaced doesn’t count." } },
+  { id: "review.sent-back", name: { zh: "退回修改", en: "Sent back" }, unit: units.reviews, how: { zh: "附理由退回的审阅，算在退回的那一天。被后来的结论取代的不算。", en: "Reviews that ended with Send back, on that day. One that a later verdict replaced doesn’t count." } },
+  { id: "review.waiting", name: { zh: "待审阅的笔记", en: "Waiting for review" }, unit: units.notes, now: true, how: { zh: "现在等待审阅的笔记，包括修改后等待复审的。", en: "Notes that wait for a review now, also those that wait for another one after changes." } },
+];
+
 export const reviewModule = contract({
   id: "review", name: { zh: "审阅", en: "Reviews" },
   what: { zh: "跟踪 Agent 或你修改后的笔记审阅状态，按版本通过、退回修改并自动发现通过后的变动。", en: "Tracks review rounds on a note by its lasting file key, approves one version, sends back with a reason, and flags later edits without Git." },
@@ -510,6 +518,7 @@ export const reviewModule = contract({
   events: [reviewChanged, reviewCreated],
   gives: [
     command(approveReview, { needs: "note", icon: "check-circle" }),
+    give(counted, { id: "review.counted", feature: "metrics.personal-reviews", data: { metrics } }),
     give(items, { id: "review.item", feature: "detail.item", data: reviewItem }),
     command(reopenReview, { needs: "note", icon: "rotate-ccw" }),
     command(submitReview, { needs: "note", icon: "file-check" }),

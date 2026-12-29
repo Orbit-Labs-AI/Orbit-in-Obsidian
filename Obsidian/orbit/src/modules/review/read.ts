@@ -29,11 +29,15 @@ export class Reviews {
   get vault(): Files { return this.#context.use(files); }
   get solo(): boolean { return this.#context.workspace.kind === "solo"; }
 
+  /** What holds of these records, and how they stand for this version, whatever has become of the note. */
+  standing(look: Pick<Look, "wrote">, rows: readonly Review[], version: string | null) {
+    const { me, device } = this.#context, { solo } = this, held = heldOf(rows, look, identities(solo ? "solo" : "team", me, device), solo), team = solo ? undefined : teamOf(held);
+    return { held, team, evaluation: evaluateReview(held, version, team && { team }) };
+  }
   /** One review from its records and the version that the note has now. */
   of(look: Look, register: FileRegister | undefined, rows: readonly Review[], version: string | null): ReviewNow {
-    const { me, device } = this.#context, { solo } = this, first = rows[0]!, file = canonicalFileKey(register, first.file!), about = register?.about(file);
-    const held = heldOf(rows, look, identities(solo ? "solo" : "team", me, device), solo), request = askerOf(held), team = solo ? undefined : teamOf(held);
-    const evaluation = evaluateReview(held, version, team && { team }), path = about && about.is !== "unknown" ? about.path : null;
+    const { solo } = this, first = rows[0]!, file = canonicalFileKey(register, first.file!), about = register?.about(file);
+    const { held, team, evaluation } = this.standing(look, rows, version), request = askerOf(held), path = about && about.is !== "unknown" ? about.path : null;
     const can = mayDo({ person: look.by.person, solo, maintains: solo, writes: true, ...look.by.agent && { agent: look.by.agent } }, evaluation, team?.asker ?? null);
     const own = solo ? evaluation.holding : evaluation.people.find(one => one.person === look.by.person)?.decision;
     const answer = own ?? held.decisions.filter(one => solo || one.by === look.by.person).toSorted((a, b) => compareDecisions(a, b))[0];
