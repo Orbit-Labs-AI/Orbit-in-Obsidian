@@ -157,6 +157,144 @@ function ceilMicrodollars(dollars: number): number | null {
   return Math.ceil(scaled);
 }
 
+export interface ReportedCounts {
+  readonly input?: unknown;
+  readonly read?: unknown;
+  readonly reread?: unknown;
+  readonly cacheWrite?: unknown;
+  readonly written?: unknown;
+  readonly answer?: unknown;
+  readonly thinking?: unknown;
+  readonly total?: unknown;
+  readonly malformed?: boolean;
+}
+
+export function evaluateUsageCounts(
+  counts: ReportedCounts | undefined,
+  evidence: ExchangeEvidence,
+  model: Model<Api>,
+  reported: AssistantMessage["usage"],
+): ExchangeUsage {
+  if (!evidence.streamComplete) {
+    return { status: "unknown", reason: evidence.stopReason === "aborted" ? "interrupted" : "failed" };
+  }
+  if (!counts) {
+    return { status: "unknown", reason: "missing" };
+  }
+  if (counts.malformed) {
+    return { status: "unknown", reason: "ambiguous" };
+  }
+
+  const {
+    input,
+    read: rawRead,
+    reread: rawReread = 0,
+    cacheWrite: rawCacheWrite = 0,
+    written: rawWritten,
+    answer: rawAnswer,
+    thinking: rawThinking,
+    total,
+  } = counts;
+  if ((input !== undefined && rawRead !== undefined) || (rawWritten !== undefined && rawAnswer !== undefined)) {
+    return { status: "unknown", reason: "ambiguous" };
+  }
+  if (!isNonNegativeSafeInt(rawReread) || !isNonNegativeSafeInt(rawCacheWrite)) {
+    return { status: "unknown", reason: "ambiguous" };
+  }
+
+  let read: number;
+  if (input !== undefined) {
+    if (!isNonNegativeSafeInt(input) || rawReread + rawCacheWrite > input) {
+      return { status: "unknown", reason: "ambiguous" };
+    }
+    read = input - rawReread - rawCacheWrite;
+  } else if (rawRead !== undefined) {
+    if (!isNonNegativeSafeInt(rawRead)) {
+      return { status: "unknown", reason: "ambiguous" };
+    }
+    read = rawRead;
+  } else {
+    return { status: "unknown", reason: "partial-output" };
+  }
+
+  const reread = rawReread;
+  const cacheWrite = rawCacheWrite;
+  const totalInput = read + reread + cacheWrite;
+  if (!isNonNegativeSafeInt(read) || !isNonNegativeSafeInt(totalInput)) {
+    return { status: "unknown", reason: "ambiguous" };
+  }
+  if (rawThinking !== undefined && !isNonNegativeSafeInt(rawThinking)) {
+    return { status: "unknown", reason: "ambiguous" };
+  }
+
+  const hasAnswerOutput = evidence.producedText || evidence.producedToolCall || evidence.stopReason === "toolUse";
+  const hasAnyOutput = hasAnswerOutput || evidence.producedThinking || evidence.stopReason === "length";
+
+  let written: number;
+  let thinking: number;
+  if (rawWritten !== undefined) {
+    if (!isNonNegativeSafeInt(rawWritten)) {
+      return { status: "unknown", reason: "ambiguous" };
+    }
+    written = rawWritten;
+    thinking = rawThinking ?? 0;
+    if (thinking > written) {
+      return { status: "unknown", reason: "ambiguous" };
+    }
+  } else {
+    if (rawAnswer !== undefined && !isNonNegativeSafeInt(rawAnswer)) {
+      return { status: "unknown", reason: "ambiguous" };
+    }
+    if (rawAnswer === undefined && rawThinking === undefined) {
+      return { status: "unknown", reason: "partial-output" };
+    }
+    if ((hasAnswerOutput && rawAnswer === undefined) || (evidence.producedThinking && rawThinking === undefined)) {
+      return { status: "unknown", reason: "partial-output" };
+    }
+    if ((hasAnswerOutput && rawAnswer === 0) || (evidence.producedThinking && rawThinking === 0)) {
+      return { status: "unknown", reason: "zero-after-output" };
+    }
+    thinking = rawThinking ?? 0;
+    written = (rawAnswer ?? 0) + thinking;
+    if (!isNonNegativeSafeInt(written)) {
+      return { status: "unknown", reason: "ambiguous" };
+    }
+  }
+
+  if (totalInput === 0) {
+    return { status: "unknown", reason: "missing" };
+  }
+  if (written === 0) {
+    return { status: "unknown", reason: hasAnyOutput ? "zero-after-output" : "missing" };
+  }
+  if (total !== undefined && (!isNonNegativeSafeInt(total) || total !== totalInput + written)) {
+    return { status: "unknown", reason: "ambiguous" };
+  }
+  if (
+    reported.input !== read ||
+    reported.cacheRead !== reread ||
+    reported.cacheWrite !== cacheWrite ||
+    reported.output !== written
+  ) {
+    return { status: "unknown", reason: "ambiguous" };
+  }
+
+  const costMicrodollars = isModelPriced(model) ? ceilMicrodollars(reported.cost.total) : null;
+  if (isModelPriced(model) && costMicrodollars === null) {
+    return { status: "unknown", reason: "ambiguous" };
+  }
+
+  return {
+    status: "known",
+    read,
+    reread,
+    cacheWrite,
+    written,
+    thinking,
+    costMicrodollars,
+  };
+}
+
 interface RawGoogleUsage {
   readonly promptTokenCount?: unknown;
   readonly cachedContentTokenCount?: unknown;
@@ -168,7 +306,7 @@ interface RawGoogleUsage {
 export class UsageObserver {
   private sawUsage = false;
   private ambiguousRaw = false;
-  private lastGoogleUsage: RawGoogleUsage | undefined;
+  private lastCounts: ReportedCounts | undefined;
 
   observe(api: WorkerModelApi, event: unknown): void {
     if (api !== "google-generative-ai" || !event || typeof event !== "object") return;
@@ -181,14 +319,15 @@ export class UsageObserver {
     }
     this.sawUsage = true;
     const raw = chunk.usageMetadata as RawGoogleUsage;
-    this.lastGoogleUsage = raw;
-    for (const field of [
-      raw.promptTokenCount,
-      raw.cachedContentTokenCount,
-      raw.candidatesTokenCount,
-      raw.thoughtsTokenCount,
-      raw.totalTokenCount,
-    ]) {
+    const counts: ReportedCounts = {
+      input: raw.promptTokenCount,
+      reread: raw.cachedContentTokenCount,
+      answer: raw.candidatesTokenCount,
+      thinking: raw.thoughtsTokenCount,
+      total: raw.totalTokenCount,
+    };
+    this.lastCounts = counts;
+    for (const field of [counts.input, counts.reread, counts.answer, counts.thinking, counts.total]) {
       if (field !== undefined && !isNonNegativeSafeInt(field)) {
         this.ambiguousRaw = true;
       }
@@ -219,86 +358,18 @@ export class UsageObserver {
     };
 
     if (!streamComplete) {
-      return {
-        usage: { status: "unknown", reason: stopReason === "aborted" ? "interrupted" : "failed" },
-        evidence,
-      };
+      return { usage: evaluateUsageCounts(undefined, evidence, model, message.usage), evidence };
     }
-
     if (api !== "google-generative-ai") {
       return { usage: { status: "unknown", reason: "ambiguous" }, evidence };
     }
-
-    if (!this.sawUsage || !this.lastGoogleUsage) {
-      return { usage: { status: "unknown", reason: "missing" }, evidence };
-    }
-    if (this.ambiguousRaw) {
-      return { usage: { status: "unknown", reason: "ambiguous" }, evidence };
-    }
-
-    const raw = this.lastGoogleUsage;
-    const prompt = raw.promptTokenCount;
-    const cached = raw.cachedContentTokenCount ?? 0;
-    const candidates = raw.candidatesTokenCount;
-    const thoughts = raw.thoughtsTokenCount;
-    const total = raw.totalTokenCount;
-
-    const inputReported = isNonNegativeSafeInt(prompt);
-    const outputReported = isNonNegativeSafeInt(candidates) || isNonNegativeSafeInt(thoughts);
-    if (!inputReported || !outputReported) {
-      return { usage: { status: "unknown", reason: "partial-output" }, evidence };
-    }
-    if (!isNonNegativeSafeInt(cached) || cached > prompt) {
-      return { usage: { status: "unknown", reason: "ambiguous" }, evidence };
-    }
-    if (candidates !== undefined && !isNonNegativeSafeInt(candidates)) {
-      return { usage: { status: "unknown", reason: "ambiguous" }, evidence };
-    }
-    if (thoughts !== undefined && !isNonNegativeSafeInt(thoughts)) {
-      return { usage: { status: "unknown", reason: "ambiguous" }, evidence };
-    }
-
-    const read = prompt - cached;
-    const reread = cached;
-    const thinking = thoughts ?? 0;
-    const written = (candidates ?? 0) + thinking;
-    if (!isNonNegativeSafeInt(read) || !isNonNegativeSafeInt(written)) {
-      return { usage: { status: "unknown", reason: "ambiguous" }, evidence };
-    }
-    if (prompt === 0) {
-      return { usage: { status: "unknown", reason: "missing" }, evidence };
-    }
-
-    const hasAnyOutput = producedText || producedThinking || producedToolCall || stopReason === "toolUse" || stopReason === "length";
-    if (written === 0 && hasAnyOutput) {
-      return { usage: { status: "unknown", reason: "zero-after-output" }, evidence };
-    }
-    if (total !== undefined && (!isNonNegativeSafeInt(total) || total < prompt + written)) {
-      return { usage: { status: "unknown", reason: "ambiguous" }, evidence };
-    }
-    if (
-      message.usage.input !== read ||
-      message.usage.cacheRead !== reread ||
-      message.usage.output !== written
-    ) {
-      return { usage: { status: "unknown", reason: "ambiguous" }, evidence };
-    }
-
-    const costMicrodollars = isModelPriced(model) ? ceilMicrodollars(message.usage.cost.total) : null;
-    if (isModelPriced(model) && costMicrodollars === null) {
-      return { usage: { status: "unknown", reason: "ambiguous" }, evidence };
-    }
-
+    const counts = !this.sawUsage
+      ? undefined
+      : this.ambiguousRaw
+        ? { ...(this.lastCounts ?? {}), malformed: true }
+        : this.lastCounts;
     return {
-      usage: {
-        status: "known",
-        read,
-        reread,
-        cacheWrite: 0,
-        written,
-        thinking,
-        costMicrodollars,
-      },
+      usage: evaluateUsageCounts(counts, evidence, model, message.usage),
       evidence,
     };
   }

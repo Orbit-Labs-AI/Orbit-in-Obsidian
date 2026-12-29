@@ -56,7 +56,7 @@ export const monthLimit = setting({
   id: "model.month-limit", feature: "model.cost-limit", type: whole(0, 10_000), normal: 20, for: "device", level: "main", when: { device: "computer" },
   at: "agents/answers", order: 30,
   name: { zh: "每月费用上限（估算）", en: "Most per month, by estimate" }, short: { zh: "每月费用上限", en: "Most per month" },
-  what: { zh: "由 Orbit 按公开价格估算，不是服务商的账单，0 表示不限制。", en: "Orbit estimates it from published prices, so the provider's bill can differ; 0 means no limit." },
+  what: { zh: "由 Orbit 按公开价格估算，不是服务商的账单；发出后停下的提问，或没有完整用量的回答，会按最高估算计入，0 表示不限制。", en: "Orbit estimates it from published prices, so the provider's bill can differ; a question stopped after sending, or answered without a complete count, stays at its highest estimate, and 0 means no limit." },
   words: [
     { zh: "费用 花钱 预算 限额 账单 美元", en: "cost money budget limit bill dollars" },
     { zh: "担心模型花太多钱", en: "afraid of a high bill for models" },

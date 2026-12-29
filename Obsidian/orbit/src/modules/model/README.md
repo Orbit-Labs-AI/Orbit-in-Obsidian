@@ -30,7 +30,7 @@ A provider that the worker can't speak to is refused as `unsupported-provider`, 
 
 ## What was used
 
-Each request is one row in `model.exchanges`, on this device. It is written at the dearest price and the full length before the request leaves, and corrected by what the provider counted. It becomes zero if the request never left or was turned away. An answer that broke off or came without a count stays at its most. The limits for the month and for one answer are sums over these rows, so a restart loses nothing. Reservations wait for each other, because two at once would both see the same rest.
+Each request is one row in `model.exchanges`, on this device. It is written at the dearest price and the full length before the request leaves, and corrected by what the provider counted. It becomes zero if the request never left or was turned away. An answer that broke off, was stopped after leaving, or came without a complete count stays at its most. The limits for the month and for one answer are sums over these rows, so a restart loses nothing. Reservations wait for each other, because two at once would both see the same rest.
 
 ## Tests
 

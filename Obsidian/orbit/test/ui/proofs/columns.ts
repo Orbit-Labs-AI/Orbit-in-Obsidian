@@ -33,41 +33,38 @@ const middle = (selector: string) => { const box = document.querySelector(select
 const start = async (screen: Screen, ...given: Parameters<typeof board>) => { await screen.run(board, ...given); await screen.rest(80); };
 
 export const columns: readonly Proof[] = [
-  { name: "the hard workspace: every one of its 200 tasks can be reached, nothing lies outside, and each column says how far it goes", async run({ screen }) {
-    await screen.size(1500, 900);
-    const wrong = await screen.run(async () => {
+  ...[1440, 1100, 760, 360].map((width): Proof => ({ name: `the hard workspace at ${width} px: every one of its 200 tasks can be reached, nothing lies outside, and each column says how far it goes`, async run({ screen }) {
+    await screen.size(Math.max(width + 60, 420), 900);
+    const wrong = await screen.run(async (width: number) => {
       const wrong: string[] = [], tasks = orbit.ugly().tasks, rest = (ms = 30) => new Promise(done => setTimeout(done, ms));
-      orbit.stand("board", () => orbit.columns<Task>(orbit.uglyColumns("hard")), "width:1440px;height:800px;overflow:auto");
+      orbit.stand("board", () => orbit.columns<Task>(orbit.uglyColumns("hard")), `width:${width}px;height:800px;overflow:auto`);
       const box = document.querySelector<HTMLElement>("#board")!;
-      for (const width of [1440, 1100, 760, 360]) {
-        box.style.width = `${width}px`;
-        await rest(80);
-        const seen = new Set<string>(), root = box.querySelector(".orbit-columns")!, edge = box.getBoundingClientRect().right;
-        for (const lane of ["backlog", "todo", "in-progress", "in-review", "done", "canceled"]) {
-          const shut = box.querySelector<HTMLElement>(`.orbit-columns-strip[data-lane="${lane}"], .orbit-columns-tab[data-lane="${lane}"]`);
-          if (shut && shut.getAttribute("aria-selected") !== "true") { shut.click(); await rest(80); }
-          const body = () => box.querySelector<HTMLElement>(`.orbit-columns-lane[data-lane="${lane}"] .orbit-columns-body`)!, scroller = () => width === 360 ? box : body(), foot = () => box.querySelector(`.orbit-columns-lane[data-lane="${lane}"] .orbit-columns-foot`)?.textContent ?? "";
-          const count = tasks.filter(task => task.status === lane).length;
-          scroller().scrollTop = 0;
-          await rest();
-          for (let turn = 0; turn < 400; turn += 1) {
-            for (const more of body().querySelectorAll<HTMLElement>('[data-kind="more"]')) { const at = scroller().scrollTop; more.click(); await rest(20); scroller().scrollTop = at; await rest(20); }
-            for (const row of body().querySelectorAll<HTMLElement>('[data-kind="row"]')) seen.add(row.dataset.id!);
-            for (const part of root.querySelectorAll(".orbit-columns-entry, .orbit-columns-strip, .orbit-columns-lane")) if (part.getBoundingClientRect().right > edge + 1) { wrong.push(`${width} ${lane}: ${part.className} lies outside`); break; }
-            const at = scroller(), before = at.scrollTop;
-            at.scrollTop += at.clientHeight * 0.8;
-            await new Promise(done => requestAnimationFrame(() => setTimeout(() => requestAnimationFrame(done))));
-            if (Math.abs(at.scrollTop - before) < 1) break;
-          }
-          if (foot() !== `一共 ${count} 项，到底了`) wrong.push(`${width} ${lane}: the foot says "${foot()}" at the end of ${count}`);
+      await rest(80);
+      const seen = new Set<string>(), root = box.querySelector(".orbit-columns")!, edge = box.getBoundingClientRect().right;
+      for (const lane of ["backlog", "todo", "in-progress", "in-review", "done", "canceled"]) {
+        const shut = box.querySelector<HTMLElement>(`.orbit-columns-strip[data-lane="${lane}"], .orbit-columns-tab[data-lane="${lane}"]`);
+        if (shut && shut.getAttribute("aria-selected") !== "true") { shut.click(); await rest(80); }
+        const body = () => box.querySelector<HTMLElement>(`.orbit-columns-lane[data-lane="${lane}"] .orbit-columns-body`)!, scroller = () => width === 360 ? box : body(), foot = () => box.querySelector(`.orbit-columns-lane[data-lane="${lane}"] .orbit-columns-foot`)?.textContent ?? "";
+        const count = tasks.filter(task => task.status === lane).length;
+        scroller().scrollTop = 0;
+        await rest();
+        for (let turn = 0; turn < 400; turn += 1) {
+          for (const more of body().querySelectorAll<HTMLElement>('[data-kind="more"]')) { const at = scroller().scrollTop; more.click(); await rest(20); scroller().scrollTop = at; await rest(20); }
+          for (const row of body().querySelectorAll<HTMLElement>('[data-kind="row"]')) seen.add(row.dataset.id!);
+          for (const part of root.querySelectorAll(".orbit-columns-entry, .orbit-columns-strip, .orbit-columns-lane")) if (part.getBoundingClientRect().right > edge + 1) { wrong.push(`${width} ${lane}: ${part.className} lies outside`); break; }
+          const at = scroller(), before = at.scrollTop;
+          at.scrollTop += at.clientHeight * 0.8;
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          if (Math.abs(at.scrollTop - before) < 1) break;
         }
-        const missing = tasks.filter(task => !seen.has(task.id)).map(task => task.id);
-        if (missing.length) wrong.push(`${width}: ${missing.length} missing, such as ${missing.slice(0, 5)}`);
+        if (foot() !== `一共 ${count} 项，到底了`) wrong.push(`${width} ${lane}: the foot says "${foot()}" at the end of ${count}`);
       }
+      const missing = tasks.filter(task => !seen.has(task.id)).map(task => task.id);
+      if (missing.length) wrong.push(`${width}: ${missing.length} missing, such as ${missing.slice(0, 5)}`);
       return wrong.slice(0, 12);
-    });
+    }, width);
     assert.deepEqual(wrong, []);
-  } },
+  } })),
   { name: "several parts whose whole stands in another column share a card under the path to it, and only they are counted, carried and have actions", async run({ screen }) {
     await start(screen, [{ id: "top", lane: "b" }, { id: "whole", lane: "b", of: "top" }, { id: "p1", lane: "a", of: "whole" }, { id: "p2", lane: "a", of: "whole" }, { id: "p3", lane: "a", of: "whole" }, { id: "alone", lane: "a" }]);
     const seen = await screen.run(() => {
