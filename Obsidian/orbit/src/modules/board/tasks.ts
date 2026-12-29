@@ -5,7 +5,7 @@ import { nameOfAssignee, priorities, statuses, tasks as taskRecords, type Assign
 import type { Look } from "../../kernel/index.ts"
 import { addDays, localDay } from "../../shared/day.ts"
 import { accepted, acceptorOf, concerns, heldOf, identities, type Acceptance } from "../../shared/held.ts"
-import { closed, TaskIndex } from "../../shared/tasks.ts"
+import { closed, taskReading, type TaskIndex } from "../../shared/tasks.ts"
 import { partsOfToday } from "./today.ts"
 
 export interface Item {
@@ -53,7 +53,7 @@ export class Tasks {
   readonly byKey: ReadonlyMap<string, Item>
 
   constructor(rows: readonly Task[], { look, me, device, workspace, today, deleted, ties }: Asking, before?: Tasks) {
-    const index = this.index = new TaskIndex(rows, { today, deleted: key => look.fate(taskRecords, key) === "deleted" ? deleted?.get(key) : undefined, ...ties && { other: ties.reader(look) } }), who = identities(workspace, me, device)
+    const index = this.index = taskReading(rows, { today, deleted, isDeleted: key => look.fate(taskRecords, key) === "deleted", ...ties && { other: ties.reader(look) } }), who = identities(workspace, me, device)
     const sees = new Map<ProjectKey, boolean>(), projectOf = (key: TaskKey) => {
       const project = index.project(key)
       if (project && !sees.has(project)) sees.set(project, look.get(projectRecords, project) !== undefined)
