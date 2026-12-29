@@ -24,13 +24,32 @@ interface RawNode extends RowNode {
   column: number;
 }
 
-interface RawEdge {
-  readonly from: string;
-  readonly to: string;
-  readonly src: string;
-  readonly dst: string;
-  readonly deciding: boolean;
-  readonly late: boolean;
+function goalFor(
+  prep: Prepared, ask: GoalsAsk, goal: number, way: Iterable<number>,
+  dueOf: (index: number) => string | null, isLate: (index: number) => boolean, days: number | null,
+): MapGoal {
+  const { tasks, isNow, steps, partsDone, partsAll } = prep;
+  const due = dueOf(goal);
+  let now = 0, asks = 0, late = false;
+  for (const i of way) {
+    if (isNow[i]) now += 1;
+    if (isExternal(tasks[i]!.id, tasks[i])) asks += 1;
+    if (!late) {
+      if (isLate(i)) late = true;
+      else if (i !== goal && due !== null && dueOf(i) !== null && dueOf(i)! > due) late = true;
+    }
+  }
+  const task = tasks[goal]!.id;
+  return {
+    task, project: ask.project(task), due, steps: steps[goal]!.to, now, ...asks > 0 && { asks },
+    parts: { done: partsDone[goal]!, all: partsAll[goal]! }, days, late,
+  };
+}
+
+function neighbors(nodes: ReadonlySet<number>) {
+  const links = new Map<number, Set<number>>();
+  for (const i of nodes) links.set(i, new Set());
+  return links;
 }
 
 export function faultsOf(read: GraphRead): readonly MapFault[] {
@@ -40,8 +59,8 @@ export function faultsOf(read: GraphRead): readonly MapFault[] {
 export function goalsOf(read: GraphRead, ask: GoalsAsk): readonly MapGoal[] {
   const prep = prepare(read);
   const {
-    tasks, parents, treeOrder, children, isFaulty, healthyOpen, openPrereqs, isNow,
-    steps, partsDone, partsAll, daysKnown, daysValue, goalIndices,
+    tasks, parents, treeOrder, children, isFaulty, healthyOpen, openPrereqs,
+    daysKnown, daysValue, goalIndices,
   } = prep;
   const n = tasks.length;
   const shownSet = ask.shown === null ? null : new Set(ask.shown);
@@ -94,31 +113,7 @@ export function goalsOf(read: GraphRead, ask: GoalsAsk): readonly MapGoal[] {
     const way = collectWayArray(prep, goalIdx, marks, stamp);
     if (shownSet !== null && !way.some(u => shownSet.has(tasks[u]!.id))) continue;
 
-    const goalDue = dues[goalIdx]!;
-    let now = 0;
-    let asks = 0;
-    let late = false;
-    for (const u of way) {
-      if (isNow[u]) now += 1;
-      if (isExternal(tasks[u]!.id, tasks[u])) asks += 1;
-      if (!late) {
-        if (ownLate[u]) late = true;
-        else if (u !== goalIdx && goalDue !== null && dues[u] !== null && dues[u]! > goalDue) late = true;
-      }
-    }
-
-    const taskId = tasks[goalIdx]!.id;
-    goals.push({
-      task: taskId,
-      project: ask.project(taskId),
-      due: goalDue,
-      steps: steps[goalIdx]!.to,
-      now,
-      ...asks > 0 && { asks },
-      parts: { done: partsDone[goalIdx]!, all: partsAll[goalIdx]! },
-      days: daysKnown[goalIdx] ? daysValue[goalIdx]! : null,
-      late,
-    });
+    goals.push(goalFor(prep, ask, goalIdx, way, i => dues[i]!, i => !!ownLate[i], daysKnown[goalIdx] ? daysValue[goalIdx]! : null));
   }
 
   goals.sort((a, b) => compareDue(a.due, b.due) || compareStr(a.task, b.task));
@@ -180,7 +175,7 @@ export function arrangeMap(read: GraphRead, ask: MapAsk): CausesMap {
   const prep = prepare(read);
   const {
     tasks, index, parents, children, isFaulty, healthyOpen, hasHealthyOpenChild,
-    openPrereqs, isNow, partsDone, partsAll, faultByTask, steps,
+    openPrereqs, partsDone, partsAll, faultByTask, steps,
   } = prep;
   const goalIdx = index.get(ask.goal);
 
@@ -225,12 +220,7 @@ export function arrangeMap(read: GraphRead, ask: MapAsk): CausesMap {
     return sub;
   };
 
-  const effPrereqsAll = new Map<number, Set<number>>();
-  const effFollowersAll = new Map<number, Set<number>>();
-  for (const u of way) {
-    effPrereqsAll.set(u, new Set());
-    effFollowersAll.set(u, new Set());
-  }
+  const effPrereqsAll = neighbors(way), effFollowersAll = neighbors(way);
   for (const u of way) {
     const pset = effPrereqsAll.get(u)!;
     for (let a = u; a >= 0; a = parents[a]!) {
@@ -243,54 +233,24 @@ export function arrangeMap(read: GraphRead, ask: MapAsk): CausesMap {
     }
   }
 
-  const isTaskLate = (u: number): boolean => {
-    const du = dueOf(u);
-    if (du === null) return false;
-    for (const pr of effPrereqsAll.get(u)!) {
-      const dp = dueOf(pr);
-      if (dp !== null && du < dp) return true;
-    }
-    if (hasHealthyOpenChild[u]) {
-      for (const d of subtreeOf(u)) {
-        if (d === u) continue;
-        const dd = dueOf(d);
-        if (dd !== null && du < dd) return true;
-      }
-    }
-    if (u === goalIdx) {
-      for (const t of way) {
-        if (t === goalIdx) continue;
-        const dt = dueOf(t);
-        if (dt !== null && du < dt) return true;
-      }
+  const laterThan = (indices: Iterable<number>, due: string, except: number) => {
+    for (const i of indices) {
+      if (i === except) continue;
+      const other = dueOf(i);
+      if (other !== null && due < other) return true;
     }
     return false;
   };
 
-  const goalDue = dueOf(goalIdx);
-  let now = 0;
-  let asks = 0;
-  let goalLate = false;
-  for (const u of way) {
-    if (isNow[u]) now += 1;
-    if (isExternal(tasks[u]!.id, tasks[u])) asks += 1;
-    if (!goalLate && (isTaskLate(u) || (u !== goalIdx && goalDue !== null && dueOf(u) !== null && dueOf(u)! > goalDue))) {
-      goalLate = true;
-    }
-  }
+  const isTaskLate = (u: number): boolean => {
+    const due = dueOf(u);
+    return due !== null && (laterThan(effPrereqsAll.get(u)!, due, u) ||
+      (!!hasHealthyOpenChild[u] && laterThan(subtreeOf(u), due, u)) ||
+      (u === goalIdx && laterThan(way, due, u)));
+  };
 
   const { chain, days } = buildChain(prep, goalIdx, way);
-  const goal: MapGoal = {
-    task: tasks[goalIdx]!.id,
-    project: ask.project(tasks[goalIdx]!.id),
-    due: goalDue,
-    steps: steps[goalIdx]!.to,
-    now,
-    ...asks > 0 && { asks },
-    parts: { done: partsDone[goalIdx]!, all: partsAll[goalIdx]! },
-    days,
-    late: goalLate,
-  };
+  const goal = goalFor(prep, ask, goalIdx, way, dueOf, isTaskLate, days);
 
   const shownSet = ask.shown === null ? null : new Set(ask.shown);
   const faults = collectWayFaults(prep, way, ancestorsOfG);
@@ -337,7 +297,7 @@ export function arrangeMap(read: GraphRead, ask: MapAsk): CausesMap {
 
   const owners = new Set<number>(ownerOf.values());
   const goalIsParent = Boolean(hasHealthyOpenChild[goalIdx]);
-  const ownerStep = (o: number) => o === goalIdx ? (goalIsParent ? steps[o]!.to + 1 : steps[o]!.to) : steps[o]!.to;
+  const ownerStep = (o: number) => steps[o]!.to + (o === goalIdx && goalIsParent ? 1 : 0);
 
   const extremeSubDue = (u: number, pickMax: boolean): string | null => {
     let best = dueOf(u);
@@ -370,22 +330,21 @@ export function arrangeMap(read: GraphRead, ask: MapAsk): CausesMap {
     return members;
   };
 
-  const ownerAdj = new Map<number, Set<number>>();
-  const ownerRev = new Map<number, Set<number>>();
-  for (const o of owners) {
-    ownerAdj.set(o, new Set());
-    ownerRev.set(o, new Set());
-  }
+  const ownerAdj = neighbors(owners), ownerRev = neighbors(owners);
 
   const directRaw: { readonly fromIdx: number; readonly toIdx: number; readonly src: number; readonly dst: number }[] = [];
+
+  const connect = (src: number, dst: number, fromIdx: number, toIdx: number) => {
+    directRaw.push({ fromIdx, toIdx, src, dst });
+    ownerAdj.get(src)!.add(dst);
+    ownerRev.get(dst)!.add(src);
+  };
 
   const attachPrereq = (pr: number, targetOwner: number, toIdx: number) => {
     const po = ownerOf.get(pr);
     if (po !== undefined) {
       if (po !== targetOwner && ownerStep(po) < ownerStep(targetOwner)) {
-        directRaw.push({ fromIdx: pr, toIdx, src: po, dst: targetOwner });
-        ownerAdj.get(po)!.add(targetOwner);
-        ownerRev.get(targetOwner)!.add(po);
+        connect(po, targetOwner, pr, toIdx);
       }
       return;
     }
@@ -400,9 +359,7 @@ export function arrangeMap(read: GraphRead, ask: MapAsk): CausesMap {
         if (hasInternalFollower) break;
       }
       if (!hasInternalFollower && so !== targetOwner && ownerStep(so) < ownerStep(targetOwner)) {
-        directRaw.push({ fromIdx: so, toIdx, src: so, dst: targetOwner });
-        ownerAdj.get(so)!.add(targetOwner);
-        ownerRev.get(targetOwner)!.add(so);
+        connect(so, targetOwner, so, toIdx);
       }
     }
   };
@@ -447,9 +404,7 @@ export function arrangeMap(read: GraphRead, ask: MapAsk): CausesMap {
     for (const o of owners) {
       if (o === goalIdx) continue;
       if (ownerAdj.get(o)!.size === 0) {
-        directRaw.push({ fromIdx: o, toIdx: goalIdx, src: o, dst: goalIdx });
-        ownerAdj.get(o)!.add(goalIdx);
-        ownerRev.get(goalIdx)!.add(o);
+        connect(o, goalIdx, o, goalIdx);
       }
     }
   }
@@ -482,14 +437,13 @@ export function arrangeMap(read: GraphRead, ask: MapAsk): CausesMap {
 
   const keyOfOwner = new Map<number, string>();
   const nodes: RawNode[] = [];
-  const bundled = new Set<number>();
 
   for (const list of bundleGroups.values()) {
     if (list.length < MORE_MIN) continue;
     list.sort((a, b) => compareStr(tasks[a]!.id, tasks[b]!.id));
     const ids = list.map(i => tasks[i]!.id);
     const key = "more:" + ids[0]!;
-    for (const o of list) { bundled.add(o); keyOfOwner.set(o, key); }
+    for (const o of list) { keyOfOwner.set(o, key); }
     nodes.push({
       key, is: "more", task: ids[0]!, tasks: ids, step: ownerStep(list[0]!),
       outside: list.every(isOwnerOutside), late: list.some(isTaskLate), column: 0, row: 0,
@@ -498,7 +452,7 @@ export function arrangeMap(read: GraphRead, ask: MapAsk): CausesMap {
 
   const sortedOwners = [...owners].sort((a, b) => compareStr(tasks[a]!.id, tasks[b]!.id));
   for (const o of sortedOwners) {
-    if (bundled.has(o)) continue;
+    if (keyOfOwner.has(o)) continue;
     const id = tasks[o]!.id;
     keyOfOwner.set(o, id);
     const common = { key: id, task: id, step: ownerStep(o), outside: isOwnerOutside(o), late: isTaskLate(o), column: 0, row: 0 };
@@ -512,46 +466,28 @@ export function arrangeMap(read: GraphRead, ask: MapAsk): CausesMap {
   stepsUsed.forEach((s, col) => stepToCol.set(s, col));
   for (const node of nodes) node.column = stepToCol.get(node.step)!;
 
-  const lineMap = new Map<string, RawEdge>();
-  for (const edge of directRaw) {
-    const srcKey = keyOfOwner.get(edge.src)!;
-    const dstKey = keyOfOwner.get(edge.dst)!;
-    if (srcKey === dstKey) continue;
-    const deciding = decidingOwnerPairs.has(edge.src + "\0" + edge.dst);
-    let late = false;
-    if (edge.dst === goalIdx && goalIsParent) {
-      const gDue = dueOf(goalIdx);
-      const sDue = collapsedParents.has(edge.src) ? extremeSubDue(edge.src, true) : dueOf(edge.fromIdx);
-      late = gDue !== null && sDue !== null && sDue > gDue;
-    } else {
-      const sDue = collapsedParents.has(edge.src) && edge.fromIdx === edge.src ? extremeSubDue(edge.src, true) : dueOf(edge.fromIdx);
-      const tDue = collapsedParents.has(edge.dst) && edge.toIdx === edge.dst ? extremeSubDue(edge.dst, false) : dueOf(edge.toIdx);
-      late = sDue !== null && tDue !== null && tDue < sDue;
-    }
-    const pairKey = srcKey + "\0" + dstKey;
-    const fromId = tasks[edge.fromIdx]!.id;
-    const toId = tasks[edge.toIdx]!.id;
+  const lineMap = new Map<string, MapLine>();
+  for (const { src, dst, fromIdx, toIdx } of directRaw) {
+    const source = keyOfOwner.get(src)!;
+    const target = keyOfOwner.get(dst)!;
+    if (source === target) continue;
+    const deciding = decidingOwnerPairs.has(src + "\0" + dst);
+    const toGoal = dst === goalIdx && goalIsParent;
+    const start = collapsedParents.has(src) && (toGoal || fromIdx === src) ? extremeSubDue(src, true) : dueOf(fromIdx);
+    const end = toGoal ? goal.due : collapsedParents.has(dst) && toIdx === dst ? extremeSubDue(dst, false) : dueOf(toIdx);
+    const late = start !== null && end !== null && end < start;
+    const pairKey = source + "\0" + target;
+    const from = tasks[fromIdx]!.id, to = tasks[toIdx]!.id;
     const prev = lineMap.get(pairKey);
-    if (!prev) {
-      lineMap.set(pairKey, { from: fromId, to: toId, src: srcKey, dst: dstKey, deciding, late });
-    } else {
-      const chooseNew = (deciding && !prev.deciding)
-        || (deciding === prev.deciding && compareStr(fromId, prev.from) < 0)
-        || (deciding === prev.deciding && fromId === prev.from && compareStr(toId, prev.to) < 0);
-      lineMap.set(pairKey, {
-        from: chooseNew ? fromId : prev.from,
-        to: chooseNew ? toId : prev.to,
-        src: srcKey,
-        dst: dstKey,
-        deciding: prev.deciding || deciding,
-        late: prev.late || late,
-      });
-    }
+    const keep = prev && (deciding !== prev.deciding ? prev.deciding
+      : (compareStr(from, prev.from) || compareStr(to, prev.to)) >= 0);
+    lineMap.set(pairKey, {
+      from: keep ? prev.from : from, to: keep ? prev.to : to, source, target,
+      deciding: deciding || !!prev?.deciding, late: late || !!prev?.late,
+    });
   }
 
-  const lines: MapLine[] = [...lineMap.values()]
-    .map(e => ({ from: e.from, to: e.to, source: e.src, target: e.dst, deciding: e.deciding, late: e.late }))
-    .sort((a, b) => compareStr(a.source, b.source) || compareStr(a.target, b.target));
+  const lines = [...lineMap.values()].sort((a, b) => compareStr(a.source, b.source) || compareStr(a.target, b.target));
 
   const nodeIdx = new Map<string, number>();
   nodes.forEach((n, i) => nodeIdx.set(n.key, i));

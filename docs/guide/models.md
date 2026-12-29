@@ -22,9 +22,13 @@ If the model offers more than one **Thinking level**, pick one in that window or
 
 To cap how long one reply gets (including thinking), open **Runs** under **Agents** and set **Most tokens in one answer** (16,000 tokens by default; `0` lets the model decide). If the chosen model cannot enforce that cap, nothing is sent until you choose `0` or a supported cap.
 
+Under **Model and accounts**, choose **Check the local search model** on the **Search by meaning: EmbeddingGemma 2 (local)** row. On a computer with llama.cpp’s `llama-embedding`, **Check size on Hugging Face** retrieves only the model details. Review Google’s Apache 2.0 licence, the Q8 file size and free space, then press the button showing the download size to accept the licence and start the download. Orbit reserves another 512 MiB. **Stop** discards the partial file. Check storage on the same row. The removal button beside it shows how much space deleting the local model will free. If the cache points into your vault or uses a symbolic link, Orbit leaves it alone. Search uses words on phones and tablets, or while the model is unavailable. It never switches to a server by itself.
+
 ## Know what leaves this device
 
 Review what leaves your notes before any question is sent.
+
+On a computer, you can use a configured local server without a cloud subscription or API key if the server accepts requests without a key. Only you can check its model list. That check sends no notes and does not give permission to send content. Choose a model and agree separately for each use, such as answering questions or searching.
 
 Press **Read and decide** on **Agents** to open **Who receives what you ask**. It names the provider, model, address, paying account, price per million tokens (or notes when the price is unknown), and your limits. For Google, it also notes that on the free tier Google may use sent content to improve its products, because Orbit cannot tell which tier your key uses. Press **Agree** to allow sending.
 

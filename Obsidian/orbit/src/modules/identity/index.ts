@@ -6,7 +6,7 @@ import {
   identityModule,
   identityRefusals,
   identitySeed,
-  known,
+  known, earlierNames, GITHUB_LOGIN, oldNameWriter,
   linkRecords,
   page,
   people,
@@ -52,6 +52,7 @@ import { acceptDevices, invitation } from "./team/devices/devices.ts";
 import { drawCard } from "./card/view.ts";
 import { drawOverview, drawWorkspace } from "./overview.ts";
 import * as rules from "./rules.ts";
+import { oldNames } from "./old.ts";
 import type { Found, List, Me, No, Proven, Row } from "./rules.ts";
 import { drawStatus } from "./status.ts";
 import { drawIdentityPage } from "./view.ts";
@@ -306,7 +307,13 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       owner: key => rules.owner(now(), me, first, key),
       byline: wrote => {
         const line = rules.byline(now(), me, first, wrote, claimOf, language(), host.former);
-        return team ? inTeam(line, wrote, me, roster.of, claiming) : line;
+        const shown = team ? inTeam(line, wrote, me, roster.of, claiming) : line;
+        if (shown !== line || !wrote.old || !wrote.by || shown.sure !== "as-written" || context.workspace.kind !== "team") return shown;
+        if (typeof wrote.old !== "object" || !("from" in wrote.old) || typeof wrote.old.from !== "string" || !/^team(?:$|[:/])/.test(wrote.old.from)) return shown;
+        const login = wrote.by.person.replace(/^gh-/, "");
+        if (!GITHUB_LOGIN.test(login)) return shown;
+        const label = context.get(earlierNames, login)?.label;
+        return label && label !== login ? { ...shown, name: label + " (@" + login + ")" } : shown;
       },
       who: (id, written) => rules.who(now(), me, id, written),
       author: wrote => rules.author(now(), me, wrote),
@@ -333,6 +340,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     return {
       operations: {
+        importNames: oldNameWriter.take,
         confirmDevice: byHand<Of<typeof confirmDevice.input>>((list, { seen }) =>
           rules.confirmSelf(list, me, seen ?? []),
         ),
@@ -452,6 +460,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         ...cardOperations(context, reads, eye => ({ list: listOf(eye), me, team, claimOf, member: roster.of }), verifiedRole),
       },
       gives: {
+        "identity.old": oldNames,
         [devices.id]: mayPublish,
         ...teamRules(context, now, me, maintains, places?.observed),
         "identity.card": drawCard,

@@ -9,7 +9,13 @@ import { find, info, live, status, type Ref } from "./records.ts";
 import { address, authors, doi, entry, read, same } from "./text.ts";
 import type { Writing } from "./note.ts";
 
-const add:Words=["添加文献","Add reference"],save:Words=["保存","Save"],search:Words=["标题、作者或编号","Title, author or identifier"];
+const add:Words=["添加文献","Add reference"],save:Words=["保存","Save"],search:Words=["标题、作者或编号","Title, author or identifier"],findLabel:Words=["查找","Search"];
+const factLabel:Record<keyof typeof c.referenceFacts,Words>={
+  kind:["类型","Type"],title:["标题","Title"],authors:["作者","Authors"],issued:["出版日期","Published"],container:["出处","Published in"],
+  editors:["编者","Editors"],publisher:["出版者","Publisher"],place:["出版地","Place"],volume:["卷","Volume"],issue:["期","Issue"],pages:["页码","Pages"],
+  edition:["版次","Edition"],version:["版本","Version"],doi:["DOI","DOI"],arxiv:["arXiv","arXiv"],pmid:["PubMed","PubMed"],isbn:["ISBN","ISBN"],
+  url:["网址","Web address"],language:["语言","Language"],seen:["访问日期","Read on"],abstract:["摘要","Abstract"],more:["其他字段","Other fields"],
+};
 const empty:Words=["没有匹配的文献","No matching references"];
 const authorText=(people:readonly c.Author[]|undefined)=>people?.map(a=>a.whole || [a.family,a.given].filter(Boolean).join(", ")).join("; ")??"";
 const names=(s:string)=>s.split(/[;；]/).map(s=>s.trim()).filter(Boolean).map(s=>{
@@ -70,6 +76,19 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
         const unconfirmed=rows.filter(r=>!r.confirmed).length;
         const counts=[unconfirmed>0||filter.value?h(FilterChip,{label:pair(c.states.unconfirmed),on:filter,count:unconfirmed}):null,
           doubles.size>0||dupes.value?h(FilterChip,{label:["疑似重复","Possible duplicates"],on:dupes,count:doubles.size}):null].filter(Boolean);
+        const content=[
+          cite&&!path?h(AlertBar,{text:["请先打开笔记。","Open a note first."],tone:"warn"}):null,
+          bib && h(Button,{label:fill(["添加 BibTeX 条目：{title}","Add BibTeX entry: {title}"],{title:bib.title}),onPress:async()=>choose((await stay.call(c.createReference,{...bib,...path?{note:path}:{}})).out.reference)}),
+          last.value===query.value.trim()&&report.value.trim()?h(AlertBar,{text:asWritten(report.value),tone:"warn"}):null,
+          results.length?list<c.Candidate>({label:pair(c.listCandidates.name!),place:"cite.found",rows:results,id:r=>r.id,name:r=>r.title,empty,
+            facts:[{id:"source",name:["来源","Source"],width:120,draw:r=>r.register},{id:"author",name:["作者","Authors"],width:160,draw:r=>r.authors}],
+            onOpen:async r=>choose(r.kept??(await stay.call(c.createReference,{id:r.id,...cite&&path?{note:path}:{}})).out.reference)}):null,
+          local.length || !results.length && !bib?narrow.value?list(entries):table(entries):null
+        ];
+        if(cite) return h(SettingSheet,{act:h(Button,{label:add,icon:"plus",onPress:addManual})},
+          h(PlainField,{label:findLabel,placeholder:search,value:query,kind:"words",icon:"search",clearable:true,first:true}),
+          h(ActionRow,{label:pair(c.listCandidates.name!),end:h(Button,{label:pair(c.listCandidates.name!),icon:"globe",onPress:lookup})}),
+          ...content);
         return h(Page,{title,find:{label:search,value:query},tools,
           act:{label:add,icon:"plus",onPress:addManual},
           news:exporting.value?h(ActionRow,{
@@ -81,13 +100,7 @@ function catalog(context:Context,writing:Writing,cite:boolean):Draw {
             }}),
           },h(PlainField,{label:["导出到仓库中的文件","Export to a file in the vault"],kind:"path",value:dest})):null,
           ...!cite&&counts.length?{counts}:{}},
-          cite&&!path?h(AlertBar,{text:["请先打开笔记。","Open a note first."],tone:"warn"}):null,
-          bib && h(Button,{label:fill(["添加 BibTeX 条目：{title}","Add BibTeX entry: {title}"],{title:bib.title}),onPress:async()=>choose((await stay.call(c.createReference,{...bib,...path?{note:path}:{}})).out.reference)}),
-          last.value===query.value.trim()&&report.value?h(AlertBar,{text:asWritten(report.value),tone:"warn"}):null,
-          results.length?list<c.Candidate>({label:pair(c.listCandidates.name!),place:"cite.found",rows:results,id:r=>r.id,name:r=>r.title,empty,
-            facts:[{id:"source",name:["来源","Source"],width:120,draw:r=>r.register},{id:"author",name:["作者","Authors"],width:160,draw:r=>r.authors}],
-            onOpen:async r=>choose(r.kept??(await stay.call(c.createReference,{id:r.id,...cite&&path?{note:path}:{}})).out.reference)}):null,
-          local.length || !results.length && !bib?narrow.value?list(entries):table(entries):null);
+          ...content);
       };
     });
   };
@@ -105,11 +118,11 @@ function form(context:Context):Draw {
     }
     const label=state(r?.label??""),pdf=state(""),problem=state(""),title=pair(c.referenceDialog.name);
     function field(key:keyof c.ReferenceFacts):Property {
-      const name=pair(c.referenceFacts[key].says!),value=data.get(key)!;
+      const name=factLabel[key],about=pair(c.referenceFacts[key].says!),value=data.get(key)!;
       if(key==="kind") return {id:key,name,value:pair(c.referenceKinds[value.value as c.ReferenceKind]),change:{options:Object.entries(c.referenceKinds).map(([id,val])=>({id,label:pair(val)})),value}};
       const person=key==="authors"||key==="editors";
-      return {id:key,name,value:asWritten(value.value),missing:["未填写","Not set"],change:{slip:close=>h(PlainField,{label:name,value,kind:"literal",first:true,onCommit:close,
-        ...person?{placeholder:["姓, 名; 机构名称","Family, Given; Organization"] as Words}:{}})}};
+      return {id:key,name,value:value.value.trim()?asWritten(value.value):undefined,missing:["未填写","Not set"],change:{slip:close=>h(PlainField,{label:name,value,kind:"literal",first:true,placeholder:about,onCommit:close,
+        ...person?{note:["姓, 名; 机构名称","Family, Given; Organization"] as Words}:{}})}};
     }
     async function submit() {
       const change:Record<string,unknown>={};
@@ -159,32 +172,34 @@ function form(context:Context):Draw {
         }
         const basic=["kind","authors","issued","container","doi"] as const;
         const advanced=c.factNames.filter(key=>key!=="title"&&!basic.some(k=>k===key));
+        const citation=r?(detail?.value.value?.entry??entry(r,stay.setting(c.styleSetting))):"";
         const notes=detail?.value.value?.notes??[];
         const duplicates=r?live(stay).filter(other=>other.key!==r.key&&other.$.private===r.$.private&&same(r,other)!=="no"):[];
         return h(SettingSheet,{act:h(Button,{label:save,tone:"main",onPress:submit})},
           r?.notice?h(AlertBar,{text:pair(c.states[r.notice]),tone:"warn"}):null,
-          h(TextField,{label:pair(c.referenceFacts.title.says!),value:data.get("title")!,first:!r}),
-          r?h(SettingIntro,{text:asWritten(detail?.value.value?.entry??entry(r,stay.setting(c.styleSetting)))}):null,
+          h(TextField,{label:factLabel.title,value:data.get("title")!,first:!r}),
+          citation.trim()?h(SettingIntro,{text:asWritten(citation)}):null,
           r?h(Toolbar,{label:title,actions:acts}):null,
           h(PropertyList,{label:title,properties:basic.map(field)}),
           h(Advanced,{holds:["出版信息、其他编号和附件","Publication details, other identifiers and attachments"],place:"cite.fields"},
             h(PropertyList,{label:title,properties:advanced.map(field)}),
             h(PlainField,{label:["引用写法","Citation label"],value:label}),
             r && h(PlainField,{label:["仓库中 PDF 的路径","PDF path in the vault"],value:pdf,kind:"path"})),
-          !!problem.value && h(AlertBar,{text:asWritten(problem.value),tone:"warn"}),
+          !!problem.value.trim() && h(AlertBar,{text:asWritten(problem.value),tone:"warn"}),
           notes.length?list({place:"cite.where",label:["引用笔记","Cited in"],rows:notes,id:n=>n.path,name:n=>n.path,empty:null,
             facts:[{id:"count",name:["次数","Citations"],width:60,draw:n=>n.times}],
             onOpen:async n=>{const s=await ui.notes.text(n.path);const mark=s&&read(s).marks.find(m=>m.label===r?.label || r?.also?.includes(m.label));await ui.notes.show(n.path,mark||undefined);}}):null,
           r&&duplicates.length?h(Disclosure,{label:["可能重复","Possible duplicates"],place:"cite.same",
             folds:[{id:"same",says:fill(["{n} 条可能重复","{n} possible duplicates"],{n:duplicates.length}),
-              draw:()=>duplicates.map(other=>h(ActionRow,{
-                key:other.key,
-                label:asWritten(other.title),
-                end:h(Button,{
-                  label:["合并到这条","Merge into this one"],
-                  onPress:()=>after(stay.call(c.mergeReferences,{keep:r.key,drop:other.key},{expect:[r.$.revision,other.$.revision]})),
-                }),
-              },sentence(asWritten(other.title),{})))}]}):null);
+              draw:()=>duplicates.map(other=>{
+                const name=asWritten(other.title.trim()?other.title:other.label.trim()||other.key);
+                return h(ActionRow,{key:other.key,label:name,
+                  end:h(Button,{
+                    label:["合并到这条","Merge into this one"],
+                    onPress:()=>after(stay.call(c.mergeReferences,{keep:r.key,drop:other.key},{expect:[r.$.revision,other.$.revision]})),
+                  }),
+                },sentence(name,{}));
+              })}]}):null);
       };
     });
   };
