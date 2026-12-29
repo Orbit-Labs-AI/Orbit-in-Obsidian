@@ -4,7 +4,7 @@ import { decisionModule } from "../../../src/contracts/decision.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
-import type { IdentityReads, LocalAgent, Place } from "../../../src/contracts/identity.ts";
+import type { IdentityReads, LocalAgent, Place, Wrote } from "../../../src/contracts/identity.ts";
 import { inboxModule } from "../../../src/contracts/inbox.ts";
 import {
   createMessage, draftOf, drafts, limits, messageModule, messages, newMessage, setDraft,
@@ -64,7 +64,7 @@ function fakeIdentity(local: readonly LocalAgent[], remote: readonly Place[], ca
     localAgents: () => local,
     places: () => remote,
     mine: () => ["ada"],
-    byline: ({ by }) => ({
+    byline: ({ by }: Wrote) => ({
       you: by?.person === "ada" && !by?.agent,
       name: by?.person === "ada" ? called : (by?.person ?? ""),
       person: by?.person ?? null,
@@ -174,7 +174,29 @@ test("defaultRecipients auto-picks the sole known agent and picks none when 0 or
   assert.equal(deduped.length, 2);
 });
 
-test("setDraft creates, updates, clears days to null, survives restart, deletes, recreates, and stays device-local", async () => {
+test("an unfinished title and invalid days remain editable after a restart, but cannot be sent", async () => {
+  const world = new World(35);
+  const mac = new ComposeDevice(world, "ada");
+  await mac.open();
+  const draft = draftRecordKey("ada");
+  const title = "标".repeat(limits.title + 1);
+  const to = [{ to: "agent" as const, person: "ada", agent: "pi" }];
+  const { me } = actor(mac, world);
+  await me(setDraft, { draft, values: { to, title, days: "91" } });
+  await mac.close();
+  await mac.open();
+  const stop = mac.orbit.me.live(drafts, {}, () => {});
+  await world.run();
+  const row = mac.orbit.me.get(drafts, draft);
+  stop();
+  assert.equal(row?.title, title);
+  assert.equal(row.days, "91");
+  assert.equal(createMessage.input.check({ to, title, text: "Hi" }).ok, false);
+  assert.equal(createMessage.input.check({ to, days: 91, text: "Hi" }).ok, false);
+  await mac.close();
+});
+
+test("setDraft creates, updates, clears days to null, survives restart, empties, reuses the same key, and stays device-local", async () => {
   const world = new World(31);
   const hub = new Hub(world);
   const mac = new ComposeDevice(world, "p-mac");
@@ -252,7 +274,8 @@ test("setDraft creates, updates, clears days to null, survives restart, deletes,
 
 test("outcomeOf stays truthful, never claims read, and omits device/sync wording when no carrier is connected", () => {
   const noSync = outcomeOf("posted", { is: "only-here", says: { en: "No sync service is connected", zh: "尚未连接同步服务" } }, false);
-  assert.equal(noSync.tone, "info");
+  assert.equal(noSync.tone, "ink");
+  assert.match(outcomeOf("already", undefined, true).text[1], /already posted\.$/);
   assert.doesNotMatch(noSync.text[1], /\b(device|sync|only here|on its way|arrived|read|seen)\b/i);
   assert.doesNotMatch(noSync.text[0], /设备|同步|本机|途中|到达|已读/);
 
@@ -302,6 +325,7 @@ test("kernel travel(act) maps to outcomeOf for no-carrier, on-its-way, and arriv
     to: [{ to: "agent", person: "ada", agent: "pi" }],
     text: "Offline message",
   });
+  assert.ok(offPosted.act);
   const offTravel = await offline.orbit.me.travel(offPosted.act);
   const offOutcome = outcomeOf(offPosted.out.was, offTravel, false);
   assert.doesNotMatch(offOutcome.text[1], /only here|on its way|arrived|device|sync/i);
@@ -311,6 +335,7 @@ test("kernel travel(act) maps to outcomeOf for no-carrier, on-its-way, and arriv
     to: [{ to: "agent", person: "ada", agent: "pi" }],
     text: "Synced message",
   });
+  assert.ok(syncPosted.act);
   const t1 = await synced.orbit.me.travel(syncPosted.act);
   assert.equal(t1.is, "on-its-way");
   assert.match(outcomeOf(syncPosted.out.was, t1, true).text[1], /on its way/i);

@@ -143,21 +143,22 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
   await size(1100, 800, false);
 
   await hand.press("reveal title field", "Add a title");
-  await hand.until("title input visible", () => !!document.querySelector(".orbit-dialog .orbit-plain-field input"));
-  await hand.reach("focus title input", () => document.querySelector(".orbit-dialog .orbit-plain-field input"));
-  await hand.type("Harbour sync checklist");
+  await hand.until("title editor focused", () => document.activeElement?.matches(".orbit-dialog .orbit-field[data-shape='line'] .cm-content"));
+  await hand.type("Harbour sync");
 
   await hand.reach("open Advanced days", () => {
     return [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-disclosure button, .orbit-dialog button")].find(b => b.innerText.includes("Advanced"));
   });
-  await hand.until("days input visible", () => document.querySelectorAll(".orbit-dialog .orbit-plain-field input").length >= 2);
-  await hand.run(() => {
-    const inputs = [...document.querySelectorAll<HTMLInputElement>(".orbit-dialog .orbit-plain-field input")];
-    const daysInput = inputs.at(-1)!;
-    daysInput.focus();
-    daysInput.select();
-  });
-  await hand.type("14");
+  await hand.until("days input visible", () => !!document.querySelector(".orbit-dialog .orbit-text-field input"));
+  const changeDays = async (value: string) => {
+    await hand.run(() => {
+      const daysInput = document.querySelector<HTMLInputElement>(".orbit-dialog .orbit-text-field input")!;
+      daysInput.focus();
+      daysInput.select();
+    });
+    await hand.type(value);
+  };
+  await changeDays("14");
   await hand.until("Advanced shows 1 changed", () => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes("1 changed"));
   await hand.until("days note explains not deleted", () => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes("Leaving the board does not delete it"));
 
@@ -172,20 +173,42 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
   await checkNoSidewaysScroll(".orbit-dialog", "compose keyboard-open 390x460");
   const keyboardState = await hand.run(() => {
     const cm = document.querySelector<HTMLElement>(".orbit-dialog .orbit-composer .cm-editor");
-    const sendBtn = document.querySelector<HTMLElement>(".orbit-dialog .orbit-composer-foot button.mod-cta");
+    const send = document.querySelector<HTMLElement>(".orbit-dialog .orbit-composer-foot button.mod-cta")!.getBoundingClientRect();
+    const viewport = window.visualViewport;
+    const top = viewport?.offsetTop ?? 0;
+    const bottom = top + (viewport?.height ?? innerHeight);
     return {
       keptInstance: Boolean(cm && (cm as any).__composeMarker === "alive"),
       bodyText: document.querySelector<HTMLElement>(".orbit-dialog .orbit-composer .cm-content")?.innerText ?? "",
-      sendExists: Boolean(sendBtn && sendBtn.getClientRects().length > 0),
+      clipped: Math.max(0, Math.ceil(send.bottom - bottom), Math.ceil(top - send.top)),
     };
   });
   assert.equal(keyboardState.keptInstance, true, "keyboard viewport resize must not remount CodeMirror");
   assert.ok(keyboardState.bodyText.includes("Check the harbour links next time you work."), "typed words stay intact during keyboard resize");
-  assert.equal(keyboardState.sendExists, true, "Send button stays rendered during keyboard resize");
+  assert.equal(keyboardState.clipped, 0, "The whole Send button must be above the phone keyboard");
   await hand.picture("en-keyboard-390");
+  await theme(true);
+  await hand.picture("en-dark-keyboard-390");
+  await theme(false);
 
   await size(1100, 800, false);
-  await hand.key("Escape", "Escape", 27);
+  await changeDays("91");
+  const modifier = await hand.run(() => /Mac|iPhone|iPad/i.test(navigator.platform) ? 4 : 2);
+  await hand.key("Enter", "Enter", 13, modifier);
+  await hand.until("shortcut refuses invalid days instead of sending the previous value", () =>
+    document.querySelector<HTMLElement>(".orbit-dialog .orbit-writing-bar")?.innerText.includes("Enter a whole number from 1 to 90."));
+  await changeDays("14");
+
+  await hand.reach("focus title before closing", () => document.querySelector(".orbit-dialog .orbit-field[data-shape='line'] .cm-content"));
+  await hand.key("End", "End", 35);
+  const justTyped = await hand.run(() => {
+    const title = document.querySelector<HTMLElement>(".orbit-dialog .orbit-field[data-shape='line'] .cm-content")!;
+    document.execCommand("insertText", false, " checklist");
+    const typed = title.innerText;
+    title.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+    return typed;
+  });
+  assert.equal(justTyped, "Harbour sync checklist", "last title edit reaches the focused editor before Escape");
   await waitDialogClosed();
 
   await hand.run(() => {
@@ -195,15 +218,12 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
   await hand.until("composer body restored after half-close", () => {
     return (document.querySelector<HTMLElement>(".orbit-dialog .orbit-composer .cm-content")?.innerText ?? "").includes("Check the harbour links next time you work.");
   });
-  const afterHalfClose = await hand.run(() => {
-    const inputs = [...document.querySelectorAll<HTMLInputElement>(".orbit-dialog .orbit-plain-field input")];
-    const chips = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-filter-chip")];
-    return {
-      chips: chips.length,
-      title: inputs[0]?.value ?? "",
-      text: document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? "",
-    };
-  });
+  const restored = () => hand.run(() => ({
+    chips: document.querySelectorAll(".orbit-dialog .orbit-filter-chip").length,
+    title: document.querySelector<HTMLElement>(".orbit-dialog .orbit-field[data-shape='line'] .cm-content")?.innerText,
+    text: document.querySelector<HTMLElement>(".orbit-dialog")!.innerText,
+  }));
+  const afterHalfClose = await restored();
   assert.equal(afterHalfClose.chips, 1, "recipient survives closing halfway");
   assert.equal(afterHalfClose.title, "Harbour sync checklist", "title survives closing halfway");
   assert.ok(afterHalfClose.text.includes("1 changed"), "days survives closing halfway");
@@ -218,15 +238,7 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
   await hand.until("draft body survives Obsidian relaunch", () => {
     return (document.querySelector<HTMLElement>(".orbit-dialog .orbit-composer .cm-content")?.innerText ?? "").includes("Check the harbour links next time you work.");
   });
-  const afterRelaunch = await hand.run(() => {
-    const inputs = [...document.querySelectorAll<HTMLInputElement>(".orbit-dialog .orbit-plain-field input")];
-    const chips = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-filter-chip")];
-    return {
-      chips: chips.length,
-      title: inputs[0]?.value ?? "",
-      text: document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? "",
-    };
-  });
+  const afterRelaunch = await restored();
   assert.equal(afterRelaunch.chips, 1, "recipient survives relaunch");
   assert.equal(afterRelaunch.title, "Harbour sync checklist", "title survives relaunch");
   assert.ok(afterRelaunch.text.includes("1 changed"), "days survives relaunch");
@@ -242,7 +254,7 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
   const stillKept = await hand.run(() => ({
     open: !!document.querySelector(".orbit-dialog"),
     body: document.querySelector<HTMLElement>(".orbit-dialog .orbit-composer .cm-content")?.innerText ?? "",
-    title: document.querySelector<HTMLInputElement>(".orbit-dialog .orbit-plain-field input")?.value ?? "",
+    title: document.querySelector<HTMLElement>(".orbit-dialog .orbit-field[data-shape='line'] .cm-content")?.innerText,
   }));
   assert.equal(stillKept.open, true, "dialog stays open after refusal");
   assert.ok(stillKept.body.includes("Check the harbour links next time you work."), "body kept after refusal");
@@ -320,4 +332,22 @@ await walk(session, hand, "message-compose", ready, [["compose walk: button, aut
   await size(390, 844, true);
   await checkNoSidewaysScroll(".orbit-dialog", "compose zh light 390");
   await hand.picture("zh-light-390");
+  await theme(true);
+  await checkNoSidewaysScroll(".orbit-dialog", "compose zh dark 390");
+  await hand.picture("zh-dark-390");
+  await hand.reach("focus Chinese composer", () => document.querySelector(".orbit-dialog .orbit-composer .cm-content"));
+  await hand.type("下次请核对港口指南中的链接。");
+  await size(390, 460, true);
+  await checkNoSidewaysScroll(".orbit-dialog", "compose zh keyboard");
+  assert.ok(await hand.run(() => {
+    const button = document.querySelector<HTMLElement>(".orbit-dialog .orbit-composer-foot button.mod-cta")!;
+    return button.getBoundingClientRect().bottom <= (window.visualViewport?.height ?? innerHeight);
+  }), "Send stays above the keyboard in Chinese");
+  await hand.picture("zh-dark-keyboard-390");
+  await theme(false);
+  await hand.picture("zh-light-keyboard-390");
+  await theme(true);
+  await size(1100, 800, false);
+  await checkNoSidewaysScroll(".orbit-dialog", "compose zh dark 1100");
+  await hand.picture("zh-dark-1100");
 }]]);

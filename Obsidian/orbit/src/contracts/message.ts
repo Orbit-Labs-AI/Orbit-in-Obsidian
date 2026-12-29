@@ -38,10 +38,11 @@ export const messages = collection({
 });
 export type Message = Rec<typeof messages>;
 
-/** What the dialog holds beside the words, under the key of the composer's draft. */
+const draftValues = { to: list(recipient, limits.to), title: text(longest) };
+const draftDays = either(days, text(longest));
 export const drafts = collection({
   id: "message.drafts", feature: "message.write", name: { zh: "未发出消息的收件人和标题", en: "Recipients and titles of unsent messages" }, key: { draft: text(240) }, place: "device", most: 50,
-  fields: { to: list(recipient, limits.to), title: text(limits.title), days: maybe(days) },
+  fields: { ...draftValues, days: maybe(draftDays) },
 });
 export const draftOf = (me: string): readonly ["message", string, "new"] => ["message", me, "new"];
 
@@ -152,7 +153,7 @@ export const setDraft = operation({
   what: { zh: "由写消息的弹窗自己调用，只留在这台设备上；不写 values 则清空。", en: "Called by the dialog itself and kept on this device; without values the entry is emptied." },
   input: shape({
     draft: text(240, { zh: "草稿的键", en: "Key of the draft" }),
-    values: maybe(shape({ to: list(recipient, limits.to), title: text(limits.title), days: orNull(days) }, { zh: "弹窗里选好的内容", en: "What is chosen in the dialog" })),
+    values: maybe(shape({ ...draftValues, days: orNull(draftDays) }, { zh: "弹窗里选好的内容", en: "What is chosen in the dialog" })),
   }),
   writes: [writes(drafts, { create: true, fields: ["to", "title", "days"] })],
 });
