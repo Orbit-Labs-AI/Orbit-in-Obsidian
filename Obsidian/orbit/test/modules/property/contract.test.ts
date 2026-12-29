@@ -37,7 +37,7 @@ function keeping(world = new World()) {
         const kept = given.own.get(runs, input.run);
         if (!kept) throw new Refusal("no-run", undoTidy.refuses["no-run"]);
         const door = await notes, left: { path: string; why: "changed" }[] = [];
-        for (const step of kept.steps) if (await bringTo(door, step, "before", { operation: undoTidy, input, turn }) === null) left.push({ path: step.path, why: "changed" });
+        for (const step of kept.steps) if (await bringTo(given, door, step, "before", { operation: undoTidy, input, turn }) === null) left.push({ path: step.path, why: "changed" });
         await given.own.call(saveRun, { run: input.run, name: kept.name, state: "undone", steps: kept.steps, stopped: false });
         answered.push(input.run);
         if (hold.answer) await new Promise(() => {});

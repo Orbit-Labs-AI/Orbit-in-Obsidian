@@ -337,14 +337,14 @@ test("CRLF, BOM and body bytes stay exact, and steps.ts round-trips tidy and und
   assert.equal(sideOf(step, crlf), "before");
   assert.equal(sideOf(step, out), "after");
 
-  const desk = new PropertyDesk((_ctx, notes) => ({
+  const desk = new PropertyDesk((context, notes) => ({
     tidyNote: {
       async run(input, turn) {
         const door = await notes;
         const { text } = await door.read({ file: input.path }, turn);
         const planned = rules.tidy({ path: input.path, text, scheme: "four" }, emptyChoice);
         const s = stepOf(input.path, text, planned);
-        await bring(door, s, "after", { operation: tidyNote, input, turn });
+        await bring(context, door, s, "after", { operation: tidyNote, input, turn });
         return { path: input.path, changes: [...planned.changes], kept: [...planned.kept], missing: [...planned.missing], refused: null };
       },
     },

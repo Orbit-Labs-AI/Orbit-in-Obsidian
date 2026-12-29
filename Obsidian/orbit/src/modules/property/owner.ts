@@ -1,6 +1,7 @@
 import type { NoteRegion } from "../../contracts/docmodel.ts";
 import { handovers, saveHandover } from "../../contracts/property.ts";
 import { Refusal, type Caller, type Key, type Values } from "../../kernel/index.ts";
+import { OTHER_NAMES, person } from "./names.ts";
 import type { PeoplePart } from "./parts.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { editYaml } from "../../shared/markdown/yaml.ts";
@@ -10,11 +11,14 @@ export const ownerNames: readonly string[] = ["Owner", "orbit_owner", "orbit_aut
 
 /** The lines that say whose note it is. The whole head, if it is said in a way that belongs to no line, as in `{Owner: ada}` or with a name in escapes. */
 export function ownerRegions(text: string): readonly NoteRegion[] {
-  const head = /^---[ \t]*\n(?:.*\n)*?---[ \t]*(?=\n|$)/.exec(text)?.[0];
+  const head = /^\uFEFF?---[ \t]*\r?\n(?:[^\n]*\n)*?---[ \t]*(?=\r?\n|$)/.exec(text)?.[0];
   if (!head) return [];
   const read = editYaml(head, []);
-  const authorsMayHandOver = !read.ok || !(Object.hasOwn(read.values, "Owner") ? read.values["Owner"] : read.values["orbit_owner"]);
-  const grants = (name: string) => ownerNames.includes(name) || name === "Author" && authorsMayHandOver;
+  const authorsMayHandOver = !read.ok || !person(Object.hasOwn(read.values, "Owner") ? read.values["Owner"] : read.values["orbit_owner"]);
+  const grants = (name: string) => {
+    const key = name.toLowerCase();
+    return ownerNames.some(owner => owner.toLowerCase() === key) || authorsMayHandOver && OTHER_NAMES["Author"]!.includes(key);
+  };
   const lines = parse(head).properties?.keys.filter(({ key }) => grants(key)) ?? [];
   if (read.ok && read.keys.filter(grants).length > lines.length) return [{ from: 0, to: head.length }];
   return lines.map(({ from, to }) => ({ from, to }));

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { patchNote } from "../../../src/contracts/docmodel.ts";
-import { getProperties, handOver, handovers, updatePeople, type PropertyHost } from "../../../src/contracts/property.ts";
+import { getProperties, handOver, handovers, tidyNote, undoTidy, updatePeople, type PropertyHost } from "../../../src/contracts/property.ts";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { people } from "../../../src/modules/property/people.ts";
+import { tidy } from "../../../src/modules/property/tidy.ts";
 import { rules } from "../../../src/modules/property/rules.ts";
 import { editYaml } from "../../../src/shared/markdown/yaml.ts";
 import { DELTA } from "../docmodel/desk.ts";
@@ -25,10 +26,9 @@ async function team(t: TestContext, head: string, path = DELTA) {
     changed() {}, kinds() {}, draw() {}, drawTitle() {}, isEditing: () => false, templates: () => [],
   };
   const desk = new PropertyDesk((context, notes) => {
-    const { reads, ...operations } = people({
-      context, notes, rules, host, members: () => members, schemeOf: () => "seven", isLeftAlone: () => false,
-    });
-    return operations;
+    const services = { context, notes, rules, host, members: () => members, schemeOf: () => "seven" as const, isLeftAlone: () => false };
+    const { reads, ...operations } = people(services);
+    return { ...operations, ...tidy(services) };
   }, "team");
   await desk.start({ [path]: note(head) });
   t.after(() => desk.close());
@@ -87,6 +87,46 @@ test("a member editing the authors of an unowned note through the note editor ca
   });
   await assert.rejects(hand(null, "lee"), refused);
   assert.deepEqual(history(), []);
+});
+
+for (const alias of ["owner", "author", "AuThOrS", "ORBIT_OWNER", "OrBiT_AuThOr"]) {
+  test(`a team agent cannot acquire handover rights through a patched ${alias} alias and tidying`, { tags: ["property.transfer-owner", "property.normalize-note"] }, async t => {
+    const { desk, path, hand, history, read } = await team(t, "Author: [bo]\ntags:\n  - x");
+    await assert.rejects(hand(null, "lee"), { code: "not-yours" });
+    const { version, blocks } = await desk.read({ file: path });
+    const at = blocks.find(block => block.kind === "properties")!.at;
+    const patch = await desk.finish(desk.agent.call(patchNote, {
+      file: path, since: version, edits: [{ do: "words", at, find: "- x", text: `- x\n${alias}: ada` }],
+    })).then(() => "written", (error: unknown) => { if (!(error instanceof Refusal)) throw error; return error.code; });
+    await desk.finish(desk.agent.call(tidyNote, { path }));
+    await assert.rejects(hand((await read()).people!.owner, "lee"), { code: "not-yours" });
+    assert.equal(patch, "managed");
+    assert.deepEqual(history(), []);
+  });
+}
+
+for (const alias of ["owner", "author"]) {
+  test(`tidying an existing ${alias} alias cannot grant a team agent handover rights`, { tags: ["property.transfer-owner", "property.normalize-note"] }, async t => {
+    const head = `Author: [bo]\n${alias}: ada`;
+    const { desk, path, hand, history } = await team(t, head);
+    await assert.rejects(desk.finish(desk.agent.call(tidyNote, { path })), { code: "not-yours" });
+    assert.equal(desk.text(path), note(head));
+    await assert.rejects(hand(null, "lee"), { code: "not-yours" });
+    assert.deepEqual(history(), []);
+  });
+}
+
+test("a team maintainer's ownership normalization cannot be reversed by editor undo or after losing authority", { tags: ["property.normalize-note", "property.undo"] }, async t => {
+  const { desk, me, path, read } = await team(t, "Author: [bo]\nowner: ada");
+  desk.orbit.setRole("maintainer");
+  const pane = desk.pages.open(path);
+  const { run } = await desk.finish(me.call(tidyNote, { path }));
+  assert.equal((await read()).people?.owner, "ada");
+  assert.equal(pane.steps, 0);
+  desk.orbit.setRole(null);
+  const undone = await desk.finish(me.call(undoTidy, { run: run! }));
+  assert.deepEqual(undone.rows, [{ path, why: "right" }]);
+  assert.equal((await read()).people?.owner, "ada");
 });
 
 test("a reviewer replaced on a second device cancels the entire conditional people change", { tags: ["property.change-reviewers", "property.change-authors"] }, async t => {

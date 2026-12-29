@@ -313,7 +313,10 @@ export const tidyNote = operation({
     removeTags: maybe(list(tag, MOST, { zh: "去掉哪些标签；不写就都保留", en: "Tags that go; without it all stay" })),
     removeProperties: maybe(list(propertyName, MOST, { zh: "去掉哪些自设属性；不写就都保留", en: "Properties of the person's own that go; without it all stay" })),
   }),
-  output: shape({ ...rowFields, run: maybe(key("run", { zh: "撤销时传给 property.undo-tidy；没有修改时不给出", en: "For property.undo-tidy; missing when nothing was changed" })) }), refuses: { ...refusals, running: running.running, "no-way-back": running["no-way-back"] },
+  output: shape({ ...rowFields, run: maybe(key("run", { zh: "撤销时传给 property.undo-tidy；没有修改时不给出", en: "For property.undo-tidy; missing when nothing was changed" })) }), refuses: {
+    ...refusals, running: running.running, "no-way-back": running["no-way-back"],
+    "not-yours": { zh: "整理会改变笔记的转交权限，请让维护者亲自整理。", en: "Tidying would change who can hand over the note. Ask a maintainer to tidy it in person." },
+  },
   says: ({ path, ...more }, language) => (language === "zh" ? `整理“${path}”的属性` : `Tidy the properties of "${path}"`) + removing(more, language),
   replaces: ["team/orbit-identity/operation/document.normalize", "personal/orbit-personal/operation/document.normalize"],
 });

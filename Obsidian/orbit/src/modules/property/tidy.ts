@@ -112,7 +112,7 @@ export const tidy: TidyPart = (desk, finishedRun) => {
         const isAlone = to === "after" && (scheme === "none" || step.scheme !== undefined && scheme !== step.scheme);
         try {
           if (isAlone) return sideOf(step, (await door.read({ file: step.path }, turn)).text) === to ? undefined : "alone";
-          return await bring(door, step, to, work) === null ? "changed" : undefined;
+          return await bring(context, door, step, to, work) === null ? "changed" : undefined;
         } catch (error) { turn.signal.throwIfAborted(); return whyLeft(error); }
       };
       for (const [at, { left, ...step }] of steps.entries()) {
@@ -183,7 +183,7 @@ export const tidy: TidyPart = (desk, finishedRun) => {
         await begin(run, name, [step], true);
         let left: Step["left"], finished = false;
         try {
-          const stood = await bring(door, step, "after", { operation: tidyNote, input, turn }).catch((error: unknown) => {
+          const stood = await bring(context, door, step, "after", { operation: tidyNote, input, turn }).catch((error: unknown) => {
             if (!turn.signal.aborted) left = whyLeft(error);
             throw error;
           });
