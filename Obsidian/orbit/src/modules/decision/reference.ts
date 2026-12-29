@@ -4,9 +4,8 @@ import {
   type Decision, type DecisionKey,
 } from "../../contracts/decision.ts";
 import type { FileKey } from "../../contracts/document.ts";
-import type { References } from "../../contracts/reference.ts";
+import { fileReferences, type References } from "../../contracts/reference.ts";
 import { Refusal, type Context, type Look } from "../../kernel/index.ts";
-import { fileReferences } from "../../shared/references.ts";
 import { mayChangeDecision } from "./write.ts";
 
 export function decisionReferences(context: Context): References {

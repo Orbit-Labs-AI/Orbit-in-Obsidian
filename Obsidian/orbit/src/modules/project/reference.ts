@@ -3,11 +3,10 @@ import {
   archiveProject, deleteProject, projectRights, projects, restoreProject, updateProject,
   type Project,
 } from "../../contracts/project.ts";
-import type { References } from "../../contracts/reference.ts";
+import { fileReferences, type References } from "../../contracts/reference.ts";
 import type { Context, Look, May } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { identities } from "../../shared/held.ts";
-import { fileReferences } from "../../shared/references.ts";
 
 const deny = {
   notAllowed: { zh: "无法更改这个项目", en: "You cannot change this project." },
