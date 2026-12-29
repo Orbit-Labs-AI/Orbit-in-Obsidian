@@ -32,10 +32,6 @@ type ThreadRow = Rec<typeof threads>;
 type CommentRow = Rec<typeof comments>;
 
 const NARROW_PX = 600;
-const agentsIn = ({ said }: CommentRow, me: boolean, say: (text: Words) => string) => said.names.flatMap(({ from, to, target }) => {
-  const agent = target as { readonly to?: string; readonly person?: string } | null;
-  return agent?.to === "agent" ? [{ from, to, title: say(me ? words.myAgent : words.agent) }] : [];
-});
 
 function windowOf({ host, fields, about, same, asker, fileOf }: Around, { screen, stay, life, title, live }: Surface<any, Stay>, input: WindowInput): () => Child {
   const wanted = input.thread ?? null, say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
@@ -78,7 +74,7 @@ function windowOf({ host, fields, about, same, asker, fileOf }: Around, { screen
     const { made } = row.$, { person, agent } = made.by, me = person === stay.me && !("old" in made && made.old), known = stay.nameOf(person), name = me && known === person ? say(words.me) : known;
     return {
       id: row.comment, at: made.at,
-      body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path, names: agentsIn(row, me, say) }); } },
+      body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path }); } },
       block: unasked.under(row.comment),
       author: agent ? { kind: "agent", name: agent.id, ...me ? {} : { behalf: name } } : { kind: me ? "me" : "person", name },
     };

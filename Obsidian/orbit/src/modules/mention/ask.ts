@@ -8,6 +8,7 @@ const DAYS = 7, NEVER = new AbortController().signal;
 
 export interface Around extends Requests, Evidence {
   shares(ask: Ask): boolean;
+  isShown(ask: Ask, offer: Offer): boolean;
   outside(tool: string): string | null;
   stands(handle: Handle): boolean;
   watch(about: readonly Handle[], changed: () => void, signal: AbortSignal): void;
@@ -180,10 +181,10 @@ export class Asking implements Asker {
     const terms: Terms[] = [], seals: string[] = [], can: Ask[] = [], targets: MentionTarget[] = [], skipped: Unasked[] = [];
     let stop: Stopped | null = null;
     for (const [i, ask] of open.entries()) {
-      const offered = offers[i]!, why = "cannot" in offered ? offered.cannot : around.shares(ask) ? null : "not-shared" as const;
+      const offered = offers[i]!, why = "cannot" in offered ? offered.cannot : !around.shares(ask) ? "not-shared" as const : first && !around.isShown(ask, offered.offer) ? "terms" as const : null;
       if (why || "cannot" in offered) { stop ??= { stopped: why!, to: ask.to }; if (first) return stop; skipped.push({ ask, why: why! }); continue; }
-      const { person, agent } = ask.to, { device, pays, stays, starts, change } = offered.offer, tools = toolsOf(ask, around);
-      can.push(ask); seals.push(offered.seal); terms.push({ person, agent, device, pays, stays, starts, change, tools });
+      const { person, agent } = ask.to, { device, pays, stays, starts, change, model, thinking, account, destination } = offered.offer, tools = toolsOf(ask, around);
+      can.push(ask); seals.push(offered.seal); terms.push({ person, agent, device, pays, stays, starts, change, model, thinking, account, destination, tools });
       targets.push({ kind: "agent", ownerId: person, agentId: agent }, ...tools.map(({ tool }) => ({ kind: "external-tool", toolId: tool }) as const));
     }
     if (stop && !can.length) return stop;

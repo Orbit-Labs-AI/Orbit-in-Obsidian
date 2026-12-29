@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { installObsidianStub } from "../../ui/rich-field/obsidian-stub.ts";
 import type { PickedItem, TriggerAsking } from "../../../src/contracts/editor.ts";
 import { choiceOf, recipients, TRIGGER } from "../../../src/contracts/mention.ts";
-import type { FileInfo, Files } from "../../../src/kernel/index.ts";
+import type { FileChange, FileInfo, Files } from "../../../src/kernel/index.ts";
 import { listOf, type AgentRow, type Row } from "../../../src/modules/mention/list.ts";
 import { Names } from "../../../src/modules/mention/names.ts";
 import { Notes } from "../../../src/modules/mention/notes.ts";
@@ -96,6 +96,19 @@ test("inside a note its headings stand in their order, and each link leads to ex
   assert.equal(vault.reads, 1, "one reading is enough while the note stays the same");
   const locked = (await list.find(asking("locked")))[0]!;
   assert.deepEqual(await find("", [locked]), ["(This note can’t be read; Backspace goes back)"]);
+});
+
+test("a note that is deleted or renamed while the names are read for the first time doesn't come back", { tags: ["mention.choose"] }, async () => {
+  const vault = new Vault(...Array.from({ length: 600 }, (_, at) => `A/Map${at}.md`), "A/Old.md", "A/Before.md"), notes = new Notes(vault.files);
+  let first = true;
+  await notes.fill(async () => {
+    if (!first) return;
+    first = false;
+    for (const path of ["A/Old.md", "A/Before.md"]) vault.here.delete(path);
+    vault.put("A/After.md", 700);
+    notes.change({ files: [{ path: "A/Old.md", is: "deleted" }], moved: [{ from: "A/Before.md", to: "A/After.md", folder: false }] } as unknown as FileChange);
+  });
+  assert.deepEqual(["Old", "Before", "After"].map(name => notes.find(name).map(row => row.path)), [[], [], ["A/After.md"]]);
 });
 
 test("above Send one agent stands once, and it is asked as long as one of its names is", { tags: ["mention.recipients"] }, () => {

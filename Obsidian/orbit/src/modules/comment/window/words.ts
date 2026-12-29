@@ -31,7 +31,6 @@ export const words = {
   picture: ["图片", "Picture"],
   formula: ["公式", "Formula"],
   me: ["我", "Me"],
-  myAgent: ["你的 Agent", "Your agent"],
   agent: ["Agent", "Agent"],
   unasked: ["还没有请求 {agents}。", "{agents}: not asked yet."],
   unaskedWhy: ["还没有请求 {agents}：{reason}。", "{agents}: not asked yet. {reason}."],
