@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts";
 import type { Choice, ItemCode, ItemNow, Line, Mark, Row, Seen, Step, Told } from "../../contracts/detail.ts";
 import { act } from "../../contracts/detail.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
@@ -327,23 +328,17 @@ class Source {
   }
 }
 
-/** Gives who is who as soon as the module that knows it is here, and again when that changes, until the end of whoever asks. */
-const naming = (from: Pick<Stay, "items" | "signal">, show: (identity: IdentityReads | undefined) => void): Stop => from.items(identityReads, ([item]) => {
-  if (!item || item.code) { show(item?.code); return; }
-  void item.load().then(code => { if (!from.signal.aborted) show(code); }, () => {});
-});
-
 export function page(work: Work): ItemCode {
   let identityNow: IdentityReads | undefined;
   const sources = new WeakMap<Stay, Source>();
-  work.context.defer(naming(work.context, identity => { identityNow = identity; }));
+  watchPoint(work.context, identityReads, identity => { identityNow = identity; });
   const of = (stay: Stay) => {
     let source = sources.get(stay);
     if (!source) {
       const made = source = new Source(work, stay);
       made.setIdentity(identityNow);
       sources.set(stay, made);
-      if (typeof stay.items === "function") naming(stay, identity => { made.setIdentity(identity); });
+      if (typeof stay.items === "function") watchPoint(stay, identityReads, identity => { made.setIdentity(identity); });
     }
     return source;
   };
