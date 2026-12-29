@@ -12,6 +12,14 @@
     padding-block-end: var(--view-bottom-spacing, 0px);
   }
 
+  .orbit-page:has(> .orbit-alert-bar) {
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+  }
+
+  .orbit-page > .orbit-alert-bar {
+    margin-inline: var(--orbit-page-edge);
+  }
+
   .orbit-page-top {
     display: grid;
     grid-template: "head find tools" auto "says says says" auto "controls controls controls" auto "gathers gathers gathers" auto / minmax(0, 1fr) auto auto;

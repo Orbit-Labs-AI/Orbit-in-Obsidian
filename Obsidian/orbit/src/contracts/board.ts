@@ -164,7 +164,7 @@ export interface LayoutData {
  * so both sides name them: `Rows` is `Live<Entries<…>>`, `Read` is `Live<TaskIndex<Task, DeletedPlace>>`.
  */
 export interface LayoutSeat<Rows, Read> {
-  /** What the view shows, as List, Table and Columns get it. */
+  /** What the view shows, as List, Table and Columns get it. The `id` of a row is the key of its record, as in `read`. */
   readonly rows: Rows
   /** The one reading of all tasks, also of those that the view leaves out. */
   readonly read: Read
@@ -260,6 +260,7 @@ export const taskKind = {
     ready: { name: said("可开始", "Ready"), can: ["filter"] },
     overdue: { name: said("逾期", "Overdue"), can: ["filter"] },
     when: { name: said("何时截止", "Due"), can: ["filter"] },
+    repeat: { name: said("重复", "Repeats"), can: ["filter"] },
     concerns: { name: said("与谁有关", "Concerns"), for: "team", can: ["filter"] },
     today: { name: said("今天的位置", "Place on Today"), can: ["filter"] },
   },
@@ -268,6 +269,7 @@ export const taskKind = {
     accept: { name: said("待我验收", "Mine to accept"), filters: { status: ["in-review"], acceptor: [{ ref: "me" }] }, for: "team" },
     waiting: { name: said("在等待", "Waiting"), tone: "warn", filters: { waits: [true] } },
     ready: { name: said("可开始", "Ready"), filters: { ready: [true] } },
+    repeat: { name: said("重复", "Repeats"), filters: { repeat: [true] } },
     agents: { name: said("交给了 Agent", "With my agents"), tone: "ai", filters: { assignees: [{ ref: "my-agents" }] } },
     loose: { name: said("没有项目", "No project"), filters: { project: [null] } },
   },

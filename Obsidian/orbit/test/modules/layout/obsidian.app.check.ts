@@ -33,6 +33,18 @@ const closeDialogs = async () => {
   }
 };
 
+/** How often this device has written its open tabs into the records that travel. */
+const handedOn = () => hand.run(async () => {
+  const { adapter } = (window as any).app.vault, texts: string[] = [];
+  const walkThrough = async (folder: string): Promise<void> => {
+    const { files, folders } = await adapter.list(folder);
+    for (const file of files) texts.push(await adapter.read(file));
+    for (const one of folders) await walkThrough(one);
+  };
+  await walkThrough("Orbit/log");
+  return texts.join("\n").split("\n").filter(line => line.includes('"op":"layout.save-tab-handoff"') && !line.includes("remote-mac")).length;
+});
+
 const checkDialogLayout = async (label: string, width: number, dark: boolean, forbidTeam: boolean) => {
   await hand.run(d => (window as any).app.changeTheme(d ? "obsidian" : "moonstone"), dark);
   await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width, height: 820, deviceScaleFactor: 1, mobile: width === 360 });
@@ -151,6 +163,7 @@ step("solo mode layout.offers hides team text and opens cross-device tabs cleanl
 });
 
 step("team mode shows concurrent offers side by side across en/zh, light/dark, 1100/760/360 px, and Undo restores exact sidebars", async () => {
+  let alone = 0;
   await mkdir(join(session.vault, "Tools", "obsidian"), { recursive: true });
   await writeFile(join(session.vault, "Tools", "obsidian", "sync.json"), "{}");
 
@@ -159,6 +172,8 @@ step("team mode shows concurrent offers side by side across en/zh, light/dark, 1
     await session.relaunch();
     await ready();
     await hand.until("team workspace active", () => (window as any).app.plugins.plugins.orbit.running.orbit.me.workspace.kind === "team");
+    if (language === "en") alone = await handedOn();
+    else assert.equal(await handedOn(), alone, "in a team no open tab goes into the shared log, also not after leaving and starting again");
 
     if (language === "en") {
       await hand.run(async () => {

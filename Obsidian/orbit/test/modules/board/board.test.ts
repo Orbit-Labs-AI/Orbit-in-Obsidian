@@ -20,6 +20,17 @@ import { data, reading } from "./world.ts"
 const all = Object.keys(statuses) as Status[], key = "task:one" as TaskKey
 const after: Record<string, Status> = { plan: "todo", start: "in-progress", submit: "in-review", finish: "done", accept: "done", cancel: "canceled", reopen: "todo" }
 
+test("Repeats filters the shared row source used by every layout", { tags: ["task.repeat"] }, () => {
+  const sample = data("solo")
+  const { items, source } = reading(sample, sample.workspace.me, rows => rows.map((row, i) => i ? row : { ...row, repeat: { rule: { frequency: "daily" }, from: "due" } }))
+  const { filters } = taskKind.chips.repeat
+  for (const layout of ["list", "table", "columns"] as const) {
+    const shown = boardRows(items, source, { layout, filters, done: "all" })
+    equal(shown.count, 1)
+    deepEqual(shown.rows.flatMap(row => "item" in row ? [row.item.key] : []), items.filter(item => item.row.repeat).map(item => item.key))
+  }
+})
+
 test("a card goes from every column into every other, by steps that task allows from there; only a closed one has to be reopened before it is closed otherwise", () => {
   for (const from of all) for (const to of all) {
     const way = stepsTo(from, to)

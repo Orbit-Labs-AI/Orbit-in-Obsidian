@@ -152,6 +152,7 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
     ready: plain(item => item.ready),
     overdue: plain(item => item.overdue),
     when: plain(item => dueTimeOf(item, today), { values: words(dueTimes) }),
+    repeat: plain(item => !!item.row.repeat),
     concerns: plain(item => item.concerns, { multiple: true }),
     today: plain(item => item.today, { values: words(todayParts) }),
   }
