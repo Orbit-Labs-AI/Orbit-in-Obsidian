@@ -45,20 +45,20 @@ export const SettingTodoRow = component({
   purpose: ["设置页顶部需要处理的一件事。", "One thing to do at the top of a settings page."],
   props: {
     says: s.words(),
-    actionLabel: s.optional(s.words()),
-    onAction: s.optional(s.act<[from: From]>()),
+    /** The ways out, the best one first. */
+    actions: s.preset(s.own<readonly { readonly label: Words; readonly onPress: (from: From) => unknown }[]>(), []),
   },
   words: {},
   role: "status",
   keys: [],
   states: { rest: ["平时", "At rest"] },
-}, ui => ({ says, actionLabel, onAction }) =>
+}, ui => ({ says, actions }) =>
   createElement("div", ui.at(),
     createElement("span", ui.at("icon"), createElement(Icon, { name: "circle-alert" })),
     createElement("div", ui.at("body"),
       createElement("p", ui.at("text"), ui.say(says)),
-      actionLabel && onAction && createElement("div", ui.at("act"),
-        createElement(UnfoldingAction, { icon: "chevron-right", label: actionLabel, words: "shown", onPress: onAction })))));
+      actions.length > 0 && createElement("div", ui.at("act"),
+        actions.map((action, key) => createElement(UnfoldingAction, { key, icon: "chevron-right", words: "shown", ...action }))))));
 
 export const SettingItemRow = component({
   id: "setting-item",

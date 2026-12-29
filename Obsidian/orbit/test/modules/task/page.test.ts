@@ -9,10 +9,11 @@ import { encode } from "../../kernel/store/adapter.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as Alone, World } from "../../kit/world/world.ts";
 import { Device as Member, taskModules } from "./fixture.ts";
+import { named } from "../identity/named.ts";
 
 type Here = Extract<ItemNow, { readonly fate: "here" }>;
-async function desk(person = "ada", Kind: typeof Alone = Alone, world = new World(11)) {
-  const device = new Kind(world, [...taskModules], person), orbit: Orbit = await device.open(), { me } = orbit;
+async function desk(person = "ada", Kind: typeof Alone = Alone, world = new World(11), more: readonly Module[] = []) {
+  const device = new Kind(world, [...taskModules, ...more], person), orbit: Orbit = await device.open(), { me } = orbit;
   await world.finish(orbit.part("task").start());
   let code: ItemCode | undefined;
   me.items(items, all => { code = all[0]?.code; });
@@ -144,8 +145,11 @@ test("only what the rights of the owner allow is offered, in every state, and wh
 test("alone nobody is asked to accept, three agents are three, and nobody else is offered", async () => {
   const { open, make, code } = await desk(), agents = ["writer", "critic", "translator"].map(agent => ({ to: "agent" as const, person: "ada", agent }));
   const [key] = await make({ title: "One", status: "in-progress", assignees: agents }), page = await open(key!);
-  deepStrictEqual(code.choices("assignees", key!, page.stay).map(one => one.title).toSorted(), ["critic", "translator", "writer"]);
-  deepStrictEqual((page.here.values["assignees"] as { agent: string }[]).map(one => code.nameOf("assignees", one, page.stay)), ["writer", "critic", "translator"]);
+  const choices = code.choices("assignees", key!, page.stay);
+  deepStrictEqual(choices.map(one => (one.value as { to: string; agent: string }).agent).toSorted(), ["critic", "translator", "writer"]);
+  deepStrictEqual(choices.map(one => one.title), ["Agent", "Agent", "Agent"]);
+  deepStrictEqual((page.here.values["assignees"] as { agent: string }[]).map(one => code.nameOf("assignees", one, page.stay)), ["Agent", "Agent", "Agent"]);
+  strictEqual(code.nameOf("assignees", { to: "agent", person: "ada", agent: "alphaino" }, page.stay), "AlphainO");
   ok(!page.here.steps.some(step => step.id === "submit") && page.here.next === undefined);
   const [own] = await make({ title: "Mine", status: "in-progress" });
   strictEqual((await open(own!)).here.next, "finish");
@@ -326,6 +330,24 @@ test("open work below a finished task stays when that is deleted, because Restor
   deepStrictEqual([step.along, step.says![0]!.with!["name"]], [undefined, "Late"]);
   await on(answer(step));
   deepStrictEqual([me.fate(tasks, root), me.fate(tasks, late)], ["deleted", "here"]);
+});
+
+test("a page that is open names people as soon as it is known who is who, and one that was closed before hears nothing of it", async () => {
+  let starts = 0;
+  const names = named(new Map([["gh-bob", "Bob Chen"]]), "ada", () => ++starts > 1 ? Promise.resolve() : new Promise(() => {}));
+  const { open, orbit, world, me } = await desk("ada", Member, undefined, [names]), end = new AbortController();
+  const [key] = (await world.finish(orbit.as({ person: "gh-bob" }, "window").call(createTask, { title: "Report" }))).out.tasks, { act } = me.get(tasks, key!)!.$.last;
+  await world.finish(orbit.store.commit({
+    by: { person: "gh-bob", agent: { id: "alphaino" } }, via: "agent", op: "task.delete",
+    do: [{ in: tasks.id, id: key!, seen: [act], set: { $gone: true }, for: { $gone: { "*": [act] } } }],
+  }));
+  const who = (now: ItemNow) => (now as unknown as { lines: readonly { with?: Record<string, unknown> }[] }).lines[0]!.with!["person"];
+  const closed = (await open(key!, orbit.stay(me, end.signal))).seen, heard = closed.all.length;
+  end.abort();
+  orbit.retry("identity");
+  const { seen } = await open(key!);
+  deepStrictEqual(seen.all.map(who), ["尚未识别的人的 AlphainO", "Bob Chen的 AlphainO"]);
+  deepStrictEqual([closed.all.length, who(closed.now)], [heard, "尚未识别的人的 AlphainO"]);
 });
 
 test("an imported deleted task without writer or time says unknown in a team and stays quiet alone", async () => {

@@ -108,7 +108,8 @@ export function openNote({ workspace, vault }: App, life: Life, sections: Sectio
     async show(path, span, current) {
       const file = vault.getAbstractFileByPath(path);
       if (!(file instanceof TFile)) return;
-      const place = showing(path) ?? workspace.getLeaf(false);
+      const empty = workspace.getMostRecentLeaf()?.view.getViewType() === "empty";
+      const place = showing(path) ?? workspace.getLeaf(empty ? false : "tab");
       if (!(place.view instanceof FileView) || place.view.file !== file) await place.openFile(file);
       await workspace.revealLeaf(place);
       workspace.setActiveLeaf(place, { focus: true });

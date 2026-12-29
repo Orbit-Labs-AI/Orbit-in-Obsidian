@@ -1,0 +1,46 @@
+name: Windows Obsidian app check
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [next]
+    paths:
+      - '.github/workflows/windows-app.yml'
+      - 'Obsidian/orbit/test/e2e/windows-app.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-app-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-app:
+    name: Obsidian for Windows app check
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run Orbit in real Obsidian for Windows
+        shell: pwsh
+        env:
+          SHOTS_DIR: ${{ runner.temp }}/orbit-windows-app-shots
+          WORK_DIR: ${{ runner.temp }}/orbit-windows-app-work
+        run: node Obsidian/orbit/test/e2e/windows-app.mjs --shots "$env:SHOTS_DIR" --work "$env:WORK_DIR"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-obsidian-app-${{ github.run_id }}
+          path: ${{ runner.temp }}/orbit-windows-app-shots
+          if-no-files-found: warn
+          retention-days: 7
