@@ -3,7 +3,7 @@ import test from "node:test"
 import { intents, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { GrowingAnswer } from "../../../src/contracts/docmodel.ts"
 import { growingIn } from "../../../src/ui/note-layer/index.ts"
-import { DELTA, deskWithRuns, TEXT } from "./desk.ts"
+import { DELTA, deskWithRuns, onEngine, TEXT } from "./desk.ts"
 import type { Moment } from "./pages.ts"
 
 const RIVER = "Projects/River.md", OTHER = "# River\n\nIt floods in spring.\n"
@@ -41,6 +41,20 @@ for (const places of ["two notes", "one note"]) test(`two answers grow in ${plac
   for (const [file, words] of [[DELTA, "From Ao."], [second, "From Bo."], [DELTA, "From Cy."], [RIVER, "From Di."], [RIVER, "By Ao."], [DELTA, "By Bo."]] as const) assert.deepEqual([count(one.pages.files.get(file)!, words), count(panes.get(file)!.text, words)], [1, 1], words)
   assert.equal(growingIn(panes.get(DELTA)!).length + growingIn(panes.get(RIVER)!).length, 0)
   assert.equal(kept(desk).filter(line => line.endsWith(" saved")).length, 6)
+  await one.close()
+})
+
+for (const windows of [1, 2]) test(`the disk refuses a finished answer, ${windows === 1 ? "in one window" : "in two windows"}: it is shown again, the note and its undo know nothing of it, and the next finish writes it once`, { tags: ["docmodel.drafts"] }, async () => {
+  const { one, run, answers } = await deskWithRuns({ [DELTA]: TEXT }), { host, open } = onEngine(one), panes = ["main", "second"].slice(0, windows).map(window => open(DELTA, window))
+  const answer = await one.world.finish(answers.begin({ file: DELTA, at: "", where: "end", key: "k" }, run("ao").speaker)) as GrowingAnswer
+  answer.push("From Ao.")
+  host.fault = "write"
+  await assert.rejects(one.world.finish(answer.finish()), /EBUSY/)
+  assert.deepEqual([answer.state, answer.text], ["open", "From Ao."])
+  assert.deepEqual(panes.map(pane => [pane.text, growingIn(pane).length, pane.undo()]), panes.map(() => [TEXT, 1, false]))
+  const done = await one.world.finish(answer.finish())
+  assert.ok("saved" in done && done.saved && !done.already)
+  assert.deepEqual(panes.map(pane => [count(pane.text, "From Ao."), growingIn(pane).length]), panes.map(() => [1, 0]))
   await one.close()
 })
 
