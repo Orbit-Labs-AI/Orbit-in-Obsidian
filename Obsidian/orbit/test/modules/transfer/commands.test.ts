@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { commentModule } from "../../../src/contracts/comment.ts";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
+import type { Way } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
 import {
-  LEGACY_COMMAND_ENTRIES, LEGACY_COMMAND_MAP, ORBIT_DEFAULT_HOTKEYS, restoreHotkeys, translateExportedShortcuts, translateHotkeys,
+  LEGACY_COMMAND_ENTRIES, LEGACY_COMMAND_MAP, restoreHotkeys, translateExportedShortcuts, translateHotkeys,
 } from "../../../src/modules/transfer/commands.ts";
 
 describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeover"] }, () => {
@@ -127,9 +128,12 @@ describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeov
   });
 });
 
-it("whoever had a shortcut for a comment finds it on a command that exists", { tags: ["comment.write"] }, () => {
-  const declared = new Set((commentModule.gives ?? []).flatMap(one => "kind" in one && one.kind === "command" ? ["orbit:" + one.id] : []));
-  const led = LEGACY_COMMAND_ENTRIES.flatMap(({ oldFullId, newFullId }) => newFullId?.startsWith("orbit:comment.") ? [[oldFullId, newFullId] as const] : []);
-  assert.deepEqual(led.filter(([, now]) => !declared.has(now)), []);
-  for (const now of ORBIT_DEFAULT_HOTKEYS.keys()) if (now.startsWith("orbit:comment.")) assert.ok(declared.has(now), now);
+it("a shortcut of dev.23 leads to the command that takes its place", { tags: ["comment.side-view", "comment.write"] }, () => {
+  const given = modules.flatMap(({ of }) => (of.gives ?? []).flatMap(one => "kind" in one && one.kind === "command" ? [one] : []));
+  const led = given.filter(({ id }) => id.startsWith("comment.")).flatMap(({ id, data }) => ((data as Way).replaces ?? []).map(old => {
+    const [, plugin, , command] = old.split("/");
+    return [old, LEGACY_COMMAND_MAP.get(plugin + ":" + command)?.newFullId, "orbit:" + id] as const;
+  }));
+  assert.ok(led.length > 5);
+  assert.deepEqual(led.filter(([, now, wanted]) => now !== wanted), []);
 });
