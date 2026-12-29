@@ -105,6 +105,7 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
     await shows("the offer", "Somewhere else");
     await pressed("take it", "It's this one");
     await shows("who chose it", "You chose the passage again", "Somewhere else");
+    await until("the question has gone", view => ![...document.querySelectorAll<HTMLElement>(view + " button")].some(one => one.textContent!.trim() === "It's this one"), VIEW);
     await pressed("the story", "You chose the passage again");
     await shows("the original", "Original passage", "last paragraph");
     await hand.picture("8-chosen");
@@ -114,8 +115,9 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
   }],
   ["in a narrow sidebar then stands above now", async () => {
     await hand.run(() => { (window as any).app.workspace.rightSplit.setSize(220); });
-    await row("Is 40 right?");
-    await pressed("what it was", "Passage changed");
+    await command("comment.open-list");
+    await row("Which b?");
+    await pressed("what it was", "Same words, but the paragraph around them changed");
     await until("the comparison", view => document.querySelector(view + " .orbit-diff-line"), VIEW);
     await hand.picture("9-narrow");
     await oneBelowTheOther();
@@ -125,8 +127,8 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
     await hand.press("the device is another one", "Keep as copy");
     await note(FEES);
     await command("comment.open-list");
-    await row("Is 40 right?");
-    await pressed("what it was", "Passage changed");
+    await row("Which b?");
+    await pressed("what it was", "Same words, but the paragraph around them changed");
     await until("the comparison", view => document.querySelector(view + " .orbit-diff-line"), VIEW);
     await hand.picture("10-phone");
     await oneBelowTheOther();
