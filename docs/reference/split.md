@@ -151,7 +151,7 @@ Panes list pinned folders, your files and the agents' files separately, without 
 
 ### Expand your own member folder (`split.member-folders`)
 
-Which folder belongs to whom is set under Members.
+When the file list opens, your own member folder is expanded and those of the others are collapsed. Which folder belongs to whom is set under Members.
 
 | Property | Value |
 | --- | --- |
@@ -168,7 +168,7 @@ Which folder belongs to whom is set under Members.
 
 ### Newest dates first (`split.newest-first`)
 
-Only files and folders whose name begins with a date, such as 2026-12-29.
+Files and folders whose name begins with a date, such as 2026-12-29, are listed newest first. All others keep their order.
 
 | Property | Value |
 | --- | --- |
@@ -184,7 +184,7 @@ Only files and folders whose name begins with a date, such as 2026-12-29.
 
 ### File section property name (`split.section-property`)
 
-Older notes may name their section in it; check them before you change it.
+Orbit reads the section of a note from this property. After a change of the name, the former property is no longer read.
 
 | Property | Value |
 | --- | --- |
@@ -1205,4 +1205,4 @@ Saves vault or device glob rules and optional exact path places (regular express
 
 | Feature | Name | Declarations | Description |
 | --- | --- | --- | --- |
-| `split.member-folders` | Auto-expand current member folder in split view | `split.member-folders` | Which folder belongs to whom is set under Members. |
+| `split.member-folders` | Auto-expand current member folder in split view | `split.member-folders` | When the file list opens, your own member folder is expanded and those of the others are collapsed. Which folder belongs to whom is set under Members. |

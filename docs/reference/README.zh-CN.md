@@ -23,7 +23,7 @@
 | [`alphaino`](alphaino.zh-CN.md) | AlphainO | Orbit 自带的 Agent：读取提问处的内容，经所选模型写出回答。 | [`context`](context.zh-CN.md)、[`logs`](logs.zh-CN.md)、[`model`](model.zh-CN.md)、[`ops`](ops.zh-CN.md) | 可开关 | 12 全平台，2 有差异 |
 | [`anchor`](anchor.zh-CN.md) | 锚点 | 正文修改后重新找到评论所指的原文。 | [`docmodel`](docmodel.zh-CN.md)、[`history`](history.zh-CN.md) | 可开关 | 11 全平台，1 有差异 |
 | [`auth`](auth.zh-CN.md) | 账号 | 连接模型服务商，把密钥保存在钥匙串里。 | `host`、[`identity`](identity.zh-CN.md) | 可开关 | 11 全平台，2 有差异 |
-| [`board`](board.zh-CN.md) | 看板 | 把任务显示为今天、列表、表格和分列。 | [`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 37 全平台，4 有差异 |
+| [`board`](board.zh-CN.md) | 看板 | 把任务显示为今天、列表、表格和分列。 | [`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 36 全平台，5 有差异 |
 | [`calendar`](calendar.zh-CN.md) | 日历与提醒 | 把有日期的任务和决策放到各自的日子上，到时提醒你。 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md) | 可开关 | 11 全平台，2 有差异 |
 | [`card`](card.zh-CN.md) | 链接卡片 | 把 X、GitHub 与网页链接解析并缓存为结构化卡片。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 12 全平台，12 有差异 |
 | [`cite`](cite.zh-CN.md) | 文献引用 | 文献只收录一次，输入几个字就能引用，笔记末尾自动写好参考文献，离开 Orbit 也能阅读。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 16 全平台，1 有差异 |

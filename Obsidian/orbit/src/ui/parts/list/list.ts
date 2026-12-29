@@ -19,7 +19,7 @@ const LEAST_NAME = 20.6, GAP = 1.1429, SLIM = 34, SIGNS = 3, SAMPLE = 50, SIGN_E
 const CUT = ".orbit-list-words, .orbit-list-after, .orbit-list-belongs, .orbit-list-cell, .orbit-list-fact, .orbit-list-heading, .orbit-list-counts";
 const WORDS = { ...entryWords, under: ["标题下：{names}", "Below the title: {names}"] } as const satisfies Record<string, Words>;
 
-type How = EntryLayout & Pick<Entries<Row>, "more"> & { readonly beside: number; readonly signs: number; readonly slim: boolean; readonly finger: boolean };
+type How = EntryLayout & Pick<Entries<Row>, "more"> & { readonly beside: number; readonly signs: number; readonly slim: boolean; readonly finger: boolean; readonly opens: boolean };
 
 /** What stands in a line. What reads a signal is drawn again only when that or one of its properties is another, and everything here reads the language. */
 function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
@@ -31,29 +31,29 @@ function Cells({ line, chosen, asked, how, doing }: EntryCells<How>) {
   if (kind === "rest") return cell("name", begin, createElement("span", at("words"), say(fill(line.said ?? WORDS.rest, { count: line.count }))));
   const drawn = facts.map(fact => fact.draw(row)), after = how.after?.(row), belongs = how.belongs?.(row, line.apart), more = how.more?.(row), actions = how.actions?.(row) ?? [];
   const quiet = [["after", after], ["belongs", belongs]].flatMap(([part, words]) => isNothing(words as Child) ? [] : [createElement("span", { ...at(part as string), key: part as string }, drawCell(say, words as Child))]);
-  /** The first acts are signs in a column of their own, the others wait behind one more. On a phone it is that one alone. */
+  /** The first acts are signs, the others wait behind one more. On a phone a held finger opens them, and only a row that opens nothing shows the sign for them. */
   const direct = actions.length <= how.signs ? actions : actions.slice(0, how.signs - 1);
-  const acts = how.actions && createElement("div", { ...at("actions", { asked }), key: "\nactions", role: "gridcell", style: { "--orbit-acts": how.signs } },
+  const acts = how.actions && !(phone && how.opens) && createElement("div", { ...at("actions", { asked }), key: "\nactions", role: "gridcell" },
     direct.map(action => entryAction(action, action.id)),
     actions.length > direct.length && moreActions(doing, line, asked, "\nmore"));
-  const name = createElement("div", { ...at("name"), role: "gridcell" }, begin,
+  const name = (alone: boolean) => createElement("div", { ...at("name", { acts: Boolean(acts) && !finger && alone }), role: "gridcell" }, begin,
     createElement("span", at("words"), ...entryName(row, how, say, doing.host)), !slim && quiet);
   const shown = ({ fact, words }: { readonly fact: Fact<Row>; readonly words: Cell }, last = false) => createElement("span", { ...at("fact", { end: last }), key: fact.id }, createElement("span", { ...at("fact-name"), "data-unseen": fact.named ? undefined : "" }, say(fact.name), " "), drawCell(say, words));
   if (!slim) {
     const lost = facts.slice(0, below).flatMap((fact, place) => isNothing(drawn[place]) ? [] : [shown({ fact, words: drawn[place] })]);
     return [
-      name,
+      name(true),
       facts.slice(below).map((fact, place) => factCell(at, fact, isNothing(drawn[below + place]) ? null : drawCell(say, drawn[below + place]))),
       acts, !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more))),
       lost.length > 0 && cell("under", lost),
     ];
   }
-  /** Two at most stand below the name: quiet words at the left and what ends the line, such as a day, at the right. */
+  /** One line stands below the name: what ends a row elsewhere, such as a day, comes first and whole, then the quiet words. */
   const told = facts.flatMap((fact, place) => fact.beside || isNothing(drawn[place]) ? [] : [{ fact, words: drawn[place] }]), end = told.findLast(({ fact }) => fact.end), first = quiet.length ? [] : told.filter(one => one !== end).slice(-1);
   const second = [...quiet, ...first.map(one => shown(one)), phone && line.open !== null && foldSign(line, doing.fold)].filter(one => !isNothing(one));
   /** A day alone needs no line of its own: it ends the first one. */
-  const under = second.length && end ? [...second, shown(end, true)] : second;
-  return [name, !second.length && end && cell("end", shown(end, true)), acts, under.length > 0 && cell("under", under), !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more)))];
+  const under = second.length && end ? [shown(end, true), ...second] : second;
+  return [name(!under.length), !second.length && end && cell("end", shown(end, true)), under.length > 0 && cell("under", under), acts, !isNothing(more) && cell("more", createElement("span", { class: "orbit" }, drawCell(say, more)))];
 }
 /** Where a line stands. The focus, the place and news above change only this. */
 export const List = component({
@@ -90,12 +90,12 @@ export const List = component({
   const set = rowset(ui, { guess: derived(() => Math.round(em.value * (slim.value ? 4 : ui.props.value.dense ? 2 : 2.5714))), lid: () => (top.current?.offsetHeight ?? 0) + PATH_PX, parts: ".orbit-stem-fold", ...stay ? { stay } : {} });
   const { widthOf, measure } = needing(ui, root, em, () => ui.props.peek().facts);
   const how = steady<How>(() => {
-    const { name, title, sign, after, more, belongs, facts, unread, actions, chosen, rows, formatted } = ui.props.value;
+    const { name, title, sign, after, more, belongs, facts, unread, actions, chosen, rows, formatted, onOpen } = ui.props.value;
     const finger = ground.win.value.matchMedia("(hover: none)").matches, quarter = room.value ? Math.max(1, Math.floor(room.value / 4 / SIGN_EM)) : SIGNS + 1;
     /** One width for the whole list, from its first rows and at most a quarter of its room: a row with more acts keeps the rest behind one sign. */
     const most = actions ? Math.max(1, ...rows.slice(0, SAMPLE).map(row => actions(row)?.length ?? 0)) : 0, signs = Math.min(most, SIGNS + 1, slim.value && finger ? 1 : quarter);
     const least = LEAST_NAME + (chosen ? 1.75 : 0) + signs * SIGN_EM;
-    return { name, title, sign, after, more, belongs, facts, unread, actions, formatted, signs, slim: slim.value, finger, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
+    return { name, title, sign, after, more, belongs, facts, unread, actions, formatted, signs, slim: slim.value, finger, opens: onOpen !== undefined, picks: chosen !== undefined, beside: slim.value ? 0 : standing(facts.map(widthOf), room.value, least, GAP) };
   });
   const grid = entryGrid(set, ui.at, host.language, how, Cells, true);
   let begun = false;
@@ -129,12 +129,12 @@ export const List = component({
   });
 
   return ({ label, name, heads, empty, chosen, facts, onOpen }) => {
-    const list = set.lines.value, { before, body, after } = grid(chosen, ui.props.value.moves), { beside, signs } = how.value, template = facts.slice(facts.length - beside), hidden = facts.slice(0, facts.length - beside);
+    const list = set.lines.value, { before, body, after } = grid(chosen, ui.props.value.moves), { beside, signs, finger } = how.value, template = facts.slice(facts.length - beside), hidden = facts.slice(0, facts.length - beside);
     const join = (at: 0 | 1) => hidden.map(fact => fact.name[at]).join(at ? ", " : "、");
     return createElement("div", {
       ...stemming(ui.at(undefined, { opens: onOpen !== undefined, dense: ui.props.value.dense }), "orbit-stems"),
       ...stems({ folds: set.foldable.value, signs: how.value.sign !== undefined, picks: how.value.picks, picked: (chosen?.value.size ?? 0) > 0, slim: slim.value },
-        { "--orbit-columns": ["minmax(0, 1fr)", ...template.map(fact => `${widthOf(fact)}em`), ...signs ? [`calc(${signs} * var(--orbit-act))`] : []].join(" ") }),
+        { "--orbit-acts": String(signs), "--orbit-columns": ["minmax(0, 1fr)", ...template.map(fact => `${widthOf(fact)}em`), ...signs && finger ? ["calc(var(--orbit-acts) * var(--orbit-act))"] : []].join(" ") }),
       ref: root, role: "treegrid", "aria-labelledby": ui.id("label"), "aria-rowcount": list.length + 1, "aria-multiselectable": chosen ? true : undefined,
       ...set.on,
     },

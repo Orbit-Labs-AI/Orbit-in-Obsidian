@@ -744,7 +744,7 @@ export const settingKeepHistory = setting({
   id: "split.keep-history", feature: "split.section-history", agent: "may",
   type: flag(), normal: true, for: "device", level: "advanced",
   at: "files/file-list-more", order: 70,
-  name: { zh: "记录分区修改记录", en: "Keep file section edit history" },
+  name: { zh: "分区修改记录", en: "Keep file section edit history" },
   what: { zh: "记录对文件分区的每次修改，以便撤销。记录只保存在这台设备上。", en: "Records each change to file sections so that it can be undone. The record stays on this device." },
   says: {
     on: { zh: "文件换分区时，这台设备{留下记录}，可以撤销。", en: "When a file changes its section, this device {keeps a record}, so it can be undone." },
@@ -783,7 +783,7 @@ export const settingSectionProperty = setting({
   type: text(60), normal: "workspace", for: "team", level: "advanced",
   at: "files/file-list-more", order: 40,
   name: { zh: "分区识别属性名", en: "File section property name" },
-  what: { zh: "旧笔记可能用它写明分区，改名前先确认。", en: "Older notes may name their section in it; check them before you change it." },
+  what: { zh: "Orbit 从笔记的这个属性读取它所在的分区。改用其他名称后，不再读取原来的属性。", en: "Orbit reads the section of a note from this property. After a change of the name, the former property is no longer read." },
   says: {
     none: { zh: "分区{不看笔记的属性}。", en: "File sections {don't follow any note property}." },
     some: { zh: "笔记放在哪个分区，也看它的属性 {<text>}。", en: "The section of a note also follows its property {<text>}." },
@@ -913,8 +913,8 @@ export const settingNewestFirst = setting({
   id: "split.newest-first", feature: "split.hidden-extensions-and-sort", agent: "may",
   type: flag(), normal: true, for: "person", level: "main",
   at: "files/file-list", order: 30,
-  name: { zh: "日期最新的在前", en: "Newest dates first" },
-  what: { zh: "只影响名称以日期开头的文件和文件夹，例如 2026-12-29。", en: "Only files and folders whose name begins with a date, such as 2026-12-29." },
+  name: { zh: "日期倒序", en: "Newest dates first" },
+  what: { zh: "名称以日期开头的文件和文件夹（例如 2026-12-29）按最新的在前排列，其他条目的顺序不变。", en: "Files and folders whose name begins with a date, such as 2026-12-29, are listed newest first. All others keep their order." },
   says: {
     on: { zh: "名称以日期开头的文件，{最新的排在前面}。", en: "Files whose name begins with a date are listed {newest first}." },
     off: { zh: "名称以日期开头的文件，{和其他文件一样排序}。", en: "Files whose name begins with a date are {sorted like all others}." },
@@ -931,7 +931,7 @@ export const settingMemberFolders = setting({
   type: flag(), normal: true, for: "person", level: "advanced", when: { workspace: "team" },
   at: "files/file-list-more", order: 5,
   name: { zh: "展开自己的成员文件夹", en: "Expand your own member folder" },
-  what: { zh: "每个成员的文件夹在“成员”设置中指定。", en: "Which folder belongs to whom is set under Members." },
+  what: { zh: "打开文件列表时展开你自己的成员文件夹，并收起其他成员的。文件夹属于谁，在“成员”设置中指定。", en: "When the file list opens, your own member folder is expanded and those of the others are collapsed. Which folder belongs to whom is set under Members." },
   says: {
     on: { zh: "文件列表打开时，{展开你的成员文件夹，收起其他成员的}。", en: "When the file list opens, {your member folder is expanded and those of the others are collapsed}." },
     off: { zh: "文件列表打开时，{成员文件夹保持原样}。", en: "When the file list opens, {member folders stay as they were}." },

@@ -228,8 +228,8 @@ export function buildStoreStatus(
 
   const summary: Name = healthy
     ? {
-        zh: `存储正常，${collections.length} 个记录集已就绪。`,
-        en: `Store is healthy; ${collections.length} ${collections.length === 1 ? "collection is" : "collections are"} ready.`,
+        zh: "存储正常。",
+        en: "Storage is healthy.",
       }
     : {
         zh: `有 ${Math.max(1, issueCount)} 项存储状态需要查看。`,

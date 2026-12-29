@@ -180,7 +180,7 @@ Settings `model.month-limit` and `model.longest-answer` require asking first; ot
 
 ## Search (`search`)
 
-Search finds notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions from one screen, applying the same exclusions and access rules to people and agents. Choose the magnifier (with **Use Orbit for the magnifier** on) or run **Open search** to match exact phrases, Obsidian syntax, `heading:`, `links:`, `linked-from:`, typos, initials and pinyin. Use **Filter and sort**, **Saved searches** or **Search in Obsidian**. Steps are in [Find something again](../guide/find.md).
+Search finds notes, headings, paragraphs, table rows, attachments, tasks, comments, projects and decisions from one screen, applying the same exclusions and access rules to people and agents. Choose the magnifier (with **Orbit search in the magnifier** on) or run **Open search** to match exact phrases, Obsidian syntax, `heading:`, `links:`, `linked-from:`, typos, initials and pinyin. Use **Filter and sort**, **Saved searches** or **Search in Obsidian**. Steps are in [Find something again](../guide/find.md).
 
 <!-- markdownlint-disable MD033 -->
 <!-- picture: search-pipeline -->
@@ -222,7 +222,7 @@ Memory keeps facts useful beyond one chat—about people, projects, times or cus
 
 When quoted words change or vanish, **Sources** flags **Needs a look** until you check and press **Still true**, edit or remove. Use **Correct** to fix mistakes while keeping history. When reality changes—for example, a lab moves its sampling day—use **It has changed** and **Record change** so the old entry ends the day before. You can also **Merge** entries keeping every source, **Sum up** selected entries into a private draft question, or **Forget** entries with their derived summaries.
 
-With **Let agents remember things** on, an answering agent saves up to 5 private memories per answer and 20 per day. One line shows what it saved with **Undo** and **Change**, and it never recreates undone or forgotten entries. **Let fitting memories go along** and **Memories with one question** (default 12, up to 40) limit what travels with a question.
+With **Automatic memories of agents** on, an answering agent saves up to 5 private memories per answer and 20 per day. One line shows what it saved with **Undo** and **Change**, and it never recreates undone or forgotten entries. **Memories sent with questions** and **Most memories per question** (default 12, up to 40) limit what travels with a question.
 
 ### Alone, in a team and on a phone
 
