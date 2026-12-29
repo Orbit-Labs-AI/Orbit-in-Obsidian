@@ -98,6 +98,28 @@ export class Table {
     return !!key && key.length <= 200 && (!type.names || type.names.check(key).ok) && (value === null || (type.plain && value === true) || type.of!.check(value).ok);
   }
 
+  #rivals(a: Stamp, b: Stamp): boolean {
+    if (!this.#order.reused.size) return false;
+    const key = this.#order.reused.get(this.name(a.act));
+    return !!key && key === this.#order.reused.get(this.name(b.act));
+  }
+
+  #wholeCreations(row: Row): void {
+    const first = row.made;
+    if (!first || !this.#order.reused.size || !this.#order.reused.has(this.name(first.act))) return;
+    const choices = new Map([[this.name(first.act), first]]);
+    for (const stamp of row.tips) if (this.#rivals(first, stamp)) choices.set(this.name(stamp.act), stamp);
+    for (const heads of row.heads.values()) for (const { stamp } of heads) {
+      if (this.#rivals(first, stamp)) choices.set(this.name(stamp.act), stamp);
+    }
+    if (choices.size < 2) return;
+    for (const heads of row.heads.values()) {
+      const present = new Set(heads.map(head => this.name(head.stamp.act)));
+      if (!heads.some(head => choices.has(this.name(head.stamp.act)))) continue;
+      for (const [name, stamp] of choices) if (!present.has(name)) heads.push({ stamp, value: null });
+    }
+  }
+
   fold(stamp: Stamp, change: Change, twin = false): void {
     const { id, made, set, old } = change;
     const chosen = this.#order.stamp(stamp);
@@ -135,6 +157,7 @@ export class Table {
       if (this.#shared && this.name(this.#shared.act) === this.name(chosen.act)) this.#shared = null;
       row.last = [...row.tips, ...row.heads.get(GONE)?.map(h => h.stamp) ?? []].map(this.#order.stamp).reduce(this.#later, chosen);
     } else row.last = this.#later(row.last, chosen);
+    if (made) this.#wholeCreations(row);
     this.#track(this.#shown(row, chosen));
   }
 
@@ -173,6 +196,7 @@ export class Table {
       new Set(then.map(one => this.name(one === "this" ? head.stamp.act : one))))).map(([key]) => key).sort();
   }
   compare(path: string, a: Head, b: Head): number {
+    if (this.#rivals(a.stamp, b.stamp)) return this.#order.compare(b.stamp, a.stamp);
     const field = first(path), far = this.of.furthest?.[field], member = field !== path && this.#fields.get(field)?.merges !== "persons";
     return (Array.isArray(far) ? far.indexOf(b.value) - far.indexOf(a.value) : 0)
       || (member ? Number(a.value === null) - Number(b.value === null) : 0)
@@ -237,7 +261,8 @@ export class Table {
       if (!good.some(h => h.value !== null)) for (const h of all) if (h.value !== null && h.about && !h.unreadable)
         open.push({ is: "in-question", field: path, value: h.value as Json, wrote: h.stamp, since: this.#since(id, h) });
       if (!type || !top) continue;
-      if (type.merges !== "persons" && !type.plain && !this.of.quiet?.includes(field)) for (const h of good.slice(1)) {
+      for (const h of good.slice(1)) {
+        if ((type.merges === "persons" || type.plain || this.of.quiet?.includes(field)) && !this.#rivals(top.stamp, h.stamp)) continue;
         if (!same(h.value, top.value)) open.push({ is: "other-value", field: path, value: (type.apart ? long(h) : h.value) as Json, wrote: h.stamp });
       }
       if (top.value === null) continue;
@@ -302,6 +327,7 @@ export class Table {
     if (delta) for (const [id] of rows) this.dirty.add(id);
     for (const [id] of rows) {
       const row = this.rows.get(id)!;
+      this.#wholeCreations(row);
       this.#track(this.#shown(row, row.last));
     }
     this.#ordered = undefined;

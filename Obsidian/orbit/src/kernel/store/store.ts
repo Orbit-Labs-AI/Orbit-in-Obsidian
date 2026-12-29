@@ -1,4 +1,4 @@
-import { canonical, digest, LAST_N, namedAuthor, parents, type Act, type ActId } from "./act.ts";
+import { canonical, digest, LAST_N, namedAuthor, parents, written, type Act, type ActId } from "./act.ts";
 import type { Rec, Stamp } from "../declare.ts";
 import type { AnyCollection, Archive, Difference, Health, Look } from "./record.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
@@ -118,7 +118,7 @@ export class Store {
       if (of.place === "device") return { text: String(heads[0]?.value ?? ""), revision, clashes: [] };
       const all = await this.log.findAll(new Set(heads.map(h => h.stamp.act)));
       const values = heads.map(head => {
-        const value = all.get(head.stamp.act)?.do.find(c => c.in === of.id && c.id === id)?.set[field];
+        const value = written(all.get(head.stamp.act), of.id, id, field);
         if (value === undefined) throw new Refusal("on-its-way", "a text is not here yet");
         return String(value ?? "");
       });
@@ -130,7 +130,7 @@ export class Store {
       if (of.place === "device") return new Map(heads.map(([id]) => [id, String(table.heads(id, field)[0]?.value ?? "")]));
       const acts = await this.log.findAll(new Set(heads.map(([, act]) => act)));
       return new Map(heads.map(([id, act]) => {
-        const value = acts.get(act)?.do.find(c => c.in === of.id && c.id === id)?.set[field];
+        const value = written(acts.get(act), of.id, id, field);
         if (value === undefined) throw new Refusal("on-its-way", "a text is not here yet");
         return [id, String(value ?? "")];
       }));
@@ -236,7 +236,7 @@ export class Store {
     for (const [name] of head.files) this.log.changed.add(name);
     for (const [name, reason] of head.unread) this.log.unread.set(name, reason);
     for (const one of head.incoming) this.#incoming.push(one);
-    for (const [key, receipt] of head.keys) this.keys.set(key, receipt);
+    for (const [key, receipt] of head.keys) order.remember(key, receipt);
     for (const [name, image] of head.images) this.#images.set(name, image);
     for (const [id, since] of head.since) this.#since.set(id, since);
     for (const [name, root] of head.names) order.names.set(name, root);
