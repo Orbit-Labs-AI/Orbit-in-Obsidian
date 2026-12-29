@@ -14,6 +14,7 @@ export const RETIRED_PLUGIN_FOLDERS = Object.freeze([
 ]);
 export const isRetiredPluginDoc = file => RETIRED_PLUGIN_FOLDERS.some(folder => file.startsWith(`Obsidian/${folder}/`));
 const ignored = new Set(["docs/archive", "Obsidian/orbit-personal", "Obsidian/orbit/skills/obsidian-skills"]);
+export const PROVENANCE_LEDGER_DOCS = new Set(["docs/provenance.md", "docs/provenance.zh-CN.md"]);
 
 function filesIn(directory) {
   const files = [];

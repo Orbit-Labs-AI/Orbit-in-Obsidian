@@ -59,6 +59,8 @@ What stops a device goes out at once, also while a restored device waits for you
 
 A removal that this device has heard of stays, whatever becomes of the device that said it. This device names it in its own card, with the device that said it first, so that others hear it here too. Only “Still mine” on this device lifts it, and only here.
 
+A removal names the signed team changes of the removed device that had counted until then. They keep their effect on every device. Whatever that device signs afterwards has none, in whatever order it arrives. Removing a device that was never confirmed here confirms nothing it wrote. A removal made by an older Orbit names nothing: none of the removed device’s team changes count until you confirm them on the device that removed it (`identity.remove-device` with `late`).
+
 If Orbit makes a new key automatically, confirm your devices again. Only starting anew as yourself can keep your list and your names. If one of this device’s own files is missing at that moment, Orbit cannot check the earlier removals: it warns you and starts with an empty list. A removal under the former key that arrives later still counts.
 
 If you restore both the list and the vault while offline, Orbit cannot see later changes until another device sends them. Check the list before you let agents answer requests.

@@ -69,7 +69,11 @@ const leave = async () => { for (let turn = 0; turn < 3 && await pane.run(() => 
 /** A dialog that follows another stands in its place, so its title says which one it is. */
 const titled = (words: string) => pane.until("the dialog " + words, words => !!document.querySelector<HTMLElement>(".orbit-dialog-title")?.innerText.includes(words), words);
 const connect = async (typed: string) => {
-  await press("connect", t("连接账号", "Connect an account"));
+  const controls = [t("连接账号", "Connect an account"), t("连接", "Connect")];
+  const there = (labels: string[]) => labels.some(words => [...document.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)));
+  await pane.until("the connect control", there, controls);
+  const which = await pane.run(labels => labels.find(words => [...document.querySelectorAll<HTMLElement>("button, [role=button]")].some(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)))!, controls);
+  await press("connect", which);
   await pane.until("the provider choice", () => [...document.querySelectorAll<HTMLElement>('.orbit-dialog [role="radio"]')].some(one => {
     const { left, top, width, height } = one.getBoundingClientRect();
     return one.innerText.trim() === "Google" && one.contains(document.elementFromPoint(left + width / 2, top + height / 2));
@@ -231,7 +235,7 @@ const trouble: [string, () => Promise<void>][] = [
     await agree();
   }],
   ["a pasted key shows whose it is, so that nobody has to say it", async () => {
-      await press("connect", "Connect an account");
+      await press("connect", "Connect");
     await into(secret, second);
     await pane.until("the provider is chosen", () => document.querySelector<HTMLElement>(".orbit-dialog [role=radio][aria-checked=true]")?.innerText.trim() === "Google");
     await leave();

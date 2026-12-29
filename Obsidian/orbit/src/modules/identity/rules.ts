@@ -1,5 +1,5 @@
 import { readReceipt } from "../../contracts/git-backup.ts";
-import { card as cardType, heardRoom } from "../../contracts/identity.ts";
+import { card as cardType, heardRoom, seenRoom } from "../../contracts/identity.ts";
 import { oldAgentDisplayName, oldDisplayName, oldFromOf, oldName } from "./old-authors.ts";
 import { ME } from "./legacy.ts";
 export { oldDisplayName, oldName } from "./old-authors.ts";
@@ -21,12 +21,14 @@ import type {
   OldName,
   PersonId,
   Place,
+  SeenActs,
   Signed,
   Source,
   Verdict,
   Wrote,
 } from "../../contracts/identity.ts";
 import { isOpaqueId, validAgentText } from "../../shared/author.ts";
+import { Seen } from "../../kernel/index.ts";
 
 export interface Me {
   readonly key: KeyText;
@@ -42,6 +44,7 @@ export interface Row {
   readonly answer: "yes" | "words" | "no" | null;
   readonly whose: PersonId | null;
   readonly gone: boolean;
+  readonly until?: SeenActs | null;
   readonly card: Card | null;
   readonly agents: readonly LocalAgent[] | null;
   readonly heard: Readonly<Record<KeyText, readonly KeyText[]>>;
@@ -96,6 +99,28 @@ const agreed = (agents: readonly LocalAgent[], versions: readonly Card[]): reado
 const removalsIn = ({ gone, heard }: Card): readonly { readonly key: KeyText; readonly by: KeyText | null }[] =>
   gone.flatMap(key => (heard && Object.hasOwn(heard, key) ? heard[key]! : [null]).map(by => ({ key, by })));
 
+/** A removal by an older Orbit doesn't say what it had seen. So it names nothing, and nothing of the device counts until its person confirms it here. */
+const unnamed: SeenActs = { acts: "", sums: [] };
+
+/** What every one of several removals had seen. */
+function common(all: readonly SeenActs[]): SeenActs | null {
+  const [first, ...rest] = all;
+  if (!first || !rest.length) return first ?? null;
+  const sums = rest.map(one => new Set(one.sums));
+  return {
+    acts: rest.reduce((held, one) => held.common(Seen.from(one.acts)), Seen.from(first.acts)).toString(),
+    sums: first.sums.filter(sum => sums.every(one => one.has(sum))),
+  };
+}
+
+function untilOf(cards: readonly Card[]): Pick<Card, "until"> {
+  const all = new Map<KeyText, SeenActs[]>();
+  for (const { until } of cards) for (const [key, seen] of Object.entries(until ?? {})) all.set(key, [...all.get(key) ?? [], seen]);
+  return all.size ? { until: Object.fromEntries([...all].sort(([a], [b]) => a < b ? -1 : 1).map(([key, seen]) => [key, common(seen)!])) } : {};
+}
+
+const covers = (seen: SeenActs, act: string): boolean => Seen.from(seen.acts).has(act);
+
 export class Proven {
   readonly card: Card;
   readonly signatures: readonly string[];
@@ -111,19 +136,24 @@ export class Proven {
     const said = (await fits("identity", signed)) ? readJson(signed.line) : null;
     if (!said) return null;
     const checked = cardType.check(Object.fromEntries(Object.keys(cardType.fields).map(name => [name, said[name]])));
-    return checked.ok && checked.value.key === signed.key ? new Proven(checked.value, [signed.signature], [checked.value]) : null;
+    if (!checked.ok || checked.value.key !== signed.key) return null;
+    return Object.values(checked.value.until ?? {}).every(seen => Seen.valid(seen.acts))
+      ? new Proven(checked.value, [signed.signature], [checked.value])
+      : null;
   }
 
   static together(versions: readonly Proven[]): Proven | undefined {
     const [shown] = versions;
     if (!shown || versions.length === 1) return shown;
-    const cards = versions.map(one => one.card);
+    const cards = versions.map(one => one.card), { until: _, knew: __, ...first } = shown.card;
     return new Proven({
-      ...shown.card,
+      ...first,
       n: Math.max(...cards.map(card => card.n)),
       agents: agreed(shown.card.agents, cards),
       knows: shown.card.knows.filter(key => cards.every(card => card.knows.includes(key) && !card.gone.includes(key))),
       gone: [...new Set(cards.flatMap(card => card.gone))].sort(),
+      ...untilOf(cards),
+      ...cards.some(card => card.knew) && { knew: cards[0]!.knew?.filter(key => cards.every(card => card.knew?.includes(key))) ?? [] },
     }, [...new Set(versions.flatMap(one => one.signatures))].sort(), cards);
   }
 
@@ -153,6 +183,43 @@ export const isGone = (list: List, me: Me, key: KeyText): boolean =>
 export function stops(list: List, me: Me, key: KeyText): readonly KeyText[] {
   const kept = list.get(key)?.kept ?? [];
   return heardOf(list, me, key).filter(by => !kept.includes(by));
+}
+
+/**
+ * What each removal of a device that counts here had seen: those said by the devices of its person, unless a later yes overruled them, and the one made here.
+ * About somebody else's device the word of her own devices comes first, so that everybody who trusts them reads the same.
+ */
+function removals(list: List, me: Me, key: KeyText, person: PersonId | null): readonly SeenActs[] {
+  const row = list.get(key), found: SeenActs[] = [], kept = row?.kept ?? [];
+  for (const { source, answer, card } of list.values()) {
+    if (source === key || answer !== "yes" || !card || card.person !== person || !card.gone.includes(key)) continue;
+    const by = card.heard && Object.hasOwn(card.heard, key) ? card.heard[key]! : [source];
+    if (kept.includes(source) || by.every(one => kept.includes(one))) continue;
+    const seen = card.until?.[key];
+    if (!seen && by.every(one => one !== source && list.get(one)?.answer === "yes" && !!list.get(one)?.card?.until?.[key])) continue;
+    found.push(seen ?? unnamed);
+  }
+  if (row?.gone && (person === me.person || !found.length)) found.push(row.until ?? unnamed);
+  return found;
+}
+
+const seenOf = (list: List, me: Me, key: KeyText): SeenActs | null =>
+  common(removals(list, me, key, me.person));
+
+/**
+ * What the removal that is about to be written names: signed acts that had counted as this device's, and those that had counted by its word.
+ * Of a device about which nobody has answered here it says what had been seen and vouches for none of it (`knew`), so that who had confirmed it loses nothing. Of one that isn't hers it names nothing.
+ */
+export function arrived(list: List, me: Me, found: Found, key: KeyText, acts: Seen, signed: readonly { readonly key: KeyText | null; readonly device: DeviceId; readonly person: PersonId; readonly sum: string }[], late = false): SeenActs {
+  const row = list.get(key), card = row?.card ?? found.get(key)?.card;
+  if (!card || row?.answer === "no") return unnamed;
+  const runs = acts.toString(), cut = late ? [] : removals(list, me, key, card.person), before = late && row ? new Map(list).set(key, { ...row, gone: false }) : list;
+  return {
+    acts: runs.length <= seenRoom.acts ? runs : runs.slice(0, Math.max(0, runs.lastIndexOf(",", seenRoom.acts), runs.lastIndexOf(";", seenRoom.acts))),
+    sums: signed.filter(one => one.person === card.person && (one.key === key ? one.device === card.device && cut.every(seen => seen.sums.includes(one.sum))
+      : one.key !== null && one.key !== me.key && list.get(one.key)?.answer !== "yes" && [list, before].some(at => signedFor(at, me, found, one.key!, one.device, one.person, one)))).map(one => one.sum).slice(0, seenRoom.sums),
+    ...late && { late },
+  };
 }
 
 export const hasLeft = (own: Row): boolean => own.gone || own.answer === "no";
@@ -228,10 +295,12 @@ export function trust(
   return { ...row, answer: "yes", whose, card: found.card, kept: join(row.kept, open) };
 }
 
-export function remove(list: List, me: Me, key: KeyText, found?: Proven): Row | No {
+/** What had arrived by the first removal stays what it had seen, until the person herself confirms what came late. */
+export function remove(list: List, me: Me, key: KeyText, found?: Proven, seen?: SeenActs, late = false): Row | No {
   if (key === me.key) return "self";
   const row = list.get(key) ?? (found && blank(key, found.card));
-  return row ? { ...row, gone: true } : "unknown";
+  if (!row) return "unknown";
+  return { ...row, gone: true, ...seen && (late || !row.gone) && { until: seen } };
 }
 
 export function confirmSelf(list: List, me: Me, seen: readonly KeyText[]): Row | No {
@@ -311,12 +380,16 @@ export function ownCard(list: List, me: Me, heads?: Proven, now?: Card | null): 
   const others = [...new Set([...list.keys(), ...Object.keys(own.heard)])].filter(one => one !== me.key && !isOld(one) && !isUnsigned(one));
   const out = others.filter(one => isGone(list, me, one) || stops(list, me, one).length > 0).slice(0, 500).sort();
   const heard = out.filter(one => !isGone(list, me, one)).slice(0, 50).map(one => [one, stops(list, me, one).slice(0, 5)] as const);
+  const until = out.flatMap(one => { const row = list.get(one), seen = (row?.card?.person ?? person) === person && (row?.gone && row.until?.late ? row.until : seenOf(list, me, one)); return seen ? [[one, seen] as const] : []; });
+  const knew = until.map(([one]) => one).filter(one => list.get(one)?.answer === "yes");
   const says = {
     key, device, person, name, form, called,
     agents: agentsOf(own).map(one => ({ ...one, answers: answers(list, me, one.id) })),
     knows: others.filter(one => standing(list, me, one) === "alive").slice(0, 500).sort(),
     gone: out,
     ...(heard.length > 0 && { heard: Object.fromEntries(heard) }),
+    ...(until.length > 0 && { until: Object.fromEntries(until) }),
+    ...(knew.length > 0 && { knew }),
   };
   if (now && (!heads || heads.acknowledgedBy(now))) {
     const { n: _, settles: __, ...said } = now;
@@ -325,9 +398,9 @@ export function ownCard(list: List, me: Me, heads?: Proven, now?: Card | null): 
   return { n: Math.max(now?.n ?? 0, heads?.card.n ?? 0) + 1, ...says, ...(heads && { settles: heads.signatures }) };
 }
 
-export const renew = (own: Row, me: Me, before: "me" | "other", lost: boolean, targetPerson?: PersonId): Row =>
+export const renew = (own: Row, me: Me, before: "me" | "other", lost: boolean, targetPerson?: PersonId, seen?: SeenActs): Row =>
   before === "me"
-    ? { ...own, gone: true, answer: "yes", whose: me.person, conflict: lost }
+    ? { ...own, gone: true, answer: "yes", whose: me.person, conflict: lost, ...seen && { until: seen } }
     : { ...own, answer: "no", whose: targetPerson ?? null, conflict: false };
 
 const rowsOfDevice = (list: List, device: DeviceId | null): readonly Row[] =>
@@ -337,29 +410,31 @@ const firstWriter = (rows: readonly Row[]): Row | undefined => rows.find(row => 
 
 const writerOf = (list: List, device: DeviceId | null): Row | undefined => firstWriter(rowsOfDevice(list, device));
 
-const standingWriterOf = (list: List, me: Me, device: DeviceId | null): Row | undefined =>
-  firstWriter(rowsOfDevice(list, device).filter(row => !isGone(list, me, row.source)));
+/** Who wrote on that device: with the act, every removal must have seen it, unless it is private and so came from nobody else; without, the device must not have been removed. */
+const writerAt = (list: List, me: Me, { device, act }: Omit<Wrote, "by">, isPrivate: boolean): Row | undefined =>
+  firstWriter(rowsOfDevice(list, device).filter(row => act === undefined ? !isGone(list, me, row.source)
+    : isPrivate || removals(list, me, row.source, row.card!.person).every(seen => covers(seen, act))));
 
 export function who(
   list: List,
   me: Me,
   id: PersonId,
-  written: { readonly device: DeviceId | null; readonly old?: unknown },
+  written: Omit<Wrote, "by">,
+  isPrivate = false,
 ): PersonId | null {
   if (written.old) return null;
-  const writer = written.device === me.device ? null : standingWriterOf(list, me, written.device);
+  const writer = written.device === me.device ? null : writerAt(list, me, written, isPrivate);
   if (written.device !== me.device && writer?.answer !== "yes") return null;
   if (id === ME) return written.device === me.device ? me.person : writer!.whose;
   if (id === me.person) return id;
-  return (
-    [...list.values()].find(row => row.answer === "yes" && !isGone(list, me, row.source) && (row.card?.person === id || row.whose === id))?.whose ?? null
-  );
+  const named = [...list.values()].filter(row => row.answer === "yes" && (row.card?.person === id || row.whose === id));
+  return (named.find(row => !isGone(list, me, row.source)) ?? (written.act === undefined ? undefined : named[0]))?.whose ?? null;
 }
 
-export function author(list: List, me: Me, wrote: Wrote): PersonId | null {
+export function author(list: List, me: Me, wrote: Wrote, isPrivate = false): PersonId | null {
   if (wrote.old || !wrote.by) return null;
   if (wrote.device === me.device) return wrote.by.person === me.person || wrote.by.person === ME ? me.person : null;
-  const row = standingWriterOf(list, me, wrote.device);
+  const row = writerAt(list, me, wrote, isPrivate);
   return row?.answer === "yes" && (row.card?.person === wrote.by.person || wrote.by.person === ME) ? row.whose : null;
 }
 
@@ -529,6 +604,29 @@ export function vouches(list: List, me: Me, key: KeyText, device: DeviceId, pers
   return row?.card?.device === device && row.card.person === person
     && (key === me.key ? !hasLeft(row) : standing(list, me, key) === "alive");
 }
+
+/**
+ * Whether a signed team act counts as written by this person: her device signed it before anybody who may had removed that device.
+ * A device is hers by a yes given here, or by the word of another device of hers that counts; what a removal names stays named by it.
+ */
+export function signedFor(list: List, me: Me, found: Found, key: KeyText, device: DeviceId, person: PersonId, act: { readonly sum: string }): boolean {
+  if (removals(list, me, key, person).some(seen => !seen.sums.includes(act.sum))) return false;
+  if (key === me.key) return device === me.device && person === me.person;
+  const row = list.get(key), is = (card: Card | null | undefined) => card?.key === key && card.device === device && card.person === person;
+  if (row?.answer === "yes" && is(row.card)) return true;
+  const claims = is(row?.card ?? found.get(key)?.card);
+  return [...list.values()].some(one => {
+    if (one.answer !== "yes" || one.source === key || one.card?.person !== person) return false;
+    if (one.gone) return one.until?.sums.includes(act.sum) === true;
+    if (standing(list, me, one.source) !== "alive") return false;
+    return claims && one.card.knows.includes(key) || (one.card.knew ?? []).some(gone => one.card!.until?.[gone]?.sums.includes(act.sum));
+  });
+}
+
+export const devicesOf = (list: List, me: Me, found: Found, person: PersonId): readonly DeviceId[] => {
+  const hers = [...list.values()].filter(row => row.answer === "yes" && row.card?.person === person), endorsed = new Set(hers.flatMap(row => [...row.card!.knows, ...row.card!.gone]));
+  return [...new Set([...person === me.person ? [me.device] : [], ...hers.map(row => row.card!.device), ...[...found.values()].flatMap(({ card }) => card.person === person && endorsed.has(card.key) ? [card.device] : [])])];
+};
 
 export function wasVouched(list: List, me: Me, key: KeyText, device: DeviceId, person: PersonId): boolean {
   const row = list.get(key);
