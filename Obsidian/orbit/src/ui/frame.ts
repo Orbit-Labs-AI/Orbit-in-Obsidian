@@ -1,4 +1,5 @@
 import type { DraftKey, DraftRecord } from "../contracts/editor.ts";
+import { platformException, platformSupport } from "../contracts/platform.ts";
 import type { Live } from "./component.ts";
 import type { Kind } from "./layers.ts";
 import type { End, Win } from "./life.ts";
@@ -79,3 +80,16 @@ const WORKS: Readonly<Record<Elsewhere["on"], Words>> = {
 };
 /** The one sentence for it, for `reason` of the Empty state; `instead` is its `detail`. */
 export const worksOn = ({ name, on }: Elsewhere): Words => fill(WORKS[on], { name });
+
+type Capability = keyof typeof platformSupport;
+const capabilityByFeature = new Map<string, Capability>(
+  (Object.entries(platformSupport) as [Capability, { readonly feature: string }][]).map(([capability, { feature }]) => [feature, capability]),
+);
+
+export function insteadOn(feature: string | undefined, on: Elsewhere["on"]): Words | undefined {
+  if (!feature) return undefined;
+  const capability = capabilityByFeature.get(feature) ?? (feature.startsWith("export.pdf-") ? "printing" : undefined);
+  if (!capability) return undefined;
+  const found = platformException(capability, on === "computer" ? "phone" : "mac");
+  return found ? [found.says.zh, found.says.en] : undefined;
+}

@@ -1,0 +1,439 @@
+# AlphainO (`alphaino`)
+
+English | [简体中文](alphaino.zh-CN.md) | [Reference index](README.md)
+
+The agent that lives in Orbit: reads what the question is about and writes the answer through the chosen model.
+
+| Property | Value |
+| --- | --- |
+| Module | `alphaino` |
+| Needs | [`context`](context.md), [`logs`](logs.md), [`model`](model.md), [`ops`](ops.md) |
+| Availability | Can be switched off |
+| Platforms | 12 all, 2 different ([details](platforms.md)) |
+
+## Commands
+
+| ID | Name | Shortcut | Operation | When |
+| --- | --- | --- | --- | --- |
+| `alphaino.open` | Open a chat with AlphainO | — | — | — |
+
+## Settings
+
+### Length of answers (`alphaino.answer-length`)
+
+Guidance for AlphainO; what the question itself asks for comes first.
+
+| Property | Value |
+| --- | --- |
+| Normal | `as-needed` (As needed) |
+| Type and limits | `as-needed` (As needed), `short` (Short), `thorough` (Thorough) |
+| Who may set it | Person (all devices) |
+| Level | Main |
+
+| Value | Sentence |
+| --- | --- |
+| `as-needed` (As needed) | AlphainO answers as long as the question needs. |
+| `short` (Short) | AlphainO answers briefly. |
+| `thorough` (Thorough) | AlphainO answers thoroughly. |
+
+### Enter sends (`alphaino.enter-sends`)
+
+Decides whether Enter sends or makes a new line in a chat.
+
+| Property | Value |
+| --- | --- |
+| Normal | `true` |
+| Type and limits | `boolean` |
+| Who may set it | Person (all devices) |
+| Level | Advanced |
+
+| Value | Sentence |
+| --- | --- |
+| `true` | In a chat with AlphainO, Enter sends and Shift+Enter makes a new line. |
+| `false` | In a chat with AlphainO, Enter makes a new line and Mod+Enter sends. |
+
+### Instructions for AlphainO (`alphaino.instructions`)
+
+It reads them before every question.
+
+| Property | Value |
+| --- | --- |
+| Normal | `""` |
+| Type and limits | `string (<= 4000)` |
+| Who may set it | Person (all devices) |
+| Level | Main |
+
+| Value | Sentence |
+| --- | --- |
+| `""` | AlphainO has no instructions to read before it answers me. |
+| Text | Before it answers me, AlphainO reads my instructions. |
+
+## Operations
+
+### Write an answer into a chat (`alphaino.add-answer`)
+
+Writes the answer to a request, once; the request says which chat and question. Only the run that works on it may do so.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `alphaino.live-answer` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | Yes | Which request |
+| `words` | `string (<= 1000000)` | Yes | The words, in Markdown |
+| `whole` | `boolean` | Yes | Whether it was finished |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `turn` | `key(turn)` | Yes | — |
+| `already` | `boolean` | Yes | It stood there before |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `deleted` | This chat was deleted, so nothing was written; your words are still here |
+| `empty` | Nothing is written yet |
+| `not-yours` | Only the run that works on this request may write its answer |
+| `over` | The request was withdrawn or its time has passed |
+
+### Clear attachments and choices for the next question (`alphaino.clear-next`)
+
+Clear what this sending used on this device, without clearing anything added since.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person, or agent after confirmation |
+| Feature | `alphaino.attach` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `chat` | `string (<= 80)` | Yes | Which chat, or new |
+
+#### Answer
+
+No output.
+
+### Write a question into a chat (`alphaino.create-question`)
+
+Writes a question; without chat a new one begins. It only writes the words and asks no agent.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person, or agent after confirmation |
+| Feature | `alphaino.chat` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `turn` | `key(turn)` | No | The key that the question gets, made from the key of the sending; made up without it |
+| `chat` | `key(chat)` | No | Which chat |
+| `words` | `string (<= 1000000)` | Yes | The words, in Markdown |
+| `names` | `array<object> (<= 10000)` | No | — |
+| `about` | `array<object> (<= 1000)` | No | — |
+| `files` | `array<object> (<= 20)` | No | Files brought in from outside the vault |
+| `model` | `string (<= 400)` | No | Which model, such as anthropic/claude-opus-5-6 |
+| `thinking` | `string (<= 80)` | No | Thinking level, one that this model offers |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `chat` | `key(chat)` | Yes | — |
+| `turn` | `key(turn)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `deleted` | This chat was deleted, so nothing was written; your words are still here |
+| `empty` | Nothing is written yet |
+| `taken` | Something else stands under this key. Nothing was written, and your words are still here |
+
+#### Example
+
+```json
+{
+  "input": {
+    "words": "What does this note leave open?"
+  }
+}
+```
+
+### Delete a chat (`alphaino.delete-chat`)
+
+Hides a chat on all your devices, and it can be restored; its words stay in the files of your records.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person, or agent after confirmation |
+| Feature | `alphaino.chat-list` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `chat` | `key(chat)` | Yes | Which chat |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `at-work` | AlphainO is still working in this chat; stop it first |
+
+#### Example
+
+```json
+{
+  "input": {
+    "chat": "chat:k7m2q9xd4p"
+  }
+}
+```
+
+### Read a chat (`alphaino.get-chat`)
+
+Gives the newest entries that fit, in reading order; left says how many are older.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `alphaino.chat` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `chat` | `key(chat)` | Yes | Which chat |
+| `before` | `key(turn)` | No | Only what stands before this one |
+| `budget` | `integer (200..1000000)` | No | Characters at most, 12,000 unless said otherwise |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `title` | `string (<= 200)` | Yes | The title of the chat |
+| `about` | `array<object> (<= 1000) \| null` | Yes | — |
+| `model` | `string (<= 400) \| null` | Yes | Which model, such as anthropic/claude-opus-5-6 |
+| `thinking` | `string (<= 80) \| null` | Yes | Thinking level, one that this model offers |
+| `turns` | `array<object> (<= 10000)` | Yes | — |
+| `left` | `integer (0..1000000)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "chat": "chat:k7m2q9xd4p"
+  }
+}
+```
+
+### Record what was read (`alphaino.keep-reading`)
+
+Recorded only by Orbit itself, before the answer is written: the sources that went to the model, with their versions.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person, or agent after confirmation |
+| Feature | `alphaino.answer-sources` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | Yes | Which request |
+| `sources` | `array<object> (<= 1000)` | Yes | — |
+| `left` | `integer (0..1000000)` | Yes | — |
+| `earlier` | `integer (0..1000000)` | Yes | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-allowed` | Only Orbit itself records this |
+
+### List chats (`alphaino.list-chats`)
+
+By their last question or answer, found by letters of the title. Words inside a chat are found by the search.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `alphaino.chat-list` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `words` | `string (<= 200)` | No | Letters of the title |
+| `limit` | `integer (1..200)` | No | How many at most |
+| `after` | `string (<= 400)` | No | next of the answer before |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `chats` | `array<object> (<= 200)` | Yes | — |
+| `next` | `string (<= 400) \| null` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "words": "harbour"
+  }
+}
+```
+
+### Restore a chat (`alphaino.restore-chat`)
+
+Brings a deleted chat back with its questions and answers.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person, or agent after confirmation |
+| Feature | `alphaino.chat-list` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `chat` | `key(chat)` | Yes | Which chat |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-deleted` | This chat is not deleted |
+
+#### Example
+
+```json
+{
+  "input": {
+    "chat": "chat:k7m2q9xd4p"
+  }
+}
+```
+
+### Send a question to the model (`alphaino.send-question`)
+
+Called only by the run that works on a request: hands the confirmed question and what is read for it to the chosen model, once for each run.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person, or agent after confirmation; uses `workers` |
+| Feature | `alphaino.program` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | Yes | — |
+| `run` | `key(run)` | Yes | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `over` | The request was withdrawn or its time has passed |
+
+### Keep what goes along (`alphaino.set-next`)
+
+Keeps on this device the passages and files of the next question, and the model chosen for a new chat.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person, or agent after confirmation |
+| Feature | `alphaino.attach` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `chat` | `string (<= 80)` | Yes | Which chat, or new |
+| `about` | `array<object> (<= 1000)` | Yes | — |
+| `files` | `array<object> (<= 20)` | Yes | Files brought in from outside the vault |
+| `model` | `string (<= 400) \| null` | No | Which model, such as anthropic/claude-opus-5-6 |
+| `thinking` | `string (<= 80) \| null` | No | Thinking level, one that this model offers |
+
+#### Answer
+
+No output.
+
+### Change the title or model of a chat (`alphaino.update-chat`)
+
+Changes the title, or the model and thinking level of its next questions; null means as this device is set. Answers that stand there stay as they are.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person, or agent after confirmation |
+| Feature | `alphaino.model-choice` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `chat` | `key(chat)` | Yes | Which chat |
+| `title` | `string (<= 200)` | No | The title of the chat |
+| `model` | `string (<= 400) \| null` | No | Which model, such as anthropic/claude-opus-5-6 |
+| `thinking` | `string (<= 80) \| null` | No | Thinking level, one that this model offers |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `empty` | A title needs at least one letter |
+
+#### Example
+
+```json
+{
+  "input": {
+    "chat": "chat:k7m2q9xd4p",
+    "title": "Tides of the harbour"
+  }
+}
+```
