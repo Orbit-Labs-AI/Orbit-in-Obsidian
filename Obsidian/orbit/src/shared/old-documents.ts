@@ -3,6 +3,7 @@ import { login } from "./old-discussion.ts";
 import { compare, plain, timeOf, UUID, type Remark } from "./old.ts";
 
 export const policyFile = /^(?:collaboration|agent\/collaboration)\/(?:records\/)?tasks-db\/.+\.jsonl?$/i;
+export const isTaskDbRow = (row: unknown): boolean => plain(row) && row.kind !== "doc-meta" && (row.op === "migrate" || row.op === "create" || row.op === "update" || row.op === "delete");
 
 export interface DocumentLine {
   at: string; file: string; document: string; event: string;
@@ -26,6 +27,7 @@ export function *readPolicyDocuments(files: OldFile[], source: OldSource, remark
     const invalid = () => remarks.push({ is: "damaged", says: unread, path, line, words });
     let row: unknown;
     try { row = JSON.parse(words); } catch { invalid(); continue; }
+    if (isTaskDbRow(row)) continue;
     if (!plain(row) || row.schema !== 1 || row.kind !== "doc-meta" || typeof row.path !== "string" || !row.path || row.path.length > 1_000 || typeof row.at !== "string" ||
       !Number.isFinite(timeOf(row.at)) || !plain(row.patch) || !login(row.actor) || row.actor !== /\/([^/]+?)--[^/]+\.jsonl?$/i.exec(path)?.[1] ||
       typeof row.op !== "string" || !["update", "move", "delete", "restore", "owner"].includes(row.op)) { invalid(); continue; }
