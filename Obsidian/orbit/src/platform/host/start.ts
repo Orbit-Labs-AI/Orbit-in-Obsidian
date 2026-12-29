@@ -419,10 +419,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
 
     const announceRenewal = (why: HostRenewal) => {
       tell(why === "copied"
-        ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用此设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" }
+        ? { en: "Another copy is using this device’s key. Orbit created a new device and key here.", zh: "另一份副本正在使用这台设备的密钥。Orbit 已在这里创建新的设备身份和密钥。" }
         : why === "person" || typeof why === "object"
           ? { en: "Orbit is restarting with a new author and comparison code; earlier drafts stay with their author.", zh: "Orbit 正以新作者和新核对码重新启动，原有草稿仍由原作者保留。" }
-          : { en: "Orbit is restarting with a new comparison code; your drafts stay on this device.", zh: "Orbit 正以新核对码重新启动，你的草稿保留在本机。" });
+          : { en: "Orbit is restarting with a new comparison code; your drafts stay on this device.", zh: "Orbit 正以新核对码重新启动，你的草稿保留在这台设备。" });
     };
 
     const identity: ThisDevice = await device(local, async (id, why) => {

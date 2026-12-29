@@ -172,7 +172,7 @@ export const commandLine = {
   pending: "orbit:pending",
   disabled: {
     en: "Orbit tools are off. Enable Tools in this vault before sending a request.",
-    zh: "Orbit 工具已关闭。请在此仓库启用工具后再发送请求。",
+    zh: "Orbit 工具已关闭。请在这个仓库中启用工具后再发送请求。",
   },
   unknown: {
     en: "Orbit has not replied. Check the result in Obsidian before repeating a change.",
