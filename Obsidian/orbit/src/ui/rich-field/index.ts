@@ -9,7 +9,7 @@ export { createField, createShow, createText, createComposer };
 
 export function createFields(shared: Shared): Fields {
   return {
-    field: (host, parent, options) => createField(host, parent, options, shared.triggers),
+    field: (host, parent, options) => createField(host, parent, options, shared.triggers, shared.pasting),
     composer: (host, parent, options) => createComposer(host, parent, options, shared),
     text: (host, parent, options) => createText(host, parent, options, shared),
     show: (host, parent, options) => createShow(host, parent, options),

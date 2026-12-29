@@ -3,7 +3,7 @@ import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { undo, undoDepth } from "@codemirror/commands";
 import { StreamLanguage, syntaxTree } from "@codemirror/language";
-import { EditorState, Text, type TransactionSpec } from "@codemirror/state";
+import { EditorState, Facet, Text, type TransactionSpec } from "@codemirror/state";
 import { installObsidianStub } from "./obsidian-stub.ts";
 
 installObsidianStub();
@@ -314,6 +314,29 @@ test("createField without triggers passes registered Triggers to the plain fallb
     result.options.map(option => option.label),
     ["AlphainO"],
   );
+  owner.unload();
+});
+
+test("plainCore and createFields attach the shared pasting extension to fallback fields", { tags: ["card.paste"] }, async () => {
+  const { app, parent } = makePlainHost();
+  const { Component } = await import("obsidian");
+  const { createFields, Writings } = await import("../../../src/ui/rich-field/index.ts");
+  const { FakeClock, MemoryDraftStore } = await import("./test-standins.ts");
+  const marker = Facet.define<string, readonly string[]>({ combine: v => v });
+
+  const owner = new Component();
+  owner.load();
+  const writings = new Writings(new MemoryDraftStore(), new FakeClock());
+  const factory = createFields({
+    triggers: [],
+    writings,
+    pasting: marker.of("orbit.pasting"),
+  });
+
+  const field = factory.field({ app: app as never, owner }, parent as never, { label: "Field" });
+  assert.equal(field.kind, "plain");
+  assert.deepEqual(field.view.state.facet(marker), ["orbit.pasting"]);
+
   owner.unload();
 });
 

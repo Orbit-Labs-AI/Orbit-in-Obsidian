@@ -6,6 +6,18 @@ import type { DecorationSet } from "@codemirror/view";
 import type { Pane } from "../../kernel/index.ts";
 import { outlast } from "../../shared/markdown/edits.ts";
 import { caretLayer } from "./caret.ts";
+export { createStandInsExtension, standInMarks, standInsIn, type StandInEditorHost, type StandInEntry, type StandInMark } from "./stand-ins.ts";
+export {
+  createPastingExtension,
+  isAloneOnLine,
+  isPasteBlocked,
+  isPlainClipboardHtml,
+  PastingRegistry,
+  runPasteIntoState,
+  type PasteStripAnchor,
+  type PasteStripSession,
+  type PastingEditorHost,
+} from "./pasting.ts";
 
 const KEPT = 10_000;
 const EXACT = ["input", "delete", "move", "undo", "redo", "orbit.write", "orbit.mirror", "orbit.withdraw"];

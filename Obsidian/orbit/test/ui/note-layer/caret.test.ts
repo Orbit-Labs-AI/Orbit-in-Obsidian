@@ -149,6 +149,9 @@ test("caret is null before anyone sets a cursor and never guesses 0", () => {
   });
   assert.equal(caretOf(pane)?.at, null);
 
+  pane.dispatch({ selection: EditorSelection.single(0) });
+  assert.equal(caretOf(pane)?.at, null);
+
   pane.dispatch({ selection: EditorSelection.single(0), userEvent: "select.pointer" });
   assert.equal(caretOf(pane)?.at, 0);
 

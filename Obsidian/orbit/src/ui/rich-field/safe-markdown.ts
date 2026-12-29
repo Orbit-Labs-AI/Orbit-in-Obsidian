@@ -1,4 +1,5 @@
 import type { App, Component } from "obsidian";
+import { beforeCleaning } from "../stand-ins.ts";
 import { MarkdownPreviewRenderer, MarkdownRenderer } from "./internals.ts";
 
 export const BLOCKED_TAGS = new Set([
@@ -943,6 +944,7 @@ export async function renderSafeMarkdown(
         unregisterPostProcessor?(fn: (root: HTMLElement) => void): void;
       }
     | undefined;
+  const cleaned = beforeCleaning(container, options.policy === "strict");
   preview?.registerPostProcessor?.(stripBreaks, -Infinity);
   try {
     container.replaceChildren();
@@ -951,4 +953,5 @@ export async function renderSafeMarkdown(
     preview?.unregisterPostProcessor?.(stripBreaks);
   }
   sanitizeRenderedDom(container, options);
+  cleaned();
 }
