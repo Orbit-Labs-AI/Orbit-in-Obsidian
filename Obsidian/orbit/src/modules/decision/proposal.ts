@@ -1,9 +1,18 @@
+import type { MayChange } from "../../contracts/access.ts";
 import { decisions, proposals, standing, wordingOf, type Decision, type DecisionKey } from "../../contracts/decision.ts";
 import { digest, type Key, type Look, type Rec } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { blocked, type Poll } from "./poll.ts";
 
 export const proposalKey = (decision: DecisionKey, person: string): Key<"proposal"> => `proposal:${digest(JSON.stringify([decision, person]))}`;
+
+export const mayChangeProposal: MayChange<typeof proposals> = (change, by) => {
+  const decision = change.is === "create" ? change.set.decision : change.before.decision;
+  const mine = decision && proposalKey(decision, by.person) === change.key;
+  if (mine && (change.is === "create" || change.before.$.private && authorOf(change.before.$.made)?.person === by.person &&
+    !(change.is === "change" && change.field === "decision" && change.new !== decision))) return { yes: true };
+  return { yes: false, code: "not-owner", says: { zh: "只有拟定人可以改这份草稿。", en: "Only the writer can change this draft." } };
+};
 
 export function countSeen(row: Decision, current: Poll | null, look: Pick<Look, "wrote">) {
   const ballots = current?.count.tally.ballots.map(({ voter, at, choices, otherText }) => [voter, at, choices, otherText] as const);
