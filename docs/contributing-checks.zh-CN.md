@@ -46,9 +46,10 @@
 
 向 `next` 提交拉取请求会触发 `.github/workflows/verify.yml`：
 
-- `Fast checks` 在 `ubuntu-latest`（Node.js 26、超时 6 分钟）上运行 `node scripts/ci.mjs --phase fast`，执行提交范围检查、拉取请求标题检查、文档、注册表、边界、代码健康、体积预算、可复现构建以及受影响测试（若改动脚本、清单、锁文件或 TypeScript 配置，则置位 `full_tests`）。
-- 当 `full_tests` 为真时，`Tests (<group>)` 并行运行四个测试分组（`kernel`、`modules`、`ui`、`rest`）。
-- 维护者添加 `ci: cross-platform` 标签后，`cross-platform` 任务在 `windows-latest` 与 `macos-latest` 上运行。
+- `Fast checks` 在 `ubuntu-latest`（Node.js 26、超时 6 分钟）上运行 `node scripts/ci.mjs --phase fast`，执行提交范围检查、拉取请求标题检查、文档、注册表、边界、体积预算与可复现构建，并输出 `test_groups`、`test_mode` 和 `windows_checks`。
+- `Tests (<group>)` 在 `test_mode` 为 `full` 或 `changed` 时依据 `test_groups` 并行运行所选插件包测试分组（`kernel`、`modules`、`ui-1`、`ui-2`、`ui-3`、`rest`）。
+- 当 `windows_checks` 为 `true` 或添加 `ci: cross-platform` 标签时，`windows` 在 `windows-latest` 上运行定向 Windows 检查。
+- 维护者添加 `ci: cross-platform` 标签后，`cross-platform` 在 `macos-latest` 上运行。
 - `Verify` 汇总所有必选任务结果。新的推送会自动取消过时的运行。
 
 在拉取最新 `next` 后的干净主题分支上，可用 `node scripts/ci.mjs origin/next` 在本地预览相同检查。设置环境变量 `PR_TITLE` 可校验拟用标题。

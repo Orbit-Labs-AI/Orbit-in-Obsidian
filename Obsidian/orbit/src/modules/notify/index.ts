@@ -48,7 +48,8 @@ export default implement(notifyModule, context => {
 
   async function deliver(caller: Speaker) {
     const state = context.own.get(here, thisDevice);
-    const known = new Set(state?.sources);
+    const reset = !!state?.receipts && !state.refused && context.own.all(told)[Symbol.iterator]().next().done === true;
+    const known = reset ? new Set<string>() : new Set(state?.sources);
     const fresh: Matter[] = [], quiet: Matter[] = [];
     const mode = context.setting(systemBanners);
     const front = !system || system.inFront;
@@ -92,7 +93,10 @@ export default implement(notifyModule, context => {
     for (let i = 0; i < quiet.length; i += limits.atOnce) await caller.call(rememberTold, {
       told: quiet.slice(i, i + limits.atOnce).map(({ matter, group }) => ({ matter, group, quiet: true })),
     });
-    if (added) await caller.call(rememberTold, { told: [], sources: [...known] });
+    const hadReceipts = state?.receipts === true;
+    const nowHasReceipts = quiet.length > 0 || (!reset && hadReceipts);
+    const receiptsChange = nowHasReceipts !== hadReceipts ? nowHasReceipts : undefined;
+    if (added || receiptsChange !== undefined) await caller.call(rememberTold, { told: [], ...(added && { sources: [...known] }), ...(receiptsChange !== undefined && { receipts: receiptsChange }) });
     if (!front && blocked && blocked === system?.state) return;
     if (plan.banners.length && state?.refused && !front) {
       blocked = undefined;
@@ -109,7 +113,10 @@ export default implement(notifyModule, context => {
       const source = entry && sources.find(item => item.id === entry.source);
       if (await tell(track, context, ui, front ? undefined : system, mode === "text", batch, async () => {
         if (source && entry) return (source.code ?? await source.load()).opens?.(entry);
-      })) continue;
+      })) {
+        if (!context.signal.aborted && !context.own.get(here, thisDevice)?.receipts) await caller.call(rememberTold, { told: [], receipts: true });
+        continue;
+      }
       if (context.signal.aborted) return;
       blocked = system?.state;
       const back = receipts.map(one => one.matter);
@@ -135,8 +142,8 @@ export default implement(notifyModule, context => {
           if (tx.get(told, matter)) continue;
           tx.create(told, { group, ...(inboxItem && { inboxItem }), ...(!quiet && { at: tx.now }) }, { key: matter });
         }
-        if (input.sources || input.refused !== undefined || input.test) {
-          const data = { ...(input.sources && { sources: input.sources }), ...(input.test && { test: input.test }) };
+        if (input.sources || input.refused !== undefined || input.test || input.receipts !== undefined) {
+          const data = { ...(input.sources && { sources: input.sources }), ...(input.test && { test: input.test }), ...(input.receipts !== undefined && { receipts: input.receipts }) };
           const patch = { ...data, ...(input.refused !== undefined && { refused: input.refused ? tx.now : null }) };
           if (tx.get(here, thisDevice)) tx.change(here, thisDevice, patch);
           else tx.create(here, { ...data, ...(input.refused && { refused: tx.now }) }, { key: thisDevice });
