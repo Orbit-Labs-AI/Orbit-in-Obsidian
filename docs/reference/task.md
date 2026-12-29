@@ -299,6 +299,34 @@ Finish only the tasks shown, with expect for each. Other open subtasks are named
 | `closed` | The task is closed; reopen it first |
 | `open-below` | Review the open subtasks before finishing. |
 
+### Move tasks with their passage (`task.follow-move`)
+
+Updates positions only for verified moves, without notifying anyone.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `task.follows-page` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `move` | `key(move)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `count` | `integer (0..100000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-prepared` | No verified move is available. |
+
 ### Get a task (`task.get`)
 
 Everything about a task in one answer: fields, place, relations, notes, threads and what can be done now. Notes and threads come as keys, to be read with their own operations.

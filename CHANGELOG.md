@@ -14,6 +14,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 ## [Unreleased]
 
 - [Projects](docs/guide/projects.md) check folder privacy before lookup and stop publishing to disputed destinations. Only team maintainers can change team repositories. Agents ask before changing bindings, including the whole vault at project creation, and opening a shared project no longer counts as reading private content.
+- PDF, Word and Markdown now share one toolbar above the preview. In narrow windows, switch between Preview and Options without leaving the export window.
 - PDF export keeps the Personal edition’s extra CSS and choice of export window until you change or reset each setting. Changing the paper size keeps your place in the preview.
 - Conflict review now shows which version is in the file without guessing who wrote it. If only one unnamed version matches, choose **Keep what is in the file** or **Use the other version**.
 
@@ -39,9 +40,11 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 ### Added
 
 - On supported computers, search by meaning offers EmbeddingGemma 2 for local use. You can check the licence and disk space, approve or stop the download, and remove the model.
+- After migration, team maintainers can review obsolete indexes and silent device markers in Maintenance and remove the approved files in one Git commit. A changed preview stops cleanup.
 
 ### Changed
 
+- The [Inbox](docs/guide/waiting.md) shows one notice at a time and expands excerpts on request. [Comments](docs/guide/comment.md) keep Resolve below Reply even for multiple passages, and the phone block selector fits on one line.
 - [Switching from earlier versions](docs/guide/earlier.md) keeps reviews, card positions and task completion dates. An earlier approval does not confirm the current note.
 - Board search opens from the magnifying glass, Tab or `/`. An active search stays highlighted. Long view names get more room before **Filter** and **Display** lose their labels.
 - The switch dialog names missing import and sync requirements. A task link can follow two earlier renames even when the task was edited later.

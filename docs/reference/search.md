@@ -219,6 +219,59 @@ Takes one or all recent searches off this device.
 
 No output.
 
+### Read the words of an attachment (`search.list-excerpts`)
+
+Gives the words of a PDF, a Word file, a canvas or a text file page by page, also if it isn't in the index. Notes are read with docmodel.get.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; uses `files` |
+| Feature | `search.files` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `file` | `string (<= 1100)` | Yes | The attachment: its path in the vault, or its lasting key (file:…) |
+| `page` | `integer (1..100000)` | No | The page to begin with |
+| `budget` | `integer (200..200000)` | No | Characters in one answer, 12,000 without it |
+| `after` | `string (<= 200)` | No | next of the answer before |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1100)` | Yes | Where the attachment is |
+| `version` | `string (<= 80)` | Yes | The version of the file from which these words come |
+| `pages` | `integer (0..1000000000) \| null` | Yes | How many pages there are; null if it has none |
+| `excerpts` | `array<object> (<= 2000)` | Yes | The words in order |
+| `unread` | `array<object> (<= 2000)` | Yes | Pages from which no words could be read |
+| `next` | `string (<= 200) \| null` | Yes | If there is more: pass it as after |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `closed` | This file is in a folder that search leaves out |
+| `damaged` | This file is damaged and can't be read |
+| `locked` | This file is locked with a password |
+| `no-file` | There is no such file |
+| `no-reader` | Orbit can't read this kind of file yet |
+| `no-text` | This file holds pictures only, no words; it may be a scan |
+| `too-large` | This file is too large to read |
+
+#### Example
+
+```json
+{
+  "input": {
+    "file": "Attachments/Survey 2025.pdf",
+    "page": 3
+  }
+}
+```
+
 ### Open search (`search.open`)
 
 Opens the search, with what to look for if it is named. It can open Obsidian's own search instead.
