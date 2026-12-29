@@ -77,8 +77,13 @@ export function putCards(context: Context, desk: CardDesk, skipped: (path: strin
                 });
               }
             };
-            life.own(stay.rights(refresh));
-            life.frame(refresh);
+            if (at.in === "editor") refresh();
+            else {
+              life.on(box, "pointerenter", refresh);
+              life.on(box, "focusin", refresh);
+              if (form === "tablet") life.seen(box, visible => { if (visible) refresh(); });
+            }
+            life.own(stay.rights(() => { if (at.in === "editor" || handles || box.matches(":hover, :focus-within")) refresh(); }));
           };
           return () => drawCard({
             ref: { ...ref, url: link.to }, face: face.value, look: look.value, ownWidth, picture: desk.picture,

@@ -93,13 +93,23 @@ for (const [form, width, height] of [["computer", 1180, 820], ["tablet", 820, 11
         app.changeTheme(theme === "light" ? "moonstone" : "obsidian");
       }, language, theme);
       await hand.until("theme", theme => document.body.classList.contains("theme-" + theme), theme);
+      if (form !== "phone") await see(edge);
       const result = await hand.run((selector, edge) => {
         const el = document.querySelector(selector)!;
         return { fits: el.getBoundingClientRect().width <= el.parentElement!.clientWidth + 1, handle: document.querySelector(edge)?.getBoundingClientRect().width ?? 0 };
       }, box, edge);
       assert.ok(result.fits);
       assert.equal(result.handle, form === "phone" ? 0 : form === "tablet" ? 44 : 12);
+      await hand.run((selector, form, language) => {
+        const card = document.querySelector<HTMLElement>(selector)!;
+        if (form === "phone") card.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
+        else if (language === "zh") card.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+        else card.dispatchEvent(new KeyboardEvent("keydown", { key: "ContextMenu", bubbles: true, cancelable: true }));
+      }, box, form, language);
+      await hand.until("localized card actions", word => [...document.querySelectorAll('[role="menuitem"]')].some(el => el.textContent?.includes(word)), language === "zh" ? "复制网址" : "Copy address");
       await hand.picture(form + "-" + language + "-" + theme);
+      await hand.key("Escape", "Escape", 27);
+      await hand.until("menu closed", () => !document.querySelector('[role="menuitem"]'));
     }
   }]);
 }
