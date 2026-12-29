@@ -9,6 +9,7 @@ import { linkAddress, mount, toast, type Words } from "../../ui/index.ts"
 import { openTasks } from "./card.ts"
 import { listBoardRows } from "./list.ts"
 import { forWorkspace } from "./looks.ts"
+import { runCreateMemberNote } from "./member-note.ts"
 import { callsOf } from "./moves.ts"
 import { BoardCache } from "./cache.ts"
 import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView, viewLinkInput } from "./views.ts"
@@ -85,6 +86,16 @@ export default implement(boardModule, context => {
         return { views: listViewsOf(eye, info(), info().say) }
       },
       listBoard: (input, eye) => read(eye, input),
+      refreshBoard(_input, eye) {
+        for (const _row of eye.all(taskRecords)) break
+        cache.invalidate()
+        return { refreshed: true, at: context.now() }
+      },
+      createMemberNote: {
+        async run(input, eye) {
+          return runCreateMemberNote(context, input, eye)
+        },
+      },
     },
     gives: {
       "board.card": openTasks(async (eye, view) => (await read(eye, { view, limit: 1 })).count, context.workspace.kind === "solo"),

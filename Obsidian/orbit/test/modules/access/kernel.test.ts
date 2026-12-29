@@ -284,7 +284,7 @@ test("only access guards, and each shared collection is accounted for by its own
   assert.deepEqual(unguarded.sort(), [
     "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns",
     "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
-    "comment.selections", "component.device", "config.appearance-state", "config.device-settings", "config.obsidian-shared", "config.settings",
+    "comment.selections", "component.device", "config.appearance-state", "config.device-settings", "config.obsidian-shared",
     "config.start", "delivery.choices", "delivery.evidence", "delivery.letters", "delivery.set-aside", "detail.blanks",
     "docmodel.intents", "document.files", "document.snapshot", "editor.drafts", "export.memory", "forge.attempts",
     "forge.connection", "forge.publications", "git.receipts", "graph.places", "guard.private-moves", "guard.signer-pin",
