@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chmod, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { clock, shared } from "./two.ts";
+import { clock, shared, withoutRetryDelay } from "./two.ts";
 
 test("what was written while Orbit was closed goes out at the next start by itself", { tags: ["sync.offline-retry"] }, async t => {
   const { add, open, there } = await shared(t);
@@ -63,19 +63,26 @@ test("a refused push leaves the work here, says so, and goes out when the server
 });
 
 test("somebody else moves the branch ten times: nothing is forced, everything arrives", { tags: ["git.auto-cycle"] }, async t => {
-  const { add, seed, at, server } = await shared(t);
-  let left = 10;
-  const ann = await add("Ann", { async passed(step) {
-    if (step !== "built" || !left) return;
-    await writeFile(join(seed, `other ${left--}.md`), "words\n");
-    await at(seed, "add", "-A");
-    await at(seed, "commit", "-qm", "other");
-    await at(seed, "push", "-q", "origin", "main");
-  } });
+  const { add, seed, at, server, there } = await shared(t);
+  let advances = 0;
+  const ann = await add("Ann", {
+    clock: withoutRetryDelay(),
+    async passed(step) {
+      if (step !== "built" || advances === 10) return;
+      await writeFile(join(seed, `other ${advances + 1}.md`), "words\n");
+      await at(seed, "add", "-A");
+      await at(seed, "commit", "-qm", "other");
+      await at(seed, "push", "-q", "origin", "main");
+      advances++;
+    },
+  });
   await ann.now();
   await ann.write("Mine.md", "mine\n");
-  await ann.now();
-  while (left || ann.carrier.state.phase !== "settled") await ann.now();
+  const first = await ann.now();
+  assert.deepEqual([advances, first.cause], [6, "rejected"]);
+  const next = await ann.now();
+  assert.deepEqual([advances, next.phase, next.waiting, next.cause ?? null], [10, "settled", 0, null]);
+  assert.equal(await there("Mine.md"), "mine");
   const names = (await at(server, "ls-tree", "--name-only", "main")).split("\n");
   assert.equal(names.length, 12);
   assert.equal(await at(server, "rev-list", "--count", "main"), "12");

@@ -13,14 +13,14 @@ Hands a request that the person confirmed to the agent on this device and says t
 
 ## Settings
 
-### Requests at the same time (`agent.at-once`)
+### Parallel Swarm subtasks (`agent.at-once`)
 
-The others wait in line and begin by themselves.
+This device handles one request at a time, with at most four Swarm subtasks in parallel.
 
 | Property | Value |
 | --- | --- |
-| Normal | `2` requests |
-| Type and limits | `integer (1..8), step 1` requests |
+| Normal | `2` subtasks |
+| Type and limits | `integer (1..8), step 1` subtasks |
 | Who may set it | This device only |
 | Level | Advanced |
 
@@ -238,6 +238,7 @@ Hands one whole request to the built-in agent on this device: a dry run shows th
 
 | Code | Meaning |
 | --- | --- |
+| `day-limit` | {person}'s device has taken its requests for today; try after local midnight. |
 | `limit` | The queue is full or the limit is reached |
 | `no-home` | This agent isn’t on this device |
 | `not-trusted` | This device hasn’t authorized the request |
@@ -682,6 +683,7 @@ Accepts only a request verified and allowed on this device.
 
 | Code | Meaning |
 | --- | --- |
+| `day-limit` | {person}'s device has taken its requests for today; try after local midnight. |
 | `limit` | The queue is full or the limit is reached |
 | `no-home` | This agent isn’t on this device |
 | `not-trusted` | This device hasn’t authorized the request |

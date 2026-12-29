@@ -55,60 +55,30 @@ function sortRevisions(list: readonly WordingRevision[], times: ReadonlyMap<stri
 
 export function resolveWording(decision: DecisionInput): ResolvedWording {
   const revisions = decision.wordings;
-  if (!revisions || revisions.length === 0) {
-    const policy = decision.wordingPolicy ?? "legacy-recheck";
-    const defMs = parseMoment(decision.definitionChangedAt);
-    const tallyMs = parseMoment(decision.tallyChangedAt);
-    const edited = decision.definitionChangedAt ?? "";
+  let tallyChangedAtMs = parseMoment(decision.tallyChangedAt);
+  let definitionChangedAtMs = parseMoment(decision.definitionChangedAt);
+  const policy = decision.wordingPolicy ?? (revisions?.length ? "strict" : "legacy-recheck");
+  if (!revisions || revisions.length <= 1) {
+    const only = revisions?.[0], source = only ?? decision;
+    const id = only?.id ?? "", edited = decision.definitionChangedAt ?? "";
+    const acceptedIds = only ? [only.id] : [];
     const state: WordingState = {
-      id: "",
-      epochId: "",
-      acceptedIds: [],
-      epochAt: edited,
-      lastEditedAt: edited,
-      title: decision.title,
-      options: decision.options,
-      mode: decision.mode ?? "single",
-      allowOther: decision.allowOther ?? false,
+      id, epochId: id, acceptedIds,
+      epochAt: only ? only.at : edited,
+      lastEditedAt: only ? "" : edited,
+      title: source.title,
+      options: source.options,
+      mode: source.mode ?? "single",
+      allowOther: source.allowOther ?? false,
       policy,
       conflicted: false,
     };
     return {
       state,
-      acceptedSet: new Set<string>(),
-      epochAtMs: defMs,
-      lastEditedAtMs: defMs,
-      tallyChangedAtMs: tallyMs,
-      definitionChangedAtMs: defMs,
-    };
-  }
-
-  const policy = decision.wordingPolicy ?? "strict";
-
-  if (revisions.length === 1) {
-    const only = revisions[0]!;
-    const atMs = parseMoment(only.at);
-    const acceptedSet = new Set<string>([only.id]);
-    const state: WordingState = {
-      id: only.id,
-      epochId: only.id,
-      acceptedIds: [only.id],
-      epochAt: only.at,
-      lastEditedAt: "",
-      title: only.title,
-      options: only.options,
-      mode: only.mode,
-      allowOther: only.allowOther,
-      policy,
-      conflicted: false,
-    };
-    return {
-      state,
-      acceptedSet,
-      epochAtMs: atMs,
-      lastEditedAtMs: NaN,
-      tallyChangedAtMs: parseMoment(decision.tallyChangedAt),
-      definitionChangedAtMs: parseMoment(decision.definitionChangedAt),
+      acceptedSet: new Set(acceptedIds),
+      epochAtMs: only ? parseMoment(only.at) : definitionChangedAtMs,
+      lastEditedAtMs: only ? NaN : definitionChangedAtMs,
+      tallyChangedAtMs, definitionChangedAtMs,
     };
   }
 
@@ -121,25 +91,18 @@ export function resolveWording(decision: DecisionInput): ResolvedWording {
   }
   const epochs = new Map<string, EpochInfo>();
   let lastEditedAtMs = NaN;
-  let tallyChangedAtMs = parseMoment(decision.tallyChangedAt);
-  let definitionChangedAtMs = parseMoment(decision.definitionChangedAt);
+  const ownEpoch = (epochId: string, epochAtMs: number): EpochInfo => ({ epochId, epochAtMs, accepted: new Set([epochId]) });
 
-  for (let i = 0; i < ordered.length; i++) {
-    const rev = ordered[i]!;
+  for (const rev of ordered) {
     const revMs = times.get(rev.id) ?? NaN;
     const knownParents: WordingRevision[] = [];
-    const rawParents = rev.parents ?? [];
-    for (let p = 0; p < rawParents.length; p++) {
-      const parent = byId.get(rawParents[p]!);
+    for (const id of rev.parents ?? []) {
+      const parent = byId.get(id);
       if (parent && parent.id !== rev.id) knownParents.push(parent);
     }
 
     if (knownParents.length === 0) {
-      epochs.set(rev.id, {
-        epochId: rev.id,
-        epochAtMs: revMs,
-        accepted: new Set<string>([rev.id]),
-      });
+      epochs.set(rev.id, ownEpoch(rev.id, revMs));
       continue;
     }
 
@@ -148,15 +111,12 @@ export function resolveWording(decision: DecisionInput): ResolvedWording {
     let sameEpoch = Boolean(firstEpoch);
     let sameStruct = true;
     let changedContent = false;
-    let changedTallyStruct = false;
 
-    for (let p = 0; p < knownParents.length; p++) {
-      const parent = knownParents[p]!;
+    for (const parent of knownParents) {
       const pEpoch = epochs.get(parent.id);
       if (!pEpoch || !firstEpoch || pEpoch.epochId !== firstEpoch.epochId) sameEpoch = false;
       if (!sameWordingStructure(parent, rev)) {
         sameStruct = false;
-        changedTallyStruct = true;
       }
       if (!sameWordingContent(parent, rev)) changedContent = true;
     }
@@ -173,8 +133,8 @@ export function resolveWording(decision: DecisionInput): ResolvedWording {
 
     if (isValidTypo && firstEpoch) {
       const merged = new Set<string>([rev.id]);
-      for (let p = 0; p < knownParents.length; p++) {
-        const pEpoch = epochs.get(knownParents[p]!.id);
+      for (const parent of knownParents) {
+        const pEpoch = epochs.get(parent.id);
         if (pEpoch) {
           for (const id of pEpoch.accepted) merged.add(id);
         }
@@ -185,45 +145,23 @@ export function resolveWording(decision: DecisionInput): ResolvedWording {
         accepted: merged,
       });
     } else {
-      epochs.set(rev.id, {
-        epochId: rev.id,
-        epochAtMs: revMs,
-        accepted: new Set<string>([rev.id]),
-      });
+      epochs.set(rev.id, ownEpoch(rev.id, revMs));
       if (changedContent || !sameStruct || rev.kind === "substantive") {
         if (!Number.isFinite(definitionChangedAtMs) || revMs > definitionChangedAtMs) {
           definitionChangedAtMs = revMs;
         }
-        if ((changedTallyStruct || policy === "strict") && (!Number.isFinite(tallyChangedAtMs) || revMs > tallyChangedAtMs)) {
+        if ((!sameStruct || policy === "strict") && (!Number.isFinite(tallyChangedAtMs) || revMs > tallyChangedAtMs)) {
           tallyChangedAtMs = revMs;
         }
       }
     }
   }
 
-  const heads: WordingRevision[] = [];
-  for (const rev of ordered) {
-    const ch = children.get(rev.id);
-    if (!ch || ch.length === 0) heads.push(rev);
-  }
-  const sortedHeads = sortRevisions(heads.length > 0 ? heads : ordered, times);
-  let conflicted = false;
-  if (sortedHeads.length > 1) {
-    const ref = sortedHeads[0]!;
-    for (let i = 1; i < sortedHeads.length; i++) {
-      if (!sameWordingContent(ref, sortedHeads[i]!)) {
-        conflicted = true;
-        break;
-      }
-    }
-  }
-
-  const current = sortedHeads[sortedHeads.length - 1]!;
-  const currentEpoch = epochs.get(current.id) ?? {
-    epochId: current.id,
-    epochAtMs: times.get(current.id) ?? NaN,
-    accepted: new Set<string>([current.id]),
-  };
+  const heads = ordered.filter(rev => !children.get(rev.id)?.length);
+  const sortedHeads = sortRevisions(heads.length ? heads : ordered, times);
+  const conflicted = sortedHeads.some(head => !sameWordingContent(sortedHeads[0]!, head));
+  const current = sortedHeads.at(-1)!;
+  const currentEpoch = epochs.get(current.id) ?? ownEpoch(current.id, times.get(current.id) ?? NaN);
   const acceptedIds = [...currentEpoch.accepted].sort();
   const state: WordingState = {
     id: current.id,
