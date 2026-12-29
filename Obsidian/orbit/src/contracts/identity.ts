@@ -874,6 +874,16 @@ export const overview = settingsPart({
   icon: "user-round",
 });
 
+export const workspacePart = settingsPart({
+  id: "identity.workspace",
+  feature: "identity.overview",
+  name: { zh: "工作空间", en: "Workspace" },
+  icon: "user-round",
+  at: "general/basics",
+  order: 30,
+  tells: ({ kind }: { readonly kind: "solo" | "team" }) => kind === "team" ? { zh: "团队空间", en: "Team workspace" } : { zh: "个人空间", en: "Personal workspace" },
+});
+
 export const statusItem = give(statusItems, {
   id: "identity.status",
   feature: "identity.status",
@@ -987,6 +997,7 @@ export const identityModule = contract({
     page,
     give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} }),
     statusItem,
+    workspacePart,
   ],
 });
 

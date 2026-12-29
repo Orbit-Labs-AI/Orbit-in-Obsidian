@@ -50,7 +50,7 @@ import { W as memberWords } from "./team/members/words.ts";
 import { joinTeam } from "./team/join/join.ts";
 import { acceptDevices, invitation } from "./team/devices/devices.ts";
 import { drawCard } from "./card/view.ts";
-import { drawOverview } from "./overview.ts";
+import { drawOverview, drawWorkspace } from "./overview.ts";
 import * as rules from "./rules.ts";
 import type { Found, List, Me, No, Proven, Row } from "./rules.ts";
 import { drawStatus } from "./status.ts";
@@ -404,6 +404,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null, team ? { members: roster, suggestion: suggested, maintains: () => maintains(me.person) === true, folders: () => places!.waits() } : undefined),
         "identity.overview": drawOverview(reads, unanswered),
         "identity.status": drawStatus(reads, unanswered, language, () => { const waits = places?.waits(); return waits ? folderSays(waits) : null; }),
+        "identity.workspace": drawWorkspace,
       },
     };
   });
