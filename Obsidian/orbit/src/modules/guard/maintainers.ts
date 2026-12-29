@@ -50,7 +50,7 @@ function legacyLoginFromOld(wrote: Stamp): string | null {
  * Three-valued evaluation of a person maintainer status when they wrote, against persisted Orbit roster transitions.
  * A write lies before a transition exactly when the transition pinned the digest of its act, so neither a backdated
  * clock, an omitted parent nor a second act under a used ID moves it; transitions without pins, or pins that do not
- * grow with the transitions, fail closed (null). So does a record outside the checked ones: nobody compared its acts.
+ * grow with the transitions, fail closed (null).
  */
 function judgeStoreTerms(
   terms: readonly RosterTerm[],
@@ -69,7 +69,7 @@ function judgeStoreTerms(
   }
 
   const moves = terms.filter(t => t.before.includes(person) !== t.after.includes(person));
-  if (!sums.length || !moves.length || moves.some(t => !t.pinned)) return null;
+  if (!moves.length || moves.some(t => !t.pinned)) return null;
   const covered = moves.map(t => sums.some(sum => t.pinned!.has(sum)));
   const first = covered.indexOf(true);
   if (first < 0) return !disputed.has(person) && moves.at(-1)!.after.includes(person) === currentlyMaintains ? currentlyMaintains : null;
