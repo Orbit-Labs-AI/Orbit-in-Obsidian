@@ -46,6 +46,7 @@
 @import "./parts/loading-state/loading-state.css";
 @import "./parts/thread/thread.css";
 @import "./parts/interactive-block/interactive-block.css";
+@import "./note-layer/note-layer.css";
 @import "../modules/export/pdf/styles.css";
 @import "../modules/export/styles.css";
 @import "../modules/split/styles.css";

@@ -24,6 +24,7 @@ const allowed: Record<string, readonly string[]> = {
   "src/ui/shell/shell.ts": ["window", "activeWindow", "setTimeout"],
   "src/ui/shell/press.ts": ["Event"],
   "src/ui/rich-field/plain.ts": ["addEventListener"],
+  "src/modules/docmodel/draft.ts": ["addEventListener"],
   "src/modules/export/pdf/dialog.ts": ["addEventListener", "aria-label"],
   "src/modules/export/pdf/engine.ts": ["window", "globalThis", "setTimeout", "document", "innerHTML", "MutationObserver", "addEventListener"],
   "src/modules/export/pdf/layout.ts": ["navigator", "document"],
@@ -69,7 +70,7 @@ test("the interface draws with two packages, and only its adapter, its shell and
   try {
     const users = new Map<string, string[]>(), editorOutside: string[] = [];
     for (const file of list("src/ui/**/*.ts")) for (const { name, mode, target } of imports(api, orbit, file)) {
-      if (/^@(codemirror|lezer)\//.test(name) && !file.startsWith("src/ui/rich-field/")) editorOutside.push(`${file}: ${name}`);
+      if (/^@(codemirror|lezer)\//.test(name) && !/^src\/ui\/(?:rich-field|note-layer)\//.test(file)) editorOutside.push(`${file}: ${name}`);
       if (!target && mode !== "type") users.set(name, [...users.get(name) ?? [], file]);
     }
     assert.deepEqual(editorOutside, []);
@@ -163,7 +164,7 @@ test("styles stay in our layers, on their own component, with the colours of the
   assert.deepEqual([said(columns, strip(".orbit-columns-card::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px;")), said(days, strip(".orbit-date-field-slip-day::before", "inline-size: 3px; block-size: 40px;"))], [bar, bar, bar]);
 });
 
-test("every variable of Obsidian that we read exists in Obsidian and in all recorded themes", () => {
+test("every variable of Obsidian that we read exists in Obsidian and in all recorded themes", { tags: ["ui.window-styles"] }, () => {
   const themes = JSON.parse(read("test/ui/host/themes.json")) as Record<string, Record<string, string>>;
   const used = new Set([...styles().matchAll(/var\((--(?!orbit-)[a-z0-9-]+)/g)].map(match => match[1]!));
   for (const [theme, values] of Object.entries(themes)) assert.deepEqual([...used].filter(name => !(name in values)), [], theme);

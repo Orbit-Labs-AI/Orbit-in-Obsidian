@@ -65,19 +65,30 @@ export interface Draft {
   readonly key: DraftKey;
   readonly text: string;
   readonly picks?: readonly Picked[];
+  readonly lapsed?: readonly Picked[];
   readonly at: string;
   readonly base?: Base;
   readonly sending?: string;
   readonly question?: SendingQuestion;
 }
 
-export interface Sending {
-  readonly key: string;
-  readonly picks: readonly Picked[];
-  readonly base: Base | undefined;
-  readonly action: string;
-  readonly question: SendingQuestion;
-}
+export type Sending =
+  | {
+      readonly key: string;
+      readonly picks: readonly Picked[];
+      readonly lapsed: readonly Picked[];
+      readonly base: Base | undefined;
+      readonly action: string;
+      readonly question: "none" | "agreed";
+    }
+  | {
+      readonly key: string;
+      readonly picks: readonly [];
+      readonly lapsed: readonly [];
+      readonly base: Base | undefined;
+      readonly action: string;
+      readonly question: "skipped";
+    };
 
 export type Sent =
   | { readonly done: true; readonly base?: Base; readonly made?: string }
@@ -150,7 +161,7 @@ export interface Fields {
   field(host: FieldHost, parent: HTMLElement, options: FieldOptions): Field;
   composer(host: FieldHost, parent: HTMLElement, options: ComposerOptions): Composer;
   text(host: FieldHost, parent: HTMLElement, options: TextOptions): Text;
-  show(host: FieldHost, parent: HTMLElement, options: ShowOptions): Component;
+  show(host: FieldHost, parent: HTMLElement, options: ShowOptions): Component & { update(text: string): Promise<void> };
 }
 
 export interface Asking<T = unknown> {

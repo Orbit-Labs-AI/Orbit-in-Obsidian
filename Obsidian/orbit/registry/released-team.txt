@@ -457,6 +457,11 @@ team/orbit-sync/setting/gitBinary
 team/orbit-sync/setting/keepsAppearance
 team/orbit-sync/setting/letObsidianGit
 team/orbit-sync/setting/obsidianGit
+team/orbit-sync/setting/protection.allow
+team/orbit-sync/setting/protection.gitHook
+team/orbit-sync/setting/protection.paths
+team/orbit-sync/setting/protection.privateFolder
+team/orbit-sync/setting/protection.topLevel
 team/orbit-sync/setting/remoteHeadProbe
 team/orbit-sync/setting/signersPin
 team/orbit-sync/setting/sync.maintainers

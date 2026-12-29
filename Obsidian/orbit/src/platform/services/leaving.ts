@@ -1,6 +1,6 @@
 import type { App } from "obsidian";
 import type { Clock, Moment } from "../../kernel/index.ts";
-import type { Leaving } from "./contract.ts";
+import type { Leaving } from "../../contracts/services.ts";
 
 export const LEAVING_BUDGET_MS = 2000;
 

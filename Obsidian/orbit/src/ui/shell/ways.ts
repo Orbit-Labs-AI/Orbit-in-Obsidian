@@ -2,7 +2,7 @@ import type { Menu, Plugin } from "obsidian";
 import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type Way } from "../../kernel/index.ts";
 import type { Line, Section } from "../parts/menu/lines.ts";
 import { inLanguage, type Language, type Words } from "../words.ts";
-import { pair } from "./absence.ts";
+import { absence, gone, pair } from "./absence.ts";
 import { taken, type Declared } from "./stage.ts";
 
 export type AnyWay = Item<Way, never>;
@@ -45,7 +45,12 @@ export function ask({ orbit, note, dialogs, open }: Offers, { data: { invokes, i
   const dialog = dialogs.find(({ what }) => (what.data as DialogData).main === invokes), start = dialog && taken((dialog.what.data as DialogData).input, given);
   return dialog && start?.ok ? () => open(dialog, start.value) : lacking(invokes.name);
 }
-const offered = (offers: Offers, way: AnyWay, about?: Json) => !(ask(offers, way, about) instanceof Refusal);
+/** The entry itself comes first: one that is withdrawn is refused without a word about it, whatever its operation would say. */
+export const goes = (offers: Offers, way: AnyWay, about?: Json) => absence(offers.orbit, way.module, way.data.when) ? gone() : ask(offers, way, about);
+const offered = (offers: Offers, way: AnyWay, about?: Json) => !(goes(offers, way, about) instanceof Refusal);
+/** Obsidian keeps a command that only lacks what is open now, so that its hotkey can be set and pressed at any time. */
+const stands = (offers: Offers, way: AnyWay) => way.data.kind === "command" && way.data.needs
+  ? !absence(offers.orbit, way.module, way.data.when) && offers.orbit.me.may(way.data.invokes, way.data.input).yes : offered(offers, way);
 
 /** The one sign of this module that only shows something, which is where one chooses. With several nobody says which it is, so there is none. */
 export function frontOf(offers: Offers, ways: readonly AnyWay[], module: string): AnyWay | undefined {
@@ -84,16 +89,17 @@ type Inside = {
 export const oldCommand = (key: string) => /^[^/]+\/([^/]+)\/command\/(.+)$/.exec(key)?.slice(1).join(":");
 
 type Hotkey = { modifiers: import("obsidian").Modifier[]; key: string };
-/** What the person has set for the old commands, even if that is none; else the one it is declared with. Nothing while an old command still stands there. */
+const pressedAs = ({ modifiers, key }: Hotkey) => [...[...modifiers].sort(), key.toLowerCase()].join("+");
+/** What the person has set for the old commands, even if that is none; else the one it is declared with, unless he has given those keys to something. Nothing while an old command still stands there. */
 export function hotkeysOf({ data }: AnyWay, known: Readonly<Record<string, unknown>>, custom: Readonly<Record<string, Hotkey[] | undefined>> = {}): Hotkey[] {
   const old = [...new Set([...data.replaces ?? [], ...data.invokes.replaces ?? []].flatMap(key => oldCommand(key) ?? []))], mine = old.flatMap(id => custom[id] ? [id] : []);
   if (mine.length) return mine.filter(id => !Object.hasOwn(known, id)).flatMap(id => custom[id]!);
   if (!data.hotkey || old.some(id => Object.hasOwn(known, id))) return [];
-  const parts = data.hotkey.split("+");
-  return [{ modifiers: parts.slice(0, -1) as Hotkey["modifiers"], key: parts.at(-1)! }];
+  const parts = data.hotkey.split("+"), own: Hotkey = { modifiers: parts.slice(0, -1) as Hotkey["modifiers"], key: parts.at(-1)! };
+  return Object.values(custom).some(keys => keys?.some(one => pressedAs(one) === pressedAs(own))) ? [] : [own];
 }
 
-/** The commands and the signs in the ribbon that stand in Obsidian now: those of the declared ones that are offered. */
+/** The commands and the signs in the ribbon that stand in Obsidian now: those of the declared ones that are offered, and commands that wait for an open note. */
 export class Ways {
   readonly #known = new Map<string, Known>();
   readonly #plugin: Plugin;
@@ -108,10 +114,10 @@ export class Ways {
     this.#run = run;
   }
 
-  #offered(way: AnyWay) { const offers = this.#offers(); return offers !== null && offered(offers, way); }
+  #is(test: typeof stands, way: AnyWay) { const offers = this.#offers(); return offers !== null && test(offers, way); }
 
   show(ways: readonly AnyWay[]) {
-    const wanted = new Map(ways.filter(way => (way.data.kind === "command" || way.data.kind === "ribbon") && this.#offered(way)).map(way => [`${way.data.kind}:${way.id}`, way]));
+    const wanted = new Map(ways.filter(way => (way.data.kind === "command" || way.data.kind === "ribbon") && this.#is(stands, way)).map(way => [`${way.data.kind}:${way.id}`, way]));
     for (const [key, { item, end }] of this.#known) if (wanted.get(key)?.data !== item.data) { end(); this.#known.delete(key); }
     for (const [key, item] of wanted) if (!this.#known.has(key)) this.#known.set(key, { item, end: item.data.kind === "command" ? this.#command(item) : this.#sign(item) });
   }
@@ -124,7 +130,7 @@ export class Ways {
     this.#plugin.addCommand({
       id: way.id, name: this.#name(way), ...way.data.icon ? { icon: way.data.icon } : {}, ...hotkeys.length ? { hotkeys } : {},
       checkCallback: asks => {
-        if (asks) return this.#offered(way);
+        if (asks) return this.#is(offered, way);
         this.#run(way, app.lastEvent);
         return true;
       },

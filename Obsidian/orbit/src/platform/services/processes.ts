@@ -1,5 +1,5 @@
 import { Refusal } from "../../kernel/index.ts";
-import type { ProcessCommand, ProcessHandle, ProcessOpenCommand, ProcessResult, Processes } from "./contract.ts";
+import type { ProcessCommand, ProcessHandle, ProcessOpenCommand, ProcessResult, Processes } from "../../contracts/services.ts";
 
 export interface ProcessStats {
   readonly starts: number;

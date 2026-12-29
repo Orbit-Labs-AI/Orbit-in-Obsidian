@@ -1,0 +1,61 @@
+name: Bug report · 问题报告
+description: Describe a reproducible problem. 描述可复现的问题。
+labels: ["kind: fix"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use English or Simplified Chinese. For security concerns, do not share details here.
+        请用英文或简体中文。涉及安全问题时，不要在这里披露详情。
+  - type: input
+    id: version
+    attributes:
+      label: Orbit version and edition or commit · Orbit 版本、版本号或提交
+      description: Check Settings → Community plugins. 请查看设置 → 第三方插件。
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Obsidian and operating system versions · Obsidian 和操作系统版本
+    validations:
+      required: true
+  - type: dropdown
+    id: sync
+    attributes:
+      label: How the vault is synchronized · 知识库同步方式
+      options:
+        - Git
+        - Obsidian Sync
+        - Both · 两者并用
+        - Neither · 都不用
+        - Other or unknown · 其他或不清楚
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps · 复现步骤
+      description: Start with a synthetic vault and describe each step. 请从使用虚构数据的库开始，逐步说明操作。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result · 预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result · 实际结果
+      description: Remove names and private data from errors and screenshots. 请隐去错误信息和截图中的姓名与隐私数据。
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy · 隐私
+      options:
+        - label: I removed credentials, private notes and settings. 我已移除凭据、私人笔记和个人设置。
+          required: true

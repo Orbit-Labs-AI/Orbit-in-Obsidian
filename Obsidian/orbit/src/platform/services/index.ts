@@ -1,4 +1,3 @@
-export * from "./contract.ts";
 export { BORROWED, probeBorrowed, switchTheme, type BorrowedId, type BorrowedReport, type DesktopProbes } from "../borrowed.ts";
 export { createSignalBridge, type SignalBridge } from "./bridge.ts";
 export { coalesceFileEvents, createObsidianFiles, fileAccess, FileEventBatcher, normalizeVaultPath, OriginTracker, type ObsidianFilesController, type RawFileEvent } from "./files.ts";

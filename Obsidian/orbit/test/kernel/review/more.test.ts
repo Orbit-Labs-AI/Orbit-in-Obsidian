@@ -6,7 +6,7 @@ import { add, added, clear, count, counted, desk, deskModule, drive, init, notes
 
 const follows = (more: object = {}) => contract({ id: "index", name: words("index"), needs: [desk], reads: [notes], follows: { add: { event: added, runs: "once", feature: "desk.notes", ...more } } });
 
-test("R18 an edit against an old revision is refused as changed, with what stands there now", async () => {
+test("R18 an edit against an old revision is refused as changed, with what stands there now", { tags: ["ops.request-errors"] }, async () => {
   const { world, orbit, me, make } = await start(), key = await make(), before = orbit.me.get(notes, key)!.$.revision;
   await world.finish(me.call(rename, { id: key, title: "newer" }));
   let refusal: any;

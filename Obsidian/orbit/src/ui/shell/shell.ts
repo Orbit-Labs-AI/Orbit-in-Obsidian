@@ -1,6 +1,7 @@
 import { computed, signal } from "@preact/signals";
 import { Component, MarkdownRenderChild, TFolder, type Plugin } from "obsidian";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
+import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";
 import { screens, type Host } from "../host.ts";
 import { Native } from "../native.ts";
@@ -12,11 +13,11 @@ import type { Win } from "../life.ts";
 import type { Language, Words } from "../words.ts";
 import { openNote } from "./note.ts";
 import { presses } from "./press.ts";
-import { absence, pair } from "./absence.ts";
+import { gone, pair } from "./absence.ts";
 import { isUnsaid, refusals } from "./refusal.ts";
-import { giftKey, stage, taken, type Declared, type Seat } from "./stage.ts";
-import { reveal, typeOf, viewOf } from "./view.ts";
-import { ask, frontOf, intoMenu, lacking, linesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
+import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
+import { rename, reveal, typeOf, viewOf } from "./view.ts";
+import { frontOf, goes, intoMenu, lacking, linesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
 
 const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." });
 
@@ -33,8 +34,7 @@ export class Shell extends Component {
   /** Counts what may change an answer about rights: they themselves, and modules that come, go or start. */
   readonly #turn = signal(0);
   readonly #declared: ReadonlyMap<unknown, Declared>;
-  /** Blocks of a feature that only one kind of workspace has: until that is known they are the text that they are without us. */
-  readonly #bound: ReadonlySet<Declared>;
+  readonly #contracts: ReadonlyMap<string, Contract>;
   readonly #fences = new Map<Declared, () => void>();
   readonly #offers = computed((): Offers | null => {
     const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value;
@@ -51,8 +51,7 @@ export class Shell extends Component {
     this.#language = language;
     this.#declared = new Map(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => "kind" in what && [views, dialogs, fences].includes(what.to as typeof views)
       ? [[what, { module: of.id, what: what as Declared["what"] }] as const] : [])));
-    const bound = ({ when, needs }: Pick<Contract, "when" | "needs">): boolean => when?.workspace !== undefined || (needs ?? []).some(bound);
-    this.#bound = new Set(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => this.#declared.get(what) && "kind" in what && (bound(of) || bound(what)) ? [this.#declared.get(what)!] : [])));
+    this.#contracts = new Map(modules.map(({ of }) => [of.id, of]));
     this.host = obsidianHost(plugin.app, {
       language: signal(language), leaving: this.#ending.signal,
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
@@ -65,6 +64,11 @@ export class Shell extends Component {
   }
 
   get #running(): Orbit | null { const now = this.#orbit.peek(); return now === null || Array.isArray(now) ? null : now as Orbit; }
+  /** Whether this is for the workspace that is open. Until that is known, a block is the text that it is without us and a view names nothing. */
+  readonly #belongs = ({ module, what }: Declared) => {
+    const orbit = (this.#orbit.value, this.#running);
+    return belongs(orbit?.me.workspace.kind, id => this.#contracts.get(id) ?? (orbit?.parts().some(one => one.id === id) ? orbit.part(id).of : undefined), module, what.when);
+  };
   /** The window in which the person is now. */
   get here(): Ground { return { ...this.host.home, win: signal(activeWindow as Win) }; }
 
@@ -94,14 +98,20 @@ export class Shell extends Component {
   override onload() {
     const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.#language,
       () => this.#offers.value, (way, event) => { this.#told(this.#press(way, undefined, event)); });
+    const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.host;
     for (const declared of this.#declared.values()) {
       const { what } = declared;
       if (what.to === views) {
-        const { type } = what.data as ViewData, View = viewOf(declared, () => this.#language, this.#stage);
-        for (const one of [typeOf(declared), ...type && !Object.hasOwn(viewRegistry.viewByType, type) ? [type] : []]) this.#plugin.registerView(one, leaf => new View(leaf));
-      } else if (what.to === fences) this.#fence(declared, !this.#bound.has(declared));
+        const { type } = what.data as ViewData, View = viewOf(declared, () => this.#language, () => this.#belongs(declared), this.#stage);
+        const types = [typeOf(declared), ...type && !Object.hasOwn(viewRegistry.viewByType, type) ? [type] : []];
+        for (const one of types) this.#plugin.registerView(one, leaf => new View(leaf));
+        if (!this.#belongs(declared)) shown.push([declared, types]);
+      } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
-    const { life } = this.host;
+    const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.#language, this.#belongs(declared) === true); };
+    life.effect(names);
+    app.workspace.onLayoutReady(() => { if (!life.ended) names(); });
+    this.registerEvent(app.workspace.on("layout-change", names));
     life.own(() => { commands.show([]); for (const declared of [...this.#fences.keys()]) this.#fence(declared, false); });
     life.effect(() => { commands.show(this.#ways.value); });
     life.on(window as Win, "unhandledrejection", event => {
@@ -127,10 +137,6 @@ export class Shell extends Component {
     });
     stay.items(ways, items => { this.#ways.value = items; });
     stay.rights(() => { this.#turn.value += 1; });
-    for (const declared of this.#bound) if (declared.what.to === fences) {
-      const why = absence(orbit, declared.module, declared.what.when);
-      this.#fence(declared, !(why?.is === "elsewhere" && why.unmet === "workspace"));
-    }
     stay.modules(all => { this.#turn.value += 1; this.#broken.value = new Set(all.filter(one => one.state === "failed").map(({ of }) => of.id)); });
   }
   /** There is no kernel now; with words, because it could not open. */
@@ -146,6 +152,7 @@ export class Shell extends Component {
   async open(what: Given, input?: Json): Promise<void> {
     const declared = this.#declared.get(what);
     if (!declared) throw new Error(`${what.id} is given by no module`);
+    if (!this.#belongs(declared)) throw this.#running ? gone() : notReady();
     const type = (what.data as ViewData | DialogData).input, found = taken(type, input);
     if (!found.ok) throw lacking(declared.what.name);
     if (what.to === views) await reveal(this.#plugin.app, declared, found.value);
@@ -153,17 +160,17 @@ export class Shell extends Component {
   }
 
   readonly #stage = (place: HTMLElement, declared: Declared, seat: Seat) => stage(this.host, {
-    orbit: this.#orbit, given: this.#given, broken: this.#broken, turn: this.#turn, go: (way, event) => this.#press(way, undefined, event),
+    belongs: this.#belongs, orbit: this.#orbit, given: this.#given, broken: this.#broken, turn: this.#turn, go: (way, event) => this.#press(way, undefined, event),
     front: module => { const offers = this.#offers.value; return offers ? frontOf(offers, this.#ways.value, module) : undefined; },
   }, this.#pressed, place, declared, seat);
 
   #dialog(declared: Declared, input: unknown) {
-    const { what } = declared, title = state(pair(what.name)), ending = new AbortController(), { host, here } = this;
+    const { what } = declared, given = state(pair(what.name)), title = computed((): Words => this.#belongs(declared) ? given.value : [NEUTRAL.title, NEUTRAL.title]), ending = new AbortController(), { host, here } = this;
     const layer = openDialog(here, host.life, {
       key: input === undefined ? what.id : `${what.id}:${JSON.stringify(input)}`, width: (what.data as DialogData).size, start: {},
       get title() { return title.value; },
       draw: () => h(Native, { mount: (place: HTMLElement) => this.#stage(place, declared, {
-        signal: ending.signal, input, title: words => { title.value = [words, words]; }, close: () => layer?.close("done"),
+        signal: ending.signal, input, title: words => { given.value = [words, words]; }, close: () => layer?.close("done"),
         draw: (code, screen, stay) => code(screen, stay),
       }) }),
       onClose: () => ending.abort(),
@@ -192,7 +199,7 @@ export class Shell extends Component {
     return offers ? linesOf(offers, all, at, about, this.#press) : [];
   }
   readonly #press: Press = async (way, about, event) => {
-    const offers = this.#offers.peek(), go = offers ? ask(offers, way, about) : notReady();
+    const offers = this.#offers.peek(), go = offers ? goes(offers, way, about) : notReady();
     if (go instanceof Refusal) throw go;
     await go(this.#pressed(event));
   };

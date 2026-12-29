@@ -113,7 +113,7 @@ test("an unanswered plan is private to this person and disappears after one day"
   await assert.rejects(world.finish(me.call(agree, { question: question.key }, { press: orbit.press() })));
 });
 
-test("undo keeps a later title when its missing predecessor has been skipped", async () => {
+test("undo keeps a later title when its missing predecessor has been skipped", { tags: ["store.stop-waiting"] }, async () => {
   const { world, orbit, me, make } = await start(), id = await make(), missing = "missingtitle.1";
   const later = await world.finish(orbit.store.commit({ by: me.by, via: "window", op: rename.id,
     do: [{ in: notes.id, id, seen: [missing], over: { title: [missing] }, set: { title: "Monday" } }] }));

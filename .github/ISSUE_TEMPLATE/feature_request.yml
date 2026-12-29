@@ -1,0 +1,27 @@
+name: Feature request · 功能建议
+description: Explain a task that Orbit does not yet support. 描述 Orbit 尚未支持的工作。
+labels: ["kind: feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use English or Simplified Chinese. Use invented examples and omit private notes and account information.
+        请用英文或简体中文。请举虚构的例子，不要附上私人笔记和账号信息。
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do? · 你想完成什么？
+      description: Name the edition or plugin if relevant. 如果与特定版本或插件有关，请写明名称。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a good result look like? · 你希望得到什么结果？
+      description: Give a concrete example that someone could try. 请举一个可供他人验证的具体例子。
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Workarounds and alternatives · 现有办法与替代方案
