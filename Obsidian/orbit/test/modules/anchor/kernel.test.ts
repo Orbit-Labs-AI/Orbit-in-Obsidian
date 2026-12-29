@@ -2118,6 +2118,7 @@ test("an asleep device rechecks one shared batch on a renamed note; the private 
   const there = async () => (await world.finish(bo.orbit.me.call(getPassage, { anchors: [anchor] }))).out.passages[0]!.now;
   const asleep = await there();
   assert.equal(asleep.is === "here" && asleep.text, "40 crowns");
+  assert.ok(!("target" in asleep && asleep.target), "an older local copy does not authorize a write after a newer shared hint");
   assert.equal(bo.seen(anchor), undefined);
   bo.services.files.put(otherPath, edit);
   await world.run();
