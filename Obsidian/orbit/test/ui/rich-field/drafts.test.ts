@@ -9,10 +9,10 @@ import { Writing, Writings } from "../../../src/ui/rich-field/drafts.ts";
 import type { Draft, DraftKey } from "../../../src/ui/rich-field/types.ts";
 import { deferred, FakeClock, FileDraftStore, MemoryDraftStore } from "./test-standins.ts";
 
-test("Writing writes the first touch immediately, coalesces within 250ms, and flushes on demand", async () => {
+test("Writing writes each touch without a timer pause, coalesces edits while a write is in flight, and flushes on demand", async () => {
   const clock = new FakeClock();
   const store = new MemoryDraftStore();
-  const key: DraftKey = ["comment", "debounce"];
+  const key: DraftKey = ["comment", "immediate"];
   const writing = new Writing(store, key, clock);
   await writing.load(() => {});
 
@@ -20,19 +20,32 @@ test("Writing writes the first touch immediately, coalesces within 250ms, and fl
   writing.touch();
   await clock.flushMicrotasks();
   assert.equal((await store.get(key))?.text, "H");
-  const putsAfterFirst = store.events.filter(event => event.startsWith("put:end:")).length;
-  assert.equal(putsAfterFirst, 1);
+  assert.equal(store.events.filter(event => event.startsWith("put:end:")).length, 1);
+  assert.equal(clock.pendingCount, 0);
 
+  writing.text = "Hi";
+  writing.touch();
+  await clock.flushMicrotasks();
+  assert.equal((await store.get(key))?.text, "Hi");
+  assert.equal(store.events.filter(event => event.startsWith("put:end:")).length, 2);
+  assert.equal(clock.pendingCount, 0);
+
+  const held = store.holdNextPut();
   writing.text = "He";
+  writing.touch();
+  await clock.flushMicrotasks();
+  writing.text = "Hel";
   writing.touch();
   writing.text = "Hello";
   writing.touch();
-  await clock.advance(200);
-  assert.equal(store.events.filter(event => event.startsWith("put:end:")).length, 1);
-
-  await clock.advance(50);
   assert.equal(store.events.filter(event => event.startsWith("put:end:")).length, 2);
+  assert.equal(clock.pendingCount, 0);
+
+  held.resolve();
+  await clock.flushMicrotasks();
+  assert.equal(store.events.filter(event => event.startsWith("put:end:")).length, 4);
   assert.equal((await store.get(key))?.text, "Hello");
+  assert.equal(clock.pendingCount, 0);
 
   writing.text = "Hello world";
   writing.touch();
@@ -52,12 +65,14 @@ test("editor.composer: late acknowledgement never confirms later typing, even on
   writing.text = "Later";
   writing.touch();
   const edited = clock.now();
+  const heldNext = store.holdNextPut();
   held.resolve();
   await clock.flushMicrotasks();
   assert.notEqual(writing.kept, "kept");
   assert.equal((await store.get(key))?.text, "First");
   store.failPuts("device full");
-  await clock.advance(300);
+  heldNext.resolve();
+  await clock.flushMicrotasks();
   await assert.rejects(writings.flush());
   assert.equal(writing.kept, "only here");
   store.failPuts(null);
@@ -74,21 +89,93 @@ test("editor.composer: flush answers only here if later typing is pending when t
   writing.text = "First";
   writing.touch();
   await clock.flushMicrotasks();
-  writing.text = "Second";
-  writing.touch();
   const held = store.holdNextPut();
+  writing.text = "Second";
   const result = writing.flush();
   await clock.flushMicrotasks();
+  const heldNext = store.holdNextPut();
   writing.text = "Third";
   writing.touch();
   held.resolve();
   assert.equal(await result, "only here");
   assert.equal((await store.get(key))?.text, "Second");
+  heldNext.resolve();
   assert.equal(await writing.flush(), "kept");
   assert.equal((await store.get(key))?.text, "Third");
 });
 
-test("editor.composer: an undated draft stays undated after an offline send and survives the next tidy", { tags: ["editor.composer"] }, async () => {
+test("editor.composer: fields that open while a refused read is repeated share one read and join its words once", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "read-again"];
+  store.seed({ key, text: "earlier words", at: new Date(clock.now()).toISOString() });
+  const writing = new Writing(store, key, clock);
+  const join = (found: Draft) => {
+    const typed = writing.mine ? writing.read() : "";
+    writing.adopt(found);
+    if (!typed) return;
+    writing.text = found.text + "\n" + typed;
+    writing.touch();
+  };
+  store.failNextGet();
+  await writing.load(join);
+  assert.equal(writing.unread, true);
+
+  const slow = store.holdNextGet(), slower = store.holdNextGet();
+  const second = writing.load(join), third = writing.load(join);
+  slow.resolve();
+  await second;
+  writing.text += " and later ones";
+  writing.touch();
+  slower.resolve();
+  await third;
+  await writing.flush();
+  assert.equal(writing.read(), "earlier words and later ones");
+  assert.equal((await store.get(key))?.text, "earlier words and later ones");
+});
+
+test("editor.composer: an answer never confirms words that came after its write, also when a draft was taken over meanwhile", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "taken-over"];
+  const writing = new Writing(store, key, clock);
+  const held = store.holdNextPut();
+  writing.text = "First";
+  writing.touch();
+  await clock.flushMicrotasks();
+
+  writing.adopt({ key, text: "Found", at: new Date(clock.now()).toISOString() });
+  const next = store.holdNextPut();
+  writing.text = "Found and typed";
+  writing.touch();
+  held.resolve();
+  await clock.flushMicrotasks();
+  assert.equal((await store.get(key))?.text, "First");
+  assert.notEqual(writing.kept, "kept", "the disk holds other words than the field");
+
+  next.resolve();
+  assert.equal(await writing.flush(), "kept");
+  assert.equal((await store.get(key))?.text, "Found and typed");
+});
+
+test("editor.composer: words that the disk refused go again when the field is left, without another key", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "refused"];
+  const writings = new Writings(store, clock), { writing, leave } = writings.take(key);
+  store.failPuts("device full");
+  writing.text = "Last words";
+  writing.touch();
+  await clock.flushMicrotasks();
+  assert.equal(writing.kept, "only here");
+  store.failPuts(null);
+
+  writing.save();
+  await clock.flushMicrotasks();
+  assert.equal(writing.kept, "kept");
+  assert.equal((await store.get(key))?.text, "Last words");
+  const puts = () => store.events.filter(event => event.startsWith("put:start:")).length, before = puts();
+  writing.save();
+  await clock.flushMicrotasks();
+  assert.equal(puts(), before, "what is kept is not written again");
+  await leave();
+});
+
+test("editor.composer: an undated draft stays undated after an offline send", { tags: ["editor.composer"] }, async () => {
   const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "undated"];
   store.seed({ key, text: "Old words", at: "" });
   const { writing, leave } = new Writings(store, clock).take(key);
@@ -98,9 +185,6 @@ test("editor.composer: an undated draft stays undated after an offline send and 
   const saved = await store.get(key);
   assert.equal(saved?.sending, "send-key");
   await leave();
-  await clock.advance(91 * 86_400_000);
-  await new Writings(store, clock).tidy();
-  assert.equal((await store.get(key))?.text, "Old words");
   assert.equal(saved?.at, "");
 });
 
@@ -256,7 +340,7 @@ test("Writing.settled increments synchronously in forget() after updating base a
   assert.equal(await store.get(key), null);
 });
 
-test("Writings shares one Writing across windows, waits for away before flushing on leave, and tidies drafts after 90 days", async () => {
+test("Writings shares one Writing across windows and waits for away before flushing on leave", async () => {
   const clock = new FakeClock(Date.parse("2026-12-29T00:00:00.000Z"));
   const store = new MemoryDraftStore();
   const writings = new Writings(store, clock);
@@ -289,20 +373,7 @@ test("Writings shares one Writing across windows, waits for away before flushing
   assert.equal(third.writing, first.writing);
   await second.leave();
   await third.leave();
-
-  const day = 86_400_000;
-  const openKey: DraftKey = ["old", "open"];
-  const keepKey: DraftKey = ["old", "89"];
-  const dropKey: DraftKey = ["old", "91"];
-  store.seed({ key: openKey, text: "still open", at: new Date(clock.now() - 120 * day).toISOString() });
-  store.seed({ key: keepKey, text: "89 days", at: new Date(clock.now() - 89 * day).toISOString() });
-  store.seed({ key: dropKey, text: "91 days", at: new Date(clock.now() - 91 * day).toISOString() });
-  const held = writings.take(openKey);
-
-  await writings.tidy();
-  const remaining = (await store.list()).map(d => d.key.join(":")).sort();
-  assert.deepEqual(remaining, ["old:89", "old:open", "shared:two-windows"]);
-  await held.leave();
+  assert.equal(writings.isOpen(key), false);
 });
 
 test("real-file stand-in DraftStore survives SIGKILL mid-process and preserves sending key, picks, and question", async () => {

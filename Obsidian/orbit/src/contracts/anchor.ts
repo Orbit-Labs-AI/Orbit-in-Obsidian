@@ -1,3 +1,4 @@
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection,
   contract,
@@ -18,8 +19,8 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { Key, Moment, Name, Of, Rec } from "../kernel/index.ts";
-import type { FileKey } from "./document.ts";
+import type { Eye, Key, Moment, Name, Of, Rec } from "../kernel/index.ts";
+import { registeredFiles, type FileKey } from "./document.ts";
 
 export type { FileKey };
 export type AnchorKey = Key<"anchor">;
@@ -85,6 +86,7 @@ export type OldPassage = Of<typeof oldPassage>;
 export const passages = collection({
   id: "anchor.passages",
   feature: "anchor.find",
+  oldRights: {},
   name: { zh: "所指的原文", en: "Passages that are pointed at" },
   key: { key: key("anchor") },
   fields: {
@@ -275,7 +277,7 @@ const passageNow = either(
 );
 export type PassageNow = Of<typeof passageNow>;
 
-const passageReport = shape({
+export const passageReport = shape({
   anchor: key("anchor"),
   file: maybe(orNull(key("file"))),
   was: maybe(orNull(passageWas)),
@@ -309,7 +311,7 @@ export const moveAnchor = operation({
   id: "anchor.move",
   feature: "anchor.choose-again",
   does: "write",
-  agent: "asks",
+  agent: "may",
   name: { zh: "重新选择原文", en: "Choose the passage again" },
   what: {
     zh: "让评论或任务指向同一篇笔记里的另一处；最初的原文和每次选择都留在记录中。",
@@ -385,6 +387,8 @@ export interface Anchors {
   see(file: FileKey, rawText: string, edits?: readonly EditStep[]): { readonly version: Version; readonly text: string };
   versionOf(rawText: string): Version;
   locate(file: FileKey, version: Version, read: Evidence): Promise<{ readonly span: Span | null; readonly changed: boolean } | null>;
+  /** The answer of `anchor.get-passage`, for whoever reads what points there. It holds what this reader may see. */
+  report(anchors: readonly AnchorKey[], eye: Eye): Promise<readonly PassageReport[]>;
 }
 
 export const anchors = point<Record<string, never>, Anchors>({
@@ -415,6 +419,8 @@ export type VersionsGiven =
 
 export interface VersionsNeed {
   getVersions(wanted: readonly VersionsWanted[], signal: AbortSignal): Promise<readonly VersionsGiven[]>;
+  /** Tells when versions have come that it didn't have before, so that what was `not-here-yet` is asked again. */
+  onArrival?(tell: () => void): () => void;
 }
 
 export const versionHistory = point<Record<string, never>, VersionsNeed>({
@@ -424,6 +430,8 @@ export const versionHistory = point<Record<string, never>, VersionsNeed>({
   eager: true,
 });
 
+export const oldPassagesWriter = oldWriter(passages, "anchor.legacy-records");
+
 export const anchorModule = contract({
   id: "anchor",
   name: { zh: "锚点", en: "Anchors" },
@@ -432,7 +440,12 @@ export const anchorModule = contract({
     en: "Finds the passage of a comment again after the text has changed.",
   },
   collections: [passages, seen],
-  operations: { createAnchor, getPassage, moveAnchor, setSeen, setStep },
+  reads: [registeredFiles],
+  operations: {
+    createAnchor, getPassage,
+    importTeamPassages: oldPassagesWriter.team, importSoloPassages: oldPassagesWriter.solo,
+    moveAnchor, setSeen, setStep,
+  },
   events: [moved],
   points: [anchors, versionHistory],
   gives: [
@@ -441,6 +454,7 @@ export const anchorModule = contract({
       feature: "anchor.find",
       data: {},
     }),
+    give(oldKinds, { id: "anchor.old-passages", feature: oldPassagesWriter.team.feature, data: { feature: oldPassagesWriter.team.feature } }),
   ],
   labels: {
     changed: { zh: "原文已改", en: "Passage changed" },

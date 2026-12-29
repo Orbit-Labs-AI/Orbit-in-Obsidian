@@ -2,12 +2,14 @@ import { createElement, createRef } from "preact";
 import { component, state } from "../../component.ts";
 import { isDraftField, type Keep } from "../../draft.ts";
 import { describedOf, Field, fieldIds, type ForeignEdit } from "../../field/field.ts";
+import { modOf } from "../../host.ts";
 import { Icon } from "../../icon.ts";
 import { claimKeys, composing } from "../../layers.ts";
 import { clamp } from "../../place.ts";
 import { s } from "../../schema.ts";
 import { asWritten, fill, type Words } from "../../words.ts";
 import { Writer, type Unsaved } from "../../writer.ts";
+import { keysOn } from "../key-hint/key-hint.ts";
 import { toast, untoast } from "../toast/toast.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
@@ -50,11 +52,16 @@ export const PlainField = component({
     placeholder: s.optional(s.words()),
     problem: s.optional(s.words()),
     validate: s.optional(s.own<(value: string) => Words | undefined>()),
-    onCommit: s.optional(s.act<[value: string]>()),
+    /** Stores it. The event is the press, the key or the letters that asked for it, for an operation that only a person may start. */
+    onCommit: s.optional(s.act<[value: string, event: Event | undefined]>()),
+    /** This value is stored and stands in the field, so a slip can close; nothing is said while newer words stand there. */
+    onDone: s.optional(s.act<[value: string]>()),
     debounceMs: s.preset(s.number({ min: 0 }), 0),
     locked: s.optional(s.words()),
     icon: s.optional(s.icon()),
     unit: s.optional(s.words()),
+    /** The unit beside the number 1, where it is another word. */
+    unitOne: s.optional(s.words()),
     min: s.optional(s.number()),
     max: s.optional(s.number()),
     step: s.preset(s.number({ min: 0 }), 1),
@@ -79,7 +86,7 @@ export const PlainField = component({
     nowrap: ["不换行", "No line wrap"],
     copy: ["复制", "Copy"],
     copied: ["已复制", "Copied"],
-    copyFallback: ["已选中文本，请按 Cmd/Ctrl+C 复制", "Selected; press Cmd/Ctrl+C to copy"],
+    copyFallback: ["已选中文本，请按 {key} 复制", "Selected; press {key} to copy"],
     saveFailed: ["未能保存更改，请重试。", "Could not save; try again."],
     noAnswer: ["保存一直没有回应。输入的内容尚未存下，仍留在这里。", "The save has not answered. What you typed is not stored yet; it stays here."],
     refused: ["没能保存“{label}”，输入的“{typed}”还没有存下。", "“{label}” could not be saved; “{typed}” is not stored yet."],
@@ -154,8 +161,8 @@ export const PlainField = component({
   const begin = (own: { props: Shown }): Writer | null => {
     if (isDrafted()) return null;
     const { value, keep, kind, onCommit, clears } = own.props, { clock, life } = ui.host;
-    const save = async (raw: string) => {
-      await own.props.onCommit!(raw);
+    const save = async (raw: string, event: Event | undefined) => {
+      await own.props.onCommit!(raw, event);
       const { problem } = own.props;
       if (problem && !clears && value.peek() !== raw) throw new Error(problem[1]);
     };
@@ -163,27 +170,31 @@ export const PlainField = component({
       ...onCommit && { save }, clears,
       may: raw => { const { locked, changed } = own.props; return !locked && !changed && !localCheck(raw, own.props); },
       left: (why, writer) => { left(why, writer, own.props); },
+      done: raw => { own.props.onDone?.(raw); },
     }, kind === "secret" ? NOWHERE : keep, { now: () => clock.now(), after: (ms, run) => life.after(ms, run) });
   };
   let own = { props: ui.props.peek() }, writer = begin(own);
+  /** What the person did last in this field. */
+  let did: Event | undefined;
   /** An input method composes; or the window has lost the focus meanwhile, which ends that with the bare letters in the field: they are no words before the person has come back to them. */
   let composes: "now" | "cut" | null = null;
   const whole = () => { composes = null; writer?.whole(own); };
   ui.life.effect(() => {
     const props = ui.props.value;
     if (own.props.value === props.value) { own.props = props; return; }
-    writer?.close(own);
+    writer?.close(own, did);
     composes = null;
     revealed.value = false;
     writer = begin(own = { props });
   });
-  ui.life.own(() => writer?.close(own));
+  ui.life.own(() => writer?.close(own, did));
 
   const currentText = () => writer ? writer.words.peek() : ui.props.peek().value.peek();
-  const type = (next: string, composing = false) => {
+  const type = (next: string, event: Event, composing = false) => {
     const { value, debounceMs } = ui.props.peek();
+    did = event;
     if (composing) composes ??= "now"; else composes = null;
-    if (writer) writer.type(next, debounceMs, composing ? own : undefined); else value.value = next;
+    if (writer) writer.type(next, debounceMs, composing ? own : undefined, event); else value.value = next;
   };
   const revertToStored = (): boolean => {
     if (!writer?.words.edit.peek()) return false;
@@ -209,8 +220,9 @@ export const PlainField = component({
     if (composes && control === control.ownerDocument.activeElement) { composes = "cut"; return; }
     if (ui.life.ended || next && (wrapBox.current?.contains(next) || deciding(next))) return;
     if (revealed.peek()) revealed.value = false;
+    did = event;
     whole();
-    writer?.ask();
+    writer?.ask(false, event);
   };
 
   let ground: HTMLElement | null = null, shown: Writer | null = null;
@@ -230,13 +242,13 @@ export const PlainField = component({
     ui.life.on(ground, "focusout", event => { if (beside(event.target)) onFocusOut(event); });
   });
 
-  const stepNumber = (delta: number) => {
+  const stepNumber = (delta: number, event: Event) => {
     const { min, max, step, locked } = ui.props.peek();
     if (locked) return;
     const base = Number(currentText());
     const current = Number.isFinite(base) ? base : (min ?? 0);
     const next = clamp(current + delta * (step || 1), min ?? -Infinity, max ?? Infinity);
-    type(formatStep(next, step || 1));
+    type(formatStep(next, step || 1), event);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -252,13 +264,14 @@ export const PlainField = component({
     if (locked) return;
     if (event.key === "Enter" && kind !== "code") {
       event.preventDefault();
+      did = event;
       composes = null;
-      writer?.ask(true);
+      writer?.ask(true, event);
       return;
     }
     if ((kind === "number" || kind === "slider") && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       event.preventDefault();
-      stepNumber((event.key === "ArrowUp" ? 1 : -1) * (event.shiftKey ? 10 : 1));
+      stepNumber((event.key === "ArrowUp" ? 1 : -1) * (event.shiftKey ? 10 : 1), event);
     }
   };
 
@@ -268,7 +281,7 @@ export const PlainField = component({
     const done = () => toast(ui.ground, { text: ui.words("copied") });
     const fallback = () => {
       areaRef.current?.select();
-      toast(ui.ground, { text: ui.words("copyFallback") });
+      toast(ui.ground, { text: fill(ui.words("copyFallback"), { key: keysOn(modOf(ui.host) === "⌘", "Mod+C") }) });
     };
     if (win.navigator.clipboard?.writeText) {
       void win.navigator.clipboard.writeText(text).then(done, fallback);
@@ -278,7 +291,7 @@ export const PlainField = component({
   };
 
   return props => {
-    const { label, value, kind, place, note, placeholder, problem, locked, icon, unit, min, max, step, clearable, keychain, scope, onReset, changed, first } = props;
+    const { label, value, kind, place, note, placeholder, problem, locked, icon, unit, unitOne, min, max, step, clearable, keychain, scope, onReset, changed, first } = props;
     const raw = writer ? writer.words.value : value.value, refusal = writer?.failure.value;
     const err = localCheck(raw) ?? problem ?? (refusal ? saysOf(refusal.error) ?? ui.words("saveFailed") : writer?.silent.value && writer.words.edit.value ? ui.words("noAnswer") : undefined);
     const back = () => { (kind === "code" ? areaRef : inputRef).current?.focus(); };
@@ -293,8 +306,8 @@ export const PlainField = component({
     const isSecret = kind === "secret";
     const inputType = isSecret ? (revealed.value ? "text" : "password") : kind === "url" ? "url" : "text";
     const inputMode = isNum ? (decimalsOf(step) > 0 ? "decimal" : "numeric") : kind === "url" ? "url" : undefined;
-    const unitText = unit ? ui.say(unit) : "";
     const parsed = Number(raw);
+    const unitText = unit ? ui.say(unitOne && parsed === 1 ? unitOne : unit) : "";
     const sliderMin = min ?? 0, sliderMax = max ?? 100;
     const sliderVal = Number.isFinite(parsed) ? clamp(parsed, sliderMin, sliderMax) : sliderMin;
     const sliderText = unitText ? sliderVal + " " + unitText : String(sliderVal);
@@ -333,7 +346,7 @@ export const PlainField = component({
           "data-first": first ? "" : undefined,
           onInput: (event: InputEvent) => {
             if (locked) return;
-            type((event.currentTarget as HTMLTextAreaElement).value, event.isComposing);
+            type((event.currentTarget as HTMLTextAreaElement).value, event, event.isComposing);
           },
           onKeyDown,
         }))
@@ -353,12 +366,12 @@ export const PlainField = component({
             "aria-valuetext": sliderText,
             onInput: (event: InputEvent) => {
               if (locked) return;
-              type((event.currentTarget as HTMLInputElement).value);
+              type((event.currentTarget as HTMLInputElement).value, event);
             },
             onChange: (event: Event) => {
               if (locked) return;
-              type((event.currentTarget as HTMLInputElement).value);
-              writer?.ask();
+              type((event.currentTarget as HTMLInputElement).value, event);
+              writer?.ask(false, event);
             },
           })),
         createElement("input", {
@@ -380,7 +393,7 @@ export const PlainField = component({
           "data-first": first ? "" : undefined,
           onInput: (event: InputEvent) => {
             if (locked) return;
-            type((event.currentTarget as HTMLInputElement).value, event.isComposing);
+            type((event.currentTarget as HTMLInputElement).value, event, event.isComposing);
           },
           onKeyDown,
         }),
@@ -390,10 +403,10 @@ export const PlainField = component({
           label: ui.words("clear"),
           words: "icon",
           toward: "start",
-          onPress: () => {
-            type("");
+          onPress: ({ event }) => {
+            type("", event);
             writer?.release(own);
-            writer?.ask();
+            writer?.ask(false, event);
             inputRef.current?.focus();
           },
         })),

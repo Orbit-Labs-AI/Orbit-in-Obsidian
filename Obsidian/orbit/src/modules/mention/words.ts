@@ -23,9 +23,12 @@ export const words = {
   leaveOut: ["不请求它，只留下名字", "Don’t ask it, keep only the name"],
   ask: ["请求它", "Ask it"],
   askHere: ["提问", "Ask"],
+  askAgain: ["再问一次", "Ask again"],
   askAbout: ["就这一段请求 {agent}", "Ask {agent} about this paragraph"],
   asked: ["会请求谁", "Who is asked"],
   hide: ["收起", "Hide"],
+  hidden: ["已收起请求，回答仍保留在本机。", "Request hidden. Any saved answer stays on this device."],
+  undo: ["撤销", "Undo"],
   passage: ["提问的原文：“{passage}”", "What was asked: “{passage}”"],
   model: ["模型", "Model"],
   level: ["思考档位", "Thinking level"],
@@ -40,6 +43,9 @@ export const words = {
   startsAt: ["{at} 开始", "it starts at {at}"],
   tool: ["会经 {tool} 发往 {to}", "{tool} sends it to {to}"],
   request: ["发送请求", "Send request"],
+  readFailed: ["无法读取之前的发送记录，没有发出请求。", "Couldn’t read what was sent before; nothing was sent."],
+  checkFailed: ["无法读取之前的发送记录，暂时不能确定是否已发出。", "Couldn’t read what was sent before, so Orbit can’t tell whether it was sent."],
+  tryAgain: ["重试", "Try again"],
 } as const satisfies Record<string, Words>;
 
 export const refusals = {

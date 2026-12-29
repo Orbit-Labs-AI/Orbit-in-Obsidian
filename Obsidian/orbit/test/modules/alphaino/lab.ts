@@ -3,6 +3,7 @@ import { alphainoModule } from "../../../src/contracts/alphaino.ts";
 import { answering, answers, type Answering } from "../../../src/contracts/answer.ts";
 import { commentModule, commentOf, comments, createComment, threads, type CommentKey } from "../../../src/contracts/comment.ts";
 import { contextModule, packer, type ContextPacket } from "../../../src/contracts/context.ts";
+import { registeredFiles } from "../../../src/contracts/document.ts";
 import { modelDoor } from "../../../src/contracts/door.ts";
 import { requests } from "../../../src/contracts/agent.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
@@ -56,7 +57,7 @@ export class Lab extends Bench {
     const door = new StandInDoor();
     super({ programs: 0, more: [
       { of: alphainoModule, load: () => import("../../../src/modules/alphaino/index.ts") },
-      { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
+      { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: (on, eye) => on.startsWith("file:") && eye.get(registeredFiles, on as Key<"file">)?.$.private ? "private" : "shared" }) }) },
       packet ? packetPart(packet, [packer]) : { of: contextModule, load: () => import("../../../src/modules/context/index.ts") },
       doorPart(door, [modelDoor]), ...more,
     ] });

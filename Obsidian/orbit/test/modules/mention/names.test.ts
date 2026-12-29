@@ -80,19 +80,36 @@ test("40,000 random texts: nobody is named that dev.23 didn't name, and nobody i
   assert.ok(compared > 20_000 && unknown > 3_000 && accidents < 2_000, `${compared} names compared, ${unknown} of them mean nobody, ${accidents} texts with the accident`);
 });
 
+test("ambiguous names use a declared read-only shell link or stay plain without a vault", { tags: ["mention.names", "mention.name-button"] }, () => {
+  const known = [know(person("p-1"), "Sam"), know(person("p-2"), "Sam")];
+  const text = written(person("p-1"), new Names(known, true, { person: "p-1", vault: "Harbour (team)" }));
+  assert.match(text, /^\[@Sam\]\(obsidian:\/\/orbit\?open=mention&[^()]+\)$/);
+  assert.deepEqual(inNote(text, team), ["p-1"]);
+  const plain = written(person("p-1"), new Names(known, true));
+  assert.equal(written(person("p-1"), new Names(known, true, { person: "p-1", vault: "../invalid" })), plain);
+  assert.equal(written(person("p-1"), new Names(known, true, { person: "p-2", vault: "Harbour" })), plain);
+  assert.doesNotMatch(plain, /obsidian:\/\//);
+  assert.deepEqual(inNote(plain, new Names(known, true)), []);
+});
+
 test("what Orbit writes reads back as the same one, or it is a link that says who", () => {
   for (const names of [team, solo]) for (const { address, names: own } of names.known) {
     if (!own.length) continue;
-    const text = written(address, names), back = read(parse(`请${text} 看`), names);
+    const here = "person" in address ? { person: address.person, vault: "Harbour" } : undefined;
+    const text = written(address, new Names(names.known, names.team, here)), back = read(parse(`请${text} 看`), names);
     assert.deepEqual(back.map(({ target }) => target), [address], text);
   }
   assert.equal(written(person("gh-xm"), team), "@{周 小满}");
   assert.equal(written(agent("gh-bob", "alphaino"), team), "@{Bob@AlphainO}");
   assert.equal(written(agent("gh-bob", "claude-code"), team), "@{Bob@claude-code}");
   assert.equal(written(agent("me", "alphaino"), solo), "@AlphainO");
-  assert.equal(written(person("p-1"), team), "[@Sam](obsidian://orbit?person=p-1)");
-  assert.equal(written({ to: "group", group: "g (1)" }, new Names([know({ to: "group", group: "g (1)" }, "x", "y"), know(person("p"), "x"), know(person("q"), "y")], true)), "[@x](obsidian://orbit?group=g%20%281%29)");
-  assert.equal(written(person("gh-all"), team), "[@all](obsidian://orbit?person=gh-all)");
+  assert.equal(written(person("p-1"), team), "\\@Sam");
+  assert.equal(written({ to: "group", group: "g (1)" }, new Names([know({ to: "group", group: "g (1)" }, "x", "y"), know(person("p"), "x"), know(person("q"), "y")], true)), "\\@x");
+  assert.equal(written(person("gh-all"), team), "\\@all");
+});
+
+test("the plain fallback for a person named all never names everyone", () => {
+  assert.deepEqual(inNote(written(person("gh-all"), team)), []);
 });
 
 test("a build of dev.23 reads nobody into the name of an agent or into a link", () => {

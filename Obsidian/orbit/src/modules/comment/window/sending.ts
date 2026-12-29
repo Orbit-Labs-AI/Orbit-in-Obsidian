@@ -1,8 +1,8 @@
 import { whyNot } from "../../../contracts/agent.ts";
-import { commentOf, createComment, draftOf, replyTo, selections, threads, type CommentKey, type SelectionKey, type SelectionRow, type ThreadKey } from "../../../contracts/comment.ts";
+import { commentOf, createComment, draftOf, replyTo, selections, visibleThread, type CommentKey, type SelectionKey, type SelectionRow, type ThreadKey } from "../../../contracts/comment.ts";
 import { drafts, type ComposerOptions } from "../../../contracts/editor.ts";
 import { aboutOf, namesOf, recipients, type Asker, type Handle, type TermsShown } from "../../../contracts/mention.ts";
-import type { Gesture, Json, Key, Name as Words, Stay } from "../../../kernel/index.ts";
+import { Refusal, type Gesture, type Json, type Key, type Name as Words, type Stay } from "../../../kernel/index.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { reasonOf } from "./words.ts";
 
@@ -71,5 +71,9 @@ export const unsentOn = (stay: Pick<Stay, "all" | "get" | "me">, on: Key, same: 
 
 export const replyIn = (stay: Stay, thread: ThreadKey, asks: Asks = NOBODY): Writes => ({
   draft: draftOf(stay.me, { reply: thread }),
-  send: carry(stay, () => [thread, stay.get(threads, thread)?.on ?? null], asks, async (said, key) => { await stay.call(replyTo, { thread, ...said }, { key }); }),
+  send: carry(stay, () => {
+    const current = visibleThread(stay, thread);
+    if (!current) throw new Refusal("missing", { zh: "找不到这段讨论", en: "Thread not found" });
+    return [thread, current.on];
+  }, asks, async (said, key) => { await stay.call(replyTo, { thread, ...said }, { key }); }),
 });

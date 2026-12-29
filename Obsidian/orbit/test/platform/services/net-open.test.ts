@@ -42,34 +42,24 @@ const refused = async (work: Promise<unknown>) => {
 const rest = async (from: AsyncIterable<Uint8Array>) => { let all = ""; for await (const piece of from) all += words(piece); return all; };
 const until = async (true_: () => boolean, what: string) => { for (let i = 0; !true_(); i++) { assert.ok(i < 400, what); await delay(5); } };
 
-test("on desktop every word of an answer arrives while the server is still writing", async t => {
-  let go = () => {};
-  const url = await serve(t, async (req, res) => {
-    assert.equal(req.method, "POST");
-    for (const word of ["one", "two", "three"]) { res.write(word); await new Promise<void>(next => { go = next; }); }
-    res.end();
-  });
-  const { made, open } = await service(true);
-  assert.equal(made.service.streams, true);
-  const answer = await open(url, never, { method: "POST", body: "{}" }), heard: string[] = [];
-  assert.equal(answer.status, 200);
-  for await (const piece of answer.out) { heard.push(words(piece)); go(); }
-  assert.deepEqual(heard, ["one", "two", "three"]);
-  assert.equal(made.stats.active, 0);
-});
-
-test("on a phone the same call gives the finished answer in one piece and says so beforehand", async t => {
-  const url = await serve(t, async (_, res) => { for (const word of ["one", "two", "three"]) { res.write(word); await delay(10); } res.end(); });
-  const { made, open } = await service(false);
-  assert.equal(made.service.streams, false);
-  const answer = await open(url), heard: string[] = [];
-  assert.equal(made.stats.active, 0);
-  for await (const piece of answer.out) heard.push(words(piece));
-  assert.deepEqual(heard, ["onetwothree"]);
-});
-
 for (const desktop of [true, false]) {
   const where = desktop ? "on desktop" : "on a phone";
+
+  test(`every word of an answer arrives while the server is still writing ${where}`, async t => {
+    let go = () => {};
+    const url = await serve(t, async (req, res) => {
+      assert.equal(req.method, "POST");
+      for (const word of ["one", "two", "three"]) { res.write(word); await new Promise<void>(next => { go = next; }); }
+      res.end();
+    });
+    const { made, open } = await service(desktop);
+    assert.equal(made.service.streams, true);
+    const answer = await open(url, never, { method: "POST", body: "{}" }), heard: string[] = [];
+    assert.equal(answer.status, 200);
+    for await (const piece of answer.out) { heard.push(words(piece)); go(); }
+    assert.deepEqual(heard, ["one", "two", "three"]);
+    assert.equal(made.stats.active, 0);
+  });
 
   test(`an open answer keeps the switch, the size and the number of requests of fetch ${where}`, async t => {
     let arrived = 0;
@@ -127,40 +117,48 @@ for (const desktop of [true, false]) {
   });
 
   test(`a server that falls silent and one that never ends are both left ${where}`, async t => {
-    let closed = 0, wrote = 0, write = () => {};
+    let arrived = 0, closed = 0, write = () => {};
     const url = await serve(t, (req, res) => {
+      arrived++;
       res.on("close", () => closed++);
       if (req.url === "/silent") return;
-      write = () => { wrote++; res.write("."); };
+      write = () => { res.write("."); };
       write();
     });
     const { made, open } = await service(desktop);
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const settle = async (true_: () => boolean) => { for (const limit = performance.now() + 5000; !true_() && performance.now() < limit;) await new Promise(setImmediate); assert.ok(true_()); };
-    let before = closed;
+    const settle = async (true_: () => boolean, what: string) => {
+      for (const limit = performance.now() + 5000; !true_() && performance.now() < limit;) await new Promise(setImmediate);
+      assert.ok(true_(), what);
+    };
+    const before = closed;
     const silent = refused(open(url + "silent"));
-    await settle(() => made.stats.starts === 1);
+    await settle(() => made.stats.starts === 1 && arrived === 1, "the silent request never reached the server");
     t.mock.timers.tick(5 * MINUTE - 1);
     await new Promise(setImmediate);
     assert.equal(made.stats.active, 1);
+    assert.equal(closed, before);
     t.mock.timers.tick(1);
     assert.equal((await silent).code, "too-long");
+    assert.equal(made.stats.active, 0);
+    await settle(() => closed === before + 1, "the silent connection stayed open");
 
     let heard = 0;
     const endless = refused((async () => { for await (const piece of (await open(url)).out) heard += piece.byteLength; })());
     for (let minute = 0; minute < 28; minute += 4) {
-      await settle(() => made.stats.bytesIn > minute / 4);
+      await settle(() => made.stats.bytesIn > minute / 4, `piece ${minute / 4 + 1} never arrived`);
       await new Promise(setImmediate);
       t.mock.timers.tick(4 * MINUTE);
       write();
     }
-    await settle(() => made.stats.bytesIn > 7);
+    await settle(() => made.stats.bytesIn > 7, "piece 8 never arrived");
     assert.equal(made.stats.active, 1);
     t.mock.timers.tick(2 * MINUTE);
     const { code, says } = await endless;
     assert.deepEqual([code, /30 minutes/.test(says.en)], ["too-long", true]);
     assert.equal(made.stats.active, 0);
-    await settle(() => closed === before + 2);
+    await settle(() => closed === before + 2, "the endless connection stayed open");
+    if (desktop) assert.equal(heard, 8);
   });
 }
 
@@ -188,10 +186,10 @@ for (const desktop of [true, false]) {
   });
 }
 
-test("a growing answer that nobody begins to read is left after the time for silence", async t => {
+for (const desktop of [true, false]) test(`a growing answer that nobody begins to read is left after the time for silence ${desktop ? "on desktop" : "on a phone"}`, async t => {
   let closed = false;
   const url = await serve(t, (_, res) => { res.on("close", () => { closed = true; }); res.write("x"); });
-  const { made, open } = await service(true);
+  const { made, open } = await service(desktop);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { out } = await open(url);
   t.mock.timers.tick(5 * MINUTE - 1);
@@ -203,15 +201,16 @@ test("a growing answer that nobody begins to read is left after the time for sil
   await until(() => closed, "the connection outlived its time");
 });
 
-test("a reader who takes his time between two pieces is not taken for silence", async t => {
+for (const desktop of [true, false]) test(`a reader who takes his time between two pieces is not taken for silence ${desktop ? "on desktop" : "on a phone"}`, async t => {
   const url = await serve(t, (_, res) => { res.write("one"); setTimeout(() => res.end("two"), 20); });
-  const { open } = await service(true);
+  const { open } = await service(desktop);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const reader = (await open(url)).out[Symbol.asyncIterator]();
   assert.equal(words((await reader.next()).value!), "one");
   t.mock.timers.tick(20 * MINUTE);
   t.mock.timers.reset();
   assert.equal(words((await reader.next()).value!), "two");
+  assert.equal((await reader.next()).done, true);
 });
 
 test("a call that is stopped just as a redirect arrives still ends", async t => {

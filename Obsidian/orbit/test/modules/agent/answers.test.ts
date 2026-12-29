@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Handoff, Why } from "../../../src/contracts/agent.ts";
-import { dropAnswer, keepAnswer, placeAnswer } from "../../../src/contracts/answer.ts";
+import { answers, dropAnswer, keepAnswer, placeAnswer } from "../../../src/contracts/answer.ts";
 import { requestsOn } from "../../../src/contracts/agent.ts";
-import { commentOf, comments, createComment, deleteComment, deleteThread, replyTo, resolveThread, threads } from "../../../src/contracts/comment.ts";
+import { commentOf, comments, createComment, deleteComment, deleteThread, replyTo, resolveThread, restoreComment, restoreThread, threads } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
 import { TASK } from "./bench.ts";
 import { Desk, no, refused, SECRET, TEXT } from "./desk.ts";
@@ -71,6 +71,40 @@ test("a deleted question or thread gives an answer no guessed destination, but k
     const sent = await desk.ask(via === "thread" ? thread : comment);
     const kept = desk.kept(sent);
     assert.deepEqual([desk.by(TEXT).length, kept?.text, kept?.to, (await desk.look(sent)).seen], [0, TEXT, null, null], via);
+    await desk.device.close();
+  }
+});
+
+test("a reply target deleted mid-answer or after Stop stays gone across restart, and can be used after restoration", { tags: ["agent.answer-in-note"] }, async () => {
+  for (const whole of [false, true]) for (const stopped of [false, true]) {
+    const desk = await new Desk().open(), comment = await desk.question(), pause = Promise.withResolvers<void>();
+    const me = desk.orbit.me, thread = me.get(comments, comment)!.thread!;
+    desk.program.work = async handoff => {
+      const draft = desk.begin(handoff);
+      draft.say(TEXT);
+      await pause.promise;
+      return desk.end(draft);
+    };
+    const sent = await desk.ask(comment);
+    if (stopped) await desk.soon(desk.port().stop(sent.ask.request));
+    const revision = me.get(threads, thread)!.$.revision;
+    if (whole) await desk.soon(me.call(deleteThread, { thread }, { expect: revision }));
+    else await desk.soon(me.call(deleteComment, { comment }, { expect: [me.get(comments, comment)!.$.revision, revision] }));
+    pause.resolve();
+    await desk.pass();
+    assert.equal(desk.by(TEXT).length, 0);
+    if (!stopped) assert.equal(desk.kept(sent)?.why, "gone");
+    await desk.device.close();
+    await desk.open();
+    const view = await desk.look(sent);
+    assert.deepEqual([view.text, view.why, view.seen], [TEXT, "gone", null]);
+    const again = desk.orbit.me;
+    if (whole) await desk.soon(again.call(restoreThread, { thread }, { expect: again.get(threads, thread)!.$.revision }));
+    else await desk.soon(again.call(restoreComment, { comment }, { expect: desk.orbit.store.lookUp.deleted(comments, comment)!.$.revision }));
+    const restored = await desk.look(sent);
+    assert.ok(restored.seen);
+    await desk.place(sent, restored.seen);
+    assert.equal(desk.by(TEXT)[0]?.after, comment);
     await desk.device.close();
   }
 });
@@ -209,6 +243,7 @@ test("views follow the growing words, and one that fails disturbs neither the ru
     desk.answering.follow(handoff.request, () => { throw new Error("a broken view"); });
     const stop = desk.answering.follow(handoff.request, whole => shown.push(whole));
     draft.say("Twelve");
+    await desk.world.pause(100);
     draft.say(TEXT);
     const end = await desk.end(draft);
     draft.say("too late");
@@ -227,6 +262,37 @@ test("an empty answer is no answer", { tags: ["agent.progress"] }, async () => {
   desk.program.work = async handoff => { const draft = desk.begin(handoff); draft.say(" \n"); return desk.end(draft); };
   const sent = await desk.ask(question);
   assert.deepEqual([desk.state(sent), desk.all().length, desk.kept(sent)], [["failed", "no-answer"], 1, undefined]);
+});
+
+for (const how of ["killed", "power"] as const) test(`when the device is cut off (${how}), a growing private reply is kept once without publishing or asking again`, { tags: ["agent.answer-in-note", "agent.once", "alphaino.live-answer"] }, async () => {
+  const desk = await new Desk({ hasSecret: true }).open(), question = await desk.question(), read = await desk.secret();
+  const shown: (string | null)[] = [], saved: (string | undefined)[] = [], never = Promise.withResolvers<Why | null>();
+  desk.program.work = async handoff => {
+    const draft = desk.begin(handoff);
+    desk.answering.follow(handoff.request, text => {
+      shown.push(text);
+      if (text) saved.push(desk.orbit.me.get(answers, handoff.request)?.text);
+    });
+    draft.say(await read(handoff));
+    return never.promise;
+  };
+  const sent = await desk.ask(question);
+  assert.equal(shown.at(-1), SECRET);
+  const words = SECRET + " and more";
+  desk.drafts[0]!.say(SECRET + " and");
+  desk.drafts[0]!.say(words);
+  await desk.pass();
+  assert.deepEqual(shown, ["", SECRET, words]);
+  assert.deepEqual(saved, [SECRET, words]);
+  await assert.rejects(desk.look(sent), refused("being-written"));
+  desk.device.cut(how);
+  await desk.open();
+  const view = await desk.look(sent);
+  assert.deepEqual([desk.state(sent), view.whole, view.why, view.text], [["failed", "interrupted"], false, "broken", words]);
+  assert.match(view.says!.en, /private/);
+  assert.deepEqual([desk.by(words).length, desk.program.runs.length], [0, 1]);
+  await desk.again();
+  assert.deepEqual([(await desk.look(sent)).text, desk.program.runs.length], [words, 1]);
 });
 
 test("closing Orbit in the middle keeps what had been said, and nothing is written at the next start", { tags: ["agent.answer-in-note"] }, async () => {

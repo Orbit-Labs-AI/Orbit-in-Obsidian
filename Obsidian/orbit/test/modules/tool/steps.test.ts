@@ -4,7 +4,7 @@ import { getBlocks, keepIntent, patchNote, type NoteWritten } from "../../../src
 import { approvals, chooseSteps, createApproval, declineSteps, deleteApproval, getSteps, limits, plans, runSteps, steps, toolModule, type Change, type Proposal, type Steps } from "../../../src/contracts/tool.ts";
 import { agentEntry, agree, contract, questions, type AgentEntry, type Context, type Json } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { accept, add, drive, fetchTitle, hang, notes, rename, stamp, start, words } from "../../kernel/review/desk.ts";
+import { accept, add, count, drive, fetchTitle, hang, notes, rename, stamp, start, words } from "../../kernel/review/desk.ts";
 import { DELTA, deskWithRuns, TEXT } from "../docmodel/desk.ts";
 import { inputsFor } from "../../../src/modules/tool/plans.ts";
 
@@ -63,8 +63,8 @@ async function desk(team = false) {
     return entry;
   };
   const entry = await load(), stop = new AbortController(), rows = () => [...device.orbit.me.all(plans)];
-  const actor = (bounds: Parameters<AgentEntry["open"]>[0]["bounds"] = () => ({ yes: true }), id = "alphaino") =>
-    context.use(agentEntry).open({ from: device.orbit.me, agent: { id, session: "run:here" }, signal: stop.signal, bounds });
+  const actor = (bounds: Parameters<AgentEntry["open"]>[0]["bounds"] = () => ({ yes: true }), id = "alphaino", destination: "own-chat" | "comment:shared" = "own-chat") =>
+    context.use(agentEntry).open({ from: device.orbit.me, answer: { at: destination }, agent: { id, session: "run:here" }, signal: stop.signal, bounds });
   const run = actor(), propose = (changes: readonly Change[], more: Partial<Proposal> = {}) =>
     entry.run({ run, key: "call", on: "request:one", steps: changes, ...more }, stop.signal);
   const pass = () => world.run(world.now + 500);
@@ -81,6 +81,7 @@ async function desk(team = false) {
     const entry = context.use(agentEntry);
     entry.get(run, notes, id);
     assert.equal(entry.drew(run), true);
+    return id;
   };
   return { device, world, orbit, me, make, load, run, actor, propose, pass, allow, rows, stop, readPrivate };
 }
@@ -132,6 +133,40 @@ test("one press covers a group; independent changes run first, unchecking a chan
   assert.deepEqual(result.steps.map(one => one.state), ["left-out", "left-out", "done", "done"]);
   assert.deepEqual(pauses, [true, false]);
   assert.deepEqual([...at.me.all(notes)].map(one => one.title).sort(), ["independent", "last"]);
+});
+
+test("a link covers an unchanged dependent sentence, with its reason visible before the press", { tags: ["agent.approval"] }, async () => {
+  const at = await desk();
+  const running = at.propose([create("parent"), dependent(1, "child")], { origin: "link" });
+  await at.pass();
+  const [waiting] = at.rows();
+  assert.deepEqual(waiting?.steps.map(step => step.because), [["link"], ["link"]]);
+  await at.allow();
+  assert.equal((await at.world.finish(running)).state, "done");
+  assert.deepEqual([...at.me.all(notes)].map(row => row.title), ["child"]);
+});
+
+for (const prior of ["reference", "revision"] as const) test(`a protected step needs a fresh native question after its ${prior} changes, not a repeat of the earlier step`, { tags: ["agent.approval"] }, async () => {
+  const at = await desk(), existing = prior === "revision" ? await at.make() : null;
+  const first = existing ? { operation: rename.id, input: { id: existing, title: "parent" }, expect: [at.me.get(notes, existing)!.$.revision] } : create("parent");
+  const running = at.propose([first, { operation: stamp.id, input: { id: existing ?? ref(1, "id") } }], { origin: "link" });
+  await at.pass();
+  const [initial] = at.rows();
+  assert.deepEqual(initial?.steps[1]?.because, ["kind", "link"]);
+  const pressed = at.me.call(agree, { questions: [initial!.question!, ...initial!.steps.flatMap(step => step.question ? [step.question] : [])] }, { press: at.orbit.press() });
+  await at.pass();
+  assert.ok((await pressed).out.answers.every(one => one.status === "approved"));
+  const [renewed] = at.rows();
+  assert.deepEqual([renewed?.state, renewed?.asked, renewed?.steps[0]?.state], ["waits", [2], "done"]);
+  assert.ok(renewed?.steps[1]?.question);
+  const [record] = [...at.me.all(notes)];
+  assert.equal(record?.title, "parent");
+  assert.ok(!record?.at);
+  await at.allow();
+  const result = await at.world.finish(running);
+  assert.deepEqual([result.state, ...result.steps.map(step => step.state)], ["done", "done", "done"]);
+  assert.equal([...at.me.all(notes)].length, 1);
+  assert.ok(at.me.get(notes, record!.id)?.at);
 });
 
 test("an operation the gate marks asks retains its own question in the same press", { tags: ["agent.approval"] }, async () => {
@@ -257,7 +292,7 @@ for (const how of ["power", "killed"] as const) test(`a ${how} cut at any write 
   assert.fail("the write walk did not finish");
 });
 
-test("a note is checked before anything is made; the real version, text and inverse survive the change", { tags: ["tool.changes", "docmodel.patch"] }, async () => {
+async function noteDesk() {
   const { one, run } = await deskWithRuns(undefined, [modules.find(({ of }) => of === toolModule)!]);
   const { speaker, stop } = run("alphaino", [getBlocks, patchNote, keepIntent]);
   const view = await one.read({ file: DELTA }), at = view.blocks.find(block => block.text.includes("120 million"))!.at;
@@ -268,6 +303,11 @@ test("a note is checked before anything is made; the real version, text and inve
   const patch = (find: string, key: string) => entry.run({ run: speaker, on: "request:one", key, steps: [{
     operation: patchNote.id, input: { file: DELTA, since: view.version, edits: [{ do: "words", at, find, text: "123 million" }] },
   }] }, stop.signal);
+  return { one, patch, stop };
+}
+
+test("a note is checked before anything is made; the real version, text and inverse survive the change", { tags: ["tool.changes", "docmodel.patch"] }, async () => {
+  const { one, patch } = await noteDesk();
   await assert.rejects(one.world.finish(patch("Nonexistent", "bad")));
   assert.equal(one.pages.files.get(DELTA), TEXT);
   const result = await one.world.finish(patch("120 million", "edit"));
@@ -279,6 +319,45 @@ test("a note is checked before anything is made; the real version, text and inve
   assert.ok(out.back.length);
   await one.patch({ file: DELTA, since: out.version, edits: out.back });
   assert.equal(one.pages.files.get(DELTA), TEXT);
+});
+
+test("the caller ending as the note reaches disk retains its inverse without another write", { tags: ["tool.changes", "docmodel.patch"] }, async () => {
+  const { one, patch, stop } = await noteDesk();
+  let writes = 0;
+  one.pages.meanwhile = moment => { if (moment === "replaced") { writes++; stop.abort(); } };
+  const result = await one.world.finish(patch("120 million", "end"));
+  assert.equal(writes, 1);
+  assert.equal(one.pages.files.get(DELTA), TEXT.replace("120 million", "123 million"));
+  const [step] = result.steps;
+  assert.equal(step?.state, "done", step?.why ?? undefined);
+  assert.ok((step.out as unknown as NoteWritten).back.length);
+});
+
+test("after a cut during a note edit, its own receipt restores the inverse, never another edit", { tags: ["tool.changes", "docmodel.patch"] }, async () => {
+  const lost: number[] = [];
+  let recovered = 0;
+  for (let left = 0; left < 90; left++) {
+    const { one, patch } = await noteDesk();
+    one.fuse.left = left;
+    const work = patch("120 million", "edit");
+    await one.world.run(one.world.now + 1_000);
+    if (!one.fuse.dead) { assert.equal((await work).state, "done"); break; }
+    one.cut("power");
+    const again = await one.open();
+    await one.world.finish(again.part("tool").start());
+    await one.world.run(one.world.now + 1_000);
+    const step = [...again.me.all(plans)][0]?.steps[0];
+    const current = one.pages.files.get(DELTA);
+    if (current === TEXT) { assert.notEqual(step?.state, "done"); continue; }
+    assert.equal(current, TEXT.replace("120 million", "123 million"));
+    const receipt = step?.out as unknown as NoteWritten | null;
+    if (step?.state !== "done" || !receipt?.back.length) { lost.push(left); continue; }
+    await one.patch({ file: DELTA, since: receipt.version, edits: receipt.back });
+    assert.equal(one.pages.files.get(DELTA), TEXT);
+    recovered++;
+  }
+  assert.deepEqual(lost, []);
+  assert.ok(recovered > 0);
 });
 
 test("the private question belongs to one team conversation and agent, and its withdrawal applies to the next change", { tags: ["agent.approval", "tool.without-asking"] }, async () => {
@@ -300,6 +379,16 @@ test("the private question belongs to one team conversation and agent, and its w
   assert.equal(at.rows().find(row => row.state === "waits")?.steps[0]?.because[0], "private");
   at.stop.abort();
   assert.equal((await at.world.finish(later)).state, "over");
+});
+
+test("a step for a shared answer cannot read a private target by opening a fresh actor", { tags: ["agent.approval"] }, async () => {
+  const at = await desk(true), id = await at.readPrivate();
+  const run = at.actor(undefined, "alphaino", "comment:shared");
+  await assert.rejects(at.world.finish(at.propose([{ operation: rename.id, input: { id, title: "shared" }, expect: [at.me.get(notes, id)!.$.revision] }], { run })), {
+    code: "missing",
+  });
+  assert.equal(at.me.get(notes, id)?.title, "first");
+  assert.deepEqual(at.rows(), []);
 });
 
 test("alone a private read does not ask for permission to share with oneself", { tags: ["agent.approval"] }, async () => {
@@ -329,6 +418,36 @@ test("a missing field after a successful change stops the plan there and every l
   assert.ok(made.steps[1]?.why);
   assert.deepEqual([...at.me.all(notes)].map(row => row.title), ["kept"]);
   assert.equal(at.rows()[0]?.state, "stopped");
+});
+
+test("successive replacements of the same field can advance only over this plan’s own acts", { tags: ["tool.changes"] }, async () => {
+  const at = await desk(), id = await at.make(), expect = [at.me.get(notes, id)!.$.revision];
+  const made = await at.world.finish(at.propose(["second", "third", "fourth"].map(title => ({ operation: rename.id, input: { id, title }, expect }))));
+  assert.deepEqual([made.state, at.me.get(notes, id)?.title], ["done", "fourth"]);
+});
+
+test("a person editing between two steps prevents carrying the old record revision across their change", { tags: ["tool.changes"] }, async () => {
+  const at = await desk(), id = await at.make(), other = await at.make(), expect = [at.me.get(notes, id)!.$.revision];
+  const release = Promise.withResolvers<string>();
+  let turns = 0;
+  hang.look = () => ++turns === 1 ? Promise.resolve("new") : release.promise;
+  try {
+    const running = at.propose([
+      { operation: rename.id, input: { id, title: "second" }, expect },
+      { operation: fetchTitle.id, input: { id: other }, expect: [at.me.get(notes, other)!.$.revision] },
+      { operation: count.id, input: { id }, expect },
+    ]);
+    await at.pass();
+    assert.equal(at.me.get(notes, id)?.title, "second");
+    const intervened = at.me.call(rename, { id, title: "person" });
+    await at.pass();
+    await intervened;
+    release.resolve("new");
+    const result = await at.world.finish(running);
+    assert.deepEqual(result.steps.map(step => step.state), ["done", "done", "failed"]);
+    assert.equal(at.me.get(notes, id)?.title, "person");
+    assert.ok(!at.me.get(notes, id)?.count);
+  } finally { hang.look = undefined; }
 });
 
 test("a personal preference that arrives while an earlier change runs holds for the next independent change", { tags: ["tool.without-asking", "agent.approval"] }, async () => {
