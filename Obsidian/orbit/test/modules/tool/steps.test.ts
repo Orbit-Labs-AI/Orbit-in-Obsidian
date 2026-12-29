@@ -286,6 +286,18 @@ test("a note is checked before anything is made; the real version, text and inve
   assert.equal(one.pages.files.get(DELTA), TEXT);
 });
 
+test("the caller ending as the note reaches disk retains its inverse without another write", { tags: ["tool.changes", "docmodel.patch"] }, async () => {
+  const { one, patch, stop } = await noteDesk();
+  let writes = 0;
+  one.pages.meanwhile = moment => { if (moment === "replaced") { writes++; stop.abort(); } };
+  const result = await one.world.finish(patch("120 million", "end"));
+  assert.equal(writes, 1);
+  assert.equal(one.pages.files.get(DELTA), TEXT.replace("120 million", "123 million"));
+  const [step] = result.steps;
+  assert.equal(step?.state, "done", step?.why ?? undefined);
+  assert.ok((step.out as unknown as NoteWritten).back.length);
+});
+
 test("after a cut during a note edit, its own receipt restores the inverse, never another edit", { tags: ["tool.changes", "docmodel.patch"] }, async () => {
   const lost: number[] = [];
   let recovered = 0;

@@ -222,6 +222,13 @@ export class Changes implements Steps {
         if (steps[n]!.why) return this.#save(work, "stopped");
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
+        if (step.operation === patchNote.id && steps[n]!.state === "doing" && (work.signal.aborted || error.code === "uncertain")) {
+          const receipt = await this.#receipt(work.plan, this.#book.get(work.plan)!.agent, steps, n);
+          if (receipt.state === "done") {
+            steps[n] = receipt;
+            return this.#save(work, steps.every(one => one.state === "done") ? "done" : "stopped");
+          }
+        }
         const state = error.code === "uncertain" ? "unclear" : "failed";
         steps[n] = { ...steps[n]!, state, why: error.says };
         return this.#save(work, "stopped");
@@ -327,31 +334,35 @@ export class Changes implements Steps {
     } finally { resume(); }
   }
 
+  async #receipt(plan: PlanKey, agent: Plan["agent"], steps: readonly Step[], n: number): Promise<Step> {
+    const step = steps[n]!, { id, model, session } = agent;
+    const stop = new AbortController();
+    try {
+      const result = await this.#context.work.run({ lane: "now" }, async from => {
+        const caller = this.#context.use(agentEntry).open({ from, agent: { id, ...model && { model }, ...session && { session } },
+          signal: stop.signal, bounds: ({ operation }) => operation.id === step.operation ? { yes: true } : { yes: false, code: "not-allowed", says: denied().says } });
+        const operation = this.#operation(step.operation), key = keyOf(plan, n);
+        const known = await caller.became(operation, key);
+        if (operation !== patchNote || known.is === "done") return known;
+        const input = inputsFor(steps)[n]!(steps);
+        if (input.is !== "ready") return known;
+        const patch = patchNote.input.check(input.input, "input");
+        const { out } = await caller.call(patchNote, { ...patch, ...step.noteSince && { since: step.noteSince }, key, dryRun: true });
+        return out.already && out.saved ? { is: "done" as const, act: null, out } : known;
+      });
+      return result.is === "done" ? completed(step, result.act, result.out)
+        : { ...step, state: result.is === "never" ? "next" : "unclear" };
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      return { ...step, state: "unclear", why: error.says };
+    } finally { stop.abort(); }
+  }
+
   async #recover(row: Plan): Promise<void> {
-    const { plan, agent: { id, model, session }, on, until, why, steps } = row;
+    const { plan, on, until, why, steps } = row;
     const recovered = steps.slice();
     for (const [n, step] of steps.entries()) {
-      if (step.state !== "doing") continue;
-      const stop = new AbortController();
-      try {
-        const result = await this.#context.work.run({ lane: "now" }, async from => {
-          const caller = this.#context.use(agentEntry).open({ from, agent: { id, ...model && { model }, ...session && { session } },
-            signal: stop.signal, bounds: ({ operation }) => operation.id === step.operation ? { yes: true } : { yes: false, code: "not-allowed", says: denied().says } });
-          const operation = this.#operation(step.operation), key = keyOf(plan, n);
-          const known = await caller.became(operation, key);
-          if (operation !== patchNote || known.is === "done") return known;
-          const input = inputsFor(steps)[n]!(steps);
-          if (input.is !== "ready") return known;
-          const patch = patchNote.input.check(input.input, "input");
-          const { out } = await caller.call(patchNote, { ...patch, ...step.noteSince && { since: step.noteSince }, key, dryRun: true });
-          return out.already && out.saved ? { is: "done" as const, act: null, out } : known;
-        });
-        recovered[n] = result.is === "done" ? completed(step, result.act, result.out)
-          : { ...step, state: result.is === "never" ? "next" : "unclear" };
-      } catch (error) {
-        if (!(error instanceof Refusal)) throw error;
-        recovered[n] = { ...step, state: "unclear", why: error.says };
-      } finally { stop.abort(); }
+      if (step.state === "doing") recovered[n] = await this.#receipt(plan, row.agent, recovered, n);
     }
     const state = row.state === "waits" ? "over" : recovered.every(step => step.state === "done") ? "done" : "stopped";
     await this.#book.save(plan, { state, agent: row.agent, session: row.session, on, until, steps: recovered, asked: [], chosen: [], question: null, ...why && { why } }, row.$.revision);
