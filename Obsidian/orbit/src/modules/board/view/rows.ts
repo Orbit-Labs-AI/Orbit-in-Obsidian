@@ -13,7 +13,7 @@ import { noneOf } from "./words.ts"
 const MANY = 200, SEVEN = 7
 const words = {
   openProject: ["打开项目", "Open project"], children: ["子任务完成 {done}/{all}", "{done} of {all}"], comments: ["评论", "Comments"],
-  tasks: ["任务", "Tasks"], move: ["移到…", "Move to…"], canceled: ["已取消 {count} 项", "{count} canceled"],
+  tasks: ["任务", "Tasks"], move: ["移到…", "Move to…"], chooseSeveral: ["选择多项", "Choose several"], canceled: ["已取消 {count} 项", "{count} canceled"],
   progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"],
   all: ["在列表中查看全部 {n} 项", "See all {n} in the list"],
 } as const satisfies Record<string, Words>
@@ -78,7 +78,17 @@ export class Rows {
   actions = (row: Row) => {
     const actions = actionsOf(this.board, row)
     if (row.item.status === "archived" || this.board.layout.peek() === "today" || actions.length === 1) return actions
-    return [actions[0]!, { id: "move", icon: "arrow-right", label: words.move, onPress: ({ event }: From) => this.moves.onMenu!(row, event) }, ...actions.slice(1)]
+    const chooseAction = {
+      id: "choose-several",
+      icon: "check-square",
+      label: words.chooseSeveral,
+      onPress: () => {
+        const next = new Set(this.board.chosen.peek())
+        next.add(row.key)
+        this.board.chosen.value = next
+      },
+    }
+    return [actions[0]!, { id: "move", icon: "arrow-right", label: words.move, onPress: ({ event }: From) => this.moves.onMenu!(row, event) }, chooseAction, ...actions.slice(1)]
   }
   defaults = (group: string) => {
     const field = this.board.asked.peek().group

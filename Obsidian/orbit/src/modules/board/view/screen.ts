@@ -7,6 +7,7 @@ import {
 import type { BoardCache } from "../cache.ts"
 import { Board, pair, type Around, type Row } from "./board.ts"
 import { edit, steps } from "./change.ts"
+import { ChosenBar } from "./chosen.ts"
 import { display, wordsOfDisplay } from "./display.ts"
 import { Faults } from "./faults.ts"
 import { controls, filters, inEffect, wordsOfFilter } from "./find.ts"
@@ -61,7 +62,7 @@ const Shown = component({
     const entries = rows.entries(drawn, view, null)
     if (layout === "table") return h(BoardTable, { key: entries.place, board, entries })
     if (layout === "columns") return lanes.draw(entries)
-    const own = { ...entries, key: entries.place }
+    const own = { ...entries, key: entries.place, chosen: board.chosen }
     return list<Row>(own)
   }
 })
@@ -119,7 +120,7 @@ const BoardPage = component({
       ],
       controls: some ? [h(Segmented, { label: words.layout, value: layout, options: options.value }), !today && found.length > 0 && found] : [],
       ...who && { gathers: who },
-      foot: h(Foot, { board }),
+      foot: board.chosen.value.size > 0 ? h(ChosenBar, { board, rows }) : h(Foot, { board }),
     }, h(Faults, { board }), h(Shown, { board, rows }))
   }
 })

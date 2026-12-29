@@ -14,6 +14,7 @@ const words = {
   moreTeam: ["开始日期、预计用时、提出人和时间", "Start date, estimate, asked by and timestamps"],
   moreSolo: ["开始日期、预计用时和时间", "Start date, estimate and timestamps"],
   advanced: ["高级", "Advanced"], offered: ["对现在显示的任务", "For the tasks that are shown"], layout: ["布局", "Layout"], layouts: ["布局：{names}", "Layout: {names}"],
+  swimlane: ["泳道", "Swimlane"], noSwimlane: ["无泳道", "None"],
   compact: ["紧凑行距", "Compact rows"],
   reset: ["恢复默认", "Reset display"],
 } as const satisfies Record<string, Words>
@@ -36,9 +37,12 @@ const Display = component({
 }, ui => {
   const { board } = ui.props.peek()
   const group = state<string>(board.asked.peek().group ?? "")
+  const swimlane = state<string>(board.asked.peek().swimlane ?? "")
   const orderField = state<string>(board.asked.peek().order?.[0]?.field ?? "due")
   ui.life.effect(() => { const next = board.asked.value.group ?? ""; if (next !== group.peek()) group.value = next })
   ui.life.effect(() => { const next = group.value, current = board.asked.peek().group ?? ""; if (next !== current) board.set({ group: next === "" ? null : next }) })
+  ui.life.effect(() => { const next = board.asked.value.swimlane ?? ""; if (next !== swimlane.peek()) swimlane.value = next })
+  ui.life.effect(() => { const next = swimlane.value, current = board.asked.peek().swimlane ?? ""; if (next !== current) board.set({ swimlane: next === "" ? null : next }) })
   ui.life.effect(() => { const next = board.asked.value.order?.[0]?.field ?? "due"; if (next !== orderField.peek()) orderField.value = next })
   ui.life.effect(() => {
     const next = orderField.value
@@ -98,11 +102,19 @@ const Display = component({
       })),
       ...commonOff.length ? [{ id: "add", name: words.addField, draw: commonOff.map(fieldToggle) }] : [],
     ]
-    const customized = view.density !== undefined || view.group !== undefined || view.order !== undefined || view.fields !== undefined || view.levels !== undefined || view.done !== undefined || view.showCanceled !== undefined || view.showArchived !== undefined
+    const customized = view.density !== undefined || view.group !== undefined || view.swimlane !== undefined || view.order !== undefined || view.fields !== undefined || view.levels !== undefined || view.done !== undefined || view.showCanceled !== undefined || view.showArchived !== undefined
 
     const guest = board.guest.value?.data, takes = (what: LayoutData["takes"][number]) => !guest || guest.takes.includes(what), arranged = arrange.filter(one => takes(one.id === "group" ? "group" : "order"))
     const others = (board.guests.value ?? []).map(one => one.data).filter(one => one.level === "advanced"), rareFields = takes("fields") ? rare : [], offered = board.offered()
+    const swimlaneOptions: readonly Option[] = layout === "columns"
+      ? [
+          { id: "", label: words.noSwimlane },
+          ...ALL_FIELDS.filter(field => field !== (asked.group ?? "status") && canUse(field, "group", workspace, people)).map(field => ({ id: field, label: fieldLabel(board, field) })),
+        ]
+      : []
+    const swimlaneOn = layout === "columns" && Boolean(asked.swimlane && asked.swimlane !== (asked.group ?? "status"))
     const seldom: readonly Property[] = [
+      ...swimlaneOptions.length > 1 ? [{ id: "swimlane", name: words.swimlane, value: swimlaneOptions.find(one => one.id === swimlane.value)?.label ?? words.noSwimlane, change: { options: swimlaneOptions, value: swimlane } }] : [],
       ...rareFields.length ? [{ id: "fields", name: words.fields, draw: rareFields.map(fieldToggle) }] : [],
       ...others.length ? [{ id: "layouts", name: words.layout, draw: others.map(({ layout, name }) => h(Toggle, { key: layout, label: pair(name), on: derived(() => board.layout.value === layout), press: () => board.show(board.layout.peek() === layout ? "list" : layout) })) }] : [],
     ]
@@ -118,14 +130,16 @@ const Display = component({
       h(Advanced, {
         holds: inOneSentence([
           ...guest ? [] : [words.compact],
+          ...swimlaneOptions.length > 1 ? [words.swimlane] : [],
           ...rareFields.length ? [board.alone ? words.moreSolo : words.moreTeam] : [],
           ...others.length ? [fill(words.layouts, { names: [others.map(one => one.name.zh).join("、"), others.map(one => one.name.en).join(", ")] })] : [],
           ...offered.map(one => one.label),
         ]),
-        changed: (rareFields.length && rareOn.length) + Number(guest?.level === "advanced") + Number(compact.value), place: "board/display/rare",
+        changed: (rareFields.length && rareOn.length) + Number(guest?.level === "advanced") + Number(compact.value) + Number(swimlaneOn), place: "board/display/rare",
         onReset: () => {
           if (guest?.level === "advanced") board.show("list")
           if (compact.peek()) board.set({ density: undefined })
+          if (swimlaneOn) board.set({ swimlane: undefined })
           if (rareOn.length) board.set({ fields: board.fields.peek().filter(id => !("rare" in taskKind.fields[id])) })
         },
       }, [

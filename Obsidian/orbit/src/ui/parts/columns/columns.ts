@@ -18,6 +18,7 @@ import { Path, type Step } from "../path/path.ts";
 import { Segmented } from "../segmented/segmented.ts";
 import { Toolbar, type ToolbarAction } from "../toolbar/toolbar.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
+import { bandKey, drawBands, toggleChosenSet } from "./bands.ts";
 import { LEAST, PARTS, arrange, first, fitRoom, pull, share, spread, widestOf, type Card, type Part } from "./layout.ts";
 
 export type Lane = {
@@ -165,6 +166,9 @@ export const Columns = component({
     onMove: s.optional(s.act<[row: Row, lane: string, event: Event]>()),
     /** With it a person can size the columns: by the line after a column, or by key. Whoever gives it keeps it. */
     widths: s.optional(s.bound(s.own<Widths>())),
+    bands: s.optional(s.own<readonly Lane[]>()),
+    band: s.optional(s.own<(row: Row) => string>()),
+    chosen: s.optional(s.own<State<ReadonlySet<string>>>()),
   },
   words: WORDS,
   role: "treegrid",
@@ -181,7 +185,8 @@ export const Columns = component({
 }, ui => {
   const { life, ground, host } = ui, { folds, set } = folding(host, ui.props.peek().place);
   const root = createRef<HTMLElement>(), tabs = createRef<HTMLElement>(), { em, room, high, watch, measure } = filling(ui, root, LEAST_HIGH_EM), all = state<ReadonlySet<string>>(new Set()), said = state<Words | null>(null);
-  const moving = state<{ readonly id: string; readonly from: string; readonly to: string | null; readonly x: number; readonly y: number } | null>(null);
+  const moving = state<{ readonly id: string; readonly from: string; readonly fromBand?: string | null; readonly to: string | null; readonly toBand?: string | null; readonly x: number; readonly y: number } | null>(null);
+  let lastChosenId: string | null = null;
   const tracks = state<ReadonlySet<Joined>>(new Set());
 
   const given = steady(() => { const { rows, id, name, parent, lane, lanes } = ui.props.value; return { rows, id, name, parent, lane, lanes }; });
@@ -342,15 +347,17 @@ export const Columns = component({
   });
   const here = derived(() => { steps.current.value; const at = steps.here(); return ways.value.steps[at]?.id ?? null; });
 
-  const verdictOf = (row: Row, lane: string): Verdict => { const { means } = ui.props.peek(), name = lanes.peek().find(one => one.id === lane)?.name ?? OTHERS.name; return means?.(row, lane) ?? fill(WORDS.to, { name }); };
+  const canMoveProp = () => Boolean(ui.props.peek().onMove || ui.props.peek().moves);
+  const verdictOf = (row: Row, lane: string, toBand?: string | null): Verdict => { const { means, moves } = ui.props.peek(), name = lanes.peek().find(one => one.id === lane)?.name ?? OTHERS.name; if (toBand !== undefined && toBand !== null && moves) return moves.means(row, { at: "cell", id: lane, band: toBand }); if (means) return means(row, lane); if (moves) return moves.means(row, { at: "group", id: lane }); return fill(WORDS.to, { name }); };
   const liveMoving = derived(() => {
     const now = moving.value;
     if (!now) return null;
     const current = byId.value.get(now.id);
     if (!current || !lanes.value.length || current.lane !== now.from) return null;
     const target = now.to === null ? null : lanes.value.find(lane => lane.id === now.to) ?? null;
-    const verdict = target === null ? null : target.id === current.lane ? WORDS.is : verdictOf(current.row, target.id);
-    return { ...now, row: current.row, from: current.lane, to: target?.id ?? null, verdict };
+    const sameBand = now.toBand === undefined || now.toBand === now.fromBand;
+    const verdict = target === null ? null : (target.id === current.lane && sameBand) ? WORDS.is : verdictOf(current.row, target.id, now.toBand);
+    return { ...now, row: current.row, from: current.lane, fromBand: now.fromBand ?? null, to: target?.id ?? null, toBand: now.toBand ?? null, verdict };
   });
   let stopMove: (() => void) | null = null, keyboardLift = false, cancelledDrop: string | null = null;
   life.effect(() => {
@@ -365,15 +372,17 @@ export const Columns = component({
     }
   });
   /** Re-resolves row, target lane and verdict by ID at the moment of the act, and announces success only after onMove settles without error. */
-  const move = (id: string, to: string, event: Event, expectedFrom?: string) => {
-    const current = byId.peek().get(id), target = lanes.peek().find(one => one.id === to), { onMove } = ui.props.peek();
-    if (!current || !target || !onMove || expectedFrom !== undefined && current.lane !== expectedFrom) { said.value = WORDS.back; return; }
-    if (current.lane === target.id) { said.value = WORDS.is; return; }
-    const verdict = verdictOf(current.row, target.id);
+  const move = (id: string, to: string, event: Event, expectedFrom?: string, toBand?: string | null, expectedFromBand?: string | null) => {
+    const current = byId.peek().get(id), target = lanes.peek().find(one => one.id === to), { onMove, moves } = ui.props.peek();
+    if (!current || !target || (!onMove && !moves) || expectedFrom !== undefined && current.lane !== expectedFrom) { said.value = WORDS.back; return; }
+    const sameCell = current.lane === target.id && (toBand === undefined || toBand === null || toBand === expectedFromBand);
+    if (sameCell) { said.value = WORDS.is; return; }
+    const verdict = verdictOf(current.row, target.id, toBand);
     if (isRefused(verdict)) { said.value = verdict.refused; return; }
     steps.current.value = id;
     said.value = null;
-    void (async () => onMove(current.row, target.id, event))().catch((error: unknown) => { ground.report(error); if (!life.ended) said.value = WORDS.back; });
+    const run = () => toBand !== undefined && toBand !== null && moves ? moves.onMove(current.row, { at: "cell", id: target.id, band: toBand }, event) : onMove ? onMove(current.row, target.id, event) : moves!.onMove(current.row, { at: "group", id: target.id }, event);
+    void (async () => run())().catch((error: unknown) => { ground.report(error); if (!life.ended) said.value = WORDS.back; });
   };
   /** The way of the keys: what is picked up stands at the column that it would go to, with what that means. */
   const lift = (entry: Entry) => {
@@ -476,16 +485,18 @@ export const Columns = component({
   const carry = (down: PointerEvent, gesture: ReturnType<typeof life.child>) => {
     carried = true;
     const hit = entryAt(down), entry = hit?.entry, control = hit?.target.closest(CONTROL), start = hit && byId.peek().get(hit.id);
-    if (!hit || entry?.kind !== "row" || !start || !ui.props.peek().onMove || control && hit.at.contains(control)) return null;
-    const lane = start.lane;
+    if (!hit || entry?.kind !== "row" || !start || !canMoveProp() || control && hit.at.contains(control)) return null;
+    const lane = start.lane, bandFn = ui.props.peek().band, fromBand = bandFn ? bandFn(start.row) : null;
     let went = false, last = down;
     stopMove = () => gesture.end();
     gesture.own(() => { stopMove = null; });
     const follow = (event: PointerEvent) => {
       const current = byId.peek().get(hit.id);
       if (!current || current.lane !== lane || !root.current) { gesture.end(); return; }
-      const box = root.current.getBoundingClientRect(), under = root.current.ownerDocument.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-lane]"), to = under && root.current.contains(under) ? under.dataset.lane! : null;
-      moving.value = { id: hit.id, from: lane, to, x: event.clientX - box.left, y: event.clientY - box.top + 18 };
+      const box = root.current.getBoundingClientRect(), pointEl = root.current.ownerDocument.elementFromPoint(event.clientX, event.clientY), under = pointEl?.closest<HTMLElement>("[data-lane]"), bandEl = pointEl?.closest<HTMLElement>("[data-band]");
+      const to = under && root.current.contains(under) ? under.dataset.lane! : null;
+      const toBand = bandFn && bandEl && root.current.contains(bandEl) ? bandEl.dataset.band! : null;
+      moving.value = { id: hit.id, from: lane, fromBand, to, toBand, x: event.clientX - box.left, y: event.clientY - box.top + 18 };
     };
     const rollTabs = () => {
       const bar = tabs.current;
@@ -502,7 +513,7 @@ export const Columns = component({
     gesture.frame(rollTabs);
     return {
       move(_dx: number, _dy: number, event: PointerEvent) { went = true; last = event; follow(event); },
-      drop(event: PointerEvent) { const now = moving.peek(); moving.value = null; if (!went) doing.menu(hit.id); else if (now && now.to !== null && now.to !== now.from) move(hit.id, now.to, event, now.from); },
+      drop(event: PointerEvent) { const now = moving.peek(); moving.value = null; if (!went) doing.menu(hit.id); else if (now && now.to !== null && (now.to !== now.from || (now.toBand !== undefined && now.toBand !== null && now.toBand !== now.fromBand))) move(hit.id, now.to, event, now.from, now.toBand, now.fromBand); },
       cancel() { moving.value = null; said.value = WORDS.back; },
     };
   };
@@ -574,7 +585,39 @@ export const Columns = component({
     !rows.length ? createElement("div", ui.at("empty"), drawCell(ui.say, empty)) : [
       createElement("i", { ...ui.at("guard"), key: "before", ref: steps.before, tabIndex: 0, "aria-hidden": "true", onFocus: steps.onGuard }),
       one && createElement("div", { ...ui.at("tabs"), key: "tabs", ref: tabs, role: "tablist", "aria-labelledby": ui.id("label"), onScroll: beyond }, sign("before"), lanes.value.map(lane => head(lane, countOf(cardsIn(lane.id)), (shares.value.get(lane.id) ?? 0) > 0)), sign("after")),
-      createElement("div", { ...ui.at("lanes"), key: "lanes" }, lanes.value.map(body)),
+      ui.props.value.bands && ui.props.value.bands.length > 0 && ui.props.value.band
+        ? drawBands({
+            at: ui.at,
+            say: ui.say,
+            language,
+            single: one,
+            openLanes: one ? open.map(o => o.lane) : lanes.value,
+            bands: ui.props.value.bands,
+            bandOf: ui.props.value.band,
+            cardsIn,
+            folds: folds.value,
+            toggleBand: bandId => {
+              const key = bandKey(bandId);
+              const currentlyFolded = folds.peek().has(key) ? true : Boolean(ui.props.peek().bands?.find(b => b.id === bandId)?.folded);
+              set(key, currentlyFolded);
+            },
+            name: ui.props.value.name,
+            sign: ui.props.value.sign,
+            facts: facts.value,
+            chosen: ui.props.value.chosen,
+            moving: now,
+            canAct: how.value.acts,
+            moreLabel: WORDS.more,
+            onOpen,
+            onMenu: id => doing.menu(id),
+            onToggleChosen: (id, shift) => {
+              const box = ui.props.peek().chosen;
+              if (!box) return;
+              const ordered = ui.props.peek().rows.map(r => ui.props.peek().id(r));
+              lastChosenId = toggleChosenSet(box, ordered, id, lastChosenId, shift);
+            },
+          })
+        : createElement("div", { ...ui.at("lanes"), key: "lanes" }, lanes.value.map(body)),
       guard(steps.after),
     ],
     now && now.verdict && createElement("div", { ...ui.at("ghost", { no: isRefused(now.verdict) }), "aria-hidden": "true", style: { insetInlineStart: `${Math.min(now.x, Math.max(0, room.value - 17) * em.value)}px`, insetBlockStart: `${now.y}px` } },
@@ -584,6 +627,8 @@ export const Columns = component({
 
 export type ColumnsProps<T> = Entries<T> & {
   readonly lanes: readonly Lane[]; readonly lane: (row: T) => string; readonly by?: string | undefined;
+  readonly bands?: readonly Lane[] | undefined; readonly band?: ((row: T) => string) | undefined;
+  readonly chosen?: State<ReadonlySet<string>> | undefined;
   readonly part?: ((row: T) => string) | undefined; readonly parts?: readonly Group[] | undefined;
   readonly widths?: State<Widths> | undefined; readonly means?: ((row: T, lane: string) => Verdict) | undefined; readonly onMove?: ((row: T, lane: string, event: Event) => unknown) | undefined;
 };
