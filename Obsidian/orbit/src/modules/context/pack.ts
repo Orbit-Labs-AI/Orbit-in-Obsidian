@@ -10,7 +10,7 @@ import { entries, getEntry, holdsOn, type MemoryKey } from "../../contracts/memo
 import { asked } from "../../contracts/mention.ts";
 import { getProject, projectModule, type ProjectKey } from "../../contracts/project.ts";
 import { getDescription, getTask, parts, taskModule, tasks, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
-import { digest, Refusal, type Context, type Item, type Key, type Operation } from "../../kernel/index.ts";
+import { digest, Refusal, type Call, type Context, type Done, type Item, type Key, type Operation, type Options } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 import { Packet } from "./budget.ts";
@@ -79,12 +79,16 @@ export interface Moments {
 }
 type Checks = ((phase?: "publishing") => boolean)[];
 const TURNS = 20;
+const BUSY_LIMIT = 1_000;
+const BUSY_PAUSE = 25;
+const BUSY_MAX_PAUSE = 100;
 const current = new WeakMap<ContextPacket, Checks>();
 export const isCurrent = (packet: ContextPacket, phase?: "publishing"): boolean => current.get(packet)?.every(check => check(phase)) ?? false;
 
 export async function pack(...given: Given): Promise<ContextPacket> {
+  const busy = { spent: 0 };
   for (let turn = 0; turn < TURNS; turn++) {
-    const checks: Checks = [], packet = await compose(checks, ...given);
+    const checks: Checks = [], packet = await compose(checks, busy, ...given);
     current.set(packet, checks);
     if (isCurrent(packet)) return packet;
   }
@@ -92,7 +96,7 @@ export async function pack(...given: Given): Promise<ContextPacket> {
 }
 
 type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, privacy: Privacy, notesNow: () => Promise<Moments>, takes?: Takes | undefined, beside?: readonly Item<unknown, Beside>[]];
-async function compose(checks: Checks, ...[context, as, ask, limit, { classifiers, scope }, notesNow, takes = () => () => true, beside = []]: Given): Promise<ContextPacket> {
+async function compose(checks: Checks, busy: { spent: number }, ...[context, as, ask, limit, { classifiers, scope }, notesNow, takes = () => () => true, beside = []]: Given): Promise<ContextPacket> {
   if (!asked.check(ask).ok || !isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
     throw new Refusal("invalid", contextRefusals.invalid);
   }
@@ -102,9 +106,71 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classifier
     const may = () => as.may(operation, input).yes;
     holds(may, may());
   };
-  const call: Reader["call"] = (operation, input, options) => {
+  const waitTag = `pack:${ask.request}:${Math.random().toString(36).slice(2)}:`;
+  let waits = 0;
+  const pause = (ms: number): Promise<void> => new Promise((resolve, reject) => {
+    const stop = AbortSignal.any([as.signal, context.signal]);
+    if (stop.aborted) return reject(stop.reason);
+    const key = waitTag + String(++waits);
+    const cancel = () => {
+      context.work.forget(key);
+      reject(stop.reason);
+    };
+    stop.addEventListener("abort", cancel, { once: true });
+    try {
+      context.work.after(ms, key, () => {
+        stop.removeEventListener("abort", cancel);
+        resolve();
+      }, context.own);
+    } catch (error) {
+      stop.removeEventListener("abort", cancel);
+      reject(error);
+    }
+  });
+  const retryBusy = async <T>(first: Promise<T>, again: () => PromiseLike<T>): Promise<T> => {
+    let error: unknown;
+    try {
+      return await first;
+    } catch (caught) {
+      if (!(caught instanceof Refusal) || caught.code !== "busy") throw caught;
+      error = caught;
+    }
+    const started = context.now();
+    let delay = BUSY_PAUSE, waited = 0;
+    try {
+      for (;;) {
+        as.signal.throwIfAborted();
+        context.signal.throwIfAborted();
+        const elapsed = Math.max(waited, context.now() - started);
+        const left = BUSY_LIMIT - (busy.spent + elapsed);
+        if (left <= 0) throw error;
+        const step = Math.min(delay, left);
+        await pause(step);
+        as.signal.throwIfAborted();
+        context.signal.throwIfAborted();
+        waited += step;
+        delay = Math.min(delay * 2, BUSY_MAX_PAUSE);
+        try {
+          return await again();
+        } catch (caught) {
+          if (!(caught instanceof Refusal) || caught.code !== "busy") throw caught;
+          error = caught;
+        }
+      }
+    } finally {
+      busy.spent += Math.max(waited, context.now() - started);
+    }
+  };
+  const call: Reader["call"] = <I, O, P>(operation: Operation<I, O, P>, input: I, options?: Options): Call<O, P> => {
     mayStays(operation, input);
-    return as.call(operation, input, options);
+    const first = as.call(operation, input, options);
+    const done = retryBusy(first.then(), () => as.call(operation, input, options));
+    return Object.assign(first, {
+      then: <A = Done<O>, B = never>(
+        yes?: ((done: Done<O>) => A | PromiseLike<A>) | null,
+        no?: ((reason: unknown) => B | PromiseLike<B>) | null,
+      ): Promise<A | B> => done.then(yes, no),
+    });
   };
   /** Whether each of these is marked as private; one that can't be seen has no answer. */
   const marks = async (keys: readonly (FileKey | TaskKey | ProjectKey)[]): Promise<readonly (boolean | null)[]> => {
@@ -182,7 +248,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, { classifier
         if (!opened.has(file)) {
           const at = await open(file), moments = await stays(file, at.path);
           mayStays(getBlocks, { file });
-          await moments.show(file, at.path, as);
+          await retryBusy(moments.show(file, at.path, as), () => moments.show(file, at.path, as));
           opened.set(file, at);
         }
         found.set(anchor, { row, file });
