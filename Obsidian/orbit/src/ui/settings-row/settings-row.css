@@ -194,7 +194,7 @@
   }
 
   .orbit-setting-item {
-    --orbit-setting-item-line: 36px;
+    --orbit-setting-item-line: max(36px, var(--orbit-target));
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     gap: 0 12px;
@@ -313,7 +313,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    min-block-size: 32px;
+    min-block-size: var(--orbit-target);
     overflow-wrap: anywhere;
     font-size: var(--orbit-side);
   }

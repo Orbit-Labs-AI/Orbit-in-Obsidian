@@ -4,6 +4,7 @@ import { happened, listActivity, type Ask, type HappenedSource, type Listed } fr
 import { decisions as votes } from "../../../src/contracts/decision.ts";
 import { comments as notice, decisions, edits, notifyModule, tasks } from "../../../src/contracts/notify.ts";
 import { banners, type Banner } from "../../../src/contracts/services.ts";
+import { waitingDecisions } from "../../../src/modules/decision/waiting.ts";
 import { createTask, tasks as work } from "../../../src/contracts/task.ts";
 import { authorOf } from "../../../src/shared/author.ts";
 import { contract, give, implement, offer, type Module, type Setup, type Stay } from "../../../src/kernel/index.ts";
@@ -20,7 +21,7 @@ const line = {
   path: null, under: null, place: null, times: 1, first: null, concerns: true, private: false, fresh: false,
 } as const;
 
-test("activity.edit-notifications: only eligible news, never another copy of a comment, a review or my own work", async () => {
+test("activity.edit-notifications: only eligible news, never another copy of a comment, a review or my own work", { tags: ["notify.news"] }, async () => {
   const { a, b } = await desk();
   const read = (change: Partial<Listed> = {}) => news(b.me, { ...line, ...change }, undefined);
   assert.equal(read()?.kind.id, tasks.id);
@@ -35,7 +36,7 @@ test("activity.edit-notifications: only eligible news, never another copy of a c
   assert.notEqual(read()?.matter, read({ line: "second" })?.matter);
 });
 
-test("notify.news: each of two people hears the other once, never their own acts or those already there", async () => {
+test("notify.news: each of two people hears the other once, never their own acts or those already there", { tags: ["notify.news"] }, async () => {
   const source = contract({ id: "activity", name: { zh: "动态", en: "Activity" }, reads: [work], operations: { listActivity },
     gives: [give(happened, { id: "activity.records", feature: "activity.timeline", data: { name: { zh: "任务", en: "Tasks" }, tells: tasks } })] });
   const activity: Module = { of: source, load: async () => ({ default: implement(source, () => ({
@@ -80,6 +81,16 @@ test("notify.news: each of two people hears the other once, never their own acts
     assert.equal(device.sent.length, 1);
     await device.close();
   }
+  const solo = new World(315);
+  const mine = new class extends Computer { override setup(): Setup { return { ...super.setup(), workspace: { kind: "solo", name: "Harbour" } }; } }(solo, [...taskModules, activity], "ann");
+  await mine.open();
+  await solo.finish(mine.orbit.me.call(createTask, { title: "Own" }));
+  await solo.finish(mine.orbit.as({ person: mine.person, agent: { id: "alpha" } }, "agent").call(createTask, { title: "Agent done" }));
+  const soloNews = news(mine.orbit.me, { ...line, by: { person: mine.person, agent: "alpha" }, from: "here" }, undefined);
+  assert.equal(soloNews?.kind.id, tasks.id);
+  assert.equal(news(mine.orbit.me, { ...line, by: { person: mine.person, agent: null }, from: "here" }, undefined), null);
+  assert.equal(news(mine.orbit.me, { ...line, event: "decision.concluded", by: { person: mine.person, agent: "alpha" } }, undefined), null);
+  await mine.close();
 });
 
 const ask: Ask = { before: null, record: null, until: null, visit: null, git: false, most: 20 };
@@ -91,7 +102,7 @@ function results(me: Stay) {
   return source;
 }
 
-test("notify.vote-end: the same result for two voters, never while counting, without writing an outcome", async () => {
+test("notify.vote-end: the same result for two voters, never while counting, without writing an outcome", { tags: ["notify.vote-end", "notify.held-vote"] }, async () => {
   const { a, b, world, meet, start, decision, open } = await desk({ closes: at });
   const read = results(a.me), other = results(b.me);
   await start();
@@ -111,4 +122,6 @@ test("notify.vote-end: the same result for two voters, never while counting, wit
   assert.equal((await read.read(a.me, { ...ask, before: left[0]! })).lines.length, 0);
   const held = { ...a.me, wrote: (...args: Parameters<typeof a.me.wrote>) => args[2] === "ballots" ? null : a.me.wrote(...args) };
   assert.equal((await read.read(held as Stay, ask)).lines.length, 0);
+  const waiting = waitingDecisions({ now: () => Date.parse(at) - 10, workspace: { kind: "team", name: "Harbour" }, say: (n: { en: string }) => n.en } as never);
+  assert.equal((await waiting.read(held as never)).entries.length, 0);
 });

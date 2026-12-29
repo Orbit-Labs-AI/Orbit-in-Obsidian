@@ -7,6 +7,7 @@ import type { Draw, Gesture, Json, Key, Look, Name, Of, Rec, Stamp, Stay, Stop }
 import { createAnchor, notSelected, passageReport, passages, seen, selection as passage, type AnchorKey, type Shown } from "./anchor.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 import { drafts, noteMarks } from "./editor.ts";
+import { versionMarks } from "./history.ts";
 import { waiting } from "./inbox.ts";
 import { reference } from "./reference.ts";
 import { parts } from "./detail.ts";
@@ -909,6 +910,7 @@ export const commentModule = contract({
     give(reference, { id: "comment.reference", feature: "lifecycle.reference-registry", data: {} }),
     commentSideView,
     command(toggleMargin, { needs: "note", icon: "panel-right", replaces: ["team/orbit-comments/command/toggle-margin", "personal/orbit-personal/command/toggle-margin"] }),
+    give(versionMarks, { id: "comment.version-marks", feature: "history.comment-versions", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
     give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision", "project", "review"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 150, as: "own" } }),
