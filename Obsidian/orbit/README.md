@@ -17,6 +17,12 @@ When you work alone, start a discussion on a note in a folder named `Private`, `
 
 Moving a note never publishes its private discussions or takes back words already shared. A discussion from the other log is read-only. Start a new discussion on the note to use its current sharing rule.
 
+## Older builds
+
+A confirmed import reads old records without changing the source. In a team, only a maintainer may start it. The [reader contract](src/contracts/old-records.ts) lets each module contribute to `oldKinds` and write only its own collection. The [task reader](src/modules/task/old/import.ts) joins pages, task logs and whole-note permissions. A checkbox stays in its note unless a task references it.
+
+The [importer](src/modules/transfer/records/index.ts) resumes from the log. Later imports compare each field with its last imported value before looking up files, people and projects. Local edits stay in place. Check conflicting edits and proposed changes to task rights before accepting them. The reader waits for Sync and also checks `Agent/collaboration/` on every pass. In mixed vaults Team marks take precedence, even with different capitalization. A Personal task can still link to a checkbox in the same note. Both editions share one project lookup. A project first mentioned in a task keeps its key when an old project file later supplies its definition. The local report counts live, deleted, waiting and unread records separately, keeps unread words with their location and names missing records without deleting them. An interrupted import also leaves a report. An edit found after a deletion is offered for review, not restored. Private records go to the private log with a separate local report. If a shared key already belongs to private work, only the person running the import sees the problem. A refused record does not stop the others. Integration with the takeover dialog is separate.
+
 ## Decisions in a solo workspace
 
 Use “New decision” to record the question. The dialog stays open. Add options and the points for and against each, then choose one or “Something else”. Write a reason and set a day to look again if you wish. If the options change, read them and choose again. Your draft stays with the question. Only “Decide” saves the answer.
