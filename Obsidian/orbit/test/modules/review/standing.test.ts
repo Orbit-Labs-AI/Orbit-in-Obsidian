@@ -133,11 +133,14 @@ test("who may do what follows from the state, his part and what he has answered;
   assert.deepEqual(mayDo(actor("carol"), waiting, "alice"), ["send-back"], "she has approved this version and can still ask for changes");
   assert.deepEqual(mayDo(actor("alice", { writes: true }), waiting, "alice"), ["submit", "update", "withdraw"]);
   assert.deepEqual(mayDo(actor("dan", { writes: true }), waiting, "alice"), [], "somebody who isn't asked can't put himself in");
-  assert.deepEqual(mayDo(actor("bob", { agent: { id: "alphaino" } }), waiting, "alice"), []);
-  assert.deepEqual(mayDo(actor("alice", { agent: { id: "alphaino" } }), waiting, "alice"), ["submit", "update"]);
+  assert.deepEqual(mayDo(actor("bob", { agent: { id: "alphaino" } }), waiting, "alice"), ["give-back"]);
+  assert.deepEqual(mayDo(actor("alice", { agent: { id: "alphaino" } }), waiting, "alice"), ["submit", "update", "withdraw"]);
   assert.deepEqual(mayDo(actor("dan", { writes: true }), null, null), ["submit"]);
   assert.deepEqual(mayDo(actor("me", { solo: true, maintains: true, writes: true }), evaluateReview({ requests: [asks("me")], decisions: [] }, v1), null), ["submit", "approve", "send-back", "withdraw"]);
-  for (const [action, { agent }] of Object.entries(reviewRights)) if (["approve", "send-back", "give-back", "reopen", "withdraw"].includes(action)) assert.equal(agent, "never", action);
+  for (const [action, { agent }] of Object.entries(reviewRights)) {
+    if (["approve", "send-back", "reopen"].includes(action)) assert.equal(agent, "never", action);
+    else assert.equal(agent, "may", action);
+  }
 });
 
 test("a note is read once, again only when it has changed, and never answered with an old version", { tags: ["review.list"] }, async () => {
