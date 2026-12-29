@@ -7,7 +7,7 @@ const CONFLICT_RULE = "lint.conflict";
 
 const W = {
   title: ["检查规则", "Rules"],
-  alwaysOn: ["合并冲突始终检查，无法关闭。", "Merge conflicts are always checked."],
+  alwaysOn: ["合并冲突始终检查，无法停用。", "Merge conflicts are always checked and cannot be disabled."],
   asideHead: ["不再提示的问题", "Findings set aside"],
   bringBack: ["重新提示", "Show again"],
   noAside: ["当前没有设为不再提示的问题。", "No findings are set aside."],
