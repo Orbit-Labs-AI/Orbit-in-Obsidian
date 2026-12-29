@@ -6,6 +6,7 @@ import { fileRegister, type FileRegister } from "../../../contracts/document.ts"
 import { transferGuard, type Guard } from "../../../contracts/guard.ts";
 import { Refusal, type Context, type Key, type Speaker } from "../../../kernel/index.ts";
 import { merge, type Kind } from "../../../shared/merge/index.ts";
+import { sources } from "./sources.ts";
 import type { Tasks } from "../../../shared/merge/old/tasks.ts";
 
 const lines = new Set(("js mjs cjs ts tsx jsx css scss less py sh bash zsh ps1 bat cmd rb go rs java kt swift c h cc cpp hpp cs php pl lua r sql " +
@@ -61,7 +62,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
     return valid;
   }
 
-  async function one(entry: Divergence, caller: Speaker): Promise<Landing> {
+  async function one(entry: Divergence, caller: Speaker, current?: () => boolean): Promise<Landing> {
     const { path, generation, base, ours, theirs } = entry;
     const signal = caller.signal;
     signal.throwIfAborted();
@@ -85,7 +86,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
     const bytes = joined ? encoder.encode(joined.text) : a.bytes;
     if (joined && !joined.clashes.length) return ready(bytes);
     const file = register?.keyOf(path) ?? null;
-    const stable = () => allowed() && (register?.keyOf(path) ?? null) === file;
+    const stable = () => allowed() && (!current || current()) && (register?.keyOf(path) ?? null) === file;
     const group = [generation, file ?? path, common, a.sum, b.sum];
     const records: Key<"conflict">[] = [];
     const save = async (issue: ConflictIssue, at: unknown) => {
@@ -127,6 +128,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
     return stable() ? ready(bytes, records) : hold;
   }
 
+  sources(context, files, () => register, permitted, one);
   return (batch, signal) => {
     const pending = batch.map(snapshot);
     return context.work.run({ keys: ["conflict-join"], signal }, async caller => {
