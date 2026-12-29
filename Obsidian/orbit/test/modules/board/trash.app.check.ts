@@ -27,7 +27,7 @@ const more = async (title: string) => {
     const line = [...document.querySelectorAll<HTMLElement>(".orbit-list-line[data-kind=row]")].find(one => one.innerText.includes(title))
     if (!line) return null
     line.focus()
-    const box = line.querySelector(".orbit-list-actions .orbit-unfolding-action, .orbit-unfolding-action:last-of-type")?.getBoundingClientRect()
+    const box = [...line.querySelectorAll<HTMLElement>(".orbit-list-actions .orbit-unfolding-action")].at(-1)?.getBoundingClientRect()
     return box && box.width > 0 ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : null
   }
   await hand.until(`the row ${title}`, at, title)
