@@ -994,7 +994,8 @@ export class Store {
           catch (error) { readFailed = error; }
         }
         let table: Table | undefined, reason: string | undefined;
-        const empty = name !== "config.device-settings" && text !== undefined && /^[\0\s]*$/.test(text);
+        const deviceSettings = name === "config.device-settings";
+        const empty = !deviceSettings && text !== undefined && /^[\0\s]*$/.test(text);
         if (readFailed !== undefined) {
           reason = `cannot be read: ${readFailed instanceof Error ? readFailed.message : String(readFailed)}`;
         } else if (text !== undefined && !empty) {
@@ -1007,6 +1008,7 @@ export class Store {
         if (reason) {
           this.#deviceUnread.set(path, reason);
           if (readFailed !== undefined) this.#work.report(path, readFailed);
+          else if (deviceSettings) this.#work.report(path, new Refusal("failed", `${path}: ${reason}`));
           if (text !== undefined) await writeWhole(local, asidePath, text).catch(error => this.#work.report(asidePath, error));
         }
         if (!table && (reason || files.includes(backupPath))) {
@@ -1024,7 +1026,7 @@ export class Store {
             this.#work.report(backupPath, error);
           }
         }
-        if (name === "config.device-settings" && (readFailed !== undefined || !table && (listed || files.includes(backupPath)))) this.#unavailable.add(name);
+        if (deviceSettings && (readFailed !== undefined || !table && (listed || files.includes(backupPath)))) this.#unavailable.add(name);
         else this.#unavailable.delete(name);
         table ??= new Table(of, undefined, recovery);
         for (const [key, answer] of table.answers) this.deviceAnswers.set(key, answer);
