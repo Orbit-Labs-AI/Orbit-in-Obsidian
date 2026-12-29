@@ -272,8 +272,7 @@ const isOwn = (error: unknown): error is Refusal & { readonly detail: { readonly
 const ownSays = (error: unknown): Words | undefined => isOwn(error) && error.says !== refusals[error.detail.cannot as keyof typeof refusals] ? error.says : undefined;
 const codeOf = (error: unknown): CannotAsk | "plan-changed" | null => isOwn(error) ? error.detail.cannot : error instanceof Refusal ? ofKernel[error.code] ?? null : null;
 
-export function requestsBy(stay: Speaker & Pick<Watch, "get" | "live">, press: () => Gesture | undefined): Requests {
-  stay.live(requests, {}, () => undefined);
+export function requestsBy(stay: Speaker & Pick<Watch, "get">, press: () => Gesture | undefined): Requests {
   const rowOf = (request: RequestKey): RequestRow | null | undefined => {
     try { return stay.get(requests, request) ?? null; } catch (error) { if (error instanceof Refusal) return undefined; throw error; }
   };
