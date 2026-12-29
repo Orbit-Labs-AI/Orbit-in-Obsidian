@@ -5,7 +5,7 @@ import { identityChanged, openIdentity } from "../../contracts/identity.ts";
 import { projects, repository, updateProject, type Project } from "../../contracts/project.ts";
 import { Refusal, type Context, type Draw, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, Chip, EmptyState, FilterChip, FootLine, LoadingState, Page, PlainField, StateMark, TextField, Time,
+  ActionRow, AlertBar, Button, EmptyState, FilterChip, FootLine, LoadingState, Page, PlainField, StateMark, TextField, Time,
   asWritten, derived, fill, find, h, list, mount, openDialog, screens, sentence, state, toast,
   type Child, type From, type Line, type Tool, type Words,
 } from "../../ui/index.ts";
@@ -44,8 +44,22 @@ const extra = {
   tabs: ["视图", "Views"],
   health: ["仓库状态", "Repository health"],
   revealFolder: ["定位文件夹", "Reveal folder"],
-  folderPath: ["绑定文件夹：{folder}", "Bound folder: {folder}"],
 } as const satisfies Record<string, Words>;
+
+export function rowStatus(item: Item, team: boolean): Words {
+  const pull = item.facts?.pull, decision = pull?.decision, n = "#" + item.number;
+  const signal = item.kind === "issue" ? item.state !== "open" ? words[item.state] : item.labels[0] && asWritten(item.labels[0])
+    : pull?.merges === "conflicts" ? words.conflicts
+    : decision === "changes" ? words.changes
+    : item.checks === "failure" ? words.failure
+    : decision === "approved" ? words.approved
+    : item.checks === "pending" ? words.pending
+    : pull?.draft ? words.draft
+    : team && decision === "waiting" ? words.waiting
+    : item.checks === "success" ? words.success
+    : item.state !== "open" && words[item.state];
+  return signal ? [n + " · " + signal[0], n + " · " + signal[1]] : asWritten(n);
+}
 
 const repoCheckMark = {
   success: "done",
@@ -306,19 +320,14 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       onPress: () => { selected.value = row.key; repo.value = id; },
     })));
 
-    const reviewWord = (item: Item): Words | null => {
-      const decision = item.facts?.pull?.decision;
-      if (decision === "approved") return words.approved;
-      if (decision === "changes") return words.changes;
-      if (decision === "waiting") return words.waiting;
-      return null;
-    };
+    const team = ctx.workspace.kind === "team";
 
     return () => {
       const current = project.value, reading = read.value, name = repo.value, login = session.login;
       const activeTab = tab.value;
       const listed = !!reading && reading.source !== "none";
       const rows = activeTab === "published" ? [] : select(reading?.items ?? [], search.value, activeTab, scope.value, mine.value);
+      const own = (item: Item) => !team && item.author.toLowerCase() === login?.toLowerCase();
       const repoInfo = health.value;
       const folder = current ? Object.values(current.folders).find(f => f.trim().length > 0) : undefined;
       const branchName = repoInfo?.branch || null;
@@ -393,19 +402,16 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
         listed && list<Item>({
           label: words.github, place: "forge:list", rows, id: item => String(item.number), name: item => item.title,
           empty: reading.items.length ? words.noMatch : words.noItems,
-          sign: item => h(StateMark, {
-            state: item.facts?.pull?.merges === "conflicts" ? "failed" : item.facts?.pull?.draft ? "backlog" : mark[item.state],
-            label: item.facts?.pull?.draft ? words.draft : words[item.state],
-            words: "hidden",
-          }),
-          after: item => `#${item.number}`,
+          sign: item => {
+            const pull = item.facts?.pull;
+            const state = pull?.merges === "conflicts" || item.checks === "failure" || pull?.decision === "changes" ? "failed"
+              : pull?.draft ? "backlog" : item.checks === "pending" ? "running" : mark[item.state];
+            return h(StateMark, { state, label: rowStatus(item, team), words: "hidden" });
+          },
           facts: [
-            { id: "status", name: words.status, width: 92, draw: item => reviewWord(item) ?? (item.facts?.pull?.draft ? words.draft : words[item.state]) },
-            { id: "checks", name: words.checks, width: 112, draw: item => item.kind === "pull" ? h(StateMark, { state: repoCheckMark[item.checks], label: words[item.checks], words: "shown" }) : null },
-            { id: "size", name: words.size, width: 92, draw: item => item.facts?.pull ? h(Chip, { label: asWritten(`+${item.facts.pull.added} -${item.facts.pull.removed}`) }) : null },
-            { id: "labels", name: words.labels, width: 140, draw: item => item.labels.length ? h(Chip, { label: asWritten(item.labels.slice(0, 2).join(", ")) }) : null },
-            { id: "author", name: words.author, width: 120, draw: item => item.author ? "@" + item.author : words.unknown },
-            { id: "when", name: words.updates, width: 100, draw: item => h(Time, { at: item.updated }) },
+            ...(!team && rows.every(own) ? [] : [{ id: "author", name: words.author, width: 104, draw: (item: Item) => own(item) ? null : item.author ? "@" + item.author : words.unknown }]),
+            { id: "status", name: words.status, width: 152, draw: item => rowStatus(item, team) },
+            { id: "when", name: words.updates, width: 88, end: true, draw: item => h(Time, { at: item.updated }) },
           ],
           actions: item => actions(ctx, stay, name, item, session.host).map(({ id, icon, name: actionName, run }) => ({
             id, icon, label: [actionName.zh, actionName.en], onPress: ({ event }) => run(event),

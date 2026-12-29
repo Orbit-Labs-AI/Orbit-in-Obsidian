@@ -72,6 +72,7 @@
 | [和你的 Agent 互通消息](guide/messages.zh-CN.md) | 怎样给 Agent 留消息，在哪里看它们的报告？ |
 | [选择模型，控制费用](guide/models.zh-CN.md) | 用哪个模型，要花多少钱，会把什么发给它？ |
 | [决定 Agent 能做什么](guide/agents.zh-CN.md) | 这里有哪些 Agent，能用什么工具，哪些事不用问我就能做？ |
+| [查看 Agent 记住了什么](guide/memory.zh-CN.md) | 关于我和我的项目，Orbit 记住了什么，怎样更正？ |
 
 ### 查找和回顾
 
