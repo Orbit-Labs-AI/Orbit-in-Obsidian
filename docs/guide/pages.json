@@ -1243,7 +1243,10 @@
           "for": "everybody",
           "from": [],
           "owns": [
-            "export.word"
+            "export.word",
+            "export.markdown",
+            "export.markdown-copy",
+            "export.markdown-look"
           ],
           "says": "PDF to hand on, Word to go on writing. Once Markdown can be chosen it joins here, and the page is called Make a PDF, Word or Markdown file, 导出 PDF、Word 或 Markdown.",
           "platforms": "PDF needs a computer until content-40 is repaired; Word opens on tablet and phone too. Say what was tried."
