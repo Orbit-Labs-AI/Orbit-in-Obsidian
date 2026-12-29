@@ -29,6 +29,7 @@ test("team: agreed private folder and live guard, private questions and public r
   const get = (path: string) => call(me, ensureFile, { path }).then(out => out.file);
   await unconfirmedList(world, orbit);
   await assert.rejects(get(shared), { code: "private" });
+  orbit.setRole("maintainer");
   await call(me, updateSettings, { for: "team", set: { "guard.private-folder": "Diary" } });
   const file = await get(personal), team = await get(shared);
   const mine = (await call(me, createTask, { title: "Medical visit", files: [file], private: true })).tasks[0]!;

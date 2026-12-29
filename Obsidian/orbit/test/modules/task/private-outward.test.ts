@@ -61,6 +61,7 @@ test("outward-path privacy audit covers every read/reach way out of task, projec
       await world.finish(orbit.part(id).start());
     }
   }
+  alice.setRole("maintainer");
   await world.finish(alice.me.call(updateSettings, { for: "team", set: { "guard.private-folder": "Private" } }));
 
   const { out: { file: sharedFile } } = await world.finish(alice.me.call(ensureFile, { path: "Notes/Shared.md" }));
