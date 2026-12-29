@@ -59,6 +59,7 @@ export function loadRegisterSettings(ids?: readonly string[]): readonly Setting[
       type: type as any,
       normal: row.normal,
       for: row.for,
+      agent: row.agent,
       level: row.level,
       at: `${row.page}/${row.group}` as any,
       order: out.length * 10,

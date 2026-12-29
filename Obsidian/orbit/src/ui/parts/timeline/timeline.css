@@ -9,7 +9,8 @@
     .orbit-timeline-dot { outline: 1px solid var(--orbit-edge); outline-offset: -1px; }
   }
   @container (max-width: 519px) {
-    .orbit-timeline-header, .orbit-timeline-cell:not([data-here]) { display: none; }
+    .orbit-timeline .orbit-timeline-header, .orbit-timeline-cell:not([data-here]) { display: none; }
+    .orbit-timeline .orbit-timeline-lanes { display: flex; }
     .orbit-timeline[data-lanes] .orbit-timeline-step { grid-template-columns: 24px minmax(0, 1fr); }
   }
 }

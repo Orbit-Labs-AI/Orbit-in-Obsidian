@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
+import type { Way } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
 import {
   LEGACY_COMMAND_ENTRIES, LEGACY_COMMAND_MAP, translateExportedShortcuts, translateHotkeys,
 } from "../../../src/modules/transfer/commands.ts";
@@ -17,6 +19,7 @@ describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeov
     assert.equal(personalKeys.length, 48);
     assert.equal(allOldKeys.length, 113);
     assert.equal(LEGACY_COMMAND_ENTRIES.length, 91);
+    assert.equal(LEGACY_COMMAND_MAP.get("orbit-tweet-card:toggle-offline")?.newFullId, "orbit:card.set-online");
 
     for (const key of allOldKeys) {
       const [edition, plugin, _kind, cmd] = key.split("/");
@@ -39,6 +42,28 @@ describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeov
     assert.equal(personalHistory?.newFullId, "orbit:history.open");
     assert.equal(splitHistory?.newFullId, null);
     assert.equal(splitHistory?.fate, "place");
+  });
+
+  it("maps the retired Review and banner commands to the commands that replace them", () => {
+    for (const [oldId, target] of [
+      ["orbit-split-explorer:show-review", "orbit:review.open-list"],
+      ["orbit-notify:retry-banners", "orbit:notify.send-test"],
+      ["orbit-notify:send-test-banner", "orbit:notify.send-test"],
+      ["orbit-notify:request-permission", "orbit:notify.send-test"],
+    ] as const) {
+      const mapping = LEGACY_COMMAND_MAP.get(oldId);
+      assert.equal(mapping?.fate, "mapped", oldId);
+      assert.equal(mapping?.newFullId, target, oldId);
+    }
+    const res = translateHotkeys({
+      "orbit-split-explorer:show-review": [{ modifiers: ["Mod"], key: "r" }],
+      "orbit-notify:retry-banners": [{ modifiers: ["Mod"], key: "b" }],
+    });
+    assert.deepEqual(res.record, {
+      "orbit:review.open-list": [{ modifiers: ["Mod"], key: "r" }],
+      "orbit:notify.send-test": [{ modifiers: ["Mod"], key: "b" }],
+    });
+    assert.deepEqual(res.untranslatable, []);
   });
 
   it("translates hotkeys, preserves removed defaults, detects merge/target/cross-plugin conflicts, and reports untranslatable commands", () => {
@@ -110,4 +135,14 @@ describe("transfer command and hotkey mapping", { tags: ["transfer.plugin-takeov
     assert.ok(res.untranslatable.some(u => u.oldFullId === "orbit-sync:sync-now" && u.fate === "unavailable" && u.targetId === "orbit:sync.run"));
     assert.ok(res.untranslatable.some(u => u.oldFullId === "orbit-personal:show-history" && u.fate === "unavailable" && u.targetId === "orbit:history.open"));
   });
+});
+
+it("a shortcut of dev.23 leads to the command that takes its place", { tags: ["comment.side-view", "comment.write"] }, () => {
+  const given = modules.flatMap(({ of }) => (of.gives ?? []).flatMap(one => "kind" in one && one.kind === "command" ? [one] : []));
+  const led = given.filter(({ id }) => id.startsWith("comment.")).flatMap(({ id, data }) => ((data as Way).replaces ?? []).map(old => {
+    const [, plugin, , command] = old.split("/");
+    return [old, LEGACY_COMMAND_MAP.get(plugin + ":" + command)?.newFullId, "orbit:" + id] as const;
+  }));
+  assert.ok(led.length > 5);
+  assert.deepEqual(led.filter(([, now, wanted]) => now !== wanted), []);
 });

@@ -31,6 +31,8 @@ export type LayerOptions = {
   readonly partner?: Layer | undefined;
   /** The focus stays where it is, as in a field with suggestions below it. */
   readonly beside?: true;
+  /** It speaks of the place beside it. What opens elsewhere leaves it open, and Escape belongs to the place in which the focus is. */
+  readonly stays?: true;
 };
 
 const GAP_PX = 4, EDGE_PX = 8, LEAVE_MS = 250;
@@ -420,7 +422,12 @@ class Stack {
     for (const claim of [...this.claims].reverse()) if (claim(event)) return true;
     const top = this.#top("message");
     if (!top) return false;
-    if (event.key === "Escape") { top.close("escape"); return true; }
+    if (event.key === "Escape") {
+      const { activeElement: at, body } = this.win.document;
+      if (top.stays && at && at !== body && !top.element.contains(at)) return false;
+      top.close("escape");
+      return true;
+    }
     const dialog = this.#top("message", "hint");
     return event.key === "Tab" && dialog?.kind === "dialog" && this.#cycle(dialog, event.shiftKey);
   }
@@ -702,6 +709,7 @@ export class Layer implements Steps {
   }
 
   get open() { return this.#stack.layers.includes(this); }
+  get stays() { return this.#options.stays === true; }
 
   holds(target: Node): boolean {
     return this.element.contains(target) || Boolean(this.anchor?.contains(target));
@@ -771,7 +779,7 @@ export class Layer implements Steps {
   #replace(holders: readonly Layer[]) {
     if (this.kind === "message") return;
     for (const other of [...this.#stack.layers].reverse()) {
-      if (other === this || holders.includes(other) || other.kind === "dialog" || other.kind === "message") continue;
+      if (other === this || holders.includes(other) || other.kind === "dialog" || other.kind === "message" || other.stays && !this.stays) continue;
       if (this.kind !== "hint" || other.kind === "hint") other.close("replaced");
     }
   }

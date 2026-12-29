@@ -1,21 +1,9 @@
-import { ok } from "node:assert/strict";
-
-export function isSharedRunner() {
-  return process.env.GITHUB_ACTIONS === "true";
+/** A limit of real time is over. On a busy machine that alone proves nothing: the runner asks the file once more, alone, before it calls the case red. */
+export class TooLate extends Error {
+  readonly code = "ERR_TOO_LATE";
 }
 
-export function assertLocalBudget(
-  t: { diagnostic(message: string): void },
-  measuredMs: number,
-  budgetMs: number,
-  label: string,
-  options: { inclusive?: boolean } = {},
-) {
-  const operator = options.inclusive ? "<=" : "<";
-  if (isSharedRunner()) {
-    t.diagnostic(`shared runner: ${label} took ${measuredMs.toFixed(2)} ms (local budget ${operator} ${budgetMs} ms)`);
-    return;
-  }
-  const within = options.inclusive ? measuredMs <= budgetMs : measuredMs < budgetMs;
-  ok(within, `expected ${label} ${options.inclusive ? "at most" : "under"} ${budgetMs} ms, got ${measuredMs.toFixed(2)} ms`);
+/** Only for what is itself about real time, such as a server that answers beside a flood. What our own code costs is counted in steps. */
+export function inTime(ms: number, most: number, what: string) {
+  if (ms >= most) throw new TooLate(`${what} took ${Math.round(ms)} ms, at most ${most}`);
 }

@@ -43,6 +43,26 @@
   .orbit-diff-row[data-changed] .orbit-diff-no,
   .orbit-diff-mark { color: var(--orbit-diff-ink); font-weight: 600; }
   .orbit-diff-mark { background: var(--orbit-ground); text-decoration: underline; }
+  .orbit-diff[data-brief] {
+    display: grid;
+    gap: 8px;
+  }
+
+  .orbit-diff[data-brief] [data-side] {
+    grid-column: 1;
+  }
+
+  .orbit-diff[data-brief] .orbit-diff-line {
+    display: block;
+    padding: 0;
+  }
+
+  .orbit-diff[data-brief] .orbit-diff-version {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+    font-weight: inherit;
+  }
+
   .orbit-diff[data-alone] .orbit-diff-line {
     display: block;
     padding-block: 0;

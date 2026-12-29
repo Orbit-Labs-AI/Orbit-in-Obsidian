@@ -1,5 +1,20 @@
 import type { HostDevice } from "./platform.ts";
-import { service, signal, type Gesture, type Json, type Key, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
+import { list, moment, operation, service, shape, signal, text, type Gesture, type Json, type Key, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
+
+export const hostId = "host", pagesId = "pages";
+
+const passage = text(5_000_000);
+const version = shape({ id: text(100), path: text(1000), at: moment(), before: passage, yours: passage, other: passage });
+const showName = { en: "Show both versions of a passage", zh: "查看同一段落的两个版本" };
+export const bothVersions = operation({
+  id: "pages.both-versions", feature: "conflict.card", does: "read", agent: "may",
+  name: showName,
+  what: {
+    en: "Shows what you wrote and the other version, for each passage of a note that was changed here and elsewhere at the same time.",
+    zh: "对于在这里和别处同时改过的每个段落，显示你写的内容和另一个版本。",
+  },
+  input: shape({ path: text(1000) }), output: shape({ versions: list(version, 10_000) }),
+});
 
 export const deviceAccess = {
   auth: { net: "key" },
@@ -8,11 +23,41 @@ export const deviceAccess = {
   card: { web: "card.fetch-online" },
   cite: { net: "cite.ask-registers", web: "cite.ask-registers" },
   export: { net: "never" },
+  system: { net: "system.check-build" },
   agent: { processes: "agent.programs" },
 } as const;
 
+export interface LocalInventory {
+  readonly supported: boolean;
+  readonly storageBlocked?: boolean;
+  readonly free: number;
+  readonly bytes: number;
+  readonly sha: string;
+}
+
+export interface LocalOffer {
+  readonly bytes: number;
+  readonly reserve: number;
+  readonly free: number;
+  readonly ticket: string;
+}
+
+export interface LocalEmbeddings {
+  inspect(): Promise<LocalInventory>;
+  review(): Promise<LocalOffer>;
+  install(ticket: string, stop?: AbortSignal): AsyncGenerator<number, void>;
+  remove(sha: string): Promise<void>;
+  embed(sha: string, texts: readonly string[], asking: { readonly signal: AbortSignal; leaves(): boolean }): Promise<readonly (readonly number[])[]>;
+}
+
+export const localEmbeddings = service<LocalEmbeddings>("localEmbeddings", {
+  en: "Local search by meaning needs llama-embedding on a computer. Search by words still works.",
+  zh: "本地按意思查找需要电脑上的 llama-embedding。仍然可以按文字查找。",
+}, "named", ["install"]);
+
 export interface NetRequest {
   readonly url: string;
+  readonly redirect?: "manual";
   readonly method?: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: string | Uint8Array;
@@ -21,7 +66,7 @@ export interface NetRequest {
 }
 
 /** `body` may be a function: it is asked once a place is free, and nothing is awaited between its answer and the request. If it throws, nothing was sent. */
-export interface NetOpening extends Omit<NetRequest, "body"> {
+export interface NetOpening extends Omit<NetRequest, "body" | "redirect"> {
   readonly body?: string | Uint8Array | (() => string | undefined);
   readonly modelServer?: {
     readonly id: Key<"server">;
@@ -149,6 +194,7 @@ export const workers: Service<Workers> = service<Workers>("workers", {
 }, "named", ["start"]);
 
 export interface Surroundings extends HostDevice {
+  readonly app: string;
   readonly language: Language;
   readonly dark: boolean;
   readonly fontSize: number;
@@ -207,6 +253,12 @@ export interface Leaving {
   readonly until: Moment;
 }
 
+/** Which Orbit runs on this device. */
+export const release: Service<{ readonly version: string }> = service<{ readonly version: string }>("release", {
+  en: "The version of Orbit isn’t known here.",
+  zh: "这里无法得知 Orbit 的版本。",
+});
+
 export interface ClipboardData {
   readonly text: string;
   readonly html?: string;
@@ -260,27 +312,38 @@ export const saveAs: Service<SaveAs> = service<SaveAs>("saveAs", {
   zh: "这台设备不支持将文件另存到其他位置。",
 }, "named");
 
+export type NativePdfPageSize = "A3" | "A4" | "A5" | "Legal" | "Letter" | "Tabloid";
+export type NativePdfMargins = 0 | 1 | 2;
+
+export interface NativePdfRequest {
+  readonly title: string;
+  readonly pageSize: NativePdfPageSize;
+  readonly landscape: boolean;
+  readonly marginsType: NativePdfMargins;
+  readonly html: string;
+  readonly baseUrl: string;
+}
+
 export interface Printing {
   pdf(html: string, options: Json, signal: AbortSignal): Promise<Uint8Array>;
+  printToPdf?(request: NativePdfRequest, signal: AbortSignal): Promise<void>;
 }
 
 export const printing: Service<Printing> = service<Printing>("printing", {
-  en: "PDF printing is only available on desktop.",
-  zh: "仅桌面端支持 PDF 打印。",
+  en: "PDF printing requires desktop Obsidian or Obsidian 1.16 or newer on mobile.",
+  zh: "PDF 打印需要桌面端 Obsidian，或移动端 1.16 及以上版本的 Obsidian。",
 }, "named");
 
-/** Where the links of notes lead, by Obsidian's own rules. */
-export interface NoteLinks {
-  /** `link` as it stands in the note `from`, such as `Harbour#Tides`, `Harbour#^k3f9` or `assets/map.png`. Null: there is no such file. `found` is false if the file is there, and the heading or block isn't. */
-  follow(link: string, from: string): { readonly path: string; readonly found: boolean } | null;
-  /** How Obsidian would write a link to this file in the note `from`, by the person's own choice of short names or paths. */
-  write(path: string, from: string): string;
+/** The words a PDF holds, page by page. */
+export interface Pdf {
+  /** Gives one entry for every page in reading order. Refuses with the codes of `search.list-excerpts`: locked, damaged, too-large, stopped. */
+  read(bytes: Uint8Array, signal: AbortSignal): AsyncIterable<{ readonly page: number; readonly text: string }>;
 }
 
-export const noteLinks: Service<NoteLinks> = service<NoteLinks>("host.links", {
-  en: "Links between notes cannot be followed here.",
-  zh: "当前无法查找笔记之间的链接。",
-});
+export const pdf: Service<Pdf> = service<Pdf>("pdf", {
+  en: "PDF files can’t be read on this device.",
+  zh: "此设备无法读取 PDF 文件。",
+}, "named", ["read"]);
 
 export interface VaultCommit {
   readonly id: string;
@@ -303,6 +366,8 @@ export interface VaultCommit {
 export interface VaultHistory {
   /** The commit on which the vault stands; null in a repository that has none. */
   head(signal: AbortSignal): Promise<string | null>;
+  /** As whom Git writes commits on this computer; null if nobody has told it. In a team this tells the person's own commits from those of the others. */
+  self(signal: AbortSignal): Promise<VaultCommit["author"] | null>;
   /** Newest first, down to `after`, which isn't given again. Refused as "rewritten" if `after` no longer lies below `head`: then ask without it. */
   commits(head: string, after: string | null, signal: AbortSignal): AsyncIterable<VaultCommit>;
   /** Ask for many at once: they share one program. In the order asked, null for what isn't there. */

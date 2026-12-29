@@ -33,6 +33,23 @@ test("a due date tells its distance while it matters, and is overdue only from t
   assert.deepEqual(said("2026-12-27", true), ["12月27日", "27 Dec", "ink"]);
 });
 
+test("a due date rolls over at new year, a month end and a leap day in both languages", () => {
+  const local = (y: number, m: number, d: number, h: number, minute = 0) => new Date(y, m - 1, d, h, minute).getTime();
+  const said = (day: string, now: number) => { const { text, tone } = due(day, now, false); return [...text, tone]; };
+  assert.deepEqual(
+    [local(2026, 12, 31, 23, 59), local(2027, 1, 1, 0), local(2027, 1, 2, 0)].map(now => said("2027-01-01", now)),
+    [["明天 1月1日", "tomorrow 1 Jan", "near"], ["今天 1月1日", "today 1 Jan", "near"], ["1月1日，逾期 1 天", "1 Jan, 1 day overdue", "crit"]],
+  );
+  assert.deepEqual(
+    [local(2026, 1, 31, 23, 59), local(2026, 2, 1, 0), local(2026, 2, 2, 0)].map(now => said("2026-02-01", now)),
+    [["明天 2月1日", "tomorrow 1 Feb", "near"], ["今天 2月1日", "today 1 Feb", "near"], ["2月1日，逾期 1 天", "1 Feb, 1 day overdue", "crit"]],
+  );
+  assert.deepEqual(
+    [said("2024-02-29", local(2024, 2, 29, 0)), said("2024-02-29", local(2024, 3, 1, 0)), said("2024-03-01", local(2024, 2, 28, 23, 59))],
+    [["今天 2月29日", "today 29 Feb", "near"], ["2月29日，逾期 1 天", "29 Feb, 1 day overdue", "crit"], ["3月1日，还有 2 天", "1 Mar, in 2 days", "ink"]],
+  );
+});
+
 test("an impossible day stays as written instead of rolling into March or becoming overdue", () => {
   for (const at of ["2026-02-30", "2026-02-29T12:00:00+08:00"]) {
     const text = [at, at];

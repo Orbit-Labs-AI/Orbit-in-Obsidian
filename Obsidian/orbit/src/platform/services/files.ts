@@ -247,7 +247,28 @@ interface Writer {
   check(): void;
 }
 
+export class FileIndex<T extends { readonly folder: boolean }> extends Map<string, T> {
+  #notes = 0;
+  get notes() { return this.#notes; }
+
+  override set(path: string, entry: T): this {
+    if (/\.md$/i.test(path)) this.#notes += Number(!entry.folder) - Number(this.get(path)?.folder === false);
+    return super.set(path, entry);
+  }
+
+  override delete(path: string) {
+    if (/\.md$/i.test(path) && this.get(path)?.folder === false) this.#notes--;
+    return super.delete(path);
+  }
+
+  override clear() {
+    this.#notes = 0;
+    super.clear();
+  }
+}
+
 interface FileBackend extends Pick<Files, "all" | "get" | "read" | "bytes" | "trashDestination"> {
+  readonly notes: number;
   write(path: string, seen: string | null, text: string, writer: Writer): Promise<boolean>;
   move(from: string, to: string, writer: Writer, links?: "stay", evidence?: string): Promise<boolean>;
   trash(path: string, writer: Writer, review?: Parameters<Files["trash"]>[1]): Promise<void>;
@@ -281,6 +302,7 @@ export function fileAccess(
         return work();
       });
       return {
+        get notes() { return backend.notes; },
         all: () => visible(),
         get(path) {
           let clean: string;
@@ -368,7 +390,7 @@ export function createObsidianFiles(options: {
   readonly desktop?: boolean;
 }): ObsidianFilesController {
   const { app, clock, emit, signal } = options;
-  const index = new Map<string, FileInfo>();
+  const index = new FileIndex<FileInfo>();
   const origins = new OriginTracker(clock);
   const batcher = new FileEventBatcher({
     clock,
@@ -512,6 +534,7 @@ export function createObsidianFiles(options: {
     if (`${digest(value)}:${bytes.length}:${file.stat.mtime}` !== expected) throw changed();
   };
   const access = fileAccess({ ...options, configDir }, {
+    get notes() { return index.notes; },
     trashDestination,
     all: () => index.values(),
     get: path => index.get(normalizeVaultPath(path)),

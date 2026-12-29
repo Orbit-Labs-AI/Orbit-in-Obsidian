@@ -9,6 +9,7 @@ import { answers, route } from "../../../src/shared/usage.ts";
 import { bad, good } from "../../shared/usage/examples.ts";
 import { ask, full, raw, send, signIn, text, world } from "./http.ts";
 import { linesOf, newId } from "./kit.ts";
+import { inTime } from "../../kit/timing.ts";
 
 test("every example gets its answer over HTTP, readable for a phone, and only the good ones lie on the disk", { tags: ["telemetry.send"] }, async t => {
   const { port, place } = await world(t), sent = Object.values(good).map(one => JSON.stringify({ ...one, id: newId() }));
@@ -30,7 +31,7 @@ test("a body without a length is cut at the limit, and its sender still hears wh
     deepStrictEqual([status, body], [413, '{"why":"size","at":""}']);
   }
   const endless = await raw(port, "POST " + route + " HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\n", { ms: 2, text: "2000\r\n" + " ".repeat(8_192) + "\r\n" });
-  ok(endless.ms < 4_000, "It was read for " + Math.round(endless.ms) + " ms");
+  inTime(endless.ms, 4_000, "Reading a body without an end");
   strictEqual((await send(port, [text().slice(0, 50), " ".repeat(10)])).status, 400);
   deepStrictEqual(await readdir(place.folder + "/raw"), []);
 });
@@ -56,7 +57,8 @@ test("a request that never ends is cut after its seconds, also while bytes still
   ]);
   for (const { text, ms } of cut) {
     match(text, /^(HTTP\/1\.1 408 |$)/);
-    ok(ms > seconds * 900 && ms < seconds * 1000 + 4_000, String(ms));
+    ok(ms > seconds * 900, String(ms));
+    inTime(ms, seconds * 1000 + 4_000, "Cutting a request that trickles in");
   }
   strictEqual((await send(port, text())).status, 204);
 });

@@ -13,14 +13,13 @@ import { device as thisDeviceOf } from "../../../src/platform/host/device.ts";
 import { deviceServices } from "../../../src/platform/host/kernel.ts";
 import { DeviceAccess } from "../../../src/platform/services/access.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
-import { createProject } from "../../../src/contracts/project.ts";
 import { net, processes, secrets, type Processes, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit, Refusal, updateSettings } from "../../../src/kernel/index.ts";
 import { Disk, hash as diskHash, Time } from "../../kernel/store/disk.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
 import { FakeGitHub, repo, response } from "./fake-github.ts";
-import { forgeModules, start } from "./fixture.ts";
+import { forgeModules, seedProject, start } from "./fixture.ts";
 
 const tokenA = "synthetic-first-entry";
 const tokenB = "synthetic-second-entry";
@@ -49,7 +48,7 @@ async function packaged(t: TestContext, gitPassword = tokenA) {
   t.after(() => { access.dispose(); return device.close(); });
   access.attach(orbit);
   const me = orbit.me;
-  await world.finish(me.call(createProject, { name: "Tools", repositories: [repo] }));
+  await seedProject(device, "Tools");
   let load: (() => Promise<Entry>) | undefined;
   const stop = me.items(gitHubEntry, entries => { load = entries[0]?.load; });
   await world.run();
@@ -364,7 +363,7 @@ test("per-member isolation separates GitHub connection, keychain slot and cached
   };
   t.after(() => device.close());
   const aliceEntry = await openAs("alice");
-  await world.finish(device.orbit.me.call(createProject, { name: "Shared", repositories: [repo] }));
+  await seedProject(device, "Shared");
   await world.finish(aliceEntry.change(tokenA, device.orbit.me, device.orbit.press()));
   await world.finish(device.orbit.me.call(readGitHub, { repository: repo, mode: "refresh" }));
   const aliceScope = (await world.finish(device.orbit.me.call(memberScope, {}))).out;

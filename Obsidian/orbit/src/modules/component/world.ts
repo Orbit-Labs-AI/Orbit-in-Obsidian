@@ -10,7 +10,7 @@ import { find as findName } from "../../shared/block/words.ts";
 import { find as findPlace, placeFor, type Place } from "../../shared/markdown/place.ts";
 import { tableOf } from "../../shared/markdown/table.ts";
 import type { Block, MarkdownTree } from "../../shared/markdown/tree.ts";
-import { isOldDecisionFence, type BlockFence } from "./old.ts";
+import { isOldFence, type BlockFence } from "./old.ts";
 
 export { placeFor };
 
@@ -25,7 +25,7 @@ export function blockFenceOf(block: Block): BlockFence | null {
   if (block.kind !== "code" || block.fence === null) return null;
   const info = block.info.trim().split(/\s+/)[0]!.toLowerCase();
   if (info === "orbit") return "orbit";
-  return isOldDecisionFence(info) ? info : null;
+  return isOldFence(info) ? info : null;
 }
 
 export function isOrbitCode(block: Block): block is CodeBlock {

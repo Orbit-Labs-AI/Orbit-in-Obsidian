@@ -1,8 +1,28 @@
+import { isUtf8 } from "node:buffer";
 import type { Guard } from "../../../contracts/guard.ts";
 import type { HeldWhy } from "../../../contracts/sync.ts";
 import { GitError, type GitRepository, type Page } from "../git/index.ts";
 import { fileIssue, type Folder } from "./folder.ts";
 import { isPrivate, most, neverMoves } from "./left-out.ts";
+
+export function revisions(repo: SourceFiles["repo"], signal: AbortSignal, path: string, before: string | null | undefined, after: string | null | undefined, folder?: Folder) {
+  const read = async (oid: string) => {
+    for await (const blob of repo.objects([{ oid }], { signal, maxBytes: 2_000_000 }))
+      return blob && isUtf8(blob.bytes) ? blob.bytes.toString() : null;
+    return null;
+  };
+  return {
+    ...(before && { previous: before }),
+    ...(/\.md$/i.test(path) && before && {
+      before: () => read(before),
+      ...(after && { after: async () => {
+        if (!folder) return read(after);
+        const bytes = await folder.frozen(path);
+        return bytes && bytes.length <= 2_000_000 && isUtf8(bytes) ? bytes.toString() : null;
+      } }),
+    }),
+  };
+}
 
 export interface SourceFiles {
   readonly repo: GitRepository;

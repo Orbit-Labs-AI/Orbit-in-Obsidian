@@ -1,8 +1,29 @@
-import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
-import { PrintDocument, type PdfEngineHost } from "./engine.ts";
+import type { NativePdfRequest } from "../../../contracts/services.ts";
+import type { ExportChoices, ExportDialogMemory, ExportHostAdapter, ExportNoteRef, MarkdownMemory, PdfPrintOptions, PdfSettings } from "../../../platform/export-adapter.ts";
+import { priorChoices } from "../choices.ts";
+import { MOBILE_PAPER_CHOICES } from "../options.ts";
+import { PrintDocument, type PdfEngineHost, type RenderedPageInput } from "./engine.ts";
 import { createTranslator } from "./i18n.ts";
 import { defaultPaperForLanguage } from "../../../shared/word-themes.ts";
 import { DEFAULT_SETTINGS, applyObsidianPdfExportConfig, settingsFrom } from "./settings.ts";
+
+export async function printRenderedPageToBytes(
+  pages: RenderedPageInput | readonly RenderedPageInput[],
+  options: PdfPrintOptions,
+  host: PdfEngineHost,
+): Promise<Uint8Array> {
+  const list = Array.isArray(pages) ? (pages as readonly RenderedPageInput[]) : [pages as RenderedPageInput];
+  if (!list.length) throw new Error("There are no notes to export.");
+  const title = list.length === 1 ? list[0]!.title : host.t("{n} notes", { n: list.length });
+  const job = new PrintDocument(host, list, title);
+  try {
+    await job.build(options);
+    await job.apply(options);
+    return await job.printToBytes(options);
+  } finally {
+    job.destroy();
+  }
+}
 
 export interface ExportFileResult {
   readonly path: string;
@@ -25,11 +46,13 @@ export class ExportPdfModule {
   readonly activeJobs = new Set<PrintDocument>();
   readonly engineHost: PdfEngineHost;
   settings: PdfSettings = { ...DEFAULT_SETTINGS };
+  markdown: MarkdownMemory = { reader: "github", as: "folder" };
   cssVersion = 0;
   unloaded = false;
   readonly #memory: ExportMemory;
   readonly #language: () => "zh" | "en";
-  #choices: ExportChoices = { replaceBuiltin: DEFAULT_SETTINGS.replaceBuiltin, customCss: DEFAULT_SETTINGS.customCss };
+  #prior: ExportChoices = priorChoices({});
+  #choices: Partial<ExportChoices> = {};
   #documentFactory: ((files: readonly ExportNoteRef[], title: string) => PrintDocument) | null = null;
 
   constructor(adapter: ExportHostAdapter, memory: ExportMemory, language: () => "zh" | "en") {
@@ -92,6 +115,33 @@ export class ExportPdfModule {
     }
   }
 
+  async exportNative(input: ExportNoteInput, overrides?: Partial<PdfPrintOptions>, title?: string, signal?: AbortSignal): Promise<NativePdfRequest> {
+    this.#check();
+    const file = this.adapter.getNoteByPath(typeof input === "string" ? input : input.path);
+    if (!file) throw new Error("There are no notes to export.");
+    const mobile = await this.adapter.mobilePdf?.();
+    if (!mobile) throw new Error(CLOSED);
+    const raw: PdfPrintOptions = { ...this.settings, ...overrides };
+    const options: PdfPrintOptions = {
+      ...raw,
+      pageSize: Object.hasOwn(MOBILE_PAPER_CHOICES, raw.pageSize) ? raw.pageSize : defaultPaperForLanguage(this.adapter.paperLocale()),
+    };
+    const job = this.createDocument([file], title || file.basename);
+    this.activeJobs.add(job);
+    try {
+      await job.build(options);
+      this.#check(job);
+      await job.apply(options);
+      this.#check(job);
+      const req = await job.printToNative(options, signal);
+      this.#check(job);
+      return req;
+    } finally {
+      this.activeJobs.delete(job);
+      job.destroy();
+    }
+  }
+
   async exportFile(input: ExportNoteInput | readonly ExportNoteInput[], target: string, overrides?: Partial<PdfPrintOptions>, title?: string): Promise<ExportFileResult> {
     this.#check();
     const desktop = await this.adapter.desktop();
@@ -130,20 +180,27 @@ export class ExportPdfModule {
   }
 
   async load(): Promise<void> {
-    const own = this.#memory.read() ?? await this.adapter.readOldChoices(), found = settingsFrom(own, defaultPaperForLanguage(this.adapter.paperLocale()));
-    this.settings = { ...Object.keys(own).length ? found : applyObsidianPdfExportConfig(found, this.adapter.getVaultConfig("pdfExportSettings")), ...this.#choices };
+    const old = await this.adapter.readOldChoices(), own = this.#memory.read() ?? old;
+    const found = settingsFrom(own, defaultPaperForLanguage(this.adapter.paperLocale()));
+    this.#prior = priorChoices(old);
+    this.settings = { ...Object.keys(own).length ? found : applyObsidianPdfExportConfig(found, this.adapter.getVaultConfig("pdfExportSettings")), ...this.#prior, ...this.#choices };
+    this.markdown = {
+      reader: own.markdownReader === "plain" ? "plain" : "github",
+      as: own.markdownAs === "archive" ? "archive" : "folder",
+    };
   }
 
-  async rememberSettings(next: PdfSettings | null, dir?: string): Promise<void> {
+  async rememberSettings(next: PdfSettings | null, dir?: string, markdown?: Partial<MarkdownMemory>): Promise<void> {
     if (this.unloaded) return;
-    this.settings = { ...this.settings, ...next, ...this.#choices, lastDir: dir || this.settings.lastDir };
+    this.settings = { ...this.settings, ...next, ...this.#prior, ...this.#choices, lastDir: dir || this.settings.lastDir };
+    if (markdown) this.markdown = { ...this.markdown, ...markdown };
     const { replaceBuiltin: _replaceBuiltin, customCss: _customCss, ...memory } = this.settings;
-    await this.#memory.write(memory);
+    await this.#memory.write({ ...memory, markdownReader: this.markdown.reader, markdownAs: this.markdown.as });
   }
 
-  choose(next: ExportChoices): void {
+  choose(next: Partial<ExportChoices>): void {
     this.#choices = next;
-    this.settings = { ...this.settings, ...next };
+    this.settings = { ...this.settings, ...this.#prior, ...next };
   }
 
   stop(): void {

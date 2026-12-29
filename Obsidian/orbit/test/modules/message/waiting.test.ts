@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { detailModule, openItem } from "../../../src/contracts/detail.ts";
 import { documentModule } from "../../../src/contracts/document.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
@@ -16,6 +17,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { VaultFiles } from "../document/harness.ts";
 
 const allModules: readonly Module[] = [
+  { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") },
   { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
   { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },

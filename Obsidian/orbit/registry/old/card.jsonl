@@ -1,0 +1,27 @@
+{"old":"content/card.agent","to":"card.agent","why":"Unifies Team's card argument and Personal's mode argument into one link-card operation."}
+{"old":"content/card.cache","to":"card.cache"}
+{"old":"content/card.diagnostics","to":"card.diagnostics","why":"Duplicate of kernel/system.card-errors (CRD-021), already owned by system.card-diagnostics in features.ts; kept here so coverage stays clean until system absorbs this key."}
+{"old":"content/card.github","to":"card.github"}
+{"old":"content/card.github-private","to":"card.github-private"}
+{"old":"content/card.language","to":"card.language","why":"Cards follow Orbit's single language setting immediately; legacy per-plugin language keys are ignored without harm."}
+{"old":"content/card.link-rule","to":"card.link-rule"}
+{"old":"content/card.load-policy","to":"card.load-policy"}
+{"old":"content/card.look","to":"card.look","why":"Brings the full Link Cards settings page to solo workspaces too, groups the eight X-only toggles under Advanced and drops the duplicate plugin language setting."}
+{"old":"content/card.menu","to":"card.menu","why":"Unifies Team's toggle-line-card and Personal's switch-card-link into one command while keeping Personal's toggle-offline command and editor menu."}
+{"old":"content/card.offline","to":"card.offline"}
+{"old":"content/card.paste","to":"card.paste"}
+{"old":"content/card.refresh","to":"card.refresh"}
+{"old":"content/card.refused-reason","to":"card.refused-reason"}
+{"old":"content/card.respect-rules","to":"card.respect-rules"}
+{"old":"content/card.safe-fetch","to":"card.safe-fetch","why":"Duplicate of kernel/host.card-fetch-policy (CRD-022/P-CRD-005), already owned by host.safe-fetch in features.ts; kept here until host absorbs this key."}
+{"old":"content/card.show","to":"card.show","why":"Unifies the separate Team and Personal link-card renderers into one implementation."}
+{"old":"content/card.skip-archive","to":"card.skip-archive"}
+{"old":"content/card.team-settings","to":"card.team-settings","why":"Covered by config.team-policy in features.ts; kept here until config absorbs this key."}
+{"old":"content/card.web","to":"card.web"}
+{"old":"content/card.width","to":"card.width"}
+{"old":"content/card.x-article","to":"card.x-article"}
+{"old":"content/card.x-fetch","to":"card.x-fetch"}
+{"old":"content/card.x-post","to":"card.x-post"}
+{"old":"kernel/card.bridge-control","to":"card.agent","why":"Unifies Team's card argument and Personal's mode argument into one link-card operation."}
+{"old":"settings/card.commands-and-menus","to":"card.menu","why":"Unifies Team's toggle-line-card and Personal's switch-card-link into one command while keeping Personal's toggle-offline command and editor menu."}
+{"old":"settings/config.cards-settings","to":"card.look","why":"Brings the full Link Cards settings page to solo workspaces too, groups the eight X-only toggles under Advanced and drops the duplicate plugin language setting."}

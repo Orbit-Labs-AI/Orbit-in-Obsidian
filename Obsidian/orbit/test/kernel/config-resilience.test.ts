@@ -9,6 +9,7 @@ const words = (en: string) => ({ en, zh: en });
 
 const anyLock = setting({
   id: "usage.style",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Style"),
   what: words("Style"),
@@ -20,6 +21,7 @@ const anyLock = setting({
 
 const teamRule = setting({
   id: "usage.team-rule",
+  agent: "may",
   feature: "config.team-policy",
   name: words("Team rule"),
   what: words("Team rule"),
@@ -31,6 +33,7 @@ const teamRule = setting({
 
 const deviceWidth = setting({
   id: "usage.width",
+  agent: "may",
   feature: "config.corrupt-guard",
   name: words("Width"),
   what: words("Width"),

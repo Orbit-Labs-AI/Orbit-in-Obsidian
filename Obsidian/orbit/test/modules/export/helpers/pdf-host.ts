@@ -7,6 +7,7 @@ import type {
   ExportHostAdapter,
   ExportNoteRef,
   ExportRenderLifetime,
+  MobilePdfBackend,
   PdfDesktopBackend,
   PdfJsLib,
   PdfPrintOptions,
@@ -62,6 +63,7 @@ export interface MockPdfHostOptions {
   readonly language?: string;
   readonly isMacOS?: boolean;
   readonly available?: ExportAvailability;
+  readonly mobilePdf?: MobilePdfBackend | null;
   readonly renderMarkdown?: (markdown: string, container: HTMLElement, sourcePath: string) => Promise<void>;
   readonly pagesFor?: (payload: Record<string, unknown>) => number;
   readonly saveDialog?: () => Promise<string | null>;
@@ -313,11 +315,14 @@ export async function createMockPdfWorld(opts: MockPdfHostOptions = {}): Promise
     isMacOS: opts.isMacOS ?? true,
     availability: () => opts.available ?? { available: true },
     async desktop() {
-      if (!(opts.available ?? { available: true }).available) return null;
+      const can = opts.available ?? { available: true };
+      if (!can.available || can.mode === "mobile") return null;
       resources.desktopLoads++;
       return desktopBackend;
     },
-
+    async mobilePdf() {
+      return opts.mobilePdf ?? null;
+    },
     getVaultName: () => "TestVault",
     getVaultConfig: key => opts.vaultConfig?.[key],
     readOldChoices: async () => ({ ...legacyData, ...storedOwnData }),

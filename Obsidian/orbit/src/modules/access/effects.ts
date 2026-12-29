@@ -42,29 +42,30 @@ function values(of: AnyCollection, set: Values, before?: Values): Values {
   return result;
 }
 
-export function effects(look: Look, changes: readonly Change[], actor: Actor) {
+export function known(look: Look, of: AnyCollection, key: string, deleted = false): Known<AnyCollection> | null {
+  const before = look.get(of, key) ?? (deleted ? look.deleted(of, key) : undefined);
+  return before ? { before, wrote: (field, member) => look.wrote(of, key, field, member) } : null;
+}
+
+export function effects(look: Look, changes: readonly Change[], actor: Actor, visible?: Look) {
   const entering = new Map<string, Map<string, "new" | "restoring">>();
   for (const change of changes) if (change.made || change.set.$gone === null) {
     let keys = entering.get(change.in);
     if (!keys) entering.set(change.in, keys = new Map());
     keys.set(change.id, change.made ? "new" : "restoring");
   }
-  const known = (of: AnyCollection, key: string, deleted = false): Known<AnyCollection> | null => {
-    const before = look.get(of, key) ?? (deleted ? look.deleted(of, key) : undefined);
-    return before ? { before, wrote: (field, member) => look.wrote(of, key, field, member) } : null;
-  };
   return ({ of, reads, may }: RecordRule, { id: key, made, set }: Change): May => {
     const other = (collection: AnyCollection, id: string, include?: "restoring") => {
       if (of !== collection && !reads.includes(collection)) throw new Error("Undeclared collection");
       const state = entering.get(collection.id)?.get(id);
-      return state === "new" ? state : known(collection, id, include === "restoring" && state === include);
+      return state === "new" ? state : known(look, collection, id, include === "restoring" && state === include);
     };
-    const base = { key, other };
+    const base = { key, other, ...visible && { visible } };
     if (Object.hasOwn(set, "$gone") && Object.keys(set).length !== 1) {
       return { yes: false, code: "invalid", says: { en: "Restore or delete separately from an edit.", zh: "请将恢复或删除与编辑分开操作。" } };
     }
     if (made) return may({ ...base, is: "create", set: values(of, set) }, actor);
-    const current = known(of, key, true);
+    const current = known(look, of, key, true);
     if (!current) throw new Error("Record unavailable");
     if (Object.hasOwn(set, "$gone")) return may({ ...base, ...current, is: set.$gone ? "delete" : "restore" }, actor);
     for (const [field, next] of Object.entries(values(of, set, current.before))) {

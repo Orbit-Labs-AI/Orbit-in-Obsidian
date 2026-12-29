@@ -21,7 +21,7 @@ export function desktopExportFiles(loadElectron: () => Promise<Electron>): Deskt
       const name = exportName(title, format);
       const result = await picker.showSaveDialog(owner, {
         defaultPath: dir ? path.join(dir, name) : name,
-        filters: [{ name: format === "pdf" ? "PDF" : "Word", extensions: [format] }],
+        filters: [{ name: format === "pdf" ? "PDF" : format === "zip" ? "ZIP" : "Word", extensions: [format] }],
         properties: ["showOverwriteConfirmation", "createDirectory"],
         ...(reason && { title: reason, message: reason }),
       });

@@ -100,3 +100,26 @@ test("watchInput tracks the last input modality without timing out and ends its 
   assert.equal(data.byKey, true, "closed window entry stops reacting after pagehide");
   life.end();
 });
+
+test("life.seen passes rootMargin when given a margin", () => {
+  const seenOptions: unknown[] = [];
+  const reports: boolean[] = [];
+  let disconnected = false;
+  class FakeIO {
+    readonly #cb: (entries: { isIntersecting: boolean }[]) => void;
+    constructor(cb: (entries: { isIntersecting: boolean }[]) => void, opts?: unknown) {
+      this.#cb = cb;
+      seenOptions.push(opts);
+    }
+    observe() { this.#cb([{ isIntersecting: true }]); }
+    disconnect() { disconnected = true; }
+  }
+  const clock = fakeClock();
+  const life = new Life({ win: signal({ IntersectionObserver: FakeIO } as unknown as Win), clock, report: err => { throw err; } });
+  const stop = life.seen({} as Element, v => reports.push(v), 600);
+  assert.deepEqual(seenOptions, [{ rootMargin: "600px" }]);
+  assert.deepEqual(reports, [true]);
+  stop();
+  assert.equal(disconnected, true);
+  life.end();
+});
