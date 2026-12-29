@@ -1,0 +1,156 @@
+@layer orbit.parts {
+  .orbit-editable-word[data-state="changing"],
+  .orbit-segmented[data-along="well"] > .orbit-segmented-option:not([data-blocked]):hover {
+    background-color: var(--orbit-near);
+  }
+
+  .orbit-metric-open:hover,
+  .orbit-window-sketch-part:not([data-place="middle"]),
+  .orbit-dependency-graph-item:hover > .orbit-dependency-graph-cell {
+    background: var(--orbit-near);
+  }
+
+  .orbit-filter-chip:hover,
+  .orbit-plain-field-step:hover:not(:disabled),
+  .orbit-picker-add:hover:not([aria-disabled="true"]) {
+    background: var(--orbit-touched);
+  }
+
+  button:hover > .orbit-answers-sign,
+  .orbit-dependency-graph-item[data-now]:not([data-near], [data-off]) > .orbit-dependency-graph-cell {
+    box-shadow: inset 0 0 0 1.5px var(--orbit-ink);
+  }
+
+  .orbit-person-mark[data-kind="agent"],
+  .orbit-filter-chip[data-tone="ai"] {
+    color: var(--orbit-ai);
+  }
+
+  .orbit-unfolding-action[data-tone="danger"]:is([data-words="shown"], :hover, :focus-visible),
+  .orbit-filter-chip[data-tone="crit"] {
+    color: var(--orbit-crit);
+  }
+
+  .orbit-window-sketch-panel[data-is="new"] .orbit-window-sketch-mark,
+  .orbit-date-field-slip-day[data-holiday] > .orbit-date-field-slip-day-mark {
+    color: var(--orbit-good);
+  }
+
+  .orbit-editable-word[data-missing],
+  .orbit-state-mark:is([data-state="backlog"], [data-state="done"], [data-state="canceled"], [data-state="locked"], [data-state="synced"]),
+  .orbit-date-field-slip-day[data-outside] {
+    color: var(--orbit-soft);
+  }
+
+  .orbit-path,
+  .orbit-metric-change,
+  .orbit-window-sketch-mark,
+  .orbit-window-sketch-note,
+  .orbit-date-field-slip-extra-label,
+  .orbit-diff-chosen {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-filter-chip[data-tone="warn"],
+  .orbit-toast-card[data-tone="warn"] > .orbit-icon,
+  .orbit-alert-bar[data-tone="warn"] > .orbit-icon {
+    color: var(--orbit-warn);
+  }
+
+  .orbit-picker-single-row,
+  .orbit-date-field-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-block-size: var(--orbit-target);
+  }
+
+  .orbit-trend-chart-head,
+  .orbit-heatmap-head,
+  .orbit-diagram-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 4px 8px;
+    margin-block-end: 6px;
+  }
+
+  .orbit-date-field-slip-quick,
+  .orbit-chart-grid-tile-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .orbit-stems-menu,
+  .orbit-diagram-cue {
+    display: none;
+  }
+
+  .orbit-picker-val,
+  .orbit-date-field-val {
+    flex: 1 1 0;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-trend-chart-titles,
+  .orbit-bar-chart-titles,
+  .orbit-heatmap-titles {
+    flex: 1 1 200px;
+  }
+
+  .orbit-trend-chart-tools,
+  .orbit-bar-chart-tools {
+    flex: none;
+  }
+
+  .orbit-plain-field-lead,
+  .orbit-picker-caret,
+  .orbit-date-field-lead,
+  .orbit-date-field-rep-icon {
+    flex: none;
+    display: inline-flex;
+    color: var(--orbit-soft);
+  }
+
+  .orbit-field-frame-note,
+  .orbit-field-frame-locked,
+  .orbit-field-frame-problem,
+  .orbit-field-frame-changed-said,
+  .orbit-checkbox-note,
+  .orbit-checkbox-blocked,
+  .orbit-checkbox-problem {
+    font-size: var(--orbit-side);
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-action-row > .orbit-button[data-tone="quiet"]:first-child,
+  .orbit-action-row-end > .orbit-button[data-tone="quiet"]:first-child,
+  .orbit-dialog-head .orbit-dialog-controls > .orbit-unfolding-action:first-child,
+  .orbit-suggest-button + .orbit-suggest-button {
+    margin-inline-start: 0;
+  }
+
+  .orbit-field-frame-problem,
+  .orbit-text-field-problem,
+  .orbit-checkbox-problem {
+    min-block-size: 1.5em;
+    color: var(--orbit-crit);
+  }
+
+  .orbit-plain-field,
+  .orbit-picker,
+  .orbit-date-field {
+    min-inline-size: 0;
+  }
+
+  .orbit-list-guard,
+  .orbit-table-guard {
+    position: absolute;
+    outline: none;
+  }
+}
