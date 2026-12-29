@@ -18,7 +18,7 @@ export const datedDecisions = (context: Context): DatedSource => ({
       if (!day || row.archived || replaced.has(row.key) || (day < from || day > to) && !(late && day < today)) continue;
       found.push({
         item: row.key, sort: isDecided ? "again" : "closes", day, time: isDecided ? null : hourOf(row.closes!, day), title: row.question, under: null, project: null,
-        mark: null, over: false, mine: solo || samePerson(row.$.made, context.me), revision: row.$.revision,
+        mark: null, over: false, private: row.$.private, mine: solo || samePerson(row.$.made, context.me), revision: row.$.revision,
       });
     }
     return found;

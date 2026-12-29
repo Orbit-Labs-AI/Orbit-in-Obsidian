@@ -23,6 +23,7 @@ const has = {
   title: text(limits.title), under: orNull(text(limits.title, { zh: "所在的项目或父任务", en: "The project or the parent task that it is in" })),
   project: orNull(key("project")), mark: orNull(text<Mark>(20, { zh: "状态", en: "Its state" })),
   over: flag({ zh: "已经结束", en: "It is over" }), mine: flag({ zh: "由使用者处理", en: "It is up to the person" }),
+  private: maybe(flag({ zh: "仅自己可见，不发送通知", en: "Private; never included in a notification" })),
   revision: orNull(text<Revision>(1_600)),
 };
 const datedEntry = shape(has);
@@ -116,6 +117,17 @@ export const tells = {
 export interface Reminded { readonly day: Day; readonly counts: Counts; readonly only?: Key }
 export const reminded = signal<Reminded>({ id: "calendar.reminded", feature: "calendar.reminders", name: { zh: "今天的提醒", en: "The reminders of the day" }, replaces: ["team/orbit-identity/event/orbit-reminders:changed"] });
 
+export const announced = collection({
+  id: "calendar.announced", feature: "calendar.reminders", name: { zh: "本机已通知的日期", en: "Day announced on this device" }, place: "device",
+  key: { speaker: key("speaker") }, fields: { day: day() },
+});
+export const announce = operation({
+  id: "calendar.announce", feature: "calendar.reminders", does: "write", agent: "may", silent: true,
+  name: { zh: "记录今天已通知", en: "Remember today's notification" },
+  what: { zh: "避免在同一台设备上重复发送当天的通知。", en: "Prevents a second notification on this device today." },
+  input: shape({}), output: shape({ first: flag() }), writes: [writes(announced, { create: true, fields: ["day"] })],
+});
+
 export const remind = setting({
   id: "calendar.reminders", feature: "calendar.reminders", type: flag(), normal: true, for: "person", level: "main", at: "notify/kinds", order: 10,
   name: { zh: "任务到期", en: "A task is due" }, what: { zh: "从截止前三天起每天提醒一次，直到处理完。", en: "Reminds once a day from three days before, until it is dealt with." },
@@ -165,7 +177,6 @@ export const holidays = setting({
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into calendarModule; the last one removes this.
 
 export const toBuild = {
-  reminders: { alarms: true, collections: [readReminders], operations: { listReminders, markRead }, signals: [reminded], settings: [remind] },
   dialog: {
     operations: { openReminders }, settings: [remindersIn],
     gives: [
@@ -181,7 +192,8 @@ export const toBuild = {
 
 export const calendarModule = contract({
   id: "calendar", name: { zh: "日历与提醒", en: "Calendar and reminders" }, what: { zh: "把有日期的任务和决策放到各自的日子上，到时提醒你。", en: "Puts what has a date on its day, and reminds you in time." },
-  operations: { listDated, listReminders, markRead }, collections: [readReminders], points: [dated],
+  operations: { listDated, listReminders, markRead, announce }, collections: [readReminders, announced], points: [dated],
+  alarms: true, signals: [reminded], settings: [remind],
   skill: {
     zh: "使用者问某天、某周有什么安排时用 calendar.list；只问“我有什么要处理”时用 inbox.list。改日期用条目自己的操作，例如 task.update。",
     en: "Use calendar.list when the person asks what a day or a week holds, and inbox.list when he only asks what there is to do. Change a date with the operation of the item, such as task.update.",

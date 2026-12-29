@@ -1,7 +1,8 @@
-import { readReminders, sorts, type ReaderKey, type Reminding } from "../../contracts/calendar.ts";
-import { digest, Refusal, type Day, type Eye, type Tx } from "../../kernel/index.ts";
+import { announced, readReminders, sorts, tells, type ReaderKey, type Reminding } from "../../contracts/calendar.ts";
+import { digest, Refusal, type Day, type Eye, type Key, type Tx } from "../../kernel/index.ts";
 import { addDays } from "../../shared/day.ts";
 import { SOON, stageOf } from "../../shared/due.ts";
+import { fill, type Words } from "../../ui/index.ts";
 import type { Dates } from "./dates.ts";
 
 const reader = (person: string): ReaderKey => `reader:${digest(person)}`;
@@ -13,13 +14,37 @@ export function totals(rows: readonly Reminding[]) {
   return counts;
 }
 
+export function message(rows: readonly Reminding[]): Words {
+  const first = rows[0]!;
+  if (rows.length === 1) {
+    const { zh, en } = tells.one[kind(first)];
+    return fill([zh, en], { title: first.title, day: first.day! });
+  }
+  const counts = totals(rows);
+  const parts = (Object.keys(counts) as (keyof typeof counts)[]).filter(key => counts[key]).map(key => {
+    const { zh, en } = tells.many[key];
+    return fill([zh, en], { n: counts[key] });
+  });
+  return [parts.map(part => part[0]).join(" · "), parts.map(part => part[1]).join(" · ")];
+}
+
+export const speaker = (person: string): Key<"speaker"> => `speaker:${digest(person)}`;
+
+export function announceOnce(tx: Tx, day: Day) {
+  const key = speaker(tx.by.person), last = tx.get(announced, key);
+  if (last?.day === day) return { first: false };
+  if (last) tx.change(announced, key, { day });
+  else tx.create(announced, { day }, { key });
+  return { first: true };
+}
+
 export async function reminders(dates: Dates, look: Eye, day = dates.today) {
   const seen = look.get(readReminders, reader(look.by.person))?.read;
   const { entries, missing } = await dates.read(look, { from: day, to: addDays(day, SOON) as Day, mine: true }, day);
   const reminders: Reminding[] = [];
   let unread = 0;
   for (const one of entries) {
-    if (!one.day || !sorts[one.sort].reminds) continue;
+    if (one.over || !one.day || !sorts[one.sort].reminds) continue;
     const stage = stageOf(one.day, day);
     if (!stage) continue;
     const reminder = digest(JSON.stringify([day, one.item, one.sort, one.day, stage]));

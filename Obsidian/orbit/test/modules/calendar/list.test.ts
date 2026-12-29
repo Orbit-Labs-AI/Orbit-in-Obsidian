@@ -1,17 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dated, listDated, listReminders, markRead, type Listed } from "../../../src/contracts/calendar.ts";
+import { dated, listDated, listReminders, markRead, readReminders, remind, reminded, type Reminded, type Listed } from "../../../src/contracts/calendar.ts";
 import { conclude, createDecision, decisionModule, decisions, getDecision } from "../../../src/contracts/decision.ts";
 import type { Act } from "../../../src/contracts/detail.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { archiveTask, cancelTask, createTask, tasks, updateTask, type NewTask } from "../../../src/contracts/task.ts";
-import { contract, give, implement, type Day, type Of, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { contract, give, implement, updateSettings, type Day, type Key, type Of, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { calendarModule } from "../../../src/contracts/calendar.ts";
 import { datedTasks } from "../../../src/modules/task/dated.ts";
 import { Work } from "../../../src/modules/task/work.ts";
 import { addDays, localDay } from "../../../src/shared/day.ts";
-import { Device, World } from "../../kit/world/world.ts";
+import { beginningOf } from "../../../src/shared/due.ts";
+import { Hub } from "../../kit/world/carriers.ts";
+import { Device, World as Clock } from "../../kit/world/world.ts";
 import { Device as Member, taskModules, only } from "../task/fixture.ts";
+
+class World extends Clock {
+  override run(until = this.now + 1_000) { return super.run(until); }
+}
 
 const calendar = { of: calendarModule, load: () => import("../../../src/modules/calendar/index.ts") };
 const decision = { of: decisionModule, load: () => import("../../../src/modules/decision/index.ts") };
@@ -98,6 +104,7 @@ test("in a team a task is up to whoever has it, and to who accepts it as long as
 
 test("my reminder list starts three days before the due date, keeps overdue dates first, and skips starts and other people's tasks", { tags: ["calendar.due"] }, async () => {
   const { call, task, on } = await desk(new Member(new World(13), [...taskModules, calendar], "gh-alice"));
+  await task("Finished", { status: "done", due: on(0) });
   await task("Later", { start: on(0), due: on(4) });
   await task("Soon", { due: on(3) });
   await task("Today", { due: on(0) });
@@ -123,4 +130,66 @@ test("reading survives a restart but does not hide a changed date today or an ov
   const moved = (await again.call(listReminders, {})).reminders[0]!;
   assert.notEqual(moved.reminder, first.reminder);
   assert.equal(moved.read, false);
+});
+
+test("the message is off without hiding the list; a private item never even counts in a signal; one signal per device and day, including after sleep", { tags: ["calendar.exact-moment", "calendar.reminders"] }, async () => {
+  const personal = contract({ id: "personal", gives: [give(dated, { id: "personal.dated", feature: "calendar.due", data: {} })] });
+  let reads = 0;
+  const source = { of: personal, load: async () => ({ default: implement(personal, () => ({ gives: { "personal.dated": {
+    read(_look, span) {
+      reads++;
+      return [{ item: "task:private" as Key, sort: "due" as const, day: span.today, title: "Only me", private: true, mine: true,
+        mark: null, time: null, revision: null, over: false, under: null, project: null }];
+    },
+  } } })) }) };
+  const world = new World(15), device = new Device(world, [...taskModules, calendar, source]);
+  const { call, task, on, orbit } = await desk(device);
+  const heard: Reminded[] = [], settle = () => world.run(world.now + 200);
+  orbit.me.on(reminded, event => { heard.push(event); });
+  await settle();
+  assert.equal(heard.length, 0);
+  await call(updateSettings, { for: "person", set: { [remind.id]: false } });
+  const key = await task("Shared", { due: on(-1) });
+  await settle();
+  assert.deepEqual((await call(listReminders, {})).reminders.map(r => r.title), ["Shared", "Only me"]);
+  assert.equal(heard.length, 0);
+  await call(updateSettings, { for: "person", set: { [remind.id]: true } });
+  await settle();
+  assert.deepEqual(heard, [{ day: on(0), only: key, counts: { overdue: 1, today: 0, soon: 0, again: 0 } }]);
+  const before = reads;
+  await task("Another", { due: on(0) });
+  await settle();
+  assert.equal(reads - before, 1);
+  assert.equal(heard.length, 1);
+  await world.run(Date.parse(beginningOf(on(1))) + 200);
+  assert.deepEqual(heard.map(one => one.day), [on(0), on(1)]);
+  assert.deepEqual(heard[1]!.counts, { overdue: 2, today: 0, soon: 0, again: 0 });
+  device.skew += 3 * 86_400_000;
+  device.wake();
+  await settle();
+  assert.deepEqual(heard.map(one => one.day), [on(0), on(1), on(4)]);
+  assert.ok(!JSON.stringify(heard).includes("Shared"));
+});
+
+test("two offline readers merge different marks, and today’s first mark drops older days", { tags: ["calendar.acknowledge"] }, async () => {
+  const world = new World(16), hub = new Hub(world);
+  const a = new Device(world, [...taskModules, calendar]), b = new Device(world, [...taskModules, calendar]);
+  const left = await desk(a), right = await desk(b);
+  const meet = async () => { for (const device of [a, b, a, b]) { await world.finish(hub.meet(device, "git")); await world.run(world.now + 200); } };
+  await left.task("One", { due: left.on(0) });
+  await left.task("Two", { due: left.on(0) });
+  await meet();
+  const { reminders } = await right.call(listReminders, {});
+  assert.equal(reminders.length, 2);
+  await left.call(markRead, { reminders: [reminders[0]!.reminder] });
+  await right.call(markRead, { reminders: [reminders[1]!.reminder] });
+  await meet();
+  for (const { call } of [left, right]) assert.equal((await call(listReminders, {})).unread, 0);
+  await world.run(Date.parse(beginningOf(left.on(1))) + 200);
+  const next = await left.call(listReminders, {});
+  assert.equal(next.unread, 2);
+  await left.call(markRead, { reminders: [next.reminders[0]!.reminder] });
+  assert.deepEqual(Object.values([...left.orbit.me.all(readReminders)][0]!.read), [left.on(1)]);
+  await meet();
+  assert.equal((await right.call(listReminders, {})).unread, 1);
 });
