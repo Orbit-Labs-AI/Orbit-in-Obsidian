@@ -500,3 +500,65 @@ test("core-127: an explicit hold with private:true never overwrites a decision, 
   assert.equal(dev.orbit.me.get(decisions, baselineKey)?.missingPack, null);
   assert.deepEqual(dev.orbit.me.get(decisions, baselineKey)?.$.open, []);
 });
+
+test("core-127: clock-behind child event after Stage 2a hold (no ballots and with ballot) still clears missingPack on Stage 2b", { tags: ["transfer.import-records", "decision.record"] }, async t => {
+  const files = new Map<string, string>();
+  for (const [path, text] of storeTexts("accident-pack-deletions-first")) {
+    if (!path.includes("0000038f-0000-4000-8000-000000000005.json")) files.set(path, text);
+  }
+  const unresolvedEvent = (n: string, at: string, parents: string[], patch: object) => JSON.stringify({
+    schema: 1, id: `0000038f-0000-4000-8000-0000000000${n}`, entity: "decision", entityId: unresolvedId, actor: "linwei", at,
+    parents: parents.map(p => `0000038f-0000-4000-8000-0000000000${p}`), patch,
+  }, null, 2);
+  files.set(eventPath("10"), unresolvedEvent("10", "2026-09-10T09:00:00.000Z", ["06"], { closesAt: "2026-09-14T12:00:00.000Z" }));
+  const dev = await openFixtureDevice(t, files);
+  await dev.runTransfer();
+  assert.equal((await dev.get(unresolvedKey)).state, "open");
+  assert.equal(dev.orbit.me.get(decisions, unresolvedKey)?.missingPack, null);
+
+  files.set(eventPath("12"), unresolvedEvent("12", "2026-09-05T09:00:00.000Z", ["11"], { closesAt: "2026-09-25T12:00:00.000Z", rationale: "late child" }));
+  await dev.runTransfer();
+  assert.equal((await dev.get(unresolvedKey)).state, "incomplete");
+  assert.equal(dev.orbit.me.get(decisions, unresolvedKey)?.missingPack, true);
+  await assert.rejects(dev.cast(unresolvedKey, "x"), { code: "not-voting" });
+
+  files.set(eventPath("11"), unresolvedEvent("11", "2026-09-03T09:00:00.000Z", ["10"], { rationale: "clock behind" }));
+  await dev.runTransfer();
+  const released = await dev.get(unresolvedKey);
+  const row = dev.orbit.me.get(decisions, unresolvedKey)!;
+  assert.equal(released.state, "open");
+  assert.equal(row.missingPack, null);
+  assert.equal(row.closes, "2026-09-25T12:00:00.000Z");
+  assert.deepEqual(row.$.open, []);
+  await dev.cast(unresolvedKey, "x");
+  assert.equal((await dev.get(unresolvedKey)).poll?.ballots.some(b => b.voter === "gh-linwei" && b.options[0] === "x"), true);
+
+  const ballotFiles = new Map<string, string>();
+  for (const [path, text] of storeTexts("accident-pack-deletions-first")) if (!path.includes("/events/2026-08/")) ballotFiles.set(path, text);
+  const ballotPath = [...ballotFiles.keys()].find(path => path.includes("/events/2026-09/0000038f-0000-4000-8000-000000000002.json"))!;
+  const origBallot = JSON.parse(ballotFiles.get(ballotPath)!);
+  ballotFiles.set(ballotPath, JSON.stringify({ ...origBallot, at: "2026-09-10T09:00:00.000Z" }, null, 2));
+  const dev2 = await openFixtureDevice(t, ballotFiles);
+  await dev2.runTransfer();
+  assert.equal((await dev2.get(baselineKey)).state, "open");
+
+  ballotFiles.set(eventPath("22"), baselineEvent("22", "2026-09-05T09:00:00.000Z", ["21"], { closesAt: "2026-10-12T12:00:00.000Z" }));
+  await dev2.runTransfer();
+  assert.equal((await dev2.get(baselineKey)).state, "incomplete");
+  assert.equal(dev2.orbit.me.get(decisions, baselineKey)?.missingPack, true);
+
+  ballotFiles.set(eventPath("21"), baselineEvent("21", "2026-09-03T09:00:00.000Z", ["01"], { rationale: "clock behind parent" }));
+  ballotFiles.set(eventPath("23"), JSON.stringify({
+    schema: 1, id: "0000038f-0000-4000-8000-000000000023", entity: "ballot", entityId: `${baselineId}--mayabrooks`,
+    actor: "mayabrooks", at: "2026-09-04T09:00:00.000Z", parents: [origBallot.id],
+    patch: { owner: "mayabrooks", decisionId: baselineId, choices: ["change"], otherText: "", withdrawn: false },
+  }, null, 2));
+  await dev2.runTransfer();
+  const after2 = await dev2.get(baselineKey);
+  const row2 = dev2.orbit.me.get(decisions, baselineKey)!;
+  assert.equal(after2.state, "open");
+  assert.equal(row2.missingPack, null);
+  assert.equal(row2.closes, "2026-10-12T12:00:00.000Z");
+  assert.deepEqual(row2.ballots["gh-mayabrooks"]?.at(-1)?.options, ["change"]);
+  assert.deepEqual(row2.$.open, []);
+});

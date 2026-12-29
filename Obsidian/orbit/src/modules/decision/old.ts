@@ -15,6 +15,8 @@ const pendingPack = { en: "Part of this decision is missing. Wait for the event 
 const holdValues: RecordValues = { question: "", several: false, own: false, majority: false, archived: false, background: "", reason: "", priority: "none", missingPack: true };
 const asText = (value: unknown) => typeof value === "string" ? value : "";
 const validTime = (value: unknown): value is string => typeof value === "string" && Number.isFinite(timeOf(value));
+const latestAt = (list: readonly OldEvent[], fallback: string) =>
+  list.reduce((latest, event) => validTime(event.at) && (!validTime(latest) || timeOf(event.at) > timeOf(latest)) ? event.at : latest, fallback);
 type Row = Reading<typeof decisions>;
 type Snapshot = OldRecord<typeof decisions>;
 type RecordValues = Values<typeof decisions>;
@@ -204,19 +206,22 @@ export const oldDecisions: OldKind<typeof decisions> = {
       );
       const recordValues: RecordValues = holdMissingPack ? { ...values, missingPack: true } : values;
       const snapshot = { from: "team:decision", place: first.path, made: oldAuthor(source, first) };
-      const record: Snapshot = { ...snapshot, ...oldAuthor(source, signed(last)), rev: 1, values: recordValues };
+      const recordAt = latestAt(events, last.at);
+      const record: Snapshot = { ...snapshot, ...oldAuthor(source, signed(last)), ...(validTime(recordAt) && timeOf(recordAt) > 0 && { at: recordAt }), rev: 1, values: recordValues };
       const also: Snapshot[] = [];
       const ballots: Record<string, readonly Cast[]> = Object.create(null);
       for (const group of (votes.get(id) ?? []).sort((a, b) => a[0]!.entityId.localeCompare(b[0]!.entityId))) {
         const vote = ballot(source, id, group, values, since);
         if (!vote) { yield problem(group[0]!.path, group.map(e => e.text).join("\n"), id); continue; }
         ballots[vote.person] = [vote.cast];
-        also.push({ ...snapshot, ...oldAuthor(source, vote.head), rev: also.length + 2, values: { ...recordValues, ballots: { ...ballots } } });
+        const voteAt = latestAt(group, vote.head.at);
+        also.push({ ...snapshot, ...oldAuthor(source, vote.head), ...(validTime(voteAt) && timeOf(voteAt) > 0 && { at: voteAt }), rev: also.length + 2, values: { ...recordValues, ballots: { ...ballots } } });
       }
       if (closed && outcome) {
         const closer = events.findLast(e => e.patch.outcome === input.outcome);
         if (!closer?.actor || !source.person(closer.actor)) { yield original(); continue; }
-        also.push({ ...snapshot, ...oldAuthor(source, signed(closer)), rev: also.length + 2, values: { ...recordValues, ballots, outcome } });
+        const closedAt = latestAt(events.filter(e => Boolean(e.patch.outcome)), closer.at);
+        also.push({ ...snapshot, ...oldAuthor(source, signed(closer)), ...(validTime(closedAt) && timeOf(closedAt) > 0 && { at: closedAt }), rev: also.length + 2, values: { ...recordValues, ballots, outcome } });
       }
       if (!closed && tie) {
         if (validTie && tiePerson) {
