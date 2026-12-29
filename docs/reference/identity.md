@@ -99,7 +99,7 @@ No output.
 
 ### Who I am here (`identity.get`)
 
-This device, who uses it, local agents, and whether a device waits for an answer.
+This device, who uses it, agents on this device, and whether any device is waiting for a reply.
 
 | Property | Value |
 | --- | --- |
@@ -126,6 +126,7 @@ No input.
 | `stoppedKeys` | `array<string (<= 60)> (<= 100)` | Yes | — |
 | `restoredConflict` | `boolean` | Yes | — |
 | `waiting` | `integer (0..1000)` | Yes | — |
+| `others` | `array<object> (<= 50)` | Yes | — |
 
 ### I wrote that (`identity.link-records`)
 
@@ -247,7 +248,7 @@ No output.
 
 ### Start this device anew (`identity.renew-device`)
 
-Get a new signing key and comparison code for the same person. Other devices must confirm again.
+It gets a new signing key and comparison code, and other devices have to say yes again. For after a removal, or when somebody else uses this device from now on.
 
 | Property | Value |
 | --- | --- |
@@ -260,6 +261,7 @@ Get a new signing key and comparison code for the same person. Other devices mus
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `before` | `enum: me \| other` | Yes | — |
+| `person` | `string (<= 80)` | No | — |
 
 #### Answer
 
@@ -269,8 +271,8 @@ No output.
 
 | Code | Meaning |
 | --- | --- |
-| `forbidden` | You can’t switch people on this device yet. |
 | `over` | Orbit is about to start anew on this device. Try again in a moment |
+| `unknown` | That person is not in this device’s list. |
 
 ### Update this device’s record (`identity.set-device`)
 

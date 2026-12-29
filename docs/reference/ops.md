@@ -9,7 +9,7 @@ Declares every operation once and checks, runs and records each call, whoever ma
 | Module | `ops` |
 | Needs | [`runtime`](runtime.md) |
 | Availability | — |
-| Platforms | 9 all |
+| Platforms | 9 not stated |
 
 ## Commands
 
