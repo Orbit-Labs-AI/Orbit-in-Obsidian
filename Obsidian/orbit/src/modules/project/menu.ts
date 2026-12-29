@@ -19,12 +19,12 @@ export function folderMenu(context: Context, folders: ReturnType<typeof bindings
     });
     return { shown: "offered" as const };
   }
-  function blocked(path: string, eye: Look) {
+  function blocked(path: string, eye: Look, fresh = false) {
     if (!localRights(context, eye.by).maintains) return "not-allowed";
     const why = folders.forbidden(path, eye);
     if (why) return why;
     if (!folders.exists(path)) return "no-folder";
-    const { folder } = folders.home(path, eye);
+    const { folder } = folders.home(path, eye, fresh);
     return folder !== null && folderKey(folder) === folderKey(path) ? "folder-taken" : null;
   }
   return {
@@ -34,7 +34,7 @@ export function folderMenu(context: Context, folders: ReturnType<typeof bindings
     },
     openProject: {
       async run({ path }, turn) {
-        const { home } = folders.home(path, turn);
+        const { home } = folders.home(path, turn, true);
         if (!home) throw new Refusal("no-project", openProject.refuses!["no-project"]!);
         if (turn.by.agent) return offer(path, false);
         const { out } = await turn.call(openItem, { item: home });
@@ -43,7 +43,7 @@ export function folderMenu(context: Context, folders: ReturnType<typeof bindings
     },
     makeProject: {
       async run({ path: raw }, turn) {
-        const path = cleaned(raw), reason = blocked(path, turn);
+        const path = cleaned(raw), reason = blocked(path, turn, true);
         if (reason) throw new Refusal(reason, reason === "not-allowed" ? maintainerRequired : makeProject.refuses![reason]!);
         if (turn.by.agent) return offer(path, true);
         const name = (path.split("/").at(-1) || context.workspace.name).slice(0, projectLimits.name);

@@ -159,7 +159,6 @@ export const deleted = event({ id: "project.deleted", feature: "project.end", na
 export const restored = event({ id: "project.restored", feature: "project.end", name: { zh: "项目已恢复", en: "Project restored" }, ...about, is: "restored" });
 
 export const oldProjectWriter = oldWriter(projects, "project.legacy-records");
-// A declaration without its handler does not compile, so what is still to build stands here. Each piece moves its own into projectModule; the last one removes `toBuild`.
 
 const at = text(1_000, { zh: "笔记或文件夹的路径", en: "The path of a note or a folder" });
 export const getHome = operation({
