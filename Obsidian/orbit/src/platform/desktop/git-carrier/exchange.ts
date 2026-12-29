@@ -640,6 +640,10 @@ export class Exchange {
         this.held.set(path, "unsigned");
         return false;
       });
+      if (moving && selected.length !== pages.length) {
+        for (const { path } of selected) this.held.set(path, "move-blocked");
+        continue;
+      }
       const checked = !plan.sign && history?.some(path => plan.required.has(path)) ? undefined : history;
       history = undefined;
       if (!selected.length && !checked) continue;
@@ -656,7 +660,9 @@ export class Exchange {
             const signed = await plan.sign!(draft, env);
             if (!signed) {
               for (const path of plan.required) this.held.set(path, "unsigned");
-              if (!moving) paths.splice(offset, 0, ...names.filter(name => !plan.required.has(name)));
+              const remaining = names.filter(name => !plan.required.has(name));
+              if (moving) for (const path of remaining) this.held.set(path, "move-blocked");
+              else paths.splice(offset, 0, ...remaining);
             }
             return signed;
           }),
@@ -684,7 +690,7 @@ export class Exchange {
       if (!commit) continue;
       await passed("pushed");
       if (moving) copy.moves.complete(move.selected);
-      for (const { path, bytes, mode } of pages) {
+      for (const { path, bytes, mode } of selected) {
         if (moving) {
           this.#set(path, mode ?? "100644", bytes && blobId(repo.objectFormat, bytes));
           this.#apart.delete(path);
@@ -804,7 +810,7 @@ export class Exchange {
             if (bytes) await passed("written");
             await verify();
             if (this.#aside.has(path) && await repo.staged(copy.head, signal)) throw new Trouble("locked");
-          }, ready, this.#aside.has(path));
+          }, ready, undefined, this.#aside.has(path));
         };
         if (note && isNote(path)) {
           if (!await note(path, seen, bytes, install, guard)) { this.held.set(path, "open"); return; }

@@ -69,6 +69,19 @@ async function move(a: Side, from: string, to: string) {
   a.carrier.renamed(from, to);
 }
 
+test("a rename into a path requiring a signature cannot publish just the deletion", { tags: ["git.half-moves"] }, async t => {
+  const s = await shared(t), a = await s.add("A");
+  await a.now();
+  const base = await a.git("rev-parse", "HEAD");
+  t.mock.method(a.carrier.team, "prepare", async () => ({ required: new Set(["Moved.md"]) }));
+  await move(a, "Plan.md", "Moved.md");
+  await a.now();
+  assert.equal(await s.at(s.server, "rev-parse", "main"), base);
+  assert.equal(await s.there("Plan.md"), "one");
+  assert.equal(await a.read("Moved.md"), "one\n");
+  assert.equal(new Map(a.carrier.held()).get("Moved.md"), "unsigned");
+});
+
 test("a known rename travels before an unrelated edit and new work at the old name", { tags: ["git.renames-known"] }, async t => {
   const s = await shared(t), a = await s.add("A");
   await a.now();
