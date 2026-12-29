@@ -901,6 +901,39 @@ test(
   },
 );
 
+for (const [language, message] of [["zh", "无法显示此面板。"], ["en", "This panel couldn’t be displayed."]] as const) {
+  test(`a broken panel reports once and leaves the note editable (${language})`, { tags: ["editor.live-field"] }, async () => {
+    const faults: string[] = [];
+    const host = createNoteHost(new EditorCalls(where => faults.push(where)));
+    let panels!: NotePanelHost;
+    const contributor: ContributedNotePanels = {
+      id: "mention.box", data: {}, code: { watch(h) { panels = h; return () => {}; } },
+    };
+    host.activate({ triggers: () => [], noteMarks: () => [], notePanels: () => [contributor], isSuggestOpen: () => false });
+    const pane = new NotePaneHarness("first\n\nsecond ", host.extension);
+    Object.assign(pane.doc.defaultView, { localStorage: { getItem: () => language } });
+    let ended = 0;
+    let draws = 0;
+    panels.set([{ id: "box", at: 2, render(body) { draws++; body.textContent = "words in the box"; } }]);
+    for (const c of "abcd") pane.dispatch({ changes: { from: pane.state.doc.length, insert: c } });
+    assert.equal(draws, 1, "a panel without a key keeps its input by id");
+    for (const key of ["two", "three"]) {
+      panels.set([{ id: "box", key, at: 2, render(body, ctx) {
+        body.textContent = "unfinished";
+        ctx.life.own(() => { ended++; });
+        ctx.life.own(() => { throw Error("cleanup"); });
+        throw Error("render");
+      } }]);
+      assert.equal(pane.mountedWidgets[0]?.el.textContent, message);
+      pane.dispatch({ changes: { from: pane.state.doc.length, insert: "." } });
+    }
+    assert.equal(pane.state.doc.toString(), "first\n\nsecond abcd..");
+    assert.equal(ended, 2);
+    assert.deepEqual(faults, ["mention.box.render", "mention.box.cleanup"]);
+    pane.destroy();
+  });
+}
+
 test(
   "editor.note-panels draws a block widget below a paragraph, preserves DOM across edits with key, never writes into note, and cleans up on close/module-off/10x toggle",
   { tags: ["editor.live-field"] },
