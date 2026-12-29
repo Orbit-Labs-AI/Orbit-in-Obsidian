@@ -49,7 +49,8 @@ export class ExportSession {
   readonly chosen: Live<ReturnType<typeof parsePageRange>>;
   readonly #module: ExportModule;
   readonly #life: Life;
-  /** The page whose number was pressed last. */
+  asksRange = false;
+  #onFocus: ((selector: string) => void) | null = null;
   #last = 1;
   #preview: PdfPreview | null = null;
   #filled: PdfPreview | null = null;
@@ -61,7 +62,7 @@ export class ExportSession {
     this.#life = life;
     this.files = files;
     this.title = title;
-    this.options = new Options(module.settings, module.ui.here.win.peek().document);
+    this.options = new Options(module.settings, module.ui.here.win.peek().document, selector => { this.focus(selector); });
     this.format = state(format);
     this.chosen = derived(() => parsePageRange(this.pages.value === "some" && !this.separate ? this.range.value : "", this.printed.value?.info.pages ?? 0));
     life.own(() => { this.#drop(); });
@@ -70,6 +71,9 @@ export class ExportSession {
     life.effect(() => { this.#choose(); });
     life.effect(() => { const { isWord } = this; this.failed.value = null; if (isWord && !this.look.peek()) this.draw(); });
   }
+
+  bindFocus(fn: (selector: string) => void) { this.#onFocus = fn; }
+  focus(selector: string) { this.#onFocus?.(selector); }
 
   get isWord() { return this.format.value === "docx"; }
   get separate() { return this.files.length > 1 && this.options.text("multiMode").value === "separate"; }
@@ -92,6 +96,7 @@ export class ExportSession {
     const { ranges } = this.chosen.peek(), had = holds(ranges), from = through ? Math.min(this.#last, page) : page, to = through ? Math.max(this.#last, page) : page;
     const kept = Array.from({ length: all }, (_, index) => index + 1).filter(one => one >= from && one <= to ? !had(page) : had(one)), { text } = parsePageRange(kept.join(","), all);
     this.#last = page;
+    this.asksRange = false;
     this.pages.value = text ? "some" : "all";
     this.range.value = text;
   }

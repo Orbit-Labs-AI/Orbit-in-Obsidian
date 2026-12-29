@@ -22,6 +22,7 @@
 @import "./parts/filter-chip/filter-chip.css";
 @import "./field/field.css";
 @import "./settings-row/settings-row.css";
+@import "./settings-row/section.css";
 @import "./parts/text-field/text-field.css";
 @import "./parts/plain-field/plain-field.css";
 @import "./parts/notes/notes.css";
