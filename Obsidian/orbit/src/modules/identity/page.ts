@@ -1,6 +1,6 @@
 import type { DeviceRow, ElsewhereEntry, Here, Place } from "../../contracts/identity.ts";
 import { isOpaqueId } from "../../shared/author.ts";
-import { fill, type Words } from "../../ui/index.ts";
+import { counted, fill, type Words } from "../../ui/index.ts";
 import { deviceLabel, W } from "./words.ts";
 
 export interface Line {
@@ -18,6 +18,7 @@ export interface PageSays {
   readonly earlier: readonly (Line & { readonly linked: boolean })[];
   readonly asks: DeviceRow | null;
   readonly leads: string | null;
+  readonly diagnostics: Words;
 }
 
 const ORDER: readonly DeviceRow["is"][] = ["waiting", "stopped", "this", "mine", "other", "was-mine", "not-mine"];
@@ -94,5 +95,14 @@ export function pageSays(info: Here, rows: readonly DeviceRow[], places: readonl
     earlier: rows.filter(row => row.former && row.is !== "waiting" && row.is !== "gone").map(row => ({ row, beside: row.is === "not-mine" ? W.earlierUnlinked : W.oldRecordsLinked, notes: [], linked: row.is !== "not-mine" })),
     asks,
     leads: paused || asks ? null : devices.find(row => waiting.includes(row))?.source ?? null,
+    diagnostics: (() => {
+      const counts = {
+        devices: counted(present.length, "台设备", "device", "devices"),
+        agents: counted(info.agents.length, "个 Agent", "agent", "agents"),
+      };
+      if (paused) return fill(W.diagnosticsPaused, counts);
+      if (info.code) return fill(W.diagnosticsReady, { code: info.code, ...counts });
+      return fill(W.diagnosticsUnsigned, counts);
+    })(),
   };
 }

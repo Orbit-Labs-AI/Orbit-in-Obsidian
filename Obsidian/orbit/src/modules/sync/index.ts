@@ -1,5 +1,5 @@
 import { deletionDecided, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
-import { surroundings } from "../../contracts/services.ts";
+import { controls } from "./controls.ts";
 import {
   gitCarries, heldPage, heldReasons, syncChanged, syncModule, syncPage, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../contracts/sync.ts";
@@ -8,17 +8,18 @@ import { screens, toast } from "../../ui/index.ts";
 import { comparisons } from "./conflict/index.ts";
 import { questions } from "./conflict/waiting.ts";
 import { page } from "./page.ts";
+import { editingPresence } from "./presence.ts";
 import { meant, together, turns } from "./said.ts";
 import { statusItem } from "./status-item.ts";
 
 const absent: CarrierState = { phase: "not-set-up", waiting: 0, since: null, says: null, cause: "off" };
 const place = (why: HeldWhy) => together(why) ? 3 : ["you", "orbit", "rule"].indexOf(turns[why]);
 
-export default implement(syncModule, context => {
+export default implement(syncModule, async context => {
   let guard: Guard | null = null, telling = false;
   const carrier = () => {
     const found = context.use(transport);
-    if (guard && context.setting(gitCarries)) found.use(true, guard, context.receiveLog);
+    if (guard && actions.byGit()) found.use(true, guard, context.receiveLog);
     else found.use(false, null);
     return found;
   };
@@ -27,6 +28,8 @@ export default implement(syncModule, context => {
     telling = true;
     void Promise.resolve().then(() => { telling = false; if (!context.signal.aborted) context.emit(syncChanged, null); });
   };
+  const actions = await controls(context, tell, carrier);
+  const presence = editingPresence(context, () => guard);
   const look = (now: Transport) => {
     const { phase, waiting, says } = now.state;
     return { phase, waiting, says, held: [...now.held()].filter(([, why]) => !meant(why)).length };
@@ -37,15 +40,21 @@ export default implement(syncModule, context => {
     if (context.has(transport)) carrier();
   });
   if (context.has(transport)) {
-    context.defer(context.use(transport).watch(tell));
+    const road = context.use(transport);
+    context.defer(road.watch(tell));
+    context.defer(() => road.use(false, null));
     carrier();
     context.hear(policyChanged, () => carrier().nudge());
     context.hear(deletionDecided, (_, caller) => carrier().now(caller.signal));
     context.settings([gitCarries], () => { carrier(); tell(); });
   }
   return {
+    alarms: actions.update,
     operations: {
       ...review.operations,
+      ...actions.operations,
+      ...presence.operations,
+      syncSettle: { run: (_, turn) => actions.settle(turn.signal) },
       async openSync(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(syncPage);
         if (!by.agent) { await open(); return { shown: "here" }; }
@@ -67,6 +76,9 @@ export default implement(syncModule, context => {
       },
       syncNow: { async run(_, turn) {
         const now = carrier();
+        const stopped = actions.snapshot();
+        if (stopped.teamGit) return { ...look(now), phase: "stopped" as const, says: stopped.teamGit };
+        if (stopped.paused || stopped.holds) return { ...look(now), phase: "paused" as const };
         await now.now(turn.signal);
         return look(now);
       } },
@@ -74,18 +86,27 @@ export default implement(syncModule, context => {
         const now = context.has(transport) ? carrier() : null, state = now?.state ?? absent, held = [...now?.held() ?? []];
         const place = file === undefined ? null : now?.place(file) ?? null;
         if (file !== undefined && !place) throw new Refusal("missing", syncStatus.refuses!["missing"]!);
+        const control = actions.snapshot();
+        const stopped = !!control.paused || !!control.holds;
         const entries = await questions(review.ledger, eye, false);
         const total = entries.length, offered = new Set(entries.map(entry => entry.path));
         const decisions = held.filter(([path, why]) => turns[why] === "you" && !together(why) && (why !== "clash" || !offered.has(path))).length;
         return {
-          by: [...now && context.setting(gitCarries) ? ["git" as const] : [], ...context.has(surroundings) && context.use(surroundings).carrier === "obsidian-sync" ? ["obsidian-sync" as const] : []],
-          phase: state.phase, waiting: state.waiting, says: state.says, since: state.since as Moment | null, cause: state.cause ?? null,
+          ...control,
+          by: [...actions.byGit() ? ["git" as const] : [], ...actions.byNative() ? ["obsidian-sync" as const] : []],
+          phase: control.teamGit ? "stopped" : stopped ? "paused" : state.phase, waiting: state.waiting,
+          says: control.teamGit ?? (stopped ? null : state.says),
+          since: control.paused?.since ?? state.since as Moment | null, cause: stopped || control.teamGit ? null : state.cause ?? null,
           file: place && { at: place.at, says: place.why && heldReasons[place.why] },
           ownCommits: state.ownCommits ?? null,
-          held: held.filter(([, why]) => !meant(why)).length, conflicts: total, asks: total + decisions + Number(held.some(([, why]) => together(why))) + Number(state.ownCommits?.kept === false),
+          held: held.filter(([, why]) => !meant(why)).length, conflicts: total, asks: total + decisions + Number(!!control.damaged || !!control.teamGit) + (control.holds?.filter(row => row.interrupted).length ?? 0) + Number(held.some(([, why]) => together(why))) + Number(state.ownCommits?.kept === false),
         };
       },
     },
-    gives: { ...review.gives, "sync.page": page, "sync.status-item": statusItem },
+    gives: {
+      ...review.gives,
+      "sync.boundary": { settle: actions.settle, pending: actions.pending },
+      "sync.editing-item": presence.status, "sync.page": page, "sync.status-item": statusItem,
+    },
   };
 });

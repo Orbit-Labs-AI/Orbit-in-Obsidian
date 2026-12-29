@@ -49,9 +49,39 @@ Orbit estimates it from published prices, so the provider's bill can differ; a q
 
 ## Operations
 
+### Check a model server of my own (`model.check-server`)
+
+Asks the server which models it has and notes them. Nothing of your notes is sent, and it costs nothing.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person only; uses `net` |
+| Feature | `model.own-server` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | Yes | Which model server |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `models` | `integer (0..200)` | Yes | — |
+| `trouble` | `enum: unreachable \| refused \| no-list \| null` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `gone` | This model server is no longer on this device. |
+| `no-key` | Enter the key of this server first. |
+
 ### Choose a model (`model.choose`)
 
-Sets the model and thinking level that answer on this device. Text is sent only after you agree.
+Sets the model that answers, finds by meaning or orders what was found on this device. Text is sent only after you agree.
 
 | Property | Value |
 | --- | --- |
@@ -63,6 +93,7 @@ Sets the model and thinking level that answer on this device. Text is sent only 
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `work` | `enum: answers \| vectors \| ranking` | No | For which work; without it answering |
 | `model` | `string (<= 200) \| null` | Yes | Which model, such as anthropic/claude-opus-5-6 |
 | `level` | `string (<= 20)` | No | Thinking level, one that this model offers |
 
@@ -108,7 +139,7 @@ No output.
 
 ### Agree to send text to a provider (`model.create-consent`)
 
-Agrees, on this device, that text goes to this model through this account, to the place and at the price that were read.
+Agrees, on this device, that text for this work goes to this model through this account, to the place and at the price that were read.
 
 | Property | Value |
 | --- | --- |
@@ -120,6 +151,7 @@ Agrees, on this device, that text goes to this model through this account, to th
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `work` | `enum: answers \| vectors \| ranking` | No | For which work; without it answering |
 | `account` | `key(account)` | Yes | Which account |
 | `model` | `string (<= 200)` | Yes | Which model, such as anthropic/claude-opus-5-6 |
 | `notice` | `string (<= 80)` | Yes | Number of the notice that was read |
@@ -134,6 +166,39 @@ No output.
 | --- | --- |
 | `changed` | The recipient, account, key or price has just changed. Please read it again. |
 | `unready` | The list of models can't be read now. |
+
+### Add a model server of my own (`model.create-server`)
+
+Adds a model server by its address, such as Ollama on this computer.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only; uses `surroundings` |
+| Feature | `model.own-server` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `address` | `string (<= 400)` | Yes | Its address, such as http://localhost:11434 or https://models.example.org/v1 |
+| `name` | `string (<= 60)` | No | A name by which you know it; without it the address gives one |
+| `keyed` | `boolean` | No | Whether it needs an API key |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | Yes | Which model server |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `address` | This address can't be used. Write it like http://localhost:11434 or https://models.example.org/v1. |
+| `http` | An address on the internet must begin with https; http is only for this computer or your own network. |
+| `not-on-phone` | Add a model server of your own on a computer. |
+| `too-many` | There are too many model servers. Remove one that you don't use first. |
 
 ### Stop sending text to a provider (`model.delete-consent`)
 
@@ -155,9 +220,36 @@ Takes back everything this device has agreed to for this account.
 
 No output.
 
+### Remove a model server of my own (`model.delete-server`)
+
+Removes it from Orbit only; the program itself goes on running.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `model.own-server` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | Yes | Which model server |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `gone` | This model server is no longer on this device. |
+| `has-key` | Remove its key first, then the server. |
+
 ### List models (`model.list`)
 
-The models that can answer, their thinking levels and prices, and why one can't be used.
+The models for this work, their thinking levels and prices, and why one can't be used.
 
 | Property | Value |
 | --- | --- |
@@ -169,6 +261,7 @@ The models that can answer, their thinking levels and prices, and why one can't 
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `work` | `enum: answers \| vectors \| ranking` | No | For which work; without it answering |
 | `find` | `string (<= 80)` | No | Words of its name |
 
 #### Answer
@@ -252,6 +345,39 @@ No input.
 }
 ```
 
+### Save a model server check (`model.record-server-check`)
+
+Only Orbit can save the model list or problem from the check on this device.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `model.own-server` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | Yes | Which model server |
+| `revision` | `integer (>= 1)` | Yes | — |
+| `models` | `array<object> (<= 200)` | No | — |
+| `trouble` | `enum: unreachable \| refused \| no-list` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `models` | `integer (0..200)` | Yes | — |
+| `trouble` | `enum: unreachable \| refused \| no-list \| null` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `gone` | This model server is no longer on this device. |
+| `not-allowed` | Only Orbit can save a check result. |
+
 ### Reserve what a request can cost (`model.reserve-request`)
 
 Checks the terms once more before a request is sent, and records it at the most it can write and cost.
@@ -268,17 +394,18 @@ Checks the terms once more before a request is sent, and records it at the most 
 | --- | --- | --- | --- |
 | `request` | `key(request)` | Yes | — |
 | `exchange` | `string (<= 200)` | Yes | Which sending |
+| `work` | `enum: answers \| vectors \| ranking` | No | For which work; without it answering |
 | `model` | `string (<= 200)` | Yes | Which model, such as anthropic/claude-opus-5-6 |
 | `level` | `string (<= 20)` | No | Thinking level, one that this model offers |
 | `seal` | `string (<= 80)` | Yes | — |
 | `bytes` | `integer (>= 1)` | Yes | How many bytes the request has |
-| `asked` | `integer (>= 1)` | Yes | Most tokens the request wants written |
+| `asked` | `integer (>= 0)` | Yes | Most tokens the request wants written; 0 if it writes no text |
 
 #### Answer
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `longest` | `integer (>= 1)` | Yes | — |
+| `longest` | `integer (>= 0)` | Yes | — |
 
 #### Refusals
 
@@ -334,6 +461,7 @@ Which model and account would be used now, where text would go and at which pric
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `work` | `enum: answers \| vectors \| ranking` | No | For which work; without it answering |
 | `model` | `string (<= 200)` | No | Which model, such as anthropic/claude-opus-5-6 |
 | `level` | `string (<= 20)` | No | Thinking level, one that this model offers |
 | `pictures` | `integer (0..100000)` | No | How many pictures one message carries |
@@ -355,3 +483,35 @@ Which model and account would be used now, where text would go and at which pric
   "input": {}
 }
 ```
+
+### Change a model server of my own (`model.update-server`)
+
+Changes its name, its address, whether it needs a key, or its models. Another address needs a new yes.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `model.own-server` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | Yes | Which model server |
+| `name` | `string (<= 60)` | No | A name by which you know it; without it the address gives one |
+| `address` | `string (<= 400)` | No | Its address, such as http://localhost:11434 or https://models.example.org/v1 |
+| `keyed` | `boolean` | No | — |
+| `models` | `array<object> (<= 200)` | No | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `address` | This address can't be used. Write it like http://localhost:11434 or https://models.example.org/v1. |
+| `gone` | This model server is no longer on this device. |
+| `http` | An address on the internet must begin with https; http is only for this computer or your own network. |

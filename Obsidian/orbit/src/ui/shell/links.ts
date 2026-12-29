@@ -27,7 +27,7 @@ const canonical = (action: string, vault: string | undefined, params: Params) =>
 
 export function registerLinks(plugin: Receiver, contracts: Iterable<Contract>, live: () => Orbit | null, say: (text: Words) => void) {
   const links: Declared[] = [], old = new Map<string, Declared>();
-  for (const module of contracts) for (const gift of module.gives ?? []) if (gift.to === ways && "kind" in gift && gift.kind === "link") {
+  for (const module of contracts) for (const gift of module.gives ?? []) if (gift.to === ways && gift.kind === "link") {
     const way = { module: module.id, id: gift.id, data: gift.data as Way };
     links.push(way);
     for (const key of [...gift.replaces ?? [], ...way.data.invokes.replaces ?? []]) {

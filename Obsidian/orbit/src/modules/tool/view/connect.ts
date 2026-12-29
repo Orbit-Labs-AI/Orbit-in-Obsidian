@@ -1,13 +1,13 @@
 import {
   accesses, connectDialog, createAccess, localDoor, viewAccess,
 } from "../../../contracts/tool.ts";
-import type { Context, Draw, Gesture, Key, ModuleState, Of, Stay } from "../../../kernel/index.ts";
+import type { Context, Draw, Gesture, Key, ModuleState, Of, Screen, Stay } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Button, derived, EmptyState, fill, h, LoadingState, mount, Native,
   screens, Segmented, state, TextField, toast,
   type Child, type From, type Live, type Option, type Surface, type Words,
 } from "../../../ui/index.ts";
-import { errorWords, labelRegion } from "./list.ts";
+import { errorWords, labelRegion, textNode } from "./shared.ts";
 import { commandForProgram, type Access } from "./programs.ts";
 
 type AccessView = Of<typeof viewAccess.output>;
@@ -35,15 +35,15 @@ const copy = {
   copyFallback: ["已选中命令，请按快捷键复制。", "Selected the command; press your copy shortcut."],
   runOnce: ["运行一次，{name} 就能在这里工作", "Run this once, and {name} can work here"],
   customHeadline: ["用以下地址和密钥连接 {name}", "Use this address and key to connect {name}"],
-  keyNote: ["其中含有密钥：拿到它的人就能以 {name} 的名义在这里工作，直到你断开它。", "It holds a key: who has it works here as {name} until you disconnect it."],
-  codexNote: ["其中含有密钥：拿到它的人就能以 {name} 的名义在这里工作，直到你断开它（Codex 会读取环境变量 ORBIT_MCP_TOKEN）。", "It holds a key: who has it works here as {name} until you disconnect it (Codex reads ORBIT_MCP_TOKEN)."],
+  keyNote: ["其中含有密钥：拿到它的人就能以 {name} 的名义在这里工作，直到你断开它。", "It holds a key: anyone with it can work here as {name} until you disconnect it."],
+  codexNote: ["其中含有密钥：拿到它的人就能以 {name} 的名义在这里工作，直到你断开它（Codex 会读取环境变量 ORBIT_MCP_TOKEN）。", "It holds a key: anyone with it can work here as {name} until you disconnect it (Codex reads ORBIT_MCP_TOKEN)."],
   calledFirst: ["{name} 已完成首次连接，现在可以在这个仓库里工作了。", "{name} has called for the first time and can now work here."],
   disconnected: ["这个程序已经断开，原密钥不再有效。", "This program was disconnected and its key no longer works."],
   loading: ["正在准备连接命令…", "Preparing the connection command…"],
   revealHeadline: ["查看 {name} 的连接命令", "Show how to connect {name}"],
   revealNote: ["命令中含有密钥，点击后在当前窗口显示。", "The command holds a secret key. Press below to show it here."],
   revealAction: ["显示连接命令", "Show connection command"],
-  unavailable: ["此设备或当前版本暂不支持连接外部程序。", "Connecting external programs is not available here yet."],
+  unavailable: ["这台设备或当前版本暂不支持连接外部程序。", "Connecting external programs is not available here yet."],
   actions: ["连接操作", "Connection actions"],
 } as const satisfies Record<string, Words>;
 
@@ -67,7 +67,7 @@ export interface ConnectDialogOptions {
 }
 
 export function renderConnectDialog(
-  surface: Surface<any, Stay>,
+  surface: Surface<Screen, Stay>,
   options: ConnectDialogOptions,
 ): () => Child {
   const { stay, screen, life, ground } = surface;
@@ -293,17 +293,7 @@ export function renderConnectDialog(
         ];
       }
       return [
-        h(Native, {
-          key: "pick-headline",
-          mount: (element, own) => {
-            const heading = element.ownerDocument.createElement("h2");
-            heading.className = "orbit orbit-tool-headline";
-            element.append(heading);
-            own.effect(() => {
-              heading.textContent = ground.host.language.value === "zh" ? copy.pickHeadline[0] : copy.pickHeadline[1];
-            });
-          },
-        }),
+        textNode("pick-headline", "h2", "orbit orbit-tool-headline", ground, () => copy.pickHeadline),
         trouble.value && h(AlertBar, { key: "trouble", tone: "warn", text: trouble.value }),
         h(Segmented, {
           key: "program-picker",
@@ -362,29 +352,8 @@ export function renderConnectDialog(
     if (!shown) {
       if (needsReveal.value && canView.value) {
         return [
-          h(Native, {
-            key: `reveal-headline-${key}`,
-            mount: (element, own) => {
-              const heading = element.ownerDocument.createElement("h2");
-              heading.className = "orbit orbit-tool-headline";
-              element.append(heading);
-              own.effect(() => {
-                const text = revealHeadline.value;
-                heading.textContent = ground.host.language.value === "zh" ? text[0] : text[1];
-              });
-            },
-          }),
-          h(Native, {
-            key: `reveal-note-${key}`,
-            mount: (element, own) => {
-              const p = element.ownerDocument.createElement("p");
-              p.className = "orbit orbit-tool-key-note";
-              element.append(p);
-              own.effect(() => {
-                p.textContent = ground.host.language.value === "zh" ? copy.revealNote[0] : copy.revealNote[1];
-              });
-            },
-          }),
+          textNode(`reveal-headline-${key}`, "h2", "orbit orbit-tool-headline", ground, () => revealHeadline.value),
+          textNode(`reveal-note-${key}`, "p", "orbit orbit-tool-key-note", ground, () => copy.revealNote),
           trouble.value && h(AlertBar, { key: "reveal-error", tone: "warn", text: trouble.value }),
           h(ActionRow, { key: "reveal-actions", label: copy.actions }, [
             h(Button, { key: "reveal", tone: "main", icon: "terminal", label: copy.revealAction, onPress: onReveal }),
@@ -403,18 +372,7 @@ export function renderConnectDialog(
     }
 
     return [
-      h(Native, {
-        key: `headline-${key}`,
-        mount: (element, own) => {
-          const heading = element.ownerDocument.createElement("h2");
-          heading.className = "orbit orbit-tool-headline";
-          element.append(heading);
-          own.effect(() => {
-            const text = commandHeadline.value;
-            heading.textContent = ground.host.language.value === "zh" ? text[0] : text[1];
-          });
-        },
-      }),
+      textNode(`headline-${key}`, "h2", "orbit orbit-tool-headline", ground, () => commandHeadline.value),
       h(Native, {
         key: `command-${key}`,
         mount: (element, own) => {
@@ -447,32 +405,8 @@ export function renderConnectDialog(
           onPress: () => screen.close(),
         }),
       ]),
-      h(Native, {
-        key: `key-note-${key}`,
-        mount: (element, own) => {
-          const p = element.ownerDocument.createElement("p");
-          p.className = "orbit orbit-tool-key-note";
-          element.append(p);
-          own.effect(() => {
-            const text = keyNote.value;
-            p.textContent = ground.host.language.value === "zh" ? text[0] : text[1];
-          });
-        },
-      }),
-      sawFirstCall.value && h(Native, {
-        key: `first-call-${key}`,
-        mount: (element, own) => {
-          const p = element.ownerDocument.createElement("p");
-          p.className = "orbit orbit-tool-connected-note";
-          p.setAttribute("role", "status");
-          p.setAttribute("aria-live", "polite");
-          element.append(p);
-          own.effect(() => {
-            const text = calledNote.value;
-            p.textContent = ground.host.language.value === "zh" ? text[0] : text[1];
-          });
-        },
-      }),
+      textNode(`key-note-${key}`, "p", "orbit orbit-tool-key-note", ground, () => keyNote.value),
+      sawFirstCall.value && textNode(`first-call-${key}`, "p", "orbit orbit-tool-connected-note", ground, () => calledNote.value, [["role", "status"], ["aria-live", "polite"]]),
     ];
   };
 }

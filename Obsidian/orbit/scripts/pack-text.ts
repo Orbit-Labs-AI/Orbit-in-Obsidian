@@ -32,6 +32,8 @@ export function packBytes(source: string) {
   return packed.toString("ascii");
 }
 
+const containsBOM = /\uFEFF|\\u(?:feff|\{0*feff\})/i;
+
 function valuePosition(node: ts.Node) {
   const parent = node.parent;
   if (!parent) return false;
@@ -114,7 +116,9 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
   const entries = new Map<string, Entry>(), edits: Use[] = [];
   let deferred = false;
   function record(pos: number, end: number, value: unknown, place: Place) {
-    const width = Buffer.byteLength(source.slice(pos, end)) - (place === "key" ? 2 : place === "template" || place === "fields" ? 3 : 0);
+    const raw = source.slice(pos, end);
+    if (containsBOM.test(raw)) return;
+    const width = Buffer.byteLength(raw) - (place === "key" ? 2 : place === "template" || place === "fields" ? 3 : 0);
     if (width <= 2) return;
     const key = JSON.stringify(value);
     let entry = entries.get(key);
@@ -127,7 +131,8 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
     entry.uses.push(use);
   }
   const api = new API();
-  let prologue = 0, header = 0;
+  let prologue = 0, header = 0, after = 0, initialize = "";
+  const installAt = source.indexOf(assignment);
   try {
     const file = api.createSourceFile("main.js", source);
     try {
@@ -137,7 +142,7 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
       let strict = false;
       for (const statement of tree.statements) {
         if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) break;
-        if (statement.expression.text === "use strict") strict = true;
+        if (statement.expression.text === "use strict" && !containsBOM.test(source.slice(statement.pos, statement.end))) strict = true;
         prologue = statement.end;
       }
       function fields(node: ts.ObjectLiteralExpression) {
@@ -158,6 +163,14 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
       }
       function visit(node: ts.Node) {
         const parent = node.parent;
+        if (node.pos <= installAt && node.end > installAt) {
+          if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && ts.isVariableStatement(parent.parent) &&
+            ts.isSourceFile(parent.parent.parent) && node.initializer && ts.isCallExpression(node.initializer) &&
+            node.initializer.arguments.some(arg => ts.isArrowFunction(arg) && !arg.parameters.length)) {
+            after = parent.parent.end;
+            initialize = node.name.text + "(),";
+          } else if (ts.isExpressionStatement(node) && ts.isSourceFile(parent)) after = node.end;
+        }
         if (strict && ts.isExpressionStatement(node) && ts.isBlock(parent) && parent.statements[0] === node &&
           ts.isStringLiteral(node.expression) && node.expression.text === "use strict") {
           record(node.getStart(tree), node.end, null, "directive");
@@ -174,7 +187,9 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
           record(node.getStart(tree) - (parent.questionDotToken ? 0 : 1), node.end, node.text, "key");
           return;
         }
-        if ((ts.isIdentifier(node) || ts.isStringLiteral(node)) && ts.isPropertyAssignment(parent) && parent.name === node) {
+        if ((ts.isIdentifier(node) || ts.isStringLiteral(node)) &&
+          (ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent) || ts.isGetAccessorDeclaration(parent) || ts.isSetAccessorDeclaration(parent)) &&
+          parent.name === node && node.text !== "constructor") {
           if (node.text !== "__proto__") record(node.getStart(tree), node.end, node.text, "key");
           return;
         }
@@ -200,15 +215,21 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
     } finally { file.dispose(); }
   } finally { api.close(); }
 
-  const constants: string[] = [], immediate: unknown[] = [], nested: unknown[] = [];
-  const ranked = [...entries.values()].sort((a, b) => b.uses.length - a.uses.length || (a.key < b.key ? -1 : 1));
+  const shareKeys = after > 0 && entries.size > 512;
+  const dictionary: string[] = [], constants: string[] = [], immediate: unknown[] = shareKeys ? [dictionary] : [], nested: unknown[] = [];
+  const keys: Entry[] = [];
+  const ranked = [...entries.values()].sort((a, b) => Math.max(3, b.uses.length) - Math.max(3, a.uses.length) || (a.key < b.key ? -1 : 1));
   for (const entry of ranked) {
     const { uses, key, value } = entry;
     if (value === null) continue;
     const bytes = Buffer.byteLength(key);
     if (typeof value === "string" && uses.length > 1) {
       const gain = uses.reduce((sum, use) => sum + use.width - 2, 0);
-      if (gain > bytes + 4 && (bytes < 18 || uses.some(use => use.place === "key" || use.pos < start))) {
+      if (shareKeys && gain > bytes / 2 + 5 && uses.every(use => use.pos >= after)) {
+        keys.push(entry);
+        continue;
+      }
+      if (gain > bytes + 4 && (!shareKeys || uses.some(use => use.place === "key" || use.pos < start))) {
         entry.binding = prefix + constants.length;
         constants.push(entry.binding + "=" + key);
         continue;
@@ -221,6 +242,16 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
       values.push(value);
     }
   }
+  let bindings = "";
+  if (keys.length) {
+    keys.sort((a, b) => a.key < b.key ? -1 : 1);
+    const names = keys.map((entry, i) => {
+      dictionary.push(entry.value as string);
+      entry.binding = prefix + (constants.length + i);
+      return entry.binding;
+    });
+    bindings = "var [" + names.join(",") + "]=(" + initialize + eager + "(0));";
+  }
   const chunks = [source.slice(header, prologue)];
   if (constants.length) chunks.push("var ", constants.join(","), ";");
   let offset = prologue;
@@ -230,6 +261,11 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
     else if (!name) {
       if (entry.index === undefined || place === "key" || pos < start || width < 14) continue;
       name = entry.reader + "(" + entry.index + ")";
+    }
+    if (bindings && pos >= after) {
+      chunks.push(source.slice(offset, after), bindings);
+      offset = after;
+      bindings = "";
     }
     replaced?.(pos, width);
     chunks.push(source.slice(offset, pos));

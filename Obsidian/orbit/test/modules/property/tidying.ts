@@ -19,9 +19,10 @@ export class TidyDesk extends PropertyDesk {
   /** Notes that nobody but their owner may change. */
   readonly closed = new Set<string>();
   constructor(kind: "solo" | "team" = "solo", world = new World(), more: readonly Module[] = []) {
-    const closed = new Set<string>(), guard: Module = { of: gate, load: async () => ({ default: implement(gate, () => ({ may({ operation, input, by }) {
-      if (operation.id === patchNote.id && by.agent && closed.has((input as { file: string }).file)) throw new Refusal("not-yours", { en: "This note is closed to agents.", zh: "智能体不能改这篇笔记。" });
-    } })) }) };
+    const closed = new Set<string>(), guard: Module = { of: gate, load: async () => ({ default: implement(gate, () => ({ guard: { sees: () => true, may({ operation, input, by }) {
+      if (operation.id === patchNote.id && by.agent && closed.has((input as { file: string }).file)) return { yes: false, code: "not-yours", says: { en: "This note is closed to agents.", zh: "智能体不能改这篇笔记。" } };
+      return { yes: true };
+    } } })) }) };
     super((given, notes) => {
       context = given;
       return tidy({ context, rules, notes, host: {} as never, members: () => [], schemeOf: () => settings.scheme, isLeftAlone: path => path.startsWith("Templates/") });

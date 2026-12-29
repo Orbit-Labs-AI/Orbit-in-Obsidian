@@ -1,6 +1,7 @@
 {"id":"access.open","name":{"zh":"查看谁能修改这篇笔记","en":"Show who can edit this note"},"when":"a note is open; team","replaces":["team/orbit-identity/command/open-access","team/orbit-identity/command/set-document-policy"]}
 {"id":"activity.open","name":{"zh":"打开动态","en":"Open Activity"},"replaces":["team/orbit-notify/command/open-bulletin","personal/orbit-notify/command/open-activity"]}
-{"id":"alphaino.open","name":{"zh":"打开与 AlphainO 的对话","en":"Open a chat with AlphainO"}}
+{"id":"alphaino.open","name":{"zh":"打开 AlphainO","en":"Open AlphainO"}}
+{"id":"alphaino.open-new","name":{"zh":"就这里问 AlphainO","en":"Ask AlphainO about this"},"when":"a note is open"}
 {"id":"board.open","name":{"zh":"打开看板","en":"Open the board"},"replaces":["team/orbit-board/command/open-board","personal/orbit-board/command/open-board"]}
 {"id":"board.refresh","name":{"zh":"刷新看板","en":"Refresh board"},"replaces":["team/orbit-board/command/refresh-board","personal/orbit-board/command/refresh-board"]}
 {"id":"calendar.open","name":{"zh":"打开日历","en":"Open the calendar"}}
@@ -23,12 +24,15 @@
 {"id":"export.run","name":{"zh":"按上次的选项导出这篇笔记","en":"Export this note as last time"},"when":"a note is open; computer","replaces":["personal/orbit-pdf/command/quick-export"]}
 {"id":"export.run-word","name":{"zh":"将这篇笔记导出为 Word","en":"Export this note to Word"},"when":"a note is open"}
 {"id":"forge.open","name":{"zh":"打开 GitHub","en":"Open GitHub"},"replaces":["team/orbit-projects/command/open","personal/orbit-projects/command/open-projects"]}
+{"id":"forge.open-connect","name":{"zh":"打开 GitHub 连接窗口","en":"Open GitHub connection"}}
 {"id":"forge.publish-note","name":{"zh":"把这篇笔记发布到 GitHub","en":"Publish this note to GitHub"},"when":"a note is open and its project has a repository","replaces":["team/orbit-projects/command/publish","personal/orbit-projects/command/publish-note"]}
 {"id":"git.backup-now","name":{"zh":"立即备份","en":"Back up now"}}
 {"id":"git.open-backups","name":{"zh":"查看 Git 备份","en":"Show Git backups"}}
 {"id":"graph.open","name":{"zh":"打开依赖图","en":"Open the dependency graph"}}
 {"id":"history.open","name":{"zh":"查看修改记录","en":"Show the history of this note"},"when":"a note is open","replaces":["personal/orbit-personal/command/show-history"]}
 {"id":"identity.open","name":{"zh":"打开身份与设备","en":"Open identity and devices"},"replaces":["team/orbit-identity/command/open-identity","team/orbit-identity/command/publish-member-card"]}
+{"id":"identity.open-groups","name":{"zh":"查看小组","en":"Show groups"},"when":"team"}
+{"id":"identity.open-members","name":{"zh":"查看团队成员","en":"Show team members"},"when":"team"}
 {"id":"inbox.mark-read","name":{"zh":"把收件箱全部标为已读","en":"Mark everything in the inbox as read"},"when":"something is unread","replaces":["team/orbit-notify/command/mark-all-read","personal/orbit-notify/command/mark-notices-read"]}
 {"id":"inbox.open","name":{"zh":"打开收件箱","en":"Open the inbox"},"replaces":["team/orbit-notify/command/open-inbox","personal/orbit-notify/command/open-inbox","team/orbit-identity/command/show-my-reminders","personal/orbit-personal/command/show-my-reminders"]}
 {"id":"layout.narrow-text","name":{"zh":"收窄正文","en":"Make text narrower"},"when":"a note is open","replaces":["team/orbit-identity/command/text-width-narrower","personal/orbit-personal/command/text-width-narrower"]}
@@ -38,7 +42,13 @@
 {"id":"lifecycle.restore","name":{"zh":"恢复","en":"Restore"},"when":"an archived note is open","replaces":["team/orbit-identity/command/restore-document"]}
 {"id":"lint.open-note","name":{"zh":"检查这篇笔记","en":"Check this note"},"when":"a note is open"}
 {"id":"lint.open-vault","name":{"zh":"检查整个仓库","en":"Check the whole vault"}}
-{"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"},"when":"team"}
+{"id":"logs.open","name":{"zh":"打开日志与状态","en":"Open Logs and state"}}
+{"id":"logs.open-state","name":{"zh":"查看当前状态","en":"Open current state"}}
+{"id":"memory.create","name":{"zh":"新建记忆","en":"New memory"}}
+{"id":"memory.open","name":{"zh":"打开记忆","en":"Open Memory"}}
+{"id":"memory.open-new","name":{"zh":"记住这个","en":"Remember this"},"when":"a note is open"}
+{"id":"message.create","name":{"zh":"写消息","en":"Write a message"}}
+{"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"}}
 {"id":"metrics.open","name":{"zh":"打开统计","en":"Open statistics"}}
 {"id":"notify.send-test","name":{"zh":"发送测试横幅","en":"Send a test banner"},"replaces":["team/orbit-notify/command/send-test-banner","personal/orbit-notify/command/send-test-banner","team/orbit-notify/command/request-permission","team/orbit-notify/command/retry-banners"]}
 {"id":"ops.undo","name":{"zh":"撤销 Orbit 刚做的修改","en":"Undo Orbit's last change"},"when":"there is something to undo","replaces":["team/orbit-split-explorer/command/undo-last-change","personal/orbit-split-explorer/command/undo-last-change"]}

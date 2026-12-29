@@ -1,8 +1,8 @@
-import { Refusal } from "../../kernel/index.ts";
-import { devicePlaces, type DeviceSummary, type LegacyEdition } from "../../contracts/transfer.ts";
+import { Refusal, type Gesture, type Of, type Stay } from "../../kernel/index.ts";
+import { devicePlaces, deviceTakers, listRemarks, retry, start, stop, transferStatus, updateRemark, type DeviceSummary, type DeviceTaker, type LegacyEdition, type Taken } from "../../contracts/transfer.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, counted, Disclosure, fill, h, openDialog, pair, PropertyList, sentence, state,
-  type Fold, type Host, type Life, type Property, type Words,
+  ActionRow, AlertBar, asWritten, Button, counted, Disclosure, fill, h, openDialog, pair, PropertyList, sentence, SettingIntro, state,
+  type Fold, type Host, type From, type Property, type Words,
 } from "../../ui/index.ts";
 import { translateHotkeys } from "./commands.ts";
 import { Switch } from "./engine.ts";
@@ -119,6 +119,7 @@ export function openSwitch(
   details: () => Promise<{ team: boolean; sync: boolean; git: boolean; policy: boolean }>,
   declaredCommands?: () => readonly string[],
   versions?: () => Promise<DeviceSummary | null>,
+  session?: { readonly stay: Stay; pressed(event: unknown): Gesture | undefined } | undefined,
 ) {
   const d = gate.device;
   const summary = (live: readonly string[], activeOldCount: number, installedCount: number, obsidianSyncOn: boolean) => switchSummary({
@@ -132,6 +133,105 @@ export function openSwitch(
     if (error instanceof Refusal) return pair(error.says);
     console.error(error);
     return words.unreadable;
+  };
+
+  const history = state<Of<typeof transferStatus.output> | null>(null);
+  const reviewed = state<Of<typeof listRemarks.output> | null>(null);
+  const result = state<Of<typeof start.output> | null>(null);
+  const importing = state(false);
+  const takers = state<readonly DeviceTaker[]>([]);
+  const localResults = state<ReadonlyMap<string, Taken>>(new Map());
+  const check = async (after?: NonNullable<Of<typeof listRemarks.output>["next"]>) => {
+    if (!session) return;
+    const { out } = await session.stay.call(listRemarks, { ...(after && { after }), most: 20 });
+    reviewed.value = out;
+  };
+  const loadHistory = async () => {
+    if (!session || sleeping || !session.stay.may(transferStatus, {}).yes) return;
+    const { out } = await session.stay.call(transferStatus, {});
+    history.value = out;
+    if (out.looks) await check();
+    else reviewed.value = null;
+  };
+  const invoke = (work: (from: From) => Promise<void>) => async (from: From) => {
+    actionError.value = null;
+    try { await work(from); }
+    catch (error) { actionError.value = wordsOf(error); }
+  };
+  const confirm = (event: unknown) => {
+    const press = session?.pressed(event);
+    if (!press) throw new Refusal("person-only", { zh: "请在本窗口确认。", en: "Confirm in this window." });
+    return press;
+  };
+  const outcome = (report: Taken | undefined) => report && [
+    h(SettingIntro, { text: fill(["已导入 {n} 项。原文件保持不变。", "Imported {n}. The original files are unchanged."], { n: report.taken }) }),
+    ...report.left.map(({ what, why }, index) => h(AlertBar, { key: index, tone: "warn", text: fill(["{path}：{reason}", "{path}: {reason}"], { path: asWritten(what), reason: pair(why) }) })),
+  ];
+  const deviceRows = () => !session || sleeping || !history.value?.store ? null : [
+    session.stay.may(retry, {}).yes && h(Button, { label: pair(retry.name), onPress: invoke(async ({ event }) => {
+      await session.stay.call(retry, {}, { press: confirm(event) });
+      await loadHistory();
+    }) }),
+    ...history.value.things.map(outcome),
+    ...takers.value.map(({ name, take }) => [
+      h(Button, { key: take.id, label: pair(name), onPress: invoke(async ({ event }) => {
+        const { out } = await session.stay.call(take, {}, { press: confirm(event) });
+        localResults.value = new Map(localResults.peek()).set(take.id, out);
+      }) }),
+      outcome(localResults.value.get(take.id)),
+    ]),
+  ];
+  const bring = (trial: boolean) => invoke(async ({ event }) => {
+    if (!session || importing.peek()) return;
+    const press = confirm(event);
+    importing.value = true;
+    try {
+      const { out } = await session.stay.call(start, { trial }, { press });
+      result.value = out;
+    } finally {
+      importing.value = false;
+      await loadHistory();
+    }
+  });
+  const historyRows = () => {
+    const status = history.value, report = result.value;
+    if (!status?.store || !session) return null;
+    const notes = reviewed.value;
+    const counts = report?.counts ?? status.later[0]?.counts ?? status.first?.counts ?? [];
+    const working = importing.value || status.is === "running";
+    const text: Words = report
+      ? fill(["已检查 {n} 条记录，新增 {added} 条，{issues} 条需要核对。", "Checked {n} records, added {added}. {issues} need review."], {
+          n: counts.reduce((n, one) => n + one.seen, 0), added: counts.reduce((n, one) => n + one.added, 0), issues: report.looks,
+        })
+      : ["检查旧记录，再决定是否导入。旧文件保持原样，重复导入不会新增相同记录。", "Check the old records before importing. The original files stay untouched, and importing again does not duplicate records."];
+    return [
+      h(SettingIntro, { text }),
+      status.waits && h(AlertBar, { tone: "warn", text: [status.waits.zh, status.waits.en] }),
+      !status.waits && h(ActionRow, { label: ["导入旧记录", "Import previous records"] },
+        working ? h(Button, { label: ["停止导入", "Stop import"], onPress: invoke(async () => {
+          await session.stay.call(stop, {});
+          await loadHistory();
+        }) }) : [
+          h(Button, { label: ["只检查", "Check only"], onPress: bring(true) }),
+          report && !report.run && h(Button, { label: ["导入旧记录", "Import records"], tone: sleeping && (offered.value || needsReload.value) ? "quiet" : "main", onPress: bring(false) }),
+        ]),
+      notes && notes.remarks.length > 0 && h(Disclosure, { label: ["需要核对", "Needs review"], place: "transfer.review", folds: [{
+        id: "issues", says: fill(["需要核对（{n}）", "Needs review ({n})"], { n: status.looks }),
+        draw: () => [
+          ...notes.remarks.map(one => [
+            h(AlertBar, { key: one.remark, text: [one.says.zh, one.says.en] }),
+            one.path && h(SettingIntro, { text: asWritten(one.path + (one.line ? ":" + one.line : "")) }),
+            one.words && h(SettingIntro, { text: asWritten(one.words) }),
+            one.cut && h(SettingIntro, { text: ["仅显示开头，完整原文在旧文件中。", "Only the beginning is shown. The complete text remains in the old file."] }),
+            h(Button, { label: ["已核对，保留原样", "Reviewed, leave unchanged"], onPress: invoke(async () => {
+              await session.stay.call(updateRemark, { remark: one.remark });
+              await loadHistory();
+            }) }),
+          ]),
+          notes.next && h(Button, { label: ["下一页", "Next page"], onPress: invoke(() => check(notes.next!)) }),
+        ],
+      }] }),
+    ];
   };
   const refresh = async () => {
     if (busy.peek()) return;
@@ -154,6 +254,7 @@ export function openSwitch(
       ...keys.untranslatable.map(({ oldFullId, says }) => ({ id: oldFullId, name: asWritten(oldFullId), draw: pair(says) })),
       ...keys.conflicts.map(({ targetId, message }, index) => ({ id: `conflict-${index}`, name: asWritten(targetId), draw: pair(message) })),
     ];
+    await loadHistory();
     const devices = !sleeping && versions ? await versions() : null;
     folds.value = [
       ...(shortcuts.length ? [{
@@ -185,33 +286,38 @@ export function openSwitch(
     catch (error) { actionError.value = wordsOf(error); }
     finally { busy.value = false; }
   };
-  let watching = false;
-  const watch = (life: Life) => {
-    watching = true;
-    let stop: (() => void) | undefined;
-    const update = async () => {
-      try { await refresh(); }
-      catch (error) { offered.value = false; problem.value = wordsOf(error); }
-      if (!life.ended) stop = host.clock.after(1000, () => { if (!life.ended) void update(); });
-    };
-    life.own(() => stop?.());
-    void update();
+  const reload = async () => {
+    actionError.value = null;
+    try { await refresh(); }
+    catch (error) {
+      offered.value = needsReload.value = false;
+      problem.value = wordsOf(error);
+    }
   };
-  openDialog(host.home, host.life, {
+  const layer = openDialog(host.home, host.life, {
     key: "transfer.dialog", title: says.title, width: "medium", start: {},
     draw: form => {
-      if (!watching) watch(form.layer.life);
       const warning = actionError.value ?? problem.value;
       return [
         sentence(intro.value, {}),
         warning && h(AlertBar, { tone: "warn", text: warning }),
+        historyRows(),
+        deviceRows(),
         folds.value.length > 0 && h(Disclosure, { label: words.details, place: "transfer.details", folds: folds.value }),
         h(ActionRow, { label: says.title, end: [
+          h(Button, { key: "refresh", label: ["刷新", "Refresh"], onPress: reload }),
           h(Button, { key: "close", label: says.close, onPress: () => form.layer.close("done") }),
-          sleeping && offered.value && h(Button, { key: "act", label: says.act, tone: "main", onPress: run }),
+          sleeping && offered.value && !needsReload.value && h(Button, { key: "act", label: says.act, tone: "main", onPress: run }),
           sleeping && needsReload.value && h(Button, { key: "reload", label: says.reload, tone: "main", onPress: () => d.reload() }),
         ] }),
       ];
     },
   });
+  if (layer && session && !sleeping) {
+    let offers: readonly DeviceTaker[] = [];
+    const allowed = () => { takers.value = offers.filter(one => session.stay.may(one.take, {}).yes); };
+    layer.life.own(session.stay.items(deviceTakers, items => { offers = items.map(item => item.data); allowed(); }));
+    layer.life.own(session.stay.rights(allowed));
+  }
+  if (layer) void reload();
 }

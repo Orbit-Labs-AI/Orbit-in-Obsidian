@@ -5,10 +5,10 @@ import {
   type Module, type Revision, type Screen, type Setup, type Stamp, type Stay, type When,
 } from "../../../src/kernel/index.ts";
 import { privateFolder as privateRoot } from "../../../src/shared/orbit-root.ts";
-import { pathPrivacy, privateFolder } from "../../../src/contracts/guard.ts";
+import { pathPrivacy, privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import {
-  guardGit, handOverMaintainers, maintainerRoster, maintainers, maintainersChanged,
-  type GitMaintainerSnapshot, type GuardGit, type Maintainers,
+  approvePluginBuild, guardGit, handOverMaintainers, heldConfig, importMaintainers, maintainerRoster, maintainers, maintainersChanged, updateProtectedPaths,
+  type GitMaintainerSnapshot, type GuardGit, type Maintainers, type TeamChecks,
 } from "../../../src/contracts/guard-team.ts";
 import { identityChanged, identityReads, type IdentityReads, type Wrote } from "../../../src/contracts/identity.ts";
 import { replay, samePeople, changesIn, changesFrom, judgeTermRole, type MaintainerWrite } from "../../../src/modules/guard/replay.ts";
@@ -18,6 +18,8 @@ import {
 import { createMaintainersPart } from "../../../src/modules/guard/maintainers.ts";
 import { attachRole } from "../../../src/platform/host/role.ts";
 import { Device, World, seeded } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
+import { Pages } from "../../ui/shell/pages.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { oldKinds } from "../../../src/contracts/old-records.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -52,15 +54,6 @@ class WorkspaceDevice extends Device {
     };
   }
 }
-
-const dummyScreen = (signal: AbortSignal): Screen => ({
-  el: {} as HTMLElement,
-  signal,
-  input: undefined,
-  pressed: {} as Screen["pressed"],
-  title: () => undefined,
-  close: () => undefined,
-});
 
 function fakeIdentityModule(options: {
   mine?: () => readonly string[];
@@ -507,8 +500,25 @@ describe("guard-team G1: authority, recordRule and #8496 asks defaults", () => {
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"], written: [] } }, maintActor).yes, false);
     strictEqual(checkMaintainerRecord({ is: "change", key: TEAM_ROSTER_KEY, field: "members", old: ["alice"], new: ["dave"], before: existing }, maintActor).yes, true);
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: [] } }, maintActor).yes, false);
-    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"] } }, maintActor, "alice").yes, true);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"] } }, maintActor, resolveRoster(existing)).yes, true);
     strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["me"] } }, soloActor).yes, true);
+
+    const gitFounding = resolveRoster(undefined, { verified: true, genesis: "a".repeat(40), maintainers: ["alice", "bob"], diverged: false, terms: [] });
+    const ghAlice = { person: "gh-alice", device: "d1", maintains: true, solo: false, now: 1, restores: false };
+    const ghBob = { person: "gh-bob", device: "d2", maintains: true, solo: false, now: 1, restores: false };
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"], written: ["alice"], logins: { alice: "alice" }, genesis: null, source: "old" } }, maintActor).yes, true);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-alice", "gh-bob"], written: ["gh-alice", "gh-bob"], logins: { alice: "gh-alice", bob: "gh-bob" }, genesis: null, source: "old" } }, ghAlice, gitFounding).yes, true);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-bob"], written: ["gh-bob"], logins: { bob: "gh-bob" }, genesis: null, source: "old" } }, ghBob, gitFounding).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-bob", "gh-mallory"], written: ["gh-bob", "gh-mallory"], logins: { alice: "gh-mallory", bob: "gh-bob" }, genesis: null, source: "old" } }, ghBob, gitFounding).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-alice", "gh-bob", "gh-eve"], written: ["gh-alice", "gh-bob", "gh-eve"], logins: { alice: "gh-alice", bob: "gh-bob" }, genesis: null, source: "old" } }, ghBob, gitFounding).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { administrator: "gh-bob", members: ["gh-alice", "gh-bob"], written: ["gh-alice", "gh-bob"], logins: { alice: "gh-alice", bob: "gh-bob" }, genesis: null, source: "old" } }, ghBob, gitFounding).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-alice", "gh-bob"], written: ["gh-alice", "gh-bob"], logins: { alice: "gh-alice", bob: "gh-bob" }, genesis: "b".repeat(40), source: "old" } }, ghBob, gitFounding).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-alice", "gh-bob"], written: ["gh-alice", "gh-bob"], logins: { alice: "gh-alice", bob: "gh-bob" }, genesis: null, source: "store" } }, ghBob, gitFounding).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["eve"], written: ["eve"], logins: { eve: "eve" }, genesis: null, source: "old" } }, maintActor).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"], written: ["alice"], logins: { alice: "alice" }, genesis: null, source: "old" } }, memberActor).yes, false);
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["alice"], written: ["alice"], logins: { alice: "alice" }, genesis: null, source: "old" } }, { ...maintActor, agent: { id: "helper" } }).yes, false);
+    const divergedFounding = resolveRoster(undefined, { verified: true, genesis: "a".repeat(40), maintainers: ["alice", "bob"], diverged: true, terms: [] });
+    strictEqual(checkMaintainerRecord({ is: "create", key: TEAM_ROSTER_KEY, set: { members: ["gh-alice", "gh-bob"], written: ["gh-alice", "gh-bob"], logins: { alice: "gh-alice", bob: "gh-bob" }, genesis: null, source: "old" } }, ghAlice, divergedFounding).yes, false);
   });
 
   test("guard.private-folder defaults to none without blocking while still holding unreadable legacy null (#8496)", { tags: ["guard.private-folder"] }, () => {
@@ -596,9 +606,9 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     ok(watchFires > 0, "watch fired when roster became verified");
     strictEqual(orbit.unmet({ role: "maintainer" }), undefined, "host updated role to maintainer");
 
-    // Open a maintainer-only view
-    const pageAbort = new AbortController();
-    await world.finish(orbit.show(maintOnlyView, dummyScreen(pageAbort.signal)));
+    const ui = domHost(), pages = new Pages(orbit, ui.host);
+    const closePage = pages.open(ui.win.document.createElement("div"), guard.module.of, maintOnlyView);
+    await world.finish(orbit.still());
     strictEqual(maintViewAborted, false);
 
     // 3. Synchronous read inside tx is identical to before tx even while tx removes alice
@@ -651,9 +661,42 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     strictEqual(api.maintained({ act: "dave.after", n: 2, at: "2026-12-30T00:00:00.000Z", device: "d2", by: { person: "dave" } }), true);
 
     unwatch();
-    pageAbort.abort();
+    closePage();
+    pages.end();
+    ui.dispose();
     stop.abort();
     await mac.close();
+  });
+
+  test("a verified legacy maintainer can explicitly appoint the first administrator once, without changing membership", { tags: ["guard.hand-over-maintainers"] }, async () => {
+    const world = new World(208), guard = makeGuardTestModule();
+    const dev = new WorkspaceDevice(world, [fakeIdentityModule().module, guard.module], "bob", "team");
+    const orbit = await dev.open();
+    const stop = new AbortController();
+    attachRole(orbit, stop.signal);
+    try {
+      await world.finish(orbit.part("guard").start());
+      const members = ["alice", "bob"];
+      await world.finish(orbit.me.call(seedRosterOp, { members, written: members, logins: {}, source: "old" }));
+      await world.finish(orbit.still());
+      const appoint = (input: { successor: string; add?: string[] }) =>
+        world.finish(orbit.me.call(handOverMaintainers, input, { press: orbit.press() }));
+      strictEqual(guard.getApi()!.administrator(), null);
+      await rejects(appoint({ successor: "bob", add: ["charlie"] }), reason("denied"));
+      const before = orbit.me.get(maintainerRoster, TEAM_ROSTER_KEY)!;
+      const change = { is: "change", key: TEAM_ROSTER_KEY, before, field: "administrator", old: null, new: "alice" } as const;
+      const by = { person: "bob", maintains: true, solo: false };
+      strictEqual(checkMaintainerRecord(change, by).yes, true);
+      strictEqual(checkMaintainerRecord({ ...change, new: "unknown" }, by).yes, false);
+      await appoint({ successor: "alice" });
+      await world.finish(orbit.still());
+      strictEqual(guard.getApi()!.administrator(), "alice");
+      deepStrictEqual(guard.getApi()!.people(), members);
+      await rejects(appoint({ successor: "bob" }), reason("denied"));
+    } finally {
+      stop.abort();
+      await dev.close();
+    }
   });
 
   test("one verified administrator appoints several maintainers; a peer cannot take over, even through the record rule", { tags: ["guard.hand-over-maintainers"] }, async () => {
@@ -956,6 +999,65 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     stopC.abort();
     await alice.dev.close();
     await cold.dev.close();
+  });
+
+  test("an author rejected by identity cannot approve synced settings by claiming a maintainer name", { tags: ["guard.maintainer-chain"] }, async () => {
+    const world = new World(209), guard = makeGuardTestModule();
+    const id = fakeIdentityModule({ author: () => null });
+    const dev = new WorkspaceDevice(world, [id.module, guard.module], "alice", "team");
+    const orbit = await dev.open();
+    try {
+      await world.finish(orbit.part("identity").start());
+      await world.finish(orbit.part("guard").start());
+      await world.finish(orbit.me.call(seedRosterOp, { members: ["alice"], written: ["alice"], logins: {}, source: "store" }));
+      await world.finish(orbit.still());
+      strictEqual(guard.getApi()!.maintained({ act: "settings", n: 1, by: { person: "alice" }, device: "unverified" }), null);
+    } finally {
+      await dev.close();
+    }
+  });
+
+  test("native maintainer IDs bind Git authors and only exact approved build digests clear device holds", { tags: ["guard.maintainer-signatures", "guard.hold-unverified-config", "guard.unapproved-plugins", "guard.protected-paths"] }, async () => {
+    const world = new World(210), person = "gh-alice", version = "a".repeat(40), hash = "b".repeat(64);
+    let checks: TeamChecks | undefined, actual = "c".repeat(64);
+    const git = fakeGitService(async () => ({ verified: null, genesis: null, maintainers: [], diverged: false, terms: [] }), {
+      bind(value) { checks = value; },
+      async verifyTeamFile(path) { return { path, trusted: true, unverifiable: false, reason: "ok", author: "alice", headBlob: version, sha256: actual }; },
+    });
+    const dev = new WorkspaceDevice(world, modules.filter(m => m.of.id === "guard"), person, "team", { role: "maintainer", services: [git.service] });
+    const orbit = await dev.open();
+    try {
+      let guard: Guard | undefined;
+      const stop = orbit.me.items(transferGuard, items => { guard = items[0]?.code; });
+      await world.finish(orbit.part("guard").start());
+      await world.finish(orbit.me.call(importMaintainers.team, {
+        key: TEAM_ROSTER_KEY, record: { from: "orbit-sync", edition: "team", place: "Tools/obsidian/sync.json",
+          values: { members: [person], written: [person], logins: {}, genesis: null, source: "old" } },
+      }, { press: orbit.press() }));
+      await world.finish(orbit.still());
+      ok(checks && guard);
+      const trust = await checks.inspect({
+        head: version, order: [{ id: version, email: "1+alice@users.noreply.github.com", at: new Date(world.now).toISOString(), parents: [] }],
+        rosters: new Map(), signers: new Map(), verify: async () => new Map(),
+      });
+      strictEqual(trust.allows(version), true);
+      const generation = guard.generation;
+      await world.finish(orbit.me.call(updateProtectedPaths, { paths: ["Owned/"], topLevel: true }, { press: orbit.press() }));
+      await world.finish(orbit.still());
+      ok(guard.generation > generation);
+      await world.finish(orbit.me.call(approvePluginBuild, { pluginId: "reviewed", assets: { "manifest.json": hash, "main.js": hash } }, { press: orbit.press() }));
+      const files = ["main.js", "manifest.json"].map(asset => ({ path: ".obsidian/plugins/reviewed/" + asset, gone: false, tracked: true, ignored: false, version }));
+      const arriving = guard;
+      const inspect = () => world.finish(arriving.coming(files, new AbortController().signal));
+      await inspect();
+      strictEqual([...orbit.me.all(heldConfig)].length, 2);
+      actual = hash;
+      await inspect();
+      strictEqual([...orbit.me.all(heldConfig)].length, 0);
+      stop();
+    } finally {
+      await dev.close();
+    }
   });
 
   test("a Git pass automatically sorts into the active private root without needing an additional private folder", { tags: ["guard.private-sort"] }, async () => {

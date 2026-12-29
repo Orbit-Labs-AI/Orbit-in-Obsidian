@@ -5,7 +5,7 @@ import { word } from "./align.ts"
 export type Row = {
   text: string; raw: string; key: string; rank: number; kind: string; literal: boolean
   index: number; place?: number; side: number; source: Row[]; peers: Row[]; id?: string; num?: number; list?: Row[]
-  fixed?: boolean; unsafe?: boolean; words?: string[]
+  fixed?: boolean; unsafe?: boolean; definition?: boolean; words?: string[]
 }
 export type Part = { v: Three<Row[]>; rows: Row[]; clash: boolean; held?: boolean }
 const lines = (s: string) => s.match(/[^\n]*\n|[^\n]+$/g) ?? []
@@ -42,6 +42,7 @@ export function read(text: string, side: number, markdown: boolean) {
       for (let i = line; i <= endLine && i < rows.length; i++) rows[i]!.literal = true
       r.unsafe = (b.kind === "code" && !b.closed) || tree.issues.some(issue => issue.block === b)
     }
+    if (b.kind === "footnote") for (let i = line; i <= endLine; i++) rows[i]!.definition = true
     if (b.kind === "table") {
       for (let i = line; i <= endLine; i++) {
         const row = rows[i]!

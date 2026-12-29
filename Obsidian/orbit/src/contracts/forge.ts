@@ -1,13 +1,21 @@
+import { authModule } from "./auth.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import { itemKind, items } from "./detail.ts";
 import { documentModule } from "./document.ts";
 import { happened } from "./activity.ts";
 import {
-  attempts, checkRequests, clearCopies, connection, copiesCleared, createComment, createIssue, getAccount, getHead, getPull, getRepository, hostAddress, item, keepAttempt,
-  mergePull, message, news, problem, pulls, react, reading, rememberCheck, requests, resolveThread, reviewPull, settleAttempt, signInWith, tellNews, updateItem, watchByItself,
+  accountMatch, attempts, autoConnect, checkRequests, clearCopies, copiesCleared, createComment, createIssue, connection, disconnectGitHub,
+  identityGate, item, memberScope, message, openConnect, problem, reading, retryConnection, getAccount, getHead, getPull, getRepository,
+  hostAddress, keepAttempt, mergePull, news, pulls, react, rememberCheck, requests, resolveThread, reviewPull, settleAttempt, signInWith, tellNews,
+  updateItem, watchByItself, type ConnectedAccount,
 } from "./forge-act.ts";
 import { waiting } from "./inbox.ts";
 import { checkNote, listPublished, openPublish, publications, publishNote, recordPublication } from "./forge-publish.ts";
-export { connection, copyLimit, item, message, problem, reading, type Snapshots } from "./forge-act.ts";
+export {
+  accountMatch, autoConnect, connection, copyLimit, disconnectGitHub, identityGate, item, memberScope, message, openConnect, problem, reading,
+  retryConnection, type ConnectedAccount, type Snapshots,
+} from "./forge-act.ts";
+import { identityModule } from "./identity.ts";
 import { clipboard, net, processes, secrets, surroundings } from "./services.ts";
 import { projects, projectModule } from "./project.ts";
 import { createTask, updateTask, tasks, taskModule, ties } from "./task.ts";
@@ -34,7 +42,7 @@ export const rotate = operation({
   id: "forge.change-account", feature: "forge.account-pinned", does: "write", silent: true, agent: "never",
   name: { zh: "更换 GitHub 连接", en: "Change GitHub connection" },
   what: { zh: "立即停用旧连接。新令牌只能在窗口里填写。", en: "End the old connection. A new token can only be entered in the window." },
-  input: shape({ old: maybe(flag()) }), output: shape({ revision: number }),
+  input: shape({ old: maybe(flag()), discover: maybe(number) }), output: shape({ revision: number }),
   writes: [writes(connection, { create: true, fields: ["revision", "copies", "active", "blocked", "old"] })],
 });
 export const keepCopies = operation({
@@ -49,7 +57,7 @@ export interface Entry {
   opened(): Promise<Account>;
 }
 export const connectGitHub = dialog({
-  id: "forge.connect", feature: "forge.settings", name: { zh: "连接 GitHub", en: "Connect GitHub" }, size: "small", icon: "github",
+  id: "forge.connect", feature: "auth.github-connect", name: { zh: "连接 GitHub", en: "Connect GitHub" }, size: "small", icon: "github",
 });
 export const accountPart = settingsPart({
   id: "forge.account", feature: "forge.settings", name: { zh: "GitHub 账号", en: "GitHub account" }, icon: "github",
@@ -57,8 +65,18 @@ export const accountPart = settingsPart({
 export const clearPart = settingsPart({
   id: "forge.maintenance", feature: "forge.clear-cache", name: { zh: "GitHub 本机副本", en: "GitHub device copies" }, icon: "github",
 });
+export interface GitHubConsumers {
+  account(): ConnectedAccount | null;
+  ready(): boolean;
+  fetchCard(path: string, signal: AbortSignal): Promise<{ readonly ok: true; readonly status: number; readonly data: unknown } | { readonly ok: false; readonly problem: Problem }>;
+  remoteHead(repository: string, branch: string, signal: AbortSignal): Promise<{ readonly sha: string } | { readonly problem: Problem }>;
+  watch(listener: () => void): () => void;
+}
+export const gitHubConsumers = point<Record<never, never>, GitHubConsumers>({
+  id: "forge.consumers", feature: "auth.github-consumers", name: { zh: "复用已连接的 GitHub 账号", en: "Reuse the connected GitHub account" }, eager: true,
+});
 export const gitHubEntry = point<Record<never, never>, Entry>({
-  id: "forge.token", feature: "forge.account-pinned", name: { zh: "填写 GitHub 令牌", en: "Enter a GitHub token" },
+  id: "forge.token", feature: "auth.github-secret", name: { zh: "填写 GitHub 令牌", en: "Enter a GitHub token" },
 });
 /** With `repository`, only what belongs to it has changed, with `number` only that item; `reset` without either ends everything. */
 export const changed = signal<{ reset: boolean; repository?: string; number?: number; problem?: Problem }>({
@@ -103,31 +121,37 @@ const details = on.item({
     tasks: on.part({ name: { zh: "关联任务", en: "Related tasks" }, place: "folded", order: 1, as: "own" }),
   },
 });
+export const oldPublicationWriter = oldWriter(publications, "forge.published-list");
 export const forgeModule = contract({
   id: "forge", name: { zh: "GitHub", en: "GitHub" },
   what: { zh: "查看项目的议题和拉取请求，把它们和任务关联起来，并把笔记发布到 GitHub。", en: "Read project issues and pull requests, link them to tasks, and publish notes to GitHub." },
   alarms: true, uses: [processes, secrets, surroundings],
-  needs: [projectModule, taskModule, documentModule], reads: [projects, tasks],
+  needs: [authModule, identityModule, projectModule, taskModule, documentModule], reads: [projects, tasks],
   collections: [attempts, connection, news, publications, pulls, requests],
   signals: [changed, copiesCleared],
   settings: [hostAddress, signInWith, tellNews, watchByItself],
   operations: {
-    rotate, checkNote, checkRequests, clearCopies, copyLink, createComment, createIssue, getAccount, getHead, getPull, getRepository,
-    keepAttempt, keepCopies, linkItem, listPublished, mergePull, openGitHub, openPublish, publishNote, react,
-    readGitHub, recordPublication, rememberCheck, resolveThread, reviewPull, settleAttempt, updateItem,
+    accountMatch, autoConnect, rotate, checkNote, checkRequests, clearCopies, copyLink, createComment, createIssue, disconnectGitHub,
+    getAccount, getHead, getPull, getRepository, identityGate,
+    importTeamPublications: oldPublicationWriter.team, importSoloPublications: oldPublicationWriter.solo,
+    keepAttempt, keepCopies, linkItem, listPublished, memberScope, mergePull, openGitHub, openConnect, openPublish, publishNote,
+    react, readGitHub, recordPublication, rememberCheck, resolveThread, retryConnection, reviewPull, settleAttempt, updateItem,
   },
-  points: [gitHubEntry],
+  points: [gitHubConsumers, gitHubEntry],
   gives: [
     accountPart,
     connectGitHub,
-    give(gitHubEntry, { id: "forge.entry", feature: "forge.account-pinned", data: {} }),
+    give(gitHubConsumers, { id: "forge.consumer-hub", feature: "auth.github-consumers", data: {} }),
+    give(gitHubEntry, { id: "forge.entry", feature: "auth.github-secret", data: {} }),
     way("menu", openGitHub, { id: "forge.folder", at: "file", only: ["folder"], group: "open", icon: "github" }),
     github,
     give(happened, { id: "forge.happened", feature: "forge.alerts", data: { tells: tellNews } }),
     give(items, { id: "forge.item", feature: "forge.item", data: details }),
     way("link", openGitHub, { id: "forge.link" }),
     clearPart,
+    give(oldKinds, { id: "forge.old", feature: "forge.published-list", data: { feature: "forge.published-list" } }),
     command(openGitHub, { icon: "github", replaces: ["team/orbit-projects/command/open", "personal/orbit-projects/command/open-projects"] }),
+    command(openConnect, { icon: "github" }),
     way("menu", openGitHub, { id: "forge.project", at: "project", icon: "github" }),
     way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload" }),
     command(openPublish, { id: "forge.publish-note", name: { zh: "把这篇笔记发布到 GitHub", en: "Publish this note to GitHub" }, input: {}, icon: "upload", needs: "note", replaces: ["team/orbit-projects/command/publish", "personal/orbit-projects/command/publish-note"] }),

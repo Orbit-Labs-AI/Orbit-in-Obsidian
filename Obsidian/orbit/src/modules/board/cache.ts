@@ -66,6 +66,7 @@ interface SourceEntry {
   readonly today: string
   readonly workspace: "solo" | "team"
   readonly code: ItemCode | undefined
+  readonly naming: { current: Naming }
   readonly knownLabels: ReadonlyMap<string, readonly [Assignee, string]>
   readonly personLabels: ReadonlyMap<string, string>
   readonly fileLabels: ReadonlyMap<string, string>
@@ -259,27 +260,36 @@ export class BoardCache {
       entry.today === ask.today &&
       entry.workspace === ask.workspace &&
       entry.code === code &&
+      (entry.naming.current.known === naming.known || typeof entry.naming.current.known === "function" && typeof naming.known === "function") &&
       [...entry.knownLabels.values()].every(([one, label]) => naming.person(one) === label) &&
       [...entry.personLabels].every(([id, label]) => personOf(id) === label) &&
       [...entry.fileLabels].every(([key, label]) => fileOf(key) === label)
-    ) return entry.value
+    ) {
+      entry.naming.current = naming
+      return entry.value
+    }
+    const names = { current: naming }
     const seenKnown = new Map<string, readonly [Assignee, string]>()
     const seenPersons = new Map<string, string>()
     const seenFiles = new Map<string, string>()
     const value = sourceOf({
       ...naming,
+      known: typeof naming.known === "function" ? () => {
+        const { known } = names.current
+        return typeof known === "function" ? known() : known
+      } : naming.known,
       person: one => {
-        const label = naming.person(one)
+        const label = names.current.person(one)
         seenKnown.set(valueOf(one), [one, label])
         return label
       },
       personOf: id => {
-        const label = personOf(id)
+        const label = names.current.personOf?.(id) ?? id
         seenPersons.set(id, label)
         return label
       },
       fileOf: key => {
-        const label = fileOf(key)
+        const label = names.current.fileOf?.(key) ?? key
         seenFiles.set(key, label)
         return label
       },
@@ -287,7 +297,7 @@ export class BoardCache {
     if (!this.#disposed) {
       this.#sourceEntry = {
         tasks, projects, language, me: ask.me, today: ask.today, workspace: ask.workspace, code,
-        knownLabels: seenKnown, personLabels: seenPersons, fileLabels: seenFiles, value,
+        naming: names, knownLabels: seenKnown, personLabels: seenPersons, fileLabels: seenFiles, value,
       }
       this.#shownEntry = null
       this.#countsEntry = null
