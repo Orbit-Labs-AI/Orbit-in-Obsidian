@@ -8,7 +8,7 @@ import {
 import type { MayChange } from "../../contracts/access.ts";
 import { digest, files, filesChanged, implement, key, Refusal, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
 import { pagePrivacy } from "../../contracts/document.ts";
-import { policyChanged } from "../../contracts/guard.ts";
+import { policyChanged, transferGuard } from "../../contracts/guard.ts";
 import { destinationIn } from "../../shared/home.ts";
 import { maintainerRefusal, mergeLines, mergePatterns, privateRefusal, replaceMap, sharedKey, type PlaceWrite } from "./share.ts";
 import { screens, type Screens } from "../../ui/index.ts";
@@ -79,6 +79,7 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
 
   const team = gate.team;
   let retryOnGrant = false;
+  let movesWait = false;
 
   const takeoverLegacy = async (caller: Speaker) => {
     const state = context.get(deviceState, context.device);
@@ -100,7 +101,10 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     engine.notify("kind", [path]);
   }));
   if (team) context.defer(context.rights(caller => {
-    if (retryOnGrant && gate.canManage(caller.by)) context.work.once("legacy", "soon", resume);
+    if (movesWait || (retryOnGrant && gate.canManage(caller.by))) context.work.once("legacy", "soon", resume);
+  }));
+  if (team) context.defer(context.items(transferGuard, () => {
+    if (movesWait && !gate.waitingForRights) context.work.once("legacy", "soon", resume);
   }));
 
   type Moves = Of<typeof followPaths.input>["moves"];
@@ -223,7 +227,13 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     } finally {
       retryOnGrant = !gate.canManage(caller.by);
       await takeoverLegacy(caller);
-      await moving.resume(caller);
+      try {
+        await moving.resume(caller);
+        movesWait = false;
+      } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        movesWait = error.code === "rights-unknown";
+      }
       if (team && gate.canManage(caller.by) && !context.get(deviceState, context.device)?.teamMigrated) {
         await followChanges(caller, [], [], true);
       }
