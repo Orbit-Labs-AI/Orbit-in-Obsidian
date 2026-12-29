@@ -21,7 +21,7 @@ test("changed tests follow re-exports, type and dynamic imports, helper cycles, 
   }
   assert.deepEqual(affectedTests(root, ["src/kernel/page.ts"]), [other]);
   assert.deepEqual(affectedTests(root, ["README.md", "src/modules/c/other.ts"]), []);
-  for (const file of ["../../package.json", "../../package-lock.json", "package.json", "tsconfig.json", "scripts/test.ts"]) {
+  for (const file of ["../../package.json", "../../package-lock.json", "package.json", "tsconfig.json", "scripts/test.ts", "scripts/test-files.ts"]) {
     assert.deepEqual(affectedTests(root, [file]), [first, other], file);
   }
 });
