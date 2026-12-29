@@ -39,7 +39,7 @@ function standingFor(before: Review, wrote: KnownRecord<typeof reviews>["wrote"]
   const evaluation = evaluateReview(held, null, team && { team });
   const actor = { person: by.person, solo: by.solo, maintains: by.maintains, writes: true, ...by.agent && { agent: by.agent } };
   const asker = team ? team.asker : askerOf(held)?.by ?? null;
-  const can = (version: ReviewRequest["version"]) => mayDo(actor, evaluateReview(held, version, team && { team }), asker);
+  const can = (version: ReviewRequest["version"] | null) => mayDo(actor, evaluateReview(held, version, team && { team }), asker);
   return { held, evaluation, asker, can };
 }
 
@@ -81,12 +81,12 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
   if (change.is === "delete" || change.is === "restore") {
     if (!by.restores) return notAllowed;
     if (by.agent && before.decisions.length > 0) return personOnly;
-    if (!creditedTo(before.$.made, by, who, Boolean(by.agent))) return notAllowed;
+    if (!creditedTo(before.$.made, by, who, true)) return notAllowed;
     for (const one of before.decisions) {
       if (by.agent || !creditedTo(wrote("decisions", one.id), by, who, false)) return personOnly;
     }
     for (const one of before.requests) {
-      if (!creditedTo(wrote("requests", one.id), by, who, Boolean(by.agent))) return notAllowed;
+      if (!creditedTo(wrote("requests", one.id), by, who, true)) return notAllowed;
     }
     return yes;
   }
@@ -140,7 +140,7 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       if (!next) {
         touched++;
         const stamp = wrote("requests", id);
-        if (!by.restores || !creditedTo(stamp, by, who, Boolean(by.agent))) return notAllowed;
+        if (!by.restores || !creditedTo(stamp, by, who, true)) return notAllowed;
         if (by.agent && !authorOf(stamp)?.agent) return personOnly;
       } else if (!sameJson(prev, next)) {
         return notAllowed;
@@ -179,9 +179,13 @@ export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
       if (entry?.decision !== null && entry?.decision !== undefined) return answeredRefusal;
     }
 
+    if (by.restores && added.length === 1 && added[0] === by.person && !removed.length) {
+      const left = wrote("asked", by.person);
+      if (left && held.requests.some(one => one.kind === "give-back" && one.round === evaluation.round && one.by === by.person && wrote("requests", one.id)?.act === left.act)) return yes;
+    }
     if (added.length === 0 && removed.length === 1 && removed[0] === by.person) {
       const own = evaluation.people.find(one => one.person === by.person);
-      if (!by.agent && held.asked.includes(by.person) && !own?.decision) return yes;
+      if (held.asked.includes(by.person) && !own?.decision && (by.restores || can(null).includes("give-back"))) return yes;
       return isUpdater ? yes : notAllowed;
     }
     return isUpdater ? yes : notAllowed;

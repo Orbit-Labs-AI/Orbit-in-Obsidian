@@ -124,7 +124,7 @@ test("the numbers count what each person did: giving back and withdrawing are no
   const bob = says("bob", "send-back"), again = says("bob", "approve", { supersedes: [bob.id] }), carol = says("carol", "approve", { supersedes: [bob.id, again.id] });
   const row = { review: "review:1", $: {}, asked: ["bob", "carol"], enough: "every", decisions: [bob, again, carol], requests: [asks("alice"), asks("bob", { kind: "give-back" }), asks("alice", { kind: "withdraw", round: 2 })] } as unknown as Review;
   const look = { all: () => [row], wrote: (_of: unknown, _key: unknown, _field: unknown, member: string) => stamp([...row.requests, ...row.decisions].find(one => one.id === member)?.by ?? "alice") } as unknown as Eye;
-  const source = countedReviews(new Reviews({ workspace: { kind: "team", name: "Crew" }, me: "alice", device: "alice" } as unknown as Context, async () => undefined));
+  const source = countedReviews(new Reviews({ workspace: { kind: "team", name: "Crew" }, me: "alice", device: "alice", setting: () => "one" } as unknown as Context, async () => undefined));
   assert.deepEqual((await source.read(look)).map(one => [one.metric, one.by?.person, one.to]), [["review.requested", "alice", undefined], ["review.approved", "bob", ["alice"]], ["review.approved", "carol", ["alice"]]]);
   assert.deepEqual(source.now!(look, "2026-12-29"), [{ metric: "review.waiting", n: 0 }]);
 });
@@ -136,11 +136,14 @@ test("who may do what follows from the state, his part and what he has answered;
   assert.deepEqual(mayDo(actor("carol"), waiting, "alice"), ["send-back"], "she has approved this version and can still ask for changes");
   assert.deepEqual(mayDo(actor("alice", { writes: true }), waiting, "alice"), ["submit", "update", "withdraw"]);
   assert.deepEqual(mayDo(actor("dan", { writes: true }), waiting, "alice"), [], "somebody who isn't asked can't put himself in");
-  assert.deepEqual(mayDo(actor("bob", { agent: { id: "alphaino" } }), waiting, "alice"), []);
-  assert.deepEqual(mayDo(actor("alice", { agent: { id: "alphaino" } }), waiting, "alice"), ["submit", "update"]);
+  assert.deepEqual(mayDo(actor("bob", { agent: { id: "alphaino" } }), waiting, "alice"), ["give-back"]);
+  assert.deepEqual(mayDo(actor("alice", { agent: { id: "alphaino" } }), waiting, "alice"), ["submit", "update", "withdraw"]);
   assert.deepEqual(mayDo(actor("dan", { writes: true }), null, null), ["submit"]);
   assert.deepEqual(mayDo(actor("me", { solo: true, maintains: true, writes: true }), evaluateReview({ requests: [asks("me")], decisions: [] }, v1), null), ["submit", "approve", "send-back", "withdraw"]);
-  for (const [action, { agent }] of Object.entries(reviewRights)) if (["approve", "send-back", "give-back", "reopen", "withdraw"].includes(action)) assert.equal(agent, "never", action);
+  for (const [action, { agent }] of Object.entries(reviewRights)) {
+    if (["approve", "send-back", "reopen"].includes(action)) assert.equal(agent, "never", action);
+    else assert.equal(agent, "may", action);
+  }
 });
 
 test("a note is read once, again only when it has changed, and never answered with an old version", { tags: ["review.list"] }, async () => {
@@ -193,7 +196,7 @@ test("record rules enforce decision immutability, author-only undo, asked review
   const act = (person: string, more: Partial<AccessActor> = {}): AccessActor => ({ person, device: person, maintains: false, solo: false, now: 1000, restores: false, ...more });
   const askReq = asks("alice"), bobDec = says("bob", "approve", { version: v1 });
   const baseRow = {
-    review: "review:1", file: "file:1", requests: [askReq], decisions: [bobDec], asked: ["bob", "carol"], enough: "one", due: null,
+    review: "review:1", file: "file:1", requests: [askReq], decisions: [bobDec], asked: ["bob", "carol"], enough: "every", due: null,
     $: { of: reviews.id, revision: "r1", made: st("alice"), last: st("bob"), private: false, open: [] },
   } as unknown as Review;
   const writers: Record<string, Stamp> = {

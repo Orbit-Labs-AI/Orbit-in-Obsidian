@@ -2,7 +2,8 @@ import { compareDecisions, evaluateReview, reviews, type Enough, type Review, ty
 import { registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { files, type Context, type Day, type Eye, type Files, type Look, type Revision } from "../../kernel/index.ts";
 import { identities } from "../../shared/held.ts";
-import { askerOf, heldOf, mayDo, teamOf, type Held } from "./rights.ts";
+import { Reviewers, type Roster } from "./team.ts";
+import { askerOf, heldOf, mayDo, type Held } from "./rights.ts";
 import { remarksOn, type Remark } from "./threads.ts";
 import { canonicalFileKey, inOrder, notePrivacy, noteTitle, reviewsOf } from "./state.ts";
 import { seenVersionOf } from "./seen.ts";
@@ -24,7 +25,9 @@ export class Reviews {
   readonly versions: Versions;
   readonly #context: Context;
   readonly register: () => Promise<FileRegister | undefined>;
-  constructor(context: Context, register: () => Promise<FileRegister | undefined>) {
+  readonly reviewers: Reviewers;
+  constructor(context: Context, register: () => Promise<FileRegister | undefined>, members: Roster = () => []) {
+    this.reviewers = new Reviewers(context, members);
     this.#context = context;
     this.register = register;
     this.versions = new Versions(() => this.vault);
@@ -34,7 +37,12 @@ export class Reviews {
 
   /** What holds of these records, and how they stand for this version, whatever has become of the note. */
   standing(look: Pick<Look, "wrote">, rows: readonly Review[], version: string | null) {
-    const { me, device } = this.#context, { solo } = this, held = heldOf(rows, look, identities(solo ? "solo" : "team", me, device), solo), team = solo ? undefined : teamOf(held);
+    const { me, device } = this.#context, { solo } = this;
+    return this.evaluate(heldOf(rows, look, identities(solo ? "solo" : "team", me, device), solo), version);
+  }
+
+  evaluate(held: Held, version: string | null) {
+    const team = this.solo ? undefined : this.reviewers.team(held);
     return { held, team, evaluation: evaluateReview(held, version, team && { team }) };
   }
   remarks(look: Look, register: FileRegister | undefined, file: FileKey, round: number, held?: Held): readonly Remark[] {
@@ -46,13 +54,13 @@ export class Reviews {
   of(look: Look, register: FileRegister | undefined, rows: readonly Review[], version: string | null): ReviewNow {
     const { solo } = this, first = rows[0]!, file = canonicalFileKey(register, first.file!, look), about = register?.about(file, look);
     const { held, team, evaluation } = this.standing(look, rows, version), request = askerOf(held), path = about && about.is !== "unknown" ? about.path : null;
-    const can = mayDo({ person: look.by.person, solo, maintains: solo, writes: true, ...look.by.agent && { agent: look.by.agent } }, evaluation, team?.asker ?? null);
+    const can = mayDo({ person: look.by.person, solo, maintains: solo || this.reviewers.maintains(look.by.person), writes: true, ...look.by.agent && { agent: look.by.agent } }, evaluation, team?.asker ?? null);
     const own = solo ? evaluation.holding : evaluation.people.find(one => one.person === look.by.person)?.decision;
     const answer = own ?? held.decisions.filter(one => solo || one.by === look.by.person).toSorted((a, b) => compareDecisions(a, b))[0];
     return {
       ...!look.by.agent && look.by.person === this.#context.me && version !== null && { seen: seenVersionOf(look, register, file) === version },
       ...evaluation, answered: answer?.version || null, review: first.review, file, path, title: noteTitle(path, first.review), fileState: about?.is ?? "unknown", version, held,
-      askedBy: request && (!solo || request.agent) ? { person: request.by, agent: request.agent } : null, enough: held.enough, due: held.due,
+      askedBy: request && (!solo || request.agent) ? { person: request.by, agent: request.agent } : null, enough: team?.enough ?? held.enough, due: held.due,
       waiting: about?.is === "here" && evaluation.waiting, can: about?.is === "here" ? can : [], revision: first.$.revision,
     };
   }

@@ -4,6 +4,7 @@ import { implement, type Item } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
 import { countedReviews } from "./counted.ts";
 import { attachReviewLine } from "./line.ts";
+import type { Roster } from "./team.ts";
 import { recordShown } from "./seen.ts";
 import { asking } from "./ask.ts";
 import { deciding } from "./decide.ts";
@@ -13,7 +14,7 @@ import { page } from "./page.ts";
 import { Reviews } from "./read.ts";
 import { waitingReviews } from "./waiting.ts";
 
-export default implement(reviewModule, context => {
+export const reviewFor = (members: Roster) => implement(reviewModule, context => {
   let registers: readonly Item<Record<string, never>, FileRegister>[] = [];
   const { promise, resolve } = Promise.withResolvers<void>();
   context.defer(context.items(fileRegister, items => { registers = items; resolve(); }));
@@ -24,7 +25,7 @@ export default implement(reviewModule, context => {
     if (!first) return undefined;
     return first.code ?? await first.load();
   };
-  const reads = new Reviews(context, getRegister), names = new Names(context);
+  const reads = new Reviews(context, getRegister, members), names = new Names(context);
 
   if (context.has(screens)) {
     const ui = context.use(screens);
@@ -41,3 +42,5 @@ export default implement(reviewModule, context => {
     },
   };
 });
+
+export default reviewFor(() => []);

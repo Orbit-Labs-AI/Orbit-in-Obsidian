@@ -220,13 +220,13 @@ const anybody = ["writer", "asker", "reviewer", "maintainer"] as const;
 /** Who may do what, and when. Buttons, operations and the rule for the records read this one table. `none`: no review yet, or a withdrawn one. */
 export const reviewRights = {
   submit: { from: ["none", "waiting", "revised", "sent-back", "changed"], roles: anybody, running: ["asker", "maintainer"], agent: "may" },
-  update: { from: ["waiting", "revised", "sent-back", "changed", "approved"], roles: ["asker", "maintainer"], agent: "asks" },
+  update: { from: ["waiting", "revised", "sent-back", "changed", "approved"], roles: ["asker", "maintainer"], agent: "may" },
   approve: { from: ["none", "waiting", "revised", "sent-back", "changed", "approved"], roles: ["reviewer"], agent: "never" },
   "send-back": { from: ["none", "waiting", "revised", "sent-back", "changed", "approved"], roles: ["reviewer"], agent: "never" },
-  "give-back": { from: ["waiting", "revised", "changed"], roles: ["reviewer"], agent: "never" },
+  "give-back": { from: ["waiting", "revised", "changed"], roles: ["reviewer"], agent: "may" },
   revise: { from: ["sent-back"], roles: ["writer", "asker"], agent: "may" },
   reopen: { from: ["approved", "changed"], roles: anybody, agent: "never" },
-  withdraw: { from: ["waiting", "revised", "sent-back", "changed"], roles: ["asker", "maintainer"], agent: "never" },
+  withdraw: { from: ["waiting", "revised", "sent-back", "changed"], roles: ["asker", "maintainer"], agent: "may" },
 } as const satisfies Record<string, { readonly from: readonly (Exclude<ReviewState, "withdrawn"> | "none")[]; readonly roles: readonly ReviewRole[]; readonly running?: readonly ReviewRole[]; readonly agent: "may" | "asks" | "never" }>;
 export type ReviewAction = keyof typeof reviewRights;
 export const reviewActions = Object.keys(reviewRights) as [ReviewAction, ...ReviewAction[]];
@@ -246,6 +246,8 @@ export const reviewRefusals = {
   unseen: { zh: "你还没有看过这一版，请先打开笔记。", en: "You haven’t seen this version yet. Open the note first." },
   unsaved: { zh: "这篇笔记还有没保存的修改，请稍等再决定。", en: "This note has changes that aren’t saved yet. Wait a moment, then decide." },
   "not-asked": { zh: "这次审阅没有请你参加。", en: "You weren’t asked to review this note." },
+  "too-many": { zh: "请减少审阅人数。", en: "Ask fewer reviewers." },
+  "past-due": { zh: "请选择今天或之后的日期。", en: "Choose today or a later date." },
   "nobody-asked": { zh: "请选择由谁审阅。", en: "Choose who should review it." },
   "unknown-person": { zh: "找不到这位成员，或他已离开团队。", en: "This member can’t be found, or has left the team." },
   "already-asked": { zh: "这篇笔记正在审阅中；要换人、改日期，请找发起审阅的人。", en: "This note is under review already. Whoever asked can change the people and the day." },
@@ -259,12 +261,11 @@ const refuses = <const K extends keyof typeof reviewRefusals>(...codes: K[]) =>
 
 const targetFields = { review: maybe(review), file: maybe(fileKey), path: maybe(notePath) };
 const seenVersion = maybe(versionDigest, { zh: "看到的是哪一版，来自 review.check 或 review.list；不写就是这台设备上最后显示的那一版", en: "The version that was seen, from review.check or review.list; without it the one that stood on this screen last" });
-/** Whom, by when and how many: of `submit` and `reopen` too as soon as they do something with it (`review-ask`). */
 const askFields = {
   people: maybe(list(person, limits.people, { zh: "请哪些成员审阅；Agent 不写就是请它的使用者", en: "Which members should review it; an agent that names nobody asks its own person" })),
   enough: maybe(one(enoughs)), due: maybe(orNull(day({ zh: "希望哪天之前看完；null 去掉日期", en: "The day by which it should be looked at; null takes the day away" }))),
 };
-const askRefusals = ["nobody-asked", "unknown-person", "too-loose", "private"] as const, asks = ["requests", "asked", "enough", "due"] as const;
+const askRefusals = ["nobody-asked", "unknown-person", "too-loose", "too-many", "past-due", "private"] as const, asks = ["requests", "asked", "enough", "due"] as const;
 const saysNote = (verb: Name) => (input: { readonly review?: ReviewKey; readonly file?: FileKey; readonly path?: string }, language: Language, nameOf: (key: string) => string): string => {
   const label = input.path ?? (input.file ? nameOf(input.file) : input.review ? nameOf(input.review) : "");
   return label ? `${verb[language]}${language === "zh" ? "：" : ": "}${label}` : verb[language];
@@ -351,8 +352,8 @@ export const reopenReview = operation({
   id: "review.reopen", feature: "review.reopen", does: "write", agent: "never", uses: [files],
   name: { zh: "重新打开审阅", en: "Reopen review" },
   what: { zh: "由本人将已通过的笔记重新放回待审阅，开启新一轮。", en: "Places an approved note back into review for a new round. Only a person can do this." },
-  input: shape({ ...targetFields }), output: writtenReview, writes: [writes(reviews, { fields: ["requests"] })],
-  refuses: refuses("no-target", "no-note", "no-review", "not-approved", "deleted", "on-its-way", "folder"),
+  input: shape({ ...targetFields, ...askFields }), output: writtenReview, writes: [writes(reviews, { fields: asks })],
+  refuses: refuses("no-target", "no-note", "no-review", "not-approved", "deleted", "on-its-way", "folder", ...askRefusals),
   says: saysNote({ zh: "重新打开审阅", en: "Reopen review" }), example: { input: { path: "Notes/Plan.md" } },
 });
 
@@ -383,16 +384,16 @@ export const submitReview = operation({
   id: "review.submit", feature: "review.request", does: "write", agent: "may", uses: [files],
   name: { zh: "提交审阅", en: "Submit for review" },
   what: { zh: "将一篇笔记提交审阅；Agent 修改笔记后调用它，让你在页首和列表中看到待审阅状态。", en: "Submits a note for review so it waits for you at the top of the page and in review lists." },
-  input: shape({ ...targetFields, note: maybe(text(limits.note, { zh: "修改说明（可选）", en: "Optional note on what changed" })) }),
-  output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "requests"] })], with: [ensureFile],
-  refuses: refuses("no-target", "no-note", "already-approved", "deleted", "on-its-way", "folder"),
+  input: shape({ ...targetFields, ...askFields, note: maybe(text(limits.note, { zh: "修改说明（可选）", en: "Optional note on what changed" })) }),
+  output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", ...asks] })], with: [ensureFile],
+  refuses: refuses("no-target", "no-note", "already-approved", "already-asked", "deleted", "on-its-way", "folder", ...askRefusals),
   says: saysNote({ zh: "提交审阅", en: "Submit for review" }),
   replaces: ["team/orbit-identity/operation/review.request", "personal/orbit-personal/operation/review.request"],
   example: { input: { path: "Notes/Plan.md", note: "Drafted the rollout section" } },
 });
 
 export const updateReview = operation({
-  id: "review.update", feature: "review.new-reviewer", does: "write", agent: "asks", when: { workspace: "team" }, uses: [files],
+  id: "review.update", feature: "review.new-reviewer", does: "write", agent: "may", when: { workspace: "team" }, uses: [files],
   name: { zh: "调整审阅", en: "Change a review" },
   what: { zh: "加入或移除审阅人，修改日期，或改变几个人通过才算数。已经给出的意见和之前的轮次保留。只有发起人和维护者可以这样做。", en: "Adds or takes off reviewers, changes the day or how many have to approve. Answers and earlier rounds stay. Only whoever asked and maintainers may do it." },
   input: shape({ ...targetFields, people: maybe(shape({ add: maybe(list(person, limits.people)), remove: maybe(list(person, limits.people)) })), enough: askFields.enough, due: askFields.due }),
@@ -402,9 +403,9 @@ export const updateReview = operation({
 });
 
 export const giveBackReview = operation({
-  id: "review.give-back", feature: "review.give-back", does: "write", agent: "never", when: { workspace: "team" }, uses: [files],
+  id: "review.give-back", feature: "review.give-back", does: "write", agent: "may", when: { workspace: "team" }, uses: [files],
   name: { zh: "交还", en: "Give back" },
-  what: { zh: "本人说明这次不能审阅。发起人会收到，可以改请别人；其他审阅人不受影响。", en: "A person says that he can’t review it this time. Whoever asked hears of it and can ask somebody else; the other reviewers go on." },
+  what: { zh: "说明这次不能审阅，可撤销。发起人会收到，可以改请别人；其他审阅人不受影响。", en: "Says this reviewer can’t review it this time, with Undo. Whoever asked hears of it and can ask somebody else; the other reviewers go on." },
   input: shape({ ...targetFields, note: maybe(text(limits.note, { zh: "为什么，或建议请谁（可选）", en: "Why, or whom to ask instead (optional)" })) }),
   output: writtenReview, writes: [writes(reviews, { fields: ["asked", "requests"] })],
   refuses: refuses("no-target", "no-note", "no-review", "not-asked", "answered"),
@@ -412,7 +413,7 @@ export const giveBackReview = operation({
 });
 
 export const withdrawReview = operation({
-  id: "review.withdraw", feature: "review.withdraw", does: "write", agent: "never", uses: [files],
+  id: "review.withdraw", feature: "review.withdraw", does: "write", agent: "may", uses: [files],
   name: { zh: "撤回审阅", en: "Withdraw the review" },
   what: { zh: "不再需要审阅这篇笔记：不再等待任何人。之前的意见和轮次保留。", en: "The note needs no review any more, so it waits for nobody. Answers and earlier rounds stay." },
   input: shape({ ...targetFields, note: maybe(text(limits.note, { zh: "为什么（可选）", en: "Why (optional)" })) }),
@@ -483,7 +484,7 @@ export const openWaiting = operation({
 
 export const enoughApprovals = setting({
   id: "review.enough", feature: "review.several", type: one(enoughs), normal: "one", for: "team", level: "main", when: { workspace: "team" },
-  name: { zh: "几个人通过才算数", en: "How many have to approve" }, what: { zh: "请了几位成员审阅时的规则。选“每个人”后，发起人不能放宽。", en: "The rule when several members are asked. With everybody, whoever asks can’t loosen it." },
+  name: { zh: "几个人通过才算数", en: "How many have to approve" }, what: { zh: "选“每个人”后，发起人不能放宽审阅要求。", en: "If everybody must approve, the person requesting a review cannot loosen that rule." },
   says: { one: { zh: "请了几个人审阅时，{一人通过即可}。", en: "When several people review a note, {one approval is enough}." }, every: { zh: "请了几个人审阅时，{每个人都要通过}。", en: "When several people review a note, {everybody has to approve}." } },
 });
 export const freeProperties = setting({
@@ -523,7 +524,6 @@ export const reviewItem = on.item({
 
 /** A declaration without its code doesn't compile, so what is still to build stands apart, by piece. Each piece moves its own into `reviewModule`; the last one removes this. */
 export const toBuild = {
-  "review-ask": { operations: { giveBackReview, updateReview, withdrawReview }, settings: [enoughApprovals] },
   "review-dialog": { operations: { openAsk }, gives: [askDialog, command(openAsk, { needs: "note", icon: "user-round-check" }), way("menu", openAsk, { at: "file", group: "change", icon: "user-round-check" })] },
   "review-panes": { operations: { openWaiting }, gives: [command(openWaiting, { icon: "list-checks", replaces: ["team/orbit-split-explorer/command/show-review", "personal/orbit-split-explorer/command/show-review"] })] },
   "review-timeline": { operations: { listSteps } },
@@ -542,7 +542,8 @@ export const reviewModule = contract({
   id: "review", name: { zh: "审阅", en: "Reviews" },
   what: { zh: "跟踪 Agent 或你修改后的笔记审阅状态，按版本通过、要求修改，并自动发现通过后的变动。", en: "Tracks review rounds on a note by its lasting file key, approves one version, requests changes with a reason, and flags later edits without Git." },
   when: { workspace: "solo" }, needs: [detailModule, documentModule, editorModule], uses: [files], collections: [reviews, reviewSeen, reviewTexts], reads: [registeredFiles, threads, comments],
-  operations: { approveReview, checkReview, keepSeen, listReviews, openReview, reopenReview, reviseReview, sendBackReview, submitReview },
+  operations: { submitReview, approveReview, checkReview, giveBackReview, keepSeen, listReviews, openReview, reopenReview, reviseReview, sendBackReview, updateReview, withdrawReview },
+  settings: [enoughApprovals],
   events: [reviewChanged, reviewCreated],
   gives: [
     command(approveReview, { needs: "note", icon: "check-circle" }),

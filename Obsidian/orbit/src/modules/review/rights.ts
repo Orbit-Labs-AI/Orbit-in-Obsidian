@@ -36,7 +36,8 @@ export function heldOf(rows: readonly Review[], look: Pick<Look, "wrote">, who: 
     for (const one of row.asked) { const stamp = look.wrote(reviews, row.review, "asked", one), person = stamp && who(one, stamp); if (person) asked.add(person); }
   }
   const enough = rows.some(row => row.enough === "every" || row.$?.open?.some(o => o.is === "other-value" && o.field === "enough" && o.value === "every")) ? "every" : "one";
-  const due = rows.flatMap(row => row.due ?? []).toSorted()[0] ?? null;
+  const due = rows.flatMap(row => [...row.due ? [row.due] : [], ...row.$?.open?.flatMap(one =>
+    one.is === "other-value" && one.field === "due" && typeof one.value === "string" ? [one.value as Day] : []) ?? []]).toSorted()[0] ?? null;
   return { requests: [...requests.values()], decisions: [...decisions.values()], asked: [...asked], enough, due, void: [...empty.values()].filter(one => !seenIds.has(one.id)) };
 }
 
@@ -58,7 +59,7 @@ export function mayDo(actor: Actor, review: (Pick<ReviewEvaluation, "state" | "p
   const state = !review || review.state === "withdrawn" ? "none" : review.state, own = review?.people.find(one => one.person === actor.person);
   const roles = new Set<ReviewRole>(actor.solo ? ["asker", "reviewer", "writer", "maintainer"] : []);
   if (asker === actor.person) roles.add("asker");
-  if (own && state !== "none") roles.add("reviewer");
+  if (own && own.is !== "left" && state !== "none") roles.add("reviewer");
   if (actor.writes) roles.add("writer");
   if (actor.maintains) roles.add("maintainer");
   const answered = own !== undefined && own.decision !== null;

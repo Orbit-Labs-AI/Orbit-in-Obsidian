@@ -6,11 +6,11 @@ import { createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { createTask } from "../../../src/contracts/task.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import {
-  agentEntry, contract, files, filesChanged, implement, offer, operation, resolveConflict, shape, undo, writes, updateSettings,
-  type AgentEntry, type Context, type FileChange, type Module, type Stay, type Tx,
+  agentEntry, contract, files, filesChanged, implement, offer, resolveConflict, undo, updateSettings,
+  type AgentEntry, type Context, type FileChange, type Module, type Stay,
 } from "../../../src/kernel/index.ts";
 import { changesOf } from "../../../src/modules/review/diff.ts";
-import { Hub } from "../../kit/world/carriers.ts";
+import { alterText, batch, bridgeContract, teamDesk } from "./crew.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { follow } from "../../../src/modules/review/follow.ts";
 import { attachReviewLine } from "../../../src/modules/review/line.ts";
@@ -21,12 +21,6 @@ import { screens, state, type Screens } from "../../../src/ui/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { VaultFiles } from "../document/harness.ts";
 
-const bridgeContract = contract({
-  id: "test-verdict-signals",
-  fixed: true,
-  name: { en: "Signals", zh: "信号" },
-  what: { en: "Signals", zh: "信号" },
-});
 const agentHostContract = contract({
   id: "agent",
   uses: [agentEntry],
@@ -393,59 +387,6 @@ test("only my own visible remarks on this note in this round can stand in for a 
   assert.equal((await send()).out.state, "sent-back");
 });
 
-const batch = operation({
-  id: "review.batch", feature: "review.people-decide", does: "write", agent: "may", name: bridgeContract.name, what: bridgeContract.what,
-  input: shape({}), writes: [writes(reviews, { fields: ["decisions", "due"] })], says: () => "Change date and send back",
-});
-const alterText = operation({
-  id: "review.alter-text", feature: "review.check", does: "write", agent: "may", name: bridgeContract.name, what: bridgeContract.what,
-  input: shape({}), writes: [writes(reviewTexts, { fields: ["text"] })], says: () => "Replace the approved text",
-});
-
-async function teamDesk(t: TestContext, seed = 61, opened?: (path: string) => void) {
-  const world = new World(seed), hub = new Hub(world);
-  const teamMods = modules.map((m): Module => {
-    if (m.of.id !== "review") return m;
-    const { when: _soloOnly, ...team } = m.of;
-    return {
-      of: { ...team, operations: { ...team.operations, alterText, batch } },
-      load: async () => ({ default: async (context, caller) => {
-        const here = opened ? Object.create(context, { use: { value: (service: typeof screens) => service === screens ? { notes: { show: opened } } : context.use(service) } }) as Context : context;
-        const real = await (await m.load()).default(here, caller);
-        return { ...real, operations: { ...real.operations, batch: { do: (tx: Tx) => {
-          for (const row of tx.all(reviews)) {
-            const first = row.decisions[0]!;
-            tx.change(reviews, row.review, { due: "2027-01-01", decisions: { add: [{ ...first, id: "through-batch", kind: "send-back", reason: "Change it" }] } });
-          }
-        } }, alterText: { do: (tx: Tx) => {
-          for (const row of tx.all(reviewTexts)) tx.change(reviewTexts, row.kept, { text: "different" });
-        } } } };
-      } }),
-    };
-  });
-  const openDevice = async (person: string, seedNotes: Record<string, string>) => {
-    let emitChange: ((c: FileChange) => void) | undefined;
-    const vault = new VaultFiles(() => world.now, c => emitChange?.(c));
-    for (const [p, text] of Object.entries(seedNotes)) vault.seed(p, text, 1000);
-    const bridge: Module = {
-      of: bridgeContract,
-      load: async () => ({ default: implement(bridgeContract, ctx => { emitChange = c => { if (!ctx.signal.aborted) ctx.emit(filesChanged, c); }; return {}; }) }),
-    };
-    const dev = new Device(world, [...teamMods, bridge], person);
-    const baseSetup = dev.setup.bind(dev);
-    dev.setup = () => ({ ...baseSetup(), workspace: { kind: "team", name: "Crew" }, services: [...(baseSetup().services ?? []), offer(files, vault.service)] });
-    const orbit = await dev.open();
-    t.after(() => dev.close());
-    await world.finish(orbit.part(bridgeContract.id).start());
-    await world.finish(orbit.part(guardModule.id).start());
-    await world.finish(orbit.part(documentModule.id).start());
-    await world.finish(orbit.part("review").start());
-    await world.run();
-    return { dev, orbit, vault };
-  };
-  return { world, hub, openDevice };
-}
-
 test("team decide refuses unasked person with not-asked; Bob+Carol 1 MB approve writes text once and Carol's text survives Bob's Undo across restart and two devices", {
   tags: ["review.approve", "review.people-decide", "review.two-devices", "review.check"],
 }, async t => {
@@ -461,11 +402,7 @@ test("team decide refuses unasked person with not-asked; Bob+Carol 1 MB approve 
   await world.finish(hub.meet(carol.dev, "sync"));
   await world.run();
 
-  const sub = (await world.finish(alice.orbit.me.call(submitReview, { path: "Notes/Big.md", note: "Check 1 MB" }))).out;
-  await world.finish(alice.orbit.store.commit({
-    by: { person: "alice" }, via: "window", op: submitReview.id,
-    do: [alice.orbit.store.table(reviews).change(sub.review, { "asked/bob": true, "asked/carol": true })],
-  }));
+  const sub = (await world.finish(alice.orbit.me.call(submitReview, { path: "Notes/Big.md", note: "Check 1 MB", people: ["bob", "carol"] }))).out;
   await world.finish(hub.meet(alice.dev, "sync"));
   await world.finish(hub.meet(bob.dev, "sync"));
   await world.finish(hub.meet(carol.dev, "sync"));

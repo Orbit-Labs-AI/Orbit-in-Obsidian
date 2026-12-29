@@ -5,7 +5,7 @@ import type { FileKey, FileRegister } from "../../contracts/document.ts";
 import { Refusal, type Act, type Archive, type Context, type Eye, type Implementation, type Look, type Tx } from "../../kernel/index.ts";
 import type { Reviews } from "./read.ts";
 import { standingOf, summaryOf } from "./read.ts";
-import { mayDo, teamOf } from "./rights.ts";
+import { mayDo } from "./rights.ts";
 import { seenVersionOf, waitForSave } from "./seen.ts";
 import { createReview, entryId, filed, momentOf, notePrivacy, noteTitle, prepare, readVaultFile, refuse, resolveTarget, type Seen, type TargetInput } from "./state.ts";
 
@@ -75,8 +75,8 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
     if (seen.private && !reads.solo) refuse("private");
     const { file, rows } = filed(tx, seen), { version, versionAt } = seen.note;
     const now = rows.length ? reads.of(tx, seen.register, rows, version) : null;
-    const team = reads.solo || !now ? undefined : teamOf(now.held);
-    const actor = { person: tx.by.person, solo: reads.solo, maintains: reads.solo, writes: true, ...tx.by.agent && { agent: tx.by.agent } };
+    const team = reads.solo || !now ? undefined : reads.reviewers.team(now.held);
+    const actor = { person: tx.by.person, solo: reads.solo, maintains: reads.solo || reads.reviewers.maintains(tx.by.person), writes: true, ...tx.by.agent && { agent: tx.by.agent } };
     const can = mayDo(actor, now, team?.asker ?? null);
     if (!can.includes(kind)) {
       const own = now?.people.find(one => one.person === tx.by.person);
