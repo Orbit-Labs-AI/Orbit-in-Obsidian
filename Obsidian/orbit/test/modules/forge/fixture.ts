@@ -1,15 +1,25 @@
-import { offer, Orbit, type Gesture } from "../../../src/kernel/index.ts";
+import { offer, Orbit, type Gesture, type Provider } from "../../../src/kernel/index.ts";
 import { net, processes, secrets, type Processes, type Secrets } from "../../../src/contracts/services.ts";
 import { oldSecret } from "../../../src/contracts/transfer.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { taskModules } from "../task/fixture.ts";
-import { documentModule } from "../../../src/contracts/document.ts";
 import { createProject } from "../../../src/contracts/project.ts";
+import { authModule } from "../../../src/contracts/auth.ts";
+import { documentModule } from "../../../src/contracts/document.ts";
 import { forgeModule, gitHubEntry, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
+import { identityModule } from "../../../src/contracts/identity.ts";
 import { FakeGitHub, repo } from "./fake-github.ts";
 
-export async function start(options: { team?: boolean; processes?: Processes; old?: (key: string) => Promise<string | null>; ephemeral?: boolean } = {}) {
-  const world = new World(), modules = [...taskModules, { of: documentModule, load: () => import("../../../src/modules/document/index.ts") }, { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") }];
+export const forgeModules = [
+  ...taskModules,
+  { of: authModule, load: () => import("../../../src/modules/auth/index.ts") },
+  { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+  { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+  { of: forgeModule, load: () => import("../../../src/modules/forge/index.ts") },
+];
+
+export async function start(options: { team?: boolean; processes?: Provider<Processes>; old?: (key: string) => Promise<string | null>; ephemeral?: boolean } = {}) {
+  const world = new World(), modules = forgeModules;
   const device = new Device(world, modules, "ada");
   const fake = new FakeGitHub(), raw = new Map<string, string>();
   const vault: Secrets = {
@@ -20,7 +30,7 @@ export async function start(options: { team?: boolean; processes?: Processes; ol
     device.orbit = await world.finish(Orbit.open(device.host(), modules, {
       ...device.setup(), ...(options.team && { workspace: { kind: "team" as const, name: "Team" } }),
       services: [offer(net, fake.controller.service), ...options.ephemeral ? [] : [offer(secrets, vault)],
-        ...options.processes ? [offer(processes, options.processes)] : [], ...options.old ? [offer(oldSecret, { get: options.old })] : []],
+        ...options.processes ? [offer<Processes>(processes, options.processes)] : [], ...options.old ? [offer(oldSecret, { get: options.old })] : []],
     }));
     await world.finish(device.orbit.caughtUp());
   };

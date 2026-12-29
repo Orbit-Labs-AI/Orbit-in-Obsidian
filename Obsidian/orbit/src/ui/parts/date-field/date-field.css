@@ -2,17 +2,7 @@
   /* As flat as the word of a Picker, with the ground a little wider than the date. */
   .orbit-date-field-trigger {
     gap: 8px;
-    min-inline-size: 0;
-    padding-block: 4px;
-    color: var(--orbit-ink);
     font-variant-numeric: tabular-nums;
-    flex: 0 1 auto;
-    margin-inline-start: -10px;
-    padding-inline: 10px;
-  }
-
-  .orbit-date-field-trigger[aria-disabled="true"] {
-    cursor: default;
   }
 
   .orbit-date-field-slip {
@@ -35,7 +25,7 @@
     outline: none;
     border-block-end-color: var(--orbit-here);
     border-radius: 0;
-    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 100% / 100% 1px no-repeat;
+    background: linear-gradient(var(--orbit-here) 0 0) 0 100% / 100% 1px no-repeat;
   }
 
   .orbit-date-field-slip-preview {
@@ -177,10 +167,4 @@
     border-block-start: 1px solid var(--orbit-line);
   }
 
-  @media (hover: none) {
-    .orbit-date-field-slip-quick-btn,
-    .orbit-date-field-slip-rep-btn {
-      min-inline-size: var(--orbit-target);
-    }
-  }
 }

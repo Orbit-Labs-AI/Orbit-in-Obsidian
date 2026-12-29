@@ -59,6 +59,10 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" ? value as Record<string, unknown> : undefined;
 }
 
+function canCreateMarkdown(value: unknown): value is NewMarkdown {
+  return typeof asRecord(value)?.["createNewMarkdownFile"] === "function";
+}
+
 export const BORROWED: readonly BorrowedEntry[] = [
   {
     id: "newMarkdown",
@@ -70,8 +74,8 @@ export const BORROWED: readonly BorrowedEntry[] = [
       zh: "只有使用 Orbit 的“新建笔记”命令时，才能自动记录创建者。",
     },
     read(app) {
-      const manager = asRecord(asRecord(app)?.["fileManager"]);
-      if (typeof manager?.["createNewMarkdownFile"] === "function") return manager as unknown as NewMarkdown;
+      const manager = asRecord(app)?.["fileManager"];
+      if (canCreateMarkdown(manager)) return manager;
     },
   },
   {
