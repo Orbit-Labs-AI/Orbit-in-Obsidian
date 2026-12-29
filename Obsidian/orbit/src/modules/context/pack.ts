@@ -2,7 +2,7 @@ import {
   contextLimits, contextRefusals, isWhole, readDiscussion, recordPrivacy,
   type Ask, type ContextOmitted, type ContextPacket, type Discussion, type Handle, type OmissionReason,
 } from "../../contracts/context.ts";
-import { documentModule, files, getFile, type FileKey } from "../../contracts/document.ts";
+import { documentModule, getFile, type FileKey } from "../../contracts/document.ts";
 import { asked } from "../../contracts/mention.ts";
 import { getProject, projectModule, type ProjectKey } from "../../contracts/project.ts";
 import { getDescription, getTask, parts, taskModule, type TaskKey, type TaskProfile } from "../../contracts/task.ts";
@@ -16,7 +16,9 @@ const reason = (error: unknown): OmissionReason => {
   if (!(error instanceof Refusal)) throw error;
   switch (error.code) {
     case "missing": case "not-here": case "gone": return "gone";
-    case "changed": case "stale": return "changed";
+    case "changed": case "stale": case "unsure": return "changed";
+    case "busy": case "no-note": case "on-its-way": return "unavailable";
+    case "too-long": return "too-long";
     case "off": case "private": case "not-allowed": case "forbidden": return "not-allowed";
     default: throw error;
   }
@@ -63,16 +65,7 @@ export async function pack(context: Context, as: Speaker, ask: Ask, limit: numbe
       return;
     }
     if (packet.full) return packet.omit("note", pick.address, "too-long");
-    const vault = context.use(files, as);
-    let raw: string;
-    try {
-      raw = await vault.read(out.path);
-    } catch (error) {
-      if (!vault.get(out.path)) throw new Refusal("missing", "Not found");
-      throw error;
-    }
-    as.signal.throwIfAborted();
-    const value = new Note(file, out.path, raw, privateNote);
+    const value = await Note.read(as, file, out.path, privateNote);
     notes.set(file, value);
     value.add(packet, pick);
   }

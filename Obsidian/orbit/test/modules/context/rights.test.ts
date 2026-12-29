@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { comments, createComment, replyTo, threads } from "../../../src/contracts/comment.ts";
 import { readDiscussion } from "../../../src/contracts/context.ts";
+import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { getFile } from "../../../src/contracts/document.ts";
 import type { Handle } from "../../../src/contracts/mention.ts";
 import { createProject, getProject } from "../../../src/contracts/project.ts";
@@ -275,4 +276,31 @@ test("when citations barely fit, the first whole passage survives an overflow of
     assert.equal(packet.sources[0]?.text, "Here.", String(limit));
     assert.ok(packet.omitted.length > 0);
   }
+});
+
+test("the page, revision and short address come from the same unsaved editor state", { tags: ["context.freshness", "context.pack"] }, async t => {
+  const env = await openHarness();
+  t.after(env.close);
+  const file = await env.addNote("Dock.md", "# Dock\n\nNine boats.");
+  const pane = env.notes.open("Dock.md");
+  pane.type({ from: pane.text.indexOf("Nine"), to: pane.text.length, insert: "Ten boats." });
+  const { out } = await env.world.finish(env.bot.call(getBlocks, { file }));
+  const place = file + out.blocks.at(-1)!.at;
+  const packet = await env.pack(makeAsk("?", [{ ...note(file), on: { to: "place", place }, seen: out.version, words: "Ten boats." }]));
+  assert.equal(packet.sources[0]?.text, "Ten boats.");
+  assert.equal(packet.sources[0]?.revision, out.version);
+  assert.equal(packet.sources[0]?.changed, false);
+  assert.doesNotMatch(JSON.stringify(packet), /Nine boats/);
+});
+
+test("a docmodel refusal never falls back to the saved file", privacy, async t => {
+  const env = await openHarness({ guard: guardFor(new Set([getBlocks.id])) });
+  t.after(env.close);
+  const file = await env.addNote("Blocked.md", "Only the disk knows.");
+  const before = env.vault.counts.reads;
+  await assert.rejects(env.world.finish(env.bot.call(getBlocks, { file })), e => e instanceof Refusal && e.code === "not-allowed");
+  const packet = await env.pack(makeAsk("?", [note(file)]));
+  assert.equal(packet.sources.length, 0);
+  assert.equal(packet.omitted[0]?.why, "not-allowed");
+  assert.equal(env.vault.counts.reads, before);
 });
