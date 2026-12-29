@@ -821,7 +821,7 @@ if (scenario === "solo-private") {
     await expect("Notes/plan.md", "human", null);
     assert.equal(await readFile(file, "utf8"), edited);
   });
-  step("the active note receives the section commands and the native picker", async () => {
+  step("the active note receives the section commands and the folder picker", async () => {
     const commands = await hand.run(async () => {
       const app = (window as any).app;
       await app.workspace.getLeaf("tab").openFile(app.vault.getAbstractFileByPath("Notes/plan.md"));
@@ -845,7 +845,10 @@ if (scenario === "solo-private") {
     await press("move-to-human");
     await selected("human");
     await press("open-folder-picker");
-    await hand.until("native file move prompt", () => !!document.querySelector(".prompt input"));
+    await hand.until("folder picker with its search and the folders of the vault", () => {
+      const dialog = document.querySelector(".orbit-dialog");
+      return !!dialog?.querySelector("input[role=combobox]") && dialog.querySelectorAll("[role=option]").length > 1;
+    });
     await hand.key("Escape", "Escape", 27);
     await press("create-snapshot");
     await hand.until("snapshot available", async () => {

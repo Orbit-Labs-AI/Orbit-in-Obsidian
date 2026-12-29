@@ -1452,7 +1452,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
     return { actions, jobBlocks };
   }
 
-  const { actions, jobBlocks } = auditWorkflow("verify.yml", workflow, 5, 6);
+  const { actions, jobBlocks } = auditWorkflow("verify.yml", workflow, 5, 7);
   assert.ok(actions.some(ref => ref.startsWith("actions/upload-artifact@")));
   assert.ok(actions.some(ref => ref.startsWith("actions/download-artifact@")));
   assert.doesNotMatch(workflow, /^\s*ref:/m);
@@ -1487,6 +1487,12 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(jobBlocks["package-tests"], /if:.*!cancelled\(\).*github\.event_name == 'push'/);
   assert.match(jobBlocks["package-tests"], /if-no-files-found: error/);
   assert.match(jobBlocks["package-tests"], /path: .*\/orbit-round\/round\.json/);
+  assert.match(jobBlocks["package-tests"], /--no-install-recommends fonts-wqy-zenhei/);
+  assert.match(jobBlocks["package-tests"], /fonts-noto-cjk/);
+  const fontInstallAt = jobBlocks["package-tests"].indexOf("fonts-wqy-zenhei");
+  const fontCacheAt = jobBlocks["package-tests"].indexOf("fc-cache -f");
+  const packageRunAt = jobBlocks["package-tests"].indexOf("Run package test group");
+  assert.ok(fontInstallAt >= 0 && fontInstallAt < fontCacheAt && fontCacheAt < packageRunAt);
   assert.match(jobBlocks.verify, /pattern: orbit-linux-\$\{\{ github\.sha \}\}-\*/);
   assert.match(jobBlocks.verify, /run: node scripts\/ci\.mjs --phase coverage/);
 

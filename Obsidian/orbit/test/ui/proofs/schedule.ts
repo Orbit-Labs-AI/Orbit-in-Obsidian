@@ -379,7 +379,7 @@ export const schedule: readonly Proof[] = [
       const timelineText = await screen.run(() => {
         const shortBar = document.querySelector<HTMLElement>('.orbit-schedule-bar[data-schedule-item="t6"] .orbit-schedule-bar-title');
         const wideBar = document.querySelector<HTMLElement>('.orbit-schedule-bar[data-schedule-item="t2"] .orbit-schedule-bar-title');
-        const treeW = document.querySelector<HTMLElement>(".orbit-schedule-tree")!.getBoundingClientRect().width;
+        const treeW = document.querySelector<HTMLElement>(".orbit-schedule-tree-head")!.getBoundingClientRect().width;
         return { shortHidden: Boolean(shortBar?.hidden), wideHidden: Boolean(wideBar?.hidden), treeW: Math.round(treeW) };
       });
       assert.equal(timelineText.shortHidden, true);
@@ -388,7 +388,7 @@ export const schedule: readonly Proof[] = [
       const splitter = await screen.at(".orbit-schedule-splitter");
       await screen.drag(splitter, { x: splitter.x + 120, y: splitter.y });
       await screen.rest(60);
-      const widerTree = await screen.run(() => Math.round(document.querySelector<HTMLElement>(".orbit-schedule-tree")!.getBoundingClientRect().width));
+      const widerTree = await screen.run(() => Math.round(document.querySelector<HTMLElement>(".orbit-schedule-tree-head")!.getBoundingClientRect().width));
       assert.ok(widerTree >= timelineText.treeW + 80, `splitter drag should widen name column (${timelineText.treeW} -> ${widerTree})`);
     },
   },

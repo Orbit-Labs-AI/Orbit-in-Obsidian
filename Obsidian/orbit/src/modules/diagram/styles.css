@@ -194,7 +194,12 @@ body button.orbit-diagrams-icon-btn { all: revert-layer; }
     gap: 2px;
     inline-size: auto;
     block-size: auto;
+    flex-wrap: nowrap;
     container-type: normal;
+  }
+
+  .orbit-layer[data-kind="dialog"] .orbit-diagrams-zoombar > .orbit-root > :not([hidden]) ~ :not([hidden]) {
+    margin-block-start: 0;
   }
 
   /* The scale keeps its width while it counts, so nothing beside it moves. */

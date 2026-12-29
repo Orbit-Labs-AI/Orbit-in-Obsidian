@@ -87,7 +87,7 @@ export const dependencyGraph: readonly Proof[] = [
     const facts = await screen.run(root => [...document.querySelectorAll(`${root}-facts`)].map(at => `${at.closest<HTMLElement>("[data-id]")!.dataset.id} ${at.querySelectorAll(`${root}-fact`).length}`), root);
     assert.deepEqual(facts.sort(), ["U-002 2", "U-006 2", "U-008 1"], "U-008 says its day because that contradicts another one");
     const says = await screen.run(root => document.querySelector(`${root}-says`)!.textContent, root);
-    assert.match(says!, /^能开始 2日期矛盾 39 步$/);
+    assert.match(says!, /^能开始 2日期矛盾 39 步已结束 15 项$/);
     const levels = await screen.run(root => ({ frames: [...document.querySelectorAll(`${root} *`)].filter(at => getComputedStyle(at).boxShadow !== "none" && at.parentElement!.closest(`${root}-cell`)).length, acts: [...document.querySelectorAll(`${root} [role="button"]`)].filter(at => !at.closest("[data-map] [data-id]")).length }), root);
     assert.deepEqual(levels, { frames: 0, acts: 5 }, "no card in a card, and at most five things to press beside the cards");
   } },
@@ -337,7 +337,7 @@ export const dependencyGraph: readonly Proof[] = [
     const columns = () => screen.run(root => { const at = document.querySelector<HTMLElement>(`${root}-scroller`)!; return { needed: at.scrollHeight > at.clientHeight, bar: at.offsetWidth - at.clientWidth, wide: getComputedStyle(at.firstElementChild!.nextElementSibling!.nextElementSibling!).gridTemplateColumns }; }, root);
     await open(screen, 1100, {}, 1000);
     const free = await columns();
-    await screen.size(1100, 480);
+    await screen.size(1100, 400);
     await screen.rest(150);
     const tight = await columns();
     assert.deepEqual([free.needed, tight.needed, tight.bar], [false, true, 17]);
