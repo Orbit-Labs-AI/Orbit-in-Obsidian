@@ -307,7 +307,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       return path === undefined ? null : margins?.toggle(path) ?? false;
     },
     offer(what, open) {
-      const said = what === "list" ? { text: words.offered, label: words.showList } : { text: words.asksBlock, label: words.pickBlock };
+      const said = what === "list" ? { text: words.offered, label: words.showList } : what === "block" ? { text: words.asksBlock, label: words.pickBlock } : { text: words.asksBox, label: words.openBox };
       toast(getScreens().here, { key: "comment.offered-" + what, text: said.text, action: { label: said.label, onPress: () => open() }, lasting: true });
     },
   });
