@@ -1,4 +1,4 @@
-import { createElement } from "preact";
+import { createElement, createRef } from "preact";
 import { component, state, type Child, type State } from "../../component.ts";
 import type { Host } from "../../host.ts";
 import { Icon } from "../../icon.ts";
@@ -53,16 +53,24 @@ export const Disclosure = component({
   const { place } = ui.props.peek(), own = openAt(ui.host, place);
   /** What stood open because it waited stays where it is while one looks, also when the last of it is done. */
   let stood: string | null = null;
+  const root = createRef<HTMLElement>();
+  let opened = false;
+  ui.drawn(() => {
+    if (!opened) return;
+    opened = false;
+    ui.life.frame(() => { root.current?.scrollIntoView({ block: "nearest" }); });
+  });
   return ({ label, folds, open }) => {
     const has = (at: Opened) => at === null || folds.some(({ id }) => id === at), led = open?.value, chosen = own.value;
     if (stood === null || !has(stood)) stood = folds.find(({ waits }) => waits)?.id ?? null;
     const at = led !== undefined && has(led) ? led : chosen !== undefined && has(chosen) ? chosen : stood, shown = folds.find(({ id }) => id === at);
     const press = (id: string) => () => {
+      opened = id !== at;
       own.value = id === at ? null : id;
       ui.host.keep.write(keyOf(place), { at: own.value });
       if (open) open.value = undefined;
     };
-    return folds.length > 0 && createElement("div", { ...ui.at(undefined, { open: shown !== undefined }), role: "group", "aria-labelledby": ui.id("label") },
+    return folds.length > 0 && createElement("div", { ...ui.at(undefined, { open: shown !== undefined }), ref: root, role: "group", "aria-labelledby": ui.id("label") },
       createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
       createElement("div", ui.at("line"), folds.map(({ id, says }) => createElement("button", {
         ...ui.at("word", { open: id === at }), key: id, type: "button", id: ui.id(`word-${id}`), "data-fold": id, "aria-expanded": id === at, "aria-controls": id === at ? ui.id("body") : undefined, onClick: press(id),

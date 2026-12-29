@@ -55,7 +55,10 @@ export interface FieldData {
   /** A fact with it stands in the sentence once it is set, as one more clause around its {value}. One without it is folded away with the others. */
   readonly says?: Name;
   readonly fits?: (value: never, workspace: Workspace) => boolean;
+  /** Only what its list offers: words that a person types there find something and make nothing. */
+  readonly chosen?: true;
   readonly write?: (item: never, change: never) => Act;
+  /** Makes what the field then holds, from words that were typed or from a choice that has no key yet. `made` gives the change. */
   readonly make?: { readonly act: (words: string) => Act; readonly made: (out: never) => unknown };
 }
 /** The unit that goes with a number: one working day, two working days. */
@@ -64,7 +67,7 @@ export interface Sentence { readonly has?: readonly string[]; readonly for?: Wor
 
 export interface PartData {
   readonly name: Name;
-  /** What the item is about stands open in the middle, below its sentence. Everything else is a word in the one folded line. */
+  /** What the item is about stands open in the middle, below its sentence, and to add to it is the one act while no step is the next. Everything else is a word in the one folded line. */
   readonly place: "centre" | "folded";
   readonly order: number;
   readonly as: "text" | "rows" | "own";
@@ -98,6 +101,8 @@ export interface ItemData {
     readonly states?: { readonly field: string; readonly options: Readonly<Record<string, Name>>; readonly normal: string };
     readonly act: (values: never) => Act;
     readonly made: (out: never) => Key;
+    /** A refusal that a person may overrule, and what goes along then. */
+    readonly anyway?: { readonly code: string; readonly name: Name; readonly with: Values };
   };
 }
 
@@ -131,7 +136,7 @@ export const itemKind = <const K extends string>(kind: K) => ({
 export type Mark = "backlog" | "todo" | "in-progress" | "in-review" | "done" | "canceled" | "waiting" | "overdue" | "failed" | "running";
 /** A name says the same in both languages, such as several people or a part of a sentence. */
 export type Said = string | number | Name | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day };
-export interface Line { readonly words: Name; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
+export interface Line { readonly words: Name; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; /** The field with which a person puts it right, opened from the line. */ readonly mends?: { readonly field: string; readonly name: Name } }
 
 export interface Answer { readonly words: string; readonly along: readonly Seen[] }
 export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number | Name>> }
@@ -173,7 +178,7 @@ interface Shown {
   readonly lines: readonly Line[];
 }
 export type ItemNow =
-  | Shown & { readonly fate: "here"; readonly steps: readonly Step[]; readonly next?: string; readonly mayNot: readonly string[]; readonly open: readonly Open[] }
+  | Shown & { readonly fate: "here"; readonly steps: readonly Step[]; readonly next?: string; /** Fields and parts that this person can't change now; "every" for an item that is over. */ readonly mayNot: readonly string[] | "every"; readonly open: readonly Open[] }
   | Shown & { readonly fate: "damaged" }
   | Shown & { readonly fate: "deleted"; readonly steps: readonly Step[] }
   | { readonly fate: "on-its-way" | "unknown" };
@@ -190,14 +195,18 @@ export interface Row {
   readonly tick?: { readonly done: boolean; readonly step?: Step };
   readonly remove?: { readonly name: Name; readonly act: Act };
 }
+/** From the few rows that stand here to all of them, at the place where they are at home. It leaves the dialog. */
+export interface Whole { readonly name: Name; readonly act: Act }
 export interface PartCode {
-  readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[]) => void) => Stop;
+  readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[], whole?: Whole) => void) => Stop;
   readonly draw?: Draw;
-  /** For a part that draws itself: what the folded line says about it, complete by itself, such as "3 of 4 have voted". Null: there is nothing to say, and the part isn't there. */
+  /** What it says about itself, complete by itself, such as "3 of 4 have voted": its word in the folded line, or in the centre one more clause of the sentence. Null: there is nothing to say, and a part that draws itself isn't there. */
   readonly says?: (item: Key, stay: Stay, show: (words: Name | null) => void) => Stop;
+  /** What becomes of it when the item goes into the trash, for the line that says so. */
+  readonly stays?: (item: Key, stay: Stay) => Told | null;
 }
-/** `refused` locks it and says why, with the way that would close a circle; it stands there all the same. */
-export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark; readonly refused?: Name }
+/** `refused` locks it and says why, with the way that would close a circle; it stands there all the same. `make`: it has no key yet, and `make` of its field gives it one from these words. */
+export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark; readonly refused?: Name; readonly make?: string }
 export interface ItemCode {
   readonly version?: (item: Key, path: string, value: unknown, stay: Stay) => string | undefined;
   readonly watch: (item: Key, stay: Stay, show: (now: ItemNow) => void) => Stop;

@@ -7,7 +7,7 @@ import {
 } from "../kernel/index.ts";
 import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
 import { repeat, storedRepeat } from "./repeat.ts";
-import { act, detailModule, itemKind, items, openNew, unitOf } from "./detail.ts";
+import { act, detailModule, itemKind, items, openNew, parts as itemParts, unitOf } from "./detail.ts";
 import { waiting as waitingPoint } from "./inbox.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 
@@ -728,7 +728,7 @@ export const taskItem = on.item({
     prerequisites: on.field(f.prerequisites, { name: taskFields.prerequisites, in: "rows" }),
     related: on.field(f.related, { name: taskFields.related, in: "rows" }),
     editing: on.field(f.editing, { name: taskFields.editing, in: "advanced", for: "team", empty: { zh: "整个团队", en: "The whole team" }, write: ({ key, revision }, editing) => act(setPermission, { tasks: [key], editing: editing ?? "team" }, [revision]) }),
-    editors: on.field(f.editors, { name: taskFields.editors, in: "advanced", for: "team", write: ({ key }, { add, remove }) => act(setPermission, { tasks: [key], ...(add && { add }), ...(remove && { remove }) }, []) }),
+    editors: on.field(f.editors, { name: taskFields.editors, in: "advanced", for: "team", chosen: true, write: ({ key }, { add, remove }) => act(setPermission, { tasks: [key], ...(add && { add }), ...(remove && { remove }) }, []) }),
   },
   sentences: [
     { for: "team", has: ["finished"], words: { zh: "{state}，{assignees}负责，完成于 {finished}。", en: "{state} on {finished}, done by {assignees}." } },
@@ -775,6 +775,12 @@ export const taskItem = on.item({
   },
 });
 
+/** On the page of a project: how far it is, and what is next. */
+const ofProject = itemKind("project").part<"task">({
+  name: { zh: "任务", en: "Tasks" }, place: "centre", order: 200, as: "rows",
+  add: { name: { zh: "新任务", en: "New task" }, typed: ({ key }, title) => act(createTask, { title, project: key }, []) },
+});
+
 const metrics: readonly Metric[] = [
   { id: "task.created", name: { zh: "新建的任务", en: "Tasks created" }, unit: units.tasks, how: { zh: "新建的任务，算在新建的那一天和新建它的人名下。归档的也算，删除的不算。", en: "Tasks that were made, on that day and for whoever made them. Archived ones count, deleted ones don’t." } },
   { id: "task.done", name: { zh: "完成的任务", en: "Tasks done" }, unit: units.tasks, how: { zh: "现在是“已完成”的任务，算在完成的那一天和完成它的人名下。重新打开的不再算，归档的仍然算。", en: "Tasks that are done now, on the day they were finished and for whoever finished them. One that is reopened no longer counts, an archived one still does." } },
@@ -804,6 +810,7 @@ export const taskModule = contract({
     give(dated, { id: "task.dated", feature: "task.due", data: {} }),
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
+    give(itemParts, { id: "task.of-project", feature: "project.page", data: { ...ofProject, on: ["project"] } }),
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
     give(reference, { id: "task.reference", feature: "task.follows-page", data: {} }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),

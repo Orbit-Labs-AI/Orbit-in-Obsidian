@@ -5,6 +5,7 @@ import { countedDecisions } from "./counted.ts";
 import { datedDecisions } from "./dated.ts";
 import { finishedVotes } from "./happened.ts";
 import { listView } from "./list.ts";
+import { ofProject } from "./of-project.ts";
 import { page } from "./page.ts";
 import { ProposalReads } from "./proposal.ts";
 import { reads, source } from "./read.ts";
@@ -34,7 +35,7 @@ export default implement(decisionModule, context => {
     gives: {
       "decision.notes": door => notes.attach(door), "decision.slash": slash(context, notes),
       "decision.happened": finishedVotes(context),
-      "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.item": page(context, receipts, notes), "decision.list": listView,
+      "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.item": page(context, receipts, notes), "decision.list": listView, "decision.of-project": ofProject(context),
       "decision.reference": decisionReferences(context), "decision.ties": source(context, notes), "decision.waiting": waitingDecisions(context, notes),
     },
   };

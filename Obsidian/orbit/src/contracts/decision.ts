@@ -1,7 +1,7 @@
 import { happened } from "./activity.ts";
 import { decisions as tellDecisions } from "./notify.ts";
 import { dated } from "./calendar.ts";
-import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
+import { act, detailModule, itemKind, items, openNew, parts } from "./detail.ts";
 import { reference } from "./reference.ts";
 import { waiting } from "./inbox.ts";
 import { ensureFile, fileKey, registeredFiles } from "./document.ts";
@@ -741,6 +741,7 @@ export const decisionModule = contract({
     way("link", openDecisions, { id: "decision.link" }),
     decisionList,
     give(managedNotes, { id: "decision.notes", feature: "decision.place", data: {} }),
+    give(parts, { id: "decision.of-project", feature: "project.page", data: { on: ["project"], name: { zh: "决策", en: "Decisions" }, place: "folded", order: 200, as: "rows" } }),
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
     give(reference, { id: "decision.reference", feature: "lifecycle.reference-registry", data: {} }),
     way("menu", requestDecision, { at: "editor", group: "open", icon: "scale" }),

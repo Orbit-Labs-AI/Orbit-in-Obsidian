@@ -2,24 +2,32 @@
 
 English | [简体中文](projects.zh-CN.md)
 
-A project gathers the tasks and notes for one goal. You can create one without a GitHub repository and add repositories later if you need them. For creating and organizing the tasks inside a project, see [Keep track of tasks](tasks.md).
+A project gathers the tasks, notes and decisions of one goal. Its page says what it is for, how far it is and what comes next.
 
 ## Make a project
 
-Run **New project** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux). On a phone, open the command palette from the bar at the bottom. Only **Name** is required.
+Use the command **New project** and give it a name; a name is enough. If you like, say in a few sentences what is to come of it, then create it. What you have typed is kept if you close the page before that.
 
-You can also fill in these fields when creating or updating a project:
+You can also make one while you put a task into it, as [Keep track of tasks](tasks.md#divide-a-task-or-let-it-wait) shows.
 
-- **Description** explains what the project aims to finish and how you know it is done.
-- **Its note** links a note that describes the goal, and **Other notes and files** attaches more notes or files.
-- **GitHub repositories** lists repositories to read in `owner/name` format (up to 50). Capitalization does not change which repository is matched.
+If another project had this name before, Orbit names that project. **Create it all the same** makes a second one.
 
-You can also create a project from inside a task by pressing its **Project** field, typing a new name, and picking the create row; Orbit refuses to duplicate a current project name. When you rename a project, its key stays unchanged and the previous name moves into **Former names** so earlier references still find it. Reusing a former name for a new project asks for confirmation, and projects created with the same name while offline stay separate until you choose.
+## See what belongs to it
+
+Press the name of the project in one of its tasks, or **Open project** beside it on the board. The page tells how many of its tasks are done and shows the seven that come next.
+
+- To add a task, press **New task**, type the title and press Enter. The line stays for the next one; Escape ends it.
+- To see all open tasks of the project, press **All on the board**. With more than seven, the button says how many there are.
+- The line at the bottom says what else belongs to it: its notes, the latest first, and the decisions that its tasks wait for or relate to. Its notes are those in its folders and those you have added yourself with **Add details**.
+
+## Give it folders
+
+Use **Add details** to choose **Folders**. Removing a folder from a project leaves the folder and its notes in place. A project can have up to 50 folders.
+
+A new task in a note takes the project of the deepest folder that contains it, unless you chose a project or a parent task. Moving the note later does not move that task. If you rename a folder while Orbit is closed, its project follows only when the registered notes show the same move.
 
 ## End a project
 
-Archiving a project marks it as over and removes it from pickers and active groups while keeping its tasks unchanged.
+When the project is over, choose **Archive** among all its actions. It leaves the choices, and its tasks stay as they are. **Take out of the archive** brings it back.
 
-Deleting a project moves it into the trash for 30 days. Its tasks keep the project key and rejoin the project if you restore it. Restoring brings a project back from the trash, or from the archive if it is not in the trash.
-
-When you archive or delete a note linked as **Its note** or under **Other notes and files**, Orbit lists the project in the confirmation dialog. A project can follow the note only when no other note uses it, it is not already archived, and it has no competing versions waiting for a choice.
+A project that you delete stays in the trash for 30 days. Its tasks keep it, and are in it again when you restore it.

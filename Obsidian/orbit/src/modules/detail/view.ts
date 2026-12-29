@@ -1,5 +1,5 @@
 import { watchPoint } from "../../shared/points.ts";
-import { placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import { placesOf, unitOf, type Act, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Whole, type Workspace } from "../../contracts/detail.ts";
 import type { ComposerHandle, DraftBase } from "../../contracts/editor.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { Repeat, StoredRepeat } from "../../contracts/repeat.ts";
@@ -8,7 +8,7 @@ import type { Day, Key, Name, Revision, Stamp, Type } from "../../kernel/index.t
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, lastPress, list, menu, Native, parseNaturalDate, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, Button, claimKeys, component, dateSlip, dayWords, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, lastPress, list, menu, Native, parseNaturalDate, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Fold, type Form, type From, type Life, type Line as MenuLine, type Opened as Unfolded, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { RepeatEditor } from "./repeat.ts";
@@ -26,6 +26,9 @@ export const pair = ({ zh, en }: Name): Words => [zh, en];
 const inside = (words: Words | undefined): Words | undefined => words && [words[0], /^(?:[A-Z][a-z]+$|(?:Today|Tomorrow|Yesterday)\b)/.test(words[1]) ? words[1][0]!.toLowerCase() + words[1].slice(1) : words[1]];
 const both = (make: (language: "zh" | "en") => string): Words => [make("zh"), make("en")];
 const idOf = (value: unknown): string => typeof value === "string" ? value : value && typeof value === "object" && "key" in value ? String(value.key) : JSON.stringify(value ?? "");
+const LINKED = ["task", "decision", "project"] as const;
+/** What a link to an item leads to, for its sign and for whoever hears it read. */
+const kindOf = (item: Key) => LINKED.find(kind => item.startsWith(`${kind}:`)) ?? "task";
 const text = (value: unknown): string => value === null || value === undefined ? "" : typeof value === "string" ? value : typeof value === "number" ? String(value) : JSON.stringify(value);
 
 const words = {
@@ -171,9 +174,9 @@ abstract class View {
   }
 
   picks(name: string, label: Words, choices: () => readonly Choice[], chosen: () => readonly unknown[], pick: (value: unknown, had: boolean, event: Event) => unknown, close: () => void, more: { readonly multiple?: boolean; readonly make?: (words: string, event: Event, key?: string) => unknown; readonly held?: Held; readonly seen?: { draft: DraftTarget | null } } = {}): Child {
-    const byId = new Map<string, unknown>(), options = (): readonly PickerOption[] => {
+    const byId = new Map<string, Choice>(), options = (): readonly PickerOption[] => {
       const all = [...choices()], had = chosen().filter(value => !all.some(one => idOf(one.value) === idOf(value))).map(value => ({ value, title: this.source.nameOf(name, value) }) as Choice);
-      return [...had, ...all].map(one => { byId.set(idOf(one.value), one.value); return { id: idOf(one.value), label: asWritten(one.title), ...(one.under && { note: asWritten(one.under) }), ...(one.mark && { state: one.mark }) }; });
+      return [...had, ...all].map(one => { byId.set(idOf(one.value), one); return { id: idOf(one.value), label: asWritten(one.title), ...(one.under && { note: asWritten(one.under) }), ...(one.mark && { state: one.mark }), ...(one.refused && { refused: pair(one.refused) }) }; });
     };
     const { make, held } = more, tracked = more.seen ?? held, slot = make ? `add:${name}` : null;
     const snap = () => tracked ? tracked.draft && { ...tracked.draft } : undefined;
@@ -197,12 +200,13 @@ abstract class View {
         void this.apply(name, submit, held, () => shut(target), () => { this.asked[name]!.value = query; });
       } }),
       onSelect: (option: PickerOption, event: Event) => {
-        const one = byId.get(option.id), had = chosen().some(each => idOf(each) === option.id), target = snap();
+        const one = byId.get(option.id)!, had = chosen().some(each => idOf(each) === option.id), target = snap();
+        const take = () => one.make !== undefined && !had ? this.source.make(name, one.make, event, held?.seen) : pick(one.value, had, event);
         if (!held) {
-          void Promise.resolve(pick(one, had, event)).then(ok => { if (ok !== false) shut(target); });
+          void Promise.resolve(take()).then(ok => { if (ok !== false) shut(target); });
           return;
         }
-        void this.apply(name, () => pick(one, had, event), held, () => shut(target));
+        void this.apply(name, take, held, () => shut(target));
       },
     } });
   }
@@ -260,7 +264,7 @@ abstract class View {
   }
   opened(name: string, close: () => void): Child {
     const field = this.source.data.fields[name]!, control = controlOf(field.type);
-    const hasMake = control === "words" || ((control === "one" || control === "line") && this.source.mayMake(name));
+    const hasMake = !field.chosen && (control === "words" || (control === "one" || control === "line") && this.source.mayMake(name));
     const slot = hasMake ? `add:${name}` : name;
     return h(Opened, {
       hold: () => {
@@ -304,10 +308,10 @@ abstract class View {
     });
     if (control === "day") return dateSlip({ label, value: String(held.value ?? ""), onCommit: day => { const target = held.draft && { ...held.draft }; void this.apply(name, () => this.commit(name, day || null, undefined, held.seen), held, () => { this.drafts.clear(name, target); held.draft = null; close(); }); }, onClose: reason => { if (reason === "escape") { this.drafts.clear(name, held.draft && { ...held.draft }); held.draft = null; } if (reason !== "done") close(); } });
     if (control === "one" || control === "line") return this.picks(name, label, () => this.source.choices(name), () => hasValue(held.value) ? [held.value] : [], (one, had, event) => this.commit(name, had ? null : one, event, held.seen), close,
-      { held, ...(this.source.mayMake(name) && { make: (words, event, key) => this.source.make(name, words, event, held.seen, key) }) });
+      { held, ...(!field.chosen && this.source.mayMake(name) && { make: (words, event, key) => this.source.make(name, words, event, held.seen, key) }) });
     if (control === "many" || control === "words") {
       return this.picks(name, label, () => this.source.choices(name), () => (value() as readonly unknown[] | undefined) ?? [], (one, had, event) => this.commit(name, had ? { remove: [one] } : { add: [one] }, event), close,
-        { multiple: true, held, ...(control === "words" && { make: (words: string, event: Event) => this.commit(name, { add: [words] }, event) }) });
+        { multiple: true, held, ...(control === "words" && !field.chosen && { make: (words: string, event: Event) => this.commit(name, { add: [words] }, event) }) });
     }
     const { min, max, validate } = this.plainSchema(type);
     return h(PlainField, {
@@ -555,12 +559,17 @@ abstract class View {
   }
   offers(name: string, parts: readonly Part[]): boolean {
     const field = this.source.data.fields[name], add = parts.find(part => part.name === name)?.data.add;
-    if (add?.typed || !add && field && !["one", "many", "line"].includes(controlOf(field.type)) || field && this.source.mayMake(name)) return true;
+    if (!field?.chosen && (add?.typed || !add && field && !["one", "many", "line"].includes(controlOf(field.type)) || field && this.source.mayMake(name))) return true;
     return this.source.choices(name).length > 0;
   }
   draft(field: string): readonly [string, ...string[]] { const { stay } = this.screen.desk.ports; return ["detail", stay.me, stay.workspace.name, this.source.key, field]; }
 }
 
+/** To add to the centre is the one act of an item, as long as no step is the next. */
+function mainOf(page: Page): Part | undefined {
+  const now = page.now.value;
+  return now?.fate === "here" && !now.next ? page.parts.find(({ name, data }) => data.place === "centre" && data.add && page.may(name)) : undefined;
+}
 function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focused?: ReadonlySet<string>) {
   const values = shownOf(page.now.value)?.values ?? {};
   const filled = new Set(page.parts.filter(({ name, data }) => {
@@ -569,7 +578,9 @@ function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focuse
     const rows = page.rows[name];
     return rows ? (rows.value?.length ?? 0) > 0 : data.as === "own" && page.says[name]?.value !== null;
   }).map(part => part.name));
-  const out = arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind, (shownOf(page.now.value)?.path.length ?? 0) > 0);
+  const main = mainOf(page), told = page.parts.flatMap(({ name, data }) => data.place === "centre" ? page.says[name]?.value ?? [] : []);
+  const found = arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind, (shownOf(page.now.value)?.path.length ?? 0) > 0, told);
+  const out = main ? { ...found, add: found.add.filter(name => name !== main.name) } : found;
   if (!drafts?.size && !focused?.size) return out;
   const hasFieldDraft = (name: string) => Boolean(drafts?.has(name) || drafts?.has(`add:${name}`) || focused?.has(name));
   const extra = out.add.filter(name => hasFieldDraft(name) && page.data.fields[name]?.in === "facts");
@@ -586,6 +597,8 @@ export class PageView extends View {
   readonly #unfolded = state<Unfolded>(undefined);
   readonly #lists = new Map<string, Omit<Parameters<typeof list<Row>>[0], "rows">>();
   readonly #restoredStep = state<string | null>(null);
+  /** The part whose new one is being typed, in place of the line of actions. */
+  readonly #typing = state<string | null>(null);
   #stepComposer: ComposerHandle | null = null;
   readonly #identity = state<IdentityReads | undefined>(undefined);
   readonly #identityTick = state(0);
@@ -649,7 +662,7 @@ export class PageView extends View {
     const step = shownOf(this.page.now.value)?.path.at(-1);
     if (!step) return undefined;
     const { title, item } = step;
-    return item ? h(ItemLink, { title, to: "task", bare: true, onOpen: () => { this.go(item); } }) : [`“${title}”`, title];
+    return item ? h(ItemLink, { title, to: kindOf(item), bare: true, onOpen: () => { this.go(item); } }) : [`“${title}”`, title];
   }
   /** The one line that puts it somewhere else, among what can be added while it is nowhere yet. */
   moves(placed: boolean): readonly MenuLine[] {
@@ -758,12 +771,14 @@ export class PageView extends View {
     });
   }
 
-  lineWords(line: Line, linked = false): Words {
-    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" || "zh" in one ? one : "day" in one ? inside(both(language => formatDay(one.day, language)))! : authorLabel(this.#author({ person: one.person }))]])));
+  /** `listed`: in a row, where a day is written the short way of every list. */
+  lineWords(line: Line, { linked = false, listed = false } = {}): Words {
+    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" || "zh" in one ? one : "day" in one ? inside(listed ? dayWords(one.day) : both(language => formatDay(one.day, language)))! : authorLabel(this.#author({ person: one.person }))]])));
   }
   line(line: Line, at: number): Child {
-    const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: "task", bare: true, onOpen: () => { this.go(one.item); } })]] : []));
-    return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line, true), places, tone: line.tone ?? "ink" });
+    const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: kindOf(one.item), bare: true, onOpen: () => { this.go(one.item); } })]] : []));
+    const { mends } = line, exits = mends && this.page.may(mends.field) ? { exits: [{ label: pair(mends.name), onPress: popover({ title: this.nameOf(mends.field), head: "heard", draw: close => this.opened(mends.field, close) }) }] as const } : {};
+    return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line, { linked: true }), places, tone: line.tone ?? "ink", ...exits });
   }
 
   troubles(): Child {
@@ -779,10 +794,57 @@ export class PageView extends View {
   steps(add: Child): Child {
     const now = this.page.now.value;
     if (now?.fate !== "here") return undefined;
+    const main = this.main();
     return h(ActionRow, { label: words.doable },
+      main && h(Button, { key: "main", icon: "plus", label: pair(main.data.add!.name), tone: "main", onPress: () => { this.begin(); } }),
       ...this.offered(now.steps).map(step => h(Button, { key: step.id, icon: step.icon, label: pair(step.name), tone: step.id === now.next ? "main" : "quiet", onPress: (from: From) => this.take(step, from) })),
       add,
       this.rare().length > 0 && h(UnfoldingAction, { key: "all", icon: "ellipsis", words: "icon", label: words.all, onPress: menu(() => this.rare()) }));
+  }
+  main(): Part | undefined { return mainOf(this.page); }
+  begin(): void {
+    const main = this.main();
+    if (!main || this.page.question.peek()) return;
+    this.openSlips.value = new Set(this.openSlips.peek()).add(`add:${main.name}`);
+    this.#typing.value = main.name;
+  }
+  #typed(slot: string): void {
+    const left = new Set(this.openSlips.peek());
+    left.delete(slot);
+    this.openSlips.value = left;
+    this.#typing.value = null;
+  }
+  /** One after the other: each is made with Enter, and the line stays for the next until one leaves it. */
+  typing({ name, data }: Part): Child {
+    const { page, screen } = this, slot = `add:${name}`, label = screen.say(pair(data.add!.name));
+    return h(Native, { key: `typing:${name}`, mount: (element: HTMLElement, life: Life) => {
+      const press = lastPress(element, life), onCancel = () => { this.#typed(slot); this.#backToActs(); }, composer = screen.writing(life).composer(element, {
+        shape: "line", label, hint: label, draft: this.draft(slot), sendLabel: screen.say(words.create), onCancel,
+        send: async (typed, sending) => await page.add(name, { words: typed.trim(), key: sending.key }, press()) ? { done: true } : { failed: screen.say(pair(page.troubles.peek().get(name)?.says ?? { zh: words.notSaved[0], en: words.notSaved[1] })) },
+      });
+      life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
+      this.#endsByEscape(element, life, onCancel);
+      composer.field.focus();
+    } });
+  }
+  /** Escape ends what is typed there, not the dialog around it. The words wait as a draft. */
+  #endsByEscape(element: HTMLElement, life: Life, end: () => void): void {
+    claimKeys(this.screen.ui.here, life, event => {
+      if (event.key !== "Escape" || !element.contains(event.target as Node | null)) return false;
+      end();
+      return true;
+    });
+  }
+  /** The pages below in the same dialog keep their own acts, inert and out of sight. */
+  #backToActs(): void {
+    this.life.frame(() => { this.form?.layer.element.querySelector<HTMLElement>(".orbit-dialog-body:not([inert]) button[data-tone='main']")?.focus(); });
+  }
+  /** Leaves the dialog for the place where all of them are at home. */
+  async leaveFor({ act }: Whole): Promise<void> {
+    const { page, screen } = this, { report, stay } = screen.desk.ports;
+    if (!await screen.leaves(page)) return;
+    screen.close();
+    await stay.call(act.by, act.input).then(() => {}, report);
   }
   /** The next step and one beside it. All others stand in the list of what can be done. */
   offered(steps: readonly Step[]): readonly Step[] {
@@ -815,13 +877,14 @@ export class PageView extends View {
     const { page, screen } = this, { words: asked } = step, slot = `step:${step.id}`;
     return [
       h(Native, { key: `reason:${step.id}`, mount: (element: HTMLElement, life: Life) => {
-        const label = screen.say(pair(asked!.name)), press = lastPress(element, life);
+        const label = screen.say(pair(asked!.name)), press = lastPress(element, life), onCancel = () => { page.drop(); this.#backToActs(); };
         this.#restoredStep.value = this.drafts.hasOnDisk(slot) ? step.id : null;
         const composer = screen.writing(life).composer(element, {
-          shape: "short", label, hint: label, draft: this.draft(slot), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
+          shape: "short", label, hint: label, draft: this.draft(slot), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel,
           send: async (typed, sending) => await page.confirm(typed, press(), sending.key) ? { done: true } : { failed: screen.say(page.troubles.peek().get(step.id) ? pair(page.troubles.peek().get(step.id)!.says) : words.gone) },
         });
         this.#stepComposer = composer;
+        this.#endsByEscape(element, life, onCancel);
         life.own(() => { if (this.#stepComposer === composer) this.#stepComposer = null; if (this.#restoredStep.peek() === step.id) this.#restoredStep.value = null; });
         life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; }, text: () => composer.field.text }));
         composer.field.focus();
@@ -848,7 +911,7 @@ export class PageView extends View {
     };
     found = {
       label: pair(data.name), place: `detail.${page.data.kind}.${name}`, id: row => row.key, name: row => row.title, done: row => row.over === true, empty: pair(data.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), actions,
-      facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under) : null }],
+      facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under, { listed: true }) : null }],
       sign: row => row.tick?.step && page.writable ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
       after: row => row.mark && row.tick?.step && !["todo", "done"].includes(row.mark) ? h(StateMark, { state: row.mark }) : null,
       onOpen: row => row.item ? this.go(row.item.key) : row.to && this.go(row.to),
@@ -890,8 +953,8 @@ export class PageView extends View {
   /** What a word of the folded line says about its part. */
   says({ name, data }: Part): Words {
     if (this.restoredDraft(`add:${name}`)) return fill(words.draftFold, { name: pair(data.name) });
-    const all = this.page.rows[name]?.value ?? [], n = all.length, done = all.filter(row => row.over).length;
-    if (!this.page.rows[name]) return pair(this.page.says[name]?.value ?? data.name);
+    const all = this.page.rows[name]?.value ?? [], n = all.length, done = all.filter(row => row.over).length, own = this.page.says[name]?.value;
+    if (own || !this.page.rows[name]) return pair(own ?? data.name);
     const said = data.says ? fill(pair(n === 1 ? data.says.one : data.says.many), { n }) : fill(words.counted, { name: pair(data.name), n });
     return done ? fill(done === n ? words.allDone : words.done, { says: said, done }) : said;
   }
@@ -904,14 +967,14 @@ export class PageView extends View {
   }
   part(part: Part): Child {
     const { page, screen } = this, { name, data, code } = part;
-    if (data.as === "text") return page.data.fields[name]?.shown !== "set" || page.text(name)?.text || this.hasDraft(name) ? this.written(name, "long") : undefined;
+    if (data.as === "text") return page.text(name)?.text || this.hasDraft(name) || page.may(name) && page.data.fields[name]?.shown !== "set" ? this.written(name, "long") : undefined;
     if (data.as === "own") {
       const draw = code?.draw;
       if (!draw) return h(AlertBar, { key: name, text: words.failed });
       const at = screen.desk.at.value, here = at === name || at?.startsWith(`${name}/`) ? at : null;
       return h(Native, { key: here ? `${name}:${here}` : name, mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, { item: page.key, at: here }); } });
     }
-    const pendingAdd = data.add?.typed && page.may(name) ? this.restoredDraft(`add:${name}`) : undefined;
+    const pendingAdd = data.add?.typed && page.may(name) ? this.restoredDraft(`add:${name}`) : undefined, rows = page.rows[name]!.value ?? [], whole = page.wholes[name]!.value, adds = data.add && page.may(name) && this.main() !== part ? data.add : null;
     return [
       this.mark(name), pendingAdd && sentence(words.draftAddActs, {
         field: pair(data.add!.name),
@@ -919,17 +982,22 @@ export class PageView extends View {
         add: h(Button, { label: words.add, onPress: async ({ event }: From) => { if (await page.add(name, { words: pendingAdd.text, ...(pendingAdd.sending && { key: pendingAdd.sending }) }, event)) this.drafts.clear(`add:${name}`, pendingAdd); } }),
         discard: h(Button, { label: words.discard, onPress: () => { this.drafts.clear(`add:${name}`, pendingAdd); } }),
       }, "side"),
-      list({ ...this.rows(part), rows: page.rows[name]!.value ?? [] }),
-      data.add && page.may(name) && h(ActionRow, { key: "add", label: pair(data.name) }, h(Button, { icon: "plus", label: pair(data.add.name), onPress: popover({ title: pair(data.add.name), head: "heard", draw: close => this.add(part, close) }) })),
+      (rows.length > 0 || data.place === "folded") && list({ ...this.rows(part), rows }),
+      (adds || whole) && h(ActionRow, { key: "add", label: pair(data.name) },
+        adds && h(Button, { key: "add", icon: "plus", label: pair(adds.name), onPress: popover({ title: pair(adds.name), head: "heard", draw: close => this.add(part, close) }) }),
+        whole && h(Button, { key: "whole", label: pair(whole.name), onPress: () => this.leaveFor(whole) })),
     ];
   }
 
-  readonly arranged = derived(() => arrangedOf(this.page, this.drafts.entries.value, this.focusedRestored.value));
+  readonly arranged = derived(() => {
+    const typing = `add:${this.#typing.value}`;
+    return arrangedOf(this.page, new Map([...this.drafts.entries.value].filter(([slot]) => slot !== typing)), this.focusedRestored.value);
+  });
   body(): Child {
     const { page } = this, now = page.now.value, shown = shownOf(now);
     if (!now) return sentence(words.loading, {});
     if (!shown) return h(AlertBar, { text: now.fate === "on-its-way" ? words.away : words.unknown });
-    const { words: said, centre, add } = this.arranged.value, sign = h(StateMark, { state: shown.state.mark, words: "none" });
+    const { words: said, centre, add } = this.arranged.value, main = this.main(), sign = h(StateMark, { state: shown.state.mark, words: "none" });
     const stateWord = !shown.state.whole && this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : pair(shown.state.words);
     return [
       this.sentence(said, stateWord, this.where()),
@@ -937,7 +1005,7 @@ export class PageView extends View {
       this.rivals(),
       this.troubles(),
       ...centre.map(name => this.part(page.parts.find(part => part.name === name)!)),
-      page.question.value ? this.question() : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false))),
+      page.question.value ? this.question() : main && this.#typing.value === main.name ? this.typing(main) : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close), this.moves(false))),
       h(Disclosure, { key: "rest", label: words.rest, place: `detail.${page.data.kind}`, folds: this.folds(), open: this.#unfolded }),
     ];
   }
@@ -1029,7 +1097,7 @@ export class BlankView extends View {
       this.sentence(said, stateWord),
       this.facts([...path.filter(name => hasValue(values[name]) || hasFieldDraft(name)), ...facts]),
       ...Object.entries(parts).filter(([name, part]) => part.as === "text" && blank.may(name)).map(([name, part]) => this.typing(name, "long", part.empty)),
-      trouble && h(AlertBar, { key: "trouble", tone: "crit", text: pair(trouble) }),
+      trouble && h(AlertBar, { key: "trouble", tone: "crit", text: pair(trouble), ...(blank.overrules.value && { exits: [{ label: pair(blank.overrules.value), onPress: ({ event }: From) => screen.desk.create(blank, event, true) }] as const }) }),
       h(ActionRow, { key: `${kind}:foot`, label: words.doable },
         h(Button, { key: "create", tone: "main", label: words.create, ...(blank.missing && { blocked: pair(creates!.missing) }), onPress: (from: From) => this.create(from.event) }),
         this.adds([...path.filter(name => !hasValue(values[name])), ...add], [], () => undefined)),

@@ -1,5 +1,5 @@
 import { blanks, items, openItem, openNew, parts, sends, showing, type BlankKey, type ItemCode, type ItemData, type PartCode, type PartData, type Values } from "../../contracts/detail.ts";
-import { Refusal, type Item, type Key, type Name } from "../../kernel/index.ts";
+import { Refusal, type Item, type Key, type Name, type Rec } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import { onlyHere, Page, undoWrite, type Home, type Note, type Part, type Ports } from "./page.ts";
@@ -30,6 +30,7 @@ export class Desk {
   readonly #ground = state<readonly Shown[]>([]);
   #kinds: readonly Kind[] = [];
   #others: readonly Other[] = [];
+  #begun: readonly Rec<typeof blanks>[] = [];
   #homes: ReadonlyMap<string, Home> = new Map();
 
   readonly #unkept = new Map<BlankKey, { readonly by: string; readonly values: unknown; readonly sent: boolean }>();
@@ -44,6 +45,7 @@ export class Desk {
     this.#ready = Promise.all([
       new Promise<void>(ready => ports.stay.items(items, all => {
         this.#kinds = all;
+        this.#offer();
         if (this.#ground.peek().some(shown => !all.some(one => one.data === shown.data))) stage.close();
         ready();
       })),
@@ -53,7 +55,15 @@ export class Desk {
       this.#homes = new Map(all.flatMap(({ of: { collections = [], labels = {} } }) => collections.flatMap(of => { const kind = Object.values(of.key)[0]?.prefix; return kind && of.place !== "device" ? [[kind, { of, labels }] as const] : []; })));
     });
     ports.stay.live(blanks, {}, rows => {
-      this.waiting.value = rows.filter(row => sameDraft(row, ports.stay.me, ports.stay.workspace.name)).map(row => ({ key: row.key, title: String((row.values as Values)["title"] ?? "") }));
+      this.#begun = rows.filter(row => sameDraft(row, ports.stay.me, ports.stay.workspace.name));
+      this.#offer();
+    });
+  }
+  /** Each by its title, which every kind calls its own: a name, a question. */
+  #offer(): void {
+    this.waiting.value = this.#begun.map(({ key, by, values }) => {
+      const fields = this.#kinds.find(one => one.data.creates?.by.id === by)?.data.fields ?? {}, title = Object.keys(fields).find(name => fields[name]!.in === "title");
+      return { key, title: String((title && (values as Values)[title]) ?? "") };
     });
   }
 
@@ -125,8 +135,8 @@ export class Desk {
     if (kind) await new Blank(this.ports, kind.data, kind.code ?? await kind.load(), key, row.values as Values, this.ports.wait, true).drop();
   }
 
-  async create(blank: Blank, event: unknown): Promise<Key | null> {
-    const item = await blank.create(event);
+  async create(blank: Blank, event: unknown, anyway = false): Promise<Key | null> {
+    const item = await blank.create(event, anyway);
     if (!item) return null;
     const kind = blank.data.creates?.stays && this.#kinds.find(one => one.data === blank.data);
     const id = blank.madeBy, send = sends(this.ports.stay, event => this.ports.pressed(event));
