@@ -1,50 +1,96 @@
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { Refusal } from "../../kernel/index.ts";
 import type { ProcessOpenCommand } from "../../contracts/services.ts";
 import { manageProcesses, outputLimit, stoppedProcess, type ProcessesController } from "../services/processes.ts";
 
+import { entry, environment } from "./program.ts";
+import { jobFailed, windowsJob } from "./windows-job.ts";
+
 const DEFAULT_STDERR_LIMIT = 256 * 1024;
 const GRACE_MS = 300;
 
-const groups = new Set<number>();
+interface Group {
+  readonly child: ChildProcessWithoutNullStreams;
+  force: boolean;
+  failed: boolean;
+  finishing?: Promise<boolean>;
+}
 
-function signalGroup(pid: number, sig: NodeJS.Signals | 0): boolean {
+const groups = new Map<number, Group>();
+const windowsCleanup = new WeakMap<ChildProcessWithoutNullStreams, Promise<boolean>>();
+
+export async function spawnProgram(program: string, args: readonly string[], options: {
+  cwd?: string;
+  env: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
+}): Promise<ChildProcessWithoutNullStreams> {
+  const job = process.platform === "win32" ? await windowsJob() : undefined;
   try {
-    return process.kill(-pid, sig);
+    if (options.signal?.aborted) throw stoppedProcess();
+    const child = spawn(job?.file ?? program, job ? [program, ...args] : args, {
+      ...(options.cwd !== undefined ? { cwd: options.cwd } : {}),
+      env: options.env, shell: false, detached: !job, windowsHide: true, stdio: "pipe",
+    });
+    if (job) {
+      const clean = new Promise<boolean>(resolve => {
+        child.once("close", code => {
+          void job.close().then(() => resolve(code !== jobFailed), () => resolve(false));
+        });
+      });
+      windowsCleanup.set(child, clean);
+    }
+    return child;
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ESRCH" || (process.platform === "darwin" && code === "EPERM")) return false;
-    return false;
+    await job?.close();
+    throw error;
   }
+}
+
+function signalGroup(pid: number, signal: NodeJS.Signals | 0) {
+  try { process.kill(-pid, signal); return "live"; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH" ? "gone" : "unknown"; }
 }
 
 export function stopPid(pid: number, force: boolean): void {
+  const group = groups.get(pid);
+  if (!group || group.finishing || group.force) return;
   if (process.platform === "win32") {
-    spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, timeout: 2000 });
-    return;
+    if (group.child.exitCode !== null || group.child.signalCode !== null) return;
+    if (!group.child.kill("SIGKILL")) group.failed = true;
+    else group.force = true;
+  } else {
+    const result = signalGroup(pid, force ? "SIGKILL" : "SIGTERM");
+    group.force = force || result === "gone";
   }
-  signalGroup(pid, force ? "SIGKILL" : "SIGTERM");
 }
 
-export async function finishGroup(pid: number, interrupted: boolean): Promise<boolean> {
-  if (process.platform === "win32") return true;
-  if (!signalGroup(pid, "SIGKILL") && !interrupted) return true;
+async function reap(pid: number, group: Group) {
+  if (process.platform === "win32") return await windowsCleanup.get(group.child) === true && !group.failed;
+  stopPid(pid, true);
   for (const ms of [4, 8, 16, 32, 64, 128, 256]) {
+    if (groups.get(pid) !== group) return false;
+    const state = signalGroup(pid, 0);
+    if (state === "gone") return true;
     await delay(ms);
-    if (!signalGroup(pid, 0)) return true;
-    signalGroup(pid, "SIGKILL");
   }
-  return !signalGroup(pid, 0);
+  return signalGroup(pid, 0) === "gone";
+}
+
+export function finishGroup(pid: number, _interrupted: boolean): Promise<boolean> {
+  const group = groups.get(pid);
+  if (!group) return Promise.resolve(false);
+  return group.finishing ??= reap(pid, group);
 }
 
 function endAllGroups(): void {
-  for (const pid of groups) stopPid(pid, true);
+  for (const pid of groups.keys()) stopPid(pid, true);
 }
 
-export function trackGroup(pid: number): void {
+export function trackGroup(pid: number, child: ChildProcessWithoutNullStreams): void {
+  if (pid !== child.pid || pid <= 0 || groups.has(pid)) throw new Error("Invalid process group owner");
   if (!groups.size) process.once("exit", endAllGroups);
-  groups.add(pid);
+  groups.set(pid, { child, force: false, failed: false });
 }
 
 export function untrackGroup(pid: number): void {
@@ -52,17 +98,8 @@ export function untrackGroup(pid: number): void {
   if (!groups.size) process.off("exit", endAllGroups);
 }
 
-function environment(command: ProcessOpenCommand): NodeJS.ProcessEnv {
-  if (command.env) return { ...command.env };
-  const env: NodeJS.ProcessEnv = {};
-  for (const name of ["PATH", "HOME", "USERPROFILE", "SystemRoot", "PATHEXT", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"]) {
-    const value = process.env[name];
-    if (value !== undefined) env[name] = value;
-  }
-  return env;
-}
-
 function startFailure(command: ProcessOpenCommand, error: unknown): Refusal {
+  if (error instanceof Refusal) return error;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") {
     return new Refusal("missing", { en: `Program not found: ${command.program}`, zh: `找不到程序：${command.program}` });
   }
@@ -75,22 +112,20 @@ export function createDesktopProcesses(options: {
   readonly maxOutputBytes?: number;
   readonly defaultCwd?: string;
 }): ProcessesController {
-  function launch(command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
+  async function launch(command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
     const cwd = command.cwd ?? options.defaultCwd;
     let child: ChildProcessWithoutNullStreams;
     try {
-      child = spawn(command.program, [...command.args], {
-        ...(cwd !== undefined ? { cwd } : {}),
-        env: environment(command),
-        detached: process.platform !== "win32",
-        windowsHide: true,
-        stdio: "pipe",
+      const { path, args } = await entry(command, options.defaultCwd);
+      child = await spawnProgram(path, args, {
+        ...(cwd !== undefined ? { cwd } : {}), env: environment(command.env), signal,
       });
     } catch (error) {
       throw startFailure(command, error);
     }
+
     const pid = child.pid;
-    if (pid) trackGroup(pid);
+    if (pid) trackGroup(pid, child);
     let failure: Refusal | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let reaping: Promise<boolean> | undefined;
@@ -143,6 +178,7 @@ export function createDesktopProcesses(options: {
         else resolve(code ?? -1);
       });
     });
+    if (signal.aborted) onAbort();
     return { child, ended };
   }
 
@@ -151,7 +187,7 @@ export function createDesktopProcesses(options: {
       const chunks: Buffer[] = [];
       let total = 0;
       let err = "";
-      const { child, ended } = launch(command, signal, chunk => {
+      const { child, ended } = await launch(command, signal, chunk => {
         total += chunk.byteLength;
         if (total > limit) throw outputLimit();
         chunks.push(chunk);
@@ -161,15 +197,28 @@ export function createDesktopProcesses(options: {
       const out = Buffer.concat(chunks, total);
       return { code, out: new Uint8Array(out.buffer, out.byteOffset, out.byteLength), err };
     },
-    open(command, signal, receive) {
-      const { child, ended } = launch(command, signal, chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)));
+    async open(command, signal, receive) {
+      let errText = "";
+      const { child, ended } = await launch(
+        command,
+        signal,
+        chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)),
+        chunk => { errText = (errText + chunk.toString("utf8")).slice(-DEFAULT_STDERR_LIMIT); },
+      );
+      const err = ended.then(() => errText, () => errText);
       return {
         ended,
+        err,
         async write(data) {
           if (signal.aborted || !child.stdin.writable) throw stoppedProcess();
           await new Promise<void>((resolve, reject) => {
             child.stdin.write(data, error => error ? reject(stoppedProcess()) : resolve());
           });
+        },
+        async closeInput() {
+          if (signal.aborted) throw stoppedProcess();
+          if (child.stdin.writableEnded || child.stdin.destroyed) return;
+          await new Promise<void>(resolve => { child.stdin.end(() => resolve()); });
         },
       };
     },
