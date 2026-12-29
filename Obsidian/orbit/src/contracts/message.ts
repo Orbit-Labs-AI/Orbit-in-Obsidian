@@ -31,8 +31,8 @@ export const messages = collection({
     days: maybe(days),
     /** Orbit itself says it, on the device of its author. */
     automatic: flag(),
-    /** What an old file says where nobody can tell today whom or what it means. Words, so nothing can be sent to them. `sure`: the file says whether a person or his agent was meant. */
-    asWritten: maybe(shape({ to: list(text(300), limits.to), sure: flag(), with: list(text(300), 9), about: list(text(1_024), 60) })),
+    /** What an old file says where nobody can tell today whom or what it means. Words, so nothing can be sent to them. `sure`: the file says whether a person or his agent was meant. `late`: an old Orbit wrote it after this workspace had moved, so its recipient still has to hear of it. */
+    asWritten: maybe(shape({ to: list(text(300), limits.to), sure: flag(), late: flag(), with: list(text(300), 9), about: list(text(1_024), 60) })),
   },
   replaces: ["team/orbit-notify/record/Collaboration/records/notices/<uuid>.json", "team/orbit-notify/record/Collaboration/records/notice-addresses/<uuid>.json"],
 });
