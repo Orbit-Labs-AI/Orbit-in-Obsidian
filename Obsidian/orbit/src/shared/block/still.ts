@@ -35,7 +35,7 @@ const MOST_READ = 60;
 function chartOf({ across, series, unit }: ChartPart, says: string, here: Here): readonly string[] {
   const rows = across.map((name, at) => [plain(name), ...series.map(({ values }) => String(values[at] ?? "–"))]), left = rows.length - MOST_READ;
   const head = ["", ...series.map(({ name }) => unit ? say(here, `${name} (${unit})`, `${name}（${unit}）`) : name)];
-  return [plain(says), tableOf(head, rows.slice(0, MOST_READ), 1), ...(left > 0 ? [say(here, `and ${left} more rows`, `另有 ${left} 行`)] : [])];
+  return [plain(says), tableOf(head, rows.slice(0, MOST_READ), 1), ...(left > 0 ? [say(here, left === 1 ? "and 1 more row" : `and ${left} more rows`, `另有 ${left} 行`)] : [])];
 }
 
 function voteOf({ question, votes, tallyShown, archivedNote, options, state, facts }: VotePart, here: Here): readonly string[] {
