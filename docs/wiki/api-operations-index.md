@@ -42,7 +42,7 @@ All four entry points converge on the same operation registry:
 
 ### MCP on loopback
 
-When at least one program is connected in Settings under **Agents** and **Other programs**, Orbit opens a loopback-only HTTP server on `127.0.0.1` (default port 41920, or another open local port). It accepts `POST /mcp` with JSON-RPC 2.0 payloads up to 1 MiB, checks the Host header, rejects any browser Origin header and verifies the Bearer token in constant time against a stored hash. When the last connected program is disconnected, Orbit closes the listener and aborts in-flight calls for a revoked token.
+When at least one program is connected in Settings under **Agents** and **Other programs**, Orbit opens a loopback-only HTTP server on `127.0.0.1`. It uses the port saved for the first program, or an available local port chosen by the system. It accepts `POST /mcp` with JSON-RPC 2.0 payloads up to 1 MiB, checks the Host header, rejects any browser Origin header and verifies the Bearer token in constant time against a stored hash. When the last connected program is disconnected, Orbit closes the listener and aborts in-flight calls for a revoked token.
 
 An MCP client sees three tools:
 
