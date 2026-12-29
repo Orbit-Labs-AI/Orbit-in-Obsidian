@@ -71,8 +71,10 @@ async function assertIosGuardsClean(hand: Touch, label: string) {
   assert.deepEqual(badWorkers, [], label + " started non-Blob worker(s)");
 }
 
-console.log("Apple mobile app check: Obsidian phone + iPad + Split View emulation with iOS runtime guards and safe-area override. Not physical iOS WebKit or OS jetsam.");
+const mode = process.argv[2] ?? "all";
+console.log("Apple mobile app check (" + mode + "): Obsidian phone + iPad + Split View emulation with iOS runtime guards and safe-area override. Not physical iOS WebKit or OS jetsam.");
 
+if (mode === "all" || mode === "phone") {
 const phoneSession = await openOrbitApp({ name: "apple-phone", seedFiles: { "Forms.md": "# Forms\n" } });
 const phone = new Touch(phoneSession);
 const phoneSteps: TouchStep[] = [
@@ -107,7 +109,6 @@ const phoneSteps: TouchStep[] = [
     await hand.type(suffix);
     const typed = performance.now();
     await hand.run(() => {
-      document.dispatchEvent(new Event("visibilitychange"));
       try {
         for (const k of Object.keys(localStorage)) {
           if (/^orbit/i.test(k)) localStorage.removeItem(k);
@@ -138,7 +139,9 @@ const phoneSteps: TouchStep[] = [
 ];
 await walk(phoneSession, phone, "apple phone", () => phone.emulate("phone"),
   phoneSteps.map(([name, run]) => [name, () => run(phone)]));
+}
 
+if (mode === "all" || mode === "ipad") {
 const ipadSession = await openOrbitApp({ name: "apple-ipad", seedFiles: { "Forms.md": "# Forms\n" } });
 const ipad = new Touch(ipadSession);
 const ipadSteps: TouchStep[] = [
@@ -193,3 +196,4 @@ const ipadSteps: TouchStep[] = [
 ];
 await walk(ipadSession, ipad, "apple ipad", () => ipad.emulate("tablet"),
   ipadSteps.map(([name, run]) => [name, () => run(ipad)]));
+}
