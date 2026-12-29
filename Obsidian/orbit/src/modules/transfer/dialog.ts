@@ -37,7 +37,7 @@ export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: ()
       { id: "edition", name: ["旧版类型", "Legacy edition"], draw: EDITION_WORDS[edition(installed, channels.team)] },
       { id: "settings", name: ["设置与草稿", "Settings and drafts"], draw: sleeping
         ? ["新版首次运行时会读取旧设置和草稿。尚未接入的设置会留在原处。", "Orbit will read old settings and drafts on first start. Settings without a reader will stay in place."]
-        : ["旧文件仍在原处。新版尚未使用其中的设置和草稿。", "The old files are intact. Orbit does not yet use those settings and drafts."] },
+        : ["旧文件仍在原处。PDF 导出可读取旧设置，其他尚未启用的设置和草稿仍由旧插件使用。", "PDF export can read its old settings. Other unused settings and drafts remain with the original plugins."] },
       { id: "list", name: ["可能传递插件列表的方式", "Possible ways the list travels"], draw: [
         (list || "尚未确认") + "。请勿将插件列表提交到团队仓库。在 Obsidian Sync 中关闭“已启用的社区插件列表”，并检查“已安装的社区插件”。",
         (list || "Not confirmed") + ". Keep the list out of shared commits. In Obsidian Sync, turn off Active community plugin list and check Installed community plugins.",
@@ -63,8 +63,8 @@ export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: ()
   };
   const sync = sleeping ? (live.includes("orbit-sync") ? "Orbit Sync" : live.includes("obsidian-git") ? "Obsidian Git" : "") : d.support.carrierRunning?.() ? "Orbit" : "";
   const words: Words = [
-    (sleeping ? "新版 Orbit 已暂停。" : "正在使用新版 Orbit。") + (sync ? sync + " 已启用。" : "尚未确认有同步服务在运行。") + "如已关闭 Orbit，可在“设置 → 第三方插件”中重新启用旧版插件。",
-    (sleeping ? "Orbit is asleep. " : "Orbit is running. ") + (sync ? sync + " is enabled. " : "No sync service is confirmed running. ") + "If you turn Orbit off, turn the old plugins back on in Settings → Community plugins.",
+    (sleeping ? "新版 Orbit 已暂停。" : "正在使用新版 Orbit。") + (sync ? sync + " 已启用。" : "尚未确认有同步服务在运行。") + "旧版开关在“设置 → 第三方插件”中；如已关闭 Orbit，请在那里重新启用 Orbit，再选“切回旧版插件”。",
+    (sleeping ? "Orbit is asleep. " : "Orbit is running. ") + (sync ? sync + " is enabled. " : "No sync service is confirmed running. ") + "The old switches are in Settings → Community plugins; if Orbit is off, turn it on there and choose Switch back.",
   ];
   openDialog(host.home, host.life, {
     key: "transfer.dialog", title: ["切换 Orbit 插件", "Switch Orbit plugins"], width: "medium", start: {},

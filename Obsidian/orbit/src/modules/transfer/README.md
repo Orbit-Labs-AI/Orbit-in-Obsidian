@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-If the old plugins are enabled, Orbit stays asleep. Use the status line to see what will change. This build offers a preview only: it cannot yet verify the record importer and sync carrier. Keep using the old plugins. If you turned Orbit off, open **Settings → Community plugins** and turn the old plugins back on.
+If the old plugins are enabled, Orbit stays asleep. Use the status line to see what will change. This build offers a preview only: it cannot yet verify the record importer and sync carrier. Keep using the old plugins. The old switches are in **Settings → Community plugins**. If you turned Orbit off, turn it on there and choose **Switch back to legacy plugins**. Using the old switches in quick succession can start old Sync before Obsidian saves the list.
 
 ## On this device
 
