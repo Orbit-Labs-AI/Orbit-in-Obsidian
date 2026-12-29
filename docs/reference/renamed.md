@@ -75,11 +75,14 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/operation/comment.capture` | Operation | [`comment.open-new`](comment.md) | — |
 | `personal/orbit-personal/operation/comment.open` | Operation | [`comment.open`](comment.md) | — |
 | `personal/orbit-personal/operation/comment.post` | Operation | [`comment.create`](comment.md) | — |
+| `personal/orbit-personal/operation/comment.query` | Operation | [`comment.list`](comment.md) | — |
 | `personal/orbit-personal/operation/comment.reattach` | Operation | [`anchor.move`](anchor.md) | — |
 | `personal/orbit-personal/operation/comment.reply` | Operation | [`comment.reply`](comment.md) | — |
 | `personal/orbit-personal/operation/comment.resolve` | Operation | [`comment.resolve`](comment.md) | — |
 | `personal/orbit-personal/operation/comment.select` | Operation | Retired | — |
 | `personal/orbit-personal/operation/comment.state` | Operation | [`comment.delete`](comment.md) | — |
+| `personal/orbit-personal/operation/comment.thread` | Operation | [`comment.get`](comment.md) | — |
+| `personal/orbit-personal/operation/comment.threads` | Operation | [`comment.list`](comment.md) | — |
 | `personal/orbit-personal/operation/reminders.list` | Operation | [`inbox.list`](inbox.md) | — |
 | `personal/orbit-personal/operation/review.approve` | Operation | [`review.approve`](review.md) | — |
 | `personal/orbit-personal/operation/review.changes` | Operation | [`review.send-back`](review.md) | — |
@@ -98,6 +101,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` | Record | [`task.tasks`](task.md) | — |
 | `personal/orbit-personal/setting/comments.margin` | Setting | [`comment.show-in-margin`](comment.md) | — |
 | `personal/orbit-personal/setting/comments.marginAutoFold` | Setting | [`comment.auto-collapse-margin`](comment.md) | — |
+| `personal/orbit-personal/setting/excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
 | `personal/orbit-personal/setting/language` | Setting | [`ui.language`](ui.md) | — |
 | `personal/orbit-personal/setting/remindersEnabled` | Setting | [`calendar.reminders`](calendar.md) | — |
 | `personal/orbit-personal/setting/scope.excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
@@ -145,6 +149,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-board/command/refresh-board` | Command | Retired | The board stays fresh by itself. |
 | `team/orbit-board/link/obsidian://orbit-board` | Link | [`board.link`](board.md) | — |
 | `team/orbit-board/record/Collaboration/records/tasks/<uuid>.md` | Record | [`task.tasks`](task.md) | — |
+| `team/orbit-board/setting/excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
 | `team/orbit-board/setting/scope.excludedFolders` | Setting | [`document.excluded-folders`](document.md) | — |
 | `team/orbit-board/setting/scope.rosterSource` | Setting | [`identity.roster-note`](identity.md) | — |
 | `team/orbit-board/setting/scope.watchedFolders` | Setting | [`document.watched-folders`](document.md) | — |
@@ -166,9 +171,11 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-comments/record/Collaboration/state/anchors/<topic>--<login>--<device>.json` | Record | [`anchor.passages`](anchor.md) | — |
 | `team/orbit-comments/setting/margin` | Setting | [`comment.show-in-margin`](comment.md) | — |
 | `team/orbit-comments/setting/marginAutoFold` | Setting | [`comment.auto-collapse-margin`](comment.md) | — |
+| `team/orbit-comments/setting/showResolved` | Setting | [`comment.show-resolved`](comment.md) | — |
 | `team/orbit-decisions/command/insert-decision` | Command | [`decision.create`](decision.md) | — |
 | `team/orbit-decisions/command/open-decision` | Command | [`decision.open`](decision.md) | — |
 | `team/orbit-decisions/command/start-vote` | Command | [`decision.create`](decision.md) | — |
+| `team/orbit-decisions/operation/decision.apply` | Operation | [`decision.apply`](decision.md) | — |
 | `team/orbit-decisions/operation/decision.conclude` | Operation | [`decision.conclude`](decision.md) | — |
 | `team/orbit-decisions/operation/decision.create` | Operation | [`decision.create`](decision.md) | — |
 | `team/orbit-decisions/operation/decision.delete` | Operation | [`decision.delete`](decision.md) | — |
@@ -211,11 +218,15 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-identity/operation/comment.capture` | Operation | [`comment.open-new`](comment.md) | — |
 | `team/orbit-identity/operation/comment.open` | Operation | [`comment.open`](comment.md) | — |
 | `team/orbit-identity/operation/comment.post` | Operation | [`comment.create`](comment.md) | — |
+| `team/orbit-identity/operation/comment.query` | Operation | [`comment.list`](comment.md) | — |
+| `team/orbit-identity/operation/comment.reactions` | Operation | [`comment.get`](comment.md) | — |
 | `team/orbit-identity/operation/comment.reattach` | Operation | [`anchor.move`](anchor.md) | — |
 | `team/orbit-identity/operation/comment.reply` | Operation | [`comment.reply`](comment.md) | — |
 | `team/orbit-identity/operation/comment.resolve` | Operation | [`comment.resolve`](comment.md) | — |
 | `team/orbit-identity/operation/comment.select` | Operation | Retired | — |
 | `team/orbit-identity/operation/comment.state` | Operation | [`comment.delete`](comment.md) | — |
+| `team/orbit-identity/operation/comment.thread` | Operation | [`comment.get`](comment.md) | — |
+| `team/orbit-identity/operation/comment.threads` | Operation | [`comment.list`](comment.md) | — |
 | `team/orbit-identity/operation/identity.get` | Operation | [`identity.get`](identity.md) | — |
 | `team/orbit-identity/operation/reminders.ack` | Operation | [`inbox.update`](inbox.md) | — |
 | `team/orbit-identity/operation/reminders.list` | Operation | [`inbox.list`](inbox.md) | — |
@@ -322,7 +333,6 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `team/orbit-sync/setting/letObsidianGit` | Setting | [`git.runner`](git.md) | — |
 | `team/orbit-sync/setting/protection.privateFolder` | Setting | [`guard.private-folder`](guard.md) | — |
 | `team/orbit-sync/setting/remoteHeadProbe` | Setting | [`git.ask-github-first`](git.md) | — |
-| `team/orbit-sync/setting/signersPin` | Setting | [`guard.trusted-key`](guard.md) | — |
 | `team/orbit-tweet-card/command/line-card-menu` | Command | Retired | Right-click the card or press the menu key. |
 | `team/orbit-tweet-card/command/refresh-cards` | Command | [`card.refresh`](card.md) | — |
 | `team/orbit-tweet-card/command/toggle-line-card` | Command | [`card.toggle`](card.md) | — |
@@ -435,6 +445,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | Team | `orbit-projects` | `projects.json` | Stored as record |
 | Team | `orbit-split-explorer` | `author` | Removed |
 | Team | `orbit-sync` | `obsidianGit` | Stored as state |
+| Team | `orbit-sync` | `signersPin` | Stored as record |
 | Team | `orbit-sync` | `sync.json:plugins.*.defaults` | Merged into `config.team-policy` |
 | Team | `orbit-sync` | `sync.json:plugins.*.keys` | Merged into `config.team-policy` |
 | Team | `orbit-sync` | `sync.json:plugins.*.local` | Merged into `config.team-policy` |
@@ -507,6 +518,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `content/export.publish-page` | [`export.publish-pr`](export.md) |
 | `content/export.publish-record` | [`export.publish-record`](export.md) |
 | `content/export.published-list` | [`export.published-list`](export.md) |
+| `discuss/access.comment-moderation` | [`access.admin-threads`](access.md) |
 | `discuss/agent.notification-attribution` | [`agent.notification-attribution`](agent.md) |
 | `discuss/anchor.cached-locations` | [`anchor.restart`](anchor.md) |
 | `discuss/anchor.compare` | [`anchor.compare`](anchor.md) |
@@ -637,8 +649,8 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `discuss/inbox.agent-organize` | [`inbox.agent-organize`](inbox.md) |
 | `discuss/inbox.auto-settle` | [`inbox.auto-settle`](inbox.md) |
 | `discuss/inbox.badge` | [`inbox.badge`](inbox.md) |
-| `discuss/inbox.board-counts` | Retired |
-| `discuss/inbox.cached-view` | Retired |
+| `discuss/inbox.board-counts` | [`inbox.board-counts`](inbox.md) |
+| `discuss/inbox.cached-view` | [`inbox.cached-view`](inbox.md) |
 | `discuss/inbox.diagnostics` | [`inbox.diagnostics`](inbox.md) |
 | `discuss/inbox.excerpts` | [`inbox.excerpts`](inbox.md) |
 | `discuss/inbox.identity-change` | Retired |
@@ -658,7 +670,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `discuss/inbox.progress` | [`inbox.progress`](inbox.md) |
 | `discuss/inbox.providers` | Retired |
 | `discuss/inbox.quit-flush` | Retired |
-| `discuss/inbox.read-versions` | Retired |
+| `discuss/inbox.read-versions` | [`inbox.read-versions`](inbox.md) |
 | `discuss/inbox.reminder-ack` | [`inbox.account-marks`](inbox.md) |
 | `discuss/inbox.reminder-dialog` | Retired |
 | `discuss/inbox.reminder-import` | [`inbox.reminder-import`](inbox.md) |
@@ -669,7 +681,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `discuss/inbox.sections` | [`inbox.open`](inbox.md) |
 | `discuss/inbox.snooze` | [`inbox.snooze`](inbox.md) |
 | `discuss/inbox.task-card` | [`inbox.task-card`](inbox.md) |
-| `discuss/inbox.task-deadline` | Retired |
+| `discuss/inbox.task-deadline` | [`inbox.task-deadline`](inbox.md) |
 | `discuss/inbox.thread-card` | [`inbox.comment-relevance`](inbox.md) |
 | `discuss/inbox.todo-archive` | [`inbox.todo-archive`](inbox.md) |
 | `discuss/inbox.todo-read` | [`inbox.todo-read`](inbox.md) |
@@ -735,6 +747,38 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `discuss/ui.comment-language` | [`ui.language`](ui.md) |
 | `discuss/ui.comment-safe-markdown` | [`ui.safe-markdown`](ui.md) |
 | `discuss/ui.notify-language` | [`ui.language`](ui.md) |
+| `identity/access.admin-threads` | [`access.admin-threads`](access.md) |
+| `identity/access.admin-work` | [`access.admin-work`](access.md) |
+| `identity/access.ask` | [`access.ask`](access.md) |
+| `identity/access.card-publish` | [`access.card-publish`](access.md) |
+| `identity/access.change-rule` | [`access.change-rule`](access.md) |
+| `identity/access.check` | [`access.check`](access.md) |
+| `identity/access.commit-exceptions` | [`access.commit-exceptions`](access.md) |
+| `identity/access.commit-hold` | [`access.commit-hold`](access.md) |
+| `identity/access.conflict-right` | [`access.conflict-right`](access.md) |
+| `identity/access.crossings` | [`access.crossings`](access.md) |
+| `identity/access.enforce` | [`access.enforce`](access.md) |
+| `identity/access.explorer-changes` | [`access.explorer-changes`](access.md) |
+| `identity/access.explorer-hints` | [`access.explorer-hints`](access.md) |
+| `identity/access.held-actions` | [`access.held-actions`](access.md) |
+| `identity/access.history` | [`access.history`](access.md) |
+| `identity/access.lifecycle-right` | [`access.lifecycle-right`](access.md) |
+| `identity/access.lock` | [`access.lock`](access.md) |
+| `identity/access.maintainers` | [`access.maintainers`](access.md) |
+| `identity/access.member-page-exemption` | [`access.member-page-exemption`](access.md) |
+| `identity/access.note-policy` | [`access.note-policy`](access.md) |
+| `identity/access.policy-lines` | [`access.policy-lines`](access.md) |
+| `identity/access.policy-moves` | [`access.policy-moves`](access.md) |
+| `identity/access.previous-assignments` | [`access.previous-assignments`](access.md) |
+| `identity/access.read-recovery` | [`access.read-recovery`](access.md) |
+| `identity/access.rule-rename` | [`access.rule-rename`](access.md) |
+| `identity/access.rules` | [`access.rules`](access.md) |
+| `identity/access.rules-block` | [`access.rules-block`](access.md) |
+| `identity/access.source-policy` | [`access.note-policy`](access.md) |
+| `identity/access.store-authority` | [`access.store-authority`](access.md) |
+| `identity/access.task-guards` | [`access.task-guards`](access.md) |
+| `identity/access.team-admin-tasks` | [`access.team-admin-tasks`](access.md) |
+| `identity/access.vote-block` | [`access.vote-block`](access.md) |
 | `identity/agent.activity-credit` | [`agent.activity-credit`](agent.md) |
 | `identity/board.author-view` | [`board.shared-views`](board.md) |
 | `identity/board.canvas-credit` | [`graph.canvas-export`](graph.md) |
@@ -797,7 +841,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `identity/identity.solo-local` | [`identity.me`](identity.md) |
 | `identity/identity.solo-people-free` | [`identity.me`](identity.md) |
 | `identity/identity.status` | [`identity.status`](identity.md) |
-| `identity/identity.team-info` | `transfer.device-readiness` |
+| `identity/identity.team-info` | [`transfer.device-readiness`](transfer.md) |
 | `identity/inbox.assignment-events` | [`inbox.progress`](inbox.md) |
 | `identity/inbox.personal-device-state` | [`inbox.account-marks`](inbox.md) |
 | `identity/inbox.solo-agent-notice` | [`inbox.agent-report`](inbox.md) |
@@ -818,7 +862,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `identity/mention.pin` | [`mention.convert`](mention.md) |
 | `identity/mention.reading-chip` | [`mention.name-button`](mention.md) |
 | `identity/mention.reminder` | [`inbox.mentions-view`](inbox.md) |
-| `identity/mention.repair-conversion` | `transfer.keep-both-tasks` |
+| `identity/mention.repair-conversion` | [`transfer.keep-both-tasks`](transfer.md) |
 | `identity/mention.request` | [`decision.request`](decision.md) |
 | `identity/mention.resend` | [`mention.resend`](mention.md) |
 | `identity/mention.resolve-name` | [`mention.names`](mention.md) |
@@ -847,10 +891,10 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `identity/sync.account-tabs` | [`layout.account-tabs`](layout.md) |
 | `identity/system.guide-identity` | [`system.getting-started-guide`](system.md) |
 | `identity/task.pick-assignees` | [`task.people`](task.md) |
-| `identity/task.writer-fields` | `transfer.legacy-task-fields` |
-| `identity/transfer.device-build` | `transfer.announce-build` |
-| `identity/transfer.device-readiness` | `transfer.device-readiness` |
-| `identity/transfer.personal-device` | `transfer.personal-device-id` |
+| `identity/task.writer-fields` | [`transfer.legacy-task-fields`](transfer.md) |
+| `identity/transfer.device-build` | [`transfer.announce-build`](transfer.md) |
+| `identity/transfer.device-readiness` | [`transfer.device-readiness`](transfer.md) |
+| `identity/transfer.personal-device` | [`transfer.personal-device-id`](transfer.md) |
 | `identity/ui.member-picker` | [`ui.member-picker`](ui.md) |
 | `identity/ui.members-picker` | [`ui.members-picker`](ui.md) |
 | `inventory/CORE-010` | [`ui.components`](ui.md) |
@@ -858,6 +902,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `inventory/CORE-012` | [`ui.field-pickers`](ui.md) |
 | `inventory/CORE-019` | [`ui.chunked-lists`](ui.md) |
 | `inventory/IDN-057` | Retired |
+| `kernel/access.bridge-policy` | [`access.change-rule`](access.md) |
 | `kernel/board.bridge-layout` | [`graph.positions`](graph.md) |
 | `kernel/calendar.bridge-ack` | [`calendar.acknowledge`](calendar.md) |
 | `kernel/calendar.bridge-reminders` | [`calendar.reminders`](calendar.md) |
@@ -999,12 +1044,12 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `kernel/task.bridge-pack` | [`store.task-history-pack`](store.md) |
 | `kernel/task.bridge-read` | [`task.query`](task.md) |
 | `kernel/task.bridge-scope` | [`document.scan-scope`](document.md) |
-| `kernel/transfer.announce-build` | `transfer.announce-build` |
-| `kernel/transfer.decision-readiness` | `transfer.decision-format-readiness` |
-| `kernel/transfer.layout-readiness` | `transfer.device-readiness` |
-| `kernel/transfer.legacy-personal-stop` | `transfer.legacy-personal-preflight` |
-| `kernel/transfer.personal-install-journal` | `transfer.handoff-journal` |
-| `kernel/transfer.personal-task-upgrade` | `transfer.import-task-list` |
+| `kernel/transfer.announce-build` | [`transfer.announce-build`](transfer.md) |
+| `kernel/transfer.decision-readiness` | [`transfer.decision-format-readiness`](transfer.md) |
+| `kernel/transfer.layout-readiness` | [`transfer.device-readiness`](transfer.md) |
+| `kernel/transfer.legacy-personal-stop` | [`transfer.legacy-personal-preflight`](transfer.md) |
+| `kernel/transfer.personal-install-journal` | [`transfer.handoff-journal`](transfer.md) |
+| `kernel/transfer.personal-task-upgrade` | [`transfer.import-task-list`](transfer.md) |
 | `kernel/ui.initial-view` | [`ui.initial-view`](ui.md) |
 | `kernel/ui.owner-overlays` | [`ui.owner-overlays`](ui.md) |
 | `kernel/ui.window-styles` | [`ui.window-styles`](ui.md) |
@@ -1017,6 +1062,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `settings/config.comments-settings` | [`comment.margin`](comment.md) |
 | `settings/config.corrupt-settings-guard` | [`config.corrupt-guard`](config.md) |
 | `settings/config.diagrams-settings` | [`diagram.settings`](diagram.md) |
+| `settings/config.identity-access-enforce` | [`access.enforce`](access.md) |
 | `settings/config.identity-member-folders` | [`config.member-folders`](config.md) |
 | `settings/config.identity-new-note-settings` | [`document.auto-attribution`](document.md) |
 | `settings/config.identity-settings-tab` | [`config.unified-settings`](config.md) |
@@ -1049,6 +1095,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `settings/system.release-update-hints` | [`system.release-announcements`](system.md) |
 | `settings/ui.solo-copy-guard` | [`ui.solo-copy-guard`](ui.md) |
 | `settings/ui.suite-language` | [`ui.language`](ui.md) |
+| `split/access.split-folder-owners` | [`access.explorer-hints`](access.md) |
 | `split/config.split-settings-tab` | [`config.unified-settings`](config.md) |
 | `split/config.split-team-sync` | [`config.team-policy`](config.md) |
 | `split/document.split-pulled-renames` | [`document.pulled-renames`](document.md) |
@@ -1157,10 +1204,15 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `store/system.rebuild` | [`system.clean-device-and-rebuild`](system.md) |
 | `store/transfer.first-personal-store` | Retired |
 | `store/transfer.first-team-events` | Retired |
-| `store/transfer.import-task-list` | `transfer.import-task-list` |
+| `store/transfer.import-task-list` | [`transfer.import-task-list`](transfer.md) |
 | `store/transfer.old-service-id` | Retired |
-| `store/transfer.readiness` | `transfer.device-readiness` |
-| `store/transfer.upgrade-steps` | `transfer.plugin-takeover` |
+| `store/transfer.readiness` | [`transfer.device-readiness`](transfer.md) |
+| `store/transfer.upgrade-steps` | [`transfer.plugin-takeover`](transfer.md) |
+| `sync/access.ask-to-edit` | [`access.ask`](access.md) |
+| `sync/access.audit` | [`access.crossings`](access.md) |
+| `sync/access.commit-rules` | [`access.commit-hold`](access.md) |
+| `sync/access.discard-held` | [`access.held-actions`](access.md) |
+| `sync/access.wait-together` | [`access.wait-together`](access.md) |
 | `sync/config.apply-now` | [`config.team-policy`](config.md) |
 | `sync/config.loop-stop` | [`config.loop-stop`](config.md) |
 | `sync/config.maintainers-join` | [`config.maintainers-join`](config.md) |
@@ -1172,6 +1224,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `sync/conflict.copies` | [`sync.conflict-copies`](sync.md) |
 | `sync/conflict.follows-page` | [`sync.conflict-follows-note`](sync.md) |
 | `sync/conflict.record` | [`sync.conflict-records`](sync.md) |
+| `sync/conflict.rights` | [`access.conflict-right`](access.md) |
 | `sync/conflict.safe-choice` | [`sync.conflict-safe-choice`](sync.md) |
 | `sync/conflict.todo` | [`sync.conflict-todo`](sync.md) |
 | `sync/guard.excluded-folders` | [`guard.excluded-folders`](guard.md) |
@@ -1258,6 +1311,9 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `sync/sync.wake` | [`sync.wake`](sync.md) |
 | `sync/system.sync-cleanup` | [`system.clean-device-and-rebuild`](system.md) |
 | `sync/system.sync-diagnostics` | [`system.diagnostics-log`](system.md) |
+| `work/access.admin-items` | [`access.admin-work`](access.md) |
+| `work/access.folder-rules` | [`access.task-guards`](access.md) |
+| `work/access.page-properties` | [`access.note-policy`](access.md) |
 | `work/board.api` | [`board.list`](board.md) |
 | `work/board.bases-view` | Retired |
 | `work/board.choices-tab` | [`board.kinds`](board.md) |
@@ -1494,6 +1550,7 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `work/task.draft-author` | [`detail.draft`](detail.md) |
 | `work/task.draft-undo` | [`detail.draft`](detail.md) |
 | `work/task.due` | [`task.due`](task.md) |
+| `work/task.earlier-assignee` | [`access.previous-assignments`](access.md) |
 | `work/task.edit` | [`task.edit`](task.md) |
 | `work/task.editors` | [`task.permission`](task.md) |
 | `work/task.event-store` | [`store.task-event-log`](store.md) |
@@ -1502,11 +1559,11 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `work/task.history` | [`task.history`](task.md) |
 | `work/task.history-pack` | [`store.task-history-pack`](store.md) |
 | `work/task.index` | [`store.parsed-index`](store.md) |
-| `work/task.keep-both` | `transfer.keep-both-tasks` |
+| `work/task.keep-both` | [`transfer.keep-both-tasks`](transfer.md) |
 | `work/task.labels` | [`task.tags`](task.md) |
 | `work/task.large-lists` | [`board.long-lists`](board.md) |
 | `work/task.latest-values` | [`detail.draft`](detail.md) |
-| `work/task.legacy-list` | `transfer.import-task-list` |
+| `work/task.legacy-list` | [`transfer.import-task-list`](transfer.md) |
 | `work/task.list-merge` | [`task.list-merge`](task.md) |
 | `work/task.member-page` | [`task.readable-copy`](task.md) |
 | `work/task.menu` | [`board.menu`](board.md) |
@@ -1520,12 +1577,12 @@ Mappings from earlier plugin commands, settings, operations, records, views, lin
 | `work/task.permission` | [`task.permission`](task.md) |
 | `work/task.priority` | [`task.priority`](task.md) |
 | `work/task.project` | [`task.project`](task.md) |
-| `work/task.quarter-page` | `transfer.quarterly-task-archive` |
+| `work/task.quarter-page` | [`transfer.quarterly-task-archive`](transfer.md) |
 | `work/task.query` | [`task.query`](task.md) |
 | `work/task.record` | [`task.record`](task.md) |
 | `work/task.refusal-reasons` | [`task.refusal-reasons`](task.md) |
 | `work/task.safe-write` | [`task.safe-write`](task.md) |
-| `work/task.set-aside` | `transfer.quarantine-unreadable-note` |
+| `work/task.set-aside` | [`transfer.quarantine-unreadable-note`](transfer.md) |
 | `work/task.status` | [`task.status`](task.md) |
 | `work/task.unconfirmed-words` | [`detail.draft`](detail.md) |
 | `work/task.unfinished-code` | [`task.close-fence`](task.md) |

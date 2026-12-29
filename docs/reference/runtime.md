@@ -20,7 +20,7 @@ Switch a module on or off
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person only |
+| Rights | Person or agent |
 | Feature | `runtime.switch-modules` |
 
 #### Input
@@ -33,4 +33,7 @@ Switch a module on or off
 
 #### Answer
 
-No output.
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `along` | `array<string (<= 80)> (<= 200)` | Yes | — |
+| `says` | `object` | Yes | — |

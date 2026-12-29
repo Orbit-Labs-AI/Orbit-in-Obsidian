@@ -9,17 +9,17 @@ Says which model is used, through which account and within which limits.
 | Module | `model` |
 | Needs | [`auth`](auth.md), `host` |
 | Availability | Can be switched off |
-| Platforms | 10 not stated |
+| Platforms | 8 all, 2 different ([details](platforms.md)) |
 
 ## Settings
 
 ### Most tokens in one answer (`model.longest-answer`)
 
-Thinking counts too, and 0 leaves the length to the model.
+An answer, with its thinking, is cut and marked at this many tokens (small pieces of text), or sooner if the model allows fewer; 0 lets the model decide.
 
 | Property | Value |
 | --- | --- |
-| Normal | `0` tokens |
+| Normal | `16000` tokens |
 | Type and limits | `integer (0..1000000), step 1000` tokens |
 | Who may set it | Person (all devices) |
 | Level | Advanced |
@@ -28,11 +28,11 @@ Thinking counts too, and 0 leaves the length to the model.
 | Value | Sentence |
 | --- | --- |
 | `0` | How long an answer may get is up to the model. |
-| `10` | An answer has at most 10 tokens, with its thinking. |
+| `16000` | An answer has at most 16000 tokens, with its thinking. |
 
 ### Most per month, by estimate (`model.month-limit`)
 
-Orbit estimates it from published prices, so the provider's bill can differ; 0 means no limit.
+Orbit estimates it from published prices, so the provider's bill can differ; a question stopped after sending, or answered without a complete count, stays at its highest estimate, and 0 means no limit.
 
 | Property | Value |
 | --- | --- |
@@ -55,20 +55,22 @@ Sets the model and thinking level that answer on this device. Text is sent only 
 
 | Property | Value |
 | --- | --- |
-| Kind | Silent device write |
-| Rights | Person only; Computer only |
+| Kind | Write |
+| Rights | Person or agent; uses `workers`, `surroundings` |
 | Feature | `model.choose` |
 
 #### Input
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
-| `model` | `string (<= 200)` | Yes | Which model, such as anthropic/claude-opus-5-6 |
+| `model` | `string (<= 200) \| null` | Yes | Which model, such as anthropic/claude-opus-5-6 |
 | `level` | `string (<= 20)` | No | Thinking level, one that this model offers |
 
 #### Answer
 
-No output.
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `back` | `object` | Yes | — |
 
 #### Refusals
 
@@ -85,7 +87,7 @@ Sets which account this device uses at a provider. Another one never steps in by
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person only; Computer only |
+| Rights | Person only |
 | Feature | `model.account-in-use` |
 
 #### Input
@@ -111,7 +113,7 @@ Agrees, on this device, that text goes to this model through this account, to th
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person only; Computer only |
+| Rights | Person only; preview required; uses `workers`, `surroundings` |
 | Feature | `model.disclosure` |
 
 #### Input
@@ -139,8 +141,8 @@ Takes back everything this device has agreed to for this account.
 
 | Property | Value |
 | --- | --- |
-| Kind | Silent device write |
-| Rights | Person only; Computer only |
+| Kind | Write |
+| Rights | Person or agent |
 | Feature | `model.disclosure` |
 
 #### Input
@@ -160,7 +162,7 @@ The models that can answer, their thinking levels and prices, and why one can't 
 | Property | Value |
 | --- | --- |
 | Kind | Read |
-| Rights | Person or agent; Computer only |
+| Rights | Person or agent; uses `workers`, `surroundings` |
 | Feature | `model.choose` |
 
 #### Input
@@ -193,7 +195,7 @@ The model accounts on this device, which one is in use at each provider, and why
 | Property | Value |
 | --- | --- |
 | Kind | Read |
-| Rights | Person or agent; Computer only |
+| Rights | Person or agent |
 | Feature | `model.account-in-use` |
 
 #### Input
@@ -219,6 +221,105 @@ The model accounts on this device, which one is in use at each provider, and why
 }
 ```
 
+### See what models used this month (`model.list-usage`)
+
+What this device used this month, by model and account, at a cost that Orbit estimates from published prices.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; uses `workers`, `surroundings` |
+| Feature | `model.usage` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `month` | `string (<= 7)` | Yes | — |
+| `limit` | `integer (0..10000)` | Yes | — |
+| `cost` | `integer (>= 0)` | Yes | — |
+| `lines` | `array<object> (<= 500)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
+
+### Reserve what a request can cost (`model.reserve-request`)
+
+Checks the terms once more before a request is sent, and records it at the most it can write and cost.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person or agent; uses `net`, `workers`, `surroundings` |
+| Feature | `model.cost-limit` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | Yes | — |
+| `exchange` | `string (<= 200)` | Yes | Which sending |
+| `model` | `string (<= 200)` | Yes | Which model, such as anthropic/claude-opus-5-6 |
+| `level` | `string (<= 20)` | No | Thinking level, one that this model offers |
+| `seal` | `string (<= 80)` | Yes | — |
+| `bytes` | `integer (>= 1)` | Yes | How many bytes the request has |
+| `asked` | `integer (>= 1)` | Yes | Most tokens the request wants written |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `longest` | `integer (>= 1)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `answer-full` | This answer has used all the tokens that one answer may have. |
+| `month-limit` | This request could go beyond the limit for the month, so it wasn't sent. |
+| `not-allowed` | Only Orbit itself records use, when it sends a request. |
+| `stopped` | This request has gone out before and isn't sent again. |
+
+### Record what a request really used (`model.settle-request`)
+
+Replaces the most that was reserved by what the provider counted, or by nothing if the request never left.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person or agent |
+| Feature | `model.usage` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `request` | `key(request)` | No | — |
+| `exchange` | `string (<= 200)` | No | Which sending |
+| `row` | `key(exchange)` | No | — |
+| `sending` | `boolean` | No | — |
+| `used` | `object \| null` | Yes | — |
+| `refused` | `enum: used-up` | No | — |
+
+#### Answer
+
+No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-allowed` | Only Orbit itself records use, when it sends a request. |
+
 ### See whether a model is ready (`model.status`)
 
 Which model and account would be used now, where text would go and at which price, or why not. Doesn't use the network.
@@ -226,7 +327,7 @@ Which model and account would be used now, where text would go and at which pric
 | Property | Value |
 | --- | --- |
 | Kind | Read |
-| Rights | Person or agent; Computer only |
+| Rights | Person or agent; uses `workers`, `surroundings` |
 | Feature | `model.why-not` |
 
 #### Input

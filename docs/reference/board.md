@@ -19,34 +19,6 @@ Tasks as Today, list, table and columns.
 
 ## Operations
 
-### Count what waits for you (`board.count-waiting`)
-
-How many tasks wait for this person to accept, without opening the board.
-
-| Property | Value |
-| --- | --- |
-| Kind | Read |
-| Rights | Person or agent |
-| Feature | `board.waiting` |
-
-#### Input
-
-No input.
-
-#### Answer
-
-| Field | Type | Required | Description |
-| --- | --- | --- | --- |
-| `count` | `integer (0..100000)` | Yes | — |
-
-#### Example
-
-```json
-{
-  "input": {}
-}
-```
-
 ### Save a view (`board.create-view`)
 
 Keeps layout, filters, groups and order under a name.

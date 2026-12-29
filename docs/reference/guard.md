@@ -8,7 +8,7 @@ Keep files private and check unexpected deletions.
 | --- | --- |
 | Module | `guard` |
 | Needs | `host`, [`ops`](ops.md) |
-| Availability | Can be switched off |
+| Availability | Always on |
 | Platforms | 17 not stated |
 
 ## Settings
@@ -45,23 +45,6 @@ Enter one folder name. Matching folders at any depth stay private. Reset pauses 
 | `null` | Additional private folder: not decided. |
 | `""` | No additional private folders. |
 | Text | Folders named … also stay private. |
-
-### Trusted maintainer key (`guard.trusted-key`)
-
-Paste the fingerprint of the key that the maintainers have published.
-
-| Property | Value |
-| --- | --- |
-| Normal | `""` |
-| Type and limits | `string (<= 120)` |
-| Who may set it | This device only |
-| Level | Advanced |
-| When | Team space; Computer only; Git |
-
-| Value | Sentence |
-| --- | --- |
-| `""` | This device hasn't fixed a maintainer key yet. |
-| Text | This device trusts only team settings signed with the key …. |
 
 ## Operations
 
@@ -105,9 +88,94 @@ Applies only to the versions you reviewed. If the files change, review them agai
 }
 ```
 
+### List kept versions (`guard.list-versions`)
+
+List up to 100 versions kept on this device for 30 days and see how much space they use.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person only; uses `host.versions` |
+| Feature | `guard.kept-versions` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `offset` | `integer (>= 0)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `versions` | `array<object> (<= 100)` | Yes | — |
+| `count` | `integer (>= 0)` | Yes | — |
+| `used` | `integer (>= 0)` | Yes | — |
+| `limit` | `integer (>= 0)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
+
+### Restore a kept version (`guard.restore-version`)
+
+Keep the current file first, then put the chosen version back at its original path.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person only; uses `host.versions` |
+| Feature | `guard.kept-versions` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | `string (<= 100)` | Yes | ID of the kept version |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | `string (<= 100)` | Yes | ID of the kept version |
+| `path` | `string (<= 4096)` | Yes | — |
+| `bytes` | `integer (>= 0)` | Yes | — |
+| `at` | `date-time` | Yes | — |
+| `reason` | `enum: carrier \| takeover \| module \| merge \| restore` | Yes | — |
+
+### Show a kept version (`guard.show-version`)
+
+Read up to 49152 bytes from the given offset as Base64, with a text preview when available.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person only; uses `host.versions` |
+| Feature | `guard.kept-versions` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | `string (<= 100)` | Yes | ID of the kept version |
+| `offset` | `integer (>= 0)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `info` | `object` | Yes | — |
+| `offset` | `integer (>= 0)` | Yes | — |
+| `base64` | `string (<= 65536)` | Yes | — |
+| `text` | `string (<= 49152) \| null` | Yes | — |
+
 ### Check sync protection and pending deletions (`guard.status`)
 
-See which transfers Orbit can stop, which files are waiting, since when and where the change began.
+See which transfers Orbit can stop, which files are waiting, since when and where the change began. Agents see counts by reason instead of file details.
 
 | Property | Value |
 | --- | --- |
@@ -129,6 +197,8 @@ See which transfers Orbit can stop, which files are waiting, since when and wher
 | `git` | `object` | Yes | — |
 | `obsidianSync` | `object` | Yes | — |
 | `none` | `object` | Yes | — |
+| `held` | `array<object> (<= 200)` | Yes | — |
+| `counts` | `array<object> (<= 7)` | Yes | — |
 | `setup` | `object \| null` | Yes | — |
 | `waiting` | `array<object> (<= 2)` | Yes | — |
 

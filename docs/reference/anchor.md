@@ -9,7 +9,7 @@ Finds the passage of a comment again after the text has changed.
 | Module | `anchor` |
 | Needs | [`docmodel`](docmodel.md), [`history`](history.md) |
 | Availability | Can be switched off |
-| Platforms | 10 all, 1 different ([details](platforms.md)) |
+| Platforms | 11 all, 1 different ([details](platforms.md)) |
 
 ## Operations
 
@@ -108,6 +108,52 @@ Gives what was read when somebody pointed there, what stands there now and wheth
 }
 ```
 
+### Import from an older store: Passages that are pointed at (`anchor.import-passages`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `anchor.legacy-records` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: Passages that are pointed at (`anchor.import-passages-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `anchor.legacy-records` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
 ### Choose the passage again (`anchor.move`)
 
 Lets a comment or task point at another place in the same note; the original passage and every choice stay in the history.
@@ -115,7 +161,7 @@ Lets a comment or task point at another place in the same note; the original pas
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `anchor.choose-again` |
 
 #### Input

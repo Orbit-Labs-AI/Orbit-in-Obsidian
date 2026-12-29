@@ -8,7 +8,7 @@ Keeps questions to decide with their options, outcome and reason, so that they c
 | --- | --- |
 | Module | `decision` |
 | Needs | [`detail`](detail.md), [`task`](task.md) |
-| Availability | Can be switched off; Personal space |
+| Availability | Can be switched off |
 | Platforms | 37 not stated |
 
 ## Commands
@@ -39,6 +39,43 @@ Only for votes in which one option can be chosen.
 
 ## Operations
 
+### Carry it out (`decision.apply`)
+
+Makes the changes that follow in one step: starts, cancels or gives out tasks and makes new ones. Each is listed before anything is written. Notes stay as they are; their card shows the outcome.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; preview required; Team space |
+| Feature | `decision.apply` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | Which decision |
+| `review` | `string (<= 100000)` | Yes | The decision revision shown for confirmation |
+| `start` | `array<string> (<= 100)` | No | — |
+| `cancel` | `array<string> (<= 100)` | No | — |
+| `assign` | `array<object> (<= 100)` | No | — |
+| `create` | `array<string (<= 300)> (<= 20)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decisions` | `array<key(decision)> (<= 1000)` | Yes | The decisions that were written |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `changed` | The record changed. Review it before confirming. |
+| `decided` | This decision has been made. Reopen it before making changes. |
+| `not-owner` | Only the owner can do that. |
+| `not-voting` | It isn't open for votes |
+| `unrelated` | Choose a task related to this decision or waiting for it. |
+
 ### Archive a decision (`decision.archive`)
 
 Puts decisions out of sight. They stay readable, remind nobody and hold up no task.
@@ -63,7 +100,7 @@ Puts decisions out of sight. They stay readable, remind nobody and hold up no ta
 
 ### Decide (`decision.conclude`)
 
-Settles on one option, on several or on words of one's own, with the reason. Tasks that waited for it can begin. Only a person does this.
+Settles on one option, on several or on words of one's own, with the reason. Tasks that waited for it can begin. What follows from it goes along in apply and is written in the same act; one undo takes both back. Only a person does this.
 
 | Property | Value |
 | --- | --- |
@@ -77,10 +114,12 @@ Settles on one option, on several or on words of one's own, with the reason. Tas
 | --- | --- | --- | --- |
 | `decision` | `key(decision)` | Yes | Which decision |
 | `wording` | `string (<= 40)` | Yes | The wording that was shown, as decision.get gives it |
+| `review` | `string (<= 100000)` | No | The decision revision shown for confirmation |
 | `outcome` | `array<string (<= 40)> (<= 20)` | No | The options that were chosen |
 | `words` | `string (<= 200)` | No | A decision that is none of the options |
 | `reason` | `string (<= 10000)` | No | The reason |
 | `again` | `date \| null` | No | The day on which to look again whether it still holds |
+| `apply` | `object` | No | What is carried out with it: related tasks to start, cancel or give out, and new ones |
 
 #### Answer
 
@@ -99,6 +138,43 @@ Settles on one option, on several or on words of one's own, with the reason. Tas
 | `nothing-chosen` | Choose an option or write what you decided |
 | `replaced` | This decision has been replaced. Open its successor instead. |
 | `reworded` | The question or an option has changed. Read it before you choose. |
+| `unrelated` | Choose a task related to this decision or waiting for it. |
+
+### Correct the wording (`decision.correct`)
+
+Mends a slip without changing the meaning: votes go on counting. What has been decided has to be reopened first. Only a person does this.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space |
+| Feature | `decision.wording` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | Which decision |
+| `wording` | `string (<= 40)` | Yes | The wording that was shown, as decision.get gives it |
+| `question` | `string (<= 300)` | No | What has to be decided |
+| `options` | `array<object> (<= 20)` | No | Options with new words |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decisions` | `array<key(decision)> (<= 1000)` | Yes | The decisions that were written |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `competing` | There are two versions of the question or an option. Choose one first. |
+| `decided` | This decision has been made. Reopen it before making changes. |
+| `no-option` | There is no such option |
+| `reworded` | The question or an option has changed. Read it before you choose. |
+| `same-option` | This option is there already |
+| `untitled` | It needs a question |
 
 ### Record a question (`decision.create`)
 
@@ -114,6 +190,12 @@ Writes down a question with its options, what speaks for and against them, backg
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `several` | `boolean` | No | Several answers allowed |
+| `own` | `boolean` | No | An answer in one's own words is allowed |
+| `majority` | `boolean` | No | Require more than half of the ballots for a single winner |
+| `quorum` | `integer (1..1000)` | No | How many people have to vote for it to count |
+| `voters` | `array<string (<= 80)> (<= 100)` | No | Who may vote; without one every member |
+| `tieBreaker` | `string (<= 80)` | No | Who breaks a tie; the owner if left empty |
 | `question` | `string (<= 300)` | Yes | What has to be decided |
 | `options` | `array<object> (<= 20)` | No | What can be chosen |
 | `background` | `string (<= 10000)` | No | What one should know before deciding |
@@ -202,11 +284,12 @@ The question, its options with their points, background, outcome and reason, and
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
+| `poll` | `object` | No | — |
 | `decision` | `key(decision)` | Yes | — |
-| `revision` | `string (<= 20000)` | Yes | — |
+| `revision` | `string (<= 100000)` | Yes | The decision revision shown for confirmation |
 | `wording` | `string (<= 40)` | Yes | The wording that was shown, as decision.get gives it |
 | `question` | `string (<= 300)` | Yes | — |
-| `state` | `enum: open \| decided \| replaced` | Yes | — |
+| `state` | `enum (9)` | Yes | — |
 | `archived` | `boolean` | Yes | — |
 | `options` | `array<object> (<= 20)` | Yes | — |
 | `background` | `string (<= 10000)` | Yes | — |
@@ -245,7 +328,7 @@ Finds decisions by words, state and relation. Without a state: those to decide f
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `search` | `string (<= 200)` | No | Words in question, options, background or reason |
-| `states` | `array<enum: open \| decided \| replaced> (<= 10)` | No | — |
+| `states` | `array<enum (9)> (<= 10)` | No | — |
 | `archived` | `boolean` | No | Archived ones as well |
 | `due` | `boolean` | No | Only those to look at again |
 | `archiveOnly` | `boolean` | No | Only archived decisions |
@@ -273,6 +356,39 @@ Finds decisions by words, state and relation. Without a state: those to decide f
 }
 ```
 
+### Raise an objection (`decision.object`)
+
+Record your objection to this outcome. Leave it empty to withdraw it.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space |
+| Feature | `decision.discussion` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | Which decision |
+| `wording` | `string (<= 40)` | Yes | The wording that was shown, as decision.get gives it |
+| `review` | `string (<= 100000)` | Yes | The decision revision shown for confirmation |
+| `words` | `string (<= 1000)` | Yes | Objection |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decisions` | `array<key(decision)> (<= 1000)` | Yes | The decisions that were written |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `changed` | The record changed. Review it before confirming. |
+| `not-voting` | It isn't open for votes |
+| `reworded` | The question or an option has changed. Read it before you choose. |
+
 ### Open decisions (`decision.open`)
 
 Opens the searchable list of decisions.
@@ -295,7 +411,7 @@ No input.
 
 ### Decide again (`decision.reopen`)
 
-Only a person can reopen a decision. The previous reason can be changed or cleared. History stays and dependent tasks wait again.
+Only a person can reopen a decision. The previous reason can be changed or cleared. History stays and dependent tasks wait again. A vote opens again; what was never voted on goes back to a draft.
 
 | Property | Value |
 | --- | --- |
@@ -308,12 +424,25 @@ Only a person can reopen a decision. The previous reason can be changed or clear
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `decision` | `key(decision)` | Yes | Which decision |
+| `closes` | `date \| date-time \| null` | No | The new deadline, or null for none. It can be left out while the present one lies ahead |
 
 #### Answer
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `decisions` | `array<key(decision)> (<= 1000)` | Yes | The decisions that were written |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `archived` | Restore this decision from the archive first. |
+| `competing` | There are two versions of the question or an option. Choose one first. |
+| `deadline` | Say until when people can vote, or that there is no deadline. |
+| `not-voting` | It isn't open for votes |
+| `past` | The deadline has passed |
+| `replaced` | This decision has been replaced. Open its successor instead. |
+| `two-options` | A vote needs two options |
 
 ### Restore a decision (`decision.restore`)
 
@@ -337,9 +466,85 @@ Brings decisions back out of the trash, or out of the archive when they aren't i
 | --- | --- | --- | --- |
 | `decisions` | `array<key(decision)> (<= 1000)` | Yes | The decisions that were written |
 
+### Ask anew (`decision.reword`)
+
+Really changes the question, the options or how one answers. Everybody votes again; the old votes stay in the history.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space |
+| Feature | `decision.wording` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | Which decision |
+| `wording` | `string (<= 40)` | Yes | The wording that was shown, as decision.get gives it |
+| `question` | `string (<= 300)` | No | What has to be decided |
+| `options` | `array<object> (<= 20)` | No | Options with new words |
+| `add` | `array<string (<= 200)> (<= 20)` | No | — |
+| `remove` | `array<string (<= 40)> (<= 20)` | No | — |
+| `several` | `boolean` | No | Several answers allowed |
+| `own` | `boolean` | No | An answer in one's own words is allowed |
+| `closes` | `date \| date-time \| null` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decisions` | `array<key(decision)> (<= 1000)` | Yes | The decisions that were written |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `competing` | There are two versions of the question or an option. Choose one first. |
+| `decided` | This decision has been made. Reopen it before making changes. |
+| `no-option` | There is no such option |
+| `not-voting` | It isn't open for votes |
+| `past` | The deadline has passed |
+| `reworded` | The question or an option has changed. Read it before you choose. |
+| `same-option` | This option is there already |
+| `two-options` | A vote needs two options |
+| `untitled` | It needs a question |
+
+### Start the vote (`decision.start`)
+
+Opens a draft for votes. The voters see it at once.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person, or agent after confirmation; Team space |
+| Feature | `decision.start-end` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | Which decision |
+| `review` | `string (<= 100000)` | No | The decision revision shown for confirmation |
+| `rules` | `object` | No | The voting rules for a draft |
+| `closes` | `date \| date-time \| null` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decisions` | `array<key(decision)> (<= 1000)` | Yes | The decisions that were written |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `past` | The deadline has passed |
+| `two-options` | A vote needs two options |
+
 ### Change a decision (`decision.update`)
 
-Changes question, options, points, background, reason, days and relations; of lists what is added and removed. Only the person can correct a question or its options after deciding. An agent must ask the person to reopen it before editing.
+Changes question, options, points, background, reason, days and relations; of lists what is added and removed. While people vote, the owner can move the deadline, and an agent only adds points, background, priority and relations. After deciding, somebody who works alone can still correct the question or its options; in a team its owner has to reopen it first. An agent must ask the person to reopen it before editing.
 
 | Property | Value |
 | --- | --- |
@@ -352,6 +557,7 @@ Changes question, options, points, background, reason, days and relations; of li
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `decision` | `key(decision)` | Yes | Which decision |
+| `rules` | `object` | No | The voting rules for a draft |
 | `set` | `object` | No | — |
 | `closes` | `date \| date-time \| null` | No | A day or a moment; null takes the deadline away |
 | `options` | `object` | No | — |
@@ -372,5 +578,80 @@ Changes question, options, points, background, reason, days and relations; of li
 | `competing` | There are two versions of the question or an option. Choose one first. |
 | `decided` | This decision has been made. Reopen it before making changes. |
 | `no-option` | There is no such option |
+| `not-voting` | It isn't open for votes |
+| `past` | The deadline has passed |
 | `same-option` | This option is there already |
 | `untitled` | It needs a question |
+
+### Vote (`decision.vote`)
+
+Casts one's own ballot, or changes it. It answers the wording that was shown, and a later vote takes the place of the earlier one.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; allowed in note buttons; Team space |
+| Feature | `decision.vote` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | Which decision |
+| `wording` | `string (<= 40)` | Yes | The wording that was shown, as decision.get gives it |
+| `options` | `array<string (<= 40)> (<= 20)` | Yes | Which options; empty when the answer is in one's own words |
+| `words` | `string (<= 200)` | No | An answer in one's own words |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decisions` | `array<key(decision)> (<= 1000)` | Yes | The decisions that were written |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `competing` | There are two versions of the question or an option. Choose one first. |
+| `no-option` | There is no such option |
+| `no-own-words` | Answers in one's own words aren't allowed here |
+| `not-a-voter` | You aren't among the voters |
+| `not-voting` | It isn't open for votes |
+| `nothing-chosen` | Choose an option or write what you decided |
+| `one-answer` | Only one answer is allowed |
+| `reworded` | The question or an option has changed. Read it before you choose. |
+
+### Withdraw the vote (`decision.withdraw-vote`)
+
+Takes one's own ballot back while the vote runs.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; allowed in note buttons; Team space |
+| Feature | `decision.withdraw` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | Which decision |
+| `wording` | `string (<= 40)` | Yes | The wording that was shown, as decision.get gives it |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decisions` | `array<key(decision)> (<= 1000)` | Yes | The decisions that were written |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-voting` | It isn't open for votes |
+
+## Plain features
+
+| Feature | Name | Declarations | Description |
+| --- | --- | --- | --- |
+| `decision.discussion` | Discuss a decision | `decision.object` | Record your objection to this outcome. Leave it empty to withdraw it. |

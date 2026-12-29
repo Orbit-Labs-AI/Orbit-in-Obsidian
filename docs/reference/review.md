@@ -2,12 +2,12 @@
 
 English | [简体中文](review.zh-CN.md) | [Reference index](README.md)
 
-Tracks review rounds on a note by its lasting file key, approves one version, sends back with a reason, and flags later edits without Git.
+Tracks review rounds on a note by its lasting file key, approves one version, requests changes with a reason, and flags later edits without Git.
 
 | Property | Value |
 | --- | --- |
 | Module | `review` |
-| Needs | [`detail`](detail.md), [`document`](document.md) |
+| Needs | [`detail`](detail.md), [`document`](document.md), [`editor`](editor.md) |
 | Availability | Can be switched off; Personal space |
 | Platforms | 26 all, 2 different ([details](platforms.md)) |
 
@@ -119,6 +119,7 @@ Returns the current review state, round, reason, any competing decision and vers
 | `due` | `date \| null` | Yes | — |
 | `can` | `array<enum (8)> (<= 8)` | Yes | What the caller may do now |
 | `seen` | `boolean` | No | The caller has had this version on this screen; without it nobody knows |
+| `answered` | `string (<= 64) \| null` | Yes | The version that the caller answered last; null when he hasn’t answered, or nobody knows for which one |
 | `answeredText` | `string (<= 2000000) \| null` | No | The text that the caller answered last, else the one that was approved; null when none was kept |
 | `currentText` | `string (<= 2000000) \| null` | No | — |
 | `revision` | `string (<= 20000) \| null` | Yes | — |
@@ -176,6 +177,48 @@ Lists reviewed notes with their current state, round, reason and whether they wa
 }
 ```
 
+### Open note for review (`review.open`)
+
+Opens the reviewed note in its own tab without opening private or system paths.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; uses `files` |
+| Feature | `review.copy-link` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1000)` | Yes | Vault-relative note path |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `folder` | Only notes can be reviewed, not folders. |
+| `no-note` | This note cannot be found. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "path": "Notes/Plan.md"
+  },
+  "output": {
+    "shown": "here"
+  }
+}
+```
+
 ### Reopen review (`review.reopen`)
 
 Places an approved note back into review for a new round. Only a person can do this.
@@ -228,7 +271,7 @@ Places an approved note back into review for a new round. Only a person can do t
 
 ### Mark revised (`review.revise`)
 
-Marks a sent-back note as revised after edits so the next round waits for re-review.
+Marks a note as revised after the requested changes were made, so the next round waits for re-review.
 
 | Property | Value |
 | --- | --- |
@@ -264,7 +307,7 @@ Marks a sent-back note as revised after edits so the next round waits for re-rev
 | `no-note` | This note cannot be found. |
 | `no-review` | This note has no review yet. |
 | `no-target` | Name a note path, file key or review key. |
-| `not-sent-back` | Only a sent-back note can be marked as revised. |
+| `not-sent-back` | Nobody has requested changes to this note, so it can’t be marked as revised. |
 | `on-its-way` | This note is still syncing. Try again in a moment. |
 
 #### Example
@@ -278,9 +321,9 @@ Marks a sent-back note as revised after edits so the next round waits for re-rev
 }
 ```
 
-### Send back (`review.send-back`)
+### Request changes (`review.send-back`)
 
-Sends the current version of a note back with a reason so it can be revised. Only a person can do this.
+Requests changes to the current version of a note, with a reason. Only a person can do this.
 
 | Property | Value |
 | --- | --- |
@@ -296,7 +339,7 @@ Sends the current version of a note back with a reason so it can be revised. Onl
 | `file` | `key(file)` | No | Lasting file key (file:…) |
 | `path` | `string (<= 1000)` | No | Vault-relative note path |
 | `version` | `string (<= 64)` | No | The version that was seen, from review.check or review.list; without it the one that stood on this screen last |
-| `reason` | `string (<= 4000)` | Yes | Why this note needs changes |
+| `reason` | `string (<= 4000)` | Yes | What should change, and why |
 
 #### Answer
 
@@ -316,7 +359,7 @@ Sends the current version of a note back with a reason so it can be revised. Onl
 | `deleted` | This note has been deleted. |
 | `folder` | Only notes can be reviewed, not folders. |
 | `no-note` | This note cannot be found. |
-| `no-reason` | Write a reason when sending a note back. |
+| `no-reason` | Say what should change when you request changes. |
 | `no-target` | Name a note path, file key or review key. |
 | `on-its-way` | This note is still syncing. Try again in a moment. |
 

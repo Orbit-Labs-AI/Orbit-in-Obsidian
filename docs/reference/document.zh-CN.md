@@ -13,22 +13,22 @@
 
 ## 设置
 
-### 不扫描的文件夹 (`document.excluded-folders`)
+### 排除的文件夹 (`document.excluded-folders`)
 
-不在这里寻找任务、提及和审阅，也不记作者。
+Orbit 不在这些文件夹里创建或修改笔记。仍可阅读和评论。
 
 | 属性 | 值 |
 | --- | --- |
 | 默认值 | `["Templates","Attachments","Tools","Memory","Guides","Collaboration"]` |
-| 类型与范围 | `array<text> (<= 100)` |
+| 类型与范围 | `array<string> (<= 100)` |
 | 适用层级 | 团队（维护者） |
 | 层级 | 高级 |
 
 | 取值 | 说明句 |
 | --- | --- |
-| `[]` | Orbit 不跳过任何文件夹。 |
-| 1 项 | Orbit 跳过A里的笔记。 |
-| 多项 | Orbit 跳过… 等 … 个文件夹里的笔记。 |
+| `[]` | Orbit 不额外排除文件夹。 |
+| 1 项 | Orbit 不写入A里的笔记。 |
+| 多项 | Orbit 不写入… 等 … 个文件夹里的笔记。 |
 
 ### 扫描的文件夹 (`document.watched-folders`)
 

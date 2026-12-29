@@ -219,7 +219,7 @@ Shared glossary from `Obsidian/orbit/registry/words.jsonl`.
 | `report` | Report | 报告 | A message in which an agent says what it has done. | — | All |
 | `repository` | Repository | Git 仓库 | Where Git keeps a folder with its history, on this device or on GitHub; in Chinese it always carries Git or GitHub, because 仓库 alone is the vault. | 代码仓库 | All |
 | `request` | Request | 请求 | A piece of work that a person or agent asks of an agent, by @, message or task, with a state everybody involved can see. | Work order, 工作单 | All |
-| `request-changes` | Request changes | 要求修改 | The answer of a reviewer that something has to change first. | — | Team only |
+| `request-changes` | Request changes | 要求修改 | The answer to a note under review that something has to change first. | — | All |
 | `reranking-model` | Reranking model | 重排模型 | The model that puts found excerpts into a better order. | 决策模型, Decision model | All |
 | `resolve` | Resolve | 解决 | Closing a thread because the matter is settled; it can be opened again. | — | All |
 | `restore` | Restore | 恢复 | Bringing back something archived or deleted, or an earlier version. | 还原 | All |

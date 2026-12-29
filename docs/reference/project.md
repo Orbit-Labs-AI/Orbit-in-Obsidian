@@ -9,7 +9,7 @@ Tasks and notes of one goal.
 | Module | `project` |
 | Needs | [`identity`](identity.md), [`store`](store.md) |
 | Availability | Can be switched off |
-| Platforms | 11 all |
+| Platforms | 11 all, 1 different ([details](platforms.md)) |
 
 ## Commands
 
@@ -140,6 +140,52 @@ Every field of a project.
 | `targets` | `record<string, string (<= 1000)>` | Yes | The folder of each repository to which notes are published |
 | `key` | `key(project)` | Yes | — |
 | `revision` | `string (<= 1600)` | Yes | — |
+
+### Import from an older store: Projects (`project.import-projects`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `project.legacy-records` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: Projects (`project.import-projects-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `project.legacy-records` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
 
 ### List projects (`project.list`)
 

@@ -2,14 +2,14 @@
 
 English | [简体中文](access.zh-CN.md) | [Reference index](README.md)
 
-Says who may change which folder, note or project and what an agent may do for its person.
+Checks the same rules before a change, an undo or a choice between versions.
 
 | Property | Value |
 | --- | --- |
 | Module | `access` |
 | Needs | [`identity`](identity.md), [`ops`](ops.md) |
-| Availability | — |
-| Platforms | — |
+| Availability | Always on |
+| Platforms | 32 not stated |
 
 ## Commands
 

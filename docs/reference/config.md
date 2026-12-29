@@ -45,7 +45,7 @@ Says which settings this device has not yet been told of on the first page; if O
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `config.first-start` |
 
 #### Input
@@ -69,7 +69,7 @@ Notes which settings stood on the first page when it was closed; usage data is s
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `config.first-start` |
 
 #### Input
@@ -110,7 +110,7 @@ Change settings
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person, or agent after confirmation |
+| Rights | Person or agent |
 | Feature | `config.unified-settings` |
 
 #### Input

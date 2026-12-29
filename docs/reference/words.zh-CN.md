@@ -219,7 +219,7 @@
 | `report` | Report | 报告 | Agent 说明自己做了什么的一条消息。 | — | 通用 |
 | `repository` | Repository | Git 仓库 | Git 保存一个文件夹及其历史的地方，在本机或 GitHub 上；只说“仓库”时指 Obsidian 仓库。 | 代码仓库 | 通用 |
 | `request` | Request | 请求 | 人或 Agent 通过 @、消息或任务交给某个 Agent 的事，进度对相关的人可见。 | Work order, 工作单 | 通用 |
-| `request-changes` | Request changes | 要求修改 | 审阅人的答复：需要先修改。 | — | 仅团队 |
+| `request-changes` | Request changes | 要求修改 | 对审阅中的笔记的答复：需要先修改。 | — | 通用 |
 | `reranking-model` | Reranking model | 重排模型 | 把搜索到的片段重新排出先后的模型。 | 决策模型, Decision model | 通用 |
 | `resolve` | Resolve | 解决 | 事情已经说清楚，把讨论关上；以后可以重新打开。 | — | 通用 |
 | `restore` | Restore | 恢复 | 把归档或删除的内容，或较早的版本找回来。 | 还原 | 通用 |

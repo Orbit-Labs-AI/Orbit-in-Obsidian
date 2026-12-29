@@ -9,7 +9,7 @@
 | 模块 | `project` |
 | 依赖 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md) |
 | 适用范围 | 可开关 |
-| 平台 | 11 全平台 |
+| 平台 | 11 全平台，1 有差异（[详情](platforms.zh-CN.md)） |
 
 ## 命令
 
@@ -140,6 +140,52 @@
 | `targets` | `record<string, string (<= 1000)>` | 是 | 发布到每个仓库的哪个文件夹 |
 | `key` | `key(project)` | 是 | — |
 | `revision` | `string (<= 1600)` | 是 | — |
+
+### 从旧版存储接管：项目 (`project.import-projects`)
+
+保留旧记录的来源、作者和日期，不修改原文。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 仅限本人；团队空间；维护者 |
+| 所属功能 | `project.legacy-records` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | 是 | — |
+| `private` | `boolean` | 否 | — |
+| `sum` | `string (<= 20)` | 否 | — |
+| `record` | `object` | 是 | — |
+
+#### 返回
+
+`enum (9) | object`
+
+### 接管到此个人仓库：项目 (`project.import-projects-solo`)
+
+保留旧记录的来源、作者和日期，不修改原文。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 写入 |
+| 权限 | 仅限本人；个人空间 |
+| 所属功能 | `project.legacy-records` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | 是 | — |
+| `private` | `boolean` | 否 | — |
+| `sum` | `string (<= 20)` | 否 | — |
+| `record` | `object` | 是 | — |
+
+#### 返回
+
+`enum (9) | object`
 
 ### 查询项目 (`project.list`)
 

@@ -7,7 +7,7 @@ Knows what belongs to what and what waits for what, and draws it from beginning 
 | Property | Value |
 | --- | --- |
 | Module | `graph` |
-| Needs | [`detail`](detail.md), [`task`](task.md) |
+| Needs | [`board`](board.md), [`detail`](detail.md), [`task`](task.md) |
 | Availability | Can be switched off |
 | Platforms | 13 all, 2 different ([details](platforms.md)) |
 
@@ -15,7 +15,7 @@ Knows what belongs to what and what waits for what, and draws it from beginning 
 
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
-| `graph.open` | Open the dependency graph | — | — | — |
+| `graph.open` | Open the dependency graph | — | `board.open` | — |
 
 ## Operations
 
@@ -162,7 +162,7 @@ The chain that decides when a goal is reached, from what can be done now to the 
 | `days` | `number (0..1000000) \| null` | Yes | Sum of the working days, given only when every step has an estimate; no forecast |
 | `steps` | `array<object> (<= 1000)` | Yes | — |
 | `held` | `object \| null` | Yes | This one starts later than all before it is finished, so its start day decides the end |
-| `lacks` | `array<enum: estimate \| unread \| loop> (<= 3)` | Yes | — |
+| `lacks` | `array<enum: estimate \| unread \| loop \| holidays> (<= 4)` | Yes | — |
 
 #### Example
 

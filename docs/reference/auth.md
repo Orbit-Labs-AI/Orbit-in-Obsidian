@@ -9,7 +9,7 @@ Connects model providers and keeps the keys in the keychain.
 | Module | `auth` |
 | Needs | `host`, [`identity`](identity.md) |
 | Availability | Can be switched off |
-| Platforms | 4 not stated |
+| Platforms | 4 all |
 
 ## Operations
 
@@ -20,7 +20,7 @@ Looks whether the key is still there and asks the provider whether it works, whi
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person or agent; Computer only; uses `secrets`, `net` |
+| Rights | Person or agent; uses `secrets`, `net`, `surroundings` |
 | Feature | `auth.key-check` |
 
 #### Input
@@ -49,7 +49,7 @@ Adds an account without a key on this device. The key is only entered in the win
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person only; Computer only; uses `secrets` |
+| Rights | Person only; uses `secrets` |
 | Feature | `auth.api-key` |
 
 #### Input
@@ -82,7 +82,7 @@ The account ends at once, and its key is then deleted from the keychain. At the 
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person only; Computer only; uses `secrets` |
+| Rights | Person only; uses `secrets` |
 | Feature | `auth.remove-account` |
 
 #### Input
@@ -108,7 +108,7 @@ Takes an account that is being removed off the list once its key has left the ke
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person, or agent after confirmation; Computer only; uses `secrets` |
+| Rights | Person or agent; uses `secrets` |
 | Feature | `auth.remove-account` |
 
 #### Input
@@ -134,7 +134,7 @@ The model accounts on this device and whether they work, never a key.
 | Property | Value |
 | --- | --- |
 | Kind | Read |
-| Rights | Person or agent; Computer only |
+| Rights | Person or agent |
 | Feature | `auth.api-key` |
 
 #### Input
@@ -167,7 +167,7 @@ The model providers and ways to connect them, with the reason where one isn't op
 | Property | Value |
 | --- | --- |
 | Kind | Read |
-| Rights | Person or agent; Computer only |
+| Rights | Person or agent |
 | Feature | `auth.ways` |
 
 #### Input
@@ -196,7 +196,7 @@ Changes its name, or ends the present key at once so that another can take its p
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person only; Computer only; uses `secrets` |
+| Rights | Person only; uses `secrets` |
 | Feature | `auth.api-key` |
 
 #### Input

@@ -75,11 +75,14 @@
 | `personal/orbit-personal/operation/comment.capture` | 操作 | [`comment.open-new`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/operation/comment.open` | 操作 | [`comment.open`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/operation/comment.post` | 操作 | [`comment.create`](comment.zh-CN.md) | — |
+| `personal/orbit-personal/operation/comment.query` | 操作 | [`comment.list`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/operation/comment.reattach` | 操作 | [`anchor.move`](anchor.zh-CN.md) | — |
 | `personal/orbit-personal/operation/comment.reply` | 操作 | [`comment.reply`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/operation/comment.resolve` | 操作 | [`comment.resolve`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/operation/comment.select` | 操作 | 已停用 | — |
 | `personal/orbit-personal/operation/comment.state` | 操作 | [`comment.delete`](comment.zh-CN.md) | — |
+| `personal/orbit-personal/operation/comment.thread` | 操作 | [`comment.get`](comment.zh-CN.md) | — |
+| `personal/orbit-personal/operation/comment.threads` | 操作 | [`comment.list`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/operation/reminders.list` | 操作 | [`inbox.list`](inbox.zh-CN.md) | — |
 | `personal/orbit-personal/operation/review.approve` | 操作 | [`review.approve`](review.zh-CN.md) | — |
 | `personal/orbit-personal/operation/review.changes` | 操作 | [`review.send-back`](review.zh-CN.md) | — |
@@ -98,6 +101,7 @@
 | `personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl` | 记录 | [`task.tasks`](task.zh-CN.md) | — |
 | `personal/orbit-personal/setting/comments.margin` | 设置 | [`comment.show-in-margin`](comment.zh-CN.md) | — |
 | `personal/orbit-personal/setting/comments.marginAutoFold` | 设置 | [`comment.auto-collapse-margin`](comment.zh-CN.md) | — |
+| `personal/orbit-personal/setting/excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
 | `personal/orbit-personal/setting/language` | 设置 | [`ui.language`](ui.zh-CN.md) | — |
 | `personal/orbit-personal/setting/remindersEnabled` | 设置 | [`calendar.reminders`](calendar.zh-CN.md) | — |
 | `personal/orbit-personal/setting/scope.excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
@@ -145,6 +149,7 @@
 | `team/orbit-board/command/refresh-board` | 命令 | 已停用 | 看板自己保持最新。 |
 | `team/orbit-board/link/obsidian://orbit-board` | 链接 | [`board.link`](board.zh-CN.md) | — |
 | `team/orbit-board/record/Collaboration/records/tasks/<uuid>.md` | 记录 | [`task.tasks`](task.zh-CN.md) | — |
+| `team/orbit-board/setting/excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
 | `team/orbit-board/setting/scope.excludedFolders` | 设置 | [`document.excluded-folders`](document.zh-CN.md) | — |
 | `team/orbit-board/setting/scope.rosterSource` | 设置 | [`identity.roster-note`](identity.zh-CN.md) | — |
 | `team/orbit-board/setting/scope.watchedFolders` | 设置 | [`document.watched-folders`](document.zh-CN.md) | — |
@@ -166,9 +171,11 @@
 | `team/orbit-comments/record/Collaboration/state/anchors/<topic>--<login>--<device>.json` | 记录 | [`anchor.passages`](anchor.zh-CN.md) | — |
 | `team/orbit-comments/setting/margin` | 设置 | [`comment.show-in-margin`](comment.zh-CN.md) | — |
 | `team/orbit-comments/setting/marginAutoFold` | 设置 | [`comment.auto-collapse-margin`](comment.zh-CN.md) | — |
+| `team/orbit-comments/setting/showResolved` | 设置 | [`comment.show-resolved`](comment.zh-CN.md) | — |
 | `team/orbit-decisions/command/insert-decision` | 命令 | [`decision.create`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/command/open-decision` | 命令 | [`decision.open`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/command/start-vote` | 命令 | [`decision.create`](decision.zh-CN.md) | — |
+| `team/orbit-decisions/operation/decision.apply` | 操作 | [`decision.apply`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/operation/decision.conclude` | 操作 | [`decision.conclude`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/operation/decision.create` | 操作 | [`decision.create`](decision.zh-CN.md) | — |
 | `team/orbit-decisions/operation/decision.delete` | 操作 | [`decision.delete`](decision.zh-CN.md) | — |
@@ -211,11 +218,15 @@
 | `team/orbit-identity/operation/comment.capture` | 操作 | [`comment.open-new`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.open` | 操作 | [`comment.open`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.post` | 操作 | [`comment.create`](comment.zh-CN.md) | — |
+| `team/orbit-identity/operation/comment.query` | 操作 | [`comment.list`](comment.zh-CN.md) | — |
+| `team/orbit-identity/operation/comment.reactions` | 操作 | [`comment.get`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.reattach` | 操作 | [`anchor.move`](anchor.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.reply` | 操作 | [`comment.reply`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.resolve` | 操作 | [`comment.resolve`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/comment.select` | 操作 | 已停用 | — |
 | `team/orbit-identity/operation/comment.state` | 操作 | [`comment.delete`](comment.zh-CN.md) | — |
+| `team/orbit-identity/operation/comment.thread` | 操作 | [`comment.get`](comment.zh-CN.md) | — |
+| `team/orbit-identity/operation/comment.threads` | 操作 | [`comment.list`](comment.zh-CN.md) | — |
 | `team/orbit-identity/operation/identity.get` | 操作 | [`identity.get`](identity.zh-CN.md) | — |
 | `team/orbit-identity/operation/reminders.ack` | 操作 | [`inbox.update`](inbox.zh-CN.md) | — |
 | `team/orbit-identity/operation/reminders.list` | 操作 | [`inbox.list`](inbox.zh-CN.md) | — |
@@ -322,7 +333,6 @@
 | `team/orbit-sync/setting/letObsidianGit` | 设置 | [`git.runner`](git.zh-CN.md) | — |
 | `team/orbit-sync/setting/protection.privateFolder` | 设置 | [`guard.private-folder`](guard.zh-CN.md) | — |
 | `team/orbit-sync/setting/remoteHeadProbe` | 设置 | [`git.ask-github-first`](git.zh-CN.md) | — |
-| `team/orbit-sync/setting/signersPin` | 设置 | [`guard.trusted-key`](guard.zh-CN.md) | — |
 | `team/orbit-tweet-card/command/line-card-menu` | 命令 | 已停用 | 在卡片上按右键或菜单键。 |
 | `team/orbit-tweet-card/command/refresh-cards` | 命令 | [`card.refresh`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/command/toggle-line-card` | 命令 | [`card.toggle`](card.zh-CN.md) | — |
@@ -435,6 +445,7 @@
 | 团队版 | `orbit-projects` | `projects.json` | 改为数据记录 |
 | 团队版 | `orbit-split-explorer` | `author` | 已移除 |
 | 团队版 | `orbit-sync` | `obsidianGit` | 改为状态记录 |
+| 团队版 | `orbit-sync` | `signersPin` | 改为数据记录 |
 | 团队版 | `orbit-sync` | `sync.json:plugins.*.defaults` | 合并入 `config.team-policy` |
 | 团队版 | `orbit-sync` | `sync.json:plugins.*.keys` | 合并入 `config.team-policy` |
 | 团队版 | `orbit-sync` | `sync.json:plugins.*.local` | 合并入 `config.team-policy` |
@@ -507,6 +518,7 @@
 | `content/export.publish-page` | [`export.publish-pr`](export.zh-CN.md) |
 | `content/export.publish-record` | [`export.publish-record`](export.zh-CN.md) |
 | `content/export.published-list` | [`export.published-list`](export.zh-CN.md) |
+| `discuss/access.comment-moderation` | [`access.admin-threads`](access.zh-CN.md) |
 | `discuss/agent.notification-attribution` | [`agent.notification-attribution`](agent.zh-CN.md) |
 | `discuss/anchor.cached-locations` | [`anchor.restart`](anchor.zh-CN.md) |
 | `discuss/anchor.compare` | [`anchor.compare`](anchor.zh-CN.md) |
@@ -637,8 +649,8 @@
 | `discuss/inbox.agent-organize` | [`inbox.agent-organize`](inbox.zh-CN.md) |
 | `discuss/inbox.auto-settle` | [`inbox.auto-settle`](inbox.zh-CN.md) |
 | `discuss/inbox.badge` | [`inbox.badge`](inbox.zh-CN.md) |
-| `discuss/inbox.board-counts` | 已停用 |
-| `discuss/inbox.cached-view` | 已停用 |
+| `discuss/inbox.board-counts` | [`inbox.board-counts`](inbox.zh-CN.md) |
+| `discuss/inbox.cached-view` | [`inbox.cached-view`](inbox.zh-CN.md) |
 | `discuss/inbox.diagnostics` | [`inbox.diagnostics`](inbox.zh-CN.md) |
 | `discuss/inbox.excerpts` | [`inbox.excerpts`](inbox.zh-CN.md) |
 | `discuss/inbox.identity-change` | 已停用 |
@@ -658,7 +670,7 @@
 | `discuss/inbox.progress` | [`inbox.progress`](inbox.zh-CN.md) |
 | `discuss/inbox.providers` | 已停用 |
 | `discuss/inbox.quit-flush` | 已停用 |
-| `discuss/inbox.read-versions` | 已停用 |
+| `discuss/inbox.read-versions` | [`inbox.read-versions`](inbox.zh-CN.md) |
 | `discuss/inbox.reminder-ack` | [`inbox.account-marks`](inbox.zh-CN.md) |
 | `discuss/inbox.reminder-dialog` | 已停用 |
 | `discuss/inbox.reminder-import` | [`inbox.reminder-import`](inbox.zh-CN.md) |
@@ -669,7 +681,7 @@
 | `discuss/inbox.sections` | [`inbox.open`](inbox.zh-CN.md) |
 | `discuss/inbox.snooze` | [`inbox.snooze`](inbox.zh-CN.md) |
 | `discuss/inbox.task-card` | [`inbox.task-card`](inbox.zh-CN.md) |
-| `discuss/inbox.task-deadline` | 已停用 |
+| `discuss/inbox.task-deadline` | [`inbox.task-deadline`](inbox.zh-CN.md) |
 | `discuss/inbox.thread-card` | [`inbox.comment-relevance`](inbox.zh-CN.md) |
 | `discuss/inbox.todo-archive` | [`inbox.todo-archive`](inbox.zh-CN.md) |
 | `discuss/inbox.todo-read` | [`inbox.todo-read`](inbox.zh-CN.md) |
@@ -735,6 +747,38 @@
 | `discuss/ui.comment-language` | [`ui.language`](ui.zh-CN.md) |
 | `discuss/ui.comment-safe-markdown` | [`ui.safe-markdown`](ui.zh-CN.md) |
 | `discuss/ui.notify-language` | [`ui.language`](ui.zh-CN.md) |
+| `identity/access.admin-threads` | [`access.admin-threads`](access.zh-CN.md) |
+| `identity/access.admin-work` | [`access.admin-work`](access.zh-CN.md) |
+| `identity/access.ask` | [`access.ask`](access.zh-CN.md) |
+| `identity/access.card-publish` | [`access.card-publish`](access.zh-CN.md) |
+| `identity/access.change-rule` | [`access.change-rule`](access.zh-CN.md) |
+| `identity/access.check` | [`access.check`](access.zh-CN.md) |
+| `identity/access.commit-exceptions` | [`access.commit-exceptions`](access.zh-CN.md) |
+| `identity/access.commit-hold` | [`access.commit-hold`](access.zh-CN.md) |
+| `identity/access.conflict-right` | [`access.conflict-right`](access.zh-CN.md) |
+| `identity/access.crossings` | [`access.crossings`](access.zh-CN.md) |
+| `identity/access.enforce` | [`access.enforce`](access.zh-CN.md) |
+| `identity/access.explorer-changes` | [`access.explorer-changes`](access.zh-CN.md) |
+| `identity/access.explorer-hints` | [`access.explorer-hints`](access.zh-CN.md) |
+| `identity/access.held-actions` | [`access.held-actions`](access.zh-CN.md) |
+| `identity/access.history` | [`access.history`](access.zh-CN.md) |
+| `identity/access.lifecycle-right` | [`access.lifecycle-right`](access.zh-CN.md) |
+| `identity/access.lock` | [`access.lock`](access.zh-CN.md) |
+| `identity/access.maintainers` | [`access.maintainers`](access.zh-CN.md) |
+| `identity/access.member-page-exemption` | [`access.member-page-exemption`](access.zh-CN.md) |
+| `identity/access.note-policy` | [`access.note-policy`](access.zh-CN.md) |
+| `identity/access.policy-lines` | [`access.policy-lines`](access.zh-CN.md) |
+| `identity/access.policy-moves` | [`access.policy-moves`](access.zh-CN.md) |
+| `identity/access.previous-assignments` | [`access.previous-assignments`](access.zh-CN.md) |
+| `identity/access.read-recovery` | [`access.read-recovery`](access.zh-CN.md) |
+| `identity/access.rule-rename` | [`access.rule-rename`](access.zh-CN.md) |
+| `identity/access.rules` | [`access.rules`](access.zh-CN.md) |
+| `identity/access.rules-block` | [`access.rules-block`](access.zh-CN.md) |
+| `identity/access.source-policy` | [`access.note-policy`](access.zh-CN.md) |
+| `identity/access.store-authority` | [`access.store-authority`](access.zh-CN.md) |
+| `identity/access.task-guards` | [`access.task-guards`](access.zh-CN.md) |
+| `identity/access.team-admin-tasks` | [`access.team-admin-tasks`](access.zh-CN.md) |
+| `identity/access.vote-block` | [`access.vote-block`](access.zh-CN.md) |
 | `identity/agent.activity-credit` | [`agent.activity-credit`](agent.zh-CN.md) |
 | `identity/board.author-view` | [`board.shared-views`](board.zh-CN.md) |
 | `identity/board.canvas-credit` | [`graph.canvas-export`](graph.zh-CN.md) |
@@ -797,7 +841,7 @@
 | `identity/identity.solo-local` | [`identity.me`](identity.zh-CN.md) |
 | `identity/identity.solo-people-free` | [`identity.me`](identity.zh-CN.md) |
 | `identity/identity.status` | [`identity.status`](identity.zh-CN.md) |
-| `identity/identity.team-info` | `transfer.device-readiness` |
+| `identity/identity.team-info` | [`transfer.device-readiness`](transfer.zh-CN.md) |
 | `identity/inbox.assignment-events` | [`inbox.progress`](inbox.zh-CN.md) |
 | `identity/inbox.personal-device-state` | [`inbox.account-marks`](inbox.zh-CN.md) |
 | `identity/inbox.solo-agent-notice` | [`inbox.agent-report`](inbox.zh-CN.md) |
@@ -818,7 +862,7 @@
 | `identity/mention.pin` | [`mention.convert`](mention.zh-CN.md) |
 | `identity/mention.reading-chip` | [`mention.name-button`](mention.zh-CN.md) |
 | `identity/mention.reminder` | [`inbox.mentions-view`](inbox.zh-CN.md) |
-| `identity/mention.repair-conversion` | `transfer.keep-both-tasks` |
+| `identity/mention.repair-conversion` | [`transfer.keep-both-tasks`](transfer.zh-CN.md) |
 | `identity/mention.request` | [`decision.request`](decision.zh-CN.md) |
 | `identity/mention.resend` | [`mention.resend`](mention.zh-CN.md) |
 | `identity/mention.resolve-name` | [`mention.names`](mention.zh-CN.md) |
@@ -847,10 +891,10 @@
 | `identity/sync.account-tabs` | [`layout.account-tabs`](layout.zh-CN.md) |
 | `identity/system.guide-identity` | [`system.getting-started-guide`](system.zh-CN.md) |
 | `identity/task.pick-assignees` | [`task.people`](task.zh-CN.md) |
-| `identity/task.writer-fields` | `transfer.legacy-task-fields` |
-| `identity/transfer.device-build` | `transfer.announce-build` |
-| `identity/transfer.device-readiness` | `transfer.device-readiness` |
-| `identity/transfer.personal-device` | `transfer.personal-device-id` |
+| `identity/task.writer-fields` | [`transfer.legacy-task-fields`](transfer.zh-CN.md) |
+| `identity/transfer.device-build` | [`transfer.announce-build`](transfer.zh-CN.md) |
+| `identity/transfer.device-readiness` | [`transfer.device-readiness`](transfer.zh-CN.md) |
+| `identity/transfer.personal-device` | [`transfer.personal-device-id`](transfer.zh-CN.md) |
 | `identity/ui.member-picker` | [`ui.member-picker`](ui.zh-CN.md) |
 | `identity/ui.members-picker` | [`ui.members-picker`](ui.zh-CN.md) |
 | `inventory/CORE-010` | [`ui.components`](ui.zh-CN.md) |
@@ -858,6 +902,7 @@
 | `inventory/CORE-012` | [`ui.field-pickers`](ui.zh-CN.md) |
 | `inventory/CORE-019` | [`ui.chunked-lists`](ui.zh-CN.md) |
 | `inventory/IDN-057` | 已停用 |
+| `kernel/access.bridge-policy` | [`access.change-rule`](access.zh-CN.md) |
 | `kernel/board.bridge-layout` | [`graph.positions`](graph.zh-CN.md) |
 | `kernel/calendar.bridge-ack` | [`calendar.acknowledge`](calendar.zh-CN.md) |
 | `kernel/calendar.bridge-reminders` | [`calendar.reminders`](calendar.zh-CN.md) |
@@ -999,12 +1044,12 @@
 | `kernel/task.bridge-pack` | [`store.task-history-pack`](store.zh-CN.md) |
 | `kernel/task.bridge-read` | [`task.query`](task.zh-CN.md) |
 | `kernel/task.bridge-scope` | [`document.scan-scope`](document.zh-CN.md) |
-| `kernel/transfer.announce-build` | `transfer.announce-build` |
-| `kernel/transfer.decision-readiness` | `transfer.decision-format-readiness` |
-| `kernel/transfer.layout-readiness` | `transfer.device-readiness` |
-| `kernel/transfer.legacy-personal-stop` | `transfer.legacy-personal-preflight` |
-| `kernel/transfer.personal-install-journal` | `transfer.handoff-journal` |
-| `kernel/transfer.personal-task-upgrade` | `transfer.import-task-list` |
+| `kernel/transfer.announce-build` | [`transfer.announce-build`](transfer.zh-CN.md) |
+| `kernel/transfer.decision-readiness` | [`transfer.decision-format-readiness`](transfer.zh-CN.md) |
+| `kernel/transfer.layout-readiness` | [`transfer.device-readiness`](transfer.zh-CN.md) |
+| `kernel/transfer.legacy-personal-stop` | [`transfer.legacy-personal-preflight`](transfer.zh-CN.md) |
+| `kernel/transfer.personal-install-journal` | [`transfer.handoff-journal`](transfer.zh-CN.md) |
+| `kernel/transfer.personal-task-upgrade` | [`transfer.import-task-list`](transfer.zh-CN.md) |
 | `kernel/ui.initial-view` | [`ui.initial-view`](ui.zh-CN.md) |
 | `kernel/ui.owner-overlays` | [`ui.owner-overlays`](ui.zh-CN.md) |
 | `kernel/ui.window-styles` | [`ui.window-styles`](ui.zh-CN.md) |
@@ -1017,6 +1062,7 @@
 | `settings/config.comments-settings` | [`comment.margin`](comment.zh-CN.md) |
 | `settings/config.corrupt-settings-guard` | [`config.corrupt-guard`](config.zh-CN.md) |
 | `settings/config.diagrams-settings` | [`diagram.settings`](diagram.zh-CN.md) |
+| `settings/config.identity-access-enforce` | [`access.enforce`](access.zh-CN.md) |
 | `settings/config.identity-member-folders` | [`config.member-folders`](config.zh-CN.md) |
 | `settings/config.identity-new-note-settings` | [`document.auto-attribution`](document.zh-CN.md) |
 | `settings/config.identity-settings-tab` | [`config.unified-settings`](config.zh-CN.md) |
@@ -1049,6 +1095,7 @@
 | `settings/system.release-update-hints` | [`system.release-announcements`](system.zh-CN.md) |
 | `settings/ui.solo-copy-guard` | [`ui.solo-copy-guard`](ui.zh-CN.md) |
 | `settings/ui.suite-language` | [`ui.language`](ui.zh-CN.md) |
+| `split/access.split-folder-owners` | [`access.explorer-hints`](access.zh-CN.md) |
 | `split/config.split-settings-tab` | [`config.unified-settings`](config.zh-CN.md) |
 | `split/config.split-team-sync` | [`config.team-policy`](config.zh-CN.md) |
 | `split/document.split-pulled-renames` | [`document.pulled-renames`](document.zh-CN.md) |
@@ -1157,10 +1204,15 @@
 | `store/system.rebuild` | [`system.clean-device-and-rebuild`](system.zh-CN.md) |
 | `store/transfer.first-personal-store` | 已停用 |
 | `store/transfer.first-team-events` | 已停用 |
-| `store/transfer.import-task-list` | `transfer.import-task-list` |
+| `store/transfer.import-task-list` | [`transfer.import-task-list`](transfer.zh-CN.md) |
 | `store/transfer.old-service-id` | 已停用 |
-| `store/transfer.readiness` | `transfer.device-readiness` |
-| `store/transfer.upgrade-steps` | `transfer.plugin-takeover` |
+| `store/transfer.readiness` | [`transfer.device-readiness`](transfer.zh-CN.md) |
+| `store/transfer.upgrade-steps` | [`transfer.plugin-takeover`](transfer.zh-CN.md) |
+| `sync/access.ask-to-edit` | [`access.ask`](access.zh-CN.md) |
+| `sync/access.audit` | [`access.crossings`](access.zh-CN.md) |
+| `sync/access.commit-rules` | [`access.commit-hold`](access.zh-CN.md) |
+| `sync/access.discard-held` | [`access.held-actions`](access.zh-CN.md) |
+| `sync/access.wait-together` | [`access.wait-together`](access.zh-CN.md) |
 | `sync/config.apply-now` | [`config.team-policy`](config.zh-CN.md) |
 | `sync/config.loop-stop` | [`config.loop-stop`](config.zh-CN.md) |
 | `sync/config.maintainers-join` | [`config.maintainers-join`](config.zh-CN.md) |
@@ -1172,6 +1224,7 @@
 | `sync/conflict.copies` | [`sync.conflict-copies`](sync.zh-CN.md) |
 | `sync/conflict.follows-page` | [`sync.conflict-follows-note`](sync.zh-CN.md) |
 | `sync/conflict.record` | [`sync.conflict-records`](sync.zh-CN.md) |
+| `sync/conflict.rights` | [`access.conflict-right`](access.zh-CN.md) |
 | `sync/conflict.safe-choice` | [`sync.conflict-safe-choice`](sync.zh-CN.md) |
 | `sync/conflict.todo` | [`sync.conflict-todo`](sync.zh-CN.md) |
 | `sync/guard.excluded-folders` | [`guard.excluded-folders`](guard.zh-CN.md) |
@@ -1258,6 +1311,9 @@
 | `sync/sync.wake` | [`sync.wake`](sync.zh-CN.md) |
 | `sync/system.sync-cleanup` | [`system.clean-device-and-rebuild`](system.zh-CN.md) |
 | `sync/system.sync-diagnostics` | [`system.diagnostics-log`](system.zh-CN.md) |
+| `work/access.admin-items` | [`access.admin-work`](access.zh-CN.md) |
+| `work/access.folder-rules` | [`access.task-guards`](access.zh-CN.md) |
+| `work/access.page-properties` | [`access.note-policy`](access.zh-CN.md) |
 | `work/board.api` | [`board.list`](board.zh-CN.md) |
 | `work/board.bases-view` | 已停用 |
 | `work/board.choices-tab` | [`board.kinds`](board.zh-CN.md) |
@@ -1494,6 +1550,7 @@
 | `work/task.draft-author` | [`detail.draft`](detail.zh-CN.md) |
 | `work/task.draft-undo` | [`detail.draft`](detail.zh-CN.md) |
 | `work/task.due` | [`task.due`](task.zh-CN.md) |
+| `work/task.earlier-assignee` | [`access.previous-assignments`](access.zh-CN.md) |
 | `work/task.edit` | [`task.edit`](task.zh-CN.md) |
 | `work/task.editors` | [`task.permission`](task.zh-CN.md) |
 | `work/task.event-store` | [`store.task-event-log`](store.zh-CN.md) |
@@ -1502,11 +1559,11 @@
 | `work/task.history` | [`task.history`](task.zh-CN.md) |
 | `work/task.history-pack` | [`store.task-history-pack`](store.zh-CN.md) |
 | `work/task.index` | [`store.parsed-index`](store.zh-CN.md) |
-| `work/task.keep-both` | `transfer.keep-both-tasks` |
+| `work/task.keep-both` | [`transfer.keep-both-tasks`](transfer.zh-CN.md) |
 | `work/task.labels` | [`task.tags`](task.zh-CN.md) |
 | `work/task.large-lists` | [`board.long-lists`](board.zh-CN.md) |
 | `work/task.latest-values` | [`detail.draft`](detail.zh-CN.md) |
-| `work/task.legacy-list` | `transfer.import-task-list` |
+| `work/task.legacy-list` | [`transfer.import-task-list`](transfer.zh-CN.md) |
 | `work/task.list-merge` | [`task.list-merge`](task.zh-CN.md) |
 | `work/task.member-page` | [`task.readable-copy`](task.zh-CN.md) |
 | `work/task.menu` | [`board.menu`](board.zh-CN.md) |
@@ -1520,12 +1577,12 @@
 | `work/task.permission` | [`task.permission`](task.zh-CN.md) |
 | `work/task.priority` | [`task.priority`](task.zh-CN.md) |
 | `work/task.project` | [`task.project`](task.zh-CN.md) |
-| `work/task.quarter-page` | `transfer.quarterly-task-archive` |
+| `work/task.quarter-page` | [`transfer.quarterly-task-archive`](transfer.zh-CN.md) |
 | `work/task.query` | [`task.query`](task.zh-CN.md) |
 | `work/task.record` | [`task.record`](task.zh-CN.md) |
 | `work/task.refusal-reasons` | [`task.refusal-reasons`](task.zh-CN.md) |
 | `work/task.safe-write` | [`task.safe-write`](task.zh-CN.md) |
-| `work/task.set-aside` | `transfer.quarantine-unreadable-note` |
+| `work/task.set-aside` | [`transfer.quarantine-unreadable-note`](transfer.zh-CN.md) |
 | `work/task.status` | [`task.status`](task.zh-CN.md) |
 | `work/task.unconfirmed-words` | [`detail.draft`](detail.zh-CN.md) |
 | `work/task.unfinished-code` | [`task.close-fence`](task.zh-CN.md) |

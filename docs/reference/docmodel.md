@@ -9,9 +9,29 @@ Reads notes as blocks and is the only one that writes into them, exactly where i
 | Module | `docmodel` |
 | Needs | [`runtime`](runtime.md), [`store`](store.md) |
 | Availability | Always on |
-| Platforms | 13 not stated |
+| Platforms | 13 all |
 
 ## Operations
+
+### Forget a write that never happened (`docmodel.drop-intent`)
+
+Takes back what was noted about a write into a note once it is certain that nothing was written.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `docmodel.patch` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 80)` | Yes | Whose key for which work |
+
+#### Answer
+
+No output.
 
 ### Read blocks of a note (`docmodel.get`)
 
@@ -40,6 +60,7 @@ Gives the blocks of a note or of one section, each with the place by which docmo
 | --- | --- | --- | --- |
 | `path` | `string (<= 1100)` | Yes | Where the note is |
 | `version` | `string (<= 40)` | Yes | Which text of the note this answer was made from; pass it on as since |
+| `section` | `string (<= 2000)` | No | Use this place for the whole section. Only given when all of it was shown. |
 | `blocks` | `array<object> (<= 100000)` | Yes | The blocks in order |
 | `left` | `object` | Yes | — |
 | `next` | `string (<= 2080) \| null` | Yes | Pass it as after to read on; null at the end |
@@ -90,6 +111,12 @@ Gives the headings of a note with the size of each section. Read it first when a
 | `characters` | `integer (0..100000000)` | Yes | Characters of the whole note |
 | `headings` | `array<object> (<= 100000)` | Yes | Headings in order |
 
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `no-note` | There is no such note. |
+
 #### Example
 
 ```json
@@ -118,7 +145,7 @@ Changes, adds, removes or moves only the blocks that are named, all of them or n
 | `since` | `string (<= 40)` | No | version of the reading from which the places come. Only blocks with an author's ^id can do without it |
 | `edits` | `array<object> (<= 200)` | Yes | The changes; all places count from the note as it was read |
 | `key` | `string (<= 200)` | No | A name for this piece of work, if it may be asked twice: the same call with the same key never writes twice |
-| `dryRun` | `boolean` | No | Check everything and write nothing |
+| `dryRun` | `boolean` | No | Check everything and write nothing. With a key it also tells what became of the write that had this key |
 
 #### Answer
 
@@ -130,6 +157,7 @@ Changes, adds, removes or moves only the blocks that are named, all of them or n
 | `saved` | `boolean` | Yes | Whether it got into the file; false: it stands in the open note and is saved with it |
 | `already` | `boolean` | Yes | Whether it was written before this call. It was written once; somebody may have changed or undone it since |
 | `wrote` | `string (<= 40)` | No | With already: the version right after that write. Another one than version means that the note has changed since |
+| `kept` | `enum: meant \| pending \| saved` | No | How far it got |
 
 #### Refusals
 
@@ -139,11 +167,13 @@ Changes, adds, removes or moves only the blocks that are named, all of them or n
 | `busy` | The note cannot be changed at this moment. |
 | `changed` | The block was changed after it was read. |
 | `conflict` | It cannot be told whether an earlier attempt was written. |
+| `cut` | only part of this block or section was shown. Read it alone with docmodel.get and a larger budget, or use words for text you have seen. |
 | `gone` | The block is no longer in the note. |
 | `invalid` | An edit lacks something or says too much. |
 | `managed` | Orbit keeps this part of the note by itself. |
 | `no-note` | There is no such note. |
 | `overlap` | Two edits touch the same text. |
+| `private` | This run has read something private, so it can only write into notes that the same person alone reads. |
 | `reused` | The key belongs to another call. |
 | `spills` | The change would alter blocks that were not named. |
 | `unsure` | It is not certain which block is meant. |
@@ -181,7 +211,7 @@ Notes on this device which text a write into a note begins from and ends in, so 
 | Property | Value |
 | --- | --- |
 | Kind | Silent device write |
-| Rights | Person or agent |
+| Rights | Person only |
 | Feature | `docmodel.patch` |
 
 #### Input

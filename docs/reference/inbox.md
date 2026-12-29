@@ -9,7 +9,7 @@ Lists what waits for you, and remembers what you have read, put away or put off.
 | Module | `inbox` |
 | Needs | [`identity`](identity.md), [`store`](store.md) |
 | Availability | Can be switched off |
-| Platforms | 29 not stated |
+| Platforms | 33 not stated |
 
 ## Commands
 
@@ -19,6 +19,39 @@ Lists what waits for you, and remembers what you have read, put away or put off.
 | `inbox.open` | Open the inbox | — | `inbox.open` | — |
 
 ## Operations
+
+### Count inbox by category (`inbox.count-panels`)
+
+Counts waiting and unread inbox entries across tasks, decisions, reviews, mentions, discussions and notices using the same rule as the board.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `inbox.board-counts` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `task` | `object` | Yes | — |
+| `decision` | `object` | Yes | — |
+| `review` | `object` | Yes | — |
+| `mentions` | `object` | Yes | — |
+| `discussions` | `object` | Yes | — |
+| `notices` | `object` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
 
 ### Count what waits (`inbox.count-waiting`)
 
@@ -136,6 +169,29 @@ Reads the inbox of this device again when a put off entry is due or a new day be
 
 No output.
 
+### Save cached inbox view (`inbox.save-snapshot`)
+
+Keeps the last inbox list on this device so reopening shows it immediately while fresh data loads.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person or agent |
+| Feature | `inbox.cached-view` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `of` | `enum: waiting \| away` | Yes | — |
+| `entries` | `array<object> (<= 100)` | Yes | — |
+| `all` | `integer (0..10000000)` | Yes | — |
+| `counts` | `object` | Yes | — |
+
+#### Answer
+
+No output.
+
 ### Sort the inbox (`inbox.update`)
 
 Marks entries as read or unread, puts them away, back or off. The matter itself stays as it is, and a new round shows it again. What an agent has read is kept apart from what the person has read.
@@ -152,6 +208,7 @@ Marks entries as read or unread, puts them away, back or off. The matter itself 
 | --- | --- | --- | --- |
 | `entries` | `array<object> (<= 500)` | Yes | Which entries |
 | `set` | `object` | Yes | — |
+| `private` | `boolean` | No | Keep marks for private entries in the private log |
 
 #### Answer
 

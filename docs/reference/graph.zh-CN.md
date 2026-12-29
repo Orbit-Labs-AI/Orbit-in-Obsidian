@@ -7,7 +7,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 模块 | `graph` |
-| 依赖 | [`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) |
+| 依赖 | [`board`](board.zh-CN.md)、[`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) |
 | 适用范围 | 可开关 |
 | 平台 | 13 全平台，2 有差异（[详情](platforms.zh-CN.md)） |
 
@@ -15,7 +15,7 @@
 
 | 标识 | 名称 | 快捷键 | 对应操作 | 条件 |
 | --- | --- | --- | --- | --- |
-| `graph.open` | 打开依赖图 | — | — | — |
+| `graph.open` | 打开依赖图 | — | `board.open` | — |
 
 ## 操作
 
@@ -162,7 +162,7 @@
 | `days` | `number (0..1000000) \| null` | 是 | 工作日之和；只有每一步都有预计用时才给出，不是预测 |
 | `steps` | `array<object> (<= 1000)` | 是 | — |
 | `held` | `object \| null` | 是 | 这一项的开始日期比前面全部做完还晚，所以是它决定何时完成 |
-| `lacks` | `array<enum: estimate \| unread \| loop> (<= 3)` | 是 | — |
+| `lacks` | `array<enum: estimate \| unread \| loop \| holidays> (<= 4)` | 是 | — |
 
 #### 示例
 

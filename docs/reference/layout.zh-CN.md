@@ -220,7 +220,7 @@
 | `missing-snapshot` | 找不到该设备的标签页记录。 |
 | `unsaved-draft` | 笔记之外存在未保存的草稿，请先保存或关闭后再继续。 |
 
-### 打开窗口布局与接续标签页 (`layout.open-offers`)
+### 打开窗口布局和标签页 (`layout.open-offers`)
 
 打开待选团队布局方案、撤销条与其他设备接续标签页对话框。
 

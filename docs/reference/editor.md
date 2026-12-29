@@ -9,15 +9,44 @@ Provides one rich text field and local drafts for notes, dialogs, comments, task
 | Module | `editor` |
 | Needs | `component`, [`docmodel`](docmodel.md) |
 | Availability | Always on |
-| Platforms | 10 not stated |
+| Platforms | 8 all, 2 different ([details](platforms.md)) |
 
 ## Commands
 
 | ID | Name | Shortcut | Operation | When |
 | --- | --- | --- | --- | --- |
+| `editor.focus-panel` | Focus note panel | — | `editor.focus-panel` | A note is open |
 | `editor.list-drafts` | List unsent drafts | — | — | — |
 
 ## Operations
+
+### Clear out old drafts (`editor.age-drafts`)
+
+Count each day of use for closed drafts and delete those unchanged for 90 days.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `editor.composer` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `removed` | `array<object> (<= 200)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
 
 ### Delete unsent draft (`editor.delete-draft`)
 
@@ -52,6 +81,34 @@ No output.
   "input": {
     "draft": "comment:thread-1"
   }
+}
+```
+
+### Focus note panel (`editor.focus-panel`)
+
+Move keyboard focus into the open panel below the current note paragraph (such as Stop or Undo); Escape returns to the cursor.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person only |
+| Feature | `editor.submit-keys` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `focused` | `boolean` | Yes | Whether a note panel received focus |
+
+#### Example
+
+```json
+{
+  "input": {}
 }
 ```
 

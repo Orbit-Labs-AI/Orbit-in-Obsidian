@@ -220,7 +220,7 @@ Opens non-private existing notes from another device (append by default; replace
 | `missing-snapshot` | No tab handoff record found for that device. |
 | `unsaved-draft` | Unsaved text is open outside a note; save or close it first. |
 
-### Open window layout and tab offers (`layout.open-offers`)
+### Open window layout and tabs (`layout.open-offers`)
 
 Opens the dialog showing team layout offers, Undo restore, and cross-device tab handoffs.
 

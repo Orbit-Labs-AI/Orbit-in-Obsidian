@@ -95,6 +95,7 @@ No output.
 | Code | Meaning |
 | --- | --- |
 | `look-again` | Another device of yours says that it isn’t yours any more. Look at that first |
+| `over` | Orbit is about to start anew on this device. Try again in a moment |
 
 ### Who I am here (`identity.get`)
 
@@ -152,6 +153,7 @@ No output.
 | --- | --- |
 | `gone` | This device was removed for good. Start it anew over there; it gets a new comparison code |
 | `look-again` | Another device of yours says that it isn’t yours any more. Look at that first |
+| `over` | Orbit is about to start anew on this device. Try again in a moment |
 | `self` | This is the device you are using |
 | `taken` | Another device already goes by this ID. Don’t say yes to it |
 | `unknown` | The record of this device hasn’t arrived, or its signature doesn’t fit |
@@ -238,13 +240,14 @@ No output.
 | --- | --- |
 | `gone` | This device was removed for good. Start it anew over there; it gets a new comparison code |
 | `look-again` | Another device of yours says that it isn’t yours any more. Look at that first |
+| `over` | Orbit is about to start anew on this device. Try again in a moment |
 | `self` | This is the device you are using |
 | `taken` | Another device already goes by this ID. Don’t say yes to it |
 | `unknown` | The record of this device hasn’t arrived, or its signature doesn’t fit |
 
 ### Start this device anew (`identity.renew-device`)
 
-It gets a new signing key and comparison code, and other devices have to say yes again. For after a removal, or when somebody else uses this device from now on.
+Get a new signing key and comparison code for the same person. Other devices must confirm again.
 
 | Property | Value |
 | --- | --- |
@@ -261,6 +264,13 @@ It gets a new signing key and comparison code, and other devices have to say yes
 #### Answer
 
 No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `forbidden` | You can’t switch people on this device yet. |
+| `over` | Orbit is about to start anew on this device. Try again in a moment |
 
 ### Update this device’s record (`identity.set-device`)
 
@@ -308,6 +318,7 @@ No output.
 | --- | --- |
 | `gone` | This device was removed for good. Start it anew over there; it gets a new comparison code |
 | `look-again` | Another device of yours says that it isn’t yours any more. Look at that first |
+| `over` | Orbit is about to start anew on this device. Try again in a moment |
 | `self` | This is the device you are using |
 | `taken` | Another device already goes by this ID. Don’t say yes to it |
 | `unknown` | The record of this device hasn’t arrived, or its signature doesn’t fit |
@@ -338,6 +349,7 @@ No output.
 | --- | --- |
 | `gone` | This device was removed for good. Start it anew over there; it gets a new comparison code |
 | `look-again` | Another device of yours says that it isn’t yours any more. Look at that first |
+| `over` | Orbit is about to start anew on this device. Try again in a moment |
 | `self` | This is the device you are using |
 | `taken` | Another device already goes by this ID. Don’t say yes to it |
 | `unknown` | The record of this device hasn’t arrived, or its signature doesn’t fit |
@@ -362,6 +374,12 @@ Changes my name, or the name of this device.
 #### Answer
 
 No output.
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `over` | Orbit is about to start anew on this device. Try again in a moment |
 
 ### Set an agent on this device (`identity.update-agent`)
 
@@ -389,6 +407,7 @@ No output.
 
 | Code | Meaning |
 | --- | --- |
+| `over` | Orbit is about to start anew on this device. Try again in a moment |
 | `unknown` | Give it a name first |
 
 ### Read the device records (`identity.update-known`)
