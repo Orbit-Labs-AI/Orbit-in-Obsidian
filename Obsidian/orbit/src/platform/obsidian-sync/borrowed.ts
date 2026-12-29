@@ -111,12 +111,14 @@ function observe(plugin: Plugin, online: boolean, original: string | null | unde
 
 const pluginOf = (app: unknown) => (app as { internalPlugins: { plugins: { sync: Plugin } } }).internalPlugins.plugins.sync;
 
-export function usesSync(app: unknown): boolean {
+export function syncVault(app: unknown): string | null {
   return read(() => {
     const plugin = pluginOf(app);
-    return plugin.enabled === true && plugin.instance.initialized === true && typeof vault(plugin.instance) === "string";
-  }) === true;
+    if (plugin.enabled === true && plugin.instance.initialized === true) return vault(plugin.instance);
+  }) ?? null;
 }
+
+export function usesSync(app: unknown): boolean { return syncVault(app) !== null; }
 
 export function borrow(app: unknown, online: () => boolean) {
   const plugin = () => pluginOf(app);

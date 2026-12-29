@@ -166,9 +166,10 @@ export default class OrbitPlugin extends Plugin {
       import("./platform/services/layout-host.ts"),
       import("./ui/note-layer/index.ts"),
       import("./platform/diagram-adapter.ts"),
-    ]).then(async ([{ start }, { modules, inspectOrbitStore }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer }, { createObsidianDiagramAdapter }]) => {
+    ]).then(async ([{ start }, { modules, inspectOrbitStore }, { createHostServices, mergeSetup }, { createObsidianPages }, { Shell }, { createEditorServices }, { createObsidianSettingsTab }, { createObsidianLayoutHost }, { noteLayer, trackNoteCommands }, { createObsidianDiagramAdapter }]) => {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
+      active.register(trackNoteCommands(this.app));
       const shell = this.shell = active.addChild(new Shell(active, modules, language));
       const services = await createHostServices({
         app: this.app,
@@ -182,6 +183,7 @@ export default class OrbitPlugin extends Plugin {
         return;
       }
       const pages = createObsidianPages({
+        mobile: services.surroundings.service.form !== "computer",
         app: this.app,
         clock: services.clock,
         emit: (sig, change) => { services.bridge.emit(sig, change); },
@@ -244,7 +246,7 @@ export default class OrbitPlugin extends Plugin {
           runtime.setup = automatic;
         }
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
-        this.#window = start(this.app, modules, setup, tell, { language, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
+        this.#window = start(this.app, modules, setup, tell, { language, pages, device: services.surroundings.service, clock: services.clock, sync: services.obsidianSync, restart, get carrier() { return services.surroundings.service.carrier; } });
         const running = this.#home = await this.#window.ready;
         if (this.#closing || this.ready !== opening) return;
         if (modules.some(({ of }) => of.id === guardModule.id)) {

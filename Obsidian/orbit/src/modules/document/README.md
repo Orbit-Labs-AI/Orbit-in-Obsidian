@@ -8,13 +8,21 @@ When a file’s sharing scope is known, the register gives the file a lasting ke
 
 Declared in `Obsidian/orbit/src/contracts/document.ts`:
 
+- `document.check-name` previews a title in an existing folder or beside a note. `document.create` applies the same checks and never overwrites a file, including names that differ only by case or Unicode form. Retry with the same `key` and input. Use the returned `version` with `docmodel.patch`; in a team, `missed` lists co-authors who could not be added.
 - `FileKey`: `Key<"file">` (assignable to `docmodel` and `task` without casts).
 - `fileRegister`: eager contribution point exposing the synchronous in-memory `FileRegister` (`keyOf`, `about`, `canonical`, `keysOf`, `same`, `watch`).
 - `ensureFile` (`document.ensure-key`): synchronous write operation composable via `with` (`tx.do(ensureFile, { path })`) so a comment, task, or anchor and the key of its note commit in one act.
-- `getFile` (`document.get-key`): read operation for CLI, MCP, and agents returning one of `here`, `on-its-way`, `deleted`, or `unknown`.
+- `getFile` (`document.get-key`): read operation for CLI, MCP, and agents returning `here` (including `archived` via `lifecycle.archive-folder`), `on-its-way`, `deleted` (including `at` and `by` from the register or `lifecycle.moves`/`lifecycle.outcomes`), or `unknown`.
+- `noteScope` (`document.scope`): eager contribution point exposing `NoteScope` (`why`, `watch`) as the single answer to whether Orbit reads a note, covering hidden folders, the configured archive folder, Orbit's excluded and watched folders, the `Orbit/` store folder, and Obsidian's own excluded files (`vaultIgnores`).
+- `checkNote` (`document.check`): read operation explaining whether Orbit reads a note and, if not, why and which setting decides it.
+- `watchedFolders` (`document.watched-folders`) and `excludedFolders` (`document.excluded-folders`): advanced folder scope settings under Files; unusable values are refused at write time and never block the workspace.
 - `updateRegister` (`document.update-register`): batches renames, folder moves, deletions, returns and duplicate-key merges separately for each log.
 - `registeredFiles` (`document.files`, `shownAs: "path"`): store collection so `nameOf(fileKey)` automatically shows the current path.
 - `registerChanged` (`document.changed`): signal emitted when mappings change.
+
+## New note
+
+Run **New note** or choose it from a file or folder menu. The preview shows the destination as you type. Choose an existing folder, add co-authors if you work in a team, and press Enter to create and open the note. Escape keeps the draft on this device, even after restarting Obsidian.
 
 ## Behaviour
 
@@ -29,6 +37,7 @@ Declared in `Obsidian/orbit/src/contracts/document.ts`:
 - Agents can ask for keys, but cannot report moves, deletions, merges or device snapshots. Each batch uses the paths before the batch, including swaps. The next batch waits for the previous write.
 - Edits update the device snapshot in memory. It is saved after two quiet seconds or when Obsidian sends `leaving`.
 - Live renames and folder moves from Obsidian, external tools, or Orbit modules are recorded in one act; renames arriving from another device (`origin.is === "carrier"`) are never written a second time.
+- For a Git rename, [Pages](../../platform/pages/README.md) moves the original file in Obsidian before applying any text that came with it. The tab, cursor and undo history follow the file. A move waits during composition or when the destination is taken. Swaps and case-only changes use a free temporary name.
 - On startup, a missing file and a changed size or modification time both trigger a search for a move. A unique match can be at an occupied path, including a swap. With no other match an in-place edit keeps its key. Orbit reads no note contents.
 - An inferred absence (`missingAt`) applies only to the path checked. A concurrent move takes precedence. If the file is back, Orbit restores it without restarting. A running device does not reverse an explicit deletion merely because its copy has not gone yet. At startup a file still at that path counts as a return.
 - Files synced from other devices that have not reached this device yet report `on-its-way` rather than `deleted`.

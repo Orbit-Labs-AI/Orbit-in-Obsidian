@@ -249,7 +249,8 @@ export class MemoryPages {
         const raw = this.files.get(path);
         return raw === undefined ? null : new TextEncoder().encode(raw);
       },
-      writeBytes: async (path, bytes) => {
+      writeBytes: async (path, bytes, install) => {
+        if (install) await install();
         if (bytes) this.files.set(path, new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes));
         else this.delete(path);
       },

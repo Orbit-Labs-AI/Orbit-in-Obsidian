@@ -35,6 +35,7 @@ function tellKept(path: string, others: readonly string[]): void {
 export function createObsidianPages(options: {
   readonly app: App;
   readonly clock: Clock;
+  readonly mobile: boolean;
   readonly emit: (sig: typeof pageChanged, change: PageChange) => void;
   readonly origins: OriginTracker;
   readonly protection: Protection;

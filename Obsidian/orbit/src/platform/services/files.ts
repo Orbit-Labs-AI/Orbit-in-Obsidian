@@ -11,6 +11,13 @@ export type RawFileEvent =
   | { readonly kind: "deleted"; readonly path: string; readonly folder: boolean; readonly bytes: number; readonly origin: Origin }
   | { readonly kind: "moved"; readonly from: string; readonly to: string; readonly folder: boolean; readonly origin: Origin };
 
+export async function readVaultBytes(vault: App["vault"], source: string | TFile) {
+  const path = typeof source === "string" ? source : source.path;
+  if (assertVaultPath(path) !== path) throw new Refusal("invalid", { en: "Use a path within the vault.", zh: "请使用仓库内的路径。" });
+  const bytes = typeof source === "string" ? await vault.adapter.readBinary(path) : await vault.readBinary(source);
+  return new Uint8Array(bytes);
+}
+
 function writableFile(path: string, configDir?: string): string {
   const clean = assertVaultPath(path, configDir !== undefined ? { configDir } : {});
   const leaf = clean.slice(clean.lastIndexOf("/") + 1);
@@ -502,10 +509,7 @@ export function createObsidianFiles(options: {
     async bytes(clean) {
       await checkPhysical(clean);
       const found = app.vault.getAbstractFileByPath(clean);
-      const buffer = isVaultFile(found)
-        ? await app.vault.readBinary(found)
-        : await app.vault.adapter.readBinary(clean);
-      return new Uint8Array(buffer);
+      return readVaultBytes(app.vault, isVaultFile(found) ? found : clean);
     },
     async write(clean, seen, text, writer) {
       await checkPhysical(clean);
