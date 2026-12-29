@@ -35,7 +35,6 @@ try {
   const task = await hand.run(async title => {
     const app = (window as any).app, { orbit } = app.plugins.plugins.orbit.running;
     app.changeTheme("moonstone");
-    app.vault.setConfig("settingsPopoutWindow", false);
     const { out } = await orbit.me.call(orbit.named("task.create"), { title });
     await orbit.still();
     await orbit.store.saveNow();

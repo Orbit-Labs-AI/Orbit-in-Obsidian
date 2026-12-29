@@ -2,9 +2,6 @@
 
 English | [简体中文](panes.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Orbit splits Obsidian's Files sidebar into collapsible Human and Agent panes without moving files on disk, lets you group folders into your own panes, and switches back to one list whenever you like.
 
 ## Keep your files and the agents' files apart

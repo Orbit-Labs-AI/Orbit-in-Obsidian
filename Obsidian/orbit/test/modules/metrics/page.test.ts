@@ -274,7 +274,7 @@ describe("the page Statistics, on the real kernel", { concurrency: 3 }, () => {
   test("numbers that can't be read are said and asked for again; a module that is off takes its numbers along", { timeout: 40_000, tags: ["metrics.partial-results"] }, () => stand({ off: "comment", vault: "failed" }, async page => {
     assert.equal(await page.tile("comments"), null);
     assert.doesNotMatch(await page.screen.run(() => document.querySelector<HTMLElement>('[data-tile="daily"] [role=row]')!.innerText), /评论/);
-    assert.match(await page.above(), /暂时读不了Git历史，已有的数字保持不变。重试$/);
+    assert.match(await page.above(), /暂时无法读取Git历史，已有统计数据保持不变。重试$/);
     assert.doesNotMatch(await page.screen.run(() => document.querySelector(".orbit-page-foot")?.textContent ?? ""), /读不了 Git 历史/, "it is said once");
     const words = await page.tile("words");
     await page.screen.run(() => { statistics.breaks(true); });

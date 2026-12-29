@@ -1573,6 +1573,7 @@ test("workflows enforce read-only permissions, pinned actions, full-history chec
   assert.match(packaged.jobBlocks.installer, /run: node Obsidian\/orbit\/test\/e2e\/installer-app\.mjs "\$RUNNER_TEMP\/orbit"/);
   assert.match(packaged.jobBlocks.installer, /ORBIT_PACKAGE_ONLY: '1'/);
   assert.doesNotMatch(packaged.jobBlocks.app, /ORBIT_PACKAGE_ONLY/);
+  assert.match(packaged.jobBlocks.installer, /if: inputs\.installer_os != '\[\]'/);
   assert.match(packaged.jobBlocks.installer, /timeout-minutes: \$\{\{ fromJSON\(inputs\.installer_job_timeout\) \}\}/);
   assert.match(packaged.jobBlocks.installer, /timeout-minutes: \$\{\{ fromJSON\(inputs\.installer_step_timeout\) \}\}/);
   assert.match(packaged.jobBlocks.app, /- name: Run packaged app checks\n        timeout-minutes: \$\{\{ fromJSON\(inputs\.app_step_timeout\) \}\}/);

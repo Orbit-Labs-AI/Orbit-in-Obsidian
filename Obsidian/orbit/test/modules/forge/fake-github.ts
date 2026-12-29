@@ -89,6 +89,12 @@ export class FakeGitHub {
     }
     if (path.startsWith("/contents/")) {
       const target = decodeURIComponent(path.slice("/contents/".length));
+      const ref = url.searchParams.get("ref"), commitSha = ref ? this.refs.get("heads/" + ref) : undefined;
+      const commit = commitSha ? this.git.get("/git/commits/" + commitSha) : undefined;
+      const tree = commit && typeof commit.tree === "string" ? this.git.get("/git/trees/" + commit.tree) : undefined;
+      const entries: { path?: string; sha?: string }[] = tree && Array.isArray(tree.tree) ? tree.tree as { path?: string; sha?: string }[] : [];
+      const entry = entries.find(one => one.path === target), blob = entry?.sha ? this.git.get("/git/blobs/" + entry.sha) : undefined;
+      if (entry?.sha && blob && typeof blob.content === "string") return { path: target, sha: entry.sha, encoding: "base64", content: blob.content };
       const found = this.contents.get(target);
       return found ? { path: target, sha: found.sha, encoding: "base64", content: found.content } : undefined;
     }
@@ -196,6 +202,13 @@ export class FakeGitHub {
         const sha = String(data.sha), parent = this.refs.get(ref);
         if (parent && !data.force && !words(this.git.get("/git/commits/" + sha)?.parents).includes(parent)) return response(422);
         this.refs.set(ref, sha);
+        if (ref.startsWith("heads/")) {
+          const branchName = ref.slice("heads/".length);
+          for (const [num, pull] of this.pulls) {
+            const head = pull.head as { ref?: unknown; sha?: unknown } | undefined;
+            if (head?.ref === branchName) this.pulls.set(num, { ...pull, head: { ...head, ref: branchName, sha } });
+          }
+        }
         return response(method === "POST" ? 201 : 200, { ref: "refs/" + ref, object: { sha } });
       }
       if (method !== "POST" || !["blobs", "trees", "commits"].includes(key ?? "")) return response(405);

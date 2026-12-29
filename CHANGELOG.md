@@ -15,6 +15,9 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ### Fixed
 
+- **Private notes when alone**: Your own notes in private folders (`Private/`, `私有/` or `私人/`) can now be exported to Markdown, Word and PDF when you are alone in your vault, while choosing a private note to export in a team vault is still refused.
+- **Private vault destinations**: A private note exported into the vault on a phone or tablet goes into a private folder such as `Private/`, and choosing a shared or backed-up folder in the vault tells you before anything is written.
+- **Private and missing links and embeds**: A link, embed or picture to a private or missing target is left out with an omission entry instead of stopping the export, without leaving a private title, text or path in the file, while a source turning private before saving still stops it.
 - **Link cards behind a proxy and fake-IP TUN networks**: card fetches now verify the site's addresses as public with a trusted resolver (through a proxy by resolver name, then by number), connect through a proxy by the site's name, dial a TUN fake address only with explicit permission from the system lookup, refuse any private or reserved answer from any source, keep IPv4 answers when IPv6 fails, and check the site's TLS certificate on every path.
 
 ### Changed
@@ -27,6 +30,7 @@ See the [roadmap](ROADMAP.md) for work still planned.
 
 ### Added
 
+- **Swarm parts in the connected programs**: Claude Code, Codex, Antigravity and Pi take parts of a request beside AlphainO, each with its brief alone and through the same process handling, Stop and cost. At most four parts run at once on the device for all requests together, a part that fails keeps its reason, and after a restart a waiting part of a program goes on while one at work is closed as interrupted.
 - **Message board agent wake and replies**: Messages can explicitly call a picked local or colleague agent (via **To** or `@` outside quotes and code) with selectable model and thinking level before sending, first-time confirmation for a colleague’s agent, live local and remote status under the message, replies displayed below the message strictly within its circle of readers, single-wake enforcement across restarts and duplicate deliveries, and automatic cancellation of queued or running requests when the message is withdrawn. The `agents-of` wildcard is retired from recipient pickers (API callers expand to today’s concrete agents while legacy records remain readable and never wake remote agents).
 - **Erase for good from the item menu**: Every record that can be erased now offers **Erase for good…** as the last entry apart from Delete in its More menu; a conversation offers it beside its Delete. The dialog says how it differs from Delete (which moves to the trash and can be undone), lists what goes and the places Orbit cannot reach, and one person's press erases it. The entry is absent where the person may not erase, agents are refused, and the store page names any device that has not followed the erasure, for which log and since when.
 

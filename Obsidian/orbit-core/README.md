@@ -7,6 +7,9 @@ updated: 2026-12-23
 
 English | [简体中文](README.zh-CN.md)
 
+> Archived — Superseded by [`Obsidian/orbit/`](../orbit/README.md) (0.1.0-dev.24).
+> This retired multi-plugin package is kept for historical reference only. Active documentation: [Obsidian/orbit/README.md](../orbit/README.md), the documentation wiki `docs/wiki/`, and the [documentation index](../../docs/README.md).
+
 The code that both editions of Orbit in Obsidian share. It is not a plugin and is never installed: the build packs what a plugin needs of it into the plugin's `main.js`.
 
 | Folder | What it holds |
@@ -29,10 +32,10 @@ The code that both editions of Orbit in Obsidian share. It is not a plugin and i
 
 Folders import only from earlier ones, in an order that [Structure of the code](../orbit-collab-core/docs/development.md#structure-of-the-code) shows, and none from `orbit-collab-core` or a plugin.
 
-- [Architecture](../../docs/agent/orbit-collab/architecture.md): packages, start, change bus and bundles
-- [UI kit](../../docs/agent/orbit-collab/ui-kit.md): which part is for what
-- [Store](../../docs/agent/orbit-collab/contract/store.md): what is kept where
-- [Platform notes](../../docs/agent/orbit-collab/platform-notes.md): facts about Obsidian, Git and GitHub
+- [Architecture](../../docs/archive/legacy-dev23/agent-orbit-collab/architecture.md): packages, start, change bus and bundles
+- [UI kit](../../docs/archive/legacy-dev23/agent-orbit-collab/ui-kit.md): which part is for what
+- [Store](../../docs/archive/legacy-dev23/agent-orbit-collab/contract/store.md): what is kept where
+- [Platform notes](../../docs/archive/legacy-dev23/agent-orbit-collab/platform-notes.md): facts about Obsidian, Git and GitHub
 
 ## Check a change
 
