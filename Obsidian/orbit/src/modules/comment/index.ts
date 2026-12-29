@@ -2,7 +2,7 @@ import { localRights } from "../../contracts/access.ts";
 import { anchors as anchorsPoint, createAnchor, passages, type AnchorKey, type Anchors, type Evidence } from "../../contracts/anchor.ts";
 import {
   addPassage, commentModule, commentRefusals, comments, createComment, deleteComment, deleteThread, itemRefusals, mostPassages, namesFit, oldCommentsWriter, oldThreadsWriter, openList, openNew, openOnBlock, openThread, reactTo, readThread, reopenThread, replyTo, resolveThread, restoreComment, restoreThread, threadOf, threads, toggleMargin, visibleThread,
-  type CommentKey, type CommentPassages, type Said, type Thread,
+  type CommentKey, type CommentPassages, type Said, type Thread, type ThreadKey,
 } from "../../contracts/comment.ts";
 import type { Place } from "../../contracts/detail.ts";
 import { fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
@@ -375,6 +375,42 @@ export function createCommentModule(options: CommentOptions = {}) {
       },
       "comment.window": draw,
       comments: {
+        says(item, stay, show) {
+          let last = -1;
+          const update = () => {
+            const ids = new Set<ThreadKey>();
+            for (const row of stay.all(threads)) if (row.on === item && visibleThread(stay, row.thread)) ids.add(row.thread);
+            let n = 0;
+            if (ids.size) for (const one of stay.all(comments)) if (one.thread && ids.has(one.thread)) n += 1;
+            if (n === last) return;
+            last = n;
+            show(n === 0 ? { zh: "评论", en: "Comments" } : n === 1 ? { zh: "1 条评论", en: "1 comment" } : { zh: `${n} 条评论`, en: `${n} comments` });
+          };
+          const stopThreads = stay.live(threads, {}, update);
+          const stopComments = stay.live(comments, {}, update);
+          update();
+          return () => { stopThreads(); stopComments(); };
+        },
+        counts(stay, show) {
+          let last = "";
+          const update = () => {
+            const owner = new Map<ThreadKey, Key>();
+            for (const row of stay.all(threads)) if (visibleThread(stay, row.thread)) owner.set(row.thread, row.on);
+            const counts = new Map<Key, number>();
+            if (owner.size) for (const one of stay.all(comments)) {
+              const target = one.thread && owner.get(one.thread);
+              if (target) counts.set(target, (counts.get(target) ?? 0) + 1);
+            }
+            const sign = JSON.stringify([...counts].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0));
+            if (sign === last) return;
+            last = sign;
+            show(counts);
+          };
+          const stopThreads = stay.live(threads, {}, update);
+          const stopComments = stay.live(comments, {}, update);
+          update();
+          return () => { stopThreads(); stopComments(); };
+        },
         draw(screen, stay) {
           const { item, at } = screen.input as Place;
           const comment = at?.startsWith("comments/comment:") ? at.slice("comments/".length) as CommentKey : null;

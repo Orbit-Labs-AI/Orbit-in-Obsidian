@@ -6,6 +6,7 @@ import { ensureFile, fileRegister, registeredFiles, type FileKey } from "../../c
 import { identityChanged, identityReads } from "../../contracts/identity.ts";
 import { fields } from "../../contracts/editor.ts";
 import { asking as askingPoint, type Asker } from "../../contracts/mention.ts";
+
 import { Refusal, type Context, type Draw, type Json, type Key, type Look, type Speaker, type Stay, type Stop } from "../../kernel/index.ts";
 import { screens, type Host, type Picked, type Screens } from "../../ui/host.ts";
 import type { CurrentPrivacy, PrivacyCheck } from "./privacy.ts";
@@ -62,6 +63,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const getStay = (ui: Screens): Stay => (moduleStay ??= ui.stay(context.signal));
 
   const currentPrivacy: CurrentPrivacy = (target, change, eye = context) => {
+
     void registerTick.value;
     const scope = classifyTarget(context.workspace, register.now, target, undefined, eye);
     if (!target.startsWith("file:")) return scope;
