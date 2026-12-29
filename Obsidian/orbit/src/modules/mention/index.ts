@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts";
 import { agentModule, drivers, requests as rows, requestsBy, requestsView, stopRequest, type RequestsShown } from "../../contracts/agent.ts";
 import { comments, visibleComment } from "../../contracts/comment.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
@@ -5,7 +6,7 @@ import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../..
 import { getIdentity, identityChanged, identityReads, openIdentity, type IdentityReads } from "../../contracts/identity.ts";
 import { putAway, putAwayRequest, requestKey, showRequest, type Known, type NewRequest, type Offered, type Requests } from "../../contracts/mention.ts";
 import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
-import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
+import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Speaker, type Draw } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { derived, mount, screens, state, toast, type Life, type Live, type Screens } from "../../ui/index.ts";
 import { inlay } from "../../ui/inlay.ts";
@@ -33,19 +34,10 @@ const NOBODY: Requests = {
   stop: async () => { throw new Refusal("off", { zh: "Agent 模块没有开启", en: "The agent module is off" }); },
 };
 
-function only<T>(context: Context, point: Point<any, T>, told: (code: T | undefined) => void): void {
-  let turn = 0;
-  context.items(point, ([item]) => {
-    const now = ++turn;
-    if (!item || item.code) return told(item?.code);
-    void item.load().then(code => { if (now === turn && !context.signal.aborted) told(code); });
-  });
-}
-
 export function wireMention(context: Context): { readonly around: Around; readonly names: Live<Names>; readonly places: Places | undefined; readonly front?: Front } {
   const identity = state<IdentityReads | undefined>(undefined), told = state(0), register = state<FileRegister | undefined>(undefined), driven = state<readonly string[]>([]);
-  only(context, identityReads, code => { identity.value = code; });
-  only(context, fileRegister, code => { register.value = code; });
+  watchPoint(context, identityReads, code => { identity.value = code; });
+  watchPoint(context, fileRegister, code => { register.value = code; });
   context.hear(identityChanged, () => { told.value += 1; });
   const team = context.workspace.kind === "team";
   const agents = derived((): readonly AgentRow[] => {
@@ -185,7 +177,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   let unfile: (() => void) | undefined;
   context.defer(register.subscribe(code => { unfile?.(); unfile = code?.watch(() => { filed.value += 1; }); }));
   context.defer(() => unfile?.());
-  only(context, requestsView, code => { seen.value = code; });
+  watchPoint(context, requestsView, code => { seen.value = code; });
   const fileOf = async (path: string): Promise<FileKey> => {
     const known = register.peek()?.keyOf(path, stay);
     if (known) return known;

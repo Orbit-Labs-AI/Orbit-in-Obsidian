@@ -100,7 +100,7 @@ export const openNew = operation({
 
 /** The write behind Send, called by the way that also asks (`mention.asking`). By itself it asks nobody. */
 export const createQuestion = operation({
-  id: "alphaino.create-question", feature: "alphaino.chat", does: "write", agent: "asks",
+  id: "alphaino.create-question", feature: "alphaino.chat", does: "write", agent: "may",
   name: { zh: "把问题写进对话", en: "Write a question into a chat" },
   what: { zh: "写下一个问题；不写 chat 就开始一段新对话。只写下文字，不会因此请求任何 Agent。", en: "Writes a question; without chat a new one begins. It only writes the words and asks no agent." },
   input: shape({
@@ -125,7 +125,7 @@ export const addAnswer = operation({
   says: (_, language) => language === "zh" ? "把回答写进对话" : "Write the answer into the chat",
 });
 export const updateChat = operation({
-  id: "alphaino.update-chat", feature: "alphaino.model-choice", does: "write", agent: "asks",
+  id: "alphaino.update-chat", feature: "alphaino.model-choice", does: "write", agent: "may",
   name: { zh: "修改对话的标题或模型", en: "Change the title or model of a chat" },
   what: { zh: "改标题，或为之后的问题换模型和思考档位；null 表示按这台设备的设置。已有的回答不变。", en: "Changes the title, or the model and thinking level of its next questions; null means as this device is set. Answers that stand there stay as they are." },
   input: shape({ chat, title: maybe(title), model: maybe(orNull(model)), thinking: maybe(orNull(thinking)) }),
@@ -137,7 +137,7 @@ export const updateChat = operation({
   example: { input: { chat: "chat:k7m2q9xd4p", title: "Tides of the harbour" } },
 });
 export const deleteChat = operation({
-  id: "alphaino.delete-chat", feature: "alphaino.chat-list", does: "write", agent: "asks",
+  id: "alphaino.delete-chat", feature: "alphaino.chat-list", does: "write", agent: "may",
   name: { zh: "删除对话", en: "Delete a chat" },
   what: { zh: "在你的所有设备上隐藏一段对话，可以恢复；文字仍留在你的记录文件中。", en: "Hides a chat on all your devices, and it can be restored; its words stay in the files of your records." },
   input: shape({ chat }), writes: [writes(chats, { delete: true })],
@@ -146,7 +146,7 @@ export const deleteChat = operation({
   example: { input: { chat: "chat:k7m2q9xd4p" } },
 });
 export const restoreChat = operation({
-  id: "alphaino.restore-chat", feature: "alphaino.chat-list", does: "write", agent: "asks",
+  id: "alphaino.restore-chat", feature: "alphaino.chat-list", does: "write", agent: "may",
   name: { zh: "恢复对话", en: "Restore a chat" },
   what: { zh: "让删除的对话连同其中的问与答回来。", en: "Brings a deleted chat back with its questions and answers." },
   input: shape({ chat }), writes: [writes(chats, { delete: true })],
@@ -182,7 +182,7 @@ export const getChat = operation({
 });
 
 export const keepReading = operation({
-  id: "alphaino.keep-reading", feature: "alphaino.answer-sources", does: "write", agent: "asks",
+  id: "alphaino.keep-reading", feature: "alphaino.answer-sources", does: "write", agent: "may",
   name: { zh: "记下读到的内容", en: "Record what was read" },
   what: { zh: "只由 Orbit 自己记录：写入回答之前，记下交给模型的来源和版本。", en: "Recorded only by Orbit itself, before the answer is written: the sources that went to the model, with their versions." },
   input: shape({ request, ...readings.fields }), writes: [writes(readings, { create: true })],
@@ -206,19 +206,26 @@ export const getSources = operation({
   }),
   example: { input: { request: "request:k7m2q9xd4p" } },
 });
+const nextInput = shape({
+  chat: text(80, { zh: "哪段对话，或 new", en: "Which chat, or new" }), about, files, model: maybe(orNull(model)), thinking: maybe(orNull(thinking)),
+  after: maybe(orNull(text(80, { zh: "只撤销这次修改", en: "Undo only this change" }))),
+});
+const previousNext = shape({ back: nextInput });
+
 export const setNext = operation({
-  id: "alphaino.set-next", feature: "alphaino.attach", does: "write", silent: true, agent: "asks",
+  id: "alphaino.set-next", feature: "alphaino.attach", does: "write", agent: "may",
   name: { zh: "记下要带上的内容", en: "Keep what goes along" },
   what: { zh: "在这台设备上记下下一个问题会带上的段落和文件，以及新对话所选的模型。", en: "Keeps on this device the passages and files of the next question, and the model chosen for a new chat." },
-  input: shape({ chat: text(80, { zh: "哪段对话，或 new", en: "Which chat, or new" }), about, files, model: maybe(orNull(model)), thinking: maybe(orNull(thinking)) }),
+  input: nextInput, output: previousNext,
+  says: (_, language) => language === "zh" ? "更新下一个问题的附件和选项" : "Update attachments and choices for the next question",
   writes: [writes(nexts, { create: true, fields: ["about", "files", "model", "thinking"] })],
 });
 
 export const clearNext = operation({
-  id: "alphaino.clear-next", feature: "alphaino.attach", does: "write", silent: true, agent: "asks",
+  id: "alphaino.clear-next", feature: "alphaino.attach", does: "write", silent: true, agent: "may",
   name: { zh: "清除下一个问题的附件和选项", en: "Clear attachments and choices for the next question" },
   what: { zh: "清除这台设备上这次发送用过的内容，不改动后来加上的内容。", en: "Clear what this sending used on this device, without clearing anything added since." },
-  input: shape({ chat: setNext.input.fields.chat }), writes: [writes(nexts, { delete: true })],
+  input: shape({ chat: nextInput.fields.chat, after: nextInput.fields.after }), output: previousNext, writes: [writes(nexts, { delete: true })],
 });
 
 export async function saveNext(stay: Pick<Stay, "get" | "call">, input: Of<typeof setNext.input>): Promise<void> {
@@ -227,14 +234,14 @@ export async function saveNext(stay: Pick<Stay, "get" | "call">, input: Of<typeo
   const thinking = input.thinking === undefined ? row?.thinking : input.thinking;
   if (input.about.length || input.files.length || model || thinking) {
     await stay.call(setNext, input, row ? { expect: row.$.revision } : {});
-  } else if (row) await stay.call(clearNext, { chat: input.chat }, { expect: row.$.revision });
+  } else if (row) await stay.call(clearNext, { chat: input.chat, ...(input.after !== undefined && { after: input.after }) }, { expect: row.$.revision });
 }
 
 export const sendQuestion = operation({
   id: "alphaino.send-question",
   feature: "alphaino.program",
   does: "reach",
-  agent: "asks",
+  agent: "may",
   uses: [workers],
   name: { zh: "把问题发给模型", en: "Send a question to the model" },
   what: {
