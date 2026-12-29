@@ -24,34 +24,7 @@ function filesIn(directory) {
 export const repoFiles = filesIn("").sort();
 export const pages = repoFiles.filter(file => file.endsWith(".md"));
 export const documents = pages.filter(file => !/(?:^|\/)CHANGELOG(?:[.-]|$)/i.test(file));
-export const isChinese = file => file.startsWith("docs/human/zh-CN/") || file.endsWith(".zh-CN.md");
-export function pairOf(file) {
-  if (file.startsWith("docs/human/en-US/")) return file.replace("/en-US/", "/zh-CN/");
-  if (file.startsWith("docs/human/zh-CN/")) return file.replace("/zh-CN/", "/en-US/");
-  return isChinese(file) ? file.replace(/\.zh-CN\.md$/, ".md") : file.replace(/\.md$/, ".zh-CN.md");
-}
-
-export const inlineCode = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g;
-export const codeOf = text => [...text.matchAll(inlineCode)].map(match => match[2]);
-export function markdown(text) {
-  const lines = [];
-  let fence;
-  for (const [index, raw] of text.split(/\r?\n/).entries()) {
-    const line = index + 1;
-    const mark = /^\s*(`{3,}|~{3,})(.*)$/.exec(raw);
-    if (fence) {
-      if (mark?.[1].startsWith(fence.mark) && !mark[2].trim()) fence = null;
-      else fence.code += `${raw}\n`;
-    } else if (mark) {
-      fence = { line, text: "", mark: mark[1], language: mark[2].trim(), code: "" };
-      lines.push(fence);
-    } else {
-      const heading = /^(#{1,6})\s+(.+?)\s*$/.exec(raw);
-      lines.push({ line, text: raw, heading: heading?.[2].replace(/\s+#+$/, ""), depth: heading?.[1].length });
-    }
-  }
-  return lines;
-}
+export { anchors, blocks, boldSites, codeOf, inlineCode, isChinese, markdown, pairOf, pairSites } from "../../../orbit/scripts/docs/pairs.ts";
 
 const cells = line => line.trim().slice(1, -1).split(/(?<!\\)\|/).map(cell => cell.trim().replaceAll("\\|", "|"));
 export function tables(lines) {
