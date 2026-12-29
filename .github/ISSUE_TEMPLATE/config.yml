@@ -1,1 +1,8 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability (private) · 安全漏洞（私密）
+    url: https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/security
+    about: Do not report security issues in public issues. 请勿在公开议题中报告安全问题。
+  - name: Documentation & support · 文档与求助
+    url: https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/HEAD/SUPPORT.md
+    about: Find guides, platform status, and help channels. 查看指南、平台状态与求助渠道。

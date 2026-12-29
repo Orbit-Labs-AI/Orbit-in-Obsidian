@@ -1,6 +1,10 @@
 {
   "extends": "./tsconfig.json",
-  "compilerOptions": { "types": [] },
+  "compilerOptions": {
+    "types": [],
+    "typeRoots": ["./scripts/phone"],
+    "tsBuildInfoFile": "../../.cache/orbit-mobile.tsbuildinfo"
+  },
   "include": ["src/**/*.ts"],
   "exclude": ["src/platform/desktop"]
 }

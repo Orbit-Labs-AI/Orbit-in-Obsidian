@@ -3,6 +3,21 @@
     display: flex;
     align-items: flex-start;
     gap: 8px;
+    padding: 4px 12px;
+    border-radius: var(--orbit-round);
+    background: var(--orbit-near);
+  }
+
+  .orbit-alert-bar[data-tone="warn"] {
+    background: color-mix(in oklab, var(--orbit-warn) 10%, var(--orbit-ground));
+  }
+
+  .orbit-alert-bar[data-tone="crit"] {
+    background: color-mix(in oklab, var(--orbit-crit) 9%, var(--orbit-ground));
+  }
+
+  .orbit-alert-bar[data-tone="ai"] {
+    background: color-mix(in oklab, var(--orbit-ai) 9%, var(--orbit-ground));
   }
 
   .orbit-alert-bar > .orbit-icon {

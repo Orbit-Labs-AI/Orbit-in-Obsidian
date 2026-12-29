@@ -161,6 +161,44 @@ test("a triple-slash reference in a contract type-imported by shared is rejected
   assert.ok(errors.some(error => error.includes("src/contracts/dom.ts") && error.includes("dom") && error.includes("shared")), String(errors));
 });
 
+test("discarded Stop handles are errors, not assignments, returns, Life ownership or unrelated calls", t => {
+  const root = fixture(t, {
+    "src/contracts/example.ts": [
+      "type Stop = () => void;",
+      "interface Watch { live(): Stop; }",
+      "interface Stay extends Watch { on(): Stop; }",
+      "declare const scope: Stay, life: { defer(stop: Stop): void };",
+      "scope.live(); void scope.on();",
+      "const stop = scope.live(); let end: Stop; end = scope.on();",
+      "function subscribe() { return scope.live(); }",
+      "life.defer(scope.live());",
+      "declare const unrelated: { on(): Stop; live(): void };",
+      "unrelated.on(); unrelated.live();",
+      "interface Context extends Watch { on(): void; }",
+      "declare const context: Context; context.on(); context.live();",
+    ].join("\n"),
+  });
+  const errors = boundaryErrors(root).filter(error => error.includes("discarded Stop"));
+  assert.equal(errors.length, 2);
+  assert.match(errors[0]!, /live/);
+  assert.match(errors[1]!, /on/);
+});
+
+test("a whole-Stay permit covers one lifetime subscription, not a second call or another target", t => {
+  const root = fixture(t, {
+    "src/modules/ui/look.ts": [
+      "type Stop = () => void;",
+      "interface Stay { live(target: string): Stop; on(): void; }",
+      "declare const stay: Stay, looks: string, other: string;",
+      "stay.live(looks); stay.live(looks); stay.live(other); stay.on();",
+    ].join("\n"),
+  });
+  const errors = boundaryErrors(root).filter(error => error.includes("discarded Stop"));
+  assert.equal(errors.length, 2);
+  assert.match(errors[0]!, /live\(looks\)/);
+  assert.match(errors[1]!, /live\(other\)/);
+});
+
 test("vault reads must go through the checked reader, even via aliases", t => {
   const root = fixture(t, {
     "src/modules/index.ts": 'import "./a/main.ts";',
