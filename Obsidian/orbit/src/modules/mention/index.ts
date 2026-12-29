@@ -6,7 +6,7 @@ import { identityChanged, identityReads, type IdentityReads } from "../../contra
 import { putAwayRequest, requestKey, type Known, type NewRequest, type Offered, type Requests } from "../../contracts/mention.ts";
 import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
 import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
-import { derived, screens, state, type Screens } from "../../ui/index.ts";
+import { derived, mount, screens, state, type Screens } from "../../ui/index.ts";
 import { inlay } from "../../ui/inlay.ts";
 import type { Around } from "./ask.ts";
 import { leftOn } from "./left.ts";
@@ -163,6 +163,11 @@ export function wireMention(context: Context): { readonly around: Around; readon
     list: { ...list, going, strip, ...waiting.code },
     panels: waiting.panels,
     by: asker => waiting.by(asker),
+    line(asks, place) {
+      offers.renew();
+      const box = mount(ui.host, place, () => lines(asks.map(({ to, wish }) => ({ agent: to, how: "asked", choice: { target: to, wish, ask: true }, picks: [] })), null, words.asked));
+      return () => box.end();
+    },
     async paying(key, gesture, work) {
       if (!gesture || paying.has(key)) return await work();
       paying.set(key, gesture);

@@ -75,7 +75,7 @@ test("if Orbit closes between the words and the request, nobody is asked until a
   assert.equal(bench.program.runs.length, 0);
   const [left] = await bench.soon(bench.asker.unfinished());
   assert.deepEqual(left!.open, [only]);
-  assert.equal(done(await bench.soon(bench.asker.again(instruction.key))).asked.length, 1);
+  assert.equal(done(await bench.soon(bench.asker.again(instruction.key, bench.asker.terms()))).asked.length, 1);
   assert.equal(bench.program.runs.length, 1);
 });
 

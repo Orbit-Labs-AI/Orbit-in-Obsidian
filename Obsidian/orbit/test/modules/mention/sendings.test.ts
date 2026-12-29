@@ -184,7 +184,7 @@ test("from Send over a power cut to Ask now: the agent gets the bytes that were 
   await world.run();
   assert.ok(written);
   await open();
-  const again = await asker(), [found] = await world.finish(again.unfinished()), out = await world.finish(again.again(found!.sending.key));
+  const again = await asker(), [found] = await world.finish(again.unfinished()), out = await world.finish(again.again(found!.sending.key, again.terms()));
   assert.ok("asked" in out && out.asked.length === 1);
   assert.deepEqual([evidence.given, kept().sendings()], [[JSON.stringify({ ask: written.asks[0], until: written.until })], []]);
 });

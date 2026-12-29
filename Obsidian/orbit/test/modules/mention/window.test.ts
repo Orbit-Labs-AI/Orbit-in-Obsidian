@@ -149,7 +149,36 @@ test("without a real press the words go out, nobody is asked, and one press on A
   assert.deepEqual([bench.said().length, bench.program.runs.length, bench.stored()], [1, 0, 1]);
   const [left] = await bench.soon(bench.asker.unfinished());
   assert.deepEqual([left!.sending.source, left!.open.length], [commentOf("k1"), 1]);
-  const out = await bench.soon(bench.asker.again("k1", undefined, bench.orbit.press()));
+  const out = await bench.soon(bench.asker.again("k1", bench.terms, undefined, bench.orbit.press()));
   assert.ok("asked" in out && out.asked.length === 1, JSON.stringify(out));
   assert.deepEqual([bench.program.runs.length, bench.stored()], [1, 0]);
+});
+
+test("Ask now after a restart is held to the terms beside it: unread or changed meanwhile, nothing goes out until they were shown", { tags: ["mention.unasked", "mention.recipients"] }, async () => {
+  for (const isRead of [false, true]) {
+    const bench = await new Window().open(), pick = await bench.pick("@AlphainO"), was = bench.terms;
+    bench.presses = false;
+    await bench.write("@AlphainO boats?", [pick]);
+    await bench.device.close();
+    await bench.open();
+    bench.program.current = { ...bench.program.current, account: "account-2" };
+    const press = (terms: TermsShown) => bench.soon(bench.asker.again("k1", terms, undefined, bench.orbit.press()));
+    const out = await press(isRead ? was : bench.asker.terms());
+    assert.equal("stopped" in out && out.stopped, "terms");
+    assert.deepEqual([bench.program.runs.length, bench.stored()], [0, 1]);
+    const next = await press(bench.asker.terms());
+    assert.ok("asked" in next && next.asked.length === 1, JSON.stringify(next));
+    assert.deepEqual([bench.program.runs.map(({ terms }) => terms.account), bench.stored()], [["account-2"], 0]);
+  }
+});
+
+test("a Send that is repeated for a comment that already stands is held to the terms as well", { tags: ["mention.unasked", "mention.recipients"] }, async () => {
+  const bench = await new Window().open(), pick = await bench.pick("@AlphainO");
+  bench.presses = false;
+  await bench.write("@AlphainO boats?", [pick]);
+  bench.presses = true;
+  const { terms } = bench.program;
+  bench.program.terms = async (...all) => ({ ...await terms(...all), account: "account-2" });
+  assert.equal(failed(await bench.write("@AlphainO boats?", [pick])), stops.terms.zh);
+  assert.deepEqual([bench.said().length, bench.program.runs.length, bench.stored()], [1, 0, 1]);
 });

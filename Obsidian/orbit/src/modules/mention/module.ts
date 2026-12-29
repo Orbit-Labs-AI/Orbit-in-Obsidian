@@ -13,18 +13,21 @@ export interface Front {
   readonly list: TriggerCode<any>;
   readonly panels: NotePanelsCode;
   by(asker: Asker): void;
+  readonly line: Asker["line"];
   paying<T>(key: string, press: Gesture | undefined, work: () => Promise<T>): Promise<T>;
 }
 
 export const createMentionModule = (around: Around, front?: Front) => implement(mentionModule, context => {
-  const only: Asker = new Asking(around, keptBy(work => context.work.run({ lane: "now" }, work), context));
-  const asker: Asker = front ? {
+  const only = new Asking(around, keptBy(work => context.work.run({ lane: "now" }, work), context));
+  const paying: Front["paying"] = front?.paying ?? ((_key, _press, work) => work());
+  const asker: Asker = {
     terms: () => only.terms(),
-    send: from => front.paying(from.key, from.press, () => only.send(from)),
-    again: (key, signal, press) => front.paying(key, press, () => only.again(key, signal)),
+    line: (asks, place) => front?.line(asks, place) ?? (() => undefined),
+    send: from => paying(from.key, from.press, () => only.send(from)),
+    again: (key, terms, signal, press) => paying(key, press, () => only.again(key, terms, signal)),
     discard: key => only.discard(key),
     unfinished: () => only.unfinished(),
-  } : only;
+  };
   front?.by(asker);
   return {
     gives: { "mention.asker": asker, "mention.at": front?.list ?? shut, "mention.waiting": front?.panels ?? noPanels },

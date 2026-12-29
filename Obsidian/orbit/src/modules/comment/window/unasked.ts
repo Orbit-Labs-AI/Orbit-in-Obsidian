@@ -2,7 +2,7 @@ import { whyNot } from "../../../contracts/agent.ts";
 import type { CommentKey } from "../../../contracts/comment.ts";
 import { sendings, type Ask, type Asker, type Outcome, type Stopped, type Unfinished } from "../../../contracts/mention.ts";
 import type { Gesture, Stay } from "../../../kernel/index.ts";
-import { ActionRow, Button, asWritten, fill, h, sentence, state, type Child, type Life, type Live, type Words } from "../../../ui/index.ts";
+import { ActionRow, Button, Native, asWritten, fill, h, sentence, state, type Child, type Life, type Live, type Words } from "../../../ui/index.ts";
 import { reasonOf, words } from "./words.ts";
 
 const nameIn = ({ words: text, names, to }: Ask): string => {
@@ -39,10 +39,11 @@ export function unaskedIn(stay: Stay, life: Life, asker: Live<Asker | null>, pre
       const { sending: { key }, open } = one, said = trouble.value?.key === key ? trouble.value.says : null;
       if (!open.length) return h(ActionRow, { key: "unasked", label: words.request }, sentence(words.checking, {}, "side"));
       const agents = asWritten(open.map(nameIn).join(", "));
-      return h(ActionRow, { key: "unasked", label: words.request },
+      return [h(ActionRow, { key: "unasked", label: words.request },
         said ? sentence(words.unaskedWhy, { agents, reason: said }, "side") : sentence(words.unasked, { agents }, "side"),
-        h(Button, { label: words.askNow, onPress: ({ event }) => act(key, from => from.again(key, stay.signal, pressed(event)))() }),
-        h(Button, { label: words.discard, onPress: act(key, from => from.discard(key)) }));
+        h(Button, { label: words.askNow, onPress: ({ event }) => act(key, from => from.again(key, from.terms(), stay.signal, pressed(event)))() }),
+        h(Button, { label: words.discard, onPress: act(key, from => from.discard(key)) })),
+      h(Native, { key: open.map(({ request }) => request).join(" "), mount: (place: HTMLElement, own: Life) => { const end = asker.peek()?.line(open, place); if (end) own.own(end); } })];
     },
   };
 }

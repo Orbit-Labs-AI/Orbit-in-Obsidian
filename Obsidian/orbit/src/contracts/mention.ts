@@ -286,8 +286,10 @@ export interface Unfinished { readonly sending: Sending; readonly open: readonly
 
 export interface Asker {
   terms(): TermsShown;
+  /** Draws what these requests would run on, as above Send. Whoever offers to ask later stands it beside that offer. */
+  line(asks: readonly Ask[], place: HTMLElement): () => void;
   send(from: Send): Promise<Outcome | Stopped>;
-  again(key: string, signal?: AbortSignal, press?: Gesture): Promise<Outcome | Stopped>;
+  again(key: string, terms: TermsShown, signal?: AbortSignal, press?: Gesture): Promise<Outcome | Stopped>;
   discard(key: string): Promise<Stopped | null>;
   unfinished(): Promise<readonly Unfinished[]>;
 }

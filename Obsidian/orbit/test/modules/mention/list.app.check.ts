@@ -245,10 +245,20 @@ const sending: typeof list = [
     await hand.press("reply", "Reply");
     await hand.until("not asked yet", shows, "AlphainO: not asked yet.");
     assert.equal(await hand.run(() => (window as any).asked.length), 1);
+    await hand.until("what it would run on", shows, "AlphainO · Small · on your Sample account");
     await pictures("unasked");
-    await hand.run(() => { (window as any).changing = false; });
-    await hand.press("ask now", "Ask now");
-    await hand.until("the second answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 4 && !document.body.innerText.includes("not asked yet"));
+    await hand.run(() => { Object.assign(window, { changing: false, account: "account:work" }); });
+    await look(false, "zh", 360);
+    await hand.press("ask now", "现在请求");
+    await hand.until("the reason", shows, "按下时还没有显示当前的模型、账号和去向");
+    await hand.until("the other account", shows, "AlphainO · Small · 用你的 Sample 账号“Work”");
+    assert.equal(await hand.run(() => (window as any).asked.length), 1);
+    await hand.picture("unasked-changed");
+    await hand.press("ask now", "现在请求");
+    await hand.until("the second answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 4 && !document.body.innerText.includes("还没有请求"));
+    assert.deepEqual((await hand.run(terms)).at(-1), ["sample/small", "account:work"]);
+    await look(false, "en", 1100);
+    await send("Emulation.clearDeviceMetricsOverride");
     assert.equal(await hand.run(() => (window as any).asked.length), 2);
   }],
   ["a pasted name in a reply asks nobody", async () => {
