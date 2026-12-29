@@ -1,14 +1,15 @@
 import { commentOf, draftOf, namesFit, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import type { By, Fate, Key, Open, Stamp } from "../../kernel/index.ts";
+import { authorOf } from "../../shared/author.ts";
 
+export { projectThread, readThread, type CommentRead } from "../../contracts/comment.ts";
 export { commentOf, draftOf, namesFit, sourceOf, threadOf };
 
 const DURABLE_KEY = /^[a-z][a-z0-9-]*:[A-Za-z0-9._-]+$/;
 
 export function isDurableKey(value: string): value is Key {
   if (!DURABLE_KEY.test(value) || value.length > 400) return false;
-  const colon = value.indexOf(":");
-  const id = value.slice(colon + 1);
+  const id = value.slice(value.indexOf(":") + 1);
   return id.length > 0 && !id.includes("..") && !id.endsWith(".md");
 }
 
@@ -20,7 +21,6 @@ const canonical = (value: unknown): string =>
   );
 
 type MadeStamp = Stamp & { readonly old?: unknown };
-
 const isOld = (made: { readonly old?: unknown }): boolean => "old" in made && Boolean(made.old);
 
 export function unsettled(
@@ -37,12 +37,7 @@ const sameComment = (
     readonly said: Said;
     readonly $: { readonly made: { readonly by?: By; readonly old?: unknown }; readonly open?: readonly Open[] };
   },
-  now: {
-    readonly thread: string;
-    readonly after: string | null;
-    readonly said: Said;
-    readonly by: By;
-  },
+  now: { readonly thread: string; readonly after: string | null; readonly said: Said; readonly by: By },
 ): boolean =>
   !isOld(comment.$.made)
   && (!comment.$.open || !unsettled({ $: { open: comment.$.open } }, ["thread", "after", "said"]))
@@ -52,22 +47,7 @@ const sameComment = (
   && comment.after === now.after
   && canonical(comment.said) === canonical(now.said);
 
-export function sameAgain(
-  there: {
-    readonly thread: string | null;
-    readonly after: string | null;
-    readonly said: Said;
-    readonly $: { readonly made: { readonly by?: By; readonly old?: unknown }; readonly open?: readonly Open[] };
-  },
-  now: {
-    readonly thread: string;
-    readonly after: string | null;
-    readonly said: Said;
-    readonly by: By;
-  },
-): boolean {
-  return sameComment(there, now);
-}
+export const sameAgain = sameComment;
 
 export interface Sending {
   readonly thread: ThreadKey;
@@ -102,19 +82,81 @@ export function sameSending(
   return comment.$.made.act !== thread.$.made.act;
 }
 
+export type DeleteRefusal = "old-record" | "unknown-author" | "not-yours";
+export type Wrote = { readonly by?: By | undefined; readonly device: string | null; readonly old?: unknown };
+export type CommentByline = { readonly you: boolean; readonly name: string; readonly person: string | null; readonly agent: { readonly name: string; readonly model: string | null; readonly mine: boolean } | null };
+export interface CommentIdentity { author(wrote: Wrote): string | null; byline?(wrote: Wrote): CommentByline; mine?(): readonly string[]; }
+export interface AuthorCredit { readonly device?: string | null | undefined; readonly author?: ((wrote: Wrote) => string | null) | undefined; readonly mine?: Iterable<string> | undefined; }
+
+export const isKnownPerson = (person: string | undefined | null): person is string =>
+  Boolean(person && person.trim() && person !== "unknown");
+
+export function myIdsFor(by: By, extra?: Iterable<string>): ReadonlySet<string> {
+  const ids = new Set<string>();
+  if (isKnownPerson(by.person)) ids.add(by.person);
+  if (extra) for (const id of extra) if (isKnownPerson(id)) ids.add(id);
+  return ids;
+}
+
+export const creditFor = (by: By, device: string | null | undefined, identity?: CommentIdentity, extra?: (by: By) => Iterable<string>): AuthorCredit => ({
+  device: device ?? null,
+  ...(identity ? { author: wrote => identity.author(wrote) } : {}),
+  mine: identity?.mine ? identity.mine() : extra?.(by),
+});
+
+export function authorPerson(made: Wrote, credit?: AuthorCredit): string | null {
+  if (isOld(made)) return null;
+  const raw = authorOf(made);
+  if (!raw || raw.person === "unknown" || made.device === null) return null;
+  if (credit?.author) {
+    const resolved = credit.author(made);
+    return isKnownPerson(resolved) ? resolved : null;
+  }
+  return raw.person === "me" ? (credit?.device && made.device === credit.device ? "me" : null) : raw.person;
+}
+
+export function checkDeleteRight(record: { readonly $: { readonly made: MadeStamp } }, by: By, credit?: AuthorCredit): DeleteRefusal | null {
+  const { made } = record.$;
+  if (isOld(made)) return "old-record";
+  const raw = authorOf(made);
+  if (!raw || raw.person === "unknown" || made.device === null) return "unknown-author";
+  const person = authorPerson(made, credit);
+  if (!person || !myIdsFor(by, credit?.mine).has(person)) return "not-yours";
+  if (by.agent && raw.agent?.id !== by.agent.id) return "not-yours";
+  return null;
+}
+
+export function checkDeleteThreadRight(
+  thread: { readonly $: { readonly made: MadeStamp } },
+  threadComments: Iterable<{ readonly $: { readonly made: MadeStamp } }>,
+  by: By,
+  credit?: AuthorCredit,
+): DeleteRefusal | null {
+  const head = checkDeleteRight(thread, by, credit);
+  if (head) return head;
+  for (const row of threadComments) {
+    const problem = checkDeleteRight(row, by, credit);
+    if (problem) return problem;
+  }
+  return null;
+}
+
 export function mayChange(
   comment: { readonly $: { readonly made: MadeStamp } },
   by: By,
   known: (old: By, device: string) => boolean = () => false,
   device?: string,
 ): boolean {
-  const { made } = comment.$;
-  if (!made.by || made.device === null) return false;
-  if ("old" in made && made.old) return !by.agent && known(made.by, made.device);
-  if (made.by.person === "me" && (device === undefined || made.device !== device)) {
-    return !by.agent && known(made.by, made.device);
+  const { made } = comment.$, raw = authorOf(made);
+  if (!raw || made.device === null) return false;
+  if (isOld(made) || (raw.person === "me" && (device === undefined || made.device !== device))) {
+    return !by.agent && known(raw, made.device);
   }
-  return made.by.person === by.person && (!by.agent || made.by.agent?.id === by.agent.id);
+  return checkDeleteRight(comment, by, { device: device ?? null }) === null;
+}
+
+export function canRestoreComment(row: Comment, by: By, credit: AuthorCredit): boolean {
+  return !checkDeleteRight(row, by, credit) || !checkDeleteRight({ $: { made: row.$.last } }, by, credit);
 }
 
 export type Standing =
@@ -141,20 +183,14 @@ export function linesOf(
   fate: (comment: CommentKey) => Fate,
 ): readonly Line[] | null {
   if (!rows.length) return null;
-  const here = new Set(rows.map(row => row.comment));
-  const lines: Line[] = [];
-  const named = new Set<CommentKey>();
+  const here = new Set(rows.map(row => row.comment)), lines: Line[] = [], named = new Set<CommentKey>();
   for (const { comment, after } of rows) {
     if (after && !here.has(after) && !named.has(after)) {
       named.add(after);
       lines.push({ comment: after, is: fate(after) === "deleted" ? "deleted" : "on-its-way", to: null });
     }
     const above = lines.at(-1)?.comment;
-    lines.push({
-      comment,
-      is: "here",
-      to: after && after !== above && after !== lines[0]?.comment ? after : null,
-    });
+    lines.push({ comment, is: "here", to: after && after !== above && after !== lines[0]?.comment ? after : null });
   }
   return lines;
 }
