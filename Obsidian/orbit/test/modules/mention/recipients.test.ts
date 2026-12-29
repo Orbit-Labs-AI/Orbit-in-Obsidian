@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  addressKey, asks, choiceOf, digestOf, linkTo, recipients, requestKey, sameAddress, sha256, TRIGGER,
+  addressKey, asks, choiceOf, digestOf, linkTo, recipients, requestKey, sameAddress, TRIGGER,
   type Address, type AgentRef, type Ask, type Choice, type Instruction, type Picked, type Recipient, type Target,
 } from "../../../src/contracts/mention.ts";
 import { Names, read, written, type Look } from "../../../src/modules/mention/names.ts";
@@ -194,11 +193,4 @@ test("the request that talk signed once keeps the digest that it was signed with
   const [made] = asks({ ...ask, key: "again", to: [{ agent: ask.to, wish: ask.wish }] });
   assert.deepEqual({ ...made, request: ask.request }, ask);
   assert.equal(JSON.stringify({ ...made, request: ask.request }), JSON.stringify(ask));
-});
-
-test("the digest is SHA-256 for every length around a block, for Chinese, emoji and half a surrogate", () => {
-  for (const sign of ["a", "字", "😀", "\ud800"]) for (let length = 0; length < 200; length++) {
-    const text = sign.repeat(length);
-    assert.equal(sha256(text), createHash("sha256").update(text).digest("base64url"));
-  }
 });

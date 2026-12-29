@@ -1,5 +1,6 @@
 import { statuses, type Status } from "../../../contracts/task.ts";
-import { canonical, sha256, uninterrupted, UUID, type Remark } from "../../../shared/old.ts";
+import { canonical, uninterrupted, UUID, type Remark } from "../../../shared/old.ts";
+import { sha256 } from "../../../kernel/index.ts";
 import { isGiven, readFields, titled, type Edition, type Given, type OldTask } from "./fields.ts";
 import { fenceTracker, linesOf, versionsOf, wordsOf, type Line } from "./lines.ts";
 

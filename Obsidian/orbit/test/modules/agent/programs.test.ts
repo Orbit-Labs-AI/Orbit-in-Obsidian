@@ -55,7 +55,7 @@ test("a program is asked only after the person has read where his words go and h
 
   await at.connect("claude");
   const request = await at.ask("claude", "agreed"), offered = await at.real(at.port().offer(request));
-  assert.equal("offer" in offered && offered.offer.destination, "anthropic");
+  assert.equal("offer" in offered && "destination" in offered.offer && offered.offer.destination, "anthropic");
   assert.equal(await at.sends(request), null);
   assert.deepEqual(await at.over(request), ["answered", null]);
   assert.match(at.note, /Nine boats pay\./);

@@ -1,23 +1,32 @@
 import {
-  accounts, authModule, checkAccount, createAccount, deleteAccount, finishRemoval, keyUsers, updateAccount, type AccountKey, type Standing,
+  accounts, authModule, checkAccount, createAccount, deleteAccount, finishRemoval, keyUsers, otherWays, updateAccount, type AccountKey, type OtherWay, type Standing,
 } from "../../contracts/auth.ts";
+import { programsHere, type ProgramsHere } from "../../contracts/crew.ts";
 import { net, secrets } from "../../contracts/services.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { drawKeyEntry, drawRemove, drawRename } from "./dialogs.ts";
 import { keyEntryFor } from "./entry.ts";
 import { keychain } from "./keychain.ts";
-import { ask, looksLikeKey, providerAt, waysOf, type Answer, type Provider } from "./providers.ts";
+import { programWays } from "./programs.ts";
+import { ask, looksLikeKey, otherWay, ownServer, providerAt, waysOf, type Answer, type Provider } from "./providers.ts";
 import { keyGuardFor } from "./use.ts";
-import { nameOf, noKeychain, standingOf, troubleWith, type Account } from "./words.ts";
+import { noKeychain, standingOf, troubleWith, type Account } from "./words.ts";
 
 const once = <T>(make: () => T) => { let made: T | undefined; return () => made ??= make(); };
 const MOST = 100;
 const PATIENCE = 20_000;
 type Found = Answer | "missing" | "another" | "keychain";
 
-export default implement(authModule, context => {
+export default implement(authModule, async context => {
   const chain = keychain(() => context.use(secrets));
+  let programs: ProgramsHere | undefined;
+  let others: (look: Look) => readonly OtherWay[] = () => [];
+  const at = (id: string, look: Look = context): Provider | undefined => {
+    const own = providerAt(id) ? undefined : others(look).find(one => one.provider === id), keyAt = own?.keyAt;
+    return own && keyAt !== undefined ? ownServer({ ...own, keyAt }) : providerAt(id);
+  };
+  const nameOf = (id: string, look: Look = context) => at(id, look)?.name ?? id;
   const blocked = () => context.has(secrets) ? null : noKeychain;
   const staying = (look: Look) => [...look.all(accounts)].filter(({ state }) => state !== "leaving");
   const gone = (): never => { throw new Refusal("gone", checkAccount.refuses.gone); };
@@ -34,7 +43,7 @@ export default implement(authModule, context => {
     return label;
   };
 
-  const guard = keyGuardFor(context, chain), told = new WeakSet<object>();
+  const guard = keyGuardFor(context, chain, id => at(id)), told = new WeakSet<object>();
   let serial = 0, checkSerial = 0;
   const latest = new Map<AccountKey, number>();
   const askWithin = async (provider: Provider, signIn: Readonly<Record<string, string>>, signal: AbortSignal): Promise<Answer> => {
@@ -64,28 +73,40 @@ export default implement(authModule, context => {
     if (row) await caller.call(finishRemoval, { account }, { expect: row.$.revision });
     if (!context.get(accounts, account)) latest.delete(account);
   });
-  const entry = keyEntryFor(context, chain), person = once(() => context.use(screens).stay(context.signal)), drawEntry = drawKeyEntry(entry, person);
+  const entry = keyEntryFor(context, chain, id => nameOf(id)), person = once(() => context.use(screens).stay(context.signal)), drawEntry = drawKeyEntry(entry, person);
   let begun = false;
   context.live(accounts, { where: ({ state }) => state === "leaving" }, rows => {
     for (const { key, trouble } of rows) if (!begun || !trouble) leave(key);
     begun = true;
   });
 
+  await new Promise<void>(ready => {
+    context.items(otherWays, items => {
+      const servers = items.find(one => one.module === "model")?.code;
+      others = look => servers?.(look) ?? [];
+      ready();
+    });
+  });
+  context.items(programsHere, items => { programs = items.find(one => one.module === "agent")?.code; });
   context.items(keyUsers, items => {
     for (const { module, code } of items) if (module === "model" && code && !told.has(code)) { told.add(code); code(guard.keys); }
   });
 
   return {
     operations: {
-      listWays: () => ({ ways: waysOf(blocked()), blocked: blocked() }),
+      listWays(_, eye) {
+        const rows = staying(eye), accountsAt = (provider: string) => rows.filter(one => one.provider === provider).length, closed = blocked();
+        const hosted = waysOf(closed, accountsAt), local = programs ? programWays(programs.list(eye), hosted) : [];
+        return { ways: [...hosted, ...local, ...others(eye).map(one => otherWay(one, closed, accountsAt))], blocked: closed };
+      },
       listAccounts: ({ provider }, eye) => ({
         accounts: [...eye.all(accounts)].filter(one => provider === undefined || one.provider === provider).map(row => ({
-          account: row.key, provider: row.provider, providerName: nameOf(row.provider), label: row.label, method: row.method, checked: row.checked, ...standingOf(row),
+          account: row.key, provider: row.provider, providerName: nameOf(row.provider, eye), label: row.label, method: row.method, checked: row.checked, ...standingOf(row, nameOf(row.provider, eye)),
         })),
         blocked: blocked(),
       }),
       createAccount(tx, { provider, label }) {
-        if (!providerAt(provider)) throw new Refusal("provider", createAccount.refuses.provider);
+        if (!at(provider, tx)) throw new Refusal("provider", createAccount.refuses.provider);
         if ([...tx.all(accounts)].length >= MOST) throw new Refusal("too-many", createAccount.refuses["too-many"]);
         return { account: tx.create(accounts, { provider, label: named(tx, provider, label), method: "api-key", state: "missing", revision: 1 }) };
       },
@@ -103,12 +124,12 @@ export default implement(authModule, context => {
           return { revision: row.revision, ticket, found: await find(row, eye.signal) };
         },
         do(tx, { account }, { revision, ticket, found }): Standing {
-          const row = present(tx, account), now = () => standingOf(tx.get(accounts, account)!);
+          const row = present(tx, account), name = nameOf(row.provider, tx), now = () => standingOf(tx.get(accounts, account)!, name);
           if (found === "changed" || row.revision !== revision || latest.get(account) !== ticket) return now();
           if (found === "ready" || found === "refused") tx.change(accounts, account, { state: found, checked: tx.now, trouble: null });
           else if (found === "missing" || found === "another") {
             tx.change(accounts, account, { state: "missing", checked: null, trouble: null, ...(row.state !== "missing" && { revision: neverUsed(revision, tx.now) }) });
-          } else if (found !== "keychain" && (row.state === "ready" || row.state === "refused")) return { state: row.state, blocked: troubleWith(row, found) };
+          } else if (found !== "keychain" && (row.state === "ready" || row.state === "refused")) return { state: row.state, blocked: troubleWith(row, found, name) };
           else tx.change(accounts, account, { state: "unchecked", trouble: found });
           return now();
         },

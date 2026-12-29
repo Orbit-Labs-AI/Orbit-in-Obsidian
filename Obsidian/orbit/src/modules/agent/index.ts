@@ -2,15 +2,17 @@ import { agentModule, cannot, createRequest, permission, requests, type Permit, 
 import { answers as kept } from "../../contracts/answer.ts";
 import { crewRefusals } from "../../contracts/crew.ts";
 import { fields } from "../../contracts/editor.ts";
+import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import type { NewRequest } from "../../contracts/mention.ts";
 import type { PartCode } from "../../contracts/detail.ts";
-import { implement, Refusal, type Eye, type Key, type Of, type Tx } from "../../kernel/index.ts";
+import { implement, Refusal, type Eye, type Item, type Key, type Of, type Tx } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { acp } from "./acp.ts";
 import { admit, checked, itemsOf, trim } from "./admission.ts";
 import { Answers } from "./answers.ts";
 import { drawPrograms } from "./programs-view.ts";
 import { drawSwarm } from "./swarm-view.ts";
+import { agentCounted, agentHappened, creditActivityHandler, describeAttributionHandler } from "./attribution.ts";
 import { drawBounds } from "./bounds.ts";
 import { once } from "./once.ts";
 import { ProgramDriver, Starts } from "./program-driver.ts";
@@ -44,6 +46,18 @@ export default implement(agentModule, async context => {
     },
   });
   const answers = new Answers(context, runs);
+  let identity: IdentityReads | undefined;
+  let identityItem: Item<Record<never, never>, IdentityReads> | undefined;
+  context.defer(context.items(identityReads, items => {
+    identityItem = items[0];
+    identity = items[0]?.code;
+  }));
+  const readIdentity = async (): Promise<IdentityReads | undefined> => {
+    if (identity) return identity;
+    if (!identityItem) return undefined;
+    identity = identityItem.code ?? await identityItem.load().catch(() => undefined);
+    return identity;
+  };
   const draw = drawRequests(answers, () => {
     const ui = context.use(screens);
     return { host: ui.host, screens: ui, fields: context.use(fields) };
@@ -55,6 +69,8 @@ export default implement(agentModule, async context => {
       "agent.programs": drawPrograms,
       "agent.rules": drawBounds,
       "agent.swarm": drawSwarm(() => context.use(screens).host),
+      "agent.counted": agentCounted(context),
+      "agent.happened": agentHappened(context),
       "agent.on-task": { rows: asked, draw: (screen, stay) => draw({ ...screen, input: { on: (screen.input as { readonly item: Key }).item, done: true } satisfies RequestsShown }, stay) },
       "agent.here": { session: runs.session },
       "agent.answers-here": answers,
@@ -69,6 +85,8 @@ export default implement(agentModule, async context => {
     operations: {
       ...answers.operations,
       ...runs.swarm.operations,
+      creditActivity: creditActivityHandler(context),
+      describeAttribution: describeAttributionHandler(context, readIdentity),
       settleRequest(tx, { request, answer }) {
         if (!answers.proves(request, answer)) throw cannot("over");
         const row = tx.get(requests, request);

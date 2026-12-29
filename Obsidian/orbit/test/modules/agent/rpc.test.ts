@@ -53,7 +53,7 @@ test("Pi answers over RPC without any tool, on the model that was chosen from it
   assert.match(about.notice.says.en, /the provider of the model that Pi uses/);
   assert.deepEqual(about.models.map(({ model, levels }) => [model, levels.length]), [["default", 7], ["anthropic/claude-opus-5-6", 7], ["local/small", 1]]);
   const request = await at.ask("pi", "chosen", { wish: { model: "anthropic/claude-opus-5-6", thinking: "high" } }), offered = await at.real(at.port().offer(request));
-  assert.equal("offer" in offered && offered.offer.destination, "anthropic");
+  assert.equal("offer" in offered && "destination" in offered.offer && offered.offer.destination, "anthropic");
   assert.equal(await at.sends(request), null);
   assert.deepEqual(await at.over(request), ["answered", null]);
   assert.match(at.note, /Nine boats pay\./);

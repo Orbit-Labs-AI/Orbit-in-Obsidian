@@ -3,7 +3,7 @@ import type { Handle } from "../../../contracts/mention.ts";
 import { listModels } from "../../../contracts/model.ts";
 import { privateFiles } from "../../../contracts/services.ts";
 import type { Of, Rec } from "../../../kernel/index.ts";
-import { DEFAULT_MAX_REQUEST_BYTES } from "../../../shared/model/exchange.ts";
+import { DEFAULT_MAX_REQUEST_BYTES } from "../../../shared/model/routes.ts";
 import {
   ActionRow, asWritten, Button, Chip, derived, fill, h, Native, sentence, state, UnfoldingAction,
   type Child, type Life, type Words,

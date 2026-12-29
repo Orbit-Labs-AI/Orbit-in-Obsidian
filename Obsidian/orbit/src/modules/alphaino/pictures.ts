@@ -2,7 +2,7 @@ import { cannot } from "../../contracts/agent.ts";
 import type { Brought } from "../../contracts/alphaino.ts";
 import { privateFiles } from "../../contracts/services.ts";
 import type { Context } from "../../kernel/index.ts";
-import { DEFAULT_MAX_REQUEST_BYTES } from "../../shared/model/exchange.ts";
+import { DEFAULT_MAX_REQUEST_BYTES } from "../../shared/model/routes.ts";
 import type { Picture } from "../../shared/model/session.ts";
 
 export interface Attached extends Picture { readonly data: string }

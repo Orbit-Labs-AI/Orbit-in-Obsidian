@@ -82,4 +82,5 @@ export { WindowSketch, type SketchPanel, type SketchSide } from "./parts/window-
 export { lastPress, type From, type Opens } from "./press.ts";
 export { s } from "./schema.ts";
 export { belongs, type Known } from "./belongs.ts";
+export { insteadOn, worksOn, type Elsewhere } from "./frame.ts";
 export { asWritten, counted, fill, pair, type Language, type Words } from "./words.ts";

@@ -7,15 +7,16 @@ import {
 } from "../../../src/contracts/tool.ts";
 import {
   agentEntry, contract, dialogs, implement, offer, Orbit, Refusal, settingsParts,
-  type Context, type Draw, type Gesture, type Item, type Key, type Line, type Lines, type Module,
+  type Context, type Draw, type Item, type Key, type Line, type Lines, type Module,
 } from "../../../src/kernel/index.ts";
+import { DeviceAccess } from "../../../src/platform/services/access.ts";
 import { finder, partLevelOf } from "../../../src/modules/config/finder.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { settingsStay } from "../../../src/modules/config/stay.ts";
 import { buildTabGroups } from "../../../src/modules/config/tab.ts";
 import { modules as allModules } from "../../../src/modules/index.ts";
 import {
-  buildProgramCommand, commandForProgram, drawProgramsPart, saveSkillHandler, skillInstructions,
+  buildProgramCommand, commandForProgram, drawProgramsPart, skillInstructions,
 } from "../../../src/modules/tool/view/programs.ts";
 import { screens, type Screens } from "../../../src/ui/index.ts";
 import { add, deskModule, words as kw } from "../../kernel/review/desk.ts";
@@ -142,7 +143,7 @@ async function openSettingsDesk(options: StandInOptions = {}) {
   const services: (readonly [any, unknown])[] = [
     offer(screens, { for: () => fakeScreens }),
     offer(secrets, { for: () => fakeSecrets }),
-    ...(withSaveAs ? [offer(saveAs, { for: () => withSaveAs })] : []),
+    ...(withSaveAs ? [offer(saveAs, new DeviceAccess().saveAs(withSaveAs))] : []),
     ...(withSkillTexts ? [offer(skillTexts, { for: () => withSkillTexts })] : []),
   ];
 
@@ -588,10 +589,10 @@ test("saveSkill refuses without saveAs or without press, and saves orbit.md via 
     await withoutService.close();
   }
 
-  const saved: { readonly name: string; readonly text: string; readonly by: Gesture }[] = [];
+  const saved: { readonly name: string; readonly text: string }[] = [];
   const fakeSaveAs: SaveAs = {
-    async save(name, data, by) {
-      saved.push({ name, text: new TextDecoder().decode(data), by });
+    async save(name, data) {
+      saved.push({ name, text: new TextDecoder().decode(data) });
       return `/Users/tester/${name}`;
     },
   };
@@ -599,23 +600,14 @@ test("saveSkill refuses without saveAs or without press, and saves orbit.md via 
   const withService = await openSettingsDesk({ withSaveAs: fakeSaveAs, workspace: "solo", language: "en" });
   try {
     await assert.rejects(
-      () => withService.world.finish(withService.orbit.me.call(saveSkill, {}, { press: withService.orbit.press() })),
+      () => withService.world.finish(withService.orbit.me.call(saveSkill, {})),
       (err: { code?: string }) => err.code === "person-only",
     );
 
-    const mockContext = {
-      workspace: { kind: "solo" as const, name: "" },
-      has: (svc: unknown) => svc === saveAs || svc === screens,
-      use: (svc: unknown) => svc === saveAs ? fakeSaveAs : { host: withService.dom.host },
-    } as unknown as Context;
-
-    const handler = saveSkillHandler(mockContext);
-    const press = withService.orbit.press();
-    const out = await handler.run({}, { press });
+    const { out } = await withService.world.finish(withService.orbit.me.call(saveSkill, {}, { press: withService.orbit.press() }));
     assert.equal(out.path, "/Users/tester/orbit.md");
     assert.equal(saved.length, 1);
     assert.equal(saved[0]!.name, "orbit.md");
-    assert.equal(saved[0]!.by, press);
     assert.ok(saved[0]!.text.split("\n").length <= 45);
     assert.doesNotMatch(saved[0]!.text, /team|colleague|private/i);
 
