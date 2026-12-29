@@ -23,6 +23,6 @@ export default implement(alphainoModule, async context => {
       "alphaino.erase-copies": createAlphainoEraseCopy(context),
       "alphaino.erase-turn-dependents": createAlphainoTurnDependents(context),
     },
-    operations: { ...chatHandlers(context.me), ...page.operations, ...sourceHandlers(context), sendQuestion: { run: (input, from) => program.sendQuestion(input, from.by) } },
+    operations: { ...chatHandlers(context.me, context.workspace.kind === "team"), ...page.operations, ...sourceHandlers(context), sendQuestion: { run: (input, from) => program.sendQuestion(input, from.by) } },
   };
 });

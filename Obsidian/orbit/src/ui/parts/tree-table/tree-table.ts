@@ -125,7 +125,9 @@ export const TreeTable = component({
     narrow: ["窄处改为分行显示，标题完整", "In a narrow place each row takes several lines and shows its whole title"],
   },
 }, ui => {
-  const { place } = ui.props.peek(), { life, host } = ui, key = `table:${place}`;
+  const { life, host, props, ground, at: part } = ui, key = `table:${props.peek().place}`;
+  const labelId = ui.id("label");
+  const wordsOf = (cell: Element) => cell.querySelector<HTMLElement>(".orbit-tree-table-words") ?? cell as HTMLElement;
   const found = host.keep.read(key), look: Look = isLook(found) ? found : { widths: {}, closed: [] };
   const widths = state(look.widths), closed = state<ReadonlySet<string>>(new Set(look.closed));
   const scroller = createRef<HTMLElement>(), body = createRef<HTMLElement>(), head = createRef<HTMLElement>();
@@ -135,14 +137,12 @@ export const TreeTable = component({
   const line = state<Landing | null>(null), moving = state<string | null>(null);
 
   const layout = computed(() => {
-    const { rows, id, parent } = ui.props.value, list = flatten(rows, id, parent, closed.value);
-    const byId = new Map<string, number>(), keys: string[] = [];
-    for (let index = 0; index < list.length; index += 1) {
-      const keyId = list[index]!.id;
-      byId.set(keyId, index);
-      keys.push(keyId);
-    }
-    heights.setKeys(keys);
+    const { rows, id, parent } = props.value, list = flatten(rows, id, parent, closed.value);
+    const byId = new Map<string, number>();
+    heights.setKeys(list.map(({ id }, index) => {
+      byId.set(id, index);
+      return id;
+    }));
     return { list, byId };
   });
   const items = computed(() => layout.value.list);
@@ -156,6 +156,8 @@ export const TreeTable = component({
   const remember = () => host.keep.write(key, { widths: widths.peek(), closed: [...closed.peek()] } satisfies Look);
   const widthOf = (column: Column<Row>) => widths.value[column.id] ?? column.width;
   const indexOf = (id: string | null) => id === null ? -1 : (layout.peek().byId.get(id) ?? -1);
+  const eventIndex = (event: Event) => indexOf((event.target as Element).closest<HTMLElement>("[data-id]")?.dataset.id ?? null);
+  const headerHeight = () => head.current?.offsetHeight ?? 0;
 
   const fold = (id: string, open?: boolean) => {
     const next = new Set(closed.peek()), is = !next.has(id);
@@ -167,8 +169,8 @@ export const TreeTable = component({
   let kept: string | null = null;
   /** Moves the view by what the page really shows; heights that were only guessed cannot tell. */
   const reveal = (row: HTMLElement) => {
-    const at = scroller.current!, view = at.getBoundingClientRect(), box = row.getBoundingClientRect();
-    const over = box.bottom - (view.top + at.clientTop + at.clientHeight), under = view.top + at.clientTop + (head.current?.offsetHeight ?? 0) - box.top;
+    const at = scroller.current!, start = at.getBoundingClientRect().top + at.clientTop, box = row.getBoundingClientRect();
+    const over = box.bottom - (start + at.clientHeight), under = start + headerHeight() - box.top;
     if (under > 0) at.scrollTop -= under; else if (over > 0) at.scrollTop += over;
   };
   const sizes = life.sizes(entries => {
@@ -197,9 +199,9 @@ export const TreeTable = component({
   /** Goes to a row, also to one that is not drawn yet: it is drawn as the current one and focused then. */
   let wanted = false;
   const go = (index: number) => {
-    const item = items.peek()[Math.max(0, Math.min(index, items.peek().length - 1))], at = scroller.current;
+    const list = items.peek(), item = list[Math.max(0, Math.min(index, list.length - 1))], at = scroller.current;
     if (!item || !at) return;
-    const y = heights.top(indexOf(item.id)), end = heights.top(indexOf(item.id) + 1), space = at.clientHeight - (head.current?.offsetHeight ?? 0);
+    const position = indexOf(item.id), y = heights.top(position), end = heights.top(position + 1), space = at.clientHeight - headerHeight();
     if (y < at.scrollTop) at.scrollTop = y; else if (end > at.scrollTop + space) at.scrollTop = end - space;
     wanted = true;
     kept = item.id;
@@ -207,24 +209,40 @@ export const TreeTable = component({
   };
   const pull = (column: Column<Row>, width: number) => { widths.value = { ...widths.peek(), [column.id]: Math.round(Math.max(column.least ?? LEAST_PX, Math.min(width, MOST_PX))) }; };
   const fitColumn = (index: number) => {
-    const column = ui.props.peek().columns[index], cells = [...elements.values(), head.current].map(row => row?.children[index]).filter(cell => cell !== undefined);
+    const column = props.peek().columns[index], cells = [...elements.values(), head.current].map(row => row?.children[index]).filter(cell => cell !== undefined);
     if (!column || !scroller.current) return;
-    pull(column, 1 + Math.max(...cells.map(cell => { const words = cell.querySelector(".orbit-tree-table-words") ?? cell; return words.scrollWidth + (cell as HTMLElement).offsetWidth - (words as HTMLElement).offsetWidth; })));
+    pull(column, 1 + Math.max(...cells.map(cell => {
+      const words = wordsOf(cell);
+      return words.scrollWidth + (cell as HTMLElement).offsetWidth - words.offsetWidth;
+    })));
     remember();
   };
-  const shift = (item: Item<Row>, index: number, wish: number) => {
-    const to = landing(items.peek(), item.id, index, wish);
-    if (to) { wanted = true; ui.props.peek().onMove?.({ id: item.id, parent: to.parent, before: to.before }); }
+  const move = (id: string, to: Landing | null, dropped = false) => {
+    if (!to) return;
+    wanted = true;
+    if (dropped) current.value = id;
+    props.peek().onMove?.({ id, parent: to.parent, before: to.before });
   };
   const endOf = (from: number) => { const list = items.peek(); let end = from + 1; while (list[end] && list[end]!.level > list[from]!.level) end += 1; return end; };
 
   const onRow = (event: KeyboardEvent, item: Item<Row>, index: number) => {
-    const list = items.peek(), page = Math.max(1, Math.floor((scroller.current?.clientHeight ?? 0) / GUESS_PX) - 1);
+    const list = items.peek(), { level, id } = item;
+    const page = Math.max(1, Math.floor((scroller.current?.clientHeight ?? 0) / GUESS_PX) - 1);
+    const shift = (position: number, wish = level) => move(id, landing(list, id, position, wish));
     if (event.altKey) switch (event.key) {
-      case "ArrowDown": { const next = endOf(index); return next < list.length && list[next]!.level === item.level ? shift(item, endOf(next), item.level) : undefined; }
-      case "ArrowUp": { let before = index - 1; while (before >= 0 && list[before]!.level > item.level) before -= 1; return before >= 0 && list[before]!.level === item.level ? shift(item, before, item.level) : undefined; }
-      case "ArrowRight": return shift(item, index, item.level + 1);
-      case "ArrowLeft": return item.level > 0 ? shift(item, endOf(indexOf(item.parent)), item.level - 1) : undefined;
+      case "ArrowDown": {
+        const next = endOf(index);
+        if (list[next]?.level === level) shift(endOf(next));
+        return;
+      }
+      case "ArrowUp": {
+        let before = index - 1;
+        while (before >= 0 && list[before]!.level > level) before--;
+        if (list[before]?.level === level) shift(before);
+        return;
+      }
+      case "ArrowRight": return shift(index, level + 1);
+      case "ArrowLeft": return level > 0 ? shift(endOf(indexOf(item.parent)), level - 1) : undefined;
       default: return;
     }
     switch (event.key) {
@@ -234,13 +252,13 @@ export const TreeTable = component({
       case "PageUp": return go(index - page);
       case "Home": return go(0);
       case "End": return go(list.length - 1);
-      case "ArrowRight": return item.open === false ? fold(item.id, true) : item.open ? go(index + 1) : undefined;
-      case "ArrowLeft": return item.open ? fold(item.id, false) : item.parent !== null ? go(indexOf(item.parent)) : undefined;
-      case "Enter": ui.props.peek().onOpen?.(item.row);
+      case "ArrowRight": return item.open === false ? fold(id, true) : item.open ? go(index + 1) : undefined;
+      case "ArrowLeft": return item.open ? fold(id, false) : item.parent !== null ? go(indexOf(item.parent)) : undefined;
+      case "Enter": props.peek().onOpen?.(item.row);
     }
   };
   const onName = (event: KeyboardEvent, index: number) => {
-    const { columns } = ui.props.peek(), way = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0, own = columns[index]!;
+    const { columns } = props.peek(), way = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0, own = columns[index]!;
     if (event.key === "ArrowDown") return go(indexOf(current.peek()));
     if (event.key === "Enter") return fitColumn(index);
     if (way && event.shiftKey) { pull(own, widthOf(own) + way * STEP_PX); return remember(); }
@@ -258,8 +276,8 @@ export const TreeTable = component({
   };
 
   const dragRow = (down: PointerEvent, gesture: Life) => {
-    const row = (down.target as Element).closest<HTMLElement>("[data-id]"), item = items.peek()[indexOf(row?.dataset.id ?? null)], at = scroller.current!;
-    if (!item || !ui.props.peek().onMove || (down.target as Element).closest("button, a, input, select, textarea")) return null;
+    const item = items.peek()[eventIndex(down)], at = scroller.current!;
+    if (!item || !props.peek().onMove || (down.target as Element).closest("button, a, input, select, textarea")) return null;
     let last = down, active = true, stop: (() => void) | null = null;
     const look = () => {
       const list = items.peek(), box = body.current!.getBoundingClientRect(), y = last.clientY - box.top, over = heights.at(y);
@@ -278,7 +296,7 @@ export const TreeTable = component({
     roll();
     return {
       move(_dx: number, _dy: number, event: PointerEvent) { last = event; look(); },
-      drop() { const to = line.peek(); end(); if (to) { wanted = true; current.value = item.id; ui.props.peek().onMove?.({ id: item.id, parent: to.parent, before: to.before }); } },
+      drop() { const to = line.peek(); end(); move(item.id, to, true); },
       cancel: end,
     };
   };
@@ -291,10 +309,10 @@ export const TreeTable = component({
       begun = true;
       life.size(at, size => { high.value = size.height; });
       for (const type of ["wheel", "pointerdown", "touchmove"] as const) life.on(at, type, () => { kept = null; }, { passive: true });
-      drag(ui.ground, life, body.current!, dragRow, { hold: true });
-      hint(ui.ground, life, at, {
+      drag(ground, life, body.current!, dragRow, { hold: true });
+      hint(ground, life, at, {
         at: target => target.closest<HTMLElement>(".orbit-tree-table-cell, .orbit-tree-table-name") ?? null,
-        text: cell => { const words = cell.querySelector<HTMLElement>(".orbit-tree-table-words") ?? cell; return isCut(words) ? words.innerText : null; },
+        text: cell => { const words = wordsOf(cell); return isCut(words) ? words.innerText : null; },
       });
     }
     count();
@@ -307,7 +325,7 @@ export const TreeTable = component({
   const dragName = (column: Column<Row>) => (edge: HTMLElement | null) => {
     if (!edge || names.has(edge)) return;
     names.set(edge, column.id);
-    drag(ui.ground, life, edge, () => {
+    drag(ground, life, edge, () => {
       const before = widths.peek(), from = widthOf(column);
       return { move: dx => pull(column, from + dx), drop: remember, cancel: () => { widths.value = before; } };
     });
@@ -315,30 +333,32 @@ export const TreeTable = component({
 
   return ({ label, columns, empty }) => {
     const list = items.value, [from, to, above, below] = shown.value.split(",").map(Number) as [number, number, number, number];
-    const found = current.value === null ? -1 : indexOf(current.value), here = found < 0 ? 0 : found;
-    const drawn = [...here < from ? [here] : [], ...Array.from({ length: to - from }, (_, index) => from + index), ...here >= to && list[here] ? [here] : []];
+    const here = Math.max(0, indexOf(current.value));
+    const drawn = Array.from({ length: to - from }, (_, index) => from + index);
+    if (here < from) drawn.unshift(here);
+    if (here >= to && list[here]) drawn.push(here);
     return createElement("div", {
-      ...ui.at(), ref: scroller, role: "treegrid", "aria-labelledby": ui.id("label"), "aria-rowcount": list.length + 1, "aria-colcount": columns.length,
+      ...part(), ref: scroller, role: "treegrid", "aria-labelledby": labelId, "aria-rowcount": list.length + 1, "aria-colcount": columns.length,
       style: { "--orbit-columns": columns.map(column => px(widthOf(column))).join(" ") },
       onScroll: () => { top.value = scroller.current!.scrollTop; }, onKeyDown,
-      onDblClick: (event: Event) => { const id = (event.target as Element).closest<HTMLElement>("[data-id]")?.dataset.id, item = list[indexOf(id ?? null)]; if (item) ui.props.peek().onOpen?.(item.row); },
+      onDblClick: (event: Event) => { const item = list[eventIndex(event)]; if (item) props.peek().onOpen?.(item.row); },
       onFocusIn: (event: Event) => { focused = true; const { id, column: name } = (event.target as HTMLElement).dataset; if (id) current.value = id; if (name) column.value = Number(name); },
       onFocusOut: (event: Event) => { if ((event.target as Element).isConnected) focused = false; },
     },
-    createElement("span", { ...ui.at("label"), id: ui.id("label"), hidden: true }, ui.say(label)),
-    createElement("div", { ...ui.at("head"), ref: head, role: "row", "aria-rowindex": 1 }, columns.map((own, index) => {
+    createElement("span", { ...part("label"), id: labelId, hidden: true }, ui.say(label)),
+    createElement("div", { ...part("head"), ref: head, role: "row", "aria-rowindex": 1 }, columns.map((own, index) => {
       assertWords(own.name, `tree-table.columns.${own.id}`);
-      return createElement("div", { ...ui.at("name"), key: own.id, role: "columnheader", tabIndex: index === column.value && !list.length ? 0 : -1, "data-column": index },
-        createElement("span", ui.at("words"), ui.say(own.name)),
-        createElement("i", { ...ui.at("edge"), ref: dragName(own), onDblClick: () => fitColumn(index) }));
+      return createElement("div", { ...part("name"), key: own.id, role: "columnheader", tabIndex: index === column.value && !list.length ? 0 : -1, "data-column": index },
+        createElement("span", part("words"), ui.say(own.name)),
+        createElement("i", { ...part("edge"), ref: dragName(own), onDblClick: () => fitColumn(index) }));
     })),
-    createElement("div", { ...ui.at("body"), ref: body, role: "rowgroup", style: { paddingBlockStart: px(above), paddingBlockEnd: px(below) } },
+    createElement("div", { ...part("body"), ref: body, role: "rowgroup", style: { paddingBlockStart: px(above), paddingBlockEnd: px(below) } },
       drawn.map(index => createElement(RowView, {
         key: list[index]!.id, item: list[index]!, index, away: index < from || index >= to ? heights.top(index) : null,
-        stop: index === here, moving: moving.value === list[index]!.id, columns, language: host.language.value, fold: press, at: ui.at,
+        stop: index === here, moving: moving.value === list[index]!.id, columns, language: host.language.value, fold: press, at: part,
       })),
-      line.value && createElement("i", { ...ui.at("line"), style: { top: px(heights.top(line.value.index)), insetInlineStart: px(line.value.level * LEVEL_PX + 28) } })),
-    !list.length && createElement("p", ui.at("empty"), ui.say(empty)));
+      line.value && createElement("i", { ...part("line"), style: { top: px(heights.top(line.value.index)), insetInlineStart: px(line.value.level * LEVEL_PX + 28) } })),
+    !list.length && createElement("p", part("empty"), ui.say(empty)));
   };
 });
 

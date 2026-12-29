@@ -19,7 +19,7 @@ export function searchModels(facts: Facts, work: SearchWork) {
   const planFor = ({ server, model }: { readonly server: Server; readonly model: Plan["model"] }): Plan | Blocked => {
     if (form !== "computer") return onlyOnComputer;
     const payer = payerAtProvider(facts, server.key, server.name), route = searchRoutes[apiFor(work, model.id)](server.address);
-    return "why" in payer ? payer : { work, model, route, level: null, answer: null, payer, providerName: server.name, destination: route.address(model.id), pictures: 0, bytes: 0 };
+    return "why" in payer ? payer : { work, model, route, level: null, answer: null, payer, providerName: server.name, serverRevision: server.revision, destination: route.address(model.id), pictures: 0, bytes: 0 };
   };
   const idOf = ({ server, model }: typeof all[number]) => `${server.key}/${model.id}`;
   return {
