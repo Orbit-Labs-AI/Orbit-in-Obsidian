@@ -95,9 +95,9 @@ GitHub build attestations require either a public repository or GitHub Enterpris
 
 Before `0.1.0-dev.24`, Orbit shipped as two separate plugin lines maintained on `orbit-collab` and `orbit-personal`. Those lines are retained for historical reference and legacy release policy checks (`scripts/release-policy.mjs` and `node --test scripts/release-policy.test.mjs`).
 
-- **Earlier Team suite (`orbit-collab`, 10 plugins)**: released up to `0.1.0-dev.23` (2026-12-23) with tag prefix `orbit-collab-v`. Historical changelog: [Obsidian/orbit-collab-core/CHANGELOG.md](../Obsidian/orbit-collab-core/CHANGELOG.md). Repository history from `Orbit-Labs-AI/Orbit-Tools` is archived in `docs/archive/repository-history.md`.
-- **Earlier Personal line (`orbit-personal`, 8 plugins)**: released up to `0.0.12` (2026-12-23) with tag prefix `orbit-personal-v`. Historical changelog snapshot on this branch: [Obsidian/orbit-personal/CHANGELOG.md](../Obsidian/orbit-personal/CHANGELOG.md) (through `0.0.8`); `0.0.12` lives on the `orbit-personal` branch.
-- **Earlier `0.2.0` experiment**: tag `orbit-team-v0.2.0-dev.1` (2026-12-13) is kept only as historical reference.
+- Earlier Team suite (`orbit-collab`, 10 plugins): released up to `0.1.0-dev.23` (2026-12-23) with tag prefix `orbit-collab-v`. Historical changelog: [Obsidian/orbit-collab-core/CHANGELOG.md](../Obsidian/orbit-collab-core/CHANGELOG.md). Repository history from `Orbit-Labs-AI/Orbit-Tools` is archived in repository-history.md under `docs/archive`.
+- Earlier Personal line (`orbit-personal`, 8 plugins): released up to `0.0.12` (2026-12-23) with tag prefix `orbit-personal-v`. Historical changelog snapshot on this branch: [Obsidian/orbit-personal/CHANGELOG.md](../Obsidian/orbit-personal/CHANGELOG.md) (through `0.0.8`); `0.0.12` lives on the `orbit-personal` branch.
+- Earlier `0.2.0` experiment: tag `orbit-team-v0.2.0-dev.1` (2026-12-13) is kept only as historical reference.
 
 ### orbit-collab versions
 

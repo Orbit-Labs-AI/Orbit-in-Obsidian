@@ -13,8 +13,8 @@ Orbit in Obsidian is copyright (c) 2026 Orbit Labs and is licensed under the [MI
 
 Two static data tables in `Obsidian/orbit/src/shared/match/` are derived from upstream projects and carry no npm runtime dependency. Their full license texts appear in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `Obsidian/orbit/THIRD_PARTY_NOTICES.txt`.
 
-- **Unicode Character Database — Unihan (18.0.0)**, used in `Obsidian/orbit/src/shared/match/pinyin-data.ts` under the Unicode License v3 (`Unicode-3.0`). Data is drawn from `Unihan_OtherMappings.txt` and `Unihan_Readings.txt` (8,105 General Standard Chinese Characters and Hanyu Pinyin readings). Source: `https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip`.
-- **opencc-js / opencc-data — TSCharacters (1.4.2)**, used in `Obsidian/orbit/src/shared/match/t2s-data.ts` under the Apache License 2.0 (`Apache-2.0`). Data contains 2,974 Traditional-to-Simplified single-character mappings derived from `opencc-data` TSCharacters. Sources: `https://www.npmjs.com/package/opencc-js` and `https://github.com/nk2028/opencc-data`.
+- Unicode Character Database — Unihan (18.0.0), used in `Obsidian/orbit/src/shared/match/pinyin-data.ts` under the Unicode License v3 (`Unicode-3.0`). Data is drawn from `Unihan_OtherMappings.txt` and `Unihan_Readings.txt` (8,105 General Standard Chinese Characters and Hanyu Pinyin readings). Source: `https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip`.
+- opencc-js / opencc-data — TSCharacters (1.4.2), used in `Obsidian/orbit/src/shared/match/t2s-data.ts` under the Apache License 2.0 (`Apache-2.0`). Data contains 2,974 Traditional-to-Simplified single-character mappings derived from `opencc-data` TSCharacters. Sources: `https://www.npmjs.com/package/opencc-js` and `https://github.com/nk2028/opencc-data`.
 
 ## Third-party software
 
@@ -24,7 +24,7 @@ Bundled runtime dependencies and all resolved packages in `package-lock.json` ar
 
 The built-in AlphainO agent inside `Obsidian/orbit/` is newly written on `@earendil-works/pi-durable` (MIT) and `@earendil-works/pi-ai` (MIT), with Orbit's own storage, permissions, and interface components. The standalone upstream repository `Alphainfix/AlphainO` is licensed under `AGPL-3.0-or-later` and bundles third-party `beaver-zotero` code; none of that third-party code, its stylesheets, or its release bundles are copied, bundled, or loaded by Orbit in Obsidian. Automated provenance checks live in `scripts/provenance-guard.mjs`.
 
-Written MIT relicensing consent from `@Alphainfix` is archived on pull request 23 (`#issuecomment-8173720791`, 2026-12-29) for three standalone helper files (`zotero-bridge.js`, `edit-review.js`, and `kept-selection.js`) containing no third-party code. On this checkout, none of those files have been copied into `Obsidian/orbit/`; any future adaptation must keep `Co-authored-by` attribution and pass the provenance guard.
+Written MIT relicensing consent from `@Alphainfix` is archived on pull request 23 (`#issuecomment-8173720791`, 2026-12-29) for three standalone helper files (zotero-bridge.js, edit-review.js, and kept-selection.js) containing no third-party code. On this checkout, none of those files have been copied into `Obsidian/orbit/`; any future adaptation must keep `Co-authored-by` attribution and pass the provenance guard.
 
 ## Trademarks and non-affiliation
 

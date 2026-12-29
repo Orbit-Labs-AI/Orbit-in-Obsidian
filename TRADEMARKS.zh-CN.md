@@ -13,10 +13,10 @@ updated: 2026-12-29
 
 以下名称及其对应图标归 Orbit Labs 所有：
 
-- **Orbit Labs**
-- **Orbit**（用于本 Obsidian 插件及其配套工具语境）
-- **Orbit in Obsidian**
-- **AlphainO**（用于内置 Agent 及其同名关联产品）
+- Orbit Labs
+- Orbit（用于本 Obsidian 插件及其配套工具语境）
+- Orbit in Obsidian
+- AlphainO（用于内置 Agent 及其同名关联产品）
 
 ## 允许的使用方式
 

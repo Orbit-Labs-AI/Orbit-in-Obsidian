@@ -13,10 +13,10 @@ The [MIT License](LICENSE) covers the source code and documentation of Orbit in 
 
 The following names and their associated logos belong to Orbit Labs:
 
-- **Orbit Labs**
-- **Orbit** (in the context of this Obsidian plugin and its tooling)
-- **Orbit in Obsidian**
-- **AlphainO** (used for the built-in agent and its companion product line)
+- Orbit Labs
+- Orbit (in the context of this Obsidian plugin and its tooling)
+- Orbit in Obsidian
+- AlphainO (used for the built-in agent and its companion product line)
 
 ## Permitted uses
 

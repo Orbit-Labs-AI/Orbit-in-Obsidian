@@ -95,9 +95,9 @@ GitHub 构建证明（attestation）要求仓库公开，或私有仓库处于 E
 
 在 `0.1.0-dev.24` 之前，Orbit 分为 `orbit-collab` 与 `orbit-personal` 两条独立插件线。相关文件保留作历史参考，并由旧版发布策略检查（`scripts/release-policy.mjs` 与 `node --test scripts/release-policy.test.mjs`）覆盖。
 
-- **早期团队套件（`orbit-collab`，10 个插件）**：使用 `orbit-collab-v` 标签前缀，发布至 `0.1.0-dev.23`（2026-12-23）。历史日志见 [Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md](../Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md)。从 `Orbit-Labs-AI/Orbit-Tools` 迁入的历史记录归档于 `docs/archive/repository-history.md`。
-- **早期个人版（`orbit-personal`，8 个插件）**：使用 `orbit-personal-v` 标签前缀，发布至 `0.0.12`（2026-12-23）。当前分支保留的日志快照至 `0.0.8`：[Obsidian/orbit-personal/CHANGELOG.zh-CN.md](../Obsidian/orbit-personal/CHANGELOG.zh-CN.md)；`0.0.12` 保留在 `orbit-personal` 分支上。
-- **早期 `0.2.0` 试验分支**：标签 `orbit-team-v0.2.0-dev.1`（2026-12-13）仅作历史参考。
+- 早期团队套件（`orbit-collab`，10 个插件）：使用 `orbit-collab-v` 标签前缀，发布至 `0.1.0-dev.23`（2026-12-23）。历史日志见 [Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md](../Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md)。从 `Orbit-Labs-AI/Orbit-Tools` 迁入的历史记录归档于 `docs/archive` 下的 repository-history.md。
+- 早期个人版（`orbit-personal`，8 个插件）：使用 `orbit-personal-v` 标签前缀，发布至 `0.0.12`（2026-12-23）。当前分支保留的日志快照至 `0.0.8`：[Obsidian/orbit-personal/CHANGELOG.zh-CN.md](../Obsidian/orbit-personal/CHANGELOG.zh-CN.md)；`0.0.12` 保留在 `orbit-personal` 分支上。
+- 早期 `0.2.0` 试验分支：标签 `orbit-team-v0.2.0-dev.1`（2026-12-13）仅作历史参考。
 
 ### orbit-collab 的版本号
 
