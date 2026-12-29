@@ -28,7 +28,7 @@ const words = {
 const MARKS = { working: "running", publishing: "running", answered: "done", failed: "failed", stopped: "canceled" } as const;
 
 function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live }: Surface<any, Stay>): () => Child {
-  const { on, done } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
+  const { on, done, end } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
   const found = watch<readonly RequestSeen[]>(show => requestsOn(stay, on, show), []);
   const ids = derived(() => found.value.map(({ request }) => request).join(" "));
   const kept = live<KeptAnswer>(answers, () => { const mine = new Set(ids.value.split(" ")); return { where: (row: KeptAnswer) => row.state === "kept" && mine.has(row.request) }; });
@@ -106,7 +106,8 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
         isDone && typeof undo === "function" && h(Button, { key: "undo", icon: "undo-2", label: words.undo, onPress: act(request, async press => {
           await undo(press);
           undos.value = new Map(undos.peek()).set(request, "undone");
-        }) })),
+        }) }),
+        end && h(Button, { key: "end", label: both(end.name), onPress: () => { end.run(); } })),
       isActive(is) && growing(request),
       ...waits ? keptPart(waits) : [],
     ];

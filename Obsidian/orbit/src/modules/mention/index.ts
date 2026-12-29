@@ -16,7 +16,7 @@ import { Notes } from "./notes.ts";
 import { askPerson } from "./question.ts";
 import { stripOf, type Model } from "./strip.ts";
 import { Waiting } from "./waiting.ts";
-import { refusals } from "./words.ts";
+import { refusals, words } from "./words.ts";
 
 const WHOLE = 200_000;
 
@@ -104,9 +104,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
     report(error) { context.work.once("note-ask", "now", () => { throw error; }); },
     press: event => ui.pressed(event),
     nameOf: agent => nameOf(agents.peek(), agent),
-    draw(request, el, life) {
+    draw(request, el, life, hide) {
       const { draw } = seen.peek() ?? {};
-      if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true } satisfies RequestsShown, pressed: event => ui.pressed(event) });
+      if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide } } satisfies RequestsShown, pressed: event => ui.pressed(event) });
     },
     hasChoice: () => models.peek().length > 0,
     async fileOf(path) {

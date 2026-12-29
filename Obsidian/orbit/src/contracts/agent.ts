@@ -57,7 +57,9 @@ export const reasons = {
   interrupted: { zh: "Orbit 或 Agent 在处理途中关闭，没有写入回答", en: "Orbit or the agent closed while it was working; no answer was written" },
   unclear: { zh: "写入回答时中断，请先查看原处再决定是否重新请求", en: "It broke off while the answer was being written; look at the place before you ask again" },
   unavailable: { zh: "Agent 无法继续工作", en: "The agent can’t go on" },
-  limit: { zh: "额度已用完", en: "The limit is reached" },
+  limit: { zh: "这个月为 Agent 设的额度已用完", en: "Your own limit for the agent is reached for this month" },
+  provider: { zh: "模型服务暂时不再接受请求，可以稍后再问", en: "The model provider takes no more questions at the moment; you can ask again later" },
+  busy: { zh: "另一个请求正在处理，这个没有开始", en: "Another request was being worked on, so this one didn’t begin" },
   model: { zh: "模型服务出错，或连接中断", en: "The model provider reported an error, or the connection broke" },
   steps: { zh: "达到步数上限", en: "It reached the number of steps one run may take" },
   time: { zh: "超过时间上限", en: "It took longer than one run may take" },
@@ -174,8 +176,8 @@ export const desk = point<Record<never, never>, Here>({
   id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
 });
 
-/** Draws what holds for the requests about `on`, or for the one request that `on` names. `done`: also those whose answer stands elsewhere and needs nothing more. */
-export interface RequestsShown { readonly on: Key; readonly done?: true }
+/** Draws what holds for the requests that were asked at `on`, or for the one that `on` names. `done`: also those whose answer stands elsewhere and needs nothing more. `end`: what the place itself offers in the same line. */
+export interface RequestsShown { readonly on: Key; readonly done?: true; readonly end?: { readonly name: Words; run(): void } }
 export const requestsView = point<Record<never, never>, { readonly draw: Draw }>({
   id: "agent.requests-view", feature: "agent.progress", name: { zh: "请求进行到哪一步", en: "How far a request came" }, eager: true,
 });
@@ -220,7 +222,7 @@ export function requestsOn(stay: Watch, on: Key, show: (found: readonly RequestS
   const tell = (): void => { if (rows && session !== undefined) show(rows.map(row => seen(row, session!))); };
   const stops = [
     stay.items(desk, ([here]) => { session = here?.code?.session ?? null; tell(); }),
-    stay.live(requests, { where: row => row.request === on || row.on.includes(on) }, found => { rows = found; tell(); }),
+    stay.live(requests, { where: row => row.request === on || row.on[0] === on }, found => { rows = found; tell(); }),
   ];
   return () => { for (const stop of stops) stop(); };
 }
