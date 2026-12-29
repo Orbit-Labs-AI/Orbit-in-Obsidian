@@ -131,10 +131,6 @@ try {
     "archived and deleted files settled on disk",
     () => session.host.eval(() => {
       const { vault } = (window as any).app;
-      const prompt = document.querySelector(".modal");
-      if (/^(Update links|更新链接)$/.test(prompt?.querySelector(".modal-title")?.textContent?.trim() ?? "")) {
-        [...prompt!.querySelectorAll("button")].find(button => /^(Do not update|不更新)$/.test(button.innerText.trim()))?.click();
-      }
       return {
         archivedExists: Boolean(vault.getFileByPath("Archive/Plans/Old.md")),
         oldGone: !vault.getFileByPath("Plans/Old.md"),

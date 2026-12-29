@@ -28,6 +28,13 @@ async function fixture(t: TestContext, device: "desktop" | "phone", syncedName?:
     calls.push(path);
     return readFile(join(root, path), "utf8");
   };
+  async function moveFile(file: { path: string; stat: { size: number; mtime: number } }, to: string) {
+    if (fault.code) throw Object.assign(new Error(fault.code), { code: fault.code });
+    await rename(join(root, file.path), join(root, to));
+    index.delete(file.path);
+    file.path = to;
+    index.set(to, file);
+  }
   const app = {
     workspace: { onLayoutReady() {} },
     metadataCache: { isUserIgnored: (path: string) => path.startsWith("Ignored/") },
@@ -44,6 +51,10 @@ async function fixture(t: TestContext, device: "desktop" | "phone", syncedName?:
       read: (file: { path: string }) => read(file.path),
       readBinary: async (file: { path: string }) => new TextEncoder().encode(await read(file.path)).buffer,
       create: seed,
+      async rename(file: Parameters<typeof moveFile>[0], to: string) {
+        calls.push("vault.rename");
+        await moveFile(file, to);
+      },
       async createFolder(path: string) {
         await mkdir(join(root, path));
         if (syncedName) await writeFile(join(root, path, syncedName), "theirs", { flag: "wx" });
@@ -51,12 +62,9 @@ async function fixture(t: TestContext, device: "desktop" | "phone", syncedName?:
     },
     fileManager: {
       async trashFile(file: { path: string }) { await rm(join(root, file.path)); index.delete(file.path); },
-      async renameFile(file: { path: string; stat: { size: number; mtime: number } }, to: string) {
-        if (fault.code) throw Object.assign(new Error(fault.code), { code: fault.code });
-        await rename(join(root, file.path), join(root, to));
-        index.delete(file.path);
-        file.path = to;
-        index.set(to, file);
+      async renameFile(file: Parameters<typeof moveFile>[0], to: string) {
+        calls.push("fileManager.renameFile");
+        await moveFile(file, to);
       },
     },
   };
@@ -118,6 +126,21 @@ test("a requested move into the archive and back is not a permit for a pull, job
   await person.trash("Private/Added.md");
   assert.equal(v.kept.at(-1), "kept version");
   assert.equal(v.onDisk("Private/Added.md"), false);
+});
+
+test("archive leaves other notes alone; an ordinary move still follows the person's link setting", { tags: ["lifecycle.archive"] }, async t => {
+  const v = await fixture(t, "desktop", undefined, true);
+  const person = v.for({ by: { person: "ada" }, module: "lifecycle", signal: t.signal, via: "window" });
+  await v.seed("A.md", "sample");
+  assert.equal(await person.move("A.md", "Archive/A.md", { links: "stay" }), true);
+  assert.deepEqual(v.calls.filter(call => call.includes("rename")), ["vault.rename"]);
+  assert.equal(await person.move("Archive/A.md", "A.md"), true);
+  assert.equal(await v.read("A.md"), "sample");
+  assert.deepEqual(v.calls.filter(call => call.includes("rename")), ["vault.rename", "fileManager.renameFile"]);
+  await v.seed("B.md", "theirs");
+  assert.equal(await person.move("A.md", "B.md", { links: "stay" }), false);
+  assert.equal(await v.read("B.md"), "theirs");
+  await assert.rejects(person.move("A.md", ".obsidian/A.md", { links: "stay" }), { code: "forbidden" });
 });
 
 test("a linked archive outside the desktop vault is not a destination for a note", async t => {
