@@ -29,6 +29,10 @@ for (const folder of [".", "Vault"]) test(`Git excludes all private files from t
   assert.equal(await check(), "missing");
   await ignore("/Orbit/private/*\n!/Orbit/private/files/");
   assert.equal(await check(), "missing");
+  if (folder !== ".") {
+    await writeFile(join(root, ".gitignore"), "/Vault/Orbit/private/\n");
+    assert.equal(await check(), "excluded");
+  }
   await ignore("/Orbit/private/");
   assert.equal(await check(), "excluded");
   await git.text(["add", ".gitignore"]);
