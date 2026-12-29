@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { agentEntry, contract, flag, give, implement, key, maybe, operation, shape, text, writes, type Context } from "../../../src/kernel/index.ts";
+import { projects } from "../../../src/contracts/project.ts";
 import { tasks } from "../../../src/contracts/task.ts";
 import { find, itemSources, type Answer, type Findable } from "../../../src/contracts/search.ts";
 import { SearchItems } from "../../../src/modules/search/items.ts";
@@ -20,7 +21,7 @@ const finish = operation({
   id: "task.finish", feature: "task.add", does: "write", agent: "may", name, what: name,
   input: shape({ item: key("task") }), writes: [writes(tasks, { fields: ["status"] })], says: () => "done",
 });
-const task = contract({ id: "task", name, collections: [tasks], operations: { add, finish }, gives: [
+const task = contract({ id: "task", name, collections: [tasks], reads: [projects], operations: { add, finish }, gives: [
   give(itemSources, { id: "task.found", feature: "search.items", data: { kind: "task", name, icon: "check" } }),
 ] });
 const search = contract({ id: "search", name, operations: { find }, points: [itemSources] });
@@ -106,10 +107,37 @@ test("the default agent search gives no hint of a private task and leaves an own
   await v.device.close();
 });
 
+test("a warm private set belongs to its owner and scope, never an agent or another person", async () => {
+  const v = await setup(), view = new AbortController();
+  const item = await v.create("secret", true);
+  await v.create("public");
+  v.items.open(view.signal, v.orbit.stay(v.orbit.me, view.signal));
+  const ask = { words: "secret", private: true };
+  assert.equal((await v.world.finish(v.orbit.me.call(find, ask))).out.found[0]?.item, item);
+  const before = v.sent.length;
+  const other = v.orbit.as({ person: "bea" }, "window");
+  for (const caller of [other, v.run(false)]) {
+    const packets = v.sent.length;
+    assert.equal((await v.world.finish(caller.call(find, ask))).out.found.length, 0);
+    assert.equal(v.sent.length - packets, 2);
+    assert.equal(v.sets.size, 1);
+  }
+  assert.equal((await v.world.finish(v.orbit.me.call(find, { words: "secret" }))).out.found.length, 0);
+  assert.ok(!JSON.stringify(v.sent.slice(before)).includes(item));
+  assert.equal(v.sets.size, 2);
+  const own = v.run(true), fresh = v.sent.length;
+  assert.equal((await v.world.finish(own.call(find, ask))).out.found[0]?.item, item);
+  assert.equal(v.sent.length - fresh, 2);
+  await assert.rejects(v.world.finish(own.call(add, { title: "cannot share" })), { code: "private" });
+  assert.equal(v.sets.size, 2);
+  view.abort();
+  await v.device.close();
+});
+
 test("typing reuses the open view's set until a change; completing a task refreshes its state and closing forgets it", async () => {
   const v = await setup(), view = new AbortController();
   const item = await v.create("Delta");
-  v.items.open(view.signal);
+  v.items.open(view.signal, v.orbit.stay(v.orbit.me, view.signal));
   const first = await v.world.finish(v.orbit.me.call(find, { words: "De" }));
   assert.equal(first.out.found[0]?.state?.en, "Todo");
   const count = v.sent.length;

@@ -77,6 +77,7 @@ test("every run consults the collection's own guard; before start and after swit
   const { orbit, world, me, run, entry } = await setup([local]);
   const unavailable = { code: "off", message: "Orbit cannot check what may be shared yet." };
   assert.throws(() => entry.get(run, rows, "mine"), unavailable);
+  assert.throws(() => [...orbit.stay(run, run.signal).all(rows, "shared")], unavailable);
   await world.finish(me.call(save, { id: "mine" }));
   await world.finish(me.call(save, { id: "ours" }));
   const own = entry.open({ from: me, agent, answer: ownChat, bounds: allow, signal: new AbortController().signal });
@@ -88,9 +89,17 @@ test("every run consults the collection's own guard; before start and after swit
   assert.equal(entry.get(run, rows, "mine"), undefined);
   assert.equal(entry.get(run, rows, "ours")?.title, "ours");
   assert.equal(calls, 3);
+  const limited = entry.open({ from: me, agent, answer: ownChat, bounds: allow, signal: new AbortController().signal });
+  const stay = orbit.stay(limited, limited.signal);
+  assert.deepEqual([...stay.all(rows, "shared")].map(row => row.id), ["ours"]);
+  assert.equal(entry.drew(limited), false);
+  await world.finish(limited.call(save, { id: "followup" }));
+  assert.equal(stay.get(rows, "mine")?.title, "mine");
+  await assert.rejects(world.finish(limited.call(save, { id: "tainted" })), { code: "private" });
   await world.finish(me.call(switchModule, { module: "local", on: false, for: "person" }, { press: orbit.press() }));
   assert.throws(() => entry.get(run, rows, "ours"), unavailable);
   assert.throws(() => [...orbit.stay(run, run.signal).all(rows)], unavailable);
+  assert.throws(() => [...orbit.stay(run, run.signal).all(rows, "shared")], unavailable);
 });
 
 test("an immediate private read counts against the whole run", { tags: ["ops.check-access"] }, async () => {

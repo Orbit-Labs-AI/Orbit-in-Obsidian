@@ -1,4 +1,4 @@
-import { decisions, decisionStates } from "../../contracts/decision.ts";
+import { decisions, decisionStates, standing } from "../../contracts/decision.ts";
 import { itemSource, itemTimes } from "../../contracts/search.ts";
 import type { Context } from "../../kernel/index.ts";
 import { batches } from "../../shared/search/types.ts";
@@ -13,13 +13,14 @@ export function foundDecisions(context: Context) {
       for (const row of rows) {
         const background = backgrounds.get(row.key), reason = reasons.get(row.key);
         if (row.background.length && background === undefined || row.reason.length && reason === undefined) continue;
-        const state = stateOf(row, next.has(row.key));
+        const state = stateOf(row, next.has(row.key)), outcome = standing(row)?.words;
         yield {
-          item: row.key, title: row.question, state: decisionStates[state], ...itemTimes(row.$),
+          item: row.key, title: row.question, state: row.archived ? { zh: "已归档", en: "Archived" } : decisionStates[state], ...itemTimes(row.$),
           texts: [
             ...(background ? [{ at: "background", text: background }] : []),
             ...row.options.map(option => ({ at: "options", text: option.words })),
             ...row.points.map(point => ({ at: "points", text: point.words })),
+            ...(outcome ? [{ at: "outcome", text: outcome }] : []),
             ...(reason ? [{ at: "reason", text: reason }] : []),
           ],
           properties: { status: [state], priority: [row.priority], archived: [String(row.archived)] },

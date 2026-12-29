@@ -17,7 +17,7 @@ export default implement(searchModule, async context => {
   return {
     gives: {
       "search.main": async (screen, stay) => {
-        items.open(screen.signal);
+        items.open(screen.signal, stay);
         await keep.open(screen.signal);
         if (!screen.signal.aborted) return page(screen, stay);
       },
