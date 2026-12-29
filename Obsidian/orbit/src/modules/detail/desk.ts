@@ -63,6 +63,18 @@ export class Desk {
 
   async open({ item, at, among }: { readonly item: Key; readonly at?: string | null; readonly among?: readonly Key[] }, byAgent = false): Promise<"dialog" | "offered"> {
     await this.#ready;
+    if (item.startsWith("blank:")) {
+      const blankKey = item as BlankKey;
+      if (byAgent && this.top) {
+        const row = this.#unkept.get(blankKey) ?? this.#draft(blankKey);
+        if (!row) throw new Refusal("no-view", openItem.refuses["no-view"]);
+        this.ports.tell({ key: blankKey, title: String((row.values as Values)["title"] ?? ""), says: offered, blank: blankKey });
+        return "offered";
+      }
+      this.at.value = at ?? null;
+      if (!await this.resume(blankKey)) throw new Refusal("no-view", openItem.refuses["no-view"]);
+      return "dialog";
+    }
     const kind = this.#kinds.find(one => one.data.kind === item.split(":", 1)[0]);
     if (!kind) throw new Refusal("no-view", openItem.refuses["no-view"]);
     if (byAgent && this.top) {
@@ -110,6 +122,7 @@ export class Desk {
   }
 
   async resume(key: BlankKey): Promise<boolean> {
+    await this.#ready;
     const row = this.#unkept.get(key) ?? this.#draft(key), kind = row && this.#kinds.find(one => one.data.creates?.by.id === row.by);
     if (!row || !kind) return false;
     if (this.#ground.peek().some(shown => shown.key === key)) return true;

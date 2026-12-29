@@ -27,9 +27,9 @@ type Changes = Omit<Of<typeof updateDecision.input>, "decision">;
 
 export const options = (context: Context, people: People, receipts: ProposalReads): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
-    const { item } = screen.input as { item: DecisionKey }, { ground, life } = surface, team = stay.workspace.kind === "team";
+    const { item, at } = screen.input as { item: DecisionKey; at?: string | null }, { ground, life } = surface, team = stay.workspace.kind === "team";
     const send = sends(stay, screen.pressed), tick = state(0), error = state<Words | null>(null), changed = state(false), editing = state(false);
-    const choice = state<readonly string[]>([]), pending = state<Ballot | null>(null), writing = state(false), ownWords = state(""), again = state("");
+    const choice = state<readonly string[]>([]), pending = state<Ballot | null>(null), writing = state(at === "options/own"), resumingReason = state(at === "options/reason"), ownWords = state(""), again = state("");
     const prefix = digest(JSON.stringify([stay.me, stay.workspace.name, item]));
     const keep = (id: string): Keep => ({
       read: key => ground.host.keep.read(`${prefix}:${id}:${key}`),
@@ -61,6 +61,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
     const clear = () => {
       if (ownWords.peek() === prepared.peek()?.answer.words) ownWords.value = "";
       choice.value = [];
+      resumingReason.value = false;
       prepared.value = undefined;
       follows.clear();
     };
@@ -81,7 +82,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
       follows.fill(answer.apply, incoming.answer.checks);
     });
     life.on(screen.el, "keydown", event => {
-      if (event.key === "Escape" && (choice.peek().length || writing.peek()) && !event.isComposing) { event.preventDefault(); event.stopPropagation(); clear(); writing.value = false; }
+      if (event.key === "Escape" && (choice.peek().length || writing.peek() || resumingReason.peek()) && !event.isComposing) { event.preventDefault(); event.stopPropagation(); clear(); writing.value = false; }
     });
 
     const done = (act: ActId, text: Words) => toast(ground, { key: `${item}:done`, text, action: { label: words.undo, onPress: async ({ event }) => {
@@ -156,7 +157,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
         const pressed = lastPress(element, active), label = stay.say(decisionFields.reason), act = stay.say(carries ? { zh: words.carry[0], en: words.carry[1] } : conclude.name);
         const begin = (base?: { text: string; revision: string }) => {
           if (active.ended) return;
-          context.use(fields)(active).composer(element, {
+          const box = context.use(fields)(active).composer(element, {
             label, hint: stay.say(words.why), shape: "short", draft: ["decision", prefix], ...base && { base }, sendLabel: act, sendEmpty: act, onCancel: clear,
             send: async reason => {
               const event = pressed(), answer = latest.given(), { row } = latest, apply = follows.input();
@@ -173,7 +174,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
               }
             },
           });
-          active.frame(() => element.scrollIntoView({ block: "nearest" }));
+          active.frame(() => { if (resumingReason.peek()) box.field.focus(); element.scrollIntoView({ block: "nearest" }); });
         };
         if (source) begin({ text: source.answer.reason, revision: source.$.revision });
         else if (!row.reason.length) begin();
@@ -225,7 +226,7 @@ export const options = (context: Context, people: People, receipts: ProposalRead
         } }),
         settling && chosen[0] === OTHER && h(PlainField, { key: "words", kind: "words", value: ownWords, label: words.other, keep: keep("own") }),
         (settling || carries) && follows.draw(row, settling && !row.again ? again : null, preparedBy && pair(people.name(stay.me, stay, preparedBy.agent))),
-        (settling || carries && follows.changes) && settle(),
+        (settling || resumingReason.value && (deciding || carries) || carries && follows.changes) && settle(),
         writes && !settling && [
           editing.value && row.options.map(one => [change(one.id, pair(decisionFields.options)), pointFields(one.id, "for"), pointFields(one.id, "against")]),
           (editing.value || empty) && input("new", ["新选项，按回车添加", "New option, Enter to add"], text => ({ options: { add: [{ words: text }] } })),

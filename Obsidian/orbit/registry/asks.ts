@@ -131,6 +131,7 @@ export const stays = [
   { kind: "operation", id: "lifecycle.delete", gate: "asks", zone: "core", rule: "irreversible", why: "Deletes vault files (to trash or permanently under Obsidian’s trash setting) together with linked records and exclusive attachments." },
   { kind: "operation", id: "lifecycle.restore", gate: "asks", zone: "core", rule: "only-person-knows", why: "Restores archived or deleted vault files and their former linked records; an agent asks the person which items should come back." },
   { kind: "operation", id: "lifecycle.settle", gate: "asks", zone: "core", rule: "only-person-knows", why: "Archives, deletes, keeps, or reattaches records whose note is missing; only the person knows how to settle orphaned items." },
+  { kind: "operation", id: "lint.set-aside", gate: "never", zone: "content", rule: "only-person-knows", why: "Hides or restores a lint finding on this device; only the person chooses which warnings to set aside." },
   { kind: "operation", id: "logs.clear-incidents", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently deletes this device's log of errors and refusals; it has no Undo receipt." },
   { kind: "operation", id: "logs.clear-runs", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently deletes this device's traces of agent runs; they have no Undo receipt." },
   { kind: "operation", id: "logs.record-incident", gate: "never", zone: "agent", rule: "internal", why: "Keeps errors and refusals in this device's bounded log." },

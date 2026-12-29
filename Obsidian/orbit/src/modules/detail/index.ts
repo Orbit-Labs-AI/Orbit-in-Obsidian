@@ -3,6 +3,7 @@ import { fields } from "../../contracts/editor.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { Desk } from "./desk.ts";
+import { detailDraftPlace } from "./draft-place.ts";
 import { copyItemLink } from "./link.ts";
 import { sameDraft } from "./rules.ts";
 import { Screen } from "./screen.ts";
@@ -34,6 +35,9 @@ export default implement(detailModule, context => {
       dropBlank(tx, { blank }) { if (own(tx, blank)) tx.delete(blanks, blank); },
       async openItem(input, eye) { return { shown: await start().open(input, eye.by.agent !== undefined) }; },
       async openNew({ by, with: values }, eye) { return { shown: await start().openNew(by, (values ?? {}) as Values, eye.by.agent !== undefined) }; },
+    },
+    gives: {
+      "detail.draft-place": detailDraftPlace(context),
     },
   };
 });
