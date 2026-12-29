@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict"
 import { test } from "node:test"
-import { boardModule, listBoard, openBoard, type BoardView } from "../../../src/contracts/board.ts"
+import { boardModule, listBoard, openBoard, refreshBoard, type BoardView } from "../../../src/contracts/board.ts"
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { ensureFile } from "../../../src/contracts/document.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
@@ -26,7 +26,7 @@ class Desk extends VaultDevice {
   readonly opened: { readonly view?: BoardView }[] = []
   constructor(world: World) { super(world, [project, module, ...beside, board], "ada") }
   override setup() {
-    const base = super.setup(), here = { here: {}, open: async (_: unknown, input: Json) => { this.opened.push(input as object) } }
+    const base = super.setup(), here = { here: { host: { life: { ended: true } } }, open: async (_: unknown, input: Json) => { this.opened.push(input as object) } }
     return { ...base, services: [...base.services ?? [], offer(screens, here as never)] }
   }
 }
@@ -34,7 +34,7 @@ class Desk extends VaultDevice {
 async function desk() {
   const world = new World(11), device = new Desk(world)
   for (const path of ["Guide", "Guide/Parts", "Empty"]) device.vault.seedFolder(path)
-  for (const path of ["Guide/Rings.md", "Guide/Parts/Seeds.md", "Plan.md", "Quiet.md"]) device.vault.seed(path, "words")
+  for (const path of ["Guide/Rings.md", "Guide/Parts/Seeds.md", "Plan.md", "Quiet.md"]) device.vault.seed(path, `The words of ${path}`)
   const orbit = await device.open(), { me } = orbit, call = async (operation: object, input: object, options: object = {}) => (await world.finish(me.call(operation as never, input as never, options as never))) as { out: any }
   await world.finish(orbit.part("board").start())
   const file = async (path: string) => (await call(ensureFile, { path })).out.file as string
@@ -156,6 +156,27 @@ test("an agent reads the same tasks about a note as the screen shows, also by a 
   const plan = await file("Plan.md")
   await make("Plan the year", { files: [plan] })
   deepStrictEqual([await read({ files: [plan] }), await read({ files: ["Plan.md"] }), await read({ folder: ["Guide"] })], [1, 1, 0])
+})
+
+test("Refresh reads what lies on this device again, also a record and a move of which nobody told, without going online", async () => {
+  const from = await desk(), { world, device, orbit, me, file, make, show, window, call } = from, rings = await file("Guide/Rings.md")
+  await make("Draw the rings", { files: [rings] })
+  const { titles, title, close } = await window(await show("Guide/Rings.md")), other = new Desk(world), names = device.disk.names("log")
+  for (const name of names) other.disk.put(name, device.disk.peek(name)!)
+  other.vault.seed("Guide/Rings.md", "The words of Guide/Rings.md")
+  const far = await other.open()
+  await world.finish(far.me.call(createTask, { title: "Colour the rings", files: [rings] } as never))
+  await world.finish(far.still())
+  device.disk.tell = () => {}
+  for (const name of other.disk.names("log")) if (!names.includes(name)) device.disk.put(name, other.disk.peek(name)!)
+  device.vault.renameSilent("Guide/Rings.md", "Guide/Growth rings.md")
+  await world.finish(orbit.still())
+  deepStrictEqual([title(), titles()], ["About Rings.md", ["Draw the rings"]], "nobody has told the board")
+  await call(refreshBoard, {})
+  await world.finish(orbit.still())
+  deepStrictEqual([title(), titles()], ["About Growth rings.md", ["Colour the rings", "Draw the rings"]])
+  strictEqual([...me.all(tasks)].length, 2)
+  close()
 })
 
 test("a view for the whole team names no note, folder, project or task that only its maker can see", () => {

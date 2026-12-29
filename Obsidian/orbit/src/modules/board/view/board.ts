@@ -5,7 +5,7 @@ import { identityChanged, identityReads, type IdentityReads } from "../../../con
 import { countWaiting as inboxCountWaiting, inboxModule, openInbox as openInboxOp } from "../../../contracts/inbox.ts"
 import { projects as projectRecords, type Project, type ProjectKey } from "../../../contracts/project.ts"
 import { createTask, deletedPlaces, listDeleted, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, TieSources, type Assignee, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../contracts/task.ts"
-import { Refusal, undo, type Draw, type Item as Contributed, type Json, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
+import { Refusal, rereading, undo, type Draw, type Item as Contributed, type Json, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
 import { asWritten, derived, fill, state, toast, type From, type Line as MenuLine, type Live, type Screens, type State, type Surface, type ToolbarAction, type Widths, type Words } from "../../../ui/index.ts"
 import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { authorLabel, nameAuthor, type AuthorInput } from "../../../shared/author.ts"
@@ -166,6 +166,7 @@ export class Board {
       if (this.#inboxOn) watchInbox()
     }
     this.#watch()
+    stay.on(rereading, () => this.retry())
     if (typeof stay.modules === "function") {
       life.own(stay.modules(all => {
         const on = all.some(one => one.of.id === inboxModule.id && one.state === "running")

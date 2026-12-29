@@ -13,7 +13,7 @@ import { placeAt } from "./notes.ts"
 import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView } from "./views.ts"
 import { draw } from "./view/screen.ts"
 
-const words = { offered: ["Agent 想给你看看板", "Your agent wants to show you the board"], show: ["打开看板", "Open the board"] } as const satisfies Record<string, Words>
+const words = { fresh: ["看板已是最新", "The board is up to date"], offered: ["Agent 想给你看看板", "Your agent wants to show you the board"], show: ["打开看板", "Open the board"] } as const satisfies Record<string, Words>
 
 export default implement(boardModule, context => {
   const ties = new TieSources(context)
@@ -52,6 +52,11 @@ export default implement(boardModule, context => {
         if (!calls.length) return refuse("no-change")
         for (const { by, input } of calls) tx.do(by, input)
         return { task }
+      },
+      async refreshBoard(_, eye) {
+        await context.reread()
+        if (!eye.by.agent && context.has(screens)) toast(context.use(screens).here, { key: "board.refresh", text: words.fresh })
+        return { read: "again" }
       },
       updateLook(tx, { start, ...look }) {
         const place = start === undefined ? tx.by.person : `${tx.by.person}/${start}`, patch = look as { opened?: string | null; changed?: Json; base?: Json }

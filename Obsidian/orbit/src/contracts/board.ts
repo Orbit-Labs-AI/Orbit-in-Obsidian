@@ -437,6 +437,14 @@ export const openBoard = operation({
   example: { input: { view: { layout: "list", filters: { overdue: [true] } } }, output: { shown: "here" } },
 })
 
+export const refreshBoard = operation({
+  id: "board.refresh", feature: "board.refresh", does: "read", agent: "may",
+  name: { zh: "刷新看板", en: "Refresh the board" },
+  what: { zh: "重新读取这台设备上的记录和笔记，再更新看板；不联网，也不需要开启同步。", en: "Reads the records and notes on this device again and brings the board up to date. It doesn't go online and needs no sync." },
+  input: shape({}), output: shape({ read: one(["again"]) }),
+  example: { input: {}, output: { read: "again" } },
+})
+
 const totals = { count: whole(0, 1e6), all: whole(0, 1e6), done: whole(0, 1e6), sums: named(number(-1e12, 1e12), boardLimits.columns) }
 const row = either(
   shape({ kind: one(["group"]), key: text(1_000), field, value: plain, label: text(300), empty: flag(), collapsed: flag(), ...totals }),
@@ -513,7 +521,7 @@ export const boardModule = contract({
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
   points: [boardLayouts],
-  operations: { createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
+  operations: { createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
   gives: [
     way("menu", openBoard, { id: "board.about-folder", at: "file", only: ["folder"], group: "open", name: said("这个文件夹中笔记的任务", "Tasks about notes in this folder"), icon: "square-kanban" }),
     way("menu", openBoard, { id: "board.about-note", at: "file", only: ["note"], group: "open", name: aboutNote, icon: "square-kanban" }),
@@ -521,6 +529,7 @@ export const boardModule = contract({
     boardMain,
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
     command(openBoard, { id: "board.open-about-note", needs: "note", input: {}, name: aboutNote, icon: "square-kanban" }),
+    command(refreshBoard, { icon: "refresh-cw", replaces: ["personal/orbit-board/command/refresh-board", "team/orbit-board/command/refresh-board"] }),
     way("ribbon", openBoard, { id: "board.ribbon", icon: "square-kanban" }),
   ],
   labels: refusals,

@@ -65,6 +65,8 @@ export interface Stay extends Speaker, Watch {
 export interface Context extends Watch {
   look(from: Speaker): Look & { readonly sharedAnswer: boolean; confine(readers: "private" | "shared" | "unknown"): void };
   readonly keptSoloSettings: boolean;
+  /** Reads the records that lie on this device again, also those of which nobody told, and lets every module do the same with what it keeps of files. */
+  reread(): Promise<void>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
   readonly device: string;
@@ -118,6 +120,8 @@ export type Provider<T> = T | { readonly for: (who: { readonly module: string; r
 export const offer = <T>(service: Service<T>, it: Provider<T>): readonly [Service, unknown] => [service, it];
 
 export const leaving = signal<{ readonly until: Moment }>("host.leaving");
+/** Somebody asked that what lies on this device be read again. */
+export const rereading = signal<null>("host.rereading");
 const PATIENCE = 3000;
 const cycle = (path: Iterable<Part>, part: Part): Refusal => {
   const list = [...path], names = [...list.slice(list.indexOf(part)), part].map(one => one.id);
@@ -779,6 +783,7 @@ export class Orbit {
     const context: Context = {
       ...watch, look, own: voice, device: this.store.device,
       keptSoloSettings: this.#soloPerson === this.person,
+      reread: () => { living(); return this.reread(); },
       inspectLog: (name, raw) => this.store.log.decode(name, raw),
       work: this.work.jobs(prefix, signal, named => {
         const from = source(named, "job");
@@ -919,6 +924,12 @@ export class Orbit {
   }
 
   async still(): Promise<void> { do { await this.work.rest(); await this.store.log.settle(); await this.host.clock.frame(); } while (this.work.open.jobs > 0 || this.work.open.frames > 0); }
+
+  async reread(): Promise<void> {
+    await this.store.look();
+    const from = { by: { person: this.person }, via: "automatic", signal: this.#stop.signal };
+    await Promise.all([...this.#hears.get(rereading) ?? []].map(hear => this.work.watch(rereading.id, () => hear(null, from))));
+  }
 
   async leaving(): Promise<void> {
     const value = Object.freeze({ until: new Date(this.host.clock.now() + 2000).toISOString() });
