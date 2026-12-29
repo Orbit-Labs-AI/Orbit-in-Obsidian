@@ -11,6 +11,7 @@ export interface Device {
   installed(): string[];
   live(): string[];
   unsupported(): boolean;
+  oldSyncActive?(): boolean;
   busy(): string;
   current(): boolean;
   read(path: string): Promise<string | null>;
@@ -44,7 +45,7 @@ export class Switch {
   }
 
   installed() { return this.device.installed().filter(isLegacyPluginId); }
-  owns(id: string) { return isLegacyPluginId(id) || (id === git && this.installed().length > 0); }
+  owns(id: string) { return this.installed().includes(id); }
   async sleep() {
     try {
       const raw = await this.device.read(this.path);
@@ -121,7 +122,7 @@ export class Switch {
       check();
       let next: string[];
       if (taking) {
-        if (!list.some(isLegacyPluginId) || !list.includes("orbit") || !this.installed().length) throw changed();
+        if (!list.some(id => this.owns(id)) || !list.includes("orbit")) throw changed();
         if (await this.unsupported()) throw new Refusal("unsupported", { zh: "不支持旧版 0.0.1。", en: "Version 0.0.1 is not supported." });
         await this.shortcuts();
         await d.save({ list: list.filter(id => id !== "orbit") });

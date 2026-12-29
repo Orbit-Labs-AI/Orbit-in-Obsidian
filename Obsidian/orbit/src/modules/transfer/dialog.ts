@@ -6,7 +6,7 @@ import {
 } from "../../ui/index.ts";
 import { translateHotkeys } from "./commands.ts";
 import { Switch } from "./engine.ts";
-import { edition, isLegacyPluginId } from "./plugins.ts";
+import { edition } from "./plugins.ts";
 
 export { Switch };
 
@@ -49,7 +49,7 @@ export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: ()
     info.value = rows;
     if (sleeping) {
       if (await gate.unsupported()) problem.value = ["不支持旧版 0.0.1。", "Version 0.0.1 is not supported."];
-      else if (!live.some(isLegacyPluginId)) problem.value = ["插件列表已更改，请重新加载 Obsidian。", "The plugin list changed. Reload Obsidian."];
+      else if (!live.some(id => gate.owns(id))) problem.value = ["插件列表已更改，请重新加载 Obsidian。", "The plugin list changed. Reload Obsidian."];
       else { gate.check(true); offered.value = true; }
     }
   };
@@ -61,7 +61,8 @@ export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: ()
     catch (error) { report(error); }
     finally { busy.value = false; }
   };
-  const sync = sleeping ? (live.includes("orbit-sync") ? "Orbit Sync" : live.includes("obsidian-git") ? "Obsidian Git" : "") : d.support.carrierRunning?.() ? "Orbit" : "";
+  const oldSync = d.oldSyncActive ? d.oldSyncActive() : live.includes("orbit-sync");
+  const sync = sleeping ? (oldSync ? "Orbit Sync" : live.includes("obsidian-git") ? "Obsidian Git" : "") : d.support.carrierRunning?.() ? "Orbit" : "";
   const words: Words = [
     (sleeping ? "新版 Orbit 已暂停。" : "正在使用新版 Orbit。") + (sync ? sync + " 已启用。" : "尚未确认有同步服务在运行。") + "旧版开关在“设置 → 第三方插件”中；如已关闭 Orbit，请在那里重新启用 Orbit，再选“切回旧版插件”。",
     (sleeping ? "Orbit is asleep. " : "Orbit is running. ") + (sync ? sync + " is enabled. " : "No sync service is confirmed running. ") + "The old switches are in Settings → Community plugins; if Orbit is off, turn it on there and choose Switch back.",

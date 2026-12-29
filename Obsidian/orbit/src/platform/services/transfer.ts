@@ -54,6 +54,11 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
         policy: await adapter.exists("Tools/obsidian/sync.json"),
       };
     },
+    oldSyncActive() {
+      if (!live().includes("orbit-sync")) return false;
+      const s = plugins.plugins["orbit-sync"]?.api?.status?.();
+      return !!s && s.state !== "off";
+    },
     busy() {
       let dirty = false;
       app.workspace.iterateAllLeaves(({ view }) => {
@@ -67,7 +72,7 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
       if (live().includes("orbit-sync")) {
         const s = plugins.plugins["orbit-sync"]?.api?.status?.();
         if (!s || s.running || s.paused || s.unpushed || s.ahead || s.heldTotal || s.conflicts || s.skipped?.length
-          || s.holds?.some(hold => !hold.dead) || !(s.state === "synced" || (s.state === "off" && live().includes("obsidian-git")))) return "Orbit Sync";
+          || s.holds?.some(hold => !hold.dead) || !["synced", "off"].includes(s.state)) return "Orbit Sync";
       }
       return "";
     },

@@ -469,7 +469,7 @@ test("small files stay while another device shares the folder and nothing proves
   assert.equal(names.filter(name => !name.startsWith("joined.")).length, 20);
 });
 
-async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>) {
+async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, manifests: Record<string, { name: string; version: string }> = {}) {
   const document = Object.assign(new EventTarget(), { documentElement: { style: {} } });
   Object.assign(globalThis, { window: Object.assign(new EventTarget(), { document }), document, requestAnimationFrame: setImmediate, cancelAnimationFrame: clearImmediate });
   t.after(() => {
@@ -498,7 +498,7 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>) {
     containerEl: { ownerDocument: { defaultView: window } },
   };
   const registrations: string[] = [];
-  const plugins = { manifests: {}, plugins: {}, enabledPlugins: new Set(["orbit"]), async loadPlugin() {} };
+  const plugins = { manifests, plugins: {}, enabledPlugins: new Set(["orbit"]), async loadPlugin() {} };
   const app = { registrations, plugins, appId: "vault", viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
   const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; running?: { orbit: Orbit } })(app);
   const quit = async () => {
@@ -519,13 +519,24 @@ const within = (ms: number, work: Promise<unknown>) => {
 test("with the old board listed but not loaded, Orbit registers just the status line", { tags: ["transfer.plugin-takeover"] }, async t => {
   const adapter = obsidian();
   await adapter.write(".obsidian/community-plugins.json", '["orbit","orbit-board"]');
-  const { orbit, registrations } = await plugin(t, adapter);
+  const { orbit, registrations } = await plugin(t, adapter, { "orbit-board": { name: "Orbit Board", version: "0.1.0" } });
   await orbit.onload();
   await orbit.ready;
   assert.deepEqual(registrations, ["status"]);
   assert.equal(orbit.running, undefined);
   assert.equal(await adapter.read(".obsidian/community-plugins.json"), '["orbit","orbit-board"]');
   assert.deepEqual(await adapter.list("Orbit"), { files: [], folders: [] });
+});
+
+test("with an uninstalled old board listed, Orbit wakes normally", { tags: ["transfer.plugin-takeover"] }, async t => {
+  profile(t);
+  const adapter = obsidian();
+  await adapter.write(".obsidian/community-plugins.json", '["orbit","orbit-board"]');
+  const { orbit } = await plugin(t, adapter);
+  await orbit.onload();
+  await orbit.ready;
+  assert.ok(orbit.running);
+  await orbit.close();
 });
 
 test("when Obsidian quits, words that are not saved yet are kept before Orbit closes", { tags: ["runtime.quit-flush"] }, async t => {

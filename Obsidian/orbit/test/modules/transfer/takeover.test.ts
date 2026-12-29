@@ -5,6 +5,7 @@ import { offer, Orbit } from "../../../src/kernel/index.ts";
 import { Device as TestDevice, World } from "../../kit/world/world.ts";
 import transferImpl from "../../../src/modules/transfer/index.ts";
 import { Switch, type Device } from "../../../src/modules/transfer/engine.ts";
+import { transferDevice } from "../../../src/platform/services/transfer.ts";
 import { PERSONAL_LEGACY_PLUGINS, TEAM_LEGACY_PLUGINS, edition } from "../../../src/modules/transfer/plugins.ts";
 import { readStore } from "../../../../orbit-testkit/old-stores/index.mjs";
 
@@ -198,6 +199,30 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.equal(edition(["orbit-board"], true), "team");
     assert.equal(edition(["orbit-board"], false), "personal");
     assert.equal(edition([...team, ...personal], false), "mixed");
+  });
+  it("an off Orbit Sync counts as at rest and is not reported as active sync", () => {
+    let state = "off";
+    const app = {
+      appId: "vault",
+      plugins: {
+        manifests: { "orbit-sync": { name: "Orbit Sync", version: "0.1.0" } },
+        plugins: { "orbit-sync": { api: { status: () => ({ state }) } } },
+        enabledPlugins: new Set(["orbit-sync", "orbit"]),
+        loadPlugin: async () => {},
+      },
+      hotkeyManager: { load: async () => {} },
+      workspace: { iterateAllLeaves() {} },
+      vault: { configDir: ".obsidian", getName: () => "Vault", adapter: { stat: async () => null, read: async () => "", exists: async () => false } },
+    };
+    const dev = transferDevice(app as never, new AbortController().signal, {});
+    assert.equal(dev.busy(), "");
+    assert.equal(dev.oldSyncActive(), false);
+    state = "synced";
+    assert.equal(dev.busy(), "");
+    assert.equal(dev.oldSyncActive(), true);
+    state = "syncing";
+    assert.equal(dev.busy(), "Orbit Sync");
+    assert.equal(dev.oldSyncActive(), true);
   });
 });
 
