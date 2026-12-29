@@ -1,4 +1,5 @@
 import { act, detailModule, itemKind, items, openNew as openBlank } from "./detail.ts";
+import { beside } from "./context.ts";
 import { chats, turns } from "./alphaino.ts";
 import { comments, threads } from "./comment.ts";
 import { registeredFiles } from "./document.ts";
@@ -228,11 +229,13 @@ export const renameSubject = operation({
 });
 
 /** What goes along. The person forgets exactly this, with the revisions that were read here. */
+const tooMany = { zh: "派生的记忆太多。请先选中其中一部分总结，分次忘掉。", en: "Too many memories depend on this one. Forget some of the summaries first." };
 export const checkForget = operation({
   id: "memory.check-forget", feature: "memory.forget", does: "read", agent: "may",
   name: { zh: "查看会一起忘掉什么", en: "See what would be forgotten" },
   what: { zh: "列出这些记忆和由它们总结出来的全部记忆；什么都不改。", en: "Lists these memories with all that was made from them. It changes nothing." },
   input: shape({ entries: which }),
+  refuses: { "too-many": tooMany },
   output: shape({
     goes: list(shape({
       entry: key("memory"), revision: text<Revision>(20_000), text: sentence, more: flag({ zh: "还有更多说明，也会一起忘掉", en: "There is more about it, which goes too" }),
@@ -251,7 +254,7 @@ export const forgetEntries = operation({
   },
   input: shape({ entries: which }),
   writes: [writes(entries, { delete: true }), writes(forgotten, { create: true })],
-  refuses: { more: { zh: "又有记忆是由它总结出来的，请重新看过再忘掉", en: "Something more was made from it meanwhile. Look at it again before you forget it" } },
+  refuses: { "too-many": tooMany, more: { zh: "又有记忆是由它总结出来的，请重新看过再忘掉", en: "Something more was made from it meanwhile. Look at it again before you forget it" } },
   says: says({ zh: "忘掉", en: "Forget" }),
   example: { input: { entries: [example] } },
 });
@@ -452,7 +455,9 @@ export const memoryModule = contract({
   what: { zh: "记住关于人、项目、时间和其他方面值得知道的事，每条都有来源，提问时交给你的 Agent。", en: "Keeps what is worth knowing about people, projects, times and more, each with its source, and hands it to your agent when you ask." },
   when: { workspace: "solo" }, needs: [detailModule], reads: [projects, registeredFiles, comments, threads, chats, turns],
   collections: [entries, forgotten, looks],
-  operations: { confirmEntries, createEntry, getEntry, listEntries, listSubjects, mergeEntries, renameSubject, replaceEntry, setLook, updateEntry },
+  operations: { checkForget, confirmEntries, createEntry, forgetEntries, getEntry, listEntries, listFitting, listSubjects, mergeEntries, renameSubject, replaceEntry, setLook, updateEntry },
+  settings: [goesAlong, mostAlong],
+  gives: [give(beside, { id: "memory.along", feature: "memory.along", data: {} })],
   labels: dimensions,
   skill: {
     zh: "回答涉及某个人、项目或以前的约定时，先用 memory.list-subjects 看看记得什么，再用 memory.list 查阅，不要让本人重复说过的事。已经结束的记忆只说明过去；look 为真时，先去来源核对；more 为真时，用 memory.get 读完再改说明。",
@@ -474,7 +479,6 @@ export const toBuild = {
       way("menu", rememberThis, { id: "memory.remember-here", at: "editor", group: "change", icon: "brain" }),
     ],
   },
-  forget: { operations: { checkForget, forgetEntries } },
   team: { operations: { endCopy, lendEntries, shareEntry, unshareEntry } },
   byItself: {
     settings: [remembersItself],
@@ -483,5 +487,4 @@ export const toBuild = {
       en: "When the person says something that will still matter later (a preference, an arrangement, who does what, why something was settled so), keep it with memory.create: one thing at a time, as a whole sentence, under a name that is there already, with the source and its exact words; then go on with the answer. If the matter has changed use memory.replace, and if it was wrong from the start memory.update. Never keep guesses, passing states, private matters such as health or family, or passwords, nor again what the person took back.",
     },
   },
-  along: { operations: { listFitting }, settings: [goesAlong, mostAlong] },
 } as const satisfies Readonly<Record<string, Partial<Contract>>>;

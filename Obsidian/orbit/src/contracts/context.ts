@@ -22,10 +22,11 @@ export const sourceKinds = [
   "thread",
   "task",
   "project",
+  "memory",
 ] as const;
 export type ContextSourceKind = typeof sourceKinds[number];
 
-export const inclusionReasons = ["here", "chosen", "parent", "around"] as const;
+export const inclusionReasons = ["here", "chosen", "parent", "beside", "around"] as const;
 export type InclusionReason = typeof inclusionReasons[number];
 
 export const omissionReasons = ["gone", "changed", "too-long", "not-allowed", "unsupported", "unavailable"] as const;
@@ -91,6 +92,17 @@ export type ContextPacket = Of<typeof contextPacket>;
 export type Takes = () => (line: Discussion["lines"][number]) => boolean;
 /** Somebody who reads: what he may do, and at once what he sees at this moment. */
 export type Reader = Speaker & Pick<Look, "get">;
+export interface Beside {
+  find(as: Reader, ask: Ask, near: readonly string[]): Promise<{
+    readonly sources: readonly Omit<ContextSource, "id" | "chars">[];
+    readonly left: number;
+    current(): boolean;
+  }>;
+}
+export const beside = point<Record<never, never>, Beside>({
+  id: "context.beside", feature: "context.pack",
+  name: { zh: "与问题相关的内容", en: "What fits the question" },
+});
 export interface Packer {
   /** All of a packet stood at one moment: what changes while it is composed is read again. */
   pack(as: Reader, ask: Ask, limit: number, takes?: Takes): Promise<ContextPacket>;
@@ -135,7 +147,7 @@ export const contextModule = contract({
   },
   reads: [comments, passages, projects, registeredFiles, tasks, threads],
   operations: { readDiscussion, recordPrivacy },
-  points: [privacy, packer],
+  points: [privacy, packer, beside],
   gives: [give(packer, { id: "context.pack", feature: "context.pack", data: {} })],
   skill: {
     zh: "以本次请求的权限读取相关上下文，按来源 id 引用，并在写入前核对各来源的 revision 和 private 标记；含私密来源时不得写入共享位置。",

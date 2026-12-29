@@ -27,7 +27,7 @@ function checkVersions({ $ }: Memory, fields?: readonly string[]): void {
 function checkSourced({ by }: Tx, sources: readonly Source[]): void {
   if (by.agent && (!sources.length || sources.some(one => !one.words?.trim()))) refuse("no-source");
 }
-const tracesOf = (text: string, sources: readonly SourceKept[]): string[] => [traceOf(text), ...sources.flatMap(({ at, words }) => words ? [traceOf(words, at)] : [])];
+export const tracesOf = (text: string, sources: readonly SourceKept[]): string[] => [traceOf(text), ...sources.flatMap(({ at, words }) => words ? [traceOf(words, at)] : [])];
 const earliest = (days: readonly (Day | null)[]): Day | null => days.reduce((a, b) => !a || b && b < a ? b : a, null);
 const latest = (days: readonly (Day | null)[]): Day | null => days.reduce((a, b) => !a || !b ? null : b > a ? b : a);
 

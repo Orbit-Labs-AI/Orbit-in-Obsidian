@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  checkForget, createEntry, entries, forgetEntries, forgotten, getEntry, listEntries, listSubjects, memoryModule, mergeEntries, renameSubject, replaceEntry, updateEntry, type MemoryKey,
+  createEntry, entries, getEntry, listEntries, listSubjects, memoryModule, mergeEntries, renameSubject, replaceEntry, updateEntry, type MemoryKey,
 } from "../../../src/contracts/memory.ts";
 import { contract, implement, operation, Refusal, shape, undo, writes, type Caller, type Day, type Language, type Module, type Of, type Operation, type Options, type Setup, type Values } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -8,17 +8,6 @@ import { Device, World } from "../../kit/world/world.ts";
 
 export const memory: Module = { of: memoryModule, load: () => import("../../../src/modules/memory/index.ts") };
 export const around = modules.filter(({ of }) => ["access", "detail", "editor", "project"].includes(of.id));
-
-/** Until the piece that forgets is there: takes entries away and leaves the traces that the contract asks for. */
-export const forgetting = (leaves: (row: { readonly text: string; readonly sources: readonly { readonly at: string; readonly words?: string | null }[] }) => readonly string[]): Module => {
-  const of = contract({ ...memoryModule, operations: { checkForget, forgetEntries } });
-  return { of, load: async () => ({ default: implement(of, () => ({ operations: {
-    checkForget: ({ entries: which }, eye) => ({ stays: [], goes: which.flatMap(entry => { const row = eye.get(entries, entry); return row ? [{ entry, revision: row.$.revision, text: row.text, more: row.details.length > 0, chosen: true }] : []; }) }),
-    forgetEntries(tx, { entries: which }) {
-      for (const key of which) { const row = tx.need(entries, key); for (const trace of leaves(row)) tx.create(forgotten, { trace, lifted: false }, { private: true }); tx.delete(entries, key); }
-    },
-  } })) }) };
-};
 
 /** Puts many entries into the log in one act, as an earlier life of the module would have left them. */
 export const filling = (rows: readonly Values<typeof entries>[]): Module => {

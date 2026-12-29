@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createEntry, entries, forgetEntries, forgotten, memoryLimits, mergeEntries, renameSubject, replaceEntry, traceOf, updateEntry } from "../../../src/contracts/memory.ts";
+import { createEntry, entries, forgetEntries, forgotten, memoryLimits, mergeEntries, renameSubject, replaceEntry, updateEntry } from "../../../src/contracts/memory.ts";
 import { createProject, updateProject } from "../../../src/contracts/project.ts";
 import type { Day } from "../../../src/kernel/index.ts";
 import * as days from "../../../src/shared/day.ts";
-import { desk, forgetting, memory, refused } from "./fixture.ts";
+import { desk, memory, refused } from "./fixture.ts";
 
 const localDay = (at: number) => days.localDay(at) as Day, addDays = (day: Day, count: number) => days.addDays(day, count) as Day;
 const lin = { text: "Lin is away until 4 January.", about: ["people/Lin"], until: "2027-01-04" as Day, sources: [{ at: "comment:c1", title: "Comment on Harbour plan", words: "I'm away until the 4th" }] };
@@ -148,7 +148,6 @@ test("renaming a dimension or a name in it changes every entry, joins it with on
 });
 
 test("an agent names its source with the exact words, keeps at most 5 with one answer and 20 in a day, and never writes again what was taken back or forgotten", { tags: ["memory.write"] }, async () => {
-  const leaves = (row: { readonly text: string; readonly sources: readonly { readonly at: string; readonly words?: string | null }[] }) => [traceOf(row.text), ...row.sources.flatMap(({ at, words }) => words ? [traceOf(words, at)] : [])];
   const first = await desk({ of: [memory] }), { world, agent, row, undo } = first;
   const from = (n: number | string) => ({ text: `Fact ${n}.`, sources: [{ at: "comment:c" + n, title: "Comment", words: "fact " + n }] });
   await assert.rejects(agent("run:1")(createEntry, { text: "Lin is quick." }), refused("no-source"));
@@ -164,12 +163,10 @@ test("an agent names its source with the exact words, keeps at most 5 with one a
   await assert.rejects(agent("run:9")(createEntry, from("x")), refused("enough"));
   assert.equal(row(await first.write("Fact 1."))!.text, "Fact 1.");
   const chosen = await first.write({ ...from("y"), text: "Forget me." });
+  await first.call(forgetEntries, { entries: [chosen] }, { expect: first.revision(chosen), press: first.orbit.press() });
   await first.close();
-  const forgets = await desk({ world, device: Object.assign(first.device, { modules: first.device.modules.map(one => one === memory ? forgetting(leaves) : one) }) });
-  await forgets.call(forgetEntries, { entries: [chosen] }, { expect: forgets.revision(chosen), press: forgets.orbit.press() });
-  await forgets.close();
   world.now += 86_400_000;
-  const second = await desk({ world, device: Object.assign(first.device, { modules: first.device.modules.map(one => one.of.id === "memory" ? memory : one) }) });
+  const second = await desk({ world, device: first.device });
   await assert.rejects(second.agent("run:10")(createEntry, { ...from("y"), text: "forget ME." }), refused("forgotten"));
   await assert.rejects(second.agent("run:10")(createEntry, from("y")), refused("forgotten"));
   await second.write({ ...from("y"), text: "Forget me." });
