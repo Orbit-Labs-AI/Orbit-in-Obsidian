@@ -2,6 +2,16 @@ import type { Page, PageId } from "../../contracts/config.ts";
 
 declare const ORBIT_USAGE: unknown;
 
+const archiveList: NonNullable<Page["advanced"]>[number] = {
+  "of": [
+    "lifecycle.archive-folder",
+    "lifecycle.archive-days",
+    "lifecycle.attachment-lists"
+  ],
+  "zh": "归档和附件清单",
+  "en": "archives and attachment lists"
+};
+
 export const PAGES: readonly Page[] = [
   {
     "id": "general",
@@ -74,6 +84,14 @@ export const PAGES: readonly Page[] = [
           "zh": "窗口",
           "en": "Window"
         }
+      },
+      {
+        "id": "work",
+        "level": "advanced",
+        "name": {
+          "zh": "任务和决策",
+          "en": "Tasks and decisions"
+        }
       }
     ],
     "advanced": [
@@ -97,6 +115,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "日历标不标节假日",
         "en": "whether the calendar marks holidays"
+      },
+      {
+        "of": [
+          "detail.open-notes"
+        ],
+        "zh": "从条目打开的笔记用哪个标签页",
+        "en": "which tab a note opens in"
       }
     ]
   },
@@ -199,13 +224,7 @@ export const PAGES: readonly Page[] = [
         "zh": "文件怎样列出",
         "en": "how files are listed"
       },
-      {
-        "of": [
-          "lifecycle."
-        ],
-        "zh": "归档位置和保留期限",
-        "en": "where and how long to keep archived files"
-      },
+      archiveList,
       {
         "of": [
           "document.",
@@ -275,13 +294,7 @@ export const PAGES: readonly Page[] = [
         "zh": "读取哪些文件夹",
         "en": "which folders are read"
       },
-      {
-        "of": [
-          "lifecycle."
-        ],
-        "zh": "归档位置和保留期限",
-        "en": "where and how long to keep archived files"
-      },
+      archiveList,
       {
         "of": [
           "property.",

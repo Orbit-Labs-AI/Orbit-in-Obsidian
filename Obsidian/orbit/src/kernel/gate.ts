@@ -62,7 +62,7 @@ function undoInput(original: Operation, act: Act, mine: boolean): unknown {
 const personOnly = (operation: Operation, caller: Pick<Caller, "own">) => operation.agent === "never" && !caller.own;
 const stepCaller = (caller: Caller) => caller.own ? caller : { by: caller.by, via: caller.via, noteStep: true };
 
-const changedPlan = () => new Refusal("plan-changed", { en: "The plan changed or expired. Check it again.", zh: "方案已变更或过期，请重新确认。" });
+const changedPlan = () => new Refusal("plan-changed", { en: "The plan changed or expired. Check it again.", zh: "方案已修改或过期，请重新确认。" });
 function requirePlan(operation: Operation, options: Options): void {
   if (operation.shown && !options.dry && (!options.plan || typeof options.plan !== "string")) throw new Refusal("plan-changed", { en: "Check the plan before continuing.", zh: "请先确认方案再继续。" });
 }

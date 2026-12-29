@@ -21,6 +21,16 @@ const DESCRIPTOR_KEYS = Object.freeze([
 ]);
 const FILE_RECORD_KEYS = Object.freeze(["sha256", "size"]);
 
+export function isOrbitVersion(version) {
+  if (typeof version !== "string") return false;
+  try {
+    orbitVersion(version);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function releaseVersion(tag) {
   if (typeof tag !== "string" || !tag.startsWith(ORBIT_TAG_PREFIX)) {
     throw new Error(`Expected a unified Orbit tag starting with ${ORBIT_TAG_PREFIX}`);

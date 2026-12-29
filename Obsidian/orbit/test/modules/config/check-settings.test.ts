@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { FINDS } from "../../../src/modules/config/finds.ts";
+import { PAGES } from "../../../src/modules/config/pages.ts";
 import { test } from "node:test";
 import { checkSettings, type RegisterSetting } from "../../../scripts/check-settings.ts";
 
@@ -12,7 +13,13 @@ const loadRegister = (): { data: RegisterSetting; num: number }[] =>
 const loadFinds = (): any[] => structuredClone([...FINDS]);
 
 test("the settings register passes every rule with zero errors", () => {
-  assert.deepEqual(checkSettings().errors, []);
+  const result = checkSettings();
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.summary.settings, loadRegister().length);
+  assert.ok(result.summary.settings >= 77);
+  assert.equal(result.summary.pages, PAGES.length);
+  assert.ok(result.summary.pages >= 11);
+  assert.ok(result.summary.sentences >= 380);
 });
 
 test("a search word cannot name a team for someone working alone", () => {

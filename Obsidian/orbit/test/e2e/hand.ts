@@ -112,6 +112,32 @@ export class Hand {
     const { left, top, height } = await this.run(selector => document.querySelector(selector)!.getBoundingClientRect().toJSON(), selector) as DOMRect;
     await this.click(left + 12, top + height / 2);
   }
+  async pageTool(id: string) {
+    const direct = await this.run(id => {
+      const root = (window as any).app.workspace.activeLeaf.view.contentEl as HTMLElement;
+      const tool = root.querySelector<HTMLElement>(`[data-tool="${id}"] > button`);
+      if (tool?.getClientRects().length) { tool.click(); return true; }
+      root.querySelector<HTMLElement>(".orbit-page-more button")!.click();
+      return false;
+    }, id);
+    if (direct) return;
+    const selector = `.orbit-menu-line[data-line="${id}"]`;
+    await this.until(id, selector => document.querySelector(selector), selector);
+    await this.clickOn(selector);
+  }
+  async focusPageTitle() {
+    await this.run(() => {
+      const app = (window as any).opener?.app ?? (window as any).app;
+      const root = app.workspace.activeLeaf.view.contentEl as HTMLElement;
+      root.querySelector<HTMLElement>("[data-finding] .orbit-page-find > button")?.click();
+      root.querySelector<HTMLElement>(".orbit-page-title button")!.focus();
+    });
+  }
+  async searchPage() {
+    await this.focusPageTitle();
+    await this.key("/", "Slash", 191);
+    await this.until("search has focus", () => document.activeElement?.matches(".orbit-page-find input"));
+  }
   async key(key: string, code = key, windowsVirtualKeyCode = 0, modifiers = 0) {
     const text = key === "Enter" ? { text: "\r" } : {};
     for (const type of ["keyDown", "keyUp"]) await this.#send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers, ...type === "keyDown" ? text : {} });

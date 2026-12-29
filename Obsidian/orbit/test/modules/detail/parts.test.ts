@@ -106,6 +106,7 @@ function viewOf(desk: Desk, page: Page, openedNotes: string[] = []) {
       notes: { show: async (path: string) => { openedNotes.push(path); } },
     },
     say: (words: readonly string[]) => words[1],
+    places: () => [],
     close: () => { desk.stage.close(); },
   } as unknown as Screen;
   return new PageView(screen, page, new Life({ report: (error: unknown) => { throw error; } } as never));
