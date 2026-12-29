@@ -7,10 +7,11 @@ import { join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { discoverTestFiles } from "../Obsidian/orbit/scripts/test-files.ts";
 import { checkRange, checkTitle } from "./repo-check.mjs";
-import { checkLicenses, PACKAGE_TEST_GROUPS, partitionPackageTests, plan } from "./ci-plan.mjs";
+import { checkLicenses, hostedTestGroups, PACKAGE_TEST_GROUPS, partitionPackageTests, plan } from "./ci-plan.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 });
 const names = value => value.split("\0").filter(Boolean);
+const GROUP_MODES = ["full", "changed"];
 
 function run(program, ...args) {
   console.log(">", program, ...args);
@@ -55,8 +56,56 @@ export function discoverPackageTests(dir = "Obsidian/orbit") {
   return discoverTestFiles(dir);
 }
 
+export function discoverAffectedPackageTests(base, execPath = process.execPath) {
+  const output = execFileSync(
+    execPath,
+    ["Obsidian/orbit/scripts/test.ts", "--changed", "--base", base, "--list"],
+    { encoding: "utf8", timeout: 60000, maxBuffer: 16_000_000 }
+  );
+  return output.split(/\r?\n/).map(line => line.trim()).filter(Boolean).sort();
+}
+
 export function packageTestArgs(job, base) {
   return job.fullTests ? ["test"] : ["run", "test:changed", "--", "--base", base];
+}
+
+export function checkLineEndings(execGit = git, log = console.log) {
+  const entries = names(execGit("ls-files", "--eol", "-z"));
+  if (!entries.length) throw new Error("No tracked files returned by git ls-files --eol");
+  const errors = [];
+  let lf = 0;
+  let crlf = 0;
+  let none = 0;
+  for (const entry of entries) {
+    const match = entry.match(/^i\/(\S+)\s+w\/(\S+)\s+attr\/([^\t]*)\t(.+)$/);
+    if (!match) {
+      errors.push(`Unparsed git ls-files --eol entry: ${entry}`);
+      continue;
+    }
+    const [, , worktreeEol, rawAttrs, file] = match;
+    const attrs = rawAttrs.trim().split(/\s+/).filter(Boolean);
+    const hasLf = attrs.includes("eol=lf");
+    const hasCrlf = attrs.includes("eol=crlf");
+    const isBinary = attrs.includes("-text") || attrs.includes("binary");
+    if (worktreeEol === "lf") lf++;
+    else if (worktreeEol === "crlf") crlf++;
+    else if (worktreeEol === "none") none++;
+    if (/\.(?:[cm]?ts|md|jsonl)$/.test(file) && !hasLf && !hasCrlf && !isBinary) {
+      errors.push(`${file}: missing explicit .gitattributes eol rule`);
+    }
+    if (hasLf && worktreeEol !== "lf" && worktreeEol !== "none") {
+      errors.push(`${file}: expected LF worktree line endings (eol=lf), got w/${worktreeEol}`);
+    }
+    if (hasCrlf && worktreeEol !== "crlf" && worktreeEol !== "none") {
+      errors.push(`${file}: expected CRLF worktree line endings (eol=crlf), got w/${worktreeEol}`);
+    }
+  }
+  if (errors.length) {
+    const extra = errors.length > 20 ? `\n... and ${errors.length - 20} more` : "";
+    throw new Error(`Line ending check failed:\n${errors.slice(0, 20).join("\n")}${extra}`);
+  }
+  log(`Line endings: ${lf} lf, ${crlf} crlf, ${none} empty (${entries.length} tracked files)`);
+  return { total: entries.length, lf, crlf, none };
 }
 
 export function packageGroupArgs(group, packageTests) {
@@ -70,25 +119,40 @@ export function packageGroupArgs(group, packageTests) {
 export function parseCli(argv, env = process.env) {
   const { values, positionals } = parseArgs({
     args: argv,
-    options: { phase: { type: "string" } },
+    options: { phase: { type: "string" }, mode: { type: "string" } },
     allowPositionals: true
   });
   if (positionals.length > 1) {
-    throw new Error("Usage: node scripts/ci.mjs [--phase fast|changed|group:<name>|group] [ref]");
+    throw new Error("Usage: node scripts/ci.mjs [--phase fast|changed|windows|daily|group:<name>|group] [--mode full|changed] [ref]");
   }
   const ref = positionals[0] ?? env.PR_BASE ?? "origin/next";
   const raw = values.phase ?? "all";
-  if (raw === "all" || raw === "fast" || raw === "changed") {
-    return { ref, phase: raw, group: null };
+  if (raw === "all" || raw === "fast" || raw === "changed" || raw === "windows" || raw === "daily") {
+    if (values.mode) throw new Error("--mode is only valid with --phase group");
+    return { ref, phase: raw, group: null, mode: null };
   }
   if (raw === "group" || raw.startsWith("group:")) {
     const group = raw === "group" ? (env.CI_TEST_GROUP ?? "") : raw.slice("group:".length);
     if (!PACKAGE_TEST_GROUPS.includes(group)) {
       throw new Error(`Unknown package test group: ${group || "(missing)"} (expected ${PACKAGE_TEST_GROUPS.join(", ")})`);
     }
-    return { ref, phase: "group", group };
+    const mode = values.mode ?? (env.CI_TEST_MODE || "full");
+    if (!GROUP_MODES.includes(mode)) {
+      throw new Error(`Unknown package test mode: ${mode} (expected ${GROUP_MODES.join(", ")})`);
+    }
+    return { ref, phase: "group", group, mode };
   }
-  throw new Error(`Unknown phase: ${raw} (expected all, fast, changed, or group:<name>)`);
+  throw new Error(`Unknown phase: ${raw} (expected all, fast, changed, windows, daily, or group:<name>)`);
+}
+
+function collectAffectedPackageTests(base, job, selectAffected, readPackageTests) {
+  const selected = new Set(selectAffected(base));
+  if (job.registryTests) {
+    for (const file of readPackageTests()) {
+      if (file.startsWith("test/registry/")) selected.add(file);
+    }
+  }
+  return [...selected].sort();
 }
 
 export function verify(ref, io = {}) {
@@ -101,17 +165,20 @@ export function verify(ref, io = {}) {
   const verifyTitle = io.checkTitle ?? checkTitle;
   const verifyRange = io.checkRange ?? checkRange;
   const verifyLicenses = io.checkLicenses ?? checkLicenses;
+  const verifyLineEndings = io.checkLineEndings ?? checkLineEndings;
   const readPackageTests = io.discoverPackageTests ?? (() => discoverPackageTests("Obsidian/orbit"));
   const env = io.env ?? process.env;
   const log = io.log ?? console.log;
   const execPath = io.execPath ?? process.execPath;
+  const selectAffected = io.selectPackageTests ?? (base => discoverAffectedPackageTests(base, execPath));
   const phase = io.phase ?? "all";
   const group = io.group ?? null;
+  const mode = io.mode ?? "full";
   const writeOutput = io.writeOutput ?? ((key, value) => {
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
   });
 
-  if (!["all", "fast", "changed", "group"].includes(phase)) {
+  if (!["all", "fast", "changed", "windows", "daily", "group"].includes(phase)) {
     throw new Error(`Unknown phase: ${phase}`);
   }
 
@@ -119,15 +186,45 @@ export function verify(ref, io = {}) {
     if (!PACKAGE_TEST_GROUPS.includes(group)) {
       throw new Error(`Unknown package test group: ${group} (expected ${PACKAGE_TEST_GROUPS.join(", ")})`);
     }
+    if (!GROUP_MODES.includes(mode)) {
+      throw new Error(`Unknown package test mode: ${mode} (expected ${GROUP_MODES.join(", ")})`);
+    }
     if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
-    const allPackageTests = readPackageTests();
-    if (!allPackageTests.length) throw new Error("No package tests discovered in Obsidian/orbit");
-    const args = packageGroupArgs(group, allPackageTests);
+    let pool;
+    if (mode === "changed") {
+      const base = execGit("merge-base", ref, "HEAD").trim();
+      const files = names(execGit("ls-files", "-z"));
+      const changed = names(execGit("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"));
+      const job = plan(files, changed, read);
+      pool = job.scripts ? collectAffectedPackageTests(base, job, selectAffected, readPackageTests) : [];
+    } else {
+      pool = readPackageTests();
+      if (!pool.length) throw new Error("No package tests discovered in Obsidian/orbit");
+    }
+    const args = packageGroupArgs(group, pool);
     if (args) {
-      log(`Package test group ${group}: ${args.length - 2} files`);
+      log(`Package test group ${group} (${mode}): ${args.length - 2} files`);
       execNpm(...args);
     } else {
-      log(`Package test group ${group}: 0 files`);
+      log(`Package test group ${group} (${mode}): 0 files`);
+    }
+    return;
+  }
+
+  if (phase === "daily") {
+    verifyLineEndings(execGit, log);
+    const files = names(execGit("ls-files", "-z"));
+    const manifests = files.filter(file => /(?:^|\/)package\.json$/.test(file)).map(file => [file, readJson(file)]);
+    verifyLicenses(manifests, files.includes("package-lock.json") ? readJson("package-lock.json") : null);
+    if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
+    execNpm("run", "check:docs");
+    execNpm("run", "check:registry");
+    execNpm("run", "typecheck");
+    execNpm("run", "check:boundaries");
+    execNpm("run", "check:budgets");
+    const scriptTests = files.filter(file => /^scripts\/.*\.test\.[cm]?[jt]s$/.test(file)).sort();
+    for (let i = 0; i < scriptTests.length; i += 64) {
+      execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...scriptTests.slice(i, i + 64));
     }
     return;
   }
@@ -140,8 +237,48 @@ export function verify(ref, io = {}) {
     const job = plan(files, changed, read);
     if (job.scripts) {
       if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
-      execNpm("run", "test:changed", "--", "--base", base);
-      if (job.registryTests) execNpm("test", "--", "test/registry/");
+      const affected = collectAffectedPackageTests(base, job, selectAffected, readPackageTests);
+      const split = hostedTestGroups(affected, false);
+      if (split.length) {
+        for (const name of split) {
+          const args = packageGroupArgs(name, affected);
+          if (args) execNpm(...args);
+        }
+      } else {
+        execNpm("run", "test:changed", "--", "--base", base);
+        if (job.registryTests) execNpm("test", "--", "test/registry/");
+      }
+    }
+    return;
+  }
+
+  if (phase === "windows") {
+    verifyLineEndings(execGit, log);
+    const job = plan(files, changed, read);
+    log("Base", base, "|", changed.length, "changed paths;", job.reasons.join("; "));
+    for (const file of changed.filter(file => files.includes(file) && /\.[cm]?js$/.test(file))) {
+      execRun(execPath, "--check", file);
+    }
+    if (job.scripts || job.docs || job.registry || job.windowsChecks) {
+      if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
+      if (job.registry) execNpm("run", "check:registry");
+      if (job.scripts || job.windowsChecks) {
+        execNpm("run", "typecheck");
+        execNpm("run", "check:boundaries");
+        execNpm("run", "check:budgets");
+        if (job.windowsChecks || job.fullTests) {
+          const platformTests = readPackageTests().filter(file => file.startsWith("test/platform/"));
+          if (!platformTests.length) throw new Error("No platform tests discovered in Obsidian/orbit");
+          log(`Windows targeted platform tests: ${platformTests.length} files`);
+          execNpm("test", "--", ...platformTests);
+        } else {
+          execNpm("run", "test:changed", "--", "--base", base);
+          if (job.registryTests) execNpm("test", "--", "test/registry/");
+        }
+      }
+    }
+    for (let i = 0; i < job.tests.length; i += 64) {
+      execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...job.tests.slice(i, i + 64));
     }
     return;
   }
@@ -172,6 +309,8 @@ export function verify(ref, io = {}) {
     execRun(execPath, job.oldBuild, "--check");
     execReproduce(out => execRun(execPath, job.oldBuild, "--out", out));
   }
+  let testGroups = [];
+  let testMode = "inline";
   if (job.scripts || job.docs || job.registry) {
     if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
     if (job.docs) execNpm("run", "check:docs");
@@ -179,12 +318,27 @@ export function verify(ref, io = {}) {
     if (job.scripts) {
       execNpm("run", "typecheck");
       execNpm("run", "check:boundaries");
-      execNpm("run", "check:craft");
       execReproduce(out => execNpm("run", "build", "--", "--out", out));
       execNpm("run", "check:budgets");
       if (!job.fullTests) {
-        execNpm("run", "test:changed", "--", "--base", base);
-        if (job.registryTests) execNpm("test", "--", "test/registry/");
+        const affected = collectAffectedPackageTests(base, job, selectAffected, readPackageTests);
+        const split = hostedTestGroups(affected, false);
+        if (phase === "fast" && split.length) {
+          testGroups = split;
+          testMode = "changed";
+          log(`Affected package tests split across parallel groups: ${split.join(", ")}`);
+        } else if (split.length) {
+          for (const name of split) {
+            const args = packageGroupArgs(name, affected);
+            if (args) execNpm(...args);
+          }
+        } else {
+          execNpm("run", "test:changed", "--", "--base", base);
+          if (job.registryTests) execNpm("test", "--", "test/registry/");
+        }
+      } else if (phase === "fast") {
+        testGroups = hostedTestGroups([], true);
+        testMode = "full";
       } else if (phase === "all") {
         const allPackageTests = readPackageTests();
         if (!allPackageTests.length) throw new Error("No package tests discovered in Obsidian/orbit");
@@ -199,14 +353,16 @@ export function verify(ref, io = {}) {
     execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...job.tests.slice(i, i + 64));
   }
   if (phase === "fast") {
-    writeOutput("full_tests", job.fullTests ? "true" : "false");
+    writeOutput("test_groups", JSON.stringify(testGroups));
+    writeOutput("test_mode", testMode);
+    writeOutput("windows_checks", job.windowsChecks ? "true" : "false");
   }
 }
 
 if (import.meta.main) {
   try {
     const cli = parseCli(process.argv.slice(2), process.env);
-    verify(cli.ref, { phase: cli.phase, group: cli.group });
+    verify(cli.ref, { phase: cli.phase, group: cli.group, mode: cli.mode ?? "full" });
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

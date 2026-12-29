@@ -1,5 +1,6 @@
-import { collection, command, contract, flag, give, json, list, maybe, one, operation, service, setting, shape, text, way, writes, type Json } from "../kernel/index.ts";
+import { collection, command, contract, files, flag, give, json, list, maybe, one, operation, service, setting, shape, text, way, writes, type Json, type Words } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
+import { clipboard, noteLinks } from "./services.ts";
 
 const cssLimit = 20_000;
 
@@ -82,7 +83,68 @@ export const rememberExport = operation({
   writes: [writes(exportMemory, { create: true, fields: ["options"] })],
 });
 
+/** For whom the Markdown is written. */
+export const markdownReaders = {
+  github: { zh: "GitHub 和同类程序", en: "GitHub and the like" },
+  plain: { zh: "其他编辑器或邮件", en: "Any other editor, or a mail" },
+} as const satisfies Readonly<Record<string, Words>>;
+export type MarkdownReader = keyof typeof markdownReaders;
+
+const noNote = { zh: "没有这篇笔记。", en: "There is no such note." };
+export const getMarkdown = operation({
+  id: "export.get-markdown", feature: "export.markdown", does: "read", agent: "may", uses: [files, noteLinks],
+  name: { zh: "取得可交给别人的 Markdown", en: "Get Markdown for others" },
+  what: {
+    zh: "把一篇笔记或其中一部分写成在 GitHub、其他编辑器或邮件里也好读的 Markdown，并列出哪些内容没有带上、哪些会一起带走。不写入文件，也不发送。",
+    en: "Writes a note, or a part of it, as Markdown that reads well on GitHub, in another editor or in a mail, and lists what was left out and what goes along. It writes no file and sends nothing.",
+  },
+  input: shape({
+    file: text(1_100, { zh: "哪篇笔记：在仓库中的路径或持久编号（file:…）", en: "The note: its path in the vault or its lasting key (file:…)" }),
+    at: maybe(text(2_000, { zh: "只要这个块或章节，照抄 docmodel.get 或 docmodel.get-outline 给出的位置", en: "Only this block or section, as docmodel.get or docmodel.get-outline named it" })),
+    reader: maybe(one(markdownReaders, { zh: "给谁看；不写就是 GitHub 和同类程序", en: "For whom; left out, GitHub and the like" })),
+    properties: maybe(list(text(200), 200, { zh: "要带上的笔记属性；不写就都不带", en: "Properties of the note that go along; left out, none" })),
+  }),
+  output: shape({
+    text: text(5_000_000, { zh: "可以交给别人的 Markdown", en: "The Markdown for others" }),
+    stays: list(shape({
+      kind: text(40, { zh: "哪一类内容", en: "Which kind" }),
+      says: text(300, { zh: "这一类叫什么", en: "What this kind is called" }),
+      what: list(text(1_000), 5_000, { zh: "各是什么；只能告诉本人", en: "Each of them; for the person's eyes only" }),
+    }), 40, { zh: "没有带上的内容", en: "What was left out" }),
+    files: list(shape({
+      path: text(1_100, { zh: "仓库里的文件", en: "The file in the vault" }),
+      to: text(1_100, { zh: "它在 Markdown 旁边的位置", en: "Where it lies beside the Markdown" }),
+    }), 5_000, { zh: "要一起交出去的图片和附件", en: "Pictures and files that have to go along" }),
+    notes: list(text(1_100), 5_000, { zh: "文字被一起带上的其他笔记", en: "Other notes whose words are in it" }),
+    addresses: list(text(4_000), 10_000, { zh: "文中出现的网址", en: "Web addresses that stand in it" }),
+  }),
+  refuses: { gone: { zh: "笔记中已没有这个位置。", en: "The place is no longer in the note." }, "no-note": noNote },
+  example: { input: { file: "Guide/Harbour.md", reader: "github" } },
+});
+
+export const copyMarkdown = operation({
+  id: "export.copy-markdown", feature: "export.markdown-copy", does: "reach", agent: "never", uses: [clipboard, files, noteLinks],
+  name: { zh: "复制为 Markdown", en: "Copy as Markdown" },
+  what: { zh: "把选中的文字或整篇笔记复制成可以贴到邮件、聊天或 GitHub 里的 Markdown，不带私有内容。", en: "Copies the selected words, or the whole note, as Markdown for a mail, a chat or GitHub, without what is private." },
+  input: shape({ path: text(1_100, { zh: "哪篇笔记", en: "Which note" }) }),
+  output: shape({
+    copied: one({ note: { zh: "整篇笔记", en: "The whole note" }, selection: { zh: "选中的文字", en: "The selected words" } }),
+    left: list(text(40), 40, { zh: "哪几类内容没有带上", en: "Which kinds were left out" }),
+  }),
+  says: ({ path }, language) => language === "zh" ? `把“${path}”复制为 Markdown` : `Copy "${path}" as Markdown`,
+  refuses: { "no-note": noNote },
+  example: { input: { path: "Guide/Harbour.md" } },
+});
+
 const icon = "file-down", entry = { zh: "导出…", en: "Export…" }, computer = { device: "computer" } as const;
+/** What the way to Markdown adds to the module. The piece that brings the code puts them into `exportModule`, in the order of the IDs. */
+export const markdownOperations = { copyMarkdown, getMarkdown };
+export const markdownWays = [
+  command(copyMarkdown, { icon: "clipboard-copy", needs: "note" }),
+  way("menu", copyMarkdown, { id: "export.copy-markdown-editor", at: "editor", icon: "clipboard-copy", group: "copy" }),
+  way("menu", copyMarkdown, { id: "export.copy-markdown-file", at: "file", only: ["note"], icon: "clipboard-copy", group: "copy" }),
+  command(openExport, { id: "export.run-markdown", name: { zh: "将这篇笔记导出为 Markdown", en: "Export this note to Markdown" }, input: { format: "md" }, icon, needs: "note" }),
+] as const;
 export const exportModule = contract({
   id: "export",
   fixed: true,
