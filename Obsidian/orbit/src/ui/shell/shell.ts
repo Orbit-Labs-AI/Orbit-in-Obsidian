@@ -1,5 +1,6 @@
 import { computed, signal } from "@preact/signals";
 import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
+import { openNotes } from "../../contracts/detail.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
@@ -90,7 +91,7 @@ export class Shell extends Component {
       },
     });
     this.#session = this.#makeSession();
-    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.#pluginHost.life, this.#sections));
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.#pluginHost.life, clock: this.#pluginHost.clock, tab: () => this.#running?.me.setting(openNotes) ?? openNotes.normal }, this.#sections));
     this.#margins = new Margins(plugin.app, this.#pluginHost, this.#sections);
     const storage: LastPictures = {
       read: async of => (await (this.#pictures ?? this.#picturesWait.promise))?.read(of) ?? null,
@@ -194,7 +195,7 @@ export class Shell extends Component {
   sayNote(path: string, text: Words, action?: ToastSpec["action"]) {
     const message = toast(this.host.home, {
       text, action, lasting: !!action,
-      note: { title: path, onOpen: () => this.#notes.show(path) },
+      note: { title: path, onOpen: async () => { await this.#notes.show(path); } },
     });
     if (this.#attached) this.host.life.on(this.#attached.signal, "abort", message.close, { once: true });
     return message.open;

@@ -18,8 +18,8 @@ const DATED_SUFFIX = /^(.*) \(archived (\d{4}-\d{2}-\d{2})\)(?: (\d+))?$/;
 export const changed = () => new Refusal("outdated", archiveNote.refuses.outdated);
 const privateRefusal = () => new Refusal("private", ensureFile.refuses!.private!);
 const teamRulesMissing = () => new Refusal("not-allowed", {
-  en: "Orbit can't check here who may move these files.",
-  zh: "Orbit 无法在此检查谁可以移动这些文件。",
+  en: "Orbit cannot verify who has permission to move these files here, so nothing was moved.",
+  zh: "当前无法检查谁有权移动这些文件，因此未执行移动。",
 });
 
 export type ProofFn = (vault: Files, path: string, kind?: "auto" | "note" | "attachment") => Promise<string>;
@@ -231,7 +231,7 @@ async function checkTeamRules(
       if (!verdict.yes) {
         throw new Refusal(verdict.code ?? "not-allowed", verdict.says ?? {
           en: "You do not have permission to change this file.",
-          zh: "你没有权限更改此文件。",
+          zh: "你没有权限修改这个文件。",
         });
       }
     }
@@ -304,7 +304,7 @@ async function planRestore(
     const match = findMoveForRestore(eye, targetPath, archive);
     if (existing && existing.folder) {
       if (!inArchive(existing.path, archive)) {
-        throw new Refusal("invalid", { en: "Choose an archived or deleted file or folder to restore.", zh: "请选择已归档或已删除的文件或文件夹来恢复。" });
+        throw new Refusal("invalid", { en: "Choose an archived or deleted file or folder to restore.", zh: "请选择已归档或已删除的文件或文件夹进行恢复。" });
       }
       const prefix = pathKey(existing.path) + "/";
       const children = [...vault.all()]
@@ -338,7 +338,7 @@ async function planRestore(
         && !!match
         && pathKey(match.member?.path ?? match.move.path) === pathKey(existing.path);
       if (!inArchive(existing.path, archive) && !returnedInPlace) {
-        throw new Refusal("invalid", { en: "Choose an archived or deleted file to restore.", zh: "请选择已归档或已删除的文件来恢复。" });
+        throw new Refusal("invalid", { en: "Choose an archived or deleted file to restore.", zh: "请选择已归档或已删除的文件进行恢复。" });
       }
       const orig = returnedInPlace
         ? existing.path
@@ -422,7 +422,7 @@ async function planRestore(
       if (existingByKey.has(pathKey(file.destination))) {
         throw new Refusal("conflict", {
           en: "Another file is already at that path.",
-          zh: "原路径已经存在其他文件。",
+          zh: "目标路径已存在其他文件。",
         });
       }
     }
@@ -492,7 +492,7 @@ export async function planAction(
   const foundInfos: FileInfo[] = [];
   for (const targetPath of targets) {
     if (action === "archive" && inArchive(targetPath, archive)) {
-      throw new Refusal("invalid", { en: "This file is already in the archive.", zh: "此文件已在归档中。" });
+      throw new Refusal("invalid", { en: "This file is already in the archive.", zh: "这个文件已在归档中。" });
     }
     const info = vault.get(targetPath);
     if (!info) throw changed();
@@ -526,7 +526,7 @@ export async function planAction(
       const memberFiles: PlannedFile[] = [];
       for (const child of children) {
         if (isSystemProtected(child.path)) {
-          throw new Refusal("invalid", { en: "This folder contains protected files.", zh: "此文件夹包含受保护的文件。" });
+          throw new Refusal("invalid", { en: "This folder contains protected files.", zh: "这个文件夹包含受保护的文件。" });
         }
         const rel = child.path.slice(root.path.length + 1);
         const dest = action === "archive"

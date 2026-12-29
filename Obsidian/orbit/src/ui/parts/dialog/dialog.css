@@ -158,7 +158,7 @@
   }
 
   /* What is written where it stands keeps the line of the page; the edge of its field stands outside. */
-  .orbit-dialog .orbit-text {
+  :is(.orbit-dialog, .orbit-dialog-text, .orbit-page-title) .orbit-text {
     margin-inline: -11px;
   }
 
@@ -167,7 +167,7 @@
   }
 
   /* In a title that is being written the cursor is enough. */
-  .orbit-dialog-title .orbit-field {
+  :is(.orbit-dialog-title, .orbit-page-title) .orbit-field {
     border-color: transparent !important;
     background: none !important;
     box-shadow: none !important;
@@ -213,6 +213,10 @@
     z-index: 1;
     padding-block: 6px;
     background: var(--orbit-ground);
+  }
+
+  .orbit-dialog[data-page] :is(.orbit-dialog-text, .orbit-dialog-text .orbit-root) > .orbit-action-row > .orbit-button[data-tone="main"] {
+    flex: 1 1 auto;
   }
 
   :is(.orbit-dialog-text, .orbit-dialog-text .orbit-root) > .orbit-disclosure {
