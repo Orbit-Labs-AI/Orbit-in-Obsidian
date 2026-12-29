@@ -1,7 +1,7 @@
 import type { CardData, XCardData, XMedia } from "../../../contracts/card.ts";
 import { Button, h, type Life } from "../../../ui/index.ts";
 import type { PicturesOf } from "../parts.ts";
-import { mk, mountUi, safeLink, type DrawCtx } from "./state.ts";
+import { part, mountUi, safeLink, type DrawCtx } from "./state.ts";
 import { formatDuration, httpsUrl, safePictureSrc, videoUrl } from "./when.ts";
 import { say, WORDS } from "./words.ts";
 
@@ -84,7 +84,7 @@ export const picturesOf: PicturesOf = (data: CardData): readonly string[] => {
 export interface PictureSlotSpec {
   readonly url: string;
   readonly alt: string;
-  readonly imgClass?: string;
+  readonly imgClass: string;
   readonly allowPressButton?: boolean;
   readonly allowRetry?: boolean;
   readonly onFallback?: (holder: Element, state: "loading" | "press" | "failed", slotLife: Life) => void;
@@ -113,7 +113,7 @@ export function mountPictureSlot(ctx: DrawCtx, holder: Element, spec: PictureSlo
       const safeSrc = safePictureSrc(pic.src);
       if (safeSrc) {
         holder.setAttribute("data-pic-state", "shown");
-        const img = mk(ctx.doc, holder, "img", spec.imgClass);
+        const img = part(holder, "img", spec.imgClass);
         img.src = safeSrc;
         img.alt = spec.alt;
         img.decoding = "async";
@@ -142,8 +142,8 @@ export function mountPictureSlot(ctx: DrawCtx, holder: Element, spec: PictureSlo
     }
 
     if (state === "failed") {
-      const wrap = mk(ctx.doc, holder, "div", "orbit-card-pic-failed");
-      mk(ctx.doc, wrap, "span", "orbit-card-pic-note", say(WORDS.imageFailed, ctx.language));
+      const wrap = part(holder, "div", "pic-failed");
+      part(wrap, "span", "pic-note", say(WORDS.imageFailed, ctx.language));
       if (spec.allowRetry !== false && ctx.interactive && ctx.card.does.loadPicture && index >= 0) {
         const loadPic = ctx.card.does.loadPicture;
         mountUi(ctx, wrap, "orbit-card-pic-action", () =>
@@ -155,7 +155,7 @@ export function mountPictureSlot(ctx: DrawCtx, holder: Element, spec: PictureSlo
     }
 
     if (state === "loading") {
-      mk(ctx.doc, holder, "span", "orbit-card-pic-shimmer").setAttribute("aria-hidden", "true");
+      part(holder, "span", "pic-shimmer").setAttribute("aria-hidden", "true");
     }
   });
 }
@@ -164,16 +164,16 @@ function renderMediaItem(ctx: DrawCtx, row: Element, post: XCardData, item: XMed
   const safeVideo = item.kind !== "photo" ? videoUrl(item.video) : null;
   const canPlay = interactive && ctx.interactive && ctx.card.look.x.playHere && Boolean(safeVideo);
   const targetHref = httpsUrl(item.href) ?? httpsUrl(post.url);
-  const cell = mk(ctx.doc, row, "div", "orbit-card-media-cell");
+  const cell = part(row, "div", "media-cell");
   cell.style.flexGrow = growOf(ratioOf(item));
 
   let shownPoster: string | null = null;
-  const stage = mk(ctx.doc, cell, "div", "orbit-card-media-stage");
+  const stage = part(cell, "div", "media-stage");
 
   const startVideo = () => {
     if (!safeVideo || cell.querySelector("video")) return;
     cell.replaceChildren();
-    const video = mk(ctx.doc, cell, "video", "orbit-card-video");
+    const video = part(cell, "video", "video");
     video.src = safeVideo;
     if (shownPoster) video.poster = shownPoster;
     video.playsInline = true;
@@ -188,20 +188,20 @@ function renderMediaItem(ctx: DrawCtx, row: Element, post: XCardData, item: XMed
   };
 
   const picHolder = !canPlay && interactive && ctx.interactive && targetHref
-    ? mk(ctx.doc, stage, "div", "orbit-card-media-slot")
+    ? part(stage, "div", "media-slot")
     : stage;
 
   mountPictureSlot(ctx, picHolder, {
     url: item.src,
     alt: item.alt,
-    imgClass: "orbit-card-media-img",
+    imgClass: "media-img",
     allowPressButton: true,
     onShown: src => {
       shownPoster = src;
       if (!canPlay && interactive && ctx.interactive && targetHref) {
         const img = picHolder.firstElementChild;
         if (img) {
-          const anchor = safeLink(ctx.doc, picHolder, targetHref, "orbit-card-media-link");
+          const anchor = safeLink(picHolder, targetHref, "media-link");
           anchor.append(img);
         }
       }
@@ -210,7 +210,7 @@ function renderMediaItem(ctx: DrawCtx, row: Element, post: XCardData, item: XMed
 
   if (item.kind !== "photo") {
     const tag = item.kind === "gif" ? say(WORDS.gif, ctx.language) : formatDuration(item.duration);
-    mk(ctx.doc, cell, "span", "orbit-card-media-badge", tag);
+    part(cell, "span", "media-badge", tag);
     if (canPlay) {
       mountUi(ctx, cell, "orbit-card-play", () =>
         h(Button, { label: WORDS.playVideo, icon: "play", tone: "quiet", onPress: startVideo }),
@@ -223,13 +223,13 @@ export function renderMedia(ctx: DrawCtx, parent: Element, post: XCardData, inte
   const items = post.media;
   if (!items.length) return;
   const lay = mediaLayout(items);
-  const box = mk(ctx.doc, parent, "div", "orbit-card-media");
+  const box = part(parent, "div", "media");
   box.style.setProperty("--orbit-card-aspect", lay.aspect.toFixed(4));
 
   if (post.sensitive && ctx.card.look.x.coverSensitive) {
     box.setAttribute("data-sensitive", "");
     if (interactive && ctx.interactive) {
-      const veil = mk(ctx.doc, box, "div", "orbit-card-veil");
+      const veil = part(box, "div", "veil");
       mountUi(ctx, veil, "orbit-card-veil-action", () =>
         h(Button, {
           label: WORDS.sensitive,
@@ -246,7 +246,7 @@ export function renderMedia(ctx: DrawCtx, parent: Element, post: XCardData, inte
 
   let idx = 0;
   lay.rows.forEach((size, rowIndex) => {
-    const row = mk(ctx.doc, box, "div", "orbit-card-media-row");
+    const row = part(box, "div", "media-row");
     row.style.flexGrow = growOf(lay.heights[rowIndex]!);
     for (const item of items.slice(idx, idx + size)) {
       renderMediaItem(ctx, row, post, item, interactive);

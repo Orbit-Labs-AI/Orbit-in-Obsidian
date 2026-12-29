@@ -3,7 +3,7 @@ import { fill } from "../../../ui/index.ts";
 import { shortText } from "../links.ts";
 import { hostOf } from "../sources.ts";
 import { mountPictureSlot } from "./media.ts";
-import { drawGlyph, drawHostIcon, drawMenuButton, drawRenewBar, mk, safeLink, type DrawCtx } from "./state.ts";
+import { drawGlyph, drawHostIcon, drawMenuButton, drawRenewBar, part, safeLink, type DrawCtx } from "./state.ts";
 import { formatCount, formatDate, httpsUrl } from "./when.ts";
 import { say, WORDS } from "./words.ts";
 
@@ -16,31 +16,31 @@ const GH_STATES = {
 
 function drawLink(ctx: DrawCtx, card: HTMLElement, data: GitHubCardData | WebCardData): void {
   const title = data.title || shortText(data.url);
-  safeLink(ctx.doc, card, data.url, "orbit-card-title", title);
+  safeLink(card, data.url, "title", title);
 
   if (data.description) {
-    const desc = mk(ctx.doc, card, "p", "orbit-card-desc", data.description);
+    const desc = part(card, "p", "desc", data.description);
     desc.setAttribute("dir", "auto");
   }
 
   if (data.picture && httpsUrl(data.picture)) {
-    const media = mk(ctx.doc, card, "div", "orbit-card-web-media");
+    const media = part(card, "div", "web-media");
     mountPictureSlot(ctx, media, {
       url: data.picture,
       alt: "",
-      imgClass: "orbit-card-web-img",
+      imgClass: "web-img",
       allowPressButton: true,
     });
   }
 }
 
 export function renderGitHub(ctx: DrawCtx, parent: Element, data: GitHubCardData, isRenewing: boolean): void {
-  const card = mk(ctx.doc, parent, "article", "orbit-card orbit-card-link orbit-card-github");
+  const card = part(parent, "article", "link github");
   if (isRenewing) drawRenewBar(ctx, card);
 
-  const head = mk(ctx.doc, card, "header", "orbit-card-source");
+  const head = part(card, "header", "source");
   drawGlyph(ctx.doc, head, "github", "orbit-card-provider-glyph");
-  mk(ctx.doc, head, "span", "orbit-card-site", data.site || `GitHub · ${data.repo}`);
+  part(head, "span", "site", data.site || `GitHub · ${data.repo}`);
   drawMenuButton(ctx, head);
   drawLink(ctx, card, data);
 
@@ -66,29 +66,27 @@ export function renderGitHub(ctx: DrawCtx, parent: Element, data: GitHubCardData
   }
 
   if (stateKey || metaItems.length) {
-    const meta = mk(ctx.doc, card, "div", "orbit-card-meta");
+    const meta = part(card, "div", "meta");
     if (stateKey) {
-      const pill = mk(ctx.doc, meta, "span", "orbit-card-gh-state", say(GH_STATES[stateKey], ctx.language));
+      const pill = part(meta, "span", "gh-state", say(GH_STATES[stateKey], ctx.language));
       pill.setAttribute("data-gh-state", stateKey);
     }
-    for (const part of metaItems) {
-      mk(ctx.doc, meta, "span", "orbit-card-meta-item", part);
-    }
+    for (const item of metaItems) part(meta, "span", "meta-item", item);
   }
 }
 
 export function renderWeb(ctx: DrawCtx, parent: Element, data: WebCardData, isRenewing: boolean): void {
-  const card = mk(ctx.doc, parent, "article", "orbit-card orbit-card-link orbit-card-web");
+  const card = part(parent, "article", "link web");
   if (isRenewing) drawRenewBar(ctx, card);
 
-  const head = mk(ctx.doc, card, "header", "orbit-card-source");
-  const iconHolder = mk(ctx.doc, head, "span", "orbit-card-favicon");
+  const head = part(card, "header", "source");
+  const iconHolder = part(head, "span", "favicon");
   const drawGlobe = (holder: Element) => drawHostIcon(ctx, holder, "globe", "orbit-card-provider-icon");
   if (data.icon && httpsUrl(data.icon)) {
     mountPictureSlot(ctx, iconHolder, {
       url: data.icon,
       alt: "",
-      imgClass: "orbit-card-favicon-img",
+      imgClass: "favicon-img",
       allowPressButton: false,
       allowRetry: false,
       onFallback: holder => drawGlobe(holder),
@@ -96,16 +94,16 @@ export function renderWeb(ctx: DrawCtx, parent: Element, data: WebCardData, isRe
   } else {
     drawGlobe(iconHolder);
   }
-  mk(ctx.doc, head, "span", "orbit-card-site", data.site || hostOf(data.url));
+  part(head, "span", "site", data.site || hostOf(data.url));
   drawMenuButton(ctx, head);
   drawLink(ctx, card, data);
 
   const formattedDate = formatDate(data.date, ctx.card.look.dateFormat, ctx.language);
   if (data.author || formattedDate) {
-    const meta = mk(ctx.doc, card, "div", "orbit-card-meta");
-    if (data.author) mk(ctx.doc, meta, "span", "orbit-card-meta-item", data.author);
+    const meta = part(card, "div", "meta");
+    if (data.author) part(meta, "span", "meta-item", data.author);
     if (formattedDate) {
-      const time = mk(ctx.doc, meta, "time", "orbit-card-meta-item", formattedDate);
+      const time = part(meta, "time", "meta-item", formattedDate);
       if (data.date) time.setAttribute("datetime", data.date);
     }
   }

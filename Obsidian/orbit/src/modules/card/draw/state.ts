@@ -28,36 +28,36 @@ export interface DrawCtx {
   readonly interactive: boolean;
 }
 
-export function mk<K extends keyof HTMLElementTagNameMap>(
-  doc: Document,
-  parent: Element,
-  tag: K,
-  cls?: string,
-  text?: string,
+function element<K extends keyof HTMLElementTagNameMap>(
+  parent: Element, tag: K, cls: string, text?: string,
 ): HTMLElementTagNameMap[K] {
-  const node = doc.createElement(tag);
-  if (cls) node.className = cls;
+  const node = parent.ownerDocument.createElement(tag);
+  node.className = cls;
   if (text !== undefined) node.textContent = text;
   parent.append(node);
   return node;
 }
 
-export function srOnly(doc: Document, parent: Element, text: string): HTMLSpanElement {
-  const span = mk(doc, parent, "span", "orbit", text);
+export function part<K extends keyof HTMLElementTagNameMap>(parent: Element, tag: K, names: string, text?: string) {
+  const prefix = tag === "article" ? "orbit-card orbit-card-" : "orbit-card-";
+  return element(parent, tag, prefix + names.replaceAll(" ", " orbit-card-"), text);
+}
+
+export function srOnly(parent: Element, text: string): HTMLSpanElement {
+  const span = element(parent, "span", "orbit", text);
   span.setAttribute("data-unseen", "");
   return span;
 }
 
 export function safeLink(
-  doc: Document,
   parent: Element,
   rawHref: unknown,
-  cls?: string,
+  name: string,
   text?: string,
 ): HTMLAnchorElement | HTMLSpanElement {
   const safe = httpsUrl(rawHref);
-  if (!safe) return mk(doc, parent, "span", cls, text);
-  const anchor = mk(doc, parent, "a", cls, text);
+  if (!safe) return part(parent, "span", name, text);
+  const anchor = part(parent, "a", name, text);
   anchor.href = safe;
   anchor.target = "_blank";
   anchor.rel = "noopener noreferrer";
@@ -65,7 +65,7 @@ export function safeLink(
 }
 
 export function mountUi(ctx: DrawCtx, parent: Element, cls: string, draw: () => Child, life: Life = ctx.life): HTMLSpanElement {
-  const holder = mk(ctx.doc, parent, "span", cls);
+  const holder = element(parent, "span", cls);
   const mounted = mount(ctx.host, holder, draw);
   life.own(mounted.end);
   return holder;
@@ -80,12 +80,12 @@ export function drawGlyph(doc: Document, parent: Element, name: GlyphName, cls?:
   path.setAttribute("d", GLYPHS[name]);
   svg.append(path);
   parent.append(svg);
-  if (label) srOnly(doc, parent, label);
+  if (label) srOnly(parent, label);
   return svg;
 }
 
 export function drawHostIcon(ctx: DrawCtx, parent: Element, name: string, cls?: string): HTMLSpanElement {
-  const span = mk(ctx.doc, parent, "span", cls ? `orbit orbit-icon ${cls}` : "orbit orbit-icon");
+  const span = element(parent, "span", cls ? `orbit orbit-icon ${cls}` : "orbit orbit-icon");
   span.setAttribute("aria-hidden", "true");
   const svg = ctx.host.icon(name);
   if (svg) {
@@ -129,36 +129,36 @@ function openWordsFor(provider: CardProviderId): Words {
   return WORDS.openLink;
 }
 
-export function renderPaperFallback(ctx: DrawCtx, parent: Element): void {
+function drawState(ctx: DrawCtx, parent: Element, kind: "paper-link" | "loading" | "press" | "problem") {
   const { ref } = ctx.card;
-  const box = mk(ctx.doc, parent, "article", "orbit-card orbit-card-paper-link");
-  const title = shortText(ref.url) || ref.url;
-  safeLink(ctx.doc, box, ref.url, "orbit-card-title", title);
+  const box = part(parent, "article", kind);
+  if (kind !== "paper-link") {
+    const head = part(box, "header", "source");
+    drawProviderIcon(ctx, head, ref.provider);
+    part(head, "span", "site", frameLabel(ref.provider, ref.url));
+    drawMenuButton(ctx, head);
+  }
+  if (kind !== "loading") safeLink(box, ref.url, "title", shortText(ref.url) || ref.url);
+  return box;
+}
+
+export function renderPaperFallback(ctx: DrawCtx, parent: Element): void {
+  drawState(ctx, parent, "paper-link");
 }
 
 export function renderLoading(ctx: DrawCtx, parent: Element): void {
-  const { ref } = ctx.card;
-  const box = mk(ctx.doc, parent, "article", "orbit-card orbit-card-loading");
+  const box = drawState(ctx, parent, "loading");
   box.setAttribute("aria-busy", "true");
-  const head = mk(ctx.doc, box, "header", "orbit-card-source");
-  drawProviderIcon(ctx, head, ref.provider);
-  mk(ctx.doc, head, "span", "orbit-card-site", frameLabel(ref.provider, ref.url));
-  drawMenuButton(ctx, head);
   mountUi(ctx, box, "orbit-card-skeleton", () =>
     h(LoadingState, { kind: "skeleton", shape: "text", count: 2, delay: 0, slowAfter: 30_000, deadline: 0, label: WORDS.loading }),
   );
 }
 
 export function renderPress(ctx: DrawCtx, parent: Element): void {
-  const { ref, does } = ctx.card;
-  const box = mk(ctx.doc, parent, "article", "orbit-card orbit-card-press");
-  const head = mk(ctx.doc, box, "header", "orbit-card-source");
-  drawProviderIcon(ctx, head, ref.provider);
-  mk(ctx.doc, head, "span", "orbit-card-site", frameLabel(ref.provider, ref.url));
-  drawMenuButton(ctx, head);
-  safeLink(ctx.doc, box, ref.url, "orbit-card-title", shortText(ref.url) || ref.url);
+  const { does } = ctx.card;
+  const box = drawState(ctx, parent, "press");
   if (ctx.interactive && does.load) {
-    const actions = mk(ctx.doc, box, "div", "orbit-card-actions");
+    const actions = part(box, "div", "actions");
     mountUi(ctx, actions, "orbit-card-action", () =>
       h(Button, { label: WORDS.pressLoad, tone: "quiet", onPress: does.load! }),
     );
@@ -167,19 +167,14 @@ export function renderPress(ctx: DrawCtx, parent: Element): void {
 
 export function renderProblem(ctx: DrawCtx, parent: Element, why: ProblemWhy): void {
   const { ref, does } = ctx.card;
-  const box = mk(ctx.doc, parent, "article", "orbit-card orbit-card-problem");
+  const box = drawState(ctx, parent, "problem");
   box.setAttribute("data-why", why);
-  const head = mk(ctx.doc, box, "header", "orbit-card-source");
-  drawProviderIcon(ctx, head, ref.provider);
-  mk(ctx.doc, head, "span", "orbit-card-site", frameLabel(ref.provider, ref.url));
-  drawMenuButton(ctx, head);
-  safeLink(ctx.doc, box, ref.url, "orbit-card-title", shortText(ref.url) || ref.url);
   const message = problemMessage(why, { provider: ref.provider, canConnect: Boolean(does.connect) });
-  mk(ctx.doc, box, "p", "orbit-card-reason", say(message, ctx.language));
-  const actions = mk(ctx.doc, box, "div", "orbit-card-actions");
+  part(box, "p", "reason", say(message, ctx.language));
+  const actions = part(box, "div", "actions");
   const safeHref = httpsUrl(ref.url);
   if (safeHref) {
-    safeLink(ctx.doc, actions, safeHref, "orbit-card-open", say(openWordsFor(ref.provider), ctx.language));
+    safeLink(actions, safeHref, "open", say(openWordsFor(ref.provider), ctx.language));
   }
   if (ctx.interactive && why === "connect" && does.connect) {
     mountUi(ctx, actions, "orbit-card-action", () =>
