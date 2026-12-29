@@ -56,6 +56,44 @@ test("pack without index, or beside loose copies, gives each root once and names
   }
 });
 
+test("when deletions outrun a pack, report the missing result and hold the orphan until the history arrives", { tags: ["transfer.import-records"] }, async t => {
+  const states = new Map<string, unknown>();
+  const { run, files, reports, device } = await setup("accident-pack-deletions-first", {
+    ...roots, accepts: (_, event) => event === "decision",
+    async *read(source) {
+      const byId = new Map<string, OldEvent[]>();
+      for await (const file of source.files()) {
+        const event = JSON.parse(file.text);
+        if (!byId.has(event.entityId)) byId.set(event.entityId, []);
+        byId.get(event.entityId)!.push({ ...event, ...file });
+      }
+      states.clear();
+      for (const [id, history] of byId) states.set(id, oldVersions(history)?.values.outcome);
+    },
+  });
+  t.after(() => device.close());
+  const baseline = "90000000-0000-4000-8000-000000000001", orphan = "90000000-0000-4000-8000-000000000002", unresolved = "90000000-0000-4000-8000-000000000003";
+  const gaps = () => reports.at(-1)!.remarks.filter(row => row.field === "decision" && row.is === "missing-pack").map(row => row.id).sort();
+  await run();
+  assert.deepEqual(gaps(), [orphan, unresolved]);
+  assert.equal(states.has(orphan), false);
+  assert.equal(states.get(baseline), "");
+  assert.equal(states.get(unresolved), "");
+  const next = oldStore("accident-pack-deletions-first-stage2").files;
+  const index = [...next.keys()].find(path => path.endsWith(".index.json"))!;
+  files.set(index, next.get(index)!);
+  await run();
+  assert.equal(states.has(unresolved), false);
+  assert.equal(states.get(baseline), "");
+  const body = index.replace(/\.index\.json$/, ".json");
+  files.set(body, next.get(body)!);
+  await run();
+  assert.deepEqual(gaps(), []);
+  assert.equal(states.get(orphan), "a");
+  assert.equal(states.get(unresolved), "x");
+  assert.equal(states.get(baseline), "");
+});
+
 test("a torn loose event is shown verbatim; removing it does not change its neighbour", { tags: ["transfer.import-records"] }, async () => {
   const { run, files, expected, device, reports } = await setup("accident-cut-file");
   const path = expected.expectedWarnings.find(one => one.path.includes("/events/"))!.path;
