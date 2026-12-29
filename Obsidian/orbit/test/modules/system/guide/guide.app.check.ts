@@ -127,7 +127,7 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
     await hand.reach("try the board", button, say(stop("board").by.name), "[role=dialog]");
     await hand.until("the board opens beside the card", () => !!document.querySelector(".workspace-leaf.mod-active [data-type='orbit-board'], .workspace-leaf.mod-active .orbit-page"));
     await picture("8-tour-tried");
-    await hand.reach("a place of the board", () => document.querySelector<HTMLElement>(".workspace-leaf.mod-active .orbit-page-title"));
+    await hand.reach("a layout tab of the board", name => [...document.querySelectorAll<HTMLElement>(".workspace-leaf.mod-active [role=tab], .workspace-leaf.mod-active button")].find(one => one.getClientRects().length && one.innerText.trim() === name), two("列表", "List"));
     assert.equal(await hand.run(card, say(stop("board").name)), true, "a press in the board leaves the card open");
     await hand.reach("the next stop", button, two("下一处", "Next"), "[role=dialog]");
     await hand.until("the card of the inbox", card, say(stop("inbox").name));
