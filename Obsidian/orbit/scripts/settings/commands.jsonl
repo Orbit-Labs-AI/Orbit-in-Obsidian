@@ -2,6 +2,8 @@
 {"id":"activity.open","name":{"zh":"打开动态","en":"Open Activity"},"replaces":["team/orbit-notify/command/open-bulletin","personal/orbit-notify/command/open-activity"]}
 {"id":"alphaino.open","name":{"zh":"打开与 AlphainO 的对话","en":"Open a chat with AlphainO"}}
 {"id":"board.open","name":{"zh":"打开看板","en":"Open the board"},"replaces":["team/orbit-board/command/open-board","personal/orbit-board/command/open-board"]}
+{"id":"calendar.open","name":{"zh":"打开日历","en":"Open the calendar"}}
+{"id":"calendar.open-reminders","name":{"zh":"打开我的提醒","en":"Open my reminders"}}
 {"id":"card.refresh","name":{"zh":"更新这篇笔记的链接卡片","en":"Renew the link cards of this note"},"when":"a note with link cards is open","replaces":["team/orbit-tweet-card/command/refresh-cards","personal/orbit-tweet-card/command/refresh-cards"]}
 {"id":"card.toggle","name":{"zh":"把链接变成卡片或变回链接","en":"Turn a link into a card or back"},"when":"the cursor is on a link or a card","replaces":["team/orbit-tweet-card/command/toggle-line-card","personal/orbit-tweet-card/command/switch-card-link"]}
 {"id":"comment.open-new","name":{"zh":"评论选中的文字或整篇笔记","en":"Comment on the selection or the note"},"when":"a note is open","hotkey":"Mod+Shift+M","replaces":["team/orbit-comments/command/comment-selection","team/orbit-comments/command/comment-document","personal/orbit-personal/command/comment-selection","personal/orbit-personal/command/comment-document"]}
