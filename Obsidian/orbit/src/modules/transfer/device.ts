@@ -48,7 +48,8 @@ export function deviceDrafts(context: Context) {
       try { entries = device.entries(storage); } catch { left.push({ what: name, why: unreadable }); continue; }
       for (const [key, value] of Object.entries(entries)) {
         if (name === "orbit-ui-draft:") {
-          if (!plain(value) || team && value.actor !== device.login) continue;
+          if (!plain(value)) { left.push({ what: name, why: unreadable }); continue; }
+          if (team && value.actor !== device.login) continue;
           keep(name, ["transfer", context.me, key], value);
           continue;
         }

@@ -1,4 +1,7 @@
-import type { ExportHostAdapter, ExportNoteRef } from "../../platform/export-adapter.ts";
+import { canRegisterPath, fileRegister, pagePrivacy, type FileRegister } from "../../contracts/document.ts";
+import { getMarkdown } from "../../contracts/export.ts";
+import { Refusal, type Context, type Item, type Speaker } from "../../kernel/index.ts";
+import type { ExportHostAdapter, ExportNoteRef, PdfRenderHost } from "../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Still, StillDocument, StillFootnote, StillImageData } from "../../shared/still.ts";
@@ -11,38 +14,100 @@ import type { WordExportResult, WordExportWarning, WordExportWarningCode } from 
 /** What a look at the document makes only once its place is on the sheet, by the data that stands there until then. */
 export type Drawings = ReadonlyMap<StillImageData, () => Promise<Still>>;
 
+export function noNote(): never {
+  throw new Refusal("no-note", getMarkdown.refuses["no-note"]!);
+}
+
+export function protectExports(context: Context, turn: Speaker, adapter: ExportHostAdapter): ExportHostAdapter {
+  let current: Item<Record<string, never>, FileRegister> | undefined;
+  const look = context.look(turn);
+  context.defer(context.items(fileRegister, ([item]) => { current = item; }));
+  const shared = (path: string) => {
+    if (context.signal.aborted || turn.signal.aborted || !canRegisterPath(path)) return false;
+    if (current) return current.code?.privacy(path, look) === "shared";
+    return context.workspace.kind === "solo" && pagePrivacy(context.workspace, path) === "shared";
+  };
+  return {
+    ...adapter, shared,
+    async readNoteMarkdown(note) {
+      if (!shared(note.path)) noNote();
+      const text = await adapter.readNoteMarkdown(note);
+      if (!shared(note.path)) noNote();
+      return text;
+    },
+  };
+}
+
+export class ExportSources {
+  readonly #paths = new Set<string>();
+  readonly #host: PdfRenderHost;
+
+  constructor(host: PdfRenderHost) {
+    this.#host = host;
+  }
+
+  include(path: string) {
+    if (this.#host.shared && !this.#host.shared(path)) noNote();
+    this.#paths.add(path);
+  }
+
+  readonly check = () => {
+    for (const path of this.#paths) if (this.#host.shared && !this.#host.shared(path)) noNote();
+  };
+
+  async read(note: ExportNoteRef) {
+    this.include(note.path);
+    const markdown = await this.#host.readNoteMarkdown(note);
+    this.include(note.path);
+    return markdown;
+  }
+}
+
 export interface WordInspectionResult {
+  readonly check: () => void;
   readonly doc: StillDocument;
   readonly later: Drawings;
   readonly omissions: readonly ExportOmission[];
+}
+
+interface WordOptions {
+  readonly isLook?: boolean;
+  readonly orbit?: NoteExportWays["orbit"];
 }
 
 function buildNoteWays(
   note: ExportNoteRef,
   adapter: ExportHostAdapter,
   wordAdapter: WordHostAdapter,
+  sources: ExportSources,
   later?: Map<StillImageData, () => Promise<Still>>,
+  options?: WordOptions,
 ): NoteExportWays {
   return {
     path: note.path,
+    ...(options?.orbit ? { orbit: options.orbit } : {}),
     title: note.basename,
     strictLineBreaks: adapter.getVaultConfig("strictLineBreaks") === true,
     today: () => adapter.formatDateNow().date,
-    note: async ref => {
-      const targetPath = adapter.resolveLink(ref.target, note.path);
+    note: async (ref, from) => {
+      const targetPath = adapter.resolveLink(ref.target, from);
       if (!targetPath) return null;
+      sources.include(targetPath);
       const targetNote = adapter.getNoteByPath(targetPath);
       if (!targetNote) return null;
-      const md = await adapter.readNoteMarkdown(targetNote);
+      const md = await sources.read(targetNote);
       return {
         key: targetNote.path,
         title: targetNote.basename,
         tree: parse(md),
       };
     },
-    picture: async ref => {
-      const resolvedPath = adapter.resolveLink(ref.target, note.path) ?? ref.target;
+    picture: async (ref, from) => {
+      if (/^[a-z][a-z0-9+.-]*:/i.test(ref.target)) return null;
+      const resolvedPath = adapter.resolveLink(ref.target, from) ?? ref.target;
+      sources.include(resolvedPath);
       const bytes = await wordAdapter.readBinaryAsset(resolvedPath);
+      sources.include(resolvedPath);
       if (!bytes || bytes.byteLength === 0) return null;
       const kind = detectImageKind(resolvedPath, bytes);
       if (!kind) return null;
@@ -152,15 +217,16 @@ export async function inspectNotesForWord(
   adapter: ExportHostAdapter,
   wordAdapter: WordHostAdapter,
   title?: string,
-  options?: { readonly isLook?: boolean },
+  options?: WordOptions,
 ): Promise<WordInspectionResult> {
+  const sources = new ExportSources(adapter);
   const later = new Map<StillImageData, () => Promise<Still>>();
   const docs: StillDocument[] = [];
   const omissionLists: (readonly ExportOmission[])[] = [];
 
   for (const file of files) {
-    const md = await adapter.readNoteMarkdown(file);
-    const ways = buildNoteWays(file, adapter, wordAdapter, options?.isLook ? later : undefined);
+    const md = await sources.read(file);
+    const ways = buildNoteWays(file, adapter, wordAdapter, sources, options?.isLook ? later : undefined, options);
     const result = await fromNote(parse(md), ways);
     docs.push(result.doc);
     omissionLists.push(result.omissions);
@@ -168,7 +234,9 @@ export async function inspectNotesForWord(
 
   const doc = mergeStillDocuments(docs, title);
   const omissions = mergeOmissions(omissionLists);
+  sources.check();
   return {
+    check: sources.check,
     doc,
     later,
     omissions,

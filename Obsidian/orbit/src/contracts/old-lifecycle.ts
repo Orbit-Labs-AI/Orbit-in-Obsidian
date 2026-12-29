@@ -67,10 +67,13 @@ export async function* earlierActions(source: OldSource) {
     if (uncertain.has(entry.id) || returned.has(entry.id) || entry.action === "restore") continue;
     for (const { path, to, back } of entry.paths) {
       if (back) continue;
+      const id = digest(JSON.stringify([source.edition, entry.id, path, to]));
+      if (to && source.isHere(path) && !source.isHere(to) &&
+          (source.retained?.("move:" + id, entry.source.path) || source.retained?.("file:" + id, entry.source.path))) continue;
       if (source.isHere(path) || to && !source.isHere(to)) { yield lifecycleIssue(entry.source); continue; }
       const signed = { at: entry.at, by: { person: entry.author } };
       yield {
-        key: `move:${digest(JSON.stringify([source.edition, entry.id, path, to]))}` as Key<"move">,
+        key: `move:${id}` as Key<"move">,
         private: source.private(path) || !!to && source.private(to),
         record: { from: source.edition + ":lifecycle", place: entry.source.path, ...signed, made: signed },
         entry, path, to,

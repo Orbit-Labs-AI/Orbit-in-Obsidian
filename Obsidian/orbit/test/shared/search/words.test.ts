@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { blockKinds, type Sheet } from "../../../src/shared/search/types.ts";
+import { freeWords } from "../../../src/shared/search/conditions.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
 
 type Part = readonly [typeof blockKinds[number], string];
@@ -235,6 +236,21 @@ test("Obsidian's built-in search and the same questions on five synthetic notes 
     if (read.wrong || found !== expected) different.push(query + ": " + (read.wrong?.says.en ?? found) + " instead of " + expected);
   }
   assert.deepEqual(different, []);
+});
+
+test("model inputs use only free words from valid queries, just like the isolated matcher", () => {
+  const examples = [
+    'blue "open water" path:notes', "blue /(/", "blue linked-from:(a b)", "blue [score: /(/ ]",
+    "blue -line:(/(/ red)", "blue tag:/(/", "blue ignore-case:linked-from:/invalid/", "blue (",
+  ];
+  for (const matchCase of [true, false]) {
+    for (const query of [...examples, ...native.map(([words]) => "river " + words)]) {
+      assert.equal(freeWords(query, matchCase), readQuestion(query, matchCase).free, query);
+    }
+  }
+  assert.equal(freeWords(examples[0]!, false), "blue open water");
+  assert.equal(freeWords("blue /(/", false), "");
+  assert.equal(freeWords("blue linked-from:(a b)", false), "");
 });
 
 test("heading, links and linked-from stay scoped to their own evidence", () => {

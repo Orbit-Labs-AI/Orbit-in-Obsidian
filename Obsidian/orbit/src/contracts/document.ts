@@ -402,16 +402,16 @@ export const documentModule = contract({
   reads: [settings, deviceSettings],
   collections: [registeredFiles, fileSnapshot],
   settings: [excludedFolders, watchedFolders],
-  operations: { importFiles: oldFileWriter.team, importSoloFiles: oldFileWriter.solo, checkNote, checkName, createNote, ensureFile, getFile, saveSnapshot, updateRegister },
+  operations: { checkNote, checkName, createNote, ensureFile, getFile, importFiles: oldFileWriter.team, importSoloFiles: oldFileWriter.solo, saveSnapshot, updateRegister },
   signals: [registerChanged],
   points: [fileRegister, noteScope, noteBirth],
   gives: [
-    give(oldKinds, { id: "document.old", feature: "document.move-tracking", data: { feature: "document.move-tracking" }, order: -100 }),
     give(noteBirth, { id: "document.birth", feature: "document.auto-attribution", data: {} }),
     command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
     newNoteDialog,
     way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),
     give(managedNotes, { id: "document.notes", feature: "document.agent-create-update", data: {} }),
+    give(oldKinds, { id: "document.old", feature: "document.move-tracking", data: { feature: "document.move-tracking" }, order: -100 }),
     give(privacy, { id: "document.privacy", feature: "document.move-tracking", data: {} }),
     give(fileRegister, {
       id: "document.register",

@@ -51,6 +51,22 @@ test("an explicit import preserves the source, retries once per record and keeps
   deepStrictEqual([...source.values()], ["我的记录", "not a record"]);
 });
 
+test("a damaged draft does not hide a readable neighbour in this vault or import another account", { tags: ["transfer.plugin-takeover"] }, t => {
+  const entries = { "here-orbit-ui-draft:bad": "{", "here-orbit-ui-draft:ok": '{"text":"untouched"}',
+    "other-orbit-ui-draft:notice": '{"text":"other vault"}', "here-orbit-decisions-drafts:ada2": '{"version":1}' };
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, "localStorage", saved);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  });
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { ...entries, getItem: (key: keyof typeof entries) => entries[key] } });
+  const app = { appId: "here", vault: { configDir: ".obsidian", adapter: {} } } as unknown as Parameters<typeof legacyVault>[0];
+  const [, [, provider]] = legacyVault(app, () => ({ me: "gh-ada", team: true }));
+  const device = provider as import("../../../src/contracts/old-records.ts").OldDevice;
+  deepStrictEqual({ ...device.entries("orbit-ui-draft:") }, { "orbit-ui-draft:bad": undefined, "orbit-ui-draft:ok": { text: "untouched" } });
+  deepStrictEqual(Object.keys(device.entries("orbit-decisions-drafts:ada")), []);
+});
+
 test("the old reader never scans Orbit-Ob notes, even in a mixed vault with an old Personal store", { tags: ["transfer.import-records"] }, async () => {
   const files = new Map([
     ["Orbit/store.json", JSON.stringify({ schema: 1, layout: 1, store: "orbit-personal" })],

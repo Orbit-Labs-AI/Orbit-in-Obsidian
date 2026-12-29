@@ -4,7 +4,7 @@ import { guardModule, privateFolder } from "../../../../src/contracts/guard.ts";
 import { identityModule, identityReads, type IdentityReads } from "../../../../src/contracts/identity.ts";
 import { tasks } from "../../../../src/contracts/task.ts";
 import { taskModules } from "../../task/fixture.ts";
-import { getFile, registeredFiles, type FileRegister } from "../../../../src/contracts/document.ts";
+import { ensureFile, getFile, registeredFiles, type FileRegister } from "../../../../src/contracts/document.ts";
 import { impact, lifecycleModule, moves, outcomes, restoreNote, retryMove } from "../../../../src/contracts/lifecycle.ts";
 import { oldKinds, type OldKind } from "../../../../src/contracts/old-records.ts";
 import { contract, implement, operation, shape, updateSettings, type Module } from "../../../../src/kernel/index.ts";
@@ -87,6 +87,20 @@ test("Team page history keeps the final name, deletion author and date, never de
   assert.equal(device.vault.textOf(final), files.get(final)!.toString());
 });
 
+test("a live deletion keeps its key and writer ahead of a later import of an older tombstone", { tags: ["document.move-tracking"] }, async t => {
+  const { device, orbit, world, run } = await open(t, "team-dev23");
+  const path = "Docs/已删除页面.md";
+  device.vault.seed(path, "created in this version");
+  const current = (await world.finish(orbit.me.call(ensureFile, { path }))).out.file;
+  device.vault.remove(path);
+  await world.finish(orbit.still());
+  const before = (await world.finish(orbit.me.call(getFile, { path }))).out;
+  assert.equal(before.key, current);
+  assert.equal(before.is, "deleted");
+  await run();
+  assert.deepEqual((await world.finish(orbit.me.call(getFile, { path }))).out, before);
+});
+
 test("a new note at the old deletion path survives the import and is not identified as the deleted one", { tags: ["document.move-tracking"] }, async t => {
   const { device, orbit, files, run } = await open(t, "team-dev23");
   const path = "Docs/已删除页面.md";
@@ -117,13 +131,14 @@ test("one source snapshot supports archive lookup and a refused restore can be r
 });
 
 test("Personal archives are restored only after a new preview and confirmation, not by importing or replaying the earlier operation", { tags: ["lifecycle.restore", "transfer.import-records"] }, async t => {
-  const { device, orbit, world, files, run } = await open(t, "personal-0.0.12");
+  const { device, orbit, world, files, run, reports } = await open(t, "personal-0.0.12");
   const path = "Archive/2026-09/待归档笔记.md", original = "Docs/待归档笔记.md", words = files.get(path)!.toString();
   await run();
   assert.equal(device.vault.textOf(path), words);
   const archive = [...orbit.me.all(moves)].find(one => one.destination === path);
   assert.ok(archive);
   assert.equal(archive.path, original);
+  device.vault.seed(path, words, device.vault.service.get(path)!.changed + 5_000);
   const task = "task:80000000-0000-4000-8000-000000000005";
   assert.equal(orbit.me.get(tasks, task)?.archived, true);
   const preview = (await world.finish(orbit.me.call(impact, { action: "restore", path }))).out;
@@ -135,6 +150,12 @@ test("Personal archives are restored only after a new preview and confirmation, 
   files.delete(path);
   files.set(original, Buffer.from(words));
   await run();
+  const latest = reports.at(-1)!;
+  const issues = [...latest.remarks, ...latest.private?.remarks ?? []];
+  assert.deepEqual(issues.filter(row => row.is === "missing" && row.path?.includes("lifecycle-ops")), []);
+  const pending = issues.filter(row => row.is === "lifecycle");
+  assert.equal(pending.length, 1);
+  assert.ok(pending[0]?.words?.includes("半途中断"));
   assert.equal(device.vault.textOf(original), words);
   assert.equal(orbit.me.get(outcomes, archive.ticket)?.state, "returned");
 });

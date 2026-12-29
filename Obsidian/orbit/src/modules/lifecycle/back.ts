@@ -14,6 +14,8 @@ export interface BackDeps extends PlanDeps {
   readonly returnOrigins: Map<string, Origin>;
 }
 
+const contents = (evidence: string) => evidence.slice(0, evidence.lastIndexOf(":"));
+
 export function approvedReturn(context: Pick<Context, "device" | "me">, stamp: Stamp | null) {
   return stamp?.device === context.device && stamp.by?.person === context.me;
 }
@@ -44,7 +46,8 @@ export function confirmRestore(deps: BackDeps) {
       for (const [ticket, roots] of byTicket) {
         const move = tx.get(moves, ticket);
         if (!move) throw changed();
-        if (move.$.made.old && (move.action !== "archive" || !move.evidence || roots.some(root => root.evidence !== move.evidence))) throw changed();
+        if (move.$.made.old && (tx.by.person !== deps.context.me || move.action !== "archive" || !move.evidence ||
+          roots.some(root => contents(root.evidence) !== contents(move.evidence)))) throw changed();
         if (!move.$.made.old && roots.some(root => !root.partialRestore && !root.alreadyBack)) {
           tx.delete(moves, ticket);
           continue;
@@ -88,7 +91,7 @@ async function returnFiles(
   const matchingProof = async (path: string, approved: string) => {
     if (!vault.get(path)) return;
     const found = await proof(vault, path);
-    if (found.slice(0, found.lastIndexOf(":")) === approved.slice(0, approved.lastIndexOf(":"))) return found;
+    if (contents(found) === contents(approved)) return found;
   };
   for (const item of pending) {
     caller.signal.throwIfAborted();

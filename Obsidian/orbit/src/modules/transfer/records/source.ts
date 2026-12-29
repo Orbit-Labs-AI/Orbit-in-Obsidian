@@ -154,9 +154,14 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
     file(path, at) {
       const key = JSON.stringify([path, at]);
       if (!resolved.has(key)) {
-        const moved = host.moved(path, at);
-        if (moved && host.private(moved)) privatePaths.add(path);
-        const file = host.file(moved ?? path, at);
+        let file = host.file(path, at);
+        if (!file || host.hasMoves?.(path)) {
+          const moved = host.moved(path, at);
+          if (moved) {
+            if (host.private(moved)) privatePaths.add(path);
+            file = host.file(moved, at) ?? file;
+          }
+        }
         if (!file) return null;
         resolved.set(key, file);
       }

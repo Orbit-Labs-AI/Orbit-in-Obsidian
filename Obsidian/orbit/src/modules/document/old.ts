@@ -19,8 +19,10 @@ export const oldFiles: OldKind<typeof registeredFiles> = {
   inspects: path => lifecyclePath(path),
   async *read(source) {
     for await (const one of earlierActions(source)) {
-      if (!("key" in one) || !one.to || source.file(one.to, one.entry.at)) continue;
-      yield { key: `file:${one.key.slice(5)}`, private: one.private, record: { ...one.record, values: { path: one.to, gone: false, sharedKeys: [] } } };
+      if (!("key" in one) || !one.to) continue;
+      const key = `file:${one.key.slice(5)}` as const, existing = source.file(one.to, one.entry.at);
+      if (existing && existing !== key) continue;
+      yield { key, private: one.private, record: { ...one.record, values: { path: one.to, gone: false, sharedKeys: [] } } };
     }
     if (source.edition !== "team") return;
     const histories = new Map<string, { file: OldFile; event: EarlierMove }[]>();

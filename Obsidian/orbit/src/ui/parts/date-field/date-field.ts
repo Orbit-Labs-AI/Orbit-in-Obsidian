@@ -1,10 +1,10 @@
 import { createElement, createRef } from "preact";
 import { addDays, addMonths, isDay, localDay, type Day } from "../../../shared/day.ts";
-import { component, state } from "../../component.ts";
-import { describedOf, Field, fieldIds, type ForeignEdit } from "../../field/field.ts";
-import { hint } from "../../hint.ts";
+import { component, state, type State } from "../../component.ts";
+import { Field } from "../../field/field.ts";
+import { pickerField, pickerFieldProps } from "../picker/picker.ts";
 import { Icon } from "../../icon.ts";
-import { claimKeys, composing, openLayer, type Layer } from "../../layers.ts";
+import { claimKeys, composing, tabbable } from "../../layers.ts";
 import { s } from "../../schema.ts";
 import { asWritten, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
@@ -84,7 +84,7 @@ export const DateSlip = component({
   const customN = state(parsedRep?.kind === "every" ? String(parsedRep.n) : "2");
   const customUnit = state<"days" | "weeks" | "months">(parsedRep?.kind === "every" ? parsedRep.unit : "weeks");
   const activeDay = state<Day>(initialDay);
-  const inputRef = createRef<HTMLInputElement>();
+  const slipRef = createRef<HTMLDivElement>(), inputRef = createRef<HTMLInputElement>();
   const gridRef = createRef<HTMLDivElement>();
   const touch = ui.host.hands.peek().keyboard === "screen";
   let dayTouched = false, timeTouched = false, repeatTouched = false;
@@ -129,7 +129,14 @@ export const DateSlip = component({
   };
 
   claimKeys(ui.ground, ui.life, event => {
-    if (event.key !== "Escape" || composing(event)) return false;
+    if (composing(event)) return false;
+    if (event.key === "Tab" && slipRef.current) {
+      const stops = tabbable(slipRef.current);
+      if (event.target !== stops.at(event.shiftKey ? 0 : -1)) return false;
+      stops.at(event.shiftKey ? -1 : 0)!.focus();
+      return true;
+    }
+    if (event.key !== "Escape") return false;
     if (typed.peek()) {
       typed.value = "";
       return true;
@@ -230,6 +237,17 @@ export const DateSlip = component({
     if (next && inRange(next)) focusDay(next);
   };
 
+  const repeats = <T extends string>(part: string, selected: State<T>, choices: readonly { id: T; label: Words }[]) =>
+    createElement("div", { ...ui.at(part), role: "radiogroup", "aria-labelledby": ui.id("rep-label") },
+      choices.map(({ id, label }) => createElement("button", {
+        ...ui.at("rep-btn", { on: selected.value === id }),
+        key: id || "none",
+        type: "button",
+        role: "radio",
+        "aria-checked": selected.value === id,
+        onClick: () => { repeatTouched = true; selected.value = id; },
+      }, ui.say(label))));
+
   return ({ spec }) => {
     const lang = ui.host.language.value;
     const { today, withTime, withRepeat, chineseHolidays, dayMarks, cues, onClear, onClose } = spec;
@@ -254,7 +272,7 @@ export const DateSlip = component({
     const quicks = quickDateChoices(today);
     const monthCues = cues.filter(c => c.day.startsWith(prefix));
 
-    return createElement("div", ui.at(),
+    return createElement("div", { ...ui.at(), ref: slipRef },
       createElement("span", { class: "orbit", id: ui.id("slip-title"), "data-unseen": "" }, ui.say(spec.label)),
       createElement("div", ui.at("entry"),
         createElement("input", {
@@ -350,15 +368,9 @@ export const DateSlip = component({
         })),
       withRepeat && createElement("div", ui.at("extra-col"),
         createElement("span", { ...ui.at("extra-label"), id: ui.id("rep-label") }, ui.say("repeatLabel")),
-        createElement("div", { ...ui.at("rep-chips"), role: "radiogroup", "aria-labelledby": ui.id("rep-label") },
-          [...REPEAT_PRESETS, ...(rawRepeat.value ? [{ id: "__raw__", label: asWritten(rawRepeat.value.trim()) }] : [])].map(p => createElement("button", {
-            ...ui.at("rep-btn", { on: pendingRepeatKind.value === p.id }),
-            key: p.id || "none",
-            type: "button",
-            role: "radio",
-            "aria-checked": pendingRepeatKind.value === p.id,
-            onClick: () => { repeatTouched = true; pendingRepeatKind.value = p.id; },
-          }, ui.say(p.label)))),
+        repeats("rep-chips", pendingRepeatKind, rawRepeat.value
+          ? [...REPEAT_PRESETS, { id: "__raw__", label: asWritten(rawRepeat.value.trim()) }]
+          : REPEAT_PRESETS),
         pendingRepeatKind.value === "every" && createElement("div", ui.at("custom-rep"),
           createElement("label", { ...ui.at("extra-label"), for: ui.id("rep-n") }, ui.say("intervalLabel")),
           createElement("input", {
@@ -370,15 +382,7 @@ export const DateSlip = component({
             value: customN.value,
             onInput: (event: InputEvent) => { repeatTouched = true; customN.value = (event.currentTarget as HTMLInputElement).value; },
           }),
-          createElement("div", { ...ui.at("rep-units"), role: "radiogroup", "aria-labelledby": ui.id("rep-label") },
-            (["days", "weeks", "months"] as const).map(u => createElement("button", {
-              ...ui.at("rep-btn", { on: customUnit.value === u }),
-              key: u,
-              type: "button",
-              role: "radio",
-              "aria-checked": customUnit.value === u,
-              onClick: () => { repeatTouched = true; customUnit.value = u; },
-            }, ui.say(u)))))),
+          repeats("rep-units", customUnit, (["days", "weeks", "months"] as const).map(id => ({ id, label: ui.words(id) }))))),
       createElement("div", ui.at("foot"),
         spec.clearable && (pendingDay.value || spec.savedDate) && createElement(Button, { label: ui.words("clear"), onPress: () => { onClear(); onClose("done"); } }),
         (withTime || withRepeat) && createElement(Button, { label: ui.words("apply"), tone: "main", onPress: applyAll })));
@@ -423,25 +427,16 @@ export const DateField = component({
   name: ["日期与重复", "Date field"],
   purpose: ["用自然语言或单月日历选择日期、时间与重复规则，支持中国节假日、调休与前置截止提示。", "Natural-language and single-month calendar picker for dates, times and repeat rules, with Chinese holidays/workdays and prerequisite cues."],
   props: {
-    label: s.words(),
+    ...pickerFieldProps,
     value: s.bound(s.text()),
     time: s.optional(s.bound(s.text())),
     repeat: s.optional(s.bound(s.text())),
     today: s.optional(s.text()),
-    place: s.preset(s.choice("dialog", "settings", "cell"), "dialog"),
-    placeholder: s.optional(s.words()),
-    note: s.optional(s.words()),
-    problem: s.optional(s.words()),
-    locked: s.optional(s.words()),
-    scope: s.optional(s.choice("team", "person", "device")),
     clearable: s.preset(s.flag(), true),
     chineseHolidays: s.preset(s.flag(), true),
     dayMarks: s.optional(s.own<Readonly<Record<Day, DayMark>>>()),
     cues: s.preset(s.own<readonly DateCue[]>(), []),
     onCommit: s.optional(s.act<[day: string, time: string, repeat: string]>()),
-    onReset: s.optional(s.act()),
-    changed: s.optional(s.own<ForeignEdit>()),
-    first: s.preset(s.flag(), false),
   },
   words: {
     choose: ["选择日期", "Choose a date"],
@@ -462,27 +457,20 @@ export const DateField = component({
     wrong: ["日期有误，不移动邻居", "Invalid with zero layout shift"],
   },
 }, ui => {
-  const ids = fieldIds(ui);
-  const triggerRef = createRef<HTMLButtonElement>();
-  const open = state(false);
-  let layer: Layer | null = null;
-  let told = false;
-
-  const openSlip = () => {
-    const p = ui.props.peek();
-    if (p.locked || !triggerRef.current) return;
-    if (layer?.open) return layer.close("closed");
-    const baseToday = p.today && isDay(p.today) ? p.today : localDay(Date.now());
+  const { triggerRef, open, controls } = pickerField(ui, "dialog", () => {
+    const { today } = ui.props.peek();
+    const baseToday = today && isDay(today) ? today : localDay(Date.now());
     let commitPending: (() => void) | null = null;
-    const opened = openLayer(ui.ground, ui.life, {
-      kind: "popover",
-      anchor: triggerRef.current,
-      onClose: reason => {
-        if (reason === "outside") commitPending?.();
-        if (layer === opened) { layer = null; open.value = false; }
-      },
+    return {
+      onClose: reason => { if (reason === "outside") commitPending?.(); },
       draw: l => {
         const cur = ui.props.value;
+        const commit = (day: Day, time: string, repeat: string) => {
+          cur.value.value = day;
+          if (cur.time) cur.time.value = time;
+          if (cur.repeat) cur.repeat.value = repeat;
+          cur.onCommit?.(day, time, repeat);
+        };
         return createElement(DateSlip, {
           spec: {
             label: cur.label,
@@ -497,43 +485,18 @@ export const DateField = component({
             chineseHolidays: cur.chineseHolidays,
             dayMarks: cur.dayMarks,
             cues: cur.cues,
-            onCommit: (day, t, r) => {
-              cur.value.value = day;
-              if (cur.time) cur.time.value = t;
-              if (cur.repeat) cur.repeat.value = r;
-              cur.onCommit?.(day, t, r);
-            },
-            onClear: () => {
-              cur.value.value = "";
-              if (cur.time) cur.time.value = "";
-              if (cur.repeat) cur.repeat.value = "";
-              cur.onCommit?.("", "", "");
-            },
+            onCommit: commit,
+            onClear: () => commit("", "", ""),
             onClose: reason => l.close(reason ?? "closed"),
           },
         });
       },
-    });
-    if (opened) {
-      layer = opened;
-      open.value = true;
-    }
-  };
-
-  ui.drawn(() => {
-    if (told || !triggerRef.current) return;
-    told = true;
-    hint(ui.ground, ui.life, triggerRef.current, {
-      text: () => {
-        const { locked } = ui.props.peek();
-        return locked ? ui.say(locked) : null;
-      },
-    });
+    };
   });
 
   return props => {
     const lang = ui.host.language.value;
-    const { label, value, time, repeat, today, place, placeholder, note, problem, locked, scope, clearable, onReset, changed, first } = props;
+    const { value, time, repeat, today, placeholder, locked, clearable } = props;
     const raw = value.value;
     const timeVal = time?.value ?? "";
     const repVal = repeat?.value ?? "";
@@ -541,38 +504,12 @@ export const DateField = component({
     const formatted = isDay(raw) ? formatDay(raw, lang, { relative: false, base: baseToday }) : raw;
     const repText = repVal ? formatRepeat(repVal, lang) : "";
     const summary = [formatted, timeVal, repText].filter(Boolean).join(" · ");
-    const described = describedOf(ids, { note, locked, problem });
+    const { frame, trigger } = controls();
 
     return createElement("div", ui.at(undefined, { open: open.value }),
-      createElement(Field, {
-        label, place, note, problem, locked, scope, onReset, changed,
-        framed: false,
-        invalid: Boolean(problem),
-        controlId: ids.control,
-        labelId: ids.label,
-        noteId: ids.note,
-        lockedId: ids.locked,
-        problemId: ids.problem,
-      },
+      createElement(Field, frame,
       createElement("div", ui.at("row"),
-        createElement("button", {
-          ...ui.at("trigger", { empty: !summary }),
-          ref: triggerRef,
-          id: ids.control,
-          type: "button",
-          "aria-expanded": open.value,
-          "aria-haspopup": "dialog",
-          "aria-labelledby": `${ids.label} ${ui.id("val")}`,
-          "aria-describedby": described,
-          "aria-disabled": locked ? true : undefined,
-          "aria-invalid": problem ? true : undefined,
-          "data-first": first ? "" : undefined,
-          onClick: openSlip,
-          onKeyDown: (event: KeyboardEvent) => {
-            if (composing(event)) return;
-            if (event.key === "ArrowDown" && !open.peek()) { event.preventDefault(); openSlip(); }
-          },
-        },
+        createElement("button", { ...ui.at("trigger", { empty: !summary }), ...trigger },
         createElement("span", ui.at("lead"), createElement(Icon, { name: "calendar" })),
         createElement("span", { ...ui.at("val"), id: ui.id("val") },
           summary || ui.say(placeholder ?? "choose")),

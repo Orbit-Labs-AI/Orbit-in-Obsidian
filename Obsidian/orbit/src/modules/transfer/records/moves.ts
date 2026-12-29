@@ -21,6 +21,7 @@ export function trackMoves(source: Pick<RecordHost, "paths" | "read">) {
       }
       for (const history of events.values()) history.sort((a, b) => timeOf(a.at) - timeOf(b.at));
     },
+    hasMoves: (path: string) => events.has(path),
     moved(path: string, at: string) {
       let next = path, after = at ? timeOf(at) : -Infinity, doc = "";
       const seen = new Set<string>();
