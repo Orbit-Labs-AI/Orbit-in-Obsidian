@@ -25,7 +25,7 @@ const notes = { "Note.md": "a whale" };
 function fixture() {
   const state = {
     supported: true, free: 800_000_000, license: "apache-2.0", corrupt: false, cut: false,
-    requests: [] as string[], prompts: [] as string[], partial: [] as number[], installed: "",
+    requests: [] as string[], prompts: [] as string[], partial: [] as number[], installed: "", order: [] as string[],
     held: false, waiting: Promise.resolve(), staged: false, blocked: false, raw: "", failRun: false,
     pauseDownload: false, downloadSignal: undefined as AbortSignal | undefined, discard: Promise.resolve(), discarding: false,
     appended: Promise.withResolvers<void>(), closing: Promise.withResolvers<void>(),
@@ -42,8 +42,8 @@ function fixture() {
         path: "partial",
         async append(part) { state.partial.push(...part); state.appended.resolve(); },
         async finish() {},
-        async publish(sha) { deepEqual(state.partial, [...bytes]); state.installed = sha; },
-        async discard() { state.discarding = true; state.closing.resolve(); await state.discard; state.staged = false; state.partial = []; },
+        async publish(sha) { state.order.push("publish"); deepEqual(state.partial, [...bytes]); state.installed = sha; },
+        async discard() { state.order.push("discard"); state.discarding = true; state.closing.resolve(); await state.discard; state.staged = false; state.partial = []; },
       };
     },
     async *read(path) { yield path === "partial" ? Uint8Array.from(state.partial) : bytes; },
@@ -52,6 +52,7 @@ function fixture() {
   const local = gemma(files, {
     available: async () => state.supported,
     async run(file, inputs, { signal, leaves }) {
+      state.order.push("run");
       if (file !== "partial") {
         if (state.failRun) throw new Refusal("unavailable", "llama-embedding exited");
         state.held = true;
@@ -61,7 +62,7 @@ function fixture() {
       }
       return inputs.map(text => /whale|cetacean|sea\b/.test(text) ? [1, 0] : [0, 1]);
     },
-    release: async () => {},
+    release: async () => { state.order.push("release"); },
   }, async (url, offset, most, signal) => {
     if (url.includes("/api/models/")) {
       state.requests.push("details");
@@ -291,6 +292,13 @@ test("disk headroom is rechecked at consent; a mismatched SHA-256 leaves no file
   equal((await work.next()).value, bytes.length);
   await rejects(work.next(), { code: "checksum" });
   deepEqual([state.staged, state.partial, state.installed], [false, [], ""]);
+});
+
+test("what holds the model for the trial run is ended before the file is published", tags, async () => {
+  const { pressed, state } = fixture();
+  const work = pressed().install((await pressed().review()).ticket);
+  while (!(await work.next()).done);
+  deepEqual(state.order, ["run", "release", "publish", "release", "discard"]);
 });
 
 test("Stop before publication discards staged bytes and consumes the consent; a cut stream resumes at the exact byte", tags, async () => {

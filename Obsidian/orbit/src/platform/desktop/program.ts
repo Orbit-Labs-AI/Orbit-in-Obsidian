@@ -205,7 +205,7 @@ export async function entry(command: ProcessCommand | ProcessOpenCommand, vault?
   if (open && server) {
     const path = await serverProgram(open.vault, open.programs.directories);
     if (!path) refused();
-    return { at: path, path, env: environment(), args: ["--offline", "-m", server.file, "--host", "127.0.0.1", "--port", String(server.port), "--api-key", server.key, "-c", "8192", "-b", "8192", "-ub", "8192"] };
+    return { at: path, path, env: environment(), args: ["--offline", "-m", server.file, "--host", "127.0.0.1", "--port", String(server.port), "--api-key", server.key, "--embeddings", "-c", "8192", "-b", "8192", "-ub", "8192"] };
   }
   const embedding = open && command.program === "llama-embedding" ? open.programs.take(open.files) : undefined;
   if (open && embedding) {

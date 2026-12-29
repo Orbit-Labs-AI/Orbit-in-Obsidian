@@ -158,6 +158,8 @@ export function gemma(files: GemmaFiles, runtime: GemmaRuntime, download: NetCon
             const [a, b] = await runtime.run(stage.path, ["title: none | text: sea", "title: none | text: forest"], { signal, leaves: () => !signal.aborted });
             if (!a || !b || !a.some((n, i) => n !== b[i])) throw broken();
             signal.throwIfAborted();
+            await runtime.release();
+            signal.throwIfAborted();
             if (await files.current()) throw changed();
             signal.throwIfAborted();
             await stage.publish(item.sha);
