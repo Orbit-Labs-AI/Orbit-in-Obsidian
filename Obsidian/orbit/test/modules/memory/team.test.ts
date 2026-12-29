@@ -7,6 +7,7 @@ import { Device, World } from "../../kit/world/world.ts";
 import { around, desk, refused } from "./fixture.ts";
 
 class Team extends Device {
+  override host() { return { ...super.host(), privacy: { git: async () => "excluded" as const } }; }
   override setup(): Setup { return { ...super.setup(), workspace: { kind: "team", name: "Studio" } }; }
 }
 

@@ -18,7 +18,7 @@ test("a journal page, run and report show only the caller's records and strip co
     await world.finish(own.call(recordIncident, { kind: "job", at, code: "disk", message: "Report /Users/alex/Folder/note.md", where: "worker", person: "alex" }));
     await world.finish(own.call(recordRun, {
       run: "run:plan", request: "request:one", person: "alex", agent: "writer", started: at, outcome: "answered",
-      ended: new Date(world.now + 250).toISOString() as Moment, question: "Schedule Tuesday",
+      ended: new Date(Date.parse(at) + 250).toISOString() as Moment, question: "Schedule Tuesday",
       read: [{ title: "Plan", at: "file:plan", private: true, kind: "note" }],
     }));
     const first = (await world.finish(me.call(listEntries, { day, limit: 1 }))).out;
