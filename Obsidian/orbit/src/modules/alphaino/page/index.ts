@@ -105,16 +105,18 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
     try { await work(); } catch (error) { if (!stay.signal.aborted) problem.value = fill(words.failed, { why: why(error) }); }
   };
 
-  let composer: ComposerHandle | null = null, wantsFocus = false, waiting = "";
+  /** The field of one chat. While another chat is about to be shown it is still there, and neither the keyboard nor new words belong into it. */
+  let mounted: { readonly of: Shown; readonly composer: ComposerHandle } | null = null, wantsFocus = false, waiting = "";
+  const composerNow = (): ComposerHandle | null => mounted && mounted.of === shown.peek() ? mounted.composer : null;
   const byHand = (): boolean => !ground.win.peek().matchMedia("(hover: none)").matches;
-  const focus = (): void => { wantsFocus = byHand(); if (wantsFocus && composer) { wantsFocus = false; composer.field.focus("end"); } };
+  const focus = (): void => { const now = composerNow(); wantsFocus = byHand() && !now; if (now && byHand()) now.field.focus("end"); };
   const put = (text: string): void => { waiting = [waiting, text].filter(Boolean).join("\n\n"); void place(); };
   /** What is already written stays before the new words. */
   const place = async (): Promise<void> => {
-    const now = composer;
+    const now = composerNow();
     if (!now || !waiting) return;
     await now.settle();
-    if (composer !== now || !waiting) return;
+    if (composerNow() !== now || !waiting) return;
     const text = waiting;
     waiting = "";
     now.field.focus("end");
@@ -162,7 +164,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
         const { out } = await stay.call(createQuestion, {
           turn, words: text, names: names as readonly Named[], about, files, ...now === NEW ? { ...chosen.model && { model: chosen.model }, ...chosen.thinking && { thinking: chosen.thinking } } : { chat: now },
         }, { key: sending });
-        if (now === NEW && shown.peek() === NEW) { focus(); open(out.chat); }
+        if (now === NEW && shown.peek() === NEW) { open(out.chat); focus(); }
       },
     };
     /** Whoever asks may come later than the field, which keeps its words and the keyboard meanwhile. */
@@ -171,7 +173,7 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
       ask = asker?.send(element, own, asks) ?? null;
       return () => { ask = null; own.end(); };
     });
-    const made = composer = service(end).composer(element, {
+    const made = service(end).composer(element, {
       draft: draftOf(stay.me, now), shape: "short", enter: onEnter, withoutAsking: false, label: say(words.field), hint: say(now === NEW ? words.hint : words.on), sendLabel: say(words.send),
       note: () => { const [first] = asks.about(); return first && subjects.pathOf(first) || (screens.note.peek()?.path ?? ""); },
       onPicks: picks => { others.value = picks.some(({ trigger, value }) => trigger === TRIGGER && asksSomebody(value)); },
@@ -181,10 +183,11 @@ function pageOf({ context, screens, subjects, box, parts, pages }: Ground, surfa
         return done;
       },
     });
+    mounted = { of: now, composer: made };
     element.classList.add("orbit-chat-writing");
     place_.className = "orbit orbit-chat-line";
     element.append(place_);
-    end.own(() => { if (composer === made) composer = null; });
+    end.own(() => { if (mounted?.composer === made) mounted = null; });
     end.effect(() => {
       const from = box.value, chosen = wish.value;
       if (!from || others.value) return;

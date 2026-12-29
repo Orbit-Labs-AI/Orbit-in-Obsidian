@@ -207,7 +207,8 @@ const parts: Readonly<Record<string, readonly (readonly [string, () => Promise<v
       await call("alphaino.open", { chat });
       await said("Question 198:");
       const took = Date.now() - began, drawn = (await entries()).length;
-      console.log(`    200 turns stand after ${took} ms, ${drawn} drawn`);
+      const heap = await hand.run(() => Math.round((performance as any).memory.usedJSHeapSize / 1048576));
+      console.log(`    200 turns stand after ${took} ms, ${drawn} drawn, the heap holds ${heap} MiB`);
       assert.ok(drawn <= 30, `${drawn} entries are drawn`);
       const end = await hand.run(() => { const last = [...document.querySelectorAll<HTMLElement>("[data-entry]")].at(-1)!.getBoundingClientRect(), foot = document.querySelector<HTMLElement>(".orbit-thread-foot")!.getBoundingClientRect(); return { last: last.bottom, foot: foot.top }; });
       assert.ok(end.last <= end.foot + 4, `the last question stands above the field: ${JSON.stringify(end)}`);
