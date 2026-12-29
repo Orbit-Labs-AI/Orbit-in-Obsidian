@@ -140,6 +140,10 @@ test("a yes needs a press in the window: not an agent, command line, automatic s
   }
   await assert.rejects(Promise.resolve(mac.orbit.me.call(trustDevice, input)), refused("person-only"));
   assert.equal(await mac.is(pad), "waiting");
+  await yes(mac, pad);
+  const agent = mac.orbit.as({ person: mac.person, agent: { id: "alphaino" } }, "agent");
+  await assert.rejects(Promise.resolve(agent.call(unlinkRecords, { source: pad.host.key! })), refused("person-only"));
+  assert.equal(await mac.is(pad), "mine");
 });
 
 test("verdict 1 #1: removing a device lists unpaired peers as unknown, allows removing a waiting device without trusting it, and reports elsewhere honestly", { tags: ["identity.remove-device", "identity.devices"] }, async t => {

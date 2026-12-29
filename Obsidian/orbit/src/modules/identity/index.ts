@@ -33,7 +33,8 @@ import type {
 import { implement, Refusal } from "../../kernel/index.ts";
 import type { Draw, Eye, Of, Rec, Revision, Tx } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
-import { screens } from "../../ui/host.ts";
+import { fill, screens, toast } from "../../ui/index.ts";
+import { W } from "./words.ts";
 import { drawOverview } from "./overview.ts";
 import * as rules from "./rules.ts";
 import type { Found, List, Me, No, Proven, Row } from "./rules.ts";
@@ -178,7 +179,10 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     const schedulePublish = () => {
       if (!host.key) return;
-      context.work.once("publish", "soon", turn => turn.call(setDevice, {}).then(() => undefined));
+      context.work.once("publish", "soon", async turn => {
+        const current = context.get(devices, me.key);
+        await turn.call(setDevice, {}, current ? { expect: current.$.revision } : {});
+      });
     };
 
     context.live(devices, {}, () =>
@@ -189,7 +193,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         schedulePublish();
       }),
     );
-    context.live(known, {}, (_, __, caller) => {
+    const previous = new Map<Source, Rec<typeof known>>();
+    context.live(known, {}, (rows, change, caller) => {
       if (over()) return;
       const own = now().get(me.key);
       if (own && rules.hasLeft(own)) {
@@ -199,6 +204,29 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           return context.work.once("renew", "now", () => host.renew(own.answer === "no" ? "person" : "removed"));
         }
         return;
+      }
+      if (context.has(screens)) {
+        const ui = context.use(screens);
+        for (const row of rows) {
+          const { source, card, answer, $ } = row, before = previous.get(source);
+          if (change.all || before === row || !$.last.by?.agent || $.last.by.person !== me.person || row.home !== me.key) continue;
+          const expect = $.revision, stay = () => ui.stay(context.signal);
+          if (source === me.key && card && before?.card) {
+            const { name, called } = before.card;
+            if (name === card.name && called === card.called) continue;
+            const text = fill(W.renamed, { name: [called !== card.called && card.called, name !== card.name && card.name].filter(Boolean).join(" · ") });
+            toast(ui.here, { key: "identity.rename", text, action: { label: W.undo, onPress: () => stay().call(update, { called, device: name }, { expect }) } });
+          } else if (source !== me.key && answer !== before?.answer && before?.answer !== "yes" && (answer === "words" || answer === "no")) {
+            toast(ui.here, {
+              key: `identity.author.${source}`, text: answer === "words" ? W.linked : W.unlinked,
+              action: { label: W.undo, onPress: () => before?.answer === "words"
+                ? stay().call(linkRecords, { source }, { expect })
+                : stay().call(unlinkRecords, { source, undecided: !before?.answer }, { expect }) },
+            });
+          }
+        }
+        previous.clear();
+        for (const row of rows) previous.set(row.source, row);
       }
       schedulePublish();
       context.emit(identityChanged, null, caller);
@@ -303,9 +331,11 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         trustDevice: byHand<Of<typeof trustDevice.input>>((list, { key, seen, person }, found) =>
           rules.trust(list, me, key, found.get(key), person ?? context.me, seen ?? []),
         ),
-        unlinkRecords: byHand<Of<typeof unlinkRecords.input>>((list, { source }, found) =>
-          rules.claim(list, me, source, found.get(source), false),
-        ),
+        unlinkRecords: byHand<Of<typeof unlinkRecords.input>>((list, { source, undecided }, found, tx) => {
+          if (tx.by.agent && list.get(source)?.answer === "yes") throw new Refusal("person-only", identityRefusals["person-only"]);
+          const row = rules.claim(list, me, source, found.get(source), false);
+          return undecided && typeof row !== "string" ? { ...row, answer: null } : row;
+        }),
         update: byHand<Of<typeof update.input>>((list, { called, device }) => {
           const own = list.get(me.key)!, card = own.card!;
           return { ...own, card: { ...card, called: called ?? card.called, name: device ?? card.name } };

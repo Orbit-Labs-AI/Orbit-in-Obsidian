@@ -122,7 +122,7 @@ test("the comparison code is sixty bits of the key, readable aloud, and null for
   assert.equal(rules.isUnsigned(key!), false);
 });
 
-test("only operations that need a press write answer, whose, gone or kept; the vault never holds the list", { tags: ["identity.trust", "identity.remove-device"] }, () => {
+test("only a person can grant trust, remove a device or accept a security change; agents may change the name only", { tags: ["identity.trust", "identity.remove-device"] }, () => {
   assert.equal(known.place, "device");
   const all = Object.values(identityModule.operations);
   for (const field of ["answer", "whose", "gone", "kept"]) {
@@ -135,7 +135,12 @@ test("only operations that need a press write answer, whose, gone or kept; the v
         ),
     );
     assert.ok(writers.length, field);
-    assert.deepEqual(writers.filter(op => op.agent !== "never").map(op => op.id), [], field);
+    const agents = writers.filter(op => op.agent !== "never");
+    assert.deepEqual(agents.map(op => op.id), field === "answer" || field === "whose" ? ["identity.link-records", "identity.unlink-records"] : [], field);
+    for (const op of agents) {
+      assert.ok("writes" in op);
+      assert.deepEqual(op.writes.find(rule => rule.in === known.id)?.only?.answer, ["words", "no", null]);
+    }
   }
   assert.deepEqual(Object.keys(devices.fields), ["line", "signature"]);
 });

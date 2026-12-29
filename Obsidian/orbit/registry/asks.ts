@@ -150,9 +150,6 @@ export const goes = [
   { kind: "confirm", id: "src/modules/board/view/views.ts#viewsMenu", zone: "work", instead: "Delete view at once with Toast and Undo." },
   { kind: "confirm", id: "src/modules/review/line.ts#attachReviewLine.drawLine.pressOf", zone: "work", instead: "Show the effect on requested changes next to Approve, without a second press." },
 
-  { kind: "operation", id: "identity.link-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; name attribution gives no right." },
-  { kind: "operation", id: "identity.unlink-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible and grants no right." },
-  { kind: "operation", id: "identity.update", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible rename." },
 
   { kind: "operation", id: "config.begin-start", gate: "asks", zone: "core", instead: "Change to agent may; internal device bookkeeping." },
   { kind: "operation", id: "config.finish-start", gate: "asks", zone: "core", instead: "Change to agent may; internal first-start dismissal." },
