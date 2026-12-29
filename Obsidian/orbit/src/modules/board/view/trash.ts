@@ -4,7 +4,7 @@ import { questionWords } from "../../../shared/question.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
 import { AlertBar, asWritten, Button, component, fill, FootLine, h, list, LoadingState, popover, s, sentence, state, StateMark, type Fact, type From, type Words } from "../../../ui/index.ts"
 import { pair, type Board } from "./board.ts"
-import { dayWords } from "./rows.ts"
+import { dayWords } from "./words.ts"
 
 export const words = {
   title: ["回收站", "Trash"], back: ["回到任务", "Back to the tasks"], restore: ["恢复", "Restore"], restoreAll: ["全部恢复（{n} 项）", "Restore all {n}"], cancel: ["取消", "Cancel"],
@@ -53,7 +53,7 @@ export const Trash = component({
   const { board } = ui.props.peek()
   const facts: readonly Fact<InTrash>[] = [
     { id: "state", name: words.state, width: 120, draw: row => pair(statuses[row.status]) },
-    { id: "who", name: words.who, width: 140, draw: ({ by }) => by ? asWritten(board.person(by.agent ? { to: "agent", person: by.person, agent: by.agent } : { to: "person", person: by.person })) : board.alone ? null : words.unknown },
+    { id: "who", name: words.who, width: 140, draw: ({ by }) => by ? board.authorWords(by.agent ? { person: by.person, agent: by.agent } : { person: by.person }) : board.alone ? null : words.unknown },
     { id: "day", name: words.day, width: 124, end: true, draw: row => row.at ? dayWords(localDay(row.at), board.today.value) : words.unknown },
   ]
   const own = {

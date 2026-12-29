@@ -9,7 +9,7 @@ import { dirname, join, relative, resolve, win32 } from "node:path";
 import { promisify } from "node:util";
 import { assertIsolated, prepareProfile } from "../../../orbit-collab-core/e2e/env.mjs";
 import { Host, onInterrupt, profileProcesses, stopProcess, type ProcessRow, type QuitReport } from "../../../orbit-collab-core/e2e/host.mjs";
-import { buildPlugin } from "../../scripts/build.ts";
+import { buildPlugin, writePlugin } from "../../scripts/build.ts";
 
 const execFileAsync = promisify(execFile);
 const packageRoot = resolve(import.meta.dirname, "../..");
@@ -377,16 +377,24 @@ export function resolveNpmInvocation(
 }
 
 export async function installProductionBuild(pluginDir: string, timeoutMs: number): Promise<BuildRecord> {
-  const npm = resolveNpmInvocation(["run", "build", "--", "--out", pluginDir]);
-  await execFileAsync(npm.command, npm.args, {
-    cwd: repoRoot,
-    timeout: Math.max(5_000, Math.min(60_000, timeoutMs)),
-    maxBuffer: 4 * 1024 * 1024,
-  });
-  const expectedFiles = await buildPlugin(packageRoot);
+  const shared = process.env.ORBIT_APP_BUILD;
+  let expectedFiles: Map<string, Buffer>;
+  if (shared) {
+    expectedFiles = new Map();
+    for (const file of await readdir(shared)) expectedFiles.set(file, await readFile(join(shared, file)));
+    writePlugin(pluginDir, expectedFiles);
+  } else {
+    const npm = resolveNpmInvocation(["run", "build", "--", "--out", pluginDir]);
+    await execFileAsync(npm.command, npm.args, {
+      cwd: repoRoot,
+      timeout: Math.max(5_000, Math.min(60_000, timeoutMs)),
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    expectedFiles = await buildPlugin(packageRoot);
+  }
   const verified = await verifyInstalledBuild(pluginDir, expectedFiles);
   return {
-    command: "npm run build -- --out <vault>/.obsidian/plugins/orbit",
+    command: shared ? "npm run test:apps" : "npm run build -- --out <vault>/.obsidian/plugins/orbit",
     gitRef: await currentGitRef(),
     manifest: verified.manifest,
     files: verified.files,

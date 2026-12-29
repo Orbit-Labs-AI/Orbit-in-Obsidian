@@ -2,9 +2,10 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand, shows, walk } from "../../e2e/hand.ts";
+import { Hand, pastFirstPage, shows, walk } from "../../e2e/hand.ts";
 
-const [shots, scenario = "desk"] = process.argv.slice(2), TEXT = "核对环志编号 with Ada", ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, META = 4;
+export const appParts = ["desk", "phone", "judged"] as const;
+const [shots, scenario = appParts[0]] = process.env.ORBIT_APP_BUILD ? [process.env.ORBIT_APP_PICTURES, process.argv[2]] : process.argv.slice(2), TEXT = "核对环志编号 with Ada", ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, META = 4;
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const session = await openOrbitApp({ name: "detail", deadlineMs: 170_000, seedFiles: { "Alpha.md": "# Alpha\n" } });
@@ -150,9 +151,9 @@ const judged: typeof steps = [
     assert.ok(text > Math.min(690, frame - 80), `the text is ${text} px wide in ${frame}`);
     await hand.press("add", "Add");
     await hand.press("agent", "Agent");
-    await hand.press("alphaino", "alphaino");
+    await hand.press("AlphainO", "AlphainO");
     await hand.until("it is given", async (task: string) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return JSON.stringify(orbit.store.table({ id: "task.tasks" }).get(task).assignees).includes("alphaino"); }, given);
-    await says("given to alphaino");
+    await says("given to AlphainO");
     await hand.picture("given");
   }],
   ["what the agent has handed in is sent back with a reason, handed in again and accepted", async () => {
@@ -231,6 +232,7 @@ const phone: typeof steps = [["on a phone, in Chinese and dark, the page fills t
   await new Promise(done => setTimeout(done, 2500));
   await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
   await ready();
+  await pastFirstPage(hand);
   const [wait] = (await call("task.create", { title: "沈以宁交回鸻鹬类的图注" }) as any).tasks;
   const [task] = (await call("task.create", { title: "定稿第三章：鸻鹬类 28 个物种页", status: "in-progress", due: "2027-01-06", prerequisites: [wait], description: "每一页写清辨认要点。\n\n- [ ] 三张对照图\n", subtasks: [{ title: "重画崇明东滩的潮沟地图" }] }) as any).tasks;
   await call("detail.open", { item: task });
