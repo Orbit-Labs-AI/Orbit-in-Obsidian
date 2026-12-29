@@ -98,7 +98,7 @@ export const stripVaultPath = (target: string) => noteTitle(target.trim());
 
 const labelFold = (value: string): string =>
   decodeUriSafe(value.trim().replace(/^<+|>+$/g, "").trim())
-    .replace(/\\/g, "/").split("#")[0]!.trim().replace(/\.md$/i, "").normalize("NFC").toLowerCase();
+    .replace(/\\/g, "/").split(/#| > /)[0]!.trim().replace(/\.md$/i, "").normalize("NFC").toLowerCase();
 
 export function labelNamesTarget(label: string, ...targets: readonly (string | null | undefined)[]): boolean {
   const folded = labelFold(label);
