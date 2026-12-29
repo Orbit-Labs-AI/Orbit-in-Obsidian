@@ -1,11 +1,11 @@
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"delivery.catch-up","zh":"睡眠或离线后补上","en":"Catch up after sleep or time offline","what":"A device takes in everything the sync has before it begins old work."},
-  {"id":"delivery.check","zh":"查看没有被接受的内容","en":"See what was not accepted","what":"What waits here, what was refused and why, and when each device was last heard from.","level":"advanced"},
+  {"id":"delivery.catch-up","zh":"睡眠或离线后补上","en":"Catch up after sleep or time offline","what":"After sleep or a restart the addressed device checks for a withdrawal, a completed run and the latest start time."},
+  {"id":"delivery.check","zh":"查看没有被接受的内容","en":"See what was not accepted","what":"Decide once or for future shared comments from a trusted device. See a refusal and its reason.","level":"advanced"},
   {"id":"delivery.once","zh":"送来多次只算一次","en":"Count once what arrives often","what":"The same line over Git and Obsidian Sync, in any order and any number of times, is one line."},
-  {"id":"delivery.private","zh":"只属于我的请求不离开这台设备","en":"Keep my own requests on this device","what":"What my agent does for me here is written nowhere else, unless it stands in a shared place anyway."},
+  {"id":"delivery.private","zh":"只属于我的请求不离开这台设备","en":"Keep my own requests on this device","what":"Only a reference to the shared comment and the digest of the approved request travel with it, never text from a private note."},
   {"id":"delivery.proof","zh":"只接受能证明是谁写的请求","en":"Accept only requests that are proven","what":"A request counts only if a trusted device of the person it names has signed it.","solo":"changed: only my own devices"},
-  {"id":"delivery.reach","zh":"看请求送到了哪里","en":"See how far a request has come","what":"Not sent, taken by the sync, received by the other device, and when that device was last heard from."},
-  {"id":"delivery.send","zh":"把请求送到另一台设备","en":"Bring a request to another device","what":"A signed line goes out over whatever keeps the vault in step, also after a crash, and the answer comes back the same way."},
+  {"id":"delivery.reach","zh":"看请求送到了哪里","en":"See how far a request has come","what":"Both devices show the same signed history as it arrives. Until a receipt comes, a sent request has no known outcome."},
+  {"id":"delivery.send","zh":"把请求送到另一台设备","en":"Bring a request to another device","what":"Send one request about a shared comment to a named device. A verified device of the sender can withdraw it until a start is reported."},
 ] as const satisfies readonly Feature<"delivery">[];

@@ -2,12 +2,12 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Hands one request that a person has confirmed to the built-in agent on this device and says truly how far it came. The [contract](../../contracts/agent.ts) holds the terms, the states and the three seams below. Other people's agents, other devices and changes to anything but the answer are not part of it.
+Hands one request that a person has confirmed to the built-in agent on this device and says truly how far it came. The [contract](../../contracts/agent.ts) holds the terms, the states and the three seams below. For a shared comment, [delivery](../delivery/README.md) verifies the request and supplies the permission to run here. Only the answer can be written.
 
 ## What holds
 
 - A dry run of `agent.create-request` shows the terms: model, level, account and destination. The seal of that plan covers all of them, the words, the place and the expiry. What is read for the question is judged when it leaves, as described [there](../alphaino/README.md#what-holds). If one changes, the request is refused and nothing starts. The operation is marked `shown`, so a call without that plan is refused for every caller.
-- Only a click of the person in the window sends, and one click sends one request. An agent, a paste, a restored draft or an automatic step can't. Only the person of this device may ask or stop, and that is checked before the program is asked for anything.
+- A local request requires the person's click on this device. A remote one goes through `agent.receive-request` only with a current permission for the same request, digest and time limit. The person who owns the agent pays and may stop it. Both paths share admission, run, publication and recovery.
 - The key of the request decides on repeats. A request that is here already starts nothing again, and a stop that comes first keeps its request from ever beginning.
 - A request's latest start is checked again right before the program runs, after everything has been saved.
 - Views show the newest 500 requests. An older one strips its details (items, terms and answer) and keeps its compact record for good, so a stopped or delivered key can never start again.

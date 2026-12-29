@@ -1,16 +1,21 @@
-import { BUILT_IN, cannot, isActive, requests, standsAs, type Terms } from "../../contracts/agent.ts";
-import { isWhole, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
-import { Refusal, type Key, type Look, type Tx } from "../../kernel/index.ts";
+import { BUILT_IN, cannot, isActive, requests, standsAs, type Permit, type Terms } from "../../contracts/agent.ts";
+import { isWhole, type asked, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
+import { Refusal, type Key, type Look, type Of, type Tx } from "../../kernel/index.ts";
 import { read, type Place } from "../../shared/markdown/place.ts";
 
 const SHOWN = 500;
 
 export const isPast = (until: string, now: number): boolean => Date.parse(until) <= now;
 
-export function admit(request: NewRequest, me: string, session: string, now: number, look: Pick<Look, "by" | "get" | "all">): void {
-  const { ask, until } = request, had = look.get(requests, ask.request);
-  if (look.by.person !== me || ask.asker !== me || ask.to.person !== me) throw cannot("not-trusted");
+export function checked({ ask, until }: { ask: Of<typeof asked>; until: string }): NewRequest {
   if (!isWhole(ask)) throw new Refusal("invalid", { zh: "请求与它的摘要不符", en: "The request doesn’t match its digest" });
+  return { ask, until };
+}
+
+export function admit(request: NewRequest, me: string, session: string, now: number, look: Pick<Look, "by" | "get" | "all">, permit?: Permit): void {
+  const { ask, until } = request, had = look.get(requests, ask.request);
+  if (look.by.person !== me || ask.asker !== (permit?.from.person ?? me) || (!permit && ask.to.person !== me)) throw cannot("not-trusted");
+  if (permit && (look.by.agent || !permit.valid())) throw cannot("rule");
   if (ask.to.agent !== BUILT_IN) throw cannot("no-home");
   if (had) throw cannot(standsAs(had, request) === "over" ? "over" : "reused");
   if (isPast(until, now)) throw cannot("over");

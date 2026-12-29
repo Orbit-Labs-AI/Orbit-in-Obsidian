@@ -1,0 +1,314 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import { agentModule, BUILT_IN, drivers, requests, type Handoff, type Why } from "../../../src/contracts/agent.ts";
+import { answering, type Answering } from "../../../src/contracts/answer.ts";
+import { commentModule, commentOf, comments, createComment } from "../../../src/contracts/comment.ts";
+import { allow, evidence, letters, send, status, stop } from "../../../src/contracts/delivery.ts";
+import { getIdentity, identityModule, identitySeed, thisDevice, trustDevice, unlinkRecords, updateAgent, type ThisDevice } from "../../../src/contracts/identity.ts";
+import { asks, digestOf, type RequestKey } from "../../../src/contracts/mention.ts";
+import { contract, give, implement, offer, Orbit, type Module, type Operation } from "../../../src/kernel/index.ts";
+import { modules } from "../../../src/modules/index.ts";
+import { createCommentModule } from "../../../src/modules/comment/index.ts";
+import { device } from "../../../src/platform/host/device.ts";
+import { projection } from "../../../src/platform/host/storage.ts";
+import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
+import { Program } from "../agent/bench.ts";
+
+const agent = BUILT_IN;
+const text = "@Alice/AlphainO please check this table", note = "file:table";
+const delivery = modules.find(({ of }) => of.id === "delivery");
+
+class Mac {
+  readonly disk = new Disk();
+  readonly local = new Disk();
+  readonly clock = new Time();
+  readonly secrets = projection();
+  readonly program = new Program();
+  readonly person: string;
+  readonly random: ReturnType<typeof random>;
+  orbit!: Orbit;
+  host!: ThisDevice;
+  answers!: Answering;
+  kind: "team" | "solo" = "team";
+  constructor(name: string, seed: number) {
+    this.person = name;
+    this.random = random(seed);
+    this.program.work = async handoff => this.reply(handoff);
+  }
+  async reply(handoff: Handoff): Promise<Why | null> {
+    const draft = this.answers.begin(handoff);
+    draft.say("The totals agree.");
+    return draft.finish();
+  }
+  get address() { return { device: this.host.id, key: this.host.key! }; }
+  async open() {
+    this.host = await device(this.secrets, async () => { throw new Error("unexpected renewal"); });
+    const of = contract({ id: "sample", gives: [give(drivers, { id: "sample.driver", feature: "agent.request", data: { agent } })] });
+    const sample: Module = { of, load: async () => ({ default: implement(of, () => ({ gives: { "sample.driver": this.program } })) }) };
+    this.orbit = await Orbit.open({
+      disk: this.disk, local: this.local, clock: this.clock, device: { id: this.host.id },
+      random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[this.random(36)]).join(""), hash: async input => hash(input),
+    }, [
+      ...modules.filter(({ of }) => of === identityModule || of === agentModule || of === delivery?.of),
+      { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: target => target === note ? "shared" : "private" }) }) }, sample,
+    ], { workspace: { kind: this.kind, name: "Tables" }, language: "en", person: this.person,
+      services: [offer(thisDevice, this.host), offer(identitySeed, { name: this.person + " Mac", called: this.person, form: "computer" })] });
+    await this.orbit.caughtUp();
+    await this.orbit.me.call(getIdentity, {});
+    this.orbit.me.items(answering, ([item]) => { if (item?.code) this.answers = item.code; });
+    this.orbit.me.live(comments, {}, () => {});
+    await this.rest();
+  }
+  async rest() {
+    for (let i = 0; i < 4; i++) await this.orbit.still();
+    assert.deepEqual(this.orbit.problems.map(p => [p.where, String(p.error)]), []);
+  }
+  async press<I, O>(operation: Operation<I, O, never>, input: I, plan?: string) {
+    const { out } = await this.orbit.me.call(operation, input, { press: this.orbit.press(), ...plan && { plan } });
+    await this.rest();
+    return out;
+  }
+  async copy(from: Mac, take = (_line: string) => true) {
+    for (const [path, line] of from.disk.data) if (take(line)) this.disk.data.set(path, line);
+    this.disk.notify();
+    await this.rest();
+  }
+  async trust(other: Mac, person = other.person) { await this.press(trustDevice, { key: other.address.key, person }); }
+  async send(to: Mac, key = "sending") {
+    const input = this.ask(to, key);
+    const { plan } = await this.orbit.me.call(send, input, { dry: true });
+    await this.press(createComment, { on: { item: note }, comment: commentOf(key), text, names: input.ask.names });
+    await this.press(send, input, plan?.seal);
+    return { request: input.ask.request };
+  }
+  async state(request: RequestKey) {
+    return (await this.orbit.me.call(status, { request })).out;
+  }
+  async permit(other: Mac, yes = true) {
+    await this.press(allow, { key: other.address.key, agent, allow: yes });
+  }
+  async restart() { await this.orbit.close(); await this.open(); }
+  ask(to: Mac, key = "sending") {
+    const target = { to: "agent", agent, person: to.person } as const;
+    const [ask] = asks({ key, asker: this.person, words: text, answer: "reply", names: [{ from: 0, to: 16, target }], to: [{ agent: target, wish: null }],
+      about: [{ on: { to: "item", item: commentOf(key) }, why: "here", seen: null, words: null }, { on: { to: "file", file: note }, why: "here", seen: null, words: null }] });
+    return { ask: ask!, until: new Date(this.clock.now() + 60_000).toISOString(), to: to.address };
+  }
+}
+
+async function pair(t: TestContext) {
+  const bob = new Mac("Bob", 1), alice = new Mac("Alice", 2);
+  for (const mac of [bob, alice]) { await mac.open(); t.after(() => mac.orbit.close()); }
+  await alice.press(updateAgent, { name: "AlphainO", agent, answers: true });
+  await bob.copy(alice); await alice.copy(bob);
+  await bob.trust(alice); await alice.trust(bob);
+  await bob.copy(alice); await alice.copy(bob);
+  return { alice, bob };
+}
+
+test("Bob hears only signed progress; one reply is Alice’s agent’s, in Bob’s shared thread", { tags: ["delivery.send", "delivery.reach", "delivery.proof", "agent.request", "agent.answer-in-note"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  const { request } = await bob.send(alice);
+  const state = (mac: Mac) => mac.state(request);
+  assert.equal((await state(bob)).state, "unheard");
+  await alice.copy(bob);
+  assert.equal(alice.program.runs.length, 1);
+  const reply = alice.orbit.me.get(comments, commentOf(request + "/reply"));
+  assert.equal(reply?.after, commentOf("sending"));
+  assert.equal(reply?.$.made.by?.person, alice.person);
+  assert.equal(reply?.$.made.by?.agent?.id, agent);
+  assert.equal(alice.orbit.me.get(requests, request)?.state, "answered");
+  await bob.copy(alice);
+  for (const mac of [bob, alice]) {
+    const { events } = await state(mac);
+    assert.deepEqual(events.map(e => e.state), ["sent", "arrived", "started", "answered"]);
+    assert.deepEqual(events.map(e => e.device), [bob.host.id, alice.host.id, alice.host.id, alice.host.id]);
+    assert.ok(events.every(e => Date.parse(e.at) === bob.clock.now()));
+  }
+  await alice.restart(); await bob.restart();
+  await alice.copy(bob); await bob.copy(alice);
+  assert.equal(alice.program.runs.length, 1);
+  assert.equal((await state(bob)).state, "answered");
+});
+
+test("a damaged file then a whole request before the comment and a second copy start only once", { tags: ["delivery.once", "delivery.proof"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  const { request } = await bob.send(alice);
+  const file = [...bob.disk.data].find(([,line]) => line.includes(letters.id))!;
+  assert.ok(file);
+  alice.disk.data.set(file[0], file[1].slice(0, -36));
+  alice.disk.notify(); await alice.rest();
+  assert.equal(alice.program.runs.length, 0);
+  await alice.copy(bob, line => line.includes(letters.id));
+  assert.equal((await alice.state(request)).state, "arrived");
+  assert.equal(alice.program.runs.length, 0);
+  await alice.copy(bob); await alice.copy(bob);
+  assert.equal(alice.program.runs.length, 1);
+  assert.equal((await alice.state(request)).state, "answered");
+});
+
+test("without Alice’s rule a request waits, then one yes only covers that question", { tags: ["delivery.check", "agent.rules"] }, async t => {
+  const { alice, bob } = await pair(t);
+  const { request } = await bob.send(alice);
+  await alice.copy(bob);
+  assert.equal(alice.program.runs.length, 0);
+  assert.equal((await alice.state(request)).state, "arrived");
+  await alice.press(allow, { request, agent, key: bob.address.key, allow: true });
+  assert.equal((await alice.state(request)).state, "answered");
+  const next = await bob.send(alice, "next");
+  await alice.copy(bob);
+  assert.equal((await alice.state(next.request)).state, "arrived");
+  await alice.press(allow, { ...next, agent, key: bob.address.key, allow: false });
+  await bob.copy(alice);
+  assert.equal((await bob.state(next.request)).events.at(-1)?.why, "declined");
+  assert.equal(alice.program.runs.length, 1);
+});
+
+test("expiry during sleep is refused on arrival, silence on the sender is never evidence of a start or its absence", { tags: ["delivery.catch-up", "delivery.reach"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  const { request } = await bob.send(alice);
+  alice.clock.advance(60_001); bob.clock.advance(60_001);
+  assert.equal((await bob.state(request)).state, "unheard");
+  await alice.copy(bob); await bob.copy(alice);
+  assert.equal((await bob.state(request)).events.at(-1)?.why, "expired");
+  assert.equal(alice.program.runs.length, 0);
+});
+
+test("a copied request cannot wake another vault or another device of Alice", { tags: ["delivery.proof", "delivery.once"] }, async t => {
+  const { alice, bob } = await pair(t);
+  const other = new Mac("Alice", 3);
+  await other.open(); t.after(() => other.orbit.close());
+  await other.copy(bob); await other.trust(bob);
+  await other.press(updateAgent, { name: "AlphainO", agent, answers: true });
+  await other.permit(bob);
+  const { request } = await bob.send(alice);
+  await other.copy(bob);
+  assert.equal(other.program.runs.length, 0);
+  assert.equal((await other.state(request)).events.length, 0);
+});
+
+test("a stop must name Alice’s device and stands even if the request comes later", { tags: ["delivery.once", "delivery.send", "agent.stop"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  const { request } = await bob.send(alice);
+  await assert.rejects(bob.press(stop, { request, to: bob.address }), { code: "not-trusted" });
+  await bob.press(stop, { request, to: alice.address });
+  await alice.copy(bob, line => line.includes("stop-requested"));
+  await alice.copy(bob);
+  assert.equal(alice.program.runs.length, 0);
+  assert.equal((await alice.state(request)).events.at(-1)?.why, "stopped");
+});
+
+for (const withdrawal of ["rule", "trust", "stop"]) test(withdrawal + " withdrawn while running blocks the answer, even if Bob had no start receipt", { tags: ["agent.stop", "agent.rules", "delivery.proof"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  alice.program.work = () => new Promise(() => {});
+  const { request } = await bob.send(alice);
+  await alice.copy(bob);
+  const handoff = alice.program.runs[0]!;
+  assert.equal(handoff.signal.aborted, false);
+  if (withdrawal === "stop") {
+    await bob.press(stop, { request, to: alice.address });
+    await alice.copy(bob);
+  } else if (withdrawal === "rule") await alice.permit(bob, false);
+  else await alice.press(unlinkRecords, { source: bob.address.key });
+  assert.equal(handoff.signal.aborted, true);
+  await assert.rejects(handoff.publish(async () => { throw new Error("must not publish"); }), error => ["rule", "over"].includes((error as Error & { code: string }).code));
+  assert.equal(alice.orbit.me.get(comments, commentOf(request + "/reply")), undefined);
+  assert.equal((await alice.state(request)).state, "refused");
+});
+
+test("private note text is not a delivery payload, even for someone Bob trusts", { tags: ["delivery.private"] }, async t => {
+  const { alice, bob } = await pair(t), input = bob.ask(alice);
+  const secret = "private lab notes: irrelevant";
+  const changed = { ...input.ask, about: [{ ...input.ask.about[0], words: secret }] as const };
+  await assert.rejects(async () => bob.orbit.me.call(send, { ...input, ask: { ...changed, digest: digestOf(changed) } }, { dry: true }), { code: "rule" });
+  await bob.send(alice);
+  assert.equal([...bob.disk.data.values()].some(line => line.includes(secret)), false);
+  assert.equal([...bob.orbit.me.all(letters)].some(row => row.line.includes(text)), false);
+  assert.equal([...bob.disk.data.values()].some(line => line.includes(evidence.id)), false);
+});
+
+test("a second verified device of Bob can withdraw, but nobody can withdraw after seeing the start", { tags: ["delivery.send", "agent.stop"] }, async t => {
+  const { alice, bob } = await pair(t), tablet = new Mac("Bob on tablet", 3);
+  await tablet.open(); t.after(() => tablet.orbit.close());
+  await tablet.copy(bob); await tablet.trust(bob, tablet.person); await tablet.trust(alice);
+  await alice.copy(tablet); await alice.trust(tablet, bob.person);
+  await alice.permit(bob);
+  const { request } = await bob.send(alice);
+  await tablet.copy(bob);
+  await tablet.press(stop, { request, to: alice.address });
+  await alice.copy(tablet);
+  assert.equal(alice.program.runs.length, 0);
+  assert.equal((await alice.state(request)).events.at(-1)?.why, "stopped");
+  const next = await bob.send(alice, "again");
+  await alice.copy(bob); await bob.copy(alice);
+  assert.equal((await bob.state(next.request)).state, "answered");
+  await assert.rejects(bob.press(stop, { ...next, to: alice.address }), { code: "over" });
+});
+
+test("a phone and its owner's computer have different local IDs but name one another as mine", { tags: ["delivery.send", "delivery.proof"] }, async t => {
+  const phone = new Mac("me-phone", 4), computer = new Mac("me-mac", 5);
+  for (const mac of [phone, computer]) { mac.kind = "solo"; await mac.open(); t.after(() => mac.orbit.close()); }
+  await computer.press(updateAgent, { name: "AlphainO", agent, answers: true });
+  await phone.copy(computer); await computer.copy(phone);
+  await phone.trust(computer, phone.person); await computer.trust(phone, computer.person);
+  await computer.permit(phone);
+  const input = { ...phone.ask(phone), to: computer.address };
+  const { plan } = await phone.orbit.me.call(send, input, { dry: true });
+  await phone.press(createComment, { on: { item: note }, comment: commentOf("sending"), text, names: input.ask.names });
+  await phone.press(send, input, plan?.seal);
+  await computer.copy(phone); await phone.copy(computer);
+  assert.equal(computer.program.runs.length, 1);
+  assert.equal((await phone.state(input.ask.request)).state, "answered");
+});
+
+for (const withdrawal of ["rule", "trust"]) test(withdrawal + " withdrawn after arrival while the model terms are still being read prevents a start", { tags: ["agent.rules", "delivery.proof"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  const { request } = await bob.send(alice);
+  const read = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  alice.program.terms = async () => { read.resolve(); await release.promise; return alice.program.current; };
+  const incoming = alice.copy(bob);
+  await read.promise;
+  if (withdrawal === "rule") await alice.orbit.me.call(allow, { key: bob.address.key, agent, allow: false }, { press: alice.orbit.press() });
+  else await alice.orbit.me.call(unlinkRecords, { source: bob.address.key }, { press: alice.orbit.press() });
+  release.resolve();
+  await incoming;
+  assert.equal(alice.program.runs.length, 0);
+  assert.equal((await alice.state(request)).state, "refused");
+});
+
+test("a withdrawal reaches the owner while the model terms are pending, not after a run has begun", { tags: ["delivery.send", "agent.stop"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  const { request } = await bob.send(alice);
+  const read = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), heard = Promise.withResolvers<void>();
+  alice.program.terms = async () => { read.resolve(); await release.promise; return alice.program.current; };
+  const incoming = alice.copy(bob);
+  await read.promise;
+  await bob.press(stop, { request, to: alice.address });
+  const off = alice.orbit.me.live(evidence, {}, rows => { if (rows.some(item => item.letter.state === "stop-requested")) heard.resolve(); });
+  const withdrawal = alice.copy(bob);
+  await heard.promise;
+  off(); release.resolve();
+  await Promise.all([incoming, withdrawal]);
+  assert.equal(alice.program.runs.length, 0);
+  assert.equal((await alice.state(request)).events.at(-1)?.why, "stopped");
+});
+
+test("an interrupted run is not launched again, even if its receipt has not crossed yet", { tags: ["delivery.catch-up", "delivery.once"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await alice.permit(bob);
+  alice.program.work = () => new Promise(() => {});
+  const { request } = await bob.send(alice);
+  await alice.copy(bob);
+  assert.equal((await alice.state(request)).state, "started");
+  await alice.restart(); await alice.copy(bob);
+  await bob.restart(); await bob.copy(alice);
+  assert.equal(alice.program.runs.length, 1);
+  assert.equal((await bob.state(request)).events.at(-1)?.why, "interrupted");
+});
