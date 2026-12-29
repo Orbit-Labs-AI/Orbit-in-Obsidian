@@ -2,10 +2,10 @@ import {
   passages as anchorPassages, saysOf as saidOf,
   type AnchorKey, type Anchors, type EditStep, type FileKey, type PassageRow, type Shown, type Span, type Version,
 } from "../../contracts/anchor.ts";
-import type { NoteMark, NoteMarkHost, NoteMarksCode } from "../../contracts/editor.ts";
+import type { NoteMark, NoteMarksCode } from "../../contracts/editor.ts";
 import { statuses, tasks, type Passage, type Status, type Task, type TaskKey } from "../../contracts/task.ts";
 import { digest, type Context, type Eye, type Key, type Look, type Name, type Stop, type Watch } from "../../kernel/index.ts";
-import { besideOfRead, createMarksDriver, drawnQuote, groupMarks, placedPassages, type MarkHostLike, type PlacedPassage } from "../../shared/passage/index.ts";
+import { besideOfRead, createMarksDriver, drawnQuote, groupMarks, placedPassages, type PlacedPassage } from "../../shared/passage/index.ts";
 
 export { drawnQuote };
 
@@ -64,14 +64,9 @@ export const taskPassageFiles = (eye: Pick<Look, "get">, list: readonly Passage[
     return file ? [file] : [];
   });
 
-export const standingSays = (shown: Shown | undefined, looking: readonly [string, string]): { readonly says?: readonly [string, string]; readonly lost?: true } => {
-  if (!shown) return {};
-  if (shown.standing.is === "looking") return { says: looking };
-  const said = saidOf(shown.now);
-  return { ...said && { says: [said.zh, said.en] as const }, ...shown.now.is !== "here" && { lost: true as const } };
-};
-
 export type Same = (one: Key, other: Key) => boolean;
+
+const inFile = (target: FileKey | undefined, file: FileKey, same: Same) => !!target && same(target, file);
 
 export function taskNotePassages(
   rows: readonly Task[],
@@ -81,8 +76,7 @@ export function taskNotePassages(
   file: FileKey,
 ): readonly TaskNotePassage[] {
   return rows.flatMap(({ key, title, status, passages }) => passages.flatMap(({ anchor }, index) => {
-    const target = anchorFile(anchor);
-    if (!target || !same(target, file)) return [];
+    if (!inFile(anchorFile(anchor), file, same)) return [];
     const now = shown.get(anchor);
     return now ? [{ task: key, title, status, anchor, nth: index + 1, of: passages.length, shown: now }] : [];
   }));
@@ -108,10 +102,7 @@ export function watchTaskPassages(
     tell();
   };
   const stopRows = context.live(tasks, {
-    where: row => !row.archived && row.passages.some(one => {
-      const target = anchorFile(one.anchor);
-      return !!target && same(target, file);
-    }),
+    where: row => !row.archived && row.passages.some(one => inFile(anchorFile(one.anchor), file, same)),
   }, showRows);
   return () => { ended = true; stopRows(); stopAnchors?.(); };
 }
@@ -174,6 +165,6 @@ export function createTaskNoteMarks(context: Context, need: TaskMarksNeed): Note
   });
   return {
     onClick: ({ mark, event }) => driver.onClick({ mark: mark as TaskPassageMark, event }),
-    watch: (host: NoteMarkHost) => driver.watch(host as unknown as MarkHostLike<TaskPassageMark>),
+    watch: host => driver.watch(host),
   };
 }

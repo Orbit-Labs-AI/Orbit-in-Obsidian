@@ -815,7 +815,8 @@ export const collapseMargin = setting({
   },
 });
 export const marginWidth = setting({
-  id: "comment.margin-width",
+  id: "comment.margin-width", at: "writing/comments", order: 20,
+  words: [{ zh: "页边 宽度 评论 拖动 像素", en: "margin width comments column drag pixels" }, { zh: "评论太窄 评论太宽", en: "comments too narrow too wide" }],
   feature: "comment.margin",
   type: whole(220, 400),
   normal: 280,
@@ -826,12 +827,12 @@ export const marginWidth = setting({
   what: { zh: "设置这台设备上正文右侧页边评论区的默认宽度，范围为 220 至 400 像素。也可以直接拖动页边左缘实时调整。", en: "Sets the default width of the comment margin beside note text on this device, from 220 to 400 px. You can also drag the left edge of the margin directly." },
   replaces: ["team/orbit-comments/setting/marginWidth", "personal/orbit-personal/setting/comments.marginWidth"]
     .map(key => ({ key, read: (was: Json) => typeof was === "number" && Number.isInteger(was) && was >= 220 && was <= 400 ? was : undefined })),
-  says: { some: { zh: "页边的评论宽 {<n> 像素}。", en: "Comments beside the text are {<n> pixels} wide." } },
+  says: { some: { zh: "在这台设备上，页边的评论宽 {<n> 像素}。", en: "On this device, comments beside the text are {<n> pixels} wide." } },
 });
 /** Marks, margin and sidebar follow it alike. */
 export const showResolved = setting({
   id: "comment.show-resolved", at: "writing/comments", order: 30,
-  words: [{ zh: "显示已解决的讨论 评论 隐藏", en: "show resolved threads comments hide" }],
+  words: [{ zh: "显示已解决的讨论 评论 隐藏", en: "show resolved threads comments hide" }, { zh: "看不到已解决的讨论", en: "resolved comments missing hidden" }],
   feature: "comment.margin",
   type: flag(),
   normal: false,

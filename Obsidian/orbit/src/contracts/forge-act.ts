@@ -28,6 +28,7 @@ const target = { account, repository, number: whole(1, LARGE, { zh: "议题或�
 
 /** `unsure` alone means that it may have happened. After every other one nothing was changed on GitHub. */
 export const refusals = {
+  "stays-here": { zh: "只有确认笔记、附件和链接目标均已共享且未变动，Orbit 才会发送到 GitHub。", en: "Orbit can send to GitHub only when the note, attachments and linked files are confirmed shared and unchanged." },
   account: { zh: "GitHub 账号已更换或断开。没有发出任何内容。", en: "The GitHub account changed or is no longer connected. Nothing was sent." },
   changed: { zh: "你查看之后，GitHub 上的内容有变化。没有发出任何内容。", en: "This changed on GitHub after you looked at it. Nothing was sent." },
   offline: { zh: "当前离线。没有发出任何内容。", en: "You’re offline. Nothing was sent." },

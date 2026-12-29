@@ -1,4 +1,4 @@
-import { deepStrictEqual, doesNotMatch, ok, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { oldConflictWriter } from "../../../src/contracts/conflict.ts";
 import { legacyVault } from "../../../src/platform/services/transfer.ts";
 import { start } from "../../../src/contracts/transfer.ts";
@@ -6,7 +6,7 @@ import { hostDevice } from "../../../src/platform/host/form.ts";
 import { test, type TestContext } from "node:test";
 import { surroundings, type Surroundings } from "../../../src/contracts/services.ts";
 import {
-  chooseDevice, syncBoundary, type SyncBoundary, syncDevice, syncHold, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
+  chooseDevice, syncBoundary, type SyncBoundary, syncDevice, syncHold, syncNow, syncPause, syncRelease, syncResume, syncSettle, type SyncDevice,
   followAgain, heldReasons, keepBranch, stopCauses, syncChanged, syncChoose, syncHeld, syncStatus, takeHeld, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../../src/contracts/sync.ts";
 import { offer, Refusal, settingsParts, updateSettings, type Item, type Line, type Lines, type Operation, type PageData } from "../../../src/kernel/index.ts";
@@ -17,6 +17,7 @@ import { calm, item, said, type Status } from "../../../src/modules/sync/said.ts
 import { statusItem } from "../../../src/modules/sync/status-item.ts";
 import { steps, waysOut } from "../../../src/modules/sync/ways-out.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { shared } from "../../platform/desktop/git-carrier/two.ts";
 
 const settled: CarrierState = { phase: "settled", waiting: 0, since: "2026-12-29T10:04:00.000Z", says: null, cause: null };
 class Road implements Transport {
@@ -58,7 +59,7 @@ class Road implements Transport {
 }
 
 async function open(t: TestContext, { phone = false, team = false, language = (): "en" | "zh" => "en", carrier = null as Surroundings["carrier"], old = undefined as SyncDevice | undefined, previous = undefined as Parameters<typeof legacyVault>[0] | undefined } = {}) {
-  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["sync", "guard", "docmodel"].includes(of.id) || !!previous && of.id === "transfer"), "me");
+  const world = new World(), road = new Road(), device = new Device(world, modules.filter(({ of }) => ["access", "sync", "guard", "docmodel"].includes(of.id) || !!previous && of.id === "transfer"), "me");
   device.setup = () => ({
     person: previous ? "gh-ada" : "me", language, workspace: { kind: team ? "team" : "solo", name: "Vault" }, environment: { device: phone ? "phone" : "computer", ...(previous && { role: "maintainer" as const }) },
     services: [offer(surroundings, { ...hostDevice({ isPhone: phone }), app: "1.16", language: "en", dark: false, fontSize: 16, timeZone: "UTC", reducedMotion: false, online: true, carrier }), ...phone ? [] : [offer(transport, road)], ...old ? [offer(syncDevice, old)] : [], ...previous ? legacyVault(previous, () => ({ me: "gh-ada", team: true })) : []],
@@ -97,7 +98,7 @@ test("the status bar says whether work is out, waits or has stopped, and is quie
   deepStrictEqual(item(now({ held: 2, asks: 2 })), { words: ["2 项等你决定", "2 for you to decide"], tone: "attention" });
   const at = now({ since: settled.since as Status["since"] }), asking = now({ phase: "working", since: "2026-12-29T10:09:00.000Z" as Status["since"] });
   deepStrictEqual(calm(at, asking), at);
-  const apart = { ...at, says: { zh: "分支与服务器上的不同", en: "The branch stands apart" } };
+  const apart = { ...at, apart: true, says: { zh: "分支与服务器上的不同", en: "The branch stands apart" } };
   deepStrictEqual(calm(apart, asking), apart, "what the carrier has to say doesn't vanish while it asks for news");
   strictEqual(calm(at, now({ phase: "working", waiting: 1 })).phase, "working");
   strictEqual(calm(null, asking).phase, "working");
@@ -129,6 +130,31 @@ test("the state names the carrier, the cause and how many things wait for a pers
   deepStrictEqual([status.by, status.phase, status.cause, status.held, status.asks], [["git", "obsidian-sync"], "stopped", "second", 4, 3], "one batch of deletions is one decision, and a private page is where it belongs");
   deepStrictEqual(status.file, { at: "held-back", says: heldReasons.private });
   await rejects(call(syncStatus, { file: "nowhere.md" }), (error: Refusal) => error.code === "missing");
+});
+
+test("a local branch with separate commits and staged edits is neither Synced nor settled", { tags: ["sync.status-bar", "sync.settled-check"] }, async t => {
+  const s = await shared(t);
+  const [a, b] = await Promise.all([s.add("A"), s.add("B")]);
+  await Promise.all([a.now(), b.now()]);
+
+  await b.write("Plan.md", "remote change\n");
+  await b.now();
+
+  await a.write("LocalOnly.md", "local commit\n");
+  await a.git("add", "LocalOnly.md");
+  await a.git("commit", "-qm", "local commit", "--author=Ada <ada@example.invalid>");
+  await a.write("Staged.md", "staged edit\n");
+  await a.git("add", "Staged.md");
+  const { road, call } = await open(t, { team: true, carrier: "git" });
+  road.state = await a.now();
+  strictEqual(road.state.phase, "settled");
+  strictEqual(road.state.ownCommits, undefined);
+  match(road.state.says?.en ?? "", /separate commits or staged edits/);
+  strictEqual((await call(syncNow, {})).apart, true);
+  const status = await call(syncStatus, {});
+  const result = await call(syncSettle, {});
+  deepStrictEqual([said(status).mark, item(status).tone, result.settled], ["waiting", "attention", false]);
+  deepStrictEqual(result.says, road.state.says);
 });
 
 test("a branch needs a decision once and both actions name only the head shown", { tags: ["sync.exact-commit", "sync.status-op"] }, async t => {

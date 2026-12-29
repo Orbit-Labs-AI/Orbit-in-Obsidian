@@ -407,6 +407,7 @@
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `phase` | `enum (7)` | 是 | — |
+| `apart` | `boolean` | 否 | — |
 | `waiting` | `integer (>= 0)` | 是 | — |
 | `held` | `integer (>= 0)` | 是 | — |
 | `says` | `object \| null` | 是 | — |
@@ -761,6 +762,7 @@
 | `teamGit` | `object` | 否 | — |
 | `by` | `array<enum: git \| obsidian-sync> (<= 2)` | 是 | — |
 | `phase` | `enum (7)` | 是 | — |
+| `apart` | `boolean` | 否 | — |
 | `waiting` | `integer (>= 0)` | 是 | — |
 | `since` | `date-time \| null` | 是 | — |
 | `says` | `object \| null` | 是 | — |
@@ -786,6 +788,29 @@
   }
 }
 ```
+
+### 批量采用另一版本 (`sync.take-held`)
+
+先在本机保留原文，再逐个采用另一版本。仅处理因权限暂留且已查看的版本；遇到变化立即停止。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 外部操作 |
+| 权限 | 本人，或经确认后的 Agent；仅电脑；依赖服务 `transport` |
+| 所属功能 | `sync.skipped-files` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `files` | `array<object> (<= 100)` | 是 | — |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `done` | `integer (0..100)` | 是 | — |
+| `stopped` | `string (<= 4000) \| null` | 是 | 仓库内的文件路径 |
 
 ## 无需单独说明的功能
 

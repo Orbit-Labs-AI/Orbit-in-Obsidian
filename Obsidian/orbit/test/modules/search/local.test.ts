@@ -269,6 +269,14 @@ test("the first search on a supported computer offers EmbeddingGemma 2 without a
   equal(s.sent().length, 0);
 });
 
+test("model.list for vectors returns the local EmbeddingGemma option through its output schema", tags, async t => {
+  const { local } = fixture(), s = await openSenses(t, { local });
+  const listed = (await s.soon(s.me().call(listModels, options))).out.models;
+  const offered = listed.find(one => one.model === "local/embeddinggemma-2");
+  ok(offered, "the local EmbeddingGemma option must be listed");
+  deepEqual({ model: offered.model, name: offered.name, provider: offered.provider, providerName: offered.providerName, levels: offered.levels }, { model: "local/embeddinggemma-2", name: "EmbeddingGemma 2", provider: "local", providerName: "llama.cpp", levels: [] });
+});
+
 test("disk headroom is rechecked at consent; a mismatched SHA-256 leaves no file", tags, async () => {
   const { pressed, state } = fixture();
   const offer = await pressed().review();
@@ -329,6 +337,35 @@ test("the existing index uses only local, public, in-scope passages and makes no
   equal((await s.soon(s.me().call(localInfo, {}))).out.bytes, 0);
   ok(why(await s.look({ words: "cetacean", meaning: true })).includes("meaning-off"));
   equal((await s.look("whale")).found[0]?.file, "Note.md");
+});
+
+test("removing the local model keeps the file while another member uses it and deletes it with the last one", tags, async t => {
+  const { local, state } = fixture();
+  state.installed = hash;
+  const s = await openSenses(t, { local });
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  const first = (await s.soon(s.me().call(localInfo, {}))).out;
+  deepEqual([first.sha, first.usedByOthers], [hash, false]);
+  const setup = s.here.setup.bind(s.here), host = s.here.host.bind(s.here);
+  await s.close();
+  s.here.host = () => ({ ...host(), profile: { prefix: "" } });
+  s.here.setup = () => ({ ...setup(), person: "another" });
+  await s.begin();
+  await s.press(choose, { ...options, model: "local/embeddinggemma-2" });
+  const shared = (await s.soon(s.me().call(localInfo, {}))).out;
+  deepEqual([shared.sha, shared.usedByOthers], [hash, true]);
+  await s.press(manageLocal, { action: "remove", ticket: shared.sha });
+  const afterSecond = (await s.soon(s.me().call(localInfo, {}))).out;
+  deepEqual([state.installed, afterSecond.sha, afterSecond.usedByOthers], [hash, hash, true]);
+  await s.close();
+  s.here.setup = setup;
+  s.here.host = host;
+  await s.begin();
+  const last = (await s.soon(s.me().call(localInfo, {}))).out;
+  deepEqual([last.sha, last.usedByOthers], [hash, false]);
+  equal((await s.soon(s.me().call(status, options))).out.terms?.provider, "local");
+  await s.press(manageLocal, { action: "remove", ticket: last.sha });
+  deepEqual([state.installed, (await s.soon(s.me().call(localInfo, {}))).out.sha], ["", ""]);
 });
 
 test("a second member using local search cannot change the first member's server choice or ranking approval", tags, async t => {

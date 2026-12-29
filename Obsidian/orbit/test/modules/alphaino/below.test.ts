@@ -18,6 +18,9 @@ import {
   type AgentEntry, type FileInfo, type Files, type Guard, type Key, type Module, type Operation, type Options, type Screen, type Speaker, type Stay,
 } from "../../../src/kernel/index.ts";
 import { cite, linkFor, unmarked } from "../../../src/modules/alphaino/cite.ts";
+import { placeLink } from "../../../src/contracts/mention.ts";
+import { readLink } from "../../../src/contracts/links.ts";
+import { fromLink } from "../../../src/shared/markdown/link.ts";
 import { keepSources } from "../../../src/modules/alphaino/chats.ts";
 import { summaryOf, type CheckedSource } from "../../../src/modules/alphaino/page/sources.ts";
 import { blockAtOffset, noteTitleOf, privateNotice, usesOf } from "../../../src/modules/alphaino/page/use.ts";
@@ -68,16 +71,18 @@ test("cite converts marks to links in English and Chinese while keeping code, fo
   const result = cite(input, sources);
   assert.deepEqual(result.cited, [1, 2, 3]);
   assert.ok(result.words.includes("note: ⟦1⟧"), "YAML frontmatter stays intact");
-  assert.ok(result.words.includes("The fee rises at high tide ([Harbour \\[2025\\] Plan](obsidian://orbit?block=file:abc123/block1)) and the chart agrees ([潮汐表](obsidian://orbit?block=file:def456))."));
-  assert.ok(result.words.includes("中文说明在这里（[潮汐表](obsidian://orbit?block=file:def456)），任务见（[Fix mooring](obsidian://orbit?task=task%3At9)），未知标记会消失。"));
+  assert.ok(result.words.includes("The fee rises at high tide ([Harbour \\[2025\\] Plan](obsidian://orbit?block=file:abc123/block1&open=mention.place)) and the chart agrees ([潮汐表](obsidian://orbit?block=file:def456&open=mention.place))."));
+  assert.ok(result.words.includes("中文说明在这里（[潮汐表](obsidian://orbit?block=file:def456&open=mention.place)），任务见（[Fix mooring](obsidian://orbit?task=task%3At9)），未知标记会消失。"));
   assert.ok(result.words.includes("Inline code `val = ⟦1⟧` and math $x + ⟦2⟧ = y$ stay."));
   assert.ok(result.words.includes("a + ⟦1⟧ = b"));
   assert.ok(result.words.includes('const x = "⟦1⟧";'));
   assert.ok(result.words.includes("%% comment ⟦1⟧ %%"));
   assert.ok(result.words.includes("<div>⟦2⟧</div>"));
-  assert.ok(result.words.includes(String.raw`Escaped \⟦1⟧ stays, double escaped \\ ([Harbour \[2025\] Plan](obsidian://orbit?block=file:abc123/block1)) cites.`));
+  assert.ok(result.words.includes(String.raw`Escaped \⟦1⟧ stays, double escaped \\ ([Harbour \[2025\] Plan](obsidian://orbit?block=file:abc123/block1&open=mention.place)) cites.`));
   assert.equal(linkFor("https://example.com/a"), "https://example.com/a");
-  assert.equal(linkFor("file:k1/b2"), "obsidian://orbit?block=file:k1/b2");
+  const blockLink = linkFor("file:k1/b2");
+  assert.deepEqual(readLink(placeLink, blockLink), { block: "file:k1/b2" });
+  assert.equal(fromLink(blockLink, () => null)?.place, "file:k1/b2");
 });
 
 test("unmarked hides complete marks and holds back partial trailing marks while streaming", sourcesTags, () => {

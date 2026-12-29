@@ -147,7 +147,7 @@ export const markdownWays = [
   way("menu", copyMarkdown, { id: "export.copy-markdown-file", at: "file", only: ["note"], icon: "clipboard-copy", group: "copy" }),
   command(openExport, { id: "export.run-markdown", name: { zh: "将这篇笔记导出为 Markdown", en: "Export this note to Markdown" }, input: { format: "md" }, icon, needs: "note" }),
 ] as const;
-export type ExportNotes = (path: string, text: string) => string;
+export type ExportNotes = (path: string, text: string) => string | Promise<string>;
 export const exportNotes = point<null, ExportNotes>({
   id: "export.notes", feature: "export.pdf-dialog", name: { zh: "导出前排版笔记", en: "Prepare notes for print" },
 });

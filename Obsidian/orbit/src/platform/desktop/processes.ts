@@ -9,7 +9,7 @@ import { Refusal } from "../../kernel/index.ts";
 import type { ProcessOpenCommand } from "../../contracts/services.ts";
 import { manageProcesses, outputLimit, stoppedProcess, type ProcessesController } from "../services/processes.ts";
 
-import { entry } from "./program.ts";
+import { EmbeddingPrograms, entry } from "./program.ts";
 import { jobFailed, windowsJob } from "./windows-job.ts";
 
 const DEFAULT_STDERR_LIMIT = 256 * 1024;
@@ -174,11 +174,12 @@ export function createDesktopProcesses(options: {
   readonly maxOutputBytes?: number;
   readonly vault?: string;
   readonly home?: string;
-}): ProcessesController {
+}): ProcessesController & { embeddingCommand: EmbeddingPrograms["command"] } {
+  const end = new AbortController(), embeddings = new EmbeddingPrograms(AbortSignal.any([options.signal, end.signal]));
   async function launch(mode: "run" | "open", command: ProcessOpenCommand, signal: AbortSignal, receive: (chunk: Buffer) => void, stderr?: (chunk: Buffer) => void) {
     let child: ChildProcessWithoutNullStreams, own: string | undefined, folder: string, at: string;
     try {
-      const start = await entry(command, options.vault, mode, options.home);
+      const start = await entry(command, options.vault, mode, options.home, embeddings);
       at = start.at;
       start.check?.();
       folder = command.cwd ?? (own = await ownFolder(command.files));
@@ -249,7 +250,7 @@ export function createDesktopProcesses(options: {
     return { child, ended, folder, at };
   }
 
-  return manageProcesses({ ...options, windows: process.platform === "win32" }, {
+  const controller = manageProcesses({ ...options, windows: process.platform === "win32" }, {
     async run(command, signal, limit) {
       const chunks: Buffer[] = [];
       let total = 0;
@@ -284,5 +285,10 @@ export function createDesktopProcesses(options: {
         },
       };
     },
+  });
+  const dispose = controller.dispose;
+  return Object.assign(controller, {
+    embeddingCommand: embeddings.command,
+    dispose() { end.abort(); return dispose(); },
   });
 }

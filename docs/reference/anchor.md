@@ -74,6 +74,34 @@ Called by comment and task inside their own operations with what anchors.read ga
 }
 ```
 
+### Move anchors with their passage (`anchor.follow-move`)
+
+Updates positions only for verified moves, without notifying anyone.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person or agent |
+| Feature | `anchor.share-step` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `move` | `key(move)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `count` | `integer (0..100000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `not-prepared` | No verified move is available. |
+
 ### Read the passage that is pointed at (`anchor.get-passage`)
 
 Gives what was read when somebody pointed there, what stands there now and whether the place is certain; up to a hundred at once.
@@ -180,6 +208,46 @@ No output.
 | Code | Meaning |
 | --- | --- |
 | `other-note` | Only a passage of the same note can be chosen |
+| `private` | The passage was not saved because the note’s sharing scope could not be verified. |
+| `stale` | The note has changed; read it again |
+| `unproven` | This place is no longer certain; choose again |
+
+#### Example
+
+```json
+{
+  "input": {
+    "anchor": "anchor:k7m2q9xd4p"
+  }
+}
+```
+
+### Drop a passage (`anchor.remove`)
+
+Called by core when undo takes back a passage created in the same act; the record stays in the log.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only |
+| Feature | `anchor.find` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `anchor` | `key(anchor)` | Yes | Which passage |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `anchor` | `key(anchor)` | Yes | Which passage |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
 | `private` | The passage was not saved because the note’s sharing scope could not be verified. |
 | `stale` | The note has changed; read it again |
 | `unproven` | This place is no longer certain; choose again |

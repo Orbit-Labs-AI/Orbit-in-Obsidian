@@ -145,7 +145,7 @@ export function createEmbedMarks(context: Context, known: KnownItems): NoteMarks
             if (found.form !== "link") {
               buttons.push(h(Button, { label: W.asLink, tone: "quiet", onPress: () => switchForm("link", close) }));
             }
-            if (found.alone && known.block(found.item)) {
+            if (found.alone && typeof known.format(found.item, found.label, "block") === "string") {
               buttons.push(h(Button, { label: W.asBlock, tone: "quiet", onPress: () => switchForm("block", close) }));
             }
             kids.push(h(ActionRow, { label: W.title }, ...buttons));

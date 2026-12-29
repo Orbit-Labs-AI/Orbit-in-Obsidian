@@ -2,8 +2,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { signal } from "@preact/signals";
 import { startsWithOrbit } from "../../../src/contracts/config.ts";
-import { exportHost, exportModule, openExport, replaceBuiltinPdf } from "../../../src/contracts/export.ts";
-import { offer, Orbit, Refusal, updateSettings, ways } from "../../../src/kernel/index.ts";
+import { docmodelModule } from "../../../src/contracts/docmodel.ts";
+import { documentModule } from "../../../src/contracts/document.ts";
+import { editorModule } from "../../../src/contracts/editor.ts";
+import { detailModule } from "../../../src/contracts/detail.ts";
+import { act, embedModule, linkedKinds, openHere, type LinkedNow } from "../../../src/contracts/embed.ts";
+import { exportHost, exportModule, getMarkdown, openExport, replaceBuiltinPdf } from "../../../src/contracts/export.ts";
+import { lifecycleModule, noteLinks } from "../../../src/contracts/lifecycle.ts";
+import { contract, files as filesService, give, implement, offer, Orbit, pages, Refusal, updateSettings, ways, type FileInfo, type Files, type Key, type Module } from "../../../src/kernel/index.ts";
+import { MemoryPages } from "../docmodel/pages.ts";
 import { modules as all } from "../../../src/modules/index.ts";
 import type { ExportModule } from "../../../src/modules/export/module.ts";
 import type { Format } from "../../../src/modules/export/session.ts";
@@ -91,6 +98,81 @@ describe("the export as a module", () => {
       await assert.rejects(one.module!.adapter.readNoteMarkdown(one.pdf.note("Private/Diary.md")), { code: "no-note" });
       assert.equal(opened, false);
     } finally { await one.end(); }
+  });
+
+  it("converts readable item links on PDF/Word and Markdown export while hiding missing or private items", { tags: ["embed.paper"] }, async () => {
+    const noteText = "See [Old](obsidian://orbit?task=t1), [Secret](obsidian://orbit?task=priv1) and [Missing](obsidian://orbit?task=none).";
+    const pdf = await createMockPdfWorld({ files: { "Set/One.md": noteText } });
+    const world = new World(5);
+    let module: ExportModule | undefined;
+    const { host } = pdf.exports.ui;
+    const memPages = new MemoryPages();
+    memPages.files.set("Set/One.md", noteText);
+    const fakeItems = contract({
+      id: "fakeexportembed",
+      name: { zh: "导出测试条目", en: "Export embed test items" },
+      what: { zh: "测试", en: "Test" },
+      gives: [
+        give(linkedKinds, { id: "fakeexportembed.task" as const, feature: "embed.link", data: { kind: "task", name: { zh: "任务", en: "Task" }, icon: "check", opens: (item: Key) => act(openHere, { path: item }, []) } }),
+      ],
+    });
+    const fakeMod: Module = {
+      of: fakeItems,
+      load: async () => ({
+        default: implement(fakeItems, () => ({
+          gives: {
+            "fakeexportembed.task": {
+              watch: (item: Key, stay: { readPrivate(): boolean }, show: (now: LinkedNow) => void) => {
+                if (item === "task:t1") show({ is: "here", title: "Ship release", state: { words: { zh: "进行中", en: "In progress" }, mark: "in-progress" }, steps: [] });
+                else if (item === "task:priv1" && stay.readPrivate()) show({ is: "here", title: "Secret Canary", state: { words: { zh: "私密", en: "Private" }, mark: "in-progress" }, steps: [] });
+                else show({ is: "unknown" });
+                return () => {};
+              },
+            },
+          },
+        })),
+      }),
+    };
+    const needed = new Set<string>([exportModule.id, embedModule.id, documentModule.id, docmodelModule.id, editorModule.id, detailModule.id, lifecycleModule.id]);
+    const mods = [...all.filter(({ of }) => needed.has(of.id)), fakeMod];
+    const mac = new Device(world, mods, "ada");
+    const info = (path: string): FileInfo => ({ path, bytes: memPages.files.get(path)!.length, changed: 1, folder: false });
+    const vault: Files = {
+      all: () => [...memPages.files.keys()].map(info),
+      get: path => (memPages.files.has(path) ? info(path) : undefined),
+      read: async path => memPages.files.get(path)!,
+      bytes: async path => new TextEncoder().encode(memPages.files.get(path)!),
+      write: async () => false,
+      move: async () => false,
+      trash: async () => {},
+    };
+    const orbit: Orbit = await world.finish(Orbit.open(mac.host(), mac.modules, {
+      ...mac.setup(),
+      services: [
+        offer(filesService, { for: () => vault }),
+        offer(noteLinks, { for: () => ({ follow: () => null, backlinks: () => [], unresolved: () => [] }) as never }),
+        offer(pages, memPages),
+        offer(screens, { for: () => ({ host, here: null, note: signal(null), notes: { text: async () => null, picked: () => null, show: async () => "shown", cursor: () => null }, stay: (until: AbortSignal) => orbit.stay(orbit.me, until) }) as unknown as Screens }),
+        offer(exportHost, { for: () => ({ open: async () => ({ adapter: pdf.adapter, word: pdf.word.adapter }), runs: found => { module = found as ExportModule | undefined; } }) }),
+      ],
+    }));
+    try {
+      await world.finish(orbit.caughtUp());
+      await world.finish(orbit.part("export").start());
+      await world.finish(orbit.part("embed").start());
+      await world.finish(orbit.part("fakeexportembed").start());
+      const pdfWordMd = await module!.adapter.readNoteMarkdown(pdf.note("Set/One.md"));
+      assert.match(pdfWordMd, /See Ship release（进行中，\d{4}-\d{2}-\d{2}）, 未知条目 and 未知条目\./);
+      assert.ok(!pdfWordMd.includes("obsidian://"));
+      assert.ok(!pdfWordMd.includes("Secret Canary"));
+      const { out: mdOut } = await world.finish(orbit.me.call(getMarkdown, { file: "Set/One.md", reader: "github" }));
+      assert.match(mdOut.text, /See Ship release（进行中，\d{4}-\d{2}-\d{2}）, 未知条目 and 未知条目\./);
+      assert.ok(!mdOut.text.includes("obsidian://"));
+      assert.ok(!mdOut.text.includes("Secret Canary"));
+    } finally {
+      await world.finish(orbit.close());
+      pdf.dispose();
+    }
   });
 
   it("leaves the command of a phone to Word", async () => {
