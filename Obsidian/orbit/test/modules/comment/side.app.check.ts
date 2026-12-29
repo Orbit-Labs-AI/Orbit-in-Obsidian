@@ -165,8 +165,7 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await hand.picture("14-narrow-thread");
   }],
   ["on a tablet the list stands in the right drawer", async () => {
-    await mobile("tablet", 820, 1180);
-    await hand.press("the device is another one", "Keep as copy");
+    await mobile("tablet");
     await note(A);
     await command("comment.open-list");
     await shows("the list", "Harbour", "Who checks the cargo?");
@@ -177,7 +176,7 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await hand.picture("16-tablet-thread");
   }],
   ["on a phone it is the right drawer", async () => {
-    await mobile("phone", 390, 844);
+    await mobile("phone");
     await note(A);
     await command("comment.open-list");
     await shows("the list", "Harbour", "Who checks the cargo?");

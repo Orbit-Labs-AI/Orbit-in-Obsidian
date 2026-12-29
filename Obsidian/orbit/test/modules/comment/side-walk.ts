@@ -1,5 +1,6 @@
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage } from "../../e2e/hand.ts";
+import { Touch } from "../../e2e/touch.ts";
 
 export const VIEW = '.workspace-leaf-content[data-type="orbit-comment.side"]';
 
@@ -27,12 +28,17 @@ export async function sideWalk(name: string, seedFiles: Readonly<Record<string, 
   const reply = (thread: string, text: string) => hand.run(async (thread, text) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("comment.reply"), { thread, text }); }, thread, text);
   const same = (label: string, now: unknown, wanted: unknown) => { if (JSON.stringify(now) !== JSON.stringify(wanted)) throw new Error(`${label}: ${JSON.stringify(now)}`); };
 
-  const mobile = async (kind: "tablet" | "phone", width: number, height: number) => {
-    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: true });
-    await hand.run(() => { setTimeout(() => { const { app } = window as any; if (app.isMobile) location.reload(); else app.emulateMobile(true); }); }).catch(() => {});
-    await new Promise(done => setTimeout(done, 1500));
-    await until("the kernel runs", kind => !!(window as any).app?.plugins?.plugins?.orbit?.running && document.body.classList.contains("is-" + kind), kind);
+  /** By finger, on an iPhone with its notch and home bar or on an iPad. */
+  const finger = new Touch(session);
+  const mobile = async (kind: "tablet" | "phone" | "split") => {
+    await finger.emulate(kind);
     await pastFirstPage(hand);
+    await hand.run(phone => {
+      const { classList, style } = document.body;
+      classList.add("is-ios");
+      style.setProperty("--safe-area-inset-top", phone ? "59px" : "24px");
+      style.setProperty("--safe-area-inset-bottom", phone ? "34px" : "20px");
+    }, kind === "phone");
   };
-  return { session, hand, send, size, note, command, until, shows, row, comment, reply, same, mobile };
+  return { finger, session, hand, send, size, note, command, until, shows, row, comment, reply, same, mobile };
 }

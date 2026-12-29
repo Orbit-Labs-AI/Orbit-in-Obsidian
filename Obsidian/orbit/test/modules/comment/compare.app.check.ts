@@ -120,8 +120,7 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
     await oneBelowTheOther();
   }],
   ["and on a phone", async () => {
-    await mobile("phone", 390, 844);
-    await hand.press("the device is another one", "Keep as copy");
+    await mobile("phone");
     await note(FEES);
     await command("comment.open-list");
     await row("Is 40 right?");

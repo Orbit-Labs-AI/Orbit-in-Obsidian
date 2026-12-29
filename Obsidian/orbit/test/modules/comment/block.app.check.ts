@@ -149,14 +149,11 @@ await walk(session, hand, "comment-block", async () => { await until("Obsidian s
     await key("Escape");
   }],
   ["on a phone a finger does the same, on buttons of 44 px", async () => {
-    await mobile("phone", 390, 844);
-    await hand.press("the device is another one", "Keep as copy");
-    await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    await mobile("phone");
     await note(NOTE);
     await begin();
-    const point = await hand.run(() => { const one = [...document.querySelectorAll<HTMLElement>(".cm-line")].find(line => line.innerText.includes("two boats"))!.getBoundingClientRect(); return { x: one.left + 60, y: one.top + one.height / 2 }; });
-    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
-    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    const { x, y } = await hand.run(() => { const one = [...document.querySelectorAll<HTMLElement>(".cm-line")].find(line => line.innerText.includes("two boats"))!.getBoundingClientRect(); return { x: one.left + 60, y: one.top + one.height / 2 }; });
+    await send("Input.synthesizeTapGesture", { x, y, duration: 50, gestureSourceType: "touch" });
     await chosen("List item · Harbour › Fees");
     await framed("the item", ".cm-line", ["two boats"]);
     const small = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-note-strip button")].filter(one => one.getClientRects().length).map(one => { const { width, height, right } = one.getBoundingClientRect(); return { name: one.getAttribute("aria-label") ?? one.innerText, width: Math.round(width), height: Math.round(height), out: right > innerWidth }; }).filter(one => one.width < 44 || one.height < 44 || one.out));
