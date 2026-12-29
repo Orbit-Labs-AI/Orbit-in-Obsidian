@@ -121,8 +121,7 @@ test("a team reminder and an enforced refusal name the person in charge in both 
   await one.press(updateSettings, { for: "team", set: { [privateFolder.id]: "" } });
   const check = () => one.finish(one.orbit.me.call(checkAccess, { path: "Finance/Budget.md", person: "bob" }));
   assert.equal((await check()).may, true);
-  assert.equal(starts, 0);
-  await one.world.finish(one.orbit.part("identity").start());
+  assert.equal(starts, 1, "the guard has opened the identity resolver for maintainer proofs");
   await one.press(updateRule, { path: "Finance", edits: "owners", owners: { add: ["dan"] } });
   for (const enforced of [false, true]) {
     if (enforced) await enforce(one);

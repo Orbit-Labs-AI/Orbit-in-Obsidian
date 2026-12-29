@@ -9,5 +9,5 @@ export function named(names: ReadonlyMap<string, string>, me: string, when: () =
     const person = by?.person ?? null, you = person === me && !by?.agent
     return { you, name: person === me ? "" : names.get(person ?? "") ?? "", person, agent: by?.agent ? { name: names.get(by.agent.id) ?? "", model: null, mine: person === me } : null, sure: "known" }
   }
-  return { of, load: async () => { await when(); return { default: implement(of, () => ({ gives: { "identity.reads": { author, byline } as IdentityReads } })) } } }
+  return { of, load: async () => { await when(); return { default: implement(of, () => ({ gives: { "identity.reads": { author, byline, mine: () => [me] } as unknown as IdentityReads } })) } } }
 }
