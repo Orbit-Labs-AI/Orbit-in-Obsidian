@@ -54,7 +54,12 @@ interface Field {
 }
 
 export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOptions["send"] => async (text, { key, picks, lapsed }) => {
-  const { press, terms, choice, shownOwn } = via.press(), { asker, signal } = via;
+  const { press, terms, choice, shownOwn } = via.press(), { asker } = via;
+  const draft = new AbortController(), signal = AbortSignal.any([stay.signal, draft.signal]);
+  const close = () => draft.abort();
+  const release = () => via.signal.removeEventListener("abort", close);
+  if (via.signal.aborted) close();
+  else via.signal.addEventListener("abort", close);
   try {
     const at = new Date(via.now()).toISOString(), source = field.source(key);
     const otherwise = norm(field.otherwise());
@@ -71,12 +76,16 @@ export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOp
     const names = await namesOf(picks, via.fileOf);
     const about = aboutOf([original(source), ...field.about()], names);
     let written: Promise<unknown> | undefined;
-    const leave = () => written ??= field.write({ words: text, names, source, about: about.slice(1) }, key);
+    const leave = () => {
+      release();
+      return written ??= field.write({ words: text, names, source, about: about.slice(1) }, key);
+    };
     const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about, answer: "reply", source, at, signal, press, terms, leave });
     if ("stopped" in out && out.stopped !== "sent") return { failed: stay.say(whyNot(out.stopped, out)) };
     await leave();
     return { done: true, made: source };
   } catch (error) { return { failed: stay.say(reason(error)) }; }
+  finally { release(); }
 };
 
 interface Around {
@@ -143,7 +152,7 @@ export function createBox(stay: Stay, asker: Asker, { host, line, scope, fileOf,
   return {
     look, line,
     send(element, life, field) {
-      const close = new AbortController(), signal = AbortSignal.any([stay.signal, close.signal]);
+      const close = new AbortController();
       activeFields.add(element);
       let last: Pressed | undefined, inFlight = 0;
       const keep = (event: Event) => {
@@ -166,7 +175,7 @@ export function createBox(stay: Stay, asker: Asker, { host, line, scope, fileOf,
         element.removeEventListener("click", keep, true);
         element.removeEventListener("keydown", keep, true);
       });
-      const run = sendFrom(stay, field, { asker, fileOf, now, signal, press() {
+      const run = sendFrom(stay, field, { asker, fileOf, now, signal: close.signal, press() {
         const captured = last;
         last = undefined;
         return captured ?? { press: undefined, terms: new Map() };
