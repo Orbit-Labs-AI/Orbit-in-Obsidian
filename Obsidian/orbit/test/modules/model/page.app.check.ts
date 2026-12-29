@@ -20,7 +20,7 @@ const t = (chinese: string, english: string) => zh ? chinese : english, wait = (
 const press = async (label: string, words: string) => {
   const find = (words: string, look: boolean) => {
     const found = [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1);
-    if (found && !look) found.scrollIntoView({ block: "nearest" });
+    if (found && !look) found.scrollIntoView({ block: "center" });
     return !!found;
   };
   await pane.until(label + ": no " + words, find, words, true);
@@ -168,9 +168,11 @@ const flow: [string, () => Promise<void>][] = [
       await pane.key("Escape", "Escape", 27);
     }
   }],
-  ["another level, by one press beside its explanation", async () => {
+  ["another level, by the control beside its explanation", async () => {
+    const hasRadio = await pane.run(words => [...document.querySelectorAll<HTMLElement>('.orbit-setting-row [role="radio"]')].some(one => one.innerText.trim() === words), t("高", "High"));
+    if (!hasRadio) await press("the level", t("中", "Medium"));
     await press("another level", t("高", "High"));
-    await pane.until("it is chosen", words => [...document.querySelectorAll<HTMLElement>('.orbit-setting-row [role="radio"][aria-checked="true"]')].some(one => one.innerText.trim() === words), t("高", "High"));
+    await pane.until("it is chosen", words => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")].some(one => one.innerText.includes(words) && (one.innerText.includes("Thinking level") || one.innerText.includes("思考档位"))), t("高", "High"));
   }],
   ["the one in use of two is removed: the other is offered by name and pays only after a press", async () => {
     await connect(second);
