@@ -1,6 +1,6 @@
 import { collection, contract, flag, give, key, list, maybe, moment, one, operation, orNull, shape, text, writes, type Of } from "../kernel/index.ts";
 import { permission, reasons, requests } from "./agent.ts";
-import { comments, threads } from "./comment.ts";
+import { below, comments, threads } from "./comment.ts";
 import { thisDevice } from "./identity.ts";
 import { asked } from "./mention.ts";
 
@@ -82,5 +82,5 @@ export const deliveryModule = contract({
   what: { zh: "请指定设备上的 Agent 回答一条共享评论，并查看回执。", en: "Ask an agent on one device to answer a shared comment and see its receipts." },
   collections: [choices, evidence, letters], reads: [requests, comments, threads], uses: [thisDevice],
   operations: { allow, publish, remember, send, status, stop },
-  gives: [give(permission, { id: "delivery.permission", feature: "delivery.proof", data: {} })],
+  gives: [give(below, { id: "delivery.below-comment", feature: "delivery.reach", data: {} }), give(permission, { id: "delivery.permission", feature: "delivery.proof", data: {} })],
 });

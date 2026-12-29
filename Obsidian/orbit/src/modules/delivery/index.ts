@@ -8,6 +8,7 @@ import {
 import { identityChanged, identityReads, thisDevice, type IdentityReads, type Signed } from "../../contracts/identity.ts";
 import { isWhole, type NewRequest, type RequestKey } from "../../contracts/mention.ts";
 import { implement, Refusal, type Context, type Speaker } from "../../kernel/index.ts";
+import { underComment } from "./view.ts";
 import { choiceOf, decided, history, idOf, keep, restore, slot, source, verify } from "./proof.ts";
 
 type Reason = NonNullable<Letter["why"]>;
@@ -188,7 +189,7 @@ export default implement(deliveryModule, context => {
 
   return {
     alarms: schedule,
-    gives: { "delivery.permission": permission },
+    gives: { "delivery.below-comment": { draw: underComment(() => identity) }, "delivery.permission": permission },
     operations: {
       send(tx, { ask, until, to }) {
         if (!isWhole(ask) || ask.asker !== context.me || ask.to.agent !== BUILT_IN) throw cannot("not-trusted");

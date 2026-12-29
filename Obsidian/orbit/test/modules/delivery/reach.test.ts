@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { agentModule, BUILT_IN, drivers, requests, type Handoff, type Why } from "../../../src/contracts/agent.ts";
 import { answering, type Answering } from "../../../src/contracts/answer.ts";
-import { commentModule, commentOf, comments, createComment } from "../../../src/contracts/comment.ts";
+import { below, commentModule, commentOf, comments, createComment } from "../../../src/contracts/comment.ts";
 import { allow, evidence, letters, send, status, stop } from "../../../src/contracts/delivery.ts";
 import { getIdentity, identityModule, identitySeed, thisDevice, trustDevice, unlinkRecords, updateAgent, type ThisDevice } from "../../../src/contracts/identity.ts";
 import { asks, digestOf, type RequestKey } from "../../../src/contracts/mention.ts";
@@ -12,6 +12,8 @@ import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { device } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
+import { inlay, state } from "../../../src/ui/index.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { Program } from "../agent/bench.ts";
 
 const agent = BUILT_IN;
@@ -298,6 +300,40 @@ test("a withdrawal reaches the owner while the model terms are pending, not afte
   await Promise.all([incoming, withdrawal]);
   assert.equal(alice.program.runs.length, 0);
   assert.equal((await alice.state(request)).events.at(-1)?.why, "stopped");
+});
+
+test("the owner can approve once under the shared comment, while the sender can withdraw only until a start is known", { tags: ["delivery.check", "delivery.reach"] }, async t => {
+  const { alice, bob } = await pair(t);
+  await bob.send(alice);
+  await alice.copy(bob);
+  const { host, life, win, errors, dispose, flushFrames } = domHost();
+  t.after(dispose);
+  const view = async (mac: Mac) => {
+    const el = win.document.createElement("div");
+    const stay = mac.orbit.stay(mac.orbit.me, life.signal);
+    stay.items(below, items => {
+      const draw = items.find(item => item.module === "delivery")?.code?.draw;
+      if (draw) inlay(draw, el, life, stay, { host, input: { on: commentOf("sending") }, pressed: () => mac.orbit.press() });
+    });
+    await mac.rest(); await new Promise(resolve => setImmediate(resolve));
+    flushFrames();
+    return el;
+  };
+  const owner = await view(alice), sender = await view(bob);
+  assert.match(owner.textContent!, /Allow once/);
+  assert.match(owner.textContent!, /Bob Mac/);
+  assert.match(sender.textContent!, /Nothing heard yet/);
+  assert.match(sender.textContent!, /Withdraw/);
+  const button = [...owner.querySelectorAll("button")].find(item => item.textContent?.includes("Allow once"));
+  button!.click();
+  await alice.rest(); await bob.copy(alice);
+  await new Promise(resolve => setImmediate(resolve)); flushFrames();
+  assert.match(sender.textContent!, /Answered/);
+  assert.doesNotMatch(sender.textContent!, /Withdraw/);
+  (host.language as ReturnType<typeof state<string>>).value = "zh";
+  await new Promise(resolve => setImmediate(resolve)); flushFrames();
+  assert.match(sender.textContent!, /已回答/);
+  assert.equal(errors.length, 0);
 });
 
 test("an interrupted run is not launched again, even if its receipt has not crossed yet", { tags: ["delivery.catch-up", "delivery.once"] }, async t => {
