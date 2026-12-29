@@ -323,8 +323,8 @@ export class Source {
 
   other(key: Prerequisite | Related, more: Partial<Row>, readOnly = false): Row {
     if (key.startsWith("task:")) return this.row(key as TaskKey, more, undefined, readOnly);
-    const found = this.work.other(key, this.stay);
-    return { key, title: found?.title ?? this.stay.say(says.away), ...(found && found.state !== "open" && { over: true, mark: found.state === "finished" ? "done" : "canceled" }), ...more };
+    const found = this.work.other(key, this.stay), title = found?.title || this.work.sources.address(key);
+    return { key, title: title ?? this.stay.say(says.away), ...(title && { to: key }), ...(found && found.state !== "open" && { over: true, mark: found.state === "finished" ? "done" : "canceled" }), ...more };
   }
 }
 

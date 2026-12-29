@@ -48,6 +48,7 @@ export interface FieldData {
   readonly type: Type<any>;
   readonly in: "title" | "path" | "sentence" | "facts" | "text" | "rows" | "advanced";
   readonly shown?: "always" | "set";
+  readonly literal?: true;
   readonly for?: Workspace;
   readonly empty?: Name;
   readonly unit?: { readonly one: Name; readonly many: Name };
@@ -165,7 +166,9 @@ export const cameOf = ({ after, along, says = [] }: Pick<Step, "after" | "along"
 });
 
 export interface Text { readonly text: string; readonly revision: Revision }
+export interface ItemTool { readonly id: string; readonly icon: string; readonly name: Name; run(event: unknown): unknown }
 interface Shown {
+  readonly tools?: readonly ItemTool[];
   readonly item: Seen;
   readonly values: Values;
   readonly texts: Readonly<Record<string, Text>>;
@@ -184,6 +187,7 @@ export interface Row {
   readonly key: string;
   readonly title: string;
   readonly item?: Seen;
+  readonly to?: Key;
   readonly mark?: Mark;
   readonly under?: Line;
   readonly rank?: string;
