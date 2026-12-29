@@ -1,5 +1,4 @@
 import type { OldFile, OldSource } from "../contracts/old-records.ts";
-import type { Words } from "../kernel/index.ts";
 import { login } from "./old-discussion.ts";
 import { compare, plain, sha256, timeOf, type Remark } from "./old.ts";
 
@@ -11,7 +10,7 @@ export interface DocumentLine {
   note: string; op: string; actor: string; patch: Record<string, unknown>;
 }
 
-export function *oldDocuments(files: OldFile[], source: OldSource, remarks: Remark[], unread: Words) {
+export function *oldDocuments(files: OldFile[], source: OldSource, remarks: Remark[], unread: Remark["says"]) {
   const entries = new Map<string, DocumentLine>(), docs = new Map<string, DocumentLine[]>();
   for (const { path, text } of files) for (const [line, words] of text.replace(/^\uFEFF/, "").split(/\r?\n/).entries()) {
     yield;
@@ -45,7 +44,8 @@ export function *oldDocuments(files: OldFile[], source: OldSource, remarks: Rema
     all.sort((a, b) => a.time - b.time || a.seq - b.seq || compare(a.event, b.event) || compare(a.sign, b.sign));
     const last = all.at(-1)!;
     if (last.op === "delete") continue;
-    const location = all.findLast(entry => entry.op === "move" || entry.op === "restore") ?? last;
+    let location = last;
+    for (const entry of all) if (entry.op === "move" || entry.op === "restore") location = entry;
     const group = byNote.get(location.note);
     if (!group) byNote.set(location.note, all);
     else for (const entry of all) group.push(entry);
