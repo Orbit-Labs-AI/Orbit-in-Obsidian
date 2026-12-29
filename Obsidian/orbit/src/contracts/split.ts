@@ -241,6 +241,7 @@ export const vaultRules = collection({
 
 export const workspaceProperty = property({
   id: "workspace", feature: "split.sections",
+  replaces: ["team/orbit-identity/property/workspace", "personal/orbit-personal/property/workspace"],
   name: { zh: "分区属性", en: "File section property" },
   type: sectionType,
   what: {
@@ -771,7 +772,10 @@ export const settingLayout = setting({
     { zh: "分栏 三栏 双列表 统一视图 文件列表 侧边栏 关闭分栏", en: "split panes two lists unified view file explorer turn off split" },
     { zh: "文件列表变成了三栏 怎么恢复原来的文件列表", en: "file explorer split in three how to get the normal file list back" },
   ],
-  replaces: fromBoth("layout", old => old === "lists" ? "lists" : "panes"),
+  replaces: [
+    ...fromBoth("layout", old => old === "lists" ? "lists" : old === "panes" || old === "switch" ? "panes" : undefined),
+    ...fromBoth("splitActive", old => typeof old === "boolean" ? old ? "panes" : "single" : undefined),
+  ],
 });
 
 export const settingSectionProperty = setting({
@@ -879,6 +883,7 @@ export interface ListHears {
 }
 export interface ListHost {
   watchReveal(route: (path: string) => Promise<boolean>): () => void;
+  watchMount?(ready: () => void): () => void;
   select(pane: PaneId, paths: readonly string[]): void;
   unfold(pane: PaneId, folder: string, open: boolean): void;
 }

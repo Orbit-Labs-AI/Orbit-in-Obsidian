@@ -49,9 +49,9 @@ const everywhere = async (name: string, frame: string, beside = 0) => {
 
 if (scenario === "first") {
   step("a new vault shows the page once, with everything running behind it", async () => {
-    await hand.until("the page stands", stands, "never text, titles, paths or names");
+    await hand.until("the page stands", stands, "never includes note content");
     const words = await hand.run(page);
-    assert.match(words, /Orbit sends/);
+    assert.match(words, /Send anonymous usage data/);
     assert.doesNotMatch(words, /Orbit speaks/);
     assert.doesNotMatch(words, /team|member|colleague/i);
     assert.ok(await hand.run(() => "orbit:card.refresh" in (window as any).app.commands.commands));

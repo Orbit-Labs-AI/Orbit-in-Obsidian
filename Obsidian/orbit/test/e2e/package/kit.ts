@@ -11,7 +11,7 @@ declare const window: WalkWindow;
 export const ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, MOD = 4, wait = (ms: number) => new Promise(done => setTimeout(done, ms));
 export type State = Record<string, Record<string, unknown>>;
 const kinds = ["task.tasks", "comment.comments", "comment.threads", "document.files", "document.snapshot", "config.settings", "config.device-settings", "config.start", "decision.decisions", "detail.blanks", "editor.drafts", "board.looks", "project.projects", "ops.questions", "anchor.passages", "identity.known", "identity.devices"];
-const OPEN = ".orbit-dialog, .orbit-pdf-dialog, .modal-container .modal, [role=grid]", files = ["main.js", "styles.css", "manifest.json"];
+const OPEN = ".orbit-dialog, .orbit-pdf-dialog, .modal-container .modal, [role=grid], .orbit-margin-card[data-open]:not([data-card='new'])", COMMENT_ROW = ".orbit-dialog .orbit-list-line[data-kind='row'], .orbit-dialog .orbit-item-link, .orbit-margin .orbit-margin-brief, .orbit-margin .orbit-margin-mark", files = ["main.js", "styles.css", "manifest.json"];
 export const button = (within: string, name: string) => [...document.querySelectorAll<HTMLElement>(within)].flatMap(one => [...one.querySelectorAll<HTMLElement>("button, [role=button], [role=radio], [role=tab], [role=menuitem], [role=option]")]).filter(one => one.getClientRects().length && (one.innerText.trim() === name || one.getAttribute("aria-label") === name)).at(-1);
 export const words = (within: string, words: string) => [...document.querySelectorAll<HTMLElement>(within + " *")].filter(one => one.getClientRects().length && one.innerText?.includes(words)).at(-1);
 export const shows = (within: string, words: string) => [...document.querySelectorAll<HTMLElement>(within)].some(one => one.innerText.replace(/\s+/g, " ").includes(words));
@@ -90,7 +90,13 @@ export async function person(name: string, seedFiles: Record<string, string | Bu
       return it.ok(label, false, "never came");
     },
     async leave() {
-      for (let turn = 0; turn < 5 && await hand.run(open => !!document.querySelector(open), OPEN); turn += 1) {
+      for (let turn = 0; turn < 6 && await hand.run(open => !!document.querySelector(open), OPEN); turn += 1) {
+        await hand.run(() => {
+          if (!document.querySelector(".orbit-dialog, .orbit-pdf-dialog, .modal-container .modal, [role=grid]")) {
+            const card = document.querySelector<HTMLElement>(".orbit-margin-card[data-open]:not([data-card='new'])");
+            if (card && !card.contains(document.activeElement)) card.focus({ preventScroll: true });
+          }
+        });
         await hand.key(...ESCAPE);
         await wait(250);
       }
@@ -107,17 +113,17 @@ export async function person(name: string, seedFiles: Record<string, string | Bu
     async comments(path: string) {
       await it.openNote(path);
       await it.command("orbit:comment.open-new");
-      await hand.until("the comments of the note", () => document.querySelector(".orbit-dialog .orbit-composer"));
+      await hand.until("the comments of the note", () => document.querySelector(".orbit-dialog .orbit-composer, .orbit-margin-card[data-open] .orbit-composer")?.contains(document.activeElement));
       await wait(500);
     },
     async threadOf(path: string) {
       await it.comments(path);
-      if (await hand.run(() => !document.querySelector(".orbit-dialog [data-entry]") && !!(document.querySelector(".orbit-dialog .orbit-list-line[data-kind='row']") ?? document.querySelector(".orbit-dialog .orbit-item-link")))) {
-        await hand.reach("the thread in the list", () => document.querySelector(".orbit-dialog .orbit-list-line[data-kind='row']") ?? document.querySelector(".orbit-dialog .orbit-item-link"));
-        await hand.until("its entries", () => document.querySelector(".orbit-dialog [data-entry]"));
+      if (await hand.run((sel: string) => !document.querySelector(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]") && !!document.querySelector(sel), COMMENT_ROW)) {
+        await hand.reach("the thread in the list", (sel: string) => document.querySelector(sel), COMMENT_ROW);
+        await hand.until("its entries", () => document.querySelector(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]"));
       }
     },
-    composer: () => hand.run(() => { const field = document.querySelector(".orbit-dialog .orbit-composer .cm-content")?.cloneNode(true) as HTMLElement | undefined; field?.querySelectorAll(".cm-placeholder").forEach(one => one.remove()); return field?.textContent?.trim() ?? null; }),
+    composer: () => hand.run(() => { const field = document.querySelector(".orbit-dialog .orbit-composer .cm-content, .orbit-margin-card[data-open] .orbit-composer .cm-content")?.cloneNode(true) as HTMLElement | undefined; field?.querySelectorAll(".cm-placeholder").forEach(one => one.remove()); return field?.textContent?.trim() ?? null; }),
     async into(label: string, selector: string, at = 0) {
       await hand.reach(label, (selector: string, at: number) => document.querySelectorAll(selector)[at], selector, at);
       await hand.until(label + " can be written in", (selector: string, at: number) => document.querySelectorAll(selector)[at]?.contains(document.activeElement), selector, at);

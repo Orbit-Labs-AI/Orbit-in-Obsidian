@@ -52,15 +52,25 @@
     touch-action: none;
   }
 
-  .orbit-columns-edge:hover::after,
-  .orbit-columns[data-pulling] .orbit-columns-edge:active::after,
-  .orbit-columns-lane:has(.orbit-columns-head:focus-visible) > .orbit-columns-edge::after {
-    content: "";
+  .orbit-columns-edge::after {
     position: absolute;
     inset-block: 0;
     inset-inline-start: 6px;
     width: 2px;
     background: var(--orbit-here);
+  }
+
+  .orbit-columns-edge:hover::after,
+  .orbit-columns[data-pulling] .orbit-columns-edge:active::after,
+  .orbit-columns-lane:has(.orbit-columns-head:focus-visible) > .orbit-columns-edge::after {
+    content: "";
+  }
+
+  /* A finger has no pointing: the line it takes hold of is seen. */
+  @media (hover: none) {
+    .orbit-columns-edge::after {
+      content: "";
+    }
   }
 
   .orbit-columns[data-pulling],

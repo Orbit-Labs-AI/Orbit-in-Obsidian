@@ -182,6 +182,11 @@
     gap: 14px;
   }
 
+  /* A button that stands alone takes the room of its words; the parts around it keep the whole line. */
+  :is(.orbit-dialog-text, .orbit-dialog-text .orbit-root) > .orbit-button {
+    justify-self: start;
+  }
+
   .orbit-dialog-text > .orbit-text {
     margin-block: 6px;
   }
@@ -200,7 +205,8 @@
     flex: 1 1 auto;
   }
 
-  :is(.orbit-dialog-text, .orbit-dialog-text .orbit-root) > .orbit-disclosure {
+  /* The line that says it in one line, and the disclosure that opens the whole of it, belong together. */
+  :is(.orbit-dialog-text, .orbit-dialog-text .orbit-root) > .orbit-alert-bar + .orbit-disclosure {
     margin-block-start: -6px;
   }
 

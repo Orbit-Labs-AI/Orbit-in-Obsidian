@@ -3,6 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openOrbitApp, sha256Of, type OrbitAppSession } from "../../e2e/app.ts";
 import { pastFirstPage } from "../../e2e/hand.ts";
+import { chooseStatus, pressCommentAction, useCommentDialog } from "./surfaces.ts";
 
 const NOTE = "Notes/Harbour.md";
 const BODY = "# Harbour Fees\n\nThe **fee** is 40 crowns for every boat.\n\nBoats leave before *noon* in winter.\n\n- [ ] Paint the mast\n- Count the ropes\n\nThe last paragraph stays as it is.\n";
@@ -18,7 +19,7 @@ const seen = (session: OrbitAppSession): Promise<Seen> => session.host.eval(() =
   return {
     open: Boolean(box), text: box?.innerText ?? "", entries: box?.querySelectorAll("[data-entry]").length ?? 0,
     passages: [...box?.querySelectorAll<HTMLElement>(".orbit-thread-passage") ?? []].map(one => ({ text: one.querySelector<HTMLElement>(".orbit-thread-passage-text")!.innerText, note: one.querySelector<HTMLElement>(".orbit-state-mark, .orbit-thread-passage-says")?.innerText.trim() ?? "", lost: one.dataset["lost"] !== undefined })),
-    ready: Boolean(document.activeElement?.closest(".orbit-composer")), sideways: [...box?.querySelectorAll<HTMLElement>("*") ?? []].filter(one => one.getBoundingClientRect().right > innerWidth + 1).length,
+    ready: Boolean(box?.querySelector(".orbit-composer")?.contains(document.activeElement)), sideways: [...box?.querySelectorAll<HTMLElement>("*") ?? []].filter(one => one.getBoundingClientRect().right > innerWidth + 1).length,
   };
 });
 async function until(session: OrbitAppSession, label: string, holds: (now: Seen) => boolean): Promise<Seen> {
@@ -107,6 +108,7 @@ async function picture(session: OrbitAppSession, name: string): Promise<void> {
   await sleep(150);
 }
 const openNote = async (session: OrbitAppSession) => {
+  await useCommentDialog(session);
   await session.host.eval(async (path: string) => { await (globalThis as any).app.workspace.openLinkText(path, "", false); }, NOTE);
   for (const end = Date.now() + 10_000; Date.now() < end; await sleep(100)) if (await session.host.eval(() => Boolean((globalThis as any).app.commands.commands["orbit:comment.open-new"]))) return;
   throw new Error("the command is not offered");
@@ -130,11 +132,19 @@ async function run(): Promise<void> {
     await until(session, "the first comment", now => now.entries === 1);
     const atRest = await session.host.eval(() => {
       const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
-      const actions = [...dialog.querySelectorAll<HTMLElement>("button, [role=button]")].filter(el =>
-        !el.closest("[data-entry], .orbit-dialog-head") && el.getClientRects().length && getComputedStyle(el).visibility === "visible");
-      return actions.map(el => el.getAttribute("aria-label") ?? el.innerText);
+      const visible = (scope: string) => [...dialog.querySelectorAll<HTMLElement>(scope + " button")].filter(el =>
+        el.getClientRects().length && getComputedStyle(el).visibility === "visible");
+      const actions = visible(".orbit-thread-foot");
+      const row = visible(".orbit-thread-foot .orbit-action-row").map(el => el.getBoundingClientRect());
+      return {
+        actions: actions.map(el => el.getAttribute("aria-label") ?? el.textContent?.trim()),
+        oneRow: row.length > 0 && Math.max(...row.map(r => r.top)) < Math.min(...row.map(r => r.bottom)),
+        back: visible(".orbit-thread-head").some(el => ["全部讨论", "All threads"].includes(el.textContent!.trim())),
+      };
     });
-    assert.ok(atRest.length <= 4, "at most four discussion actions at rest: " + JSON.stringify(atRest));
+    assert.ok(atRest.actions.length <= 4, "at most four discussion actions including Send: " + JSON.stringify(atRest.actions));
+    assert.ok(atRest.oneRow, "the discussion actions stand in one row");
+    assert.ok(atRest.back, "the way back is in the thread header");
     await picture(session, "2-rest");
     await press(session, ["2 passages", "2 处原文"]);
     const thread = await until(session, "the thread shows both passages", now => now.entries === 1 && now.passages.length === 2 && now.passages.every(({ note }) => !note));
@@ -142,8 +152,7 @@ async function run(): Promise<void> {
     await picture(session, "2-thread");
     assert.equal((await session.readVaultFile(NOTE)).sha256, sha256Of(Buffer.from(BODY)), "the note is as it was");
 
-    await press(session, ["更多操作", "More actions"], 0, ".orbit-action-row button");
-    await press(session, ADD, 0, '[role="menu"] [role="menuitem"]');
+    await pressCommentAction(session, ADD);
     await until(session, "the box steps aside", now => !now.open);
     await selectWords(session, ["before *noon*"]);
     await picture(session, "3-select-another");
@@ -157,14 +166,17 @@ async function run(): Promise<void> {
 
     await session.host.eval(async () => {
       const { view } = (globalThis as any).app.workspace.getLeavesOfType("markdown")[0], { editor } = view, text = editor.getValue() as string;
-      const change = (old: string, now: string) => { const at = editor.getValue().indexOf(old); editor.replaceRange(now, editor.offsetToPos(at), editor.offsetToPos(at + old.length)); };
+      const change = (old: string, now: string) => {
+        const from = editor.getValue().indexOf(old);
+        if (from < 0) throw new Error("not in the note: " + old);
+        editor.cm.dispatch({ changes: { from, to: from + old.length, insert: now }, userEvent: now ? "input.type" : "delete.selection" });
+      };
       if (!text.includes("for every boat")) throw new Error("other text");
       change("# Harbour Fees\n", "# Harbour Fees\n\nA new first paragraph.\n");
       change("for every boat", "for each boat");
       change("Boats leave before *noon* in winter.\n\n", "");
       await view.save();
     });
-    await sleep(500);
     await command(session);
     await until(session, "the note lists its thread", now => now.text.includes("These two belong together"));
     await press(session, ["These two belong together"], 0, '.orbit-list-line[data-kind="row"] .orbit-list-words');
@@ -173,7 +185,7 @@ async function run(): Promise<void> {
     assert.equal(later.passages[1]!.note, "", "the untouched one says nothing");
     await picture(session, "5-changed-and-lost");
 
-    await press(session, AGAIN, 2);
+    await press(session, AGAIN, 0, ".orbit-thread-passage[data-lost] button");
     await until(session, "the box steps aside again", now => !now.open);
     await selectWords(session, ["last paragraph"]);
     await command(session);
@@ -220,7 +232,9 @@ async function run(): Promise<void> {
     await openNote(session);
     await session.host.eval(() => { getSelection()!.removeAllRanges(); });
     await command(session);
-    await until(session, "what was begun is still listed", now => now.text.includes("Half a thought") && now.text.includes("These two belong together"));
+    await until(session, "the open thread and an unsent draft survive restart", now => now.text.includes("These two belong together") && /还没有发出 1|Not sent yet 1/.test(now.text));
+    await chooseStatus(session, ".orbit-dialog", ["还没有发出 1", "Not sent yet 1"]);
+    await until(session, "the draft is listed separately", now => now.text.includes("Half a thought") && !now.text.includes("These two belong together"));
     await picture(session, "7-after-restart");
     await press(session, ["Half a thought"]);
     await until(session, "the draft stands with its passage", now => now.passages.length === 1 && now.text.includes("Half a thought"));
@@ -335,21 +349,20 @@ async function recovery(): Promise<void> {
       editor.setCursor({ line: 0, ch: 0 });
     });
     await command(session);
-    const page = await until(session, "note with threads", now => now.text.includes("Before the team"));
-    if (!page.text.includes("Unsent words")) failures.push("lost selection hides the draft");
-    else {
-      await press(session, ["Unsent words"]);
-      await until(session, "draft without a selection is editable", now => now.ready && now.text.includes("Unsent words"));
-      await session.host.type(" edited");
-      await picture(session, "lost");
-      await press(session, AGAIN);
-      await until(session, "choose again", now => !now.open);
-      await selectWords(session, ["The fee"]);
-      await press(session, TAKE);
-      await until(session, "same draft, new selection", now => now.ready && now.text.includes("Unsent words edited") && now.passages[0]?.text === "The fee");
-      await send(session);
-      await until(session, "edited draft sent on the new passage", now => now.entries === 1 && now.passages[0]?.text === "The fee");
-    }
+    await until(session, "note with threads", now => now.text.includes("Before the team"));
+    await chooseStatus(session, ".orbit-dialog", ["Not sent yet 1", "还没有发出 1"]);
+    await until(session, "the draft without a selection is listed", now => now.text.includes("Unsent words"));
+    await press(session, ["Unsent words"]);
+    await until(session, "draft without a selection is editable", now => now.ready && now.text.includes("Unsent words"));
+    await session.host.type(" edited");
+    await picture(session, "lost");
+    await press(session, AGAIN);
+    await until(session, "choose again", now => !now.open);
+    await selectWords(session, ["The fee"]);
+    await press(session, TAKE);
+    await until(session, "same draft, new selection", now => now.ready && now.text.includes("Unsent words edited") && now.passages[0]?.text === "The fee");
+    await send(session);
+    await until(session, "edited draft sent on the new passage", now => now.entries === 1 && now.passages[0]?.text === "The fee");
     await close();
     await session.host.eval(() => { localStorage.setItem("language", "zh"); });
     await session.quit();

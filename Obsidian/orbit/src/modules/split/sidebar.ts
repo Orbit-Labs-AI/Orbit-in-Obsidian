@@ -110,7 +110,7 @@ function controls(engine: SplitEngine, ui: Screens, actor: () => Stay, panes: re
     waitingHost.className = "orbit-split-waiting";
     firstItem.bar.before(waitingHost);
   }
-  const waiting = waitingHost ? mount(host, waitingHost, () => h(WaitingMoves, { stay: actor(), screens: ui })) : null;
+  const waiting = waitingHost ? mount(host, waitingHost, () => h(WaitingMoves, { watch: engine.context, actor, screens: ui })) : null;
   let folders: readonly (readonly IconChoice[])[] = [];
   return {
     update(layout: Layout, regroup: boolean) {

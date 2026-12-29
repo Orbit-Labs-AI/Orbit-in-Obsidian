@@ -9,7 +9,7 @@ Archive a note if you have finished with it but still want to read it. Delete it
 
 ## Archive or delete
 
-Open the menu of the note or folder and choose **Archive**. The preview shows where the files will go. By default, a reading log from the Books folder goes into a Books folder inside `Archive`. To use a different archive, change **Archive folder**.
+Open the menu of the note or folder and choose **Archive**. The preview lists the selection and its destination on separate rows. When deleting, the second row shows how Obsidian will handle the files. By default, a reading log from the Books folder goes into a Books folder inside `Archive`. To use a different archive, change **Archive folder**.
 
 To delete instead, choose **Delete with its tasks…**. Check how Obsidian is set to handle deleted files first. If it deletes them permanently, you cannot count on finding them in the trash. Deleted tasks and other records are hidden on all devices while remaining in Orbit records and Git history.
 
