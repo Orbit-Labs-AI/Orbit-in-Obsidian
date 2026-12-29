@@ -46,7 +46,8 @@ export const accountLines = (ctx: Context, session: Session): Lines => (stay, sh
 export const clearLines: Lines = (_, show) => show([{ kind: "act", id: "forge.cache", act: { by: clearCopies, input: {}, icon: "eraser" } }]);
 
 export const connectDialog = (ctx: Context, session: Session): Draw => (screen, stay) => {
-  const base = session.base, host = session.host, previous = session.info?.login ?? "";
+  const base = session.base, host = session.host, initial = session.account;
+  const current = state(initial?.login ?? "");
   const token = state(""), shown = state(session.pending), error = state<Words | null>(null);
   const discard = () => {
     const pending = shown.peek();
@@ -76,7 +77,16 @@ export const connectDialog = (ctx: Context, session: Session): Draw => (screen, 
     });
     const waiting = state(session.identityGate().waiting);
     stay.on(identityChanged, () => { waiting.value = session.identityGate().waiting; });
-    stay.on(changed, () => { if (base !== session.base || (session.login && session.login !== previous)) screen.close(); });
+    stay.on(changed, () => {
+      const account = session.account;
+      if (base !== session.base || (account && account.connection !== initial?.connection)) {
+        screen.close();
+        return;
+      }
+      current.value = account?.login ?? "";
+      shown.value = session.pending;
+      if (shown.peek()) error.value = null;
+    });
     return () => {
       const pending = shown.value;
       if (waiting.value) return [
@@ -85,21 +95,21 @@ export const connectDialog = (ctx: Context, session: Session): Draw => (screen, 
       ];
       if (!base) return h(AlertBar, { tone: "warn", text: ["请先设置有效的 HTTPS 地址。", "Set a valid HTTPS address first."] });
       const errorBar = error.value && h(AlertBar, { tone: "warn", text: error.value });
-      const current = pending ? previous : session.info?.login ?? "";
-      const notice = current ? intro(fill(["当前已连接 @{current}；连接新账号后将清除旧账号在这台设备的副本。", "Connected @{current}; a new account clears the old account’s copies."], { current })) : null;
       if (pending) return h(SettingSheet, {
         act: h(Button, { label: fill(["使用 @{login} 连接", "Connect as @{login}"], { login: pending.name }), tone: "main", onPress: send(() => ({ accept: pending.ticket })) }),
       },
       errorBar,
       h(SettingIntro, { lead: true, text: fill(["GitHub 确认了 {host} 上的账号 @{login}。", "GitHub verified @{login} on {host}."], { host, login: pending.name }) }),
-      notice,
       h(Button, { label: ["换一个账号", "Use another account"], onPress: discard }));
       return h(SettingSheet, {
         act: h(Button, { label: fill(["连接 {host}", "Connect to {host}"], { host }), tone: "main", onPress: send(() => token.peek()), ...(!token.value.trim() && { blocked: ["请先填写访问令牌。", "Enter an access token first."] as Words }) }),
       },
       errorBar,
       intro(fill(["令牌只会发送到 {base}。", "This token will go only to {base}."], { base })),
-      notice,
+      current.value && intro(fill([
+        "当前已连接 @{current}。开始重新登录时，此账号会退出，保存在这台设备上的副本也会清除。",
+        "Connected @{current}. Starting a new sign-in disconnects this account and clears its copies on this device.",
+      ], { current: current.value })),
       phone(ctx) && intro([mobile.zh, mobile.en]),
       h(PlainField, { label: ["GitHub 个人访问令牌", "GitHub personal access token"], value: token, kind: "secret",
         keychain: ctx.has(secrets) ? ["保存在这台设备的 Obsidian 钥匙串中。同一仓库的其他插件也能读取。", "Stored in this device’s Obsidian keychain. Other plugins in this vault can read it."]

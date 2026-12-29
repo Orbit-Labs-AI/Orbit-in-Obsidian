@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { Extension } from "@codemirror/state";
-import type { App, TFile } from "obsidian";
+import type { App, MarkdownFileInfo, TFile } from "obsidian";
 import type { FileChange } from "../../../src/kernel/index.ts";
 import { domHost } from "../../ui/dom-host.ts";
 
@@ -111,7 +111,7 @@ test("core-51: focused editor beforeinput produces typed origin while unfocused 
   const container = doc.createElement("div");
   doc.body.appendChild(container);
   const mdView = new (obs.MarkdownView as unknown as new (f: TFile, c: HTMLElement, d: string) => unknown)(file, container, "start");
-  const infoExt = obs.editorInfoField.init(() => mdView);
+  const infoExt = obs.editorInfoField.init(() => mdView as MarkdownFileInfo);
   const cm = new EditorView({
     state: EditorState.create({ doc: "start", extensions: [infoExt, ...extensions] }),
     parent: container,

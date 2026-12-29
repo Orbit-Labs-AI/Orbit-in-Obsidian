@@ -83,7 +83,7 @@ async function createGuardedVault(t: TestContext) {
     { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
     { of: lifecycleModule, load: () => import("../../../src/modules/lifecycle/index.ts") },
   ];
-  const orbit = await world.finish(Orbit.open(device.host("ada"), modules, {
+  const orbit = await world.finish(Orbit.open(device.host(), modules, {
     workspace: { kind: "solo", name: "Solo" },
     person: "ada",
     services: [offer(files, filesCtrl.provider)],
