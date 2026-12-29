@@ -11,7 +11,7 @@ import { authorOf } from "../../shared/author.ts";
 import { endOfDay, isDay } from "../../shared/day.ts";
 
 type Change = Of<typeof updateDecision.input>;
-type Writes = Omit<Implementation<typeof decisionModule>["operations"], "getDecision" | "listDecisions" | "openDecisions">;
+type Writes = Omit<Implementation<typeof decisionModule>["operations"], "decisionHistory" | "discardDecisionDraft" | "getDecision" | "importLegacyDecisionDrafts" | "keepDecisionDraft" | "listDecisionDrafts" | "listDecisions" | "openDecisions" | "purgeDecisionDraft" | "restoreDecisionDraft">;
 const refuse = (code: keyof typeof decisionRefusals): never => { throw new Refusal(code, decisionRefusals[code]); };
 const until = (value?: string | null) => value && isDay(value) ? endOfDay(value) : value ?? null;
 const said = (key: DecisionKey) => ({ decisions: [key] });
