@@ -165,13 +165,13 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
       }
       return resolved.get(key)!;
     },
-    async *files(accepts) {
+    async *files(accepts, missing) {
       for (const entry of files) {
         await pause();
         if (kind && !kind.accepts(entry.path, entry.event) && !kind.inspects?.(entry.path, entry.event) || accepts && !accepts(entry.path, entry.event)) continue;
         if (personalNotes && edition === "team" && personalNotes.has(entry.path)) continue;
         const text = entry.text ?? await load(entry.path);
-        if (text === undefined) continue;
+        if (text === undefined) { missing?.(entry.path); continue; }
         if (personalNotes && edition === "team" && !team.test(entry.path) && /\.md$/i.test(entry.path) && kinds.some(one => one.personalNote?.(text))) {
           personalNotes.set(entry.path, text);
         } else yield { ...entry, text };
@@ -201,8 +201,8 @@ export async function sources(host: RecordHost, edition: OldSource["edition"] | 
   notes?.clear();
   const combined: OldSource = {
     ...stores[0]!.source(),
-    async *files(accepts) {
-      for (const { source } of stores) yield* source().files(accepts);
+    async *files(accepts, missing) {
+      for (const { source } of stores) yield* source().files(accepts, missing);
     },
   };
   const project = await projects[0]?.projects?.(combined, texts);

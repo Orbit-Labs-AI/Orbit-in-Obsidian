@@ -185,6 +185,7 @@ export function readMarkState(
   by: By,
   alone: boolean,
   personal = false,
+  previouslyRead = false,
 ): MarkState {
   const get = (agent: string | null, asAlone: boolean) => {
     const found = look.get(marks, markOf(by.person, agent, entry, asAlone, personal));
@@ -195,7 +196,7 @@ export function readMarkState(
   const state = awayValue(personNow, round) ?? awayValue(personOld, round) ?? { away: false, until: null };
   const ownNow = by.agent ? get(by.agent.id, alone) : personNow;
   const ownOld = by.agent ? (alone && !personal && by.person ? get(by.agent.id, false) : undefined) : personOld;
-  const read = readValue(ownNow, round) ?? readValue(ownOld, round) ?? false;
+  const read = readValue(ownNow, round) ?? readValue(ownOld, round) ?? previouslyRead;
   return { read, away: state.away, until: state.until };
 }
 

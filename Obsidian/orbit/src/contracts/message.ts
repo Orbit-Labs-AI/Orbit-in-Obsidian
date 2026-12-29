@@ -3,6 +3,7 @@ import {
 } from "../kernel/index.ts";
 import { requests } from "./agent.ts";
 import type { By, Key, Name, Of, Rec, Stamp } from "../kernel/index.ts";
+import { sightRule } from "./access.ts";
 import { itemRules } from "./comment-items.ts";
 import { longest, said, sourceOf } from "./comment.ts";
 import { kinds } from "./component.ts";
@@ -11,6 +12,7 @@ import { act, detailModule, itemKind, items } from "./detail.ts";
 import { documentModule, ensureFile, registeredFiles } from "./document.ts";
 import { editorModule } from "./editor.ts";
 import { inboxModule, marks, waiting } from "./inbox.ts";
+import { oldKinds, oldWriter, reportSources } from "./old-records.ts";
 import { tasks } from "./task.ts";
 
 export type MessageKey = Key<"message">;
@@ -27,6 +29,7 @@ const days = whole(1, limits.days, { zh: "在消息板上显示几天；不写�
 
 /** Written once and never changed. Its author and time stand under `$.made`; answers are comments on it. */
 export const messages = collection({
+  oldRights: {},
   id: "message.messages", feature: "message.write", name: { zh: "消息", en: "Messages" }, key: { message: key("message") }, shownAs: "title",
   fields: {
     to: list(recipient, limits.to),
@@ -42,11 +45,15 @@ export const messages = collection({
     /** People whose reply the sender waits for in a team. */
     askReply: maybe(list(person, limits.to)),
     /** What an old file says where nobody can tell today whom or what it means. Words, so nothing can be sent to them. `sure`: the file says whether a person or his agent was meant. `late`: an old Orbit wrote it after this workspace had moved, so its recipient still has to hear of it. */
-    asWritten: maybe(shape({ to: list(text(300), limits.to), sure: flag(), late: flag(), with: list(text(300), 9), about: list(text(1_024), 60) })),
+    asWritten: maybe(shape({
+      to: list(text(300), limits.to), sure: flag(), late: flag(), with: list(text(300), 9), about: list(text(1_024), 60),
+      until: maybe(moment()), read: maybe(flag()), delivery: maybe(one(["pending", "submitted", "failed", "read"])),
+    })),
   },
   replaces: ["team/orbit-notify/record/Collaboration/records/notices/<uuid>.json", "team/orbit-notify/record/Collaboration/records/notice-addresses/<uuid>.json"],
 });
 export type Message = Rec<typeof messages>;
+export const oldMessageWriter = oldWriter(messages, "message.old-messages");
 
 const messageRef = text<MessageKey>(200);
 export const coSenderConfirmOf = (message: MessageKey, sender: string): string => `${message}/${sender}`;
@@ -104,7 +111,8 @@ export const mayWithdraw = ({ $: { made } }: Pick<Message, "$">, by: By, mine: M
   !made.old && made.by !== undefined && mine(made.by.person, made) && (!by.agent || made.by.agent?.id === by.agent.id);
 
 /** The last moment on the board. A date that can't be read ends nothing. */
-export const standsUntil = ({ days, $: { made } }: Pick<Message, "days" | "$">): number => {
+export const standsUntil = ({ days, asWritten, $: { made } }: Pick<Message, "days" | "$"> & Partial<Pick<Message, "asWritten">>): number => {
+  if (made.old && asWritten?.until) return Date.parse(asWritten.until);
   const at = Date.parse(made.at ?? "");
   return Number.isNaN(at) ? Infinity : at + (days ?? limits.usualDays) * 86_400_000;
 };
@@ -364,16 +372,30 @@ export const newMessage = dialog({
 
 export const messageModule = contract({
   id: "message", name: { zh: "消息板", en: "Message board" }, what: { zh: "你和你的 Agent 写给对方的话。", en: "What you and your agents write to each other." },
+  points: [reportSources],
   needs: [detailModule, documentModule, editorModule, inboxModule], collections: [acknowledgements, coSenderConfirms, drafts, messages, replyWaits], reads: [decisions, marks, registeredFiles, requests, tasks],
   signals: [messageWithdrawn],
-  operations: { askPeople, confirmCoSender, createMessage, createFromOrbit, endWaiting, getMessage, acknowledgeMessage, listMessages, openMessages, setDraft, withdrawMessage },
+  operations: {
+    askPeople, confirmCoSender, createMessage, createFromOrbit, endWaiting, getMessage, acknowledgeMessage,
+    importTeamMessages: oldMessageWriter.team, importSoloMessages: oldMessageWriter.solo,
+    listMessages, openMessages, setDraft, withdrawMessage,
+  },
   gives: [
     give(itemRules, { id: "message.answers", feature: "message.board", data: { kind: "message" } }),
     messagesBlockKind,
     messageBoard,
     command(createMessage, { icon: "pen-line" }),
     give(items, { id: "message.item", feature: "message.board", data: messageItem }),
+    sightRule(messages, ({ before }, by) => {
+      const origin = before.$.made.old;
+      if (!origin) return true;
+      if (by.agent) return false;
+      if (origin.edition === "personal") return by.solo && before.$.private;
+      return origin.edition === "team" && !by.solo && !before.$.private && before.asWritten?.sure === true &&
+        before.to.some(one => one.to === "everyone" || one.to === "person" && one.person === by.person);
+    }, [], { solo: true }),
     newMessage,
+    give(oldKinds, { id: "message.old", feature: oldMessageWriter.team.feature, data: { feature: oldMessageWriter.team.feature } }),
     command(openMessages, { icon: "messages-square" }),
     give(waiting, { id: "message.waiting", feature: "message.in-inbox", data: {} }),
   ],

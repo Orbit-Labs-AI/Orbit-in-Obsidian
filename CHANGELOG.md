@@ -22,6 +22,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 - Finishing automatic import of earlier tasks, comments, and records into the unified store.
 - Orbit now stores records in `Orbit-Ob/`. On upgrade, it copies verified records from `Orbit/` once, leaves the originals and unrelated notes in place, and reports conflicts without overwriting files. Team Git excludes both private folders.
 - Ask about selected text without inserting an agent’s name, or choose **Save and ask** in a task or decision. The @ list includes team names, skills and available tools. Note checks flag unclear names and broken links.
+- Import earlier notices without repeating alerts. Personal agent reports stay private, and only confirmed recipients see late Team notices in their Inbox.
 - Completing settings and history pages for Git sync (required for team spaces) and real-time Git backup, remaining team collaboration features, Markdown export dialog wiring, link cards, note properties, lint rules, and the split-pane file explorer (note history, interactive note blocks, and remote agent delivery have landed on `next` awaiting walkthroughs).
 - Testing AlphainO with live provider APIs, clarifying billing and API key errors, and checking that prompts for shared notes exclude private note text before the next preview ships.
 - Testing the unified plugin on real Windows, iPhone, and iPad devices.

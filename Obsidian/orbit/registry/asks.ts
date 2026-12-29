@@ -184,6 +184,8 @@ export const stays = [
   { kind: "operation", id: "memory.share", gate: "never", zone: "agent", rule: "private-to-shared", why: "Writes a private memory where everybody can read it, in the words the person has seen." },
   { kind: "operation", id: "memory.unshare", gate: "never", zone: "agent", rule: "rights", why: "Takes a shared memory away from everybody; only its author decides that." },
   { kind: "operation", id: "message.create-from-orbit", gate: "asks", zone: "talk", rule: "rights", why: "Posting under the workspace’s identity is reserved to Orbit. An agent may send only under its own name." },
+  { kind: "operation", id: "message.import-messages", gate: "never", zone: "talk", rule: "rights", why: "Imports historical team messages with their original authors; only a person can start the transfer." },
+  { kind: "operation", id: "message.import-messages-solo", gate: "never", zone: "talk", rule: "rights", why: "Imports personal agent reports and their old authors during the device transfer." },
   { kind: "operation", id: "message.set-draft", gate: "never", zone: "talk", rule: "internal", why: "The compose dialog alone saves unsent recipients and titles to this device." },
   { kind: "operation", id: "logs.clear-incidents", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently deletes this device's log of errors and refusals; it has no Undo receipt." },
   { kind: "operation", id: "logs.clear-runs", gate: "never", zone: "agent", rule: "irreversible", why: "Permanently deletes this device's traces of agent runs; they have no Undo receipt." },
