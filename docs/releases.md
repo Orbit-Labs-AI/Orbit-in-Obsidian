@@ -57,6 +57,8 @@ Confirm that `Obsidian/orbit/THIRD_PARTY_NOTICES.txt`, `THIRD_PARTY_NOTICES.md`,
 
 The manual workflow [.github/workflows/draft-release.yml](../.github/workflows/draft-release.yml) runs only when a maintainer dispatches it for an existing `orbit-v<version>` tag. It does not run on merges and never creates or moves tags. Both the default branch and the tagged commit must contain the workflow file.
 
+A local build checks the plugin ID, name and version format. A draft also needs a version higher than the latest reachable Orbit release. The first unified release uses the last Team development build as its baseline. A stable version follows all its development builds. Keep both legacy suite manifests unchanged and give the version a dated entry with the same date in `Obsidian/orbit-collab-core/CHANGELOG.md` and `Obsidian/orbit-collab-core/CHANGELOG.zh-CN.md`. An entry marked “in preparation” allows local builds but blocks a draft. Preview the same safeguards locally with `node scripts/release-draft.mjs source "$TAG"` and `node scripts/release-draft.mjs files "$TAG" "$RELEASE_DIR"`.
+
 After pushing the verified tag, run:
 
 ```sh

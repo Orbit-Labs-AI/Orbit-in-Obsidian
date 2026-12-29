@@ -302,7 +302,7 @@ export function drawReportSteps({
 export function drawUndoControls(
   surface: Surface<Screen, Stay>,
   rows: readonly Plan[],
-  target: { readonly request: Plan["on"] & string } | { readonly plan: Plan["plan"] },
+  target: { readonly request: Plan["on"] & string; readonly plans: readonly Plan["plan"][] } | { readonly plan: Plan["plan"] },
   stayed: State<ReadonlyMap<StayedKey, StayedReason>>,
   summary: State<Words | null>,
   trouble: State<Words | null>,

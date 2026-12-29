@@ -9,6 +9,7 @@ import {
   hostAddress, keepAttempt, mergePull, news, pulls, react, rememberCheck, requests, resolveThread, reviewPull, settleAttempt, signInWith, tellNews,
   updateItem, watchByItself, type ConnectedAccount,
 } from "./forge-act.ts";
+import { touching } from "./access-touches.ts";
 import { waiting } from "./inbox.ts";
 import { checkNote, listPublished, openPublish, publications, publishNote, recordPublication } from "./forge-publish.ts";
 export {
@@ -145,7 +146,7 @@ export const forgeModule = contract({
     give(gitHubEntry, { id: "forge.entry", feature: "auth.github-secret", data: {} }),
     way("menu", openGitHub, { id: "forge.folder", at: "file", only: ["folder"], group: "open", icon: "github" }),
     github,
-    give(happened, { id: "forge.happened", feature: "forge.alerts", data: { tells: tellNews } }),
+    give(happened, { id: "forge.happened", feature: "forge.alerts", data: { name: { zh: "GitHub 拉取请求", en: "GitHub pull requests" }, tells: tellNews } }),
     give(items, { id: "forge.item", feature: "forge.item", data: details }),
     way("link", openGitHub, { id: "forge.link" }),
     clearPart,
@@ -155,6 +156,7 @@ export const forgeModule = contract({
     way("menu", openGitHub, { id: "forge.project", at: "project", icon: "github" }),
     way("menu", openPublish, { id: "forge.publish-here", at: "file", group: "open", icon: "upload" }),
     command(openPublish, { id: "forge.publish-note", name: { zh: "把这篇笔记发布到 GitHub", en: "Publish this note to GitHub" }, input: {}, icon: "upload", needs: "note", replaces: ["team/orbit-projects/command/publish", "personal/orbit-projects/command/publish-note"] }),
+    { ...touching(publishNote, ({ path }) => [{ does: "edit", path }]), id: "forge.publish-scope" },
     way("ribbon", openGitHub, { id: "forge.ribbon", icon: "github" }),
     give(ties, { id: "forge.ties", feature: "forge.back-links", data: { kind: "github" } }),
     give(waiting, { id: "forge.waiting", feature: "forge.alerts", data: {} }),

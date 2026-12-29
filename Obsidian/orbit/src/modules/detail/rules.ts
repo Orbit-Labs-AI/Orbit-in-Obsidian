@@ -14,9 +14,9 @@ export const nameOfField = (field: FieldData, workspace: Workspace): Name => wor
 export const sameDraft = (row: { readonly workspace: string; readonly $: { readonly made: Stamped } }, person: string, workspace: string): boolean => samePerson(row.$.made, person) && row.workspace === workspace;
 
 export function takenByNew(data: ItemData, workspace: Workspace): ReadonlySet<string> {
-  const { by, states } = data.creates!, inputs = by.input.json["properties"] as Readonly<Record<string, unknown>>;
+  const { by, states, private: allowsPrivate } = data.creates!, inputs = by.input.json["properties"] as Readonly<Record<string, unknown>>;
   const fields = Object.entries(data.fields).filter(([name, field]) => holds(field, workspace) && !["rows", "advanced"].includes(field.in) && name in inputs).map(([name]) => name);
-  return new Set([...fields, ...states ? [states.field] : []]);
+  return new Set([...fields, ...states ? [states.field] : [], ...allowsPrivate && workspace === "team" ? ["private"] : []]);
 }
 export function takesNull(data: ItemData, name: string): boolean {
   const input = data.creates?.by.input as { readonly fields?: Readonly<Record<string, Type<unknown>>> } | undefined;
@@ -28,6 +28,7 @@ export function fitting(data: ItemData, workspace: Workspace, values: Values, re
     if (!takes.has(name)) return false;
     if (value === null) return takesNull(data, name);
     if (name === states?.field) return typeof value === "string" && Object.hasOwn(states.options, value);
+    if (name === "private") return typeof value === "boolean";
     const field = data.fields[name]!;
     return restored && typeof value === "string" && ["title", "text"].includes(field.in) || field.type.check(value).ok && (!field.fits || field.fits(value as never, workspace));
   };
@@ -84,12 +85,12 @@ export interface Arranged {
   readonly advanced: readonly string[];
   readonly add: readonly string[];
 }
-export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>>, values: Values, filled: ReadonlySet<string>, may: (name: string) => boolean, workspace: Workspace, placed = false): Arranged {
+export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>>, values: Values, filled: ReadonlySet<string>, may: (name: string) => boolean, workspace: Workspace, placed = false, told: readonly Name[] = []): Arranged {
   const { words } = sentenceOf(data, values, workspace), said = new Set(placesOf(words.en)), clauses: Name[] = [];
   const facts: string[] = [], advanced: string[] = [], add: string[] = [], centre: string[] = [], folded: string[] = [];
   for (const [name, field] of Object.entries(data.fields)) {
     if (!holds(field, workspace) || said.has(name) || ["title", "path", "text", "rows"].includes(field.in)) continue;
-    if (field.in === "advanced") advanced.push(name);
+    if (field.in === "advanced") { if (field.shown !== "set" || hasValue(values[name])) advanced.push(name); }
     else if (field.says && hasValue(values[name])) clauses.push({ zh: field.says.zh.replace("{value}", `{${name}}`), en: field.says.en.replace("{value}", `{${name}}`) });
     else if (hasValue(values[name]) || field.shown === "always" || (values[name] === null && !field.write && field.empty)) facts.push(name);
     else if (field.write && may(name)) add.push(name);
@@ -101,7 +102,7 @@ export function arrange(data: ItemData, parts: Readonly<Record<string, PartData>
     if (stands) (part.place === "centre" ? centre : folded).push(name);
     if ((stands ? part.edit : part.add || waits) && may(name)) add.push(name);
   }
-  return { words: withClauses(words, placed ? [...clauses, within] : clauses), centre, folded, facts, advanced, add };
+  return { words: withClauses(words, [...clauses, ...told, ...placed ? [within] : []]), centre, folded, facts, advanced, add };
 }
 
 export function ticked(text: string, { line, words, checked }: { readonly line: number; readonly words: string; readonly checked: boolean }): string | null {

@@ -31,6 +31,7 @@ export interface Around {
   readonly payers: Live<readonly Payer[]>;
   readonly offers: Offers;
   names(): Names;
+  askOnSave?(save: NonNullable<StripNow["save"]>, event: Event): Promise<void>;
   /** Asks him for what an answer still needs: an account, a model, his yes. */
   setUp(): void;
 }
@@ -41,7 +42,7 @@ export interface Going {
   readonly picks: readonly PickedItem[];
 }
 
-export function goingOf({ text, picks, lapsed }: StripNow, names: Names, syntax = parse): readonly Going[] {
+export function goingOf({ text, picks, lapsed }: StripNow, names: Names, syntax = parse, told?: Set<string>): readonly Going[] {
   if (!picks.length && !lapsed.length && !/@|obsidian:\/\/orbit\?agent=/.test(text)) return [];
   const tree = syntax(text), { to, dropped } = recipients(picks, tree, null, lapsed), asked = new Map(to.map(({ agent, wish }) => [addressKey({ to: "agent", ...agent }), wish ?? noWish]));
   const all = new Map<string, Going>();
@@ -52,7 +53,10 @@ export function goingOf({ text, picks, lapsed }: StripNow, names: Names, syntax 
     const wish = asked.get(key), sent = wish ? { target: choice.target, wish, ask: true } : had?.choice.ask ? had.choice : choice;
     all.set(key, { agent: choice.target, how, choice: sent, picks: [...had?.picks ?? [], pick] });
   }
-  for (const { target } of read(tree, names, nowhere).names) {
+  for (const { target, from, to, quoted } of read(tree, names, nowhere).names) {
+    if (told && !quoted && names.team && (target.to === "group" || target.to === "everyone" || target.to === "person" && target.person !== names.here?.person)) {
+      told.add(text.slice(from, to).replace(/^\[([^\]]+)\]\(.+\)$/, "$1"));
+    }
     if (target.to === "agent" && !all.has(addressKey(target))) all.set(addressKey(target), { agent: target, how: "pasted", choice: { target, wish: noWish, ask: false }, picks: [] });
   }
   return [...all.values()];
@@ -96,7 +100,7 @@ interface ShownEntry { readonly mounted: Mounted; seen: boolean; readonly terms:
 interface OwnEntry { readonly mounted: Mounted; readonly recipient: Recipient; readonly terms: Map<string, Reading>; readonly end: () => void }
 interface UnderEntry { readonly mounted: Mounted; readonly terms: Map<string, Reading>; readonly end: () => void }
 
-export function stripOf({ host, agents, models, payers, offers, names, setUp }: Around): Required<Pick<TriggerCode, "going" | "strip">> & {
+export function stripOf({ host, agents, models, payers, offers, names, setUp, askOnSave }: Around): Required<Pick<TriggerCode, "going" | "strip">> & {
   lines(going: readonly Going[], change: Change | null, how?: { readonly label?: Words; readonly leads?: boolean; readonly act?: LineAct | undefined }): Child;
   line: AskingBox["line"];
   underLine(asks: readonly Ask[], place: HTMLElement): () => void;
@@ -343,24 +347,29 @@ export function stripOf({ host, agents, models, payers, offers, names, setUp }: 
       return entry.end;
     },
     going: now => {
-      const going = goingOf(now, names(), syntax);
-      return going.length ? JSON.stringify(going.map(({ agent, how, choice, picks }) => [addressKey(agent), how, choice, picks.map(({ id }) => id)])) : "";
+      const told = new Set<string>(), going = goingOf(now, names(), syntax, told);
+      return going.length || told.size ? JSON.stringify([[...told], going.map(({ agent, how, choice, picks }) => [addressKey(agent), how, choice, picks.map(({ id }) => id)])]) : "";
     },
     strip(_picks, place, change, now) {
       sweep(place.parentElement);
       offers.renew();
-      const going = goingOf(now, names(), syntax);
+      const told = new Set<string>(), going = goingOf(now, names(), syntax, told);
       for (const { how, choice: { wish }, picks } of going) if (how === "asked") for (const { id, value } of picks) {
         const had = choiceOf(value)!;
         if (canonical(had.wish) !== canonical(wish)) void Promise.resolve().then(() => place.parentElement && change(id, JSON.stringify({ ...had, wish })));
       }
-      if (going.length) {
+      const save = now.save;
+      const act = save && askOnSave ? { label: words.saveAndAsk, onPress: ({ event }: { event: Event }) => askOnSave(save, event) } : undefined;
+      if (going.length || told.size) {
         const release = holdAll(going.filter(({ how }) => how === "asked").map(({ agent, choice: { wish } }) => ({ agent, wish })));
         const terms = new Map<string, Reading>();
         const openKeys = state<readonly string[]>([]);
         const mounted = mount(host, place, () => {
           terms.clear();
-          return lines(going, change, words.going, (k, r) => terms.set(k, r), openKeys);
+          return [
+            told.size > 0 && sentence(words.tells, { names: asWritten([...told].join(host.language.value === "zh" ? "、" : ", ")) }, "side"),
+            lines(going, change, words.going, (k, r) => terms.set(k, r), openKeys, false, act),
+          ];
         });
         shown.set(place, { mounted, seen: false, terms, release });
       }

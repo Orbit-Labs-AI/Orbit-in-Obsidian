@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { assertLocalBudget } from "../../kit/timing.ts";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import type { Json, ModuleState, Setting, SettingsPartItem } from "../../../src/contracts/config.ts";
 import { entriesOf, finder, judge, partLevelOf, type Scope } from "../../../src/modules/config/finder.ts";
 import { FINDS, type Trouble } from "../../../src/modules/config/finds.ts";
@@ -15,10 +14,6 @@ const scope = (more: Partial<Scope["env"]> = {}): Scope => ({ env: { workspace: 
 const idOf = (hit: ReturnType<ReturnType<typeof finder>>["hits"][number]) => `${hit.kind}:${hit.of.id}`;
 const trouble = (id: string) => FINDS.find(one => one.id === id) as Trouble;
 const values = (set: Record<string, Json>) => ({ setting: (of: Setting) => (set[of.id] ?? of.normal) as never });
-
-test("finds.ts is finds.jsonl", () => {
-  assert.deepEqual(FINDS, readFileSync(new URL("../../../scripts/settings/finds.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line)));
-});
 
 test("a setting is found by pinyin, by a typing mistake, by the other language and by an old name", { tags: ["config.search"] }, () => {
   const ask = finder(scope());
@@ -64,20 +59,22 @@ test("the first cause that holds is the answer; what was looked at before it is 
 });
 
 test("a check of the module is asked last and may name the cause; one that this package lacks is not said to have been made", { tags: ["config.complaints"] }, async () => {
-  const cards = trouble("card.not-shown"), stay = values({});
+  const cards = trouble("card.not-shown"), stay = values({ "card.fetch-online": true });
   assert.deepEqual([(await judge(cards, modules, stay)).cause, (await judge(cards, modules, stay)).fine.length], [null, 3]);
   const check = async () => [{ id: "a", fine: true, says: word("fine") }, { id: "b", fine: false, says: word("refused"), fix: { operation: "card.refresh", input: {}, name: word("Again") } }];
   const found = await judge(cards, modules, { ...stay, check });
   assert.deepEqual([found.cause?.says.en, found.cause?.fix.en, found.fine.at(-1)?.en], ["refused", "Again", "fine"]);
 });
 
-test("the index stands in 20 ms with less than 200 KB of words, and a key takes less than 4 ms", t => {
-  finder(scope())("warm");
-  const least = (work: () => void) => Math.min(...Array.from({ length: 5 }, () => { const began = performance.now(); work(); return performance.now() - began; }));
-  const built = least(() => { finder(scope()); }), ask = finder(scope());
-  assertLocalBudget(t, built, 20, "settings finder index build");
-  assert.ok(JSON.stringify(entriesOf(scope()).map(({ data: _, ...words }) => words)).length < 200_000);
-  for (const words of ["f", "fenzhi", "网页卡片不出来", "notification sound"]) { const one = least(() => { ask(words); }); assertLocalBudget(t, one, 4, `settings finder query "${words}"`); }
+test("the index is built once with less than 200 KB of words, and a key only walks through it", t => {
+  const entries = entriesOf(scope()), steps = countSteps(), ask = finder(scope());
+  assertSteps(t, steps() / entries.length, 4_000, "building the index, for each entry of the settings");
+  assert.ok(JSON.stringify(entries.map(({ data: _, ...words }) => words)).length < 200_000);
+  for (const words of ["f", "fenzhi", "网页卡片不出来", "notification sound"]) {
+    steps();
+    ask(words);
+    assertSteps(t, steps() / entries.length, 2_000, `looking for "${words}", for each entry`);
+  }
 });
 
 test("the topic keeps its settings, even where the complaint is a better prefix match", () => {

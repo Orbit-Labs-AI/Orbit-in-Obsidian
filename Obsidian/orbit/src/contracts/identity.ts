@@ -1,3 +1,4 @@
+import { touching } from "./access-touches.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   checked, collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, way, whole, writes,
@@ -105,6 +106,7 @@ const key = text(60, { zh: "设备的签名密钥", en: "The key of the device" 
 
 
 export const identityRefusals = {
+  "person-only": { zh: "只有你本人可以停止信任这台设备。", en: "Only you can stop trusting this device." },
   unknown: { zh: "这台设备的记录还没有到，或者签名对不上", en: "The record of this device hasn’t arrived, or its signature doesn’t fit" },
   gone: { zh: "这台设备已经移除，不能恢复；请在那台设备上重新开始，它会得到新的核对码", en: "This device was removed for good. Start it anew over there; it gets a new comparison code" },
   self: { zh: "这就是你正在使用的设备", en: "This is the device you are using" },
@@ -173,6 +175,9 @@ export const place = shape({
 });
 export type Place = Of<typeof place>;
 
+const refreshed = ["home", "self", "autoName", "beforeJoin", "card", "agents", "heard", "conflict"] as const;
+const refreshList = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", null] } });
+const creditRecords = writes(known, { create: true, fields: [...refreshed, "whose"], only: { answer: ["words", "no", null] } });
 const editList = writes(known, { create: true, fields: ["home", "self", "autoName", "beforeJoin", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
 
 export const confirmDevice = operation({
@@ -204,11 +209,11 @@ export const linkRecords = operation({
   id: "identity.link-records",
   feature: "identity.writer",
   does: "write",
-  agent: "never",
+  agent: "may",
   name: { zh: "是我写的", en: "I wrote that" },
   what: { zh: "那里写的内容显示为我写的。只改变名字，不给任何权限。", en: "What was written there shows my name. It changes the name only and gives no right." },
   input: shape({ source }),
-  writes: [editList],
+  writes: [creditRecords],
   refuses: identityRefusals,
   says: (_, language) => language === "zh" ? "把那里写的显示为我写的" : "Show what was written there under my name",
 });
@@ -309,11 +314,11 @@ export const unlinkRecords = operation({
   id: "identity.unlink-records",
   feature: "identity.writer",
   does: "write",
-  agent: "never",
+  agent: "may",
   name: { zh: "不是我写的", en: "I didn’t write that" },
   what: { zh: "那里写的内容不再显示为我写的；如果是一台设备，它也不再受信任。", en: "What was written there no longer shows my name; if it is a device, it isn’t trusted any more either." },
-  input: shape({ source }),
-  writes: [editList],
+  input: shape({ source, undecided: maybe(flag({ zh: "恢复为尚未认领", en: "Leave the author undecided" })) }),
+  writes: [creditRecords],
   refuses: identityRefusals,
   says: (_, language) => language === "zh" ? "那里写的不算我写的" : "What was written there isn’t mine",
 });
@@ -322,11 +327,11 @@ export const update = operation({
   id: "identity.update",
   feature: "identity.alias",
   does: "write",
-  agent: "never",
+  agent: "may",
   name: { zh: "修改名字", en: "Change a name" },
   what: { zh: "修改我的名字，或这台设备的名字。", en: "Changes my name, or the name of this device." },
   input: shape({ called: maybe(text(80)), device: maybe(text(40)) }),
-  writes: [editList],
+  writes: [refreshList],
   refuses: { over: identityRefusals.over },
   says: ({ called, device }, language) => language === "zh" ? `改名为“${called ?? device ?? ""}”` : `Change the name to "${called ?? device ?? ""}"`,
 });
@@ -358,7 +363,7 @@ export const updateKnown = operation({
   name: { zh: "读取设备记录", en: "Read the device records" },
   what: { zh: "由 Orbit 自己调用。", en: "Called by Orbit itself." },
   input: shape({}),
-  writes: [writes(known, { create: true, fields: ["home", "self", "autoName", "beforeJoin", "card", "agents", "heard", "conflict"] })],
+  writes: [refreshList],
 });
 
 export type Verdict =
@@ -653,6 +658,10 @@ export const identityModule = contract({
     command(openMembers, { when: team }),
     overview,
     page,
+    touching(planFolder, ({ from, to }) => from && to ? [
+      { does: "move", path: from, into: to.slice(0, Math.max(0, to.lastIndexOf("/"))) },
+      { does: "create", path: to },
+    ] : []),
     give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} }),
     statusItem,
     waitingDevices,

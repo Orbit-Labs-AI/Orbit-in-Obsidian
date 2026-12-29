@@ -17,7 +17,8 @@ export const module = { of: taskModule, load: () => import("../../../src/modules
 export const project = { of: projectModule, load: () => import("../../../src/modules/project/index.ts") };
 export const detail = { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") };
 export const editor = { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") };
-export const taskModules = [project, detail, editor, ...modules.filter(m => m.of.id === "access" || m.of.id === taskModule.id)] as const;
+export const anchor = { of: (modules.find(m => m.of.id === "anchor")!.of), load: () => import("../../../src/modules/anchor/index.ts") };
+export const taskModules = [project, detail, editor, anchor, ...modules.filter(m => m.of.id === "access" || m.of.id === taskModule.id)] as const;
 export const helper = (person: string): Assignee => ({ to: "agent", person, agent: "alphaino" });
 export async function people(...names: string[]) {
   const world = new World(names.length * 7), hub = new Hub(world), devices: any[] = [];

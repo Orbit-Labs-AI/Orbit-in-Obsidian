@@ -212,7 +212,7 @@ test("10,000 old comments yield between batches and a person can write before th
     assert.ok(seen - previous <= 32);
     previous = seen;
     if (!edited && seen >= size / 2) {
-      await me.call(createComment, { on: { item: "task:it12bhwxblp5xmmv" }, text: "Sent while importing" });
+      await me.call(createComment, { on: { item: "file:it12bhwxblp5xmmv" }, text: "Sent while importing" });
       edited = seen;
     }
     await world.pause(1);

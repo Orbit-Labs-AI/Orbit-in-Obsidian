@@ -9,7 +9,7 @@ async function openTaskCode() {
   const world = new World(41), device = new Device(world, [...taskModules], "ada"), orbit = await device.open(), { me } = orbit;
   await world.finish(orbit.part("task").start());
   let code: ItemCode | undefined;
-  me.items(items, all => { code = all[0]?.code; });
+  me.items(items, all => { code = all.find(one => one.id === "task.item")?.code; });
   await world.run();
   return { world, device, orbit, me, code: code! };
 }

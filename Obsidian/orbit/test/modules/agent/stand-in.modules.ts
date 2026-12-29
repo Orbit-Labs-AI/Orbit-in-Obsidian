@@ -15,6 +15,7 @@ import { identityModule } from "../../../src/contracts/identity.ts";
 import { mentionModule } from "../../../src/contracts/mention.ts";
 import { modelModule } from "../../../src/contracts/model.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { taskModule } from "../../../src/contracts/task.ts";
 import { contract, give, implement, type Draw, type Key, type Module } from "../../../src/kernel/index.ts";
 
@@ -86,5 +87,5 @@ export const modules: readonly Module[] = [
   { of: modelModule, load: () => import("../../../src/modules/model/index.ts") },
   { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
   { of: standIn, load: async () => ({ default: driver }) },
-  { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+  { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") }, { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
 ];

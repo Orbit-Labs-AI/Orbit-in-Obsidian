@@ -8,9 +8,13 @@ Orbit works with your notes before any model is connected. When you want Alphain
 
 Use this section when adding a model account for the first time or replacing a key.
 
-Press **Connect an account**, choose a **Provider** (Anthropic, OpenAI, or Google), enter an **Account name**, paste your **API key**, and press **Connect**. Subscriptions are shown in the same window but cannot be used: Claude subscription is blocked by Anthropic's terms, and ChatGPT subscription and Google AI Ultra subscription are not registered for Orbit.
+Press **Connect an account**, choose a **Provider**, enter an **Account name**, paste your **API key**, and press **Connect**. You can add several accounts at one provider and choose which one pays. Only the person who added an account or local model server can use it on this device. Never paste a sign-in code, token or subscription login into a key field.
 
 Orbit stores the key in this device's keychain, never in the vault, and never syncs it. The key goes only to its own provider. Right after saving, Orbit checks it by asking the provider to list models, which costs nothing but cannot show remaining credit. On a phone or tablet, Anthropic requests also send the required direct-browser header. Until the provider accepts the key, the row stays **Not checked yet**, **No key in the keychain**, or **The provider refuses this key** with the reason beside it; press **Check again** to retry, **Rename** and **Save** to rename it, or **Enter another key** and **Save and check** to replace it. When you replace a key, Orbit stops using the old one and asks for permission again before sending content with the new one.
+
+To use a Pi subscription on a computer, install Pi 1.12 or later, open Other agent programs, press Check again, and under Add a Pi subscription choose ChatGPT (Codex), GitHub Copilot or Google AI Ultra. Run the command shown for your profile in a terminal, sign in with Pi, then press Check sign-in in Orbit. Read the notice, press Connect, and choose a model when asking `@Pi`. This does not sign AlphainO in or pass it a token.
+
+Each profile uses its own Pi directory outside the vault, separate from your usual Pi settings. You can add a second profile at the same provider. Select and check switches profiles and requires a new agreement. To sign out, run the logout command shown for that profile and check again. Disconnect stops Orbit from using Pi without signing you out. A missing sign-in never triggers a switch to an API key.
 
 ## Choose model and thinking level
 
@@ -21,6 +25,10 @@ Press **Choose a model** on **Agents** (or the model name in the summary sentenc
 If the model offers more than one **Thinking level**, pick one in that window or directly in the summary sentence on **Agents**. Higher levels think longer and write more tokens, which cost more. A level the model does not offer is never silently replaced.
 
 To cap how long one reply gets (including thinking), open **Runs** under **Agents** and set **Most tokens in one answer** (16,000 tokens by default; `0` lets the model decide). If the chosen model cannot enforce that cap, nothing is sent until you choose `0` or a supported cap.
+
+Under **Model and accounts**, choose **Check the local search model** on the **Search by meaning: EmbeddingGemma 2 (local)** row. On a computer with llama.cpp’s `llama-embedding`, **Check size on Hugging Face** retrieves only the model details. Review Google’s Apache 2.0 licence, the Q8 file size and free space, then press the button showing the download size to accept the licence and start the download. Orbit reserves another 512 MiB. **Stop** discards the partial file. Check storage on the same row. The removal button beside it shows how much space deleting the local model will free. If the cache points into your vault or uses a symbolic link, Orbit leaves it alone. Search uses words on phones and tablets, or while the model is unavailable. It never switches to a server by itself.
+
+Search models require a computer. Connect a Google API account or a server of your own to choose a model for semantic search and another for result ranking. Review each use separately. Google receives eligible passages and queries for semantic search, or your query and up to 20 excerpts for ranking. On its free tier Google may use this content to improve its products. Switching the paying account stops a pending search. **Turn off** withdraws permission for that use alone. Choosing the model again requires your approval.
 
 ## Know what leaves this device
 
@@ -37,6 +45,8 @@ Any change to the address, model, account, key, price, or notice wording ends th
 Keep spending on this device predictable with an estimate and an explicit paying account.
 
 Under **Answers** on **Agents**, set **Most per month, by estimate** (20 US dollars by default; `0` removes the limit). Before a request leaves, Orbit reserves the most it can cost from published prices; a request that could go past the limit is not sent. A question stopped after sending, or without a complete count, stays at its highest estimate. These figures are estimates for this device, separate from the provider's bill.
+
+If a provider’s price is unknown, Orbit leaves that cost out of the estimate. Reaching your limit still stops requests to that model. The limit does not apply to a server of your own.
 
 When you have several accounts at one provider, press Pay with on the row you want (or pick it from the summary sentence when there are up to six). Another account never steps in by itself. Once this device has spent tokens this month, click the cost in the summary sentence to open **What models used this month**, grouped by model and account, including how many requests stand at their highest estimate.
 

@@ -1,10 +1,11 @@
-import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, listUsage, status, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
-import { Refusal, type Draw, type Of, type Screen, type Stay, type Words } from "../../kernel/index.ts";
+import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, listUsage, localInfo, manageLocal, status, type Blocked, type Spent, type Terms, type Work } from "../../contracts/model.ts";
+import { Refusal, type Draw, type Look, type Of, type Rec, type Screen, type Stay, type Words } from "../../kernel/index.ts";
 import {
-  AlertBar, asWritten, Button, component, derived, Disclosure, fill, h, LoadingState, mount, pair, PickerList, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, type Child, type PickerOption,
+  AlertBar, asWritten, Button, component, derived, Disclosure, fill, h, ItemLink, LoadingState, toast, mount, pair, PickerList, s, Segmented, SettingIntro, SettingItemRow, SettingSheet, state, type Child, type PickerOption,
 } from "../../ui/index.ts";
 import { levelName } from "../../shared/model/levels.ts";
 import { onlyPayer } from "./next.ts";
+import { localId, storageBlocked } from "./local.ts";
 import { money, pays } from "./words.ts";
 
 type Option = Of<typeof listModels.output>["models"][number];
@@ -38,22 +39,26 @@ const rank = ({ blocked, provider }: Option, mine: ReadonlySet<string>) => !bloc
 const priceOf = ({ price, dearest }: Pick<Option, "price" | "dearest">): Words => !dearest.read && !dearest.written ? { zh: "价格未知", en: "price unknown" }
   : { zh: `每 100 万个 Token，读约 ${price.read} 美元，写约 ${price.written} 美元`, en: `about $${price.read} to read and $${price.written} to write a million tokens` };
 
+type Approvals = (look: Look) => readonly Rec<typeof consents>[];
+const purposeOf = (screen: Screen) => (screen.input as { work?: Work } | null)?.work ?? "answers";
+type Continue = (work: Work) => Promise<void>;
+
 const PickModel = component({
-  id: "model-pick", name: ["选择模型", "Choose a model"], purpose: ["从目录里选回答用的模型和思考档位，选不了的写明原因。", "Chooses the model that answers and its thinking level; one that can't be chosen says why."], props: { ...parts, goOn: s.own<() => Promise<void>>() }, ...quiet,
+  id: "model-pick", name: ["选择模型", "Choose a model"], purpose: ["从目录里选回答用的模型和思考档位，选不了的写明原因。", "Chooses the model that answers and its thinking level; one that can't be chosen says why."], props: { ...parts, goOn: s.own<Continue>(), approvals: s.own<Approvals>() }, ...quiet,
 }, ui => {
-  const { screen, stay, goOn } = ui.props.peek(), listed = state<readonly Option[]>([]), accounts = state<Of<typeof listAccounts.output>["accounts"] | null>(null), closed = state<Words | null>(null), query = state(""), picked = state(""), level = state(""), { act, trouble } = trying(ui);
+  const { screen, stay, goOn, approvals } = ui.props.peek(), work = purposeOf(screen), listed = state<readonly Option[]>([]), accounts = state<Of<typeof listAccounts.output>["accounts"] | null>(null), closed = state<Words | null>(null), query = state(""), picked = state(""), level = state(""), { act, trouble } = trying(ui);
   const levelFor = ({ levels }: Option) => levels.find(one => one === level.peek()) ?? levels.find(one => one === "medium") ?? levels[0] ?? "";
   const pick = (one: Option) => { level.value = levelFor(one); picked.value = one.model; };
   const mine = derived(() => accounts.value && new Set(accounts.value.filter(one => one.state === "ready").map(one => one.provider)));
   const all = derived(() => { const own = mine.value; return own ? listed.value.toSorted((a, b) => rank(a, own) - rank(b, own)) : []; });
-  /** The account that this choice takes along: the dialog names it above the button. */
-  const payerOf = (one: Option) => accounts.value?.find(({ account }) => account === onlyPayer(one.blocked, one.provider, accounts.value ?? [], account => [...stay.all(consents)].some(row => row.account === account && row.notice)));
+  const payerOf = (one: Option) => accounts.value?.find(({ account }) => account === onlyPayer(one.blocked, one.provider, accounts.value ?? [], account => approvals(stay).some(row => row.account === account)));
   let begun = false;
+  const loaded = state(false);
   /** Who chooses for the first time finds the usual model of his own account marked. */
   const offer = () => { const [first] = all.peek(); if (begun && !picked.peek() && first && rank(first, mine.peek()!) < 2) pick(first); };
-  ui.life.own(stay.answer(listModels, {}, ({ models, blocked }) => { listed.value = models; closed.value = blocked?.says ?? null; offer(); }, () => { closed.value = failed; }));
+  ui.life.own(stay.answer(listModels, { work }, ({ models, blocked }) => { loaded.value = true; listed.value = models; closed.value = blocked?.says ?? null; offer(); }, () => { closed.value = failed; }));
   ui.life.own(stay.answer(listAccounts, {}, answer => { accounts.value = answer.accounts; offer(); }, () => { closed.value = failed; }));
-  ui.life.own(stay.answer(status, {}, ({ choice }) => {
+  ui.life.own(stay.answer(status, { work }, ({ choice }) => {
     if (begun) return;
     begun = true;
     if (choice && !picked.peek()) { picked.value = choice.model; level.value = choice.level ?? ""; }
@@ -61,10 +66,10 @@ const PickModel = component({
   }));
   const use = (one: Option, event: Event) => act(async () => {
     const press = screen.pressed(event), payer = payerOf(one);
-    await stay.call(choose, { model: one.model, level: level.peek() });
+    await stay.call(choose, { work, model: one.model, ...(one.levels.length && { level: level.peek() }) });
     if (payer) await stay.call(chooseAccount, { account: payer.account }, { press });
     screen.close();
-    await goOn();
+    await goOn(work);
   });
   const optionOf = (one: Option): PickerOption => {
     const { model, name, providerName, blocked } = one, refused = blocked && !lacksAccount(blocked) ? pair(blocked.says) : undefined;
@@ -78,7 +83,9 @@ const PickModel = component({
   return () => {
     const one = all.value.find(({ model }) => model === picked.value), payer = one && payerOf(one);
     if (closed.value) return h(AlertBar, { tone: "crit", text: pair(closed.value) });
-    if (!all.value.length) return h(LoadingState, { kind: "line" });
+    if (!all.value.length) return loaded.value && accounts.value
+      ? h(AlertBar, { tone: "warn", text: ["请先连接可用的模型账号或本地模型服务。", "Connect a supported account or a local model server first."] })
+      : h(LoadingState, { kind: "line" });
     return h(SettingSheet, { act: h(Button, {
       label: one ? [`用 ${one.name}`, `Use ${one.name}`] : ["使用这个模型", "Use this model"], tone: "main", blocked: one ? undefined : ["先选一个模型", "Choose a model first"],
       onPress: ({ event }) => one && use(one, event),
@@ -95,7 +102,10 @@ const PickModel = component({
   };
 });
 
-function limitsOf({ answer, month: { limit } }: Terms): Words {
+function limitsOf({ work, answer, month: { limit } }: Terms): Words {
+  if (work !== "answers") return limit
+    ? { zh: `本机的模型费用月限额为 ${limit} 美元。`, en: `The monthly model budget on this device is $${limit}.` }
+    : { zh: "本机未设置每月费用限额。", en: "This device has no monthly model budget." };
   const tokens = answer && count(answer);
   if (tokens && limit) return { zh: `一次回答最多 ${tokens} 个 Token，这台设备每月最多约 ${limit} 美元，都可以在设置里改。`, en: `An answer has at most ${tokens} tokens, and this device spends at most about $${limit} a month. Both can be changed in the settings.` };
   if (tokens) return { zh: `单次回答最多 ${tokens} 个 Token，每月费用未设限额。`, en: `An answer has at most ${tokens} tokens. No monthly limit is set.` };
@@ -104,21 +114,22 @@ function limitsOf({ answer, month: { limit } }: Terms): Words {
 }
 
 const ReadTerms = component({
-  id: "model-terms", name: ["同意发送", "Agree to send"], purpose: ["说清内容发给谁、由谁付费、多少钱，然后才能同意；也在这里收回同意。", "Says who receives what, who pays and at which price before one agrees; the yes is taken back here too."], props: parts, ...quiet,
+  id: "model-terms", name: ["同意发送", "Agree to send"], purpose: ["说清内容发给谁、由谁付费、多少钱，然后才能同意；也在这里收回同意。", "Says who receives what, who pays and at which price before one agrees; the yes is taken back here too."], props: { ...parts, approvals: s.own<Approvals>() }, ...quiet,
 }, ui => {
-  const { screen, stay } = ui.props.peek(), now = state<Of<typeof status.output> | null>(null), plan = state<{ readonly notice: string; readonly seal: string } | null>(null), before = state<Words | null>(null), { act, trouble } = trying(ui);
-  const inputOf = ({ account, model, notice }: Terms) => ({ account, model, notice });
+  const { screen, stay, approvals } = ui.props.peek(), now = state<Of<typeof status.output> | null>(null), plan = state<{ readonly notice: string; readonly seal: string } | null>(null), before = state<Words | null>(null), { act, trouble } = trying(ui);
+  const work = purposeOf(screen);
+  const inputOf = ({ work, account, model, notice }: Terms) => ({ work, account, model, notice });
   const prepare = (terms: Terms) => act(async () => {
     const { plan: made } = await stay.call(createConsent, inputOf(terms), { dry: true });
     if (made && now.peek()?.terms?.notice === terms.notice) plan.value = { notice: terms.notice, seal: made.seal };
   });
   const asks = () => now.peek()?.blocked?.why === "consent";
-  ui.life.own(stay.answer(status, {}, answer => {
+  ui.life.own(stay.answer(status, { work }, answer => {
     now.value = answer;
     const { terms } = answer;
     if (!terms) return;
     if (asks() && plan.peek()?.notice !== terms.notice) ui.life.after(0, () => { void prepare(terms); });
-    const old = [...stay.all(consents)].find(one => one.account === terms.account && one.model === terms.model && one.notice && one.notice !== terms.notice);
+    const old = approvals(stay).find(one => one.account === terms.account && one.model === terms.model && (one.work ?? "answers") === work && one.notice !== terms.notice);
     before.value = old?.read?.disclosure ?? null;
   }, () => { trouble.value = failed; }));
   const agree = (terms: Terms, event: Event) => act(async () => {
@@ -138,11 +149,11 @@ const ReadTerms = component({
     const open = blocked?.why === "consent", ready = plan.value?.notice === terms.notice;
     return h(SettingSheet, { act: open
       ? h(Button, { label: ["同意发送", "Agree"], tone: "main", blocked: ready ? undefined : ["正在准备…", "Getting ready…"], onPress: ({ event }) => agree(terms, event) })
-      : h(Button, { label: ["不再发送", "Stop sending"], onPress: ({ event }) => act(async () => { await stay.call(deleteConsent, { account: terms.account }, { press: screen.pressed(event) }); screen.close(); }) }) },
+      : h(Button, { label: ["不再发送", "Stop sending"], onPress: ({ event }) => act(async () => { await stay.call(deleteConsent, { account: terms.account, work }, { press: screen.pressed(event) }); screen.close(); }) }) },
     open && before.value !== null && h(AlertBar, { tone: "warn", text: pair(blocked.says) }),
     paragraphs(terms.disclosure),
     h(SettingIntro, { text: pair(limitsOf(terms)) }),
-    !open && h(SettingIntro, { text: [`你已经同意。选“不再发送”后，经“${terms.accountLabel}”不会再发出任何内容，直到你重新同意。`, `You have agreed. After “Stop sending”, nothing more goes out through “${terms.accountLabel}” until you agree again.`] }),
+    !open && h(SettingIntro, { text: [`“不再发送”只撤销“${terms.accountLabel}”在此用途下的授权，不影响其他用途。`, `“Stop sending” revokes permission for this use of “${terms.accountLabel}” only. Other uses are unaffected.`] }),
     open && before.value && h(Disclosure, { label: ["上次同意时读到的", "What you read last time"], place: "model.before", folds: [{ id: "before", says: ["上次同意时读到的", "What you read last time"], draw: () => before.value && paragraphs(before.value) }] }),
     said);
   };
@@ -178,6 +189,83 @@ const MonthUse = component({
   };
 });
 
-export const picker = (goOn: () => Promise<void>): Draw => (screen, stay) => { mount(screen, stay, () => h(PickModel, { screen, stay, goOn })); };
-export const reader: Draw = (screen, stay) => { mount(screen, stay, () => h(ReadTerms, { screen, stay })); };
+type Inventory = Of<typeof localInfo.output>;
+export const localPanel = (person: () => Stay) => ({
+  person, info: state<Inventory | null>(null), seen: state<Of<typeof manageLocal.output>>(null),
+  progress: state<{ received: number; signal: AbortSignal; stop(): void } | null>(null), failed: state<Words | null>(null),
+});
+export type LocalPanel = ReturnType<typeof localPanel>;
+export const modelSize = (n: number) => n < 1_000_000 ? `${count(n)} B` : `${(n / 1_000_000).toFixed(1)} MB`;
+
+const LocalSearch = component({
+  id: "model-local-search", name: ["本地按意思查找", "Find by meaning on this device"], purpose: ["查看模型许可和所需空间，再决定是否下载。", "Review the licence and space before downloading."], props: { ...parts, panel: s.own<LocalPanel>() }, ...quiet,
+}, ui => {
+  const { screen, stay, panel } = ui.props.peek(), { info, progress, failed: trouble, seen } = panel;
+  const active = state(false);
+  const refresh = async () => {
+    const person = panel.person();
+    info.value = (await person.call(localInfo, {})).out;
+    active.value = (await person.call(status, { work: "vectors" })).out.terms?.model === localId;
+  };
+  const report = (error: unknown) => {
+    if (!(error instanceof Refusal)) ui.ground.report(error);
+    trouble.value = error instanceof Refusal && typeof error.says === "object" ? error.says : failed;
+  };
+  ui.life.after(0, () => { void refresh().catch(report); });
+  const manage = async (input: Of<typeof manageLocal.input>, event: Event) => {
+    if (progress.peek()) return;
+    const controller = new AbortController(), { signal } = controller;
+    const person = panel.person(), call = person.call(manageLocal, input, { press: screen.pressed(event) });
+    const done = Promise.resolve(call);
+    done.catch(() => {});
+    const stop = () => {
+      controller.abort();
+      if (input.action !== "install") call.cancel();
+    };
+    trouble.value = null;
+    progress.value = { received: 0, signal, stop };
+    try {
+      for await (const received of call) progress.value = { received, signal, stop };
+      seen.value = (await done).out;
+      await refresh();
+      if (input.action === "install" && active.peek()) toast(ui.ground, { text: ["EmbeddingGemma 2 已就绪，正在建立索引。", "EmbeddingGemma 2 is ready. Indexing is under way."] });
+    } catch (error) {
+      seen.value = null;
+      if (error instanceof Refusal && error.code === "checksum") trouble.value = { zh: "校验失败，已删除下载的文件。", en: "Verification failed. The downloaded file was deleted." };
+      else if (!signal.aborted) report(error);
+      await refresh().catch(report);
+    } finally { progress.value = null; }
+  };
+  return () => {
+    const now = info.value, offer = seen.value, current = progress.value;
+    const said = trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) });
+    if (!now) return said || h(LoadingState, { kind: "line" });
+    const lack = offer ? Math.max(0, offer.bytes + offer.reserve - offer.free) : 0;
+    const primary = current ? h(Button, { key: "stop", label: ["停止", "Stop"], onPress: current.stop })
+      : now.sha && now.supported && !active.value ? h(Button, { key: "enable", label: ["启用本地查找", "Use local search"], onPress: async () => {
+        try { await stay.call(choose, { work: "vectors", model: localId }); await refresh(); } catch (error) { report(error); }
+      } })
+      : now.sha || !now.supported ? null : offer ? h(Button, {
+        key: "install", label: [`同意并下载 ${modelSize(offer.bytes)}`, `Agree and download ${modelSize(offer.bytes)}`], tone: "main",
+        blocked: lack ? [`空间不足，还差 ${modelSize(lack)}`, `Free another ${modelSize(lack)} first`] : undefined,
+        onPress: ({ event }) => manage({ action: "install", ticket: offer.ticket }, event),
+      }) : h(Button, { key: "review", label: trouble.value ? ["重试", "Retry"] : ["到 Hugging Face 查看大小", "Check size on Hugging Face"], tone: "main", onPress: ({ event }) => manage({ action: "review" }, event) });
+    return h(SettingSheet, { act: [primary, !current && h(Button, { label: primary ? ["取消", "Cancel"] : ["关闭", "Close"], tone: "quiet", onPress: () => screen.close() })] },
+      h(SettingIntro, { lead: true, text: ["EmbeddingGemma 2 能找到措辞不同、意思相近的内容。只在本机处理搜索词和允许查找的非私密段落。", "EmbeddingGemma 2 finds the same idea in different words. Your queries and permitted, non-private passages stay on this computer."] }),
+      !now.supported && h(AlertBar, { tone: "warn", text: now.storageBlocked ? pair(storageBlocked) : ["请先安装 llama.cpp 的 llama-embedding。现在仍可按文字查找。", "Install llama-embedding from llama.cpp. Search by words still works."] }),
+      now.sha ? h(SettingIntro, { text: [`模型占用 ${modelSize(now.bytes)}，可用 ${modelSize(now.free)}。可在设置行的菜单中移除，笔记会保留。`, `Model: ${modelSize(now.bytes)}. Free: ${modelSize(now.free)}. Remove it from the settings row menu without deleting notes.`] })
+        : !now.storageBlocked && h(SettingIntro, { text: [`下载 ${offer ? modelSize(offer.bytes) : "约 310 MB"}，可用 ${modelSize(offer?.free ?? now.free)}。模型保存在库外，不同步。`, `Download: ${offer ? modelSize(offer.bytes) : "about 310 MB"}. Free: ${modelSize(offer?.free ?? now.free)}. Stored outside the vault, not synced.`] }),
+      offer && h(SettingIntro, { text: [`另需预留 ${modelSize(offer.reserve)}。点击下载即表示同意许可并启用本地索引。`, `Keep another ${modelSize(offer.reserve)} free. Downloading accepts the licence and enables local indexing.`] }),
+      h(SettingIntro, { text: ["Google 的文本模型，由 ggml-org 转为 Q8 GGUF。从 Hugging Face 下载后验证 SHA-256。", "Google’s text model, converted to Q8 GGUF by ggml-org. Orbit verifies the SHA-256 after downloading from Hugging Face."] }),
+      h(ItemLink, { title: "Apache 2.0", to: "web", onOpen: () => { ui.ground.win.peek().open("https://www.apache.org/licenses/LICENSE-2.0", "_blank", "noopener,noreferrer"); } }),
+      current && offer && h(LoadingState, { kind: "line", progress: current.received / offer.bytes, delay: 0, deadline: 0, label: ["正在下载", "Downloading"] }),
+      current && offer && h(SettingIntro, { text: [`${modelSize(current.received)} / ${modelSize(offer.bytes)} · 停止后删除未下完的文件。`, `${modelSize(current.received)} / ${modelSize(offer.bytes)} · Stopping discards the partial file.`] }),
+      !!lack && h(AlertBar, { tone: "warn", text: [`空间不足，还差 ${modelSize(lack)}。请先释放空间。`, `Free another ${modelSize(lack)} to download.`], exits: [{ label: ["再检查一次", "Check again"], onPress: ({ event }) => manage({ action: "review" }, event) }] }),
+      said);
+  };
+});
+
+export const localView = (panel: LocalPanel): Draw => (screen, stay) => { mount(screen, stay, () => h(LocalSearch, { screen, stay, panel })); };
+export const picker = (goOn: Continue, approvals: Approvals): Draw => (screen, stay) => { mount(screen, stay, () => h(PickModel, { screen, stay, goOn, approvals })); };
+export const reader = (approvals: Approvals): Draw => (screen, stay) => { mount(screen, stay, () => h(ReadTerms, { screen, stay, approvals })); };
 export const spendingView: Draw = (screen, stay) => { mount(screen, stay, () => h(MonthUse, { screen, stay })); };

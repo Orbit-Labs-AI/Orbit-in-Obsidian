@@ -510,6 +510,7 @@ export const dropDraft = operation({
 
 const surface = { icon: "blocks" } as const;
 export const orbitFence = fence({ id: "component.orbit", feature: "component.block", fence: "orbit", name: { zh: "交互块", en: "Interactive block" }, ...surface });
+export const accessFence = fence({ id: "component.old-access", feature: "component.old-blocks", fence: "orbit-access", name: { zh: "旧版权限块", en: "Legacy permissions block" }, replaces: ["team/orbit-identity/fence/orbit-access"], ...surface });
 export const decisionFence = fence({ id: "component.old-decision", feature: "component.old-blocks", fence: "orbit-decision", name: { zh: "旧的投票块", en: "Old vote block" }, replaces: ["team/orbit-decisions/fence/orbit-decision"], ...surface });
 export const choiceFence = fence({ id: "component.old-choice", feature: "component.old-blocks", fence: "orbit-choice", name: { zh: "旧的选择块", en: "Old choice block" }, replaces: ["personal/orbit-personal/fence/orbit-choice"], ...surface });
 
@@ -524,7 +525,7 @@ export const componentModule = contract({
   needs: [docmodelModule], collections: [blockDrafts],
   operations: { addRow, checkBlocks, dropDraft, getBlock, keepDraft, listKinds, toText },
   points: [kinds, acts, nameSources],
-  gives: [addRowAct, ownNotes, choiceFence, decisionFence, orbitFence],
+  gives: [addRowAct, ownNotes, accessFence, choiceFence, decisionFence, orbitFence],
   skill: {
     zh: "需要会自己更新、能勾选、能点或能填的内容时，在笔记里写一个 orbit 块：第一行是“种类: 标题”，其余每行一项“名称: 值”，不嵌套。先用 component.list-kinds 看有哪些种类和写法，写完用 component.check 检查。普通文字、表格和列表照常写 Markdown。",
     en: "Where a note needs something that stays up to date, is ticked, pressed or filled in, write an orbit block: the first line is `kind: title`, each further line one fact `name: value`, never nested. See component.list-kinds for the kinds and their lines, and run component.check afterwards. Prose, tables and lists stay plain Markdown.",

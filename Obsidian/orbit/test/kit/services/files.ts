@@ -1,5 +1,5 @@
 import { Refusal, type By, type Clock, filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "../../../src/kernel/index.ts";
-import { FileEventBatcher, fileAccess, normalizeVaultPath } from "../../../src/platform/services/index.ts";
+import { FileEventBatcher, FileIndex, fileAccess, normalizeVaultPath } from "../../../src/platform/services/files.ts";
 
 interface Entry {
   readonly folder: boolean;
@@ -11,7 +11,7 @@ const utf8Encode = new TextEncoder();
 const utf8Decode = new TextDecoder();
 
 export class MemoryFiles {
-  readonly #entries = new Map<string, Entry>();
+  readonly #entries = new FileIndex<Entry>();
   readonly #clock: Clock;
   readonly #signal: AbortSignal;
   readonly #batcher: FileEventBatcher;
@@ -36,7 +36,9 @@ export class MemoryFiles {
       coalesceMs: options.coalesceMs ?? 10,
       maxBatchMs: options.maxBatchMs ?? 50,
     });
+    const entries = this.#entries;
     const access = fileAccess(options, {
+      get notes() { return entries.notes; },
       all: () => this.#all(),
       get: path => this.#info(normalizeVaultPath(path)),
       read: async path => utf8Decode.decode(await this.service.bytes(path)),

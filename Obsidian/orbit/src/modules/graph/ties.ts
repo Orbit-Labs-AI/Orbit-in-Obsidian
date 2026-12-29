@@ -41,14 +41,12 @@ const related = (at: string, other: string, change: "add" | "remove") => act(upd
 /** Related is said of both and noted at one of them: where the person may write. */
 const either = (from: string, to: string, change: "add" | "remove", may: May) => [related(to, from, change), related(from, to, change)].find(may) ?? related(to, from, change);
 
-export function tied({ kind, from, to }: Tie, read: Read, may: May): Act {
-  if (kind === "related") return either(from, to, "add", may);
-  if (kind === "blocks") return act(updateTask, { tasks: [to as TaskKey], set: { prerequisites: { add: [from as Prerequisite] } } }, []);
-  return act(moveTask, { tasks: [to as TaskKey], parent: from as TaskKey }, [read.rows.get(to as TaskKey)!.$.revision]);
-}
+const changeTie = (change: "add" | "remove") => ({ kind, from, to }: Tie, read: Read, may: May): Act => {
+  if (kind === "related") return either(from, to, change, may);
+  const tasks = [to as TaskKey];
+  if (kind === "blocks") return act(updateTask, { tasks, set: { prerequisites: { [change]: [from as Prerequisite] } } }, []);
+  return act(moveTask, { tasks, parent: change === "add" ? from as TaskKey : null }, [read.rows.get(to as TaskKey)!.$.revision]);
+};
 
-export function untied({ kind, from, to }: Tie, read: Read, may: May): Act {
-  if (kind === "related") return either(from, to, "remove", may);
-  if (kind === "blocks") return act(updateTask, { tasks: [to as TaskKey], set: { prerequisites: { remove: [from as Prerequisite] } } }, []);
-  return act(moveTask, { tasks: [to as TaskKey], parent: null }, [read.rows.get(to as TaskKey)!.$.revision]);
-}
+export const tied = changeTie("add");
+export const untied = changeTie("remove");

@@ -1,3 +1,4 @@
+import { followWords, type Transit } from "./compose-follow.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection,
@@ -19,7 +20,7 @@ import {
   whole,
   writes,
 } from "../kernel/index.ts";
-import type { Eye, Key, Moment, Name, Of, Rec } from "../kernel/index.ts";
+import type { Eye, Key, Moment, Name, Of, Rec, Tx } from "../kernel/index.ts";
 import { registeredFiles, type FileKey } from "./document.ts";
 
 export type { FileKey };
@@ -340,6 +341,24 @@ export const moveAnchor = operation({
   },
 });
 
+export const removeAnchor = operation({
+  id: "anchor.remove",
+  feature: "anchor.find",
+  does: "write",
+  agent: "never",
+  name: { zh: "去掉原文", en: "Drop a passage" },
+  what: {
+    zh: "撤销同一步里新建的原文时由核心调用；原文的记录仍留在日志里。",
+    en: "Called by core when undo takes back a passage created in the same act; the record stays in the log.",
+  },
+  input: shape({ anchor: anchorKey }),
+  output: shape({ anchor: anchorKey }),
+  writes: [writes(passages, { delete: true })],
+  refuses: { ...notSelected, private: privateNote },
+  says: ({ anchor }, language) => language === "zh" ? `去掉原文 ${anchor}` : `Drop passage ${anchor}`,
+  example: { input: { anchor: "anchor:k7m2q9xd4p" } },
+});
+
 const notSeen: Name = { zh: "这台设备没有看到这处修改", en: "This device didn't see that edit" };
 
 const batch = shape({ anchors: list(anchorKey, 20_000) });
@@ -387,7 +406,19 @@ export interface Shown {
   readonly now: PassageNow;
 }
 
+export const followAnchor = operation({
+  ...followWords, id: "anchor.follow-move", feature: "anchor.share-step",
+  name: { zh: "随原文移动锚点", en: "Move anchors with their passage" },
+  writes: [writes(passages, { fields: ["file", "step"] })],
+});
+
+export interface AnchorTransit {
+  readonly prior: string;
+  apply(tx: Tx): void;
+}
+
 export interface Anchors {
+  follow?(route: Transit, rows: readonly PassageRow[], prior?: string): AnchorTransit | null;
   read(at: Place, since: Version, span?: Selection["span"]): Promise<{ readonly file: FileKey; readonly read: Evidence }>;
   watch(file: FileKey, show: (all: ReadonlyMap<AnchorKey, Shown>) => void): () => void;
   see(file: FileKey, rawText: string, edits?: readonly EditStep[]): { readonly version: Version; readonly text: string };
@@ -448,9 +479,9 @@ export const anchorModule = contract({
   collections: [passages, seen],
   reads: [registeredFiles],
   operations: {
-    createAnchor, getPassage,
+    createAnchor, followAnchor, getPassage,
     importTeamPassages: oldPassagesWriter.team, importSoloPassages: oldPassagesWriter.solo,
-    moveAnchor, setSeen, setStep,
+    moveAnchor, removeAnchor, setSeen, setStep,
   },
   events: [moved],
   points: [anchors, versionHistory],

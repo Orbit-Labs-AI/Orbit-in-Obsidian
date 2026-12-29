@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createEntry, forgetEntries, forgotten, traceOf } from "../../../src/contracts/memory.ts";
 import { mentionLinkKey } from "../../../src/contracts/mention.ts";
-import { byMember, shareWriting } from "../../../src/contracts/metrics.ts";
-import { accessModule, recordRule, recordRules, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
+import { byMember, countKey, days, shareWriting, updateDays } from "../../../src/contracts/metrics.ts";
+import { config, sharedObsidian, shareObsidianFile } from "../../../src/contracts/config.ts";
+import { comments, threads } from "../../../src/contracts/comment.ts";
+import { accessModule, recordRule, recordRules, touches, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
-  byPerson, collection, contract, deviceSettings, digest, each, implement, key, maybe, named, operation, questions,
+  byPerson, collection, contract, deviceSettings, digest, each, files, implement, key, maybe, named, operation, pages, questions,
   resolveConflict, settings, shape, switchModule, text, undo, updateSettings, whole, writes, type By, type Change, type Module, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -86,7 +88,7 @@ for (const restarted of [false, true]) test(`a write needs no frame after ${rest
   assert.equal(row()?.title, "First");
 });
 
-test("a view opened before the first frame loads the other records its owner checks", async () => {
+test("a view opened before the first frame leaves a write-only dependency cold until a change", async () => {
   const { call, device, world, frame } = await library(() => yes, { noFrame: true });
   await frame();
   await call(create, { count: 1 });
@@ -94,6 +96,8 @@ test("a view opened before the first frame loads the other records its owner che
   const orbit = await device.open();
   const stop = orbit.me.live(books, {}, () => {});
   await world.run();
+  assert.equal(orbit.store.has(catalogs), false);
+  await world.finish(orbit.me.call(revise, { title: "Second" }));
   assert.equal(orbit.store.has(catalogs), true);
   stop();
   await device.close();
@@ -226,6 +230,26 @@ test("installing the guard alone starts neither the owners nor the file register
   await device.close();
 });
 
+test("a new comment with both lists open does not refresh rights for a write-only dependency", { tags: ["access.sight"] }, async t => {
+  const world = new World(), device = new Device(world, modules.filter(m => ["access", "comment", "document"].includes(m.of.id)));
+  const orbit = await device.open();
+  t.after(() => device.close());
+  const counts: number[] = [];
+  orbit.me.live(comments, {}, rows => { counts.push(rows.length); });
+  orbit.me.live(threads, {}, () => {});
+  await world.finish(orbit.still());
+  let refreshes = 0;
+  orbit.me.rights(() => { refreshes++; });
+  await world.finish(orbit.store.commit({ by: orbit.me.by, via: "test", op: "comment.create", do: [
+    { in: comments.id, id: "comment:replyocean1", made: true, seen: [], set: {
+      thread: "thread:report00001", after: null, about: null, said: { text: "Check the tide", names: [] },
+    } },
+  ] }, orbit.me.signal));
+  await world.finish(orbit.still());
+  assert.equal(counts.at(-1), 1);
+  assert.equal(refreshes, 0);
+});
+
 test("one act of 10,000 changes asks exactly one question per record", async t => {
   const keys = new Set<string>();
   let count = 0;
@@ -236,6 +260,26 @@ test("one act of 10,000 changes asks exactly one question per record", async t =
   assert.equal(keys.size, 10_000);
   assert.equal(count, keys.size);
   await device.close();
+});
+
+test("shared Obsidian settings recheck the maintainer at the record boundary even when the command is not used", { tags: ["config.obsidian-shared", "access.check"] }, async t => {
+  const world = new World();
+  const of = contract({ id: config.id, collections: [sharedObsidian], gives: config.gives.filter(g => g.to === recordRules) });
+  const device = new Device(world, [...modules.filter(m => m.of.id === "access"), { of, load: async () => ({ default: () => ({}) }) }], "ann");
+  device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Harbour" } });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("config").start());
+  const can = (person: string) => orbit.part("access").living!.guard!.may({
+    operation: shareObsidianFile, by: { person }, via: "window", input: {},
+    changes: [{ in: sharedObsidian.id, id: "app.json", made: true, seen: [], set: { kind: "config", content: "{}" } }],
+  }).yes;
+  assert.equal(can("ann"), false);
+  orbit.setRole("maintainer");
+  assert.equal(can("ann"), true);
+  assert.equal(can("bob"), false);
+  orbit.setRole(null);
+  assert.equal(can("ann"), false);
 });
 
 test("team settings follow the current maintainer role, personal rows and local preferences do not", { tags: ["access.check", "metrics.ranking"] }, async t => {
@@ -322,6 +366,32 @@ test("a private forgotten memory can be undone after joining a team under a diff
   assert.deepEqual([mayUndo({ lifted: false }), mayUndo({ $gone: true })], [true, true]);
   await team.undo(lift.act!);
   assert.equal(team.me.get(forgotten, marker.key)?.lifted, false);
+});
+
+test("only a person can write their own daily metrics counts, never an agent or another member", { tags: ["metrics.incremental", "access.check"] }, async t => {
+  const world = new World();
+  const owner = modules.find(m => m.of.id === "metrics")!.of;
+  const of = contract({ id: owner.id, collections: [days], gives: owner.gives!.filter(g => g.to === recordRules && g.id === days.id) });
+  const device = new Device(world, [...access, { of, load: async () => ({ default: () => ({}) }) }], "ann");
+  device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Harbour" } });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await world.finish(orbit.part("metrics").start());
+  const guard = orbit.part("access").living!.guard!;
+  const ownKey = countKey("2026-12-29", "counted", "ann", orbit.store.device, false);
+  const bobKey = countKey("2026-12-29", "counted", "bob", orbit.store.device, false);
+  const base = { day: "2026-12-29", from: "counted", notes: {} };
+  const may = (id: string, set: Change["set"], by: By = orbit.me.by, made?: true) => guard.may({
+    operation: updateDays, by, via: "window", input: {}, changes: [{ in: days.id, id, seen: [], set, ...made && { made } }],
+  }).yes;
+  assert.equal(may(ownKey, base, orbit.me.by, true), true);
+  assert.equal(may(bobKey, base, orbit.me.by, true), false);
+  assert.equal(may(ownKey, base, { person: "ann", agent: { id: "alphaino" } }, true), false);
+  await world.finish(orbit.store.commit({ by: orbit.me.by, via: "test", op: updateDays.id, do: [{ in: days.id, id: ownKey, seen: [], made: true, set: base }] }));
+  assert.equal(may(ownKey, { changes: 2 }, orbit.me.by), true);
+  assert.equal(may(ownKey, { changes: 2 }, { person: "ann", agent: { id: "alphaino" } }), false);
+  assert.equal(may(ownKey, { changes: 2 }, { person: "bob" }), false);
+  assert.equal(may(ownKey, { $gone: true }, { person: "bob" }), false);
 });
 
 test("the registered owners check actual changes, including undo and conflict choices", { tags: ["access.check"] }, async t => {

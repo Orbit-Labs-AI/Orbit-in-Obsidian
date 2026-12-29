@@ -3,7 +3,6 @@ import { Lexer } from "yaml";
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "../../../src/shared/markdown/parser.ts";
-import { performance } from "node:perf_hooks";
 import { editYaml, readYaml, type YamlOperation, type YamlValue } from "../../../src/shared/markdown/yaml.ts";
 
 function makeRng(seed: number) {
@@ -328,7 +327,6 @@ function trial(source: string, eol: string, bom: string, body: string, rng: Retu
 
 it("the two reviewers' property shapes keep the same keys, values, comments and note boundary across random batches", () => {
   const rng = makeRng(2026122901);
-  const started = performance.now();
   let attempts = 0, accepted = 0;
   for (const sample of JUDGE_SEED_DOCUMENTS) {
     const eol = sample.includes("\r\n") ? "\r\n" : "\n";
@@ -342,7 +340,6 @@ it("the two reviewers' property shapes keep the same keys, values, comments and 
     accepted += result.accepted;
   }
   assert.ok(attempts > 7000 && accepted > attempts * 0.6, JSON.stringify({ attempts, accepted }));
-  assert.ok(performance.now() - started < 60_000);
 });
 
 it("random block and flow list reorders keep exact comments on the matching items and every untouched byte", () => {

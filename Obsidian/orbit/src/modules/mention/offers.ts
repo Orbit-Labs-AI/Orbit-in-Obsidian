@@ -25,25 +25,23 @@ export class Offers {
   readonly #seen = new Map<string, Seen>();
   constructor(ground: Ground) { this.#ground = ground; }
 
-  of(agent: AgentRef, wish: Wish): Live<Reading> {
-    const key = termsKey(agent, wish);
+  #entry(key: string, agent: AgentRef, wish: Wish, tracked: boolean): Seen {
     let one = this.#seen.get(key);
     if (!one) {
-      this.#seen.set(key, one = { agent, wish, now: state<Reading>(null), turn: 0, tracked: false, held: 0 });
+      one = { agent, wish, now: state<Reading>(null), turn: 0, tracked, held: 0 };
+      this.#seen.set(key, one);
       this.#read(one);
     }
-    return one.now;
+    return one;
+  }
+
+  of(agent: AgentRef, wish: Wish): Live<Reading> {
+    return this.#entry(termsKey(agent, wish), agent, wish, false).now;
   }
 
   hold(agent: AgentRef, wish: Wish): () => void {
-    const key = termsKey(agent, wish);
-    let one = this.#seen.get(key);
-    if (!one) {
-      this.#seen.set(key, one = { agent, wish, now: state<Reading>(null), turn: 0, tracked: true, held: 1 });
-      this.#read(one);
-    } else {
-      one.held += 1;
-    }
+    const key = termsKey(agent, wish), one = this.#entry(key, agent, wish, true);
+    one.held += 1;
     let ended = false;
     return () => {
       if (ended) return;
