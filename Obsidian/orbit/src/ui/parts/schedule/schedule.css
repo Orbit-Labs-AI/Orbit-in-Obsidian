@@ -81,6 +81,7 @@
   .orbit-schedule[data-mode="narrow"] .orbit-schedule-toolbar > .orbit-filter-chip {
     order: -1;
     margin-inline-start: -8px;
+    color: var(--orbit-soft);
   }
 
   .orbit-schedule[data-mode="narrow"] .orbit-disclosure-word {
