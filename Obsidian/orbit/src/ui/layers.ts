@@ -37,6 +37,7 @@ const TABBABLE = 'a[href], button, input, select, textarea, summary, [tabindex],
 const FIELD = 'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), textarea, select, [contenteditable="true"]';
 const FILLED = 'button[data-tone="main"]:not([data-blocked]):not([aria-disabled="true"]), :is(.orbit-composer, .orbit-writing-bar) button.mod-cta:not(:disabled)';
 const ROLES: Record<Kind, string> = { dialog: "dialog", popover: "group", menu: "menu", hint: "tooltip", message: "region" };
+const coversChrome = (kind: Kind) => kind === "dialog" || kind === "popover" || kind === "menu";
 
 const modalities = new WeakMap<Host, WeakMap<Win, { byKey: boolean }>>();
 /** Tracks whether the most recent user act in this window was by keyboard or pointer, ending its listeners with the window. */
@@ -79,6 +80,7 @@ class Stack {
   readonly win: Win;
   readonly #life: Life;
   #keys: { alone: boolean; end: End } | null = null;
+  #lift: HTMLElement | null = null;
   #held = 0;
 
   constructor(host: Host, win: Win) {
@@ -102,8 +104,23 @@ class Stack {
 
   /** Listens only while there is something to listen for. */
   settle() {
+    if (this.#held > 0) return;
+    const needsLift = this.win.document.body.classList.contains("is-sidebar-web-view")
+      && this.layers.some(layer => layer.kind === "dialog");
+    if (needsLift && !this.#lift) {
+      const lift = this.win.document.createElement("div");
+      lift.className = "modal-container";
+      lift.setAttribute("aria-hidden", "true");
+      lift.inert = true;
+      lift.style.display = "none";
+      lift.style.pointerEvents = "none";
+      this.win.document.body.append(lift);
+      this.#lift = lift;
+    } else if (!needsLift && this.#lift) {
+      this.#lift.remove();
+      this.#lift = null;
+    }
     if (!this.layers.length && !this.claims.length) {
-      if (this.#held > 0) return;
       this.#keys?.end();
       this.#keys = null;
       this.#life.end();
@@ -242,6 +259,7 @@ export class Layer {
     this.element = view.createElement("div");
     this.element.className = "orbit orbit-layer";
     this.element.dataset.kind = this.kind;
+    if (coversChrome(this.kind)) this.element.dataset.coversNativeChrome = "true";
     this.element.setAttribute("role", ROLES[this.kind]);
     if (this.kind === "dialog") this.element.setAttribute("aria-modal", "true");
     if (this.kind !== "hint" && this.kind !== "message") this.element.tabIndex = -1;
@@ -251,6 +269,10 @@ export class Layer {
       this.#before = [view.activeElement as HTMLElement | null, options.anchor as HTMLElement ?? null, ...holders.map(layer => layer.anchor as HTMLElement | null)];
       this.#replace(holders);
       if (owner.ended) { this.life.end(); return; }
+      if (this.kind === "dialog") {
+        stack.host.clearDrawers?.(win);
+        if (owner.ended) { this.life.end(); return; }
+      }
       stack.layers.push(this);
       view.body.append(this.element);
       if (options.partner?.open) { this.#pair(options.partner); options.partner.#pair(this); }
@@ -392,6 +414,7 @@ export class Layer {
     this.#moved = null;
     element.inert = true;
     element.dataset.leaving = "";
+    if (coversChrome(this.kind)) delete element.dataset.coversNativeChrome;
     const fading = now ? [] : element.getAnimations({ subtree: true }).filter(animation => !("transitionProperty" in animation) && animation.effect?.getComputedTiming().iterations !== Infinity);
     if (!fading.length) {
       render(null, element);
@@ -399,6 +422,7 @@ export class Layer {
       this.#release();
       return;
     }
+    if (coversChrome(this.kind)) element.classList.add("is-closing");
     const win = this.#stack.win, { clock, report } = this.#stack.host;
     const fade = new Life({ win: signal(win), clock, report: error => report(error) });
     const remove = () => {

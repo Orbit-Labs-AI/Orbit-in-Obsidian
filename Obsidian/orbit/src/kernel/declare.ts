@@ -188,6 +188,7 @@ export interface Way {
   readonly name?: Words; readonly when?: When; readonly replaces?: readonly string[];
   /** Offered only while a note is open; its operation gets the note as `path` if it takes one. */
   readonly needs?: "note";
+  readonly readOld?: (params: Readonly<Record<string, string>>, workspace: "solo" | "team") => Readonly<Record<string, string>> | null;
   /** In the menu of a file or of several: offered only if one of them is such a thing. */
   readonly only?: readonly ("note" | "folder" | "other")[];
   /** The hotkey that a command begins with, such as `Mod+Shift+M`. One that the person has set, for it or for what it replaces, counts instead. */
@@ -221,6 +222,7 @@ export function command<const O extends Operation>(invokes: O, more?: CommandSam
 export function way<const K extends Exclude<Way["kind"], "command">, const O extends Operation, const M extends WayMore = {}>(
   kind: K, invokes: O, more?: M,
 ): Given<never, K> & { readonly id: WayId<O, M>; readonly feature: O["feature"]; readonly name?: Words; readonly data: Way & { readonly kind: K; readonly invokes: O } } {
+  if (kind === "link" && invokes.does !== "read") throw new Error("A link can only open a read operation");
   const id = (more?.id ?? invokes.id) as WayId<O, M>;
   const { order, when, replaces, name } = more ?? {};
   const data = { kind, invokes, ...more } as Way & { readonly kind: K; readonly invokes: O };
