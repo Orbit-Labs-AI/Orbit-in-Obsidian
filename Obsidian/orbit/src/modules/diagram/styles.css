@@ -1,4 +1,18 @@
-body.orbit-diagrams {
+/* White paper in whatever look the app is: what is drawn here goes into a file. */
+.orbit-diagrams-paper {
+  --background-primary: #fff;
+  --text-normal: #222;
+  --text-muted: #5c5c5c;
+  position: fixed;
+  top: 0;
+  left: -10000px;
+  width: 720px;
+  pointer-events: none;
+}
+.theme-dark .orbit-diagrams-paper { --interactive-accent: #222; }
+
+body.orbit-diagrams,
+.orbit-diagrams-paper {
   --orbit-diagram-bg: var(--background-primary);
   --orbit-diagram-ink: var(--text-normal);
   --orbit-diagram-muted: var(--text-muted);
@@ -231,7 +245,8 @@ body button.orbit-diagrams-icon-btn:active:not(:disabled) { background: var(--or
 
 .orbit-diagrams-probe { position: absolute; visibility: hidden; pointer-events: none; }
 
-body.orbit-diagrams-pele.orbit-diagrams-theme {
+body.orbit-diagrams-pele.orbit-diagrams-theme,
+.orbit-diagrams-paper {
   --orbit-diagram-tf: 12%;
   --orbit-diagram-tb: 62%;
   --orbit-diagram-ti: var(--orbit-diagram-ink);

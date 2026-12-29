@@ -95,7 +95,7 @@ function preview(session: ExportSession): Child {
   const { isWord } = session, why = session.failed.value, look = session.look.value, doing = session.doing.value, stands = isWord ? look : session.printed.value;
   return [
     !isWord ? place("pdf", (element, life) => { element.dataset.sheets = ""; session.show(element, life); })
-      : look ? place("word", (element, life) => { session.whole.value = drawSheet(element, life, look.found.doc, look.theme, look.formula); })
+      : look ? place("word", (element, life) => { session.whole.value = drawSheet(element, life, look.found.doc, look.theme, look.formula, look.found.later); })
       : place("blank", () => {}),
     why ? h(FailedState, { key: "failed", cause: fill(words.noLook, { why }), retry: { label: words.again, onPress: () => { session.draw(); } } })
       : (doing || session.drawing.value || !stands) && h(LoadingState, { key: "waits", kind: "inline", label: doing ?? (isWord ? words.reading : words.drawing), delay: stands && !doing ? PATIENT_MS : 0, deadline: 0 }),

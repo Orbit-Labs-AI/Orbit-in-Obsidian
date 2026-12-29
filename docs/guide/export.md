@@ -8,7 +8,7 @@ Open a note, choose PDF or Word inside Orbit's export window, adjust the layout 
 
 Take PDF when the layout must stay fixed for reading or printing, and Word when someone needs to keep editing the text.
 
-On a computer, open the note and run **Export this note** or **Export this note to Word** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux). You can also open the export window from the ribbon. Switch between PDF and Word at the top of the window. Before you save a Word file, check the preview for any differences or omissions. Nothing is written until you press **Export** (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux).
+On a computer, open the note and run **Export this note** or **Export this note to Word** from the command palette (Cmd+P on macOS, Ctrl+P on Windows and Linux). You can also open the export window from the ribbon. Switch between PDF and Word at the top of the window. Before you save a Word file, check the preview for any differences or omissions. Mermaid diagrams and heatmaps go into the file as pictures on white paper, whatever the look of the app. Nothing is written until you press **Export** (Cmd+Enter on macOS, Ctrl+Enter on Windows and Linux).
 
 On a phone or tablet, open **Export…** in the note menu or run **Export this note to Word** from the command palette. You can save a Word file here. PDF export needs the print window on a computer.
 

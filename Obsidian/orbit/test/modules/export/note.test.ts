@@ -372,12 +372,17 @@ describe("fromNote(tree, ways)", () => {
     assert.ok(findOmission(omissions, "embed-missing"));
   });
 
-  it("resolves mermaid diagrams and orbit blocks through ways and records fallbacks when unavailable", async () => {
+  it("resolves diagrams, heatmaps and orbit blocks through ways and records fallbacks when unavailable", async () => {
     const png = tinyPng();
     const md = [
       "```mermaid",
       "flowchart LR",
       "  A --> B",
+      "```",
+      "",
+      "```heatmap",
+      "columns [Mon, Tue]",
+      "row Pier [1, 2]",
       "```",
       "",
       "```orbit",
@@ -386,17 +391,17 @@ describe("fromNote(tree, ways)", () => {
     ].join("\n");
 
     const resolved = await fromNote(parse(md), {
-      mermaid: () => ({ data: { kind: "png", bytes: png }, width: 400, height: 200, says: "Flowchart" }),
+      diagram: language => ({ data: { kind: "png", bytes: png }, width: 400, height: 200, says: language === "heatmap" ? "Week" : "Flowchart" }),
       orbit: () => [{ is: "state", label: "Sprint 24", value: "3/4 done", tone: "ok" }],
     });
     assert.equal(resolved.omissions.length, 0);
-    assert.ok(resolved.doc.blocks.some(b => b.is === "picture" && b.says === "Flowchart"));
+    assert.deepEqual(resolved.doc.blocks.flatMap(b => b.is === "picture" ? b.says : []), ["Flowchart", "Week"]);
     assert.ok(resolved.doc.blocks.some(b => b.is === "state" && b.label === "Sprint 24"));
 
     const fallback = await fromNote(parse(md));
-    assert.ok(findOmission(fallback.omissions, "mermaid-fallback"));
+    assert.equal(findOmission(fallback.omissions, "diagram-fallback")?.count, 2);
     assert.ok(findOmission(fallback.omissions, "orbit-block-fallback"));
-    assert.ok(fallback.doc.blocks.some(b => b.is === "code" && b.language === "mermaid"));
+    assert.deepEqual(fallback.doc.blocks.flatMap(b => b.is === "code" ? b.language : []), ["mermaid", "heatmap"]);
     assert.ok(!allStillText(fallback.doc).includes("tasks: Sprint 24"));
   });
 

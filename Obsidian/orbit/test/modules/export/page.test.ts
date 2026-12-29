@@ -83,6 +83,12 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     deepStrictEqual(await screen.run(() => bench.errors.splice(0)), ["Printing took too long"]);
   }));
 
+  test("a diagram stands in the sheet as the file will hold it, and one that cannot be drawn stands there as its source", { tags: ["export.word"] }, t => use(t, "&format=docx&diagrams", async ({ screen, until }) => {
+    await until(() => document.querySelectorAll(".orbit-export-sheet img").length === 2 && document.querySelector(".orbit-export-sheet pre") !== null);
+    deepStrictEqual(await screen.run(() => [...document.querySelectorAll<HTMLImageElement>(".orbit-export-sheet img")].map(one => [one.alt, one.naturalWidth])), [["Diagram", 480], ["Week", 480]]);
+    strictEqual(await screen.run(() => document.querySelector(".orbit-export-sheet pre")!.textContent), "broken");
+  }));
+
   test("by keyboard alone: arrows change the format, Tab reaches every choice, the pages and Export, and Enter looks at a page closely", { tags: ["export.pdf-dialog"] }, t => use(t, "", async ({ screen, until }) => {
     const here = () => screen.run(() => (document.activeElement as HTMLElement | null)?.innerText?.trim() ?? ""), to = async (words: string) => { for (let turn = 0; turn < 22 && await here() !== words; turn += 1) await screen.key("Tab"); strictEqual(await here(), words); };
     await until(() => document.activeElement?.textContent === "Export");
@@ -100,14 +106,14 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
     strictEqual(seen.filter(one => /^\d$/.test(one)).length <= 2, true, "the pages are one stop, however many there are");
     await to("1");
     await screen.key("ArrowRight");
-    await screen.key("Space");
+    await screen.key(" ");
     await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Pages 1, 3-5") && document.querySelector("[data-page='2']")!.hasAttribute("data-left-out"));
     await screen.key("Enter");
     await until(() => document.querySelector(".orbit-export-look")!.hasAttribute("data-close"));
   }));
 
   test("whole sheets stand beside each other; a press on one brings it to reading size and back, one on its number leaves it out", { tags: ["export.pdf-dialog"] }, t => use(t, "", async ({ screen, until }) => {
-    const middle = (find: string) => screen.run((find: string) => { const { left, top, width, height } = document.querySelector(find)!.getBoundingClientRect(); return { x: left + width / 2, y: Math.min(top + height / 2, innerHeight - 200) }; }, find);
+    const middle = (find: string) => screen.run((find: string) => { const one = document.querySelector(find)!.getBoundingClientRect(), look = document.querySelector(".orbit-export-look")!.getBoundingClientRect(); return { x: (Math.max(one.left, look.left) + Math.min(one.right, look.right)) / 2, y: (Math.max(one.top, look.top) + Math.min(one.bottom, look.bottom)) / 2 }; }, find);
     const [whole, beside] = await screen.run(() => { const [one, two] = [...document.querySelectorAll(".orbit-export-page")].map(page => page.getBoundingClientRect()), look = document.querySelector(".orbit-export-look")!.getBoundingClientRect(); return [one!.top >= look.top && one!.bottom <= look.bottom, two!.left > one!.right && two!.top === one!.top]; });
     deepStrictEqual([whole, beside], [true, true]);
     const before = await screen.run(() => document.querySelector(".orbit-export-page")!.getBoundingClientRect().width);
@@ -151,7 +157,7 @@ describe("the export dialog in a real window", { concurrency: 3 }, () => {
         const frame = document.querySelector(".orbit-dialog")!.getBoundingClientRect(), look = document.querySelector(".orbit-export-look")!.getBoundingClientRect(), found: string[] = [];
         if (frame.left < 0 || frame.right > innerWidth + 1 || frame.bottom > innerHeight + 1) found.push("the window");
         if (look.height < 200) found.push(`the look is ${look.height} high`);
-        for (const one of document.querySelectorAll<HTMLElement>(".orbit-dialog :not(.orbit-dialog-edge)")) { const { left, right, width } = one.getBoundingClientRect(); if (width && (left < frame.left - 1 || right > frame.right + 1)) found.push(one.className); }
+        for (const one of document.querySelectorAll<HTMLElement>(".orbit-dialog :not(.orbit-dialog-edge, .orbit-export-look *)")) { const { left, right, width } = one.getBoundingClientRect(); if (width && (left < frame.left - 1 || right > frame.right + 1)) found.push(one.className); }
         for (const one of [...document.querySelectorAll<HTMLElement>(".orbit-dialog button, .orbit-dialog [role=button], .orbit-dialog [role=radio]")]) { one.scrollIntoView({ block: "nearest" }); const { left, top, width, height } = one.getBoundingClientRect(), hit = document.elementFromPoint(left + width / 2, top + height / 2); if (width && !(hit && (one.contains(hit) || hit.contains(one)))) found.push(`covered: ${one.innerText}`); }
         return found;
       });

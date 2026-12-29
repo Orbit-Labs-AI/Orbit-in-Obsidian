@@ -1,5 +1,5 @@
 import type { SaveAs } from "../../contracts/services.ts";
-import { isolateSvgIds, parseViewBox } from "../../shared/diagram/svg.ts";
+import { isolateSvgIds, parseViewBox, titleIn } from "../../shared/diagram/svg.ts";
 import { asWritten, Button, fill, h, mount, Native, openDialog, state, toast, UnfoldingAction, type From, type Screens, type Words } from "../../ui/index.ts";
 
 const ZOOM_STYLES = ["width", "height", "max-width", "margin", "display", "cursor", "user-select", "touch-action", "outline", "opacity"] as const;
@@ -44,9 +44,8 @@ function headingAbove(svg: SVGSVGElement): string {
 }
 
 function titleOfSvg(svg: SVGSVGElement): { readonly words: Words; readonly stem: string } {
-  const own = svg.querySelector(":scope > title, .pele-title, .orbit-diagrams-heat-title")?.textContent;
-  for (const raw of [own, headingAbove(svg)]) {
-    const clean = raw?.replace(/\s+/g, " ").trim();
+  for (const raw of [titleIn(svg), headingAbove(svg)]) {
+    const clean = raw.replace(/\s+/g, " ").trim();
     if (clean && clean.length <= 80) return { words: asWritten(clean), stem: clean };
   }
   return { words: DIAGRAM_WORDS.title, stem: "diagram" };

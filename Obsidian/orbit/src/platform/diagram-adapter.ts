@@ -13,7 +13,7 @@ import type { Clipboard } from "../contracts/services.ts";
 import type { Language } from "../kernel/index.ts";
 import { createDiagramChecker } from "../shared/diagram/check.ts";
 import { findFolderByPath, folderMapMermaid, parseFolderMap, renderFolderMapSvg, type FolderMapLabels, type FolderNode, type FolderVaultLike, type SplitViewLike } from "../shared/diagram/folder-map.ts";
-import { buildHeatmapPalette, detectHeatmapSource, parseColor, parseHeatmap, renderHeatmapSvg, type HeatmapPalette } from "../shared/diagram/heatmap.ts";
+import { buildHeatmapPalette, detectHeatmapSource, PRINT_THEME, parseColor, parseHeatmap, renderHeatmapSvg, type HeatmapPalette } from "../shared/diagram/heatmap.ts";
 import { isPeleEngine, peleCacheKey, peleErrorDetails, probePele, watchPeleGlobal, wrapPeleGlobal, type PeleEngine, type PeleHandle, type PeleProbe, type PeleRenderResult } from "../shared/diagram/pele.ts";
 import { ByteLruCache, hashDiagramKey, isolateSvgIds } from "../shared/diagram/svg.ts";
 import { copySvgElementAsPng, svgElementToPngBytes } from "./services/image-copy.ts";
@@ -48,6 +48,9 @@ function readDocumentPalette(doc: Document): HeatmapPalette {
     return buildHeatmapPalette({ dark, font: cs?.fontFamily || "sans-serif", bg: rd("--background-primary", dark ? "#1e1e1e" : "#ffffff"), text: rd("--text-normal", dark ? "#dadada" : "#222222"), muted: rd("--text-muted", dark ? "#b3b3b3" : "#5c5c5c"), faint: rd("--text-faint", dark ? "#666666" : "#ababab"), accent: rd("--interactive-accent", "#7852ee") });
   } finally { p.remove(); }
 }
+
+/** What goes into a file stands on white, in whatever look the app is. */
+const PAPER = { epoch: 0, palette: buildHeatmapPalette(PRINT_THEME), key: "paper" };
 
 function makeCanvasMeasurer(doc: Document) {
   let ctx: CanvasRenderingContext2D | null = null;
@@ -96,7 +99,9 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     return [...docs];
   };
   const markBody = (doc: Document) => [true, settings.orbitTheme, settings.fitWidth, true, settings.fullSizeButton].forEach((on, i) => doc.body?.classList?.toggle(BODY_CLASSES[i]!, on));
-  const paletteFor = (doc: Document) => {
+  const paletteFor = (el: HTMLElement) => {
+    if (el.closest(".orbit-diagrams-paper")) return PAPER;
+    const doc = el.ownerDocument;
     const cached = palettes.get(doc);
     if (cached && cached.epoch === themeEpoch) return cached;
     const palette = readDocumentPalette(doc), entry = { epoch: themeEpoch, palette, key: JSON.stringify(palette) };
@@ -292,7 +297,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     }
     draw(): void {
       if (this.#dead) return;
-      const width = roomWidth(this.el) || 640, doc = this.el.ownerDocument, t0 = performance.now(), { palette, key } = paletteFor(doc);
+      const width = roomWidth(this.el) || 640, doc = this.el.ownerDocument, t0 = performance.now(), { palette, key } = paletteFor(this.el);
       const cacheKey = hashDiagramKey(`hm\0${fontEpoch}\0${key}\0${Math.max(200, Math.round(width))}\0${this.source}\0${Number(this.#reqHead)}`);
       const finish = (svg: SVGSVGElement, w: number, h: number) => {
         svg.style.maxWidth = "100%"; svg.style.height = "auto"; this.el.replaceChildren(svg); decorate(this.el);
@@ -316,7 +321,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       if (!this.el.isConnected) { this.destroy(); return; }
       const width = Number.isFinite(measured) && measured! > 0 ? measured! : roomWidth(this.el);
       if (!width) return;
-      const moved = this.#drawn !== null && (Math.abs(width - this.#drawn.width) / this.#drawn.width > 0.06 || paletteFor(this.el.ownerDocument).key !== this.#drawn.key);
+      const moved = this.#drawn !== null && (Math.abs(width - this.#drawn.width) / this.#drawn.width > 0.06 || paletteFor(this.el).key !== this.#drawn.key);
       if (force || (!this.#drawn && this.error === undefined) || moved) this.draw();
     }
     update(next: string): void {

@@ -8,28 +8,21 @@ import { describeOmission, fromNote, type ExportOmission, type ExportOmissionKin
 import { walkStill } from "./still-walk.ts";
 import type { WordExportResult, WordExportWarning, WordExportWarningCode } from "./word/index.ts";
 
-interface WordInspectionStats {
-  readonly notes: number;
-  readonly headings: number;
-  readonly tables: number;
-  readonly formulas: number;
-  readonly pictures: number;
-  readonly footnotes: number;
-}
+/** What a look at the document makes only once its place is on the sheet, by the data that stands there until then. */
+export type Drawings = ReadonlyMap<StillImageData, () => Promise<Still>>;
 
 export interface WordInspectionResult {
   readonly doc: StillDocument;
+  readonly later: Drawings;
   readonly omissions: readonly ExportOmission[];
-  readonly stats: WordInspectionStats;
 }
 
 function buildNoteWays(
   note: ExportNoteRef,
   adapter: ExportHostAdapter,
   wordAdapter: WordHostAdapter,
-  options?: { readonly renderDiagrams?: boolean },
+  later?: Map<StillImageData, () => Promise<Still>>,
 ): NoteExportWays {
-  const renderDiagrams = options?.renderDiagrams ?? true;
   return {
     path: note.path,
     title: note.basename,
@@ -55,14 +48,14 @@ function buildNoteWays(
       const kind = detectImageKind(resolvedPath, bytes);
       if (!kind) return null;
       if (kind === "webp") {
-        if (!renderDiagrams) return { data: { kind: "png", bytes }, width: 480, height: 300 };
+        if (later) return { data: { kind: "png", bytes }, ...readImageDimensions(kind, bytes) };
         const drawn = await wordAdapter.pictureToPng?.(bytes, "image/webp");
         return drawn ? { data: { kind: "png", bytes: drawn.png }, width: drawn.width, height: drawn.height } : null;
       }
       const dims = readImageDimensions(kind, bytes);
       if (kind === "svg") {
         const svg = new TextDecoder("utf-8").decode(bytes);
-        const png = renderDiagrams && wordAdapter.rasterizeSvg
+        const png = !later && wordAdapter.rasterizeSvg
           ? await wordAdapter.rasterizeSvg(svg, dims.width, dims.height)
           : null;
         const data: StillImageData = png
@@ -76,34 +69,24 @@ function buildNoteWays(
         height: dims.height,
       };
     },
-    ...(wordAdapter.renderMermaid
-      ? {
-          mermaid: async (source: string) => {
-            if (!renderDiagrams) {
-              return {
-                data: { kind: "svg", svg: "<svg xmlns='http://www.w3.org/2000/svg' width='480' height='240'></svg>" },
-                width: 480,
-                height: 240,
-                says: "Mermaid diagram",
-              };
-            }
-            const rendered = await wordAdapter.renderMermaid!(source, note.path);
-            if (!rendered) return null;
-            const svgNeedsRaster = /var\(\s*--|<foreignObject\b/i.test(rendered.svg);
-            const data: StillImageData = rendered.png
-              ? svgNeedsRaster
-                ? { kind: "png", bytes: rendered.png }
-                : { kind: "svg", svg: rendered.svg, fallback: { kind: "png", bytes: rendered.png } }
-              : { kind: "svg", svg: rendered.svg };
-            return {
-              data,
-              width: rendered.width,
-              height: rendered.height,
-              says: "Mermaid diagram",
-            };
-          },
-        }
-      : {}),
+    ...(wordAdapter.drawDiagram && {
+      diagram: async (language: string, source: string) => {
+        const drawn = await wordAdapter.drawDiagram!(language, source, note.path);
+        return drawn && {
+          data: { kind: "png", bytes: drawn.png },
+          width: drawn.width,
+          height: drawn.height,
+          says: drawn.title || (adapter.getLanguage().startsWith("zh") ? "示意图" : "Diagram"),
+        };
+      },
+    }),
+    ...(later && {
+      later: (draw: () => Promise<Still>): Still => {
+        const data: StillImageData = { kind: "svg", svg: "" };
+        later.set(data, draw);
+        return { is: "picture", data, widthPx: 0, heightPx: 0, says: "" };
+      },
+    }),
   };
 }
 
@@ -165,48 +148,20 @@ export function mergeOmissions(lists: readonly (readonly ExportOmission[])[]): r
   return Array.from(byKind, ([kind, entry]) => describeOmission(kind, entry.count, entry.samples));
 }
 
-function countStillStats(doc: StillDocument, notes: number): WordInspectionStats {
-  let headings = 0;
-  let tables = 0;
-  let formulas = 0;
-  let pictures = 0;
-  const footnotes = doc.footnotes ?? [];
-
-  walkStill([...doc.blocks, ...footnotes.flatMap(fn => fn.blocks)], {
-    block: block => {
-      if (block.is === "heading") headings++;
-      if (block.is === "table" || (block.is === "picture" && block.table)) tables++;
-      if (block.is === "math") formulas++;
-      if (block.is === "picture") pictures++;
-    },
-    run: run => {
-      if (run.is === "math") formulas++;
-      if (run.is === "picture") pictures++;
-    },
-  });
-  return {
-    notes,
-    headings,
-    tables,
-    formulas,
-    pictures,
-    footnotes: footnotes.length,
-  };
-}
-
 export async function inspectNotesForWord(
   files: readonly ExportNoteRef[],
   adapter: ExportHostAdapter,
   wordAdapter: WordHostAdapter,
   title?: string,
-  options?: { readonly renderDiagrams?: boolean },
+  options?: { readonly isLook?: boolean },
 ): Promise<WordInspectionResult> {
+  const later = new Map<StillImageData, () => Promise<Still>>();
   const docs: StillDocument[] = [];
   const omissionLists: (readonly ExportOmission[])[] = [];
 
   for (const file of files) {
     const md = await adapter.readNoteMarkdown(file);
-    const ways = buildNoteWays(file, adapter, wordAdapter, options);
+    const ways = buildNoteWays(file, adapter, wordAdapter, options?.isLook ? later : undefined);
     const result = await fromNote(parse(md), ways);
     docs.push(result.doc);
     omissionLists.push(result.omissions);
@@ -216,8 +171,8 @@ export async function inspectNotesForWord(
   const omissions = mergeOmissions(omissionLists);
   return {
     doc,
+    later,
     omissions,
-    stats: countStillStats(doc, files.length),
   };
 }
 
