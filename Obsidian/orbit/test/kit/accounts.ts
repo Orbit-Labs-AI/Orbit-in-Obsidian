@@ -2,17 +2,34 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { NetAnswer, NetRequest, NetResponse } from "../../src/contracts/services.ts";
 
-export const hosts = { anthropic: "api.anthropic.com", openai: "api.openai.com", google: "generativelanguage.googleapis.com" } as const;
+export const hosts = { anthropic: "api.anthropic.com", openai: "api.openai.com", google: "generativelanguage.googleapis.com",
+  deepseek: "api.deepseek.com", moonshotai: "api.moonshot.ai", minimax: "api.minimax.io", xai: "api.x.ai",
+  openrouter: "openrouter.ai", groq: "api.groq.com", mistral: "api.mistral.ai",
+} as const;
 export type StandInName = keyof typeof hosts;
 export type Mood = "answers" | "silent" | "broken" | "busy" | "turns-away" | "portal" | "elsewhere";
 export const sampleKeys = { anthropic: "sk-ant-sample-0001-not-a-key", openai: "sk-proj-sample-0001-not-a-key", google: "AIza-sample-0001-not-a-key" } as const;
 
+export const exampleKeys = { ...sampleKeys,
+  deepseek: "sample-deepseek-not-a-key",
+  moonshotai: "sample-moonshotai-not-a-key",
+  minimax: "sample-minimax-not-a-key",
+  xai: "xai-sample-xai-not-a-key",
+  openrouter: "sk-or-sample-openrouter-not-a-key",
+  groq: "gsk_sample-groq-not-a-key",
+  mistral: "sample-mistral-not-a-key",
+} as const;
+const bearer = (headers: Readonly<Record<string, string>>) => headers.authorization?.match(/^Bearer (.+)$/)?.[1];
 const heads: Readonly<Record<StandInName, (headers: Readonly<Record<string, string>>) => string | undefined>> = {
+  deepseek: bearer, moonshotai: bearer, minimax: headers => headers["x-api-key"], xai: bearer, openrouter: bearer, groq: bearer, mistral: bearer,
   anthropic: headers => headers["anthropic-version"] && headers["x-api-key"],
-  openai: headers => headers.authorization?.replace("Bearer ", ""),
+  openai: bearer,
   google: headers => headers["x-goog-api-key"],
 };
-const lists: Readonly<Record<StandInName, string>> = { anthropic: "/v1/models", openai: "/v1/models", google: "/v1beta/models" };
+const lists: Readonly<Record<StandInName, string>> = { anthropic: "/v1/models", openai: "/v1/models", google: "/v1beta/models",
+  deepseek: "/models", moonshotai: "/v1/models", minimax: "/anthropic/v1/models", xai: "/v1/models",
+  openrouter: "/api/v1/key", groq: "/openai/v1/models", mistral: "/v1/models",
+};
 
 export interface Counted { readonly read?: number; readonly written?: number; readonly thinking?: number }
 /** One request for an answer that waits at the stand-in. Its stream stays open until `end` or `cut`; `end(null)` leaves out what was counted. */
@@ -41,6 +58,7 @@ export class Asking {
 
   say(text: string): void {
     this.#length += text.length;
+    if (this.path.endsWith("/chat/completions")) return this.#send({ choices: [{ index: 0, delta: { content: text }, finish_reason: null }] });
     if (this.provider === "google") return this.#part({ text });
     if (this.provider === "anthropic") {
       this.#ensureStarted();
@@ -108,6 +126,13 @@ export class Asking {
 
   end(counted: Counted | null = {}, why = "STOP"): void {
     const { read = Math.ceil(this.body.length / 4), written = Math.ceil(this.#length / 4), thinking = 0 } = counted ?? {};
+    if (this.path.endsWith("/chat/completions")) {
+      this.#send({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }], ...(counted && {
+        usage: { prompt_tokens: read, completion_tokens: written, total_tokens: read + written },
+      }) });
+      this.#push(new TextEncoder().encode("data: [DONE]\n\n"));
+      return this.#push(null);
+    }
     if (this.provider === "google") {
       this.#send({
         candidates: [{ content: { role: "model", parts: [{ text: "" }] }, finishReason: why, index: 0 }],
@@ -214,7 +239,7 @@ export class StandInProviders {
   }
   refuse(status: number): void { this.#refusal = status; }
 
-  readonly accepted = new Set<string>(Object.values(sampleKeys));
+  readonly accepted = new Set<string>(Object.values(exampleKeys));
   readonly asked: { readonly provider: StandInName; readonly key: string | undefined }[] = [];
   mood: Mood = "answers";
 
@@ -225,7 +250,9 @@ export class StandInProviders {
     });
     const answers = (provider === "google" && pathname.endsWith(":streamGenerateContent"))
       || (provider === "anthropic" && pathname === "/v1/messages")
-      || (provider === "openai" && pathname === "/v1/responses");
+      || (provider === "minimax" && pathname === "/anthropic/v1/messages")
+      || ((provider === "openai" || provider === "xai") && pathname === "/v1/responses")
+      || pathname.endsWith("/chat/completions");
     if (!provider || !answers && pathname !== lists[provider]) return say(404, { error: "nothing here" });
     const key = heads[provider](headers);
     this.asked.push({ provider, key });
@@ -242,12 +269,13 @@ export class StandInProviders {
       const status = this.#refusal;
       this.#refusal = undefined;
       if (status !== undefined) return say(status, { error: { message: `refused, you sent ${key}` } });
-      const asking = new Asking(url.slice(url.indexOf(host) + host.length), headers, String(body), signal, provider);
+      const asking = new Asking(url.slice(url.indexOf(host) + host.length), headers, String(body), signal, provider === "minimax" ? "anthropic" : provider === "xai" ? "openai" : provider);
       this.answers.push(asking);
       const waiting = this.#waiting.shift();
       if (waiting) { this.#taken++; waiting(asking); }
       return { status: 200, headers: { "content-type": "text/event-stream" }, out: asking.out() };
     }
+    if (key && this.accepted.has(key) && provider === "openrouter") return say(200, { data: { label: "Example", disabled: false } });
     if (key && this.accepted.has(key)) return say(200, provider === "google" ? { models: [{ name: "models/sample" }] } : { data: [{ id: "sample" }] });
     return provider === "google" ? say(400, { error: { status: "INVALID_ARGUMENT", details: [{ reason: "API_KEY_INVALID" }], message: `API key not valid: ${key}` } })
       : say(401, { error: { message: `Incorrect API key provided: ${key}` } });
