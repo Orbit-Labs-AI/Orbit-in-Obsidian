@@ -11,6 +11,8 @@ import { Switch, type Device as TransferDevice } from "../../../src/modules/tran
 import { TEAM_LEGACY_PLUGINS } from "../../../src/modules/transfer/plugins.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice, sharedRegister } from "../document/harness.ts";
+import { isValidListPath } from "../../../src/modules/lifecycle/lists.ts";
+import { transferStatus } from "../../../src/contracts/transfer.ts";
 
 const guardMod: Module = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
 const syncMod: Module = { of: syncModule, load: () => import("../../../src/modules/sync/index.ts") };
@@ -173,4 +175,78 @@ test("core-178: damaged registries.json or disallowed entries become report line
   assert.equal(rem2.length, 2, JSON.stringify(rem2.map(r => r.says)));
   assert.equal(report2.whole, true);
   assert.equal(mixed.vault.textOf(REGISTRIES_PATH), mixedDecl);
+});
+
+test("core-178 review: external, private, Orbit and dot paths become report lines once deduped and stop nothing", { tags: ["transfer.plugin-takeover", "lifecycle.attachments"] }, async t => {
+  const badPaths: [string, string, string?][] = [
+    ["bad-tilde", "~/x.json"],
+    ["bad-drive", "C:/x.json"],
+    ["bad-out", "../outside.json"],
+    ["bad-orbitob", "Orbit-Ob/data/foo.json", "Orbit-Ob/data"],
+    ["bad-orbit", "Orbit/data/foo.json", "Orbit/data"],
+    ["bad-private", "Private/list.json"],
+  ];
+  const entries = [
+    ...badPaths.map(([id, path, files]) => ({ id, path, format: "teamhub-attachments", ...(files ? { files } : {}) })),
+    { id: "ok", path: "Attachments/清单.json", format: "teamhub-attachments" },
+    { id: "ok-dup", path: "Attachments/清单.json", format: "teamhub-attachments" },
+  ];
+  const k = await openTeam(t, "gh-ada", "maintainer", true, { "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2 }) });
+  k.vault.seed(REGISTRIES_PATH, JSON.stringify({ version: 1, registries: entries }));
+  k.vault.seed(".obsidian/plugins/orbit-diagrams/data.json", JSON.stringify({ theme: false }));
+  k.vault.seed("Attachments/清单.json", JSON.stringify({ version: 1, assets: [] }));
+
+  const sw = switchDevice(k.vault);
+  await k.world.finish(new Switch(sw.machine).awake(k.me));
+  assert.ok(sw.getSaved()?.sources?.includes(REGISTRIES_PATH), "sources saved despite bad entries");
+  assert.deepEqual(k.me.setting(attachmentLists), ["Attachments/清单.json"]);
+  assert.equal(k.me.explain(attachmentLists).from, "team");
+
+  const report = (await k.world.finish(k.me.call(start, {}, { press: k.orbit.press() }))).out;
+  const status = (await k.world.finish(k.me.call(transferStatus, {}))).out;
+  const remarks = (await k.world.finish(k.me.call(listRemarks, {}))).out.remarks;
+  assert.equal(remarks.length, badPaths.length, "exactly one remark per disallowed entry");
+  assert.ok(remarks.every(r => r.kind === "attachment-lists"));
+  assert.equal(report.whole, true);
+  assert.equal(report.looks, badPaths.length, "start summary looks counts attachment lines");
+  assert.equal(status.looks, report.looks);
+
+  for (const [, p] of badPaths) assert.equal(isValidListPath(p), false, "lists.ts isValidListPath refuses " + p);
+  assert.equal(isValidListPath("Attachments/清单.json"), true);
+});
+
+test("core-178 review: old stores in both layouts and dot/space endings are refused by setting and lists.ts", { tags: ["transfer.plugin-takeover", "lifecycle.attachments"] }, async t => {
+  const badPaths: [string, string, string?][] = [
+    ["bad-dotconfig", ".obsidian/x.json"],
+    ["bad-traildot", "Attachments/bad./x.json"],
+    ["bad-trailspace", "Attachments/bad ./x.json"],
+    ["bad-agent-store", "Agent/collaboration/records/deck.json", "Agent/collaboration/records"],
+    ["bad-lower-store", "collaboration/records/deck2.json", "collaboration/records"],
+  ];
+  const entries = [
+    ...badPaths.map(([id, path, files]) => ({ id, path, format: "teamhub-attachments", ...(files ? { files } : {}) })),
+    { id: "ok", path: "Lists/ok.json", format: "teamhub-attachments" },
+    { id: "bad-mixed-store", path: "AGENT/COLLABORATION/records/deck3.json", format: "teamhub-attachments" },
+  ];
+  const k = await openTeam(t, "gh-ada", "maintainer", true, { "Collaboration/store.json": JSON.stringify({ schema: 1, layout: 2 }) });
+  k.vault.seed(REGISTRIES_PATH, JSON.stringify({ version: 1, registries: entries }));
+  const deckBefore = JSON.stringify({ items: [{ path: "b" }, { path: "a" }] });
+  k.vault.seed("Agent/collaboration/records/deck.json", deckBefore);
+  k.vault.seed("Lists/ok.json", JSON.stringify({ version: 1, assets: [] }));
+
+  const sw = switchDevice(k.vault);
+  await k.world.finish(new Switch(sw.machine).awake(k.me));
+  assert.deepEqual(k.me.setting(attachmentLists), ["Lists/ok.json"]);
+
+  const report = (await k.world.finish(k.me.call(start, {}, { press: k.orbit.press() }))).out;
+  const remarks = (await k.world.finish(k.me.call(listRemarks, {}))).out.remarks;
+  assert.equal(remarks.length, badPaths.length + 1);
+  assert.equal(report.looks, badPaths.length + 1);
+  assert.equal(report.whole, true);
+
+  for (const [, p] of badPaths) assert.equal(isValidListPath(p), false, "lists.ts isValidListPath refuses " + p);
+  assert.equal(isValidListPath("AGENT/COLLABORATION/records/deck3.json"), false);
+  await k.world.finish(k.me.call(updateSettings, { for: "team", set: { [attachmentLists.id]: ["Agent/collaboration/records/deck.json"] } }));
+  await k.world.run();
+  assert.deepEqual(k.vault.textOf("Agent/collaboration/records/deck.json"), deckBefore, "lists.ts never rewrites old store file");
 });
