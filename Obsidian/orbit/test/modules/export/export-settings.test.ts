@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { allSettings } from "../../../scripts/settings/all.ts";
 import { describe, it } from "node:test";
 import { signal } from "@preact/signals";
 import { startsWithOrbit } from "../../../src/contracts/config.ts";
@@ -71,11 +71,12 @@ async function startExport(
 
 describe("the two settings of the export", () => {
   it("are declared as the register of settings holds them", () => {
-    const rows = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const rows = allSettings();
     for (const one of [replaceBuiltinPdf, pdfCustomCss] as readonly Setting[]) {
       const row = rows.find(({ id }) => id === one.id), type = one.type as unknown as { readonly multiline?: true; readonly placeholder?: unknown; readonly json: { readonly type: string; readonly maxLength?: number } };
+      assert.ok(row, `missing register row for ${one.id}`);
       const { id, feature, name, what, says, words, when, level, normal } = one;
-      assert.deepEqual({ id, feature, for: one.for, level, normal, name, what, says, words, when }, Object.fromEntries(["id", "feature", "for", "level", "normal", "name", "what", "says", "words", "when"].map(key => [key, row[key]])));
+      assert.deepEqual({ id, feature, for: one.for, level, normal, name, what, says, words, when }, Object.fromEntries((["id", "feature", "for", "level", "normal", "name", "what", "says", "words", "when"] as const).map(key => [key, row[key]])));
       assert.equal(one.at, `${row.page}/${row.group}`);
       assert.deepEqual([type.json.type, type.json.maxLength, type.multiline, type.placeholder], row.type.kind === "flag" ? ["boolean", undefined, undefined, undefined] : ["string", row.type.max, row.type.multiline, row.type.placeholder]);
       assert.deepEqual(one.replaces?.map(({ key }) => key), row.replaces.map((old: { edition: string; plugin: string; key: string }) => `${old.edition}/${old.plugin}/setting/${old.key}`));
