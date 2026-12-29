@@ -612,7 +612,12 @@
   .orbit-setting-intro[data-lead] {
     color: var(--orbit-ink);
     font-weight: 600;
-    text-wrap: pretty;
+  }
+
+  @supports (text-wrap: pretty) {
+    .orbit-setting-intro[data-lead] {
+      text-wrap: pretty;
+    }
   }
 
   .orbit-setting-list-editor-empty {

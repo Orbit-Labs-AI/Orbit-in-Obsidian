@@ -70,8 +70,8 @@ export const PAGES: readonly Page[] = [
         "of": [
           "layout.status-bar-entries"
         ],
-        "zh": "隐藏的状态栏条目",
-        "en": "hidden status bar items"
+        "zh": "状态栏条目",
+        "en": "status bar items"
       },
       {
         "of": [
@@ -174,8 +174,8 @@ export const PAGES: readonly Page[] = [
         "of": [
           "guard."
         ],
-        "zh": "批量删除的确认上限",
-        "en": "the limit for deleting many files"
+        "zh": "批量删除限额",
+        "en": "the mass-deletion limit"
       },
       {
         "of": [
@@ -207,12 +207,10 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle.archive-folder",
-          "lifecycle.archive-days",
-          "lifecycle.attachment-lists"
+          "lifecycle."
         ],
-        "zh": "归档和附件清单",
-        "en": "archives and attachment lists"
+        "zh": "归档位置和保留期限",
+        "en": "where and how long to keep archived files"
       },
       {
         "of": [
@@ -285,12 +283,10 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle.archive-folder",
-          "lifecycle.archive-days",
-          "lifecycle.attachment-lists"
+          "lifecycle."
         ],
-        "zh": "归档和附件清单",
-        "en": "archives and attachment lists"
+        "zh": "归档位置和保留期限",
+        "en": "where and how long to keep archived files"
       },
       {
         "of": [

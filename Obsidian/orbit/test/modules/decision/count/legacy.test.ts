@@ -1,9 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { DAY_MS, VOTE_GRACE_MS } from "../../../../src/modules/decision/count/index.ts";
 import {
-  DAY_MS,
-  VOTE_GRACE_MS,
   heldBallotsOf,
   legacyDecisionState,
   legacyTiebreakOf,
@@ -14,7 +13,7 @@ import {
   type LegacyEvent,
   type LegacyFlag,
   type LegacyTeamSettings,
-} from "../../../../src/modules/decision/count/index.ts";
+} from "./legacy.ts";
 
 const require = createRequire(import.meta.url);
 const oldCore = require("../../../../../orbit-core/collab/core-constants.js") as {

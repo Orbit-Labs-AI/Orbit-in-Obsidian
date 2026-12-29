@@ -15,13 +15,13 @@ export const SettingIntro = component({
   purpose: ["设置页顶部的单行说明文字。", "One-line introduction at the top of a settings page."],
   props: {
     text: s.words(),
-    /** The sentence for which the page or dialog is there: it stands large. */
+    /** The sentence for which the page or dialog is there: it stands out in weight. */
     lead: s.preset(s.flag(), false),
   },
   words: {},
   role: "paragraph",
   keys: [],
-  states: { rest: ["平时", "At rest"], lead: ["一页的主句，字号更大", "The sentence of a page, larger"] },
+  states: { rest: ["平时", "At rest"], lead: ["一页的主句，字重更强", "The sentence of a page, emphasized"] },
 }, ui => ({ text, lead }) => createElement("p", ui.at(undefined, { lead }), ui.say(text)));
 
 type RowNote = { readonly icon: string; readonly text: Words; readonly tone?: "warn" | undefined; readonly act?: { readonly label: Words; readonly icon?: string; readonly onPress: (from: From) => unknown } | undefined };

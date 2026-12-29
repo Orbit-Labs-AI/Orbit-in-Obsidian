@@ -5,6 +5,10 @@ import { surroundings, themeFiles, themes } from "./services.ts";
 /** What Orbit's own look is called among the themes of Obsidian. */
 export const orbitTheme = "Orbit";
 
+export function physicalKeyboard(platform: object): boolean | undefined {
+  if ("hasPhysicalKeyboard" in platform && typeof platform.hasPhysicalKeyboard === "boolean") return platform.hasPhysicalKeyboard;
+}
+
 const looksOf = {
   orbit: { zh: "Orbit 的外观，有浅色和深色", en: "Orbit's own look, light and dark" },
   own: { zh: "本人自己的主题，或 Obsidian 自带的外观", en: "The person's own theme, or Obsidian's own look" },

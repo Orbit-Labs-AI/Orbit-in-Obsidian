@@ -78,7 +78,13 @@ export function transferDevice(app: App, signal: AbortSignal, support: TransferS
         .map(k => [k.slice(prefix.length), localStorage.getItem(k)]));
     },
     saved: () => device(async store => (await store.read([key])).get(key) as Kept | undefined),
-    save: (value: Kept) => device(store => store.write(new Map([[key, value]]))),
+    async save(value: Kept) {
+      if (fs.getBasePath && value.list?.includes("orbit-sync")) {
+        const { importGitTimers } = await import("../desktop/git-carrier/obsidian.ts");
+        await importGitTimers(fs.getBasePath(), config, signal);
+      }
+      await device(store => store.write(new Map([[key, value]])));
+    },
     async replace(path: string, before: string, after: string, check: () => void) {
       if (!fs.getBasePath) throw new Error("Atomic replacement needs desktop Obsidian");
       const { replaceVaultFile } = await import("../desktop/replace-file.ts");
