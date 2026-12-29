@@ -23,11 +23,13 @@ class Evident implements Around {
   answer: () => boolean | Promise<boolean> = () => true;
   me() { return this.who; }
   shares() { return true; }
+  terms() { return new Map(); }
+  isShown() { return true; }
   outside() { return null; }
   stands() { return true; }
   watch() {}
   async question(shown: Shown) { this.shown.push(shown); return this.answer(); }
-  async offer({ ask }: NewRequest) { return { seal: ask.digest, offer: { device: null, pays: ask.to.person, stays: "workspace", starts: "at-once", change: "suggest" } as const }; }
+  async offer({ ask }: NewRequest) { return { seal: ask.digest, offer: { device: null, pays: ask.to.person, stays: "workspace", starts: "at-once", change: "suggest", model: "small-1", thinking: null, account: "account-1", destination: "models.example" } as const }; }
   async create(request: NewRequest, seal: string) { assert.equal(seal, request.ask.digest); this.given.push(JSON.stringify(request)); this.here.add(request.ask.request); return null; }
   async stop(request: RequestKey) { this.here.add(request); }
   known(request: RequestKey): Known { return this.loading ? "unsure" : this.here.has(request) ? "here" : "never"; }
@@ -50,7 +52,7 @@ async function start() {
     stop();
     return found[0]!;
   };
-  const box = (from: Instruction, over: Partial<Send> = {}): Send => ({ ...from, dropped: [], source, at: NOW, leave: async () => { evidence.here.add(source); }, ...over });
+  const box = (from: Instruction, over: Partial<Send> = {}): Send => ({ ...from, dropped: [], source, at: NOW, terms: evidence.terms(), leave: async () => { evidence.here.add(source); }, ...over });
   return { world, evidence, device, open, kept, asker, box };
 }
 const refused = (code: string) => (error: unknown) => { assert.equal((error as { code?: string }).code, code); return true; };
@@ -182,7 +184,7 @@ test("from Send over a power cut to Ask now: the agent gets the bytes that were 
   await world.run();
   assert.ok(written);
   await open();
-  const again = await asker(), [found] = await world.finish(again.unfinished()), out = await world.finish(again.again(found!.sending.key));
+  const again = await asker(), [found] = await world.finish(again.unfinished()), out = await world.finish(again.again(found!.sending.key, again.terms()));
   assert.ok("asked" in out && out.asked.length === 1);
   assert.deepEqual([evidence.given, kept().sendings()], [[JSON.stringify({ ask: written.asks[0], until: written.until })], []]);
 });

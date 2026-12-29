@@ -20,8 +20,8 @@ export const PAGES: readonly Page[] = [
         "of": [
           "ui.look"
         ],
-        "zh": "外观",
-        "en": "its look"
+        "zh": "窗口的外观",
+        "en": "the look of the window"
       },
       {
         "of": [
@@ -77,6 +77,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "外观由谁决定",
         "en": "who decides the look"
+      },
+      {
+        "of": [
+          "calendar.holidays"
+        ],
+        "zh": "日历标不标节假日",
+        "en": "whether the calendar marks holidays"
       }
     ]
   },
@@ -109,10 +116,19 @@ export const PAGES: readonly Page[] = [
     "what": [
       {
         "of": [
-          "sync."
+          "sync.",
+          "obsidian-sync."
         ],
         "zh": "这台设备怎样与其他设备保持一致",
         "en": "how this device stays in step with your others"
+      },
+      {
+        "of": [
+          "guard.",
+          "sync.state"
+        ],
+        "zh": "哪些文件保持私有、何时确认删除",
+        "en": "which files stay private and when to confirm deletions"
       }
     ],
     "tells": "sync.method",
@@ -425,6 +441,13 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "多次修改怎样合成一条通知",
         "en": "how several edits become one notification"
+      },
+      {
+        "of": [
+          "calendar.reminders-in"
+        ],
+        "zh": "我的提醒放在哪里",
+        "en": "where my reminders stand"
       }
     ]
   },

@@ -1,16 +1,20 @@
+import { openItem } from "../../../contracts/detail.ts"
 import { todayParts, type BoardView, type Head, type TodayPart } from "../../../contracts/board.ts"
-import { statuses, type Status } from "../../../contracts/task.ts"
-import { asWritten, Button, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type Group, type Lane, type Live, type Step, type Words } from "../../../ui/index.ts"
-import { archived, whenOf, type Item } from "../tasks.ts"
+import { repeatWords } from "../../../shared/days/repeat.ts"
+import { asWritten, Button, Chip, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
+import { begunIn } from "../begin.ts"
+import type { Item } from "../tasks.ts"
 import { pair, type Board, type Row } from "./board.ts"
 import { actionsOf, mark } from "./change.ts"
 import { about, factsOf } from "./fields.ts"
+import { movesOf } from "./moving.ts"
 import { noneOf } from "./words.ts"
 
 const MANY = 200, SEVEN = 7
 const words = {
-  tasks: ["任务", "Tasks"], canceled: ["已取消 {count} 项", "{count} canceled"],
-  progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"], lateIn: ["逾期 {n}", "{n} overdue"],
+  openProject: ["打开项目", "Open project"], children: ["子任务完成 {done}/{all}", "{done} of {all}"],
+  tasks: ["任务", "Tasks"], move: ["移到…", "Move to…"], canceled: ["已取消 {count} 项", "{count} canceled"],
+  progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"],
   all: ["在列表中查看全部 {n} 项", "See all {n} in the list"],
 } as const satisfies Record<string, Words>
 
@@ -18,13 +22,35 @@ export class Rows {
   readonly board: Board
   readonly facts: Live<readonly Fact<Row>[]>
   readonly late: Live<ReadonlyMap<unknown, number>>
+  readonly #projectTotals: Live<ReadonlyMap<unknown, { all: number; done: number; overdue: number }> | null>
   readonly projects: Live<readonly Group[]>
+  readonly moves: Moves<Row>
   constructor(board: Board) {
     this.board = board
+    this.moves = movesOf(board)
     this.projects = derived(() => board.projects.value.map(one => ({ id: one.key as string, name: asWritten(one.name) })))
     this.facts = derived(() => factsOf(board, board.fields.value, board.layout.value))
+    this.#projectTotals = derived(() => {
+      const all = board.tasks?.value?.items
+      if (!all) return null
+      const found = new Map<unknown, { all: number; done: number; overdue: number }>()
+      for (const item of all) {
+        if (item.status === "archived" || item.status === "canceled") continue
+        const key = item.project
+        let counts = found.get(key)
+        if (!counts) found.set(key, counts = { all: 0, done: 0, overdue: 0 })
+        counts.all += 1
+        if (item.status === "done") counts.done += 1
+        if (item.overdue) counts.overdue += 1
+      }
+      return found
+    })
     this.late = derived(() => {
       const found = new Map<unknown, number>()
+      if (board.asked.value.group === "project" && this.#projectTotals.value) {
+        for (const [key, { overdue }] of this.#projectTotals.value) if (overdue > 0) found.set(key, overdue)
+        return found
+      }
       for (const { group, item } of this.items()) if (item.overdue) found.set(group, (found.get(group) ?? 0) + 1)
       return found
     })
@@ -33,9 +59,28 @@ export class Rows {
   id = (row: Row) => row.key
   name = (row: Row) => row.item.title
   sign = (row: Row) => mark(row.item)
+  after = ({ item }: Row) => {
+    const { repeat, due } = item.row
+    const progress = item.subtasks.all ? fill(words.children, item.subtasks) : null
+    if (!repeat) return progress
+    const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
+    return [progress && sentence(progress, {}), h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" }))]
+  }
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
   open = (row: Row) => this.board.open(row.item)
-  actions = (row: Row) => actionsOf(this.board, row)
+  actions = (row: Row) => {
+    const actions = actionsOf(this.board, row)
+    if (row.item.status === "archived" || this.board.layout.peek() === "today" || actions.length === 1) return actions
+    return [actions[0]!, { id: "move", icon: "arrow-right", label: words.move, onPress: ({ event }: From) => this.moves.onMenu!(row, event) }, ...actions.slice(1)]
+  }
+  defaults = (group: string) => {
+    const field = this.board.asked.peek().group
+    return field ? begunIn([{ field, value: group || null }], this.board.known.peek()) : null
+  }
+  add = (group: string) => {
+    const known = this.defaults(group)
+    if (known) return this.board.create(known)
+  }
   group = (row: Row) => String(row.group ?? "")
 
   /** The way down to a task: whatever of it neither its heading, a column nor the row above it says. */
@@ -54,7 +99,7 @@ export class Rows {
   entries(rows: readonly Row[], view: BoardView, empty: Child): Entries<Row> {
     const { board } = this, { layout } = view, today = layout === "today", cell = (row: Row, id: string) => layout === "columns" ? id : `${String(row.group)}\n${id}`, keys = new Map(rows.map(row => [cell(row, row.id), row.key]))
     return {
-      label: words.tasks, place: board.place(layout ?? "list"), rows, empty, facts: this.facts.value, ...!board.fields.value.includes("waits") && layout !== "table" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open,
+      label: words.tasks, place: board.place(layout ?? "list"), rows, empty, facts: this.facts.value, ...!board.fields.value.includes("waits") && layout !== "table" && { more: this.about }, id: this.id, name: this.name, sign: this.sign, done: today ? undefined : this.done, actions: this.actions, onOpen: this.open, after: this.after, dense: view.density === "compact", ...!today && { moves: this.moves, onAdd: this.add },
       ...view.levels !== false && { parent: row => row.item.parent && (keys.get(cell(row, row.item.parent)) ?? "\naway") },
       belongs: this.belongs,
       ...view.group && { group: this.group, groups: today ? this.parts(rows) : this.heads(board.shown.value?.groups ?? [], rows) },
@@ -63,10 +108,14 @@ export class Rows {
 
   heads(groups: readonly Head[], rows: readonly Row[] = []): readonly Group[] {
     const { board } = this, by = board.asked.value.group ?? "project", late = this.late.value, { search, filters } = board.view.value
+    const projectTotals = by === "project" ? this.#projectTotals.value : null
     const folds = !search && !filters && (board.shown.value?.count ?? 0) > MANY, mine = new Set(folds ? rows.filter(row => row.item.concerns.includes(board.stay.me) && (row.item.overdue || row.item.status === "in-progress")).map(row => row.group) : [])
     return groups.filter(head => !head.empty).map(head => {
-      const { all, done } = head, overdue = late.get(head.value) ?? 0, name: Words = head.value === null ? noneOf(this.board, by) : asWritten(head.label)
-      return { id: String(head.value ?? ""), name, more: overdue ? fill(words.progressLate, { all, done, late: overdue }) : fill(words.progress, { all, done }), folded: folds && !mine.has(head.value) }
+      const own = projectTotals?.get(head.value), all = own?.all ?? head.all, done = own?.done ?? head.done, overdue = own?.overdue ?? late.get(head.value) ?? 0, name: Words = head.value === null ? noneOf(this.board, by) : asWritten(head.label)
+      const id = String(head.value ?? ""), project = by === "project" && board.projects.value.find(one => one.key === id)
+      return { id, name, ...!this.defaults(id) && { adds: false as const },
+        ...project && { actions: [{ id: "open-project", label: words.openProject, icon: "external-link", onPress: () => board.stay.call(openItem, { item: project.key }) }] },
+        more: overdue ? fill(words.progressLate, { all, done, late: overdue }) : fill(words.progress, { all, done }), folded: folds && !mine.has(head.value) }
     })
   }
 
@@ -79,23 +128,7 @@ export class Rows {
   }
   today(): readonly Row[] {
     const seen = new Map<unknown, number>()
-    return this.items().filter(row => { const n = (seen.get(row.group) ?? 0) + 1; seen.set(row.group, n); return row.group === "for-me" || n <= SEVEN })
+    return this.items().filter(row => { const n = (seen.get(row.group) ?? 0) + 1; seen.set(row.group, n); return n <= SEVEN })
   }
   items(): readonly Row[] { return this.board.shown.value?.rows.filter((row): row is Row => row.kind === "item" && !row.context) ?? [] }
-
-  lanes(): readonly Lane[] {
-    const by = this.board.asked.value.group ?? "status", late = this.late.value, lateIn = (value: unknown) => { const n = late.get(value) ?? 0; return n > 0 && { more: fill(words.lateIn, { n }) } }
-    if (by === "status") {
-      const asked = !this.board.alone || this.board.people || this.items().some(row => row.item.status === "in-review")
-      const lanes = Object.entries(statuses).filter(([id]) => asked || id !== "in-review").map(([id, name]): Lane => ({ id, name: pair(name), sign: h(StateMark, { state: id as Status, words: "none" }), folded: id === "done" || id === "canceled", ...lateIn(id) }))
-      return this.items().some(row => row.item.status === "archived") ? [...lanes, { id: "archived", name: pair(archived) }] : lanes
-    }
-    return (this.board.shown.value?.groups ?? []).map((head): Lane => ({ id: String(head.value ?? ""), name: head.value === null ? noneOf(this.board, by) : asWritten(head.label), folded: head.empty, ...lateIn(head.value) }))
-  }
-  lane = (row: Row) => (this.board.asked.peek().group ?? "status") === "status" ? row.item.status : String(row.group ?? "")
-  part = (row: Row) => whenOf(row.item, this.board.today.peek())
 }
-export const whens: readonly Group[] = [
-  { id: "overdue", name: ["逾期", "Overdue"] }, { id: "week", name: ["7 天内", "Within 7 days"] }, { id: "later", name: ["以后", "Later"] }, { id: "none", name: ["没有日期", "No date"] },
-  { id: "just", name: ["最近 7 天", "In the last 7 days"] }, { id: "before", name: ["更早", "Earlier"] },
-]

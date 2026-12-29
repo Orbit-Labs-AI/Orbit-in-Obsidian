@@ -79,7 +79,9 @@ export const Toolbar = component({
     look();
     if (watched || !bar.current) return;
     watched = true;
-    ui.life.size(bar.current, measure);
+    const sizes = ui.life.sizes(measure);
+    sizes.add(bar.current);
+    if (group.current) sizes.add(group.current);
   });
   const rest = menu(() => ui.props.value.actions.slice(fits.value).map(({ tone, pressed, ...action }) => ({ ...action, checked: pressed, section: tone === "danger" ? "danger" : "other" })));
   const byKey = (event: KeyboardEvent) => {
