@@ -16,6 +16,7 @@
 | [`auth`](auth.zh-CN.md) | 13 | 11 | 2 | 0 |
 | [`board`](board.zh-CN.md) | 41 | 0 | 0 | 41 |
 | [`calendar`](calendar.zh-CN.md) | 13 | 11 | 2 | 0 |
+| [`card`](card.zh-CN.md) | 24 | 12 | 12 | 0 |
 | [`cite`](cite.zh-CN.md) | 17 | 16 | 1 | 0 |
 | [`comment`](comment.zh-CN.md) | 26 | 24 | 2 | 0 |
 | [`component`](component.zh-CN.md) | 10 | 10 | 0 | 0 |
@@ -31,7 +32,7 @@
 | [`editor`](editor.zh-CN.md) | 10 | 8 | 2 | 0 |
 | [`embed`](embed.zh-CN.md) | 11 | 9 | 2 | 0 |
 | `events` | 2 | 2 | 0 | 0 |
-| [`export`](export.zh-CN.md) | 17 | 3 | 14 | 0 |
+| [`export`](export.zh-CN.md) | 17 | 7 | 10 | 0 |
 | [`forge`](forge.zh-CN.md) | 38 | 34 | 4 | 0 |
 | [`genui`](genui.zh-CN.md) | 9 | 9 | 0 | 0 |
 | [`git`](git.zh-CN.md) | 27 | 0 | 27 | 0 |
@@ -69,7 +70,7 @@
 | [`tool`](tool.zh-CN.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.zh-CN.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.zh-CN.md) | 17 | 16 | 1 | 0 |
-| 合计 | 1034 | 584 | 134 | 316 |
+| 合计 | 1058 | 600 | 142 | 316 |
 
 ## 各模块平台差异
 
@@ -112,6 +113,23 @@
 | --- | --- | --- | --- | --- |
 | `calendar.dialog` | 我的提醒：状态栏数量和弹窗 | 平板、手机 | 换一种方式 | — |
 | `calendar.file` | 把日程存为 .ics 文件 | 平板、手机 | 换一种方式 | — |
+
+### 链接卡片 (`card`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `card.agent` | 允许 Agent 切换、调宽与刷新链接卡片 | 平板、手机 | 换一种方式 | — |
+| `card.github` | GitHub 条目、Git 仓库与提交链接卡片 | 平板、手机 | 换一种方式 | — |
+| `card.github-private` | 经 GitHub 连接显示私有 Git 仓库链接卡片 | 平板、手机 | 不可用 | — |
+| `card.load-policy` | 按需请求、并发限制与超时重试 | 平板、手机 | 换一种方式 | — |
+| `card.menu` | 链接卡片菜单与卡片/链接切换命令 | 平板、手机 | 换一种方式 | — |
+| `card.refresh` | 重新加载当前笔记的链接卡片 | 平板、手机 | 换一种方式 | — |
+| `card.safe-fetch` | 限制链接卡片仅抓取公开 HTTPS 地址 | 平板、手机 | 换一种方式 | — |
+| `card.web` | 通用网页链接卡片 | 平板、手机 | 换一种方式 | — |
+| `card.width` | 拖拽调整链接卡片宽度并跨设备同步 | 手机 | 换一种方式 | — |
+| `card.x-article` | X 长文、社区注释与无裁切媒体排版 | 平板、手机 | 换一种方式 | — |
+| `card.x-fetch` | 无需账号获取 X 帖子内容 | 平板、手机 | 换一种方式 | — |
+| `card.x-post` | X 帖子链接卡片 | 平板、手机 | 换一种方式 | — |
 
 ### 文献引用 (`cite`)
 
@@ -179,17 +197,13 @@
 | --- | --- | --- | --- | --- |
 | `export.markdown` | 导出为 Markdown | 平板、手机 | 换一种方式 | — |
 | `export.pdf-batch` | 批量导出多篇笔记为 PDF | 平板、手机 | 不可用 | — |
-| `export.pdf-css` | 导出文件的附加 CSS 样式 | 平板、手机 | 不可用 | — |
-| `export.pdf-dialog` | 带实时预览的 PDF 导出弹窗 | 平板、手机 | 不可用 | — |
-| `export.pdf-engine` | 按屏幕样式打印 PDF | 平板、手机 | 不可用 | — |
-| `export.pdf-fonts` | 保留中日韩可选中文字与字体 | 平板、手机 | 不可用 | — |
+| `export.pdf-dialog` | 带实时预览的 PDF 导出弹窗 | 平板、手机 | 换一种方式 | — |
+| `export.pdf-engine` | 按屏幕样式打印 PDF | 平板、手机 | 换一种方式 | — |
 | `export.pdf-header` | PDF 页眉与页脚 | 平板、手机 | 不可用 | — |
-| `export.pdf-links` | PDF 书签与内部链接 | 平板、手机 | 不可用 | — |
-| `export.pdf-paper` | PDF 纸张、版式与分页 | 平板、手机 | 不可用 | — |
-| `export.pdf-properties` | 在 PDF 中输出笔记属性 | 平板、手机 | 不可用 | — |
-| `export.pdf-quick` | 沿用上次选项快速导出与脚本调用 | 平板、手机 | 不可用 | — |
-| `export.pdf-replace` | 替换自带 PDF 导出并记住上次选项 | 平板、手机 | 不可用 | — |
-| `export.pdf-standalone` | 其他模块都关闭时仍可导出 | 平板、手机 | 换一种方式 | — |
+| `export.pdf-links` | PDF 书签与内部链接 | 平板、手机 | 换一种方式 | — |
+| `export.pdf-paper` | PDF 纸张、版式与分页 | 平板、手机 | 换一种方式 | — |
+| `export.pdf-quick` | 沿用上次选项快速导出与脚本调用 | 平板、手机 | 换一种方式 | — |
+| `export.pdf-replace` | 替换自带 PDF 导出并记住上次选项 | 平板、手机 | 换一种方式 | — |
 | `export.word` | 导出为 Word 文档 | 平板、手机 | 换一种方式 | — |
 
 ### GitHub (`forge`)

@@ -25,11 +25,11 @@
 | [`auth`](auth.zh-CN.md) | 账号 | 连接模型服务商，把密钥保存在钥匙串里。 | `host`、[`identity`](identity.zh-CN.md) | 可开关 | 11 全平台，2 有差异 |
 | [`board`](board.zh-CN.md) | 看板 | 把任务显示为今天、列表、表格和分列。 | [`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 41 未声明 |
 | [`calendar`](calendar.zh-CN.md) | 日历与提醒 | 把有日期的任务和决策放到各自的日子上，到时提醒你。 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md) | 可开关 | 11 全平台，2 有差异 |
-| [`card`](card.zh-CN.md) | 链接卡片 | 把链接显示成带标题、图片和要点的卡片。 | [`component`](component.zh-CN.md)、`host` | — | — |
+| [`card`](card.zh-CN.md) | 链接卡片 | 把 X、GitHub 与网页链接解析并缓存为结构化卡片。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 12 全平台，12 有差异 |
 | [`cite`](cite.zh-CN.md) | 文献引用 | 文献只收录一次，输入几个字就能引用，笔记末尾自动写好参考文献，离开 Orbit 也能阅读。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 16 全平台，1 有差异 |
 | [`comment`](comment.zh-CN.md) | 评论 | 保存对笔记、块、原文或多篇笔记的讨论。 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md) | 可开关 | 24 全平台，2 有差异 |
 | [`component`](component.zh-CN.md) | 组件框架 | 把笔记里的几行文字变成能看、能点、能填的内容。 | [`docmodel`](docmodel.zh-CN.md) | 始终启用 | 10 全平台 |
-| [`compose`](compose.zh-CN.md) | 块复用 | 在笔记之间移动、拆分、合并和复用内容，脚注、链接、讨论和任务跟着走。 | [`docmodel`](docmodel.zh-CN.md) | 可开关 | 10 全平台，3 有差异 |
+| [`compose`](compose.zh-CN.md) | 块复用 | 在笔记之间移动、拆分、合并和复用内容，脚注、链接、讨论和任务跟着走。 | [`docmodel`](docmodel.zh-CN.md)、[`document`](document.zh-CN.md) | 可开关 | 10 全平台，3 有差异 |
 | [`config`](config.zh-CN.md) | 设置 | 一个入口，一页一类，用自己的话就能找到。 | [`runtime`](runtime.zh-CN.md)、[`store`](store.zh-CN.md) | 始终启用 | 14 全平台，2 有差异 |
 | [`context`](context.zh-CN.md) | 上下文 | 为笔记、段落、评论或任务中的请求组装可引用、可核对版本的上下文包。再次核对文件位置和共享范围，不把私密原文放进同事的请求。 | [`docmodel`](docmodel.zh-CN.md)、`index`、[`ops`](ops.zh-CN.md) | 可开关 | 4 全平台 |
 | [`decision`](decision.zh-CN.md) | 决策 | 记下要决定的问题、选项、结果和理由，以后还能查到。 | [`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 37 未声明 |
@@ -41,7 +41,7 @@
 | [`editor`](editor.zh-CN.md) | 编辑器 | 为笔记、弹窗、评论、任务和对话提供统一富文本编辑框与设备本地草稿。 | [`component`](component.zh-CN.md)、[`docmodel`](docmodel.zh-CN.md) | 始终启用 | 8 全平台，2 有差异 |
 | [`embed`](embed.zh-CN.md) | 嵌入条目 | 让任务、决策和讨论直接出现在正文里，标题和状态随时更新。 | [`detail`](detail.zh-CN.md)、[`docmodel`](docmodel.zh-CN.md) | 可开关 | 9 全平台，2 有差异 |
 | `events` | 事件流 | 按每台设备的顺序告知已经发生的事，读者可以从上次的位置继续。 | [`runtime`](runtime.zh-CN.md) | — | 2 全平台 |
-| [`export`](export.zh-CN.md) | 导出 | 把笔记变成好看的 PDF、Word 和 Markdown，会变化的部分固定为导出时的样子。 | [`component`](component.zh-CN.md)、[`docmodel`](docmodel.zh-CN.md) | 始终启用 | 3 全平台，14 有差异 |
+| [`export`](export.zh-CN.md) | 导出 | 把笔记变成好看的 PDF、Word 和 Markdown，会变化的部分固定为导出时的样子。 | [`component`](component.zh-CN.md)、[`docmodel`](docmodel.zh-CN.md) | 始终启用 | 7 全平台，10 有差异 |
 | `flow` | 流程与自动化 | 让工作按固定步骤和批准进行，并执行“发生这件事就做那件事”的规则。 | [`decision`](decision.zh-CN.md)、[`task`](task.zh-CN.md) | — | — |
 | [`forge`](forge.zh-CN.md) | GitHub | 查看项目的议题和拉取请求，把它们和任务关联起来，并把笔记发布到 GitHub。 | [`auth`](auth.zh-CN.md)、[`document`](document.zh-CN.md)、[`identity`](identity.zh-CN.md)、[`project`](project.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 34 全平台，4 有差异 |
 | [`genui`](genui.zh-CN.md) | 交互块 | 笔记里的统计图、数字、目录、按钮和表单，以及插入和修改它们的办法。 | [`component`](component.zh-CN.md)、[`ops`](ops.zh-CN.md)、[`ui`](ui.zh-CN.md) | 可开关 | 9 全平台 |

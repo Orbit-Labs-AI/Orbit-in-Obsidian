@@ -6,6 +6,7 @@ import {
 } from "../../../../src/contracts/comment.ts";
 import { openNew } from "../../../../src/contracts/detail.ts";
 import { readLink } from "../../../../src/contracts/links.ts";
+import type { Asker } from "../../../../src/contracts/mention.ts";
 import type { FieldsService } from "../../../../src/contracts/editor.ts";
 import type { Key, Module } from "../../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../../src/modules/comment/index.ts";
@@ -14,6 +15,7 @@ import type { ThreadGround } from "../../../../src/modules/comment/thread/part.t
 import { displayModel } from "../../../../src/modules/comment/thread/ground.ts";
 import { commentParts, partsOf } from "../../../../src/modules/comment/thread/parts.ts";
 import { drawWindow, type Around, type WindowInput } from "../../../../src/modules/comment/window/index.ts";
+import { createBox } from "../../../../src/modules/mention/box.ts";
 import { selectionsFor } from "../../../../src/modules/comment/selections.ts";
 import { state } from "../../../../src/ui/component.ts";
 import { Device, World } from "../../../kit/world/world.ts";
@@ -40,13 +42,13 @@ async function settle(world?: World, dom?: ReturnType<typeof domHost>) {
 function makeFakeFields(): FieldsService {
   return () => ({
     field: () => { throw new Error("unexpected field"); },
-    composer: (el: HTMLElement, opts: { readonly sendLabel?: string }) => {
+    composer: (el: HTMLElement, opts: { readonly sendLabel?: string; readonly sendTone?: string }) => {
       const box = el.ownerDocument.createElement("div");
       box.className = "orbit-composer";
       const area = el.ownerDocument.createElement("textarea");
       const btn = el.ownerDocument.createElement("button");
       btn.type = "button";
-      btn.dataset.tone = "main";
+      btn.dataset.tone = opts.sendTone ?? "main";
       btn.textContent = opts.sendLabel ?? "Reply";
       box.appendChild(area);
       box.appendChild(btn);
@@ -141,7 +143,7 @@ test("thread view follows one-centre: quiet fact line above the words, quiet act
       const threadEl = view.root.querySelector<HTMLElement>(".orbit-thread");
       const actionRow = view.root.querySelector<HTMLElement>(".orbit-action-row");
       assert.ok(threadEl && actionRow, "the thread and its one line of actions must render");
-      assert.deepEqual([...view.root.querySelectorAll(".orbit-sentence-pattern")].map(one => one.textContent), ["About the whole note"], "an open thread says what it is about, and nothing that one sees anyway");
+      assert.deepEqual([...view.root.querySelectorAll(".orbit-sentence-pattern")].map(one => one.textContent), ["2 comments · About the whole note"], "count and scope share the facts line");
       const head = threadEl.querySelector<HTMLElement>(".orbit-thread-head")!, composer = threadEl.querySelector<HTMLElement>(".orbit-composer")!;
       assert.deepEqual([...head.querySelectorAll("button")].map(b => b.textContent?.trim()), ["All threads"], "the way to all threads stands above the words");
       assert.equal(Boolean(composer.compareDocumentPosition(actionRow) & 4), true, "from the field one comes to Reply first, then to what is done with the whole thread");
@@ -186,6 +188,57 @@ test("thread view follows one-centre: quiet fact line above the words, quiet act
     await device.close();
     dom.dispose();
   }
+});
+
+test("an item tab already carries the count and its own main action", { tags: ["comment.in-item"] }, async t => {
+  const dom = domHost(), world = new World(62);
+  const device = new Device(world, [{ of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) }], "me");
+  await device.open();
+  t.after(async () => { await device.close(); dom.dispose(); });
+  await world.finish(device.orbit.part(commentModule.id).start());
+  const { thread } = (await world.finish(device.orbit.me.call(createComment, { on: { item: NOTE_KEY }, text: "Harbour fees" }))).out;
+  const view = mountView(world, dom, device, { embedded: true, on: NOTE_KEY, thread });
+  t.after(view.dispose);
+  await settle(world, dom);
+  assert.equal(view.root.querySelector(".orbit-composer button")?.getAttribute("data-tone"), "quiet");
+  assert.doesNotMatch(view.root.querySelector(".orbit-thread-head")!.textContent!, /1 comment/);
+});
+
+test("late consent details scroll above sticky Reply without moving keyboard focus", { tags: ["comment.reply"] }, async t => {
+  const dom = domHost(), world = new World(63);
+  const device = new Device(world, [{ of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) }], "me");
+  await device.open();
+  t.after(async () => { await device.close(); dom.dispose(); });
+  await world.finish(device.orbit.part(commentModule.id).start());
+  const { thread, comment } = (await world.finish(device.orbit.me.call(createComment, { on: { item: NOTE_KEY }, text: "Harbour fees" }))).out;
+  const asker = state<Asker | null>(null);
+  const view = mountView(world, dom, device, { on: NOTE_KEY, thread }, { asker });
+  t.after(view.dispose);
+  view.root.classList.add("orbit-dialog-body");
+  await settle(world, dom);
+  const foot = view.root.querySelector<HTMLElement>(".orbit-thread-foot")!;
+  view.root.getBoundingClientRect = () => ({ top: 300, bottom: 780 } as DOMRect);
+  foot.getBoundingClientRect = () => ({ top: 600, bottom: 780, height: 180 } as DOMRect);
+  Object.defineProperty(view.root, "scrollTop", { value: 0, writable: true, configurable: true });
+  const field = foot.querySelector("textarea")!;
+  field.focus();
+  const inner = {
+    unfinished: async () => [{ sending: { key: "ask", source: comment, asks: [] }, open: [{ request: "fees", names: [], to: { agent: "AlphainO" } }] }],
+    line: (_asks: unknown, place: HTMLElement) => {
+      place.getBoundingClientRect = () => ({ top: 620 - view.root.scrollTop, bottom: 660 - view.root.scrollTop } as DOMRect);
+      return () => {};
+    },
+  } as unknown as Asker;
+  const boxStay = { signal: new AbortController().signal, live: (_of: unknown, _query: unknown, show: (rows: readonly unknown[]) => void) => { show([]); return () => {}; } };
+  asker.value = {
+    ...inner,
+    box: createBox(boxStay as any, inner, { host: dom.host, line: () => () => {}, scope: { termsUnder: () => new Map() }, fileOf: async () => NOTE_KEY, pressed: () => undefined, now: () => 0 } as any),
+  } as unknown as Asker;
+  await settle(world, dom);
+  assert.match(view.root.textContent!, /not asked yet/);
+  const consent = [...view.root.querySelectorAll<HTMLElement>(".orbit-thread-entry-block .orbit-native")].at(-1)!;
+  assert.equal(consent.getBoundingClientRect().bottom, foot.getBoundingClientRect().top);
+  assert.ok(dom.win.document.activeElement === field);
 });
 
 test("partsOf exposes copy and remove parts in action order and hides remove when thread is closed", {

@@ -1,5 +1,6 @@
 import { deviceAccess, type Net, type NetOpening, type NetRequest, type ProcessCommand, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
 import { accounts } from "../../contracts/auth.ts";
+import { connection, rotate } from "../../contracts/forge.ts";
 import { releaseRoot } from "../../contracts/system-build.ts";
 import { start } from "../../contracts/config.ts";
 import { isPiCheck, piFolder, probes, programKinds } from "../../contracts/crew.ts";
@@ -25,6 +26,7 @@ function isOfficialRelease(raw: string): boolean {
   );
 }
 
+const github = "https://api.github.com";
 const forgeLogin = /^[a-z0-9][a-z0-9-]{0,38}$/i;
 function isForgeCredentialProbe(command: ProcessCommand): boolean {
   if (command.cwd !== undefined || !command.env) return false;
@@ -62,7 +64,11 @@ export class DeviceAccess {
   readonly #usage: Subscription | undefined;
   #models: { orbit: Orbit; mine: ReturnType<typeof belongsTo>; signal: AbortSignal } | undefined;
   #programs = new Set<string>();
-  #forgeBlocked = false;
+  #forgeMember: string | undefined;
+  #takeRotation: ((name: string) => Promise<boolean>) | undefined;
+  #canVerify = false;
+  #githubHost = false;
+  #cliBlocked = false;
   #forgeSignIn = new AbortController();
 
   constructor(usage?: Subscription) { this.#usage = usage; }
@@ -76,20 +82,61 @@ export class DeviceAccess {
     }
   }
 
+  #endTemporary() {
+    this.#canVerify = false;
+    this.preference("verify", false);
+    this.preference("forge.cli", false);
+  }
+
   dispose() {
     for (const stop of this.#stops.splice(0)) stop();
     for (const key of this.#active.keys()) this.preference(key, false);
     this.#keys.clear();
     this.#programs.clear();
-    this.#forgeBlocked = true;
+    this.#forgeMember = undefined;
+    this.#takeRotation = undefined;
+    this.#canVerify = false;
+    this.#githubHost = false;
+    this.#cliBlocked = true;
     this.#forgeSignIn.abort();
     this.#forgeSignIn = new AbortController();
   }
 
   attach(orbit: Orbit) {
     this.dispose();
-    this.#forgeBlocked = false;
+    this.#cliBlocked = false;
     const me = orbit.me;
+    if (orbit.parts().some(part => part.id === "forge") && orbit.part("forge").of.collections?.includes(connection)) {
+      this.#forgeMember = orbit.person;
+      const owner = digest(JSON.stringify([orbit.store.device, orbit.person]));
+      const key = me.workspace.kind === "solo" ? "connection:github" : `connection:${owner}` as const;
+      const life = new AbortController(), signal = AbortSignal.any([me.signal, life.signal]);
+      let seen: string | undefined, rotation: string | undefined, observed = Promise.withResolvers<void>();
+      this.#stops.push(() => life.abort());
+      signal.addEventListener("abort", () => observed.resolve(), { once: true });
+      this.#takeRotation = async name => {
+        const row = me.get(connection, key);
+        if (signal.aborted || name !== "github.com/" + owner || !row?.blocked) return false;
+        if (row.$.last.act !== seen) await observed.promise;
+        if (signal.aborted || row.$.last.act !== rotation || me.get(connection, key)?.$.last.act !== rotation) return false;
+        rotation = undefined;
+        return true;
+      };
+      orbit.store.live(connection, { where: row => row.key === key }, ([row], act) => {
+        seen = row?.$.last.act;
+        rotation = this.#githubHost && act?.op === rotate.id && act.device === orbit.store.device
+          && act.by.person === orbit.person && !act.by.agent ? act.act : undefined;
+        observed.resolve();
+        observed = Promise.withResolvers<void>();
+        const active = row?.active;
+        if (!row || row.blocked || !active?.temporary || active.base !== github || active.source === "token" || active.method === "token") {
+          this.#endTemporary();
+        } else if (!this.#cliBlocked && this.#active.has("verify")) {
+          this.#endTemporary();
+          this.preference("forge.cli", true);
+        }
+      }, signal);
+    }
     this.#stops.push(me.live(deviceSettings, { where: row => row.id === "card" || row.id === "cite" || row.id === "forge" }, rows => {
       for (const key of [deviceAccess.card.web, deviceAccess.cite.web, "cite.zotero"]) {
         this.preference(key, rows.find(row => row.id === key.split(".")[0])?.values[key] === true);
@@ -97,13 +144,15 @@ export class DeviceAccess {
       const forge = rows.find(row => row.id === "forge")?.values;
       const source = forge?.[deviceAccess.forge.processes];
       const address = forge?.["forge.api-address"];
-      const defaultHost = address === undefined || (typeof address === "string" && address.replace(/\/+$/, "").toLowerCase() === "https://api.github.com");
-      this.#forgeBlocked = !defaultHost || source === "token";
-      if (this.#forgeBlocked) {
+      this.#githubHost = address === undefined || (typeof address === "string" && address.replace(/\/+$/, "").toLowerCase() === github);
+      const blockCli = !this.#githubHost || source === "token";
+      if (blockCli) {
+        if (!this.#githubHost || !this.#cliBlocked) this.#endTemporary();
         this.#forgeSignIn.abort();
         this.#forgeSignIn = new AbortController();
       }
-      this.preference(deviceAccess.forge.processes, !this.#forgeBlocked && (source === "auto" || source === "gh" || source === "git"));
+      this.#cliBlocked = blockCli;
+      this.preference(deviceAccess.forge.processes, !this.#cliBlocked && (source === "auto" || source === "gh" || source === "git"));
     }));
     if (orbit.parts().some(part => part.id === "model")) {
       const life = new AbortController();
@@ -152,7 +201,7 @@ export class DeviceAccess {
     }));
   }
 
-  #credential(who: ServiceCall, name: string, present: boolean, changed: boolean) {
+  async #credential(who: ServiceCall, name: string, present: boolean, changed: boolean) {
     if (who.module === "auth" && name.startsWith("auth/account:")) {
       if (!present || changed) {
         if (this.#keys.delete(name)) this.preference("key", false);
@@ -161,9 +210,13 @@ export class DeviceAccess {
       this.preference("key", this.#keys.size > 0);
     }
     if (who.module === "forge" && name.startsWith("github.com/")) {
+      this.#endTemporary();
       if (changed) this.preference("connection", false);
       this.preference("connection", present);
-      this.preference("verify", changed && !present);
+      if (changed && !present && await this.#takeRotation?.(name) && this.#githubHost) {
+        this.#canVerify = true;
+        this.preference("verify", true);
+      }
     }
   }
 
@@ -173,12 +226,12 @@ export class DeviceAccess {
       return {
         get: async name => {
           const value = await service.get(name);
-          this.#credential(who, name, !!value, false);
+          await this.#credential(who, name, !!value, false);
           return value;
         },
         set: async (name, value) => {
           await service.set(name, value);
-          this.#credential(who, name, !!value, true);
+          await this.#credential(who, name, !!value, true);
         },
       };
     } };
@@ -238,7 +291,7 @@ export class DeviceAccess {
       const activeServers = new Set<AbortSignal>();
       const usage = this.#usage?.module === who.module ? this.#usage : undefined;
       const ready = () => !!permission && this.#active.has(permission) || !!usage && this.#active.has(usage.setting)
-        || permission === "connection" && this.#active.has("verify")
+        || permission === "connection" && (this.#active.has("verify") || this.#active.has("forge.cli"))
         || permission === deviceAccess.system.net && !!who.pressed && who.operation === deviceAccess.system.net;
       const authorize = (request: NetRequest | NetOpening, stop: AbortSignal, open: boolean) => {
         if (usage && open && request.why === usage.setting && request.method === "POST" && request.url === usage.url) {
@@ -246,8 +299,15 @@ export class DeviceAccess {
         }
         if (!permission || permission === "never" || who.module === "model" && request.why === checkServer.id) throw closed();
         if (permission === "connection" && !this.#active.has(permission)) {
-          if (!open || request.url !== "https://api.github.com/user" || (request.method ?? "GET") !== "GET" || !request.headers?.authorization) throw closed();
-          return this.#scope(who, stop, "verify");
+          if (!open || !request.headers?.authorization) throw closed();
+          if (this.#active.has("forge.cli")) {
+            if (who.by.person !== this.#forgeMember || !request.url.startsWith(github + "/")) throw closed();
+            return this.#scope(who, stop, "forge.cli");
+          }
+          if (!this.#canVerify || who.by.person !== this.#forgeMember || request.url !== github + "/user" || (request.method ?? "GET") !== "GET") throw closed();
+          const signal = this.#scope(who, stop, "verify");
+          this.#canVerify = false;
+          return signal;
         }
         if (permission === deviceAccess.system.net) {
           if (open || !who.pressed || who.operation !== deviceAccess.system.net || request.why !== deviceAccess.system.net
@@ -315,7 +375,7 @@ export class DeviceAccess {
         ...(service.windows !== undefined ? { windows: service.windows } : {}),
         run: async (command, stop) => {
           if (permission === deviceAccess.forge.processes) {
-            if (who.by.agent || this.#forgeBlocked || !isForgeCredentialProbe(command)) throw closed();
+            if (who.by.agent || this.#cliBlocked || !isForgeCredentialProbe(command)) throw closed();
             if (this.#active.has(permission)) return service.run(command, this.#scope(who, stop, permission));
             const signal = this.#scope(who, stop);
             if (!who.pressed || who.operation !== "forge.change-account") throw closed();
