@@ -716,6 +716,7 @@ test("when requestsView arrives after a kept-answer panel mounts on startup, Pla
     const base = note.orbit.me, deferred: (() => void)[] = [], timers = new Map<string, () => void>();
     const wrapped = {
       me: base.me, workspace: base.workspace, signal: base.signal,
+      get: base.get, live: base.live,
       now: () => Date.now(),
       has: (s: unknown) => s === screens,
       use: () => note.seat,
