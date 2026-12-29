@@ -10,6 +10,7 @@ export class Work {
   readonly context: Context;
   get register() { return this.sources.register; }
   readonly sources: TieSources;
+  readonly homes = new Map<FileKey, Set<TaskKey>>();
   #beside: readonly Item<Record<never, never>, Beside>[] = [];
 
   onBeside?: () => void;
@@ -38,8 +39,9 @@ export class Work {
   }
 
   noteTask(look: Look, file: FileKey) {
-    for (const row of look.all(tasks)) {
-      if (row.home?.as === "note" && (row.home.file === file || this.register?.same(row.home.file, file))) return row;
+    for (const key of this.register?.keysOf(file) ?? [file]) for (const task of this.homes.get(key) ?? []) {
+      const row = look.get(tasks, task);
+      if (row?.home?.as === "note" && row.home.file === key) return row;
     }
     return undefined;
   }
@@ -48,7 +50,7 @@ export class Work {
     const name = look.nameOf(file);
     if (name === file) return null;
     const found = this.register?.about(file);
-    return !found ? name : found.is === "here" ? found.path : null;
+    return !found ? name : found.is === "here" && look.nameOf(found.key) !== found.key ? found.path : null;
   }
 
   here(row: Task) {

@@ -1,6 +1,7 @@
+import type { FileKey } from "../../contracts/document.ts";
 import type { ManagedNotes } from "../../contracts/docmodel.ts";
 import { pageChanged } from "../../contracts/services.ts";
-import { createTask, reopenTask, submitTask, tasks, updateTask, type FileKey, type Task, type TaskKey, type taskModule } from "../../contracts/task.ts";
+import { createTask, reopenTask, submitTask, tasks, updateTask, type Task, type TaskKey, type taskModule } from "../../contracts/task.ts";
 import { reconcileNote, writeLine } from "../../contracts/task-notes.ts";
 import { digest, Refusal, type Eye, type Implementation, type Speaker } from "../../kernel/index.ts";
 import { apply } from "../../shared/markdown/text.ts";
@@ -49,12 +50,12 @@ function sameExceptTick(box: Box, target: string | null) {
   return !!target && line.slice(0, at) === target.slice(0, at) && line.slice(at + 1) === target.slice(at + 1);
 }
 
-export function lines(work: Work, open: () => Promise<ManagedNotes>): Actions {
+export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (file: FileKey) => void): Actions {
   const { context } = work, solo = context.workspace.kind === "solo";
   const pending = new Map<TaskKey, Task>(), previous = new Map<TaskKey, Task>();
-  const byFile = new Map<FileKey, Set<TaskKey>>();
+  const byFile = work.homes;
   context.live(tasks, {}, (rows, diff, caller) => {
-    const touched = diff.all ? new Set([...previous.keys(), ...rows.filter(lineHome).map(row => row.key)]) : [...diff.came, ...diff.changed, ...diff.went];
+    const touched = diff.all ? new Set([...previous.keys(), ...rows.filter(row => row.home && uniqueHome(row)).map(row => row.key)]) : [...diff.came, ...diff.changed, ...diff.went];
     for (const key of touched) {
       const old = previous.get(key), row = context.get(tasks, key);
       if (old?.home) {
@@ -62,12 +63,12 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>): Actions {
         before?.delete(key);
         if (!before?.size) byFile.delete(old.home.file);
       }
-      if (!row?.home || !lineHome(row)) { previous.delete(key); pending.delete(key); continue; }
+      if (!row?.home || !uniqueHome(row)) { previous.delete(key); pending.delete(key); continue; }
       const keys = byFile.get(row.home.file) ?? new Set<TaskKey>();
       byFile.set(row.home.file, keys);
       keys.add(key);
       previous.set(key, row);
-      if (!old?.home || old.home.file !== row.home.file || old.home.at !== row.home.at || old.home.words !== row.home.words) { pending.delete(key); continue; }
+      if (row.home.as !== "line" || old?.home?.as !== "line" || old.home.file !== row.home.file || old.home.at !== row.home.at || old.home.words !== row.home.words) { pending.delete(key); continue; }
       if (old.title === row.title && ticked(old) === ticked(row) && old.due === row.due && old.priority === row.priority && sameNames(mark(old), mark(row))) continue;
       if (!pending.has(key)) pending.set(key, old);
       context.work.after(0, "line:" + key, async turn => { await turn.call(writeLine, { task: key }); }, caller);
@@ -76,7 +77,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>): Actions {
   context.hear(pageChanged, ({ path, origin }, caller) => {
     if (origin.is === "orbit" && origin.module === "task") return;
     const file = work.register?.keyOf(path);
-    if (!file || !work.register?.keysOf(file).some(key => byFile.get(key)?.size)) return;
+    if (!file || !work.register?.keysOf(file).some(key => [...byFile.get(key) ?? []].some(task => previous.get(task)?.home?.as === "line"))) return;
     context.work.after(0, "tick:" + file, async turn => { await turn.call(reconcileNote, { file }); }, caller);
   });
 
@@ -92,6 +93,7 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>): Actions {
         return [{ from: box.from + box.start, to: box.from + box.raw.length, insert: expected }];
       },
     }, turn);
+    forget(home.file);
   }
 
   return {
@@ -144,11 +146,13 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>): Actions {
       }
     } },
     reconcileNote: { async run({ file }, turn) {
-      const { text } = await (await open()).read({ file }, turn), all = boxes(text);
-      for (const box of all) {
+      const { text } = await (await open()).read({ file }, turn);
+      const ids = new Map<string, number>();
+      for (const [id] of text.matchAll(/\^orbit-[A-Za-z0-9-]+/g)) ids.set(id, (ids.get(id) ?? 0) + 1);
+      for (const box of boxes(text)) {
         const row = box.task && turn.get(tasks, box.task);
         if (!row?.home || !lineHome(row) || !work.register?.same(row.home.file, file) || !box.ticked || ticked(row) || box.repeats || row.archived || row.status === "canceled") continue;
-        if (find(text, row.key, all) !== box || !sameExceptTick(box, project(row, solo))) continue;
+        if (!box.id || ids.get(idOf(row.key)) !== 1 || !sameExceptTick(box, project(row, solo))) continue;
         await turn.call(submitTask, { tasks: [row.key] }, { expect: row.$.revision, key: "tick:" + digest(row.key + row.$.revision) });
       }
     } },

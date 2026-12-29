@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { registeredFiles } from "../../../src/contracts/document.ts";
-import { listTasks } from "../../../src/contracts/task.ts";
+import { listTasks, promoteCheckbox } from "../../../src/contracts/task.ts";
 import { listCheckboxes, updateCheckbox } from "../../../src/contracts/task-notes.ts";
 import { digest } from "../../../src/kernel/index.ts";
 import { desk } from "../docmodel/desk.ts";
@@ -34,5 +34,8 @@ test("2,000 notes, 10,000 boxes: opening a task list reads no notes; pages are b
   assert.equal([...pages.files.values()].filter(text => text !== first).length, 1);
   const fresh = await one.finish(orbit.me.call(listCheckboxes, {}));
   assert.equal(fresh.rows[0]?.ticked, true);
+  await one.finish(orbit.me.call(promoteCheckbox, { file, at: fresh.rows[1]!.at, priority: "high" }));
+  const promoted = await one.finish(orbit.me.call(listCheckboxes, {}));
+  assert.equal(promoted.rows.filter(row => row.file === file).length, 4);
   await one.close();
 });

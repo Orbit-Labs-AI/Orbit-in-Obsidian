@@ -86,9 +86,10 @@ export function notes(work: Work): Actions {
       await notes.create({ path, text: firstPage(body), module: "task", key: turn.key || undefined }, turn);
     }
   }
+  const { forget, ...checkboxes } = notebook(work, open);
   return {
-    ...lines(work, open),
-    ...notebook(work, open),
+    ...lines(work, open, forget),
+    ...checkboxes,
     writePage: { run: (_, turn) => publish(turn) },
     replacePage: { run: ({ review }, turn) => publish(turn, review) },
   };

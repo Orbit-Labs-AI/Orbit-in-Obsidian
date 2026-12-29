@@ -14,7 +14,7 @@ type Actions = Pick<Implementation<typeof taskModule>["operations"], "makeNoteTa
 type Row = Of<typeof listCheckboxes.output>["rows"][number];
 type Turn = Speaker & Eye;
 
-export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions {
+export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions & { forget(file: FileKey): void } {
   const { context } = work;
   let registered: readonly Rec<typeof registeredFiles>[] = [], ready: Promise<void> | undefined;
   const list = () => ready ??= new Promise<void>(resolve => {
@@ -57,6 +57,7 @@ export function notebook(work: Work, open: () => Promise<ManagedNotes>): Actions
     }));
   }
   return {
+    forget,
     makeNoteTask: { async run({ file }, turn) {
       const notes = await open(), page = await notes.read({ file }, turn);
       const existing = work.noteTask(turn, file);
