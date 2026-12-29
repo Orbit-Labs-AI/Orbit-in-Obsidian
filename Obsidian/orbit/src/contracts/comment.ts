@@ -93,6 +93,7 @@ export const comments = collection({
     said,
     reactions: byPerson(one(["like", "dislike"])),
   },
+  countsFor: { said: [] },
 });
 
 export const selections = collection({
@@ -893,6 +894,7 @@ export const commentModule = contract({
     importTeamThreads: oldThreadsWriter.team,
     importSoloThreads: oldThreadsWriter.solo,
     listThreads,
+    listWordings,
     openThread,
     openNew,
     reopenThread,
@@ -901,9 +903,11 @@ export const commentModule = contract({
     restoreComment,
     restoreThread,
     setSelection,
+    updateComment,
   },
   points: [below, commentPassages, itemRules],
   events: [created, deleted, reopened, resolved, restored, updated],
+  follows: { sameAuthor: { event: updated, runs: "everywhere", feature: "comment.edit" } },
   settings: [showResolved],
   gives: [
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),

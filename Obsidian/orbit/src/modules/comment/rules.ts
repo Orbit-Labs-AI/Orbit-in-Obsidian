@@ -141,6 +141,15 @@ export function checkAuthorRight(record: { readonly $: { readonly made: MadeStam
   return null;
 }
 
+export function checkEditRight(row: Comment, latest: Stamp | null, by: By, credit: AuthorCredit): DeleteRefusal | "changed-by-person" | null {
+  const problem = checkAuthorRight(row, by, credit);
+  if (problem) return problem;
+  if (!credit.author && row.$.made.device !== credit.device) return "not-yours";
+  if (by.agent && (!latest || checkAuthorRight({ $: { made: latest } }, by, credit) ||
+    row.$.open.some(issue => issue.is === "other-value" && issue.field === "said" && checkAuthorRight({ $: { made: issue.wrote } }, by, credit)))) return "changed-by-person";
+  return null;
+}
+
 export function checkDeleteRight(record: { readonly $: { readonly made: MadeStamp } }, by: By, credit?: AuthorCredit): DeleteRefusal | null {
   return credit?.maintains && !by.agent ? null : checkAuthorRight(record, by, credit);
 }
