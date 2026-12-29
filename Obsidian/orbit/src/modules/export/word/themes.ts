@@ -32,7 +32,7 @@ export function isCjkLanguage(language: string | undefined): boolean {
   return low.startsWith("zh") || low.startsWith("ja") || low.startsWith("ko");
 }
 
-export function defaultPaperForLanguage(language: string | undefined): StillPaperSize {
+export function defaultPaperForLanguage(language: string | undefined): "A4" | "Letter" {
   const low = (language ?? "").trim().toLowerCase();
   if (low === "en-us" || low === "en-ca") return "Letter";
   return "A4";
