@@ -1,7 +1,7 @@
 import { layouts, refusals, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type Layout, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { act, amongOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { projects as projectRecords, type Project, type ProjectKey } from "../../../contracts/project.ts"
-import { deletedPlaces, listDeleted, priorities, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, type Assignee, type DeletedPlace, type InTrash, type Priority, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
+import { deletedPlaces, listDeleted, priorities, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, TieSources, type Assignee, type DeletedPlace, type InTrash, type Priority, type Status, type Task, type TaskKey } from "../../../contracts/task.ts"
 import { Refusal, undo, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
 import { asWritten, derived, fill, state, toast, type From, type Live, type State, type Surface, type Widths, type Words } from "../../../ui/index.ts"
 import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
@@ -119,11 +119,14 @@ export class Board {
     alarm()
     life.effect(() => life.on(ground.win.value, "focus", day))
 
+    const ties = new TieSources(stay), changed = state(0)
+    life.own(ties.watch(stay, () => show(changed, changed.peek() + 1)))
     let before: Tasks | undefined
     this.tasks = derived(() => {
       this.#rights.value
+      changed.value
       const rows = this.rows.value
-      return rows && (before = new Tasks(rows, { look: stay, me: stay.me, device, workspace: stay.workspace.kind, today: this.today.value, deleted: this.deleted.value.places }, before))
+      return rows && (before = new Tasks(rows, { look: stay, me: stay.me, device, workspace: stay.workspace.kind, today: this.today.value, ties, deleted: this.deleted.value.places }, before))
     })
     let named: readonly Project[] = []
     this.projects = derived(() => {

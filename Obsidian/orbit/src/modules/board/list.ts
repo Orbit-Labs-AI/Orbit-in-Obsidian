@@ -1,6 +1,6 @@
 import { boardLimits, listBoard, type BoardAnswer, type BoardView, type Head, type Name } from "../../contracts/board.ts"
 import { projects as projectRecords } from "../../contracts/project.ts"
-import { tasks as taskRecords } from "../../contracts/task.ts"
+import { tasks as taskRecords, type TieSources } from "../../contracts/task.ts"
 import { Refusal, type Json, type Look } from "../../kernel/index.ts"
 import { localDay } from "../../shared/day.ts"
 import { askedOf } from "./looks.ts"
@@ -11,13 +11,13 @@ import { ofTasks, startOf, type ViewContext } from "./views.ts"
 const itemOf = ({ key, title, status, due, project, parent, who, overdue, ready, waits, acceptor, today, row }: Item) =>
   ({ key, title, status, priority: row.priority, due, project, parent, assignees: who, tags: row.tags, archived: row.archived, revision: row.$.revision, overdue, ready, waits, ...acceptor !== null && { acceptor }, ...today !== null && { today } }) as unknown as Json
 
-export function listBoardRows(eye: Look, context: ViewContext & { readonly say: (name: Name) => string; readonly now: number }, { of, start, view, limit = boardLimits.page, after }: {
+export function listBoardRows(eye: Look, context: ViewContext & { readonly say: (name: Name) => string; readonly now: number; readonly ties: TieSources }, { of, start, view, limit = boardLimits.page, after }: {
   readonly of?: string | undefined; readonly start?: string | undefined; readonly view?: BoardView | undefined; readonly limit?: number | undefined; readonly after?: string | undefined
 }): BoardAnswer {
   ofTasks(of)
   const begun = startOf(eye, context, { start, view }), today = localDay(context.now), me = eye.by.person, { workspace, device, say } = context
   if (!begun) throw new Refusal("no-view", listBoard.refuses!["no-view"]!)
-  const { items } = new Tasks([...eye.all(taskRecords)], { look: eye, me, device, workspace, today }), nameOf = (key: string) => eye.nameOf(key as never) || key
+  const { items } = new Tasks([...eye.all(taskRecords)], { look: eye, me, device, workspace, today, ties: context.ties }), nameOf = (key: string) => eye.nameOf(key as never) || key
   const source = sourceOf({ say, person: one => nameOf(valueOf(one)), projects: [...eye.all(projectRecords)], known: knownIn(items, me, workspace) }, { me, today, workspace })
   const { rows, count, all, done, sums, hidden: { done: hiddenDone, canceled, archived, search, filters }, issues } = boardRows(items, source, askedOf(begun.view))
   const picked: BoardAnswer["rows"][number][] = []

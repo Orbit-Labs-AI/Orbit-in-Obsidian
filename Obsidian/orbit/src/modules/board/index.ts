@@ -1,5 +1,5 @@
 import { boardMain, boardModule, looks, ownViews, refusals, views } from "../../contracts/board.ts"
-import { tasks as taskRecords } from "../../contracts/task.ts"
+import { tasks as taskRecords, TieSources } from "../../contracts/task.ts"
 import { implement, Refusal, type Json } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
 import { mount, toast, type Words } from "../../ui/index.ts"
@@ -13,6 +13,7 @@ import { draw } from "./view/screen.ts"
 const words = { offered: ["Agent 想给你看看板", "Your agent wants to show you the board"], show: ["打开看板", "Open the board"] } as const satisfies Record<string, Words>
 
 export default implement(boardModule, context => {
+  const ties = new TieSources(context)
   const info = () => ({ workspace: context.workspace.kind, me: context.me, device: context.device, say: (name: { readonly zh: string; readonly en: string }) => context.say(name) })
   return {
     operations: {
@@ -25,7 +26,7 @@ export default implement(boardModule, context => {
       },
       countWaiting(_, eye) {
         const today = localDay(context.now())
-        const { items } = new Tasks([...eye.all(taskRecords)], { look: eye, me: context.me, device: context.device, workspace: context.workspace.kind, today })
+        const { items } = new Tasks([...eye.all(taskRecords)], { look: eye, me: context.me, device: context.device, workspace: context.workspace.kind, today, ties })
         return { count: items.reduce((sum, item) => sum + Number(item.today === "for-me"), 0) }
       },
       moveCard(tx, { task, to }) {
@@ -59,7 +60,7 @@ export default implement(boardModule, context => {
         return { views: listViewsOf(eye, info(), info().say) }
       },
       listBoard(input, eye) {
-        return listBoardRows(eye, { ...info(), now: context.now() }, input)
+        return listBoardRows(eye, { ...info(), now: context.now(), ties }, input)
       },
     },
     gives: {
