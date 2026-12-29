@@ -46,6 +46,7 @@ export function createObsidianPages(options: {
   const clashes = deviceClashes(storage);
   const controller = createPagesAdapter({
     ...rest,
+    mobile: Platform.isMobile,
     clock: clock(window, document, lifetime.signal, Platform.isMobile),
     signal: lifetime.signal,
     clashes,

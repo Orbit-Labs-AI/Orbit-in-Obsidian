@@ -1,4 +1,4 @@
-import { collection, command, contract, give, list, maybe, one, operation, setting, settingsPart, shape, text, writes } from "../kernel/index.ts";
+import { collection, command, contract, give, list, maybe, one, operation, setting, settingsPart, shape, text, writes, type Name } from "../kernel/index.ts";
 import { startsWithOrbit } from "./config.ts";
 import { surroundings, themeFiles, themes } from "./services.ts";
 
@@ -90,11 +90,116 @@ export const lookPart = settingsPart({
   id: "ui.look", feature: "ui.look", name: { zh: "窗口的外观", en: "Look of the window" }, icon: "palette", at: "general/basics", order: 20, first: 20,
 });
 
+/** Who somebody is that a field offers, and by what else he is found. The module that owns the field gives one with each of its choices. */
+export interface Face {
+  readonly kind: "me" | "person" | "agent";
+  /** His login and the names he had before, as they were written. Whoever types one of them finds him under the name he has now. */
+  readonly also?: readonly string[];
+  /** Whose agent it is, when it isn't mine. */
+  readonly of?: string;
+  readonly stands?: "left" | "not-joined";
+}
+
+export interface Somebody<Value> {
+  readonly value: Value;
+  readonly name: string;
+  readonly face: Face;
+  /** Why he can't be chosen now. He stands there all the same. */
+  readonly refused?: Name;
+}
+
+/** All that was ticked and taken off, for one act. Somebody who was chosen and whom no list names any more is in `remove` only if the person took him off himself. */
+export interface Changes<Value> {
+  readonly add: readonly Value[];
+  readonly remove: readonly Value[];
+}
+
+interface Choosing<Change> {
+  readonly label: Name;
+  /** Why this field takes only some, or only so many. */
+  readonly about?: Name;
+  readonly most?: number;
+  /** Runs once, with the press or the key. False or a Refusal: nothing was taken, and the slip stays open with every tick and the reason. */
+  readonly onApply: (change: Change, event: Event) => unknown;
+}
+
+export interface PeopleSpec<Value> extends Choosing<Changes<Value>> {
+  /** One: a press chooses and closes. Several: the ticks wait for Done. */
+  readonly takes: "one" | "several";
+  readonly people: () => readonly Somebody<Value>[];
+  readonly chosen: () => readonly Value[];
+  /** For somebody who is chosen and stands no longer among `people`. */
+  readonly nameOf: (value: Value) => string;
+  /** The first row, which clears the field. Without it the field is never empty. */
+  readonly nobody?: Name;
+}
+
+/** Only adds: a note that is linked shows its own way to be taken off. The paths come in the order in which they were ticked; `document.ensure-key` gives their lasting keys within the act of the module. */
+export interface NotesSpec extends Choosing<readonly string[]> {
+  readonly archived?: (path: string) => boolean;
+  readonly linked: () => readonly string[];
+}
+
+export interface NoteChoice {
+  readonly path: string;
+  readonly changed: number;
+  readonly also?: readonly string[];
+}
+
+/**
+ * How a page looks when it opens, drawn off on this device. It is another copy of somebody's words, so it never outlives them: it is there only
+ * while the page stands in a tab, and goes as soon as the page hears anything new, whatever that is.
+ */
+export interface LastPicture {
+  /** The view and the key of its tab: two boards have two pictures. */
+  readonly of: string;
+  readonly at: number;
+  /** What must be the same now, or it isn't shown: the build of Orbit, the workspace, the language. */
+  readonly under: { readonly build: string; readonly workspace: string; readonly language: "zh" | "en" };
+  readonly width: number;
+  /** Shapes, classes and text of what was on the screen: no link, no address, no field, no handler, and nothing that stands in an element with `fromAccount`. */
+  readonly markup: string;
+}
+
+/** The attribute of a row that came from an account or the web, for a page whose other rows lie in the vault. */
+export const fromAccount = "data-account";
+
+/** The pictures of the person who is here now, in his own area of this device's storage. It is known who he is before the kernel runs; another person has other pictures. */
+export interface LastPictures {
+  read(of: string): Promise<LastPicture | null>;
+  write(picture: LastPicture): Promise<void>;
+  forget(of: string): Promise<void>;
+  /** Once the kernel runs: only pages that stand in a tab now keep theirs. */
+  keepOnly(of: readonly string[]): Promise<void>;
+}
+
+export const pictureLimits = {
+  letters: 64_000,
+  /** By how many pixels a tab may be wider or narrower than its picture. */
+  width: 48,
+  /** A page is quiet for so long before it is drawn off, and nothing arrives for so long before Orbit says so. */
+  quietMs: 2_000,
+  stalledMs: 15_000,
+} as const;
+
+export const uiWords = {
+  pictured: { zh: "这是上次的画面，正在更新…", en: "This is how it last looked. Updating…" },
+  stalled: { zh: "15 秒内没有读到内容。下面是上次的画面。", en: "Nothing has arrived for 15 seconds. Below is how it last looked." },
+  nobody: { zh: "未分配", en: "Unassigned", feature: "ui.member-picker" },
+  "not-joined": { zh: "未加入", en: "Not joined yet", feature: "ui.member-picker" },
+  former: { zh: "以前叫 {name}", en: "formerly {name}" },
+  unknown: { zh: "名单里已经没有", en: "no longer on the list" },
+  full: { zh: "最多 {most} 个", en: "{most} at most" },
+  findNote: { zh: "查找笔记", en: "Find a note" },
+  noNotes: { zh: "没有可以关联的笔记", en: "No notes to add" },
+} as const satisfies Record<string, Name & { readonly feature?: string }>;
+
 export const uiModule = contract({
   id: "ui",
   name: { zh: "界面基础", en: "UI kit" },
   what: { zh: "Orbit 的界面和窗口的外观。", en: "Orbit's interface and the look of the window." },
   fixed: true,
+  labels: uiWords,
   collections: [looks],
   settings: [uiLanguage],
   operations: { setLook, updateLook },

@@ -8,7 +8,7 @@ import { givenRank, rankAfter, ranksFrom } from "../../shared/rank.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
 import { accepted, identities, people } from "../../shared/held.ts";
 import { applyTextEdits, checkWholeRead, wholeTextRefusal } from "../../shared/whole-text.ts";
-import { assignments, denied, rights, unknownPerson } from "./rights.ts";
+import { assignments, denied, rights, unknownPerson, wasAccepted } from "./rights.ts";
 import { checkRepeat, follow, repeating, type Repeating } from "./repeat.ts";
 import { changed, missing, need, type Work } from "./work.ts";
 
@@ -129,10 +129,7 @@ export function writes(work: Work): Writes {
     if (personal || parent?.$?.private) refuse("off");
     checkRank(rank || null);
     named(tx, [...input.prerequisites ?? [], ...input.related ?? []], input.project);
-    if (input.repeat) {
-      if (tx.by.agent) throw new Refusal("ask-first", { zh: "请先创建不重复的任务，再单独征求设置重复规则的许可。", en: "Create without a repeat, then ask with task.set-repeat." });
-      checkRepeat(input.repeat);
-    }
+    if (input.repeat) checkRepeat(input.repeat);
     if (status === "done" && tx.by.agent) throw new Refusal("person-only", { zh: "只有人能完成任务", en: "Only a person can finish a task." });
     if (solo && (editing || editors)) throw denied();
     const inherited = parent?.$ ? rights(context, tx, tx.by, parent).held : parent;
@@ -377,7 +374,10 @@ export function writes(work: Work): Writes {
       const requested = repeat && checkRepeat(repeat);
       return apply(tx, keys, "repeat", row => ({ repeat: row.repeat && checkRepeat(row.repeat) === requested ? row.repeat : repeat }));
     },
-    reopenTask: (tx, input) => apply(tx, input.tasks, "reopen", { status: "todo", accepted: null }, input.reason),
+    reopenTask: (tx, input) => apply(tx, input.tasks, "reopen", row => {
+      if (tx.by.agent && wasAccepted(row)) throw new Refusal("person-only", { zh: "只有本人能重新打开已验收的任务。", en: "Only a person can reopen accepted work." });
+      return { status: "todo", accepted: null };
+    }, input.reason),
     archiveTask: (tx, input) => apply(tx, input.tasks, "archive", { archived: true }),
     setAcceptor: (tx, input) => apply(tx, input.tasks, "acceptor", { acceptor: input.acceptor === null ? null : resolved([input.acceptor])[0]! }),
     setPermission(tx, { tasks: keys, editing, add, remove }) {

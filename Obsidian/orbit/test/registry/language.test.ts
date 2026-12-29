@@ -15,5 +15,7 @@ test("a language leak names the text and side, including templates, paired label
   checkSettingWords({ options: [{ zh: "保存 Save", en: "Save" }] }, "test", error => choices.push(error));
   assert.deepEqual(choices, ["test.options.0.zh: Save in 保存 Save"]);
   assert.deepEqual(mixed("用 Obsidian Sync 保存 Orbit 的 PDF。", "zh"), []);
+  assert.deepEqual(mixed("旧的 Orbit Sync 插件、Orbit/README.md、user.name 和 user.email，运行 git fetch --unshallow。", "zh"), []);
+  assert.deepEqual(mixed("先 fetch，后 Sync", "zh"), ["fetch", "Sync"]);
   assert.deepEqual(mixed("Orbit is not Orbiting.", "zh"), ["is", "not", "Orbiting"]);
 });
