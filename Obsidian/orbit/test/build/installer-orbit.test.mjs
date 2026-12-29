@@ -374,7 +374,7 @@ describe("unified Orbit in Obsidian dev source installer", () => {
 });
 
 describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !supported && "bash installer" }, () => {
-  it("installs offline from a packaged release and from an orbit.zip folder with zero network access, keeping data.json and never fabricating opt-in settings", { tags: ["system.install-offline"] }, async t => {
+  it("installs offline from a packaged release and from an orbit.zip folder with zero network access, keeping data.json and never fabricating opt-in settings", { tags: ["system.install-offline", "system.install-network-opt-in"] }, async t => {
     const { install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -396,23 +396,24 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     writeFileSync(path.join(plainOffline, "orbit.zip"), zipBytes);
     writeFileSync(path.join(plainOffline, "SHA256SUMS"), `${sha256(zipBytes)}  orbit.zip\n`);
 
+    const settings = '{"telemetry":false,"networkModules":["projects"],"projects":"Work","exclude":["Private"]}\n';
     const upgradeVault = vault("Upgrade OrbitZip", {
       plugins: ["other-plugin", "orbit"],
       files: {
         "plugins/orbit/main.js": "// old\n",
         "plugins/orbit/manifest.json": JSON.stringify({ id: "orbit", version: "0.1.0-dev.23" }),
         "plugins/orbit/styles.css": "/* old */\n",
-        "plugins/orbit/data.json": '{"telemetry":false,"networkModules":[]}\n',
+        "plugins/orbit/data.json": settings,
       },
     });
     const up = await install(["--edition", "orbit", "--offline", plainOffline, "--vault", upgradeVault, "--yes"], { env: NOWHERE });
     assert.equal(up.code, 0, up.out);
     assert.match(up.out, /update {2}orbit 0.1.0-dev.23 -> 0.1.0-dev.24/);
     assert.equal(readFileSync(path.join(upgradeVault, ".obsidian", "plugins", "orbit", "main.js"), "utf8"), `// orbit ${LABEL}\n`);
-    assert.equal(readFileSync(path.join(upgradeVault, ".obsidian", "plugins", "orbit", "data.json"), "utf8"), '{"telemetry":false,"networkModules":[]}\n');
+    assert.equal(readFileSync(path.join(upgradeVault, ".obsidian", "plugins", "orbit", "data.json"), "utf8"), settings);
   });
 
-  it("previews every planned install and uninstall file and community-plugins.json change in --dry-run without modifying the vault, and uninstalls retaining data.json and notes", async t => {
+  it("previews every planned install and uninstall file and community-plugins.json change in --dry-run without modifying the vault, and uninstalls retaining data.json and notes", { tags: ["system.install-dry-run", "system.uninstall-retain"] }, async t => {
     const { install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -533,7 +534,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     );
   });
 
-  it("refuses downgrade unless --downgrade is passed, naming both versions", async t => {
+  it("refuses downgrade unless --downgrade is passed, naming both versions", { tags: ["system.install-downgrade"] }, async t => {
     const { install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -561,7 +562,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     assert.equal(readFileSync(path.join(target, ".obsidian", "plugins", "orbit", "main.js"), "utf8"), `// orbit ${LABEL}\n`);
   });
 
-  it("validates one snapshot of community-plugins.json and rolls back only installer-owned files on concurrent sync replacement", async t => {
+  it("validates one snapshot of community-plugins.json and rolls back only installer-owned files on concurrent sync replacement", { tags: ["system.install-recovery"] }, async t => {
     const { install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const orbitRelease = packageRelease({ out: path.join(root, "release-orbit"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -757,7 +758,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     assert.deepEqual(JSON.parse(readFileSync(path.join(postWithoutList, ".obsidian", "community-plugins.json"), "utf8")), ["enabled-by-sync"]);
   });
 
-  it("refuses enabled legacy plugins without takeover, allows disabled legacy folders untouched, enforces symmetric Team/Personal refusal when orbit is enabled, and allows clean Orbit-only uninstall from a mixed vault", async t => {
+  it("refuses enabled legacy plugins without takeover, allows disabled legacy folders untouched, enforces symmetric Team/Personal refusal when orbit is enabled, and allows clean Orbit-only uninstall from a mixed vault", { tags: ["system.install-mixed-guard"] }, async t => {
     const { install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const orbitRelease = packageRelease({ out: path.join(root, "release-orbit"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -971,7 +972,7 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     assert.match(rOverride.out, /Orbit in Obsidian \(orbit-v0\.0\.9\)/);
   });
 
-  it("discovers vault via obsidian.json and refuses to modify a vault while Obsidian has it open", async t => {
+  it("discovers vault via obsidian.json and refuses to modify a vault while Obsidian has it open", { tags: ["system.install-launcher"] }, async t => {
     const { home, install, root, vault } = createInstaller(t);
     const buildDir = writeOrbitBuild(path.join(root, "build"), LABEL);
     const release = packageRelease({ out: path.join(root, "release"), label: LABEL, from: buildDir, edition: "orbit" }).out;
@@ -994,6 +995,12 @@ describe("unified Orbit in Obsidian cross-platform shell installer", { skip: !su
     assert.equal(blocked.code, 3, blocked.out);
     assert.match(blocked.out, /Obsidian is running with this vault open/);
     assert.deepEqual(tree(open), before);
+    const closed = await install(["--offline", release, "--yes"], {
+      script: path.join(release, "install.sh"),
+      homeDir: home("h-closed", { a: { path: open, open: false } }),
+    });
+    assert.equal(closed.code, 0, closed.out);
+    assert.deepEqual(tree(path.join(open, ".obsidian", "plugins", "orbit")), tree(buildDir));
   });
 
   it("handles unified orbit guards, disabled-legacy install and mixed-vault uninstall cleanly under macOS osascript fallback when python3 is unavailable", { skip: process.platform !== "darwin" }, async t => {
