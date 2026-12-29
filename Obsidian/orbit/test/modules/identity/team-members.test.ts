@@ -242,6 +242,7 @@ test("1,000 people are listed in under 5 ms", { tags: ["identity.members"] }, ()
   const entries = Array.from({ length: 1_000 }, (_, n) => ({ person: `gh-p${n}`, name: `${["Mei", "Ömer", "陈东", "Bob"][n % 4]} ${(n * 7919) % 1_000}`, was: [`Earlier ${n}`], ids: [`p-${n}`], hue: null, left: n % 50 ? null : "2026-12-01T00:00:00Z" }));
   const wrote = (key: PersonId, id?: PersonId): Stamp => ({ ...stamp, device: `d-${key}`, by: { person: id ?? "p" } });
   let rows: readonly Member[] = [];
+  for (let warm = 0; warm < 100; warm++) rows = names(entries, wrote, new Map(), me).rows;
   const times = Array.from({ length: 15 }, () => { const from = performance.now(); rows = names(entries, wrote, new Map(), me).rows; return performance.now() - from; }).sort((a, b) => a - b);
   assert.equal(rows.length, 1_000);
   assert.ok(rows.slice(-20).every(one => one.left) && !rows[0]!.left);

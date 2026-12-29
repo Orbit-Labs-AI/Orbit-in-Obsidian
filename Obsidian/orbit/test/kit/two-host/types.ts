@@ -175,11 +175,37 @@ export interface Plan {
   dayActions?: DayAction[];
 }
 
+export type RightsCheck =
+  | "self-promote" | "maintainers" | "appoint-maintainer" | "accept-appointment"
+  | "remove-maintainer" | "after-removal" | "observe-removed";
+
+export interface RightsEvidence {
+  joinerPerson?: string;
+  selfPromoteRefused?: boolean;
+  selfPromoteError?: string;
+  joinerMaintainsBefore?: boolean | null;
+  joinerMaintainersBefore?: string[];
+  adminMaintains?: boolean | null;
+  adminMaintainers?: string[];
+  appointed?: boolean;
+  appointedError?: string;
+  joinerMaintainsAppointed?: boolean | null;
+  joinerMaintainersAppointed?: string[];
+  removedMaintainer?: boolean;
+  removedMaintainerError?: string;
+  joinerMaintainsAfter?: boolean | null;
+  joinerMaintainersAfter?: string[];
+  removedWriteRefused?: boolean;
+  removedWriteError?: string;
+  adminMaintainersAfter?: string[];
+}
+
 export interface ReportChecks {
   remoteUnchangedBeforeReopen?: boolean;
   cutOffReachedRemote?: boolean;
   hereLidClosed?: boolean;
   miniLidClosed?: boolean;
+  rights?: RightsEvidence;
 }
 
 export interface Report {
@@ -256,7 +282,8 @@ export type Step =
   | { do: "upgrade"; adapter: AdapterName; founding?: boolean }
   | { do: "commentText"; note: string; anchor: string; text: string }
   | { do: "markLidClosed"; side: Side }
-  | { do: "lookVault"; moment: string; readPaths: string[] };
+  | { do: "lookVault"; moment: string; readPaths: string[] }
+  | { do: "rights"; check: RightsCheck };
 
 export interface JourneyOrder {
   journey: JourneyId;
@@ -270,6 +297,7 @@ export interface Order {
   side: Side;
   run: string;
   login: string;
+  otherLogin?: string;
   adapter: AdapterName;
   journeys: JourneyOrder[];
   seed?: { repository: string; host: string };

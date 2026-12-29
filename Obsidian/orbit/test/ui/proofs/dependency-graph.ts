@@ -38,15 +38,20 @@ const seen = (screen: Screen) => screen.run(root => {
 /** Names everything that is cut, covered or crossed as it stands there, measured on the page itself. */
 const faults = (screen: Screen) => screen.run((root: string) => {
   const found = new Set<string>(), whole = document.querySelector<HTMLElement>(root)!, place = whole.getBoundingClientRect(), frame = document.querySelector<HTMLElement>(`${root}-scroller`)!, view = frame.getBoundingClientRect(), short = (at: Element) => (at.textContent ?? "").replace(/\s+/g, " ").slice(0, 32);
-  const texts = (at: Element) => {
+  const boxes = new Map<Text, readonly DOMRect[]>(), displays = new Map<Element, string>(), texts = (at: Element) => {
     const walk = document.createTreeWalker(at, NodeFilter.SHOW_TEXT), range = document.createRange(), all: DOMRect[] = [];
-    for (let node = walk.nextNode(); node; node = walk.nextNode()) if (!node.parentElement!.closest("[data-unseen], [hidden]")) { range.selectNodeContents(node); all.push(...range.getClientRects()); }
-    return all.filter(box => box.width > 1 && box.height > 1);
-  };
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      if (node.parentElement!.closest("[data-unseen], [hidden]")) continue;
+      let measured = boxes.get(node as Text);
+      if (!measured) { range.selectNodeContents(node); measured = [...range.getClientRects()].filter(box => box.width > 1 && box.height > 1); boxes.set(node as Text, measured); }
+      all.push(...measured);
+    }
+    return all;
+  }, shown = (at: Element) => { let display = displays.get(at); if (display === undefined) displays.set(at, display = getComputedStyle(at).display); return display; };
   for (const at of whole.querySelectorAll(`${root}-cell, ${root}-word, ${root}-head, ${root}-ended, ${root}-top, ${root}-told, ${root}-foot`)) {
     const box = at.getBoundingClientRect();
     for (const text of texts(at)) if (text.left < box.left - 1 || text.right > box.right + 1 || text.right > place.right + 1) found.add(`beyond its place: ${short(at)}`);
-    for (const said of at.querySelectorAll(`${root}-name`)) if (getComputedStyle(said).display !== "inline" && said.scrollHeight > said.clientHeight + 1 && !at.querySelector(`${root}-whole`)) found.add(`cut: ${short(said)}`);
+    for (const said of at.querySelectorAll(`${root}-name`)) if (shown(said) !== "inline" && said.scrollHeight > said.clientHeight + 1 && !at.querySelector(`${root}-whole`)) found.add(`cut: ${short(said)}`);
   }
   for (const at of [frame, whole.closest<HTMLElement>(".bench")!, ...whole.querySelectorAll<HTMLElement>(`${root}-explains`)]) if (at.scrollWidth > at.clientWidth) found.add(`${at.className} can be scrolled sideways by ${at.scrollWidth - at.clientWidth}`);
   const around = whole.closest<HTMLElement>(".bench")!;
@@ -55,8 +60,10 @@ const faults = (screen: Screen) => screen.run((root: string) => {
   const touch = (a: DOMRect, b: DOMRect, by: number) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > by && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > by;
   things.forEach(({ at, box }, index) => { for (const other of things.slice(index + 1)) if (touch(box, other.box, 1)) found.add(`${short(at)} lies on ${short(other.at)}`); });
   for (const path of whole.querySelectorAll<SVGPathElement>(`${root}-way`)) {
+    const area = path.getBoundingClientRect(), near = things.filter(({ box }) => box.right > area.left - 2 && box.left < area.right + 2 && box.bottom > area.top - 1 && box.top < area.bottom + 1);
+    if (!near.length) continue;
     const matrix = path.getScreenCTM()!, long = path.getTotalLength();
-    for (let along = 0; along <= long; along += 4) { const { x, y } = path.getPointAtLength(along).matrixTransform(matrix); for (const { at, box } of things) if (x > box.left + 2 && x < box.right - 2 && y > box.top + 1 && y < box.bottom - 1) found.add(`a line crosses ${short(at)}`); }
+    for (let along = 0; along <= long; along += 4) { const { x, y } = path.getPointAtLength(along).matrixTransform(matrix); for (const { at, box } of near) if (x > box.left + 2 && x < box.right - 2 && y > box.top + 1 && y < box.bottom - 1) found.add(`a line crosses ${short(at)}`); }
   }
   for (const mark of whole.querySelectorAll(`${root}-tip, ${root}-wrong`)) for (const { at, box } of things) if (touch(mark.getBoundingClientRect(), box, 2)) found.add(`an arrow or a sign lies on ${short(at)}`);
   for (const port of whole.querySelectorAll(`${root}-port`)) { const { left, right } = port.getBoundingClientRect(), middle = (left + right) / 2; if (middle + 4 > view.right || middle - 4 < view.left) found.add(`a port is cut off at ${(port as HTMLElement).dataset.port}`); }
@@ -328,7 +335,7 @@ export const dependencyGraph: readonly Proof[] = [
     await open(screen, 820, { map: "looped", ties: true });
     await screen.size(820, 900, true);
     await screen.rest(150);
-    const tap = async (at: string) => { const { x, y } = await screen.at(at); await screen.send("Input.synthesizeTapGesture", { x, y, duration: 50, gestureSourceType: "touch" }); await screen.rest(150); };
+    const tap = async (at: string) => { const point = await screen.at(at); await screen.touch("touchStart", point); await screen.touch("touchEnd"); await screen.rest(150); };
     const low = () => screen.run(root => [...document.querySelectorAll<HTMLElement>(`${root} [role="button"], ${root} button, ${root}-word, ${root}-explains ${root}-name`)].map(at => ({ says: at.textContent!.slice(0, 30), high: Math.max(...[...at.getClientRects()].map(box => box.height)) })).filter(({ high }) => high < 43.5).map(({ says, high }) => `${says}: ${Math.round(high)}`), root);
     await tap(name("U-111"));
     assert.deepEqual([await chosen(screen), await calls(screen), await low()], ["U-111", [], []]);

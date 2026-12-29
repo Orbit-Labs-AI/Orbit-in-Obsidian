@@ -3,7 +3,7 @@ import { Refusal } from "../../kernel/index.ts";
 import type { App, Editor, MarkdownPreviewView, MarkdownView } from "obsidian";
 import { state, type Ground, type Live } from "../component.ts";
 import type { Host, MarginOwner, NoteMargin } from "../host.ts";
-import type { End, Life, Win } from "../life.ts";
+import { Life, type End, type Win } from "../life.ts";
 import { mount } from "../mount.ts";
 import { editorMargins } from "../note-layer/margin.ts";
 import { Places, roomFor, type Room } from "../parts/margin/layout.ts";
@@ -92,6 +92,8 @@ export class Margins {
 
   #open(view: MarkdownView, path: Live<string>, own: Life, win: Live<Win>, setup: (margin: NoteMargin) => MarginOwner) {
     const box = view.contentEl.ownerDocument.createElement("div"), room = state<Room>("none"), inUse = state(false), rests = state(false), lines = state<MarginLines | null>(null), places = new Places(), ground: Ground = { ...this.#host.home, win, view: own };
+    const page = new Life({ win, clock: this.#host.clock, report: error => this.#host.report(error) });
+    own.own(() => page.end());
     box.className = "orbit orbit-margin-box";
     let life: Life | null = null;
     const look = () => {
@@ -99,7 +101,7 @@ export class Margins {
       const scroller = writes ? editor?.scrollDOM : view.contentEl.querySelector<HTMLElement>(".markdown-reading-view > .markdown-preview-view");
       if (!scroller || scroller === lines.peek()?.scroller && box.parentElement === scroller) return;
       life?.end();
-      life = own.child();
+      life = page.child();
       const next = writes ? this.#editors.attach(editor, places, life) : new ReadingLines(view, scroller, places, this.#sections, life);
       if (!next) return;
       scroller.append(box);
