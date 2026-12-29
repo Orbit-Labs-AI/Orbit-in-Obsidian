@@ -11,7 +11,7 @@ import { askedOf, exchangesOf } from "../../../src/modules/alphaino/page/exchang
 import { screens, state, type Screens } from "../../../src/ui/index.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 
-const tags = ["alphaino.chat", "alphaino.keep-unfinished"], HERE = "this-device";
+const HERE = "this-device";
 let count = 0;
 const turnOf = (turn: string, more: Partial<Pick<Turn, "after" | "whole" | "request">> & { readonly device?: string } = {}) =>
   ({ turn: `turn:${turn}`, after: null, whole: true, request: null, $: { made: { n: ++count, device: more.device ?? HERE } }, ...more }) as unknown as Turn;
@@ -22,7 +22,7 @@ const requestOf = (name: string, state: RequestRow["state"], more: Partial<Reque
 const keptOf = (name: string, state: KeptAnswer["state"], whole: boolean) => new Map([[`request:${name}` as RequestKey, { request: `request:${name}`, state, whole } as unknown as KeptAnswer]]);
 const at = (question: Turn, answers: readonly Turn[], rows: readonly RequestRow[], kept = new Map<RequestKey, KeptAnswer>(), session = "s") => askedOf(question, answers, rows, kept, session, HERE);
 
-test("a question says what holds for it: at work, answered, nobody asked, or asked on another device", { tags: [...tags, "alphaino.follow-devices"] }, () => {
+test("a question says what holds for it: at work, answered, nobody asked, or asked on another device", { tags: ["alphaino.live-answer", "alphaino.follow-devices"] }, () => {
   const question = turnOf("q"), one = requestOf("one", "working"), whole = turnOf("a", { after: question.turn, request: one.request });
   assert.deepEqual(at(question, [], [one]), { shown: [{ request: one.request, under: question.turn }], working: [one.request], next: null, unasked: null });
   assert.deepEqual(at(question, [whole], [{ ...one, state: "publishing" }]).shown, [], "the answer stands in the chat, so its growing words are not shown a second time");
@@ -32,7 +32,7 @@ test("a question says what holds for it: at work, answered, nobody asked, or ask
   assert.equal(at(turnOf("far", { device: "phone" }), [whole], []).unasked, null, "the answer came with the records of the other device");
 });
 
-test("what broke off can go on from its words, what left none can be asked again, and only the newest attempt counts", { tags }, () => {
+test("what broke off can go on from its words, what left none can be asked again, and only the newest attempt counts", { tags: ["alphaino.keep-unfinished"] }, () => {
   const question = turnOf("q"), stopped = requestOf("one", "stopped"), part = turnOf("part", { after: question.turn, request: stopped.request, whole: false });
   assert.deepEqual(at(question, [part], [stopped], keptOf("one", "placed", false)), { shown: [{ request: stopped.request, under: part.turn }], working: [], next: { how: "go-on", from: stopped.request }, unasked: null }, "below the words that it left");
   assert.deepEqual(at(question, [], [stopped]).next, { how: "again", from: stopped.request });
@@ -43,7 +43,7 @@ test("what broke off can go on from its words, what left none can be asked again
   assert.equal(at(question, [], [requestOf("kept", "failed")], keptOf("kept", "kept", true)).next, null, "a finished answer that has no place yet is not asked for twice");
 });
 
-test("an answer stands below its question, and one whose question is not here stands for itself", { tags }, () => {
+test("an answer stands below its question, and one whose question is not here stands for itself", { tags: ["alphaino.chat"] }, () => {
   const [q1, a1, a2, lost, q2] = [turnOf("q1"), turnOf("a1", { after: "turn:q1" }), turnOf("a2", { after: "turn:q1" }), turnOf("lost", { after: "turn:elsewhere" }), turnOf("q2")];
   assert.deepEqual(exchangesOf([q1!, a1!, a2!, lost!, q2!]).map(({ question, answers }) => [question.turn, ...answers.map(({ turn }) => turn)]), [["turn:q1", "turn:a1", "turn:a2"], ["turn:lost"], ["turn:q2"]]);
 });
@@ -72,7 +72,7 @@ async function open(t: TestContext) {
 }
 const on = (item: string): Handle => ({ on: { to: "item", item: `task:${item}` }, seen: null, words: item, why: "here" });
 
-test("a new chat on something keeps it on this device and opens the page without a word for the layout of the vault", { tags: [...tags, "alphaino.attach"] }, async t => {
+test("a new chat on something keeps it on this device and opens the page without a word for the layout of the vault", { tags: ["alphaino.chat", "alphaino.attach"] }, async t => {
   const { me, opened, disk } = await open(t), kept = () => me.get(nexts, nextOf(NEW))?.about.map(({ words }) => words);
   assert.equal("input" in chatView, false);
   assert.deepEqual((await me.call(openNew, { about: [on("Mast")] })).out, { shown: "here" });
@@ -92,7 +92,7 @@ test("a picture that was brought in for the next question isn't lost when anothe
   assert.deepEqual([row.about.map(({ words }) => words), row.files], [["Mast", "Sail"], files]);
 });
 
-test("opening writes nothing and asks nobody", { tags }, async t => {
+test("opening writes nothing and asks nobody", { tags: ["alphaino.chat"] }, async t => {
   const { me, opened } = await open(t);
   await me.call(createQuestion, { words: "What is a keel?" });
   assert.deepEqual((await me.call(openChat, {})).out, { shown: "here" });
