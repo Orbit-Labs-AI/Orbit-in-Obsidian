@@ -71,7 +71,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
 
   const currentPrivacy = (target: Key): TargetPrivacy => {
     void registerTick.value;
-    const scope = classifyTarget(context.workspace, register.now, target);
+    const scope = classifyTarget(context.workspace, register.now, target, undefined, pagePrivacy);
     if (scope === "unknown" || !target.startsWith("file:")) return scope;
     const row = context.get(registeredFiles, target as FileKey);
     return row?.$.private === (scope === "private") ? scope : "unknown";
