@@ -199,11 +199,15 @@ export const openPlace = operation({
 });
 
 export const copyFound = operation({
-  id: "search.copy", feature: "search.copy", does: "reach", agent: "never", uses: [files, workers, clipboard],
+  id: "search.copy", feature: "search.copy", does: "reach", agent: "may", uses: [files, workers, clipboard],
   name: { zh: "复制搜索结果", en: "Copy what was found" },
-  what: { zh: "把找到的笔记和条目作为一列链接放进剪贴板。", en: "Puts the notes and items that were found into the clipboard as a list of links." },
-  input: question,
-  output: shape({ copied: count({ zh: "复制了几条", en: "How many were copied" }) }),
+  what: { zh: "在本人窗口中，把找到的笔记和条目复制为链接。Agent 只能拿到有权查看的链接，不会改动剪贴板。", en: "Copies links in the person's window. Agents receive only links they may see, without changing the clipboard." },
+  input: shape({ ...asked, after: find.input.fields.after }),
+  output: shape({
+    copied: count({ zh: "复制了几条", en: "How many were copied" }),
+    links: maybe(list(text(20_000), limits.found, { zh: "未使用剪贴板时返回的链接", en: "Links returned without using the clipboard" })),
+    next: find.input.fields.after,
+  }),
   refuses: { "bad-words": badWords },
   says: ({ words }, language) => language === "zh" ? `复制“${words}”的搜索结果` : `Copy what was found for "${words}"`,
   example: { input: { words: "sediment core" } },
@@ -227,7 +231,7 @@ export const saveSearch = operation({
   }),
   output: shape({ search: key("search") }),
   writes: [writes(savedSearches, { create: true, fields: ["name", "question"] })],
-  refuses: { off: { zh: "团队中暂时不能保存搜索，尚未写入", en: "Searches can't be saved in a team yet. Nothing was written" } },
+  refuses: { "no-name": { zh: "请填写搜索名称。", en: "Give this search a name." } },
   says: ({ name }, language) => language === "zh" ? `保存搜索“${name}”` : `Save the search "${name}"`,
   example: { input: { name: "Cores of this month", question: { words: "sediment core", changed: { ref: "this-month" } } } },
 });
@@ -286,7 +290,7 @@ export const searchStatus = operation({
 });
 
 export const rebuildIndex = operation({
-  id: "search.rebuild", feature: "search.status", does: "reach", agent: "asks", uses: [files, workers],
+  id: "search.rebuild", feature: "search.status", does: "reach", agent: "may", uses: [files, workers],
   name: { zh: "重建索引", en: "Build the index again" },
   what: { zh: "丢掉这台设备上的索引，重新读入。笔记和条目不受影响，期间仍可搜索。", en: "Throws away the index on this device and reads everything again. Notes and items stay as they are, and searching goes on meanwhile." },
   input: shape({}),
@@ -405,10 +409,10 @@ export const searchView = view({ id: "search.main", feature: "search.find", name
 export const searchModule = contract({
   id: "search", name: { zh: "搜索", en: "Search" },
   what: { zh: "在笔记、附件、任务和评论里查找，你和 Agent 用的是同一个搜索。", en: "Finds things in notes, attachments, tasks and comments. You and your agents use the same search." },
-  collections: [],
-  operations: { find, rebuildIndex, searchStatus },
+  collections: [recentSearches, savedSearches],
+  operations: { copyFound, deleteSearch, find, forgetSearches, rebuildIndex, rememberSearch, saveSearch, searchStatus },
   signals: [searchMoved],
-  settings: [closedFolders],
+  settings: [closedFolders, keepRecent],
   points: [fileReaders, itemSources, rankers, vectorMakers],
   gives: [searchView],
   skill: {

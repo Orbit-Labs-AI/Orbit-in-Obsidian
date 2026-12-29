@@ -35,7 +35,7 @@ async function setup(withScope = true, team = false) {
   const world = new World();
   let agents!: Context;
   let notifyScope: (() => void) | undefined;
-  const excluded = new Set<string>();
+  const excluded = new Set<string>(), notices: string[] = [];
   class SearchDevice extends Device {
     readonly kit = createTestServices({ clock: this.clock, omit: ["net"] });
     override setup() {
@@ -55,7 +55,7 @@ async function setup(withScope = true, team = false) {
       const base = this.kit.setup(super.setup());
       return {
         ...base,
-        ...team && { workspace: { kind: "team" as const, name: "Harbour" } },
+        workspace: { kind: team ? "team" as const : "solo" as const, name: "Harbour" },
         services: [
           ...base.services!,
           offer(settingsTab, { device: { form: "computer" } } as unknown as SettingsTab),
@@ -88,7 +88,7 @@ async function setup(withScope = true, team = false) {
       }),
     }] : []),
   ];
-  const device = new SearchDevice(world, modules, "ada");
+  const device = new SearchDevice(world, modules, "ada", team ? { privacy: { sharedSync: true, tell: words => notices.push(words.en) } } : {});
   const orbit = await device.open();
   await world.finish(orbit.part("task").start());
   await world.finish(orbit.part("project").start());
@@ -99,7 +99,7 @@ async function setup(withScope = true, team = false) {
     world,
     device,
     orbit,
-    excluded,
+    excluded, notices,
     agents: () => agents,
     bumpScope: () => notifyScope?.(),
     async close() { await device.close(); },
@@ -114,6 +114,8 @@ test("a saved search stays private in a team, keeps relative days, refuses a sta
     const { out: { search } } = await world.finish(me.call(saveSearch, { name: "本周", question }));
     const read = () => me.get(savedSearches, search);
     assert.equal(read()?.$.private, true);
+    assert.equal(v.notices.length, 1);
+    await assert.rejects(world.finish(me.call(deleteSearch, { search })), { code: "unseen" });
     assert.deepEqual(read()?.question.changed, { ref: "last-days", days: 7 });
     assert.equal([...me.all(savedSearches, "shared")].length, 0);
     const before = read()!.$.revision;
@@ -143,6 +145,7 @@ test("a press remembers only the selected search on this device, never while dis
     await remember("hidden");
     assert.equal(recent().length, 2);
     const one = recent().find(one => one.question.words === "port")!;
+    await assert.rejects(world.finish(me.call(forgetSearches, { recent: one.recent }, { press: orbit.press() })), { code: "unseen" });
     await world.finish(me.call(forgetSearches, { recent: one.recent }, { press: orbit.press(), expect: one.$.revision }));
     assert.deepEqual(recent().map(one => one.question.words), ["harbour"]);
     await world.finish(me.call(forgetSearches, {}, { press: orbit.press(), expect: recent().map(one => one.$.revision) }));
@@ -157,16 +160,27 @@ test("copy takes a single press and writes links for every visible page but no c
     for (let index = 0; index < 201; ++index) device.kit.files.seed(`Notes/Harbour ${index}.md`, "harbour");
     device.kit.files.seed("Personal/Harbour.md", "harbour");
     await world.finish(orbit.me.call(updateSettings, { for: "person", set: { [closedFolders.id]: ["Personal"] } }));
-    const { out: { task } } = await world.finish(orbit.me.call(createTask, { title: "Harbour [today](x)" }));
-    await assert.rejects(world.finish(orbit.me.call(copyFound, { words: "harbour" })), { code: "person-only" });
+    const { out: { tasks } } = await world.finish(orbit.me.call(createTask, { title: "Harbour [today](x)" }));
+    const run = v.agents().use(agentEntry).open({
+      from: orbit.me, agent: { id: "assistant", session: "s2", model: "local" },
+      bounds: () => ({ yes: true }), signal: new AbortController().signal,
+    });
+    await assert.rejects(world.finish(run.call(rememberSearch, { question: { words: "agent" } })), { code: "person-only" });
+    const agent = (await world.finish(run.call(copyFound, { words: "harbour" }))).out;
+    assert.equal(agent.copied, 0);
+    assert.equal(agent.links?.length, 200);
+    assert.ok(agent.next);
+    assert.ok(!agent.links?.some(line => line.includes("Personal/")));
+    assert.equal([...orbit.me.all(recentSearches)].length, 0);
     assert.equal(device.kit.clipboard.written.length, 0);
     const { out } = await world.finish(orbit.me.call(copyFound, { words: "harbour" }, { press: orbit.press() }));
     assert.equal(out.copied, 202);
+    assert.equal(out.links, undefined);
     assert.equal(device.kit.clipboard.written.length, 1);
     const copied = device.kit.clipboard.written[0]!.text;
     assert.equal(copied.split("\n").length, 202);
     assert.match(copied, /\[\[Notes\/Harbour 200\.md\]\]/);
-    assert.ok(copied.includes(encodeURIComponent(task)));
+    assert.ok(copied.includes(encodeURIComponent(tasks[0]!)));
     assert.ok(!copied.includes("Personal/") && !copied.includes("[today](x)"));
   } finally { await v.close(); }
 });

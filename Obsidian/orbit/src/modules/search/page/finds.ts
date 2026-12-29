@@ -1,7 +1,7 @@
 import { openItem } from "../../../contracts/detail.ts";
 import { openPlace, type Found, type Place } from "../../../contracts/search.ts";
 import type { Of, Stay } from "../../../kernel/index.ts";
-import { asWritten, h, list, Native, pair, type Words } from "../../../ui/index.ts";
+import { asWritten, h, list, Native, pair, type From, type Words } from "../../../ui/index.ts";
 
 export type Row = { id: string; parent: string | null; found: Found; place?: Place | undefined };
 
@@ -27,8 +27,11 @@ export function openAt({ found, place }: Row, beside: boolean): Of<typeof openPl
 
 export async function open(stay: Stay, row: Row, beside: boolean) {
   if (row.found.item) {
-    await stay.call(openItem, { item: row.found.item, ...(row.place?.at && { at: row.place.at }) });
-  } else if (row.found.file) await stay.call(openPlace, openAt(row, beside));
+    const { out } = await stay.call(openItem, { item: row.found.item, ...(row.place?.at && { at: row.place.at }) });
+    return out.shown === "dialog";
+  }
+  if (!row.found.file) return false;
+  return (await stay.call(openPlace, openAt(row, beside))).out.shown === "here";
 }
 
 function excerpt(place: Place) {
@@ -52,7 +55,7 @@ function excerpt(place: Place) {
 const name = ({ found }: Row) => found.title || found.file || found.item || found.kind;
 const label: Words = ["搜索结果", "Search results"];
 
-export function finds(rows: readonly Row[], onOpen: (row: Row, beside: boolean) => void) {
+export function finds(rows: readonly Row[], onOpen: (row: Row, beside: boolean, from?: From) => void) {
   return list<Row>({
     label, place: "search.main", rows, id: row => row.id, parent: row => row.parent,
     name, title: row => row.place?.in === "name" && row.place.excerpt === name(row) ? excerpt(row.place) : asWritten(name(row)),
@@ -65,8 +68,8 @@ export function finds(rows: readonly Row[], onOpen: (row: Row, beside: boolean) 
     more: row => row.place && (row.place.in !== "name" || row.place.excerpt !== name(row)) ? excerpt(row.place) : null,
     empty: label, onOpen,
     actions: row => [
-      { id: "search.open", icon: "arrow-up-right", label: ["打开", "Open"], onPress: () => onOpen(row, false) },
-      ...row.found.item ? [] : [{ id: "search.tab", icon: "square-plus", label: ["在新标签页打开", "Open in a new tab"] as Words, onPress: () => onOpen(row, true) }],
+      { id: "search.open", icon: "arrow-up-right", label: ["打开", "Open"], onPress: from => onOpen(row, false, from) },
+      ...row.found.item ? [] : [{ id: "search.tab", icon: "square-plus", label: ["在新标签页打开", "Open in a new tab"] as Words, onPress: (from: From) => onOpen(row, true, from) }],
     ],
   });
 }

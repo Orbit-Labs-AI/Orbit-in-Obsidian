@@ -41,7 +41,7 @@ export function chips(ask: Question, items: Names) {
   return result;
 }
 
-export function filters(ask: Question, items: Names, apply: (next: Question) => void, actions?: Child) {
+export function filters(ask: Question, items: Names, apply: (next: Question) => void, actions: (ask: Question, close: () => void) => Child) {
   const title: Words = ["筛选和排序", "Filter and sort"];
   const options = (names: Names) => Object.entries(names).map(([id, label]) => ({ id, label }));
   const open = popover({ title, draw: close => {
@@ -75,7 +75,7 @@ export function filters(ask: Question, items: Names, apply: (next: Question) => 
       h(Picker, { label: ["排序", "Sort"], value: order, options: options(orders) }),
       h(Checkbox, { label: reverse, checked: back }), h(Checkbox, { label: match, checked: exact }),
       h(Button, { label: ["应用", "Apply"], onPress: use, tone: "main" }),
-      actions,
+      actions(ask, close),
     ];
   } });
   return {

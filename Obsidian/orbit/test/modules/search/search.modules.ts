@@ -1,5 +1,6 @@
-import { find, itemSources, openPlace, openSearch, searchMoved, searchView, type Answer, type FindInput, type Found } from "../../../src/contracts/search.ts";
+import { deleteSearch, find, forgetSearches, itemSources, keepRecent, openPlace, openSearch, recentSearches, rememberSearch, savedSearches, saveSearch, searchMoved, searchView, type Answer, type FindInput, type Found } from "../../../src/contracts/search.ts";
 import { contract, implement, type Module, type Of } from "../../../src/kernel/index.ts";
+import { kept } from "../../../src/modules/search/kept.ts";
 import { page } from "../../../src/modules/search/page/index.ts";
 import { screens } from "../../../src/ui/index.ts";
 
@@ -10,7 +11,8 @@ export type Walk = {
 };
 
 const search = contract({
-  id: "search", operations: { find, openPlace, openSearch }, signals: [searchMoved], points: [itemSources], gives: [searchView],
+  id: "search", collections: [recentSearches, savedSearches], settings: [keepRecent],
+  operations: { deleteSearch, find, forgetSearches, openPlace, openSearch, rememberSearch, saveSearch }, signals: [searchMoved], points: [itemSources], gives: [searchView],
 });
 const note = (n: number): Found => ({
   kind: "note", file: `Harbour/${n}.md`, item: null, title: n === 199 ? "岛".repeat(300) : ["灯塔值班表", "码头维修记录", "北岸航线"][n] ?? `航海日志 · ${n}`,
@@ -31,6 +33,7 @@ const play = implement(search, context => {
   Object.assign(globalThis, { searchWalk: walk });
   return {
     operations: {
+      ...kept(context),
       async *find(input) {
         walk.asks.push(input);
         yield answer([note(1)], false);

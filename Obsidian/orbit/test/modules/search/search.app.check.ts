@@ -77,4 +77,32 @@ await walk(session, hand, "Search", () => hand.until("the kernel runs", () => !!
       return body.scrollWidth > body.clientWidth;
     }), false);
   }],
+  ["one opened result remembers the search and the named copy reuses it", async () => {
+    await hand.reach("open a result", () => document.querySelector(".orbit-search .orbit-list-line:not([data-away]) .orbit-list-more"));
+    await hand.until("result opened", () => searchWalk.opened.length > 1);
+    await hand.reach("filter sign", () => document.querySelector(".orbit-search .orbit-page-tools button"));
+    await hand.reach("save search", () => [...document.querySelectorAll(".orbit-popover button")].find(button => /Save search|保存搜索/.test(button.textContent!)));
+    await hand.until("name", () => document.querySelectorAll(".orbit-popover .orbit-plain-field input").length > 1);
+    await hand.run(() => {
+      const input = [...document.querySelectorAll<HTMLInputElement>(".orbit-popover .orbit-plain-field input")].at(-1)!;
+      input.focus();
+      input.select();
+    });
+    await hand.type("Morning departures");
+    await hand.reach("keep name", () => [...document.querySelectorAll(".orbit-popover .orbit-button[data-tone=main]")].at(-1));
+    await hand.until("closed", () => !document.querySelector(".orbit-popover"));
+    await hand.run(field => {
+      const input = document.querySelector<HTMLInputElement>(field)!;
+      input.focus();
+      input.select();
+    }, field);
+    await hand.key("Backspace", "Backspace", 8);
+    await hand.until("saved and recent rows", () => {
+      const keys = [...document.querySelectorAll<HTMLElement>(".orbit-search .orbit-list-line")].map(row => row.dataset.id);
+      return keys.some(id => id?.startsWith("search:")) && keys.some(id => id?.startsWith("recent:"));
+    });
+    await hand.picture("kept");
+    await hand.reach("reopen", () => document.querySelector('.orbit-search [data-id^="search:"] .orbit-list-name'));
+    await hand.until("saved words", field => document.querySelector<HTMLInputElement>(field)?.value === "港口" && document.querySelector(".orbit-search mark"), field);
+  }],
 ]);

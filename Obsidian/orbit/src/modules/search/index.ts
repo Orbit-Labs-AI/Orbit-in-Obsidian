@@ -1,5 +1,7 @@
 import { searchModule, searchMoved } from "../../contracts/search.ts";
 import { implement } from "../../kernel/index.ts";
+import { copy } from "./copy.ts";
+import { kept } from "./kept.ts";
 import { SearchItems } from "./items.ts";
 import { keepSearch } from "./keep.ts";
 import { page } from "./page/index.ts";
@@ -21,6 +23,8 @@ export default implement(searchModule, async context => {
       },
     },
     operations: {
+      ...kept(context),
+      copyFound: copy(context),
       find: (input, eye) => keep.find(input, eye.signal, run => items.find(input, eye, run)),
       searchStatus: () => keep.status(),
       rebuildIndex: { run: () => keep.rebuild() },

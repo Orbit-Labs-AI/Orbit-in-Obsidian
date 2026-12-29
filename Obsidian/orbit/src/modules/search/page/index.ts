@@ -1,7 +1,8 @@
 import { find, itemSources, limits, openSearch, searchMoved, type Answer, type Question } from "../../../contracts/search.ts";
 import { Refusal, type Draw } from "../../../kernel/index.ts";
-import { derived, EmptyState, FailedState, h, LoadingState, mount, Page, pair, state, toast, together, type Words } from "../../../ui/index.ts";
+import { derived, EmptyState, FailedState, h, LoadingState, mount, Page, pair, state, toast, together, type From, type Words } from "../../../ui/index.ts";
 import { filters } from "./chips.ts";
+import { history } from "./empty.ts";
 import { field, hasTerms, keys, start, title } from "./field.ts";
 import { findRows, finds, open, type Row } from "./finds.ts";
 import { exitLabel, foot, nothing } from "./foot.ts";
@@ -39,7 +40,8 @@ export const page: Draw = (screen, stay) => {
     const alert = (error: unknown) => {
       if (!life.ended) toast(ground, { key: "search.open", text: why(error) });
     };
-    const go = (row: Row, beside: boolean) => { void open(stay, row, beside).catch(alert); };
+    const kept = history(surface, apply, alert);
+    const go = (row: Row, beside: boolean, from?: From) => kept.opened(ask.peek(), open(stay, row, beside), from);
     const exit = () => { void stay.call(openSearch, { with: "obsidian", words: words.peek() }).then(undefined, alert); };
     keys(screen, life, beside => { const row = rows.peek()[0]; if (row) go(row, beside); });
     life.effect(() => {
@@ -91,15 +93,13 @@ export const page: Draw = (screen, stay) => {
       const loading = !failed && !off && hasTerms(current) && !result?.complete;
       const exits = [{ label: exitLabel, onPress: exit }];
       return h(Page, {
-        title, heading: field(words), ...filters(current, names.value, apply),
+        title, heading: field(words), ...filters(current, names.value, apply, kept.buttons),
         foot: result && !off && foot(result, exit, next, back),
       },
       failed || off ? h(FailedState, {
         cause: failed ?? ["目前无法搜索。", "Search is unavailable."], exits,
         retry: { label: ["重试", "Try again"], onPress: again },
-      }) : !hasTerms(current) ? h(EmptyState, {
-        reason: ["输入要查找的词，或选择筛选条件。", "Type a word or choose a filter."], icon: "search",
-      }) : [
+      }) : !hasTerms(current) ? kept.empty(names.value) : [
         loading && h(LoadingState, { kind: "line", label: ["正在搜索…", "Searching…"], delay: 0 }),
         result && (result.found.length ? finds(rows.value, go) : h(EmptyState, { kind: "filtered", reason: nothing(result) })),
       ]);
