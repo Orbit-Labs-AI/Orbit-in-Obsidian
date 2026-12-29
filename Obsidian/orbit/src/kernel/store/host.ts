@@ -8,6 +8,9 @@ export interface Disk {
   read(path: string): Promise<string | undefined>;
   write(path: string, text: string): Promise<void>;
   writeWhole?(path: string, text: string): Promise<void>;
+  readBytes?(path: string): Promise<Uint8Array | undefined>;
+  writeBytes?(path: string, bytes: Uint8Array, at?: number): Promise<void>;
+  stat?(path: string): Promise<{ readonly bytes: number; readonly changed: number } | undefined>;
   flush(path: string): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   remove(path: string): Promise<void>;
@@ -64,6 +67,9 @@ export function within(disk: Disk, prefix: string): Disk {
     async list(path) { return (await disk.list(prefix + path)).map(name => name.slice(prefix.length)); },
     read: path => disk.read(prefix + path), write: (path, text) => disk.write(prefix + path, text),
     writeWhole: (path, text) => writeWhole(disk, prefix + path, text),
+    ...(disk.readBytes && { readBytes: path => disk.readBytes!(prefix + path) }),
+    ...(disk.writeBytes && { writeBytes: (path, bytes, at) => disk.writeBytes!(prefix + path, bytes, at) }),
+    ...(disk.stat && { stat: path => disk.stat!(prefix + path) }),
     remove: path => disk.remove(prefix + path), flush: path => disk.flush(prefix + path),
     rename: (a, b) => disk.rename(prefix + a, prefix + b),
     watch: (look, signal) => disk.watch(path => { if (!path || path.startsWith(prefix)) look(path?.slice(prefix.length)); }, signal),
