@@ -490,23 +490,8 @@ export class PageView extends View {
     const inner = (seen?: { draft: DraftTarget | null }) => this.picks(name, pair(data.add!.name), () => can.chosen ? page.choices(name) : [], () => [], (value, _had, event) => page.add(name, { all: [value as Seen] }, event), close, { multiple: true, ...(seen && { seen }), ...(can.typed ? { make: (typed, event, key) => page.add(name, { words: typed, ...(key && { key }) }, event) } : {}) });
     if (!can.typed) return inner();
     return h(Opened, {
-      hold: () => {
-        const next = new Set(this.openSlips.peek());
-        next.add(slot);
-        this.openSlips.value = next;
-        const held = this.hold(name);
-        const existing = this.drafts.get(slot);
-        if (existing) {
-          held.draft = { revision: existing.revision, text: existing.text };
-          if (!this.asked[name]!.peek()) this.asked[name]!.value = existing.text;
-        }
-        return held;
-      },
-      onLeave: () => {
-        const next = new Set(this.openSlips.peek());
-        next.delete(slot);
-        this.openSlips.value = next;
-      },
+      hold: () => this.holdSlip(name, slot, "part"),
+      onLeave: () => this.leaveSlip(slot),
       draw: held => this.captureSlip(slot, null, "", true, inner(held), this.asked[name], held),
     });
   }
