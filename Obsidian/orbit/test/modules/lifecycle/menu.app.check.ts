@@ -62,10 +62,10 @@ try {
   const draft = await call("document.ensure-key", { path: "Draft.md" });
   const keep = await call("task.create", { title: "复核图表", files: [draft.file] });
   await hand.press("note menu", "Draft", "right");
-  await hand.press("preview deletion", "连同任务一起删除…");
+  await hand.reach("preview deletion", words => [...document.querySelectorAll<HTMLElement>(".menu-item")].find(el => el.getClientRects().length && el.innerText.trim() === words), "连同任务一起删除…");
   await hand.press("what goes with it", "连同 1 个任务");
   await hand.until("linked task", () => document.querySelector(".orbit-dialog")?.textContent?.includes("复核图表"));
-  await hand.clickOn(".orbit-dialog label:has(input[type=checkbox])");
+  await hand.reach("the task checkbox", () => document.querySelector(".orbit-dialog label:has(input[type=checkbox])"));
   await hand.until("the line says that nothing goes along", () => document.querySelector(".orbit-dialog")?.textContent?.includes("不包含关联内容"));
   await hand.picture("delete");
   await hand.press("confirm deletion", "删除");

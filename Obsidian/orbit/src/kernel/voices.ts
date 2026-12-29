@@ -87,7 +87,7 @@ export class Voices {
     for (const turn of turns) if (turn.own) return turn;
     let from: Caller | undefined;
     for (const turn of turns) {
-      if (owner.via !== "window" && from && from.run !== turn.run) throw new Refusal("not-allowed", { en: "Several runs are active. Try again when one finishes.", zh: "有多项任务正在运行，请在其中一项结束后重试。" });
+      if (owner.via !== "window" && from && from.run !== turn.run) throw new Refusal("busy", { en: "Several runs are active. Try again when one finishes.", zh: "有多项任务正在运行，请在其中一项结束后重试。" });
       if (!from || (from.hops ?? 0) < (turn.hops ?? 0)) from = turn;
     }
     if (from && owner.via === "window") return { ...owner, hops: from.hops ?? 0, ...(from.observing && { observing: true }) };

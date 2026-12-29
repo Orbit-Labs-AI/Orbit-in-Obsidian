@@ -49,6 +49,8 @@ let serial = 0;
 export const saying = ({ spec: { action, text, tone = "ink" }, failed }: Note) => failed.value ? { text: fill(FAILED, { what: action!.label }), tone: "crit" } as const : { text, tone };
 
 const timeOf = ({ text, action, tone, lasting }: ToastSpec) => lasting || tone === "crit" ? Infinity : Math.max(action ? LONG_MS : SHORT_MS, Math.max(...text.map(words => words.length)) * READ_MS);
+/** What it says is gone for good once the message is gone. */
+export const undoes = ({ action }: ToastSpec) => action?.label[1].startsWith("Undo") ?? false;
 const same = (a: Words, b: Words) => a[0] === b[0] && a[1] === b[1];
 
 /** Does what the message offers, once: whoever asks again, wherever the message stands by then, gets the same work. */
@@ -67,7 +69,7 @@ export class Shelf {
   readonly notes = state<readonly Note[]>([]);
   readonly current = derived(() => {
     const notes = this.notes.value;
-    return notes.findLast(note => note.failed.value || note.spec.tone === "crit") ?? notes.at(-1);
+    return notes.findLast(note => note.failed.value || note.spec.tone === "crit") ?? notes.findLast(note => undoes(note.spec)) ?? notes.at(-1);
   });
   /** What a screen reader is told now. */
   readonly said = state<readonly ReturnType<typeof saying>[]>([]);
@@ -99,8 +101,9 @@ export class Shelf {
     if (other) this.#drop(other);
     note.shelf = this;
     const next = [...this.notes.peek().filter(one => one !== other), note].sort((a, b) => a.id - b.id);
-    for (const previous of next.slice(0, -1)) {
-      if (!previous.busy.peek() && previous.left !== Infinity) this.#drop(previous);
+    const newest = next.at(-1)!;
+    for (const previous of next) {
+      if (previous !== newest && !previous.busy.peek() && previous.left !== Infinity && (undoes(newest.spec) || !undoes(previous.spec))) this.#drop(previous);
     }
     this.notes.value = next.filter(one => one.shelf === this);
     this.#life = this.stand.open();

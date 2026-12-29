@@ -154,8 +154,8 @@ export function showStoreDiagnostics(screen: Screen, stay: Stay) {
       });
 
       const layoutFacts: Words = [
-        `目录：${currentLayout.folder} · ${currentLayout.readiness.ready}/${currentLayout.readiness.total} 个记录集已就绪`,
-        `Folder: ${currentLayout.folder} · ${currentLayout.readiness.ready}/${currentLayout.readiness.total} collections ready`,
+        `目录：${currentLayout.folder} · ${currentLayout.readiness.ready}/${currentLayout.readiness.total} 类记录可用`,
+        `Folder: ${currentLayout.folder} · ${currentLayout.readiness.ready}/${currentLayout.readiness.total} kinds of records available`,
       ];
 
       const eraseSays = erase.value?.says;
