@@ -300,9 +300,9 @@ export interface OwnWays {
 export const ownWays = service<OwnWays>("vault.own-ways", { en: "Obsidian’s own Delete can’t lead to Orbit here.", zh: "此处无法由 Orbit 接管 Obsidian 的删除。" }, ["lifecycle"]);
 
 export const archiveDays = setting({
-  id: "lifecycle.archive-days", feature: "lifecycle.health-check", for: "team", level: "advanced", at: "files/folders", order: 31, type: whole(0, 3650), normal: 0,
+  id: "lifecycle.archive-days", feature: "lifecycle.health-check", for: "team", level: "advanced", agent: "may", at: "files/folders", order: 31, type: whole(0, 3650), normal: 0,
   name: { zh: "归档保留天数", en: "Days to keep archived files" },
-  what: { zh: "到期后 Orbit 提醒你决定是否删除，填 0 则一直保留。", en: "Orbit reminds you when to decide about deletion; enter 0 to keep files indefinitely." },
+  what: { zh: "到期后 Orbit 提醒你决定是否删除归档文件，填 0 则一直保留。", en: "Orbit reminds you to review archived files after this many days (0 keeps them for good)." },
   says: { some: { zh: "归档的文件保留 {<n>} 天后提醒清理。", en: "Orbit reminds you to clean up archived files after {<n|day|days>}." }, none: { zh: "归档的文件{一直保留}。", en: "Archived files are {kept for good}." } },
   words: [{ zh: "归档 过期 清理 保留", en: "archive retention expire clean up old files" }],
 });
