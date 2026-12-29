@@ -92,7 +92,7 @@ export const stays = [
   { kind: "operation", id: "editor.delete-draft", gate: "asks", zone: "content", rule: "irreversible", why: "Device draft deletion has no Undo receipt and permanently erases unsent words." },
   { kind: "operation", id: "git.backup-now", gate: "asks", zone: "core", rule: "irreversible", why: "Publishes eligible vault files to the approved backup repository." },
   { kind: "operation", id: "git.clear-lock", gate: "never", zone: "core", rule: "irreversible", why: "Removes a reviewed Git lock outside the Orbit store." },
-  { kind: "operation", id: "git.confirm-backup", gate: "never", zone: "core", rule: "rights", why: "Authorizes this computer to send future edits to the reviewed destination." },
+  { kind: "operation", id: "git.confirm-backup", gate: "never", zone: "core", rule: "irreversible", why: "Only a person approves first publication to this destination; data sent outside the vault cannot be recalled." },
   { kind: "operation", id: "git.restore-timers", gate: "never", zone: "core", rule: "rights", why: "Hands automatic Git publication back to another plugin." },
   { kind: "operation", id: "git.update-ignore", gate: "never", zone: "core", rule: "rights", why: "Changes which files the shared repository excludes from publication." },
   { kind: "operation", id: "guard.deletions", gate: "never", zone: "core", rule: "irreversible", why: "Confirms or restores a mass-deletion batch before shared propagation." },
