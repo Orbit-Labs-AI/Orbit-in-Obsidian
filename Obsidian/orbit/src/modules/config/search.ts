@@ -1,6 +1,6 @@
 import { switchModule } from "../../kernel/index.ts";
 import type { Finding, ModuleState, PageId, SettingsStay, SettingsTab } from "../../contracts/config.ts";
-import { asWritten, Button, component, derived, h, mount, s, SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, state, UnfoldingAction, type Child, type From, type Host, type Line, type State, type Words } from "../../ui/index.ts";
+import { asWritten, Button, component, derived, h, insteadOn, mount, s, SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, state, UnfoldingAction, worksOn, type Child, type From, type Host, type Line, type State, type Words } from "../../ui/index.ts";
 import { featureOf, finder, judge, levelOf, type Answer, type Hit, type Verdict } from "./finder.ts";
 import type { Reason, Trouble } from "./finds.ts";
 import { readExplain, SettingRowView } from "./rows.ts";
@@ -11,7 +11,6 @@ const words = {
   hint: ["找一项设置，或说说哪里不对", "Find a setting, or say what is wrong"],
   none: ["没有找到。换个说法，或者说说哪里不对。", "Nothing found. Try other words, or say what is wrong."],
   former: ["以前的设置：{name}", "A former setting: {name}"],
-  computer: ["{name}：只能在电脑上设置", "{name}: only on a computer"],
   feature: ["功能", "Feature"],
   off: ["功能，已停用", "Feature, off"],
   why: ["{name}？找出原因", "{name}? Find the cause"],
@@ -128,7 +127,11 @@ const Results = component({
       const target = around.pathOf?.(all[0]!.id);
       const open = target && target.length > 0 ? () => tab.open(target, all[0]!.id) : go(page.id, advanced, all[0]!.id);
       return h(SettingFound, { key, where: advanced ? [`${zh} › 高级`, `${en} › Advanced`] : [zh, en], onOpen: open },
-        ...all.map((of): Child => matchesWhen(of.when, around.env()) ? h(SettingRowView, { key: of.id, setting: of, stay, mod, feature: featureOf(around.modules(), of) }) : h(SettingItemRow, { key: of.id, name: filled(words.computer, toWords(of.name)) })));
+        ...all.map((of): Child => {
+          if (matchesWhen(of.when, around.env())) return h(SettingRowView, { key: of.id, setting: of, stay, mod, feature: featureOf(around.modules(), of) });
+          const on = of.when?.device ?? "computer", detail = insteadOn(of.feature, on);
+          return h(SettingItemRow, { key: of.id, icon: on === "computer" ? "monitor" : "smartphone", name: worksOn({ name: toWords(of.name), on }), ...detail && { notes: [detail] } });
+        }));
     });
   };
   const found = (typed: string): Child => {

@@ -3,7 +3,7 @@ import { digest, Refusal, type Eye, type Json, type Of, type Reach, type Speaker
 
 /** What became of one request that changes something. Only `unsure` leaves open whether GitHub did it. */
 export type Reply<T = unknown> =
-  | { readonly is: "done"; readonly data: T }
+  | { readonly is: "done"; readonly data: T; readonly link?: string }
   | { readonly is: "refused"; readonly why: Exclude<ActRefusal, "unsure">; readonly says?: string; readonly until?: number }
   | { readonly is: "unsure" };
 
@@ -75,7 +75,7 @@ export const once = <I extends { readonly account: Account }, O, M extends Json 
         done = again;
       }
     }
-    await settle();
+    try { await settle(); } catch {}
     return done!.done;
   },
 });
