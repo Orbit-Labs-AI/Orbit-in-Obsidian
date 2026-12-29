@@ -96,7 +96,7 @@ test("a dry run shows what would change and changes nothing", async () => {
   strictEqual(orbit.store.state().length > 0 && [...orbit.store.table(tasks).all()].every(task => task.due === null), true, "one step takes all of it back");
 });
 
-test("a change names what the person saw; only that is compared", async () => {
+test("a change names what the person saw; only that is compared", { tags: ["store.atomic-staging"] }, async () => {
   const { world, orbit } = await start(5), { out: { id } } = await world.finish(orbit.me.call(createTask, { title: "Seen" }));
   const ben = orbit.as({ person: "ben" }, "window");
   await world.finish(ben.call(changeTask, { id, title: "Changed by Ben" }));

@@ -20,8 +20,8 @@ const modules: readonly Module[] = [
 class NoteDesk extends Desk {
   readonly notes: MemoryPages;
   readonly #writes = Promise.withResolvers<void>();
-  constructor(notes = new MemoryPages()) {
-    super({ notes, more: modules });
+  constructor(notes = new MemoryPages(), hasSecret = false) {
+    super({ notes, more: modules, hasSecret });
     this.notes = notes;
     if (!notes.files.size) notes.files.set(NOTE, NOW);
     this.program.work = async handoff => {
@@ -163,7 +163,7 @@ test("a press belongs to the version of the note it was shown with, and to the a
 
 test("what the run read in private stays out of a note until the person puts it there, also where it is to replace a passage", { tags: ["agent.answer-in-note"] }, async () => {
   for (const [answer, why] of [["below", "private"], ["instead", "asks"]] as const) {
-    const desk = await new NoteDesk().open(), read = await desk.secret();
+    const desk = await new NoteDesk(undefined, true).open(), read = await desk.secret();
     desk.program.work = async handoff => { const draft = desk.begin(handoff); draft.say(await read(handoff)); return desk.end(draft); };
     const sent = await desk.askNote(answer);
     assert.deepEqual([desk.text, desk.kept(sent)?.why], [NOW, why]);

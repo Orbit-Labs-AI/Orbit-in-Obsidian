@@ -144,7 +144,7 @@ test("the run, the author and the place are those of the issued handoff: a copy 
 });
 
 test("what the run read in private is not carried to others by itself: the answer waits, says why, and one press of the person puts it there", { tags: ["agent.answer-in-note"] }, async () => {
-  const desk = await new Desk().open(), question = await desk.question(), read = await desk.secret();
+  const desk = await new Desk({ hasSecret: true }).open(), question = await desk.question(), read = await desk.secret();
   desk.program.work = async handoff => { const text = await read(handoff), draft = desk.begin(handoff); draft.say(text); return desk.end(draft); };
   const sent = await desk.ask(question), view = await desk.look(sent);
   assert.deepEqual([desk.by(SECRET).length, desk.state(sent), desk.kept(sent)?.why, view.text], [0, ["failed", "not-placed"], "private", SECRET]);
@@ -156,7 +156,7 @@ test("what the run read in private is not carried to others by itself: the answe
 
 test("whatever else kept it, the sentence beside the button says that an answer draws on something private, and only then", { tags: ["agent.answer-in-note"] }, async () => {
   for (const isPrivate of [true, false]) {
-    const desk = await new Desk().open(), question = await desk.question(), read = await desk.secret(), gate = Promise.withResolvers<void>();
+    const desk = await new Desk({ hasSecret: true }).open(), question = await desk.question(), read = await desk.secret(), gate = Promise.withResolvers<void>();
     desk.program.work = async handoff => { const text = isPrivate ? await read(handoff) : TEXT, draft = desk.begin(handoff); draft.say(text); await gate.promise; return desk.end(draft); };
     const sent = await desk.ask(question);
     await desk.soon(desk.port().stop(sent.ask.request));

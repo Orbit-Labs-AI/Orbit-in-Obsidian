@@ -21,13 +21,13 @@ export class Desk extends Bench {
   drafts: Draft[] = [];
   ends: (Why | null)[] = [];
 
-  constructor({ notes, more = [] }: { readonly notes?: MemoryPages; readonly more?: readonly Module[] } = {}) {
+  constructor({ notes, more = [], hasSecret = false }: { readonly notes?: MemoryPages; readonly more?: readonly Module[]; readonly hasSecret?: boolean } = {}) {
     const gate: Desk["gate"] = { may: () => ({ yes: true }), privacy: "shared" };
     const access = contract({ id: "access", name: { zh: "权限", en: "Access" }, guards: true });
     const parts: Module[] = [
       { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => gate.privacy }) }) },
       { of: access, load: async () => ({ default: implement(access, () => ({ guard: { may: asked => gate.may(asked), sees: () => true } })) }) },
-      deskModule, drive(inspectModule, () => ({ operations: { inspect: async ({ id }: { id: string }, eye: Look) => eye.get(records, id)!.title } })),
+      ...hasSecret ? [deskModule, drive(inspectModule, () => ({ operations: { inspect: async ({ id }: { id: string }, eye: Look) => eye.get(records, id)!.title } }))] : [],
       ...more,
     ];
     super({ more: parts });
@@ -81,4 +81,4 @@ export class Desk extends Bench {
   place(sent: NewRequest, seen: string) { return this.soon(this.orbit.me.call(placeAnswer, { request: sent.ask.request, seen }, { press: this.orbit.press() })).then(({ out }) => out.answer); }
 }
 export const refused = (code: string) => (error: unknown) => error instanceof Refusal && error.code === code;
-export const no: May = asked => asked.by.agent && !asked.operation.id.startsWith("agent.") ? { yes: false, code: "not-allowed", says: { zh: "没有权限", en: "No right" } } : { yes: true };
+export const no: May = asked => asked.by.agent ? { yes: false, code: "not-allowed", says: { zh: "没有权限", en: "No right" } } : { yes: true };
