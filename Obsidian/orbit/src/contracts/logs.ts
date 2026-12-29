@@ -545,7 +545,7 @@ export const logsModule = contract({
   what: { zh: "由程序记录 Agent 与模块做过什么，以及每件工作现在进行到哪里，供本人与 Agent 查阅。", en: "Shows by program what agents and modules did and where each piece of work stands right now, for both people and agents." },
   collections: [incidentDays, runs],
   signals: [stateChanged],
-  operations: { clearIncidents, clearRuns, recordIncident, recordRun, getState },
+  operations: { clearIncidents, clearRuns, recordIncident, recordRun, getState, getRun, listEntries, exportReport },
   points: [stateSources, runSources],
   labels: { ...logKinds, ...incidentKinds, ...runOutcomes, ...stateBuckets },
   skill: {
@@ -559,8 +559,6 @@ export const logsModule = contract({
  * Each piece moves its slice into logsModule and adds its handlers in src/modules/logs/index.ts; the last removes this.
  */
 export const toBuild = {
-  read: { operations: { getRun, listEntries } },
-  report: { operations: { exportReport } },
   page: {
     operations: { openLogs },
     gives: [
