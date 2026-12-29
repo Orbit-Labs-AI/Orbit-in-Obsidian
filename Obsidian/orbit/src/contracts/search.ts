@@ -38,14 +38,14 @@ const count = (says: Name) => whole(0, 1_000_000_000, says);
 
 const asked = {
   words: text(limits.words, {
-    zh: "要找的内容。写法与 Obsidian 的搜索相同：空格表示都要有，OR、-、括号、\"原文\"、/正则/，path:、file:、tag:、content:、line:、block:、section:、task:、task-todo:、task-done:、match-case:、ignore-case:、[属性:值]；另有 heading:、links:、linked-from:。只用筛选条件时可以为空",
-    en: "What to look for, written as in Obsidian's search: a space means both, OR, -, brackets, \"exact words\", /regular expression/, path:, file:, tag:, content:, line:, block:, section:, task:, task-todo:, task-done:, match-case:, ignore-case:, [property:value]; also heading:, links:, linked-from:. May be empty when a filter says enough",
+    zh: "要找的内容。写法与 Obsidian 的搜索相同：空格表示都要有，`OR`、-、括号、“原文”、/正则/，以及 `path`:、`file`:、`tag`:、`content`:、`line`:、`block`:、`section`:、`task`:、`task-todo`:、`task-done`:、`match-case`:、`ignore-case`:[属性:值]；另有 `heading`:、`links`:、`linked-from`:。只用筛选条件时可以为空",
+    en: "What to look for, written as in Obsidian's search: a space means both, `OR`, -, brackets, \"exact words\", /regular expression/, `path`:, `file`:, `tag`:, `content`:, `line`:, `block`:, `section`:, `task`:, `task-todo`:, `task-done`:, `match-case`:, `ignore-case`:, [property:value]; also `heading`:, `links`:, `linked-from`:. May be empty when a filter says enough",
   }),
   kinds: maybe(list(text(60), limits.kinds, {
-    zh: "只要这些类型：note（名称）、heading、text、table、file，以及其他模块的 task、comment、project、decision 等；不写就是全部",
-    en: "Only these kinds: note (by name), heading, text, table, file, and those of other modules such as task, comment, project, decision; without it all",
+    zh: "只要这些类型：`note`（名称）、`heading`、`text`、`table`、`file`，以及其他模块的 `task`、`comment`、`project`、`decision` 等；不写就是全部",
+    en: "Only these kinds: `note` (by name), `heading`, `text`, `table`, `file`, and those of other modules such as `task`, `comment`, `project`, `decision`; without it all",
   })),
-  path: maybe(path({ zh: "只在这个文件夹或文件里找，从仓库顶层写起，如 Projects 或 Projects/Delta.md", en: "Only in this folder or file, from the top of the vault, such as Projects or Projects/Delta.md" })),
+  path: maybe(path({ zh: "只在这个文件夹或文件里找，从仓库顶层写起，如“项目”或“项目/计划.md”", en: "Only in this folder or file, from the top of the vault, such as Projects or Projects/Delta.md" })),
   changed: maybe(either(
     shape({ from: day(), to: maybe(day()) }), shape({ from: maybe(day()), to: day() }),
     shape({ ref: one(["today", "yesterday", "this-week", "this-month", "this-year"]) }), shape({ ref: one(["last-days"]), days: whole(1, 1_000) }),
@@ -73,13 +73,13 @@ const place = shape({
 export type Place = Of<typeof place>;
 
 const found = shape({
-  kind: text(60, { zh: "类型：note、file，或其他模块的 task、comment 等", en: "Its kind: note, file, or one of another module such as task or comment" }),
+  kind: text(60, { zh: "类型：`note`、`file`，或其他模块的 `task`、`comment` 等", en: "Its kind: `note`, `file`, or one of another module such as `task` or `comment`" }),
   file: orNull(path({ zh: "笔记或附件的路径，供 docmodel.get 或 search.list-excerpts 使用", en: "The path of a note or attachment, for docmodel.get or search.list-excerpts" })),
   item: orNull(text<Key>(400, { zh: "条目的编号，供 detail.open 使用", en: "The key of an item, for detail.open" })),
   title: text(limits.title, { zh: "名称", en: "Its name" }),
   where: orNull(text(limits.path, { zh: "所在的文件夹、笔记或条目", en: "The folder, note or item in which it is" })),
   state: orNull(shape({ zh: text(60), en: text(60) }), { zh: "它现在怎样，如“已完成”“已解决”“已过期”；没有什么要说明时为 null", en: "How it stands now, such as Done, Resolved or No longer valid; null if there is nothing to say" }),
-  version: orNull(text(80, { zh: "找到时笔记的版本，作为 docmodel.get 的 since 传入", en: "The version of the note in which it was found; pass it to docmodel.get as since" })),
+  version: orNull(text(80, { zh: "找到时笔记的版本，作为 docmodel.get 的 `since` 传入", en: "The version of the note in which it was found; pass it to docmodel.get as `since`" })),
   changed: orNull(moment({ zh: "最后修改时间", en: "When it was last changed" })),
   matches: count({ zh: "一共匹配几处", en: "How many places match in all" }),
   places: list(place, limits.places, { zh: "其中的几处", en: "Some of these places" }),
@@ -395,7 +395,7 @@ export const searchModule = contract({
     command(openSearch, { id: "search.open-obsidian", input: { with: "obsidian" }, name: { zh: "用 Obsidian 自带的搜索查找", en: "Search with Obsidian's own search" }, icon: "search" }),
   ],
   skill: {
-    zh: "找资料先用 search.find：words 按 Obsidian 的写法，能确定文件夹、类型或时间时一并给出。结果只是线索：引用或修改之前，用 docmodel.get 传入 file、at 和 since（即 version）读原文，附件用 search.list-excerpts。被拒绝为 unsure 说明笔记已经改动，重新搜索即可。complete 为 false 或 left 不为空时，不要说“没有”，要说明哪些没有查。没找到就换个说法或去掉一个条件再查，不要重复同一次搜索。",
-    en: "Begin with search.find: write words as in Obsidian, and add folder, kind or time where you know them. A result is a lead: before you quote or change it, read the note with docmodel.get, passing file, at, and version as since; read attachments with search.list-excerpts. If that is refused as unsure, the note has changed since: search again. While complete is false or left isn't empty, don't say that there is nothing; say what was not searched. If nothing is found, use other words or drop a condition instead of asking the same again.",
+    zh: "找资料先用 search.find：`words` 按 Obsidian 的写法，能确定文件夹、类型或时间时一并给出。结果只是线索：引用或修改之前，用 docmodel.get 传入 `file`、`at` 和 `since`（即 `version`）读原文，附件用 search.list-excerpts。被拒绝为 `unsure` 说明笔记已经改动，重新搜索即可。`complete` 为 false 或 `left` 不为空时，不要说“没有”，要说明哪些没有查。没找到就换个说法或去掉一个条件再查，不要重复同一次搜索。",
+    en: "Begin with search.find: write `words` as in Obsidian, and add folder, kind or time where you know them. A result is a lead: before you quote or change it, read the note with docmodel.get, passing `file`, `at`, and `version` as `since`; read attachments with search.list-excerpts. If that is refused as `unsure`, the note has changed since: search again. While `complete` is false or `left` isn't empty, don't say that there is nothing; say what was not searched. If nothing is found, use other words or drop a condition instead of asking the same again.",
   },
 });
