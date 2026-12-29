@@ -161,3 +161,19 @@ test("when somebody else uses this device, what the first person agreed to stand
   await bench.pass();
   deepStrictEqual([bench.orbit.me.by.person, bench.program.runs.length, ran(bench).length], ["bob", 0, 0]);
 });
+
+test("what waited when the automation was turned off or changed doesn't start when it is on again", async () => {
+  for (const again of ["off and on", "other words"]) {
+    const bench = await open(), automation = await enable(bench), { me } = bench.orbit;
+    bench.program.work = handoff => new Promise(done => handoff.signal.addEventListener("abort", () => done(null), { once: true }));
+    await newTask(bench, "First");
+    await bench.pass();
+    await newTask(bench, "Waiting");
+    await bench.pass();
+    if (again === "off and on") await bench.soon(me.call(turnOff, { automation }));
+    await bench.soon(me.call(turnOn, { automation, when: "task.created", ask: again === "off and on" ? words : "Other words", agreed }, { press: bench.orbit.press(), expect: me.get(automations, automation)!.$.revision }));
+    await bench.soon(me.call(stopRequest, { request: bench.program.runs[0]!.request }));
+    await bench.pass(5_000);
+    deepStrictEqual([bench.program.runs.length, ran(bench).map(({ state, why }) => why ?? state).toSorted()], [1, ["asked", "off"]]);
+  }
+});
