@@ -21,10 +21,11 @@ export async function archiveDestination(file: string) {
   const picked = await version(file);
   return {
     path: file,
-    async commit(bytes: Uint8Array, signal: AbortSignal) {
+    async commit(bytes: Uint8Array, signal: AbortSignal, current?: () => void) {
       const check = async () => {
         if (await version(file) !== picked) throw new Error("The archive destination changed");
         signal.throwIfAborted();
+        current?.();
       };
       await check();
       await replaceFile(file, bytes, undefined, check);

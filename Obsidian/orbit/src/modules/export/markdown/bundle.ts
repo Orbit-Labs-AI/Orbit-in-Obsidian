@@ -4,7 +4,7 @@ import { folderKey } from "../../../shared/home.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { apply, areSafeChanges, FileText } from "../../../shared/markdown/text.ts";
 import type { Span } from "../../../shared/markdown/tree.ts";
-import { isWhole, listTaken, type Cut, type FileRef, type NoteRef, type Outgo, type Outgoing } from "../../../shared/outgoing.ts";
+import { isWhole, listTaken, type Cut, type FileRef, type NoteRef, type Outgo, type Outgoing, type Ways } from "../../../shared/outgoing.ts";
 import type { Diagram, Join, Slugs, Travel } from "../../../shared/travel.ts";
 import { planNames, relativeLink } from "./names.ts";
 import type { BundleFile, MakeBundle } from "./parts.ts";
@@ -78,6 +78,24 @@ function checkText(text: string, vault: string, paths: Iterable<string>) {
   for (const path of paths) if (path.includes("/") && unfolded.includes(folderKey(path))) unsafe();
 }
 
+function filterPrivate(out: Outgoing, from: string, resolved: ReadonlyMap<string, string | null>): Outgoing {
+  const cuts = out.cuts.map((cut): Cut => {
+    const ref = cut.ref;
+    const target = ref && resolved.get(from + "\0" + ("target" in ref ? ref.target : ref.note));
+    if (target === null) return { from: cut.from, to: cut.to, kind: cut.kind, does: "out", what: "", insert: "" };
+    if (!cut.inner) return cut;
+    const inner = filterPrivate(cut.inner, target ?? from, resolved);
+    if (inner.text === cut.inner.text) return { ...cut, inner };
+    const previous = cut.inner.text.split("\n"), lines = cut.insert.split("\n");
+    const insert = inner.text.split("\n").map((line, i) => {
+      const at = Math.min(i, lines.length - 1);
+      return lines[at]!.slice(0, lines[at]!.length - previous[at]!.length) + line;
+    }).join("\n");
+    return { ...cut, inner, insert };
+  });
+  return verified(out.source, { ...out, cuts, text: apply(out.source, cuts) });
+}
+
 export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBundle {
   return async (notes, title, choices, watch) => {
     if (!notes.length) throw new Refusal("no-notes", noNotes);
@@ -117,24 +135,23 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
     for (const [index, path] of roots.entries()) {
       const note = loaded.get(path)!, to = names.notes.get(path)!;
       const text = source.select ? selected(note.text, source.select(note.text), tools.outgo) : note.text;
-      const blocked = new Set<string>(), replies = new Map<string, string | null>();
+      const resolved = new Map<string, string | null>(), replies = new Map<string, string | null>();
       const tasks = new Map<string, () => Promise<string | null>>();
       const ask = (key: string, job: () => Promise<string | null>) => {
         if (!replies.has(key)) tasks.set(key, job);
         return replies.get(key) ?? null;
       };
-      const destination = (ref: NoteRef | FileRef) => {
-        const target = "target" in ref ? ref.target : ref.note;
-        const resolved = target ? source.follow(target, path) : path;
-        if (!resolved || !source.shared(resolved)) {
-          blocked.add(target);
-          if (!resolved && "target" in ref) missing.add(target.split("/").at(-1)!);
-          return null;
-        }
-        return resolved;
+      const destination = (from: string, ref: NoteRef | FileRef) => {
+        const target = "target" in ref ? ref.target : ref.note, key = from + "\0" + target;
+        if (resolved.has(key)) return resolved.get(key)!;
+        const found = target ? source.follow(target, from) : from;
+        const allowed = found && source.shared(found) ? found : null;
+        resolved.set(key, allowed);
+        if (!found && "target" in ref) missing.add(target.split("/").at(-1)!);
+        return allowed;
       };
-      const along = (ref: FileRef) => {
-        const target = destination(ref);
+      const along = (from: string, ref: FileRef) => {
+        const target = destination(from, ref);
         if (!target || /\.(?:md|markdown|base|canvas)$/i.test(target)) return null;
         if (!files.has(target)) {
           guard(target);
@@ -154,8 +171,8 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
         }
         return relativeLink(to, files.get(target)!.to);
       };
-      const link = (ref: NoteRef) => {
-        const target = destination(ref);
+      const link = (from: string, ref: NoteRef) => {
+        const target = destination(from, ref);
         if (!target || !names.notes.has(target) || ref.block) return null;
         const file = target !== path && many ? relativeLink(to, names.notes.get(target)!) : "";
         if (!ref.heading) return file || (target !== path ? "#" + sections[roots.indexOf(target)] : null);
@@ -163,33 +180,37 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
         const at = heads.indexOf(ref.heading);
         return at < 0 ? null : file + "#" + encodeURIComponent(tools.slugs(heads)[at]!);
       };
-      const embed = (ref: NoteRef) => {
-        const target = destination(ref);
-        if (!target || target === path || !/\.md$/i.test(target)) return null;
-        return ask(JSON.stringify([target, ref.heading, ref.block]), async () => {
-          const part = excerpt((await read(target)).text, ref);
-          if (part !== null) included.add(target);
-          return part;
-        });
-      };
-      const freeze = (block: string, info: string) => source.freeze
-        ? ask(JSON.stringify([block, info]), () => source.freeze!(path, block, info, note.version)) : null;
+      const waysFor = (from: string, parents: readonly string[]): Ways & { inside(ref: NoteRef): Ways } => ({
+        ...parents.length === 1 && { keep },
+        along: ref => along(from, ref),
+        link: ref => link(from, ref),
+        embed(ref) {
+          const target = destination(from, ref);
+          if (!target || choices.includeEmbeds === false || parents.includes(target) || !/\.md$/i.test(target)) return null;
+          return ask(JSON.stringify([target, ref.heading, ref.block]), async () => {
+            const part = excerpt((await read(target)).text, ref);
+            if (part !== null) included.add(target);
+            return part;
+          });
+        },
+        inside(ref) {
+          const target = destination(from, ref);
+          return target ? waysFor(target, [...parents, target]) : {};
+        },
+        freeze: (block, info) => source.freeze
+          ? ask(JSON.stringify(["block", from, block, info]), () => source.freeze!(from, block, info, loaded.get(from)!.version)) : null,
+      });
+      const ways = waysFor(path, [path]);
       let result: Outgoing;
       for (;;) {
         signal.throwIfAborted();
-        result = verified(text, tools.outgo(text, { along, embed, link, freeze, keep }));
+        result = verified(text, tools.outgo(text, ways));
         if (!tasks.size) break;
         if (tasks.size + replies.size > 5000) unsafe();
         for (const [key, job] of tasks) replies.set(key, await job());
         tasks.clear();
       }
-      const changes = result.cuts.map((cut): Cut => {
-        if (cut.inner) return cut;
-        const ref = cut.ref;
-        if (!ref || !blocked.has("target" in ref ? ref.target : ref.note)) return cut;
-        return { from: cut.from, to: cut.to, kind: cut.kind, does: "out", what: "", insert: "" };
-      });
-      const clean = verified(text, { ...result, cuts: changes, text: apply(text, changes) });
+      const clean = filterPrivate(result, path, resolved);
       cuts.push(...clean.cuts);
       for (const address of clean.addresses) addresses.add(address);
       const options = { reader: choices.reader, language: source.language, breaks: source.breaks };
@@ -213,7 +234,9 @@ export function makeBundle(source: MarkdownSource, tools: MarkdownTools): MakeBu
     }
     if (parts.length) texts.push({ to: names.name + ".md", text: tools.join(parts) });
     check();
-    for (const output of texts) checkText(output.text, source.vault, touched);
+    const destinations = new Set([...texts, ...files.values()].map(entry => folderKey(entry.to)));
+    const local = [...touched].filter(source => !destinations.has(folderKey(source)));
+    for (const output of texts) checkText(output.text, source.vault, local);
     checkText([names.name, ...texts.map(t => t.to), ...[...files.values()].map(f => f.to)].join("\n"), source.vault, []);
     return { name: names.name, texts, files: [...files.values()], notes: [...included], addresses: [...addresses], missing: [...missing], stays: listTaken({ cuts }), check };
   };

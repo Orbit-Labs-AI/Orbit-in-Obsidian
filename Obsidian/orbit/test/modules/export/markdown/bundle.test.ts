@@ -3,7 +3,7 @@ import test from "node:test";
 import { makeBundle, type MarkdownSource, type MarkdownTools } from "../../../../src/modules/export/markdown/bundle.ts";
 import type { BundleWatch, MarkdownChoices } from "../../../../src/modules/export/markdown/parts.ts";
 import { apply } from "../../../../src/shared/markdown/text.ts";
-import type { Cut, NoteRef, Outgoing } from "../../../../src/shared/outgoing.ts";
+import type { Cut, NoteRef, Outgoing, Ways } from "../../../../src/shared/outgoing.ts";
 
 const note = (path: string) => ({ path, basename: path.split("/").at(-1)!.slice(0, -3), extension: "md", kind: "note" as const });
 const choices: MarkdownChoices = { reader: "github", as: "archive", several: "separate", properties: [] };
@@ -86,6 +86,46 @@ test("export.markdown: a changed word without a named cut or a travel edit never
   const { source } = harbour();
   await assert.rejects(makeBundle(source, { ...tools, outgo: text => ({ ...result(text, []), text: "not the note" }) })([root], "Guide", choices, watch));
   await assert.rejects(makeBundle(source, { ...tools, travel: () => ({ text: "not the note", changes: [], diagrams: [] }) })([root], "Guide", choices, watch));
+});
+
+test("export.markdown: resolve a nested picture in its own folder and remove the entire label of a private link there", { tags: ["export.markdown"] }, async () => {
+  const { source, notes, reads } = harbour();
+  const words = "Tides ![[photo]] [[diary|secret patient]]";
+  notes.set(root.path, "![[details]]");
+  notes.set("Port/Details.md", words);
+  const sourceWithTwins: MarkdownSource = { ...source, follow(name, from) {
+    if (name === "photo") return from === root.path ? "Wrong/Pier.png" : "Coast/View.png";
+    return name === "diary" ? secret : source.follow(name, from);
+  } };
+  const nested: MarkdownTools = { ...tools, outgo(raw, ways) {
+    if (raw === words) {
+      const ref = { target: "photo", words: "photo", width: null };
+      const picture = ways?.along?.(ref), diary = link("diary");
+      ways?.link?.(diary);
+      return result(raw, [
+        { from: 6, to: 16, kind: "attachment", ref, what: "photo", does: "changed", insert: picture ? "![](" + picture + ")" : "", ...picture && { goes: picture } },
+        { from: 17, to: words.length, kind: "vault-link", ref: diary, what: "diary", does: "changed", insert: "secret patient" },
+      ]);
+    }
+    const ref = link("details"), inner = ways?.embed?.(ref);
+    if (!inner) return result(raw, [{ from: 0, to: raw.length, kind: "embed", ref, what: "details", does: "out", insert: "" }]);
+    const child = (ways as Ways & { inside?: (to: NoteRef) => Ways }).inside?.(ref) ?? ways;
+    const inside = nested.outgo(inner, child);
+    return result(raw, [{ from: 0, to: raw.length, kind: "embed", ref, what: "details", inner: inside, does: "brought in", insert: "> " + inside.text }]);
+  } };
+  const out = await makeBundle(sourceWithTwins, nested)([root], "Guide", choices, watch);
+  assert.equal(out.texts[0]!.text.trim(), "> Tides ![](Guide.assets/View.png)");
+  assert.ok(!reads.includes("Wrong/Pier.png"));
+  const skip = await makeBundle(sourceWithTwins, nested)([root], "Guide", { ...choices, includeEmbeds: false }, watch);
+  assert.equal(skip.texts[0]!.text, "");
+  assert.deepEqual(skip.notes, []);
+});
+
+test("export.markdown: a shared attachment in an existing assets folder still has a usable relative link", { tags: ["export.markdown"] }, async () => {
+  const { source } = harbour();
+  const matching: MarkdownSource = { ...source, follow: (name, from) => name === "photo" ? "assets/map.png" : source.follow(name, from) };
+  const out = await makeBundle(matching, tools)([root, other], "Atlas", choices, watch);
+  assert.match(out.texts[0]!.text, /assets\/map\.png/);
 });
 
 test("export.markdown: no source path, vault name or local URI is allowed in the finished Markdown", { tags: ["export.markdown"] }, async () => {

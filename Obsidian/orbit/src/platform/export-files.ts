@@ -36,7 +36,7 @@ export interface VaultTarget {
   createBinary(path: string, data: ArrayBuffer): Promise<unknown>;
 }
 
-export async function saveVaultExport(vault: VaultTarget, title: string, format: "docx" | "zip", bytes: Uint8Array, folderPath?: string, signal?: AbortSignal) {
+export async function saveVaultExport(vault: VaultTarget, title: string, format: "docx" | "zip", bytes: Uint8Array, folderPath?: string, signal?: AbortSignal, check?: () => void) {
   const dir = folderPath?.replace(/\/+$/, "") || "/";
   const { files, folders } = await vault.adapter.list(dir);
   const names = [...files, ...folders].map(path => path.slice(path.lastIndexOf("/") + 1));
@@ -47,6 +47,7 @@ export async function saveVaultExport(vault: VaultTarget, title: string, format:
     candidate = folder.reserve(title, format);
   }
   signal?.throwIfAborted();
+  check?.();
   await vault.createBinary(candidate, Uint8Array.from(bytes).buffer);
   return candidate;
 }

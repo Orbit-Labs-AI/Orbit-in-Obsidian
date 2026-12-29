@@ -40,7 +40,7 @@ export function createMarkdownPlace(
   vault: VaultTarget,
   pack: PackMarkdown,
 ): MarkdownPlace {
-  let picked: { readonly path: string; commit(bytes: Uint8Array, signal: AbortSignal): Promise<void> } | undefined;
+  let picked: { readonly path: string; commit(bytes: Uint8Array, signal: AbortSignal, check?: () => void): Promise<void> } | undefined;
   return {
     async pick(bundle, as, last) {
       picked = undefined;
@@ -56,12 +56,12 @@ export function createMarkdownPlace(
       watch.signal.throwIfAborted();
       bundle.check?.();
       const disk = await desktop();
-      if (!disk) return [await saveVaultExport(vault, bundle.name, "zip", await pack(bundle, watch), "/", watch.signal)];
+      if (!disk) return [await saveVaultExport(vault, bundle.name, "zip", await pack(bundle, watch), "/", watch.signal, bundle.check)];
       if (as === "folder") return (await import("./desktop/markdown-desktop.ts")).writeMarkdownFolder(bundle, to, watch);
       const target = picked;
       picked = undefined;
       if (!target || target.path !== to) throw new Error("Choose an archive destination first");
-      await target.commit(await pack(bundle, watch), watch.signal);
+      await target.commit(await pack(bundle, watch), watch.signal, bundle.check);
       return [to];
     },
   };

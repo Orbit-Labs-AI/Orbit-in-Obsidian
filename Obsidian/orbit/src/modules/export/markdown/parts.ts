@@ -10,5 +10,6 @@ export interface MarkdownChoices {
   readonly several: "merge" | "separate";
   /** Names of the properties that go along. */
   readonly properties: readonly string[];
+  readonly includeEmbeds?: boolean;
 }
 export type MakeBundle = (notes: readonly ExportNoteRef[], title: string, choices: MarkdownChoices, watch: BundleWatch) => Promise<MarkdownBundle>;

@@ -66,6 +66,17 @@ test("export.markdown: a phone creates one numbered archive in the vault and not
   assert.deepEqual(writes, ["Harbour 2.zip"]);
 });
 
+test("export.markdown: a phone rechecks sharing after the destination was read", { tags: ["export.markdown"] }, async () => {
+  let visible = true, writes = 0;
+  const place = createMarkdownPlace(async () => null, {
+    adapter: { list: async () => { visible = false; return { files: [], folders: [] }; }, exists: async () => false },
+    async createBinary() { writes++; },
+  }, archive);
+  const source = { ...bundle(2), check() { if (!visible) throw new Error("private"); } };
+  await assert.rejects(place.write(source, "archive", "/", watch), /private/);
+  assert.equal(writes, 0);
+});
+
 test("export.markdown: an archive is replaced only through the matching, live save dialog", { tags: ["export.markdown"] }, async t => {
   const root = await where(t), to = join(root, "old.zip"), source = bundle(1);
   await writeFile(to, "kept");
