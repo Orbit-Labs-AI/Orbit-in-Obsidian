@@ -173,7 +173,10 @@ test("core-126: transfer.start migrates 10,000 real legacy tasks across 15,001 n
   const migrated = (await world.finish(orbit.me.call(start, {}, { press: orbit.press() }))).out;
   const migrateMs = performance.now() - startMs;
 
-  assert.equal(migrated.whole, true);
+  assert.equal(migrated.whole, false);
+  const partialStatus = (await world.finish(orbit.me.call(transferStatus, {}))).out;
+  assert.equal(partialStatus.is, "stopped");
+  assert.ok(partialStatus.looks > 0);
   assert.equal(noteReads, NOTE_COUNT);
   assert.ok(frameYields > 0, `expected scheduler frame yields during migration, saw ${frameYields}`);
 

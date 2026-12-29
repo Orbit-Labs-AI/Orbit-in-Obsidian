@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { modules } from "../../../src/modules/index.ts";
 import { contract, implement, Orbit, updateSettings, type Json, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { readSources } from "../../../src/modules/transfer/surface.ts";
+import { LEGACY_SETTINGS } from "../../../src/modules/transfer/legacy-settings.ts";
 import { Switch, type Device as TransferDevice } from "../../../src/modules/transfer/engine.ts";
 import { PERSONAL_LEGACY_PLUGINS, TEAM_LEGACY_PLUGINS } from "../../../src/modules/transfer/plugins.ts";
 import { World, Device as TestDevice } from "../../kit/world/world.ts";
@@ -73,7 +74,10 @@ function sampleFor(option: Setting, field: string, entry: NonNullable<Setting["r
   const direct = fixed[option.id + "/" + field] ?? (field === "guidePage" ? fixed["guidePage/guidePage"] : undefined)
     ?? (field === "foldMinutes" ? { raw: 75 } : undefined)
     ?? (field === "hiddenExtensions" ? { raw: ["PDF", "md"] } : undefined);
-  if (direct) return { ...direct, expected: direct.expected !== undefined ? direct.expected : entry.read!(direct.raw) };
+  if (direct) {
+      const rawExpected = direct.expected !== undefined ? direct.expected : entry.read!(direct.raw);
+      return { ...direct, expected: option.type.check(rawExpected, option.id) };
+    }
   if (!entry.read) throw new Error("missing explicit sample for " + option.id + " " + field);
   const pool: Json[] = [
     !option.normal, true, false, "device", "lists", "human", "reuse", "text", "dark", "center", "compact", "date", "preview",
@@ -87,7 +91,7 @@ function sampleFor(option: Setting, field: string, entry: NonNullable<Setting["r
     try { option.type.check(value, option.id); } catch { continue; }
     if (!assert.deepStrictEqual) continue;
     if (JSON.stringify(value) === JSON.stringify(option.normal)) continue;
-    return { raw, expected: value };
+    return { raw, expected: option.type.check(value, option.id) };
   }
   throw new Error("no non-default sample for " + option.id + " " + field);
 }
@@ -129,8 +133,15 @@ function legacyFilesFor(plugin: string, field: string, sample: Sample): Map<stri
   return files;
 }
 
+test("AU-13: production takeover catalog matches every declared Setting with replaces across modules", { tags: ["transfer.plugin-takeover", "config.unified-settings"] }, () => {
+  const declared = modules.flatMap(({ of }) => of.settings ?? []).filter(option => option.replaces?.length);
+  assert.equal(LEGACY_SETTINGS.length, declared.length);
+  assert.deepEqual(LEGACY_SETTINGS.map(option => option.id).sort(), declared.map(option => option.id).sort());
+  assert.equal(new Set(LEGACY_SETTINGS.map(option => option.id)).size, LEGACY_SETTINGS.length);
+});
+
 test("AU-13: every declared Setting.replaces key across modules transfers its legacy value on first awake", { tags: ["transfer.plugin-takeover", "config.unified-settings"] }, async t => {
-  const declared = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings : []);
+  const declared = modules.flatMap(({ of }) => of.settings ?? []);
   const withReplaces = declared.filter(option => option.replaces?.length);
   const allKeys = withReplaces.flatMap(option => option.replaces!.map(entry => entry.key));
   assert.ok(allKeys.length >= 110, "expected the declared legacy setting surface");

@@ -22,6 +22,7 @@ const unpack = <T extends { readonly $: unknown }>(row: T) =>
   Object.fromEntries(Object.entries(row).filter(([key, value]) => key !== "$" && value !== null));
 
 const lineNumber = (index: number | undefined) => index === undefined ? null : index + 1;
+const openCounts = (rows: readonly ImportCount[] | undefined) => (rows ?? []).some(row => row.unread > 0 || row.waiting > 0);
 
 function issue(store: OldStore, one: OldRemark, mine: boolean): Issue {
   const full = one.words ?? "";
@@ -107,10 +108,13 @@ export function migration(context: Context) {
           if (current) turn.importProgress?.({ now: current.kind, counts: current.counts });
           else turn.importProgress?.(undefined);
         } };
-        let completed = false;
+        let completed = false, whole = false, clean = false;
         try {
           const result = await recordMigrator(host, caller, readers)({ edition: store, missingFields: [], dryRun: trial });
-          completed = !signal.aborted && result.status !== "skipped";
+          clean = result.pendingFields.length === 0 && result.warnings.length === 0 && !reports.some(one =>
+            openCounts(one.counts) || openCounts(one.private?.counts) || one.private?.remarks.some(row => row.is !== "decided"));
+          completed = !trial && !signal.aborted && result.status === "done" && clean;
+          whole = !signal.aborted && result.status !== "skipped" && (trial ? clean : completed);
         } finally {
           if (run && !turn.signal.aborted) {
             await keep(store, run, reports);
@@ -118,7 +122,7 @@ export function migration(context: Context) {
           }
         }
         const issues = reports.reduce((n, one) => n + one.remarks.length + (one.private?.remarks.length ?? 0), 0);
-        return { run, counts: reports.flatMap(one => one.counts), whole: completed, looks: Math.min(issues, 5_000) };
+        return { run, counts: reports.flatMap(one => one.counts), whole, looks: Math.min(issues, 5_000) };
       };
       return await (trial ? migrate() : withSyncHold(context, turn, start.id, start.name, migrate));
     } finally {

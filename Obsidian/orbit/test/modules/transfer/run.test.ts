@@ -106,6 +106,51 @@ test("an old task on line zero and later damaged records survive transfer and re
   }
 });
 
+test("AU-01/AU-03: partial imports never report done, clean dry checks stay whole, and a later clean retry earns done", { tags: ["transfer.import-records", "transfer.quarantine-unreadable-note"] }, async t => {
+  const world = new World(), source = new Map([["Orbit/data/a.json", "first"]]);
+  const device = new Device(world, [
+    { of: transferModule, load: () => import("../../../src/modules/transfer/index.ts") },
+    { of: sample, load: async () => ({ default: implement(sample, () => ({
+      operations: { team: writer.take, solo: writer.take }, gives: { "sample.old": one },
+    })) }) },
+  ]);
+  device.setup = () => ({ person: "me", workspace: { kind: "solo", name: "Test" }, services: [offer(oldVersion, {
+    async records() { return { store: "personal" as const, host: { paths: () => source.keys(), roster: [], read: async path => source.get(path) } }; },
+    read: async path => source.get(path) ?? null, devices: async () => [],
+  })] });
+  const orbit = await device.open();
+  t.after(() => device.close());
+
+  source.set("Orbit/data/broken.json", "{broken");
+  const dryDamaged = (await world.finish(orbit.me.call(start, { trial: true }, { press: orbit.press() }))).out;
+  equal(dryDamaged.whole, false);
+  equal(dryDamaged.run, null);
+  equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "waits");
+
+  source.delete("Orbit/data/broken.json");
+  const dryClean = (await world.finish(orbit.me.call(start, { trial: true }, { press: orbit.press() }))).out;
+  equal(dryClean.whole, true);
+  equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "waits");
+
+  source.set("Orbit/data/unknown.json", "unclaimed words");
+  const partial = (await world.finish(orbit.me.call(start, {}, { press: orbit.press() }))).out;
+  equal(partial.whole, false);
+  const partialStatus = (await world.finish(orbit.me.call(transferStatus, {}))).out;
+  equal(partialStatus.is, "stopped");
+  equal(partialStatus.later[0]?.ended ?? partialStatus.first?.ended, undefined);
+
+  source.delete("Orbit/data/unknown.json");
+  const retried = (await world.finish(orbit.me.call(start, {}, { press: orbit.press() }))).out;
+  equal(retried.whole, true);
+  const doneStatus = (await world.finish(orbit.me.call(transferStatus, {}))).out;
+  equal(doneStatus.is, "done");
+
+  source.set("Orbit/data/late-unknown.json", "late unclaimed");
+  const laterPartial = (await world.finish(orbit.me.call(start, {}, { press: orbit.press() }))).out;
+  equal(laterPartial.whole, false);
+  equal((await world.finish(orbit.me.call(transferStatus, {}))).out.is, "stopped");
+});
+
 test("a damaged draft does not hide a readable neighbour in this vault or import another account", { tags: ["transfer.plugin-takeover"] }, t => {
   const entries = { "here-orbit-ui-draft:bad": "{", "here-orbit-ui-draft:ok": '{"text":"untouched"}',
     "other-orbit-ui-draft:notice": '{"text":"other vault"}', "here-orbit-decisions-drafts:ada2": '{"version":1}' };
