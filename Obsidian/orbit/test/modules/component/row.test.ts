@@ -48,3 +48,15 @@ test("a table that is gone, or a place that is no table, gets no row", rows, asy
   assert.equal(one.file, "# Birds\n\nNothing here.\n");
   await one.close();
 });
+
+const LONG = "# Birds\n\nCounted from the dyke at high tide, east of the river.\n\n| Species | Count | Seen by |\n| --- | --- | --- |\n| Godwit | 1 | Ada |\n| Curlew | 5 | Shen |\n| Knot | 9 | Lin |\n\nThe reserve publishes these numbers in spring.\n";
+for (const [what, heads] of [["are swapped", "| Count | Species | Seen by |"], ["have other names", "| Kind | Number | Seen by |"], ["became one more", "| Species | Count | Seen by | Where |"]] as const) for (const isOpen of [false, true]) {
+  test(`the heads of a table ${what} meanwhile, ${isOpen ? "typed in the open note" : "in the file"}, and everything else stays: nothing is written under a wrong head`, rows, async () => {
+    const one = await bench(LONG), pane = isOpen ? one.pages.open(PAGE) : null, table = await one.table(), was = "| Species | Count | Seen by |", from = LONG.indexOf(was);
+    if (pane) pane.type({ from, to: from + was.length, insert: heads }); else one.pages.outside(PAGE, LONG.replace(was, heads));
+    const refused = await one.finish(one.orbit.me.call(addRow, { table: { file: table.file, since: table.since, at: table.at, head: table.head }, row: { Species: "Dunlin", Count: "2" } })).then(() => null, (error: Refusal) => error);
+    assert.ok(refused && ["changed", "unsure", "gone"].includes(refused.code), refused?.code ?? one.now());
+    assert.equal(one.now(), LONG.replace(was, heads));
+    await one.close();
+  });
+}

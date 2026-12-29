@@ -3,11 +3,11 @@ import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
-const out = process.argv[2] ?? process.env["ORBIT_GATE_OUT"], FORM = "```orbit\nform: 看到的\n```\n";
+const only = new RegExp(process.argv[2] ?? ""), out = process.env["ORBIT_GATE_OUT"], FORM = "```orbit\nform: 看到的\n```\n";
 const NOTE = `# 东滩\n\n## 上午\n\n| 物种 | 数量 |\n| --- | --- |\n| 黑腹滨鹬 | 14 |\n\n${FORM}\n## 下午\n\n| 物种 | 数量 |\n| --- | --- |\n| 大杓鹬 | 3 |\n\n${FORM}\n结尾。\n`;
 const MANY = Array.from({ length: 6 }, (_, at) => `## 第 ${at + 1} 天\n\n| 物种 | 数量 |\n| --- | --- |\n| 白鹭 | 1 |\n\n${FORM}`).join("\n");
 
-const session = await openOrbitApp({ name: "component-press", deadlineMs: 230_000, seedFiles: { "Birds.md": NOTE, "Kill.md": `# 观察\n\n${MANY}` } });
+const session = await openOrbitApp({ name: "component-press", deadlineMs: 230_000, seedFiles: { "Read.md": NOTE, "Live.md": NOTE, "Move.md": NOTE, "Kill.md": `# 观察\n\n${MANY}` } });
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), out ? join(out, "press-") : undefined, 12_000);
 const ready = () => hand.until("Orbit runs", () => Boolean((window as any).app?.plugins?.plugins?.orbit?.running?.orbit));
 const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
@@ -19,12 +19,19 @@ const open = async (path: string, live = false) => {
   }, path, live);
   await hand.until("the forms stand in " + path, () => [...document.querySelectorAll(".orbit-block[data-orbit-form] input")].filter(one => one.getClientRects().length).length >= 2);
 };
-/** The nth input of the nth form that can be seen, in the order of the page. */
+/** The nth input of the nth form that can be seen, in the order of the page; the form stands in the middle of the window, as a person scrolls it. */
 const input = (form: number, nth: number) => {
-  const all = [...document.querySelectorAll<HTMLElement>(".orbit-block[data-orbit-form]")].filter(one => one.getClientRects().length);
-  return all[form]?.querySelectorAll<HTMLElement>("input, textarea")[nth];
+  const one = [...document.querySelectorAll<HTMLElement>(".orbit-block[data-orbit-form]")].filter(one => one.getClientRects().length)[form], { top = 0, bottom = 0 } = one?.getBoundingClientRect() ?? {};
+  if (one && (top < 80 || bottom > innerHeight - 80)) one.scrollIntoView({ block: "center" });
+  return one?.querySelectorAll<HTMLElement>("input, textarea")[nth];
 };
-const button = (form: number) => [...document.querySelectorAll<HTMLElement>(".orbit-block[data-orbit-form]")].filter(one => one.getClientRects().length)[form]?.querySelector<HTMLElement>("[data-orbit-form-submit] .orbit-button");
+const button = (form: number) => {
+  const one = [...document.querySelectorAll<HTMLElement>(".orbit-block[data-orbit-form]")].filter(one => one.getClientRects().length)[form], { top = 0, bottom = 0 } = one?.getBoundingClientRect() ?? {};
+  if (one && (top < 80 || bottom > innerHeight - 80)) one.scrollIntoView({ block: "center" });
+  return one?.querySelector<HTMLElement>("[data-orbit-form-submit] .orbit-button");
+};
+/** What the device keeps, for the log of a step that fails. */
+const kept = () => hand.run(() => { const { orbit } = (window as any).app.plugins.plugins.orbit.running, of = orbit.part("component").of.collections[0]; return JSON.stringify([...orbit.me.all(of)].map(({ note, block, values, sent }: any) => ({ note, block, values, sent: sent && (sent.asked ? "asked" : "sent") }))); });
 const typed = (form: number) => hand.run((form: number) => [...[...document.querySelectorAll<HTMLElement>(".orbit-block[data-orbit-form]")].filter(one => one.getClientRects().length)[form]?.querySelectorAll<HTMLInputElement>("input, textarea") ?? []].map(one => one.value), form);
 const file = (path: string) => hand.run(async (path: string) => { const { app } = window as any; return await app.vault.adapter.read(path) as string; }, path);
 const has = (path: string, words: string, times: number) => hand.until(`${words} stands ${times} times in ${path}`, async (path: string, words: string, times: number) => ((await (window as any).app.vault.adapter.read(path)) as string).split(words).length - 1 === times, path, words, times);
@@ -37,46 +44,51 @@ const fillIn = async (form: number, species: string, count: string) => {
 const toast = (words: string) => hand.until("a line says " + words, (words: string) => [...document.querySelectorAll<HTMLElement>(".orbit-toast-text")].some(one => one.innerText.includes(words)), words);
 const undo = () => [...document.querySelectorAll<HTMLElement>(".orbit-toast button, .orbit-toast .orbit-button")].find(one => /撤销|Undo/.test(one.innerText));
 
-await walk(session, hand, "component-press", ready, [
+const steps: Parameters<typeof walk>[4] = [
   ["reading view: the row goes to the table above the form and to no other, the form is empty again, Undo takes it out and gives the words back", async () => {
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 860, deviceScaleFactor: 1, mobile: false });
-    await open("Birds.md");
+    await open("Read.md");
     await fillIn(1, "翻石鹬", "2");
     await hand.picture("1-typed");
     await hand.run((form: number) => { const all = [...document.querySelectorAll<HTMLElement>(".orbit-block[data-orbit-form]")].filter(one => one.getClientRects().length); all[form]!.querySelector<HTMLElement>("[data-orbit-form-submit] .orbit-button")!.click(); }, 1);
     await wait(500);
-    assert.ok(!(await file("Birds.md")).includes("翻石鹬"), "a script's click is nobody's press");
+    assert.ok(!(await file("Read.md")).includes("翻石鹬"), "a script's click is nobody's press");
     await hand.reach("the button of the second form", button, 1);
-    await has("Birds.md", "| 大杓鹬 | 3 |\n| 翻石鹬 | 2 |", 1);
+    await has("Read.md", "| 大杓鹬 | 3 |\n| 翻石鹬 | 2 |", 1);
     await hand.until("the row is seen and the form is empty", () => [...document.querySelectorAll<HTMLElement>("table")].some(one => one.innerText.includes("翻石鹬")) && ![...document.querySelectorAll<HTMLInputElement>(".orbit-block input")].some(one => one.value));
     await toast("翻石鹬");
     await hand.picture("2-added");
     await hand.reach("Undo", undo);
-    await has("Birds.md", "翻石鹬", 0);
+    await has("Read.md", "翻石鹬", 0);
     await hand.until("the words are back in the second form", () => [...document.querySelectorAll<HTMLInputElement>(".orbit-block input")].some(one => one.value === "翻石鹬"));
     assert.deepEqual([await typed(0), await typed(1)], [["", ""], ["翻石鹬", "2"]]);
     await hand.picture("3-undone");
   }],
   ["Live Preview: the same, while the note is open for writing, and one Ctrl+Z of the editor is one row", async () => {
-    await open("Birds.md", true);
+    await open("Live.md", true);
     await fillIn(0, "红颈滨鹬", "40");
     await hand.reach("the button of the first form", button, 0);
-    await has("Birds.md", "| 黑腹滨鹬 | 14 |\n| 红颈滨鹬 | 40 |", 1);
+    await has("Live.md", "| 黑腹滨鹬 | 14 |\n| 红颈滨鹬 | 40 |", 1);
     await hand.picture("4-live");
     await hand.reach("Undo", undo);
-    await has("Birds.md", "红颈滨鹬", 0);
+    await has("Live.md", "红颈滨鹬", 0);
     assert.deepEqual(await typed(0), ["红颈滨鹬", "40"]);
   }],
-  ["the note moves while it is open: the row follows it; once it lies in an archive, nothing can be sent", async () => {
-    await open("Birds.md");
+  ["the note moves while it is open: words and row follow it; once it lies in an archive, nothing can be sent", async () => {
+    await open("Move.md");
+    await fillIn(0, "红颈滨鹬", "40");
+    await wait(200);
+    console.log("    typed:", await kept());
     const move = (to: string) => hand.run(async (to: string) => { const { app } = window as any; const folder = to.split("/")[0]!; if (!app.vault.getAbstractFileByPath(folder)) await app.vault.createFolder(folder); await app.fileManager.renameFile(app.workspace.getActiveFile(), to); }, to);
     await move("Log/Waders.md");
-    await wait(600);
+    await wait(800);
+    console.log("    moved:", await kept(), JSON.stringify(await typed(0)));
     assert.deepEqual(await typed(0), ["红颈滨鹬", "40"], "the words went along");
     await hand.reach("the button after the move", button, 0);
     await has("Log/Waders.md", "| 红颈滨鹬 | 40 |", 1);
+    await fillIn(1, "蛎鹬", "7");
     await move("归档/Waders.md");
-    await wait(600);
+    await wait(800);
     const before = await file("归档/Waders.md");
     await hand.reach("the button in the archive", button, 1).catch(() => {});
     await wait(500);
@@ -109,4 +121,5 @@ await walk(session, hand, "component-press", ready, [
     console.log("    " + told.join("; "));
     await hand.picture("6-after-the-end");
   }],
-]);
+];
+await walk(session, hand, "component-press", ready, steps.filter(([name]) => only.test(name)));
