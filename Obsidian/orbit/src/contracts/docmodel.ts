@@ -104,6 +104,12 @@ export const getBlocks = operation({
   example: { input: { file: "Projects/Delta.md", words: "sediment" } },
 });
 
+const receipt = one({
+  meant: { en: "About to be written", zh: "即将写入" },
+  pending: { en: "Written into the text, not known to be in the file", zh: "已写入正文，尚未确认存入文件" },
+  saved: { en: "Known to have been in the file", zh: "已确认存入文件" },
+}, { en: "How far it got", zh: "写到哪一步" });
+
 export const patchNote = operation({
   id: "docmodel.patch",
   feature: "docmodel.patch",
@@ -120,7 +126,7 @@ export const patchNote = operation({
     since: maybe(version({ en: "`version` of the reading from which the places come. Only blocks with an author's ^id can do without it", zh: "给出这些位置的那次读取的 version；只有作者写了 ^id 的块可以不带" })),
     edits: list(noteEdit, 200, { en: "The changes; all places count from the note as it was read", zh: "各处修改，位置都以读到的笔记为准" }),
     key: maybe(text(200, { en: "A name for this piece of work, if it may be asked twice: the same call with the same key never writes twice", zh: "这次写入的名称；同一次调用用同一名称再次请求，也只写一次" })),
-    dryRun: maybe(flag({ en: "Check everything and write nothing", zh: "只检查，不写入" })),
+    dryRun: maybe(flag({ en: "Check everything and write nothing. With a `key` it also tells what became of the write that had this key", zh: "只检查，不写入。带 key 时还会说明使用这个 key 的那次写入结果如何" })),
   }),
   output: shape({
     path: text(1_100, { en: "Where the note is", zh: "笔记路径" }),
@@ -129,6 +135,7 @@ export const patchNote = operation({
     saved: flag({ en: "Whether it got into the file; false: it stands in the open note and is saved with it", zh: "是否已写入文件；false 表示已在打开的笔记中，随笔记一起保存" }),
     already: flag({ en: "Whether it was written before this call. It was written once; somebody may have changed or undone it since", zh: "调用之前是否已经写入。只写入过一次，之后可能有人修改或撤销" }),
     wrote: maybe(version({ en: "With `already`: the version right after that write. Another one than `version` means that the note has changed since", zh: "与 already 一起给出：那次写入后的版本；与 version 不同，说明之后笔记又有修改" })),
+    kept: maybe(receipt),
   }),
   says: ({ file, edits }, language, nameOf) => {
     const name = file.startsWith("file:") ? nameOf(file) : file;
@@ -151,12 +158,6 @@ export const patchNote = operation({
   },
   example: { input: { file: "Projects/Delta.md", since: "k3f9x2ab01", edits: [{ do: "words", at: "/7mq2c1xd", find: "120 million", text: "about 118 million" }, { do: "insert", at: "/p0s8wz4e", where: "after", text: "Checked against the survey of 2025." }] } },
 });
-
-const receipt = one({
-  meant: { en: "About to be written", zh: "即将写入" },
-  pending: { en: "Written into the text, not known to be in the file", zh: "已写入正文，尚未确认存入文件" },
-  saved: { en: "Known to have been in the file", zh: "已确认存入文件" },
-}, { en: "How far it got", zh: "写到哪一步" });
 
 export const intents = collection({
   id: "docmodel.intents",
@@ -200,7 +201,7 @@ export const keepIntent = operation({
 
 export type NoteWhy =
   | "changed" | "unsure" | "gone" | "words" | "overlap" | "spills" | "broken" | "managed"
-  | "conflict" | "reused" | "busy" | "stopped" | "no-note" | "homeless" | "closed";
+  | "conflict" | "reused" | "busy" | "stopped" | "no-note" | "exists" | "homeless" | "closed";
 export interface NoteCandidate { readonly at: string; readonly text: string }
 export interface NoteRefusal {
   readonly edit: number;
@@ -251,6 +252,48 @@ export const growingAnswers = point<Record<never, never>, GrowingAnswers>({
   eager: true,
 });
 
+/** A note as it reads at this moment, with what is typed and not saved yet. Line ends are LF, and every offset counts in `text`. */
+export interface NoteText {
+  readonly path: string;
+  readonly version: string;
+  readonly text: string;
+  /** The headings in order; `from` to `to` is the whole section. */
+  readonly headings: readonly { readonly level: number; readonly title: string; readonly from: number; readonly to: number }[];
+}
+export interface NoteChange { readonly from: number; readonly to: number; readonly insert: string }
+export interface ManagedWrite {
+  /** Path of the note or its lasting key. */
+  readonly file: string;
+  /** The module that writes. Of all regions that modules keep, only its own are open to it. */
+  readonly module: string;
+  /** As in docmodel.patch: with the same key it is written once. It belongs to the module and the caller. */
+  readonly key?: string | undefined;
+  /** `none` for upkeep that a person hasn't asked for: it is no step of his undo. */
+  readonly undo: "own step" | "none";
+  /** Works the changes out from the note of the moment, at once and without waiting. It may run again if the note changes before it is written. None: nothing is written. What it throws ends the call. */
+  make(now: NoteText): readonly NoteChange[];
+}
+export interface ManagedCreate {
+  /** Path in the vault, with `.md`. Missing folders are made. */
+  readonly path: string;
+  readonly module: string;
+  readonly key?: string | undefined;
+  readonly text: string;
+}
+/** Notes for modules that work out by themselves what to write. The rights of `caller` count as in docmodel.get and docmodel.patch, and each call is refused as these are, with a Refusal. */
+export interface ManagedNotes {
+  read(request: { readonly file: string }, caller: Caller): Promise<NoteText>;
+  write(request: ManagedWrite, caller: Caller): Promise<NoteWritten>;
+  /** Refused with `exists` if a note stands there by now. `back` is empty: nothing here deletes a note. */
+  create(request: ManagedCreate, caller: Caller): Promise<NoteWritten>;
+}
+export const managedNotes = point<Record<never, never>, ManagedNotes>({
+  id: "docmodel.managed",
+  feature: "docmodel.managed-regions",
+  name: { en: "Notes for modules", zh: "供模块读写笔记" },
+  eager: true,
+});
+
 export interface NoteRegion { readonly from: number; readonly to: number }
 /** Parts of a note that a module writes by itself. Whoever else would touch them is told which operation to use. */
 export const noteRegions = point<{ readonly use: string }, (text: string) => Iterable<NoteRegion>>({
@@ -272,9 +315,10 @@ export const docmodelModule = contract({
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],
   operations: { getBlocks, getOutline, patchNote, keepIntent },
-  points: [growingAnswers, noteMoments, noteRegions],
+  points: [growingAnswers, managedNotes, noteMoments, noteRegions],
   gives: [
     give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} }),
+    give(managedNotes, { id: "docmodel.managed", feature: "docmodel.managed-regions", data: {} }),
     give(noteMoments, { id: "docmodel.moment", feature: "docmodel.read-by-places", data: {} }),
   ],
   skill: {
