@@ -26,14 +26,15 @@ export const resolveConflict = operation({
 });
 const settingName = { en: "Change settings", zh: "修改设置" };
 export const updateSettings = operation({
-  id: "config.update", feature: "config.unified-settings", does: "write", agent: "asks", writes: config,
+  id: "config.update", feature: "config.unified-settings", does: "write", agent: "may", writes: config,
   name: settingName, what: settingName, input: shape({ set: fields.values, for: layers }),
   says: (input, language) => `${settingName[language]}: ${JSON.stringify(input)}`,
 });
 const switchName = { en: "Switch a module on or off", zh: "开启或关闭模块" };
 export const switchModule = operation({
-  id: "runtime.switch-module", feature: "runtime.switch-modules", does: "write", agent: "never", writes: config,
+  id: "runtime.switch-module", feature: "runtime.switch-modules", does: "write", agent: "may", writes: config,
   name: switchName, what: switchName, input: shape({ module: text(80), on: flag(), for: layers }),
+  output: shape({ along: list(text(80), 200), says: shape({ en: text(1000), zh: text(1000) }) }),
   says: (input, language) => `${switchName[language]}: ${JSON.stringify(input)}`,
 });
 export const expired = (at: string | number, now: number) => {
@@ -101,7 +102,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         const steps = await Promise.all(act.do.map(async change => {
           const of = find(change.in);
           if (of && !store.has(of)) await store.load(of);
-          if (change.made) return [{ change, path: GONE, before: [] as Head[] }];
+          if (change.made && change.in !== settings.id && change.in !== deviceSettings.id) return [{ change, path: GONE, before: [] as Head[] }];
           return Promise.all(Object.keys(change.set).map(async path => ({ change, path, before: await prior(store, change, path) })));
         }));
         return { act, steps: steps.flat(), keep: new Set() };
@@ -115,11 +116,11 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           const leave = () => { keep.add(change.in); kept.push(target); };
           if (!of || !before) { leave(); continue; }
           const table = store.table(of), heads = table.heads(id, path), same = (a: string) => table.name(a) === table.name(act.act);
-          if (change.made ? heads.length : heads.length !== 1 || !same(heads[0]!.stamp.act)) { leave(); continue; }
+          if (path === GONE && change.made ? heads.length : heads.length !== 1 || !same(heads[0]!.stamp.act)) { leave(); continue; }
           const old = before[0];
           if (before.some(h => !equal(h.value, old?.value) || !equal(h.about, old?.about))) {
             leave();
-            alternatives.push(target + ": " + before.map(h => h.stamp.act + " = " + JSON.stringify(h.value)).join(", "));
+            alternatives.push(target + ": " + before.map(h => h.stamp.act).join(", "));
             continue;
           }
           if (old && !table.accepts(path, old.value)) { leave(); continue; }
