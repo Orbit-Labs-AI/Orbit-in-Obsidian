@@ -4,8 +4,8 @@
 {"old":"discuss/mention.link-reminder","to":"mention.convert","why":"A new task and one that exists are two answers to the same mention, in one form; no ID is written into the note any more."}
 {"old":"discuss/mention.literal-personal","to":"mention.names","why":"One reading for one person and for a team; code, formulas, links and quotations stay text."}
 {"old":"discuss/mention.note-rewrites","to":"mention.called","why":"One rule for notes and comments says when somebody is named anew."}
-{"old":"discuss/mention.notify-round","to":"mention.resend","why":"One command does it; raising a property did the same before dev.17, and no version that dev.24 works beside still writes it."}
-{"old":"discuss/mention.resend-comment","to":"mention.resend","why":"One command does it; raising a property did the same before dev.17, and no version that dev.24 works beside still writes it."}
+{"old":"discuss/mention.notify-round","to":"mention.resend","why":"Send again uses a page comment; older increases remain readable under the previous permissions, never as a second send."}
+{"old":"discuss/mention.resend-comment","to":"mention.resend","why":"Send again uses a page comment; older increases remain readable under the previous permissions, never as a second send."}
 {"old":"discuss/mention.suggest","to":"mention.choose","why":"One list for notes and text fields, with things beside people and agents."}
 {"old":"identity/mention.block","to":"mention.places"}
 {"old":"identity/mention.broadcast","to":"mention.everyone","why":"Two surveys describe the same entry of the list."}
@@ -18,12 +18,12 @@
 {"old":"identity/mention.live-fields","to":"mention.choose","why":"One list for notes and text fields, with things beside people and agents."}
 {"old":"identity/mention.pin","to":"mention.convert","why":"A new task and one that exists are two answers to the same mention, in one form; no ID is written into the note any more."}
 {"old":"identity/mention.reading-chip","to":"mention.name-button","why":"One button while writing and while reading."}
-{"old":"identity/mention.resend","to":"mention.resend","why":"One command does it; raising a property did the same before dev.17, and no version that dev.24 works beside still writes it."}
+{"old":"identity/mention.resend","to":"mention.resend","why":"Send again uses a page comment; older increases remain readable under the previous permissions, never as a second send."}
 {"old":"identity/mention.resolve-name","to":"mention.names","why":"One reading for one person and for a team; code, formulas, links and quotations stay text."}
 {"old":"identity/mention.rewritten","to":"mention.called","why":"One rule for notes and comments says when somebody is named anew."}
-{"old":"identity/mention.round","to":"mention.resend","why":"One command does it; raising a property did the same before dev.17, and no version that dev.24 works beside still writes it."}
+{"old":"identity/mention.round","to":"mention.resend","why":"Send again uses a page comment; older increases remain readable under the previous permissions, never as a second send."}
 {"old":"identity/mention.solo-text","to":"mention.names","why":"One reading for one person and for a team; code, formulas, links and quotations stay text."}
-{"old":"kernel/notify.bridge-resend","to":"mention.resend","why":"One command does it; raising a property did the same before dev.17, and no version that dev.24 works beside still writes it."}
+{"old":"kernel/notify.bridge-resend","to":"mention.resend","why":"Send again uses a page comment; older increases remain readable under the previous permissions, never as a second send."}
 {"old":"kernel/task.bridge-accept","to":"mention.convert","why":"A new task and one that exists are two answers to the same mention, in one form; no ID is written into the note any more."}
 {"old":"work/mention.convert","to":"mention.convert","why":"A new task and one that exists are two answers to the same mention, in one form; no ID is written into the note any more."}
 {"old":"work/mention.link-task","to":"mention.convert","why":"A new task and one that exists are two answers to the same mention, in one form; no ID is written into the note any more."}

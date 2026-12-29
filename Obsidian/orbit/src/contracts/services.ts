@@ -33,6 +33,33 @@ export const net: Service<Net> = service<Net>("net", {
   zh: "此设备当前无法访问网络。",
 }, "named");
 
+type OperationCheckedPress = Gesture;
+
+export interface WebRequest {
+  readonly url: string;
+  readonly press?: OperationCheckedPress | undefined;
+  readonly kind: "head" | "page" | "picture";
+  readonly most: number;
+}
+
+export type WebRoute = "direct" | "verified" | "http" | "http-verified" | "socks5" | "socks5-verified" | "phone";
+
+export interface WebResponse extends NetResponse {
+  readonly route: readonly WebRoute[];
+  readonly unchecked?: { readonly en: string; readonly zh: string };
+}
+
+export interface Web {
+  readonly online: boolean;
+  readonly needsPress: boolean;
+  fetch(request: WebRequest, signal: AbortSignal): Promise<WebResponse>;
+}
+
+export const web: Service<Web> = service<Web>("web", {
+  en: "Public web pages are unavailable on this device.",
+  zh: "此设备无法访问公开网页。",
+}, "named");
+
 export interface Secrets {
   get(name: string): Promise<string | undefined>;
   set(name: string, value: string | null): Promise<void>;
@@ -173,4 +200,36 @@ export interface Printing {
 export const printing: Service<Printing> = service<Printing>("printing", {
   en: "PDF printing is only available on desktop.",
   zh: "仅桌面端支持 PDF 打印。",
+}, "named");
+
+export interface VaultCommit {
+  readonly id: string;
+  /** When its author wrote it, in milliseconds. */
+  readonly at: number;
+  readonly author: { readonly name: string; readonly email: string };
+  readonly message: string;
+  /** What it changed. Empty for a merge, which only repeats what its parents say. */
+  readonly changes: readonly {
+    readonly path: string;
+    /** Where the file lay before, if it was moved. */
+    readonly was: string | null;
+    /** What the file held before and after, as `contents` takes it; null where there was no file. */
+    readonly before: string | null;
+    readonly after: string | null;
+  }[];
+}
+
+/** What Git remembers of all files of the vault. It only reads. No program starts before somebody asks, and none outlives the signal. */
+export interface VaultHistory {
+  /** The commit on which the vault stands; null in a repository that has none. */
+  head(signal: AbortSignal): Promise<string | null>;
+  /** Newest first, down to `after`, which isn't given again. Refused as "rewritten" if `after` no longer lies below `head`: then ask without it. */
+  commits(head: string, after: string | null, signal: AbortSignal): AsyncIterable<VaultCommit>;
+  /** Ask for many at once: they share one program. In the order asked, null for what isn't there. */
+  contents(ids: readonly string[], signal: AbortSignal): AsyncIterable<Uint8Array | null>;
+}
+
+export const vaultHistory: Service<VaultHistory> = service<VaultHistory>("vaultHistory", {
+  en: "Git’s history can only be read on a computer, in a vault that is a Git repository.",
+  zh: "只有在电脑上、且仓库由 Git 管理时，才能读取 Git 历史。",
 }, "named");

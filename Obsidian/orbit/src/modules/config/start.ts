@@ -12,6 +12,7 @@ const words = {
   later: ["以后想改什么，都在 Obsidian 设置的“Orbit in Obsidian”里。", "Whatever you want to change later is in Obsidian's settings, under Orbit in Obsidian."],
   updated: ["Orbit 更新了", "Orbit was updated"],
   brought: ["更新带来了下面的设置。带下划线的词可以改，以后也能在设置里改。", "This is new. Change any underlined word now, or later in the settings."],
+  paletteOne: ["以后可以在命令面板里输入 Orbit 找到它。", "Later you find it in the command palette, under Orbit."],
   palette: ["以后可以在命令面板里输入 Orbit 找到它们。", "Later you find them in the command palette, under Orbit."],
   go: ["开始使用", "Start"],
 } satisfies Record<string, Words>;
@@ -32,6 +33,8 @@ export function finished(tx: Tx, { settings }: Settings): void {
 }
 
 type Line = { readonly first: number; readonly id: string } & ({ readonly setting: Setting; readonly feature: Name } | { readonly part: SettingsPartItem });
+export const paletteWords = (count: number): Words => count === 1 ? words.paletteOne : words.palette;
+
 /** The settings themselves and the parts of pages that are marked `first`, of the modules that are there and on. */
 export function firstLines(stay: SettingsStay, modules: readonly ModuleState[], parts: readonly SettingsPartItem[]): readonly Line[] {
   const env = { workspace: stay.workspace, form: stay.form, carrier: stay.carrier };
@@ -67,7 +70,7 @@ const FirstPage = component({
         : h(PartRowView, { key: line.id, part: line.part, stay, offers })),
       open.length > 0 && h(SettingWays, { key: "ways" }, ...open.map(({ id, icon = "circle", label, onPress }) =>
         h(UnfoldingAction, { key: id, icon, label, words: "shown", onPress: from => { onDone(); return onPress(from); } }))),
-      open.length > 0 && h(SettingIntro, { key: "palette", text: words.palette }));
+      open.length > 0 && h(SettingIntro, { key: "palette", text: paletteWords(open.length) }));
   };
 });
 
