@@ -36,6 +36,15 @@ async function read(pdf: ReturnType<typeof createPdf>, spec: unknown) {
   return out;
 }
 
+test("attachment PDF loading and cleanup failures retain the right refusal", { tags: ["search.files"] }, async () => {
+  const missing = createPdf(async () => { throw new Error("unavailable"); });
+  await assert.rejects(read(missing, {}), (e: unknown) => e instanceof Refusal && e.code === "no-reader");
+  const oversized = createPdf(async () => ({ getDocument: () => ({ promise: Promise.resolve({
+    numPages: pdfPageLimit + 1, async getPage() { throw new Error("not reached"); }, destroy() { throw new Error("cleanup"); },
+  }) }) }));
+  await assert.rejects(read(oversized, {}), (e: unknown) => e instanceof Refusal && e.code === "too-large");
+});
+
 test("a host without a PDF reader does not report the file as damaged", { tags: ["search.files"] }, async () => {
   const pdf = createPdf(async () => undefined);
   await assert.rejects(read(pdf, { pages: ["quay"] }), (error: unknown) => error instanceof Refusal && error.code === "no-reader");

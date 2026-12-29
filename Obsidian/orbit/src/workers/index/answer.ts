@@ -197,7 +197,7 @@ export class Results {
     }
     const shown = fit;
     this.#offer(sheet, { ...match, fit }, file.path, file.changed, file.created, matches => {
-      const { version, places } = note ? this.#engine.placesOf(sheet, shown, this.#places) : wordsPlaces(sheet, shown, this.#places);
+      const { version, places } = note ? this.#engine.placesOf(sheet, shown, this.#places) : wordsPlaces(sheet, shown, this.#places, this.#ask.limits);
       return {
         kind: note ? "note" : "file", file: file.path, item: null,
         title: sheet.title.slice(0, this.#ask.limits.title), where: file.path.slice(0, file.path.lastIndexOf("/") + 1) || null,

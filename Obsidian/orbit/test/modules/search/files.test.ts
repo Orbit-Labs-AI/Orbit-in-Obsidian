@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { settingsTab } from "../../../src/contracts/config.ts";
 import { registeredFiles } from "../../../src/contracts/document.ts";
-import { fileReaders, listExcerpts, type FilePart, type FindInput } from "../../../src/contracts/search.ts";
+import { fileReaders, find, limits, listExcerpts, type FilePart, type FindInput } from "../../../src/contracts/search.ts";
 import { pdf } from "../../../src/contracts/services.ts";
 import { files, Refusal, type Context, type Eye, type Item, type Point, type Service } from "../../../src/kernel/index.ts";
 import { Work } from "../../../src/kernel/work.ts";
-import { listExcerptsOf, memoryKeep, searchFiles, SearchFiles, type Source, type WordKeep } from "../../../src/modules/search/files.ts";
+import { indexedKeep, listExcerptsOf, memoryKeep, searchFiles, SearchFiles, type Source, type WordKeep } from "../../../src/modules/search/files.ts";
 import { SearchKeep } from "../../../src/modules/search/keep.ts";
 import { createPdf } from "../../../src/platform/services/pdf.ts";
 import { readQuestion } from "../../../src/shared/search/words.ts";
@@ -95,7 +95,7 @@ function plain(pdfCalls = { count: 0 }, extra: { readonly mobile?: boolean; read
   return { world, clock, life, disk, files, closed, calls: pdfCalls };
 }
 
-function searching(options: { readonly mobile?: boolean; readonly pdfCalls?: { count: number } } = {}) {
+function searching(options: { readonly mobile?: boolean; readonly pdfCalls?: { count: number }; readonly store?: WordKeep; readonly source?: Source } = {}) {
   const world = new World(), clock = new Device(world, []).clock, life = new AbortController();
   const pool = createFakeWorkers({ signal: life.signal });
   const errors: unknown[] = [];
@@ -106,7 +106,8 @@ function searching(options: { readonly mobile?: boolean; readonly pdfCalls?: { c
   const calls = options.pdfCalls ?? { count: 0 };
   const files = new SearchFiles({
     vaultFiles: disk.service, closed: path => state.keep?.closed(path) ?? false, mobile: options.mobile ?? false,
-    signal: life.signal, pdf: fakePdf(calls), store: memoryKeep(),
+    signal: life.signal, pdf: fakePdf(calls), store: options.store ?? memoryKeep(),
+    ...(options.source ? { given: () => [options.source!] } : {}),
   });
   pool.register("index", worker => {
     const post = createIndex({
@@ -127,14 +128,14 @@ function searching(options: { readonly mobile?: boolean; readonly pdfCalls?: { c
   });
   const keep = new SearchKeep({
     vault: disk.service, workers: pool.service, mobile: options.mobile ?? false, signal: life.signal, work, now: clock.now,
-    readWords: (file, signal) => files.words(file, signal), moved() {},
+    readWords: (file, signal) => files.words(file, signal), forgetWords: change => files.forget(change), moved() {},
   });
   state.keep = keep;
-  keep.guard({ privacy: () => "shared" });
+  keep.guard({ privacy: path => path.startsWith("Private/") ? "private" : "shared" });
   const excluded = new Set<string>();
   keep.scope({ why: path => excluded.has(path) ? "excluded" : null, watch: () => () => {} });
-  const find = async (words: string, input: Partial<FindInput> = {}) => {
-    const pages = keep.find({ words, ...input }, life.signal);
+  const find = async (words: string, input: Partial<FindInput> = {}, signal = life.signal) => {
+    const pages = keep.find({ words, ...input }, signal);
     for (;;) {
       const page = await pages.next();
       if (page.done) return page.value;
@@ -147,6 +148,146 @@ function searching(options: { readonly mobile?: boolean; readonly pdfCalls?: { c
   };
   return { world, disk, files, keep, find, sent, calls, end };
 }
+
+test("attachment cache evicts changed, deleted and restricted paths even while search sleeps, and clears on policy and rebuild", { tags: ["search.files", "search.closed-folders"] }, async () => {
+  const keys = new Set<string>();
+  const store: WordKeep = {
+    async get() { return undefined; },
+    async put(key) { keys.add(key); },
+    async evict(gone) { for (const key of gone) keys.delete(key); },
+    async clear() { keys.clear(); },
+  };
+  const v = searching({ store });
+  const file = "Files/a.pdf", bytes = pdfBytes({ pages: ["private"] });
+  const read = () => v.files.listExcerpts({ file }, new AbortController().signal);
+  v.keep.folders(["Closed"]);
+  const flush = () => v.world.run(v.world.now + 5);
+  for (const invalidate of [
+    () => v.disk.remove(file), () => v.disk.put(file, "new"),
+    () => v.disk.rename(file, "Closed/a.pdf"), () => v.disk.rename(file, "Private/a.pdf"),
+    () => v.keep.folders(["Closed", "Files"]), () => v.keep.policyChanged(), () => v.keep.rebuild(),
+  ]) {
+    v.disk.seed(file, bytes);
+    const before = v.calls.count;
+    await read();
+    assert.equal(v.calls.count, before + 1);
+    assert.equal(keys.size, 1);
+    await invalidate();
+    await flush();
+    assert.equal(keys.size, 0);
+    v.keep.folders(["Closed"]);
+  }
+  v.disk.seed(file, bytes);
+  await read();
+  v.disk.put(file, pdfBytes({ pages: ["replacement"] }));
+  assert.equal((await read()).excerpts[0]?.text, "replacement");
+  assert.equal(keys.size, 1);
+  await flush();
+  assert.equal(keys.size, 0);
+  v.end();
+});
+
+test("attachment cache isolates Canvas and text readers", { tags: ["search.files"] }, async () => {
+  const raw = JSON.stringify({ nodes: [{ text: "harbour" }] });
+  const v = plain();
+  v.disk.seed("map.canvas", raw);
+  v.disk.seed("map.txt", raw);
+  const read = async (file: string) => (await v.files.listExcerpts({ file }, v.life.signal)).excerpts[0]?.text;
+  assert.equal(await read("map.canvas"), "harbour");
+  assert.equal(await read("map.txt"), raw);
+  v.life.abort();
+});
+
+test("attachment cache failures do not poison future opens or prevent live extraction", { tags: ["search.files"] }, async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  let attempts = 0;
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: {
+    open() { attempts++; throw new DOMException("blocked", "SecurityError"); },
+  } });
+  try {
+    const cache = indexedKeep("synthetic");
+    await assert.rejects(cache.get("a"), DOMException);
+    await assert.rejects(cache.get("b"), DOMException);
+    assert.equal(attempts, 2);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "indexedDB", original);
+    else Reflect.deleteProperty(globalThis, "indexedDB");
+  }
+  const quota = async () => { throw new DOMException("full", "QuotaExceededError"); };
+  for (const store of [{ ...memoryKeep(), get: quota }, { ...memoryKeep(), put: quota }]) {
+    const limited = plain(undefined, { store });
+    limited.disk.seed("test.txt", "fresh");
+    assert.equal((await limited.files.listExcerpts({ file: "test.txt" }, limited.life.signal)).excerpts[0]?.text, "fresh");
+    limited.life.abort();
+  }
+});
+
+test("attachment excerpts fit the search.find output including both ellipses and surrogate boundaries", { tags: ["search.files"] }, async () => {
+  const v = searching();
+  for (const [n, start] of [0, 301, 602].entries()) v.disk.seed(n + ".txt", "🚢".repeat(start) + "quay" + "🚢".repeat(602 - start));
+  const answer = await v.world.finish(v.find("quay"));
+  find.output.check(answer, "out");
+  assert.equal(answer.found.length, 3);
+  for (const row of answer.found) {
+    const { excerpt, marks } = row.places[0]!;
+    assert.ok(excerpt.length <= limits.excerpt && excerpt.isWellFormed());
+    assert.equal(excerpt.slice(marks[0]!.from, marks[0]!.to), "quay");
+  }
+  v.end();
+});
+
+test("attachment extraction may outlast the worker silence deadline", { tags: ["search.files"] }, async () => {
+  const v = searching({ source: { what: "pdf", endings: ["pdf"], read: async () => ({
+    async *read() { await v.world.pause(2_500); yield { at: "page=1", page: 1, text: "harbour" }; },
+  }) } });
+  v.disk.seed("slow.pdf", "sample");
+  const result = await v.world.finish(v.find("harbour"));
+  assert.equal(result.found[0]?.file, "slow.pdf");
+  v.end();
+});
+
+test("attachment cancellation reaches the reader and releases the queue before a slow host returns", { tags: ["search.files"] }, async () => {
+  const cancel = new AbortController();
+  const signals: AbortSignal[] = [];
+  const v = searching({ source: { what: "pdf", endings: ["pdf"], read: async () => ({
+    async *read(_, signal) {
+      signals.push(signal);
+      await v.world.pause(5_000);
+      yield { at: "page=1", page: 1, text: "late" };
+    },
+  }) } });
+  v.disk.seed("slow.pdf", "sample");
+  v.disk.seed("fresh.txt", "fresh");
+  const result = assert.rejects(v.find("late", {}, cancel.signal), (e: unknown) => e instanceof Refusal && e.code === "stopped");
+  await v.world.run(v.world.now + 100);
+  assert.equal(signals.length, 1);
+  cancel.abort();
+  await v.world.run(v.world.now + 10);
+  await result;
+  assert.ok(signals[0]!.aborted);
+  let value = "";
+  const next = v.files.listExcerpts({ file: "fresh.txt" }, new AbortController().signal).then(row => { value = row.excerpts[0]!.text; });
+  await v.world.run(v.world.now + 100);
+  assert.equal(value, "fresh");
+  await next;
+  v.end();
+});
+
+test("attachment Word parsing rejects unclosed runs", { tags: ["search.files"] }, async () => {
+  const v = plain();
+  const raw = encoder.encode("<w:t>".repeat(5_000));
+  v.disk.seed("bad.docx", zip([{ name: "word/document.xml", data: raw }]));
+  await assert.rejects(v.files.listExcerpts({ file: "bad.docx" }, v.life.signal), (e: unknown) => e instanceof Refusal && e.code === "damaged");
+  v.life.abort();
+});
+
+test("attachment Word parsing decodes only own XML entities", { tags: ["search.files"] }, async () => {
+  const v = plain();
+  v.disk.seed("safe.docx", await docx("a &amp; &toString; &constructor; b"));
+  const row = await v.files.listExcerpts({ file: "safe.docx" }, v.life.signal);
+  assert.equal(row.excerpts[0]?.text, "a & &toString; &constructor; b\n");
+  v.life.abort();
+});
 
 test("a locked, a damaged, a scanned and a 300-page PDF say what they are through search.list-excerpts, with Word, canvas and text", { tags: ["search.files"] }, async () => {
   const v = plain();
@@ -194,6 +335,7 @@ test("a locked, a damaged, a scanned and a 300-page PDF say what they are throug
 test("a folder closed during a cache lookup blocks both the answer and indexing", { tags: ["search.files", "search.closed-folders"] }, async () => {
   const path = "Files/plan.pdf", closed = new Set<string>();
   const store: WordKeep = {
+    ...memoryKeep(),
     async get() {
       closed.add(path);
       return { text: "private", parts: [{ at: "page=1", page: 1, text: "private" }] };

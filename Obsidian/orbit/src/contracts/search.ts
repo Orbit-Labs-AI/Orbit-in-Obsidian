@@ -2,7 +2,7 @@ import {
   collection, command, contract, day, either, files, flag, key, list, maybe, moment, one, operation, orNull, point, setting, settingsPart, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { About, AnyCollection, Context, Eye, Key, Moment, Name, Of, Stop } from "../kernel/index.ts";
-import { clipboard, pdf, workers } from "./services.ts";
+import { clipboard, workers } from "./services.ts";
 
 export const limits = {
   words: 2_000, kinds: 20, found: 200, usualFound: 20, places: 200, usualPlaces: 3, excerpt: 400, marks: 40, title: 300, path: 1_100, place: 2_000, folders: 200, recent: 50, name: 100,
@@ -135,7 +135,7 @@ export const find = operation({
 export type FindInput = Of<typeof find.input>;
 
 export const listExcerpts = operation({
-  id: "search.list-excerpts", feature: "search.files", does: "read", agent: "may", uses: [files, pdf],
+  id: "search.list-excerpts", feature: "search.files", does: "read", agent: "may", uses: [files],
   name: { zh: "读取附件里的文字", en: "Read the words of an attachment" },
   what: {
     zh: "按页给出 PDF、Word、画布或文本文件中的文字，不要求已经在索引里。笔记用 docmodel.get 读取。",

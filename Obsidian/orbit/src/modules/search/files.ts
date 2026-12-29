@@ -4,9 +4,10 @@ import { fileReaders, listExcerpts, limits, type FilePart, type FileReader, type
 import { pdf, type Pdf } from "../../contracts/services.ts";
 import { digest, files, Refusal, type Context, type Eye, type Item, type Of } from "../../kernel/index.ts";
 import { hash } from "../../shared/markdown/units.ts";
-import type { Files } from "../../kernel/index.ts";
+import type { FileChange, Files } from "../../kernel/index.ts";
 import type { NamedFile, WordPart } from "../../shared/search/types.ts";
 import type { WordsRead } from "./keep.ts";
+import { onStop } from "./line.ts";
 
 export const COMPUTER_BYTES = 50_000_000;
 export const MOBILE_BYTES = 20_000_000;
@@ -22,9 +23,12 @@ export interface KeptWords { readonly text: string; readonly parts: readonly Fil
 export interface WordKeep {
   get(digest: string): Promise<KeptWords | undefined>;
   put(digest: string, words: KeptWords): Promise<void>;
+  evict(keys: ReadonlySet<string>): Promise<void>;
+  clear(): Promise<void>;
 }
 
 export interface Source {
+  readonly id?: string;
   readonly what: ReaderKind;
   readonly endings: readonly string[];
   readonly read: () => Promise<FileReader | undefined>;
@@ -48,9 +52,21 @@ export interface FilesHome {
 
 export function memoryKeep(): WordKeep {
   const rows = new Map<string, KeptWords>();
+  let size = 0;
+  function remove(key: string) {
+    size -= rows.get(key)?.text.length ?? 0;
+    rows.delete(key);
+  }
   return {
     async get(key) { return rows.get(key); },
-    async put(key, words) { rows.set(key, words); },
+    async put(key, words) {
+      remove(key);
+      rows.set(key, words);
+      size += words.text.length;
+      while (rows.size > 64 || size > 2_000_000) remove(rows.keys().next().value!);
+    },
+    async evict(keys) { for (const key of keys) remove(key); },
+    async clear() { rows.clear(); size = 0; },
   };
 }
 
@@ -60,13 +76,26 @@ export function indexedKeep(name: string): WordKeep {
   const db = () => opening ??= new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(name, 1);
     request.onupgradeneeded = () => { request.result.createObjectStore("words"); };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => { db.close(); opening = undefined; };
+      db.onclose = () => { opening = undefined; };
+      resolve(db);
+    };
     request.onerror = () => reject(request.error);
-  });
+  }).catch(error => { opening = undefined; throw error; });
   const done = <T>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+  async function write(apply: (store: IDBObjectStore) => void) {
+    const tx = (await db()).transaction("words", "readwrite");
+    apply(tx.objectStore("words"));
+    await new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve();
+      tx.onabort = tx.onerror = () => reject(tx.error);
+    });
+  }
   return {
     async get(key) {
       const row = await done((await db()).transaction("words", "readonly").objectStore("words").get(key));
@@ -74,14 +103,9 @@ export function indexedKeep(name: string): WordKeep {
       const kept = row as { readonly text?: unknown; readonly parts?: unknown };
       return typeof kept.text === "string" && Array.isArray(kept.parts) ? { text: kept.text, parts: kept.parts as readonly FilePart[] } : undefined;
     },
-    async put(key, words) {
-      const tx = (await db()).transaction("words", "readwrite");
-      tx.objectStore("words").put({ text: words.text, parts: words.parts }, key);
-      await new Promise<void>((resolve, reject) => {
-        tx.oncomplete = () => resolve();
-        tx.onabort = tx.onerror = () => reject(tx.error);
-      });
-    },
+    put: (key, words) => write(store => { store.put(words, key); }),
+    evict: keys => write(store => { for (const key of keys) store.delete(key); }),
+    clear: () => write(store => { store.clear(); }),
   };
 }
 
@@ -108,20 +132,30 @@ function xmlText(text: string) {
       const point = code[1] === "x" || code[1] === "X" ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
       return Number.isFinite(point) && point >= 0 && point <= 0x10ffff ? String.fromCodePoint(point) : whole;
     }
-    return named[code] ?? whole;
+    return Object.hasOwn(named, code) ? named[code]! : whole;
   });
 }
 
 function docxWords(xml: string) {
-  let out = "";
-  const token = /<\/w:p>|<w:tab\b[^>]*\/>|<w:(?:br|cr)\b[^>]*\/>|<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g;
-  for (let found = token.exec(xml); found; found = token.exec(xml)) {
-    if (found[1] !== undefined) out += xmlText(found[1]);
-    else if (found[0] === "</w:p>") out += "\n";
-    else if (found[0].startsWith("<w:tab")) out += "\t";
-    else out += "\n";
+  const pieces: string[] = [];
+  let cursor = 0, text = false;
+  while (cursor < xml.length) {
+    const start = xml.indexOf("<", cursor);
+    if (start < 0) break;
+    const end = xml.indexOf(">", start + 1);
+    if (end < 0) throw damaged();
+    const tag = xml.slice(start + 1, end);
+    if (text) {
+      if (tag !== "/w:t") throw damaged();
+      pieces.push(xmlText(xml.slice(cursor, start)));
+      text = false;
+    } else if (/^w:t(?:\s|$)/.test(tag) && !tag.endsWith("/")) text = true;
+    else if (tag === "/w:p" || /^w:(?:br|cr)\b/.test(tag)) pieces.push("\n");
+    else if (/^w:tab\b/.test(tag)) pieces.push("\t");
+    cursor = end + 1;
   }
-  return out;
+  if (text) throw damaged();
+  return pieces.join("");
 }
 
 async function inflate(data: Uint8Array, signal: AbortSignal) {
@@ -258,7 +292,11 @@ export class SearchFiles {
   readonly #builtin: readonly Builtin[];
   #given: readonly Source[] = [];
   #queue: Promise<unknown> = Promise.resolve();
-  readonly #memory = new Map<string, KeptWords>();
+  readonly #memory = memoryKeep();
+  readonly #keys = new Map<string, string>();
+  readonly #pending = new Map<AbortController, string>();
+  #storage: Promise<unknown> = Promise.resolve();
+  #dirty = false;
 
   constructor(home: FilesHome) {
     this.#home = home;
@@ -301,6 +339,7 @@ export class SearchFiles {
 
   given(items: readonly Item<{ readonly what: ReaderKind; readonly endings: readonly string[] }, FileReader>[]) {
     this.#given = items.map(item => ({
+      id: JSON.stringify([item.module, item.id]),
       what: item.data.what,
       endings: item.data.endings,
       read: async () => item.code ?? await item.load(),
@@ -315,19 +354,72 @@ export class SearchFiles {
     for (const source of this.#given) {
       if (!source.endings.some(one => cleanEnding(one) === ending)) continue;
       const reader = await source.read();
-      if (reader) return { read: reader.read, what: source.what };
+      if (reader) return { read: reader.read, key: [source.id ?? "contributed", source.what, ending] };
     }
     for (const built of this.#builtin) {
-      if (built.endings.includes(ending)) return { read: built.read, what: built.what };
+      if (built.endings.includes(ending)) return { read: built.read, key: ["builtin", built.what, ending] };
     }
     return null;
   }
 
-  #serial<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
-    const run = () => signal.aborted ? Promise.reject(new Refusal("stopped", STOP)) : work();
-    const next = this.#queue.then(run, run);
-    this.#queue = next.then(() => undefined, () => undefined);
-    return next;
+  #cache<T>(run: (store: WordKeep) => Promise<T>): Promise<T | undefined> {
+    const store = this.#home.store;
+    if (!store) return Promise.resolve(undefined);
+    const result = this.#storage.then(async () => {
+      try {
+        if (this.#dirty) { await store.clear(); this.#dirty = false; }
+        return await run(store);
+      } catch {
+        this.#dirty = true;
+        return undefined;
+      }
+    });
+    this.#storage = result.then(() => undefined);
+    return result;
+  }
+
+  async #evict(keys: ReadonlySet<string>) {
+    if (keys.size) await Promise.all([this.#memory.evict(keys), this.#cache(store => store.evict(keys))]);
+  }
+
+  async forget(change?: FileChange) {
+    if (!change || change.moved.some(move => move.folder)) {
+      for (const controller of this.#pending.keys()) controller.abort();
+      this.#keys.clear();
+      await Promise.all([this.#memory.clear(), this.#cache(store => store.clear())]);
+      return;
+    }
+    const paths = new Set(change.files.map(file => file.path));
+    const keys = new Set<string>();
+    for (const { from, to } of change.moved) {
+      const key = this.#keys.get(from);
+      if (key && !this.#home.closed(to) && endingOf(from) === endingOf(to)) {
+        const replaced = this.#keys.get(to);
+        if (replaced && replaced !== key) keys.add(replaced);
+        this.#keys.delete(from);
+        this.#keys.set(to, key);
+      }
+      paths.add(from);
+    }
+    for (const [controller, path] of this.#pending) if (paths.has(path)) controller.abort();
+    for (const path of paths) {
+      const key = this.#keys.get(path);
+      if (key) { keys.add(key); this.#keys.delete(path); }
+    }
+    await this.#evict(keys);
+  }
+
+  async #serial(path: string, signal: AbortSignal, expected?: NamedFile) {
+    const controller = new AbortController();
+    this.#pending.set(controller, path);
+    const stop = AbortSignal.any([signal, controller.signal, this.#home.signal]);
+    const cancelled = Promise.withResolvers<never>();
+    const unwatch = onStop(stop, () => cancelled.reject(new Refusal("stopped", STOP)));
+    const task = this.#queue.then(() => this.#read(path, stop, expected));
+    const result = Promise.race([task, cancelled.promise]);
+    this.#queue = Promise.allSettled([this.#queue, result]).then(() => undefined);
+    try { return await result; }
+    finally { unwatch(); this.#pending.delete(controller); }
   }
 
   #check(path: string, signal: AbortSignal) {
@@ -338,7 +430,7 @@ export class SearchFiles {
   async #read(path: string, signal: AbortSignal, expected?: NamedFile): Promise<KeptWords> {
     this.#check(path, signal);
     const info = this.#home.vaultFiles.get(path);
-    if (!info || info.folder || (expected && (info.changed !== expected.changed || info.bytes !== expected.bytes))) {
+    if (!info || info.path !== path || info.folder || (expected && (info.changed !== expected.changed || info.bytes !== expected.bytes))) {
       throw new Refusal("no-file", listExcerpts.refuses["no-file"]);
     }
     if (info.bytes > this.#limit) throw new Refusal("too-large", listExcerpts.refuses["too-large"]);
@@ -350,11 +442,18 @@ export class SearchFiles {
     catch { throw new Refusal("no-file", listExcerpts.refuses["no-file"]); }
     this.#check(path, signal);
     if (bytes.byteLength > this.#limit) throw new Refusal("too-large", listExcerpts.refuses["too-large"]);
-    const key = digestOf(bytes);
-    const cached = this.#memory.get(key) ?? await this.#home.store?.get(key);
+    const key = JSON.stringify([...reader.key, digestOf(bytes)]);
+    const previous = this.#keys.get(path);
+    if (previous && previous !== key) {
+      this.#keys.delete(path);
+      await this.#evict(new Set([previous]));
+      this.#check(path, signal);
+    }
+    const cached = await this.#memory.get(key) ?? await this.#cache(store => store.get(key));
     this.#check(path, signal);
     if (cached) {
-      this.#memory.set(key, cached);
+      this.#keys.set(path, key);
+      await this.#memory.put(key, cached);
       return cached;
     }
     const pieces: FilePart[] = [];
@@ -368,14 +467,14 @@ export class SearchFiles {
     const joined = joinWords(pieces);
     if (!joined.text.trim()) throw new Refusal("no-text", listExcerpts.refuses["no-text"]);
     const kept = { text: joined.text, parts: pieces };
-    this.#memory.set(key, kept);
-    await this.#home.store?.put(key, kept);
+    this.#keys.set(path, key);
+    await Promise.all([this.#memory.put(key, kept), this.#cache(store => store.put(key, kept))]);
     return kept;
   }
 
   async words(file: NamedFile, signal: AbortSignal): Promise<WordsRead> {
     try {
-      const kept = await this.#serial(() => this.#read(file.path, signal, file), signal);
+      const kept = await this.#serial(file.path, signal, file);
       this.#check(file.path, signal);
       const joined = joinWords(kept.parts);
       return { text: joined.text, parts: joined.marks };
@@ -392,7 +491,7 @@ export class SearchFiles {
       if (!found) throw new Refusal("no-file", listExcerpts.refuses["no-file"]);
       path = found;
     }
-    const kept = await this.#serial(() => this.#read(path, signal), signal);
+    const kept = await this.#serial(path, signal);
     this.#check(path, signal);
     return this.#pagesOf(path, kept, input);
   }

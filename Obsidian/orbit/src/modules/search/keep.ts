@@ -16,6 +16,7 @@ interface Home {
   readonly workers: Workers | undefined;
   readonly mobile: boolean;
   readonly readWords?: (file: NamedFile, signal: AbortSignal) => Promise<WordsRead>;
+  readonly forgetWords?: (change?: FileChange) => Promise<void>;
   readonly signal: AbortSignal;
   readonly work: {
     once(key: string, lane: "idle" | "soon", run: () => Promise<void>): void;
@@ -58,7 +59,7 @@ export class SearchKeep {
   #revision = 0;
   #awake = false;
   #listed = false;
-  #reading: NamedFile | undefined;
+  #reading: { file: NamedFile; stop: AbortController } | undefined;
   #ahead = false;
   #forgets: Meant | undefined;
   #views = 0;
@@ -168,6 +169,7 @@ export class SearchKeep {
     this.#awake = false;
     this.#listed = false;
     this.#listing = undefined;
+    this.#reading?.stop.abort();
     this.#reading = undefined;
     this.#onReset?.();
     this.#files.clear();
@@ -176,6 +178,7 @@ export class SearchKeep {
   }
 
   policyChanged() {
+    void this.#home.forgetWords?.();
     const active = this.#awake;
     this.#drop();
     if (active) this.#home.moved({ read: 0, all: 0 });
@@ -203,6 +206,7 @@ export class SearchKeep {
 
   async rebuild() {
     this.#drop();
+    await this.#home.forgetWords?.();
     try { await this.#refresh(); }
     finally { this.#release(); }
   }
@@ -285,7 +289,8 @@ export class SearchKeep {
   }
 
   async changed(change: FileChange) {
-    if (!this.#awake) return;
+    const forgotten = this.#home.forgetWords?.(change);
+    if (!this.#awake) return forgotten;
     const folder = change.moved.some(move => move.folder);
     if (this.#listing && (folder || change.files.length + change.moved.length * 2 > atOnce)) {
       this.#drop();
@@ -306,6 +311,7 @@ export class SearchKeep {
       }
     }
     if (!this.#home.signal.aborted) this.#home.moved(this.status().notes);
+    await forgotten;
   }
 
   #scheduleRead() {
@@ -316,18 +322,24 @@ export class SearchKeep {
       const file = this.#files.get(path);
       this.#wanted.delete(path);
       if (file) {
-        this.#reading = file;
-        try { await this.#readSharedNote(file); }
-        finally { if (this.#reading === file) this.#reading = undefined; }
+        const reading = this.#reading = { file, stop: new AbortController() };
+        this.#line!.hostReading(true);
+        try { await this.#readSharedFile(file, reading.stop.signal); }
+        finally {
+          if (this.#reading === reading) {
+            this.#reading = undefined;
+            this.#line!.hostReading(false);
+          }
+        }
       }
       this.#scheduleRead();
     });
   }
 
-  async #readSharedNote(file: NamedFile) {
+  async #readSharedFile(file: NamedFile, signal: AbortSignal) {
     const { path, changed, bytes } = file;
     const current = () => {
-      if (!this.#awake || this.#files.get(path) !== file) return false;
+      if (signal.aborted || !this.#awake || this.#files.get(path) !== file) return false;
       const actual = this.#file(path);
       if (actual && same(file, actual)) return true;
       this.#send([path]);
@@ -341,7 +353,7 @@ export class SearchKeep {
       catch { text = null; }
     } else if (this.#home.readWords) {
       try {
-        const read = await this.#home.readWords(file, this.#home.signal);
+        const read = await this.#home.readWords(file, signal);
         text = read.text;
         if (read.text === null) why = read.why;
         else parts = read.parts;
@@ -364,7 +376,9 @@ export class SearchKeep {
     this.#home.work.forget(release);
     this.#requests++;
     const cancel = () => {
-      if (!this.#ahead && (this.#wanted.size || this.#reading)) this.#drop();
+      if (this.#requests > 1) return;
+      if (this.#ahead && (!this.#reading || isNote(this.#reading.file.path)) && [...this.#wanted].every(isNote)) return;
+      if (this.#wanted.size || this.#reading) this.#drop();
     };
     const unwatch = onStop(signal, cancel);
     try {
@@ -399,7 +413,7 @@ export class SearchKeep {
 
 export const isMobile = (context: Context) => !context.has(settingsTab) || context.use(settingsTab).device.form !== "computer";
 
-export async function keepSearch(context: Context, options: Pick<Home, "readWords"> = {}) {
+export async function keepSearch(context: Context, options: Pick<Home, "readWords" | "forgetWords"> = {}) {
   const keep = new SearchKeep({
     vault: context.use(files), workers: context.has(workers) ? context.use(workers) : undefined,
     mobile: isMobile(context),

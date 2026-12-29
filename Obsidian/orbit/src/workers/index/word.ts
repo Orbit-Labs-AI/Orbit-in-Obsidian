@@ -1,10 +1,8 @@
-import type { Place } from "../../contracts/search.ts";
+import type { limits, Place } from "../../contracts/search.ts";
 import { hash } from "../../shared/markdown/units.ts";
-import { blockKinds, type PlacesOf, type Sheet, type Span, type WordPart } from "../../shared/search/types.ts";
+import { blockKinds, type Fit, type Sheet, type Span, type WordPart } from "../../shared/search/types.ts";
 
 const TEXT = blockKinds.indexOf("text");
-const MOST = 400;
-const MARKS = 40;
 
 export function wordsSheet(path: string, text: string, parts: readonly WordPart[]): Sheet {
   const slash = path.lastIndexOf("/");
@@ -43,28 +41,31 @@ function clip(spans: readonly Span[], length: number): Span[] {
   return out;
 }
 
-function windowOf(text: string, spans: readonly Span[]): { readonly excerpt: string; readonly marks: readonly Span[] } | null {
+function windowOf(text: string, spans: readonly Span[], bounds: typeof limits): { readonly excerpt: string; readonly marks: readonly Span[] } | null {
   const trimmed = text.trim();
   if (!trimmed) return null;
   const lead = text.length - text.trimStart().length;
   const marks = clip(spans.map(span => ({ from: span.from - lead, to: span.to - lead })), trimmed.length);
   if (!marks.length) return null;
   let start = 0, end = trimmed.length;
-  if (trimmed.length > MOST) {
-    start = Math.max(0, marks[0]!.from - Math.floor(MOST / 3));
-    end = Math.min(trimmed.length, start + MOST);
-    while (start < marks[0]!.from && start > 0 && /[\udc00-\udfff]/.test(trimmed[start]!)) start--;
-    while (end > start && end < trimmed.length && /[\udc00-\udfff]/.test(trimmed[end]!)) end--;
+  if (trimmed.length > bounds.excerpt) {
+    start = Math.max(0, marks[0]!.from - Math.floor(bounds.excerpt / 3));
+    if (start > 0 && /[\udc00-\udfff]/.test(trimmed[start]!)) start--;
+    const room = bounds.excerpt - (start ? 1 : 0);
+    if (end > start + room) {
+      end = start + room - 1;
+      if (/[\udc00-\udfff]/.test(trimmed[end]!)) end--;
+    }
   }
   const body = trimmed.slice(start, end);
   const excerpt = (start > 0 ? "…" : "") + body + (end < trimmed.length ? "…" : "");
   const offset = (start > 0 ? 1 : 0) - start;
   const shown: Span[] = [];
   for (const mark of marks) {
-    const from = Math.max(0, mark.from + offset);
-    const to = Math.min(excerpt.length, mark.to + offset);
+    const from = Math.max(start, mark.from) + offset;
+    const to = Math.min(end, mark.to) + offset;
     if (to > from) shown.push({ from, to });
-    if (shown.length >= MARKS) break;
+    if (shown.length >= bounds.marks) break;
   }
   return { excerpt, marks: shown };
 }
@@ -82,12 +83,12 @@ function partAt(parts: readonly WordPart[], at: number, length: number) {
   return { index, part, end: Math.max(part.from, end) };
 }
 
-export const wordsPlaces: PlacesOf = (sheet, fit, most) => {
+export const wordsPlaces = (sheet: Sheet, fit: Fit, most: number, bounds: typeof limits) => {
   const version = hash(sheet.text, 10);
   const places: Place[] = [];
   if (most <= 0) return { version, places };
   if (fit.title.length) {
-    const name = windowOf(sheet.title, fit.title);
+    const name = windowOf(sheet.title, fit.title, bounds);
     if (name) places.push({ at: null, in: "name", under: [], excerpt: name.excerpt, marks: name.marks });
     if (places.length >= most) return { version, places };
   }
@@ -107,7 +108,7 @@ export const wordsPlaces: PlacesOf = (sheet, fit, most) => {
     const part = parts[index]!;
     const end = index + 1 < parts.length ? parts[index + 1]!.from : sheet.text.length;
     const piece = sheet.text.slice(part.from, end);
-    const shown = windowOf(piece, bucket.map(span => ({ from: span.from - part.from, to: span.to - part.from })));
+    const shown = windowOf(piece, bucket.map(span => ({ from: span.from - part.from, to: span.to - part.from })), bounds);
     if (shown) places.push({ at: part.at, in: "text", under: [], excerpt: shown.excerpt, marks: shown.marks });
   }
   return { version, places };

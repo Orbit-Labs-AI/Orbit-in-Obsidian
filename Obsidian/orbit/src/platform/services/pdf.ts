@@ -49,16 +49,19 @@ export function createPdf(load: () => Promise<PdfJs | undefined>): Pdf {
   return {
     async *read(bytes, signal) {
       if (signal.aborted) throw new Refusal("stopped", { en: "Reading stopped.", zh: "读取已停止。" });
+      if (!bytes.byteLength) throw new Refusal("damaged", listExcerpts.refuses.damaged);
+      let lib: PdfJs | undefined;
+      try { lib = await load(); }
+      catch { throw new Refusal("no-reader", listExcerpts.refuses["no-reader"]); }
+      if (!lib) throw new Refusal("no-reader", listExcerpts.refuses["no-reader"]);
       let pdf: PdfJsDocument;
       try {
-        if (!bytes.byteLength) throw new Refusal("damaged", listExcerpts.refuses.damaged);
-        const lib = await load();
-        if (!lib) throw new Refusal("no-reader", listExcerpts.refuses["no-reader"]);
         pdf = await lib.getDocument({ data: bytes }).promise;
       } catch (error) {
         if (error instanceof Refusal) throw error;
         throw refusalOf(error);
       }
+      let failure: unknown;
       try {
         if (pdf.numPages > pdfPageLimit) throw new Refusal("too-large", listExcerpts.refuses["too-large"]);
         for (let page = 1; page <= pdf.numPages; page++) {
@@ -71,8 +74,12 @@ export function createPdf(load: () => Promise<PdfJs | undefined>): Pdf {
           }
           yield { page, text: pdfPageWords(items) };
         }
+      } catch (error) {
+        failure = error;
+        throw error;
       } finally {
-        await pdf.destroy();
+        try { await pdf.destroy(); }
+        catch (error) { throw failure ?? refusalOf(error); }
       }
     },
   };
