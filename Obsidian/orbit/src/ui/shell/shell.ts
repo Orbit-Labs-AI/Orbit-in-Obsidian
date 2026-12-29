@@ -1,5 +1,5 @@
 import { computed, signal } from "@preact/signals";
-import { Component, MarkdownRenderChild, Platform, type Plugin, type WorkspaceLeaf } from "obsidian";
+import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, type Editor, type Plugin, type WorkspaceLeaf } from "obsidian";
 import { dialogs, fences, offer, Refusal, statusItems, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type StatusData, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";
@@ -14,6 +14,10 @@ import { mount } from "../mount.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { Win } from "../life.ts";
 import type { Language, Words } from "../words.ts";
+import { insideBlock, parseLinkLine } from "../../shared/markdown/link-line.ts";
+import { caretSource } from "../note-layer/caret.ts";
+import { createStandInsExtension } from "../note-layer/stand-ins.ts";
+import { StandInRegistry } from "../stand-ins.ts";
 import { noteTops, openNote } from "./note.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
@@ -43,8 +47,8 @@ export class Shell extends Component {
   readonly #fences = new Map<Declared, () => void>();
   readonly #statusEnds = new Map<string, () => void>();
   readonly #offers = computed((): Offers | null => {
-    const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value;
-    return orbit && { orbit, note: this.#note().value?.path ?? null, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
+    const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value, shell = this;
+    return orbit && { orbit, note: this.#note().value?.path ?? null, get link() { return shell.#linkAtCursor(); }, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
   });
   /** Another value whenever tabs, windows or sidebars of Obsidian have changed. */
   readonly #layout = signal(0);
@@ -60,6 +64,7 @@ export class Shell extends Component {
   readonly #notes: ReturnType<typeof openNote>["notes"];
   readonly #sections = new Sections();
   readonly #noteTop: ReturnType<typeof noteTops>;
+  readonly #standIns: StandInRegistry;
   #attached: AbortController | null = null;
 
   constructor(plugin: Plugin, modules: readonly Module[], language: Language) {
@@ -79,6 +84,7 @@ export class Shell extends Component {
     });
     ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
     this.#noteTop = noteTops(plugin.app, this.host, this.host.life);
+    this.#standIns = new StandInRegistry(error => this.host.report(error));
     this.#around = { looks: new Looks(this.host.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
   }
 
@@ -111,6 +117,7 @@ export class Shell extends Component {
       open: (what, input) => this.open(what, input),
       lines: (at, about) => this.#lines(at, about),
       noteTop: setup => this.#noteTop(setup),
+      standIns: given => this.#standIns.register(given),
     });
   }
   /** What a person's own act did not do, and nobody has taken the answer. */
@@ -131,6 +138,16 @@ export class Shell extends Component {
         if (!this.#belongs(declared)) shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
+    this.#plugin.registerEditorExtension(caretSource(editorInfoField));
+    this.#plugin.registerEditorExtension(createStandInsExtension({
+      host: this.host,
+      registry: this.#standIns,
+      pathOf: state => {
+        const info = state.field(editorInfoField as never, false) as { readonly file?: { readonly path?: string } | null; readonly orbitField?: true } | undefined;
+        return info && !info.orbitField ? info.file?.path ?? "" : "";
+      },
+      isLivePreview: state => Boolean(state.field(editorLivePreviewField as never, false)),
+    }));
     this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
     const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.#language, this.#belongs(declared) === true); };
     life.effect(names);
@@ -148,7 +165,11 @@ export class Shell extends Component {
       this.refused(event.reason);
     });
     this.registerEvent(app.workspace.on("file-menu", (menu, { path }) => intoMenu(menu, arrange(this.#lines("file", { path })), this.#language, this.#choose)));
-    this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.#language, this.#choose); }));
+    this.registerEvent(app.workspace.on("editor-menu", (menu, editor, { file }) => {
+      if (!file) return;
+      const line = this.#linkLineOf(editor);
+      intoMenu(menu, arrange(this.#lines("editor", line ? { path: file.path, line } : { path: file.path })), this.#language, this.#choose);
+    }));
   }
   override onunload() { this.#attached?.abort(); this.#ending.abort(); }
 
@@ -280,6 +301,20 @@ export class Shell extends Component {
       context.addChild(child);
       this.#stage(place, declared, { signal: ending.signal, input: undefined, density: "inline", title() {}, close() {}, draw: (code, screen, stay) => code(text, screen, stay) });
     });
+  }
+
+  #linkLineOf(editor: Editor): number | null {
+    const lineIndex = editor.getCursor().line;
+    const text = editor.getLine(lineIndex);
+    if (!parseLinkLine(text)) return null;
+    return insideBlock(editor.getValue(), lineIndex) ? null : lineIndex + 1;
+  }
+
+  #linkAtCursor() {
+    const view = this.#plugin.app.workspace.getActiveViewOfType(MarkdownView);
+    if (!view?.file || view.getMode() !== "source") return null;
+    const line = this.#linkLineOf(view.editor);
+    return line ? { path: view.file.path, line } : null;
   }
 
   #lines(at: string, about?: Json) {

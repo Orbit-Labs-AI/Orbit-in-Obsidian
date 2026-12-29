@@ -30,4 +30,49 @@
   .orbit-growing-ground > .orbit-shown + .orbit-shown {
     margin-block-start: 1em;
   }
+  .cm-line.orbit-stand-in-line {
+    font-size: 0;
+    line-height: 0;
+    min-block-size: 0;
+    padding-block: 0;
+  }
+  .cm-line.orbit-stand-in-line .orbit-note-mark-badge {
+    display: none;
+  }
+  .cm-line.orbit-stand-in-line-prefixed {
+    font-size: inherit;
+    line-height: inherit;
+  }
+  .orbit-stand-in {
+    display: block;
+    block-size: auto;
+    padding-block: 0;
+    font: inherit;
+    line-height: inherit;
+    white-space: normal;
+    cursor: default;
+  }
+  .orbit-stand-in-ground {
+    position: relative;
+  }
+  .orbit-stand-in-marked {
+    border-radius: var(--radius-s);
+    background: color-mix(in srgb, var(--interactive-accent) 9%, transparent);
+  }
+  .orbit-stand-in-marked[data-orbit-tone="warn"] {
+    background: color-mix(in srgb, var(--text-warning) 10%, transparent);
+  }
+  .orbit-stand-in-marked[data-orbit-tone="resolved"],
+  .orbit-stand-in-marked[data-orbit-tone="muted"] {
+    background: var(--background-modifier-hover);
+  }
+  .orbit-stand-in-marked[data-orbit-tone="active"] {
+    background: color-mix(in srgb, var(--interactive-accent) 18%, transparent);
+  }
+  .orbit-stand-in-badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-block-start: 4px;
+  }
 }
