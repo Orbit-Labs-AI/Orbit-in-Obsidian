@@ -191,6 +191,7 @@
   }
 
   .orbit-whereabouts-steps {
+    flex: 1 1 0;
     display: flex;
     align-items: center;
     gap: 2px;
@@ -198,7 +199,13 @@
     overflow: hidden;
   }
 
+  .orbit-whereabouts-steps > .orbit-icon {
+    flex: none;
+  }
+
   .orbit-whereabouts-step {
+    flex: 0 1 auto;
+    min-inline-size: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     line-height: 24px;
@@ -206,10 +213,12 @@
   }
 
   .orbit-whereabouts-step:first-child {
-    flex: none;
-    max-inline-size: 45%;
     color: var(--orbit-ink);
     font-weight: 600;
+  }
+
+  .orbit-whereabouts-step:first-child:not(:last-child) {
+    max-inline-size: 45%;
   }
 
   .orbit-whereabouts-step:hover,

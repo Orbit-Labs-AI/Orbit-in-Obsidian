@@ -1,4 +1,5 @@
 import { placesOf, type FieldData, type ItemData, type PartData, type Sentence, type Values, type Workspace } from "../../contracts/detail.ts";
+import { repeat } from "../../contracts/repeat.ts";
 import type { Key, Name, Type } from "../../kernel/index.ts";
 import { samePerson, type Stamped } from "../../shared/author.ts";
 
@@ -29,8 +30,9 @@ export function fitting(data: ItemData, workspace: Workspace, values: Values, re
   return { values: Object.fromEntries(given.filter(([name]) => !unfit.includes(name))), unfit };
 }
 
-export type Control = "line" | "long" | "choice" | "switch" | "number" | "day" | "one" | "many" | "words";
+export type Control = "line" | "long" | "choice" | "switch" | "number" | "day" | "repeat" | "one" | "many" | "words";
 export function controlOf(type: Type<any>): Control {
+  if (type === repeat) return "repeat";
   if (type.merges === "words") return "long";
   if (type.merges === "each") return type.of?.json["type"] === "string" && !type.of.keys ? "words" : "many";
   if (type.options) return "choice";

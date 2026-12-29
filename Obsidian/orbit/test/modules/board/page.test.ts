@@ -7,11 +7,12 @@ import type { Screen } from "../../ui/kit/screen.ts"
 import { serve } from "../../ui/kit/serve.ts"
 
 interface Known { rank: string | null; status: string; due: string | null; title: string; project: string | null; parent: string | null; priority: string; estimate: number | null; archived: boolean; assignees: number }
+declare global { interface Window { ended?: number } }
 declare const board: {
   readonly orbit: { readonly problems?: readonly unknown[] }; readonly errors: string[]; readonly waiting: { readonly size: number }; readonly keys: ReadonlyMap<string, string>
-  get(id: string): Known; all(): readonly { title: string; status: string; parent: string | null }[]; change(id: string, set: object): Promise<null>; add(title: string, parent: string): Promise<null>; show(input?: object): Promise<void>; end(): void
+  get(id: string): Known; all(): readonly { title: string; status: string; parent: string | null }[]; change(id: string, set: object): Promise<null>; add(title: string, parent: string): Promise<null>; make(input: object): Promise<string>; hide(key: string): void; show(input?: object): Promise<void>; end(): void
 }
-type Ask = { readonly data?: string; readonly view?: BoardView; readonly team?: true; readonly lang?: "en"; readonly size?: readonly [number, number, boolean?] }
+type Ask = { readonly data?: string; readonly view?: BoardView; readonly team?: true; readonly rights?: true; readonly lang?: "en" | "zh"; readonly size?: readonly [number, number, boolean?] }
 
 let files: Awaited<ReturnType<typeof serve>>, chrome: Awaited<ReturnType<typeof openChrome>>
 before(async () => { [files, chrome] = await Promise.all([serve(), openChrome()]) })
@@ -19,8 +20,8 @@ after(() => { chrome?.close(); files?.close() })
 
 const LINE = ".orbit-list-line, .orbit-table-line, .orbit-columns-entry"
 const lineOf = (id: string) => `[data-id="item:0:${id}"]`
-async function stand({ data = "solo", view, team, lang, size = [1280, 900] }: Ask, work: (page: Page) => Promise<void>) {
-  const ask = new URLSearchParams({ data, ...lang && { lang }, ...team && { team: "" }, ...view && { view: JSON.stringify(view) } }), screen = await chrome.page(`${files.url}/test/modules/board/page/index.html?${ask}`)
+async function stand({ data = "solo", view, team, rights, lang, size = [1280, 900] }: Ask, work: (page: Page) => Promise<void>) {
+  const ask = new URLSearchParams({ data, ...lang && { lang }, ...team && { team: "" }, ...rights && { rights: "" }, ...view && { view: JSON.stringify(view) } }), screen = await chrome.page(`${files.url}/test/modules/board/page/index.html?${ask}`)
   try {
     await screen.size(size[0], size[1], size[2] ?? false)
     await until(screen, "the board", () => typeof board !== "undefined" && document.querySelectorAll(".orbit-page-body > *").length > 0 && !document.querySelector(".orbit-loading-state"))
@@ -367,6 +368,29 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("both gone", (id: string) => !board.get(id) && !board.all().some(one => one.title === "New below it"), id)
   }))
 
+  test("the question before deleting says nothing about what may no longer be read: a hidden subtask goes unnamed, and of a hidden task neither title nor number stays", { timeout: 40_000 }, () => stand({ data: "none", rights: true, view: { layout: "list", group: null, levels: false } }, async page => {
+    const { screen } = page, says = () => screen.run(() => document.querySelector<HTMLElement>("[role=alertdialog]")!.innerText)
+    const answer = (label: string, blocked: boolean) => page.until(`${label} ${blocked}`, (label: string, blocked: boolean) => { const one = document.querySelector<HTMLElement>(".orbit-confirm-foot button:last-child"); return one?.innerText.trim() === label && (one.getAttribute("aria-disabled") === "true") === blocked }, label, blocked)
+    const [report, secret] = await screen.run(async () => { const report = await board.make({ title: "Report on tides" }), secret = await board.make({ title: "Secret line", parent: report }); await board.make({ title: "Open line", parent: report }); return [report, secret] as const })
+    await page.until("its row", (line: string) => Boolean(document.querySelector(line)), lineOf(report))
+    await screen.click(await screen.at(`${lineOf(report)} .orbit-unfolding-action`))
+    await page.press("删除", ".orbit-layer")
+    await answer("全部删除（3 项）", false)
+    ok((await says()).includes("Secret line"))
+    await screen.run((key: string) => board.hide(key), secret)
+    await answer("全部删除（2 项）", true)
+    const anew = await says()
+    ok(!anew.includes("Secret line") && anew.includes("Open line") && anew.includes("提问之后又有变化"), anew)
+    await page.press("我看过了", "[role=alertdialog]")
+    await answer("全部删除（2 项）", false)
+    await screen.run((key: string) => board.hide(key), report)
+    await answer("删除", true)
+    const left = await says()
+    ok(!/Report|line|\d/.test(left) && left.includes("你看不到它"), left)
+    await screen.key("Escape")
+    await page.until("one can leave it", () => !document.querySelector("[role=alertdialog]"))
+  }))
+
   test("a value that somebody else changes while one types stands beside the draft, and nothing is written before one has decided", { timeout: 55_000, tags: ["board.in-place"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "table", fields: ["estimate", "due", "priority"] } }, async page => {
     const [id] = (await page.titles()).map(key => [...page.keys].find(([, one]) => one === key)![0]).slice(2), cell = (field: string) => `${lineOf(page.key(id!))} [data-fact=${field}] .orbit-editable-word`, theirs = (set: object) => page.screen.run((id: string, set: object) => board.change(id, set), id!, set)
     const says = (...words: string[]) => page.until(words.join(", "), (words: string[]) => words.every(one => document.querySelector(".orbit-layer")?.textContent?.includes(one)), words), closed = () => page.until("closed", () => !document.querySelector(".orbit-layer"))
@@ -470,6 +494,84 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     strictEqual(await page.screen.run(() => document.querySelectorAll(".orbit-layer").length), 0)
   }))
 
+  for (const lang of ["zh", "en"] as const) test(`whoever types in the search keeps focus, words and the syllable being composed at every width from 1,440 to 320 px and back (${lang})`, { timeout: 40_000, tags: ["board.search"] }, () => stand({ data: "ugly", team: true, lang, view: { layout: "list" }, size: [1440, 900] }, async ({ screen }) => {
+    const wide = async (width: number) => { await screen.size(width, 900); await screen.rest(40) }
+    const field = () => screen.run(() => { const at = document.querySelector<HTMLInputElement>(".orbit-page-find input")!, { width } = at.getBoundingClientRect(); return { here: document.activeElement === at, seen: width > 100 && getComputedStyle(at).visibility === "visible", says: at.value, ended: window.ended } })
+    await screen.run(() => { window.ended = 0; document.querySelector(".orbit-page-find input")!.addEventListener("compositionend", () => { window.ended! += 1 }); document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus() })
+    await screen.key("/")
+    await screen.type("ship")
+    await wide(360)
+    deepStrictEqual(await field(), { here: true, seen: true, says: "ship", ended: 0 })
+    await screen.type("XL")
+    await screen.compose("zhong")
+    for (const width of [900, 700, 520, 320, 1440]) await wide(width)
+    deepStrictEqual(await field(), { here: true, seen: true, says: "shipXLzhong", ended: 0 })
+    await screen.type("中")
+    deepStrictEqual(await field(), { here: true, seen: true, says: "shipXL中", ended: 1 })
+    ok(await screen.run(() => [".orbit-page-head", ".orbit-page-tools"].every(one => getComputedStyle(document.querySelector(one)!).visibility === "visible")), "with room again, the search is back in its place beside name and tools")
+    /** Each width at once, without waiting for a picture; what is measured on the way is looked at as well. */
+    const sweep = (typing: boolean, step: number) => screen.run((typing: boolean, step: number) => {
+      const place = document.querySelector<HTMLElement>("#place")!, top = place.querySelector<HTMLElement>(".orbit-page-top")!, field = top.querySelector("input")!, find = field.closest(".orbit-page-find")!, box = Element.prototype.getBoundingClientRect, lost: string[] = [], steps: string[] = []
+      let width = 0
+      const look = (when: string) => { if (typing && (!field.getClientRects().length || document.activeElement !== field)) lost.push(`${width} ${when} ${top.dataset["fold"]}`) }
+      if (!typing) (document.activeElement as HTMLElement).blur()
+      find.getBoundingClientRect = function () { look("tried"); return box.call(this) }
+      for (width = 1440; width >= 320; width -= step) {
+        place.style.inlineSize = `${width}px`
+        document.fonts.dispatchEvent(new Event("loadingdone"))
+        look("stands")
+        steps.push(`${width} ${top.dataset["fold"]} ${"below" in top.dataset}`)
+        const at = field.getBoundingClientRect(), edge = top.getBoundingClientRect()
+        if (typing && (at.left < edge.left || at.right > edge.right || at.width < 100)) lost.push(`${width} cut ${Math.round(at.left)} ${Math.round(at.right)}`)
+      }
+      delete (find as { getBoundingClientRect?: unknown }).getBoundingClientRect
+      place.style.removeProperty("inline-size")
+      return { lost: lost.slice(0, 8), steps }
+    }, typing, step)
+    const typing = await sweep(true, 1)
+    await screen.rest(40)
+    deepStrictEqual([typing.lost, await field()], [[], { here: true, seen: true, says: "shipXL中", ended: 1 }])
+    deepStrictEqual((await sweep(false, 4)).steps, typing.steps.filter((_, at) => at % 4 === 0), "leaving the search folds nothing anew")
+    await wide(360)
+    await screen.click(await screen.at(".orbit-page-seek button"))
+    const says = await screen.run(() => {
+      const at = document.activeElement as HTMLInputElement, thrown: string[] = []
+      window.addEventListener("error", event => { thrown.push(event.message) })
+      at.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: null }))
+      const seen = at.getClientRects().length > 0
+      board.end()
+      return { seen, thrown }
+    })
+    deepStrictEqual(says, { seen: true, thrown: [] }, "another window in front hides no field, and a board that closes while one types leaves no error")
+  }))
+  for (const lang of ["zh", "en"] as const) test(`nothing in the head moves while one types, whoever the matches belong to, and a person chosen in Filter is always seen there (${lang})`, { timeout: 40_000, tags: ["board.search", "board.filter"] }, () => stand({ data: "ugly", team: true, lang, view: { layout: "list" }, size: [1300, 900] }, async page => {
+    const { screen } = page, faces = () => screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-page-gathers button")].map(one => `${one.innerText.replace(/\s+/g, " ").trim()}${one.getAttribute("aria-pressed") === "true" ? " on" : ""}`))
+    const stands = () => screen.run((line: string) => [...document.querySelectorAll<HTMLElement>(`.orbit-page-top :is(button, input, h2), :is(${line})[data-kind=row]`)].filter(one => one.getClientRects().length > 0 && (one.closest(".orbit-page-top") || one === document.querySelector(`:is(${line})[data-kind=row]`))).map(one => {
+      const { left, top, width, height } = one.getBoundingClientRect(), row = !one.closest(".orbit-page-top")
+      return [row ? "first row" : one.innerText.replace(/[\d\s]+/g, ""), left, top, ...row ? [] : [width, height]].map(part => typeof part === "number" ? Math.round(part * 10) / 10 : part).join(" ")
+    }), LINE)
+    const shown = await screen.run(() => Number(/\d+/.exec(document.querySelector<HTMLElement>(".orbit-foot-line")!.innerText)![0]))
+    await screen.run(async () => { for (let n = 0; n < 8; n += 1) await board.make({ title: `probe-collection ${n}`, assignees: [{ to: "person", person: `new-user-${n}` }] }) })
+    await page.until("eight more", (all: number) => Number(/\d+/.exec(document.querySelector<HTMLElement>(".orbit-foot-line")!.innerText)![0]) === all, shown + 8)
+    const before = await stands(), eight = (await faces()).map(one => one.split(" ").slice(0, -1).join(" "))
+    strictEqual(eight.length, 8)
+    await screen.click(await screen.at(".orbit-page-find input"))
+    for (const part of ["p", "robe-", "collection"]) {
+      await screen.type(part)
+      await screen.rest(120)
+      deepStrictEqual(await stands(), before, `after "${part}"`)
+    }
+    await page.until("only the new ones", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === 8)
+    const choose = async () => { await page.press(lang === "zh" ? "筛选" : "Filter", ".orbit-page-tools"); await screen.click(await screen.run(() => { const one = [...document.querySelectorAll<HTMLElement>(".orbit-popover button")].find(one => one.innerText.includes("new-user-3"))!, { left, top, width, height } = one.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 } })); await screen.rest(120); await screen.key("Escape") }
+    await choose()
+    await page.until("one task", () => document.querySelectorAll(".orbit-list-line[data-kind=row]").length === 1)
+    deepStrictEqual((await faces()).slice(8), ["new-user-3 1 on"])
+    await screen.run(() => { document.querySelector<HTMLInputElement>(".orbit-page-find input")!.focus(); document.querySelector<HTMLInputElement>(".orbit-page-find input")!.select() })
+    await screen.key("Backspace")
+    await page.until("the search is empty", () => document.querySelector<HTMLInputElement>(".orbit-page-find input")!.value === "")
+    await screen.rest(120)
+    deepStrictEqual((await faces()).filter(one => one.endsWith(" on")), ["new-user-3 1 on"], "without a search too, though he isn't one of the eight")
+  }))
   test("by finger at 360 px: everything that can be pressed is 44 px high, nothing scrolls sideways, and the menu changes the state", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" }, size: [360, 740, true] }, async page => {
     const found = await page.screen.run(() => ({
       small: [...document.querySelectorAll<HTMLElement>("button, [role=button], [role=radio], [role=tab], input")].filter(one => one.getClientRects().length && !one.closest("[data-unseen]")).map(one => ({ name: one.className, high: Math.round(one.getBoundingClientRect().height) })).filter(one => one.high < 44),

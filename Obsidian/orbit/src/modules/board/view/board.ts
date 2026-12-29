@@ -6,6 +6,7 @@ import { Refusal, undo, type Draw, type Item as Contributed, type Json, type Key
 import { asWritten, derived, fill, state, toast, type From, type Line as MenuLine, type Live, type Screens, type State, type Surface, type ToolbarAction, type Widths, type Words } from "../../../ui/index.ts"
 import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { localDay } from "../../../shared/day.ts"
+import { questionWords, readable } from "../../../shared/question.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
@@ -45,6 +46,7 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 export class Board {
   readonly surface: Surface<Screen, Stay>
   readonly stay: Stay
+  readonly reads: (key: Key) => boolean
   readonly opened: Opened
   readonly view: State<BoardView>
   readonly name: Live<Words>
@@ -85,6 +87,7 @@ export class Board {
     this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
+    this.reads = key => readable(stay.fate(taskRecords, key as TaskKey))
     const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView } | undefined)
     this.view = opened.view
     life.own(stay.items(boardLayouts, all => { this.guests.value = all.filter(one => one.data.of.includes(taskKind.of)) }))
@@ -302,7 +305,7 @@ export class Board {
       await before
       for (;;) {
         const row = this.stay.get(taskRecords, item.key)
-        if (!row) { toast(ground, { ...about, text: fill(words.gone, { title: item.title }) }); return "refused" }
+        if (!row) { toast(ground, { ...about, text: this.reads(item.key) ? fill(words.gone, { title: item.title }) : pair(questionWords.hidden) }); return "refused" }
         const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said, after)
         if (came !== "changed") return came
         const next = this.stay.get(taskRecords, item.key)

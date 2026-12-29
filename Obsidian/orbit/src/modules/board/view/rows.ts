@@ -1,6 +1,7 @@
 import { openItem } from "../../../contracts/detail.ts"
 import { todayParts, type BoardView, type Head, type TodayPart } from "../../../contracts/board.ts"
-import { asWritten, Button, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
+import { repeatWords } from "../../../shared/days/repeat.ts"
+import { asWritten, Button, Chip, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
 import { begunIn } from "../begin.ts"
 import type { Item } from "../tasks.ts"
 import { pair, type Board, type Row } from "./board.ts"
@@ -38,6 +39,13 @@ export class Rows {
   id = (row: Row) => row.key
   name = (row: Row) => row.item.title
   sign = (row: Row) => mark(row.item)
+  after = ({ item }: Row): Child => {
+    const { repeat, due } = item.row
+    const progress = item.subtasks.all ? sentence(fill(words.children, item.subtasks), {}) : null
+    if (!repeat) return progress
+    const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
+    return [progress, h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" }))]
+  }
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
   open = (row: Row) => this.board.open(row.item)
   actions = (row: Row) => {
@@ -45,7 +53,6 @@ export class Rows {
     if (row.item.status === "archived" || this.board.layout.peek() === "today" || actions.length === 1) return actions
     return [actions[0]!, { id: "move", icon: "arrow-right", label: words.move, onPress: ({ event }: From) => this.moves.onMenu!(row, event) }, ...actions.slice(1)]
   }
-  after = ({ item: { subtasks } }: Row) => subtasks.all ? fill(words.children, subtasks) : null
   defaults = (group: string) => {
     const field = this.board.asked.peek().group
     return field ? begunIn([{ field, value: group || null }], this.board.known.peek()) : null

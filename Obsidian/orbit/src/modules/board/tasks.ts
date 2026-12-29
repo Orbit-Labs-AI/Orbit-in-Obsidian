@@ -152,6 +152,7 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
     ready: plain(item => item.ready),
     overdue: plain(item => item.overdue),
     when: plain(item => dueTimeOf(item, today), { values: words(dueTimes) }),
+    repeat: plain(item => !!item.row.repeat),
     concerns: plain(item => item.concerns, { multiple: true }),
     today: plain(item => item.today, { values: words(todayParts) }),
   }
@@ -176,6 +177,9 @@ export function knownIn(items: readonly Item[], me: string, workspace: "solo" | 
   return [...found.values()]
 }
 
+/** When it was closed, one way or the other, also in the archive; the field Finished tells only of what is done. */
+export const closedAt = ({ finished, canceled }: Item): string | null => finished ?? canceled
+
 const WEEK = 7
 export function dueTimeOf({ row, due, overdue }: Pick<Item, "row" | "due" | "overdue">, today: string): DueTime | null {
   if (closed(row)) return null
@@ -183,6 +187,7 @@ export function dueTimeOf({ row, due, overdue }: Pick<Item, "row" | "due" | "ove
 }
 /** Today is one of the seven days on either side, as in a filter by the last or the next seven. */
 export function whenOf(item: Item, today: string): "overdue" | "week" | "later" | "none" | "just" | "before" {
-  if (item.status === "done" || item.status === "canceled") return item.finished && localDay(item.finished) >= addDays(today, 1 - WEEK) ? "just" : "before"
-  return !item.due ? "none" : item.due < today ? "overdue" : item.due <= addDays(today, WEEK - 1) ? "week" : "later"
+  const at = closedAt(item)
+  if (closed(item.row)) return at && localDay(at) >= addDays(today, 1 - WEEK) ? "just" : "before"
+  return !item.due ? "none" : item.overdue ? "overdue" : item.due < today ? "before" : item.due <= addDays(today, WEEK - 1) ? "week" : "later"
 }
