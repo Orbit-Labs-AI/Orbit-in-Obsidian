@@ -336,7 +336,7 @@ async function testNetSecretsClipboardLeaving(host, serverBase, desktop) {
 }
 
 async function testDesktopProcessesAndPrinting(host) {
-  const result = await host.eval(async () => {
+  const result = await host.eval(async ({ program, fixture }) => {
     const plugin = window.app.plugins.plugins.orbit;
     const { processes, printing } = plugin.services;
     const runRes = await processes.service.run({
@@ -346,8 +346,7 @@ async function testDesktopProcessesAndPrinting(host) {
     const outText = new TextDecoder().decode(runRes.out).trim();
 
     const sleeper = processes.service.open({
-      program: "/bin/sh",
-      args: ["-c", "echo $$; exec sleep 60"],
+      program, args: [fixture, "stubborn"],
     }, new AbortController().signal);
     const first = await sleeper.out[Symbol.asyncIterator]().next();
     const spawnedPid = Number(new TextDecoder().decode(first.value).trim());
@@ -371,7 +370,7 @@ async function testDesktopProcessesAndPrinting(host) {
       pdfHeader,
       printingActive: printing?.activeCount ?? 0,
     };
-  });
+  }, { program: process.execPath, fixture: join(import.meta.dirname, "../desktop/program.mjs") });
 
   assert.equal(result.code, 0);
   assert.equal(result.outText, "orbit-process-ok");

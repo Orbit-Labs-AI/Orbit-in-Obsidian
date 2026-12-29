@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
@@ -6,6 +7,8 @@ import { desktopNetTransport } from "../../../src/platform/desktop/net.ts";
 import { createDesktopProcesses } from "../../../src/platform/desktop/processes.ts";
 import { createFakeProcesses } from "../../kit/services/processes.ts";
 import { createNetController } from "../../../src/platform/services/net.ts";
+
+const programFile = join(import.meta.dirname, "program.mjs");
 
 test("a redirect must not keep an unlimited response alive after the final reply and unload", async () => {
   let closed = false;
@@ -46,13 +49,13 @@ test("an explicitly constructed child environment does not inherit unrelated hos
   try {
     const result = await controller.service.run({
       program: process.execPath,
-      env: { ORBIT_CHILD_FIXTURE: "ok" },
-      args: ["-e", 'process.exitCode = process.env.ORBIT_CHILD_FIXTURE !== "ok" ? 2 : Number(Object.hasOwn(process.env, "ORBIT_SYNTHETIC_PARENT_ONLY"))'],
+      env: { LANG: "C" },
+      args: [programFile, "environment", "C"],
     }, AbortSignal.timeout(3000));
     assert.equal(result.code, 0);
     const implicit = await controller.service.run({
       program: process.execPath,
-      args: ["-e", 'process.exitCode = Number(Object.hasOwn(process.env, "ORBIT_SYNTHETIC_PARENT_ONLY"))'],
+      args: [programFile, "environment"],
     }, AbortSignal.timeout(3000));
     assert.equal(implicit.code, 0);
   } finally {
@@ -65,12 +68,12 @@ for (const [name, start] of [["desktop", createDesktopProcesses], ["kit", create
   test(name + ": open and run share slots and cancellation removes a queued start", async () => {
     const life = new AbortController();
     const processes = start({ signal: life.signal, maxConcurrent: 1, maxOutputBytes: 1024 });
-    const echo = { program: process.execPath, args: ["-e", "process.stdin.pipe(process.stdout)"] };
+    const echo = { program: process.execPath, args: [programFile, "pipe"] };
     try {
       const handle = processes.service.open(echo, AbortSignal.timeout(3000));
       const skip = new AbortController();
       const queued = processes.service.open(echo, skip.signal);
-      const run = processes.service.run({ program: process.execPath, args: ["-e", ""] }, life.signal);
+      const run = processes.service.run({ program: process.execPath, args: [programFile, "exit"] }, life.signal);
       skip.abort();
       await assert.rejects(queued.ended, { code: "stopped" });
       assert.equal(processes.stats.starts, 1);
@@ -92,7 +95,7 @@ test("an unread interactive stream cannot keep buffering beyond its limit", asyn
   const controller = createDesktopProcesses({ signal: new AbortController().signal, maxOutputBytes: 1024 });
   try {
     const handle = controller.service.open({
-      program: process.execPath, args: ["-e", 'process.stdout.write("x".repeat(8192))'],
+      program: process.execPath, args: [programFile, "large"],
     }, AbortSignal.timeout(3000));
     const state = await Promise.race([
       handle.ended.then(() => "ended", (error: { code: string }) => error.code),
@@ -111,11 +114,11 @@ test("an unread interactive stream cannot keep buffering beyond its limit", asyn
 });
 
 for (const operation of ["run", "open"] as const) {
-  test(operation + " releases the slot when the program exits with an inherited output pipe", { skip: process.platform === "win32" }, async () => {
+  test(operation + " releases the slot when the program exits with an inherited output pipe", async () => {
     const controller = createDesktopProcesses({ signal: new AbortController().signal, maxConcurrent: 1 });
     const command = {
       program: process.execPath,
-      args: ["-e", 'require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 6000)"], { stdio: ["ignore", "inherit", "ignore"] }).unref(); process.exit(0)'],
+      args: [programFile, "leave"],
     };
     try {
       const signal = AbortSignal.timeout(2000);
@@ -130,12 +133,12 @@ for (const operation of ["run", "open"] as const) {
   });
 }
 
-test("unload reaps a program that ignores the first stop", { skip: process.platform === "win32" }, async () => {
+test("unload reaps a program that ignores the first stop", async () => {
   const controller = createDesktopProcesses({ signal: new AbortController().signal });
   try {
     const handle = controller.service.open({
       program: process.execPath,
-      args: ["-e", 'process.on("SIGTERM", () => {}); process.stdout.write(String(process.pid)); setTimeout(() => {}, 5000)'],
+      args: [programFile, "stubborn"],
     }, AbortSignal.timeout(3000));
     const next = await handle.out[Symbol.asyncIterator]().next();
     assert.equal(next.done, false);

@@ -43,7 +43,9 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 
 ## One desktop process runner
 
-`Processes` ([desktop implementation](../desktop/processes.ts)) shares slots and an unread-output limit between `run()` and interactive `open()`. When a leader exits, its helpers are stopped before waiting for their output pipes. A command gets only its explicit environment, or a small list of system paths, temporary directories and locale variables. Git supplies its own allowlist, flags, error classification and progress parsing; it does not need a second process manager.
+`Processes` ([desktop implementation](../desktop/processes.ts)) shares slots and an unread-output limit between `run()` and interactive `open()`. When a leader exits, its helpers are stopped before waiting for their output pipes. A program gets only system paths, temporary directories and locale variables. An explicit environment may set only `LANG` and `LC_ALL`. Git supplies its own allowlist, flags, error classification and progress parsing.
+
+Choose the installed agent executable outside the vault. For a Windows installation that offers only a `.cmd` or `.bat` shortcut, choose the underlying `.exe` or the Node.js entry file (`.js`, `.mjs` or `.cjs`). Orbit passes arguments literally and does not run shell commands or inline scripts. On Windows, Orbit prepares a private kill-on-close Job with the system .NET Framework compiler (`csc.exe`). If that is unavailable, the program does not start. On macOS and Linux, each run owns a separate process group.
 
 ## Verification
 
