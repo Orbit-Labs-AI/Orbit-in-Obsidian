@@ -6,6 +6,9 @@ import { join, posix, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as ts from "typescript/ast";
+import { dialogs, ways, type DialogData, type Way } from "../../src/kernel/index.ts";
+import { modules } from "../../src/modules/index.ts";
+import { Device, World } from "../kit/world/world.ts";
 import { API } from "typescript/sync";
 import {
   ASK_RULES, ASK_ZONES, countByZone, goes, goesByZone, stays, staysByZone,
@@ -26,6 +29,7 @@ export interface DiscoveredOperation {
   readonly kind: "operation";
   readonly id: string;
   readonly gate: OperationGate;
+  readonly silentDeviceWrite?: boolean;
   readonly file: string;
 }
 
@@ -164,7 +168,10 @@ function collectRuntimeOperations(
           ? "shown"
           : null;
     if (gate && !found.has(record["id"])) {
-      found.set(record["id"], { kind: "operation", id: record["id"], gate, file });
+      const writes = record["writes"];
+      const silentDeviceWrite = record["agent"] === "never" && record["silent"] === true && record["does"] === "write"
+        && Array.isArray(writes) && writes.length > 0 && writes.every(write => write.place === "device");
+      found.set(record["id"], { kind: "operation", id: record["id"], gate, file, silentDeviceWrite });
     }
     return;
   }
@@ -453,6 +460,7 @@ export async function checkAsks(dir: string, list: AskList, options: CheckOption
     const key = rowKey(row);
     if (listed.has(key)) errors.push(`duplicate entry: ${key}`);
     else listed.set(key, { part: "stays", row });
+    if (row.rule === "internal" && row.kind !== "operation") errors.push(`only an operation can be internal: ${key}`);
     if (!VALID_RULES.has(row.rule)) errors.push(`stays ${key}: unknown rule "${row.rule}"`);
     if (!VALID_ZONES.has(row.zone)) errors.push(`stays ${key}: unknown zone "${row.zone}"`);
     if (!row.why.trim()) errors.push(`stays ${key}: missing reason`);
@@ -475,6 +483,8 @@ export async function checkAsks(dir: string, list: AskList, options: CheckOption
     const entry = listed.get(key);
     if (!entry) {
       errors.push(`unlisted gated operation: ${key} (gate=${op.gate} in ${op.file})`);
+    } else if ("rule" in entry.row && entry.row.rule === "internal" && !op.silentDeviceWrite) {
+      errors.push(`internal operation must be a silent device write with agent never: ${key}`);
     } else if (entry.row.kind === "operation" && entry.row.gate !== op.gate) {
       errors.push(`gate mismatch for ${key}: listed "${entry.row.gate}", code declares "${op.gate}" (${op.file})`);
     }
@@ -523,6 +533,25 @@ function makeFixture(files: Record<string, string>): { dir: string; clean: () =>
   }
   return { dir, clean: () => rmSync(dir, { recursive: true, force: true }) };
 }
+
+test("a request is bound to Send, and internal device bookkeeping is never offered to agents or named by a window action", async () => {
+  const rows: readonly StaysAsk[] = stays;
+  assert.equal(rows.find(row => row.id === "agent.create-request")?.rule, "rights");
+  const internal = new Set(rows.filter(row => row.rule === "internal").map(row => row.id));
+  const device = new Device(new World(), modules);
+  const orbit = await device.open();
+  try {
+    const offered = orbit.offered({ person: device.person, agent: { id: "alphaino" } }, "agent");
+    assert.deepEqual(offered.filter(op => internal.has(op.id)).map(op => op.id), []);
+    for (const { of } of modules) for (const gift of of.gives ?? []) {
+      if (!("data" in gift)) continue;
+      const op = gift.to === ways ? (gift.data as Way).invokes : gift.to === dialogs ? (gift.data as DialogData).main : undefined;
+      if (op) assert.ok(!internal.has(op.id), `${of.id} exposes ${op.id} in ${gift.id}`);
+    }
+  } finally {
+    await device.close();
+  }
+});
 
 test("Obsidian/orbit matches registry/asks.ts with zero unlisted, stale, or growing asks", async () => {
   const errors = await checkAsks(orbitDir, { stays, goes }, { repoRoot });
