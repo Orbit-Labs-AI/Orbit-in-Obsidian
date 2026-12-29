@@ -291,5 +291,11 @@ test("of several that were chosen, those that would be refused stay out with the
   assert.deepEqual([due.goes, due.left.map(({ one, why }) => [one, why.en.length > 0])], [[key], [[closed, true], [moved, true]]]);
   const below = await world.finish(sift(alice.orbit.me, [moved, above], one => act(moveTask, { tasks: [one], parent: key }, [alice.get(one).$.revision])));
   assert.deepEqual([below.goes, below.left.map(({ one, why }) => [one, why.en])], [[moved], [[above, moveTask.refuses.circle.en]]]);
+  const done = await world.finish(sift(alice.orbit.me, [key, above], one => act(finishTask, { tasks: [one] }, [alice.get(one).$.revision])));
+  assert.deepEqual([done.goes, done.left.map(({ one, why }) => [one, why.en])], [[key], [[above, finishTask.refuses["open-below"].en]]]);
   assert.deepEqual([key, closed, moved, above].map(one => alice.get(one).$.revision), before);
+  const expect = done.goes.map(one => alice.get(one).$.revision);
+  await assert.rejects(world.finish(alice.orbit.me.call(finishTask, { tasks: done.goes }, { expect })), only("person-only"));
+  await world.finish(alice.orbit.me.call(finishTask, { tasks: done.goes }, { expect, press: alice.orbit.press() }));
+  assert.equal(alice.get(key).status, "done");
 });
