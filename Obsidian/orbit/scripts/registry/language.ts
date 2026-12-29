@@ -11,6 +11,7 @@ const names: Readonly<Record<string, string>> = {
   "Obsidian Sync": "The host's synchronization service",
   "Orbit Sync": "The legacy plugin named in the simultaneous-carrier warning",
   "Orbit/README.md": "The exact vault path of the storage guide",
+  "Orbit/Tasks.md": "The exact vault path of the readable task page",
   "user.name": "Git's author name setting",
   "user.email": "Git's author email setting",
   "git fetch --unshallow": "The literal Git command that retrieves the remaining history",

@@ -1,6 +1,9 @@
+import { watchPoint } from "../../shared/points.ts";
 import {
   ageDrafts,
   deleteDraft,
+  draftChanged,
+  draftPlaces,
   drafts,
   editorHost,
   editorModule,
@@ -8,10 +11,13 @@ import {
   notePanels,
   setDraft,
   triggers,
+  type ContributedDraftPlace,
   type ContributedNoteMarks,
   type ContributedNotePanels,
   type ContributedTrigger,
   type DraftKey,
+  type DraftPlaceCode,
+  type DraftPlaceData,
   type EditorClockPort,
   type EditorMountedHost,
   type NoteMarksCode,
@@ -24,7 +30,15 @@ import {
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { implement, leaving, Refusal, type Item } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
-import { createKernelDraftPort, draftAt, idleAfter, oldestClosed, sweepDrafts, uncounted } from "./drafts.ts";
+import { screens } from "../../ui/host.ts";
+import { asWritten, state, toast, type Words } from "../../ui/index.ts";
+import { fallbackPlaceOf, openDraftsDialog, type DraftSnapshot } from "./drafts-dialog.ts";
+import { createKernelDraftPort, draftAt, draftPartsOf, idleAfter, oldestClosed, sweepDrafts, uncounted } from "./drafts.ts";
+
+const draftWords = {
+  offered: ["有未发送的草稿可以查看", "Unsent drafts are ready to view"],
+  open: ["打开", "Open"],
+} as const satisfies Record<string, Words>;
 
 function sortByOrder<T extends { readonly id: string; readonly data: { readonly order?: number } }>(
   entries: Iterable<T>,
@@ -34,9 +48,13 @@ function sortByOrder<T extends { readonly id: string; readonly data: { readonly 
 
 export default implement(editorModule, context => {
   const owners = new Map<string, string>();
+  const liveDraftPlaces = new Map<string, ContributedDraftPlace>();
   const liveTriggers = new Map<string, ContributedTrigger>();
   const liveNoteMarks = new Map<string, ContributedNoteMarks>();
   const liveNotePanels = new Map<string, ContributedNotePanels>();
+  const openDialogs = new Set<{ close(): void }>();
+  const draftRefreshers = new Set<() => void>();
+  const notifyDraftViews = () => { for (const refresh of draftRefreshers) refresh(); };
   let timerSerial = 0;
 
   const clock: EditorClockPort = {
@@ -55,13 +73,7 @@ export default implement(editorModule, context => {
   };
 
   let identityNow: IdentityReads | undefined;
-  const stopIdentity = context.items(identityReads, items => {
-    const item = items[0];
-    if (!item) { identityNow = undefined; return; }
-    if (item.code) { identityNow = item.code; return; }
-    void item.load().then(code => { if (!context.signal.aborted) identityNow = code; }, () => {});
-  });
-  context.defer(stopIdentity);
+  watchPoint(context, identityReads, code => { identityNow = code; });
   const language = (): "zh" | "en" => (context.say({ zh: "中文", en: "English" }) === "English" ? "en" : "zh");
   const actor = () => {
     const label = authorLabel(nameAuthor({ person: context.me, device: context.device }, {
@@ -120,13 +132,16 @@ export default implement(editorModule, context => {
     };
   };
 
+  const syncDraftPlaceItems = makePointSync<DraftPlaceData, DraftPlaceCode>(liveDraftPlaces, notifyDraftViews);
   const syncTriggerItems = makePointSync<TriggerData, TriggerCode>(liveTriggers, () => mounted?.syncTriggers());
   const syncNoteMarkItems = makePointSync<NoteMarksData, NoteMarksCode>(liveNoteMarks, () => mounted?.syncNoteMarks?.());
   const syncNotePanelItems = makePointSync<NotePanelsData, NotePanelsCode>(liveNotePanels, () => mounted?.syncNotePanels?.());
 
+  const stopDraftPlaces = context.items(draftPlaces, syncDraftPlaceItems);
   const stopTriggers = context.items(triggers, syncTriggerItems);
   const stopNoteMarks = context.items(noteMarks, syncNoteMarkItems);
   const stopNotePanels = context.items(notePanels, syncNotePanelItems);
+  context.hear(draftChanged, () => { notifyDraftViews(); });
 
   context.hear(leaving, async ({ until }, from) => {
     try {
@@ -138,15 +153,46 @@ export default implement(editorModule, context => {
   });
 
   context.defer(() => {
+    for (const dialog of [...openDialogs]) dialog.close();
+    openDialogs.clear();
+    draftRefreshers.clear();
+
+    stopDraftPlaces();
     stopTriggers();
     stopNoteMarks();
     stopNotePanels();
+    liveDraftPlaces.clear();
     liveTriggers.clear();
     liveNoteMarks.clear();
     liveNotePanels.clear();
     mounted?.dispose();
     mounted = undefined;
   });
+
+  const readSnapshots = async (filterModule?: string): Promise<DraftSnapshot[]> => {
+    const rows = [...context.all(drafts)]
+      .filter(row => !filterModule || row.module === filterModule)
+      .map(row => ({ row, updatedAt: draftAt(context, row) ?? null }))
+      .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.row.key.localeCompare(b.row.key));
+    if (!rows.length) return [];
+    const texts = await context.texts(drafts, rows.map(({ row }) => row.key), "text");
+    return rows.map(({ row, updatedAt }) => ({
+      key: row.key,
+      module: row.module,
+      parts: draftPartsOf(row),
+      preview: row.preview,
+      text: texts.get(row.key) ?? row.preview,
+      picks: row.picks,
+      lapsed: row.lapsed ?? null,
+      base: row.base ?? null,
+      sending: row.sending ?? null,
+      question: row.question ?? null,
+      updatedAt,
+    }));
+  };
+
+  const placesFor = (module: string) =>
+    sortByOrder(liveDraftPlaces.values()).filter(entry => entry.data.module === module);
 
   return {
     alarms() {
@@ -191,6 +237,85 @@ export default implement(editorModule, context => {
           }
         }
         return { removed };
+      },
+      async openDrafts(input, { by }) {
+          if (!context.has(screens)) return { shown: "headless" as const };
+          const ui = context.use(screens);
+          const me = ui.stay(context.signal);
+          const open = () => {
+            const entries = state<readonly DraftSnapshot[]>([]);
+            let closed = false;
+            const refresh = () => {
+              if (closed || context.signal.aborted) return;
+              void readSnapshots(input.module ?? undefined).then(next => {
+                if (!closed && !context.signal.aborted) entries.value = next;
+              }, error => {
+                if (!closed && !context.signal.aborted) ui.host.report(error, ui.here);
+              });
+            };
+            draftRefreshers.add(refresh);
+            refresh();
+            const layer = openDraftsDialog(ui, {
+              entries,
+              placeOf(entry) {
+                for (const place of placesFor(entry.module)) {
+                  try {
+                    const named = place.code.name?.(entry.parts);
+                    if (typeof named === "string" && named.trim()) return asWritten(named);
+                    if (named && typeof named === "object") return [named.zh, named.en];
+                  } catch {
+                  }
+                }
+                return fallbackPlaceOf(entry.module);
+              },
+              async open(entry) {
+                for (const place of placesFor(entry.module)) {
+                  try {
+                    const result = await place.code.open(entry.parts);
+                    if (result !== false) return true;
+                  } catch {
+                  }
+                }
+                return false;
+              },
+              async remove(entry) {
+                const row = context.get(drafts, entry.key);
+                if (!row) { refresh(); return; }
+                await me.call(deleteDraft, { draft: entry.key }, { expect: row.$.revision });
+                if (!context.signal.aborted) context.emit(draftChanged, { draft: entry.key, module: entry.module, kind: "deleted" });
+                refresh();
+              },
+              async restore(entry) {
+                await me.call(setDraft, {
+                  draft: entry.key,
+                  module: entry.module,
+                  parts: [...entry.parts],
+                  preview: entry.preview,
+                  text: entry.text,
+                  picks: [...entry.picks],
+                  ...(entry.lapsed?.length ? { lapsed: [...entry.lapsed] } : {}),
+                  base: entry.base,
+                  sending: entry.sending,
+                  question: entry.question,
+                  ...(entry.updatedAt ? { at: entry.updatedAt } : {}),
+                });
+                if (!context.signal.aborted) context.emit(draftChanged, { draft: entry.key, module: entry.module, kind: "saved" });
+                refresh();
+              },
+            }, () => {
+              closed = true;
+              draftRefreshers.delete(refresh);
+              if (layer) openDialogs.delete(layer);
+            });
+            if (layer) openDialogs.add(layer);
+            else { closed = true; draftRefreshers.delete(refresh); }
+          };
+          if (by.agent) {
+            toast(ui.here, { key: "editor.open-drafts", text: draftWords.offered, action: { label: draftWords.open, onPress: open }, lasting: true });
+            return { shown: "offered" as const };
+          }
+          open();
+          return { shown: "here" as const };
       },
       listDrafts(input, eye) {
         const limit = input.limit ?? 200;

@@ -1,3 +1,4 @@
+import { watchPoint } from "../../../shared/points.ts"
 import { boardLayouts, copyViewLink, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { act, amongOf, cameOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
@@ -170,12 +171,7 @@ export class Board {
     })
     life.own(stay.rights(() => { this.#now = new WeakMap(); shared?.bumpRights(); show(this.#rights, this.#rights.peek() + 1) }))
     if (typeof stay.items === "function") {
-      life.own(stay.items(identityReads, all => {
-        const item = all[0]
-        if (!item) { this.#identity.value = undefined; return }
-        if (item.code) { this.#identity.value = item.code; return }
-        void item.load().then(code => { if (!life.ended) this.#identity.value = code }, () => {})
-      }))
+      life.own(watchPoint(stay, identityReads, code => { this.#identity.value = code }).dispose)
     }
     if (typeof stay.on === "function") {
       stay.on(identityChanged, () => { this.#identityTick.value += 1 })
