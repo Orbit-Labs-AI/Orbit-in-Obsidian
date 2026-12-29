@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Lin writes in a comment that she is away until 4 January. The agent keeps that as one sentence, names the comment and the words it has it from, and the person can take it back with Undo.
+Lin writes in a comment that she is away until Monday. The agent keeps that as one sentence, names the comment and the words it has it from, and the person can take it back with Undo.
 
 ## Contract
 
