@@ -169,13 +169,13 @@ export function gitHubCards(context: Context, session: Session): GitHubSource {
 export function offerCards(context: Context, session: Session): GitHubSource {
   const source = gitHubCards(context, session);
   const given = new Set<Point>();
-  context.modules(parts => {
+  context.defer(context.modules(parts => {
     const point = parts.find(part => part.of.id === "card")?.of.points?.find(p => p.id === "card.github-sources");
     if (point && !given.has(point)) {
       given.add(point);
       const item = { id: "forge.cards", module: "forge", data: {}, code: source, load: async () => source };
       context.give(point, item);
     }
-  });
+  }));
   return source;
 }

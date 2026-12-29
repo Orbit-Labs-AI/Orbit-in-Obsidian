@@ -6,8 +6,6 @@ import { defaultBase, graphOf } from "./connection/host.ts";
 import type { Line, Reply } from "./once.ts";
 import { Limits } from "./limits.ts";
 
-export const api = defaultBase;
-
 export class Failure extends Error {
   readonly problem: Problem;
   readonly definite: boolean;

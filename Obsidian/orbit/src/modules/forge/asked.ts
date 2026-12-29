@@ -393,9 +393,9 @@ export function others(context: Context, session: Session) {
   const schedule = (floor = 0) => {
     if (!listening) {
       listening = true;
-      context.settings([watchByItself], () => schedule());
-      context.live(projects, {}, () => schedule());
-      context.live(connection, {}, () => schedule());
+      context.defer(context.settings([watchByItself], () => schedule()));
+      context.defer(context.live(projects, {}, () => schedule()));
+      context.defer(context.live(connection, {}, () => schedule()));
       context.hear(changed, () => schedule());
       context.hear(copiesCleared, () => {
         lastDone = undefined;
