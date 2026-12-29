@@ -2,6 +2,7 @@ import {
   collection, command, contract, day, dialog, event, files, flag, give, key, list, maybe, number, one, operation, orNull, shape, text, way, whole, writes,
 } from "../kernel/index.ts";
 import type { Key, Name, Of, Rec } from "../kernel/index.ts";
+import { oldKinds, oldWriter } from "./old-records.ts";
 import { boardLayouts, boardModule, openBoard } from "./board.ts";
 import { detailModule } from "./detail.ts";
 import { projects } from "./project.ts";
@@ -132,10 +133,11 @@ export const cardOf = (one: TaskKey) => `card:${one.slice("task:".length)}` as K
 export const taskOf = (card: Key<"card">) => `task:${card.slice("card:".length)}` as TaskKey;
 export const places = collection({
   id: "graph.places", feature: "graph.positions", name: { zh: "卡片的位置", en: "Places of cards" },
-  key: { card: key("card") }, fields: { at }, quiet: ["at"],
+  key: { card: key("card") }, fields: { at }, quiet: ["at"], oldRights: {},
   replaces: ["team/orbit-board/record/Collaboration/state/boards/<login>--<device>.json", "personal/orbit-personal/record/Orbit/data/state/<name>--<device>.json"],
 });
 export type CardPlace = Rec<typeof places>;
+export const oldPlaceWriter = oldWriter(places, "graph.positions");
 
 export const listPlaces = operation({
   id: "graph.list-places", feature: "graph.positions", does: "read", agent: "may",
@@ -196,9 +198,9 @@ export const graphModule = contract({
   id: "graph", name: { zh: "关联", en: "Relations" }, what: { zh: "知道谁属于谁、谁要等谁，并从头到尾画出来。", en: "Knows what belongs to what and what waits for what, and draws it from beginning to end." },
   needs: [boardModule, detailModule, taskModule], reads: [projects, tasks],
   collections: [places],
-  operations: { checkRelations, createCanvas, explainTask, listNext, listPlaces, listSteps, moveCards },
+  operations: { checkRelations, createCanvas, explainTask, importTeam: oldPlaceWriter.team, importSolo: oldPlaceWriter.solo, listNext, listPlaces, listSteps, moveCards },
   events: [cardMoved],
-  gives: [canvasDialog, canvasWay, mapLayout, openGraph, planeLayout],
+  gives: [canvasDialog, canvasWay, mapLayout, give(oldKinds, { id: "graph.old", feature: "graph.positions", data: { feature: "graph.positions" } }), openGraph, planeLayout],
   skill: {
     zh: "问“接下来做什么”用 graph.list-next（验收只能由人来做）；问“为什么还不能做”或“它影响什么”用 graph.explain；问“还要多久、卡在哪里”用 graph.list-steps，没有给出 days 时只说步数，lacks 含 holidays 时不把任何日期说成确定。建立或去掉前置、相关用 task.update，换父任务用 task.move；会形成循环时它们会拒绝并说明路径。graph.check 只报告矛盾，去掉哪条关联由人决定。",
     en: "For “what next” use graph.list-next (only a person accepts), for “why not yet” or “what does it hold up” graph.explain, for “how far is it and where is it stuck” graph.list-steps; without days speak of steps only, and when lacks includes holidays call no calendar day certain. Prerequisites and related tasks are written with task.update, another parent with task.move; both refuse a loop and name the way. graph.check only reports; which relation goes is for the person to decide.",

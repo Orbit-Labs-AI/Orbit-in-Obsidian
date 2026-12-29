@@ -71,6 +71,7 @@ export const tasks = collection({
     description: long(limits.description, { zh: "具体要求和完成的标准；其中的复选框就是清单", en: "What exactly, and how one knows that it is done; its checkboxes are the checklist" }),
     names: named(target, 200, text(200), { zh: "标题和说明里每个 @ 指谁；按文字和对象共同记名", en: "Append only, keyed by mention.meantKey(words, target)" }),
     status: one(statuses, { zh: "做到哪一步", en: "How far it is" }),
+    oldFinish: maybe(shape({ at: moment(), person: orNull(text(80)) }, { zh: "旧记录里最后一次完成任务的时间和完成人", en: "When and by whom the task was last finished in the old store" })),
     accepted: maybe(flag({ zh: "已由人验收", en: "Accepted by a person" })),
     priority: one(priorities, { zh: "时间不够时先做哪个", en: "What comes first when there is not time for all" }),
     tags: each(text(100), limits.members, { zh: "便于查找的词", en: "Words by which it is found" }),
@@ -98,7 +99,7 @@ export const tasks = collection({
   },
   countsFor: { accepted: ["title", "description", "due"] },
   oldRights: { askedBy: [], acceptor: [], accepted: [], editing: [null, "participants", "asker"], editors: "remove", assignees: "remove" },
-  quiet: ["rank"],
+  quiet: ["rank", "oldFinish"],
   replaces: ["team/orbit-board/record/Collaboration/records/tasks/<uuid>.md", "personal/orbit-personal/record/Orbit/data/tasks/<YYYY-MM>/local--<device>.jsonl"],
 });
 export type Task = Rec<typeof tasks>;
@@ -117,6 +118,7 @@ export const taskFields = {
   repeat: { zh: "重复", en: "Repeat", shown: "set" }, repeatedFrom: { zh: "上一项", en: "Previous occurrence", shown: "apart" },
   assignees: { zh: "负责人", en: "Assignee", shown: "set" }, askedBy: { zh: "提出人", en: "Asked by", shown: "team" },
   acceptor: { zh: "验收人", en: "Acceptor", shown: "team" }, editing: { zh: "权限", en: "Permission", shown: "advanced" }, editors: { zh: "编辑者", en: "Can edit", shown: "advanced" },
+  oldFinish: { zh: "旧版完成记录", en: "Earlier completion", shown: "apart" },
   archived: { zh: "已归档", en: "Archived", shown: "apart" },
 } as const satisfies Record<TaskField, Name & { readonly shown: "always" | "set" | "team" | "advanced" | "apart" }>;
 

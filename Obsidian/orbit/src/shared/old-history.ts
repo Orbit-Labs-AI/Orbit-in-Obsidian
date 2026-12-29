@@ -1,0 +1,62 @@
+import type { OldRemark, OldSource } from "../contracts/old-records.ts";
+import { digest } from "../kernel/index.ts";
+import { oldLines, plain, timeOf, UUID } from "./old.ts";
+
+export const taskHistory = (path: string) => /^(?:(?:Collaboration|Agent\/collaboration)\/(?:log\/)?(?:packs\/)?history\/.*\.json|Orbit\/data\/history\/.*\.jsonl)$/.test(path);
+const unread = { zh: "无法读取这条旧任务历史，已保留原文。", en: "This task history entry could not be read. Its original words are kept." };
+type Snapshot = Record<string, unknown>;
+export interface OldChange {
+  readonly id: string; readonly event: string; readonly path: string; readonly task: string; readonly device: string;
+  readonly at: string; readonly person: string | null; readonly before: Snapshot | null; readonly after: Snapshot | null;
+}
+function items(rows: unknown) {
+  const found = new Map<string, Snapshot>();
+  if (Array.isArray(rows)) for (const row of rows) if (plain(row) && typeof row.id === "string") found.set(row.id, plain(row.values) ? row.values : row);
+  return found;
+}
+
+export async function *oldChanges(source: OldSource): AsyncGenerator<OldChange | OldRemark> {
+  const seen = new Set<string>();
+  for await (const { path, text } of source.files(taskHistory)) {
+    if (path.endsWith(".index.json")) continue;
+    const bad = (words: string, line?: number): OldRemark => ({ is: "damaged", says: unread, path, words, ...(line && { line }) });
+    if (source.edition === "personal") {
+      const device = path.slice(path.lastIndexOf("/") + 1, -6);
+      for (const { words, value, line } of oldLines(text)) {
+        if (line % 128 === 0) await source.pause();
+        if (!plain(value) || value.v !== 1 || typeof value.at !== "string" || !Number.isFinite(timeOf(value.at)) ||
+          typeof value.id !== "string" || !UUID.test(value.id) || typeof value.event !== "string") {
+          yield bad(words, line); continue;
+        }
+        const id = digest(words);
+        if (seen.has(id)) continue;
+        seen.add(id);
+        yield { id, event: value.event, path, task: value.id, device, at: value.at, person: source.person("me"),
+          before: plain(value.before) ? value.before : null, after: plain(value.after) ? value.after : null };
+      }
+      continue;
+    }
+    let raw: unknown;
+    try { raw = JSON.parse(text); } catch { yield bad(text); continue; }
+    const packed = path.includes("/packs/");
+    if (packed && (!plain(raw) || raw.schema !== 1 || !Array.isArray(raw.records))) { yield bad(text); continue; }
+    const records: unknown[] = packed && plain(raw) && Array.isArray(raw.records) ? raw.records : [raw];
+    let n = 0;
+    for (const record of records) {
+      if (++n % 128 === 0) await source.pause();
+      if (!plain(record) || record.schema !== 1 || typeof record.id !== "string" || !UUID.test(record.id) ||
+        typeof record.at !== "string" || !Number.isFinite(timeOf(record.at)) || typeof record.action !== "string") {
+        yield bad(JSON.stringify(record)); continue;
+      }
+      if (seen.has(record.id)) continue;
+      seen.add(record.id);
+      const before = items(record.before), after = items(record.after);
+      const person = typeof record.actor === "string" ? source.person(record.actor) : null;
+      const device = typeof record.observedBy === "string" ? record.observedBy : "";
+      for (const task of new Set([...before.keys(), ...after.keys()])) {
+        yield { id: record.id + ":" + task, event: record.action, path, task, device, at: record.at, person,
+          before: before.get(task) ?? null, after: after.get(task) ?? null };
+      }
+    }
+  }
+}

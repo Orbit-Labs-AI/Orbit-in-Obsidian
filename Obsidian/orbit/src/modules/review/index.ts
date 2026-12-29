@@ -1,5 +1,6 @@
 import { watchPoint } from "../../shared/points.ts";
-import { reviewModule } from "../../contracts/review.ts";
+import { oldReviews } from "./old.ts";
+import { oldReviewWriter, reviewModule } from "../../contracts/review.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
@@ -36,6 +37,7 @@ export const reviewWithRoster = (roster: MemberRoster = () => []) => implement(r
 
   return {
     operations: {
+      importTeam: oldReviewWriter.take, importSolo: oldReviewWriter.take,
       ...asking(context, reads),
       ...deciding(context, reads),
       ...listing(context, reads),
@@ -49,6 +51,7 @@ export const reviewWithRoster = (roster: MemberRoster = () => []) => implement(r
       "review.board": reviewBoardCode(context, reads, () => register.now),
       "review.counted": countedReviews(reads),
       "review.item": page(context, reads, names),
+      "review.old": oldReviews,
       "review.reference": reviewReferences(reads),
       "review.ties": reviewTies(context, reads),
       "review.waiting": waitingReviews(context, reads, names),

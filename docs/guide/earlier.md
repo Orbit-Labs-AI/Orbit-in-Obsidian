@@ -16,6 +16,8 @@ The earliest legacy installations (`orbit-service`, `orbit-core-service`, `Orbit
 
 ## What comes along
 
+The board keeps each card’s last position. When the task history records a completion, the task shows that day, not the day of the last edit. Earlier approvals stay in the review history. They do not confirm the current text or satisfy a task that depends on that review.
+
 When Orbit starts awake on a computer with earlier plugins installed, it reads `hotkeys.json` once and adds translated Orbit shortcuts without overwriting existing Orbit shortcuts or unrelated plugin shortcuts. It also records which earlier settings and draft files exist on disk without editing or deleting them.
 
 PDF export reads existing `orbit-pdf` settings (`replaceBuiltin` and `customCss`) from `orbit-pdf/data.json`. Your earlier plugin folders, settings files, and drafts remain in place so you can return to them.

@@ -1,6 +1,8 @@
 import type { OldFile, OldKind, OldSource } from "../../../contracts/old-records.ts";
 import { oldTaskWriter, tasks } from "../../../contracts/task.ts";
 import type { Look } from "../../../kernel/index.ts";
+import { taskHistory } from "../../../shared/old-history.ts";
+import { finishedTasks } from "./finished.ts";
 import { oldVersions, type OldEvent } from "../../../shared/old-journal.ts";
 import { compare, inTurns, plain, timeOf, UUID, type Remark } from "../../../shared/old.ts";
 import { sha256 } from "../../../kernel/index.ts";
@@ -117,7 +119,8 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
   async function prepare(source: OldSource, mention?: (text: string) => void) {
     const notes: OldPage[] = [], logs: OldFile[] = [], metadata: OldFile[] = [], journal: OldFile[] = [], remarks: Remark[] = [];
     const roster = rosterOf(source.roster);
-    for await (const file of source.files()) {
+    const finished = await finishedTasks(source);
+    for await (const file of source.files(path => !taskHistory(path))) {
       if (file.event) journal.push(file);
       else if (db.test(file.path)) metadata.push(file);
       else if (file.path.endsWith(".jsonl")) logs.push(file);
@@ -227,9 +230,10 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
           remarks.length = 0;
           const { later: { repeat, ...other }, ...task } = convert(old);
           yield* report(remarks);
+          const finish = old.status === "done" && finished.get(old.id);
           const version = old.kind === "events" ? revisions?.get(old.id) : undefined;
           const record = version ? { ...task.record, at: task.record.at || version.at, ...(version.rev && { rev: version.rev }) } : task.record;
-          yield { ...task, record, ...(version?.deletedRev && { deletedRev: version.deletedRev }), later: { ...other, repetition: repeat }, private: mine };
+          yield { ...task, record: finish ? { ...record, values: { ...record.values, oldFinish: finish } } : record, ...(version?.deletedRev && { deletedRev: version.deletedRev }), later: { ...other, repetition: repeat }, private: mine };
         }
         remarks.length = 0;
       });
@@ -239,7 +243,7 @@ export function oldTasks(look: Look): OldKind<typeof tasks> {
     };
   }
   return {
-    feature: oldTaskWriter.team.feature, writer: oldTaskWriter, personalNote,
+    feature: oldTaskWriter.team.feature, writer: oldTaskWriter, personalNote, inspects: taskHistory,
     accepts: (path, event) => event !== undefined ? event === "task" : /^Orbit\/data\/tasks\/.*\.jsonl$/.test(path) ||
       (/^(?:collaboration|agent\/collaboration)\//i.test(path) ? pages.test(path) && (db.test(path) || path.endsWith(".md")) : /\.md$/i.test(path)),
     prepare,
