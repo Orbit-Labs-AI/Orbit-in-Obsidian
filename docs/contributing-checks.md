@@ -46,9 +46,10 @@ Local hooks do not intercept reverts, cherry-picks, clean merges, untracked file
 
 Pull requests to `next` run `.github/workflows/verify.yml`:
 
-- `Fast checks` runs `node scripts/ci.mjs --phase fast` on `ubuntu-latest` with Node.js 26 and a 6-minute timeout. It checks the commit range, PR title, docs, registry, boundaries, craft, budgets, reproducible builds, and changed tests (or sets `full_tests` when scripts, manifests, lockfiles, or TypeScript configs change).
-- `Tests (<group>)` runs the four package test groups (`kernel`, `modules`, `ui`, `rest`) in parallel when `full_tests` is true.
-- `cross-platform` runs on `windows-latest` and `macos-latest` when a maintainer adds the `ci: cross-platform` label.
+- `Fast checks` runs `node scripts/ci.mjs --phase fast` on `ubuntu-latest` with Node.js 26 and a 6-minute timeout. It checks the commit range, PR title, docs, registry, boundaries, budgets, and reproducible builds, and writes the `test_groups`, `test_mode`, and `windows_checks` outputs.
+- `Tests (<group>)` runs the selected package test groups (`kernel`, `modules`, `ui-1`, `ui-2`, `ui-3`, `rest`) in parallel from `test_groups` when `test_mode` is `full` or `changed`.
+- `windows` runs targeted Windows checks on `windows-latest` when `windows_checks` is `true` or `ci: cross-platform` is applied.
+- `cross-platform` runs on `macos-latest` when a maintainer adds the `ci: cross-platform` label.
 - `Verify` confirms every required job succeeded. A new push cancels the outdated run.
 
 Preview the same checks locally with `node scripts/ci.mjs origin/next` on a clean topic branch after fetching `next`. Set `PR_TITLE` to test a proposed pull request title.

@@ -18,6 +18,7 @@ import { exportModule } from "../contracts/export.ts";
 import { forgeModule } from "../contracts/forge.ts";
 import { graphModule } from "../contracts/graph.ts";
 import { guardModule } from "../contracts/guard.ts";
+import { historyModule } from "../contracts/history.ts";
 import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
 import { identityModule } from "../contracts/identity.ts";
 import { inboxModule } from "../contracts/inbox.ts";
@@ -67,6 +68,7 @@ export const modules: readonly Module[] = [
   { of: forgeModule, load: () => import("./forge/index.ts") },
   { of: graphModule, load: () => import("./graph/index.ts") },
   { of: guardModule, load: () => import("./guard/index.ts") },
+  { of: historyModule, load: () => import("./history/index.ts") },
   { of: obsidianSyncModule, load: () => import("./obsidian-sync/index.ts") },
   { of: identityModule, load: () => import("./identity/index.ts") },
   { of: inboxModule, load: () => import("./inbox/index.ts") },
