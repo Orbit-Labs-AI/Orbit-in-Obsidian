@@ -29,6 +29,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ### Fixed
 
+- Copied board links no longer include private note or folder names or keys. Orbit tells you when it leaves out a filter.
 - A colleague’s request now omits private quotes from shared notes. Orbit also rejects stale context when a file moves, disappears, or changes sharing scope.
 
 ## [0.1.0-dev.24] — in preparation

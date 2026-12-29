@@ -18,7 +18,7 @@ import { noteFiles, placeAt } from "./notes.ts"
 import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView, viewLinkInput } from "./views.ts"
 import { draw } from "./view/screen.ts"
 
-const words = { fresh: ["看板已是最新", "The board is up to date"], offered: ["Agent 想给你看看板", "Your agent wants to show you the board"], show: ["打开看板", "Open the board"], copied: ["已复制视图链接", "View link copied"] } as const satisfies Record<string, Words>
+const words = { fresh: ["看板已是最新", "The board is up to date"], offered: ["Agent 想给你看看板", "Your agent wants to show you the board"], show: ["打开看板", "Open the board"], copied: ["已复制视图链接", "View link copied"], omitted: ["已复制视图链接，未包含私有筛选条件", "View link copied without private filters"] } as const satisfies Record<string, Words>
 
 export default implement(boardModule, context => {
   const ties = new TieSources(context)
@@ -51,12 +51,14 @@ export default implement(boardModule, context => {
     operations: {
       copyViewLink: {
         async run(input, turn) {
-          const payload = viewLinkInput(turn, info(), input, knownKinds())
+          await ties.ready()
+          let omitted = false
+          const payload = viewLinkInput(turn, { ...info(), notes: noteFiles(ties.register, turn), omitted: () => { omitted = true } }, input, knownKinds())
           const link = linkAddress(boardLink, payload, context.workspace.name)
           if (!turn.by.agent) {
             await context.use(clipboard).write({ text: link })
             const here = context.has(screens) ? context.use(screens).here : undefined
-            if (here?.host) toast(here, { key: "board.copy-link", text: words.copied })
+            if (here?.host) toast(here, { key: "board.copy-link", text: omitted ? words.omitted : words.copied })
           }
           return { link }
         },

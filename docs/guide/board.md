@@ -37,6 +37,8 @@ Save a named view when you want the same layout, grouping, sort, field order, de
 
 When you change a saved view, the line below the heading offers **Keep** (or **Keep in this view** in the menu), **Save as…**, and **Go back** (**Go back to the saved one**). Open the view menu to **Rename…** or **Delete view**; deleting a view removes only the arrangement and keeps every task. If another device changed the same field while you were editing, Orbit asks whether to use the saved change or keep yours.
 
+**Copy link** in the view menu leaves out private notes and folders, even when a filter excludes them. Orbit tells you if it left anything out. The filters on your own board stay as they were.
+
 ## Use the keyboard
 
 Use these keys on a computer (or a tablet with a physical keyboard) when focus is on the board outside a text box:

@@ -1,10 +1,11 @@
 import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict"
 import { test } from "node:test"
-import { boardModule, listBoard, openBoard, refreshBoard, type BoardView } from "../../../src/contracts/board.ts"
+import { boardLink, boardModule, copyViewLink, listBoard, openBoard, refreshBoard, type BoardView } from "../../../src/contracts/board.ts"
 import { detailModule } from "../../../src/contracts/detail.ts"
 import { ensureFile } from "../../../src/contracts/document.ts"
 import { editorModule } from "../../../src/contracts/editor.ts"
 import { archiveProject, createProject, projects } from "../../../src/contracts/project.ts"
+import { clipboard } from "../../../src/contracts/services.ts"
 import { createTask, finishSeen, finishTask, tasks, type TaskKey } from "../../../src/contracts/task.ts"
 import { offer, type Json, type Module, type Refusal } from "../../../src/kernel/index.ts"
 import { foldersOf, loadsOf, placed, placeOf, pressed } from "../../../src/modules/board/belongs.ts"
@@ -14,7 +15,9 @@ import { createSavedView } from "../../../src/modules/board/views.ts"
 import { calledOf } from "../../../src/modules/board/notes.ts"
 import { notesOf } from "../../../src/shared/tasks.ts"
 import { screens } from "../../../src/ui/host.ts"
+import { readLink, type Ground } from "../../../src/ui/index.ts"
 import { World } from "../../kit/world/world.ts"
+import { domHost } from "../../ui/dom-host.ts"
 import { VaultDevice } from "../document/harness.ts"
 import { anchor, module, project } from "../task/fixture.ts"
 import { boardOn } from "./stand.ts"
@@ -26,15 +29,17 @@ const code = (wanted: string) => (error: Refusal) => { strictEqual(error.code, w
 
 class Desk extends VaultDevice {
   readonly opened: { readonly view?: BoardView }[] = []
-  constructor(world: World) { super(world, [project, anchor, module, ...beside, board], "ada") }
+  readonly copied: string[] = []
+  readonly ground: Ground | undefined
+  constructor(world: World, ground?: Ground) { super(world, [project, anchor, module, ...beside, board], "ada"); this.ground = ground }
   override setup() {
-    const base = super.setup(), here = { here: { host: { life: { ended: true } } }, open: async (_: unknown, input: Json) => { this.opened.push(input as object) } }
-    return { ...base, services: [...base.services ?? [], offer(screens, here as never)] }
+    const base = super.setup(), here = { here: this.ground ?? { host: { life: { ended: true } } }, open: async (_: unknown, input: Json) => { this.opened.push(input as object) } }
+    return { ...base, workspace: { ...base.workspace, name: "Guide" }, services: [...base.services ?? [], offer(screens, here as never), offer(clipboard, { write: async data => { this.copied.push(data.text) } })] }
   }
 }
 
-async function desk() {
-  const world = new World(11), device = new Desk(world)
+async function desk(ground?: Ground) {
+  const world = new World(11), device = new Desk(world, ground)
   for (const path of ["Guide", "Guide/Parts", "Empty"]) device.vault.seedFolder(path)
   for (const path of ["Guide/Rings.md", "Guide/Parts/Seeds.md", "Plan.md", "Quiet.md"]) device.vault.seed(path, `The words of ${path}`)
   const orbit = await device.open(), { me } = orbit, call = async (operation: object, input: object, options: object = {}) => (await world.finish(me.call(operation as never, input as never, options as never))) as { out: any }
@@ -214,6 +219,43 @@ test("Refresh reads what lies on this device again, also a record and a move of 
   deepStrictEqual([title(), titles()], ["About Growth rings", ["Colour the rings", "Draw the rings"]])
   strictEqual([...me.all(tasks)].length, 2)
   close()
+})
+
+test("board.copy-link leaves private notes, folders and unknown keys out of included and excluded filters and tells the person once", { tags: ["board.visit-view", "board.about-note"] }, async t => {
+  const ui = domHost()
+  t.after(ui.dispose)
+  const { device, orbit, file, call } = await desk(ui.ground)
+  t.after(() => device.close())
+  const folder = "Guide/Private", path = folder + "/Diary.md"
+  device.vault.seedFolder(folder)
+  device.vault.seed(path, "Personal")
+  const mine = await file(path), shared = await file("Guide/Rings.md")
+  const copy = async (filters: object) => {
+    const { out } = await call(copyViewLink, { view: { layout: "list", filters } }, { press: orbit.press() })
+    strictEqual(device.copied.at(-1), out.link)
+    ui.flushFrames()
+    const messages = [...ui.dom.document.querySelectorAll(".orbit-toast-text")].map(one => one.textContent)
+    return [readLink(boardLink, out.link), messages]
+  }
+  const omitted = ["View link copied without private filters"]
+  for (const exclude of [false, true]) await t.test(exclude ? "excluded" : "chosen", async () => {
+    const values = (...terms: string[]) => exclude ? { not: terms } : terms
+    const empty = [{ view: { layout: "list" } }, omitted]
+    const mixed = { folder: values("Guide"), files: values(shared) }
+    const results = [
+      await copy({ files: values(path, mine) }),
+      await copy({ folder: values(folder) }),
+      await copy({ folder: values("Guide"), files: values(shared, mine, path) }),
+      await copy({ files: values("file:missing"), folder: values(".hidden") }),
+      await copy({ another: values(mine, path) }),
+      await copy(mixed),
+    ]
+    deepStrictEqual(results, [
+      empty, empty, [{ view: { layout: "list", filters: mixed } }, omitted], empty, empty,
+      [{ view: { layout: "list", filters: mixed } }, ["View link copied"]],
+    ])
+  })
+  deepStrictEqual(await copy({ files: { from: path, to: "Guide/Rings.md" } }), [{ view: { layout: "list" } }, omitted])
 })
 
 test("a view for the whole team names no note, folder, project or task that only its maker can see", { tags: ["board.shared-views"] }, () => {
