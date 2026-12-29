@@ -92,7 +92,7 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
   async function open(file: FileKey): Promise<{ readonly path: string; readonly hidden: boolean }> {
     if (!context.isOn(documentModule)) throw denied();
     const { out } = await call(getFile, { file });
-    if (out.is !== "here") throw new Refusal("missing", "Not found");
+    if (out.is !== "here" || !out.key) throw new Refusal("missing", "Not found");
     const hidden = await privacy(out.key, out.path);
     if (hidden && !own) throw denied();
     return { path: out.path, hidden };

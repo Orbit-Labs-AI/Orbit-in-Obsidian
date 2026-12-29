@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { authModule, deleteAccount, keyEntry, updateAccount, type KeyEntry } from "../../../src/contracts/auth.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor, type WorkerModelSend, type WorkerModelUsed, type WorkerStreamReply } from "../../../src/contracts/door.ts";
-import { choose, chooseAccount, consents, createConsent, deleteConsent, exchanges, listAccounts, listModels, listUsage, modelModule, monthLimit, reserveRequest, status } from "../../../src/contracts/model.ts";
+import { choose, chooseAccount, consents, createConsent, deleteConsent, exchanges, listAccounts, listModels, listUsage, modelModule, monthLimit, reserveRequest, settleRequest, status } from "../../../src/contracts/model.ts";
 import { net, secrets, workers, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit, Refusal, updateSettings, type AnyOperation } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
@@ -25,12 +25,12 @@ const bodyOf = (asked: number, more: object = {}) => JSON.stringify({
 });
 const code = (wanted: string) => (error: unknown) => (error as { readonly code?: string }).code === wanted;
 
-async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, consent = true, longest = 0, month = 0, device = "computer" as "computer" | "phone" | "tablet" } = {}) {
+async function open(t: TestContext, { provider = "google" as StandInName, model = NEON.model as string, consent = true, longest = 0, month = 0, device = "computer" as "computer" | "phone" | "tablet", worker = listsModels } = {}) {
   const world = new World(7), here = new Device(world, real), got: { door?: ModelDoor; entry?: KeyEntry } = {};
   const providers = new StandInProviders(), end = new AbortController(), raw = new Map<string, string>(), fake = createFakeWorkers({ signal: end.signal });
   t.after(() => { end.abort(); });
   const web = createFakeNet({ signal: end.signal, handler: (request, signal) => providers.answer(request, signal) });
-  fake.register("alphaino", listsModels);
+  fake.register("alphaino", worker);
   const vault = { waits: Promise.resolve() };
   const keychain: Secrets = {
     async get(name) { await world.pause(1); const found = raw.get(name); await vault.waits; return found; },
@@ -140,6 +140,21 @@ test("without secure storage after restart even a previously agreed phone accoun
   deepStrictEqual([it.providers.answers.length, it.rows()], [0, []]);
 });
 
+test("a model with no output capacity is unavailable in the list and at the door without a charge", { tags: ["model.why-not", "model.cost-limit"] }, async t => {
+  const model = "google/gemini-2.5-pro";
+  const it = await open(t, { worker: api => listsModels({ ...api, post(message) {
+    const copy = structuredClone(message) as { snapshot: { providers: { id: string; models: { id: string; maxTokens: number }[] }[] } };
+    for (const one of copy.snapshot.providers) for (const row of one.models) if (`${one.id}/${row.id}` === model) row.maxTokens = 0;
+    api.post(copy);
+  } }) });
+  const { out } = await it.world.finish(it.here.orbit.me.call(listModels, {}));
+  strictEqual(out.models.find(row => row.model === model)?.blocked?.why, "unsupported-provider");
+  const signal = new AbortController().signal;
+  await rejects(it.world.finish(it.got.door!.terms({ model, level: "high" }, signal)), code("unsupported-provider"));
+  await rejects(it.world.finish(it.got.door!.open({ model, level: "high", signal, request: "request:unsupported", seal: it.terms.seal, reply: () => {} })), code("unsupported-provider"));
+  deepStrictEqual([it.providers.answers.length, it.rows()], [0, []]);
+});
+
 test("nothing is opened on terms that no longer hold, and a provider that the program can't speak to is refused before anything is agreed", { tags: ["model.disclosure", "model.why-not"] }, async t => {
   const silent = await open(t, { consent: false });
   await rejects(silent.begun(), code("consent"));
@@ -178,6 +193,25 @@ test("an account that is removed and added again with the same provider, name an
   strictEqual((await it.ask()).blocked?.why, "consent");
   strictEqual((await it.ask(terms.seal)).blocked?.why, "changed");
   await rejects(it.begun(), code("changed"));
+});
+
+test("a small thinking budget stays small and fits exactly beside the room set aside for the answer", { tags: ["model.longest-answer", "model.thinking"] }, async t => {
+  const it = await open(t, { model: "google/gemini-2.5-pro", longest: 2_000 }), run = await it.begun();
+  const send = () => run.send({ body: bodyOf(2_000, { generationConfig: { maxOutputTokens: 2_000, thinkingConfig: { thinkingBudget: 128 } } }) });
+  for (const [written, limit] of [[848, 2_000], [1, 1_152]] as const) {
+    const asked = await answered(it, { ...run, send }, id => known(id, { written, cost: 10 }));
+    deepStrictEqual(asked.parsed.generationConfig, { maxOutputTokens: limit, thinkingConfig: { thinkingBudget: 128 } });
+  }
+  send();
+  await it.settle();
+  deepStrictEqual([run.no(), it.providers.answers.length], [["answer-full"], 2]);
+});
+
+test("a malformed thinking option is refused without a reservation", { tags: ["model.thinking", "model.cost-limit"] }, async t => {
+  const it = await open(t), run = await it.begun();
+  run.send({ body: bodyOf(2_000, { generationConfig: { maxOutputTokens: 2_000, thinkingConfig: [] } }) });
+  await it.settle();
+  deepStrictEqual([run.no(), it.providers.answers.length, it.rows()], [["not-allowed"], 0, []]);
 });
 
 test("thinking fits into what is left of an answer on every turn, with room for words, and stops when there is none", { tags: ["model.longest-answer", "model.thinking"] }, async t => {
@@ -611,10 +645,38 @@ test("a program that is gone ends its stream, and closing says so", { tags: ["mo
   deepStrictEqual([lost, it.rows().map(({ counted }) => counted)], [[], [false]]);
 });
 
+test("a window cannot settle a sent request for zero and free its budget for a second send", { tags: ["model.cost-limit", "model.usage"] }, async t => {
+  const it = await open(t, { month: 1 });
+  const request = "request:one", first = await it.begun(request), second = await it.begun("request:two");
+  const exchange = first.send();
+  await it.until(() => it.providers.answers.length === 1, "the first request");
+  const reserved = it.rows()[0]!.cost;
+  ok(reserved > 500_000);
+  try {
+    await it.world.finish(it.here.orbit.me.call(settleRequest, { request, exchange, used: null }));
+  } catch (error) {
+    if (!code("not-allowed")(error)) throw error;
+  }
+  second.send();
+  await it.settle();
+  deepStrictEqual([it.rows()[0]!.cost, it.providers.answers.length, second.no()], [reserved, 1, ["month-limit"]]);
+});
+
+test("a module label and a real press cannot authorize a window to report usage", { tags: ["model.usage"] }, async t => {
+  const it = await open(t), request = "request:usage", first = await it.begun(request), exchange = first.send();
+  await it.until(() => it.providers.answers.length === 1, "the request");
+  const { orbit } = it.here, [row] = orbit.me.all(exchanges);
+  const used = { read: 1, reread: 0, cacheWrite: 0, written: 1, cost: 1 };
+  const caller = orbit.as(orbit.me.by, "module");
+  await rejects(it.world.finish(caller.call(settleRequest, { request, exchange, used }, { press: orbit.press() })), code("not-allowed"));
+  deepStrictEqual(it.rows().map(({ cost, counted }) => [cost, counted]), [[row!.cost, false]]);
+});
+
 test("an agent can't reserve or settle by itself", { tags: ["model.cost-limit"] }, async t => {
   const it = await open(t), agent = it.here.orbit.as({ person: it.here.orbit.me.by.person, agent: { id: "alphaino" } }, "tool");
   const input = { request: "request:one", exchange: "one", model: NEON.model, level: NEON.level, seal: it.terms.seal, bytes: 10, asked: 10 } as const;
   await rejects(it.world.finish(agent.call(reserveRequest, input)), code("not-allowed"));
+  await rejects(it.world.finish(agent.call(settleRequest, { request: input.request, exchange: input.exchange, used: null })), code("not-allowed"));
   deepStrictEqual(it.rows(), []);
 });
 

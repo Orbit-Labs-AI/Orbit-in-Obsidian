@@ -4,6 +4,7 @@ import type { Local } from "../../host/local.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
 import { ownWorktree, withoutOldSync, type GitCarrierOptions } from "../git-carrier/index.ts";
 import { Folder } from "../git-carrier/folder.ts";
+import { preferredGit } from "./automation.ts";
 import { takeLock } from "../git-carrier/lock.ts";
 import { Trouble } from "../git-carrier/trouble.ts";
 import { WorkingCopy } from "../git-carrier/working-copy.ts";
@@ -49,7 +50,7 @@ export class Recorder {
     const { options, local, program } = this.#host;
     await withoutOldSync(options);
     const deviceDir = await options.deviceDir();
-    const repo = await openGit(options.root, signal, { deviceDir, gitPath: program });
+    const repo = await openGit(options.root, signal, { deviceDir, gitPath: await preferredGit(options, program) });
     let release;
     try {
       release = await ownWorktree(options, repo, signal);

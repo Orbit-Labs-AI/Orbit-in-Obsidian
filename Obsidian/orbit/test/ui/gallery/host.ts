@@ -1,4 +1,5 @@
 import { signal } from "@preact/signals";
+import { fakeFrame } from "../fakes.ts";
 import { Life, type End, type Win } from "../../../src/ui/life.ts";
 import type { Clock } from "../../../src/ui/draft.ts";
 import type { Host } from "../../../src/ui/host.ts";
@@ -28,7 +29,11 @@ export function pageHost(language: Language = "zh"): Watched {
   const kept = new Map<string, string>(), errors: string[] = [], waiting = new Set<number>(), tongue = signal(language);
   const clock: Clock = { now: () => Date.now(), after(ms, run) { const id = window.setTimeout(() => { waiting.delete(id); run(); }, ms); waiting.add(id); return () => { window.clearTimeout(id); waiting.delete(id); }; } };
   const first = { win: signal(window as Win), clock, report: (error: unknown) => host.report(error) };
+  const frame = fakeFrame(), touch = window.matchMedia("(hover: none)");
+  const refresh = () => { frame.hands.value = touch.matches ? { form: window.innerWidth > 640 ? "tablet" : "phone", keyboard: "screen" } : { form: "computer", keyboard: "keys" }; };
+  refresh();
   const host: Host = {
+    ...frame,
     get home() { return { ...first, host, view: host.life }; },
     life: new Life(first),
     language: tongue,
@@ -56,5 +61,6 @@ export function pageHost(language: Language = "zh"): Watched {
     above: target => target.closest(".above-ours") !== null,
     report: error => { if (errors.length < MOST_ERRORS) errors.push(error instanceof Error ? error.message : String(error)); },
   };
+  host.life.on(touch, "change", refresh);
   return { host, kept, errors, waiting, speak: (next: Language) => { tongue.value = next; }, stage: view => view.body };
 }

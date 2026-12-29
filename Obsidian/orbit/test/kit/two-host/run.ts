@@ -67,6 +67,17 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
 }
 
 async function playPair(plans: readonly Plan[], repository: string, adapter: AdapterName) {
+  const lease = join(tmpdir(), "orbit-two-host-pair");
+  await mkdir(lease);
+  try {
+    await writeFile(join(lease, "pid"), String(process.pid));
+    return await runPair(plans, repository, adapter);
+  } finally {
+    await rm(lease, { recursive: true, force: true });
+  }
+}
+
+async function runPair(plans: readonly Plan[], repository: string, adapter: AdapterName) {
   const gate = execFileSync("/usr/bin/which", ["gate"], { encoding: "utf8" }).trim();
   const pairs = resolve(gate, "../../../state/pairs");
   const orders = makeOrders(plans, repository, "peer-host:", adapter);
@@ -75,7 +86,7 @@ async function playPair(plans: readonly Plan[], repository: string, adapter: Ada
   const hasDay = plans.some(plan => plan.journey === "day-of-work");
   const timeoutSeconds = Math.min(900, Math.max(hasDay ? 600 : 300, plans.length * 180 + (hasDay ? 240 : 0)));
   const args = [
-    "pair", "-w", "2", "-m", "3072", "-t", String(timeoutSeconds), "-q", "900", "-l", "two-host",
+    "pair", "-w", "2", "-m", "3072", "-t", String(timeoutSeconds), "-q", process.env.ORBIT_PACKAGE_ROUND ? "3600" : "900", "-l", process.env.ORBIT_PACKAGE_ROUND ? "package" : "two-host",
     "--here", here, "--mini", mini,
   ];
   const child = spawn(gate, args, { cwd: checkout, stdio: ["ignore", "inherit", "pipe"] });

@@ -43,10 +43,10 @@ export class Program implements Driver {
   readonly #door: Only<ModelDoor>;
   readonly #answers: Only<Answering>;
   readonly #packer: Only<Packer>;
-  readonly #starts = new Map<RunKey, () => Promise<unknown>>();
+  readonly #starts = new Map<RunKey, { by: Speaker["by"]; request: Handoff["request"]; begin(): Promise<unknown> }>();
   /** The lines that stood in the discussions when the terms of this ask were looked at. */
   readonly #confirmed = new WeakMap<Ask, string>();
-  readonly #there = new WeakMap<Ask, ReadonlySet<Key>>();
+  readonly #there = new WeakMap<Terms, ReadonlySet<Key>>();
   #last: Promise<void> = Promise.resolve();
 
   private constructor(context: Context, door: Only<ModelDoor>, answers: Only<Answering>, packer: Only<Packer>) {
@@ -67,8 +67,9 @@ export class Program implements Driver {
       const there = new Set<Key>(), reading = await this.#read(as, ask, () => { there.clear(); return line => !!there.add(line); }), isPosted = !askingIn(ask) || reading.said !== null;
       if (isPosted && !isConfirmed(ask, reading)) throw cannot("unavailable", reading.said === null ? NOT_THERE : OTHER_WORDS);
       if (reading.chat) this.#confirmed.set(ask, this.#stamp(reading));
-      this.#there.set(ask, there);
-      return { model, thinking: level, account, destination, seal };
+      const terms = { model, thinking: level, account, destination, seal };
+      this.#there.set(terms, there);
+      return terms;
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
       throw cannot(error.code === "too-long" ? "too-long" : whyOf(error.code) === "limit" ? "limit" : "unavailable", error.says);
@@ -76,7 +77,7 @@ export class Program implements Driver {
   }
 
   async run(handoff: Handoff): Promise<Why | null> {
-    const { ask, as, signal } = handoff, there = this.#there.get(ask), newer = new Set<Key>();
+    const { ask, as, signal } = handoff, there = this.#there.get(handoff.terms), newer = new Set<Key>();
     const read = (): Promise<Reading> => this.#read(as, ask, () => { newer.clear(); return line => there?.has(line) || !newer.add(line); });
     await this.#last;
     signal.throwIfAborted();
@@ -117,11 +118,11 @@ export class Program implements Driver {
     return draft.finish();
   }
 
-  async sendQuestion({ run }: Of<typeof sendQuestion.input>): Promise<void> {
+  async sendQuestion({ run, request }: Of<typeof sendQuestion.input>, by: Speaker["by"]): Promise<void> {
     const start = this.#starts.get(run);
-    if (!start) throw cannot("over");
+    if (!start || start.by !== by || start.request !== request) throw cannot("over");
     this.#starts.delete(run);
-    await start();
+    await start.begin();
   }
 
   /** Whether the person and his agent may both send it at this moment, and nobody has stopped it. */
@@ -189,11 +190,15 @@ export class Program implements Driver {
     stopped.onabort = () => now?.stop();
     try {
       signal.throwIfAborted();
-      this.#starts.set(run, () => {
-        now = this.#talk({ call: { callId: run, revision, model, text: run, route: answer.route, answerOnly: true, pictures: attached.map(({ name, mimeType }) => ({ name, mimeType })) }, take, say });
-        return now.begun;
+      const begins = await work.run({ lane: "now", signal }, async me => {
+        if (!this.#may(me, handoff)) return false;
+        this.#starts.set(run, { by: me.by, request, begin: () => {
+          now = this.#talk({ call: { callId: run, revision, model, text: run, route: answer.route, answerOnly: true, pictures: attached.map(({ name, mimeType }) => ({ name, mimeType })) }, take, say });
+          return now.begun;
+        } });
+        await me.call(sendQuestion, { request, run }, { key: run, signal });
+        return true;
       });
-      const begins = await work.run({ lane: "now", signal }, async me => this.#may(me, handoff) && !!await me.call(sendQuestion, { request, run }, { key: run, signal }));
       return begins ? await now!.ended : { why: "rule" };
     } finally {
       this.#starts.delete(run);

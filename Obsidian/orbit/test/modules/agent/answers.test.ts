@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Handoff, Why } from "../../../src/contracts/agent.ts";
-import { answers, dropAnswer, keepAnswer, placeAnswer } from "../../../src/contracts/answer.ts";
+import { answers, dropAnswer, keepAnswer, placeAnswer, viewAnswer } from "../../../src/contracts/answer.ts";
 import { requestsOn } from "../../../src/contracts/agent.ts";
 import { commentOf, comments, createComment, deleteComment, deleteThread, replyTo, resolveThread, restoreComment, restoreThread, threads } from "../../../src/contracts/comment.ts";
 import type { Key } from "../../../src/kernel/index.ts";
@@ -219,10 +219,34 @@ test("a kept answer moves only by a click on what was seen; nobody else can reco
   desk.gate.may = () => ({ yes: true });
   await assert.rejects(desk.soon(desk.orbit.me.call(placeAnswer, { request, seen: seen! })), refused("person-only"));
   await assert.rejects(desk.place(sent, "other"), refused("moved"));
-  await assert.rejects(desk.soon(desk.orbit.me.call(keepAnswer, { request, as: { text: "Other words", whole: true, state: "kept", agent: { id: "alphaino", model: null, session: null }, session: "", to: null, why: null, says: null, press: null, answer: null, drew: false } })), refused("not-allowed"));
+  const agent = desk.orbit.as({ person: "ada", agent: { id: "other" } }, "tool");
+  assert.equal(agent.may(keepAnswer).yes, false);
+  await assert.rejects(desk.soon(desk.orbit.me.call(keepAnswer, { request, as: { text: "Other words", whole: true, state: "kept", agent: { id: "alphaino", model: null, session: null }, session: "", to: null, why: null, says: null, press: null, answer: null, drew: false } }, { press: desk.orbit.press() })), refused("not-allowed"));
   const twice = await Promise.allSettled([desk.place(sent, seen!), desk.place(sent, seen!)]);
   assert.deepEqual(twice.map(({ status }) => status).sort(), ["fulfilled", "rejected"]);
   assert.equal(desk.by(TEXT).length, 1);
+});
+
+test("a kept answer can be read without a prompt only by the owner or a run with private access", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question();
+  desk.gate.may = no;
+  const { ask: { request } } = await desk.ask(question);
+  desk.gate.may = () => ({ yes: true });
+  const agent = desk.orbit.as({ person: "ada", agent: { id: "other" } }, "tool");
+  for (const caller of [agent, desk.orbit.as({ person: "bob" }, "window")])
+    await assert.rejects(desk.soon(caller.call(viewAnswer, { request })), refused("not-allowed"));
+  const heard: string[] = [];
+  desk.program.work = async ({ as }) => {
+    try { heard.push((await as.call(viewAnswer, { request })).out.text); }
+    catch (error) { if (!refused("not-allowed")(error)) throw error; heard.push("not-allowed"); }
+    return null;
+  };
+  for (const key of ["shared", "private"]) {
+    desk.orbit.store.privatePlace = () => key === "private";
+    await desk.send(desk.request({ key, about: [{ on: { to: "item", item: question }, seen: null, words: null, why: "here" }] }));
+    await desk.pass();
+  }
+  assert.deepEqual(heard, ["not-allowed", TEXT]);
 });
 
 test("what a person throws away is gone from this device", { tags: ["agent.answer-in-note"] }, async () => {

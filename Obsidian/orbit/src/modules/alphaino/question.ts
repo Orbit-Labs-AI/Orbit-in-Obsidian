@@ -1,4 +1,4 @@
-import type { ContextPacket, ContextSource } from "../../contracts/context.ts";
+import type { ContextOmitted, ContextPacket, ContextSource } from "../../contracts/context.ts";
 import type { WorkerModelSend } from "../../contracts/door.ts";
 import type { AnswerPlace, Ask } from "../../contracts/mention.ts";
 import type { History } from "./history.ts";
@@ -10,6 +10,23 @@ const places: Readonly<Record<AnswerPlace, string>> = {
   reply: "Your answer is posted as a reply below the question.",
   below: "Your answer is put into the note below the passage, so write it as a part of that note.",
   instead: "Your answer is offered in place of the passage, so write only the new passage, without a greeting or an explanation.",
+};
+
+const whyInWords: Readonly<Record<ContextSource["why"], string>> = {
+  here: "what the question is about",
+  chosen: "the person chose it",
+  parent: "the task or project it belongs to",
+  around: "the text around what the question is about",
+};
+
+const whyLeftOut: Readonly<Record<ContextOmitted["why"] | "private", string>> = {
+  gone: "it is gone",
+  changed: "it kept changing",
+  "too-long": "it is too long",
+  "not-allowed": "it is not allowed here",
+  unsupported: "its kind can't be read",
+  unavailable: "it can't be read now",
+  private: "it is private",
 };
 
 function readOf({ sources }: ContextPacket, chat?: History): readonly ContextSource[] {
@@ -40,8 +57,13 @@ const lengths: Readonly<Record<Of<typeof answerLength.type>, readonly string[]>>
 export interface Manner { readonly length: keyof typeof lengths; readonly instructions: string }
 
 export function questionFor({ answer }: Pick<Ask, "answer">, packet: ContextPacket, { length, instructions }: Manner, chat?: History): string {
-  const { words, sources, omitted } = packet, read = readOf(packet, chat);
-  const left = omitted.length + sources.length - read.length, mark = `source-${digest(JSON.stringify([words, read, chat?.exchanges, chat?.prefix])).slice(0, 10)}`;
+  const { words, sources, omitted } = packet, read = readOf(packet, chat), readIds = new Set(read.map(({ id }) => id));
+  const left = new Map<string, number>();
+  for (const { kind, why } of [...omitted, ...sources.filter(({ id }) => !readIds.has(id)).map(({ kind }) => ({ kind, why: "private" as const }))]) {
+    const phrase = `${kind} because ${whyLeftOut[why]}`;
+    left.set(phrase, (left.get(phrase) ?? 0) + 1);
+  }
+  const mark = `source-${digest(JSON.stringify([words, read, chat?.exchanges, chat?.prefix])).slice(0, 10)}`;
   return [
     "You are AlphainO, the agent that lives in Orbit, inside the person's own notes. Answer the question below.",
     `${places[answer]} Write Markdown in the language of the question and begin with the answer itself.`,
@@ -53,8 +75,8 @@ export function questionFor({ answer }: Pick<Ask, "answer">, packet: ContextPack
     ...chat?.earlier ? [`${chat.earlier} earlier entries were left out.`] : [],
     ...chat?.prefix ? [`Continue this interrupted answer without repeating it:\n<${mark}>\n${chat.prefix}\n</${mark}>`] : [],
     ...read.length ? ["Mark each source used with its number, for example ⟦1⟧, after the sentence it supports."] : [],
-    ...read.map(({ id, title, text }, i) => `<${mark} n="${i + 1}" id="${id}" title=${JSON.stringify(title)}>\n${text}\n</${mark}>`),
-    ...left ? [`Not everything could be read: ${left} ${left === 1 ? "part is" : "parts are"} missing here.`] : [],
+    ...read.map(({ id, kind, why, title, text }, i) => `<${mark} n="${i + 1}" id="${id}" kind="${kind}" why=${JSON.stringify(whyInWords[why])} title=${JSON.stringify(title)}>\n${text}\n</${mark}>`),
+    ...left.size ? [`Not everything could be read. Missing here: ${[...left].map(([phrase, count]) => count > 1 ? `${count} × ${phrase}` : phrase).join("; ")}.`] : [],
     `Question:\n${words}`,
   ].join("\n\n");
 }

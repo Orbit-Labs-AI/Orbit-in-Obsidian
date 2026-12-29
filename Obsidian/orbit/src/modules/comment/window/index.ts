@@ -1,8 +1,10 @@
+import { watchPoint } from "../../../shared/points.ts";
 import { moveAnchor, passages, quoteOf, type AnchorKey, type Anchors, type Evidence, type PassageRow } from "../../../contracts/anchor.ts";
 import {
   addPassage, below, commentRefusals, comments, deleteComment, deleteThread, mostPassages, openNew, orderByMade, projectThread, reopenThread, resolveThread, restoreComment, restoreThread, selections, setSelection, threads,
   type BelowCode, type BelowComment, type CommentAct, type CommentKey, type CommentPassages, type NotePassage, type SelectionKey, type SelectionRow, type ThreadKey,
 } from "../../../contracts/comment.ts";
+import { copyLink } from "../../../contracts/detail.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { drafts, type FieldsService } from "../../../contracts/editor.ts";
 import { localRights } from "../../../contracts/access.ts";
@@ -31,6 +33,7 @@ export interface WindowInput {
   readonly selected?: boolean | null;
   readonly thread?: ThreadKey | null;
   readonly comment?: CommentKey | null;
+  readonly missingComment?: true;
   /** What has just been selected: a comment of its own, or with a thread what may be added to it. */
   readonly selection?: SelectionKey | null;
   /** The passage of the thread for which another one was selected. */
@@ -133,12 +136,7 @@ function windowOf(
   const readOnly = () => Boolean(barrier.value);
   const identityNow = state<IdentityReads | undefined>(undefined);
   const identityTick = state(0);
-  life.own(stay.items(identityReads, items => {
-    const item = items[0];
-    if (!item) { identityNow.value = undefined; return; }
-    if (item.code) { identityNow.value = item.code; return; }
-    void item.load().then(code => { if (!life.ended) identityNow.value = code; }, () => {});
-  }));
+  life.own(watchPoint(stay, identityReads, code => { identityNow.value = code; }).dispose);
   stay.on(identityChanged, () => { identityTick.value += 1; });
   const credit = derived(() => {
     void identityTick.value;
@@ -317,10 +315,16 @@ function windowOf(
   });
 
   const entry = (row: CommentRow, threadRow: ThreadRow): ThreadEntry => {
-    const actions: ThreadEntryAction[] = [...actsOn(row.comment), {
-      id: "copy", icon: "copy", label: words.copy,
-      onPress: () => { void host.home.win.peek().navigator.clipboard?.writeText(row.said.text).catch(() => {}); toast(ground, { key: "comment-copy:" + row.comment, text: words.copied }); },
-    }];
+    const linkInput = { item: threadRow.on, at: `comments/${row.comment}` };
+    const canCopyLink = !threadRow.on.startsWith("file:") && typeof stay.may === "function" && stay.may(copyLink, linkInput).yes;
+    const actions: ThreadEntryAction[] = [
+      ...actsOn(row.comment),
+      ...(canCopyLink ? [{ id: "copy-link", icon: "link", label: words.copyLink, onPress: ({ event }: From) => { void Promise.resolve(stay.call(copyLink, linkInput, { press: byPerson(event) })).catch(fail); } }] : []),
+      {
+        id: "copy", icon: "copy", label: words.copy,
+        onPress: () => { void host.home.win.peek().navigator.clipboard?.writeText(row.said.text).catch(() => {}); toast(ground, { key: "comment-copy:" + row.comment, text: words.copied }); },
+      },
+    ];
     const problemRight = checkDeleteRight(row, stay.by, credit.value);
     if (canWrite(threadRow, "visibility") && problemRight !== "not-yours") {
       actions.push({
@@ -528,6 +532,7 @@ function windowOf(
   };
   return () => [
     barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(barrier.value) }),
+    input.missingComment && !shown.value && h(AlertBar, { key: "missing-comment", text: words.missingComment }),
     shown.value ? threadPage(shown.value) : writing.value ? draftPage(writing.value) : on.value && notePage(on.value),
   ];
 }

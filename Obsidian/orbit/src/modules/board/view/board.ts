@@ -1,4 +1,5 @@
-import { boardLayouts, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
+import { watchPoint } from "../../../shared/points.ts"
+import { boardLayouts, copyViewLink, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { act, amongOf, cameOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
 import { countWaiting as inboxCountWaiting, inboxModule, openInbox as openInboxOp } from "../../../contracts/inbox.ts"
@@ -100,7 +101,7 @@ export class Board {
     this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
-    const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView } | undefined)
+    const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, screen)
     this.view = opened.view
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
     this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value, guests.value))
@@ -170,12 +171,7 @@ export class Board {
     })
     life.own(stay.rights(() => { this.#now = new WeakMap(); shared?.bumpRights(); show(this.#rights, this.#rights.peek() + 1) }))
     if (typeof stay.items === "function") {
-      life.own(stay.items(identityReads, all => {
-        const item = all[0]
-        if (!item) { this.#identity.value = undefined; return }
-        if (item.code) { this.#identity.value = item.code; return }
-        void item.load().then(code => { if (!life.ended) this.#identity.value = code }, () => {})
-      }))
+      life.own(watchPoint(stay, identityReads, code => { this.#identity.value = code }).dispose)
     }
     if (typeof stay.on === "function") {
       stay.on(identityChanged, () => { this.#identityTick.value += 1 })
@@ -396,6 +392,9 @@ export class Board {
   /** What they offer for a task and for any item, under the signs of a row as in the dialog. */
   offeredFor(item: Item): readonly ToolbarAction[] {
     return [...this.ui.lines(taskKind.of, { id: item.key }), ...this.ui.lines("item", { item: item.key })].map(({ id, label, icon, section, blocked, onPress }) => ({ id, label, icon: icon ?? "chevron-right", onPress, ...section === "danger" && { tone: "danger" as const }, ...blocked && { blocked } }))
+  }
+  copyLink(input: { readonly start?: string; readonly view?: BoardView }, event?: Event) {
+    return this.#call({ by: copyViewLink, input }, event)
   }
   /** What is known already, such as from the heading where it is begun, stands on the empty page. */
   create(known: Readonly<Record<string, unknown>> = {}) {

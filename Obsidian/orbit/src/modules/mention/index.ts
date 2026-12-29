@@ -1,3 +1,4 @@
+import { watchPoint } from "../../shared/points.ts";
 import { agentModule, drivers, requests as rows, requestsBy, requestsView, stopRequest, type RequestsShown } from "../../contracts/agent.ts";
 import { comments, visibleComment } from "../../contracts/comment.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
@@ -5,16 +6,18 @@ import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../..
 import { getIdentity, identityChanged, identityReads, openIdentity, type IdentityReads } from "../../contracts/identity.ts";
 import { putAway, putAwayRequest, requestKey, showRequest, type Known, type NewRequest, type Offered, type Requests } from "../../contracts/mention.ts";
 import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
-import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
+import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Speaker, type Draw } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
-import { derived, mount, screens, state, toast, type Life, type Screens } from "../../ui/index.ts";
+import { derived, mount, screens, state, toast, type Life, type Live, type Screens } from "../../ui/index.ts";
 import { inlay } from "../../ui/inlay.ts";
 import type { Around } from "./ask.ts";
 import { createBox, turnStanding } from "./box.ts";
+import { openCard } from "./buttons.ts";
 import { leftOn } from "./left.ts";
 import { listOf, nameOf, type AgentRow } from "./list.ts";
 import { createMentionModule, type Front } from "./module.ts";
 import { Names } from "./names.ts";
+import { Places } from "./places/index.ts";
 import { Notes } from "./notes.ts";
 import { Offers } from "./offers.ts";
 import { askPerson } from "./question.ts";
@@ -31,19 +34,10 @@ const NOBODY: Requests = {
   stop: async () => { throw new Refusal("off", { zh: "Agent 模块没有开启", en: "The agent module is off" }); },
 };
 
-function only<T>(context: Context, point: Point<any, T>, told: (code: T | undefined) => void): void {
-  let turn = 0;
-  context.items(point, ([item]) => {
-    const now = ++turn;
-    if (!item || item.code) return told(item?.code);
-    void item.load().then(code => { if (now === turn && !context.signal.aborted) told(code); });
-  });
-}
-
-export function wireMention(context: Context): { readonly around: Around; readonly front?: Front } {
+export function wireMention(context: Context): { readonly around: Around; readonly names: Live<Names>; readonly places: Places | undefined; readonly front?: Front } {
   const identity = state<IdentityReads | undefined>(undefined), told = state(0), register = state<FileRegister | undefined>(undefined), driven = state<readonly string[]>([]);
-  only(context, identityReads, code => { identity.value = code; });
-  only(context, fileRegister, code => { register.value = code; });
+  watchPoint(context, identityReads, code => { identity.value = code; });
+  watchPoint(context, fileRegister, code => { register.value = code; });
   context.hear(identityChanged, () => { told.value += 1; });
   const team = context.workspace.kind === "team";
   const agents = derived((): readonly AgentRow[] => {
@@ -137,7 +131,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
     },
     question: async (shown, signal) => ui !== null && askPerson(ui, shown, signal, agent => nameOf(agents.peek(), agent)),
   };
-  if (!ui || !stay) return { around };
+  const places = context.has(files) ? new Places(context.use(files), () => names.peek(), () => register.peek(), () => context.work.breathe(), ui?.notes) : undefined;
+  if (places) context.hear(filesChanged, change => places.change(change));
+  if (!ui || !stay) return { around, names, places };
 
   const notes = context.has(files) ? new Notes(context.use(files)) : null;
   if (notes) {
@@ -171,6 +167,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
   context.defer(end);
   const list = listOf({
     host: ui.host, notes, agents: () => agents.peek(), names: () => names.peek(),
+    async register(path) {
+      return (await stay.call(ensureFile, { path })).out.file;
+    },
     fileOf: path => { const file: FileKey | undefined = register.peek()?.keyOf(path, stay); return file ? { to: "file", file } : { to: "file", path }; },
   });
   const seen = state<{ readonly draw: Draw } | undefined>(undefined), hasAgent = state(false), filed = state(0);
@@ -178,7 +177,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   let unfile: (() => void) | undefined;
   context.defer(register.subscribe(code => { unfile?.(); unfile = code?.watch(() => { filed.value += 1; }); }));
   context.defer(() => unfile?.());
-  only(context, requestsView, code => { seen.value = code; });
+  watchPoint(context, requestsView, code => { seen.value = code; });
   const fileOf = async (path: string): Promise<FileKey> => {
     const known = register.peek()?.keyOf(path, stay);
     if (known) return known;
@@ -230,7 +229,11 @@ export function wireMention(context: Context): { readonly around: Around; readon
     },
   });
   context.defer(ui.host.language.subscribe(() => waiting.again()));
-  return { around, front: {
+  return { around, names, places, front: {
+    everyone: () => ui.host.language.peek() === "zh" ? "所有人" : "Everyone",
+    card(target, event) {
+      openCard(ui, names.peek(), target, event ?? new (ui.here.win.peek().Event)("open"), context.signal);
+    },
     list: { ...list, going, strip, ...waiting.code },
     panels: waiting.panels,
     async openName(target) {
@@ -254,6 +257,6 @@ export function wireMention(context: Context): { readonly around: Around; readon
 }
 
 export default (context: Context, caller: Speaker) => {
-  const { around, front } = wireMention(context);
-  return createMentionModule(around, front)(context, caller);
+  const { around, front, names, places } = wireMention(context);
+  return createMentionModule(around, front, names, places)(context, caller);
 };

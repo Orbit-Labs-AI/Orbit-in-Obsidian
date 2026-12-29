@@ -1,3 +1,4 @@
+import { vaultPathInput } from "../../shared/path.ts";
 import { getBlocks, patchNote } from "../../contracts/docmodel.ts"
 import type { ManagedNotes, ManagedWork, NoteText } from "../../contracts/docmodel.ts"
 import { pages, Refusal } from "../../kernel/index.ts"
@@ -7,6 +8,7 @@ import type { MarkdownTree } from "../../shared/markdown/tree.ts"
 import { asWritten } from "./notes.ts"
 import type { Notes } from "./notes.ts"
 import { unix } from "./patch.ts"
+import { WHOLE_NOTE } from "./prove.ts"
 import type { ResolvedNote } from "./reading.ts"
 import type { Edit, Patched } from "./types.ts"
 import { refuse } from "./words.ts"
@@ -21,7 +23,7 @@ export function answered(path: string, answer: Patched) {
   return asWritten(path, answer)
 }
 /** As the host names the file, so that the right is asked for the note that is made. */
-const canonical = (path: string) => path.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "").normalize("NFC")
+const canonical = (path: string) => vaultPathInput(path).normalize("NFC")
 const inFull = (path: string, tree: MarkdownTree, version: Version): NoteText => ({
   path, version, text: tree.text,
   headings: tree.roots.flatMap(root => { if (root.kind !== "heading") return []; const { from, to } = tree.section(root); return [{ level: root.level, title: root.title, from, to }] }),
@@ -43,13 +45,13 @@ export function doorFor(module: string, house: House, isHeld: () => boolean): Ma
     mustBeAllowed(turn.may(getBlocks, { file }), turn)
     return house.notes
   }
-  function mayWork(file: string, { operation, input, turn }: ManagedWork): Notes {
+  function mayWork<Input>(file: string, { operation, input, turn }: ManagedWork<Input>): Notes {
     if (!operation.id.startsWith(`${module}.`)) throw new Refusal("not-allowed", { en: `"${operation.id}" is no operation of "${module}".`, zh: `“${operation.id}”不是“${module}”的操作。` })
     mustBeAllowed(turn.may(operation, input), turn)
     return mayRead(file, turn)
   }
-  const mayPatch = (file: string, { turn }: ManagedWork, edits: readonly Edit[], since?: Version) => mustBeAllowed(turn.may(patchNote, { file, edits: [...edits], ...(since && { since }) }), turn)
-  const nameOf = ({ operation, input }: ManagedWork) => JSON.stringify([operation.id, input])
+  const mayPatch = <Input>(file: string, { turn }: ManagedWork<Input>, edits: readonly Edit[], since?: Version) => mustBeAllowed(turn.may(patchNote, { file, edits: [...edits], ...(since && { since }) }), turn)
+  const nameOf = <Input>({ operation, input }: ManagedWork<Input>) => JSON.stringify([operation.id, input])
 
   return {
     async read({ file }, turn) {
@@ -75,7 +77,7 @@ export function doorFor(module: string, house: House, isHeld: () => boolean): Ma
     },
     async create({ path: asked, key, text: given }, work) {
       const text = unix(given), path = canonical(asked), { turn } = work
-      const ask = () => { const notes = mayWork(path, work); mayPatch(path, work, [{ do: "insert", at: "" as never, where: "end", text }]); return notes }
+      const ask = () => { const notes = mayWork(path, work); mayPatch(path, work, [{ do: "insert", at: WHOLE_NOTE, where: "end", text }]); return notes }
       ask()
       if (!/[^/]\.md$/i.test(path)) throw new Refusal("invalid", { en: `The path of a note ends in .md: "${asked}".`, zh: `笔记的路径以 .md 结尾：“${asked}”。` })
       const { check, mayWrite } = await house.writable(path, turn, true)

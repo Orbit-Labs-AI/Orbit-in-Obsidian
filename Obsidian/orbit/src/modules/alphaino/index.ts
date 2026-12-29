@@ -17,6 +17,6 @@ export default implement(alphainoModule, async context => {
   const program = await Program.open(context), page = chatPage(context, { list: drawList, along: drawAlong, passages: kept.passages, uses: usesOf });
   return {
     gives: { "alphaino.driver": program, "alphaino.chat": page.draw, "alphaino.asked-about": kept.marks, "alphaino.sources": drawSources(context) },
-    operations: { ...chatHandlers(context.me), ...page.operations, ...sourceHandlers(context), sendQuestion: { run: input => program.sendQuestion(input) } },
+    operations: { ...chatHandlers(context.me), ...page.operations, ...sourceHandlers(context), sendQuestion: { run: (input, from) => program.sendQuestion(input, from.by) } },
   };
 });

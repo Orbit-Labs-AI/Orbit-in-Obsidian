@@ -10,7 +10,7 @@ Only terms visible in this field count. The chat line shows the agent, model, th
 
 | File | What it does |
 | --- | --- |
-| `list.ts`, `notes.ts` | The list that opens at @: my agents, then notes and their headings. The names of notes are held in memory and follow the vault |
+| `list.ts`, `notes.ts` | The list that opens at @: my agents, then notes, headings, paragraphs and sentences. The names of notes are held in memory and follow the vault |
 | `box.ts` | The shared `AskingBox` for chat and comment fields, including retries for an existing turn |
 | `strip.ts` | The line above Send: who is asked, on which model and account, who is only named, and which name was lost |
 | `offers.ts` | The terms that these lines show, read from the `agent` offer, and whether a Send still has the same |
@@ -20,6 +20,18 @@ Only terms visible in this field count. The chat line shows the agent, model, th
 | `left.ts` | Which requests of a note are at work or ended without an answer in its place |
 | `question.ts` | The question before another person's agent gets anything |
 | `index.ts`, `module.ts` | Joins these parts to the window, the agents and the files |
+
+## Reading a name
+
+Select an underlined name while editing or reading a note, or in a finished field, to see who it means without sending anything. Code, formulas, ordinary links and properties are left alone. In a solo workspace only your agents have buttons. In a team, `@all`, `@everyone` and `@所有人` name everyone, never an agent.
+
+Use `mention.reads` to read text. For a task, keep the additions from `writeInto` in `task.names` and use `readWith` when reading it. If two offline edits assign the same spelling to different people, both choices survive and neither is selected.
+
+## Finding a passage
+
+Use the right arrow in the @ list to open a note, a heading and a paragraph. Choose a sentence to insert a link that selects its words when opened. Orbit may register the note in its store but never edits it to make the link.
+
+`mention.list` reads shared notes on demand. It skips private or inaccessible notes, distinguishes inherited names on nested work from direct ones and reports linked tasks. A note not yet registered has a path and a null file key.
 
 ## In the text of a note
 

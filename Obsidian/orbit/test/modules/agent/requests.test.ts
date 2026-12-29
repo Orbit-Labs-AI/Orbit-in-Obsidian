@@ -383,17 +383,19 @@ test("a view of the task follows the request and stops saying Working when the m
   assert.equal(bench.program.runs.length, 3, "coming back starts nothing");
 });
 
-test("nobody but the run itself can say how far it came, and an agent may not stop without a yes", { tags: ["agent.progress", "agent.stop"] }, async () => {
+test("only the run can record progress; an agent can stop the current request without a confirmation", { tags: ["agent.progress", "agent.stop"] }, async () => {
   const bench = new Bench();
   bench.program.work = never;
   await bench.open();
   const { ask } = await bench.send(), { run } = bench.row(ask.request)!;
   for (const to of ["publishing", "answered", "failed"] as const) {
-    await assert.rejects(bench.soon(bench.orbit.me.call(moveRequest, { request: ask.request, run: run!, to, why: null, answer: null, unread: 0 })), code("over"), to);
+    await assert.rejects(bench.soon(bench.orbit.me.call(moveRequest, { request: ask.request, run: run!, to, why: null, answer: null, unread: 0 }, { press: bench.orbit.press() })), code("over"), to);
   }
   const agent = bench.orbit.as({ person: "ada", agent: { id: "other" } }, "agent");
-  await assert.rejects(bench.soon(agent.call(stopRequest, { request: ask.request }, { expect: bench.row(ask.request)!.$.revision })), code("ask-first"));
-  assert.equal(bench.row(ask.request)!.state, "working");
+  assert.equal(agent.may(moveRequest).yes, false);
+  await bench.soon(agent.call(stopRequest, { request: ask.request }, { expect: bench.row(ask.request)!.$.revision }));
+  assert.equal(bench.row(ask.request)!.state, "stopped");
+  assert.equal(bench.replies().length, 0);
 });
 
 test("before the records are read nobody says never", { tags: ["agent.progress"] }, async () => {
@@ -526,7 +528,7 @@ test("the 15-minute limit holds across sleep and clock jumps, while an already a
   }
 });
 
-test("a fixed number of questions stays in memory, and one goes when its run begins, its request ends or the module closes", { tags: ["agent.request", "agent.stop"] }, async () => {
+test("previews and refusals retain no questions, and saved questions are released when the run begins", { tags: ["agent.request", "agent.stop"] }, async () => {
   const bench = await new Bench().open(), { terms } = bench.program;
   let asked: WeakRef<object>[] = [];
   bench.program.terms = async (request, signal) => { asked.push(new WeakRef(request.ask)); return terms(request, signal); };
@@ -537,12 +539,12 @@ test("a fixed number of questions stays in memory, and one goes when its run beg
     return asked.filter(one => one.deref()).length;
   };
   for (let i = 0; i < 60; i++) await bench.sealed(bench.request({ key: `preview-${i}` }));
-  assert.equal(await kept(), 8, "previewed");
+  assert.equal(await kept(), 0, "previewed");
   for (let i = 0; i < 20; i++) {
     const refused = bench.request({ key: `refused-${i}` });
     assert.equal(await bench.soon(bench.port().create(refused, await bench.sealed(refused) + "x")), "plan-changed");
   }
-  assert.equal(await kept(), 8, "refused");
+  assert.equal(await kept(), 0, "refused");
   asked = [];
   for (let i = 0; i < 10; i++) await bench.send(bench.request({ key: `sent-${i}` }));
   assert.equal(bench.program.runs.splice(0).length, 10);
@@ -552,7 +554,7 @@ test("a fixed number of questions stays in memory, and one goes when its run beg
   await bench.soon(bench.port().stop(stopped.ask.request));
   assert.equal(await kept(), 0, "stopped");
   await bench.sealed(bench.request({ key: "last" }));
-  assert.equal(await kept(), 1, "open");
+  assert.equal(await kept(), 0, "open");
   await bench.device.close();
   assert.equal(await kept(), 0, "closed");
 });
@@ -706,7 +708,17 @@ test("a question that is confirmed in the moment of its preview starts, whatever
   }
 });
 
-test("a save that takes very long doesn't lose the question, however many others are previewed or were refused; if others have pushed its preview out, the person looks again", { tags: ["agent.request"] }, async () => {
+test("a failed save and an unrelated write do not start a previously approved question", { tags: ["agent.request"] }, async () => {
+  const bench = await new Bench().open(), request = bench.request(), plan = await bench.sealed(request);
+  bench.device.local.fails = 1;
+  await assert.rejects(bench.soon(bench.orbit.me.call(createRequest, request, { plan, press: bench.orbit.press() })));
+  await bench.soon(bench.port().stop(bench.request({ key: "other" }).ask.request));
+  await bench.pass();
+  assert.equal(bench.row(request.ask.request), undefined);
+  assert.equal(bench.program.runs.length, 0);
+});
+
+test("an approved question survives a long save while other views preview the same questions repeatedly", { tags: ["agent.request"] }, async () => {
   for (const wait of [0, 2_000]) for (const before of ["nothing", "previews", "refusals"]) {
     const bench = await new Bench().open(), request = bench.request({ words: "approved" }), gate = Promise.withResolvers<void>(), says = `${wait} ms, ${before} before`;
     const others = (name: string) => Promise.all(Array.from({ length: 20 }, (_, i) => bench.request({ key: `${name}-${i}` })).map(one => bench.port().offer(one)));
@@ -718,21 +730,18 @@ test("a save that takes very long doesn't lose the question, however many others
     const offered = await bench.soon(bench.port().offer(request), 0);
     assert.ok("seal" in offered);
     if (wait) await bench.pass(wait);
-    if (before === "previews" && wait) await bench.soon(others("before"));
+    if (before === "previews") await bench.soon(others("before"));
     const disk = bench.device.local, write = disk.write.bind(disk);
     let held = false;
     disk.write = async (...given) => { held = true; await gate.promise; return write(...given); };
-    const isGone = before === "previews" && wait > 0;
-    if (isGone) {
-      assert.equal(await bench.soon(bench.port().create(request, offered.seal)), "plan-changed", says);
-      assert.deepEqual([held, bench.rows().length], [false, 0], says);
-    }
-    const sending = bench.port().create(request, isGone ? await bench.sealed(request) : offered.seal);
+    const sending = bench.port().create(request, offered.seal);
     await bench.pass(25);
     assert.ok(held, says);
     for (const name of ["one", "one", "two"]) await bench.soon(others(name));
     void bench.port().offer(request);
     await bench.soon(others("three"));
+    const pairs = Array.from({ length: 10 }, (_, i) => bench.request({ key: `two-views-${i}` }));
+    await bench.soon(Promise.all(pairs.flatMap(one => [bench.port().offer(one), bench.port().offer(one)])), 0);
     await bench.pass(20 * 60_000);
     assert.equal(bench.program.runs.length, 0, "nothing begins before it is saved");
     gate.resolve();
