@@ -28,6 +28,8 @@ export const PLUGIN_LOAD_POLL_MS = 100;
 export const ESCAPE_PRESSES = 3;
 export const PS_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
 export const SIGNAL_NUMBERS = Object.freeze({ SIGHUP: 1, SIGINT: 2, SIGTERM: 15 });
+export const PROCESS_LIST_TIMEOUT_MS = 15000;
+export const PROCESS_STOP_TIMEOUT_MS = 15000;
 const PS_ARGS = Object.freeze(['-axo', 'pid=,ppid=,time=,rss=,command=']);
 const WINDOWS_PROCESS_SCRIPT = [
   '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
@@ -216,6 +218,27 @@ export function ownsProcess(command, userdata, platform = process.platform) {
   return false;
 }
 
+export function ownsProfile(command, profile, platform = process.platform) {
+  const text = normalizeForPlatform(command, platform);
+  const base = normalizeForPlatform(profile, platform).replace(/[\\/]+$/, '');
+  if (!base) return false;
+  const separator = platform === 'win32' ? '\\' : '/';
+  const prefix = '--user-data-dir=';
+  for (let index = text.indexOf(prefix); index >= 0; index = text.indexOf(prefix, index + 1)) {
+    const quotedWhole = index > 0 && text[index - 1] === '"';
+    let valueStart = index + prefix.length;
+    const quotedValue = text[valueStart] === '"';
+    if (quotedValue) valueStart += 1;
+    if (!text.startsWith(base, valueStart)) continue;
+    const after = valueStart + base.length;
+    const next = text[after];
+    if (next === separator) return true;
+    if (next === undefined || /\s/.test(next)) return true;
+    if ((quotedWhole || quotedValue) && next === '"' && (text[after + 1] === undefined || /\s/.test(text[after + 1]))) return true;
+  }
+  return false;
+}
+
 function matchesBinary(command, binary, platform = process.platform) {
   const raw = String(command).trimStart();
   const normBin = normalizeForPlatform(String(binary).replace(/^"|"$/g, ''), platform);
@@ -258,11 +281,19 @@ export function taskkillArgs(pid, { force = false, tree = true } = {}) {
   return args;
 }
 
-export async function stopProcess(pid, { force = false, tree = true, platform = process.platform, exec = runAsync, kill = process.kill } = {}) {
+function withinTimeout(promise, ms, label) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms} ms`)), ms); }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+export async function stopProcess(pid, { force = false, tree = true, platform = process.platform, exec = runAsync, kill = process.kill, timeoutMs = PROCESS_STOP_TIMEOUT_MS } = {}) {
   if (!Number.isInteger(pid) || pid <= 0) return;
   if (platform === 'win32') {
     try {
-      await exec('taskkill.exe', taskkillArgs(pid, { force, tree }), { windowsHide: true });
+      await withinTimeout(exec('taskkill.exe', taskkillArgs(pid, { force, tree }), { windowsHide: true, timeout: timeoutMs }), timeoutMs, 'taskkill');
       return;
     } catch {
       if (force) {
@@ -274,11 +305,11 @@ export async function stopProcess(pid, { force = false, tree = true, platform = 
   try { kill(pid, force ? 'SIGKILL' : 'SIGTERM'); } catch {}
 }
 
-export function stopProcessSync(pid, { force = true, tree = true, platform = process.platform, execSync = execFileSync, kill = process.kill } = {}) {
+export function stopProcessSync(pid, { force = true, tree = true, platform = process.platform, execSync = execFileSync, kill = process.kill, timeoutMs = PROCESS_STOP_TIMEOUT_MS } = {}) {
   if (!Number.isInteger(pid) || pid <= 0) return;
   if (platform === 'win32') {
     try {
-      execSync('taskkill.exe', taskkillArgs(pid, { force, tree }), { stdio: 'ignore', windowsHide: true });
+      execSync('taskkill.exe', taskkillArgs(pid, { force, tree }), { stdio: 'ignore', windowsHide: true, timeout: timeoutMs });
       return;
     } catch {
       if (force) {
@@ -292,10 +323,10 @@ export function stopProcessSync(pid, { force = true, tree = true, platform = pro
 
 export async function listProcesses() {
   if (process.platform === 'win32') {
-    const { stdout } = await runAsync('powershell.exe', WINDOWS_PS_ARGS, { maxBuffer: PS_MAX_BUFFER_BYTES, windowsHide: true });
+    const { stdout } = await runAsync('powershell.exe', WINDOWS_PS_ARGS, { maxBuffer: PS_MAX_BUFFER_BYTES, windowsHide: true, timeout: PROCESS_LIST_TIMEOUT_MS });
     return parseWindowsProcessTable(stdout);
   }
-  const { stdout } = await runAsync('ps', PS_ARGS, { maxBuffer: PS_MAX_BUFFER_BYTES });
+  const { stdout } = await runAsync('ps', PS_ARGS, { maxBuffer: PS_MAX_BUFFER_BYTES, timeout: PROCESS_LIST_TIMEOUT_MS });
   return parseProcessTable(stdout);
 }
 
@@ -319,10 +350,10 @@ export function profilePids(userdata) {
   let out = '';
   try {
     if (process.platform === 'win32') {
-      out = execFileSync('powershell.exe', WINDOWS_PS_ARGS, { encoding: 'utf8', maxBuffer: PS_MAX_BUFFER_BYTES, windowsHide: true });
+      out = execFileSync('powershell.exe', WINDOWS_PS_ARGS, { encoding: 'utf8', maxBuffer: PS_MAX_BUFFER_BYTES, windowsHide: true, timeout: PROCESS_LIST_TIMEOUT_MS });
       return parseWindowsProcessTable(out).filter(row => ownsProcess(row.command, userdata) && row.pid !== process.pid).map(row => row.pid);
     }
-    out = execFileSync('ps', PS_ARGS, { encoding: 'utf8', maxBuffer: PS_MAX_BUFFER_BYTES });
+    out = execFileSync('ps', PS_ARGS, { encoding: 'utf8', maxBuffer: PS_MAX_BUFFER_BYTES, timeout: PROCESS_LIST_TIMEOUT_MS });
   } catch { return []; }
   return parseProcessTable(out).filter(row => ownsProcess(row.command, userdata) && row.pid !== process.pid).map(row => row.pid);
 }
@@ -695,20 +726,26 @@ export class Host {
   }
   async quit() {
     const { userdata, port } = this.device, report = { name: this.name, pid: this.pid, how: 'none', gone: false, portClosed: false };
-    if (!live.has(this)) return { ...report, gone: true, portClosed: true };
+    if (!live.has(this) && !this.pid && !this.cdp) return { ...report, gone: true, portClosed: true };
     const quit = `setTimeout(() => { try { require('@electron/remote').app.quit(); } catch { window.app.commands.executeCommandById('app:quit'); } }, 50); true`;
-    if (this.cdp && !this.cdp.closed) { this.cdp.send('Runtime.evaluate', { expression: quit }, 5000).catch(() => {}); report.how = 'app.quit'; }
-    const gone = async () => !(await profileProcesses(userdata)).length && !(this.pid && alive(this.pid));
+    const gone = async () => {
+      try { if ((await profileProcesses(userdata)).length) return false; } catch { return false; }
+      return !(this.pid && alive(this.pid));
+    };
     const waitGone = async ms => { for (const end = Date.now() + ms; Date.now() < end;) { if (await gone()) return true; await sleep(PROCESS_POLL_MS); } return gone(); };
     const remainingPids = async () => {
-      const pids = new Set((await profileProcesses(userdata)).map(row => row.pid));
+      const pids = new Set();
+      try { for (const row of await profileProcesses(userdata)) pids.add(row.pid); } catch {}
       if (this.pid && alive(this.pid)) pids.add(this.pid);
       return [...pids];
     };
-    if (!await waitGone(QUIT_WAIT_MS)) {
-      report.how = process.platform === 'win32' ? 'taskkill' : 'SIGTERM';
-      for (const pid of await remainingPids()) await stopProcess(pid, { force: false, tree: true });
-      await waitGone(SIGNAL_WAIT_MS);
+    if (this.pid > 0 && alive(this.pid)) {
+      if (this.cdp && !this.cdp.closed) { this.cdp.send('Runtime.evaluate', { expression: quit }, 5000).catch(() => {}); report.how = 'app.quit'; }
+      if (!await waitGone(QUIT_WAIT_MS)) {
+        report.how = process.platform === 'win32' ? 'taskkill' : 'SIGTERM';
+        for (const pid of await remainingPids()) await stopProcess(pid, { force: false, tree: true });
+        await waitGone(SIGNAL_WAIT_MS);
+      }
     }
     if (!await gone()) {
       report.how = process.platform === 'win32' ? 'taskkill /F' : 'SIGKILL';
