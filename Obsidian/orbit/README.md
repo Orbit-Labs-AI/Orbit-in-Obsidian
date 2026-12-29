@@ -11,6 +11,8 @@ The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](s
 
 The [store](src/kernel/store/README.md) keeps private work separate. The [file register](src/modules/document/README.md) checks the path before assigning a key.
 
+The [kernel](src/kernel/README.md) checks each agent plan you approve separately. One click in the window can confirm up to 50 plans. A changed plan needs a new review and does not block the others.
+
 ## Comments on private notes
 
 When you work alone, start a discussion on a note in a folder named `Private`, `私有` or `私人` at any depth. The comment, its replies and changes to its resolved state stay in the private log. Drafts stay on this device. If Orbit cannot tell who can see the note, it does not post.

@@ -254,7 +254,7 @@ test("ending a run invalidates its question before approval and prevents a secon
   await assert.rejects(world.finish(run1.call(paidOp, { to: "alice" }, { key: "k1", plan: seal })), { code: "ask-first" });
   const q = [...orbit.me.all(questions)][0]!;
   stop1.abort();
-  await assert.rejects(world.finish(orbit.me.call(agree, { question: q.key }, { press: orbit.press() })), { code: "plan-changed" });
+  assert.equal((await world.finish(orbit.me.call(agree, { questions: [q.key] }, { press: orbit.press() }))).out.answers[0]!.status, "plan-changed");
   const run2 = entry.open({ from: orbit.me, agent: { id: "alphaino" }, signal: new AbortController().signal, bounds: allow });
   await assert.rejects(world.finish(run2.call(paidOp, { to: "alice" }, { key: "k1", plan: seal })), { code: "plan-changed" });
   assert.equal(calls, 0);
@@ -391,8 +391,8 @@ test("everyday task, comment and configuration operations keep agent restriction
   const revDone = orbit.me.get(tasks, tid)!.$.revision;
   await assert.rejects(world.finish(run.call(reopenTask, { tasks: [tid] }, { key: "r1", expect: revDone })), { code: "ask-first" });
   const q = [...orbit.me.all(questions)][0]!;
-  await assert.rejects(world.finish(run.call(agree, { question: q.key }, { press: orbit.press() })), { code: "person-only" });
-  await world.finish(orbit.me.call(agree, { question: q.key }, { press: orbit.press() }));
+  await assert.rejects(world.finish(run.call(agree, { questions: [q.key] }, { press: orbit.press() })), { code: "person-only" });
+  await world.finish(orbit.me.call(agree, { questions: [q.key] }, { press: orbit.press() }));
   const reopened = await world.finish(run.call(reopenTask, { tasks: [tid] }, { key: "r1", expect: revDone, plan: q.plan.seal }));
   await assert.rejects(world.finish(run.call(undo, { act: reopened.act! })), { code: "person-only" });
   const agentTask = await world.finish(run.call(createTask, { title: "Agent work" }));
