@@ -15,7 +15,7 @@ To set the team value with `config.update`, pass `{"for":"team","set":{"guard.pr
 
 Obsidian Sync does not ask Orbit. Exclude private folders in Obsidian Sync itself, even if Git also backs up the vault.
 
-Once Orbit verifies the team’s list of maintainers, it shows the controls for your role. When a handover reaches this device, the controls change without a restart.
+Only maintainers can change the team’s protection rules, signer list, approved builds and maintainer list. The list of maintainers cannot be empty. Once Orbit verifies the list, it shows the controls for your role. When a handover reaches this device, the controls change without a restart.
 
 ## Older builds
 

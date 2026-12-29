@@ -5,6 +5,7 @@ import {
 import { protectedRules } from "../../contracts/guard-team.ts";
 import { excludedFolders } from "../../contracts/document.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
+import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
 import { createMaintainersPart } from "./maintainers.ts";
 import { GUARD_PROTECTED_KEY, guardOldKindGifts, guardOldTakeHandlers } from "./old.ts";
 
@@ -274,7 +275,11 @@ export default implement(guardModule, (context, caller) => {
 
   return {
     gives: {
-      "guard.maintainers": maintainersPart.maintainers,
+      "guard.roster": maintainersPart.maintainers,
+      "guard.maintainers": checkMaintainerRecord,
+      "guard.protected": checkTeamRule,
+      "guard.signers": checkTeamRule,
+      "guard.approved-builds": checkTeamRule,
       ...guardOldKindGifts,
       "guard.check": {
       get generation() { return generation; }, get limit() { return rules.limit; }, privacy,

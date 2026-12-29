@@ -1,8 +1,7 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { decideDeletions, deletionLimit, filesHeld, guardStatus, policyChanged, privateFolder, privateFolderFromProtection, transferGuard, type Guard, type Moving } from "../../../src/contracts/guard.ts";
-import { importProtected } from "../../../src/contracts/guard-team.ts";
-import { GUARD_PROTECTED_KEY } from "../../../src/modules/guard/old.ts";
+import { unconfirmedList } from "./unconfirmed.ts";
 import { keptVersions, listKept, portable, restoreKept, showKept, type KeptVersions } from "../../../src/contracts/guard.ts";
 import { commentModule, comments, createComment } from "../../../src/contracts/comment.ts";
 import { ensureFile, type FileKey, type FileRegister } from "../../../src/contracts/document.ts";
@@ -119,19 +118,7 @@ test("a team defaults to no extra private folder and pauses only when an existin
   strictEqual((await status()).setup, null);
   deepStrictEqual([...(await guard.going(files, signal))], [["D/私有/x.md", "private"], ["a", "unknown"]]);
 
-  // When an unconfirmed legacy protection record exists without an explicit team folder choice, sending pauses fail-closed.
-  orbit.setRole("maintainer");
-  await world.finish(orbit.me.call(importProtected.team, {
-    key: GUARD_PROTECTED_KEY,
-    record: {
-      from: "orbit-sync",
-      edition: "team",
-      place: "Tools/obsidian/protection.json",
-      values: { paths: [], allow: [], topLevel: false, gitHook: false, unproven: true },
-    },
-  }, { press: orbit.press() }));
-  await world.finish(orbit.still());
-
+  await unconfirmedList(world, orbit);
   const setup = (await status()).setup;
   strictEqual(setup?.operation, "config.update");
   strictEqual(setup?.role, "maintainer");

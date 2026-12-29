@@ -2,6 +2,7 @@ import {
   checked, contract, deviceSettings, flag, give, list, maybe, moment, one, operation, orNull, point, service, setting, settings, shape, signal, text,
   Refusal, updateSettings, whole, type Name, type Of,
 } from "../kernel/index.ts";
+import { recordRule } from "./access.ts";
 import { maintainers } from "./maintainers.ts";
 import { oldKinds } from "./old-records.ts";
 import {
@@ -220,12 +221,16 @@ export const guardModule = contract({
   signals: [deletionDecided, filesHeld, maintainersChanged, policyChanged],
   points: [maintainers, transferGuard],
   gives: [
+    { ...recordRule(approvedBuilds, "owner"), id: "guard.approved-builds" },
     give(transferGuard, { id: "guard.check", feature: "guard.private-folder", data: null }),
-    give(maintainers, { id: "guard.maintainers", feature: "guard.maintainer-chain", data: {} }),
+    { ...recordRule(maintainerRoster, "owner"), id: "guard.maintainers" },
     give(oldKinds, { id: "guard.old", feature: "guard.hand-over-maintainers", data: { feature: "guard.hand-over-maintainers" } }),
     give(oldKinds, { id: "guard.old-approved-builds", feature: "guard.unapproved-plugins", data: { feature: "guard.unapproved-plugins" } }),
     give(oldKinds, { id: "guard.old-protected", feature: "guard.protected-paths", data: { feature: "guard.protected-paths" } }),
     give(oldKinds, { id: "guard.old-signer-pin", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
     give(oldKinds, { id: "guard.old-signers", feature: "guard.maintainer-signatures", data: { feature: "guard.maintainer-signatures" } }),
+    { ...recordRule(protectedRules, "owner"), id: "guard.protected" },
+    give(maintainers, { id: "guard.roster", feature: "guard.maintainer-chain", data: {} }),
+    { ...recordRule(teamSigners, "owner"), id: "guard.signers" },
   ],
 });

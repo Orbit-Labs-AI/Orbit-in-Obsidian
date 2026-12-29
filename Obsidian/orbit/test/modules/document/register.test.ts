@@ -31,6 +31,7 @@ import {
   type Module,
 } from "../../../src/kernel/index.ts";
 import { checkReview, listReviews, submitReview } from "../../../src/contracts/review.ts";
+import { unconfirmedList } from "../guard/unconfirmed.ts";
 import { privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -353,6 +354,7 @@ test("a team registers only what the live guard has classified: undecided, one p
     }));
     await world.finish(orbit.still());
   };
+  await unconfirmedList(world, orbit);
   await rejects(ensure(report), { code: "private" });
   strictEqual((await world.finish(me.became(ensureFile, "key:" + report))).is, "never");
   await choose("Diary");

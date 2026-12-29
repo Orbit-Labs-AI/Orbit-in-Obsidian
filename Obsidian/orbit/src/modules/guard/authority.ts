@@ -280,6 +280,13 @@ export type MaintainerRecordChange =
   | { readonly is: "delete" | "restore"; readonly key: Key<"roster">; readonly before: MaintainerRoster }
   | { readonly is: "change"; readonly key: Key<"roster">; readonly field: string; readonly old: unknown; readonly new: unknown; readonly before: MaintainerRoster };
 
+export function checkTeamRule(_change: unknown, by: MaintainerRecordActor): May {
+  return by.solo || by.maintains ? { yes: true } : {
+    yes: false, code: "maintainers",
+    says: { zh: "只有维护者可以修改团队保护规则。", en: "Only a verified maintainer can change team protection rules." },
+  };
+}
+
 const ONLY_MAINTAINERS: Words = {
   zh: "只有维护者可以修改团队维护者名单。",
   en: "Only a verified maintainer can change the team maintainer list.",

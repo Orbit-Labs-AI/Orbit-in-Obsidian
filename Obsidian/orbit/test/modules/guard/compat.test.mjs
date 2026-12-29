@@ -5,6 +5,7 @@ import { modules } from "../../../src/modules/index.ts";
 import { guardOldKinds, oldProtectedKind } from "../../../src/modules/guard/old.ts";
 import { inspectOldGuard } from "../../../src/modules/guard/old-turn.ts";
 import { protectedRules } from "../../../src/contracts/guard-team.ts";
+import { recordRules } from "../../../src/contracts/access.ts";
 import { guardStatus, privateFolder, transferGuard } from "../../../src/contracts/guard.ts";
 import { settings, updateSettings } from "../../../src/kernel/index.ts";
 import { sources } from "../../../src/modules/transfer/records/source.ts";
@@ -105,6 +106,20 @@ async function privacy(dev) {
   await dev.world.finish(dev.orbit.still());
   return guard.privacy("Notes/Notebook/private-draft.md", false);
 }
+
+test("G1: all shared guard records reject member edits, but the signer pin belongs to the device", async t => {
+  const { o, dev } = await open(t, new World(244), "alice");
+  await dev.world.finish(o.part("guard").start());
+  let rules;
+  o.me.items(recordRules, items => { rules = items.filter(item => item.module === "guard"); });
+  await dev.world.finish(o.still());
+  assert.deepEqual(rules.map(rule => rule.id).sort(), ["guard.approved-builds", "guard.maintainers", "guard.protected", "guard.signers"]);
+  for (const rule of rules) {
+    const change = { is: "delete" };
+    assert.equal(rule.code(change, { solo: false, maintains: false }).yes, false, rule.id);
+    assert.equal(rule.code(change, { solo: false, maintains: true }).yes, rule.id !== "guard.maintainers", rule.id);
+  }
+});
 
 test("Rule 3: no legacy list means no extra folder and no question", async t => {
   const a = await open(t, new World(241), "alice");
