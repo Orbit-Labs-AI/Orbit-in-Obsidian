@@ -90,7 +90,7 @@ test("the sheet holds every open task once, and no two things stand in one place
     assert.deepEqual(sheet.pieces.flatMap(holds).sort(), all.sort());
     assert.equal(sheet.counts.reduce((sum, count) => sum + count, 0), all.length);
     const taken = new Map<string, string>();
-    for (const piece of sheet.pieces) if (piece.is !== "bundle" && piece.is !== "band") for (let step = piece.from; step <= piece.to; step += 1) { const cell = `${piece.row} ${step}`; assert.equal(taken.get(cell), undefined, `${piece.key} and ${taken.get(cell)}`); taken.set(cell, piece.key); }
+    for (const piece of sheet.pieces) if (piece.is !== "bundle" && piece.is !== "band") for (let step = piece.from; step <= piece.to; step += 1) { const cell: string = `${piece.row} ${step}`; assert.equal(taken.get(cell), undefined, `${piece.key} and ${taken.get(cell)}`); taken.set(cell, piece.key); }
     assert.equal(new Set(sheet.rows).size, sheet.rows.length);
   }
 });

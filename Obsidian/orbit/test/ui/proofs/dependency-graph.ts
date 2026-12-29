@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import type { Language, State } from "../../../src/ui/index.ts";
 import type { Bench } from "../gallery/bench.ts";
 import type { Stand } from "../gallery/causes.ts";
 import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
 
-declare const orbit: Bench;
+declare const orbit: Bench & { readonly settings: { readonly size: State<string>; readonly language: State<Language> } };
 type Held = ReturnType<Bench["causes"]["causes"]>;
 declare const stand: Held;
 type Given = Omit<Stand, "map" | "ties" | "calls"> & { readonly map?: "few" | "looped" | "nothing"; readonly crowd?: number; readonly ties?: boolean };
@@ -108,7 +109,7 @@ export const dependencyGraph: readonly Proof[] = [
     await open(screen, 760, { crowd: 37 });
     await screen.run(() => { stand.chosen.value = "C-0"; });
     await screen.rest(120);
-    await screen.click(await screen.at(`${root}-step[data-goal]`));
+    await screen.click(await screen.at(`${root}-step[data-ends]`));
     await screen.rest(150);
     assert.ok(await read(screen, "C-36"));
     assert.equal(await chosen(screen), "C-0");

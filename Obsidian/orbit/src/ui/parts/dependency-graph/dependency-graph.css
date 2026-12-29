@@ -46,7 +46,7 @@
     white-space: nowrap;
   }
 
-  .orbit-dependency-graph-step:is([data-open], [data-goal]) {
+  .orbit-dependency-graph-step:is([data-open], [data-ends]) {
     justify-content: flex-start;
     color: var(--orbit-ink);
     font-weight: 600;
