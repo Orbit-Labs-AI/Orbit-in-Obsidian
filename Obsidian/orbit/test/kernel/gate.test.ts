@@ -120,7 +120,7 @@ for (const removal of ["undo", "delete"]) test(`restore and edit in one act afte
   const add = operation({ ...op, id: "pin.add", writes: [writes(rows, { create: true, restore: true, fields: ["label"] })] });
   const drop = operation({ ...op, id: "pin.drop", writes: [writes(rows, { delete: true })] });
   const revive = operation({ ...op, id: "pin.revive", writes: [writes(rows, { restore: true, fields: ["label", "note"] })] });
-  const of = contract({ id: "pin", collections: [rows], operations: { add, drop, revive } });
+  const of = contract({ id: "pin", collections: [rows], operations: { add, revive, ...(removal === "delete" && { drop }) } });
   let forbidden = true, erase = false;
   const mod: Module = { of, load: async () => ({ default: implement(of, () => ({ operations: {
     add(tx) {
@@ -128,7 +128,7 @@ for (const removal of ["undo", "delete"]) test(`restore and edit in one act afte
       else if (tx.get(rows, "one")) tx.change(rows, "one", { label: "updated" });
       else tx.create(rows, { label: "old", owner: "ada" }, { key: "one" });
     },
-    drop(tx) { tx.delete(rows, "one"); },
+    ...(removal === "delete" && { drop(tx) { tx.delete(rows, "one"); } }),
     revive(tx) {
       tx.restore(rows, "one");
       tx.change(rows, "one", { label: "new", note: "first", ...(forbidden && { owner: "eve" }) });

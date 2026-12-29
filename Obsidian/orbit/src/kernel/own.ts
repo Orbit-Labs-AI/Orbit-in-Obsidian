@@ -130,7 +130,8 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           if (old && !table.accepts(path, old.value)) { leave(); continue; }
           if (path === GONE && change.set[GONE] !== true) {
             const last = table.lastChanges(id).map(table.name), covered = old?.about?.["*"]?.map(table.name) ?? [];
-            if (!tx.get(of, id) || (change.made || revived ? !last.length || !last.every(same) : old?.value !== true || !equal(last.sort(), covered.sort()))) {
+            const untouched = change.made || revived ? last.length && last.every(same) : equal(last.sort(), covered.sort());
+            if (!tx.get(of, id) || !untouched || !change.made && old?.value !== true) {
               leave();
               if (!change.made) alternatives.push(target + ": keep / delete");
               continue;

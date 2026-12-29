@@ -139,7 +139,10 @@ export class Tx {
   change<C extends AnyCollection>(of: C, id: KeyOf<C>, patch: Patch<C>): void {
     this.need(of, id);
     const edit = this.#edit(of, id);
-    if (edit.set[GONE] === null && this.#read.deleted(of, id)) edit.changedAfterRestore = true;
+    if (edit.set[GONE] === null) {
+      if (!this.#read.deleted(of, id)) throw new Refusal("stale", "the record is already visible");
+      edit.changedAfterRestore = true;
+    }
     this.#write(edit, patch, false);
   }
   delete(of: AnyCollection, id: string): void {
@@ -291,7 +294,10 @@ export class Tx {
     if (!heads.length || (only && (heads.length !== 1 || table.name(heads[0]!.stamp.act) !== table.name(only)))) throw new Refusal("stale", "the version is no longer current");
     if (!table.accepts(path, value)) throw new Refusal("invalid", "the choice is not a value of this field");
     const edit = this.#edit(of, id);
-    if (path === GONE && value === null) edit.shown ??= this.#read.deleted(of, id);
+    if (path === GONE && value === null) {
+      if (!heads.some(h => h.value === true)) throw new Refusal("stale", "the deletion is no longer current");
+      edit.shown ??= this.#read.deleted(of, id);
+    }
     edit.set[path] = value;
     if (about) edit.original[path] = about;
     edit.force.add(path);

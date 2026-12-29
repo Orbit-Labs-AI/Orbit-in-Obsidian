@@ -506,7 +506,7 @@ export class Gate {
           const choices = matching(value);
           if (field === GONE && !choices.length) {
             const own = reversing?.by.person === caller.by.person && reversing.do.find(c => c.in === change.in && c.id === change.id);
-            allowed(!!own && direct.some(([, rule]) => !!rule.create && (!!own.made || own.set[GONE] === null && !!rule.restore)), path);
+            allowed(!!own && direct.some(([, rule]) => !!own.made && !!rule.create || own.set[GONE] === null && !!rule.restore), path);
           }
           requireOne(choices);
         } else {
