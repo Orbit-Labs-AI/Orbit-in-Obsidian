@@ -200,6 +200,14 @@
       ],
       "lines": [
         {
+          "from": "U-002",
+          "to": "U-001",
+          "source": "U-002",
+          "target": "U-001",
+          "deciding": false,
+          "late": false
+        },
+        {
           "from": "U-006",
           "to": "U-007",
           "source": "U-006",
@@ -269,14 +277,6 @@
           "source": "U-013",
           "target": "U-014",
           "deciding": true,
-          "late": false
-        },
-        {
-          "from": "U-002",
-          "to": "U-001",
-          "source": "U-002",
-          "target": "U-001",
-          "deciding": false,
           "late": false
         },
         {
