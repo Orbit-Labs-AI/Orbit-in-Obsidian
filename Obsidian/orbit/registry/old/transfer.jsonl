@@ -10,6 +10,7 @@
 {"old":"kernel/transfer.legacy-personal-stop","to":"transfer.legacy-personal-preflight"}
 {"old":"kernel/transfer.personal-install-journal","to":"transfer.handoff-journal"}
 {"old":"kernel/transfer.personal-task-upgrade","to":"transfer.import-task-list","why":"One migration step imports both legacy Personal task lists and Team task notes."}
+{"old":"store/store.move","to":"transfer.import-records","why":"Orbit imports early layout-1 Agent/collaboration/ records directly into Orbit-Ob/ during the confirmed takeover without requiring a separate manual move to Collaboration/."}
 {"old":"store/transfer.first-personal-store","why":"Already removed prior to Personal 0.0.12; unsupported 0.0.1 vaults are stopped safely by preflight."}
 {"old":"store/transfer.first-team-events","why":"Early hidden events are imported once during migration instead of scanning that retired folder on every startup."}
 {"old":"store/transfer.import-task-list","to":"transfer.import-task-list","why":"One migration step imports both legacy Personal task lists and Team task notes."}
