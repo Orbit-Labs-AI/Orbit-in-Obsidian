@@ -21,7 +21,7 @@ const carriers = {
   both: ["这台设备同时开着 Obsidian Sync 和 Git。", "Obsidian Sync and Git are both on here."],
 } as const satisfies Record<string, Words>;
 const groups = [
-  { id: "you", name: ["等你决定", "For you to decide"] }, { id: "orbit", name: ["稍后自动继续", "Goes on by itself"] }, { id: "rule", name: ["只留在这台设备上", "Stays on this device"] },
+  { id: "you", name: ["等你决定", "For you to decide"] }, { id: "orbit", name: ["正在等待", "Waiting"] }, { id: "rule", name: ["只留在这台设备上", "Stays on this device"] },
 ] as const;
 
 export const page: Draw = (screen, stay) => {
