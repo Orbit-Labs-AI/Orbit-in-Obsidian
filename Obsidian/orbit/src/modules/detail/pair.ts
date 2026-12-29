@@ -13,7 +13,7 @@ export interface Seat {
   front(): void;
 }
 
-/** Where an item opens: at the side while something is held there, else in the dialog in use, or in a second one beside it. Never a third, and never the same item twice. */
+/** Where an item opens: at the side while somebody can see it, else in the dialog in use, or in a second one beside it. Never a third, and never the same item twice. */
 export class Pair {
   readonly #make: (near: () => Seat | null) => Seat;
   readonly #seats: Seat[] = [];
@@ -30,9 +30,9 @@ export class Pair {
   left(desk: Desk): Desk | null { return this.#seats.find(seat => seat.desk !== desk && seat.open)?.desk ?? null; }
 
   async open({ beside, ...input }: Opening, byAgent = false, from?: Desk): Promise<Answer> {
-    const seats = [...this.side ? [this.side] : [], ...this.#seats.filter(seat => seat.open)], holding = seats.find(({ desk }) => desk.holds(input.item));
+    const side = this.side?.open ? this.side : null, seats = [...side ? [side] : [], ...this.#seats.filter(seat => seat.open)], holding = [...this.side ? [this.side] : [], ...seats].find(({ desk }) => desk.holds(input.item));
     if (byAgent && seats[0]) return seats[0].desk.open(input, true);
-    const own = seats.find(({ desk }) => desk === from) ?? (this.side && !this.#seats.some(seat => seat.open) ? this.side : this.used), seat = holding ?? (beside ? this.#beside(own) : own);
+    const own = seats.find(({ desk }) => desk === from) ?? (side && !this.#seats.some(seat => seat.open) ? side : this.used), seat = holding ?? (beside ? this.#beside(own) : own);
     const shown = await seat.desk.open(input, byAgent);
     if (seat !== own) seat.front();
     return shown === "dialog" && seat === this.side ? "side" : shown;
