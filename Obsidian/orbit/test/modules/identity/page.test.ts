@@ -274,7 +274,7 @@ test("somebody who returns to a computer that another person used meanwhile is a
   await pair(mac, phone);
   await turn(mac, true);
   const owner = mac.person, former = mac.host.key!, wrote = { by: { person: owner }, device: mac.host.id }, list = new Map(mac.local.data);
-  await mac.press(renewDevice, { before: "other" });
+  await mac.host.renew("person");
   await mac.restart();
   assert.notEqual(mac.person, owner);
   assert.equal((await page(mac)).asks, null, "whoever uses it meanwhile isn't asked whether he wrote the words of the first");

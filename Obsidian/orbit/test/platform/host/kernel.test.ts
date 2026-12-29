@@ -152,6 +152,9 @@ test("two profiles over one folder have distinct people, signed cards and compar
   let two = await open(pad, "iPad");
   assert.notEqual(one.out.person, two.out.person);
   assert.notEqual(one.out.code, two.out.code);
+  await assert.rejects(Promise.resolve(two.orbit.me.call(renewDevice, { before: "other" }, { press: two.orbit.press() })), { code: "forbidden" });
+  await two.orbit.still();
+  assert.equal((await two.orbit.me.call(getIdentity, {})).out.key, two.out.key);
   for (let round = 0; round < 2; round++) {
     await one.orbit.caughtUp();
     await one.orbit.still();

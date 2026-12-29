@@ -244,7 +244,8 @@ export const renewDevice = operation({
   does: "write",
   agent: "never",
   name: { zh: "这台设备重新开始", en: "Start this device anew" },
-  what: { zh: "得到新的签名密钥和核对码，其他设备要重新确认。用于被移除之后，或这台设备换人使用时。", en: "It gets a new signing key and comparison code, and other devices have to say yes again. For after a removal, or when somebody else uses this device from now on." },
+  what: { zh: "为同一个人换一把签名密钥和核对码，其他设备需要重新确认。", en: "Get a new signing key and comparison code for the same person. Other devices must confirm again." },
+  refuses: { forbidden: personChangeUnavailable },
   input: shape({
     before: one({
       me: { zh: "以前在这里写的是我", en: "I wrote here until now" },

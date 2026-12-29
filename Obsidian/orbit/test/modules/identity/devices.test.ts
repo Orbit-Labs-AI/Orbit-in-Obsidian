@@ -438,7 +438,7 @@ test("renaming, linkRecords/unlinkRecords, another vault (#2909), and crash betw
   assert.equal(await mayStart(p3, await ph3.ask(p3)), "stopped");
 });
 
-test("verdict 2 #8: renewDevice({ before: 'other' }) leaves nothing of the former owner's list, and renewDevice({ before: 'me' }) keeps own words", { tags: ["identity.trust", "identity.devices"] }, async t => {
+test("starting anew keeps my words and refuses a change of person without altering my key, links or removals", { tags: ["identity.trust", "identity.devices"] }, async t => {
   const [mac, pad] = (await seats(t, "Mac", "iPad")) as [Seat, Seat];
   await mac.press(updateAgent, agent);
   await pad.press(updateAgent, agent);
@@ -462,19 +462,14 @@ test("verdict 2 #8: renewDevice({ before: 'other' }) leaves nothing of the forme
   await b.press(linkRecords, { source: oldName("personal/tasks", "me") });
   await b.press(removeDevice, { key: a.host.key! });
   assert.equal(await b.is(a), "gone");
-  const oldBId = b.host.id;
-  await b.press(renewDevice, { before: "other" });
+  const key = b.host.key, person = b.person;
+  await assert.rejects(b.press(renewDevice, { before: "other" }), refused("forbidden"));
   await b.restart();
-  await meet(a, b);
-
-  assert.equal(await b.is(a), "waiting", "former owner's gone state is completely wiped");
-  assert.equal(b.identity.here().waiting, 2);
-  assert.equal(b.identity.byline({ by: { person: b.person }, device: oldBId }).you, false);
-  assert.equal(b.identity.byline({ by: { person: "me" }, device: null, old: { from: "personal/tasks" } }).you, false);
-  const bNewCard = JSON.parse(b.orbit.me.get(devices, b.host.key!)!.line);
-  assert.deepEqual(bNewCard.gone, [], "new owner's first card never republishes former owner's gone list");
-  await b.press(trustDevice, { key: a.host.key! });
-  assert.equal(await b.is(a), "mine");
+  assert.equal(b.person, person);
+  assert.equal(b.host.key, key);
+  assert.deepEqual(b.renewCalls, []);
+  assert.equal(await b.is(a), "gone");
+  assert.equal(b.identity.byline({ by: { person: "me" }, device: null, old: { from: "personal/tasks" } }).you, true);
 });
 
 test("unsigned device trusting a signed Mac still returns empty places()", { tags: ["identity.agents", "identity.devices"] }, async t => {
@@ -634,7 +629,7 @@ test("astra review: recovered removal clears peer stops and survives same-owner 
 
   let renewalSignals = 0;
   alice.orbit.me.on(identityChanged, () => { renewalSignals += 1; });
-  await alice.press(renewDevice, { before: "other" });
+  await alice.press(renewDevice, { before: "me" });
   assert.ok(renewalSignals > 0, "identityChanged fires before renewal restart");
 });
 
@@ -772,7 +767,7 @@ test("a returning owner recognises the retired Mac by name and links its writing
   await pair(mac, phone);
   const person = mac.person, source = mac.host.key!, wrote = { by: { person }, device: mac.host.id };
   const oldList = new Map(mac.local.data), request = await mac.ask(phone);
-  await mac.press(renewDevice, { before: "other" });
+  await mac.host.renew("person");
   await mac.restart();
   assert.notEqual(mac.person, person);
   assert.equal(mac.identity.byline(wrote).name, "Mac");

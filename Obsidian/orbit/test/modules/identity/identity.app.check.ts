@@ -16,6 +16,7 @@ const L = zh
       start: "重新开始…",
       confirm: "重新开始",
       other: "别人（清空设备列表并重新开始）",
+      keeps: "还不能换人",
       thisDevice: "这台设备",
       myDevices: "我的设备",
       removed: "已移除",
@@ -40,6 +41,7 @@ const L = zh
       start: "Start anew…",
       confirm: "Start anew",
       other: "Somebody else (clear list and start fresh)",
+      keeps: "can’t be handed to somebody else yet",
       thisDevice: "This device",
       myDevices: "My devices",
       removed: "Removed",
@@ -436,7 +438,7 @@ const steps: [string, () => Promise<void>][] = [
     },
   ],
   [
-    "starting anew changes this device and its code, keeps drafts and changes the author only when requested",
+    "starting anew offers no change of person and keeps drafts under the same author with a new key",
     async () => {
       const snapshot = () => hand.run(async () => {
         const plugin = (window as any).app.plugins.plugins.orbit;
@@ -454,31 +456,29 @@ const steps: [string, () => Promise<void>][] = [
         const { host } = (window as any).app.plugins.plugins.orbit.running;
         await host.local.write(new Map([["draft/note", "unfinished"]]));
       });
-      let current = await snapshot();
-      assert.ok(current.saved && current.private && current.code);
-      for (const other of [false, true]) {
-        const before = current;
-        await pageHas("Identity shows the current comparison code", before.code);
-        if (!(await pageText()).includes(L.renew)) {
-          await hand.reach("open Advanced again", text => [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(el => el.innerText.includes(text)), L.advanced);
-        }
-        await hand.reach("start this device anew", label => [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.innerText === label), L.start);
-        if (other) await hand.press("somebody else used it", L.other);
-        await hand.press("confirm restart", L.confirm);
-        await hand.until("Orbit restarted under the new device", old => {
-          const running = (window as any).app.plugins.plugins.orbit.running;
-          return running && running.orbit.store.device !== old;
-        }, before.id);
-        current = await snapshot();
-        assert.ok(current.saved && current.private && current.code);
-        assert.notEqual(current.key, before.key);
-        assert.notEqual(current.code, before.code);
-        assert.equal(current.person === before.person, !other);
-        assert.equal(current.draft, other ? undefined : "unfinished");
-        await hand.until("one notice about drafts", () => [...document.querySelectorAll(".orbit-toast [data-note]")].filter(el => /drafts|草稿/.test(el.textContent ?? "")).length === 1);
-        await hand.picture(other ? "renew-person" : "renew-device");
-        if (!other) await hand.reach("dismiss the first notice", () => document.querySelector(".orbit-toast [data-note] button"));
+      const before = await snapshot();
+      assert.ok(before.saved && before.private && before.code);
+      await pageHas("Identity shows the current comparison code", before.code);
+      if (!(await pageText()).includes(L.renew)) {
+        await hand.reach("open Advanced again", text => [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(el => el.innerText.includes(text)), L.advanced);
       }
+      await hand.reach("start this device anew", label => [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.innerText === label), L.start);
+      await hand.until("the dialog explains that the same person stays", text => (document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]')?.innerText ?? "").includes(text), L.keeps);
+      assert.equal(await hand.run(label => document.body.innerText.includes(label), L.other), false, "no change of person is offered");
+      await hand.picture("renew-confirm");
+      await hand.press("confirm restart", L.confirm);
+      await hand.until("Orbit restarted under the new device", old => {
+        const running = (window as any).app.plugins.plugins.orbit.running;
+        return running && running.orbit.store.device !== old;
+      }, before.id);
+      const current = await snapshot();
+      assert.ok(current.saved && current.private && current.code);
+      assert.notEqual(current.key, before.key);
+      assert.notEqual(current.code, before.code);
+      assert.equal(current.person, before.person);
+      assert.equal(current.draft, "unfinished");
+      await hand.until("one notice about drafts", () => [...document.querySelectorAll(".orbit-toast [data-note]")].filter(el => /drafts|草稿/.test(el.textContent ?? "")).length === 1);
+      await hand.picture("renew-device");
     },
   ],
 ];

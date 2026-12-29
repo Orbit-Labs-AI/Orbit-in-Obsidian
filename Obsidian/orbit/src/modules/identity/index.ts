@@ -9,6 +9,7 @@ import {
   linkRecords,
   page,
   removeDevice,
+  personChangeUnavailable,
   renewDevice,
   setDevice,
   thisDevice,
@@ -300,6 +301,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         renewDevice: {
           look: cards,
           do(tx, { before }, deck: Deck) {
+            if (before !== "me") throw new Refusal("forbidden", personChangeUnavailable);
             const own = rules.renew(listOf(tx), me(), before, isCurrent(tx, deck) ? deck.found.get(deck.key) : undefined);
             if (own.conflict) tx.say(context.say(listLost));
             save(tx, [own]);
