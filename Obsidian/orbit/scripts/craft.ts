@@ -4,6 +4,7 @@ import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { API } from "typescript/sync";
 import { workerEntries, workerShims } from "./build.ts";
+import { circles } from "./craft/circles.ts";
 import { copies, dozen } from "./craft/copies.ts";
 import { lostEnds } from "./craft/ends.ts";
 import { Reach, taken } from "./craft/reach.ts";
@@ -17,6 +18,7 @@ const listFile = "scripts/craft.json", reasonFile = "scripts/craft-reasons.json"
 const rules = {
   unreached: "nobody comes here, neither the product nor a test. Delete it, or land it with what calls it",
   copies: "the same dozen lines stand in two places. Keep one, in shared/, ui/ or the contract, and let both use it",
+  circles: "files that load each other: who asks first decides whether Orbit starts. Move what both need into a file that loads neither, or make it import type",
   long: "beyond 700 lines. Move the second thing in it to a file of its own, or say in scripts/craft-reasons.json why it is one thing",
   ends: "whoever starts it has to end it. Give it to an owner (life.own, context.defer, stay.leaving) or bind it to a signal; wait with the clock of the kernel, not with a bare timer",
   types: "the compiler is silenced here. Let the type flow from the declaration, or narrow what is unknown with shape, a guard or a type parameter",
@@ -60,6 +62,7 @@ function look(dir: string): Spots {
       unreached: missed,
       waiting: reach.missed().filter(one => inSource(one) && !known.has(`${one.file}:${one.line}:${one.what}`)),
       copies: copies(src),
+      circles: circles(src),
       long: src.flatMap(({ file, tree }) => {
         const size = tree.text.trimEnd().split("\n").length;
         return size > sitting ? [{ file, line: 1, what: `${size} lines`, size }] : [];

@@ -71,6 +71,19 @@ test("twelve lines that differ only in names and words are one copy too many; fe
   assert.deepEqual(spots(root, "copies"), ["shared/a.ts:1 13 lines as in src/shared/a.ts:15", "shared/a.ts:15 13 lines as in src/shared/a.ts:1"]);
 });
 
+test("files that load each other are a circle, however long; import type, a late import and a shared third file make none", t => {
+  const root = fixture(t, {
+    "src/contracts/a.ts": 'import { b } from "./b.ts"; export const a = () => b;',
+    "src/contracts/b.ts": 'import type { D } from "./d.ts"; export * from "./c.ts"; export const b = 1; export type B = D;',
+    "src/contracts/c.ts": 'import { type A } from "./a.ts"; import { leaf } from "./leaf.ts"; export const c = leaf; export type C = A;',
+    "src/contracts/d.ts": 'import { b } from "./b.ts"; import { leaf } from "./leaf.ts"; export type D = typeof b | typeof leaf;',
+    "src/contracts/leaf.ts": 'export const leaf = 1; export const later = () => import("./d.ts");',
+  });
+  assert.deepEqual(spots(root, "circles"), [
+    "contracts/a.ts:1 a.ts loads b.ts loads c.ts loads a.ts", "contracts/b.ts:1 b.ts loads c.ts loads a.ts loads b.ts", "contracts/c.ts:1 c.ts loads a.ts loads b.ts loads c.ts",
+  ]);
+});
+
 const long = (lines: number) => code(...Array.from({ length: lines }, () => "//"), "");
 
 test("a file beyond 700 lines needs a reason, and a reason goes with its need", t => {
