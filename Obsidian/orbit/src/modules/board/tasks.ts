@@ -84,6 +84,7 @@ export class Tasks {
 
   constructor(rows: readonly Task[], asking: Asking, before?: Tasks, near?: ReadonlySet<string>) {
     const { look, today, deleted, ties } = asking, kept = near && before
+    if (!near && ties?.register) rows = rows.filter(row => ties.present(row, look))
     this.rows = rows
     this.#today = today
     this.#deleted = kept ? kept.#deleted : new Map([...deleted ?? []].filter(([key]) => look.fate(taskRecords, key as TaskKey) === "deleted"))
@@ -106,7 +107,10 @@ export class Tasks {
     this.items = rows.map(row => byKey.get(row.key)!)
   }
 
-  next(rows: readonly Task[], asking: Asking): Tasks { return new Tasks(rows, asking, this, this.#kin.follow(this.rows, rows)) }
+  next(rows: readonly Task[], asking: Asking): Tasks {
+    const visible = asking.ties?.register ? rows.filter(row => asking.ties!.present(row, asking.look)) : rows
+    return new Tasks(visible, asking, this, this.#kin.follow(this.rows, visible))
+  }
 
   get index(): Index { return this.#index ??= this.#read(this.rows) }
   #read(rows: readonly Task[]): Index { return taskReading(rows, { today: this.#today, deleted: this.#deleted, other: key => this.#others.get(key) }) }
@@ -116,7 +120,10 @@ export class Tasks {
     return { key, title, revision: row.$.revision }
   }
 
-  openBelow(key: TaskKey): readonly Seen<TaskKey>[] { return this.index.omitted([key]).map(one => this.seen(one)) }
+  openBelow(key: TaskKey): readonly Seen<TaskKey>[] {
+    const mine = Boolean(this.index.rows.get(key)?.$.private)
+    return this.index.omitted([key]).filter(one => Boolean(this.index.rows.get(one)?.$.private) === mine).map(one => this.seen(one))
+  }
 }
 
 function makeRowFacts(row: Task, look: Look, who: ReturnType<typeof identities>): RowFacts {

@@ -58,6 +58,15 @@ test("a page closed during the read cannot leak words, even on a cache hit", { t
   assert.deepEqual((await places.list({}, eye)).places, []);
 });
 
+test("passage titles and link labels never split a supplementary character at either limit", { tags: ["mention.reference"] }, () => {
+  const text = "a".repeat(47) + "🌊" + "b".repeat(40) + "🌊";
+  const tree = parse(text), row = paragraph(tree, key, [...tree.blocks()][0]!, "en");
+  for (const part of [row, ...row.parts]) {
+    assert.equal(part.title, text.slice(0, 89));
+    assert.ok(reference(part).startsWith("[" + "a".repeat(47) + "]("));
+  }
+});
+
 test("a sentence link drills into the chosen heading and resolves to those words without changing the note", { tags: ["mention.reference"] }, async () => {
   const { host, dispose } = domHost();
   try {

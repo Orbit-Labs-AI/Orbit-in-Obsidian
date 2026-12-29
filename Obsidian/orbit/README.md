@@ -24,7 +24,9 @@ The [importer](src/modules/transfer/records/index.ts) resumes from the log. Late
 
 When you work alone, start a discussion on a note in a folder named `Private`, `私有` or `私人` at any depth. The comment, its replies and changes to its resolved state stay in the private log. Drafts stay on this device. If Orbit cannot tell who can see the note, it does not post.
 
-In a team workspace, Orbit also checks the team’s private folder setting. Private discussions stay on this device.
+In a team workspace, Orbit also checks the team’s private folder setting. Private discussions stay on this device. If Orbit cannot tell whether a note is shared, it names the note when possible and explains which rules apply: a private folder or a Git ignore rule keeps it private. Nothing is sent.
+
+Only the comment window can keep or release a selection. Closing an empty comment releases it. If you have started writing, the passages stay with your draft on this device after a restart. Agents cannot use your selection. They can still cite passages they have read and act on comments within their existing rights. Delete moves a discussion to the trash without asking again. Undo brings back the whole thread.
 
 Moving a note never publishes its private discussions or takes back words already shared. When a note becomes private or is deleted, you can still delete or restore earlier shared comments and discussions if you had that right. This records only the original keys, never the private path, title or text. You cannot reply to or resolve those discussions. A private discussion stays read-only when the note becomes shared. Start a new discussion to use the note’s current sharing rule.
 
@@ -50,6 +52,12 @@ Use “New decision” to record the question. The dialog stays open. Add option
 
 Agents can prepare a question with `decision.create` and `decision.update` and read it with `decision.get` and `decision.list`. An agent must ask the person to reopen a settled decision before editing it. Only a person's press can call `decision.conclude` with the wording returned by [the decision contract](src/contracts/decision.ts). If `decision.conclude` omits the reason, none is recorded. A task names the decision in its prerequisites. The [task contract](src/contracts/task.ts) supplies the same answer to the task and the board through `task.ties`.
 
+## Reports and task history
+
+Before you Accept, read the report beside the button. After Send back, the reason appears in the same place. Read all opens that entry in History, where you can also scroll through earlier edits and use Take this value to restore a single field.
+
+For an agent, `task.get` returns the current report or reason in `said`. If there are no visible words it returns `null`. A shortened report marks the answer `partial`; use `detail.list-changes` to read the full entry.
+
 ## Team votes
 
 In a team, `decision.create` saves a draft. The owner can name voters and a tie-breaker, set a deadline and quorum, allow write-ins and choose one or several answers. With no list of voters, everyone can vote. Without a named tie-breaker, the owner breaks ties. The majority option requires more than half the ballots for a single winner. Start the vote with `decision.start`.
@@ -72,6 +80,15 @@ Agents create without a repeat and ask before setting or ending one. Call `task.
 
 Submit a note with `review.submit` (by an agent or via command/menu). A single hairline row appears at the top of the note with no box, showing whether the note needs review, was sent back with a reason, was revised, is approved, or was edited after sign-off. Reviews attach to the note's lasting key from [the document contract](src/contracts/document.ts), so renames and name swaps keep each page's review while copies start fresh. Only a person's press can call `review.approve`, `review.send-back` or `review.reopen` in [the review contract](src/contracts/review.ts). Signing off stores the note snapshot so edits—even outside Obsidian and without Git—flag as changed since sign-off and open the comparison door.
 
+## Statistics
+
+Open **Statistics** and choose a number below the chart to follow it over the last 7, 30, 90 or 365 days. Use the info button to see what counts. Select a day to see its figures; select it again or press Escape to return to the period. Open the summary below the chart for daily details. Under **More**, choose **Copy as CSV** or “All numbers”. The latter opens the full grid, where “Customize” lets you rearrange or hide items.
+
+“All numbers” includes writing sources, active folders and keywords. Select a folder bar to show it in the file list. Under “Customize”, add active hours, related folders or the activity score. Hours and keywords cover this device only. The score shows participation, with the daily limits and points beside it.
+
+The page and agents use [`metrics.list`](src/contracts/metrics.ts). For a weekly comparison, ask for `days: 7` and the metrics `metrics.words` and `task.done`. The preceding week appears only when it is covered. A blank cell or `null` means no measurement. Pass on `coverage.says` with the result. A note edited on several days counts once for the period. The team total excludes private records.
+
+In a team, choose “Everyone” in the period sentence to switch to “Me”. Only a maintainer can allow member comparisons in team settings. When allowed, you can select a name or add the member comparison under “Customize”. The team activity score averages each person’s score from their first recorded day. Your active hours stay on your device. Turning off “My writing counts for the team” keeps future writing counts private.
 ## Interface language
 
 Open Settings, then Orbit in Obsidian and General. Select the underlined language in the first sentence. Orbit follows Obsidian unless you choose Simplified Chinese or English. The choice is yours, not the team's. Open views, menus and dialogs change at once, without closing drafts. Notes are never translated. Exports use the language of the note.
@@ -79,6 +96,10 @@ Open Settings, then Orbit in Obsidian and General. Select the underlined languag
 ## Getting around
 
 Press the page title for the places in Orbit and its settings. The current page has a check mark. A press changes the page in the same tab, and Obsidian's Back brings back what stood there, with its filter and layout. A pinned tab stays: the place opens in a new one. With Cmd (Ctrl on Windows and Linux) or the middle button Obsidian decides where it opens. A phone or a tablet has no status bar; there the title and the commands lead to the same places. On list pages, “More” holds search and the view switch when it does not fit. *Orbit* in the status bar opens a menu of the same places from anywhere, also where Obsidian hides the ribbon. A command or a ribbon sign brings forward the page that is open in this window, else the one used last, else it opens a tab. It never replaces a note.
+
+## Local search by meaning
+
+On computers with `llama-embedding`, [Model and accounts](../../docs/guide/models.md) offers Google’s EmbeddingGemma 2 for text. Review the licence and space before downloading. Searches and permitted passages stay on the computer. Search by words needs no download.
 
 ## Send a request from a computer
 
@@ -108,7 +129,7 @@ npm run test:apps
 
 `npm run check:craft` looks at how the sources are built: files and exports that neither the product nor a test reaches, the same twelve lines in two places, files that load each other in a circle, files over 700 lines, a subscription, timer, listener or process whose end is thrown away, `any`, casts through `unknown` and `@ts-` comments, and state at the top of a file. What stands today is listed for each file in [`scripts/craft.json`](scripts/craft.json), and that list only gets shorter: more is an error that names the place and the way out. `npm run check:craft -- --renew` updates the list when it shrinks. Leave this file out of your commits. A long file that is one thing gets its reason in `scripts/craft-reasons.json`, for example `{ "src/shared/table.ts": "one generated table" }`. `npm run check:craft -- --show copies` prints every place of one rule, and `--show waiting` what only tests reach: code that waits for its caller or has lost it.
 
-`npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) enforces a single 4,960,000-byte budget for `main.js`, the other files’ individual budgets and a 5,000,000-byte sync limit per file, and `npm run check:budgets` also verifies [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) against the bundled dependencies and approved licenses. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
+`npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) refuses any other output file, and `npm run check:budgets` also prints the size of each part and verifies [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) against the bundled dependencies and approved licenses. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
 
 Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`. Each file has a process of its own, and all of them finish before the report, which names every red case with its file and line. A case has 60 seconds (`--limit`). One that only ran out of time is asked again alone: if it is good then, it is listed as slow and is not red. A case that hangs again or blocks its process is red under its own name, and the other cases of its file are asked without it. A file that never ends says what it still holds open. `test:changed` follows imports (including types and dynamic imports) and uses Node to resolve relative CommonJS `require()` (`createRequire(importer).resolve`) and local `new URL(..., import.meta.url)` file or directory references (`URL` and `fileURLToPath`) through helpers in this package and its siblings. Deleted files and folders still match whoever named them, and a changed `.snapshot` selects its owning test alongside any directory reader. Refer to fixtures with `new URL("./note.md", import.meta.url)`; when in doubt it selects the next enclosing suite and names every changed file without a known reader.
 
@@ -154,6 +175,8 @@ Each first start sees the same notes without tasks. In `exercise`, `board` and `
 Collect three rounds of separate idle receipts, in legacy, candidate, bare order. `--mode combine file1.json file2.json …` checks that the runs belong together, then reports the range and median. Use the closed bare receipt for the open-board comparison too. In JSON, `overBare` checks each candidate run against its own round’s baseline, `absolute` checks a raw value and `worst` is the largest of those differences or values. `--check` exits unsuccessfully if a measured limit fails or there are too few observations for a verdict. The normal production build still enforces its individual file limits.
 
 Use a machine reservation for each measurement. If another job interferes, the command stops with a failure status and writes the clean observations so far plus `rejected` in JSON. The contaminated observation is never included. A missing sample is not zero. Compare medians and ranges only for the same mode, duration, machine and input digest. A smaller build or a faster launch can reflect missing work.
+[Project bindings](../../docs/guide/projects.md) require shared folders. In a team, only maintainers can change the repositories. Agents need confirmation, and unresolved destinations cannot be used for publishing.
+
 [GitHub in a project](src/modules/forge/README.md) explains how to read issues and pull requests, use a device copy and connect an item to a task.
 
 ## Where code goes
@@ -186,6 +209,25 @@ Use a machine reservation for each measurement. If another job interferes, the c
 Selecting a name from the @ menu inserts the name without sending a question. If the list has not caught up with your typing, Enter takes the first match for the current text only if it is available immediately. Otherwise your text stays as typed. Clicking always takes the row you clicked. To ask, click the action beside a waiting name, or put the caret in its paragraph and press Command+Enter on Mac or Ctrl+Enter on other platforms. In other paragraphs, the title, properties and panel inputs, Obsidian keeps the shortcut. Pasting a name does not make it wait. Waiting names follow the file when it moves or reopens in the same session, provided the name is still in place and the question in its Markdown block is unchanged. Once missing on reopen, a name cannot be reactivated by pasting it. They are not offered in canvas cards or table cells. The slash menu stays out of frontmatter.
 
 A module can use [the editor contract](src/contracts/editor.ts) to put a panel below a paragraph. A panel keeps its input across edits by `id`; change `key` to redraw it. A failed render shows a short message in place, without changing the note. A call to `set()` during an editor update takes effect after that update.
+
+## Diagnostics on this device
+
+If Orbit cannot read records, the settings list marks the Maintenance page on phones and computers. Open it to see what might be missing and whether this device needs an update. The warning clears when the records can be read again. Advanced settings let you search the device log by local time or event. A copied report includes the Orbit version and exact UTC times for all recent entries, not just the search results. Rebuilding caches replaces local indexes without changing notes, drafts or settings.
+
+Modules emit [`diagnostic`](src/contracts/system.ts) once per occurrence. Only declared steps and levels, duration, count and the device time enter the log. Keep messages, paths, names and credentials out of the event. The device keeps one list of the latest 500 entries and saves pending entries on quit. `system.recent` returns up to 500 entries, newest first, with optional module, step, level and time filters. `system.stats` counts retained, pending and dropped entries. `system.flush` saves pending entries. Only a person can invoke `system.copy-report` with a click or key press.
+
+## Updates and recovery
+
+Maintenance shows the version running on this device. Orbit checks the installed files against the official release description and checksums. It follows only visible HTTPS redirects to the project’s release pages or GitHub release assets. A verified prerelease with no newer stable release is current. If the network is off, the check stays offline.
+
+Only your press can start a restart. Orbit names the work it is waiting for, lets you cancel and pauses after a minute. Modules use `context.work.hold(reason)` for work outside an operation or scheduled job and call the returned function when it ends. Before a restart, Orbit saves open notes and the tab layout, flushes pending work and checks the installed files again.
+
+After 30 seconds of successful operation, Orbit keeps the files it read at startup on this device, without going online. After two failed starts, you can restore that build in one press. Each replacement is written beside the original and renamed into place, with `main.js` last. An interrupted restore never blocks startup. If the plugin cannot execute at all, use the official installer.
+## Usage data
+
+The default build has no sender, setting or receiver address. For a local integration test, run `npm run build -- --usage --out <folder>/orbit` from the repository root. Only this build includes [the sender](src/modules/telemetry/index.ts). It sends only to `127.0.0.1:8411` and never follows redirects. The [server](#the-server-for-usage-data) needs the matching `<folder>/usage/<version>.json` and `<folder>/usage/<version>.map`, not the plugin folder.
+
+The first page explains the switch, which starts on. Nothing leaves the device until that page has shown the switch and closed. Orbit sends a daily summary of usage and errors, never note contents, names, titles or paths. In “Settings → Orbit in Obsidian → Maintenance”, turn sending off to stop an active request and clear pending counts. “See what was sent” shows each message for 30 days. Open a day to see the names of the operations and modules. Expand “Exact message” to copy the original bytes. Orbit retries for up to 14 days. If a request was interrupted and could have reached the server, switching off or reaching that limit leaves a “May have arrived” receipt instead of sending it again.
 
 ## The server for usage data
 

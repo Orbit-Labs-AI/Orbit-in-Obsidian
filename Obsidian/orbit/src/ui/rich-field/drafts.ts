@@ -1,7 +1,50 @@
 import type { EditorView } from "@codemirror/view";
+import type { Keep } from "../draft.ts";
 import { forcedOf, lapsedOf, picksOf } from "./picks.ts";
 import type { DraftStore, FieldClock } from "./ports.ts";
 import type { Base, Draft, DraftKey, Picked, SendingQuestion } from "./types.ts";
+
+type Checkpoint = { readonly keep: Keep; readonly person: string };
+
+class Checkpoints {
+  readonly #keep: Keep;
+  readonly #name: string;
+
+  constructor({ keep, person }: Checkpoint) {
+    this.#keep = keep;
+    this.#name = "ime:" + JSON.stringify(person);
+  }
+
+  #read(): Record<string, Draft> | undefined {
+    const entries = this.#keep.read(this.#name);
+    if (entries === null) return {};
+    return entries && typeof entries === "object" && !Array.isArray(entries) ? entries as Record<string, Draft> : undefined;
+  }
+
+  get(key: DraftKey): Draft | undefined {
+    return this.#read()?.[JSON.stringify(key)];
+  }
+
+  write(key: DraftKey, draft: Draft | null): boolean {
+    const entries = this.#read();
+    if (!entries) return false;
+    const id = JSON.stringify(key);
+    if (draft) entries[id] = draft;
+    else if (Object.hasOwn(entries, id)) delete entries[id];
+    else return true;
+    return this.#keep.write(this.#name, Object.keys(entries).length ? entries : null);
+  }
+
+  list(): readonly Draft[] {
+    const entries = this.#read();
+    if (!entries) throw new Error("Cannot read draft checkpoints");
+    return Object.values(entries);
+  }
+
+  remove(key: DraftKey): void {
+    if (!this.write(key, null)) throw new Error("Cannot remove draft checkpoint");
+  }
+}
 
 export type Kept = "nothing" | "kept" | "only here";
 
@@ -55,10 +98,12 @@ export class Writing {
   onItsWay = false;
   settled = 0;
 
+  #release: (() => void) | undefined;
+  readonly #hold: (() => () => void) | undefined;
   #due = false;
   #edit = 0;
   #saved = 0;
-  #editedAt: number | string | undefined;
+  #editedAt: string | undefined;
   #confirmed: Draft | undefined;
   #writingLoop: Promise<void> | undefined;
   #queue: Promise<void> = Promise.resolve();
@@ -71,7 +116,13 @@ export class Writing {
   #join: ((found: Draft) => void) | undefined;
   readonly #withdrawnKeys = new Set<string>();
 
-  constructor(store: DraftStore, key: DraftKey, clock: FieldClock) {
+  readonly #checkpoints: Checkpoints | undefined;
+  #pending = false;
+  #composing = false;
+
+  constructor(store: DraftStore, key: DraftKey, clock: FieldClock, checkpoint?: Checkpoint, hold?: () => () => void) {
+    this.#hold = hold;
+    this.#checkpoints = checkpoint && new Checkpoints(checkpoint);
     this.#store = store;
     this.key = key;
     this.#clock = clock;
@@ -148,9 +199,21 @@ export class Writing {
         this.#isLoaded = true;
         const forgotten = gen !== this.#forgetGen;
         this.#unread = Boolean(found) && (this.onItsWay || (again && forgotten));
-        if (!found || this.#unread || forgotten) return;
+        if (this.#unread || forgotten) return;
+        const pending = this.#checkpoints?.get(this.key);
+        if (pending) {
+          this.#pending = true;
+          if (typeof pending.text !== "string" || !pending.at || pending.sending
+            || found && (found.at > pending.at || found.at === pending.at && found.sending)) this.#clear();
+          else found = pending;
+        }
+        if (!found) return;
         this.#loadVersion++;
         this.#join?.(found);
+        if (found === pending) {
+          this.#confirmed = undefined;
+          this.kept = "only here";
+        }
       },
       () => {
         this.#reading = undefined;
@@ -180,7 +243,7 @@ export class Writing {
 
   touch(): void {
     this.#edit++;
-    this.#editedAt = this.#clock.now();
+    this.#editedAt = this.#now();
     this.#confirmed = undefined;
     if (this.kept === "kept") this.kept = "nothing";
     if (!this.away) {
@@ -190,11 +253,43 @@ export class Writing {
     }
     this.mergedNotice = false;
     this.mine = true;
+    if (this.#checkpoints) {
+      const composing = [...this.views].some(view => view.composing);
+      if (this.#isLoaded && !this.#unread && !this.away && (composing || this.#composing || this.#pending)) {
+        this.read();
+        if (this.#checkpoints.write(this.key, this.#draft())) this.#pending = true;
+        else this.#clear();
+      }
+      this.#composing = composing;
+    }
     this.save();
+  }
+
+  #clear(needed = this.#pending): void {
+    if (needed && this.#checkpoints?.write(this.key, null)) this.#pending = false;
+  }
+
+  #now(): string {
+    return new Date(this.#clock.now()).toISOString();
+  }
+
+  #draft(): Draft {
+    const { key, text, picks, lapsed, base, sending, sendingQuestion } = this;
+    return {
+      key: [...key] as DraftKey,
+      text,
+      at: this.#editedAt ?? this.#now(),
+      ...(picks.length && { picks }),
+      ...(lapsed.length && { lapsed }),
+      ...(base && { base }),
+      ...(sending && { sending }),
+      ...(sending && sendingQuestion && { question: sendingQuestion }),
+    };
   }
 
   save(): void {
     if (this.#edit === this.#saved && this.kept !== "only here") return;
+    this.#release ??= this.#hold?.();
     this.#due = true;
     this.#writingLoop ??= this.#writeLoop();
   }
@@ -223,22 +318,13 @@ export class Writing {
         if (targetForgetGen !== this.#forgetGen) return;
       }
       if (!isForget && this.mine) this.read();
-      const { key, text, picks, lapsed, base, sending, sendingQuestion } = this;
+      const { key, text, base, sending, sendingQuestion } = this;
       const own = !isForget && this.mine && (Boolean(sending) || (base ? text !== base.text : Boolean(text.trim())));
       const previous = this.#confirmed;
       if (!isForget && previous && previous.text === text && previous.base === base
         && previous.sending === sending && previous.question === sendingQuestion) return;
       const edit = this.#edit;
-      const draft: Draft | undefined = own ? {
-        key: [...key] as DraftKey,
-        text,
-        at: typeof this.#editedAt === "string" ? this.#editedAt : new Date(this.#editedAt ?? this.#clock.now()).toISOString(),
-        ...(picks.length ? { picks } : {}),
-        ...(lapsed.length ? { lapsed } : {}),
-        ...(base ? { base } : {}),
-        ...(sending ? { sending } : {}),
-        ...(sending && sendingQuestion ? { question: sendingQuestion } : {}),
-      } : undefined;
+      const draft = own ? this.#draft() : undefined;
       let kept: Kept = "only here";
       try {
         if (!this.#unread) {
@@ -251,7 +337,12 @@ export class Writing {
       }
       if (targetForgetGen !== this.#forgetGen || edit !== this.#edit) return;
       this.#confirmed = kept === "kept" ? draft : undefined;
-      if (kept !== "only here") this.#saved = edit;
+      if (kept !== "only here") {
+        this.#saved = edit;
+        this.#release?.();
+        this.#release = undefined;
+        this.#clear();
+      }
       if (kept !== this.kept) {
         this.kept = kept;
         this.tell();
@@ -279,24 +370,15 @@ export class Writing {
       await this.forget(base);
       return true;
     }
-    this.base = base;
-    this.sending = undefined;
-    this.sendingQuestion = undefined;
-    this.slowSend = undefined;
-    this.failed = undefined;
-    this.theirs = undefined;
-    this.restored = undefined;
-    this.restoredSending = undefined;
-    this.mergedNotice = false;
-    this.mine = true;
-    this.#due = false;
-    await this.#enqueueSave(this.#forgetGen, false);
+    await this.#settle(base, false);
     return false;
   }
 
-  async forget(base?: Base, options?: ForgetOptions): Promise<void> {
-    if (options?.withdraw && this.sending) this.#withdrawnKeys.add(this.sending);
-    this.#forgetGen++;
+  forget(base?: Base, options?: ForgetOptions): Promise<void> {
+    if (options?.withdraw) this.withdrawCurrent();
+    else this.#forgetGen++;
+    this.#composing = false;
+    this.#clear(true);
     this.settled++;
     this.#editedAt = undefined;
     this.#saved = ++this.#edit;
@@ -306,8 +388,12 @@ export class Writing {
     this.picks = [];
     this.lapsed = [];
     this.forced = new Set();
+    return this.#settle(base, true);
+  }
+
+  #settle(base: Base | undefined, forget: boolean): Promise<void> {
     this.base = base;
-    this.mine = false;
+    this.mine = !forget;
     this.sending = undefined;
     this.sendingQuestion = undefined;
     this.slowSend = undefined;
@@ -317,7 +403,7 @@ export class Writing {
     this.restoredSending = undefined;
     this.mergedNotice = false;
     this.#due = false;
-    await this.#enqueueSave(this.#forgetGen, true);
+    return this.#enqueueSave(this.#forgetGen, forget);
   }
 }
 
@@ -325,8 +411,14 @@ export class Writings {
   readonly store: DraftStore;
   readonly clock: FieldClock;
   readonly #open = new Map<string, { writing: Writing; users: number }>();
+  readonly #hold: (() => () => void) | undefined;
 
-  constructor(store: DraftStore, clock: FieldClock) {
+  readonly #checkpoint: Checkpoint | undefined;
+
+  constructor(store: DraftStore, clock: FieldClock, checkpoint?: Checkpoint, hold?: () => () => void) {
+    this.#hold = hold;
+    this.#checkpoint = checkpoint;
+    if (checkpoint) store.attachCheckpoints?.(new Checkpoints(checkpoint));
     this.store = store;
     this.clock = clock;
   }
@@ -343,7 +435,7 @@ export class Writings {
 
   take(key: DraftKey): { readonly writing: Writing; readonly first: boolean; readonly leave: () => Promise<void> } {
     const name = JSON.stringify(key);
-    const known = this.#open.get(name) ?? { writing: new Writing(this.store, key, this.clock), users: 0 };
+    const known = this.#open.get(name) ?? { writing: new Writing(this.store, key, this.clock, this.#checkpoint, this.#hold), users: 0 };
     const first = known.users === 0;
     this.#open.set(name, known);
     known.users++;

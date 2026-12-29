@@ -34,14 +34,14 @@ export function admit(request: NewRequest, me: string, session: string, now: num
     if (permit) throw new Refusal("busy", reasons.busy);
     if (++active > limits.waiting) throw cannot("limit");
   }
-  if (day && received >= dailyLimit) throw cannot("limit");
+  if (day && received >= dailyLimit) throw cannot("day-limit");
 }
 
 /** Which requests have lost their details by this. */
 export function trim(tx: Tx): readonly RequestKey[] {
   const old = [...tx.all(requests)].toSorted((a, b) => (b.$?.made.n ?? Infinity) - (a.$?.made.n ?? Infinity)).slice(SHOWN)
-    .filter(({ state, on, terms, answer }) => !isActive(state) && (on.length || terms || answer)).map(({ request }) => request);
-  for (const request of old) tx.change(requests, request, { on: [], terms: null, answer: null });
+    .filter(({ state, on, to, terms, answer }) => !isActive(state) && (on.length || to || terms || answer)).map(({ request }) => request);
+  for (const request of old) tx.change(requests, request, { on: [], to: null, terms: null, answer: null });
   return old;
 }
 

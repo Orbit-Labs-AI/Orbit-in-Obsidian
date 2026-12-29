@@ -1,6 +1,6 @@
 import { canRegisterPath, fileRegister, pagePrivacy, type FileRegister } from "../../contracts/document.ts";
-import { getMarkdown } from "../../contracts/export.ts";
-import { Refusal, type Context, type Item, type Speaker } from "../../kernel/index.ts";
+import type { Context, Item, Speaker } from "../../kernel/index.ts";
+import { noNote } from "./markdown/bundle.ts";
 import type { ExportHostAdapter, ExportNoteRef, PdfRenderHost } from "../../platform/export-adapter.ts";
 import type { WordHostAdapter } from "../../platform/word-adapter.ts";
 import { parse } from "../../shared/markdown/parser.ts";
@@ -13,10 +13,6 @@ import type { WordExportResult, WordExportWarning, WordExportWarningCode } from 
 
 /** What a look at the document makes only once its place is on the sheet, by the data that stands there until then. */
 export type Drawings = ReadonlyMap<StillImageData, () => Promise<Still>>;
-
-export function noNote(): never {
-  throw new Refusal("no-note", getMarkdown.refuses["no-note"]!);
-}
 
 export function protectExports(context: Context, turn: Speaker, adapter: ExportHostAdapter): ExportHostAdapter {
   let current: Item<Record<string, never>, FileRegister> | undefined;

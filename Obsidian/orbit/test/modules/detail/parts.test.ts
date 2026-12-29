@@ -28,6 +28,7 @@ import { Device as TeamDevice } from "../task/fixture.ts";
 
 const baseModules: readonly Module[] = [
   { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
+  { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") },
   { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
   { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
   { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
@@ -98,6 +99,7 @@ async function begin(device: Device, startNames: readonly string[] = ["project",
 function viewOf(desk: Desk, page: Page, openedNotes: string[] = []) {
   const screen = {
     desk,
+    places: () => [],
     ui: {
       lines: () => [],
       again: () => {},
@@ -106,7 +108,6 @@ function viewOf(desk: Desk, page: Page, openedNotes: string[] = []) {
       notes: { show: async (path: string) => { openedNotes.push(path); } },
     },
     say: (words: readonly string[]) => words[1],
-    places: () => [],
     close: () => { desk.stage.close(); },
   } as unknown as Screen;
   return new PageView(screen, page, new Life({ report: (error: unknown) => { throw error; } } as never));
@@ -267,7 +268,6 @@ test("detail.draft: BlankView.create flushes typed tags/numbers/dates, blocks un
 test("detail.thread: decision comments report live says & counts and respect privacy", { tags: ["detail.thread"] }, async () => {
   const fullModules: readonly Module[] = [
     ...baseModules,
-    { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") },
     { of: decisionModule, load: () => import("../../../src/modules/decision/index.ts") },
     { of: commentModule, load: () => import("../../../src/modules/comment/wire.ts") },
   ];
@@ -475,7 +475,6 @@ test("task.copy-link: note-backed task offers copy-source-link tool and boardLin
 test("work-22 & work-35: repeat detail.open with at increments atTurn and own part renders Contribution with mark", { tags: ["detail.thread"] }, async () => {
   const mods: readonly Module[] = [
     ...baseModules,
-    { of: anchorModule, load: () => import("../../../src/modules/anchor/index.ts") },
     { of: commentModule, load: () => import("../../../src/modules/comment/index.ts") },
   ];
   const { world, desk, make, open, stop } = await begin(new Device(new World(20), mods, "ada"), ["project", "task", "detail", "anchor", "comment"]);

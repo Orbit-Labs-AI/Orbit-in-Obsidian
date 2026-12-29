@@ -1,17 +1,17 @@
 import { act, openItem, type ItemCode, type ItemTool, type Line, type Mark, type Step } from "../../../contracts/detail.ts";
 import { canRegisterPath, pagePrivacy } from "../../../contracts/document.ts";
 import { fields } from "../../../contracts/editor.ts";
-import { changed, copyLink, linkItem, readGitHub, type Item, type Mode, type Problem, type Reading } from "../../../contracts/forge.ts";
+import { changed, linkItem, readGitHub, type Item, type Mode, type Problem, type Reading } from "../../../contracts/forge.ts";
 import { copiesCleared, updateItem } from "../../../contracts/forge-act.ts";
 import { net, secrets } from "../../../contracts/services.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
 import { files, type Context, type Files, type Key, type Of, type Revision, type Screen, type Stay } from "../../../kernel/index.ts";
 import {
   AlertBar, Button, ItemLink, LoadingState, Picker, Time,
-  asWritten, fill, h, mount, screens, sentence, state, toast, type Child, type Life, type Surface, type ToolbarAction, type Words,
+  asWritten, fill, h, mount, screens, sentence, state, type Child, type Life, type Surface, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { empty, lifetime, withoutItem } from "../client.ts";
-import { address, bound, foreign, linked, noteReferencesItem, urlOf } from "../display.ts";
+import { address, bound, copyItemLink, folderPath, foreign, linked, openWeb, noteReferencesItem, urlOf } from "../display.ts";
 import { getFileRegister } from "../publish/records.ts";
 import type { Session } from "../session.ts";
 import { createChangesPart } from "./changes.ts";
@@ -31,7 +31,7 @@ export const words = {
   unknownAge: ["这台设备的副本，无法确定核对时间", "Device copy, age unknown"],
   fresh: ["刚刚核对过", "Just checked"], recent: ["这台设备的副本，一分钟内核对过", "Device copy, checked less than a minute ago"], copy: ["这台设备的副本，{n} 分钟前核对", "Device copy, checked {n} min ago"],
   partial: ["只显示已读到的部分。", "Only part of the result is shown."], waitUntil: ["请等到 {at}。", "Wait until {at}."],
-  openWeb: ["在浏览器中打开", "Open in browser"], copyLink: ["复制链接", "Copy link"], copyBranch: ["复制分支链接", "Copy branch link"], copied: ["已复制链接", "Link copied"], copiedBranch: ["已复制分支链接", "Branch link copied"], relatedNotes: ["关联笔记", "Related notes"], make: ["新建任务", "Create task"], attach: ["关联已有任务", "Connect an existing task"],
+  openWeb: ["在浏览器中打开", "Open in browser"], copyLink: ["复制链接", "Copy link"], copyBranch: ["复制分支链接", "Copy branch link"], relatedNotes: ["关联笔记", "Related notes"], make: ["新建任务", "Create task"], attach: ["关联已有任务", "Connect an existing task"],
   wait: ["让任务等待这个条目", "Make task wait for this item"], choose: ["选择任务", "Choose task"], assignMe: ["分配给我", "Assign to me"], unassignMe: ["取消分配给我", "Unassign me"],
   markReady: ["标为可审阅", "Mark ready for review"], close: ["关闭", "Close"], reopen: ["重新打开", "Reopen"],
   assignedDone: ["已分配给你", "Assigned to you"], unassignedDone: ["已取消分配", "Unassigned"],
@@ -137,19 +137,11 @@ export function status(reading: Reading, now: number, refresh: () => Promise<voi
 export function actions(ctx: Context, stay: Stay, repo: string, item: Item, host = "github.com"): ItemTool[] {
   const pull = item.facts?.pull;
   return [
-    { id: "browser", name: pair(words.openWeb), icon: "external-link", run: () => {
-      ctx.use(screens).here.win.peek().open(urlOf(repo, item, undefined, host), "_blank", "noopener,noreferrer");
-    } },
-    { id: "copy", name: pair(words.copyLink), icon: "copy", run: async event => {
-      const ui = ctx.use(screens);
-      await stay.call(copyLink, { repository: repo, number: item.number }, { press: ui.pressed(event) });
-      toast(ui.here, { key: "forge.copy", text: words.copied });
-    } },
-    ...(pull?.branch ? [{ id: "copy-branch", name: pair(words.copyBranch), icon: "git-branch", run: async (event: unknown) => {
-      const ui = ctx.use(screens);
-      await stay.call(copyLink, { repository: repo, number: item.number, of: { branch: pull.branch } }, { press: ui.pressed(event) });
-      toast(ui.here, { key: "forge.copy-branch", text: words.copiedBranch });
-    } }] : []),
+    { id: "browser", name: pair(words.openWeb), icon: "external-link", run: () => openWeb(ctx, urlOf(repo, item, undefined, host)) },
+    { id: "copy", name: pair(words.copyLink), icon: "copy", run: event => copyItemLink(ctx, stay, event, repo, item.number) },
+    ...(pull?.branch ? [{ id: "copy-branch", name: pair(words.copyBranch), icon: "git-branch",
+      run: (event: unknown) => copyItemLink(ctx, stay, event, repo, item.number, { branch: pull.branch }),
+    }] : []),
   ];
 }
 
@@ -216,7 +208,7 @@ export async function findBacklinkedNotes(
   const store: Files = ctx.use(files);
   const reg = getFileRegister(ctx);
   const project = bound(stay, repo);
-  const folders = project ? Object.values(project.folders).map(f => f.replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "")) : [];
+  const folders = project ? Object.values(project.folders).map(folderPath) : [];
   const candidates: string[] = [];
   for (const info of store.all()) {
     if (info.folder || !info.path.endsWith(".md")) continue;
@@ -330,7 +322,7 @@ function related(ctx: Context, surface: SurfaceHere, key: Key<"github">, point: 
   };
 }
 
-function typingTarget(target: EventTarget | null): boolean {
+export function typingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   return !!target.closest("input, textarea, select, [contenteditable='true'], [contenteditable=''], .orbit-composer");
 }
@@ -393,7 +385,7 @@ export function detail(ctx: Context, session: Session): ItemCode {
             else if (event.key === "r") { event.preventDefault(); void here.reader.refresh(); }
             else if (event.key === "x" && item) {
               event.preventDefault();
-              ctx.use(screens).here.win.peek().open(urlOf(point.repository, item, undefined, session.host), "_blank", "noopener,noreferrer");
+              openWeb(ctx, urlOf(point.repository, item, undefined, session.host));
             }
           });
           return () => {

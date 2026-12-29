@@ -11,9 +11,14 @@ export const countedDecisions = ({ workspace, now }: Pick<Context, "workspace" |
       const found: (Counted | null)[] = [], at = now();
       for (const row of look.all(decisions)) {
         found.push(did("decision.started", row.$.made, row.$));
-        const outcome = settled(row, look, at, team);
+        const current = team ? poll(row, look, at) : null;
+        const outcome = current ? current.outcome : settled(row, look, at, false);
+        if (current) for (const { voter, at } of current.count.tally.ballots) {
+          found.push({ metric: "decision.voted", at, by: { person: voter }, ...row.$.private && { private: true },
+            ...current.owner && current.owner !== voter && { to: [current.owner], bond: "vote" } });
+        }
         if (outcome && outcome === row.outcome) found.push(did("decision.decided", look.wrote(decisions, row.key, "outcome"), row.$));
-        else if (outcome) found.push({ metric: "decision.decided", at: poll(row, look, at).closes as Moment, by: null, ...row.$.private && { private: true as const } });
+        else if (outcome) found.push({ metric: "decision.decided", at: current!.closes as Moment, by: null, ...row.$.private && { private: true as const } });
       }
       return found.filter(one => one !== null);
     },

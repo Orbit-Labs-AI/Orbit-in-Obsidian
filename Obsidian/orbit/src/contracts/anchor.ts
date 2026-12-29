@@ -341,6 +341,24 @@ export const moveAnchor = operation({
   },
 });
 
+export const removeAnchor = operation({
+  id: "anchor.remove",
+  feature: "anchor.find",
+  does: "write",
+  agent: "never",
+  name: { zh: "去掉原文", en: "Drop a passage" },
+  what: {
+    zh: "撤销同一步里新建的原文时由核心调用；原文的记录仍留在日志里。",
+    en: "Called by core when undo takes back a passage created in the same act; the record stays in the log.",
+  },
+  input: shape({ anchor: anchorKey }),
+  output: shape({ anchor: anchorKey }),
+  writes: [writes(passages, { delete: true })],
+  refuses: { ...notSelected, private: privateNote },
+  says: ({ anchor }, language) => language === "zh" ? `去掉原文 ${anchor}` : `Drop passage ${anchor}`,
+  example: { input: { anchor: "anchor:k7m2q9xd4p" } },
+});
+
 const notSeen: Name = { zh: "这台设备没有看到这处修改", en: "This device didn't see that edit" };
 
 const batch = shape({ anchors: list(anchorKey, 20_000) });
@@ -463,7 +481,7 @@ export const anchorModule = contract({
   operations: {
     createAnchor, followAnchor, getPassage,
     importTeamPassages: oldPassagesWriter.team, importSoloPassages: oldPassagesWriter.solo,
-    moveAnchor, setSeen, setStep,
+    moveAnchor, removeAnchor, setSeen, setStep,
   },
   events: [moved],
   points: [anchors, versionHistory],

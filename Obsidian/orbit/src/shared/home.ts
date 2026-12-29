@@ -4,6 +4,11 @@ import type { FileKey } from "../contracts/document.ts";
 import type { Project, ProjectKey } from "../contracts/project.ts";
 
 export { cleaned };
+
+export function destinationIn(path: string, folder: string) {
+  const source = cleaned(path);
+  return [cleaned(folder), source.slice(source.lastIndexOf("/") + 1)].filter(Boolean).join("/");
+}
 /** Capitals and the two ways to write an accent don't make another folder; neither macOS nor Windows tells them apart. */
 export const folderKey = (path: string) => cleaned(path).normalize("NFC").toLowerCase().normalize("NFC");
 

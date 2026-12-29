@@ -11,8 +11,8 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 
 | Service | Desktop | Phone | What a person reads when it is missing (English / 简体中文) |
 | --- | --- | --- | --- |
-| `files` | Yes (Obsidian vault + memory index) | Yes (Obsidian vault + memory index) | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
-| `surroundings` | Yes (computer, all windows, theme, font size, time zone, reduced motion, network, carrier) | Yes (phone or tablet, window, theme, font size, time zone, reduced motion, network, carrier) | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
+| `files` | Yes (Obsidian vault + memory index; `notes` tracks the Markdown count as files change) | Yes (Obsidian vault + memory index; `notes` tracks the Markdown count as files change) | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
+| `surroundings` | Yes (computer, all windows, theme, font size, time zone, reduced motion, network, carrier, operating system, Obsidian major and minor version) | Yes (phone or tablet, window, theme, font size, time zone, reduced motion, network, carrier, operating system, Obsidian major and minor version) | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
 | `net` | Yes (Node HTTP/HTTPS streaming, global limits, off switch) | Only cancellable `fetch` streams permitted by the WebView and the server’s cross-origin policy | Network access is not available on this device. / 此设备当前无法访问网络。 |
 | `web` | Public HTTPS with a checked address for each hop | Obsidian `requestUrl`, with checks reported below | Public web pages are unavailable on this device. / 此设备无法访问公开网页。 |
 | `secrets` | Yes (Obsidian `secretStorage` / OS keychain) | Yes (Obsidian `secretStorage` / device keychain) | Secure key storage is not available on this device. / 此设备不支持安全密钥存储。 |
@@ -20,7 +20,7 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 | `workers` | Yes (Blob module worker from `main.js`, cap 4) | Yes (Blob module worker from `main.js`, cap 2) | Background workers are not available on this device. / 此设备不支持后台工作线程。 |
 | `clipboard` | Yes (Electron clipboard + Web Clipboard fallback) | Yes (Web Clipboard when supported by WebView) | Clipboard access is not available on this device. / 此设备不支持写入剪贴板。 |
 | `saveAs` | Yes (Electron save dialog via `borrowed`, atomic write) | Only when the WebView exposes a save file picker; otherwise absent | Saving a file to another folder is not available on this device. / 此设备不支持将文件另存到其他位置。 |
-| `printing` | Yes (hidden Electron PDF render, desktop only) | No | PDF printing is only available on desktop. / 仅桌面端支持 PDF 打印。 |
+| `printing` | Yes (hidden Electron PDF render) | Obsidian 1.16+ native print sheet (single note HTML, no raw bytes) | PDF printing requires desktop Obsidian or Obsidian 1.16 or newer on mobile. / PDF 打印需要桌面端 Obsidian，或移动端 1.16 及以上版本的 Obsidian。 |
 | `privateFiles` | Yes (same location as the private log, atomic `.bin` writes, SHA-256 verified) | Yes (over Obsidian `DataAdapter` binary writes or per-person local storage) | This device can’t keep private files yet. / 这台设备暂时不能保存私密文件。 |
 
 ## Signals and guarantees

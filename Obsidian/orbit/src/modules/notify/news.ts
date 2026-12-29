@@ -3,6 +3,10 @@ import { reminded } from "../../contracts/calendar.ts";
 import { turned } from "../../contracts/decision.ts";
 import { decisions, edits, tasks, type Matter } from "../../contracts/notify.ts";
 import { digest, type Context, type Setting, type Stop, type Watch } from "../../kernel/index.ts";
+import { addDays, localDay } from "../../shared/day.ts";
+
+/** This is read again after each act, so it reaches back only as far as something may still have to be told. What came in later than that is marked in Activity. */
+const DAYS = 3;
 
 function kindOf({ event, source }: Listed, tells?: Setting<boolean>) {
   const owner = event.split(".")[0];
@@ -38,7 +42,7 @@ export function followNews(context: Context, changed: () => void) {
       seen = [];
       return;
     }
-    stop = context.answer(listActivity, { concerns: true, limit: limits.most }, answer => {
+    stop = context.answer(listActivity, { concerns: true, since: new Date(`${addDays(localDay(context.now()), -DAYS)}T00:00:00`).toISOString(), limit: limits.most }, answer => {
       rows = answer.lines;
       const missing = new Set(answer.missing.map(row => row.source));
       seen = [...settings.keys()].filter(id => !missing.has(id));

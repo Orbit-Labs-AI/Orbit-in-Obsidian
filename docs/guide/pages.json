@@ -115,11 +115,22 @@
           "for": "everybody",
           "from": [],
           "owns": [
-            "config.first-start",
-            "system.getting-started-guide",
-            "system.interface-tour"
+            "config.first-start"
           ],
           "says": "What its sentences mean, that each can be changed later, and that it comes once."
+        },
+        {
+          "id": "first-steps",
+          "en": "First steps and the tour",
+          "zh": "上手步骤和界面导览",
+          "for": "everybody",
+          "from": [],
+          "owns": [
+            "system.getting-started-guide",
+            "system.guide-reader",
+            "system.interface-tour"
+          ],
+          "says": "What stands above the first page of the guide, when a step counts as done, and that a tour can be left and taken up again."
         },
         {
           "id": "try",
@@ -1116,9 +1127,11 @@
           "zh": "查看问题",
           "for": "everybody",
           "from": [
-            "lint"
+            "lint",
+            "mention"
           ],
           "owns": [
+            "mention.unclear",
             "lint.check",
             "lint.in-text",
             "lint.list",
@@ -1230,13 +1243,13 @@
     {
       "id": "export",
       "group": "write",
-      "en": "Make a PDF or Word document",
-      "zh": "导出 PDF 和 Word",
+      "en": "Make a PDF, Word or Markdown file",
+      "zh": "导出 PDF、Word 或 Markdown",
       "question": {
         "en": "How do I turn a note into a good-looking file?",
         "zh": "怎样把一篇笔记变成好看的文件？"
       },
-      "lines": 60,
+      "lines": 75,
       "old": [],
       "sections": [
         {
@@ -1245,14 +1258,9 @@
           "zh": "选择格式",
           "for": "everybody",
           "from": [],
-          "owns": [
-            "export.word",
-            "export.markdown",
-            "export.markdown-copy",
-            "export.markdown-look"
-          ],
-          "says": "PDF to hand on, Word to go on writing. Once Markdown can be chosen it joins here, and the page is called Make a PDF, Word or Markdown file, 导出 PDF、Word 或 Markdown.",
-          "platforms": "PDF needs a computer until content-40 is repaired; Word opens on tablet and phone too. Say what was tried."
+          "owns": ["export.word", "export.markdown", "export.markdown-copy", "export.markdown-look"],
+          "says": "PDF to hand on, Word to go on writing, and Markdown for GitHub, another editor or a mail.",
+          "platforms": "Word and Markdown work on phones and tablets. Obsidian 1.16 or later can print one note to PDF where native printing is available."
         },
         {
           "id": "page",
@@ -1811,7 +1819,7 @@
             "project.of-file",
             "project.safe-folders"
           ],
-          "says": "Which project a note belongs to when folders lie in one another."
+          "says": "The deepest folder determines the project of a new task in a note. Removing a folder keeps the notes. Only shared folders qualify. Explain who can change repositories and why conflicting destinations stop publishing."
         },
         {
           "id": "see",
@@ -2309,11 +2317,14 @@
           "zh": "阅读消息和报告",
           "for": "everybody",
           "from": [
-            "message"
+            "message",
+            "notify"
           ],
           "owns": [
             "message.board",
             "message.report",
+            "message.old-messages",
+            "notify.personal-device-migration",
             "message.from-orbit",
             "message.waiting",
             "message.find",
@@ -2386,7 +2397,7 @@
             "auth.key-check",
             "model.own-server"
           ],
-          "says": "What a subscription and what a key can do; where the key lies; how one knows that it works."
+          "says": "Choose an API account or local server for this member and device. A Pi subscription uses a separate local sign-in."
         },
         {
           "id": "choose",
@@ -2516,6 +2527,19 @@
           "says": "What a tool from outside may read; how to try a skill and take it out again."
         },
         {
+          "id": "by-itself",
+          "en": "Let your agent act when something happens",
+          "zh": "某件事发生时让 Agent 自动处理",
+          "for": "everybody",
+          "from": [
+            "flow"
+          ],
+          "owns": [
+            "flow.automation"
+          ],
+          "says": "One sentence, turned on once; what it may do, how often, and how to turn it off."
+        },
+        {
           "id": "programs",
           "en": "Let Claude Code, Codex, Pi or Antigravity work here",
           "zh": "让 Claude Code、Codex、Pi 或 Antigravity 在这里工作",
@@ -2527,6 +2551,7 @@
             "agent.programs",
             "tool.programs"
           ],
+          "says": "Select a Pi subscription, sign in with Pi and check the chosen profile before connecting.",
           "platforms": "Only on a computer. A phone can ask a computer of yours and shows how far it is."
         },
         {
@@ -2574,7 +2599,7 @@
             "memory.sum-up",
             "memory.write"
           ],
-          "says": "Choose a person, project, time or custom subject; review sources and open a draft summary in chat."
+          "says": "Choose a person, project, time or custom subject; review sources and open a private draft summary of the selected entries in chat."
         },
         {
           "id": "correct",
@@ -4049,6 +4074,7 @@
           "owns": [
             "access.rules",
             "access.lock",
+            "access.protect",
             "access.explorer-hints",
             "card.respect-rules"
           ]
@@ -4296,7 +4322,7 @@
             "delivery.catch-up",
             "delivery.send"
           ],
-          "says": "Sent, arrived, started, refused; asleep or offline.",
+          "says": "Sent, arrived, started, refused; asleep or offline. When to retry after a device reaches its daily request limit.",
           "platforms": "A phone can ask and follow; a computer does the work unless AlphainO can do it over the web."
         },
         {
@@ -4739,6 +4765,7 @@
         "diagram.lazy",
         "diagram.pele",
         "export.pdf-engine",
+        "flow.run",
         "forge.publish-record",
         "forge.cards",
         "forge.lazy-start",
@@ -4785,6 +4812,8 @@
       "features": [
         "access.lock",
         "access.note-policy",
+        "access.protect",
+        "access.rules",
         "agent.notification-attribution",
         "board.faults",
         "board.menu",
