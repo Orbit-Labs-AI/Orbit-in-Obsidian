@@ -170,6 +170,70 @@ test("the same key and its inverse restore two different ends between blocks but
   }
 })
 
+test("the raw inverse of a managed removal survives a restart, also if power failed before the journal was updated", { tags: ["docmodel.managed-regions"] }, async () => {
+  for (const crash of [false, true]) {
+    const raw = "\uFEFFOne\r\nTwo\nThree\r\n", original = new FileText(raw).text
+    const { one, notes } = await start({ [DELTA]: raw })
+    const request = asTask({ key: "take", make: swap(original, "") })
+    if (crash) {
+      one.pages.meanwhile = moment => { if (moment === "replaced") { one.cut("power"); throw new Crash() } }
+      await assert.rejects(one.world.finish(notes.write(request, forWork(one.orbit.me))))
+      one.pages.meanwhile = () => {}
+    } else {
+      const done = await one.world.finish(notes.write(request, forWork(one.orbit.me)))
+      assert.ok(done.rawBack?.length)
+      await one.close()
+    }
+    assert.equal(one.pages.files.get(DELTA), "\uFEFF")
+    const doors: Doors = {}, again = new Desk(one.world, one.pages, true, modulesFor(doors))
+    again.disk = one.disk
+    again.local = one.local
+    await again.open()
+    try {
+      await again.world.finish(again.orbit.part("docmodel").start())
+      await again.world.run()
+      const work = forWork(again.orbit.me)
+      const replay = await again.world.finish(doors.task!.write(request, work))
+      assert.ok(replay.already && replay.rawBack?.length)
+      const rawBack = JSON.parse(JSON.stringify(replay.rawBack))
+      await again.world.finish(doors.task!.write(asTask({ key: "restore", rawBack, make: swap("", original) }), work))
+      assert.equal(again.pages.files.get(DELTA), raw)
+    } finally { await again.close() }
+  }
+})
+
+test("a raw inverse cannot change any other words, split a character, or exceed the receipt limit", { tags: ["docmodel.managed-regions"] }, async t => {
+  const raw = "Ship🌊\r\n", { one, notes } = await start({ [DELTA]: raw })
+  t.after(() => one.close())
+  for (const change of [
+    { from: 0, to: 4, insert: "Other" }, { from: 0, to: 5, insert: "Changed" },
+    { from: -1, to: 4, insert: "Changed" }, { from: 0, to: 4, insert: "x".repeat(1_000_000) },
+  ]) {
+    const request = asTask({ make: swap("Ship", "Boat"), rawBack: [change] })
+    assert.equal(await refused(one, notes.write(request, forWork(one.orbit.me))), "changed")
+    assert.equal(one.pages.files.get(DELTA), raw)
+  }
+})
+
+test("an oversized inverse is omitted; the checked edit still succeeds", { tags: ["docmodel.managed-regions"] }, async t => {
+  const raw = "a".repeat(1_000_000) + "\r\n", { one, notes } = await start({ [DELTA]: raw })
+  t.after(() => one.close())
+  const done = await one.world.finish(notes.write(asTask({ make: () => [{ from: 0, to: 1_000_000, insert: "short" }] }), forWork(one.orbit.me)))
+  assert.equal(done.rawBack, undefined)
+  assert.equal(one.pages.files.get(DELTA), "short\r\n")
+})
+
+test("tidying a property cannot overwrite a note in conflict, including a pull while waiting for the turn", { tags: ["docmodel.managed-regions"] }, async t => {
+  const title = "---\ntitle: pending\n---\n\n", raw = title + "<<<<<<< HEAD\nA\n=======\nB\n>>>>>>> branch\n"
+  const { one, doors } = await start({ [DELTA]: title + "Before\n" })
+  t.after(() => one.close())
+  let reads = 0
+  one.pages.meanwhile = moment => { if (moment === "read" && ++reads === 2) one.pages.outside(DELTA, raw) }
+  const request = asTask({ key: "tidy", make: swap("title: pending", "title: clear") })
+  assert.equal(await refused(one, doors.property.write(request, forWork(one.orbit.me, "title", "property"))), "in-conflict")
+  assert.equal(one.pages.files.get(DELTA), raw)
+})
+
 test("a module changes one line of a note at the text of the moment: words that are not saved stay, every other byte too, in one step of undo", { tags: ["docmodel.managed-regions"] }, async () => {
   const raw = TEXT.replaceAll("\n", "\r\n"), { one, notes } = await start({ [DELTA]: raw }), pane = one.pages.open(DELTA), me = one.orbit.me
   pane.type({ from: 0, to: 0, insert: "Typed.\n\n" })
@@ -373,7 +437,7 @@ test("what a module changes outside its regions is asked for as the edits of doc
   for (const make of [swap("</task>", ""), swap(region, "Words that are nobody's."), swap("new", "</task>\n\nOut of it.\n\nnew"), ({ text }: NoteText) => [{ from: 0, to: text.length, insert: "" }]]) assert.notEqual(await refused(one, write(make)), "", "it leaves its region")
   assert.equal(text(), now)
   await one.world.finish(write(({ text }) => [...swap("lines", "words")({ text } as NoteText), { from: text.length, to: text.length, insert: "\nMore.\n" }]))
-  assert.equal(asked.at(-1), "insert More.")
+  assert.deepEqual(asked.slice(-2), ["insert More.", "insert More."])
   assert.equal(text(), now.replace("lines", "words") + "\nMore.\n")
   await one.close()
 })
