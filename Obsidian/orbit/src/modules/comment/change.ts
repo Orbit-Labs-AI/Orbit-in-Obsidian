@@ -2,7 +2,7 @@ import {
   commentRefusals, comments, listWordings, namesFit, said, threads, updateComment, visibleThread,
   type Comment, type CommentKey, type Said,
 } from "../../contracts/comment.ts";
-import { Refusal, resolveConflict, type By, type Context, type Eye, type Look, type Of, type Speaker, type Stamp, type Tx } from "../../kernel/index.ts";
+import { Refusal, resolveConflict, same, type By, type Context, type Eye, type Look, type Of, type Speaker, type Stamp, type Tx } from "../../kernel/index.ts";
 import type { destinations, Destination } from "./privacy.ts";
 import { authorToolsFor, commentStateOf, createPrivateGate, resolveTarget, threadReadable, writerOf, type ReadEnv } from "./read/match.ts";
 import { checkAuthorRight, checkEditRight, unsettled, type AuthorCredit } from "./rules.ts";
@@ -51,7 +51,8 @@ export async function settleOwnWords(context: Context, caller: Speaker, key: Com
   const row = context.get(comments, key);
   if (!row?.thread || !row.$.open.length) return;
   const alternatives = row.$.open.flatMap(issue => issue.is === "other-value" && issue.field === "said" ? [issue.wrote] : []);
-  if (!alternatives.length || alternatives.length !== row.$.open.length) return;
+  if (!alternatives.length || row.$.open.some(issue => !(issue.is === "other-value" && issue.field === "said") &&
+    !(issue.is === "in-question" && issue.field.startsWith("reactions/")))) return;
   const shown = context.wrote(comments, key, "said");
   if (!shown || checkEditRight(row, shown, caller.by, credit)) return;
   const all = [shown, ...alternatives];
@@ -71,12 +72,14 @@ export function changesToComments(places: Places, creditOf: (by: By) => AuthorCr
     updateComment: onComment<Of<typeof updateComment.input>>(places, (tx, { comment, text, names = [] }, row) => {
       const problem = checkEditRight(row, tx.wrote(comments, comment, "said"), tx.by, creditOf(tx.by));
       if (problem) throw new Refusal(problem, updateComment.refuses[problem]);
-      tx.change(comments, comment, { said: checkedWording(text, names) });
+      const value = checkedWording(text, names);
+      if (!same(value, row.said)) tx.change(comments, comment, { said: value });
     }),
     async listWordings({ comment, most = 20, after }: Of<typeof listWordings.input>, eye: Eye) {
       const { row, parent } = visible(eye, comment);
       const gate = createPrivateGate(eye, env.context.me);
       if (row.$.private && !gate.check()) throw missing();
+      if (row.$.private && eye.by.agent) throw new Refusal("private", listWordings.refuses.private);
       const [register, identity] = await Promise.all([env.register(), env.identity()]);
       if (!await resolveTarget(parent.on, parent.$.private, eye, env, register, gate)) throw missing();
       const tools = authorToolsFor(eye, env, identity);
@@ -85,6 +88,7 @@ export function changesToComments(places: Places, creditOf: (by: By) => AuthorCr
       do {
         const page = await eye.past({ records: [comment], most: most - wordings.length, ...more && { before: more } });
         for (const { act } of page.acts) {
+          if (act.op === resolveConflict.id && !act.undoes) continue;
           const change = act.do.find(one => one.in === comments.id && one.id === comment && Object.hasOwn(one.set, "said"));
           if (!change) continue;
           const value = said.check(change.set.said);

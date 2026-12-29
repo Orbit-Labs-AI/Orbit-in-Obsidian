@@ -33,6 +33,9 @@ test("only the exact agent may revise its reply, and only until its owner revise
   const revision = () => ({ expect: one.comment(comment)!.$.revision });
   await assert.rejects(one.as(AGENT)(updateComment, { comment: root.comment, text: "Mine?" }, { expect: one.comment(root.comment)!.$.revision }), refused("not-yours"));
   await assert.rejects(one.as({ ...AGENT, agent: { id: "other" } })(updateComment, { comment, text: "Mine?" }, revision()), refused("not-yours"));
+  const unchanged = await one.call(updateComment, { comment, text: "First answer" }, revision());
+  assert.equal(unchanged.act, undefined);
+  assert.equal((await one.call(listWordings, { comment })).out.wordings.length, 1);
   await one.as(AGENT)(updateComment, { comment, text: "Better answer" }, revision());
   await one.call(updateComment, { comment, text: "Owner's edit" }, revision());
   await assert.rejects(one.as(AGENT)(updateComment, { comment, text: "Overwrite" }, revision()), refused("changed-by-person"));

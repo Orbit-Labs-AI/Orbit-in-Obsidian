@@ -734,7 +734,10 @@ export const listWordings = operation({
   what: { zh: "一条评论每一版的文字、作者和时间，新的在前。", en: "Every wording of a comment with who wrote it and when, the latest first." },
   input: shape({ comment: commentKey, after, most: maybe(whole(1, 50, { zh: "最多几版；不写则为 20", en: "How many at most; 20 without it" })) }),
   output: shape({ wordings: list(shape({ by: writer, at: orNull(moment()), text: wording }), 50), more }),
-  refuses: { missing: { zh: "找不到这条评论", en: "This comment can’t be found" }, deleted: reads.deleted },
+  refuses: {
+    missing: { zh: "找不到这条评论", en: "This comment can’t be found" }, deleted: reads.deleted,
+    private: { zh: "私密评论以前的文字只有你能查看。", en: "Earlier wordings of a private comment are shown to you only." },
+  },
   example: { input: { comment: "comment:k7m2q9xd4p" } },
 });
 
