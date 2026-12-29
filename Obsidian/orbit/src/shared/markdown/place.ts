@@ -196,7 +196,12 @@ const nearUnits = new WeakMap<Units, Map<string, Unit[]>>()
 function landmarks(units: Units, prefix: string): readonly Unit[] {
   let byPrefix = nearUnits.get(units)
   if (!byPrefix) {
-    byPrefix = Map.groupBy(units.all, unit => unit.key.slice(0, NEAR))
+    byPrefix = new Map()
+    for (const unit of units.all) {
+      const key = unit.key.slice(0, NEAR), group = byPrefix.get(key)
+      if (group) group.push(unit)
+      else byPrefix.set(key, [unit])
+    }
     nearUnits.set(units, byPrefix)
   }
   return byPrefix.get(prefix)?.filter(unit => isLandmark(units, unit)) ?? []
