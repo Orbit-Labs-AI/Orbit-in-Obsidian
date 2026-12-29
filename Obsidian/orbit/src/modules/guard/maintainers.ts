@@ -1,4 +1,4 @@
-import type { Context, Of, Speaker, Stamp, Tx } from "../../kernel/index.ts";
+import { Refusal, type Context, type Of, type Speaker, type Stamp, type Tx } from "../../kernel/index.ts";
 import {
   guardGit, handOverMaintainers, maintainerRoster, maintainersChanged,
   type GitMaintainerSnapshot, type GuardGit, type Maintainers, type MaintainerRoster,
@@ -115,11 +115,11 @@ export function createMaintainersPart(
   };
 
   let state: ResolvedRoster = solo
-    ? { verified: true, maintainers: getSoloMine(), logins: {}, terms: [], disputed: new Set(), diverged: false, genesis: null, source: "store" }
+    ? { verified: true, administrator: null, maintainers: getSoloMine(), logins: {}, terms: [], disputed: new Set(), diverged: false, genesis: null, source: "store" }
     : resolveRoster(context.get(maintainerRoster, TEAM_ROSTER_KEY), gitSnapshot);
 
   const fingerprint = (s: ResolvedRoster): string => JSON.stringify([
-    s.verified, s.maintainers, s.logins, s.terms, [...s.disputed].sort(), s.diverged, s.genesis, s.source,
+    s.verified, s.administrator, s.maintainers, s.logins, s.terms, [...s.disputed].sort(), s.diverged, s.genesis, s.source,
   ]);
 
   let lastFingerprint = fingerprint(state);
@@ -135,7 +135,7 @@ export function createMaintainersPart(
 
   const recompute = (): void => {
     const next: ResolvedRoster = solo
-      ? { verified: true, maintainers: getSoloMine(), logins: {}, terms: [], disputed: new Set(), diverged: false, genesis: null, source: "store" }
+      ? { verified: true, administrator: null, maintainers: getSoloMine(), logins: {}, terms: [], disputed: new Set(), diverged: false, genesis: null, source: "store" }
       : resolveRoster(currentRecord, gitSnapshot);
 
     state = next;
@@ -261,13 +261,15 @@ export function createMaintainersPart(
     return () => { listeners.delete(changed); };
   };
 
-  const api: Maintainers = Object.freeze({ maintains, maintained, people, watch });
+  const api: Maintainers = Object.freeze({ maintains, maintained, people, watch, administrator: () => state.administrator });
 
   const handOver = (tx: Tx, input: Of<typeof handOverMaintainers.input>): Of<typeof handOverMaintainers.output> => {
-    const plan = applyHandover(state, input, tx.by.person, options.knownPerson);
     const existing = tx.get(maintainerRoster, TEAM_ROSTER_KEY);
+    const current = resolveRoster(existing, gitSnapshot);
+    if (tx.by.agent || current.administrator !== state.administrator) throw new Refusal("denied", handOverMaintainers.refuses.denied);
+    const plan = applyHandover(current, input, tx.by.person, options.knownPerson);
     const at = new Date(context.now()).toISOString();
-    const changedMembers = !samePeople(state.maintainers, plan.members);
+    const changedMembers = !samePeople(current.maintainers, plan.members);
 
     let termsPatch: Record<string, { at: string; before: string[]; after: string[] } | null> | undefined;
     if (changedMembers) {
@@ -279,7 +281,7 @@ export function createMaintainersPart(
         for (const [oldKey] of entries.slice(0, entries.length - (MAX_TERMS - 1))) patch[oldKey] = null;
       }
       const key = `${at}|${context.device}|${entries.length}_${++termSeq}`.slice(0, 120);
-      patch[key] = { at, before: [...state.maintainers], after: [...plan.members] };
+      patch[key] = { at, before: [...current.maintainers], after: [...plan.members] };
       termsPatch = patch;
     }
 
@@ -290,6 +292,7 @@ export function createMaintainersPart(
       const add = plan.members.filter(m => !existing.members.includes(m));
       const remove = existing.members.filter(m => !plan.members.includes(m));
       tx.change(maintainerRoster, TEAM_ROSTER_KEY, {
+        administrator: plan.administrator,
         members: { add, remove, order: [...plan.members] },
         written: [...plan.written],
         ...(termsPatch ? { terms: termsPatch } : {}),
@@ -300,6 +303,7 @@ export function createMaintainersPart(
         ? Object.fromEntries(Object.entries(termsPatch).filter((entry): entry is [string, { at: string; before: string[]; after: string[] }] => entry[1] !== null))
         : {};
       tx.create(maintainerRoster, {
+        administrator: plan.administrator,
         members: [...plan.members],
         written: [...plan.written],
         terms: initialTerms,
