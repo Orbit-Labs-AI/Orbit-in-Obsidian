@@ -12,6 +12,7 @@ export interface OldDevice {
   /** Its own IDs for this device, the main one first. */
   readonly ids: readonly string[];
   readonly activityDevice?: string | null;
+  inventory?(): Promise<readonly { where: "storage" | "plugins"; name: string }[]>;
   /** Such as `file("orbit-notify", "delivery/<id>/state.json")`. */
   file(plugin: string, path: string): Promise<string | null>;
   list(plugin: string, folder: string): Promise<readonly string[]>;
