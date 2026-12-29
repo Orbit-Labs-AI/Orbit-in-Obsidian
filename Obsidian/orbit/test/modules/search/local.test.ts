@@ -269,6 +269,14 @@ test("the first search on a supported computer offers EmbeddingGemma 2 without a
   equal(s.sent().length, 0);
 });
 
+test("model.list for vectors returns the local EmbeddingGemma option through its output schema", tags, async t => {
+  const { local } = fixture(), s = await openSenses(t, { local });
+  const listed = (await s.soon(s.me().call(listModels, options))).out.models;
+  const offered = listed.find(one => one.model === "local/embeddinggemma-2");
+  ok(offered, "the local EmbeddingGemma option must be listed");
+  deepEqual({ model: offered.model, name: offered.name, provider: offered.provider, providerName: offered.providerName, levels: offered.levels }, { model: "local/embeddinggemma-2", name: "EmbeddingGemma 2", provider: "local", providerName: "llama.cpp", levels: [] });
+});
+
 test("disk headroom is rechecked at consent; a mismatched SHA-256 leaves no file", tags, async () => {
   const { pressed, state } = fixture();
   const offer = await pressed().review();

@@ -37,6 +37,7 @@ async function evidence(turn: Speaker, held: boolean) {
       last.counts.some(row => row.waiting || row.kind !== "unclaimed" && row.unread)) throw refused("busy");
   const { out: devices } = await turn.call(listDevices, {});
   const { out: sync } = await turn.call(syncStatus, {});
+  if (sync.apart) throw new Refusal("busy", sync.says ?? cleanShared.refuses!.busy!);
   if (!devices.team || devices.problems.length || devices.storeWaiting.length || devices.waiting.length ||
       sync.by.length !== 1 || sync.by[0] !== "git" || sync.paused || sync.damaged || sync.teamGit ||
       sync.ownCommits || sync.waiting || sync.held || sync.asks || sync.conflicts ||
@@ -49,9 +50,11 @@ export function sharedHandlers(context: Context) {
   let current: Review | undefined;
   const maintains = (turn: Speaker) => !turn.by.agent && turn.by.person === context.me && context.workspace.kind === "team" &&
     context.role() === "maintainer" && !turn.signal.aborted && !context.signal.aborted;
-  const notify = (turn: Speaker, code: Reason) => {
-    if (!turn.signal.aborted) context.emit(diagnostic, { step: "system.clean", level: code === "failed" ? "error" : "refused" }, turn);
-    return refused(code);
+  const notify = (turn: Speaker, error: unknown, fallback: "stale" | "failed") => {
+    const reason = error instanceof Refusal && error.code === "busy" ? error
+      : refused(error instanceof Refusal && error.code === "stale" ? "stale" : fallback);
+    if (!turn.signal.aborted) context.emit(diagnostic, { step: "system.clean", level: reason.code === "failed" ? "error" : "refused" }, turn);
+    return reason;
   };
   return {
     inspectShared: {
@@ -73,7 +76,7 @@ export function sharedHandlers(context: Context) {
           if (ui) ask(ui, review, () => { if (current === review) current = undefined; });
           return { preview: review.id, files: plan.files };
         } catch (error) {
-          throw notify(turn, error instanceof Refusal && error.code === "busy" ? "busy" : "stale");
+          throw notify(turn, error, "stale");
         }
       },
     },
@@ -99,7 +102,7 @@ export function sharedHandlers(context: Context) {
           });
           try { await commit; } finally { await release; }
         } catch (error) {
-          throw notify(turn, error instanceof Refusal && error.code === "stale" ? "stale" : "failed");
+          throw notify(turn, error, "failed");
         }
         context.emit(diagnostic, { step: "system.clean", level: "info" }, turn);
         if (context.has(screens)) toast(context.use(screens).here, {

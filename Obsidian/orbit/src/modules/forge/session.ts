@@ -140,14 +140,14 @@ export class Session implements Entry {
     return { line: client.line(identity, this.#current(client, revision, login)) };
   }
 
-  lineOf = async (confirmed: Identity): Promise<Line> => {
+  lineOf = async (confirmed: Identity, verify?: () => void): Promise<Line> => {
     const account = Object.freeze({ ...confirmed }), revision = this.#sync();
     if (revision !== account.connection || account.host !== this.host || account.login !== this.login) throw refuse("account");
     await this.#ensure();
     const client = this.#client;
     const current = this.#current(client, revision, account.login);
     if (!client || !current()) throw refuse("account");
-    return client.line(account, current);
+    return client.line(account, current, verify);
   };
 
   #current(client: GitHub | undefined, revision: number, login: string) {

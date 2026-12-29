@@ -509,6 +509,43 @@ Keeps on this device the passages and files of the next question, and the model 
 | --- | --- | --- | --- |
 | `back` | `object` | Yes | — |
 
+### Take back all changes of one answer (`alphaino.undo-run`)
+
+Takes back, the latest first, each change that still stands as the agent left it, and says what stayed and why. With again it brings back what was taken back.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person, or agent after confirmation |
+| Feature | `alphaino.undo-run` |
+
+#### Input
+
+`object`
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `back` | `integer (0..10000)` | Yes | — |
+| `stayed` | `array<object> (<= 10000)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `no-plan` | These changes aren’t on this device |
+
+#### Example
+
+```json
+{
+  "input": {
+    "request": "request:k7m2q9xd4p"
+  }
+}
+```
+
 ### Change the title or model of a chat (`alphaino.update-chat`)
 
 Changes the title, or the model and thinking level of its next questions; null means as this device is set. Answers that stand there stay as they are.

@@ -8,31 +8,32 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 
 | Module | Features | All platforms | Differences | Not stated |
 | --- | ---: | ---: | ---: | ---: |
-| [`access`](access.md) | 32 | 0 | 0 | 32 |
+| [`access`](access.md) | 34 | 28 | 6 | 0 |
 | [`activity`](activity.md) | 12 | 11 | 1 | 0 |
 | [`agent`](agent.md) | 17 | 15 | 2 | 0 |
 | [`alphaino`](alphaino.md) | 14 | 12 | 2 | 0 |
 | [`anchor`](anchor.md) | 12 | 11 | 1 | 0 |
 | [`auth`](auth.md) | 13 | 11 | 2 | 0 |
-| [`board`](board.md) | 41 | 0 | 0 | 41 |
+| [`board`](board.md) | 41 | 37 | 4 | 0 |
 | [`calendar`](calendar.md) | 13 | 11 | 2 | 0 |
 | [`card`](card.md) | 24 | 12 | 12 | 0 |
 | [`cite`](cite.md) | 17 | 16 | 1 | 0 |
-| [`comment`](comment.md) | 26 | 24 | 2 | 0 |
+| [`comment`](comment.md) | 26 | 23 | 3 | 0 |
 | [`component`](component.md) | 10 | 10 | 0 | 0 |
 | [`compose`](compose.md) | 13 | 10 | 3 | 0 |
 | [`config`](config.md) | 16 | 14 | 2 | 0 |
 | [`context`](context.md) | 4 | 4 | 0 | 0 |
-| [`decision`](decision.md) | 37 | 0 | 0 | 37 |
+| [`decision`](decision.md) | 37 | 37 | 0 | 0 |
 | [`delivery`](delivery.md) | 7 | 7 | 0 | 0 |
 | [`detail`](detail.md) | 13 | 11 | 2 | 0 |
 | [`diagram`](diagram.md) | 17 | 13 | 4 | 0 |
 | [`docmodel`](docmodel.md) | 13 | 13 | 0 | 0 |
-| [`document`](document.md) | 10 | 0 | 0 | 10 |
+| [`document`](document.md) | 10 | 9 | 1 | 0 |
 | [`editor`](editor.md) | 10 | 8 | 2 | 0 |
 | [`embed`](embed.md) | 11 | 9 | 2 | 0 |
 | `events` | 2 | 2 | 0 | 0 |
 | [`export`](export.md) | 17 | 7 | 10 | 0 |
+| [`flow`](flow.md) | 2 | 2 | 0 | 0 |
 | [`forge`](forge.md) | 38 | 34 | 4 | 0 |
 | [`genui`](genui.md) | 9 | 9 | 0 | 0 |
 | [`git`](git.md) | 27 | 0 | 27 | 0 |
@@ -40,10 +41,10 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`guard`](guard.md) | 17 | 9 | 8 | 0 |
 | [`history`](history.md) | 8 | 7 | 1 | 0 |
 | `host` | 7 | 3 | 4 | 0 |
-| [`identity`](identity.md) | 20 | 0 | 0 | 20 |
-| [`inbox`](inbox.md) | 33 | 0 | 0 | 33 |
+| [`identity`](identity.md) | 20 | 19 | 1 | 0 |
+| [`inbox`](inbox.md) | 33 | 33 | 0 | 0 |
 | `jobs` | 4 | 3 | 1 | 0 |
-| [`layout`](layout.md) | 8 | 0 | 0 | 8 |
+| [`layout`](layout.md) | 8 | 4 | 4 | 0 |
 | [`lifecycle`](lifecycle.md) | 11 | 10 | 1 | 0 |
 | [`lint`](lint.md) | 10 | 10 | 0 | 0 |
 | [`logs`](logs.md) | 6 | 5 | 1 | 0 |
@@ -53,26 +54,37 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`metrics`](metrics.md) | 40 | 37 | 3 | 0 |
 | [`model`](model.md) | 10 | 8 | 2 | 0 |
 | [`notify`](notify.md) | 20 | 14 | 6 | 0 |
-| [`obsidian-sync`](obsidian-sync.md) | 4 | 0 | 0 | 4 |
-| [`ops`](ops.md) | 9 | 0 | 0 | 9 |
+| [`obsidian-sync`](obsidian-sync.md) | 4 | 4 | 0 | 0 |
+| [`ops`](ops.md) | 9 | 9 | 0 | 0 |
 | [`project`](project.md) | 12 | 11 | 1 | 0 |
-| [`property`](property.md) | 12 | 0 | 0 | 12 |
+| [`property`](property.md) | 12 | 11 | 1 | 0 |
 | [`review`](review.md) | 28 | 26 | 2 | 0 |
 | [`runtime`](runtime.md) | 9 | 9 | 0 | 0 |
 | [`search`](search.md) | 21 | 15 | 6 | 0 |
-| [`split`](split.md) | 26 | 0 | 0 | 26 |
+| [`split`](split.md) | 26 | 22 | 4 | 0 |
 | [`store`](store.md) | 35 | 35 | 0 | 0 |
 | [`sync`](sync.md) | 32 | 21 | 11 | 0 |
-| [`system`](system.md) | 29 | 0 | 0 | 29 |
-| [`task`](task.md) | 52 | 0 | 0 | 52 |
-| [`telemetry`](telemetry.md) | 3 | 0 | 0 | 3 |
+| [`system`](system.md) | 30 | 11 | 19 | 0 |
+| [`task`](task.md) | 52 | 51 | 1 | 0 |
+| [`telemetry`](telemetry.md) | 3 | 2 | 1 | 0 |
 | [`template`](template.md) | 13 | 13 | 0 | 0 |
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 17 | 16 | 1 | 0 |
-| Total | 1058 | 600 | 142 | 316 |
+| Total | 1063 | 878 | 185 | 0 |
 
 ## Differences by module
+
+### Permissions (`access`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `access.commit-exceptions` | Allow narrowly permitted writes on restricted notes | Tablet, Phone | Not available | holding unauthorized edits belongs to Git on a computer; a phone receives the result through Obsidian Sync |
+| `access.commit-hold` | Hold unauthorized edits locally until permitted | Tablet, Phone | Not available | held changes belong to Git on a computer; a phone receives the result through Obsidian Sync |
+| `access.crossings` | Audit historical commits that crossed edit rules | Tablet, Phone | Not available | historical commits are read from Git on a computer |
+| `access.explorer-hints` | Show folder owner tooltips and check rules in explorer | Tablet, Phone | Another way | open the folder menu for Owners and permissions; a touch screen has no hover tooltip |
+| `access.history` | Inspect note and folder edit sessions | Tablet, Phone | Another way | open Note history or Activity; Git edit sessions are grouped on a computer |
+| `access.wait-together` | Hold both ends of a restricted rename together | Tablet, Phone | Not available | held changes belong to Git on a computer; a phone receives the result through Obsidian Sync |
 
 ### Activity (`activity`)
 
@@ -107,11 +119,20 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | `auth.github-auto` | Auto-connect GitHub when opening the view | Tablet, Phone | Another way | enter an access token instead of using desktop sign-in programs. |
 | `auth.github-connect` | Connect a GitHub account | Tablet, Phone | Another way | enter an access token instead of using desktop sign-in programs. |
 
+### Board (`board`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `board.belongs` | Find tasks by project and note | Tablet, Phone | Another way | — |
+| `board.keyboard` | Keyboard and screen reader | Tablet, Phone | Another way | every key action has its line in the row menu; with a keyboard the same keys work |
+| `board.layout-table` | Table | Phone | Another way | — |
+| `board.swimlanes` | Swimlanes | Phone | Another way | — |
+
 ### Calendar and reminders (`calendar`)
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
-| `calendar.dialog` | My reminders: a number in the status bar and a dialog | Tablet, Phone | Another way | there is no status bar; the command opens the dialog |
+| `calendar.dialog` | My reminders: status count and command | Tablet, Phone | Another way | use the My reminders command; phones have no status bar |
 | `calendar.file` | Save the calendar as an .ics file | Tablet, Phone | Another way | the file is put into the vault and shared from there |
 
 ### Link cards (`card`)
@@ -141,8 +162,9 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
+| `comment.exact-selection` | Select exactly the passage | Tablet, Phone | Another way | touch selection handles in Reading view and the editor |
 | `comment.margin` | Comments beside the text | Phone | Another way | a press on the marked words or on the small mark beside them opens the thread as a sheet, and the right drawer lists all threads of the note |
-| `comment.write` | Comment on a passage, note or item | Tablet, Phone | Another way | long-press words and tap Comment near the lower edge, clear of the selection menu; the shortcuts need a hardware keyboard |
+| `comment.write` | Comment on a passage, note or item | Tablet, Phone | Another way | long-press words and tap Comment near the lower edge, clear of the selection menu; the shortcuts need a hardware keyboard. On a phone the block name opens the menu for changing the selection |
 
 ### Block reuse (`compose`)
 
@@ -176,6 +198,12 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | `diagram.copy-any-image` | Copy non-PNG images by rasterizing to PNG | Tablet, Phone | Another way | converts from the file menu and writes PNG through the browser clipboard API where the mobile WebView allows image writes |
 | `diagram.copy-image` | Copy a diagram as a PNG image | Tablet, Phone | Another way | writes PNG through the browser clipboard API instead of Electron's native clipboard, where the mobile WebView allows image writes |
 | `diagram.full-view` | Full-size diagram viewer dialog | Tablet, Phone | Another way | pan with one finger and zoom with two-finger pinch or the persistent bottom control row |
+
+### Notes and files (`document`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `document.pulled-renames` | Recognize renames arriving from sync pulls | Tablet, Phone | Not available | pulled renames are read from Git on a computer; a phone receives the moved file through Obsidian Sync |
 
 ### Editor (`editor`)
 
@@ -283,11 +311,26 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | `host.safe-fetch` | Check public web addresses | Tablet, Phone | Another way | Tap for a preview; this device cannot verify every redirect. |
 | `host.unknown-outcome` | Warn before retrying an unknown write | Tablet, Phone | Not available | The Obsidian command line needs a computer; use the same actions in Orbit. |
 
+### Identity (`identity`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `identity.status` | Identity in the status bar | Tablet, Phone | Another way | open the identity page from settings; Obsidian shows a status bar only on a computer |
+
 ### Scheduler (`jobs`)
 
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `jobs.git-budget` | Limit concurrent Git jobs | Tablet, Phone | Not available | Git child processes run only on desktop; mobile vaults sync via Obsidian Sync or shared folders |
+
+### Window layout (`layout`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `layout.sidebar-defaults` | Default right sidebar tabs and deduplication | Tablet, Phone | Another way | Orbit does not add default right-sidebar tabs on a phone or tablet; open Orbit's tabs yourself |
+| `layout.status-bar` | Status bar items and ordering | Tablet, Phone | Not available | Obsidian shows Orbit's status bar items only on a computer |
+| `layout.team-sidebars` | Team recommended sidebar layout | Tablet, Phone | Not available | team sidebar layouts change the desktop window and apply only on a computer |
+| `layout.text-width` | Text width slider, commands, and per-note override | Tablet, Phone | Another way | change the width from the command palette or settings instead of the status bar slider |
 
 ### Archive and delete (`lifecycle`)
 
@@ -320,7 +363,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `model.own-server` | Use a model server of my own | Tablet, Phone | Not available | running a local model server needs a computer; choose a supported web provider instead |
-| `model.search-models` | Choose the models for search | Tablet, Phone | Not available | local models for vectors and ranking need a computer |
+| `model.search-models` | Choose the models for search | Tablet, Phone | Not available | semantic search and ranking models require a computer; keyword search remains available |
 
 ### Notifications (`notify`)
 
@@ -340,6 +383,12 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | --- | --- | --- | --- | --- |
 | `project.legacy-records` | Carry over projects named in old files, tasks and notes | Tablet, Phone | Another way | a computer brings the old records over, and they arrive here with the sync |
 
+### Properties (`property`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `property.normalize-all` | Preview and batch tidy note properties | Tablet, Phone | Another way | a batch that Obsidian ends in the background stops and goes on by a press |
+
 ### Reviews (`review`)
 
 | Feature | Name | Platforms | Support | How or why |
@@ -358,6 +407,15 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | `search.open-place` | Open at the place | Tablet, Phone | Another way | there is no second window, so a new tab opens |
 | `search.rerank` | Let a model put the finds in order | Tablet, Phone | Not available | ordering finds with a model server of your own needs a computer |
 
+### Split view (`split`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `split.drag-drop` | Cross-pane drag-and-drop with link updates and crash recovery | Tablet, Phone | Another way | hold an item, then choose Move to a folder…; with a mouse on a tablet it is dragged |
+| `split.hidden-items` | Show hidden dot-items in split view | Tablet, Phone | Not available | hidden dot-items are listed only in Obsidian on a computer |
+| `split.keyboard-resize` | Keyboard pane resizing and overlay focus handling | Tablet, Phone | Another way | drag a pane divider with a finger; on a device with a keyboard the arrow keys resize it |
+| `split.paste-and-import` | Check clipboard paste and external file import | Phone | Another way | on a phone, files cannot be dragged into the list; put them into the vault folder with the Files app |
+
 ### Sync and backup (`sync`)
 
 | Feature | Name | Platforms | Support | How or why |
@@ -373,6 +431,42 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | `sync.settled-check` | Verify sync is settled before major actions | Tablet, Phone | Another way | use Obsidian Sync copies and shared records |
 | `sync.skipped-files` | List skipped files with reasons | Tablet, Phone | Another way | use Obsidian Sync copies and shared records |
 | `sync.wake` | Sync immediately on focus, reconnect or wake | Tablet, Phone | Another way | use Obsidian Sync copies and shared records |
+
+### Diagnostics and maintenance (`system`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `system.build-rollback` | Restore the last working build after startup failure | Tablet, Phone | Not available | restoring a failed build replaces plugin files on a computer; on a phone or tablet update Orbit in Obsidian |
+| `system.bundle-build` | Single-plugin bundle build and version checks | Tablet, Phone | Not available | building the bundle runs on a computer with Node |
+| `system.clean-shared` | Clean up obsolete shared files in one commit | Tablet, Phone | Not available | cleaning up shared files by a maintainer is kept on a computer |
+| `system.health-indicator` | Status bar health indicator and problem list | Tablet, Phone | Another way | the same problems open from Settings > Maintenance; Obsidian shows a status bar only on a computer |
+| `system.install-dev` | Install built plugin outputs from source | Tablet, Phone | Not available | installing Orbit runs on a computer; on a phone or tablet install it through Obsidian's plugin folder or Obsidian Sync |
+| `system.install-downgrade` | Require explicit confirmation before downgrading | Tablet, Phone | Not available | installing Orbit runs on a computer; on a phone or tablet install it through Obsidian's plugin folder or Obsidian Sync |
+| `system.install-dry-run` | Preview installation or uninstall changes | Tablet, Phone | Not available | installing Orbit runs on a computer; on a phone or tablet install it through Obsidian's plugin folder or Obsidian Sync |
+| `system.install-integrity` | Verify release downloads and archive checksums | Tablet, Phone | Not available | installing Orbit runs on a computer; on a phone or tablet install it through Obsidian's plugin folder or Obsidian Sync |
+| `system.install-launcher` | Cross-platform vault installer launcher | Tablet, Phone | Not available | the launchers run on macOS, Linux and Windows; on a phone or tablet install Orbit through Obsidian's plugin folder or Obsidian Sync |
+| `system.install-legacy-single-archive` | Refuse unverified single-archive installer scripts | Tablet, Phone | Not available | installing Orbit runs on a computer; on a phone or tablet install it through Obsidian's plugin folder or Obsidian Sync |
+| `system.install-mixed-guard` | Prevent mixed legacy edition installs | Tablet, Phone | Not available | installing Orbit runs on a computer; on a phone or tablet install it through Obsidian's plugin folder or Obsidian Sync |
+| `system.install-network-opt-in` | Preserve optional network module opt-in on install | Tablet, Phone | Not available | installing Orbit runs on a computer; on a phone or tablet install it through Obsidian's plugin folder or Obsidian Sync |
+| `system.install-offline` | Install from an offline release folder | Tablet, Phone | Not available | installing Orbit runs on a computer; on a phone or tablet install it through Obsidian's plugin folder or Obsidian Sync |
+| `system.install-recovery` | Roll back failed or interrupted installs | Tablet, Phone | Not available | installing Orbit runs on a computer; on a phone or tablet install it through Obsidian's plugin folder or Obsidian Sync |
+| `system.install-version` | Select stable, specific or prerelease versions | Tablet, Phone | Not available | installing Orbit runs on a computer; on a phone or tablet install it through Obsidian's plugin folder or Obsidian Sync |
+| `system.release-packaging` | Validate release policy and package assets | Tablet, Phone | Not available | packaging and checking a release runs on a computer |
+| `system.test-runners` | Targeted offline tests and isolated Obsidian runner | Tablet, Phone | Not available | the test runners run on a computer |
+| `system.uninstall-retain` | Uninstall plugin files while keeping settings | Tablet, Phone | Not available | removing Orbit's program files runs through the installer on a computer; on a phone or tablet remove the plugin in Obsidian |
+| `system.verified-build-delivery` | Verify synced plugin builds before activation | Tablet, Phone | Not available | Git-synced plugin builds are verified on a computer with Git; on a phone or tablet Obsidian installs plugins directly |
+
+### Tasks (`task`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `task.open-source` | Open the passage of a task | Tablet, Phone | Another way | choose the command from the selection menu after selecting text |
+
+### Usage data (`telemetry`)
+
+| Feature | Name | Platforms | Support | How or why |
+| --- | --- | --- | --- | --- |
+| `telemetry.community-build` | Leave usage data out of the community build | Tablet, Phone | Not available | building the community package runs on a computer |
 
 ### Tools (`tool`)
 

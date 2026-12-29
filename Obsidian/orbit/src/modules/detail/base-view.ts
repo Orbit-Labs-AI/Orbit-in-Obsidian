@@ -159,7 +159,7 @@ export abstract class View {
     const value = (field.make.made as (out: unknown) => unknown)(outcome.out), current = this.source.values()[name];
     return field.type.merges === "each" ? Array.isArray(current) && current.some(one => idOf(one) === idOf(value)) : idOf(current) === idOf(value);
   }
-  plainSchema(type: Type<any>) {
+  plainSchema(type: Type<unknown>) {
     const schema = (type.of?.json ?? type.json) as { readonly minimum?: number; readonly maximum?: number; readonly type?: string };
     const min = typeof schema.minimum === "number" ? schema.minimum : 0, max = typeof schema.maximum === "number" ? schema.maximum : undefined, whole = schema.type === "integer";
     const validate = (raw: string): Words | undefined => {
@@ -183,7 +183,7 @@ export abstract class View {
     if (typeof value === "number" && unit) { const each = unitOf(value, unit); return [`${value} ${each.zh}`, `${value} ${each.en}`]; }
     return asWritten(control === "one" ? this.source.nameOf(name, value) : typeof value === "string" && !["title", "text"].includes(field.in) ? this.source.nameOf(name, value) : String(value));
   }
-  options(type: Type<any>): Readonly<Record<string, Name>> { return type.options ?? type.of?.options ?? {}; }
+  options(type: Type<unknown>): Readonly<Record<string, Name>> { return type.options ?? type.of?.options ?? {}; }
   commit(name: string, value: unknown, event?: Event, seen?: Seen | null) { return this.source.change(name, value, event, seen); }
 
   async apply(name: string, work: () => unknown, held: Held, done: () => void, onRefused?: () => void): Promise<boolean> {

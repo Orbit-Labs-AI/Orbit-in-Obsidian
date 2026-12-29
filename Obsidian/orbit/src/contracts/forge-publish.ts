@@ -35,7 +35,7 @@ const wishes = {
 export const stops = {
   "signed-out": { zh: "请先连接 GitHub。", en: "Connect to GitHub first." },
   "no-note": { zh: "只能发布 Markdown 笔记。", en: "Only Markdown notes can be published." },
-  "stays-here": { zh: "它在私有、归档或 Orbit 自己的文件夹里，不会离开这个仓库。", en: "It is in a private, archived or Orbit folder and stays in this vault." },
+  "stays-here": refusals["stays-here"],
   "no-destination": { zh: "它所属的项目还没有 GitHub 仓库。", en: "Its project has no GitHub repository yet." },
   unconfirmed: { zh: "发布位置由非维护者改过，先由维护者确认。", en: "Somebody who is no maintainer changed where it goes. A maintainer has to confirm that first." },
   "not-yours": { zh: "你不能修改这篇笔记，所以也不能发布。", en: "You can’t edit this note, so you can’t publish it." },

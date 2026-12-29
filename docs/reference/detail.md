@@ -98,6 +98,50 @@ Remembers on this device what has been filled in on an empty page.
 
 No output.
 
+### List the changes of an item (`detail.list-changes`)
+
+Who changed which field from what to what, when, and the reason that was given; the latest first.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `detail.item` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `item` | `string (<= 400)` | Yes | Which one, such as task:it12bhwxblp5xmmv |
+| `act` | `string (<= 80)` | No | Only this change |
+| `after` | `string (<= 200)` | No | more of the answer before |
+| `limit` | `integer (1..100)` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `changes` | `array<object> (<= 100)` | Yes | — |
+| `more` | `string (<= 200) \| null` | Yes | — |
+| `partial` | `boolean` | Yes | Some history is unavailable |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `missing` | This item can't be found |
+
+#### Example
+
+```json
+{
+  "input": {
+    "item": "task:it12bhwxblp5xmmv",
+    "limit": 10
+  }
+}
+```
+
 ### Open an item (`detail.open`)
 
 Shows an item in the dialog, at the place that is named. While the person looks at something else it is only offered, and he opens it himself.
