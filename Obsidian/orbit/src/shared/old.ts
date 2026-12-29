@@ -1,6 +1,8 @@
 import { sha256 } from "./sha256.ts";
 import { isDay } from "./day.ts";
 
+export { sha256 };
+
 export interface Remark {
   readonly is: "damaged" | "value" | "version" | "words" | "link" | "decided" | "guess" | "later";
   readonly says: { readonly zh: string; readonly en: string };
