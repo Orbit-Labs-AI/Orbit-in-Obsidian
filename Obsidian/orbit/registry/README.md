@@ -1,0 +1,29 @@
+# Orbit Feature Registry
+
+English | [简体中文](README.zh-CN.md)
+
+This folder holds the repository-owned data for `npm run check:registry`:
+
+- `modules.jsonl`: registered module IDs, bilingual names, duties, zones, waves, and default dependencies.
+- `words.jsonl`: shared glossary, forbidden terms, mixed pairs, plain exceptions, and team-only words.
+- `origins.txt`: frozen list of 1,270 legacy survey and inventory origin keys.
+- `released-team.txt` and `released-personal.txt`: frozen released 9-kind keys from the previous Team (504) and Personal (285) editions.
+- `old/<module>.jsonl`: per-module origin mappings and retirement entries split from staging merge rows, sorted by `old` key so parallel module branches do not conflict.
+- `old.jsonl`: optional shared origin/retirement file (kept empty once per-module files live under `old/`).
+
+Product feature lists live beside each module at `Obsidian/orbit/src/modules/<module>/features.ts`. Contracts at `src/contracts/<module>.ts`, `src/modules/<module>/contract.ts`, or `src/kernel/own.ts` may also export `retired: readonly { key: OldKey; why: string }[]` for retired released keys.
+
+## Importing the next finished module list
+
+No module receives an empty or invented `features.ts`. When a remaining module finishes its staging merge list (`<staging>/features/<module>.jsonl`), bring it into the repository with one command:
+
+```sh
+node Obsidian/orbit/scripts/registry/import.ts <staging-registry-dir> <module> [<module>...]
+```
+
+The importer requires at least one module name and refuses modules whose `features.ts` already exists unless `--replace` is passed. Pass `--sync-vocab` if `words.jsonl` or `modules.jsonl` also changed in staging. Verify 1:1 parity of product feature rows and old origin keys, then run the registry check:
+
+```sh
+node Obsidian/orbit/scripts/registry/import.ts --verify <staging-registry-dir> <module> [<module>...]
+npm run check:registry
+```

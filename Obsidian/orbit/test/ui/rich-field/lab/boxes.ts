@@ -10,6 +10,7 @@ export interface SentEntry {
   readonly text: string;
   readonly key: string;
   readonly picks: readonly Picked[];
+  readonly lapsed: readonly Picked[];
   readonly base?: Base;
   readonly action: string;
   readonly question: SendingQuestion;

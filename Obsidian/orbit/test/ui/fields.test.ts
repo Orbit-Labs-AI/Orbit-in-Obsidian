@@ -4,7 +4,7 @@ import { CN_HOLIDAYS, formatDay, formatRepeat, parseNaturalDate, parseRepeat, qu
 import { createMatchIndex } from "../../src/shared/match/index.ts";
 import { filterWorkspaceOptions, type PickerOption } from "../../src/ui/parts/picker/picker.ts";
 
-test("natural-language dates parse Chinese and English phrases, roll forward cleanly, and reject out-of-range dates", () => {
+test("natural-language dates parse Chinese and English phrases, roll forward cleanly, and reject out-of-range dates", { tags: ["ui.date-picker"] }, () => {
   const base = "2026-10-05";
   assert.deepEqual(parseNaturalDate("今天", base), { value: "2026-10-05", complete: false });
   assert.deepEqual(parseNaturalDate("明天", base), { value: "2026-10-06", complete: false });
@@ -26,7 +26,7 @@ test("natural-language dates parse Chinese and English phrases, roll forward cle
   assert.equal(parseNaturalDate("   ", base), null);
 });
 
-test("Chinese holidays, adjusted workdays, quick-pick deduplication, and repeat rules format in both languages", () => {
+test("Chinese holidays, adjusted workdays, quick-pick deduplication, and repeat rules format in both languages", { tags: ["ui.date-picker"] }, () => {
   assert.equal(CN_HOLIDAYS["2026-10-01"]?.kind, "holiday");
   assert.equal(CN_HOLIDAYS["2026-10-10"]?.kind, "workday");
   const friQuicks = quickDateChoices("2026-10-09");
@@ -43,7 +43,7 @@ test("Chinese holidays, adjusted workdays, quick-pick deduplication, and repeat 
   assert.equal(formatDay("2026-10-08", "en", { relative: false, base: "2026-10-05" }), "Thu, Oct 8");
 });
 
-test("picker matcher finds Chinese, pinyin, typos, non-TGH names, and personal workspace filters out all colleagues and others' agents", () => {
+test("picker matcher finds Chinese, pinyin, typos, non-TGH names, and personal workspace filters out all colleagues and others' agents", { tags: ["ui.solo-copy-guard"] }, () => {
   const index = createMatchIndex([
     { id: "zhou", name: "周牧远", altName: "Zhou Muyuan" },
     { id: "marta", name: "Marta Okafor" },

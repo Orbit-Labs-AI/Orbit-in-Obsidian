@@ -1,7 +1,7 @@
 import { taskKind, todayParts, type BoardField, type Field, type FilterContext, type Name, type RowSource, type TodayPart, type Value } from "../../contracts/board.ts"
 import type { Seen } from "../../contracts/detail.ts"
 import type { Project, ProjectKey } from "../../contracts/project.ts"
-import { nameOfAssignee, priorities, statuses, tasks as taskRecords, type Assignee, type Status, type Task, type TaskKey, type Waiting } from "../../contracts/task.ts"
+import { nameOfAssignee, priorities, statuses, tasks as taskRecords, type Assignee, type DeletedPlace, type Status, type Task, type TaskKey, type Waiting } from "../../contracts/task.ts"
 import type { Look } from "../../kernel/index.ts"
 import { addDays, localDay } from "../../shared/day.ts"
 import { accepted, acceptorOf, concerns, heldOf, identities, type Acceptance } from "../../shared/held.ts"
@@ -33,6 +33,7 @@ export interface Item {
   readonly concerns: readonly string[]
   readonly today: TodayPart | null
   readonly circle: readonly TaskKey[]
+  readonly goneAbove: string | null
 }
 
 export interface Asking {
@@ -41,15 +42,16 @@ export interface Asking {
   readonly device: string
   readonly workspace: "solo" | "team"
   readonly today: string
+  readonly deleted?: ReadonlyMap<string, DeletedPlace>
 }
 
 export class Tasks {
   readonly items: readonly Item[]
-  readonly index: TaskIndex<Task>
+  readonly index: TaskIndex<Task, DeletedPlace>
   readonly byKey: ReadonlyMap<string, Item>
 
-  constructor(rows: readonly Task[], { look, me, device, workspace, today }: Asking, before?: Tasks) {
-    const index = this.index = new TaskIndex(rows, { today }), who = identities(workspace, me, device)
+  constructor(rows: readonly Task[], { look, me, device, workspace, today, deleted }: Asking, before?: Tasks) {
+    const index = this.index = new TaskIndex(rows, { today, deleted: key => deleted?.get(key) }), who = identities(workspace, me, device)
     const found = rows.map(row => {
       const held = heldOf(row, who, (field, member) => look.wrote(taskRecords, row.key, field, member), nameOfAssignee)
       const acceptance = accepted(row, index.openBelow(row.key)), waiting = closed(row) || row.archived ? [] : index.waiting(row.key)
@@ -61,7 +63,7 @@ export class Tasks {
         waiting, waits: waiting.length > 0, ready: !row.archived && index.ready.has(row.key), overdue: !row.archived && !closed(row) && !!row.due && row.due < today,
         acceptance, acceptor: acceptorOf(held), askedBy: held.askedBy, subtasks: { done: kids.filter(child => child.status === "done").length, all: kids.length },
         created: row.$.made.at ?? null, changed: row.$.last.at ?? null,
-        assignees: held.assignees, who: held.assignees.map(valueOf), concerns: concerns({ ...held, acceptance }), circle: index.circles.get(row.key) ?? [],
+        assignees: held.assignees, who: held.assignees.map(valueOf), concerns: concerns({ ...held, acceptance }), circle: index.circles.get(row.key) ?? [], goneAbove: index.goneAbove(row.key)?.title ?? null,
       }
     })
     const parts = partsOfToday(found.map(one => ({ ...one, status: one.row.status, archived: one.row.archived })), me)

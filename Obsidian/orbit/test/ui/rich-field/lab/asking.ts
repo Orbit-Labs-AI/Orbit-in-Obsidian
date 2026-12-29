@@ -258,4 +258,129 @@ export async function run(lab: LabHost, { check }: Reporter): Promise<void> {
     kept1,
   );
   await close();
+
+  await open({ draft: ["ask", "lapsed"], made: "comment:9" });
+  await focus();
+  await log();
+  await lab.type("@alph", 15);
+  await sleep(180);
+  await lab.enter();
+  await lab.type("hi", 8);
+  await lab.eval((id: number) => {
+    const { field } = (globalThis as any).__lab.held[id];
+    field.focus(0);
+    return true;
+  }, box.id);
+  await lab.type("\\", 15);
+  await sleep(350);
+  const stripEscaped = await strip();
+  await close();
+  await open({ draft: ["ask", "lapsed"], made: "comment:9" });
+  await focus();
+  await log();
+  await told();
+  await answer({ failed: "lapsed" });
+  await lab.enter({ mod: true, wait: 200 });
+  const [escapedSend] = await texts();
+  const escapedHeard = await told();
+  await answer(null);
+  await lab.eval((id: number) => {
+    const { field } = (globalThis as any).__lab.held[id];
+    field.view.dispatch({ changes: { from: 0, to: 1 }, userEvent: "delete.backward" });
+    return true;
+  }, box.id);
+  await sleep(150);
+  const stripRestored = await strip();
+  await lab.enter({ mod: true, wait: 200 });
+  const [restoredSend] = await texts();
+  check(
+    "an escaped pick moves to lapsed across draft reopen and counts again when the backslash goes",
+    stripEscaped === ""
+      && escapedSend?.picks.length === 0
+      && escapedSend?.lapsed.length === 1
+      && escapedSend.lapsed[0]?.from === 1
+      && escapedHeard.length === 0
+      && stripRestored.startsWith("Asks agent:AlphainO")
+      && restoredSend?.picks.length === 1
+      && restoredSend.picks[0]?.from === 0
+      && restoredSend.lapsed.length === 0,
+    { stripEscaped, escapedSend, escapedHeard, stripRestored, restoredSend },
+  );
+  await close();
+
+  await open({ draft: ["ask", "pasted"], made: "comment:10" });
+  await focus();
+  await log();
+  await told();
+  await lab.type("@alph", 15);
+  await sleep(180);
+  await lab.enter();
+  await lab.eval((id: number) => {
+    const { field } = (globalThis as any).__lab.held[id];
+    field.view.dispatch({ selection: { anchor: 0, head: 9 } });
+    field.insert("@AlphainO");
+    return true;
+  }, box.id);
+  await sleep(150);
+  await told();
+  const stripPasted = await strip();
+  await lab.enter({ mod: true, wait: 200 });
+  const [pastedSend] = await texts();
+  check(
+    "pasting the same text over a pick ends it without leaving a lapsed entry",
+    stripPasted === ""
+      && pastedSend?.picks.length === 0
+      && pastedSend?.lapsed.length === 0
+      && !(await told()).length,
+    { stripPasted, pastedSend },
+  );
+  await close();
+
+  await open({ draft: ["ask", "swap-and-drag"], made: "comment:11" });
+  await focus();
+  await log();
+  await told();
+  await lab.type("@alph", 15);
+  await sleep(180);
+  await lab.enter();
+  await lab.type("please", 8);
+  await lab.eval((id: number) => {
+    const { field } = (globalThis as any).__lab.held[id];
+    const len = field.view.state.doc.length;
+    field.view.dispatch({ changes: { from: len, insert: "\nsecond" }, selection: { anchor: len + 4 } });
+    field.view.focus();
+    (globalThis as any).app.commands.executeCommandById("editor:swap-line-up");
+    return true;
+  }, box.id);
+  await sleep(150);
+  const stripSwapped = await strip();
+  const textSwapped = await get();
+  await lab.eval((id: number) => {
+    const { field } = (globalThis as any).__lab.held[id];
+    const doc = field.view.state.doc.toString();
+    const at = doc.indexOf("@AlphainO");
+    field.view.dispatch({
+      changes: [{ from: at, to: at + 9 }, { from: 0, insert: "@AlphainO " }],
+      userEvent: "move.drop",
+    });
+    return true;
+  }, box.id);
+  await sleep(150);
+  await told();
+  const stripDragged = await strip();
+  await focus();
+  await lab.enter({ mod: true, wait: 350 });
+  const [draggedSend] = await texts();
+  check(
+    "Obsidian swap-line-up keeps a pick alive, and dragging it via move.drop makes it lapsed on Send",
+    textSwapped?.startsWith("second\n")
+      && stripSwapped.startsWith("Asks agent:AlphainO")
+      && stripDragged === ""
+      && draggedSend?.picks.length === 0
+      && draggedSend?.lapsed.length === 1
+      && draggedSend.lapsed[0]?.from === 0
+      && !(await told()).length,
+    { textSwapped, stripSwapped, stripDragged, draggedSend },
+  );
+  await close();
 }

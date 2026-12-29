@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  OriginTracker,
-  coalesceFileEvents,
-  type FileChange,
-} from "../../../src/platform/services/index.ts";
+import { OriginTracker, coalesceFileEvents } from "../../../src/platform/services/index.ts";
+import type { FileChange } from "../../../src/kernel/index.ts";
 import { MemoryFiles } from "../../kit/services/files.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -159,7 +156,7 @@ test("page creation and replacement are reserved for docmodel, including mixed-c
   }
 });
 
-test("a cancelled file writer cannot change a queued path or take credit for another writer", async () => {
+test("a cancelled file writer cannot change a queued path or take credit for another writer", { tags: ["host.atomic-write"] }, async () => {
   const received: FileChange[] = [];
   const mem = new MemoryFiles({
     clock: new Device(new World(13), []).clock,

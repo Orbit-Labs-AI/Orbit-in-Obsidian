@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createEnv, destroyEnv } from "../../../../orbit-collab-core/e2e/env.mjs";
 import { Host } from "../../../../orbit-collab-core/e2e/host.mjs";
 import { buildPlugin, writePlugin } from "../../../scripts/build.ts";
+import { closeFirstStart } from "../pages/first-start.mjs";
 
 async function enable(host) {
   await host.enablePlugins([]);
@@ -14,6 +15,7 @@ async function enable(host) {
     await app.plugins.plugins.orbit?.ready;
     if (!app.plugins.plugins.orbit?.running) throw Error("Host services did not load");
   });
+  await closeFirstStart(host);
 }
 
 async function incomingFolder(host, device) {
@@ -293,7 +295,7 @@ try {
   await rename(join(probe, "src/main.ts"), join(probe, "src/runtime.ts"));
   await writeFile(join(probe, "src/main.ts"), `
     import OrbitPlugin from "./runtime.ts";
-    import { leaving } from "./platform/services/contract.ts";
+    import { leaving } from "./kernel/index.ts";
     import { createHostServices } from "./platform/services/obsidian.ts";
     export default class extends OrbitPlugin {
       leavingSignal = leaving;

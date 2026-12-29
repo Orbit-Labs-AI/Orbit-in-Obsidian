@@ -1,8 +1,4 @@
-import {
-  createWorkersController,
-  type RawWorker,
-  type WorkersController,
-} from "../../../src/platform/services/index.ts";
+import { createWorkersController, type RawWorker, type WorkersController } from "../../../src/platform/services/index.ts";
 
 export type FakeWorkerBehavior = (api: {
   post(message: unknown): void;
