@@ -60,7 +60,8 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
 
   function check(by: By, changes: readonly Change[], operation: Asked["operation"], beginning: boolean, visible?: Look): May {
     const restores = operation === undo || operation === resolveConflict;
-    const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores, beginning };
+    const proposes = !!by.agent && localRights(context, { person: by.person }).maintains;
+    const actor: Actor = { ...by, ...localRights(context, by), device: context.device, now: context.now(), restores, beginning, proposes };
     let ask: ReturnType<typeof effects> | undefined;
     let notice: Words | undefined;
     for (const change of changes) {
@@ -69,7 +70,7 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
         if (at < 0) {
           const firstChoice = beginning && change.id === "guard" &&
             Object.keys(change.set).every(path => path === "values/guard.private-folder");
-          if (by.agent ? !actor.maintains || operation !== updateSettings : !actor.maintains && !firstChoice) return { yes: false, code: "not-allowed", says: { en: "Only a maintainer can change team settings.", zh: "只有维护者可以修改团队设置。" } };
+          if (!actor.maintains && !firstChoice && !(proposes && operation === updateSettings)) return { yes: false, code: "not-allowed", says: { en: "Only a maintainer can change team settings.", zh: "只有维护者可以修改团队设置。" } };
         } else {
           const module = change.id.slice(0, at), own = personSettings(module, false, actor.person);
           if (!restores && !change.made && context.keptSoloSettings && by.person === context.me && change.id === module + "@me"

@@ -22,12 +22,14 @@ export interface Actor extends By {
   readonly now: number;
   readonly restores: boolean;
   readonly beginning?: boolean;
+  /** An agent never has the rights of a maintainer. Its person has them, and the gate asks her before anything of this act is written. */
+  readonly proposes?: boolean;
 }
 
 export function localRights(here: Pick<Watch, "workspace" | "me" | "role">, by: By) {
   const local = by.person === here.me;
   const solo = local && here.workspace.kind === "solo";
-  return { solo, maintains: solo || local && here.role() === "maintainer" };
+  return { solo, maintains: solo || !by.agent && local && here.role() === "maintainer" };
 }
 
 export { recordAccess, recordRule, recordRules, type Known, type MayChange, type RecordChange, type RecordRule } from "./access-records.ts";
