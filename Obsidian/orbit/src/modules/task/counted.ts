@@ -1,3 +1,4 @@
+import { statusStamp } from "./old/finished.ts";
 import { did, type Counted, type CountedSource } from "../../contracts/metrics.ts";
 import { nameOfAssignee, statuses, tasks, type Status } from "../../contracts/task.ts";
 import { closed } from "../../shared/tasks.ts";
@@ -7,7 +8,7 @@ export const countedTasks: CountedSource = {
     const found: (Counted | null)[] = [];
     for (const row of look.all(tasks)) {
       found.push(did("task.created", row.$.made, row.$));
-      if (row.status === "done") found.push(did("task.done", look.wrote(tasks, row.key, "status"), row.$));
+      if (row.status === "done") found.push(did("task.done", statusStamp(row, look.wrote(tasks, row.key, "status")), row.$));
       for (const one of row.assignees) {
         const given = did("task.assigned", look.wrote(tasks, row.key, "assignees", nameOfAssignee(one)), row.$);
         if (one.to === "agent") found.push(given);

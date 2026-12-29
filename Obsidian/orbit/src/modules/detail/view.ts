@@ -451,7 +451,7 @@ export class PageView extends View {
       facts: [{ id: "under", name: words.facts, width: 168, end: true, draw: row => row.under ? this.lineWords(row.under, { listed: true }) : null }],
       sign: row => row.tick?.step && page.writable ? h(UnfoldingAction, { icon: row.tick.done ? "circle-check" : "circle", words: "icon", label: pair(row.tick.step.name), onPress: (from: From) => this.take(row.tick!.step!, from) }) : row.mark && h(StateMark, { state: row.mark, words: "hidden" }),
       after: row => row.mark && row.tick?.step && !["todo", "done"].includes(row.mark) ? h(StateMark, { state: row.mark }) : null,
-      onOpen: (row, beside) => row.item ? this.go(row.item.key, beside) : row.to ? this.go(row.to, beside) : row.path && this.screen.ui.notes?.show(row.path),
+      onOpen: (row, beside) => row.item ? this.go(row.item.key, beside) : row.to ? this.go(row.to, beside) : row.path && this.screen.ui.notes?.show(row.path, undefined, beside ? { fresh: true } : undefined),
     };
     this.#lists.set(name, found);
     return found;

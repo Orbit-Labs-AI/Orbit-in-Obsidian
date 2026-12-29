@@ -1,5 +1,5 @@
 import type { HotkeysMap, Kept, TransferSupport } from "../../contracts/transfer.ts";
-import { Refusal } from "../../kernel/index.ts";
+import { Refusal, type Stay } from "../../kernel/index.ts";
 import { LEGACY_COMMAND_MAP, translateHotkeys } from "./commands.ts";
 import { isLegacyPluginId, RETIRED_V001_PLUGIN_IDS } from "./plugins.ts";
 import { readSources } from "./surface.ts";
@@ -79,9 +79,15 @@ export class Switch {
     if (!d.desktop) throw new Refusal("desktop", { zh: "请在电脑上切换插件。", en: "Switch plugins on a computer." });
     const busy = d.busy();
     if (busy) throw new Refusal("busy", { zh: busy + " 尚未保存或同步完毕，请稍后重试。", en: busy + " has not finished saving or syncing. Try again shortly." });
-    if (!proof.carrierReady?.() || !proof.recordsReady?.()) throw new Refusal("preview", {
-      zh: "新版同步和旧记录导入尚未全部就绪。旧版将继续运行。", en: "Sync and record import are not both ready. The old plugins will keep running.",
-    });
+    if (!proof.carrierReady?.()) throw new Refusal("preview", proof.carrierProblem?.() ?? (proof.carrierRunning?.() ? {
+      zh: "同步正在运行，但还不能由新版接管。", en: "Sync is running but is not ready for the switch.",
+    } : { zh: "尚未确认需要的同步服务正在运行。", en: "The required sync service is not confirmed running." }));
+    if (!proof.recordsReady?.()) {
+      const missing = proof.missingReader?.();
+      throw new Refusal("preview", missing ? {
+        zh: "这个版本还不能导入“" + missing.zh + "”。", en: "This build cannot yet import “" + missing.en + "”.",
+      } : { zh: "旧记录导入尚未就绪。", en: "Import of earlier records is not ready." });
+    }
     if (!proof.allSent?.()) throw new Refusal("pending", { zh: "请等所有修改都同步后再切换。", en: "Wait until all changes have been sent." });
     if (!proof.listIsLocal?.()) throw new Refusal("shared", { zh: "请先停止在设备间同步插件列表。", en: "Stop sharing the active plugin list between devices first." });
   }
@@ -114,7 +120,8 @@ export class Switch {
     return { raw, map };
   }
 
-  async awake() {
+  async awake(stay?: Stay, pendingIdentity = false) {
+    if (pendingIdentity) return;
     const d = this.device, ids = this.installed();
     if (!ids.length || !d.desktop || !d.current()) return;
     const kept = await d.saved() ?? {};
@@ -127,7 +134,7 @@ export class Switch {
       }),
     );
     if (kept.sources && !readyPending) return;
-    const sources = kept.sources ?? await readSources(d, ids);
+    const old = kept.sources ? { sources: kept.sources, takeSettings: undefined } : await readSources(d, ids);
     const { raw, map } = await this.shortcuts();
     const { next, record, untranslatable } = translateHotkeys(map, available);
     const pendingKeys = untranslatable.filter(item => item.fate === "unavailable").map(item => item.oldFullId);
@@ -138,7 +145,8 @@ export class Switch {
       });
       await d.refreshKeys();
     }
-    const saved: Kept = { ...kept, sources };
+    if (stay) await old.takeSettings?.(stay);
+    const saved: Kept = { ...kept, sources: old.sources };
     if (pendingKeys.length) saved.pendingKeys = pendingKeys;
     else delete saved.pendingKeys;
     await d.save(saved);

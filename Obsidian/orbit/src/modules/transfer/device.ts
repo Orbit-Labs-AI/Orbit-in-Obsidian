@@ -4,6 +4,7 @@ import { DRAFTS_KEPT, draftKeyToId, draftPreview, editorModule, setDraft, type D
 import { oldDevice, oldVersion, rememberDrafts, retry, things, type Taken } from "../../contracts/transfer.ts";
 import { digest, Refusal, type Context, type Eye, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { plain } from "../../shared/old.ts";
+import { placesOf } from "./places.ts";
 
 const unreadable = { zh: "无法核实旧草稿，原文留在本机。", en: "This old draft could not be verified. The original stays on this device." };
 const occupied = { zh: "已有草稿或已手动删除，未覆盖。", en: "A draft already exists or was deleted. Nothing was replaced." };
@@ -28,6 +29,24 @@ export function deviceDrafts(context: Context) {
     const foreign = (value: unknown) => plain(value) &&
       [value.actor, value.account].some(person => person !== undefined && person !== (team ? device.login : "me"));
     const left: Taken["left"][number][] = [], candidates: { what: string; key: string; input: Of<typeof setDraft.input> }[] = [];
+    const kept = new Set<string>();
+    const nameLeft = (where: "storage" | "plugins" | "vault", path: string) => {
+      for (const place of placesOf(where, path)) {
+        if (place.by !== retry.id) continue;
+        const label = where === "vault" ? context.say(place.name) : path.replace(/:$/, "");
+        if (kept.has(label)) continue;
+        kept.add(label);
+        left.push({ what: label, why: {
+          zh: "此项仍保存在旧版，未导入或发送。请在旧版中核对。", en: "Kept in the old version, not imported or sent. Check it there.",
+        } });
+      }
+    };
+    for (const item of await device.inventory?.() ?? []) nameLeft(item.where, item.name);
+    for await (const path of store.host.paths()) {
+      eye.signal.throwIfAborted();
+      if (path.startsWith("Collaboration/state/accounts/") && !path.startsWith("Collaboration/state/accounts/" + device.login + "/")) continue;
+      nameLeft("vault", path);
+    }
     const keep = (what: string, parts: DraftKey, value: unknown) => {
       const body = plain(value) ? value : undefined;
       const text = body ? body.text : value;

@@ -114,7 +114,7 @@ function mountView(
   return { root, dispose };
 }
 
-test("thread view follows one-centre: quiet fact line above the words, quiet action row below, Add another passage in More, and one accent Reply act", {
+test("thread view follows one-centre: quiet fact line above the words, quiet action row below, direct passage and thread tools, and one accent Reply act", {
   tags: ["comment.reply", "comment.resolve", "comment.copy", "comment.delete"],
 }, async () => {
   assert.equal(commentParts.length, 2);
@@ -158,21 +158,11 @@ test("thread view follows one-centre: quiet fact line above the words, quiet act
       );
 
       assert.equal(actionRow.querySelectorAll(".orbit-button").length, 0, "no purple Button controls in the thread action row");
-      const rowLabels = [...actionRow.querySelectorAll("button")].map(b => b.textContent?.trim());
-      assert.deepEqual(rowLabels, ["Resolve", "More actions"]);
-      assert.equal(rowLabels.includes("Add another passage"), false, "Add another passage lives behind More actions");
+      const visible = [...actionRow.querySelectorAll<HTMLElement>("button")].filter(one => one.dataset.words !== "folded");
+      assert.deepEqual(visible.map(one => one.textContent?.trim()), ["Resolve", "Add another passage", "Delete thread"]);
+      assert.equal(view.root.querySelectorAll('[data-tone="main"]').length, 1, "only Answer/Reply carries the main accent tone");
 
-      const mainButtons = view.root.querySelectorAll('[data-tone="main"]');
-      assert.equal(mainButtons.length, 1, "only Answer/Reply carries the main accent tone");
-
-      const moreBtn = [...actionRow.querySelectorAll("button")].find(b => b.textContent?.trim() === "More actions")!;
-      moreBtn.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }));
-      await settle(world, dom);
-      const menuItems = [...dom.win.document.querySelectorAll('[role="menu"] [role="menuitem"]')].map(el => el.textContent?.trim());
-      assert.ok(menuItems.includes("Add another passage"), "More actions menu contains Add another passage: " + JSON.stringify(menuItems));
-      assert.ok(menuItems.includes("Delete thread"), "More actions menu contains Delete thread: " + JSON.stringify(menuItems));
-
-      const addItem = [...dom.win.document.querySelectorAll('[role="menu"] [role="menuitem"]')].find(el => el.textContent?.trim() === "Add another passage")!;
+      const addItem = visible.find(el => el.textContent?.trim() === "Add another passage")!;
       addItem.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }));
       await settle(world, dom);
       assert.deepEqual(chosen, { on: NOTE_KEY, thread: first.thread });
