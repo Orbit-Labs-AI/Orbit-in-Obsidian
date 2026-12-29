@@ -158,7 +158,7 @@ export class MemoryPane implements Pane {
   }
 }
 
-export type DiskFaultKind = "" | "read" | "write" | "cut";
+export type DiskFaultKind = "" | "read" | "write" | "cut" | "device";
 
 export class MemorySection {
   readonly path: string;
@@ -217,8 +217,9 @@ export class MemoryPages {
       },
       keys: async (prefix: string) => [...files.keys()].filter(key => key.startsWith("device:" + prefix)).map(key => key.slice("device:".length)),
     };
-    const clashes = deviceClashes(() => deviceLocal);
-    const journal = this.journal = deviceJournal(() => deviceLocal);
+    const storage = () => this.fault === "device" ? undefined : deviceLocal;
+    const clashes = deviceClashes(storage);
+    const journal = this.journal = deviceJournal(storage);
     this.modules = [this.bridge.module, pagesModule(clashes)];
     this.engine = new PagesEngine({
       clock: options.clock,
