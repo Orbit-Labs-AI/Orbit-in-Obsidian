@@ -530,7 +530,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
       const place = document.querySelector<HTMLElement>("#place")!, top = place.querySelector<HTMLElement>(".orbit-page-top")!, field = top.querySelector("input")!, find = field.closest(".orbit-page-find")!, box = Element.prototype.getBoundingClientRect, lost: string[] = [], steps: string[] = []
       let width = 0
       const look = (when: string) => { if (typing && (!field.getClientRects().length || document.activeElement !== field)) lost.push(`${width} ${when} ${top.dataset["fold"]}`) }
-        if (!typing) top.querySelector<HTMLButtonElement>(".orbit-page-find button")!.click()
+        if (!typing) top.querySelector<HTMLButtonElement>(".orbit-page-find > button")!.click()
       find.getBoundingClientRect = function () { look("tried"); return box.call(this) }
       for (width = 1440; width >= 320; width -= step) {
         place.style.inlineSize = `${width}px`
@@ -601,6 +601,17 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await row()
     const rest = await look()
     ok(rest.wide > 0 && rest.wide < 60 && !rest.finding && !rest.here, JSON.stringify(rest))
+    ok(await screen.run(() => matchMedia("(hover: hover) and (pointer: fine)").matches))
+    await screen.move(await screen.at(".orbit-page-find .orbit-plain-field-lead"))
+    deepStrictEqual(await look(), { ...rest, wide: 208 }, "pointing opens the field without taking focus")
+    await away()
+    deepStrictEqual(await look(), rest)
+    await page.search()
+    deepStrictEqual(await look(), { ...rest, wide: 208, here: true }, "clicking the magnifier focuses the input")
+    await away()
+    await screen.key("Escape")
+    deepStrictEqual(await look(), rest)
+    await row()
     await screen.key("/")
     deepStrictEqual(await look(), { ...rest, wide: 208, here: true })
     await screen.type("ship")
