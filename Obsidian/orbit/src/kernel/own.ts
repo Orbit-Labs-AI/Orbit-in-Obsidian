@@ -79,9 +79,17 @@ export function personSettings(module: string, solo: boolean, person: string): s
   return solo ? `${module}@me` : person === "me" ? undefined : `${module}@${person}`;
 }
 
-export interface UndoPlan { readonly act: Act; readonly keep: Set<string> }
+type Step = {
+  readonly change: Change;
+  readonly path: string;
+  before: PriorHead[] | undefined;
+  verifiedHead?: string;
+  verifiedGoneHead?: string;
+  verifiedTips?: readonly string[];
+};
+export interface UndoPlan { readonly act: Act; readonly keep: Set<string>; readonly steps: Step[] }
 
-const UNDO_CHUNK = 256;
+export const UNDO_CHUNK = 256;
 const UNDO_FALLBACK_BATCH = 64;
 const MAX_ALTERNATIVES_CHARS = 19_000;
 
@@ -227,14 +235,6 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
     const values = { [name]: value };
     if (tx.get(table, id)) tx.change(table, id, { values }); else if (value !== null) tx.create(table, { values }, { key: id });
   };
-  type Step = {
-    readonly change: Change;
-    readonly path: string;
-    before: PriorHead[] | undefined;
-    verifiedHead?: string;
-    verifiedGoneHead?: string;
-    verifiedTips?: readonly string[];
-  };
   const breathe = () => work ? work.breathe() : Promise.resolve();
   return new Map<string, Doing>([
     [agree.id, { do(tx, input: Of<typeof agree.input>) {
@@ -243,7 +243,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
       tx.say(row.plan.seal);
     } }],
     [stopWaiting.id, { do: (_, input: Of<typeof stopWaiting.input>) => ({ without: store.missing(input.of, input.key) }) }],
-    [undo.id, looking<{ act: string }, { undone: number; kept: readonly string[] }, never, UndoPlan & { steps: Step[] }>({
+    [undo.id, looking<{ act: string }, Generator<void, { undone: number; kept: readonly string[] }>, never, UndoPlan>({
       async look({ act: id }, eye) {
         const act = await store.log.find(id);
         if (!act) throw privateRead();
@@ -372,7 +372,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         }
         return { act, steps, keep: new Set() };
       },
-      do(tx, _, { act, steps, keep }) {
+      *do(tx, _, { act, steps, keep }) {
         const created: { of: Collection<any>; id: string; target: string }[] = [];
         let undone = 0, altChars = 0;
         const kept: string[] = [], alternatives: string[] = [];
@@ -381,7 +381,9 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           alternatives.push(entry);
           altChars += entry.length + 2;
         };
+        let count = 0;
         for (const step of steps) {
+          if (count++ === UNDO_CHUNK) { count = 1; yield; }
           const { change, path, before } = step;
           const of = find(change.in), id = change.id, target = `${change.in}/${id}/${path}`;
           const leave = () => { keep.add(change.in); kept.push(target); };
@@ -415,6 +417,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           undone++;
         }
         for (const { of, id, target } of created) {
+          if (count++ === UNDO_CHUNK) { count = 1; yield; }
           if (keep.has(of.id)) { kept.push(target); continue; }
           tx.delete(of, id);
           undone++;
