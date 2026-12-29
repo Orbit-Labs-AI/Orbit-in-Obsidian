@@ -47,6 +47,7 @@ import { notifyModule } from "../contracts/notify.ts";
 import { projectModule, projects } from "../contracts/project.ts";
 import { reviewModule, reviews, reviewTexts } from "../contracts/review.ts";
 import { searchModule } from "../contracts/search.ts";
+import { panes, places, splitModule, vaultRules } from "../contracts/split.ts";
 import { storeModule } from "../contracts/store.ts";
 import { syncModule, editing } from "../contracts/sync.ts";
 import { systemModule } from "../contracts/system.ts";
@@ -150,6 +151,7 @@ export const modules: readonly Module[] = [
   { of: guarded(projectModule, recordRule(projects, mayChangeProject)), load: () => import("./project/index.ts") },
   { of: guarded(reviewModule, recordRule(reviews, mayChangeReview), recordRule(reviewTexts, mayChangeReviewText)), load: () => import("./review/index.ts") },
   { of: searchModule, load: () => import("./search/index.ts") },
+  { of: guarded(splitModule, recordRule(panes, "owner"), recordRule(places, "owner"), recordRule(vaultRules, "owner")), load: () => import("./split/index.ts") },
   { of: storeModule, load: () => import("./store/index.ts") },
   { of: guarded(syncModule, recordRule(editing, mayChangeEditing)), load: () => import("./sync/index.ts") },
   { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/wire.ts") },

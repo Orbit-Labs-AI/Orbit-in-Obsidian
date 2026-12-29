@@ -432,6 +432,10 @@ test("with 200 drafts kept, a new one takes the place of the longest unedited on
   const save = (n: number, at: number) =>
     world.finish(fake.store().put({ key: keyOf(n), text: "Draft " + n, at: new Date(at).toISOString() }));
   for (let n = 0; n < 200; n++) await save(n, opened - 300_000 + n * 1_000);
+  await assert.rejects(world.finish(fake.store().put({
+    key: ["config", "archive-folder", "ada"], text: "unconfirmed", at: new Date(opened).toISOString(),
+  }, { replace: false })), { code: "full" });
+  assert.equal(orbit.me.get(drafts, idOf(0))?.preview, "Draft 0");
   await save(0, opened);
 
   const fieldsHere = seen.talk!(createFakeLife());

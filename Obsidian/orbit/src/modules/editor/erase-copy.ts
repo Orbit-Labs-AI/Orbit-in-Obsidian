@@ -1,4 +1,4 @@
-import { deleteDraft, draftChanged, drafts, type DraftRecord, type EditorDraftCheckpoints, draftKeyToId } from "../../contracts/editor.ts";
+import { deleteDraft, draftChanged, draftKeyToId, drafts, type DraftRecord, type EditorDraftCheckpoints } from "../../contracts/editor.ts";
 import { eraseRows, type EraseCopyScrubber, type EraseRecordTarget } from "../../contracts/erase.ts";
 import type { Context, Rec } from "../../kernel/index.ts";
 

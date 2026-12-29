@@ -63,6 +63,9 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 - Undoing a checkbox on the board now leaves similar lines and later edits untouched.
 - Copied board links no longer include private note or folder names or keys. Orbit tells you when it leaves out a filter.
 - A colleague’s request now omits private quotes from shared notes. Orbit also rejects stale context when a file moves, disappears, or changes sharing scope.
+- PDF export checks the requested pages against the final layout even when **Options** replaces **Preview**. The vault-link warning is available on both tabs.
+- **Sync and backup** distinguishes Obsidian Sync, Git sync and Git backup. Pending conflicts count as decisions, not successful syncs.
+- Settings keep the back button beside the page name, hide the Advanced summary when expanded and fit controls and reset labels on narrow screens. Open locks identify unlocked settings. Editable dialog titles show keyboard focus, and tablets show both resize corners.
 - After local storage is cleared, Orbit waits for you to choose an identity even if the vault has only one author. It warns about missing local drafts and no longer opens that author’s private records automatically.
 
 ## [0.1.0-dev.24] — in preparation

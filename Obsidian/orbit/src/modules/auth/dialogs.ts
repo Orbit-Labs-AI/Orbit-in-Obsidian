@@ -103,7 +103,7 @@ const EnterKey = component({
       closed.value && h(AlertBar, { tone: "crit", text: pair(closed.value.says) }),
       trouble.value && h(AlertBar, {
         tone: "crit", text: pair(trouble.value.says),
-        ...(again && { exits: [{ label: ["再检查一次", "Check again"], onPress: ({ event }) => act(event, async () => (await stay.call(checkAccount, { account: again })).out.blocked) }] as const }),
+        ...(again && { exits: [{ label: ["重新检查", "Check again"], onPress: ({ event }) => act(event, async () => (await stay.call(checkAccount, { account: again })).out.blocked) }] as const }),
       }));
   };
 });

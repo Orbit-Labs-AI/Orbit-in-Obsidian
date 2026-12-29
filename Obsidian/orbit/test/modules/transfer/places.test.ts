@@ -29,7 +29,7 @@ const inSourcesOnly: readonly (readonly [OldPlace["in"], string])[] = [
 
 /** Readers that are still to be built, each in its piece of library/core/design/transfer.md. */
 const toBuild = new Set([
-  "activity.old", "activity.take-over", "split.take-over", "split",
+  "activity.old", "activity.take-over",
 ]);
 
 function namesOf(store: ReturnType<typeof kit.readStore>): [OldPlace["in"], string][] {

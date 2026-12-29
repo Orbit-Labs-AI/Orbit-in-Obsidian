@@ -232,6 +232,7 @@ export const Page = component({
     if (event.relatedTarget && !(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) top.current?.removeAttribute("data-finding");
   };
   ui.life.effect(() => { void ui.host.hands.value; fold(); });
+  ui.life.effect(() => { void ui.host.css?.value; measured = ""; fold(); });
   ui.drawn(() => {
     fold();
     if (root.current && barSizes) barSizes.add(root.current);

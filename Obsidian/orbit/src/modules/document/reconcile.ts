@@ -1,7 +1,8 @@
+import { parentOf } from "../../shared/paths.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import type { FileChange, FileInfo, Files } from "../../kernel/index.ts";
 import type { Departures, FileRecord, RegisterIndex } from "./index-state.ts";
-import { basename, dirname, extname, findFileInfo, isUnderFolder, normalizePath, rebasePath, samePath } from "./paths.ts";
+import { basename, extname, findFileInfo, isUnderFolder, normalizePath, rebasePath, samePath } from "./paths.ts";
 
 export type SnapshotEntry = readonly [path: string, bytes: number, changed: number];
 
@@ -263,7 +264,7 @@ export function matchOfflineMoves(
       const candidates = appearedByMeta.get(metaSignature(item.bytes, item.changed));
       if (!candidates || candidates.length !== 1) continue;
       const target = candidates[0]!;
-      if (basename(item.path) !== basename(target.path) || dirname(item.path) === dirname(target.path)) continue;
+      if (basename(item.path) !== basename(target.path) || parentOf(item.path) === parentOf(target.path)) continue;
       const pair = candidateFolderMove(item.path, target.path, liveDiskFolders);
       if (!pair) continue;
       const key = pair.fromDir + "\0" + pair.toDir;

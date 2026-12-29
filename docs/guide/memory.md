@@ -16,7 +16,7 @@ Use **Subject** to choose a person, project, time or custom subject. Switch from
 - To save a passage, select it in a note, run **Remember this**, check the wording and choose **Remember**. You can also use **Add memory** in Memory or on a project or task. **Remember this** also appears below comments.
 - Choose **Sum up** to draft a question in chat about the selected entries, or the current page if nothing is selected. Review it before sending. To keep the answer, choose **Remember this** below it.
 
-With **Let agents remember by themselves** on, an agent answering you can save up to 5 memories per answer and 20 per day. The “Remembered” line below the answer offers **Undo** and **Change**. Turn the setting off to stop automatic saving.
+With **Let agents remember things** on, an agent answering you can save up to 5 memories per answer and 20 per day. The “Remembered” line below the answer offers **Undo** and **Change**. Turn the setting off to stop automatic saving.
 
 ## Correct it, or let it be forgotten
 
