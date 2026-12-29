@@ -72,28 +72,38 @@
     visibility: hidden;
   }
 
-  .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"], [data-words="folded"]) {
-    padding-inline: var(--orbit-inset);
-  }
+  @media (hover: none) {
+    .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"]) {
+      padding-inline: var(--orbit-inset);
+    }
 
-  .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"], [data-words="folded"]) > .orbit-unfolding-action-words {
-    position: absolute;
-    inset-block: 0;
-    inset-inline-start: calc(100% - var(--orbit-inset));
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    padding-inline: var(--orbit-gap, 6px) 10px;
-    border-radius: var(--orbit-round);
-    background: var(--orbit-touched);
-    translate: -100% 0;
-    clip-path: inset(0 100% 0 0);
-    transition: clip-path var(--orbit-quick) 60ms, translate 0s 220ms;
+    .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"]) > .orbit-unfolding-action-words {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
   }
 
   @media (hover: hover) {
-    .orbit-unfolding-action[data-words="slip"] {
+    .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"], [data-words="folded"], [data-words="slip"]) {
       padding-inline: var(--orbit-inset);
+    }
+
+    .orbit-unfolding-action:is([data-words="unfold"], [data-words="row"], [data-words="folded"]) > .orbit-unfolding-action-words {
+      position: absolute;
+      inset-block: 0;
+      inset-inline-start: calc(100% - var(--orbit-inset));
+      z-index: 1;
+      display: flex;
+      align-items: center;
+      padding-inline: var(--orbit-gap, 6px) 10px;
+      border-radius: var(--orbit-round);
+      background: var(--orbit-touched);
+      translate: -100% 0;
+      clip-path: inset(0 100% 0 0);
+      transition: clip-path var(--orbit-quick) 60ms, translate 0s 220ms;
     }
 
     .orbit-unfolding-action[data-toward="start"]:is([data-words="unfold"], [data-words="row"], [data-words="folded"]) > .orbit-unfolding-action-words {

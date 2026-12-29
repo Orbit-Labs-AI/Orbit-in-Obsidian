@@ -365,6 +365,7 @@ export const toasts: readonly Proof[] = [
     assert.deepEqual(await texts(screen), ["没有发出去"]);
     await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
     await screen.rest(60);
+    assert.deepEqual(await heard(screen), ["已归档六"], "the Undo that a failure has pushed aside is there again");
     await screen.run(() => { document.querySelectorAll<HTMLElement>("#ask button")[1]!.click(); });
     await screen.rest(300);
     await say(screen, "七");
