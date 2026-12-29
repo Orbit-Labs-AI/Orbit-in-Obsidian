@@ -60,7 +60,7 @@ export const drawNewNote = (context: Context): Draw => (screen, stay) => {
           keep.write(key, null);
           screen.close();
         }
-        if (out.missed.length) toast(ui.here, { tone: "warn", text: fill(["笔记已新建，未能添加合著者：{names}", "Note created. Could not add: {names}"], { names: out.missed.join(", ") }) });
+        if (out.missed.length) toast(ui.here, { tone: "warn", text: fill(["笔记已新建，未能添加合著者：{names}", "Note created. Could not add co-authors: {names}"], { names: out.missed.join(", ") }) });
         await ui.notes.show(out.path);
       } catch (error) {
         if (life.ended) ground.report(error);

@@ -13,6 +13,8 @@ updated: 2026-12-29
 
 ## [Unreleased]
 
+- [文献引用](docs/guide/cite.zh-CN.md)使用普通 Markdown 脚注，支持离线查找、按需查询登记机构和本机 Zotero，以及整理参考文献。
+
 `next` 分支上正在推进、`0.1.0-dev.24` 尚未完成的工作：
 
 - 将团队版和个人版的其余功能整合到统一插件（`Obsidian/orbit/`）中。

@@ -227,6 +227,19 @@ async function captureShot(session: OrbitAppSession, shotsDir: string | undefine
   }
 }
 
+async function pressEntryAct(session: OrbitAppSession, index: number, act: readonly [zh: string, en: string]): Promise<void> {
+  const finger = await session.host.eval((at: number) => {
+    for (const one of document.querySelectorAll("[data-check-here]")) one.removeAttribute("data-check-here");
+    document.querySelectorAll("[data-entry]")[at]?.setAttribute("data-check-here", "");
+    return matchMedia("(hover: none)").matches;
+  }, index);
+  if (!finger) return clickMatching(session, "[data-check-here] button", act);
+  await clickMatching(session, "[data-check-here] button", ["更多操作", "More actions"]);
+  await waitUi(session, "the menu opens with " + act[1], snap => snap.menuText.includes(act[0]));
+  await clickMatching(session, '[role="menu"] [role="menuitem"]', act);
+}
+const DELETE_COMMENT = ["删除评论", "Delete comment"] as const;
+
 async function setViewportAndTheme(
   session: OrbitAppSession,
   width: number,
@@ -409,12 +422,12 @@ export async function runCommentDeleteAppCheck() {
     await captureShot(session, shotsDir, "thread-360-dark-zh");
 
     await hoverEntry(session, 0);
-    await clickMatching(session, '[data-entry] button', ["More actions", "更多操作"], 0);
-    const menuZh = await waitUi(session, "comment ... menu opens in zh dark 360px", snap => snap.menuText.includes("删除评论"));
-    assert.equal(FORBIDDEN_SOLO.test(menuZh.menuText), false);
-    await captureShot(session, shotsDir, "menu-360-dark-zh");
+    const acts = await session.host.eval(() => [...document.querySelector("[data-entry]")!.querySelectorAll("button")].map(one => one.textContent).join(" "));
+    assert.match(acts, /删除评论/);
+    assert.equal(FORBIDDEN_SOLO.test(acts), false);
+    await captureShot(session, shotsDir, "acts-360-dark-zh");
 
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除评论", "Delete comment"]);
+    await pressEntryAct(session, 0, DELETE_COMMENT);
     const deletedZh = await waitUi(
       session,
       "root comment hidden, placeholder shown above reply, toast shows single log sentence + Undo",
@@ -445,18 +458,14 @@ export async function runCommentDeleteAppCheck() {
 
     await dismissToasts(session);
     await hoverEntry(session, 2);
-    await clickMatching(session, '[data-entry] button', ["More actions", "更多操作"], 2);
-    await waitUi(session, "agent comment ... menu opens", snap => snap.menuText.includes("删除评论"));
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除评论", "Delete comment"]);
+    await pressEntryAct(session, 2, DELETE_COMMENT);
     await waitUi(session, "agent comment deleted with placeholder and Undo toast", snap => !snap.text.includes("clearance") && snap.text.includes("评论已删除") && snap.toastText.includes("撤销"));
     await clickMatching(session, '[data-note] button', ["撤销", "Undo"]);
     await waitUi(session, "agent comment restored via Undo toast", snap => snap.text.includes("clearance") && !snap.text.includes("评论已删除"));
 
     await dismissToasts(session);
     await hoverEntry(session, 0);
-    await clickMatching(session, '[data-entry] button', ["More actions", "更多操作"], 0);
-    await waitUi(session, "menu opens for deleted-list restore walk", snap => snap.menuText.includes("删除评论"));
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除评论", "Delete comment"]);
+    await pressEntryAct(session, 0, DELETE_COMMENT);
     await waitUi(session, "root deleted before opening Deleted list", snap => snap.text.includes("评论已删除"));
     await dismissToasts(session);
 
@@ -481,9 +490,7 @@ export async function runCommentDeleteAppCheck() {
     await waitUi(session, "back inside thread with all 3 comments", snap => snap.entries === 3 && snap.text.includes("anchor"));
 
     await hoverEntry(session, 0);
-    await clickMatching(session, '[data-entry] button', ["More actions", "更多操作"], 0);
-    await waitUi(session, "menu opens before concurrent reply arrival", snap => snap.menuText.includes("删除评论"));
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除评论", "Delete comment"]);
+    await pressEntryAct(session, 0, DELETE_COMMENT);
     await waitUi(session, "root comment deleted before concurrent reply arrives", snap => snap.text.includes("评论已删除") && !snap.text.includes("anchor"));
     await dismissToasts(session);
 
@@ -525,9 +532,7 @@ export async function runCommentDeleteAppCheck() {
     await dismissToasts(session);
 
     await hoverEntry(session, 0);
-    await clickMatching(session, '[data-entry] button', ["More actions", "更多操作"], 0);
-    await waitUi(session, "menu opens for moved-note undo guard test", snap => snap.menuText.includes("删除评论"));
-    await clickMatching(session, '[role="menu"] [role="menuitem"]', ["删除评论", "Delete comment"]);
+    await pressEntryAct(session, 0, DELETE_COMMENT);
     await waitUi(session, "toast with Undo appears before moving note", snap => snap.text.includes("评论已删除") && snap.toastText.includes("撤销"));
 
     await session.host.eval(async (fromPath: string, toPath: string) => {
