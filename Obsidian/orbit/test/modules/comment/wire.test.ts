@@ -360,13 +360,13 @@ test("open-new reads screens.note before opening dialog, ensures durable key via
   try {
     await h.open();
     const reg = await h.getRegister();
-    assert.equal(reg.keyOf(NOTE_A), undefined);
+    assert.equal(reg.keyOf(NOTE_A, h.device.orbit.me), undefined);
 
     const first = await h.world.finish(h.device.orbit.me.call(openNew, {}));
     assert.deepEqual(first.out, { shown: "here" });
     assert.equal(noteChangedInsideOpen, true);
 
-    const keyA = reg.keyOf(NOTE_A);
+    const keyA = reg.keyOf(NOTE_A, h.device.orbit.me);
     assert.ok(keyA, "document.ensure-key must register NOTE_A");
     assert.match(keyA, /^file:[a-z0-9]{10}$/);
     assert.equal(h.openedDialogs.length, 1);
@@ -404,7 +404,7 @@ for (const kind of ["solo", "team"] as const) test(`in ${kind} opening an unregi
   t.after(() => h.dispose());
   const { me } = h.device.orbit, register = await h.getRegister();
   await h.world.finish(me.call(openNew, {}));
-  const item = register.keyOf(path);
+  const item = register.keyOf(path, me);
   assert.ok(item);
   if (kind === "team") assert.ok(h.device.notices.some(text => text.includes("this device")));
   assert.equal(me.get(registeredFiles, item)?.$.private, true);
@@ -468,10 +468,10 @@ test("a shared agent cannot open or register a private page through the owner’
   await h.world.finish(orbit.part("agent").start());
   const agentRun = entry.open({ from: orbit.me, agent: { id: "reader" }, signal: stop.signal, bounds: () => ({ yes: true }) });
   await assert.rejects(h.world.finish(agentRun.call(openNew, {})), { code: "private" });
-  assert.equal(register.keyOf(path), undefined);
+  assert.equal(register.keyOf(path, orbit.me), undefined);
   assert.equal(h.openedDialogs.length, 0);
   await h.world.finish(orbit.me.call(openNew, {}));
-  const item = register.keyOf(path);
+  const item = register.keyOf(path, orbit.me);
   assert.ok(item);
   await assert.rejects(h.world.finish(agentRun.call(openNew, {})), { code: "private" });
   await assert.rejects(h.world.finish(agentRun.call(openNew, { on: item })), { code: "private" });
@@ -482,9 +482,9 @@ test("a shared agent cannot open or register a private page through the owner’
   h.services.files.flush();
   h.activeNote.value = { path: NOTE_A, selected: false };
   await assert.rejects(h.world.finish(agentRun.call(openNew, {})), { code: "needs-key" });
-  assert.equal(register.keyOf(NOTE_A), undefined);
+  assert.equal(register.keyOf(NOTE_A, orbit.me), undefined);
   await h.world.finish(orbit.me.call(openNew, {}));
-  assert.ok(register.keyOf(NOTE_A));
+  assert.ok(register.keyOf(NOTE_A, orbit.me));
   await h.world.finish(agentRun.call(openNew, {}));
   assert.equal(h.openedDialogs.length, 3);
 });
@@ -504,8 +504,8 @@ test("after moving a note into Private only deletion, restoration and their undo
   await h.world.run();
   const mine = (await h.world.finish(me.call(ensureFile, { path }))).out.file;
   assert.notEqual(mine, file);
-  assert.equal(register.keysOf(mine)[0], mine);
-  assert.ok(register.keysOf(mine).includes(file));
+  assert.equal(register.keysOf(mine, me)[0], mine);
+  assert.ok(register.keysOf(mine, me).includes(file));
   const secret = (await h.world.finish(me.call(createComment, { on: { item: mine }, text: "A private word" }))).out;
   const log = (prefix: string) => disk.names(prefix).map(name => disk.peek(name)).join("\n");
   const common = new Set(log("log/").split("\n")), personal = log("private/log/");
@@ -555,9 +555,9 @@ test("an older shared key linked through Private no longer offers an inbox reply
   await move(NOTE_A, path);
   const mine = await key(path);
   await move(path, NOTE_B);
-  assert.equal(register.keyOf(NOTE_B), undefined);
-  assert.equal(register.privacy(NOTE_B), "shared");
-  assert.equal(register.about(mine).is, "here");
+  assert.equal(register.keyOf(NOTE_B, me), undefined);
+  assert.equal(register.privacy(NOTE_B, me), "shared");
+  assert.equal(register.about(mine, me).is, "here");
   const current = await key(NOTE_B);
   assert.notEqual(first, current);
   assert.equal(me.get(registeredFiles, first)?.gone, true);
@@ -659,7 +659,7 @@ test("team workspace, unknown key, deleted file, and nonlocal file refuse privat
   try {
     await teamHarness.open();
     await assert.rejects(() => teamHarness.world.finish(teamHarness.device.orbit.me.call(ensureFile, { path: NOTE_A })), { reason: "private" });
-    assert.equal((await teamHarness.getRegister()).keyOf(NOTE_A), undefined);
+    assert.equal((await teamHarness.getRegister()).keyOf(NOTE_A, teamHarness.device.orbit.me), undefined);
     const keyA = "file:unreg00001" as FileKey;
     const sendKey = "team-refuse-1";
 
@@ -750,11 +750,11 @@ test("a team can start a discussion only after the register classifies the path 
   const { me } = h.device.orbit, register = await h.getRegister();
   const choose = (folder: string | null) => h.world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } }));
   await assert.rejects(h.world.finish(me.call(openNew, {})), { reason: "private" });
-  assert.equal(register.keyOf(NOTE_A), undefined);
+  assert.equal(register.keyOf(NOTE_A, me), undefined);
   await choose("");
-  assert.equal(register.privacy(NOTE_A), "shared");
+  assert.equal(register.privacy(NOTE_A, me), "shared");
   await h.world.finish(me.call(openNew, {}));
-  const item = register.keyOf(NOTE_A);
+  const item = register.keyOf(NOTE_A, me);
   assert.ok(item);
   const { out } = await h.world.finish(me.call(createComment, { on: { item }, text: "On the team page" }));
   assert.equal(me.get(comments, out.comment)?.$.private, false);
@@ -779,7 +779,7 @@ test("a workspace that is not confirmed as one person's refuses a note without a
       await assert.rejects(() => h.world.finish(me.call(createComment, send, { key: "no-key" })), isPrivate);
     }
     assert.deepEqual(h.openedDialogs, []);
-    assert.equal((await h.getRegister()).keyOf(NOTE_A), undefined);
+    assert.equal((await h.getRegister()).keyOf(NOTE_A, h.device.orbit.me), undefined);
     assert.deepEqual(await h.commonLog(), before);
   } finally {
     await h.dispose();
@@ -825,7 +825,7 @@ test("a workspace of one person writes the key on opening and one comment on sen
     const before = operationsIn(await h.commonLog());
     await h.world.finish(me.call(openNew, {}));
     assert.deepEqual(operationsIn(await h.commonLog()), [...before, ensureFile.id]);
-    const on = (await h.getRegister()).keyOf(NOTE_A)!;
+    const on = (await h.getRegister()).keyOf(NOTE_A, h.device.orbit.me)!;
     const send = { on: { item: on }, text: "Fee is 40", comment: commentOf("solo") } as const;
     await h.world.finish(Promise.all([me.call(createComment, send, { key: "solo" }), me.call(createComment, send, { key: "solo" })]));
     assert.deepEqual(operationsIn(await h.commonLog()), [...before, ensureFile.id, createComment.id]);
@@ -900,7 +900,7 @@ test("renamed solo file keeps its durable key on retry and headless operations r
     await h.world.run();
 
     const reg = await h.getRegister();
-    const stateAfterRename = reg.about(keyA);
+    const stateAfterRename = reg.about(keyA, h.device.orbit.me);
     assert.equal(stateAfterRename.is, "here");
     assert.equal(stateAfterRename.path, "Notes/Harbour-Renamed.md");
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { FileKey, FileRegister, FileState } from "../../src/contracts/document.ts";
 import { classifyTarget } from "../../src/shared/privacy.ts";
+import { Device, World } from "../kit/world/world.ts";
 
 function fakeRegister(states: Record<string, FileState>, privacy: FileRegister["privacy"]): Pick<FileRegister, "about" | "privacy"> {
   return {
@@ -10,7 +11,9 @@ function fakeRegister(states: Record<string, FileState>, privacy: FileRegister["
   };
 }
 
-test("only the register can classify a present page, even when a team has changed its private folder", () => {
+test("only the register in the caller's view can classify a present page, even when a team has changed its private folder", async t => {
+  const device = new Device(new World(56), [], "ada"), { me } = await device.open();
+  t.after(() => device.close());
   const hereKey = "file:harbour001" as FileKey;
   const deletedKey = "file:deleted001" as FileKey;
   const pendingKey = "file:pending001" as FileKey;
@@ -44,7 +47,8 @@ test("only the register can classify a present page, even when a team has change
       path: "Notes/Pending.md",
       keys: [pendingKey],
     },
-  }, path => {
+  }, (path, eye) => {
+    assert.ok(eye === me);
     assert.equal(path, "Notes/Harbour.md");
     return verdict;
   });
@@ -52,21 +56,22 @@ test("only the register can classify a present page, even when a team has change
   const solo = { kind: "solo" as const };
   const team = { kind: "team" as const };
 
-  assert.equal(classifyTarget(solo, reg, hereKey), "shared");
-  assert.equal(classifyTarget(team, reg, hereKey), "shared");
-  verdict = "private";
-  assert.equal(classifyTarget(team, reg, hereKey), "private");
-  assert.equal(classifyTarget(solo, reg, hereKey), "private");
-  verdict = "unknown";
-  assert.equal(classifyTarget(team, reg, hereKey), "unknown");
   assert.equal(classifyTarget(solo, reg, hereKey), "unknown");
+  assert.equal(classifyTarget(solo, reg, hereKey, undefined, me), "shared");
+  assert.equal(classifyTarget(team, reg, hereKey, undefined, me), "shared");
+  verdict = "private";
+  assert.equal(classifyTarget(team, reg, hereKey, undefined, me), "private");
+  assert.equal(classifyTarget(solo, reg, hereKey, undefined, me), "private");
+  verdict = "unknown";
+  assert.equal(classifyTarget(team, reg, hereKey, undefined, me), "unknown");
+  assert.equal(classifyTarget(solo, reg, hereKey, undefined, me), "unknown");
   verdict = "shared";
-  assert.equal(classifyTarget(undefined, reg, hereKey), "unknown");
-  assert.equal(classifyTarget(solo, undefined, hereKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, taskKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, unknownKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, deletedKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, pendingKey), "unknown");
+  assert.equal(classifyTarget(undefined, reg, hereKey, undefined, me), "unknown");
+  assert.equal(classifyTarget(solo, undefined, hereKey, undefined, me), "unknown");
+  assert.equal(classifyTarget(solo, reg, taskKey, undefined, me), "unknown");
+  assert.equal(classifyTarget(solo, reg, unknownKey, undefined, me), "unknown");
+  assert.equal(classifyTarget(solo, reg, deletedKey, undefined, me), "unknown");
+  assert.equal(classifyTarget(solo, reg, pendingKey, undefined, me), "unknown");
 
   for (const workspace of [solo, team]) {
     assert.equal(classifyTarget(workspace, undefined, taskKey, record), "shared");

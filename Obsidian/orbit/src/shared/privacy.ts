@@ -19,7 +19,7 @@ export function classifyTarget(
 ): TargetPrivacy {
   if (!workspace) return "unknown";
   if (target.startsWith("file:")) {
-    if (!register) return "unknown";
+    if (!register || !eye) return "unknown";
     const info = register.about(target as FileKey, eye);
     return info.is === "here" && info.path ? register.privacy(info.path, eye) : "unknown";
   }

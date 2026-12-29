@@ -123,8 +123,8 @@ export function createNoteManager(context: Context): AnchorNoteManager {
   const notify = (affected: readonly FileKey[] | null) => {
     for (const listener of [...listeners]) { try { listener(affected); } catch {} }
   };
-  const canonical = (file: FileKey, eye?: Look): FileKey => (register ? register.canonical(file, eye) : file);
-  const same = (a: FileKey, b: FileKey, eye?: Look): boolean => (register ? register.same(a, b, eye) : a === b);
+  const canonical = (file: FileKey, eye: Look = context): FileKey => (register ? register.canonical(file, eye) : file);
+  const same = (a: FileKey, b: FileKey, eye: Look = context): boolean => (register ? register.same(a, b, eye) : a === b);
   const privacy = (file: FileKey, eye: Look): TargetPrivacy =>
     scopeOfKey(classifyTarget(context.workspace, register, file, undefined, eye), eye.get(registeredFiles, file));
   const vaultFiles = (): Files | undefined => (context.has(files) ? context.use(files) : undefined);
@@ -224,8 +224,8 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     register = next;
     if (register) {
       stopRegisterWatch = register.watch(() => {
-        for (const canon of [...liveSnapshots.keys()]) if (register && register.about(canon).is !== "here") liveSnapshots.delete(canon);
-        for (const canon of [...lastSeen.keys()]) if (register && register.about(canon).is !== "here") clearDeletedFile(canon);
+        for (const canon of [...liveSnapshots.keys()]) if (register && register.about(canon, context).is !== "here") liveSnapshots.delete(canon);
+        for (const canon of [...lastSeen.keys()]) if (register && register.about(canon, context).is !== "here") clearDeletedFile(canon);
         notify(null);
       });
     }
@@ -240,7 +240,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     if (!register) { notify(null); return; }
     const touched: FileKey[] = [];
     for (const item of change.files) {
-      const key = register.keyOf(item.path);
+      const key = register.keyOf(item.path, context);
       if (key) {
         const canon = canonical(key);
         if (item.is === "deleted") clearDeletedFile(canon);
@@ -248,7 +248,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
       }
     }
     for (const move of change.moved) {
-      const key = register.keyOf(move.to) ?? register.keyOf(move.from);
+      const key = register.keyOf(move.to, context) ?? register.keyOf(move.from, context);
       if (key) touched.push(canonical(key));
     }
     if (touched.length > 0 || change.files.some(one => one.is === "deleted")) notify(touched.length > 0 ? touched : null);
@@ -257,12 +257,12 @@ export function createNoteManager(context: Context): AnchorNoteManager {
   const current = async (file: FileKey, eye?: Look): Promise<NoteState> => {
     await regWatch.ready;
     const canon = canonical(file, eye);
-    const info = register ? register.about(canon, eye) : ({ is: "unknown", key: canon } as const);
+    const info = register ? register.about(canon, eye ?? context) : ({ is: "unknown", key: canon } as const);
     if (info.is !== "here") { if (!eye) clearDeletedFile(canon); return { is: info.is }; }
     const vault = vaultFiles(), live = liveSnapshots.get(canon);
     if (!vault) return live ? { is: "here", snapshot: live.snapshot } : { is: "unknown" };
     const stillHere = () => {
-      const now = register?.about(canon, eye);
+      const now = register?.about(canon, eye ?? context);
       return now?.is === "here" && now.path === info.path && now.private === info.private;
     };
     let raw: string;
@@ -363,7 +363,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     }
 
     currentSnapshots.set(canon, next);
-    const info = register ? register.about(canon) : ({ is: "unknown", key: canon } as const);
+    const info = register ? register.about(canon, context) : ({ is: "unknown", key: canon } as const);
     const existingLive = liveSnapshots.get(canon);
     const nextDigest = textDigest(next.text);
     if (existingLive) {
@@ -390,7 +390,7 @@ export function createNoteManager(context: Context): AnchorNoteManager {
     ready: regWatch.ready,
     same,
     canonical,
-    about: async file => { await regWatch.ready; return register ? register.about(file) : { is: "unknown", key: file }; },
+    about: async file => { await regWatch.ready; return register ? register.about(file, context) : { is: "unknown", key: file }; },
     privacy,
     current,
     snapshotAt,

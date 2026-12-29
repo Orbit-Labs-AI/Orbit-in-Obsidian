@@ -94,12 +94,12 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const getScreens = (): Screens => context.use(screens);
   const getStay = (ui: Screens): Stay => (moduleStay ??= ui.stay(context.signal));
 
-  const currentPrivacy: CurrentPrivacy = (target, change, eye) => {
+  const currentPrivacy: CurrentPrivacy = (target, change, eye = context) => {
     void registerTick.value;
     const scope = classifyTarget(context.workspace, register.now, target, undefined, eye);
     if (!target.startsWith("file:")) return scope;
     const key = target as FileKey;
-    const row = (eye ?? context).get(registeredFiles, key);
+    const row = eye.get(registeredFiles, key);
     if (change !== "visibility") return scopeOfKey(scope, row);
     if (!row) return "unknown";
     if (register.now?.about(key, eye).is === "deleted") return row.$.private ? "private" : "shared";
@@ -116,7 +116,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     return (await getStay(ui).call(ensureFile, { path })).out.file;
   };
 
-  const about = (on: Key, eye?: Look): { readonly name: string; readonly path: string; readonly key: FileKey; readonly keys: readonly FileKey[]; readonly scope: ReturnType<CurrentPrivacy> } | null => {
+  const about = (on: Key, eye: Look = context): { readonly name: string; readonly path: string; readonly key: FileKey; readonly keys: readonly FileKey[]; readonly scope: ReturnType<CurrentPrivacy> } | null => {
     void registerTick.value;
     if (!register.now || !on.startsWith("file:")) return null;
     const info = register.now.about(on as FileKey, eye);
@@ -124,7 +124,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     return { path: info.path, name: noteNameOf(info.path), key: info.key, keys: info.keys, scope: info.is === "here" ? register.now.privacy(info.path, eye) : "unknown" };
   };
 
-  const same = (one: Key, other: Key, eye?: Look): boolean => {
+  const same = (one: Key, other: Key, eye: Look = context): boolean => {
     void registerTick.value;
     if (one === other) return true;
     if (!register.now || !one.startsWith("file:") || !other.startsWith("file:")) return false;
