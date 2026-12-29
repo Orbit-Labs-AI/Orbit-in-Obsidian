@@ -226,8 +226,8 @@ export function buildDayOfWorkSteps(order: JourneyOrder): Record<Side, Step[]> {
 
   for (const action of awake3) pushTurn(action);
 
-  here.push({ do: "pull", goal: { vaultWide: true } }, { do: "say", cue: "finalSync1" }, { do: "hear", cue: "finalSync2" }, { do: "pull", goal: { vaultWide: true } }, { do: "lookVault", moment: "after", readPaths }, { do: "say", cue: "finalDone" });
-  mini.push({ do: "hear", cue: "finalSync1" }, { do: "pull", goal: { vaultWide: true } }, { do: "say", cue: "finalSync2" }, { do: "hear", cue: "finalDone" }, { do: "pull", goal: { vaultWide: true } }, { do: "lookVault", moment: "after", readPaths });
+  here.push({ do: "pull", goal: { vaultWide: true } }, { do: "say", cue: "finalSync1" }, { do: "hear", cue: "finalSync2" }, { do: "pull", goal: { vaultWide: true } }, { do: "lookVault", moment: "after", readPaths }, { do: "shot", name: "day-of-work-after" }, { do: "say", cue: "finalDone" });
+  mini.push({ do: "hear", cue: "finalSync1" }, { do: "pull", goal: { vaultWide: true } }, { do: "say", cue: "finalSync2" }, { do: "hear", cue: "finalDone" }, { do: "pull", goal: { vaultWide: true } }, { do: "lookVault", moment: "after", readPaths }, { do: "shot", name: "day-of-work-after" });
 
   return { here, mini };
 }

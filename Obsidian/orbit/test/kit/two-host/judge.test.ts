@@ -869,20 +869,33 @@ test("orbit answers the question by id rather than posting a sibling in the thre
   assert.deepEqual(sent, [{ thread: "thread:one", after: "comment:question", text: "Thursday" }]);
 });
 
-test("orbit adapter records unproven gaps for open Git carrier capabilities (quality-30)", async () => {
+test("orbit adapter pauses and resumes through real sync.pause and sync.resume operations (quality-30)", async () => {
   const adapter = orbitAdapter();
   assert.equal(adapter.name, "orbit");
+  const calls: string[] = [];
+  let paused = false;
+  Object.assign(adapter, {
+    orbitRequest: async (operation: string) => {
+      calls.push(operation);
+      if (operation === "sync.pause") { paused = true; return { ok: true, value: {} }; }
+      if (operation === "sync.resume") { paused = false; return { ok: true, value: {} }; }
+      if (operation === "sync.status") return { ok: true, value: paused ? { paused: { since: "2026-11-01T00:00:00.000Z", until: null, long: false } } : {} };
+      return { ok: true, value: {} };
+    },
+  });
   await adapter.pauseSync();
+  assert.deepEqual(calls, ["sync.pause", "sync.status"]);
   await adapter.resumeSync();
+  assert.deepEqual(calls, ["sync.pause", "sync.status", "sync.resume", "sync.status"]);
   assert.equal(await adapter.revision(), "");
   const gaps = adapter.unproven();
-  assert.ok(gaps.some(g => g.capability === "pause" && g.reason === ORBIT_CARRIER_GAPS.pause));
+  assert.ok(!gaps.some(g => g.capability === "pause"));
   assert.ok(gaps.some(g => g.capability === "revision" && g.reason === ORBIT_CARRIER_GAPS.revision));
 });
 
 test("orbit carrier gaps answer unproven with reason, never passed, while still catching real failures (quality-30)", () => {
   const gaps: UnprovenGap[] = [
-    { capability: "pause", step: "pause", reason: ORBIT_CARRIER_GAPS.pause },
+    { capability: "pause", step: "pause", reason: "pause barrier unproven in this fixture (quality-30)" },
     { capability: "revision", step: "revision", reason: ORBIT_CARRIER_GAPS.revision },
     { capability: "note-authorship", step: "look", reason: ORBIT_CARRIER_GAPS.noteAuthorship },
   ];

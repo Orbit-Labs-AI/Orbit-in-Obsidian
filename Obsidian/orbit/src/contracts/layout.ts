@@ -146,7 +146,7 @@ export const startupConfig = collection({
   key: { owner: idText }, fields: { entries: list(startupEntryShape, 20) },
 });
 export const tabHandoff = collection({
-  id: "layout.tab-handoff", feature: "layout.account-tabs",
+  id: "layout.tab-handoff", feature: "layout.account-tabs", neverShared: true,
   name: { zh: "跨设备标签页接续记录", en: "Cross-device tab handoff" },
   key: { key: text(180) },
   fields: {
