@@ -163,6 +163,7 @@ export function probePageInternals(proto: Prototype | null | undefined): PageInt
 
 export function createObsidianPages(options: {
   readonly app: App;
+  readonly mobile: boolean;
   readonly clock: Clock;
   readonly emit: (sig: typeof pageChanged, change: PageChange) => void;
   readonly signal: AbortSignal;
@@ -302,6 +303,7 @@ export function createObsidianPages(options: {
     signal: AbortSignal.any([signal, stopping.signal]),
     clashes: options.clashes,
     protection: options.protection,
+    requiresLanding: !options.mobile,
     ...(options.join ? { join: options.join } : {}),
     ...(options.restMs !== undefined ? { restMs: options.restMs } : {}),
     ...(options.composePollMs !== undefined ? { composePollMs: options.composePollMs } : {}),
@@ -312,10 +314,11 @@ export function createObsidianPages(options: {
       return file ? app.vault.read(file) : app.vault.adapter.read(path);
     },
     readBytes: async path => await app.vault.adapter.exists(path) ? new Uint8Array(await app.vault.adapter.readBinary(path)) : null,
-    writeBytes: async (path, bytes) => {
+    writeBytes: async (path, bytes, install) => {
+      origins.markCarrier(path);
+      if (install) return install();
       const { adapter } = app.vault;
       const folder = path.slice(0, path.lastIndexOf("/"));
-      origins.markCarrier(path);
       if (!bytes) await adapter.remove(path);
       else {
         if (path.includes("/") && !await adapter.exists(folder)) await adapter.mkdir(folder);
@@ -645,7 +648,7 @@ export function createObsidianPages(options: {
   return {
     service: engine.service,
     engine,
-    note: (path, isSeen, bytes) => engine.note(path, isSeen, bytes),
+    note: engine.note.bind(engine),
     extension,
     internals,
     flush: () => engine.flushChanges(),
