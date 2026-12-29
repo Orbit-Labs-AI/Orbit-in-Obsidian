@@ -42,15 +42,22 @@ export type ActRefusal = keyof typeof refusals;
 
 const act = { does: "reach", resumes: true, uses: [net, secrets] } as const;
 const person = { ...act, agent: "never" } as const, asked = { ...act, agent: "asks" } as const;
-const says = (zh: string, en: string) => ({ account: { login }, repository, number }: { readonly account: Account; readonly repository: string; readonly number?: number }, language: Language): string =>
-  (language === "zh" ? zh + " " : en + " ") + repository + (number ? "#" + number : "") + (language === "zh" ? "，账号 @" : " as @") + login;
+interface Where { readonly account: Account; readonly repository: string; readonly number?: number; readonly title?: string }
+type Sentence<I> = (at: string, input: I) => string;
+/** What a question to the person and the log say. Everything named in it is part of the input, and the act checks it before it sends. */
+const says = <I extends Where>(zh: Sentence<I>, en: Sentence<I>) => (input: I, language: Language): string => {
+  const at = input.repository + (input.number ? "#" + input.number : "") + (input.title === undefined ? "" : language === "zh" ? `“${input.title}”` : ` "${input.title}"`);
+  return language === "zh" ? `${zh(at, input)}，账号 @${input.account.login}` : `${en(at, input)} as @${input.account.login}`;
+};
+/** An agent's question names the item by its title, so that the person knows what he agrees to. Another title there now is `changed`. */
+const named = { ...target, title: text(1_024, { zh: "条目现在的标题；与 GitHub 上不同就不执行", en: "Its title as it is now; nothing is done when GitHub has another" }) };
 const words = text(65_536, { zh: "原样发出的文字（Markdown）", en: "The words exactly as they go out, in Markdown" });
 
 export const createComment = operation({
   ...person, id: "forge.create-comment", feature: "forge.comment", refuses: refusals,
   name: { zh: "在 GitHub 上评论", en: "Comment on GitHub" },
   what: { zh: "以本人的 GitHub 账号发表评论。只能由本人按下。", en: "Post a comment with one’s own GitHub account. Only the person can press it." },
-  input: shape({ ...target, text: words }), output: shape({ comment: number }), says: says("评论", "Comment on"),
+  input: shape({ ...target, text: words }), output: shape({ comment: number }), says: says(at => `评论 ${at}`, at => `Comment on ${at}`),
 });
 export const verdicts = {
   approve: { zh: "通过", en: "Approve" }, changes: { zh: "要求修改", en: "Request changes" }, comment: { zh: "只评论", en: "Comment only" },
@@ -59,7 +66,8 @@ export const reviewPull = operation({
   ...person, id: "forge.review-pull", feature: "forge.review",
   name: { zh: "审阅拉取请求", en: "Review a pull request" },
   what: { zh: "对屏幕上的那次提交给出结论。之后有新提交、换了目标分支或已关闭，就不发出。自己的拉取请求只能评论，不能给出结论。", en: "Give a verdict on the commit that is on the screen. Nothing is sent after a push, another target branch or closing. One’s own pull request can only be commented on." },
-  input: shape({ ...target, seen, verdict: one(verdicts), text: words }), output: shape({ review: number }), says: says("审阅", "Review"),
+  input: shape({ ...target, seen, verdict: one(verdicts), text: words }), output: shape({ review: number }),
+  says: says((at, { verdict, seen }) => `审阅 ${at} 的提交 ${seen.head.slice(0, 7)}：${verdicts[verdict].zh}`, (at, { verdict, seen }) => `Review commit ${seen.head.slice(0, 7)} of ${at}: ${verdicts[verdict].en}`),
   refuses: { ...refusals, own: { zh: "这是你自己的拉取请求。", en: "This is your own pull request." }, "no-words": { zh: "请写明要修改什么。", en: "Say what should change." } },
 });
 export const methods = {
@@ -69,14 +77,15 @@ export const mergePull = operation({
   ...person, id: "forge.merge-pull", feature: "forge.merge", refuses: refusals,
   name: { zh: "合并拉取请求", en: "Merge a pull request" },
   what: { zh: "把屏幕上的那次提交合并到屏幕上的目标分支。两者之一有变化就停下。", en: "Merge the commit on the screen into the target branch on the screen. Stops when either has changed." },
-  input: shape({ ...target, seen, method: one(methods) }), output: shape({ commit: sha }), says: says("合并", "Merge"),
+  input: shape({ ...target, seen, method: one(methods) }), output: shape({ commit: sha }),
+  says: says((at, { seen, method }) => `把 ${at} 合并到 ${seen.base}（${methods[method].zh}）`, (at, { seen, method }) => `Merge ${at} into ${seen.base} (${methods[method].en})`),
 });
 export const createIssue = operation({
   ...person, id: "forge.create-issue", feature: "forge.new-item", refuses: refusals,
   name: { zh: "新建 GitHub 议题", en: "New GitHub issue" },
   what: { zh: "在 GitHub 仓库里新建一个议题。只能由本人按下。", en: "Open a new issue in a GitHub repository. Only the person can press it." },
   input: shape({ account, repository, title: text(256, { zh: "议题标题", en: "Title of the issue" }), text: words }), output: shape({ number }),
-  says: says("新建议题：", "Open an issue in"),
+  says: ({ account, repository, title }, language) => language === "zh" ? `在 ${repository} 新建议题“${title}”，账号 @${account.login}` : `Open the issue "${title}" in ${repository} as @${account.login}`,
 });
 
 /** One change at a time, as something that is so afterwards, never as a switch: doing it twice changes nothing more. */
@@ -92,17 +101,17 @@ export const updateItem = operation({
   ...asked, id: "forge.update-item", feature: "forge.actions",
   name: { zh: "修改 GitHub 条目", en: "Change a GitHub item" },
   what: { zh: "关闭或重新打开、标为可以审阅、加减标签、分配给自己或请人审阅。Agent 每次都要本人确认。", en: "Close or reopen, mark as ready for review, add or remove a label, assign it to oneself or ask for a review. An agent needs the person’s yes each time." },
-  input: shape({ ...target, change }), output: shape({ already: flag({ zh: "本来就是这样", en: "It was so before" }) }),
+  input: shape({ ...named, change }), output: shape({ already: flag({ zh: "本来就是这样", en: "It was so before" }) }),
   refuses: { ...refusals, "no-label": { zh: "这个 GitHub 仓库里没有这个标签。", en: "The repository has no such label." }, "no-user": { zh: "GitHub 上没有这个用户。没有发出任何请求。", en: "GitHub knows no such user. Nobody was asked." }, "only-pull": { zh: "只有拉取请求可以这样做。", en: "Only a pull request can do this." } },
-  says: (input, language) => says(...saysOf(input.change))(input, language),
+  says: says((at, { change, account }) => willBe(at, change, account.login).zh, (at, { change, account }) => willBe(at, change, account.login).en),
 });
-function saysOf(change: ItemChange): [string, string] {
-  if ("state" in change) return change.state === "open" ? ["重新打开", "Reopen"] : ["关闭", "Close"];
-  if ("ready" in change) return ["标为可以审阅：", "Mark as ready for review:"];
-  if ("label" in change) return change.on ? [`加上标签“${change.label}”：`, `Add the label "${change.label}" to`] : [`去掉标签“${change.label}”：`, `Remove the label "${change.label}" from`];
-  if ("mine" in change) return change.mine ? ["分配给自己：", "Assign to oneself:"] : ["取消分配给自己：", "Unassign oneself from"];
+function willBe(at: string, change: ItemChange, me: string): Name {
+  if ("state" in change) return change.state === "open" ? { zh: `重新打开 ${at}`, en: `Reopen ${at}` } : { zh: `关闭 ${at}`, en: `Close ${at}` };
+  if ("ready" in change) return { zh: `把 ${at} 标为可以审阅`, en: `Mark ${at} as ready for review` };
+  if ("label" in change) return change.on ? { zh: `给 ${at} 加上标签“${change.label}”`, en: `Add the label "${change.label}" to ${at}` } : { zh: `去掉 ${at} 的标签“${change.label}”`, en: `Remove the label "${change.label}" from ${at}` };
+  if ("mine" in change) return change.mine ? { zh: `把 ${at} 分配给 @${me}`, en: `Assign ${at} to @${me}` } : { zh: `不再把 ${at} 分配给 @${me}`, en: `No longer assign ${at} to @${me}` };
   const names = change.reviewers.map(name => "@" + name);
-  return ["请 " + names.join("、") + " 审阅", "Ask " + names.join(", ") + " to review"];
+  return { zh: `请 ${names.join("、")} 审阅 ${at}`, en: `Ask ${names.join(", ")} to review ${at}` };
 }
 
 export const reactions = {
@@ -114,14 +123,22 @@ export const react = operation({
   ...person, id: "forge.react", feature: "forge.reactions", refuses: refusals,
   name: { zh: "用表情回应 GitHub 条目", en: "React to a GitHub item" },
   what: { zh: "加上或收回本人的一个表情。", en: "Add or take back one’s own reaction." },
-  input: shape({ ...target, reaction, on: flag({ zh: "加上还是收回", en: "Whether it stands there afterwards" }) }), says: says("回应", "React to"),
+  input: shape({ ...target, reaction, on: flag({ zh: "加上还是收回", en: "Whether it stands there afterwards" }) }),
+  says: says((at, { reaction, on }) => on ? `用 ${reactions[reaction]} 回应 ${at}` : `收回对 ${at} 的 ${reactions[reaction]}`, (at, { reaction, on }) => on ? `React with ${reactions[reaction]} to ${at}` : `Take back ${reactions[reaction]} from ${at}`),
 });
 export const resolveThread = operation({
   ...asked, id: "forge.resolve-thread", feature: "forge.threads", refuses: refusals,
   name: { zh: "解决或重开代码讨论", en: "Resolve or reopen a review thread" },
   what: { zh: "把拉取请求里某一行上的讨论标为已解决，或重新打开。Agent 每次都要本人确认。", en: "Mark the thread on a line of a pull request as resolved, or open it again. An agent needs the person’s yes each time." },
-  input: shape({ ...target, thread: text(256, { zh: "讨论编号，来自 forge.get-pull", en: "The thread, from forge.get-pull" }), resolved: flag({ zh: "是否已解决", en: "Whether it is resolved afterwards" }) }),
-  says: ({ resolved, ...input }, language) => says(resolved ? "解决讨论：" : "重开讨论：", resolved ? "Resolve a thread of" : "Reopen a thread of")(input, language),
+  input: shape({
+    ...named, thread: text(256, { zh: "讨论编号，来自 forge.get-pull", en: "The thread, from forge.get-pull" }),
+    path: text(1_000, { zh: "它所在的文件；与 GitHub 上不同就不执行", en: "The file it stands in; nothing is done when it stands elsewhere" }), line: orNull(many, { zh: "它所在的行；该行已不在则为 null", en: "Its line; null when that is gone" }),
+    resolved: flag({ zh: "是否已解决", en: "Whether it is resolved afterwards" }),
+  }),
+  says: says(
+    (at, { path, line, resolved }) => `${resolved ? "解决" : "重新打开"} ${at} 中 ${path}${line === null ? "" : ":" + line} 的讨论`,
+    (at, { path, line, resolved }) => `${resolved ? "Resolve" : "Reopen"} the thread at ${path}${line === null ? "" : ":" + line} in ${at}`,
+  ),
 });
 
 /** What stood on GitHub before the first attempt, so that a later one can tell its own act from an older one. It goes when the act is settled. */
