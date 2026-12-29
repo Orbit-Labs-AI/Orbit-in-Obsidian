@@ -1,8 +1,9 @@
 import { test } from "node:test";
+import { taskRead } from "../../../src/modules/decision/proposal.ts";
 import assert from "node:assert/strict";
 import { archiveDecision, conclude, createDecision, decisions, deleteDecision, getDecision, listDecisions, propose, reopenDecision, restoreDecision, updateDecision, type DecisionKey } from "../../../src/contracts/decision.ts";
 import { cameOf, items, type ItemCode, type ItemNow, type Row } from "../../../src/contracts/detail.ts";
-import { createTask, getTask, tasks, TieSources } from "../../../src/contracts/task.ts";
+import { archiveTask, createTask, deleteTask, getTask, tasks, TieSources, updateTask } from "../../../src/contracts/task.ts";
 import { resolveConflict, undo, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Tasks } from "../../../src/modules/board/tasks.ts";
@@ -229,9 +230,43 @@ test("an agent cannot undo an option after a person has answered that wording", 
   assert.equal((await a.get(decision)).state, "decided");
 });
 
+for (const edit of ["renamed", "started", "deleted", "archived", "tagged"] as const) {
+  test(`reviewed task effects after a task is ${edit}`, { tags: ["decision.apply"] }, async () => {
+    const { a, task, decision } = await desk(), shown = await a.get(decision);
+    const read = taskRead(a.me.get(tasks, task)!);
+    const decide = () => a.call(conclude, {
+      decision, wording: shown.wording, outcome: [shown.options[0]!.id], reason: "Keep these words",
+      apply: { cancel: [task], create: ["Ship it"], checks: [read] },
+    });
+    const target = { tasks: [task] }, expect = a.me.get(tasks, task)!.$.revision;
+    if (edit === "deleted") await a.call(deleteTask, target, { expect });
+    if (edit === "archived") await a.call(archiveTask, target, { expect });
+    if (edit === "renamed") await a.call(updateTask, { ...target, set: { title: "New task" } }, { expect });
+    if (edit === "started") await a.call(updateTask, { ...target, status: "in-progress" }, { expect });
+    if (edit === "tagged") {
+      await a.call(updateTask, { ...target, set: { tags: { add: ["new"] } } }, { expect });
+      await decide();
+      assert.equal(a.me.get(tasks, task)!.status, "canceled");
+      assert.deepEqual(a.me.get(tasks, task)!.tags, ["new"]);
+      return;
+    }
+    await assert.rejects(decide(), (failure: { code: string; says: { zh: string; en: string } }) => {
+      assert.equal(failure.code, "task-changed");
+      for (const line of [failure.says.en, failure.says.zh]) {
+        assert.ok(line);
+        if (edit === "deleted" || edit === "archived") assert.ok(!line.includes("Send files"));
+        else assert.ok(line.includes(edit === "renamed" ? "New task" : "Send files"));
+      }
+      return true;
+    });
+    assert.equal((await a.get(decision)).state, "open");
+    assert.equal([...a.me.all(tasks)].some(row => row.title === "Ship it"), false);
+  });
+}
+
 test("alone, too, one press decides and starts what waited, and one undo takes both back", { tags: ["decision.outcome","decision.apply"] }, async () => {
   const { a, decision, task } = await desk(), { wording, options } = await a.get(decision);
-  const { act } = await a.call(conclude, { decision, wording, outcome: [options[0]!.id], reason: "Sooner", apply: { start: [task], create: ["Tell the author"] } });
+  const { act } = await a.call(conclude, { decision, wording, outcome: [options[0]!.id], reason: "Sooner", apply: { start: [task], create: ["Tell the author"], checks: [taskRead(a.me.get(tasks, task)!)] } });
   assert.deepEqual([(await a.get(decision)).state, a.me.get(tasks, task)!.status, [...a.me.all(tasks)].length], ["decided", "in-progress", 2]);
   await a.call(undo, { act: act! });
   assert.deepEqual([(await a.get(decision)).state, a.me.get(tasks, task)!.status, [...a.me.all(tasks)].length], ["open", "todo", 1]);

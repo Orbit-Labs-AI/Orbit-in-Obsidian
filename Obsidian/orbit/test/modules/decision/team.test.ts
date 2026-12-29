@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { taskRead } from "../../../src/modules/decision/proposal.ts";
 import assert from "node:assert/strict";
 import {
   applyDecision, archiveDecision, conclude, correctWording, decisions, objectToDecision, reopenDecision, reword,
@@ -228,7 +229,7 @@ test("carrying out an answer needs a reviewed plan; failed task updates roll bac
   const task = (await a.call(createTask, { title: "Buy paper", related: [decision] })).out.tasks[0]!;
   const other = (await a.call(createTask, { title: "Unrelated" })).out.tasks[0]!;
   const dropped = (await a.call(createTask, { title: "Ask press B", prerequisites: [decision] })).out.tasks[0]!;
-  const expected = { decision, review: shown.revision, start: [task], cancel: [dropped], assign: [{ task, add: [{ to: "person" as const, person: "bob" }] }], create: ["Order samples"] };
+  const expected = { decision, review: shown.revision, checks: [task, dropped].map(key => taskRead(a.me.get(tasks, key)!)), start: [task], cancel: [dropped], assign: [{ task, add: [{ to: "person" as const, person: "bob" }] }], create: ["Order samples"] };
   await assert.rejects(a.call(applyDecision, expected), only("plan-changed"));
   await assert.rejects(a.call(applyDecision, { ...expected, cancel: [other] }, { dry: true }), only("unrelated"));
   await assert.rejects(a.call(applyDecision, { ...expected, create: ["Order samples", "  "] }, { dry: true }), only("untitled"));

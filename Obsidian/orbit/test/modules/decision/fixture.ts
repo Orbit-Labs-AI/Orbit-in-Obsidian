@@ -6,7 +6,7 @@ import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
 export class Clock extends World {
-  override run(until = this.now + 25) { return super.run(until); }
+  override run(until = this.now + 300) { return super.run(until); }
 }
 
 /** Keeps some decisions from one person, as a rule for private records does. */

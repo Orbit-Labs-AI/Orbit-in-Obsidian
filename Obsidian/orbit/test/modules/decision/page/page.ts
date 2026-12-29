@@ -2,7 +2,7 @@ import { conclude, createDecision, decisionModule, decisions, getDecision, objec
 import { openItem } from "../../../../src/contracts/detail.ts";
 import { fields, type FieldsService } from "../../../../src/contracts/editor.ts";
 import { identityReads, type IdentityReads } from "../../../../src/contracts/identity.ts";
-import { createTask, tasks, type TaskKey } from "../../../../src/contracts/task.ts";
+import { createTask, tasks, updateTask, type TaskKey } from "../../../../src/contracts/task.ts";
 import { contract, give, implement, offer, Orbit, type Disk, type Module, type Of } from "../../../../src/kernel/index.ts";
 import { screens, state } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
@@ -65,6 +65,7 @@ export async function start() {
     },
     task: async (input: object): Promise<TaskKey> => (await me.call(createTask, input as never)).out.tasks[0]!,
     status: (key: TaskKey) => me.get(tasks, key)?.status,
+    rename: async (key: TaskKey, title: string) => { await me.call(updateTask, { tasks: [key], set: { title } }, { expect: me.get(tasks, key)!.$.revision }); },
     async cast(person: string, decision: DecisionKey, picks: readonly number[], words = "") {
       const one = await as(person);
       await until(() => Boolean(row(decision, one)?.asked) && row(decision, one)?.question === row(decision)?.question);

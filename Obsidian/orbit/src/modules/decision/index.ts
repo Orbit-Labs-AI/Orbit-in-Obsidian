@@ -13,7 +13,7 @@ import { writes } from "./write.ts";
 export default implement(decisionModule, context => ({
   alarms: alarms(context),
   operations: {
-    ...writes(context.device, context.workspace.kind === "team"), ...reads(context),
+    ...writes(context), ...reads(context),
     async openDecisions(_, { by }) {
       const ui = context.use(screens), open = () => ui.open(decisionList);
       if (!by.agent) { await open(); return { shown: "here" }; }

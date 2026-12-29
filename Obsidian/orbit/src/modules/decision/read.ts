@@ -77,7 +77,7 @@ export function reads(context: Context): Pick<Implementation<typeof decisionModu
       const stamp = eye.wrote(decisions, decision, "outcome") ?? row.$.last;
       const author = authorOf(stamp), by = { person: author?.person ?? null, agent: author?.agent?.id ?? null, at: writtenAt(stamp) };
       const [background, reason] = await Promise.all([eye.text(decisions, decision, "background"), eye.text(decisions, decision, "reason")]);
-      const proposal = !replacedBy.length && suggestion(row, current, eye);
+      const proposal = !replacedBy.length && suggestion(context, row, current, eye);
       const related = new Set(row.related);
       for (const task of eye.all(tasks)) if (task.related.includes(decision)) related.add(task.key);
       return {

@@ -262,6 +262,7 @@ export const decisionRefusals = {
   "not-tied": { zh: "只能在票数相同的选项中选", en: "Only one of the tied options can be chosen" }, "two-options": { zh: "投票至少要有两个选项", en: "A vote needs two options" },
   "draft-first": { zh: "Agent 只能先存为草稿，开始投票要由人同意", en: "An agent makes a draft; a person agrees before the vote starts" }, "past": { zh: "截止时间已过", en: "The deadline has passed" },
   deadline: { zh: "请给出新的截止时间，或写明不设截止时间。", en: "Say until when people can vote, or that there is no deadline." },
+  "task-changed": { zh: "相关任务已变化或无法查看，请按最新内容再决定。", en: "A related task changed or is no longer available. Review the updated effects before deciding." },
   unrelated: { zh: "请选择关联或等待这项决策的任务。", en: "Choose a task related to this decision or waiting for it." },
   "unknown-person": { zh: "请先确认你的身份。", en: "Confirm your identity first." },
   "not-owner": { zh: "请由发起人操作。", en: "Only the owner can do that." },
@@ -394,7 +395,12 @@ export const objectToDecision = operation({
   says: saysOf({ zh: "提出异议", en: "Raise an objection" }),
 });
 
+const stamp = shape({ person: orNull(text(80)), agent: orNull(text(80)), at: orNull(moment()) });
+const taskRead = shape({ task: key("task"), title: tasks.fields.title, status: tasks.fields.status, assignees: text(40), repeat: text(40) });
+export type TaskRead = Of<typeof taskRead>;
+const checks = list(taskRead, limits.links * 3, { zh: "操作前看到的任务名称、状态和相关字段", en: "Task title, state and affected fields as seen before acting" });
 const steps = {
+  checks: maybe(checks),
   start: maybe(list(key("task"), limits.links)), cancel: maybe(list(key("task"), limits.links)),
   assign: maybe(list(shape({ task: key("task"), add: list(assignee, limits.links) }), limits.links)), create: maybe(list(text(300), 20)),
 };
@@ -409,7 +415,9 @@ const proposal = shape({
 export const proposals = collection({
   id: "decision.proposals", feature: "decision.outcome", name: { zh: "拟好的决策", en: "Prepared decisions" },
   key: { key: key("proposal") },
-  fields: { decision: maybe(decision), wording: seen, count: text(40), answer: proposal },
+  fields: { decision: maybe(decision), wording: seen, count: text(40), answer: shape({
+    ...proposal.fields, by: stamp, checks,
+  }) },
 });
 
 export const propose = operation({
@@ -418,7 +426,7 @@ export const propose = operation({
   what: { zh: "为自己私下拟好答案、理由和随之落实的改动，轮到自己决定时才显示。不会投票、作决定或更改任务。问题或选票变动后不再显示。", en: "Privately prepares an answer, reason and task changes, shown only when it is your turn to decide. Does not vote, decide or change a task. The suggestion expires when the question or counted ballots change." },
   input: shape({ decision: it, wording: seen, review, ...proposal.fields }), output: written,
   writes: [writes(proposals, { create: true, fields: ["wording", "count", "answer"] })],
-  refuses: refuses("reworded", "changed", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced", "unrelated"),
+  refuses: refuses("reworded", "changed", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced", "unrelated", "task-changed"),
   says: saysOf({ zh: "拟好决策", en: "Prepare a decision" }),
 });
 
@@ -428,11 +436,11 @@ export const conclude = operation({
   what: { zh: "选定一个或几个选项，或写下自己的决定，并说明理由。等它的任务随即可以开始。apply 写明随之落实的改动，与决定一起写入，撤销一次即可全部收回。只能由人做。", en: "Settles on one option, on several or on words of one's own, with the reason. Tasks that waited for it can begin. What follows from it goes along in apply and is written in the same act; one undo takes both back. Only a person does this." },
   input: shape({
     decision: it, wording: seen, review: maybe(review),
-    ...choice, preparedBy, reason: why, again: maybe(orNull(day()), f.again.says),
+    ...choice, preparedBy, preparedVersion: maybe(text(40)), reason: why, again: maybe(orNull(day()), f.again.says),
   }),
   output: written,
   writes: [writes(decisions, { fields: ["outcome", "reason", "again", "points", "closes", "applied"] })], with: [updateTask, cancelTask, assignTask, createTask],
-  refuses: refuses("reworded", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced", "unrelated"),
+  refuses: refuses("reworded", "competing", "nothing-chosen", "no-option", "archived", "decided", "replaced", "unrelated", "task-changed"),
   says: saysOf({ zh: "作出决定", en: "Decide" }),
   replaces: ["team/orbit-decisions/operation/decision.conclude", "personal/orbit-personal/operation/choice.conclude"],
 });
@@ -444,7 +452,7 @@ export const applyDecision = operation({
   input: shape({ decision: it, review, ...steps }),
   output: written,
   writes: [writes(decisions, { fields: ["applied"] })], with: [updateTask, cancelTask, assignTask, createTask],
-  refuses: refuses("unrelated", "decided", "changed", "not-owner", "not-voting"),
+  refuses: refuses("unrelated", "task-changed", "decided", "changed", "not-owner", "not-voting"),
   says: saysOf({ zh: "落实结果", en: "Carry out" }),
   replaces: ["team/orbit-decisions/operation/decision.apply"],
 });
@@ -487,7 +495,7 @@ export const restoreDecision = operation({
   replaces: ["personal/orbit-personal/operation/choice.restore"],
 });
 
-const named = shape({ key: text<Key>(400), title: text(limits.question) }), stamp = shape({ person: orNull(text(80)), agent: orNull(text(80)), at: orNull(moment()) });
+const named = shape({ key: text<Key>(400), title: text(limits.question) });
 const pointShown = list(shape({ id: text(40), words: text(limits.point) }), limits.points);
 export const optionShown = shape({ id: optionId, words: text(limits.option), for: pointShown, against: pointShown });
 const answerShown = { options: list(optionId, limits.options), words: text(limits.option), at: moment() };
@@ -500,7 +508,7 @@ export const pollShown = shape({
   objections: list(shape({ person, words: text(limits.point) }), 1_000),
 });
 export const decisionShown = shape({
-  proposal: maybe(shape({ ...proposal.fields, by: stamp })),
+  proposal: maybe(shape({ ...proposal.fields, by: stamp, version: text(40) })),
   poll: maybe(pollShown), decision, revision: review, wording: seen, question: text(limits.question), state: one(decisionStates), archived: flag(), options: list(optionShown, limits.options),
   background: text(limits.words), reason: text(limits.words), closes: orNull(moment()), again: orNull(day()), due: flag({ zh: "该再看一次了", en: "It is time to look again" }), priority: one(priorities),
   outcome: orNull(shape({ options: list(optionId, limits.options), words: orNull(text(limits.option)), by: stamp, preparedBy })),

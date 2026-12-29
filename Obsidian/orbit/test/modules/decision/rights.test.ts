@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { taskRead } from "../../../src/modules/decision/proposal.ts";
 import assert from "node:assert/strict";
 import {
   applyDecision, archiveDecision, conclude, correctWording, createDecision, decisions, deleteDecision, objectToDecision, reopenDecision, restoreDecision, reword,
@@ -306,7 +307,7 @@ test("deciding carries the result out in the same act, and one undo of whoever d
     const { wording, revision, options } = await member.get();
     return member.call(conclude, { decision, wording, review: revision, outcome: [options[0]!.id], reason: "Nearer", apply }, { expect: revision });
   };
-  const apply = { start: [first], cancel: [second], create: ["Send the files"] };
+  const apply = { start: [first], cancel: [second], create: ["Send the files"], checks: [first, second].map(key => taskRead(b.me.get(tasks, key)!)) };
   await assert.rejects(conclusion(b, { start: [other] }), only("unrelated"));
   await assert.rejects(conclusion(a, apply), only("tied"));
   assert.equal((await b.get()).state, "tie");

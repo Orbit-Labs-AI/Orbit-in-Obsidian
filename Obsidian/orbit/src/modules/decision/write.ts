@@ -2,9 +2,9 @@ import {
   CASTS_KEPT, correctionBetween, decisionModule, decisionRefusals, decisions, getDecision, plain, proposals, standing, updateDecision, wordingOf,
   type Cast, type conclude, type Decision, type DecisionKey, type Option, type Outcome, type Point,
 } from "../../contracts/decision.ts";
-import { assignTask, cancelTask, createTask, tasks, updateTask } from "../../contracts/task.ts";
-import { digest, Refusal, type By, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
-import { countSeen, isTied, proposalKey } from "./proposal.ts";
+import { assignTask, cancelTask, createTask, statuses, tasks, updateTask } from "../../contracts/task.ts";
+import { digest, Refusal, type By, type Context, type FieldOf, type May, type Implementation, type Of, type Stamp, type Tx } from "../../kernel/index.ts";
+import { countSeen, isTied, proposalKey, reviewed, taskRead } from "./proposal.ts";
 import { checkEarlyCloseClock } from "./count/index.ts";
 import { answerId, blocked, breakerOf, eligible, known, ownerOf, poll, settled } from "./poll.ts";
 import { authorOf } from "../../shared/author.ts";
@@ -185,13 +185,31 @@ function cast(tx: Tx, key: DecisionKey, wording: string, options: readonly strin
 /** What follows from an outcome is written with it, by the operations of the tasks and with their rights. */
 type Steps = NonNullable<Of<typeof conclude.input>["apply"]>;
 
-function checkSteps(tx: Tx, row: Decision, { start = [], cancel = [], assign = [], create = [] }: Steps) {
+function checkSteps(tx: Tx, row: Decision, { start = [], cancel = [], assign = [], create = [], checks }: Steps, preparing = false) {
   const keys = [...start, ...cancel, ...assign.map(one => one.task)];
   if (!keys.length && !create.length || start.some(key => cancel.includes(key))) refuse("unrelated");
-  for (const key of new Set(keys)) {
+  const read = new Map(checks?.map(one => [one.task, one]));
+  const assigning = new Set(assign.map(one => one.task)), canceling = new Set(cancel);
+  return [...new Set(keys)].map(key => {
     const task = tx.visible.get(tasks, key);
-    if (!task || task.$.private || !(row.related.includes(key) || task.prerequisites.includes(row.key) || task.related.includes(row.key))) refuse("unrelated");
-  }
+    if (!task || task.$.private || task.archived) return refuse("task-changed");
+    const before = read.get(key);
+    if (!(row.related.includes(key) || task.prerequisites.includes(row.key) || task.related.includes(row.key))) return refuse(before ? "task-changed" : "unrelated");
+    const now = taskRead(task);
+    if (preparing && !checks) return now;
+    if (!before || task.status === "done" || task.status === "canceled") return refuse("task-changed");
+    const field = before.title !== now.title ? ["标题", "title"] : before.status !== now.status ? ["状态", "status"] :
+      assigning.has(key) && before.assignees !== now.assignees ? ["负责人", "assignees"] :
+      canceling.has(key) && before.repeat !== now.repeat ? ["重复规则", "repeat rule"] : null;
+    if (field) {
+      const status = statuses[task.status];
+      throw new Refusal("task-changed", {
+        zh: `任务的${field[0]}已变更，现在是“${task.title}”（${status.zh}），请核对后再决定。`,
+        en: `The task’s ${field[1]} changed: “${task.title}” is now ${status.en}. Review it before deciding.`,
+      });
+    }
+    return now;
+  });
 }
 
 function checkChoice(row: Decision, outcome: readonly string[], words?: string) {
@@ -209,7 +227,8 @@ function carryOut(tx: Tx, row: Decision, steps: Steps) {
   for (const title of create) tx.do(createTask, { title, related: [row.key] });
 }
 
-export function writes(device: string, team: boolean): Writes {
+export function writes(context: Context): Writes {
+  const { device } = context, team = context.workspace.kind === "team";
   const owned = (tx: Tx, row: Decision) => {
     if (team && ownerOf(row) !== tx.by.person) refuse("not-owner");
     return row;
@@ -305,17 +324,18 @@ export function writes(device: string, team: boolean): Writes {
       if (row.$.revision !== review) refuse("changed");
       if (current ? current.outcome : standing(row)) refuse("decided");
       checkChoice(row, outcome, words);
-      if (apply) checkSteps(tx, row, apply);
+      const checks = apply ? checkSteps(tx, row, apply, true) : [];
       const key = proposalKey(decision, tx.by.person), before = tx.visible.get(proposals, key);
-      const answer = { ...outcome.length && { outcome }, ...words?.trim() && { words: words.trim() }, reason, ...apply && { apply } };
-      const values = { wording, count: countSeen(row, current, tx), answer };
+      const count = countSeen(row, current, tx), by = { person: tx.by.person, agent: tx.by.agent?.id ?? null, at: tx.now };
+      const answer = { ...outcome.length && { outcome }, ...words?.trim() && { words: words.trim() }, reason, ...apply && { apply }, by, checks };
+      const values = { wording, count, answer };
       if (before) {
         if (!before.$.private || before.decision !== decision || before.$.open.length) refuse("competing");
         tx.change(proposals, key, values);
       } else tx.create(proposals, { decision, ...values }, { key, private: true });
       return said(decision);
     },
-    conclude(tx, { decision, wording, outcome = [], words, reason, again, review, apply, preparedBy }) {
+    conclude(tx, { decision, wording, outcome = [], words, reason, again, review, apply, preparedBy: useDraft, preparedVersion }) {
       const row = active(tx, decision, wording);
       let tie = false;
       if (team) {
@@ -349,9 +369,11 @@ export function writes(device: string, team: boolean): Writes {
         clean(tx, row);
       }
       const chosen = checkChoice(row, outcome, words);
-      const result: Outcome = { options: outcome, wording, chosen, ...preparedBy && { preparedBy }, ...tie && { tie }, ...words?.trim() && { words: words.trim() } };
+      const version = (useDraft || preparedVersion) && reviewed(context, row, team ? poll(row, tx, Date.parse(tx.now)) : null, tx, preparedVersion);
+      if (preparedVersion && !version) refuse("changed");
+      const result: Outcome = { options: outcome, wording, chosen, ...version && { preparedBy: { agent: version.agent } }, ...tie && { tie }, ...words?.trim() && { words: words.trim() } };
       tx.change(decisions, decision, { outcome: result, reason: reason ?? "", ...team && { applied: apply ? answerId(row, result) : null }, ...again !== undefined && { again } });
-      if (apply) carryOut(tx, row, apply);
+      if (apply) carryOut(tx, row, version && !apply.checks ? { ...apply, checks: version.checks } : apply);
       return said(decision);
     },
     applyDecision(tx, { decision, review, ...steps }) {

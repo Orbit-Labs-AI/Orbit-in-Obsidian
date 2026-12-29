@@ -3,7 +3,7 @@ import {
 } from "../../contracts/decision.ts";
 import { sends } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
-import { digest, undo, type ActId, type Context, type Day, type Draw, type Name, type Of, type Rec } from "../../kernel/index.ts";
+import { digest, Refusal, undo, type ActId, type Context, type Day, type Draw, type Name, type Of, type Rec } from "../../kernel/index.ts";
 import {
   ActionRow, AlertBar, Answers, asWritten, Button, counted, h, mount, Native, pair, PlainField, lastPress, state, toast, UnfoldingAction,
   type Answer, type Child, type From, type Keep, type Life, type State, type Words,
@@ -69,16 +69,16 @@ export const options = (context: Context, people: People): Draw => (screen, stay
       const row = current(), incoming = available.value[0], last = prepared.peek();
       const now = row && team ? poll(row, stay, context.now()) : null;
       const mayUse = row && !nearby.value.some(one => one.key !== item) && turn(row, now, stay.me);
-      if (last && (!incoming || !mayUse || !suggestion(row, now, stay, last))) clear();
+      if (last && (!incoming || !mayUse || !suggestion(context, row, now, stay, last))) clear();
       if (!mayUse || !incoming || incoming.$.revision === offered) return;
-      const answer = suggestion(row, now, stay, incoming);
+      const answer = suggestion(context, row, now, stay, incoming);
       if (!answer) return;
       offered = incoming.$.revision;
       if (choice.peek().length || editing.peek()) return;
       prepared.value = incoming;
       if (answer.words) ownWords.value = answer.words;
       choice.value = answer.words ? [now?.state === "tie" ? OWN + answer.words : OTHER] : answer.outcome!;
-      follows.fill(answer.apply);
+      follows.fill(answer.apply, incoming.answer.checks);
     });
     life.on(screen.el, "keydown", event => {
       if (event.key === "Escape" && (choice.peek().length || writing.peek()) && !event.isComposing) { event.preventDefault(); event.stopPropagation(); clear(); writing.value = false; }
@@ -110,7 +110,7 @@ export const options = (context: Context, people: People): Draw => (screen, stay
       const now = team ? poll(row, stay, context.now()) : null, info = now && showPoll(row, now, stay.me, !frozen), outcome = now ? now.outcome : standing(row);
       const owner = !info || info.owner === stay.me, draft = now?.state === "draft", tied = info && now.state === "tie" ? info.tied : null;
       const voting = info?.canVote === true, deciding = !frozen && turn(row, now, stay.me);
-      const source = deciding && prepared.value, preparedBy = source ? { agent: source.$.last.by?.agent?.id ?? null } : undefined;
+      const source = deciding && prepared.value, preparedBy = source ? { agent: source.answer.by.agent } : undefined;
       const carries = owner && !frozen && now?.state === "decided" && now.count.decidedBy === "votes";
       const name = (id: string): Words => pair(people.listed(id, stay));
 
@@ -162,12 +162,15 @@ export const options = (context: Context, people: People): Draw => (screen, stay
               const event = pressed(), answer = latest.given(), { row } = latest, apply = follows.input();
               if (!answer) return refused(words.own);
               try {
-                const { act } = await send({ by: conclude, input: { decision: item, wording, ...team && { review: row.$.revision }, ...answer, reason, ...preparedBy && { preparedBy }, ...!row.again && again.peek() && { again: again.peek() as Day }, ...apply && { apply } }, expect: [row.$.revision] }, event);
+                const { act } = await send({ by: conclude, input: { decision: item, wording, ...team && { review: row.$.revision }, ...answer, reason, ...source && { preparedBy: { agent: source.answer.by.agent }, preparedVersion: digest(source.$.revision) }, ...!row.again && again.peek() && { again: again.peek() as Day }, ...apply && { apply } }, expect: [row.$.revision] }, event);
                 if (act) done(act, latest.carries ? words.carried : apply ? words.done : words.decided);
                 clear();
                 ownWords.value = again.value = "";
                 return { done: true };
-              } catch (failure) { return failed(failure); }
+              } catch (failure) {
+                if (failure instanceof Refusal && failure.code === "task-changed") follows.refresh();
+                return failed(failure);
+              }
             },
           });
           active.frame(() => element.scrollIntoView({ block: "nearest" }));

@@ -153,6 +153,28 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     await shows("Tie: you choose among the answers that are tied.");
   }));
 
+  test("a changed task stops the whole decision, keeps the edited reason and can be reviewed in place", { tags: ["decision.apply"] }, t => use(t, async ({ screen, open, press, shows, until }) => {
+    const [key, stop] = await screen.run(async (paper: object) => {
+      const key = await votes.make(paper as never), stop = await votes.task({ title: "Compare quotes", prerequisites: [key] });
+      await votes.cast("p-marta", key, [0]); await votes.cast("p-shen", key, [1]);
+      await votes.end(key);
+      await votes.prepare(key, 1, "Keep it", { cancel: [stop] });
+      return [key, stop] as const;
+    }, PAPER);
+    await open(key);
+    await until(() => document.querySelector<HTMLTextAreaElement>(".orbit-dialog textarea")?.value === "Keep it");
+    await screen.click(await screen.at(".orbit-dialog textarea"));
+    await screen.key("End");
+    await screen.type(" for later.");
+    await screen.run((key: TaskKey) => votes.rename(key, "Order paper"), stop);
+    await press("Decide");
+    await shows("Order paper");
+    await until((key: DecisionKey, stop: TaskKey) => !votes.row(key).outcome && votes.status(stop) === "todo" && document.querySelector<HTMLTextAreaElement>(".orbit-dialog textarea")?.value === "Keep it for later.", key, stop);
+    await press("Decide");
+    await until((stop: TaskKey) => votes.status(stop) === "canceled", stop);
+    strictEqual((await screen.run((key: DecisionKey) => votes.get(key), key)).reason, "Keep it for later.");
+  }));
+
   test("the person breaking a tie gets an editable answer and reason with the proposed changes; Decide carries them out and Undo restores both", { tags: ["decision.outcome", "decision.apply"] }, t => use(t, async ({ screen, open, answer, press, shows, read, picture, until }) => {
     const [key, start, stop] = await screen.run(async (paper: object) => {
       const key = await votes.make(paper as never), start = await votes.task({ title: "Order the paper", prerequisites: [key] }), stop = await votes.task({ title: "Compare quotes", prerequisites: [key] });
