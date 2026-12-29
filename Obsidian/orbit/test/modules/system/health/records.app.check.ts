@@ -160,6 +160,12 @@ for (const zh of [false, true]) {
       await hand.until("the list is quiet again", () => document.querySelector<HTMLElement>(".orbit-setting-find input")?.offsetWidth && !document.body.innerText.includes("有些记录暂时读不了"));
       await hand.run(() => [...document.querySelectorAll<HTMLElement>(".setting-item-name")]
         .find(node => node.innerText.trim() === "维护")?.scrollIntoView({ block: "center" }));
+      await hand.until("Maintenance is visible again", () => {
+        const name = [...document.querySelectorAll<HTMLElement>(".setting-item-name")].find(node => node.innerText.trim() === "维护");
+        if (!name) return false;
+        const { left, top, width, height } = name.getBoundingClientRect();
+        return name.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      });
       await still();
       await hand.picture("zh-quiet");
     }
