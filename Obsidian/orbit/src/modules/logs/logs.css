@@ -1,33 +1,33 @@
 @layer orbit.parts {
   .orbit-logs-opened {
-    gap: 14px;
+    gap: 12px;
+    overflow-wrap: anywhere;
   }
 
   .orbit-logs-opened-head {
-    display: flex;
-    align-items: first baseline;
-    justify-content: space-between;
+    display: grid;
+    grid: auto / 1fr auto;
+    align-items: baseline;
     gap: 12px;
   }
 
   .orbit-logs-excerpt {
-    max-block-size: 320px;
-    margin: 0;
-    padding: 12px 14px;
+    max-block-size: min(320px, 45vh);
+    padding: 12px;
     overflow: auto;
     overscroll-behavior: contain;
-    font-family: var(--font-monospace);
-    font-size: var(--orbit-small);
-    line-height: 1.55;
+    scroll-margin: 8px;
+    font: var(--orbit-small)/1.55 var(--font-monospace);
     white-space: pre-wrap;
+    -webkit-user-select: text;
     user-select: text;
   }
 
   @container orbit (inline-size >= 900px) {
     .orbit-logs-beside[data-open] {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 380px);
-      column-gap: 40px;
+      grid-template-columns: minmax(0, 1fr) 380px;
+      gap: 32px;
     }
 
     .orbit-logs-beside-opened {
