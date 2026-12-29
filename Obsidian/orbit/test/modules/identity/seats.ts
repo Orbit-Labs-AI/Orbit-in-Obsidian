@@ -1,8 +1,9 @@
-import { identityModule, identityReads, identitySeed, listDevices, thisDevice } from "../../../src/contracts/identity.ts";
+import { identityModule, identityReads, listDevices } from "../../../src/contracts/identity.ts";
 import type { Card, DeviceRow, IdentityReads, Signed, ThisDevice } from "../../../src/contracts/identity.ts";
-import { offer, Orbit } from "../../../src/kernel/index.ts";
+import { Orbit } from "../../../src/kernel/index.ts";
 import type { Operation } from "../../../src/kernel/index.ts";
 import { device as thisDeviceOf, person as personOf, random as hexRandom } from "../../../src/platform/host/device.ts";
+import { deviceServices } from "../../../src/platform/host/kernel.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { Disk, hash, random, Time } from "../../kernel/store/disk.ts";
 
@@ -90,10 +91,7 @@ export class Seat {
         workspace: { kind: "solo", name: "Vault" },
         language: this.language,
         person: this.person,
-        services: [
-          offer(thisDevice, host),
-          offer(identitySeed, { name: this.name, form: this.form, called: this.called }),
-        ],
+        services: deviceServices(host, { name: this.name, form: this.form, called: this.called }),
       },
     );
     await this.orbit.caughtUp();

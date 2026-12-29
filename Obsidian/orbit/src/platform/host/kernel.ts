@@ -1,4 +1,5 @@
-import type { Clock, Disk as Files, Host as KernelHost, Name } from "../../kernel/index.ts";
+import { identitySeed, thisDevice, type FirstCard, type ThisDevice as DeviceService } from "../../contracts/identity.ts";
+import { offer, Refusal, type Clock, type Disk as Files, type Host as KernelHost, type Name } from "../../kernel/index.ts";
 import { logKeys, type ThisDevice } from "./device.ts";
 import type { Local } from "./local.ts";
 import type { Disk } from "./disk.ts";
@@ -14,6 +15,38 @@ export interface Host {
   readonly lacks: Name | null;
   random(length: number): string;
   hash(text: string): Promise<string>;
+}
+
+export function deviceServices(device: ThisDevice, first: FirstCard) {
+  const { id, key, previous } = device;
+  const provider = offer<DeviceService>(thisDevice, {
+    for({ module, signal }) {
+      const check = () => {
+        if (signal.aborted || id !== device.id) throw new Refusal("over", thisDevice.missing);
+      };
+      return Object.freeze<DeviceService>({
+        id, key, name: first.name, form: first.form,
+        ...(module === "identity" && previous && { previous }),
+        async sign(purpose, line) {
+          check();
+          if (purpose !== module || (purpose !== "identity" && purpose !== "delivery") || typeof line !== "string") throw new Refusal("forbidden", thisDevice.missing);
+          const signed = await device.sign(purpose, line).catch(() => {
+            throw new Refusal("failed", { en: "This device could not sign.", zh: "这台设备无法签名。" });
+          });
+          check();
+          return signed;
+        },
+        async renew(why) {
+          check();
+          if (module !== "identity" || (why !== "removed" && why !== "person")) throw new Refusal("forbidden", thisDevice.missing);
+          await device.renew(why).catch(() => {
+            throw new Refusal("failed", { en: "Orbit could not restart this device.", zh: "Orbit 无法让这台设备重新开始。" });
+          });
+        },
+      });
+    },
+  });
+  return [provider, offer(identitySeed, Object.freeze(first))];
 }
 
 const images = new WeakMap<Local, Files>();

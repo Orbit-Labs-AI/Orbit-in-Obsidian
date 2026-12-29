@@ -4,7 +4,7 @@ export const features = [
   {"id":"identity.agents","zh":"我的 Agent","en":"My agents","what":"See which agents run on which of my devices, name them there, and switch on where they answer my other devices."},
   {"id":"identity.alias","zh":"我的名字","en":"My name","what":"Choose the name under which I appear on this device and in exported files.","solo":"changed: an optional name for exported files"},
   {"id":"identity.avatar","zh":"头像和颜色","en":"Avatar and colour","what":"Know a person by initial and a colour that never changes.","solo":"changed: shown only beside an agent"},
-  {"id":"identity.devices","zh":"设备列表","en":"List of devices","what":"See which devices work in this vault and whose they are, and name this one."},
+  {"id":"identity.devices","zh":"设备列表","en":"List of devices","what":"See which devices use this vault and whose they are, name this one and compare the codes on their signed records."},
   {"id":"identity.expected-members","zh":"从笔记读取名单","en":"Names from a note","what":"Take expected members from a table in a note, as names and never as proof.","solo":"hidden","level":"advanced"},
   {"id":"identity.explain","zh":"为什么是这个名字","en":"Why this name","what":"Read why a name stands on a record: which device wrote it and who said here whose that is.","level":"advanced"},
   {"id":"identity.groups","zh":"小组名单","en":"List of groups","what":"Mention several members with one @.","solo":"hidden"},
