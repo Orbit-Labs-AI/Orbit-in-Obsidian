@@ -356,7 +356,7 @@ export const dialog: readonly Proof[] = [
             const entries = Array.from({ length: 16 }, (_, i) => ({
               id: `c${i}`,
               author: { kind: i % 2 === 0 ? "me" as const : "person" as const, name: i % 2 === 0 ? "我" : "林澈" },
-              at: Date.UTC(2026, 9, 10, 9, i),
+              at: new Date(Date.UTC(2026, 9, 10, 9, i)).toISOString(),
               body: {
                 key: `c${i}`,
                 draw: (el: HTMLElement) => { el.textContent = `Reply ${i + 1}: This is a multi-line comment checking that long threads scroll inside their stream while head and composer remain pinned.`; },
@@ -407,7 +407,7 @@ export const dialog: readonly Proof[] = [
             const entries = Array.from({ length: n }, (_, i) => ({
               id: `t${i}`,
               author: { kind: "person" as const, name: "林澈" },
-              at: Date.UTC(2026, 9, 10, 9, i % 60),
+              at: new Date(Date.UTC(2026, 9, 10, 9, i % 60)).toISOString(),
               body: { key: `t${i}`, draw: (el: HTMLElement) => { el.textContent = `Task comment ${i + 1}`; } },
             }));
             orbit.openDialog(ground, life, {
