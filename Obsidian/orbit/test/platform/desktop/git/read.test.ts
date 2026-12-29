@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { lab, all } from "./lab.ts";
 import { openGit } from "../../../../src/platform/desktop/git/index.ts";
 
-test("the root must be a repository of its own; an unborn, packed and detached HEAD can all be read", async t => {
+test("the root must be a repository of its own; an unborn, packed and detached HEAD can all be read", { tags: ["git.repository-forms"] }, async t => {
   const { home, root, git, commit, write } = await lab(t);
   await assert.rejects(openGit(home), { kind: "not-repository" });
   await write("dir/first", "file");
@@ -27,7 +27,7 @@ test("the root must be a repository of its own; an unborn, packed and detached H
   await assert.rejects(repo.head(abort), { kind: "cancelled" });
 });
 
-test("a linked worktree hears the shared nested ref and its own HEAD, without polling Git", { timeout: 15000 }, async t => {
+test("a linked worktree hears the shared nested ref and its own HEAD, without polling Git", { tags: ["git.repository-forms"], timeout: 15000 }, async t => {
   const { home, git, write, commit, at } = await lab(t);
   await write("x.md", "x");
   await commit();
@@ -50,7 +50,7 @@ test("a linked worktree hears the shared nested ref and its own HEAD, without po
 });
 
 for (const [format, refs] of [["sha1", "files"], ["sha256", "reftable"]] as const) {
-  test(format + " and " + refs + ": objects, literal tree paths, renames, arbitrary bytes and missing names share batches", async t => {
+  test(format + " and " + refs + ": objects, literal tree paths, renames, arbitrary bytes and missing names share batches", { tags: ["git.repository-forms"] }, async t => {
     const { root, git, write, commit } = await lab(t, "--object-format=" + format, "--ref-format=" + refs);
     await git("config", "core.precomposeUnicode", "false");
     const names = ["-x", "空 白/文\n件", "tab\t[ab]*", "UPPER.md", "lower.md", "é.md", "e\u0301-other.md", "@marker"];

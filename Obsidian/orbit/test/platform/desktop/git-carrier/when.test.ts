@@ -25,7 +25,7 @@ function handClock() {
   } };
 }
 
-test("a quiet hour starts no program, and a person at the window is what asks", { tags: ["sync.wake"] }, async t => {
+test("a quiet hour starts no program, and a person at the window is what asks", { tags: ["git.idle-cost", "sync.wake"] }, async t => {
   const { add } = await shared(t), { clock, pass } = handClock();
   const ann = await add("Ann", { clock });
   await ann.now();
@@ -64,7 +64,7 @@ test("nobody reads synced while a change still waits for its three seconds, or w
   stop.abort();
 });
 
-test("a page goes out three seconds after the last key, and after fifteen while somebody goes on writing", async t => {
+test("a page goes out three seconds after the last key, and after fifteen while somebody goes on writing", { tags: ["git.auto-cycle"] }, async t => {
   const { add, there } = await shared(t), { clock, pass } = handClock();
   let pushed = 0;
   const ann = await add("Ann", { clock, passed: step => { if (step === "pushed") pushed++; } });

@@ -55,7 +55,7 @@ test("missing Git, a deadline, too much output and early stdin close are differe
   await assert.rejects(processGit.read(["-e", "process.exit(2)"], { input: Buffer.alloc(10_000_000) }), { kind: "failed" });
 });
 
-test("abort and disposal end the whole process group before releasing a slot; a queued request can be stopped", { skip: process.platform === "win32" }, async t => {
+test("abort and disposal end the whole process group before releasing a slot; a queued request can be stopped", { tags: ["git.own-repository"], skip: process.platform === "win32" }, async t => {
   const { root } = await lab(t);
   const runner = new GitProcess(root, { binary: process.execPath, prefix: [], concurrency: 1 });
   t.after(() => runner.dispose());
