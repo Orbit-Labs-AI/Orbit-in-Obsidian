@@ -2,7 +2,7 @@ import { blanks, items, openItem, openNew, parts, sends, showing, type BlankKey,
 import { Refusal, type Item, type Key, type Name, type Rec } from "../../kernel/index.ts";
 import { state } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
-import { onlyHere, Page, undoWrite, type Home, type Note, type Part, type Ports } from "./page.ts";
+import { homesOf, onlyHere, Page, undoWrite, type Home, type Note, type Part, type Ports } from "./page.ts";
 import { along, fitting, sameDraft } from "./rules.ts";
 
 export type Shown = Page | Blank;
@@ -55,7 +55,7 @@ export class Desk {
       new Promise<void>(ready => ports.stay.items(parts, all => { this.#others = all; ready(); })),
     ]);
     ports.stay.modules(all => {
-      this.#homes = new Map(all.flatMap(({ of: { collections = [], labels = {} } }) => collections.flatMap(of => { const kind = Object.values(of.key)[0]?.prefix; return kind && of.place !== "device" ? [[kind, { of, labels }] as const] : []; })));
+      this.#homes = homesOf(all);
     });
     ports.stay.live(blanks, {}, rows => {
       this.#begun = rows.filter(row => sameDraft(row, ports.stay.me, ports.stay.workspace.name));

@@ -1,3 +1,6 @@
+import { ensureFile, fileRegister, registeredFiles, type FileRegister } from "./document.ts";
+import { managedNotes, noteRegions } from "./docmodel.ts";
+import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reconcileNote, takeLine, updateCheckbox, writeLine, writePage } from "./task-notes.ts";
 import { dated } from "./calendar.ts";
 import { reference } from "./reference.ts";
 import { createProject, noPerson, projects } from "./project.ts";
@@ -5,7 +8,7 @@ import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   collection, command, contract, digest, give, day, each, either, event, flag, key, list, long, maybe, moment, named, number, one, operation, orNull, patch, point, setting, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { By, Eye, FieldOf, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
+import type { By, Eye, FieldOf, Item, Key, Language, Look, Name, Of, Patch, Rec, Revision, Stay, Stop, Type, Watch } from "../kernel/index.ts";
 import { repeat, storedRepeat } from "./repeat.ts";
 import { act, detailModule, itemKind, items, openNew, parts as itemParts, unitOf } from "./detail.ts";
 import { ensureFile, registeredFiles } from "./document.ts";
@@ -234,7 +237,6 @@ export type NewTask = Of<typeof newTask>;
 const circle: Name = { zh: "这样任务会等待自己", en: "The task would wait for itself" };
 const deep: Name = { zh: "最多八层", en: "Eight levels at most" };
 const closed: Name = { zh: "任务已结束，先重新打开", en: "The task is closed; reopen it first" };
-const unavailable: Name = { zh: "暂时不能保存私人任务，尚未写入。", en: "Private storage isn't available yet. Nothing was written." };
 
 const openBelow: Name = { zh: "请先查看还有哪些子任务未完成。", en: "Review the open subtasks before finishing." };
 const stillWaits: Name = { zh: "任务还在等待", en: "The task still waits" };
@@ -254,10 +256,19 @@ export const createTask = operation({
   }),
   output: createdOutput,
   writes: [writes(tasks, { create: true })],
-  refuses: { untitled, circle, "too-deep": deep, hidden, closed, off: unavailable, waiting: stillWaits, "unknown-person": noPerson },
+  refuses: { untitled, circle, "too-deep": deep, hidden, closed, waiting: stillWaits, "unknown-person": noPerson },
   says: ({ title: name, ...more }, language, nameOf) => says({ zh: "新建任务", en: "Make a task" })({ tasks: [name], ...more }, language, nameOf),
   replaces: ["team/orbit-identity/operation/task.create", "personal/orbit-personal/operation/task.create"],
   example: { input: { title: "Book the room", due: "2026-12-31" } },
+});
+
+export const promoteCheckbox = operation({
+  id: "task.promote-checkbox", feature: "task.checkbox", does: "reach", agent: "may", resumes: true,
+  name: { zh: "把复选框变成任务", en: "Turn a checkbox into a task" },
+  what: { zh: "为普通复选框安排日期、优先级、负责人或子任务，把任务编号写回原来的那一行。", en: "Give a plain checkbox a date, priority, assignee or subtask. Mark its original line with the task ID." },
+  input: shape({ file, at: boxAt, due: draft.due, priority: maybe(priority), assignees: maybe(assignees), subtasks: maybe(list(newTask, limits.members)) }),
+  output: shape({ task, line: one(["written"]), undo: text(100) }),
+  says: ({ file }, language, name) => (language === "zh" ? "在笔记中创建任务：" : "Make a task in ") + name(file),
 });
 
 export const splitTask = operation({
@@ -270,7 +281,7 @@ export const splitTask = operation({
   }),
   output: written,
   writes: [writes(tasks, { create: true }), writes(tasks, { fields: ["description"] })],
-  refuses: { untitled, circle, hidden, "too-deep": deep, closed, off: unavailable, waiting: stillWaits, "unknown-person": noPerson, "step-changed": { zh: "找不到唯一对应的清单行", en: "The checklist line is missing or ambiguous" } },
+  refuses: { untitled, circle, hidden, "too-deep": deep, closed, waiting: stillWaits, "unknown-person": noPerson, "step-changed": { zh: "找不到唯一对应的清单行", en: "The checklist line is missing or ambiguous" } },
   says: ({ task: parent, into }, language, nameOf) => says({ zh: "拆分任务", en: "Split the task" })({ tasks: [parent], ...{ into } }, language, nameOf),
 });
 
@@ -370,7 +381,8 @@ export const submitTask = operation({
   ...authority("submit"), feature: "task.acceptance", does: "write",
   name: { zh: "提交验收", en: "Submit for acceptance" },
   what: { zh: "说明已经做完，等验收人确认。Agent 做完也只到这一步。", en: "Says that the work is finished and may be accepted. This is as far as an agent can take it." },
-  input: shape({ tasks: which, report: maybe(text(limits.words, { zh: "做了什么，怎么核对", en: "What was done and how to check it" })), files: maybe(list(file, limits.members, { zh: "成果", en: "The results" })) }),
+  with: [updateTask],
+  input: shape({ tasks: which, title: maybe(tasks.fields.title), report: maybe(text(limits.words, { zh: "做了什么，怎么核对", en: "What was done and how to check it" })), files: maybe(list(file, limits.members, { zh: "成果", en: "The results" })) }),
   output: written,
   writes: [writes(tasks, { fields: ["files"], only: { status: ["in-review"] } })],
   refuses: { closed, "already-submitted": { zh: "任务已在等待验收，这份说明没有保存。请先退回，再重新提交。", en: "It already awaits acceptance, so this report wasn't saved. Send it back first, then submit it again." } },
@@ -429,7 +441,8 @@ export const reopenTask = operation({
   ...authority("reopen"), feature: "task.status", does: "write",
   name: { zh: "重新打开任务", en: "Reopen a task" },
   what: { zh: "已完成或已取消的任务回到待处理，之前的完成留在历史里。已验收的任务只能由人重新打开。", en: "Returns a done or canceled task to Todo and keeps the earlier completion in history. Only a person can reopen accepted work." },
-  input: shape({ tasks: which, reason }),
+  with: [updateTask],
+  input: shape({ tasks: which, reason, title: maybe(tasks.fields.title) }),
   output: written,
   writes: [writes(tasks, { only: { status: ["todo"], accepted: [null] }, takes: { status: ["done"] } })],
   says: says({ zh: "重新打开", en: "Reopen" }),
@@ -518,11 +531,13 @@ export const getTask = operation({
       status: one(statuses), priority,
       start: orNull(day()), due: orNull(day()), estimate: orNull(number(0, 1_000, tasks.fields.estimate.says)), repeat: orNull(repeat), archived: flag(), created: orNull(moment()), private: flag(),
     })),
+    said: orNull(shape({ did: text(200), by: orNull(shape({ person, agent: orNull(agent) })), at: moment(), words: text(limits.words) },
+      { zh: "当前状态附带的提交说明或原因。个人空间只标明 Agent。", en: "The report or reason for the current status. In a personal workspace only agents are named." })),
     project: orNull(shape({ key: key("project"), name: text(100), note: orNull(file) })),
     parents: list(shape({ key: task, title: text(limits.title) }), limits.levels),
     facts: orNull(shape({ ready: flag(), next: flag(), overdue: flag(), acceptance: orNull(one(["asked", "accepted", "again"])) })),
     tags: page(text(100)), assignees: page(assignee), subtasks: page(line), waiting: page(waiting), dependents: page(line), related: page(tie),
-    files: page(shape({ key: file, name: text(300) })),
+    files: page(shape({ key: file, name: text(1_100) })),
 
     threads: page(shape({ key: key("thread"), open: flag() })), runs: page(shape({ key: key("run"), state: one(["working", "waiting", "failed", "ended"]) })),
     people: orNull(shape({ askedBy: orNull(person), acceptor: person, editing: one(["team", "participants", "asker"]) }, { zh: "个人空间里没有", en: "null in a personal workspace" })),
@@ -620,8 +635,31 @@ export const restored = event({ id: "task.restored", feature: "task.delete", nam
 export class TieSources {
   readonly #sources = new Map<string, TieSource>();
   readonly #changes = new Set<() => void>();
+  readonly #listed = Promise.withResolvers<void>();
+  #entry: Item<Record<string, never>, FileRegister> | undefined;
+  #register: FileRegister | undefined;
+  async ready() {
+    await this.#listed.promise;
+    const item = this.#entry;
+    if (item && !this.#register) {
+      const register = item.code ?? await item.load();
+      if (this.#entry === item) this.#setRegister(register);
+    }
+  }
+  #setRegister(register?: FileRegister) {
+    if (this.#register === register) return;
+    this.#register = register;
+    for (const changed of this.#changes) changed();
+  }
+  get register() { return this.#register; }
+  present(row: Task, look: Look) { return !row.home || this.#register?.about(row.home.file, look).is !== "deleted"; }
 
   constructor(watch: Watch) {
+    watch.items(fileRegister, items => {
+      this.#entry = items[0];
+      this.#setRegister(this.#entry?.code);
+      this.#listed.resolve();
+    });
     watch.items(ties, items => {
       this.#sources.clear();
       for (const { data, code } of items) if (code) this.#sources.set(data.kind, code);
@@ -650,6 +688,7 @@ export class TieSources {
       for (const stop of stops) stop();
       if (watch.signal.aborted) { this.#changes.delete(bind); return; }
       stops = [...this.#sources.values()].flatMap(source => source.watch?.(watch, refresh) ?? []);
+      if (this.#register) stops.push(this.#register.watch(refresh));
       refresh();
     };
     this.#changes.add(bind);
@@ -670,9 +709,10 @@ export const ties = point<{ readonly kind: "decision" | "review" | "github" }, T
 export interface Beside {
   threads?(task: TaskKey, eye: Eye): Promise<readonly { readonly key: ThreadKey; readonly open: boolean }[]>;
   runs?(tasks: readonly TaskKey[], look: Look): ReadonlyMap<TaskKey, readonly { readonly key: RunKey; readonly state: RunState | "ended" }[]>;
+  watchReadable?(changed: (items: readonly TaskKey[]) => void): Stop;
   readable?(tasks: readonly TaskKey[], eye: Eye): Promise<ReadonlyMap<TaskKey, string>>;
 }
-export const beside = point<Record<never, never>, Beside>({ id: "task.beside", feature: "task.profile", name: { zh: "任务旁边有什么", en: "What stands beside a task" } });
+export const beside = point<{ readonly readable?: true }, Beside>({ id: "task.beside", eager: true, feature: "task.profile", name: { zh: "任务旁边有什么", en: "What stands beside a task" } });
 
 export const steps = {
   plan: { zh: "安排", en: "Plan", from: taskRights["plan"].from, by: updateTask }, start: { zh: "开始", en: "Start", from: taskRights["start"].from, by: updateTask },
@@ -785,6 +825,7 @@ export const taskItem = on.item({
   creates: {
     by: createTask, name: { zh: "新任务", en: "New task" }, needs: ["title"], asks: { zh: "要做什么？", en: "What needs doing?" }, missing: { zh: "写好标题就能新建。", en: "It can be created once it has a title." },
     states: { field: "status", options: { todo: statuses.todo, backlog: statuses.backlog, "in-progress": statuses["in-progress"] }, normal: "todo" },
+    private: true,
     act: (values: Of<typeof createTask.input>) => act(createTask, values, []), made: ({ tasks }: Written) => tasks[0]!,
   },
 });
@@ -810,11 +851,16 @@ export const taskModule = contract({
 
   needs: [detailModule], uses: [clipboard], collections: [tasks], reads: [projects, registeredFiles], settings: [defaultDue],
   operations: {
-    archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, editDescription, finishTask, getTask, getDescription,
+    archiveTask, assignTask, cancelTask, reconcileNote, checkboxes, createTask, deleteTask, deletedPlaces, editDescription, finishTask, getTask, getDescription,
     importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,
-    listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, repeatTask, skipTask, splitTask, submitTask, updateTask,
+    listTasks, listCheckboxes, listDeleted, makeNoteTask, moveTask, readSource, promoteCheckbox, reopenTask, restoreTask,
+    setAcceptor, setPermission, repeatTask, skipTask, splitTask, submitTask, takeLine, updateTask, updateCheckbox, writeLine, writePage,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],
+  follows: {
+    markLine: { event: created, runs: "once", feature: "task.checkbox" },
+    unmarkLine: { event: deleted, runs: "once", feature: "task.minimal-rewrite" },
+  },
   points: [
 
     beside, ties,
@@ -825,8 +871,10 @@ export const taskModule = contract({
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
     give(itemParts, { id: "task.of-project", feature: "project.page", data: { ...ofProject, on: ["project"] } }),
+    give(managedNotes, { id: "task.notes", feature: "task.minimal-rewrite", data: {} }),
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),
     give(progressPoint, { id: "task.progress", feature: "inbox.progress", data: {} }),
+    give(noteRegions, { id: "task.readable", feature: "task.readable-copy", data: { use: "task.write-page" } }),
     give(reference, { id: "task.reference", feature: "task.follows-page", data: {} }),
     give(waitingPoint, { id: "task.waiting", feature: "inbox.task-card", data: {} }),
   ],

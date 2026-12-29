@@ -1,7 +1,9 @@
 import {
   cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
+import { getBlocks, patchNote } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister } from "../../contracts/document.ts";
+import { writeLine } from "../../contracts/task-notes.ts";
 import { Homes } from "../../shared/home.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { noProject, projects } from "../../contracts/project.ts";
@@ -15,7 +17,7 @@ import { assignments, denied, rights, unknownPerson, wasAccepted } from "./right
 import { checkRepeat, follow, repeating, type Repeating } from "./repeat.ts";
 import { changed, missing, need, type Work } from "./work.ts";
 
-type Writes = Omit<Implementation<typeof taskModule>["operations"], "deletedPlaces" | "getTask" | "getDescription" | "listDeleted" | "listTasks" | "importTeamTasks" | "importSoloTasks">;
+type Writes = Omit<Implementation<typeof taskModule>["operations"], keyof typeof import("../../contracts/task-notes.ts").noteOperations | "promoteCheckbox" | "deletedPlaces" | "getTask" | "getDescription" | "listDeleted" | "listTasks" | "importTeamTasks" | "importSoloTasks">;
 type Draft = NewTask & Pick<Of<typeof createTask.input>, "home" | "rank">;
 const refuse = (code: string): never => { throw new Refusal(code, createTask.refuses![code]!); };
 const invalid = () => new Refusal("invalid", { zh: "请列出任务，每个任务只写一次", en: "Name each task once." });
@@ -67,9 +69,9 @@ export function writes(work: Work): Writes {
     return row;
   }
 
-  function visibleIndex(tx: Tx, extra: readonly Task[] = []) {
+  function visibleIndex(tx: Tx, extra: readonly Task[] = [], scope?: "shared") {
     const rows = new Map<TaskKey, Task>();
-    for (const row of tx.visible.all(tasks)) {
+    for (const row of tx.visible.all(tasks, scope)) {
       const current = tx.get(tasks, row.key);
       if (current) rows.set(row.key, current);
     }
@@ -102,17 +104,17 @@ export function writes(work: Work): Writes {
     return row;
   }
 
-  function holding(tx: Tx, key: TaskKey, set: TaskPatch) {
+  function holding(tx: Tx, row: Task, set: TaskPatch) {
     return (set.related?.remove ?? []).flatMap(other => {
       const end = other.startsWith("task:") ? visible(tx, other as TaskKey) : undefined;
-      return end?.related.includes(key) ? [end] : [];
+      return end && Boolean(end.$.private) === Boolean(row.$.private) && end.related.includes(row.key) ? [end] : [];
     });
   }
 
   function append(tx: Tx, parent: Task | undefined, project?: Task["project"]) {
     let tail: readonly Task[] | undefined;
     return (key: TaskKey) => {
-      tail ??= [...tx.visible.all(tasks)].filter(row => row.key !== key &&
+      tail ??= [...tx.visible.all(tasks, tx.private ? undefined : "shared")].filter(row => row.key !== key &&
         (parent ? row.parent === parent.key : !row.parent && row.project === (project ?? null)));
       tx.change(tasks, key, { rank: rankAfter(tail, key) });
       tail = [need(tx, key)];
@@ -129,7 +131,7 @@ export function writes(work: Work): Writes {
   function make(tx: Tx, input: Draft, parent?: Task, next?: (key: TaskKey) => void) {
     const { title, private: personal, editing, editors, priority, status, assignees, rank, due: _due, ...rest } = input;
     if (!title.trim()) refuse("untitled");
-    if (personal || parent?.$?.private) refuse("off");
+    const mine = !!personal || !!parent && (parent.$?.private ?? tx.private);
     checkRank(rank || null);
     named(tx, [...input.prerequisites ?? [], ...input.related ?? []], input.project);
     if (input.repeat) checkRepeat(input.repeat);
@@ -143,7 +145,7 @@ export function writes(work: Work): Writes {
       rank: rank ?? "", archived: false, askedBy: tx.by.person, parent: parent?.key ?? null,
       editing: editing === "team" ? null : editing ?? parent?.editing ?? null,
       editors: editors ? resolved(editors) : (editing === undefined ? inherited?.editors ?? [] : []), assignees: assigneesToStore,
-    });
+    }, { private: mine });
     if (!rank) (next ?? append(tx, parent, input.project))(key);
     return key;
   }
@@ -152,26 +154,42 @@ export function writes(work: Work): Writes {
     const rows = keys.map(key => need(tx, key));
     const running = tx.by.agent ? rows.filter(row => row.status === "in-progress") : [];
     if (!running.length && !rows.some(row => row.parent || row.prerequisites.length)) return;
+    const scope = tx.private ? undefined : "shared";
     for (const { key } of running) tx.change(tasks, key, { status: "todo" });
     if (running.length) {
-      const seen = visibleIndex(tx, keys.map(key => need(tx, key)));
+      const seen = visibleIndex(tx, keys.map(key => need(tx, key)), scope);
       for (const { key } of running) {
         if (seen.waiting(key).length) refuse("waiting");
         tx.change(tasks, key, { status: "in-progress" });
       }
     }
-    const index = work.index(tx);
+    const index = work.index(tx, [], scope);
     checkBranch(index, keys);
     if (rows.some(row => row.prerequisites.length)) checkEdges(index, "blocks", new Map(rows.map(row => [row.key, row.prerequisites])));
   }
 
+  function takeTitle(tx: Tx, keys: readonly TaskKey[], title: string | undefined) {
+    if (title === undefined) return;
+    if (keys.length !== 1) throw invalid();
+    const input = { tasks: keys, set: { title } };
+    tx.authorize(updateTask, input);
+    tx.do(updateTask, input);
+  }
+  function changeLine(tx: Tx, row: Task, patch: TaskPatch) {
+    if (tx.by.agent && row.home?.as === "line" && ("title" in patch || "status" in patch || "assignees" in patch || "due" in patch || "priority" in patch)) {
+      tx.authorize(getBlocks, { file: row.home.file });
+      tx.authorize(writeLine, { task: row.key });
+      tx.authorize(patchNote);
+    }
+    tx.change(tasks, row.key, patch);
+  }
   function apply(tx: Tx, keys: readonly TaskKey[], action: TaskAction, set: TaskPatch | ((row: Task) => TaskPatch), words?: string) {
     unique(keys);
     for (const key of keys) {
       const row = needVisible(tx, key);
       if ((action === "submit" || action === "cancel" || action === "repeat") && closed(row)) refuse("closed");
       check(tx, row, action);
-      tx.change(tasks, key, typeof set === "function" ? set(row) : set);
+      changeLine(tx, row, typeof set === "function" ? set(row) : set);
     }
     if (words) tx.say(words);
     return { tasks: keys };
@@ -179,6 +197,10 @@ export function writes(work: Work): Writes {
 
   return {
     createTask(tx, { parent, subtasks = [], ...draft }) {
+      if (draft.home?.as === "line" && tx.by.agent) {
+        tx.authorize(getBlocks, { file: draft.home.file });
+        tx.authorize(patchNote);
+      }
       if (draft.status === "done" && subtasks.some(child => child.status !== "done")) {
         throw new Refusal("open-below", finishTask.refuses!["open-below"]!);
       }
@@ -283,15 +305,16 @@ export function writes(work: Work): Writes {
         const filesChange = mergedSet.files && ensuredFiles.length && !mergedSet.files.order
           ? { ...mergedSet.files, order: [...row.files.filter(k => !mergedSet.files!.remove?.includes(k)), ...ensuredFiles.filter(k => !row.files.includes(k))] }
           : mergedSet.files;
-        tx.change(tasks, key, { ...mergedSet, ...(filesChange && { files: filesChange }), ...(mergedSet.title && { title: mergedSet.title.trim() }), ...(transition && !start.has(key) && { status }) });
-        if (!tx.by.agent) for (const end of holding(tx, key, mergedSet)) {
+        changeLine(tx, row, { ...mergedSet, ...(filesChange && { files: filesChange }), ...(mergedSet.title && { title: mergedSet.title.trim() }), ...(transition && !start.has(key) && { status }) });
+        if (!tx.by.agent) for (const end of holding(tx, row, mergedSet)) {
           if (rights(context, tx, tx.by, end).may("update")) tx.change(tasks, end.key, { related: { remove: [key] } });
         }
       }
-      const still = new Set(keys.flatMap(key => holding(tx, key, mergedSet).map(end => end.key)));
-      if (added.size) checkEdges(work.index(tx), "blocks", added);
+      const scope = tx.private ? undefined : "shared";
+      const still = new Set(keys.flatMap(key => holding(tx, needVisible(tx, key), mergedSet).map(end => end.key)));
+      if (added.size) checkEdges(work.index(tx, [], scope), "blocks", added);
       if (start.size) {
-        const seen = visibleIndex(tx);
+        const seen = visibleIndex(tx, [], scope);
         for (const key of start) {
           if (seen.waiting(key).length) throw new Refusal("waiting", updateTask.refuses!["waiting"]!);
           tx.change(tasks, key, { status: "in-progress" });
@@ -304,7 +327,8 @@ export function writes(work: Work): Writes {
       unique(keys);
       checkRank(rank);
       if (parent) destination(tx, parent);
-      const before = parent === undefined ? undefined : visibleIndex(tx);
+      const beforeScope = keys.every(key => !visible(tx, key)?.$.private) ? "shared" : undefined;
+      const before = parent === undefined ? undefined : visibleIndex(tx, [], beforeScope);
       const moved = new Map<TaskKey, readonly string[]>(), ranks = rank === undefined ? [] : ranksFrom(rank, keys.length);
       for (const [at, key] of keys.entries()) {
         const row = needVisible(tx, key);
@@ -320,7 +344,7 @@ export function writes(work: Work): Writes {
         });
       }
       if (moved.size) {
-        const index = work.index(tx);
+        const index = work.index(tx, [], tx.private ? undefined : "shared");
         checkBranch(index, [...moved.keys()]);
         checkEdges(index, "parent", moved);
       }
@@ -329,14 +353,16 @@ export function writes(work: Work): Writes {
     assignTask(tx, { tasks: keys, add, remove, reason }) {
       unique(keys);
       for (const key of keys) {
-        const { may, change, refusal } = rights(context, tx, tx.by, needVisible(tx, key));
+        const row = needVisible(tx, key);
+        const { may, change, refusal } = rights(context, tx, tx.by, row);
         if (!may("assign", remove) && (add?.length || !may("giveBack", remove))) throw refusal("assign", remove);
-        tx.change(tasks, key, { assignees: change(add, remove) });
+        changeLine(tx, row, { assignees: change(add, remove) });
       }
       if (reason) tx.say(reason);
       return { tasks: keys };
     },
-    submitTask(tx, { tasks: keys, report, files }) {
+    submitTask(tx, { tasks: keys, report, files, title }) {
+      takeTitle(tx, keys, title);
       return apply(tx, keys, "submit", row => {
         if (report && row.status === "in-review" && !files?.some(file => !row.files.includes(file))) {
           throw new Refusal("already-submitted", submitTask.refuses!["already-submitted"]!);
@@ -348,11 +374,13 @@ export function writes(work: Work): Writes {
       async look({ tasks: keys }, eye) {
         unique(keys);
         const repeats = await repeating(eye, keys);
-        const visible = work.index(eye);
+        const scope = keys.every(key => !eye.get(tasks, key)?.$.private) ? "shared" : undefined;
+        const visible = work.index(eye, [], scope);
         return { repeats, visible: new Map(visible.omitted(keys).map(key => [key, visible.rows.get(key)!])) };
       },
       do(tx, { tasks: keys, reason }, { visible, repeats }: { visible: ReadonlyMap<TaskKey, Task>; repeats: Repeating }) {
-        const index = work.index(tx), omitted = index.omitted(keys);
+        const scope = keys.every(key => !visible.get(key)?.$.private && !tx.get(tasks, key)?.$.private) ? "shared" : undefined;
+        const index = work.index(tx, [], scope), omitted = index.omitted(keys);
         if (omitted.length) {
           const known = omitted.every(key => visible.get(key)?.$.revision === index.rows.get(key)!.$.revision);
           const detail = known ? { tasks: omitted.map(key => ({ key, title: visible.get(key)!.title })) } : null;
@@ -365,7 +393,7 @@ export function writes(work: Work): Writes {
           check(tx, row, row.status === "in-review" ? "accept" : row.status === "done" ? "accept-again" : "finish");
           const next = row.status !== "done" && row.repeat && follow(work, tx, row, repeats);
           if (next) made.push(next);
-          tx.change(tasks, key, { status: "done", accepted: accepted(row, index.openBelow(key)) ? true : null });
+          changeLine(tx, row, { status: "done", accepted: accepted(row, index.openBelow(key)) ? true : null });
         }
         if (reason) tx.say(reason);
         return { tasks: [...made, ...keys] };
@@ -392,10 +420,14 @@ export function writes(work: Work): Writes {
       const requested = repeat && checkRepeat(repeat);
       return apply(tx, keys, "repeat", row => ({ repeat: row.repeat && checkRepeat(row.repeat) === requested ? row.repeat : repeat }));
     },
-    reopenTask: (tx, input) => apply(tx, input.tasks, "reopen", row => {
-      if (tx.by.agent && wasAccepted(row)) throw new Refusal("person-only", { zh: "只有本人能重新打开已验收的任务。", en: "Only a person can reopen accepted work." });
-      return { status: "todo", accepted: null };
-    }, input.reason),
+    reopenTask(tx, input) {
+      const result = apply(tx, input.tasks, "reopen", row => {
+        if (tx.by.agent && wasAccepted(row)) throw new Refusal("person-only", { zh: "只有本人能重新打开已验收的任务。", en: "Only a person can reopen accepted work." });
+        return { status: "todo", accepted: null };
+      }, input.reason);
+      takeTitle(tx, input.tasks, input.title);
+      return result;
+    },
     archiveTask: (tx, input) => apply(tx, input.tasks, "archive", { archived: true }),
     setAcceptor: (tx, input) => apply(tx, input.tasks, "acceptor", { acceptor: input.acceptor === null ? null : resolved([input.acceptor])[0]! }),
     setPermission(tx, { tasks: keys, editing, add, remove }) {
@@ -416,7 +448,8 @@ export function writes(work: Work): Writes {
     restoreTask(tx, { tasks: keys }) {
       unique(keys);
       const restoring = keys.flatMap(key => tx.visible.deleted(tasks, key) ? (tx.deleted(tasks, key) ?? []) : []);
-      const placement = restoring.some(row => row.parent) ? work.index(tx, restoring) : null;
+      const restoreScope = restoring.every(row => !row.$.private) ? "shared" : undefined;
+      const placement = restoring.some(row => row.parent) ? work.index(tx, restoring, restoreScope) : null;
       for (const key of keys) {
         const row = visible(tx, key) ?? (tx.visible.deleted(tasks, key) ? tx.deleted(tasks, key) : undefined);
         if (!row) throw missing();

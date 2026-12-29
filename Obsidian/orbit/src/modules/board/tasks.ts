@@ -53,6 +53,7 @@ export class Tasks {
   readonly byKey: ReadonlyMap<string, Item>
 
   constructor(rows: readonly Task[], { look, me, device, workspace, today, deleted, ties }: Asking, before?: Tasks) {
+    if (ties?.register) rows = rows.filter(row => ties.present(row, look))
     const index = this.index = taskReading(rows, { today, deleted, isDeleted: key => look.fate(taskRecords, key) === "deleted", ...ties && { other: ties.reader(look) } }), who = identities(workspace, me, device)
     const sees = new Map<ProjectKey, boolean>(), projectOf = (key: TaskKey) => {
       const project = index.project(key)
@@ -87,7 +88,10 @@ export class Tasks {
     return { key, title: row.title, revision: row.$.revision }
   }
 
-  openBelow(key: TaskKey): readonly Seen<TaskKey>[] { return this.index.omitted([key]).map(one => this.seen(one)) }
+  openBelow(key: TaskKey): readonly Seen<TaskKey>[] {
+    const mine = Boolean(this.index.rows.get(key)?.$.private)
+    return this.index.omitted([key]).filter(one => Boolean(this.index.rows.get(one)?.$.private) === mine).map(one => this.seen(one))
+  }
 }
 
 const factsOf = ({ row: _, ...facts }: Item) => JSON.stringify(facts)

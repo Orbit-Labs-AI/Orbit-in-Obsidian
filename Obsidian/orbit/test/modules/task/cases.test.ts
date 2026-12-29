@@ -7,22 +7,48 @@ import {
 } from "../../../src/contracts/task.ts";
 import { createProject, deleteProject, projects } from "../../../src/contracts/project.ts";
 import { rankKey } from "../../../src/shared/rank.ts";
-import { helper, judged, only, people, two } from "./fixture.ts";
+import { undo, type Of } from "../../../src/kernel/index.ts";
+import { World } from "../../kit/world/world.ts";
+import { Device, taskModules, helper, judged, only, people, two } from "./fixture.ts";
 
 const one = (key: TaskKey) => ({ tasks: [key] });
 const saw = (who: any, key: TaskKey) => ({ expect: who.get(key).$.revision });
-test("2a.8 2b.3: private requests never reach the common log, also in the middle of a split", async () => {
-  const { alice, bob, key, meet } = await two();
-  const secret = { title: "A private sentence", private: true };
-  for (const promise of [() => alice.me(createTask, secret), () => alice.me(createTask, { title: "Parent", subtasks: [secret] }),
-    () => alice.me(splitTask, { task: key, into: [{ title: "Other" }, secret] })]) {
-    await assert.rejects(promise(), (err: any) => err.code === "off" && err.message.includes("Nothing was written"));
+test("team: children, splits and undo keep a private root off shared storage, also after restart", { tags: ["task.create", "task.split"] }, async t => {
+  const world = new World(36), warnings: string[] = [];
+  const device = new Device(world, [...taskModules], "gh-alice", { privacy: { tell: words => warnings.push(words.en) } });
+  const orbit = await device.open(), { me } = orbit;
+  t.after(() => device.close());
+  const create = (input: Of<typeof createTask.input>) => world.finish(me.call(createTask, input));
+  const common = (await create({ title: "Shared" })).out.tasks[0]!;
+  const secret = { title: "Private appointment", private: true };
+  const made = await create({ ...secret, related: [common], subtasks: [{ title: "Private reminder" }] });
+  const [parent, first] = made.out.tasks;
+  const second = (await create({ title: "Private preparation", parent: parent!, private: false })).out.tasks[0]!;
+  const split = await world.finish(me.call(splitTask, { task: parent!, into: [{ title: "Private follow-up" }] }));
+  const child = split.out.tasks[0]!;
+  for (const key of [parent!, first!, second, child]) assert.equal(me.get(tasks, key)!.$.private, true);
+  assert.deepEqual([...me.all(tasks, "shared")].map(row => row.key), [common]);
+  const partner = orbit.as({ person: "gh-bob" }, "window");
+  await assert.rejects(world.finish(partner.call(getTask, { task: parent! })), { code: "missing" });
+  for (const field of ["related", "prerequisites"] as const) {
+    await assert.rejects(world.finish(me.call(updateTask, { tasks: [common], set: { [field]: { add: [parent!] } } })), { code: "missing" });
   }
-  await meet();
-  for (const who of [alice, bob]) {
-    assert.equal([...who.orbit.me.all(tasks)].length, 1);
-    assert.ok(who.device.disk.names().every((path: string) => !who.device.disk.peek(path).includes(secret.title)));
-  }
+  await assert.rejects(world.finish(me.call(moveTask, { tasks: [common], parent: parent! })), { code: "missing" });
+  await assert.rejects(create({ title: "Mixed", subtasks: [secret] }), { code: "private" });
+  await assert.rejects(world.finish(me.call(splitTask, { task: common, into: [{ title: "Other" }, secret] })), { code: "private" });
+  assert.equal([...me.all(tasks)].length, 5);
+  await world.finish(me.call(undo, { act: split.act! }));
+  assert.equal(me.get(tasks, child), undefined);
+  await world.finish(me.call(deleteTask, { tasks: [second] }, { expect: me.get(tasks, second)!.$.revision }));
+  await world.finish(me.call(restoreTask, { tasks: [second] }, { expect: orbit.store.table(tasks).revision(second) }));
+  assert.equal(warnings.length, 1);
+  await device.close();
+  const restarted = await device.open();
+  await world.finish(restarted.part("task").start());
+  for (const id of [parent!, first!, second]) assert.equal(restarted.me.get(tasks, id)!.$.private, true);
+  const shared = device.disk.names("log/").map(p => device.disk.peek(p)).join("");
+  assert.match(shared, /Shared/);
+  for (const term of ["Private", "Mixed", "Other", parent!, first!, second, child]) assert.ok(!shared.includes(term));
 });
 
 test("2a.6 2b.3: move and creation need edit at the destination, detach needs only this task; neither an accepted nor a locked parent takes children", async () => {

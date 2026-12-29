@@ -1,4 +1,4 @@
-import { blocksChanged, docmodelModule, dropIntent, intents, keepIntent, managedNotes, noteRegions, patchNote } from "../../contracts/docmodel.ts"
+import { blocksChanged, docmodelModule, dropIntent, intents, keepIntent, managedNotes, notePatched, noteRegions, patchNote } from "../../contracts/docmodel.ts"
 import type { ManagedNotes, NoteEdit } from "../../contracts/docmodel.ts"
 import { fields } from "../../contracts/editor.ts"
 import { fileRegister } from "../../contracts/document.ts"
@@ -205,7 +205,16 @@ export default implement(docmodelModule, context => {
           const { file, since, edits, key, dryRun } = input
           const note = await writable(file, turn, turn), { path, check, mayWrite } = note, asked = editsIn(note, edits)
           const result = await notes!.patch({ path, check: mayWrite, since: since as Version | undefined, edits: asked, by: turn.by, key: key === undefined ? undefined : keyOfWork(turn, key), dryRun, life: turn.signal, ask: () => mustBeAllowed(turn.may(patchNote, input), turn) })
-          check()
+          const home = check()
+          if (home && !dryRun && result.ok && !result.already && result.changes.length && note.readersOf(path) === "shared") {
+            let shift = 0
+            const ranges = result.changes.map(change => {
+              const from = change.from + shift
+              shift += change.insert.length - (change.to - change.from)
+              return { from, to: from + change.insert.length }
+            })
+            context.emit(notePatched, { file: home, version: result.version, ranges }, turn)
+          }
           return answered(path, result)
         },
       },

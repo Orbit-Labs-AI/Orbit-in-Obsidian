@@ -1,5 +1,7 @@
 import { noteTitle as nameOf } from "../../../shared/path.ts";
 import { statuses, type Status } from "../../../contracts/task.ts";
+import { DECISION, DUE, ID_END, NOTE_ID, signs, STATE, urgency, V4, visible } from "../../../shared/task-signs.ts";
+import { readYaml } from "../../../shared/markdown/yaml.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../../shared/markdown/tree.ts";
@@ -58,67 +60,26 @@ const says = {
   people: { zh: "无法确定这里指的是谁，没有交给任何人。原文附在这里。", en: "It isn't clear who is meant here, so nobody was given the task or a right to it. The words stand here as they were." },
 } as const;
 
-function scalar(text: string): unknown {
-  if (text.startsWith('"')) try { return JSON.parse(text); } catch { return undefined; }
-  if (/^'(?:[^']|'')*'$/.test(text)) return text.slice(1, -1).replaceAll("''", "'");
-  if (/^[\[\]{}&*!|>@\x60"'%,#]|^[-?:](?:\s|$)|:(?:\s|$)|\s#/.test(text)) return undefined;
-  if (text === "" || text === "~" || /^null$/i.test(text)) return null;
-  if (/^(?:true|false)$/i.test(text)) return text.toLowerCase() === "true";
-  return /^-?\d+(?:\.\d+)?$/.test(text) ? Number(text) : text;
-}
-function inline(text: string): unknown {
-  if (!text.startsWith("[")) return scalar(text);
-  if (!text.endsWith("]")) return;
-  const list = text.slice(1, -1).trim(), values: unknown[] = [], item = /\s*("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'\s,\[\]{}][^,\[\]{}]*)\s*(?:,|$)/y;
-  while (item.lastIndex < list.length) {
-    const match = item.exec(list);
-    if (!match) return;
-    values.push(scalar(match[1]!.trim()));
-  }
-  return values;
-}
 const documentKeys = new Set(["owner", "author", "participants", "type", "status", "excalidraw-plugin"]);
-const propertyKey = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]*:|^[^\s:'"](?:[^:]|:(?!\s|$))*:(?=\s|$)/;
 function propertiesOf(lines: readonly Line[]) {
   const found: Record<string, unknown> = Object.create(null);
   if (lines[0]?.text.trimEnd() !== "---") return { found, body: 0 };
   const end = lines.findIndex((one, at) => at > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(one.text));
   if (end < 0) return;
-  const seen = new Set<string>();
-  for (let at = 1; at < end; at++) {
-    const line = lines[at]!.text;
-    if (/^(?: *$|#)/.test(line)) continue;
-    const key = propertyKey.exec(line)?.[0], name = key && scalar(key.slice(0, -1).trimEnd());
-    if (!key || typeof name !== "string") return;
-    const folded = name.trim().toLowerCase(), ours = folded.startsWith("orbit_") || documentKeys.has(folded);
-    const identity = ours ? folded : name;
-    if (!folded || folded === "<<" || seen.has(identity)) return;
-    seen.add(identity);
-    const below: string[] = [];
-    while (at + 1 < end) {
-      const row = lines[at + 1]!.text;
-      if (row.startsWith("#")) { at++; continue; }
-      if (row && !row.startsWith(" ") && !(ours && /^-(?: |$)/.test(row))) break;
-      if (ours) below.push(row);
-      at++;
-    }
-    if (!ours) continue;
-    const first = line.slice(key.length).trim(), block = /^([|>])(?:[+-]?[1-9]?|[1-9][+-])$/.exec(first);
-    const rows = below.filter(one => one.trim());
-    let value: unknown;
-    if (block) {
-      const indent = Number(first.match(/\d/)?.[0]) || rows[0]?.match(/^ +/)?.[0].length || 1;
-      const prefix = " ".repeat(indent);
-      if (rows.some(one => !one.startsWith(prefix))) return;
-      value = below.map(one => one.slice(indent)).join(block[1] === "|" ? "\n" : " ").trimEnd();
-    } else if (!rows.length) value = inline(first);
-    else if (!first) {
-      const lead = /^ *-(?= |$)/.exec(rows[0]!)?.[0];
-      if (!lead || rows.some(row => !row.startsWith(lead) || !/^(?: |$)/.test(row.slice(lead.length)))) return;
-      value = rows.map(row => scalar(row.slice(lead.length).trim()));
-    }
-    if (value === undefined || Array.isArray(value) && value.includes(undefined) || folded === "orbit_permission" && !readField("permission", value)) return;
-    found[identity] = value;
+  const source = lines.slice(1, end).map(one => one.text.replace(/^((?:"[^"]+"|'[^']+'):)(?=\S)/, "$1 ")).join("\n");
+  const read = readYaml(source);
+  if (!read.ok) return;
+  for (const { key: name, value, from, to, line, endLine } of read.entries) {
+    const folded = name.trim().toLowerCase();
+    if (!folded || folded === "<<" || Object.hasOwn(found, folded)) return;
+    if (!folded.startsWith("orbit_") && !documentKeys.has(folded)) continue;
+    if (/^\?\s/.test(lines[line]!.text)) return;
+    const entry = source.slice(from, to);
+    if (/(?:^|:\s*|\n\s*-\s+)[!&*]\S+/m.test(entry)) return;
+    if (folded === "owner" && (line !== endLine || /\n +#/.test(entry))) return;
+    if (value === undefined || (Array.isArray(value) ? value : [value]).some(one => one !== null && typeof one === "object")) return;
+    if (folded === "orbit_permission" && !readField("permission", value)) return;
+    found[folded] = value;
   }
   return { found, body: end + 1 };
 }
@@ -126,10 +87,6 @@ function propertiesOf(lines: readonly Line[]) {
 const former = (seed: string) => sha256(seed).slice(0, 30).replace(/^(.{8})(.{4})(.{3})(.{3})(.{12})$/, "$1-$2-4$3-8$4-$5");
 const given = (value: unknown) => value === null ? undefined : typeof value === "number" ? String(value) : value;
 
-const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, ID_END = /(?:^|\s)\^([A-Za-z0-9-]+)\s*$/, NOTE_ID = /<!--\s*orbit-id:([0-9a-f-]{36})\s*-->/, STATE = /<!--\s*orbit-status:([a-z-]+)\s*-->/;
-const signs = /<!--\s*orbit-(?:status:[a-z-]+|(?:container-)?id:[0-9a-f-]{36})\s*-->/g, DUE = /📅\s*(\d{4}-\d\d-\d\d)/, DECISION = /(?:^|\s)#(?:decision|decision-needed|决策|待决策)(?![\w/-])/;
-const urgency = [["🔺", "urgent"], ["⏫", "high"], ["🔼", "medium"], ["🔽", "low"], ["⏬", "low"]] as const;
-const literal = new Set(["code", "formula", "comment", "wikilink", "link", "address"]);
 const clean = (text: string) => oneLine(text.replace(/^\[[^\]]\]\s+/, "").replace(signs, "").replace(ID_END, ""));
 
 class Ids {
@@ -148,17 +105,6 @@ class Ids {
     if (all.length === 1 && least === most) this.used.add(all[0]!);
     return all;
   }
-}
-
-function visible(tree: MarkdownTree): string {
-  const { text } = tree;
-  if (!/[@#📅🔺⏫🔼🔽⏬]/u.test(text)) return text;
-  let seen = "", last = 0;
-  for (const block of tree.blocks()) for (const { kind, from, to } of tree.inline(block)) if (literal.has(kind) && from >= last) {
-    seen += text.slice(last, from) + text.slice(from, to).replace(/[^\r\n]/g, " ");
-    last = to;
-  }
-  return seen + text.slice(last);
 }
 
 function endOf(text: string, from: number, to: number, isQuote: boolean): number {

@@ -44,6 +44,12 @@
 
 Agent 可以用 `decision.create` 和 `decision.update` 准备问题，用 `decision.get` 和 `decision.list` 查看决策。对于已经作出的决定，Agent 得请本人重新打开后才能修改。只有本人点按才能调用 `decision.conclude`，并且需要带上[决策契约](src/contracts/decision.ts)返回的措辞标识。调用 `decision.conclude` 时省略理由，就不会记录理由。任务可以把决策列为前置条件。[任务契约](src/contracts/task.ts)通过 `task.ties` 给任务和看板提供同一结果。
 
+## 提交说明和任务历史
+
+在验收通过之前，可以先阅读按钮旁的提交说明。退回后，原因会显示在同一处。点阅读全文可打开历史中的这条记录，还能滚动查看更早的修改，点采用这个值恢复单个字段。
+
+Agent 调用 `task.get` 时，`said` 会给出当前的提交说明或原因。没有可见的说明时返回 `null`。说明被截短时，回答会标为 `partial`，可用 `detail.list-changes` 读取完整记录。
+
 ## 团队投票
 
 在团队中，`decision.create` 会保存草稿。发起人可以指定投票人和拍板成员，设置截止时间和最低投票人数，允许自填答案，并选择单选或多选。未指定投票人时，所有成员都能投票。未指定拍板成员时，由发起人拍板。单选时可要求得票过半才算胜出。用 `decision.start` 开始投票。

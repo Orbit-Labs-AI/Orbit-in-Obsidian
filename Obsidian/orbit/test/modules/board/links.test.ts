@@ -25,7 +25,7 @@ const beside: readonly Module[] = [
 
 async function desk(Kind: typeof Alone = Alone, person = "ada", options: { readonly world?: World; readonly withClipboard?: boolean } = {}) {
   const world = options.world ?? new World(17), opened: unknown[] = [], copied: string[] = [], mods = [projectMod, taskMod, ...beside, boardMod]
-  const device = new Kind(world, mods, person)
+  const device = new Kind(world, mods, person, { privacy: { tell() {} } })
   let orbit!: Orbit
   const setup = device.setup()
   orbit = await world.finish(Orbit.open(device.host(), mods, {
@@ -184,4 +184,28 @@ test("board.copy-link names saved views by ID only, strips search and team field
 
   const noClip = await desk(Alone, "ada", { withClipboard: false })
   strictEqual(noClip.me.may(copyViewLink, { start: "all" }).yes, false)
+})
+
+test("board.copy-link refuses private saved views and strips private task filters from copied view links", { tags: ["board.visit-view", "board.shared-views"] }, async () => {
+  const team = await desk(Member, "ada")
+  const sharedTask = await team.make({ title: "Team work" })
+  const privateTask = await team.make({ title: "Personal work", private: true })
+  const { out: { view: privateView } } = await team.world.finish(team.me.call(createView, { name: "My private view", view: { layout: "list", filters: { parent: [privateTask] } }, shared: false }))
+  const { out: { view: sharedView } } = await team.world.finish(team.me.call(createView, { name: "Team sprint", view: { layout: "list", filters: { parent: [sharedTask] } }, shared: true }))
+
+  await rejects(team.world.finish(team.me.call(copyViewLink, { start: privateView }, { press: team.orbit.press() })), (err: unknown) => err instanceof Refusal && err.code === "private")
+  strictEqual(team.copied.length, 0)
+
+  const { out: unsaved } = await team.world.finish(team.me.call(copyViewLink, {
+    view: { layout: "list", filters: { parent: [sharedTask, privateTask], related: { not: [privateTask] } } },
+  }, { press: team.orbit.press() }))
+  ok(!unsaved.link.includes(privateTask), "private task key is stripped from unsaved view link")
+  deepStrictEqual(readLink(boardLink, unsaved.link), { view: { layout: "list", filters: { parent: [sharedTask] } } })
+
+  const { out: onlyPriv } = await team.world.finish(team.me.call(copyViewLink, {
+    start: sharedView,
+    view: { layout: "list", filters: { parent: [sharedTask, privateTask] } },
+  }, { press: team.orbit.press() }))
+  ok(!onlyPriv.link.includes(privateTask), "private filter override is stripped before comparing with saved view")
+  deepStrictEqual(readLink(boardLink, onlyPriv.link), { start: sharedView })
 })

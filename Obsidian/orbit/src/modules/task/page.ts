@@ -7,7 +7,7 @@ import { archiveFolder, inArchive } from "../../contracts/lifecycle.ts";
 import { projects } from "../../contracts/project.ts";
 import { clipboard } from "../../contracts/services.ts";
 import {
-  archiveTask, assignTask, cancelTask, defaultDue, deleteTask, finishTask, limits, moveTask, reopenTask, restoreTask, skipTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
+  archiveTask, assignTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, limits, moveTask, reopenTask, restoreTask, skipTask, statuses, steps, submitTask, taskFields, tasks, updateTask,
   type Assignee, type Prerequisite, type Related, type Status, type Task, type TaskAction, type TaskKey,
 } from "../../contracts/task.ts";
 import type { Face } from "../../contracts/ui.ts";
@@ -22,6 +22,7 @@ import { closed, stayedInTrash, type TaskIndex } from "../../shared/tasks.ts";
 import { accepted, acceptorOf } from "../../shared/held.ts";
 import { ownAssignees, rights, whyNotTask } from "./rights.ts";
 import { Trash } from "./trash.ts";
+import { report } from "./read.ts";
 import { goingWith, inTaskOrder, type Work } from "./work.ts";
 
 type Index = TaskIndex<Task, Task>;
@@ -102,9 +103,9 @@ function stepOf(id: Doing, row: Task, index: Index): Step {
   const { key, $: { revision } } = row, only = { tasks: [key] }, item = seen(row), expect = [revision];
   const status = (next: "todo" | "backlog" | "in-progress") => (): ReturnType<typeof act> => act(updateTask, { ...only, status: next }, expect);
   const finishing = (): Partial<Step> & Pick<Step, "act"> => {
-    const left = new Set(index.omitted([key]));
+    const left = new Set(index.omitted([key])), mine = Boolean(row.$.private);
     return {
-      ...goingAlong(under(index, key, one => left.has(one.key))),
+      ...goingAlong(under(index, key, one => left.has(one.key) && Boolean(one.$.private) === mine)),
       act: ({ along }) => act(finishTask, { tasks: [key, ...along.map(one => one.key as TaskKey)] }, [revision, ...along.map(one => one.revision)]),
     };
   };
@@ -155,7 +156,7 @@ function stepsOf(row: Task, index: Index, held: (row: Task) => Held, solo: boole
   });
   if (may("archive")) {
     all.push({
-      id: "archive", name: says.archive, after: { zh: "已归档", en: "Archived" }, icon: "archive", item, rare: true, ...goingAlong(under(index, key, one => !one.archived)),
+      id: "archive", name: says.archive, after: { zh: "已归档", en: "Archived" }, icon: "archive", item, rare: true, ...goingAlong(under(index, key, one => !one.archived && Boolean(one.$.private) === Boolean(row.$.private))),
       act: ({ along }) => act(archiveTask, { tasks: [key, ...along.map(one => one.key as TaskKey)] }, [revision, ...along.map(one => one.revision)]),
     });
   }
@@ -311,7 +312,24 @@ export class Source {
     const overdue = !closed(row) && !!row.due && row.due < work.today, again = accepted(row, index.openBelow(key)) === "again", waits = index.waiting(key).length > 0;
     const { title, status, due, priority, tags, start, estimate, prerequisites, related, editing } = row;
     const closedAt = closed(row) ? writtenAt(stay.wrote(tasks, key, "status")) : null, closedDay = closedAt ? localDay(closedAt) as Day : null;
+    const copyProject = row.project && stay.get(projects, row.project);
     const shown = {
+      ...(row.$.private && { private: true as const }),
+      ...(!solo && !row.$.private && index.rows.has(key) && stay.may(createTask).yes && {
+        privateCopy: {
+          act: () => act(createTask, {
+            title: row.title, private: true,
+            ...(text?.text && { description: text.text }),
+            status: row.status === "backlog" || row.status === "in-progress" ? row.status : "todo",
+            priority: row.priority, ...(row.tags.length && { tags: [...row.tags] }),
+            ...(copyProject && !copyProject.archived && { project: copyProject.key }),
+            ...(row.start !== null && { start: row.start }), due: row.due,
+            ...(row.estimate !== null && { estimate: row.estimate }),
+            ...(row.repeat && { repeat: { rule: row.repeat.rule, from: row.repeat.from } }),
+          }, []),
+          made: (out: unknown) => (out as { readonly tasks: readonly TaskKey[] }).tasks[0]!,
+        },
+      }),
       item: seen(row), texts: text ? { description: text } : {},
       values: {
         title, project: row.project, parent: row.parent, assignees: held.held.assignees, due, finished: status === "done" ? closedDay : null, canceled: status === "canceled" ? closedDay : null, closed: closed(row) || null, priority: priority === "none" ? null : priority, tags, start, estimate, repeat: row.repeat,
@@ -346,7 +364,7 @@ export class Source {
       }
     }
     const tools: ItemTool[] = [];
-    if (row.home && work.context.has(clipboard)) {
+    if (row.home && !row.$.private && work.context.has(clipboard)) {
       const info = this.fileInfo(row.home.file);
       if (info.state === "here" && info.path) {
         const at = row.home.at, path = info.path;
@@ -498,6 +516,7 @@ export function page(work: Work, { of, identity }: ReturnType<typeof sourcesOf>)
 
   return {
     now(item, stay) { const source = of(stay); return source.once(() => source.now(item as TaskKey, undefined)); },
+    report: (item, stay) => report(work, item, stay),
     watch(item, stay, show) {
       const key = item as TaskKey, source = of(stay);
       let text: { readonly text: string; readonly revision: Task["$"]["revision"] } | undefined, last = "", asked = "", over = false;
@@ -538,19 +557,23 @@ export function page(work: Work, { of, identity }: ReturnType<typeof sourcesOf>)
         },
       },
     },
-    choices(name, item, stay) {
+    hasPrivate: stay => [...stay.all(tasks)].some(row => row.$.private) || [...work.context.deletedOf(tasks)].some(row => row.$.private && Boolean(work.deleted(stay, row.key))),
+    isPrivate: (item, stay) => stay.get(tasks, item as TaskKey)?.$.private === true,
+    choices(name, item, stay, values) {
       const source = of(stay);
       return source.once(() => {
         const row = item ? source.index.rows.get(item as TaskKey) : undefined, solo = work.context.workspace.kind === "solo";
+        const parentPrivate = typeof values?.["parent"] === "string" && stay.get(tasks, values["parent"] as TaskKey)?.$.private === true;
+        const isPrivate = row ? Boolean(row.$.private) : values?.["private"] === true || parentPrivate;
         const allTasks = [...source.index.rows.values()].filter(one => !one.archived);
         const relations = source.index.graph.relations;
         const faceOf = (one: Assignee): Face => one.to === "agent"
           ? { kind: "agent", ...(one.person !== stay.me && { of: sayAuthor({ person: one.person }, stay) }) }
           : { kind: one.person === stay.me ? "me" : "person" };
-        if (name === "project") return [...stay.all(projects)].filter(one => !one.archived).map(one => ({ value: one.key, title: one.name }));
+        if (name === "project") return [...stay.all(projects, isPrivate ? undefined : "shared")].filter(one => !one.archived).map(one => ({ value: one.key, title: one.name }));
         if (name === "parent") {
           const myDepth = item ? subtreeDepth(source.index, item as TaskKey) : 0;
-          return orderedChoices(allTasks.map(one => {
+          return orderedChoices(allTasks.filter(one => isPrivate || !one.$.private).map(one => {
             let refused: Name | undefined;
             if (one.key === item) refused = says.refuseSelf;
             else if (closed(one)) refused = says.refuseClosed;
@@ -566,7 +589,7 @@ export function page(work: Work, { of, identity }: ReturnType<typeof sourcesOf>)
         }
         if (name === "subtasks") {
           const parentDepth = item ? source.index.parents(item as TaskKey).length : 0;
-          return orderedChoices(allTasks.filter(one => one.parent !== item).map(one => {
+          return orderedChoices(allTasks.filter(one => one.parent !== item && (!isPrivate || Boolean(one.$.private))).map(one => {
             let refused: Name | undefined;
             if (one.key === item) refused = says.refuseSelf;
             else if (conflicted(one) || (row && conflicted(row))) refused = says.refuseConflicted;
@@ -580,7 +603,7 @@ export function page(work: Work, { of, identity }: ReturnType<typeof sourcesOf>)
           }));
         }
         if (name === "prerequisites") {
-          return orderedChoices(allTasks.filter(one => !row?.prerequisites.includes(one.key)).map(one => {
+          return orderedChoices(allTasks.filter(one => !row?.prerequisites.includes(one.key) && (isPrivate || !one.$.private)).map(one => {
             let refused: Name | undefined;
             if (one.key === item) refused = says.refuseSelf;
             else if (closed(one)) refused = says.refuseClosed;
@@ -593,7 +616,7 @@ export function page(work: Work, { of, identity }: ReturnType<typeof sourcesOf>)
           }));
         }
         if (name === "related") {
-          return orderedChoices(allTasks.filter(one => one.key !== item && !source.index.related.get(item as TaskKey)?.has(one.key)).map(one => {
+          return orderedChoices(allTasks.filter(one => one.key !== item && !source.index.related.get(item as TaskKey)?.has(one.key) && (isPrivate || !one.$.private)).map(one => {
             const refused = conflicted(one) || (row && conflicted(row)) ? says.refuseConflicted : undefined;
             return taskChoice(source, one, refused);
           }));
