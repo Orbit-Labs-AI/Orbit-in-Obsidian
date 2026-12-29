@@ -147,3 +147,28 @@ test("the rights of the one for whom a module writes count, before it reads and 
   assert.deepEqual(one.pages.origins.at(-1), { is: "orbit", by: { person: "ada", agent: { id: "di" } }, module: "task" })
   await one.close()
 })
+
+test("whole lines are added inside a block, and what they would do to its neighbours is still refused", { tags: ["docmodel.managed-regions"] }, async () => {
+  const raw = "Before.\n\n```list\none\ntwo\n```\n\nAfter.\n", { one, notes } = await start({ [DELTA]: raw }), me = one.orbit.me
+  const add = (before: string, insert: string) => notes.write(asTask({ make: ({ text }) => [{ from: text.indexOf(before), to: text.indexOf(before), insert }] }), me)
+  await one.world.finish(add("two", "new\n"))
+  const now = raw.replace("two", "new\ntwo")
+  assert.equal(one.pages.files.get(DELTA), now)
+  assert.equal(await refused(one, add("two", "```\n")), "broken")
+  assert.equal(await refused(one, add("Before", "~~~\n")), "broken")
+  assert.equal(await refused(one, add("After", "- item\n")), "spills")
+  assert.equal(one.pages.files.get(DELTA), now)
+  await one.close()
+})
+
+test("a module writes the properties of a note, also of one that has none or no words, outside the person's undo", { tags: ["docmodel.managed-regions"] }, async () => {
+  const block = "---\nstatus: open\n---\n"
+  for (const [raw, wanted] of [["# River\n\nIt floods.\n", block + "# River\n\nIt floods.\n"], ["\nIt floods.\n", block + "\nIt floods.\n"], ["- [ ] a\n- b\n", block + "- [ ] a\n- b\n"], ["", block], ["\uFEFFIt floods.\r\n", "\uFEFF" + block.replaceAll("\n", "\r\n") + "It floods.\r\n"], ["---\ntitle: a\n---\nIt floods.\n", "---\ntitle: a\nstatus: open\n---\nIt floods.\n"]] as const) for (const isOpen of [true, false]) {
+    const { one, notes } = await start({ [DELTA]: raw }), pane = isOpen ? one.pages.open(DELTA) : null
+    const make = ({ text }: NoteText) => { const at = text.startsWith("---\n") ? text.indexOf("\n---") + 1 : 0; return [{ from: at, to: at, insert: at ? "status: open\n" : block }] }
+    await one.world.finish(notes.write(asTask({ module: "property", undo: "none", make }), one.orbit.me))
+    assert.equal(one.pages.files.get(DELTA), wanted, JSON.stringify(raw))
+    assert.ok(!pane || pane.steps === 0)
+    await one.close()
+  }
+})
