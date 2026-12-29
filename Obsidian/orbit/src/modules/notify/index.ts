@@ -27,26 +27,24 @@ export default implement(notifyModule, context => {
   let resting: string | null = null;
   context.settings([groupMinutes, quietHours, systemBanners], schedule);
   context.items(identityReads, items => { identity = items[0]?.code; });
-  context.items(waiting, items => { sources = items; });
   context.hear(showing, ({ item, open: shown }) => { if (shown) open.add(item); else open.delete(item); });
   context.hear(reminded, value => { daily = reminder(context, value); schedule(); });
   context.live(here, {}, rows => {
     if (blocked && !rows[0]?.refused) { blocked = undefined; schedule(); }
   });
   let stop: Stop | undefined;
-  context.modules(() => {
-    if (!context.isOn(inboxModule)) {
-      stop?.();
-      stop = undefined;
-      entries = [];
-      ready = false;
-    } else if (!stop) stop = context.answer(listWaiting, { limit: limits.remembered }, answer => {
+  const ask = () => {
+    stop?.();
+    stop = context.isOn(inboxModule) ? context.answer(listWaiting, { limit: limits.remembered }, answer => {
       entries = answer.entries;
       missing = new Set(answer.missing.map(row => row.source));
       ready = true;
       schedule();
-    });
-  });
+    }) : undefined;
+    if (!stop) { entries = []; ready = false; }
+  };
+  context.modules(() => { if (!context.isOn(inboxModule) || !stop) ask(); });
+  context.items(waiting, items => { sources = items; if (stop) ask(); });
 
   async function deliver(caller: Speaker) {
     const state = context.own.get(here, thisDevice);
