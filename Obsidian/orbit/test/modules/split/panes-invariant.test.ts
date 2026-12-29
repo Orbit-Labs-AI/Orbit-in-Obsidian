@@ -17,7 +17,7 @@ function mulberry32(seed: number) {
   };
 }
 
-test("judge case A1-A4: every file stays in exact one visible pane despite conflicting device and team hides", { tags: ["split.manage-panes", "split.three-panes"] }, () => {
+test("judge case A1-A4: every file stays in exact one visible pane despite conflicting device and team hides", { tags: ["split.manage-panes"] }, () => {
   const space: PaneConfig[] = [
     { id: "upper", name: { zh: "上", en: "Upper" }, section: "human", folders: [{ path: "Notes", icon: "folder" }], order: 0, hidden: false, catchAll: false },
     { id: "middle", name: { zh: "中", en: "Middle" }, section: "human", folders: [{ path: "Library", icon: "folder" }], order: 1, hidden: false, catchAll: true },
@@ -103,7 +103,7 @@ test("randomized property test: 500 random pane/hiding/file configurations place
   }
 });
 
-test("adaptive height floor, collapse transfer, keyboard resize, outermost collapse, and new-item routing", { tags: ["split.collapse-panes", "split.keyboard-resize", "split.batch-actions", "split.new-item-routing"] }, () => {
+test("adaptive height floor, collapse transfer, keyboard resize, outermost collapse, and new-item routing", { tags: ["split.batch-actions", "split.new-item-routing"] }, () => {
   assert.equal(adaptiveMinHeight(600, 3), 140);
   assert.equal(adaptiveMinHeight(300, 3), 100);
   assert.equal(adaptiveMinHeight(90, 3), 36);

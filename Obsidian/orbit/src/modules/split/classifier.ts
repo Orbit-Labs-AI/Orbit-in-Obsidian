@@ -1,10 +1,8 @@
 import type {
   AgentItemKind, ClassificationReason, FileSection, GlobRule, KindReason, NoteMeta, PlaceEntry,
 } from "../../contracts/split.ts";
-import { parentOf } from "./hidden.ts";
-import { dateKey, globRuleToLine, parseKindRules, parseRules, ruleKind, ruleMatch, type CompiledRuleSet } from "./rules.ts";
-
-export const BIT: Readonly<Record<FileSection, number>> = { agent: 1, human: 2 };
+import { parentOf } from "../../shared/paths.ts";
+import { globRuleToLine, parseKindRules, parseRules, ruleMatch, type CompiledRuleSet } from "./rules.ts";
 
 export const TAG_KINDS: readonly (readonly [string, AgentItemKind])[] = [
   ["orbit/log", "record"],
@@ -20,26 +18,6 @@ export const TYPE_KINDS: readonly (readonly [string, AgentItemKind | "none"])[] 
     (name): readonly [string, "none"] => [name, "none"],
   ),
 ];
-
-export const DEFAULT_TYPES: Readonly<Record<AgentItemKind, string>> = {
-  record: "Log",
-  audit: "Research",
-};
-
-export interface VaultItem {
-  readonly path: string;
-  readonly name: string;
-  readonly folder: boolean;
-  readonly extension?: string;
-  readonly children?: readonly VaultItem[];
-  readonly parentPath?: string;
-}
-
-export interface FolderMasks {
-  none: number;
-  record: number;
-  audit: number;
-}
 
 function findKey(fm: Readonly<Record<string, unknown>> | null | undefined, key: string): string | null {
   if (!fm || typeof fm !== "object") return null;
@@ -101,51 +79,21 @@ export function tagKindOf(meta: NoteMeta | null | undefined): { readonly kind: A
   return null;
 }
 
-export function treeOrder(a: string, b: string, newest = true): number {
-  const left = a.split("/");
-  const right = b.split("/");
-  const minLen = Math.min(left.length, right.length);
-  for (let i = 0; i < minLen; i += 1) {
-    if (left[i] === right[i]) continue;
-    const leftFolder = i < left.length - 1;
-    const rightFolder = i < right.length - 1;
-    if (leftFolder !== rightFolder) return leftFolder ? -1 : 1;
-    const x = leftFolder ? left[i]! : left[i]!.replace(/\.md$/i, "");
-    const y = rightFolder ? right[i]! : right[i]!.replace(/\.md$/i, "");
-    const dx = newest ? dateKey(x) : null;
-    const dy = newest ? dateKey(y) : null;
-    if (dx !== null && dy !== null && dx !== dy) return dx < dy ? 1 : -1;
-    return x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" }) || (x < y ? -1 : 1);
-  }
-  return left.length - right.length;
-}
-
 export interface ClassifierOptions {
   readonly sectionProperty: string;
   readonly isTeam?: boolean;
   readonly isStoreRoot: (path: string) => boolean;
-  readonly isDisplayable: (item: VaultItem) => boolean;
   readonly hiddenDefault?: (path: string) => FileSection | null;
   readonly readNoteMeta?: (path: string) => NoteMeta | null;
 }
 
 interface CacheSlot {
-  epoch: number;
   section: FileSection | null;
   kind: AgentItemKind | null | undefined;
-  displayable: boolean | undefined;
 }
 
 export class Classifier {
-  #epoch = 1;
-  #clock = 0;
-  #base = 0;
-  generation = 0;
   #slots = new Map<string, CacheSlot>();
-  #stamps = new Map<string, number>();
-  #kindMasks = new Map<string, FolderMasks>();
-  #pending = new Map<string, FileSection>();
-
   #vaultPlaces = new Map<string, PlaceEntry>();
   #devicePlaces = new Map<string, PlaceEntry>();
   #vaultSectionRules: CompiledRuleSet = parseRules([]);
@@ -187,48 +135,14 @@ export class Classifier {
     this.invalidate();
   }
 
-  setPending(path: string, section: FileSection | null): void {
-    const key = path.toLowerCase();
-    if (section === null) this.#pending.delete(key);
-    else this.#pending.set(key, section);
-    this.forgetPath(path);
-  }
+  invalidate(): void { this.#slots.clear(); }
 
-  invalidate(): void {
-    this.#epoch += 1;
-    this.#kindMasks.clear();
-    this.#base = ++this.#clock;
-    this.generation += 1;
-  }
-
-  /** O(depth) incremental invalidation for one changed path and its ancestors. */
-  forgetPath(path: string): void {
-    const clk = ++this.#clock;
-    const low = path.toLowerCase();
-    this.#slots.delete(low);
-    this.#kindMasks.delete(low);
-    this.#stamps.set(low, clk);
-    let cur = parentOf(path);
-    while (cur) {
-      const parentLow = cur.toLowerCase();
-      this.#kindMasks.delete(parentLow);
-      this.#stamps.set(parentLow, clk);
-      cur = parentOf(cur);
-    }
-    this.#kindMasks.delete("");
-    this.#stamps.set("", clk);
-    this.generation += 1;
-  }
-
-  listingStamp(folderPath: string): number {
-    const own = this.#stamps.get(folderPath.toLowerCase());
-    return own !== undefined && own > this.#base ? own : this.#base;
-  }
+  forgetPath(path: string): void { this.#slots.delete(path.toLowerCase()); }
 
   #slot(lowPath: string): CacheSlot {
     let slot = this.#slots.get(lowPath);
-    if (!slot || slot.epoch !== this.#epoch) {
-      slot = { epoch: this.#epoch, section: null, kind: undefined, displayable: undefined };
+    if (!slot) {
+      slot = { section: null, kind: undefined };
       this.#slots.set(lowPath, slot);
     }
     return slot;
@@ -257,8 +171,6 @@ export class Classifier {
       return { section: "agent", reason: { by: "store-root", root: path.split("/")[0] ?? path } };
     }
     const low = path.toLowerCase();
-    const pending = this.#pending.get(low);
-    if (pending) return { section: pending, reason: { by: "pending", section: pending } };
 
     const exact = this.#exactPlace(low);
     const prop = isNote ? this.#notePropertySection(path) : null;
@@ -377,44 +289,5 @@ export class Classifier {
       cur = parentOf(cur);
     }
     return { kind: null, reason: { by: "none" } };
-  }
-
-  canDisplayFile(item: VaultItem): boolean {
-    const slot = this.#slot(item.path.toLowerCase());
-    if (slot.displayable === undefined) slot.displayable = Boolean(this.#options.isDisplayable(item));
-    return slot.displayable;
-  }
-
-  masksOf(folder: VaultItem): FolderMasks {
-    const key = folder.path.toLowerCase();
-    const cached = this.#kindMasks.get(key);
-    if (cached) return cached;
-    const masks: FolderMasks = { none: 0, record: 0, audit: 0 };
-    const children = folder.children ?? [];
-    for (const child of children) {
-      if (child.folder) {
-        const sub = this.masksOf(child);
-        masks.none |= sub.none;
-        masks.record |= sub.record;
-        masks.audit |= sub.audit;
-      } else if (this.canDisplayFile(child)) {
-        const kind = this.kindOf(child.path, false) ?? "none";
-        masks[kind] |= BIT[this.sectionOf(child.path, false)];
-      }
-    }
-    if (!children.length) {
-      const kind = this.kindOf(folder.path, true) ?? "none";
-      masks[kind] = BIT[this.sectionOf(folder.path, true)];
-    }
-    this.#kindMasks.set(key, masks);
-    return masks;
-  }
-
-  showsInSection(item: VaultItem, section: FileSection, mode: AgentItemKind | null = null): boolean {
-    if (item.folder) {
-      const masks = this.masksOf(item);
-      return (masks[mode ?? "none"] & BIT[section]) !== 0;
-    }
-    return this.sectionOf(item.path, false) === section && (this.kindOf(item.path, false) ?? null) === mode;
   }
 }

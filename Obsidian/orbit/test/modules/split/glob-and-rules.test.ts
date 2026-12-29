@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { Classifier } from "../../../src/modules/split/classifier.ts";
 import { compileGlob, isRegexPattern, matchGlob } from "../../../src/modules/split/glob.ts";
-import { hasHiddenExtension, hiddenVisibility, linesForShow, normalizeExtensions, parseShowList, protectedPath } from "../../../src/modules/split/hidden.ts";
+import { hasHiddenExtension, hiddenVisibility, normalizeExtensions, parseShowList, protectedPath } from "../../../src/modules/split/hidden.ts";
 import { takeoverLegacyRules } from "../../../src/modules/split/legacy.ts";
 import { dateKey, lineToGlobRule, newestFirst, parseRules, ruleSection, validateGlobRules } from "../../../src/modules/split/rules.ts";
 
@@ -79,7 +79,6 @@ test("differential parity with dev.23 including overruled exact line at takeover
       const top = p.split("/")[0]?.toLowerCase();
       return top === "orbit" || top === "collaboration";
     },
-    isDisplayable: () => true,
   });
   classifier.setState({
     vaultPlaces: {},
@@ -119,7 +118,7 @@ test("differential parity with dev.23 including overruled exact line at takeover
   assert.equal(classifier.sectionOf("Collaboration/log.jsonl", false), "agent", "legacy store root stays agent");
 });
 
-test("hidden dot-items, protected paths, extension filtering, and newest-first date sorting", { tags: ["split.hidden-items", "split.hidden-extensions-and-sort"] }, () => {
+test("hidden dot-items, protected paths, extension filtering, and newest-first date sorting", () => {
   assert.equal(protectedPath(".git/config", ".obsidian"), true);
   assert.equal(protectedPath(".obsidian/app.json", ".obsidian"), true);
   assert.equal(protectedPath(".trash/old.md", ".obsidian"), true);
@@ -131,8 +130,6 @@ test("hidden dot-items, protected paths, extension filtering, and newest-first d
   assert.equal(hiddenVisibility(".env", showRules, ".obsidian", true).shown, false);
   assert.equal(hiddenVisibility(".secret/a.md", showRules, ".obsidian", false).shown, false);
   assert.equal(hiddenVisibility(".secret/a.md", showRules, ".obsidian", true).shown, true);
-  assert.deepEqual(linesForShow([], ".claude", true), ["/.claude"]);
-  assert.deepEqual(linesForShow(["/.claude"], ".claude", false), ["!/.claude"]);
 
   const exts = new Set(normalizeExtensions([".canvas", "JSON", ".excalidraw.md"]));
   assert.equal(hasHiddenExtension("Board.canvas", exts), true);
@@ -168,7 +165,6 @@ test("Agent log and Agent note kind classification follows Types, tags, kind rul
   const classifier = new Classifier({
     sectionProperty: "workspace",
     isStoreRoot: () => false,
-    isDisplayable: () => true,
     readNoteMeta: p => metas.get(p) ?? null,
   });
   classifier.setState({
@@ -204,7 +200,7 @@ test("6,000 ordered dev.23 rule sets preserve both sections and kinds through in
     }
     return fallback;
   };
-  const c = new Classifier({ sectionProperty: "", isStoreRoot: () => false, isDisplayable: () => true });
+  const c = new Classifier({ sectionProperty: "", isStoreRoot: () => false });
   for (let i = 0; i < 6000; i++) {
     const lines = Array.from({ length: 1 + Math.floor(random() * 4) }, () =>
       (random() < .35 ? pick(["record: ", "audit: "]) : "") + (random() < .4 ? "!" : "") + pick(atoms));

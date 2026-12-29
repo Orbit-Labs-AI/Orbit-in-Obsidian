@@ -1,18 +1,15 @@
 import {
-  collection, command, contract, dialog, each, event, flag, give, key, list, maybe, named, number, one,
-  operation, orNull, point, property, service, setting, settingsPart, shape, signal, text, view, way, whole, writes,
+  collection, command, contract, dialog, each, event, flag, key, list, maybe, named, number, one,
+  operation, orNull, property, service, setting, settingsPart, shape, signal, text, way, whole, writes,
 } from "../kernel/index.ts";
-import type { Json, Key, Name, Of, Rec, Screen, Stay, When } from "../kernel/index.ts";
+import type { Json, Key, Of } from "../kernel/index.ts";
 
 export type DeviceId = string;
 
 export type FileSection = "human" | "agent";
 export type AgentItemKind = "record" | "audit";
 export type PaneId = "upper" | "middle" | "agent" | Key<"pane">;
-export type SnapshotKey = Key<"split-snapshot">;
-export type SplitLayoutMode = "panes" | "lists" | "single";
 export type SortOrder = "alphabetical" | "alphabeticalReverse" | "byModifiedTime" | "byModifiedTimeReverse" | "byCreatedTime" | "byCreatedTimeReverse";
-export type HookGroup = "explorer-core" | "explorer-optional" | "file-manager" | "hidden-adapter" | "iconic";
 
 const pathText = text(1_000, { zh: "仓库内的相对路径", en: "Vault-relative path" });
 const paneIdText = text<PaneId>(80, { zh: "栏编号", en: "Pane ID" });
@@ -61,7 +58,6 @@ export type DeviceHistoryEntry = Of<typeof deviceHistoryEntryShape>;
 
 export type ClassificationReason =
   | { readonly by: "store-root"; readonly root: string }
-  | { readonly by: "pending"; readonly section: FileSection }
   | { readonly by: "property"; readonly key: string; readonly value: string }
   | { readonly by: "place"; readonly scope: "vault" | "device"; readonly path: string }
   | { readonly by: "glob"; readonly scope: "vault" | "device"; readonly pattern: string }
@@ -91,48 +87,6 @@ export interface PathInspection {
   readonly hiddenBy: HiddenBy;
 }
 
-export interface HookHealth {
-  readonly group: HookGroup;
-  readonly status: "active" | "degraded" | "unsupported-platform" | "absent";
-  readonly missing: readonly string[];
-  readonly fallback: Name;
-}
-
-export interface PaneModeData {
-  readonly id: string;
-  readonly feature: `${string}.${string}`;
-  readonly name: Name;
-  readonly icon: string;
-  readonly panes: readonly PaneId[];
-  readonly order: number;
-  readonly when?: When;
-}
-
-export interface PaneModeBadge {
-  readonly count: number;
-  readonly label: Name;
-  readonly attention: boolean;
-}
-
-export interface PaneModeHandler {
-  badge(folders: readonly string[], stay: Stay, update: (badge: PaneModeBadge) => void): () => void;
-  draw(folders: readonly string[], screen: Screen, stay: Stay): void | Promise<void>;
-}
-
-export interface ItemDecoration {
-  readonly tooltip?: string;
-  readonly icon?: string;
-  readonly iconColor?: string;
-  readonly muted?: boolean;
-  readonly lockBadge?: boolean;
-}
-
-export interface ItemDecorationProvider {
-  readonly priority: number;
-  decorate(path: string, isFolder: boolean): ItemDecoration | null;
-  subscribe(changed: (paths: readonly string[] | "all") => void): () => void;
-}
-
 export interface NoteMeta {
   readonly frontmatter: Readonly<Record<string, unknown>> | null;
   readonly tags: readonly string[];
@@ -141,25 +95,17 @@ export interface NoteMeta {
 export interface SplitHostAdapter {
   readonly configDir: string;
   readonly storeRoot: string;
-  readonly memberRoot?: string;
   readonly currentMemberFolder?: string;
-  readonly filesPluginEnabled: boolean;
-  readonly hookHealth: readonly HookHealth[];
+  readonly desktop?: boolean;
   showExplorer?(): Promise<boolean>;
   moveActiveFile?(path: string): boolean;
   noteMeta(path: string): NoteMeta | null;
   readLegacyRules?(): Promise<string | null>;
   watchLegacyRules?(changed: () => void): () => void;
-  iconicDecoration?(path: string, isFolder: boolean): ItemDecoration | null;
-  subscribeIconic?(listener: (paths: readonly string[] | "all") => void): () => void;
-  openFile?(path: string): Promise<void> | void;
-  revealNative?(path: string): Promise<boolean> | boolean;
   createFile?(path: string, kind: "note" | "folder"): Promise<string>;
   isPrivatePath?(path: string): boolean;
   isProtectedPath?(path: string): boolean;
-  writeSectionProperty?(path: string, key: string, section: FileSection | null): Promise<void>;
-  writeKindProperty?(path: string, kind: AgentItemKind, marked: boolean): Promise<void>;
-  reconcileHidden?(showHidden: boolean, shows: (path: string) => boolean): Promise<void>;
+
 }
 
 export const splitHost = service<SplitHostAdapter>("split.host", {
@@ -252,12 +198,6 @@ export const vaultRules = collection({
   replaces: ["team/orbit-split-explorer/record/.split-explorer", "personal/orbit-split-explorer/record/.split-explorer"],
 });
 
-export type SplitPanesRec = Rec<typeof panes>;
-export type SplitPlaceRec = Rec<typeof places>;
-export type SplitVaultRulesRec = Rec<typeof vaultRules>;
-export type SplitDeviceRulesRec = Rec<typeof deviceRules>;
-export type SplitDeviceStateRec = Rec<typeof deviceState>;
-export type SplitSnapshotRec = Rec<typeof snapshots>;
 
 export const workspaceProperty = property({
   id: "workspace",
@@ -295,28 +235,10 @@ export const rulesChanged = event({
   is: "changed",
 });
 
-export const hookDegradedSignal = signal<{ readonly group: HookGroup; readonly missing: readonly string[] }>({
-  id: "split.hook-degraded",
-  feature: "split.incremental-refresh",
-  name: { zh: "分栏视图钩子已退回", en: "Split view hook fell back" },
-});
-
 export const splitChangedSignal = signal<{ readonly reason: "panes" | "rules" | "place" | "kind" | "unified" | "scope"; readonly paths: readonly string[] | "all" }>({
   id: "split.changed",
   feature: "split.api",
   name: { zh: "分栏视图已变化", en: "Split view changed" },
-});
-
-export const itemDecorations = point<{ readonly priority: number }, ItemDecorationProvider>({
-  id: "split.item-decorations",
-  feature: "split.api",
-  name: { zh: "文件列表项装饰", en: "Explorer item decorations" },
-});
-
-export const paneModes = point<PaneModeData, PaneModeHandler>({
-  id: "split.pane-modes",
-  feature: "split.api",
-  name: { zh: "分栏附加模式", en: "Split pane modes" },
 });
 
 const emptyInput = shape({});
@@ -335,22 +257,6 @@ export const restoreStep = operation({
     writes(deviceState, { create: true, fields: ["pending", ...Object.keys(layoutFields) as (keyof typeof layoutFields)[]] }),
   ],
   says: ({ snapshot }, lang, nameOf) => lang === "zh" ? `恢复快照“${nameOf(snapshot)}”` : `Restore "${nameOf(snapshot)}"`,
-});
-
-export const check = operation({
-  id: "split.check",
-  feature: "split.inspect-path",
-  does: "read",
-  agent: "may",
-  name: { zh: "排查文件未显示的原因", en: "Check why a file is not shown" },
-  what: {
-    zh: "检查文件落入哪一栏，以及后缀、点开头隐藏规则或折叠日志是否将其隐藏。",
-    en: "Checks which pane owns a file and whether its extension, dot-item rules, or collapsed logs hide it.",
-  },
-  input: shape({ path: maybe(pathText) }),
-  output: shape({
-    findings: list(shape({ id: text(80), fine: flag(), says: nameShape }), 16),
-  }),
 });
 
 export const createInPane = operation({
@@ -384,32 +290,6 @@ export const createSnapshot = operation({
   input: shape({ name: maybe(text(120, { zh: "快照名称", en: "Snapshot name" })) }),
   output: shape({ snapshot: key("split-snapshot") }),
   writes: [writes(snapshots, { create: true })],
-});
-
-export const expandAll = operation({
-  id: "split.expand-all",
-  feature: "split.pane-options",
-  does: "read",
-  agent: "may",
-  name: { zh: "展开或收起当前栏全部文件夹", en: "Expand or collapse all folders in pane" },
-  what: { zh: "分帧展开或收起指定栏内的全部文件夹，不阻塞界面。", en: "Expands or collapses all folders in one pane across frames without blocking." },
-  input: shape({ pane: maybe(paneIdText), collapsed: flag({ zh: "收起全部", en: "Collapse all" }) }),
-  output: shape({ pane: paneIdText, affected: whole(0, 100_000) }),
-});
-
-export const focusMemberFolder = operation({
-  id: "split.focus-member-folder",
-  feature: "split.member-folders",
-  does: "read",
-  agent: "may",
-  when: { workspace: "team" },
-  name: { zh: "展开当前成员文件夹", en: "Expand current member folder" },
-  what: {
-    zh: "在团队成员根目录下展开当前成员的文件夹并收起其他成员的文件夹。",
-    en: "Expands the signed-in member's folder under the team member root and collapses other members' folders.",
-  },
-  input: emptyInput,
-  output: shape({ folder: orNull(pathText), collapsedOthers: whole(0, 1_000) }),
 });
 
 export const inspectPath = operation({
@@ -559,17 +439,6 @@ export const restoreSnapshot = operation({
   says: ({ snapshot }, lang, nameOf) => lang === "zh" ? `恢复分区快照“${nameOf(snapshot)}”` : `Restore split snapshot "${nameOf(snapshot)}"`,
 });
 
-export const reveal = operation({
-  id: "split.reveal",
-  feature: "split.reveal-in-pane",
-  does: "read",
-  agent: "may",
-  name: { zh: "在所属栏中定位文件", en: "Reveal file in owning pane" },
-  what: { zh: "在拥有该文件的栏中定位它，必要时切换范围并展开收起的日志。", en: "Reveals a file in its owning pane, adjusting scope and uncovering collapsed logs if needed." },
-  input: shape({ path: pathText, focus: maybe(flag()) }),
-  output: shape({ revealed: flag(), pane: paneIdText, scopeCleared: flag(), kindRevealed: orNull(kindType) }),
-});
-
 export const scopePane = operation({
   id: "split.scope-pane",
   feature: "split.folder-switcher",
@@ -583,26 +452,13 @@ export const scopePane = operation({
   writes: [writes(deviceState, { create: true, fields: ["scope"] })],
 });
 
-export const setSort = operation({
-  id: "split.set-sort",
-  feature: "split.pane-options",
-  does: "write",
-  silent: true,
-  agent: "may",
-  name: { zh: "设置栏排序方式", en: "Set pane sort order" },
-  what: { zh: "在本机设置指定栏的文件排序方式与日期最新在前选项。", en: "Sets the file sort order and newest-first preference for a pane on this device." },
-  input: shape({ pane: paneIdText, sortOrder: sortOrderType, newestFirst: maybe(flag()) }),
-  output: shape({ pane: paneIdText, sortOrder: sortOrderType, newestFirst: flag() }),
-  writes: [writes(deviceState, { create: true, fields: ["sortOrder", "newestFirst"] })],
-});
-
 export const status = operation({
   id: "split.status",
-  feature: "split.incremental-refresh",
+  feature: "split.api",
   does: "read",
   agent: "may",
   name: { zh: "查看分栏视图状态", en: "Get split view status" },
-  what: { zh: "返回分栏视图开关、钩子健康度与各栏文件统计。", en: "Returns active state, hook health, and pane/section counts." },
+  what: { zh: "返回分栏设置与文件统计。", en: "Returns the pane settings and file counts." },
   input: emptyInput,
   output: shape({
     active: flag(),
@@ -613,7 +469,6 @@ export const status = operation({
     logCount: whole(0, 500_000),
     agentNoteCount: whole(0, 500_000),
     hiddenCount: whole(0, 500_000),
-    degradedHooks: list(text(60), 16),
   }),
 });
 
@@ -1011,65 +866,12 @@ export const settingShowHidden = setting({
   ],
 });
 
-export const viewAgent = view({
-  id: "split-explorer-agent",
-  feature: "split.three-panes",
-  name: { zh: "Agent 栏", en: "Agent pane" },
-  icon: "bot",
-  place: "side",
-  type: "split-explorer-agent",
-  replaces: ["team/orbit-split-explorer/view/split-explorer-agent", "personal/orbit-split-explorer/view/split-explorer-agent"],
-});
-
-export const viewMiddle = view({
-  id: "split-explorer-middle",
-  feature: "split.three-panes",
-  name: { zh: "中栏", en: "Middle pane" },
-  icon: "folder-tree",
-  place: "side",
-  type: "split-explorer-middle",
-  replaces: ["team/orbit-split-explorer/view/split-explorer-middle", "personal/orbit-split-explorer/view/split-explorer-middle"],
-});
-
-export const viewCustomPane = view({
-  id: "split-explorer-pane",
-  feature: "split.manage-panes",
-  name: { zh: "自定义分栏", en: "Custom split pane" },
-  icon: "folder",
-  place: "side",
-  input: shape({ pane: paneIdText }),
-});
-
 export const dialogHistory = dialog({
   id: "split.history-dialog",
   feature: "split.section-history",
   name: { zh: "分区操作历史", en: "File section history" },
   icon: "history",
   size: "large",
-});
-
-export const iconicDecorationGift = give(itemDecorations, {
-  id: "split.iconic",
-  feature: "split.iconic-icons",
-  data: { priority: 20 },
-});
-
-export const menuCollapseAll = way("menu", expandAll, {
-  id: "split.menu-collapse-all",
-  at: "pane-header",
-  group: "change",
-  order: 61,
-  name: { zh: "收起本栏全部文件夹", en: "Collapse all in pane" },
-  input: { collapsed: true },
-});
-
-export const menuExpandAll = way("menu", expandAll, {
-  id: "split.menu-expand-all",
-  at: "pane-header",
-  group: "change",
-  order: 60,
-  name: { zh: "展开本栏全部文件夹", en: "Expand all in pane" },
-  input: { collapsed: false },
 });
 
 const kindMenu = (id: string, kind: string, order: number, zh: string, en: string) => way("menu", markKind, {
@@ -1150,14 +952,6 @@ export const splitStatusPart = settingsPart({
   order: 20,
 });
 
-export const viewSplit = view({
-  id: "split.view",
-  feature: "split.sections",
-  name: { zh: "分栏文件列表", en: "Split file explorer" },
-  icon: "rows-3",
-  place: "side",
-});
-
 export const splitModule = contract({
   id: "split",
   guards: true,
@@ -1170,11 +964,8 @@ export const splitModule = contract({
   collections: [deviceRules, deviceState, panes, places, snapshots, vaultRules],
   operations: {
     restoreStep,
-    check,
     createInPane,
     createSnapshot,
-    expandAll,
-    focusMemberFolder,
     followPaths,
     importRules,
     inspectPath,
@@ -1187,9 +978,7 @@ export const splitModule = contract({
     undoLastChange,
     openHistory,
     restoreSnapshot,
-    reveal,
     scopePane,
-    setSort,
     status,
     switchSection,
     toggleKindVisibility,
@@ -1200,7 +989,7 @@ export const splitModule = contract({
     updateRules,
   },
   events: [panesChanged, placeChanged, rulesChanged],
-  signals: [splitChangedSignal, hookDegradedSignal],
+  signals: [splitChangedSignal],
   settings: [
     settingDefaultMoveScope,
     settingDeviceRules,
@@ -1213,15 +1002,8 @@ export const splitModule = contract({
     settingShowHidden,
   ],
   properties: [workspaceProperty],
-  points: [itemDecorations, paneModes],
   gives: [
-    viewAgent,
-    viewMiddle,
-    viewCustomPane,
     dialogHistory,
-    iconicDecorationGift,
-    menuCollapseAll,
-    menuExpandAll,
     kindMenu("split.menu-mark-log", "record", 45, "设为 Agent 日志", "Mark as Agent log"),
     kindMenu("split.menu-mark-agent-note", "audit", 46, "设为 Agent 笔记", "Mark as Agent note"),
     kindMenu("split.menu-ordinary", "ordinary", 47, "取消标记，设为普通项目", "Clear mark and make ordinary"),
@@ -1268,6 +1050,5 @@ export const splitModule = contract({
     command(openFolderPicker, { needs: "note", replaces: replaces("move-to-folder") }),
     dialogPaneManager,
     splitStatusPart,
-    viewSplit,
   ],
 });

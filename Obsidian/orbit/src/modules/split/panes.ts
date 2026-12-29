@@ -1,5 +1,6 @@
 import type { FileSection, FolderEntry, PaneConfig, PaneId } from "../../contracts/split.ts";
-import { parentOf, protectedPath } from "./hidden.ts";
+import { parentOf } from "../../shared/paths.ts";
+import { protectedPath } from "./hidden.ts";
 
 export const FOLDED_ROW_HEIGHT = 36;
 

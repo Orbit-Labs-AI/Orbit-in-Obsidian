@@ -1,70 +1,11 @@
-import { TFile, TFolder, type App, type Events } from "obsidian";
-import type { HookHealth, ItemDecoration, NoteMeta, SplitHostAdapter } from "../../contracts/split.ts";
-
-interface InternalPluginsApp extends App {
-  internalPlugins?: {
-    getPluginById?(id: string): { enabled?: boolean } | undefined;
-  };
-  plugins?: {
-    getPlugin?(id: string): {
-      settings?: { fileIcons?: Record<string, { icon?: string; color?: string }> };
-    } | undefined;
-  };
-  viewRegistry?: {
-    getViewCreatorByType?(type: string): ((leaf: unknown) => unknown) | undefined;
-  };
-}
-
-function probeHooks(app: InternalPluginsApp, desktop: boolean): readonly HookHealth[] {
-  const health: HookHealth[] = [];
-  const explorerLeaves = app.workspace.getLeavesOfType("file-explorer");
-  const sampleView = explorerLeaves[0]?.view as Record<string, unknown> | undefined;
-  const required = ["getSortedFolderItems", "onFileOpen", "revealActiveFile", "revealInFolder", "afterCreate"];
-  if (sampleView) {
-    const missing = required.filter(name => typeof sampleView[name] !== "function");
-    health.push({
-      group: "explorer-core",
-      status: missing.length ? "degraded" : "active",
-      missing,
-      fallback: { zh: "已退回独立分栏列表", en: "Fell back to standalone split panes" },
-    });
-  } else {
-    health.push({
-      group: "explorer-core",
-      status: "absent",
-      missing: [],
-      fallback: { zh: "等待文件列表打开", en: "Waiting for file explorer leaf" },
-    });
-  }
-  health.push({
-    group: "hidden-adapter",
-    status: desktop ? "active" : "unsupported-platform",
-    missing: [],
-    fallback: { zh: "移动端不扫描隐藏点文件", en: "Hidden dot-files are desktop only" },
-  });
-  const iconic = app.plugins?.getPlugin?.("iconic");
-  health.push({
-    group: "iconic",
-    status: iconic ? "active" : "absent",
-    missing: [],
-    fallback: { zh: "使用默认图标", en: "Using default icons" },
-  });
-  return health;
-}
+import { TFile, type App, type Events } from "obsidian";
+import type { NoteMeta, SplitHostAdapter } from "../../contracts/split.ts";
 
 export function createObsidianSplitHost(app: App, options: { readonly desktop: boolean }): SplitHostAdapter {
-  const extApp = app as InternalPluginsApp;
-  const filesPlugin = extApp.internalPlugins?.getPluginById?.("file-explorer");
-
   return {
     configDir: app.vault.configDir || ".obsidian",
     storeRoot: "Orbit",
-    get filesPluginEnabled() {
-      return filesPlugin ? filesPlugin.enabled !== false : true;
-    },
-    get hookHealth() {
-      return probeHooks(extApp, options.desktop);
-    },
+    desktop: options.desktop,
     async showExplorer() {
       const leaf = app.workspace.getLeavesOfType("file-explorer")[0];
       if (!leaf) return false;
@@ -94,47 +35,13 @@ export function createObsidianSplitHost(app: App, options: { readonly desktop: b
         tags,
       };
     },
-    iconicDecoration(path: string, _isFolder: boolean): ItemDecoration | null {
-      const iconic = extApp.plugins?.getPlugin?.("iconic");
-      const rule = iconic?.settings?.fileIcons?.[path];
-      if (!rule) return null;
-      return {
-        ...(rule.icon ? { icon: rule.icon } : {}),
-        ...(rule.color ? { iconColor: rule.color } : {}),
-      };
-    },
-    subscribeIconic(_listener) {
-      return () => {};
-    },
-    async openFile(path: string) {
-      const file = app.vault.getAbstractFileByPath(path);
-      if (file instanceof TFile) {
-        await app.workspace.getLeaf(false).openFile(file);
-      }
-    },
-    async revealNative(path: string) {
-      const file = app.vault.getAbstractFileByPath(path);
-      const leaf = app.workspace.getLeavesOfType("file-explorer")[0];
-      const view = leaf?.view as { revealInFolder?(item: unknown): void } | undefined;
-      if (file && view?.revealInFolder) {
-        view.revealInFolder(file);
-        return true;
-      }
-      return false;
-    },
     async createFile(path: string, kind: "note" | "folder") {
       if (kind === "folder") {
-        const existing = app.vault.getAbstractFileByPath(path);
-        if (!(existing instanceof TFolder)) await app.vault.createFolder(path);
+        await app.vault.createFolder(path);
         return path;
       }
       const created = await app.vault.create(path, "");
       return created.path;
-    },
-    async reconcileHidden(showHidden: boolean, shows: (path: string) => boolean) {
-      if (!options.desktop) return;
-      const mod = await import("../desktop/hidden-files.ts");
-      await mod.reconcileDesktopHiddenFiles(app, showHidden, shows);
     },
   };
 }

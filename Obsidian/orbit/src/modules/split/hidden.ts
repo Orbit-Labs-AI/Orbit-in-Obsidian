@@ -1,4 +1,6 @@
-import { isLiteralLineFor, parseRules, ruleMatch, ruleSection, type CompiledRule, type CompiledRuleSet } from "./rules.ts";
+import type { AgentItemKind, FileSection, HiddenBy, PaneId } from "../../contracts/split.ts";
+import { parentOf } from "../../shared/paths.ts";
+import { parseRules, ruleMatch, type CompiledRule, type CompiledRuleSet } from "./rules.ts";
 
 export const NEVER_SHOWN = new Set([".git", ".ds_store", "thumbs.db"]);
 export const HISTORY_DIR = ".split-explorer-history";
@@ -13,11 +15,6 @@ export function safeVaultPath(path: string): boolean {
     && path.length > 0
     && !/[\\\x00-\x1f]/.test(path)
     && path.split("/").every(seg => seg.length > 0 && seg !== "." && seg !== "..");
-}
-
-export function parentOf(path: string): string {
-  const slash = path.lastIndexOf("/");
-  return slash < 0 ? "" : path.slice(0, slash);
 }
 
 export function parseShowList(lines: readonly string[]): CompiledRuleSet {
@@ -53,14 +50,6 @@ export function hiddenVisibility(path: string, rules: CompiledRuleSet, configDir
   return { shown: true, by: "shown" };
 }
 
-export function linesForShow(lines: readonly string[], path: string, show: boolean | null): string[] {
-  const kept = lines.filter(line => !isLiteralLineFor(line, path));
-  if (show === null) return kept;
-  const want = show ? "agent" : "human";
-  const current = ruleSection(parseShowList(kept), { path, name: path.split("/").pop() ?? "", folder: true });
-  return current === want ? kept : [...kept, `${show ? "" : "!"}/${path}`];
-}
-
 export function normalizeExtensions(raw: readonly string[]): readonly string[] {
   const out = new Set<string>();
   for (const item of raw) {
@@ -80,4 +69,47 @@ export function hasHiddenExtension(path: string, hiddenExts: ReadonlySet<string>
     if (base.length > ext.length + 1 && base.endsWith(`.${ext}`)) return true;
   }
   return false;
+}
+
+export function revealKey(kind: AgentItemKind, pane: PaneId | null, folder: string | null): string {
+  return `${kind}:${pane ?? "*"}:${folder ?? "*"}`;
+}
+
+export function isKindRevealed(reveals: ReadonlySet<string>, kind: AgentItemKind, pane: PaneId, path: string): boolean {
+  if (reveals.has(revealKey(kind, null, null)) || reveals.has(revealKey(kind, pane, null))) return true;
+  let cur = parentOf(path);
+  while (cur) {
+    if (reveals.has(revealKey(kind, null, cur)) || reveals.has(revealKey(kind, pane, cur))) return true;
+    cur = parentOf(cur);
+  }
+  return false;
+}
+
+export function visibilityOf(
+  path: string,
+  folder: boolean,
+  section: FileSection,
+  kind: AgentItemKind | null,
+  pane: PaneId,
+  input: {
+    hiddenExtensions: ReadonlySet<string>; desktop: boolean; showHidden: boolean;
+    hiddenRules: CompiledRuleSet; configDir: string; reveals: ReadonlySet<string>; hasAgentPane: boolean;
+  },
+): { readonly visible: boolean; readonly hiddenBy: HiddenBy } {
+  if (!folder && hasHiddenExtension(path, input.hiddenExtensions)) {
+    return { visible: false, hiddenBy: "extension" };
+  }
+  if (isHiddenPath(path)) {
+    if (!input.desktop) return { visible: false, hiddenBy: "dot-off" };
+    const vis = hiddenVisibility(path, input.hiddenRules, input.configDir, input.showHidden);
+    if (!vis.shown) {
+      if (vis.by === "protected" || vis.by === "unsafe") return { visible: false, hiddenBy: "dot-protected" };
+      if (vis.by === "line") return { visible: false, hiddenBy: "dot-rule" };
+      return { visible: false, hiddenBy: "dot-off" };
+    }
+  }
+  if (kind && section === "human" && input.hasAgentPane && !isKindRevealed(input.reveals, kind, pane, path)) {
+    return { visible: false, hiddenBy: "collapsed-kind" };
+  }
+  return { visible: true, hiddenBy: "shown" };
 }

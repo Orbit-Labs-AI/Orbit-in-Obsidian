@@ -1,7 +1,7 @@
 import {
-  restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, hookDegradedSignal, followPaths, importRules, markKind, panes, places,
+  restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, followPaths, importRules, markKind, panes, places,
   snapshots, splitHost, splitModule, switchSection, updateRules, vaultRules, togglePane,
-  type AgentItemKind, type ItemDecorationProvider, type PaneConfig, type PaneId, type PlaceEntry,
+  type PaneConfig, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
 import { digest, files, filesChanged, implement, key, Refusal, type Tx, type Of, type Context, type Files, type Service } from "../../kernel/index.ts";
@@ -10,36 +10,17 @@ import { LEGACY_VAULT_RULES_FILE, SplitEngine } from "./engine.ts";
 import { takeoverLegacyRules } from "./legacy.ts";
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
 import { follow, promotedPlaces, replaceMap, savePanes, savePlaces } from "./records.ts";
-import { revealKey } from "./tree.ts";
-import { mountHistoryDialog, mountPaneManager, mountSplitView, statusSettingsLines } from "./view.ts";
+import { revealKey } from "./hidden.ts";
+import { mountHistoryDialog, mountPaneManager, statusSettingsLines } from "./view.ts";
 
 function optionalService<T>(context: Context, svc: Service<T>): T | undefined {
-  if (!context.has(svc)) return undefined;
-  try {
-    return context.use(svc);
-  } catch {
-    return undefined;
-  }
+  return context.has(svc) ? context.use(svc) : undefined;
 }
 
 export default implement(splitModule, async context => {
   const vaultFiles = optionalService<Files>(context, files);
   const host = optionalService<SplitHostAdapter>(context, splitHost);
   const engine = new SplitEngine(context, vaultFiles, host);
-
-  if (host) {
-    for (const health of host.hookHealth) {
-      if (health.status === "degraded") {
-        context.emit(hookDegradedSignal, { group: health.group, missing: health.missing });
-      }
-    }
-  }
-
-  const iconicProvider: ItemDecorationProvider = {
-    priority: 20,
-    decorate: (path, isFolder) => host?.iconicDecoration?.(path, isFolder) ?? null,
-    subscribe: changed => host?.subscribeIconic?.(changed) ?? (() => {}),
-  };
 
   const paneKey = key("pane");
 
@@ -250,30 +231,6 @@ export default implement(splitModule, async context => {
         return { token: pending.token };
       },
 
-      check({ path }, eye) {
-        const findings: { id: string; fine: boolean; says: { zh: string; en: string } }[] = [];
-        if (path) {
-          const info = engine.inspect(eye, path);
-          findings.push({
-            id: "path-check",
-            fine: info.visible,
-            says: info.visible
-              ? { zh: `${info.path} 当前显示在 ${info.pane} 栏（${info.section}）。`, en: `${info.path} is visible in pane ${info.pane} (${info.section}).` }
-              : { zh: `${info.path} 属于 ${info.pane} 栏，但被 ${info.hiddenBy} 隐藏。`, en: `${info.path} belongs to pane ${info.pane}, hidden by ${info.hiddenBy}.` },
-          });
-        } else {
-          const snap = engine.snapshot(eye);
-          findings.push({
-            id: "split-active",
-            fine: snap.active,
-            says: snap.active
-              ? { zh: `分栏视图已开启，共 ${snap.resolved.visible.length} 个可见分栏。`, en: `Split view is active with ${snap.resolved.visible.length} visible panes.` }
-              : { zh: "分栏视图当前为单列表模式。", en: "Split view is currently in single-list mode." },
-          });
-        }
-        return { findings };
-      },
-
       createInPane: {
         async run({ pane, kind, folder, name }) {
           const resolved = engine.resolve(context);
@@ -309,37 +266,6 @@ export default implement(splitModule, async context => {
         const data = engine.snapshotFrom(tx, name?.trim() || tx.now.slice(0, 16).replace("T", " "));
         const snapshot = tx.create(snapshots, data);
         return { snapshot };
-      },
-
-      expandAll({ pane, collapsed }, eye) {
-        const resolved = engine.resolve(eye);
-        const target = pane && resolved.visible.some(p => p.id === pane) ? pane : resolved.catchAllId;
-        const snap = engine.snapshot(eye);
-        const listing = snap.listings.find(l => l.pane.id === target);
-        const affected = listing ? listing.rows.filter(r => r.folder).length : 0;
-        engine.notify("scope", "all");
-        void collapsed;
-        return { pane: target, affected };
-      },
-
-      focusMemberFolder(_input, eye) {
-        if (context.workspace.kind !== "team") return { folder: null, collapsedOthers: 0 };
-        const memberRoot = host?.memberRoot?.replace(/^\/+|\/+$/g, "");
-        const current = host?.currentMemberFolder?.replace(/^\/+|\/+$/g, "") ?? null;
-        if (!memberRoot || !current) return { folder: current, collapsedOthers: 0 };
-        const prefix = `${memberRoot}/`;
-        const siblings = new Set<string>();
-        for (const file of engine.allFiles()) {
-          if (file.path.startsWith(prefix)) {
-            const sub = file.path.slice(prefix.length).split("/")[0];
-            if (sub) {
-              const full = `${memberRoot}/${sub}`;
-              if (full.toLowerCase() !== current.toLowerCase()) siblings.add(full);
-            }
-          }
-        }
-        void eye;
-        return { folder: current, collapsedOthers: siblings.size };
       },
 
       followPaths(tx, { scope, moves }) {
@@ -500,18 +426,6 @@ export default implement(splitModule, async context => {
         },
       },
 
-      async reveal({ path }) {
-        const info = engine.inspect(context, path);
-        const dState = engine.readDeviceState(context);
-        const scope = dState.scope[info.pane] ?? null;
-        const scopeCleared = Boolean(scope && info.path !== scope && !info.path.startsWith(`${scope}/`));
-        const kindRevealed: AgentItemKind | null = info.hiddenBy === "collapsed-kind" ? info.kind : null;
-        if (host?.revealNative) {
-          await host.revealNative(info.path);
-        }
-        return { revealed: info.exists, pane: info.pane, scopeCleared, kindRevealed };
-      },
-
       scopePane(tx, { pane, folder }) {
         const rec = engine.ensureDeviceState(tx);
         tx.change(deviceState, context.device, { scope: { ...rec.scope, [pane]: folder } });
@@ -519,32 +433,7 @@ export default implement(splitModule, async context => {
         return { pane, folder };
       },
 
-      setSort(tx, { pane, sortOrder, newestFirst }) {
-        const rec = engine.ensureDeviceState(tx);
-        const nextNewest = newestFirst ?? rec.newestFirst[pane] ?? true;
-        tx.change(deviceState, context.device, {
-          sortOrder: { ...rec.sortOrder, [pane]: sortOrder },
-          newestFirst: { ...rec.newestFirst, [pane]: nextNewest },
-        });
-        engine.markDirty();
-        return { pane, sortOrder, newestFirst: nextNewest };
-      },
-
-      status(_input, eye) {
-        const snap = engine.snapshot(eye);
-        const degradedHooks = (host?.hookHealth ?? []).filter(h => h.status === "degraded").map(h => h.group);
-        return {
-          active: snap.active,
-          unified: snap.unified,
-          paneCount: snap.resolved.visible.length,
-          humanCount: snap.stats.humanCount,
-          agentCount: snap.stats.agentCount,
-          logCount: snap.stats.logCount,
-          agentNoteCount: snap.stats.agentNoteCount,
-          hiddenCount: snap.stats.hiddenCount,
-          degradedHooks,
-        };
-      },
+      status(_, eye) { return engine.status(eye); },
 
       switchSection: changePlace,
 
@@ -670,7 +559,7 @@ export default implement(splitModule, async context => {
           if (existing) {
             tx.change(vaultRules, "default", {
               patterns: [...patterns],
-              ...(hiddenExceptions !== undefined ? { hiddenExceptions: { add: [...hiddenExceptions] } } : {}),
+              ...(hiddenExceptions !== undefined ? { hiddenExceptions: { remove: existing.hiddenExceptions, add: hiddenExceptions, order: hiddenExceptions } } : {}),
             });
           } else {
             tx.create(vaultRules, {
@@ -682,18 +571,7 @@ export default implement(splitModule, async context => {
         } else {
           const rec = engine.ensureDeviceRules(tx);
           const history = engine.pushDeviceHistory(tx, { zh: "保存本机分区规则", en: "Save device section rules" }, rec);
-          let placesPatch: Record<string, PlaceEntry | null> | undefined;
-          if (nextPlaces !== undefined || clearPlaces) {
-            placesPatch = {};
-            if (clearPlaces) {
-              for (const existingPath of Object.keys(rec.places)) {
-                if (!nextPlaces || !Object.hasOwn(nextPlaces, existingPath)) placesPatch[existingPath] = null;
-              }
-            }
-            if (nextPlaces) {
-              for (const [k, v] of Object.entries(nextPlaces)) placesPatch[k] = v;
-            }
-          }
+          const placesPatch = clearPlaces ? replaceMap(rec.places, nextPlaces ?? {}) : nextPlaces;
           tx.change(deviceRules, context.device, {
             patterns: [...patterns],
             ...(hiddenExceptions !== undefined ? { hiddenExceptions: [...hiddenExceptions] } : {}),
@@ -707,17 +585,9 @@ export default implement(splitModule, async context => {
     },
 
     gives: {
-      "split.view": (screen, stay) => mountSplitView(screen, stay, engine),
-      "split-explorer-agent": (screen, stay) => mountSplitView(screen, stay, engine, "agent"),
-      "split-explorer-middle": (screen, stay) => mountSplitView(screen, stay, engine, "middle"),
-      "split-explorer-pane": (screen, stay) => {
-        const pane = (screen.input as { readonly pane?: PaneId } | undefined)?.pane;
-        mountSplitView(screen, stay, engine, pane);
-      },
       "split.pane-manager": (screen, stay) => mountPaneManager(screen, stay, engine),
       "split.history-dialog": (screen, stay) => mountHistoryDialog(screen, stay, engine),
-      "split.status-summary": statusSettingsLines(engine),
-      "split.iconic": iconicProvider,
+      "split.status-summary": statusSettingsLines,
     },
   };
 });

@@ -4,7 +4,6 @@ import { compileGlob, isRegexPattern, matchGlob, type CompiledGlob } from "./glo
 export const KIND_LINE = /^(record|audit):\s*(.*)$/i;
 export const CONFLICT_MARKER = /^(?:<{7}|={7}|>{7}|\|{7})(?:\s|$)/;
 export const DATED_NAME = /^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2})|-(\d{2}))(?=$|[\s_.-])/;
-export const VAULT_RULES_HEADER = "# Orbit Split View: Agent rules for this vault, written as in .gitignore";
 
 export interface RuleTargetItem {
   readonly path: string;
@@ -45,10 +44,6 @@ export function splitLines(text: string): string[] {
   const lines = String(text ?? "").split(/\r?\n/);
   if (lines[lines.length - 1] === "") lines.pop();
   return lines;
-}
-
-export function cleanLines(lines: readonly unknown[]): string[] {
-  return lines.filter((l): l is string => typeof l === "string").map(l => l.trim()).filter(Boolean);
 }
 
 export function conflictSides<T extends RuleInputLine>(lines: readonly T[]): T[] {
@@ -228,11 +223,6 @@ export function ruleSection(compiled: CompiledRuleSet, item: RuleTargetItem, ski
 
 export function ruleKind(compiled: CompiledRuleSet, item: RuleTargetItem): AgentItemKind | null | undefined {
   return ruleMatch(compiled, item)?.kind;
-}
-
-export function isLiteralLineFor(line: string, path: string): boolean {
-  const first = parseRules([line]).rules[0];
-  return first?.literal === path.toLowerCase();
 }
 
 export function dateKey(name: string): string | null {
