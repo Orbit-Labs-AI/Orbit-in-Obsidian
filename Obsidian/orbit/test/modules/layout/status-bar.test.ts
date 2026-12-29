@@ -75,7 +75,6 @@ function createFakeScreens(getOrbit: () => Orbit, opened: Given[], reported: unk
     notes: {} as never,
     async open(what) { opened.push(what); },
     lines: () => [],
-    again() {},
   };
 }
 
