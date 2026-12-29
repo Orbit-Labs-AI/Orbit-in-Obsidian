@@ -8,7 +8,6 @@ import { Refusal, type Context, type Of, type Screen, type Stay } from "../../..
 import { card } from "../../../../src/modules/sync/conflict/card.ts";
 import { domHost } from "../../../ui/dom-host.ts";
 
-const tags = ["sync.conflict-card"];
 const conflict = "conflict:meeting", path = "Notes/Plan.md";
 const input = { conflict } as const;
 type Comparison = Of<typeof readConflict.output>;
@@ -74,7 +73,7 @@ async function stand(t: TestContext, scope: { path?: string; conflict?: Conflict
   return { el, draw, model, actions, press, settle, opened, part, refresh: () => change.get(syncChanged)?.() };
 }
 
-test("one comparison offers whole alternatives, never a choice per hunk; repeated clicks cannot save twice", { tags }, async t => {
+test("one comparison offers whole alternatives, never a choice per hunk; repeated clicks cannot save twice", { tags: ["sync.conflict-card"] }, async t => {
   const s = await stand(t);
   const first = question(), middle = "\n" + "Same\n".repeat(20);
   s.model.rows = [{ ...first, issue: { ...first.issue,
@@ -96,7 +95,7 @@ test("one comparison offers whole alternatives, never a choice per hunk; repeate
   assert.equal(s.model.closed, 1);
 });
 
-test("a stale answer reloads the reviewed versions and never repeats a choice by itself", { tags }, async t => {
+test("a stale answer reloads the reviewed versions and never repeats a choice by itself", { tags: ["sync.conflict-card"] }, async t => {
   const s = await stand(t);
   await s.draw();
   s.model.failure = "stale";
@@ -112,7 +111,7 @@ test("a stale answer reloads the reviewed versions and never repeats a choice by
   assert.deepEqual(s.actions[1], { conflict, review: "fresh", take: "current" });
 });
 
-test("a slow read cannot replace a newer denial, and the denied card cannot be applied", { tags }, async t => {
+test("a slow read cannot replace a newer denial, and the denied card cannot be applied", { tags: ["sync.conflict-card"] }, async t => {
   const s = await stand(t);
   const hold = Promise.withResolvers<void>();
   s.model.read = hold.promise;
@@ -132,7 +131,7 @@ test("a slow read cannot replace a newer denial, and the denied card cannot be a
   assert.equal(s.model.reads, 3);
 });
 
-test("an empty inbox gives no choice; the list opens a single comparison and can return to it", { tags }, async t => {
+test("an empty inbox gives no choice; the list opens a single comparison and can return to it", { tags: ["sync.conflict-card"] }, async t => {
   const s = await stand(t, {});
   s.model.rows = [];
   await s.draw();
@@ -149,7 +148,7 @@ test("an empty inbox gives no choice; the list opens a single comparison and can
   assert.ok(s.el.querySelector(".orbit-list"));
 });
 
-test("open the note without resolving, and do not steal focus for an agent", { tags }, async t => {
+test("open the note without resolving, and do not steal focus for an agent", { tags: ["sync.conflict-card"] }, async t => {
   const s = await stand(t);
   const reply = await s.part.operations.showConflicts(input, { by: { person: "Ada", agent: { id: "tool" } } } as Stay);
   assert.equal(reply.shown, "offered");
