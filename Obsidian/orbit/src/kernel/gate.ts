@@ -105,7 +105,10 @@ export interface Home {
 }
 
 export const HOPS = 8;
+
+export const settingAsks = (field: string, key: string, allowed: ReadonlySet<string>): boolean => field === "locks" || !allowed.has(key);
 const STEPS = 1000;
+const PROTECTED_MODULES = new Set(["guard", "access", "agent", "alphaino", "tool", "model", "auth", "context", "mention", "memory", "logs", "crew"]);
 
 export class Call<O, P = never> implements PromiseLike<Done<O>>, AsyncIterable<P> {
   readonly #outer: AbortSignal | undefined;
@@ -165,6 +168,9 @@ export class Gate {
     return !expired(Number(at), this.#host.clock.now()) && (owner === this.#session || !!owner && this.#asking.has(owner));
   }
   readonly #deviceOnly = new Set<string>();
+  readonly #maySetting = new Set<string>();
+  readonly #protectedModules = new Set<string>();
+  readonly #dependants = new Map<string, Set<string>>();
   readonly #rules = new Map<string, [Operation, Writes][]>();
   readonly #presses = new WeakMap<Gesture, string | { note: string } | undefined>();
   press(plan?: string): Gesture {
@@ -205,7 +211,17 @@ export class Gate {
 
   add(home: Home, contract: Contract): void {
     for (const collection of contract.collections ?? []) this.#owners.set(collection.id, home);
-    for (const [id, setting] of options(contract)) if ("for" in setting && setting.for === "device") this.#deviceOnly.add("values/" + id);
+    for (const [id, setting] of options(contract)) {
+      const full = "kind" in setting ? id : `${contract.id}.${id}`;
+      if ("for" in setting && setting.for === "device") this.#deviceOnly.add("values/" + full);
+      if (setting.agent === "may") this.#maySetting.add(full);
+    }
+    if (PROTECTED_MODULES.has(contract.id) || contract.guards || contract.uses?.some(s => s.id === "agentEntry") || Object.values(contract.operations ?? {}).some(op => op.uses?.some(s => s.id === "agentEntry"))) this.#protectedModules.add(contract.id);
+    for (const need of contract.needs ?? []) {
+      const list = this.#dependants.get(need.id) ?? new Set<string>();
+      list.add(contract.id);
+      this.#dependants.set(need.id, list);
+    }
     for (const operation of Object.values(contract.operations ?? {})) {
       if (this.#homes.has(operation.id)) throw new Error(`two operations are called ${operation.id}`);
       this.#homes.set(operation.id, { operation, home });
@@ -267,6 +283,8 @@ export class Gate {
     if (run?.signal.aborted) return no("over", "the run is over", "本次运行已结束");
     const allowed = this.#available(caller, operation);
     if (!allowed.yes) return allowed;
+    if (operation === switchModule && !own && typeof (input as any)?.module === "string" && this.#protectedModule((input as any).module, by) && (by.agent || (via !== "window" && via !== "note")))
+      return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     for (const home of this.#guards) {
       if (!home.on) continue;
       const living = home.living;
@@ -460,6 +478,15 @@ export class Gate {
       changes.some(c => this.#find(c.in)?.place === "device" || !personal.has(c) && !this.#store.privateRecord(c.id))) throw privateRun();
   }
 
+  #protectedModule(id: string, by: By): boolean {
+    const seen = new Set<string>([id]);
+    for (const current of seen) {
+      if (this.#protectedModules.has(current) || PROTECTED_MODULES.has(current) || by.agent?.id === current) return true;
+      for (const next of this.#dependants.get(current) ?? []) seen.add(next);
+    }
+    return false;
+  }
+
   #effects(caller: Caller, invoked: Map<Operation, unknown[]>, changes: readonly Change[], reversing: Act | undefined, pressed: boolean, hasSeen: (name: string, key: string) => boolean): boolean {
     const personal = !caller.by.agent && (caller.via === "window" || caller.via === "note");
     const outer = invoked.keys().next().value;
@@ -471,6 +498,15 @@ export class Gate {
     };
     const choosing = invoked.has(resolveConflict), special = !!reversing || choosing;
     const toggle = invoked.get(switchModule)?.[0] as { module: string; on: boolean } | undefined;
+    if (toggle && !caller.own && this.#protectedModule(toggle.module, caller.by) && (!personal || !pressed)) throw new Refusal("person-only", "a personal confirmation is required");
+    const checkConfig = (path: string) => {
+      const cut = path.indexOf("/");
+      if (cut < 0) return;
+      const f = path.slice(0, cut), k = path.slice(cut + 1);
+      if (f !== "values" && f !== "locks") return;
+      if (f === "values" && k.startsWith("on.")) { if (!caller.own && this.#protectedModule(k.slice(3), caller.by) && (!personal || !pressed)) throw new Refusal("person-only", "a personal confirmation is required"); }
+      else if (settingAsks(f, k, this.#maySetting)) asks = true;
+    };
     const disabling = toggle?.on === false ? toggle.module : undefined;
     for (const change of changes) {
       const of = this.#find(change.in);
@@ -497,6 +533,10 @@ export class Gate {
       for (const [path, value] of Object.entries(change.set)) {
         const field = path.startsWith(ORDER) ? path.slice(ORDER.length) : path.split("/")[0]!;
         if (of === settings && value !== null && this.#deviceOnly.has(path)) throw new Refusal("invalid", "this setting belongs only on this device");
+        if (of === settings || of === deviceSettings) {
+          if (field === GONE) { for (const p of reversing?.do ?? []) if (p.in === change.in && p.id === change.id) for (const k of Object.keys(p.set)) checkConfig(k); }
+          else checkConfig(path);
+        }
         if (!change.old && of.fields[field]?.merges === "persons" && path !== field + "/" + caller.by.person) throw new Refusal("not-allowed", "only the author changes this entry");
         const permits = (rule: Writes, v: unknown, creating = false) => field === GONE ? !!rule.delete :
           Object.hasOwn(rule.only ?? {}, field) ? rule.only![field]!.some(item => same(item, v)) : creating || !!rule.fields?.includes(field);
@@ -644,7 +684,8 @@ export class Gate {
       (!binding || (caller.via === "note" && !options.dry && options.plan === binding.note)) :
       !!caller.importing && operation.does === "write" && "imports" in operation && !!operation.imports;
     if ("imports" in operation && operation.imports && caller.by.person !== this.#store.person) throw privateRead();
-    if (!pressed && (caller.via === "note" && !caller.noteStep || (personOnly(operation, caller) && !("legacy" in operation) && (!options.dry || "imports" in operation && operation.imports)))) throw new Refusal("person-only", "a personal confirmation is required");
+    const protectedSwitch = operation === switchModule && !caller.own && this.#protectedModule((input as { module: string }).module, caller.by);
+    if (!pressed && (caller.via === "note" && !caller.noteStep || ((personOnly(operation, caller) || protectedSwitch) && !("legacy" in operation) && (!options.dry || "imports" in operation && operation.imports)))) throw new Refusal("person-only", "a personal confirmation is required");
     if (operation === resolveConflict && !options.expect) throw new Refusal("unseen", "review the alternatives first");
     const seal = !options.dry && operation.does !== "read" ? options.plan : undefined;
     const request = seal ? [operation.id, caller.by, caller.via, caller.cause?.act, !!caller.own, input, options.key, options.expect, pressed] : undefined;

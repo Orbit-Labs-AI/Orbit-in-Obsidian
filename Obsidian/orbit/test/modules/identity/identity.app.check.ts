@@ -98,6 +98,9 @@ const ready = async () => {
 const pageText = () =>
   hand.run(() => document.querySelector<HTMLElement>(".orbit-page")?.innerText ?? "");
 
+const openAdvanced = () => hand.reach("open Advanced", text =>
+  [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded=false]")].find(el => el.innerText.trim().startsWith(text)), L.advanced);
+
 const restoreWide = async () => {
   await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
   await hand.run(() => {
@@ -421,10 +424,7 @@ const steps: [string, () => Promise<void>][] = [
         before.detach();
       });
       await pageHas("Advanced appears", L.advanced);
-      await hand.run(title => {
-        [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(one => one.innerText.includes(title))!.scrollIntoView({ block: "center" });
-      }, L.advanced);
-      await hand.press("open Advanced", L.advanced);
+      await openAdvanced();
       await pageHas("the old records stand there", L.oldRecords);
       for (const [now, then] of [[L.wrote, L.takeBack], [L.takeBack, L.wrote]] as const) {
         await clickRowAction(L.oldRecords, now);
@@ -461,7 +461,7 @@ const steps: [string, () => Promise<void>][] = [
       assert.ok(before.saved && before.private && before.code);
       await pageHas("Identity shows the current comparison code", before.code);
       if (!(await pageText()).includes(L.renew)) {
-        await hand.reach("open Advanced again", text => [...document.querySelectorAll<HTMLElement>(".orbit-page button[aria-expanded]")].find(el => el.innerText.includes(text)), L.advanced);
+        await openAdvanced();
       }
       await hand.reach("start this device anew", label => [...document.querySelectorAll<HTMLElement>(".orbit-page button")].find(el => el.innerText === label), L.start);
       await hand.until("the dialog explains that the same person stays", text => (document.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]')?.innerText ?? "").includes(text), L.keeps);
