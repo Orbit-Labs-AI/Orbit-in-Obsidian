@@ -77,12 +77,22 @@ Chinese text that is a regression fixture or matching data is intentional; prese
 
 ### Which page changes with what
 
+For the unified plugin (`Obsidian/orbit/`):
+
 | You change | Update |
 | --- | --- |
-| What members see or do: a view, a menu, a command, a setting, a message | The [guide](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.md#for-members) on this subject. Its tables name every command and setting |
-| What only maintainers do: team settings, protected files, plugin releases, signatures | The [guide for maintainers](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/human/en-US/orbit-collab/maintainers.md) and the contract page on [team files](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/contract/team-files.md) |
-| A shared record, a rule between devices, an error code, what a plugin offers the others | The [contract page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.md#the-contract) on this subject |
-| Who may do something, or what an undo takes back | [Rights](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/contract/rights.md), and the [contract page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/README.md#the-contract) on this subject |
+| What people see or do | The section that [`docs/guide/pages.json`](docs/guide/pages.json) names for the feature, in both languages |
+| A name, setting, operation or refusal | Its declaration (`Obsidian/orbit/src/contracts/<module>.ts`) and nothing by hand; `npm run docs` updates generated pages |
+| How a module is built or its boundaries | The README of the module (`Obsidian/orbit/src/modules/<module>/README.md` and `README.zh-CN.md`) |
+
+For the ten plugins of the Team edition (`orbit-collab`), until those plugins are removed:
+
+| You change | Update |
+| --- | --- |
+| What members see or do: a view, a menu, a command, a setting, a message | The [guide](docs/team.md#for-members) on this subject. Its tables name every command and setting |
+| What only maintainers do: team settings, protected files, plugin releases, signatures | The [guide for maintainers](docs/human/en-US/orbit-collab/maintainers.md) and the contract page on [team files](docs/agent/orbit-collab/contract/team-files.md) |
+| A shared record, a rule between devices, an error code, what a plugin offers the others | The [contract page](docs/maintainers.md#the-contract) on this subject |
+| Who may do something, or what an undo takes back | [Rights](docs/agent/orbit-collab/contract/rights.md), and the [contract page](docs/maintainers.md#the-contract) on this subject |
 | A request that agents send: its parameters, its answer, its refusals | The [bridge reference](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/agent-bridge-reference.md) |
 | How packages, plugins, start, changes and bundles fit together | [Architecture](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/architecture.md) |
 | A part of the UI kit | [UI kit](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/blob/orbit-collab/docs/agent/orbit-collab/ui-kit.md) |
@@ -95,7 +105,7 @@ Chinese text that is a regression fixture or matching data is intentional; prese
 
 The Personal edition describes itself in its [README](Obsidian/orbit-personal/README.md), its [design](Obsidian/orbit-personal/docs/design.md) and its [development guide](Obsidian/orbit-personal/docs/development.md).
 
-When adding or changing a feature in `Obsidian/orbit/`, update its row in `Obsidian/orbit/src/modules/<module>/features.ts`, its contract in `Obsidian/orbit/src/contracts/<module>.ts`, and its test tags, then run `npm run check:registry` at the repository root.
+When adding or changing a feature in `Obsidian/orbit/`, update its row in `Obsidian/orbit/src/modules/<module>/features.ts`, its contract in `Obsidian/orbit/src/contracts/<module>.ts`, its place in `docs/guide/pages.json`, and its test tags, then run `npm run check:registry` and `npm run check:docs` at the repository root.
 
 ## Design and iteration guidelines
 
