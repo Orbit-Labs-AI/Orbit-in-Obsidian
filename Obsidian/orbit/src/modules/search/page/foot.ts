@@ -6,7 +6,7 @@ export const nothing = (answer: Answer): Words => answer.complete
   : ["暂时没有找到匹配的内容", "No matches yet"];
 
 export function coverage({ looked, left }: Answer): Words {
-  const read = fill(["已查找 {notes}/{of} 篇笔记", "Searched {notes} of {of} notes"], looked);
+  const read = fill(["已查找 {notes}/{of} 篇笔记", looked.of === 1 ? "Searched {notes} of 1 note" : "Searched {notes} of {of} notes"], looked);
   const omitted = left.map(({ what, count, why }) => {
     const subject = [count, what].filter(value => value != null).join(" ");
     const reason = pair(leftOut[why]);
@@ -25,7 +25,7 @@ export function foot(answer: Answer, exit: () => void, next: () => void, back?: 
   });
   const label = fill(answer.left.length
     ? ["{notes}/{of} 篇 · 有遗漏", "{notes}/{of} · Left out"]
-    : ["已查找 {notes}/{of} 篇", "{notes}/{of} notes"], answer.looked);
+    : ["已查找 {notes}/{of} 篇", answer.looked.of === 1 ? "{notes}/{of} note" : "{notes}/{of} notes"], answer.looked);
   return h(FootLine, {}, [
     h(Button, { label, onPress: details }),
     back && h(UnfoldingAction, { label: ["上一页", "Previous page"], icon: "chevron-left", words: "icon", onPress: back }),

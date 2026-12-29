@@ -15,7 +15,6 @@ const KIND_CODE = blockKinds.indexOf("code");
 const EMPTY_U32 = new Uint32Array(0);
 const EMPTY_U8 = new Uint8Array(0);
 const SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
-const FRONTMATTER_WIKILINK = /\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g;
 
 function titleOf(path: string): string {
   const slash = path.lastIndexOf("/");
@@ -103,11 +102,8 @@ export const sheetOf: SheetOf = (path, text, pathOf) => {
         }
         for (const item of list) {
           if (!item.includes("[[")) continue;
-          FRONTMATTER_WIKILINK.lastIndex = 0;
-          let match = FRONTMATTER_WIKILINK.exec(item);
-          while (match) {
+          for (const match of item.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)) {
             addLink(match[1]!);
-            match = FRONTMATTER_WIKILINK.exec(item);
           }
         }
       }

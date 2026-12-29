@@ -200,7 +200,7 @@ test("projectContract reads Core Contract kinds, handlers, refs, labels, Collect
   const ev = { kind: "event", id: "desk.added", feature: "desk.add", of: col } as const;
   const contract: ContractLike = {
     id: "desk",
-    words: { zh: "书桌", en: "Desk" },
+    name: { zh: "书桌", en: "Desk" },
     needs: [{ id: "shelf" }],
     collections: [col],
     operations: { clear: opB, add: opA },

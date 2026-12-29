@@ -1,11 +1,12 @@
 import { access, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, sep } from "node:path";
-import type { ProcessOpenCommand } from "../../contracts/services.ts";
+import type { ProcessCommand, ProcessOpenCommand } from "../../contracts/services.ts";
+import { forgePrompt, isForgeCredentialProbe } from "../services/processes.ts";
 import { Refusal } from "../../kernel/index.ts";
 
 const system = ["PATH", "HOME", "USERPROFILE", "SystemRoot", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL"];
-const agents = /^(?:claude|codex|agy|pi|echo|git|node)(?:\.exe)?$/i;
+const agents = /^(?:claude|codex|agy|pi|echo|git|gh|node)(?:\.exe)?$/i;
 const script = /\.[cm]?js$/i;
 
 function refused(): never {
@@ -22,6 +23,9 @@ export function environment(supplied?: Readonly<Record<string, string>>): NodeJS
   for (const name of system) {
     if (supplied && name !== "LANG" && name !== "LC_ALL") continue;
     if (Object.hasOwn(source, name) && source[name] !== undefined) env[name] = source[name];
+  }
+  if (supplied) for (const [name, value] of Object.entries(forgePrompt)) {
+    if (Object.hasOwn(supplied, name) && supplied[name] === value) env[name] = value;
   }
   return env;
 }
@@ -121,30 +125,39 @@ export function embeddingCommand(file: string, texts: readonly string[], leaves:
   return { program: "llama-embedding", files, args: [] };
 }
 
-export async function entry(command: ProcessOpenCommand, vault?: string) {
-  const embedding = command.files && embeddings.get(command.files);
-  if (embedding && vault) {
+export async function entry(command: ProcessCommand | ProcessOpenCommand, vault?: string, mode: "run" | "open" = "run"): Promise<{
+  at: string; path: string; args: readonly string[]; env: NodeJS.ProcessEnv; check?(): void;
+}> {
+  const embedding = "files" in command && command.files && embeddings.get(command.files);
+  if (embedding && vault && mode === "open" && !command.cwd && command.program === "llama-embedding" && !command.args.length) {
     const path = await embeddingProgram(vault);
     if (!path) refused();
-    return { at: path, path, check: embedding.check, args: ["--offline", "-m", embedding.file, "-f", "input.txt", "--no-escape", "--embd-output-format", "json", "--embd-separator", "\n", "-c", "8192", "-b", "8192", "-ub", "8192"] };
+    return { at: path, path, env: environment(), check: embedding.check, args: ["--offline", "-m", embedding.file, "-f", "input.txt", "--no-escape", "--embd-output-format", "json", "--embd-separator", "\n", "-c", "8192", "-b", "8192", "-ub", "8192"] };
   }
   const { program, args } = command;
   if (!agents.test(basename(program)) && !script.test(program)) refused();
   const { at, file } = await locate(program, vault);
+  const tool = (path: string) => /^(gh|git)(?:\.exe)?$/i.exec(basename(path))?.[1]?.toLowerCase();
+  const requested = tool(program);
+  if (requested !== tool(file)) refused();
+  const ready = (path: string, args: readonly string[]) => ({ at, path, args, env: environment(command.env) });
   if (script.test(file)) {
     const node = await locate("node", vault, [dirname(at)]).catch((error: unknown) => {
       if (!(error instanceof Refusal && error.code === "missing")) throw error;
       throw new Refusal("failed", { en: "This program needs Node.js, which was not found on this computer.", zh: "这个程序需要 Node.js，但这台电脑上没有找到。" });
     });
-    return { at, path: node.file, args: [file, ...args] };
+    return ready(node.file, [file, ...args]);
   }
   if (/^node(?:\.exe)?$/i.test(basename(file))) {
     const first = args[0];
     if (!first || !script.test(first)) refused();
     const own = await outside(first, vault);
     if (!script.test(own)) refused();
-    return { at, path: file, args: [own, ...args.slice(1)] };
+    return ready(file, [own, ...args.slice(1)]);
   }
-  if (/^git(?:\.exe)?$/i.test(basename(file)) && (args.length !== 1 || args[0] !== "--version")) refused();
-  return { at, path: file, args };
+  if (requested && !(requested === "git" && args.length === 1 && args[0] === "--version")) {
+    if (mode !== "run" || "files" in command || !isForgeCredentialProbe(command)) refused();
+    return { at, path: file, args, env: Object.assign(environment(), environment(command.env)) };
+  }
+  return ready(file, args);
 }
