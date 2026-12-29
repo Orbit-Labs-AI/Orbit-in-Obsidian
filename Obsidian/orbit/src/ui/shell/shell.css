@@ -1,5 +1,9 @@
 @layer orbit.parts {
-  .orbit-view {
+  .orbit-view:focus {
+    outline: none;
+  }
+
+  .orbit-view:has(> .orbit-view-line) {
     display: flex;
     flex-direction: column;
   }

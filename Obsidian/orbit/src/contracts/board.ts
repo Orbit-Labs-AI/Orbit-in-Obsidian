@@ -260,7 +260,7 @@ export const countWaiting = operation({
   input: shape({}), output: shape({ count: whole(0, 100_000) }), example: { input: {} },
 })
 
-export const boardMain = view({ id: "board.main", feature: "board.open", name: { zh: "看板", en: "Board" }, icon: "square-kanban", place: "main", input: openBoard.input, type: "orbit-board", replaces: ["personal/orbit-board/view/orbit-board", "team/orbit-board/view/orbit-board"] })
+export const boardMain = view({ id: "board.main", feature: "board.open", name: { zh: "看板", en: "Board" }, icon: "square-kanban", place: "main", rank: 10, input: openBoard.input, type: "orbit-board", replaces: ["personal/orbit-board/view/orbit-board", "team/orbit-board/view/orbit-board"] })
 
 export const boardModule = contract({
   id: "board", name: { zh: "看板", en: "Board" }, what: { zh: "把任务显示为今天、列表和分列。", en: "Tasks as Today, list and columns." },

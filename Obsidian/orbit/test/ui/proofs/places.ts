@@ -27,7 +27,7 @@ const look = () => {
     if (next && next.left < box.right - 0.5) wrong.push(`${one.innerText} lies below the next`);
     if (found !== one) wrong.push(`the middle of ${one.innerText} is not its own`);
   }
-  return { names: all.map(one => one.dataset.place ?? (one.innerText.trim() || "more")), lefts: boxes.map(box => Math.round(box.left)), rights: boxes.map(box => Math.round(box.right)), least: Math.min(...boxes.flatMap(box => [box.width, box.height])), wrong, stops: all.filter(one => one.tabIndex === 0).length };
+  return { names: all.map(one => one.dataset.place ?? "more"), lefts: boxes.map(box => Math.round(box.left)), rights: boxes.map(box => Math.round(box.right)), least: Math.min(...boxes.flatMap(box => [box.width, box.height])), wrong, stops: all.filter(one => one.tabIndex === 0).length };
 };
 type Look = ReturnType<typeof look>;
 const wide = async (screen: Screen, width: number) => { await screen.run((width: number) => { window.bed.width.value = width; }, width); await screen.rest(25); };

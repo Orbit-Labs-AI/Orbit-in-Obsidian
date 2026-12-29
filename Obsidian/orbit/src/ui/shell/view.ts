@@ -46,8 +46,9 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     }
 
     protected override async onOpen() {
+      this.contentEl.addClass("orbit-view");
+      this.contentEl.tabIndex = -1;
       if (data.place === "main") {
-        this.contentEl.addClass("orbit-view");
         this.register(line(this.contentEl.createDiv("orbit-view-line"), declared, this.leaf));
         this.#page = this.contentEl.createDiv("orbit-view-page");
       }
@@ -130,6 +131,15 @@ export async function reveal(app: App, declared: Declared, input: unknown, win: 
   if (leaf) await show(app, leaf, declared, input);
 }
 
+const byKeyboard = (event: Event | undefined) => event !== undefined && "detail" in event && event.detail === 0;
+/** For a press in the line on what stands beside the notes: it opens, with the keyboard in it if that has pressed, and closes when it can be seen already. */
+export async function toggle(app: App, declared: Declared, event: Event | undefined, win: Window): Promise<void> {
+  const split = besideNow(app, declared);
+  if (split) return split.collapse();
+  await reveal(app, declared, undefined, win);
+  if (byKeyboard(event)) (app.workspace.getLeavesOfType(typeOf(declared))[0]?.view as ItemView | undefined)?.contentEl.focus({ preventScroll: true });
+}
+
 /** For a press in the line above `from`: the page changes in this tab, and Obsidian's Back brings back what stood there. A tab of its own where the tab is pinned, the page cannot come back as it was, or the press asks for one. */
 export async function change(app: App, from: WorkspaceLeaf, declared: Declared, event: Event | undefined): Promise<void> {
   const { workspace } = app, asked = event ? Keymap.isModEvent(event as MouseEvent) : false, pinned = from.getViewState().pinned === true;
@@ -137,5 +147,5 @@ export async function change(app: App, from: WorkspaceLeaf, declared: Declared, 
   workspace.setActiveLeaf(from);
   const leaf = asked || pinned || !givesWay(from.view) ? workspace.getLeaf(asked || "tab") : from;
   await show(app, leaf, declared);
-  if (event && "detail" in event && event.detail === 0) leaf.view.containerEl.querySelector<HTMLElement>(".orbit-places-row button:not([tabindex='-1'])")?.focus({ preventScroll: true });
+  if (byKeyboard(event)) leaf.view.containerEl.querySelector<HTMLElement>(".orbit-places-row button:not([tabindex='-1'])")?.focus({ preventScroll: true });
 }

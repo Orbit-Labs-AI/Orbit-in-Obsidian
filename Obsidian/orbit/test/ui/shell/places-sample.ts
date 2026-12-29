@@ -1,5 +1,4 @@
 import { command, contract, implement, operation, shape, view, way, type Draw, type Module, type When } from "../../../src/kernel/index.ts";
-import { modules as real } from "../../../src/modules/index.ts";
 import { h, mount, screens, state, TextField } from "../../../src/ui/index.ts";
 
 type Spec = { readonly zh: string; readonly en: string; readonly rank: number; readonly icon: string; readonly side?: true; readonly when?: When; readonly forgets?: true };
@@ -19,7 +18,8 @@ function place(id: string, { zh, en, rank, icon, side, when, forgets }: Spec): M
     }) satisfies Draw },
   }) as never) }) };
 }
-const extra: readonly Module[] = [
+/** Places that are still to come, for a check beside the real ones. */
+export const places: readonly Module[] = [
   place("sheets", { zh: "表格", en: "Sheets", rank: 11, icon: "square-kanban" }),
   place("stiff", { zh: "旧页", en: "Old page", rank: 12, icon: "calendar", forgets: true }),
   place("talk", { zh: "留言板", en: "Message board", rank: 40, icon: "messages-square", when: { alone: { id: "helper" } } }),
@@ -27,5 +27,3 @@ const extra: readonly Module[] = [
   place("tray", { zh: "收件箱", en: "Inbox", rank: 10, icon: "inbox", side: true }),
   place("helper", { zh: "AlphainO", en: "AlphainO", rank: 20, icon: "bot", side: true }),
 ];
-/** The real modules, and beside them the places that are still to come. */
-export const withPlaces: readonly Module[] = [...real, ...extra];

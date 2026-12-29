@@ -12,7 +12,7 @@ import { Device, World } from "../../kit/world/world.ts";
 
 const wide: Widths = { pages: [60, 70, 80, 110, 70], beside: { words: 200, icons: 100 }, more: 32, here: 0, always: true, room: 622 };
 
-test("the words of what stands beside go first, then the last pages, and at last all is in one menu", () => {
+test("the words of what stands beside go first, then the last pages, and at last all is in one menu", { tags: ["ui.places"] }, () => {
   const at = (room: number, here = 0) => standing({ ...wide, room, here });
   assert.deepEqual(at(622), { pages: [0, 1, 2, 3, 4], beside: "words", more: true });
   assert.deepEqual(at(621), { pages: [0, 1, 2, 3, 4], beside: "icons", more: true });
@@ -38,7 +38,7 @@ function memory() {
   const all = new Map<string, unknown>();
   return { all, read: (key: string) => structuredClone(all.get(key) ?? null), write: (key: string, value: unknown) => { if (value === null) all.delete(key); else all.set(key, structuredClone(value)); return true; } };
 }
-test("two tabs never take each other's look, also when one is a copy of the other", () => {
+test("two tabs never take each other's look, also when one is a copy of the other", { tags: ["ui.places"] }, () => {
   const looks = new Looks(memory()), named: string[] = [], left = looks.open(undefined, () => named.push("left")), right = looks.open(undefined, () => named.push("right"));
   assert.deepEqual([left.key, left.value, named], [undefined, undefined, []]);
   left.keep({ search: "Tes" });
@@ -59,7 +59,7 @@ test("a look that this device does not know begins empty under its key, and the 
   assert.equal([...kept.all.keys()].filter(key => key.startsWith("look:")).length, 200);
   assert.deepEqual([kept.read("look:from-elsewhere"), (kept.read("looks") as string[]).length], [{ n: -1 }, 200]);
 });
-test("the layout holds the key of a look and the input, and neither takes the other for its own", () => {
+test("the layout holds the key of a look and the input, and neither takes the other for its own", { tags: ["ui.places"] }, () => {
   assert.deepEqual(restored(shape({}), { look: "k1", input: {} }), { kept: { input: {} }, input: {}, lost: false, look: "k1" });
   assert.deepEqual(restored(undefined, { look: 7 }), { kept: {}, input: undefined, lost: false, look: undefined });
 });
@@ -86,7 +86,7 @@ async function open(setup: Setup) {
     turn: async (module: string, on: boolean) => { await world.finish(Promise.resolve(orbit.me.call(switchModule, { module, on, for: "device" }, { press: orbit.press() }))); await world.finish(orbit.still()); },
   };
 }
-test("line, command and restored tab give one answer: alone, the message board is there only with an agent to write to", { tags: ["ui.solo-copy-guard"] }, async () => {
+test("line, command and restored tab give one answer: alone, the message board is there only with an agent to write to", { tags: ["ui.places", "ui.solo-copy-guard"] }, async () => {
   const { line, offered, hidden, turn } = await open({ workspace: { kind: "solo", name: "" } });
   assert.deepEqual(line(), ["board", "decisions", "messages", "inbox", "bot"]);
   assert.deepEqual([offered(), hidden()], [["board", "bot", "decisions", "detail", "inbox", "messages"], ["votes"]]);

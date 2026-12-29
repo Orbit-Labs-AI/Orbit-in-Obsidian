@@ -20,7 +20,7 @@ import { absence, gone, pair, unnamed } from "./absence.ts";
 import { Looks } from "./looks.ts";
 import { isUnsaid, refusals } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
-import { besideNow, change, isBeside, rename, reveal, typeOf, viewOf, type Around } from "./view.ts";
+import { besideNow, change, isBeside, rename, reveal, toggle, typeOf, viewOf, type Around } from "./view.ts";
 import { frontOf, goes, intoMenu, isSide, lacking, linesOf, placesOf, Ways, type AnyWay, type Offers, type Press } from "./ways.ts";
 
 const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后再试。", en: "Orbit is still starting. Try again in a moment." });
@@ -195,7 +195,7 @@ export class Shell extends Component {
       return h(Places, {
         here: id, more: all ? this.#lines("places") : [], open: new Set(sides.filter(one => besideNow(app, one)).map(({ what }) => what.id)),
         pages: (all ?? []).filter(one => !isSide(one)).map(one => this.#place(one, event => change(app, leaf, one, event))),
-        beside: sides.map(one => this.#place(one, async () => { const split = besideNow(app, one); if (split) split.collapse(); else await reveal(app, one, undefined, activeWindow); })),
+        beside: sides.map(one => this.#place(one, event => toggle(app, one, event, activeWindow))),
       });
     }).end;
   }

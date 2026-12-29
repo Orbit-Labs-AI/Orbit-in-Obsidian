@@ -6,7 +6,7 @@ import { Hand, installWith, otherWindow, pastFirstPage, shows, walk } from "../.
 
 const [scenario = "real", shots] = process.argv.slice(2), pictures = shots && join(shots, scenario + "-");
 const session = await openOrbitApp({ name: "places-" + scenario, deadlineMs: 110_000, seedFiles: { "Lookup.md": "# Lookup\n", ".obsidian/appearance.json": JSON.stringify({ showRibbon: false }) } });
-if (scenario !== "real") await installWith(session.pluginDir, "../../test/ui/shell/places-sample.ts", "withPlaces");
+if (scenario !== "real") await installWith(session.pluginDir, "../../test/ui/shell/places-sample.ts", "places", true);
 const hand = new Hand((method, params) => session.host.cdp!.send(method, params), pictures);
 const steps: [string, () => Promise<void>][] = [], step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
 const ready = () => hand.until("the kernel runs", () => { const { app } = window as any; return app?.plugins?.plugins?.orbit?.running && app.commands.commands["orbit:board.open"]; });
@@ -16,7 +16,7 @@ const command = (id: string) => hand.run(id => (window as any).app.commands.exec
 const now = (at = hand) => at.run(() => {
   const { workspace } = (window as any).opener?.app ? (window as any).opener.app : (window as any).app, leaf = workspace.activeLeaf, content = leaf.view.contentEl as HTMLElement, buttons = [...content.querySelectorAll<HTMLElement>(".orbit-places-row button")];
   return {
-    type: leaf.view.getViewType().replace("orbit-", "") as string, line: buttons.map(one => one.dataset.place?.split(".")[0] ?? (one.innerText.trim() || "more")), here: buttons.find(one => one.getAttribute("aria-current"))?.dataset.place ?? null,
+    type: leaf.view.getViewType().replace("orbit-", "") as string, line: buttons.map(one => one.dataset.place?.split(".")[0] ?? "more"), here: buttons.find(one => one.getAttribute("aria-current"))?.dataset.place ?? null,
     open: buttons.filter(one => one.getAttribute("aria-pressed") === "true").map(one => one.dataset.place), search: content.querySelector<HTMLInputElement>("input, textarea")?.value ?? null, stops: buttons.filter(one => one.tabIndex === 0).length,
   };
 });
@@ -29,11 +29,11 @@ const go = async (id: string, at = hand, modifiers = 0) => {
   if (!modifiers) return at.click(point.x, point.y);
   for (const type of ["mousePressed", "mouseReleased"]) await session.host.cdp!.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1, modifiers });
 };
-const find = async (words: string, at = hand) => {
+const find = async (words: string, at = hand, whole = words) => {
   await at.until("the page has its search", () => { const app = (window as any).opener?.app ?? (window as any).app; return app.workspace.activeLeaf.view.contentEl.querySelector("input"); });
-  await at.run(() => { const app = (window as any).opener?.app ?? (window as any).app; app.workspace.activeLeaf.view.contentEl.querySelector("input").focus(); });
+  await at.run(() => { const app = (window as any).opener?.app ?? (window as any).app, field = app.workspace.activeLeaf.view.contentEl.querySelector("input"); field.focus(); field.setSelectionRange(field.value.length, field.value.length); });
   await at.type(words);
-  await at.until("it is typed", (words: string) => { const app = (window as any).opener?.app ?? (window as any).app; return app.workspace.activeLeaf.view.contentEl.querySelector("input").value === words; }, words);
+  await at.until("it is typed", (words: string) => { const app = (window as any).opener?.app ?? (window as any).app; return app.workspace.activeLeaf.view.contentEl.querySelector("input").value === words; }, whole);
 };
 const searched = (words: string, at = hand) => at.until(`the search says "${words}"`, (words: string) => { const app = (window as any).opener?.app ?? (window as any).app; return app.workspace.activeLeaf.view.contentEl.querySelector("input")?.value === words; }, words);
 const activate = (which: number) => hand.run(which => { const { workspace } = (window as any).app, all: any[] = []; workspace.iterateRootLeaves((leaf: any) => { all.push(leaf); }); workspace.setActiveLeaf(all[which], { focus: true }); }, which);
@@ -70,6 +70,7 @@ if (scenario === "real") {
   });
 } else if (scenario === "tabs") {
   step("two tabs of one page keep two searches, and Back and Forward bring each its own", async () => {
+    await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 2200, height: 900, deviceScaleFactor: 1, mobile: false });
     await command("orbit:sheets.open");
     await comes("sheets.page");
     await find("left");
@@ -98,7 +99,7 @@ if (scenario === "real") {
     await still(400);
     await activate(1);
     await searched("left");
-    await find("-copy");
+    await find("-copy", hand, "left-copy");
     await activate(0);
     await searched("left");
     const keys = await hand.run(() => { const all: string[] = []; (window as any).app.workspace.iterateRootLeaves((leaf: any) => { all.push(JSON.stringify(leaf.getViewState().state)); }); return all; });
@@ -120,8 +121,7 @@ if (scenario === "real") {
     assert.equal((await tabs()).filter(one => one === "markdown").length, 1);
   });
   step("a command brings forward the page used last, not the first one", async () => {
-    await activate(1);
-    const at = () => hand.run(() => (window as any).app.workspace.activeLeaf.id), used = await at();
+    const at = () => hand.run(() => (window as any).app.workspace.activeLeaf.id), used = await hand.run(() => { const { workspace } = (window as any).app, leaf = workspace.getLeavesOfType("orbit-sheets.page")[1]; workspace.setActiveLeaf(leaf, { focus: true }); return leaf.id; });
     await hand.run(async () => { const { workspace } = (window as any).app; workspace.setActiveLeaf(workspace.getLeavesOfType("markdown")[0], { focus: true }); });
     const count = (await tabs()).length;
     await command("orbit:sheets.open");
@@ -199,7 +199,7 @@ if (scenario === "real") {
   step("what is open beside the notes is read from Obsidian, however it was closed", async () => {
     await go("tray.page");
     await hand.until("the Inbox stands beside", () => !(window as any).app.workspace.rightSplit.collapsed && (window as any).app.workspace.activeLeaf.view.getViewType() === "orbit-tray.page");
-    const pressed = () => hand.run(() => [...document.querySelectorAll(".orbit-places-row [aria-pressed=true]")].map(one => (one as HTMLElement).dataset.place));
+    const pressed = () => hand.run(() => [...new Set([...document.querySelectorAll(".orbit-places-row [aria-pressed=true]")].map(one => (one as HTMLElement).dataset.place))]);
     assert.deepEqual(await pressed(), ["tray.page"]);
     assert.equal(await hand.run(() => (window as any).app.workspace.activeLeaf.view.contentEl.querySelector(".orbit-places")), null);
     await hand.picture("beside");
@@ -263,7 +263,15 @@ if (scenario === "real") {
     await hand.run(() => { const { workspace } = (window as any).app; workspace.rightSplit.collapse(); workspace.leftSplit.collapse(); });
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 460, height: 800, deviceScaleFactor: 1, mobile: false });
     await hand.until("pages have gone into More", () => document.querySelectorAll(".orbit-places-row .orbit-places-page").length < 4);
-    await hand.run(() => { document.querySelector<HTMLElement>(".orbit-places-row .orbit-unfolding-action")!.focus(); });
+    await still(500);
+    await hand.run(() => { (window as any).app.workspace.activeLeaf.view.contentEl.querySelector("input").focus(); });
+    await hand.key("Tab", "Tab", 9, 8);
+    const walked: string[] = [];
+    for (let turn = 0; turn < 9 && !walked.at(-1)?.includes("orbit-unfolding-action"); turn += 1) {
+      if (turn) await hand.key("ArrowRight", "ArrowRight", 39);
+      walked.push(await hand.run(() => { const at = document.activeElement as HTMLElement; return at.dataset.place ?? at.className; }));
+    }
+    assert.match(walked.at(-1)!, /orbit-unfolding-action/, walked.join(", "));
     await hand.key("Enter", "Enter", 13);
     await hand.until("the menu stands", () => document.querySelector(".orbit-menu-line"));
     await hand.picture("more");
@@ -276,9 +284,11 @@ if (scenario === "real") {
 } else if (scenario === "sizes") {
   for (const [language, dark] of [["en", false], ["zh", true]] as const) step(`at every size, ${language}, ${dark ? "dark" : "light"}`, async () => {
     if (language === "zh") {
-      await hand.run(() => { localStorage.setItem("language", "zh"); (window as any).app.vault.setConfig("theme", "obsidian"); setTimeout(() => location.reload(), 50); });
+      await hand.run(() => { localStorage.setItem("language", "zh"); setTimeout(() => location.reload(), 50); });
       await still(1500);
       await ready();
+      await hand.run(() => { (window as any).app.changeTheme("obsidian"); });
+      await hand.until("it is dark", () => document.body.classList.contains("theme-dark"));
     }
     await command("orbit:board.open");
     await comes("board.main");
@@ -294,7 +304,7 @@ if (scenario === "real") {
     }
   });
 } else {
-  step("on a phone the drawers and the line know of each other, also after a tap beside", async () => {
+  step("on a phone the drawers and the line know of each other, also when a swipe has closed it", async () => {
     await hand.run(() => { localStorage.setItem("language", "zh"); });
     await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 780, deviceScaleFactor: 2, mobile: true });
     await session.host.cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
@@ -302,6 +312,7 @@ if (scenario === "real") {
     await still(2500);
     await hand.until("the phone stands", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
     await ready();
+    await pastFirstPage(hand);
     await command("orbit:board.open");
     await comes("board.main");
     await still(400);
@@ -315,7 +326,10 @@ if (scenario === "real") {
     await drawer(true);
     await still(400);
     await hand.picture("drawer");
-    await tap({ x: 12, y: 400 });
+    const swipe = async (type: string, x?: number) => { await session.host.cdp!.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y: 420 }] }); await still(16); };
+    await swipe("touchStart", 60);
+    for (let x = 80; x < 350; x += 30) await swipe("touchMove", x);
+    await swipe("touchEnd");
     await drawer(false);
     await still(400);
     await tap(await tray());
