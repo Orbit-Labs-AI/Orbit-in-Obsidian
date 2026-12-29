@@ -122,7 +122,7 @@ const BoardPage = component({
         more.push(...today ? [{ ...filter, section: "change" as const }] : closedLines(board))
         const extra = (board.phone.value || board.layout.value === "table") && additionally(board)
         if (extra) more.push({ id: "board.extra", ...extra })
-        more.push(...board.menu().map((line): Line => ({ ...line, section: "share" })))
+        more.push(...board.menu().filter(line => line.id !== "board.refresh-menu").map((line): Line => ({ ...line, section: "share" })))
       }
       more.push(...placeLines(board), { id: refreshBoard.id, label: pair(refreshBoard.name), icon: "refresh-cw", section: "other", onPress: () => board.stay.call(refreshBoard, {}) })
       if (all) more.push({ id: "board.trash", label: fill(trashWords.deleted, { n: all }), icon: "trash-2", onPress: () => { board.trash.value = TRASH_STEP } })

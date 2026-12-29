@@ -12,7 +12,6 @@ import { placeOf } from "../belongs.ts"
 import { awayNote, calledOf } from "../notes.ts"
 import type { Item } from "../tasks.ts"
 import { pair, type Board } from "./board.ts"
-import { narrowedOf } from "./find.ts"
 import { dayWords } from "./words.ts"
 
 const words = {
