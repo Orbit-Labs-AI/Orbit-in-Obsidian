@@ -15,10 +15,8 @@ export function createObsidianSplitHost(app: App, options: { readonly desktop: b
       await app.workspace.revealLeaf(leaf);
       return true;
     },
-    async readLegacyRules() {
-      const { adapter } = app.vault;
-      const info = await adapter.stat(".split-explorer");
-      return info?.type === "file" ? adapter.read(".split-explorer") : null;
+    async hasLegacyRules() {
+      return (await app.vault.adapter.stat(".split-explorer"))?.type === "file";
     },
     ...app.metadataCache && {
       watchMeta(changed: (path: string) => void) {

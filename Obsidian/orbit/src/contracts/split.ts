@@ -111,7 +111,7 @@ export interface SplitHostAdapter {
   showExplorer?(): Promise<boolean>;
   moveActiveFile?(path: string): boolean;
   noteMeta(path: string): NoteMeta | null;
-  readLegacyRules?(): Promise<string | null>;
+  hasLegacyRules?(): Promise<boolean>;
   watchMeta?(changed: (path: string) => void): () => void;
   createFile?(path: string, kind: "note" | "folder"): Promise<string>;
   isProtectedPath?(path: string): boolean;

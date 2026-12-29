@@ -102,8 +102,8 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
     const state = context.get(deviceState, context.device);
     if (state?.legacySource != null) return;
     const file = LEGACY_VAULT_RULES_FILE;
-    const text = state?.legacyLines ? null : host?.readLegacyRules ? await host.readLegacyRules()
-      : vaultFiles?.get(file) ? await vaultFiles.read(file) : null;
+    const available = !state?.legacyLines && vaultFiles && (vaultFiles.get(file) || await host?.hasLegacyRules?.());
+    const text = available ? await vaultFiles.read(file) : null;
     const patterns = state?.legacyLines ?? (text ? takeoverLegacyRules(text).patterns : []);
     const manage = canManage(caller);
     engine.localLegacy = manage ? [] : patterns;
