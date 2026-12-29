@@ -411,13 +411,17 @@ export function renderTabPageInto(
   const doc = container.ownerDocument;
   container.replaceChildren();
 
-  const header = doc.createElement("h2");
-  header.className = "orbit-test-page-title";
-  header.style.cssText = "margin:0 0 12px;font-size:18px;font-weight:600;";
-  header.textContent = page.name;
-  container.append(header);
+  if (!page.groups[0]?.id?.endsWith(".head")) {
+    const header = doc.createElement("h2");
+    header.className = "orbit-test-page-title";
+    header.style.cssText = "margin:0 0 12px;font-size:18px;font-weight:600;";
+    header.textContent = page.name;
+    container.append(header);
+  }
 
   for (const group of page.groups) {
+    const groupEl = doc.createElement("div");
+    groupEl.className = "setting-group orbit-settings" + (group.look ? " orbit-settings-" + group.look : "");
     if (group.heading) {
       const heading = doc.createElement("div");
       heading.className = "setting-item setting-item-heading";
@@ -425,11 +429,26 @@ export function renderTabPageInto(
       info.className = "setting-item-info";
       const nameEl = doc.createElement("div");
       nameEl.className = "setting-item-name";
-      nameEl.textContent = group.heading;
+      if (group.says || group.scope) {
+        for (const [cls, words] of [["title", group.heading], ["scope", group.scope], ["says", group.says]] as const) {
+          if (!words) continue;
+          const span = doc.createElement("span");
+          span.className = "orbit-settings-heading-" + cls;
+          span.textContent = words;
+          nameEl.append(span);
+        }
+      } else {
+        nameEl.textContent = group.heading;
+      }
       info.append(nameEl);
       heading.append(info);
-      container.append(heading);
+      groupEl.append(heading);
     }
+    const itemsEl = doc.createElement("div");
+    itemsEl.className = "setting-items";
+    groupEl.append(itemsEl);
+    container.append(groupEl);
+
     for (const row of group.rows) {
       if (!row.shown()) continue;
       if (isPage(row)) {
@@ -455,7 +474,7 @@ export function renderTabPageInto(
         ctrl.append(val);
         item.append(info, ctrl);
         item.addEventListener("click", () => onOpenSubpage?.(row));
-        container.append(item);
+        itemsEl.append(item);
       } else {
         const item = doc.createElement("div");
         item.className = "setting-item orbit-settings-row orbit";
@@ -463,7 +482,7 @@ export function renderTabPageInto(
         const ctrl = doc.createElement("div");
         ctrl.className = "setting-item-control orbit";
         item.append(ctrl);
-        container.append(item);
+        itemsEl.append(item);
         cleanups.push(row.draw(ctrl));
       }
     }

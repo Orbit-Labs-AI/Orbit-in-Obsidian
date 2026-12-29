@@ -13,7 +13,6 @@
   }
 
   .orbit-settings .orbit-root {
-    --orbit-target: var(--orbit-control);
     block-size: auto;
     line-height: var(--orbit-lead);
   }
@@ -27,7 +26,7 @@
     }
 
     .orbit-settings .orbit-root {
-      --orbit-target: var(--orbit-control);
+      --orbit-target: max(44px, var(--orbit-control));
     }
   }
 
@@ -191,16 +190,22 @@
 
   .orbit-setting-row-head {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px;
     min-block-size: 20px;
   }
 
   .orbit-setting-row-head > .orbit-unfolding-action {
-    --orbit-target: 24px;
-    margin-block: -2px;
     color: var(--orbit-soft);
     font-size: var(--orbit-small);
+  }
+
+  @media (hover: hover) {
+    .orbit-setting-row-head > .orbit-unfolding-action {
+      --orbit-target: 24px;
+      margin-block: -2px;
+    }
   }
 
   .orbit-setting-row-name {
@@ -272,9 +277,11 @@
     display: block;
   }
 
-  .orbit-setting-row-control .orbit-switch-control {
-    min-inline-size: 0;
-    min-block-size: 24px;
+  @media (hover: hover) {
+    .orbit-setting-row-control .orbit-switch-control {
+      min-inline-size: 0;
+      min-block-size: 24px;
+    }
   }
 
   .orbit-setting-select {

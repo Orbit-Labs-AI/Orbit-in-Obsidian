@@ -32,7 +32,7 @@ export const SettingSelect = component({
       onPress: () => { onPick(id); },
     }));
   };
-  const press = pressing(ui, () => { const { label, locked } = ui.props.peek(); return { onPress: menu(lines, { label }), blocked: locked }; });
+  const press = pressing(ui, () => { const { label, locked } = ui.props.peek(); return { onPress: menu(lines(), { label }), blocked: locked }; });
   return ({ label, value, options, locked }) => {
     const now = options.find(({ id }) => id === value.value)?.label ?? [value.value, value.value] as Words;
     return createElement("button", {
@@ -41,7 +41,7 @@ export const SettingSelect = component({
     },
     createElement("span", { class: "orbit", id: ui.id("label"), hidden: true }, ui.say(label)),
     createElement("span", { ...ui.at("now"), id: ui.id("now") }, ui.say(now)),
-    createElement(Icon, { name: "chevrons-up-down" }));
+    createElement(Icon, { name: "chevron-down" }));
   };
 });
 
