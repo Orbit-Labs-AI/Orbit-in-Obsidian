@@ -57,7 +57,7 @@ export const isActive = (state: State): boolean => state === "working" || state 
 
 export const reasons = {
   expired: { zh: "请求在开始处理之前已经过期，没有发出任何内容", en: "The request expired before it started; nothing was sent" },
-  interrupted: { zh: "Orbit 或 Agent 在处理途中关闭，没有写入回答", en: "Orbit or the agent closed while it was working; no answer was written" },
+  interrupted: { zh: "Orbit 或 Agent 在处理途中关闭，没有写入回答。请再问一次。", en: "Orbit or the agent closed while it was working. No answer was written. Ask again." },
   unclear: { zh: "写入回答时中断，请先查看原处再决定是否重新请求", en: "It broke off while the answer was being written; look at the place before you ask again" },
   unavailable: { zh: "Agent 没能完成回答，请再问一次。", en: "The agent couldn’t finish. Ask again." },
   limit: { zh: "Agent 本月的费用已达到你设的上限，请下个月再问。", en: "You’ve reached your monthly spending limit for the agent. Ask again next month." },

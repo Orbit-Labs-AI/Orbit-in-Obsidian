@@ -231,6 +231,7 @@ test("whatever ends the agreement ends the stream, says why, and keeps the most 
     ["another key", it => it.press(updateAccount, { account: it.account, newKey: true }), ["changed"]],
     ["the request was stopped", (_it, stop) => { stop.abort(); }, ["stopped"]],
     ["the program stopped it", (_it, _stop, { answer, id }) => { answer.take({ kind: "abort", exchangeId: id }); }, []],
+    ["Orbit closed the door while the answer was coming", it => it.world.finish(it.here.orbit.leaving()), ["stopped"]],
     ["the connection broke", it => { it.providers.answers[0]!.cut(); }, ["stream-cut"]],
   ];
   for (const [name, happens, reasons] of ways) {

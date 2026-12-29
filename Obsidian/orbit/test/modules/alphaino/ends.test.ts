@@ -144,7 +144,7 @@ test("what stopped the answer and one next step are visible in both languages, w
 test("each refusal of the door ends the request with a reason that is true", { tags: ["model.why-not", "agent.progress"] }, async () => {
   const said: Record<string, unknown> = {}, wanted = {
     "month-limit": "limit", "used-up": "provider", payment: "payment", "answer-full": "cut", refused: "refused", denied: "denied",
-    broken: "model", unreachable: "unreachable", offline: "offline", changed: "changed", consent: "changed",
+    stopped: "interrupted", broken: "model", unreachable: "unreachable", offline: "offline", changed: "changed", consent: "changed",
     "no-account": "account", "no-key": "no-key", "key-refused": "key-refused", "net-off": "net-off",
     gone: "gone", "too-large": "too-large", level: "level", longest: "longest", service: "service", "stream-cut": "stream-cut",
   } satisfies Partial<Record<Parameters<Sent["no"]>[0], Why>>;

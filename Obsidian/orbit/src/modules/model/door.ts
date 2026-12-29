@@ -238,7 +238,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
         } catch (error) {
           const said = error instanceof Refusal ? error.code : "broken";
           if (reserved && !left) await count(exchangeId, null, said === "used-up" || said === "payment" ? "used-up" : undefined);
-          const reason = until.aborted ? "stopped" : asksKey ? keyReasons[said] ?? "not-checked" : reasonOf(said);
+          const reason = until.aborted || closed ? "stopped" : asksKey ? keyReasons[said] ?? "not-checked" : reasonOf(said);
           say({ kind: "no", exchangeId, reason });
         } finally {
           cut();
