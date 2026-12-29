@@ -184,13 +184,17 @@ export const usesOf: UsesOf = (around: Around, answer: Answered): readonly Threa
   };
   const currentNote = openNotePath();
   const canCreate = stay.may(createNote).yes;
+  const commentMay = stay.may(createComment);
+  const patchMay = stay.may(patchNote);
+  const insertBlocked = !currentNote ? words.openNote : !patchMay.yes ? pair(patchMay.says) : undefined;
+  const commentBlocked = !currentNote ? words.openNote : !commentMay.yes ? pair(commentMay.says) : undefined;
 
   const insertAction: ThreadEntryAction = {
     id: "insert",
     icon: "file-input",
     label: words.insert,
     section: "change",
-    ...(currentNote ? {} : { blocked: words.openNote }),
+    ...(insertBlocked ? { blocked: insertBlocked } : {}),
     onPress: from => {
       const cursor = screens.notes.cursor();
       if (!cursor) {
@@ -217,14 +221,14 @@ export const usesOf: UsesOf = (around: Around, answer: Answered): readonly Threa
             ? {
               action: {
                 label: words.undo,
-                onPress: async backFrom => {
+                onPress: backFrom => guarded(async () => {
                   await stay.call(
                     patchNote,
                     { file: written.path, since: written.version, edits: [...written.back] },
                     { press: screens.pressed(backFrom.event) },
                   );
                   toast(ground, { key: `alphaino.insert.${answer.turn}`, text: words.undone });
-                },
+                }),
               },
             }
             : {}),
@@ -255,7 +259,7 @@ export const usesOf: UsesOf = (around: Around, answer: Answered): readonly Threa
     icon: "message-square",
     label: words.comment,
     section: "talk",
-    ...(currentNote ? {} : { blocked: words.openNote }),
+    ...(commentBlocked ? { blocked: commentBlocked } : {}),
     onPress: from => {
       const picked = screens.notes.picked();
       const targetPath = picked?.path ?? screens.note.peek()?.path ?? null;
@@ -283,10 +287,10 @@ export const usesOf: UsesOf = (around: Around, answer: Answered): readonly Threa
             ? {
               action: {
                 label: words.undo,
-                onPress: async backFrom => {
+                onPress: backFrom => guarded(async () => {
                   await stay.call(undo, { act: done.act! }, { press: screens.pressed(backFrom.event) });
                   toast(ground, { key: `alphaino.comment.${answer.turn}`, text: words.undone });
-                },
+                }),
               },
             }
             : {}),

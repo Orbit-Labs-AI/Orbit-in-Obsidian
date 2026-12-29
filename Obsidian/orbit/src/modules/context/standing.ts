@@ -59,13 +59,16 @@ export async function checkStanding(
           standing: missingOrDenied(context.get(registeredFiles, file) !== undefined, eye.fate(registeredFiles, file) === "deleted"),
         };
       }
-      const hidden = row.$.private || await classify(file, row.path);
-      if (hidden && !own) return { is: "done", standing: { title: null, state: "not-allowed" } };
       const reg = await deps.register();
       const about = reg?.about(file);
       const path = (about && about.is !== "unknown" && about.path) || row.path;
+      const hidden = row.$.private
+        || (about && about.is !== "unknown" && Boolean(about.private))
+        || await classify(file, path)
+        || (path !== row.path && await classify(file, row.path));
+      if (hidden && !own) return { is: "done", standing: { title: null, state: "not-allowed" } };
       const title = titleOf(path);
-      if (about?.is === "deleted" || row.gone) return { is: "done", standing: { title, state: "gone" } };
+      if (about?.is === "deleted" || (!about && row.gone)) return { is: "done", standing: { title, state: "gone" } };
       if (about?.is === "on-its-way") return { is: "done", standing: { title, state: "not-here" } };
       if (about?.is === "unknown") return { is: "done", standing: { title, state: "gone" } };
 
@@ -73,6 +76,9 @@ export async function checkStanding(
       if (moment) {
         try {
           const note = await moment.read({ file }, readCaller);
+          if (!own && note.path !== path && await classify(file, note.path)) {
+            return { is: "done", standing: { title: null, state: "not-allowed" } };
+          }
           return { is: "ok", path: note.path, title: titleOf(note.path), version: note.version, text: note.text };
         } catch (error) {
           if (error instanceof Refusal) {
@@ -115,7 +121,8 @@ export async function checkStanding(
   async function checkAnchor(address: AnchorKey): Promise<SourceStanding> {
     const row = eye.get(passages, address);
     if (!row) return missingOrDenied(context.get(passages, address) !== undefined, eye.fate(passages, address) === "deleted");
-    if (row.$.private && !own) return { title: null, state: "not-allowed" };
+    const hidden = row.$.private || await classify(address);
+    if (hidden && !own) return { title: null, state: "not-allowed" };
     if (!row.file) return { title: null, state: "gone" };
     const opened = await openNote(row.file);
     if (opened.is === "done") return opened.standing;
@@ -125,8 +132,10 @@ export async function checkStanding(
     if (engine) {
       const { version } = engine.see(row.file, opened.text);
       const located = await engine.locate(row.file, version, evidence);
-      if (!located || !located.span) return { title: opened.title, state: "gone" };
-      return { title: opened.title, state: located.changed ? "changed" : "same" };
+      if (located?.span) return { title: opened.title, state: located.changed ? "changed" : "same" };
+      const found = find(parse(opened.text), evidence.place as Place, false);
+      if (found.state === "gone") return { title: opened.title, state: "gone" };
+      return { title: opened.title, state: "changed" };
     }
     const found = find(parse(opened.text), evidence.place as Place, false);
     if (found.state === "same") return { title: opened.title, state: "same" };

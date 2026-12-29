@@ -6,6 +6,7 @@ import { fileRegister, getFile, type FileKey, type FileRegister } from "../../..
 import { filesChanged, type Context, type Draw, type Item, type Key, type Of, type Stay } from "../../../kernel/index.ts";
 import { parse } from "../../../shared/markdown/parser.ts";
 import { find, read, spanOf, type Place } from "../../../shared/markdown/place.ts";
+import { FileText } from "../../../shared/markdown/text.ts";
 import {
   Disclosure, fill, h, ItemLink, mount, screens as screenService, sentence, state,
   type Child, type Screens, type Surface, type Words,
@@ -36,8 +37,7 @@ const isNoteAddress = (address: string | null): boolean =>
 export function summaryOf(sources: readonly CheckedSource[]): Words | null {
   const n = sources.length;
   if (!n) return null;
-  const known = sources.filter(one => one.address !== null);
-  const allNotes = known.length > 0 && known.every(one => isNoteAddress(one.address));
+  const allNotes = sources.every(one => isNoteAddress(one.address));
   const base: Words = allNotes
     ? n === 1 ? ["读了 1 篇笔记", "Read 1 note"] : [`读了 ${n} 篇笔记`, `Read ${n} notes`]
     : n === 1 ? ["读了 1 处来源", "Read 1 source"] : [`读了 ${n} 处来源`, `Read ${n} sources`];
@@ -102,12 +102,13 @@ async function openSource(
     }
     if (!path) return;
     if (written?.first) {
-      const text = await ui.notes.text(path);
-      if (text !== null) {
+      const raw = await ui.notes.text(path);
+      if (raw !== null) {
+        const text = new FileText(raw).text;
         const tree = parse(text);
         const found = find(tree, address as Place);
         const span = found.state === "same" || found.state === "changed" ? spanOf(tree, found.at) : undefined;
-        await ui.notes.show(path, span, span ? now => now === text : undefined);
+        await ui.notes.show(path, span, span ? now => new FileText(now).text === text : undefined);
         return;
       }
     }
@@ -122,11 +123,12 @@ async function openSource(
     const { out } = await stay.call(getFile, { file });
     if (out.is !== "here") return;
     const evidence = row.chosen ?? row.read;
-    const text = evidence ? await ui.notes.text(out.path) : null;
+    const raw = evidence ? await ui.notes.text(out.path) : null;
+    const text = raw !== null ? new FileText(raw).text : null;
     const tree = text !== null ? parse(text) : null;
     const found = tree && evidence ? find(tree, evidence.place as Place) : null;
     const span = tree && found && (found.state === "same" || found.state === "changed") ? spanOf(tree, found.at) : undefined;
-    await ui.notes.show(out.path, span, span && text !== null ? now => now === text : undefined);
+    await ui.notes.show(out.path, span, span && text !== null ? now => new FileText(now).text === text : undefined);
     return;
   }
   await stay.call(openItem, { item: address as Key });

@@ -14,7 +14,7 @@ import type { RequestKey } from "../../../src/contracts/mention.ts";
 import { createProject, deleteProject, projectModule, projects, updateProject } from "../../../src/contracts/project.ts";
 import { createTask, deleteTask, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
 import {
-  contract, digest, files, give, implement, key, offer, operation, Orbit, pages, Refusal, shape, writes,
+  contract, digest, files, give, implement, key, offer, operation, Orbit, pages, Refusal, shape, switchModule, writes,
   type FileInfo, type Files, type Guard, type Key, type Module, type Operation, type Options, type Screen, type Stay,
 } from "../../../src/kernel/index.ts";
 import { cite, linkFor, unmarked } from "../../../src/modules/alphaino/cite.ts";
@@ -104,6 +104,10 @@ test("summaryOf formats both languages accurately including the folded one-centr
     summaryOf([mk(1, "file:a", "gone"), mk(2, "task:t1", "same"), mk(3, null, "not-allowed")]),
     ["读了 3 处来源，其中 1 处已不在、1 处无法查看", "Read 3 sources, 1 is no longer there, 1 cannot be viewed now"],
   );
+  assert.deepEqual(
+    summaryOf([mk(1, "file:a", "same"), mk(2, "file:b", "same"), mk(3, null, "not-allowed")]),
+    ["读了 3 处来源，其中 1 处无法查看", "Read 3 sources, 1 cannot be viewed now"],
+  );
 });
 
 const stageRequest = operation({
@@ -151,7 +155,7 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
   const dom = domHost();
   t.after(() => dom.dispose());
 
-  const shown: { path: string; span?: { from: number; to: number } }[] = [];
+  const shown: { path: string; span?: { from: number; to: number }; current?: ((text: string) => boolean) | undefined }[] = [];
   const openedItems: Key[] = [];
   const activeNote = state<OpenNote | null>(options.openNote ?? null);
   let anchorEngine: Anchors | undefined;
@@ -165,7 +169,7 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
       picked: () => options.picked?.() ?? null,
       cursor: () => options.cursor?.() ?? null,
       text: async path => notes.panes(path)[0]?.state.doc.toString() ?? notes.files.get(path) ?? null,
-      show: async (path, span) => { shown.push({ path, ...(span ? { span } : {}) }); },
+      show: async (path, span, current) => { shown.push({ path, ...(span ? { span } : {}), ...(current ? { current } : {}) }); },
     },
     stay: signal => orbit.stay(orbit.me, signal),
     pressed: () => orbit.press(),
@@ -723,4 +727,158 @@ test("blockAtOffset handles tables, lists and reading mode, and noteTitleOf stri
   assert.equal(noteTitleOf("## **Plan**: a/b?c*d...", "Fallback"), "Plan a b c d");
   assert.equal(noteTitleOf("CON", "Fallback"), "Fallback");
   assert.equal(noteTitleOf("   ", "Fallback"), "Fallback");
+});
+
+test("context.check-sources classifies moved notes by live path and reports ambiguous anchors as changed rather than gone", sourcesTags, async t => {
+  const env = await openEnv(t, {
+    classify: (_key, path) => (path?.startsWith("Private/") ? "private" : "shared"),
+  });
+  const sharedPath = "Notes/Moved.md";
+  const privatePath = "Private/Secret.md";
+  const body = "# Moved\n\nTwelve boats rest along the northern stone pier every autumn.\n";
+  env.notes.files.set(sharedPath, body);
+  const { file: movedFile } = (await env.call(ensureFile, { path: sharedPath })).out as { file: FileKey };
+  const { version: movedVer } = (await env.call(getBlocks, { file: movedFile })).out as { version: string };
+
+  env.notes.files.delete(sharedPath);
+  env.notes.files.set(privatePath, body);
+  await env.call(updateRegister, { privateMoves: [{ file: movedFile, to: privatePath }] });
+
+  const colleague = env.orbit.as({ person: "bob" }, "window");
+  const colleagueCheck = (await env.world.finish(colleague.call(checkSources, {
+    sources: [{ address: movedFile, revision: movedVer }],
+  }))).out;
+  assert.deepEqual(colleagueCheck.sources, [{ title: null, state: "not-allowed" }]);
+
+  const ownerCheck = (await env.call(checkSources, {
+    sources: [{ address: movedFile, revision: movedVer }],
+  })).out as { sources: readonly { title: string | null; state: string }[] };
+  assert.deepEqual(ownerCheck.sources, [{ title: "Secret", state: "same" }]);
+
+  const noteAnchor = "Notes/Anchor.md";
+  const anchorText = "# Pier\n\nThe northern quay opens at dawn for twelve wooden boats every autumn.\n\nClosing line.\n";
+  env.notes.files.set(noteAnchor, anchorText);
+  const anchorPane = env.notes.open(noteAnchor);
+  const { file: anchorFile } = (await env.call(ensureFile, { path: noteAnchor })).out as { file: FileKey };
+  const start = anchorText.indexOf("The northern quay");
+  const end = anchorText.indexOf("\n\nClosing");
+  const { version: anchorVer } = env.anchorEngine.see(anchorFile, anchorText);
+  const commentDone = (await env.call(createComment, {
+    on: { passages: [{ at: anchorFile, since: anchorVer, span: { from: start, to: end } }] },
+    text: "Check opening hour.",
+  })).out as { thread: Key<"thread"> };
+  const anchorKey = env.orbit.me.get(threads, commentDone.thread)!.anchors[0]!;
+
+  const original = anchorText.slice(start, end);
+  anchorPane.type({ from: end, to: end, insert: "\n\n" + original });
+  const unsureCheck = (await env.call(checkSources, {
+    sources: [{ address: anchorKey, revision: "rev-anchor" }],
+  })).out as { sources: readonly { title: string | null; state: string }[] };
+  assert.deepEqual(unsureCheck.sources, [{ title: "Anchor", state: "changed" }]);
+
+  anchorPane.type({ from: 0, to: anchorPane.text.length, insert: "# Pier\n\nClosing line.\n" });
+  const deletedCheck = (await env.call(checkSources, {
+    sources: [{ address: anchorKey, revision: "rev-anchor" }],
+  })).out as { sources: readonly { title: string | null; state: string }[] };
+  assert.deepEqual(deletedCheck.sources, [{ title: "Anchor", state: "gone" }]);
+});
+
+test("agent.below-answer normalizes CRLF note text when jumping to a passage", sourcesTags, async t => {
+  const env = await openEnv(t);
+  const notePath = "Notes/Windows.md";
+  const lf = "# Windows\n\nFirst paragraph on CRLF disk.\n";
+  const crlf = lf.replace(/\n/g, "\r\n");
+  env.notes.files.set(notePath, crlf);
+  const { file } = (await env.call(ensureFile, { path: notePath })).out as { file: FileKey };
+  const { version } = (await env.call(getBlocks, { file })).out as { version: string };
+  const tree = parse(lf);
+  const place = placeOf(tree, file, spotOf([tree.roots[1]!]));
+
+  const request = "request:crlf1" as RequestKey;
+  await env.call(stageRequest, { request });
+  await env.world.finish(keepSources(env.orbit.me, {
+    request,
+    sources: [{ n: 1, address: place, revision: version, title: "Windows", cited: true, private: false }],
+    left: 0,
+    earlier: 0,
+  }));
+
+  const gift = await env.world.finish(new Promise<{ readonly draw: (screen: Screen, stay: Stay) => void }>(resolve => {
+    let done = false;
+    let stop: (() => void) | undefined;
+    stop = env.orbit.me.items(belowAnswer, items => {
+      const found = items.find(one => one.id === "alphaino.sources");
+      if (done || !found) return;
+      done = true;
+      stop?.();
+      void found.load().then(resolve);
+    });
+    if (done) stop?.();
+  }));
+  const el = env.dom.win.document.createElement("div");
+  env.dom.win.document.body.append(el);
+  const ac = new AbortController();
+  t.after(() => ac.abort());
+  const screen: Screen = { el, signal: ac.signal, input: { request }, title() {}, close() { ac.abort(); }, pressed: () => env.orbit.press(), host: env.dom.host };
+  gift.draw(screen, env.orbit.stay(env.orbit.me, ac.signal));
+  await env.world.run();
+  env.dom.flushFrames();
+
+  el.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click();
+  await Promise.resolve();
+  env.dom.flushFrames();
+  el.querySelector<HTMLElement>('[role="link"]')!.click();
+  await env.world.run();
+
+  assert.equal(env.shown[0]?.path, notePath);
+  assert.ok(env.shown[0]?.span, "resolved passage span on CRLF note");
+  assert.equal(env.shown[0]?.current?.(lf), true, "current predicate matches LF editor data");
+});
+
+test("usesOf guards stale Undo failures with an error toast and blocks comment action when comments are off", useTags, async t => {
+  const notePath = "Notes/Harbour.md";
+  const initialText = "# Harbour\n\nFirst paragraph.\n\nSecond paragraph.\n";
+  const env = await openEnv(t, {
+    openNote: { path: notePath, selected: false },
+    cursor: () => ({ path: notePath, text: pane.text, offset: pane.text.indexOf("First") + 2 }),
+  });
+  env.notes.files.set(notePath, initialText);
+  const pane = env.notes.open(notePath);
+  await env.call(ensureFile, { path: notePath });
+
+  const ac = new AbortController();
+  t.after(() => ac.abort());
+  const box = env.dom.win.document.createElement("div");
+  env.dom.win.document.body.append(box);
+  const screen: Screen = { el: box, signal: ac.signal, input: {}, title() {}, close() { ac.abort(); }, pressed: () => env.orbit.press(), host: env.dom.host };
+  const stay = env.orbit.stay(env.orbit.me, ac.signal);
+  const surface = createSurface(screen, stay, env.dom.ground, env.dom.life);
+  const around = { surface, screens: env.ui, fields: {} as FieldsService, box: state(null), passages: { mark: () => () => {} } };
+  const from: From = { at: box, life: env.dom.life, ground: env.dom.ground, event: new env.dom.win.Event("click") };
+  const answer = { turn: "turn:stale1" as Key<"turn">, request: null, words: "Inserted line." };
+
+  const actions = usesOf(around, answer);
+  await env.world.finish(Promise.resolve(actions[0]!.onPress(from)));
+  env.dom.flushFrames();
+
+  const insAt = pane.text.indexOf("Inserted line.");
+  pane.type({ from: insAt, to: insAt + "Inserted line.".length, insert: "Edited by user after insert." });
+  const undoBtn = [...env.dom.win.document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("Undo"));
+  assert.ok(undoBtn, "Undo toast button exists");
+
+  let unhandled: unknown = null;
+  const onUnhandled = (err: unknown) => { unhandled = err; };
+  process.on("unhandledRejection", onUnhandled);
+  t.after(() => process.off("unhandledRejection", onUnhandled));
+
+  undoBtn.click();
+  await env.world.run();
+  env.dom.flushFrames();
+  assert.equal(unhandled, null, "stale Undo refusal is caught instead of unhandled rejection");
+  assert.match(env.dom.win.document.body.textContent ?? "", /That did not work|没有完成/);
+
+  await env.call(switchModule, { module: "comment", on: false, for: "device" }, { press: env.orbit.press() });
+  const afterOff = usesOf(around, answer);
+  const commentAct = afterOff.find(a => a.id === "comment");
+  assert.ok(commentAct?.blocked, "comment action is blocked when comment module is switched off");
 });
