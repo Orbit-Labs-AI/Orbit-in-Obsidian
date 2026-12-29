@@ -8,7 +8,8 @@ import type { Pressed } from "./press.ts";
 
 const words = {
   unsaid: ["没有完成。请检查输入，以及你在这里能做什么。", "That was not done. Check the input and what you may do here."],
-  unexpected: ["这一步没有完成，可以再试一次。原因记在开发者控制台里。", "That did not work. You can try again. The developer console says why."],
+  unexpected: ["这一步没有完成，请再试一次。如果仍不成功，请重新打开 Orbit。", "That did not work. Try again. If it still fails, reopen Orbit."],
+  confirm: ["这项操作需要本人确认。请亲自点击，或用键盘确认。", "Only you can confirm this change. Press the control yourself or use the keyboard."],
   failed: ["“{name}”没有启动。", "{name} did not start."],
   again: ["再试一次", "Try again"],
 } satisfies Record<string, Words>;
@@ -17,7 +18,8 @@ const QUIET = new Set(["cancelled", "stopped", "over"]);
 
 /** The kernel gives these words to a refusal that was written for developers, and it wraps every other error in one. */
 const UNSAID = new Refusal("failed", "").says.zh;
-export const isUnsaid = (error: unknown) => !(error instanceof Refusal) || error.says.zh === UNSAID;
+const needsConfirmation = (error: Refusal) => error.reason === "person-only" && error.says.zh === UNSAID;
+export const isUnsaid = (error: unknown) => !(error instanceof Refusal) || (error.says.zh === UNSAID && !needsConfirmation(error));
 
 export const reasonOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -26,6 +28,7 @@ export function refusals(orbit: () => Orbit | null, pressed: Pressed) {
   const told = new WeakSet<object>();
   const specOf = (error: unknown): ToastSpec => {
     if (!(error instanceof Refusal)) return { text: words.unexpected, tone: "crit" };
+    if (needsConfirmation(error)) return { text: words.confirm, tone: "warn" };
     const now = orbit(), { module } = error.detail as { readonly module?: string } ?? {};
     if (now && now.parts().some(({ id }) => id === module)) {
       const { of } = now.part(module!), name = pair(of.name ?? of.words ?? { zh: of.id, en: of.id }), lack = error.reason === "off" ? absence(now, of.id) : undefined;
@@ -45,6 +48,7 @@ export function refusals(orbit: () => Orbit | null, pressed: Pressed) {
     }
     if (error instanceof Refusal && QUIET.has(error.reason)) return;
     const spec = specOf(error);
-    toast(ground, { key: `refusal:${spec.text[1]}`, ...spec });
+    const message = toast(ground, { key: `refusal:${spec.text[1]}`, ...spec });
+    if (ground.view !== ground.host.life) ground.view.own(message.close);
   };
 }
