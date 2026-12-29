@@ -10,6 +10,7 @@ This folder holds the repository-owned data for `npm run check:registry`:
 - `released-team.txt` and `released-personal.txt`: frozen released 9-kind keys from the previous Team (504) and Personal (285) editions.
 - `old/<module>.jsonl`: per-module origin mappings and retirement entries split from staging merge rows, sorted by `old` key so parallel module branches do not conflict.
 - `old.jsonl`: optional shared origin/retirement file (kept empty once per-module files live under `old/`).
+- `tools.jsonl`: optional declarations for external CLI, packaging, installer, and test-runner scripts (`id`, `feature`, `at`, `zh`, `en`, optional `replaces`). Multiple unique `id` entries may cite the same `at` path. Nothing in `src/` imports this file, so it adds 0 bytes to `main.js`.
 - `asks.ts`: single list of gated operations (`agent: "never"`, `agent: "asks"`, `shown: true`) and confirmation uses (`stays` with the rule that allows each, and `goes` by zone which may only shrink), verified by `test/registry/asks.test.ts`.
 
 Product feature lists live beside each module at `Obsidian/orbit/src/modules/<module>/features.ts`. Contracts at `src/contracts/<module>.ts`, `src/modules/<module>/contract.ts`, or `src/kernel/own.ts` may also export `retired: readonly { key: OldKey; why: string }[]` for retired released keys.
