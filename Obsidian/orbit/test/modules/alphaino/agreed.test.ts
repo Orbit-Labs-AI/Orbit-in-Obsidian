@@ -2,7 +2,7 @@ import { deepStrictEqual, doesNotMatch, match, strictEqual } from "node:assert/s
 import { test } from "node:test";
 import { reasons, requestsOn, type RequestSeen, type Why } from "../../../src/contracts/agent.ts";
 import { sendQuestion } from "../../../src/contracts/alphaino.ts";
-import { commentOf, comments, createComment, deleteComment, replyTo, type CommentKey, type ThreadKey } from "../../../src/contracts/comment.ts";
+import { commentOf, comments, createComment, deleteComment, replyTo, threads, type CommentKey, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { privacy, readDiscussion, type ContextPacket, type PrivacyClassifier, type Visibility } from "../../../src/contracts/context.ts";
 import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { ensureFile } from "../../../src/contracts/document.ts";
@@ -31,7 +31,7 @@ async function discussed(lab: Harbour, on: Key): Promise<{ readonly thread: Thre
   return { thread, first: comment };
 }
 const reply = (lab: Harbour, thread: ThreadKey, text: string, comment?: CommentKey) => lab.soon(lab.orbit.me.call(replyTo, { thread, text, ...(comment && { comment }) }));
-const remove = (lab: Harbour, comment: CommentKey, ms?: number) => lab.soon(lab.orbit.me.call(deleteComment, { comment }, { expect: lab.orbit.me.get(comments, comment)!.$.revision }), ms);
+const remove = (lab: Harbour, comment: CommentKey, ms?: number) => { const { me } = lab.orbit, row = me.get(comments, comment)!; return lab.soon(me.call(deleteComment, { comment }, { expect: [row.$.revision, me.get(threads, row.thread!)!.$.revision] }), ms); };
 const create = (lab: Harbour, request: NewRequest, seal: string) => lab.soon(lab.port().create(request, seal));
 const untouched = (lab: Harbour) => deepStrictEqual([lab.door.sent.length, lab.workers.started, lab.said()], [0, [], []]);
 async function endsAs(lab: Harbour, request: NewRequest, why: Why, sends = 0): Promise<void> {

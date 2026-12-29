@@ -2,7 +2,7 @@ import type { GrowingAnswer, GrowingRequest, NoteCandidate, NoteRefused, NoteWri
 import type { By, Caller, Pane } from "../../kernel/index.ts"
 import { parse, reparse } from "../../shared/markdown/parser.ts"
 import { follow, hashOf, Moves, placeOf, spanOf } from "../../shared/markdown/place.ts"
-import type { Place, Spot, Version } from "../../shared/markdown/place.ts"
+import type { Place, Spot, Step, Version } from "../../shared/markdown/place.ts"
 import type { MarkdownTree, Span } from "../../shared/markdown/tree.ts"
 import { hideGrowing, showGrowing } from "../../ui/note-layer/index.ts"
 import type { Edited } from "../../ui/note-layer/index.ts"
@@ -89,7 +89,7 @@ export class Draft implements GrowingAnswer {
   }
 
   /** Home is where every edit led, where its `^id` stands once, or where the undo of exactly the edit that took it away has put it back. What only looks like it may show it, no more. */
-  follow(before: MarkdownTree, after: MarkdownTree, moves: Moves, isExact: boolean, answers: Edited["answers"]) {
+  follow(before: MarkdownTree, after: MarkdownTree, moves: Moves<Step>, isExact: boolean, answers: Edited["answers"]) {
     if (this.isOver) return
     this.#tree = after
     if (this.#isAtEnd) { const end = after.text.trimEnd().length; this.#seat = { from: end, to: end }; return }
