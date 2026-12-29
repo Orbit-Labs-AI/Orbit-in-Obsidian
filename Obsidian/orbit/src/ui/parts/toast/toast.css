@@ -77,17 +77,10 @@
 
   .orbit-toast-actions > .orbit-button {
     padding-inline: 10px;
-    border: 1px solid var(--orbit-line);
-    background: var(--orbit-near);
-    font-weight: 600;
   }
 
   .orbit-toast-actions > .orbit-button[data-tone="quiet"]:first-child {
     margin-inline-start: 0;
-  }
-
-  .orbit-toast-actions > .orbit-button:not([data-blocked]):not([aria-busy]):hover {
-    border-color: var(--orbit-edge);
   }
 
   .orbit-toast[data-place="foot"] {

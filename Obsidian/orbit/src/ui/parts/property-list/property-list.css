@@ -46,7 +46,8 @@
   @container orbit-property-list (inline-size < 21em) {
     .orbit-property-list-line {
       grid-template-columns: minmax(0, 1fr);
-      padding-block: 0.375em;
+      row-gap: 4px;
+      padding-block: 4px;
     }
   }
 }
