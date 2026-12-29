@@ -148,7 +148,7 @@ test("ten thousand entries are listed, searched and counted well within a frame 
   assert.ok(took < 250, took + " ms");
 });
 
-test("marks follow a person across two solo devices with different person IDs and name no person", { tags: ["inbox.account-marks"] }, async () => {
+test("marks follow a person across two solo devices with different person IDs and name no person", { tags: ["inbox.account-marks", "store.account-state"] }, async () => {
   const world = new World(9), hub = new Hub(world), devices = [new Alone(world, modules, "person-mac"), new Alone(world, modules, "person-ipad")];
   for (const device of devices) await device.open();
   const [mac, ipad] = devices.map(device => desk(device, world)), meet = async () => { for (const device of [...devices, ...devices]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
@@ -171,7 +171,7 @@ test("marks follow a person across two solo devices with different person IDs an
   assert.equal((await ipad!.agent(listWaiting, {})).entries[0]!.read, true);
 });
 
-test("reading and putting away on two solo devices at once ends the same on both", { tags: ["inbox.account-marks"] }, async () => {
+test("reading and putting away on two solo devices at once ends the same on both", { tags: ["inbox.account-marks", "store.account-state"] }, async () => {
   const world = new World(21), hub = new Hub(world), devices = [new Alone(world, modules, "person-mac"), new Alone(world, modules, "person-ipad")];
   for (const device of devices) await device.open();
   const [mac, ipad] = devices.map(device => desk(device, world)), meet = async () => { for (const device of [...devices, ...devices]) { await world.finish(hub.meet(device, "git")); await world.run(); } };
