@@ -1,4 +1,4 @@
-import { comments, threads, type Comment, type ThreadKey } from "../../contracts/comment.ts";
+import { comments, projectThread, threads, type Comment } from "../../contracts/comment.ts";
 import type { Target } from "../../contracts/mention.ts";
 import { did, type Counted, type CountedSource } from "../../contracts/metrics.ts";
 import type { By } from "../../kernel/index.ts";
@@ -9,21 +9,23 @@ const besides = (by: By | null, people: readonly string[]) => [...new Set(people
 
 export const countedComments: CountedSource = {
   read(look) {
-    const found: (Counted | null)[] = [], rows = [...look.all(comments)], first = new Map<ThreadKey, Comment>();
-    for (const row of rows) {
-      const known = row.thread && first.get(row.thread);
-      if (row.thread && (!known || earlier(row, known) < 0)) first.set(row.thread, row);
+    const found: (Counted | null)[] = [], byThread = Map.groupBy(look.all(comments), row => row.thread);
+    for (const threadRow of look.all(threads)) {
+      const { thread, visible } = projectThread(look, threadRow, byThread.get(threadRow.thread) ?? []);
+      if (!thread) continue;
+      let start: Comment | undefined;
+      for (const row of visible) if (!start || earlier(row, start) < 0) start = row;
+      for (const row of visible) {
+        const written = did("comment.written", row.$.made, row.$), began = start && start !== row ? authorOf(start.$.made) : null;
+        if (!written) continue;
+        const asked = besides(written.by, began ? [began.person] : []);
+        found.push(asked.length ? { ...written, to: asked, bond: "reply" } : written);
+        const named = row.said.names.map(one => one.target as Target | null);
+        for (const person of besides(written.by, named.flatMap(one => one?.to === "person" ? [one.person] : one?.to === "everyone" ? ["everyone"] : []))) found.push({ ...written, metric: "metrics.mentions", to: [person], bond: "mention" });
+        for (const one of named) if (one?.to === "agent") found.push({ ...written, metric: "metrics.mentions" });
+      }
+      if (thread.resolved) found.push(did("comment.resolved", look.wrote(threads, thread.thread, "resolved"), thread.$));
     }
-    for (const row of rows) {
-      const written = did("comment.written", row.$.made, row.$), start = row.thread ? first.get(row.thread) : undefined, began = start && start !== row ? authorOf(start.$.made) : null;
-      if (!written) continue;
-      const asked = besides(written.by, began ? [began.person] : []);
-      found.push(asked.length ? { ...written, to: asked, bond: "reply" } : written);
-      const named = row.said.names.map(one => one.target as Target | null);
-      for (const person of besides(written.by, named.flatMap(one => one?.to === "person" ? [one.person] : one?.to === "everyone" ? ["everyone"] : []))) found.push({ ...written, metric: "metrics.mentions", to: [person], bond: "mention" });
-      for (const one of named) if (one?.to === "agent") found.push({ ...written, metric: "metrics.mentions" });
-    }
-    for (const row of look.all(threads)) if (row.resolved) found.push(did("comment.resolved", look.wrote(threads, row.thread, "resolved"), row.$));
     return found.filter(one => one !== null);
   },
 };

@@ -94,7 +94,7 @@ async function openSource(
     const written = read(address as Place);
     const file = (written?.file ?? address) as FileKey;
     const reg = await register();
-    const about = reg?.about(file);
+    const about = reg?.about(file, stay);
     let path = about?.is === "here" ? about.path : null;
     if (!path) {
       const { out } = await stay.call(getFile, { file });
@@ -184,13 +184,14 @@ export function drawSources(context: Context): { readonly draw: Draw } {
         const data = answer.value.value;
         if (!data || (!data.sources.length && !data.left && !data.earlier)) return null;
         const title = summaryOf(data.sources) ?? words.omittedTitle;
-        return h(
-          Disclosure,
-          { title, place: `alphaino.sources.${request}` },
-          data.sources.map(drawRow),
-          data.left > 0 && sentence(data.left === 1 ? words.leftOne : fill(words.left, { n: data.left }), {}, "side"),
-          data.earlier > 0 && sentence(data.earlier === 1 ? words.earlierOne : fill(words.earlier, { n: data.earlier }), {}, "side"),
-        );
+        return h(Disclosure, {
+          label: title, place: `alphaino.sources.${request}`,
+          folds: [{ id: "sources", says: title, draw: () => [
+            data.sources.map(drawRow),
+            data.left > 0 && sentence(data.left === 1 ? words.leftOne : fill(words.left, { n: data.left }), {}, "side"),
+            data.earlier > 0 && sentence(data.earlier === 1 ? words.earlierOne : fill(words.earlier, { n: data.earlier }), {}, "side"),
+          ] }],
+        });
       };
     };
 

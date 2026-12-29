@@ -14,7 +14,7 @@ import {
   type From, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
 import { hasPrivateSources } from "../sources.ts";
-import type { Answered, Around, UsesOf } from "./parts.ts";
+import type { UsesOf } from "./parts.ts";
 
 const HERE = "" as FileKey;
 const letters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -134,7 +134,7 @@ function loadAnchors(stay: Stay): Promise<Anchors | undefined> {
 
 const confirmedByStay = new WeakMap<Stay, Set<string>>();
 
-export const usesOf: UsesOf = (around: Around, answer: Answered): readonly ThreadEntryAction[] => {
+export const usesOf: UsesOf = (around, answer): readonly ThreadEntryAction[] => {
   const { surface, screens } = around;
   const { stay, ground } = surface;
   const say = (text: Words): string => text[ground.host.language.peek() === "zh" ? 0 : 1];

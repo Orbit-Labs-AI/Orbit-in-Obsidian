@@ -60,7 +60,7 @@ export async function checkStanding(
         };
       }
       const reg = await deps.register();
-      const about = reg?.about(file);
+      const about = reg?.about(file, eye);
       const path = (about && about.is !== "unknown" && about.path) || row.path;
       const hidden = row.$.private
         || (about && about.is !== "unknown" && Boolean(about.private))

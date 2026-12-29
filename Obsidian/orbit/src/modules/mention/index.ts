@@ -103,7 +103,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     terms: () => offers.now(),
     isShown: (ask, offer, terms) => offers.isShown(ask, offer, terms),
     outside: () => null,
-    stands: ({ on }) => on.to !== "file" || register.peek()?.about(on.file).is !== "deleted",
+    stands: ({ on }) => on.to !== "file" || register.peek()?.about(on.file, stay ?? context).is !== "deleted",
     watch(_about, changed, signal) {
       const stop = register.peek()?.watch(changed), over = AbortSignal.any([signal]);
       if (stop) over.onabort = stop;
@@ -128,7 +128,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   context.defer(end);
   const list = listOf({
     host: ui.host, notes, agents: () => agents.peek(), names: () => names.peek(),
-    fileOf: path => { const file: FileKey | undefined = register.peek()?.keyOf(path); return file ? { to: "file", file } : { to: "file", path }; },
+    fileOf: path => { const file: FileKey | undefined = register.peek()?.keyOf(path, stay); return file ? { to: "file", file } : { to: "file", path }; },
   });
   const seen = state<{ readonly draw: Draw } | undefined>(undefined), hasAgent = state(false), filed = state(0);
   context.modules(() => { hasAgent.value = context.isOn(agentModule); });
@@ -137,7 +137,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   context.defer(() => unfile?.());
   only(context, requestsView, code => { seen.value = code; });
   const fileOf = async (path: string): Promise<FileKey> => {
-    const known = register.peek()?.keyOf(path);
+    const known = register.peek()?.keyOf(path, stay);
     if (known) return known;
     if (context.workspace.kind !== "solo") throw new Refusal("private", refusals.private);
     return (await stay.call(ensureFile, { path })).out.file;
@@ -148,7 +148,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     after: (ms, key, run) => context.work.after(ms, key, run),
     forget: key => context.work.forget(key),
     left(note, show) {
-      const files = derived(() => { void filed.value; return (hasAgent.value && register.value?.keysOf(note) || []).join(" "); });
+      const files = derived(() => { void filed.value; return (hasAgent.value && register.value?.keysOf(note, stay) || []).join(" "); });
       let end = (): void => undefined;
       const stop = files.subscribe(on => { end(); end = leftOn(stay, on.split(" ").filter(Boolean) as FileKey[], show); });
       return () => { stop(); end(); };
@@ -158,9 +158,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
     look(going) { for (const { agent, choice } of going) offers.of(agent, choice.wish); },
     nameOf: agent => nameOf(agents.peek(), agent),
     async putAway(request) { await stay.call(putAwayRequest, { request, at: new Date(context.now()).toISOString() }); },
-    draw(request, el, life, hide) {
+    draw(request, el, life, hide, again) {
       const { draw } = seen.peek() ?? {};
-      if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide } } satisfies RequestsShown, pressed: event => ui.pressed(event) });
+      if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide }, ...again ? { again: { name: { zh: words.askAgain[0], en: words.askAgain[1] }, ready: again.ready, run: again.run } } : {} } satisfies RequestsShown, pressed: event => ui.pressed(event) });
     },
     fileOf,
     async read(file, at) {

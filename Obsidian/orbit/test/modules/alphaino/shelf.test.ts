@@ -88,7 +88,7 @@ async function openShelfEnv(t: TestContext, options: {
     here: ground,
     note: state(null),
     notes: {
-      picked: () => null,
+      picked: () => null, cursor: () => null,
       text: async path => noteTexts.get(path) ?? null,
       show: async path => { shownNotes.push(path); },
     },

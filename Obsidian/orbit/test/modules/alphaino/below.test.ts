@@ -12,7 +12,7 @@ import { createNote, documentModule, ensureFile, nameProblems, registeredFiles, 
 import { editorModule, type FieldsService } from "../../../src/contracts/editor.ts";
 import type { RequestKey } from "../../../src/contracts/mention.ts";
 import { createProject, deleteProject, projectModule, projects, updateProject } from "../../../src/contracts/project.ts";
-import { createTask, deleteTask, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
+import { createTask, deleteTask, taskModule, tasks, updateTask } from "../../../src/contracts/task.ts";
 import {
   contract, digest, files, give, implement, key, offer, operation, Orbit, pages, Refusal, shape, switchModule, writes,
   type FileInfo, type Files, type Guard, type Key, type Module, type Operation, type Options, type Screen, type Stay,
@@ -174,6 +174,7 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
     stay: signal => orbit.stay(orbit.me, signal),
     pressed: () => orbit.press(),
     open: async () => {},
+    again() {},
     lines: () => [],
   };
 
@@ -191,7 +192,7 @@ async function openEnv(t: TestContext, options: EnvOptions = {}) {
           operations: {
             stageRequest(tx, { request }) {
               if (!tx.get(requests, request)) {
-                tx.create(requests, { state: "answered", run: "run:r1", on: [], digest: "", session: "here", until: "2099-01-01T00:00:00Z" }, { key: request });
+                tx.create(requests, { state: "working", run: "run:r1", on: [], digest: "", session: "here", until: "2099-01-01T00:00:00Z" }, { key: request });
               }
             },
           },
@@ -349,7 +350,7 @@ test("context.check-sources and alphaino.get-sources report same, changed, gone,
   const placeFirst = placeOf(treeA, fileA, spotOf([treeA.roots[1]!]));
   const placeSecond = placeOf(treeA, fileA, spotOf([treeA.roots[2]!]));
 
-  const taskKey = ((await env.call(createTask, { title: "Paint pier" })).out as { tasks: TaskKey[] }).tasks[0]!;
+  const taskKey = (await env.call(createTask, { title: "Paint pier" })).out.tasks[0]!;
   const { project: projectKey } = (await env.call(createProject, { name: "Quay" })).out as { project: Key<"project"> };
   const { thread: threadKey } = (await env.call(createComment, { on: { item: fileB }, text: "Check tide table." })).out as { thread: Key<"thread"> };
 
@@ -502,7 +503,7 @@ test("agent.below-answer renders one folded line, expands to links, hides forbid
   const { version: verB } = (await env.call(getBlocks, { file: fileB })).out as { version: string };
   const treeA = parse(textA);
   const placeA = placeOf(treeA, fileA, spotOf([treeA.roots[1]!]));
-  const taskKey = ((await env.call(createTask, { title: "Check mooring" })).out as { tasks: TaskKey[] }).tasks[0]!;
+  const taskKey = (await env.call(createTask, { title: "Check mooring" })).out.tasks[0]!;
   const taskRev = digest(env.orbit.me.get(tasks, taskKey)!.$.revision);
 
   const request = "request:below1" as RequestKey;

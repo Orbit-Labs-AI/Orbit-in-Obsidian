@@ -76,7 +76,7 @@ export function subjectsOf(context: Context, screens: () => Screens): Subjects {
   const stateOf = (handle: Handle): FileState | null => {
     void moved.value;
     const file = fileOf(handle);
-    return file ? register.now.value?.about(file) ?? null : null;
+    return file ? register.now.value?.about(file, context) ?? null : null;
   };
   const pathOf = (handle: Handle): string | null => {
     const about = stateOf(handle);
@@ -84,7 +84,7 @@ export function subjectsOf(context: Context, screens: () => Screens): Subjects {
   };
   const keyOf = async (path: string, stay: Stay): Promise<FileKey> => {
     await register.ready;
-    return register.now.peek()?.keyOf(path) ?? (await stay.call(ensureFile, { path })).out.file;
+    return register.now.peek()?.keyOf(path, stay) ?? (await stay.call(ensureFile, { path })).out.file;
   };
   const ensureText = (path: string): string | null | undefined => {
     void checked.value;

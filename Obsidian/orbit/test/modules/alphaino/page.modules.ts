@@ -109,7 +109,8 @@ export const modules: readonly Module[] = [
     };
   }) }) },
   { of: sources, load: async () => ({ default: implement(sources, context => ({ gives: { "sources.read": { draw(screen, stay) {
-    mount(context.use(screens).host, screen, stay, () => () => h(Disclosure, { title: ["读了 4 篇笔记，其中 1 篇后来改过", "Read 4 notes, 1 has changed since"], place: "sources" }, sentence(asWritten("Harbour.md, Tide.md, Fees 2025.md, Council.md"), {}, "side")));
+    const title = ["读了 4 篇笔记，其中 1 篇后来改过", "Read 4 notes, 1 has changed since"] as const;
+    mount(context.use(screens).host, screen, stay, () => () => h(Disclosure, { label: title, place: "sources", folds: [{ id: "sources", says: title, draw: () => sentence(asWritten("Harbour.md, Tide.md, Fees 2025.md, Council.md"), {}, "side") }] }));
   } } } })) }) },
   { of: mention, load: async () => ({ default: implement(mention, context => {
     const ui = context.use(screens), stay: Stay = ui.stay(context.signal);

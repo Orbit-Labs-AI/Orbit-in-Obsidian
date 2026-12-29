@@ -33,7 +33,7 @@ export type DrawAlong = (around: Around, chat: Live<ChatKey | null>, model: Live
 };
 
 export interface Answered { readonly turn: TurnKey; readonly request: RequestKey | null; readonly words: string }
-export type UsesOf = (around: Around, answer: Answered) => readonly ThreadEntryAction[];
+export type UsesOf = (around: Pick<Around, "surface" | "screens">, answer: Answered) => readonly ThreadEntryAction[];
 
 export interface Parts {
   readonly list?: DrawList;
