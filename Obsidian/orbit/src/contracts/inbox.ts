@@ -6,6 +6,7 @@ import type { Act, Step } from "./detail.ts";
 import type { ComposerOptions } from "./editor.ts";
 
 export const kinds = {
+  settle: { zh: "需要你选定的", en: "To settle", calls: true },
   accept: { zh: "等你验收", en: "To accept", calls: true },
   review: { zh: "等你审阅", en: "To review", calls: true },
   decide: { zh: "等你决定", en: "To decide", calls: true },
@@ -14,6 +15,7 @@ export const kinds = {
   message: { zh: "给你的留言", en: "Messages", calls: true },
   assigned: { zh: "交给你的", en: "Given to you", calls: false },
   due: { zh: "快到期的", en: "Due soon", calls: false },
+  update: { zh: "可以更新", en: "Updates", calls: false },
 } as const satisfies Record<string, Name & { readonly calls: boolean }>;
 export type Kind = keyof typeof kinds;
 
@@ -55,7 +57,7 @@ export const marks = collection({
   key: { mark: key("mark") },
   fields: { person: text(80), round: text(limits.round), read: flag(), away: flag(), until: maybe(moment()) },
   quiet: ["person", "round", "read", "away", "until"],
-  replaces: ["team/orbit-notify/state/accounts/<login>/notify--<device>.json", "personal/orbit-notify/state/notify--<device>.json"],
+  replaces: ["team/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json", "personal/orbit-notify/record/<config>/plugins/orbit-notify/delivery/<device>/state.json"],
 });
 export type MarkKey = Key<"mark">;
 
@@ -87,7 +89,7 @@ export const listWaiting = operation({
     counts: shape({ waiting: whole(0, 10_000_000), unread: whole(0, 10_000_000), away: whole(0, 10_000_000) }),
     missing: list(shape({ source: text(100), why: text(2_000) }), 50, { zh: "没能读取的来源；列表因此不完整", en: "Sources that could not be read, so the list is not complete" }),
   }),
-  replaces: ["team/orbit-identity/operation/notify.list", "personal/orbit-personal/operation/notify.list", "team/orbit-identity/operation/reminders.list", "personal/orbit-personal/operation/reminders.list"],
+  replaces: ["team/orbit-notify/operation/notify.list", "personal/orbit-notify/operation/notify.list", "team/orbit-identity/operation/reminders.list", "personal/orbit-personal/operation/reminders.list"],
   example: { input: { limit: 20 } },
 });
 
@@ -119,8 +121,8 @@ export const updateEntries = operation({
     return language === "zh" ? `${zh} ${entries.length} 条` : `${en}: ${entries.length} ${entries.length === 1 ? "entry" : "entries"}`;
   },
   replaces: [
-    "team/orbit-identity/operation/notify.read", "personal/orbit-personal/operation/notify.read", "team/orbit-identity/operation/notify.ack", "team/orbit-identity/operation/notify.archive",
-    "team/orbit-identity/operation/notify.restore", "team/orbit-identity/operation/reminders.ack", "personal/orbit-personal/operation/reminders.ack",
+    "team/orbit-notify/operation/notify.read", "personal/orbit-notify/operation/notify.read", "team/orbit-notify/operation/notify.ack", "team/orbit-notify/operation/notify.archive",
+    "team/orbit-notify/operation/notify.restore", "team/orbit-identity/operation/reminders.ack",
   ],
   example: { input: { entries: [{ entry: "accept/task:it12bhwxblp5xmmv", round: "1" }], set: { read: true } } },
 });
@@ -141,12 +143,13 @@ export const inboxView = view({
 
 export const inboxModule = contract({
   id: "inbox", name: { zh: "收件箱", en: "Inbox" }, what: { zh: "列出等你处理的事，记住你看过、收起和推迟了哪些。", en: "Lists what waits for you, and remembers what you have read, put away or put off." },
-  collections: [marks, clock],
+  collections: [clock, marks],
   operations: { countWaiting, listWaiting, openInbox, ring, updateEntries },
   points: [waiting],
   gives: [
     inboxView,
-    command(openInbox, { icon: "inbox", replaces: ["team/orbit-notify/command/open-inbox", "personal/orbit-notify/command/open-inbox"] }),
+    command(openInbox, { icon: "inbox", replaces: ["team/orbit-notify/command/open-inbox", "personal/orbit-notify/command/open-inbox", "team/orbit-notify/command/mark-all-read", "personal/orbit-notify/command/mark-notices-read",
+      "team/orbit-identity/command/show-my-reminders", "personal/orbit-personal/command/show-my-reminders"] }),
     way("ribbon", openInbox, { id: "inbox.ribbon", icon: "inbox" }),
   ],
   skill: {
