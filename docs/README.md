@@ -74,6 +74,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 
 | Page | Question |
 | --- | --- |
+| [Find something again](guide/find.md) | Where did I write that? |
 | [See what waits for you](guide/waiting.md) | What do I have to look at? |
 | [Be told without being disturbed](guide/notices.md) | When does Orbit show a banner, and how do I stop it? |
 
