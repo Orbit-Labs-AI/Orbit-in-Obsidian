@@ -129,6 +129,16 @@ npm test
 
 请按[拉取请求模板](.github/pull_request_template.md)用双语写明摘要、风险、验证命令和验证结果。
 
+## 公开仓库前的发布检查表
+
+在将仓库可见性改为公开或提交到 Obsidian 第三方插件市场前，先完成以下每一项检查。
+
+- AlphainO 权属与 PR #23：取得并归档书面 MIT 许可同意，同时确认不再包含 Beaver 或第三方传染性开源代码（否则改为净室实现）；关闭或合并 PR #23 前须先获得维护者的明确批准。
+- 社区分发构建与显示名称：确认社区市场构建不含客户端遥测代码，并将显示名称“Orbit in Obsidian”集中在唯一来源定义，以便在提交到 Obsidian 第三方插件市场前统一改名。
+- 公开前就绪检查：运行 `npm run check:public`，确认权属来源、社区分发构建及 `.github/rulesets/` 校验全部通过。
+- 仅限公开仓库的分支规则集：先用 `node scripts/rulesets.mjs` 预览 `.github/rulesets/`，仅在仓库正式公开后再运行 `node scripts/rulesets.mjs --apply`。
+- 拉取请求评论清理：公开仓库前检查 PR #87，移除或脱敏其覆写说明评论中遗留的内部本机路径。
+
 ## 许可证
 
 贡献的内容按仓库的 [MIT 许可证](LICENSE)提供。保留版权和许可声明，不要加入你无权按这些条款分发的内容。
