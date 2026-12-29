@@ -67,6 +67,7 @@ export class Exchange {
   constructor(parts: Parts) { this.#is = parts; }
   get tip() { return this.#tip; }
   get apart() { return this.#is.copy.apart; }
+  get pendingIncoming() { return this.#apart.size > 0; }
   get waiting() { return this.#open.size - this.held.size; }
 
   readonly ignored = (path: string) => this.#coverage.get(path) ?? null;
@@ -133,7 +134,10 @@ export class Exchange {
         await this.#ask(signal);
         this.#started = true;
         this.#newLog = false;
-        await this.#plan(signal);
+        if (!await this.#plan(signal)) {
+          await this.#bring(signal);
+          throw new Trouble("unread-log");
+        }
         if (await this.#send(signal)) {
           await this.#bring(signal);
           if (!this.#apart.size && !this.waiting) await copy.follow(signal);
@@ -169,6 +173,7 @@ export class Exchange {
     const { landed, doubtful } = await folder.recover();
     for (const path of doubtful) { this.#open.add(path); this.held.set(path, "uncertain"); }
     for (const path of landed) {
+      if (this.#pendingLog(path)) continue;
       this.#apart.delete(path);
       this.#dirty = true;
     }
@@ -259,7 +264,7 @@ export class Exchange {
   }
 
   #settle() {
-    for (const path of this.#open) if (!this.#touched.has(path) && !this.#is.folder.blocked.has(path) && this.#way(path) === "settled") {
+    for (const path of this.#open) if (!this.#touched.has(path) && !this.#is.folder.blocked.has(path) && !this.#pendingLog(path) && this.#way(path) === "settled") {
       this.#open.delete(path);
       this.#is.folder.resolved(path);
       this.held.delete(path);
@@ -311,16 +316,46 @@ export class Exchange {
       }
     }
     await this.#inspect(signal);
-    const logs = this.#list("in").filter(path => path.startsWith("Orbit/log/") && this.#there.has(path));
-    if (logs.length && this.#is.receive) {
-      await this.#judge("coming", logs, signal);
-      await this.#bring(signal, logs.filter(path => !this.held.has(path)));
-      await this.#is.receive(logs.map(path => path.slice(6)));
-      await this.#inspect(signal);
-    }
+    const current = await this.#readLog(signal);
     await this.#judge("coming", this.#list("in"), signal);
+    if (!current) {
+      for (const path of this.#list("clash")) if (this.#pendingLog(path)) this.held.set(path, "clash");
+      return false;
+    }
     if (await this.#judge("going", this.#list("out").concat(this.#list("clash")), signal)) await this.#judge("coming", this.#list("in"), signal);
     await this.#clashes(signal);
+    return true;
+  }
+
+  #pendingLog(path: string) {
+    return !!this.#is.receive && path.startsWith("Orbit/log/") && this.#there.has(path) && this.#apart.has(path);
+  }
+
+  async #readLog(signal: AbortSignal) {
+    const { folder, receive } = this.#is;
+    if (!receive) return true;
+    const pending = [...this.#apart.keys()].filter(path => this.#pendingLog(path));
+    if (!pending.length) return true;
+    const incoming = this.#list("in").filter(path => this.#pendingLog(path));
+    await this.#judge("coming", incoming, signal);
+    await this.#bring(signal, incoming.filter(path => !this.held.has(path)));
+    const ready = [];
+    for (const path of pending) if (!this.held.has(path) && !this.#touched.has(path) && this.#way(path) === "settled" && await folder.unchanged(path)) ready.push(path);
+    if (ready.length) {
+      try {
+        await receive(ready.map(path => path.slice(6)));
+        for (const path of ready) if (!this.#touched.has(path) && await folder.unchanged(path)) {
+          this.#apart.delete(path);
+          this.#dirty = true;
+        }
+      } catch {
+        signal.throwIfAborted();
+        for (const path of ready) this.held.set(path, "unknown");
+      }
+      await this.#inspect(signal);
+      this.#settle();
+    }
+    return !pending.some(path => this.#pendingLog(path));
   }
 
   async #inspect(signal: AbortSignal) {
@@ -597,7 +632,7 @@ export class Exchange {
     for (const path of doubtful) this.held.set(path, "uncertain");
     await folder.look(list, signal, path => this.held.set(path, "busy"));
     const confirmed = brought.filter(({ path }) => !this.held.has(path));
-    for (const { path } of confirmed) if (this.#apart.delete(path)) this.#dirty = true;
+    for (const { path } of confirmed) if (!this.#pendingLog(path) && this.#apart.delete(path)) this.#dirty = true;
     this.#settle();
     await this.#save(signal);
     if (list.length) port.brought(confirmed.sort((a, b) => Number(!!b.gone) - Number(!!a.gone)), true);

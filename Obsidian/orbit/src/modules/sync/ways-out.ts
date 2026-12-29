@@ -53,6 +53,7 @@ export const waysOut: Readonly<Record<StopCause, WayOut>> = {
   plugins: you("重新启动 Obsidian，然后再试一次。", "Restart Obsidian, then try again."),
   unguarded: alone("保护模块启动后会自动继续。如果一直不动，请在 Orbit 设置里检查“保护”是否已开启。", "It goes on once protection has started. If it doesn't, check in Orbit's settings that Protection is on."),
   policy: alone("不用做什么。", "There is nothing to do."),
+  "unread-log": alone("检查未同步的日志文件和磁盘空间。Orbit 会重试。", "Check the held log files and available disk space. Orbit will retry.", "again"),
   locked: alone("完成那边的操作或关闭另一个 Obsidian 窗口后，会自动继续。", "It goes on once the other program is done or the other Obsidian window is closed.", "again"),
   owner: you("关闭打开了同一个仓库的其他 Obsidian，然后再试一次。如果还不行，重新启动电脑。", "Close any other Obsidian that has this vault open, then try again. If that doesn't help, restart the computer."),
   held: alone("不用做什么。", "There is nothing to do."),

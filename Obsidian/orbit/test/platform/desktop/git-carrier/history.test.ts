@@ -304,3 +304,30 @@ for (const boundary of ["displace", "install"]) test("a save at " + boundary + "
   assert.equal(again.carrier.place("work.txt")?.why, "uncertain");
   assert.equal(await again.read("work.txt"), "unsent");
 });
+
+test("discard while an incoming note waits never withdraws a colleague's landed work", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t, { "a.txt": "base", "Plan.md": "old" });
+  const a = await s.add("A", { waits: path => path === "Plan.md" ? "later" : null }), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  for (const path of ["a.txt", "new.txt", "Plan.md"]) await b.write(path, "peer");
+  await b.now();
+  const state = await a.now();
+  assert.deepEqual(await Promise.all(["a.txt", "new.txt", "Plan.md"].map(a.read)), ["peer", "peer", "old"]);
+  await a.git("restore", "a.txt");
+  await a.git("clean", "-fd");
+  await a.now();
+  assert.deepEqual(await Promise.all(["a.txt", "new.txt"].map(s.there)), ["peer", "peer"]);
+  for (const path of ["a.txt", "new.txt"]) assert.equal(a.carrier.place(path)?.why, "checkout");
+  assert.match(state.says?.en ?? "", /branch.*(held|wait|pending)/i);
+});
+
+test("detaching and losing the upstream have the same causes without restarting", { tags: ["sync.status-op"] }, async t => {
+  const s = await shared(t), a = await s.add("A");
+  await a.now();
+  await a.git("switch", "--detach");
+  const detached = await a.now();
+  await a.git("switch", "main");
+  await a.git("branch", "--unset-upstream");
+  const missing = await a.now();
+  assert.deepEqual([detached.cause, missing.cause], ["detached", "no-remote"]);
+});
