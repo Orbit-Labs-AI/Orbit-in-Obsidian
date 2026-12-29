@@ -12,7 +12,9 @@ export interface Settings {
   readonly author: { readonly name: string; readonly email: string } | null;
   readonly signs: boolean;
   readonly sshKey?: string;
-  readonly crlf?: true;
+  readonly crlf?: true | "input";
+  readonly fileMode?: boolean;
+  readonly precomposeUnicode?: true;
   readonly excludes?: string;
   readonly ignoreCase?: true;
   readonly hooks: readonly { readonly name: string; readonly file: string | null }[];
@@ -34,7 +36,7 @@ async function config(git: GitProcess, pattern: RegExp, signal?: AbortSignal, gi
 }
 
 export async function settings(git: GitProcess, gitDir: string, commonDir: string, signal?: AbortSignal, watch?: Set<string>): Promise<Settings> {
-  const keys = /^(user\.(name|email|signingkey)|gpg\.format|core\.(hookspath|autocrlf|excludesfile|ignorecase)|hook\..+\.command|commit\.gpgsign|branch\..+\.(remote|merge)|remote\..+\.(url|pushurl))$/;
+  const keys = /^(user\.(name|email|signingkey)|gpg\.format|core\.(hookspath|autocrlf|excludesfile|ignorecase|filemode|precomposeunicode)|hook\..+\.command|commit\.gpgsign|branch\..+\.(remote|merge)|remote\..+\.(url|pushurl))$/;
   const [userSettings, local, head] = await Promise.all([
     config(git, keys, signal), config(git, keys, signal, gitDir),
     git.text(["symbolic-ref", "--quiet", "--short", "HEAD"], { signal, ok: [0, 1] }),
@@ -59,9 +61,12 @@ export async function settings(git: GitProcess, gitDir: string, commonDir: strin
   const remote = name && fetch && target?.startsWith("refs/heads/")
     ? { name, branch: target.slice(11), fetch, push: values.get("remote." + name + ".pushurl") ?? fetch } : null;
   const user = values.get("user.name"), email = values.get("user.email"), excludes = values.get("core.excludesfile");
+  const crlf = values.get("core.autocrlf");
   return {
     ...(yes(values.get("core.ignorecase")) && { ignoreCase: true }),
-    ...(yes(values.get("core.autocrlf")) && { crlf: true }), ...(excludes && { excludes }),
+    ...(values.has("core.filemode") && { fileMode: yes(values.get("core.filemode")) }),
+    ...(yes(values.get("core.precomposeunicode")) && { precomposeUnicode: true }),
+    ...(yes(crlf) && { crlf: crlf?.toLowerCase() === "input" ? "input" : true }), ...(excludes && { excludes }),
     branch, hooks, signs: yes(values.get("commit.gpgsign")),
     ...(!remote && (name || target || [...values.keys()].some(key => /^remote\..+\.url$/.test(key))) && { noUpstream: true as const }),
     ...(values.get("gpg.format")?.toLowerCase() === "ssh" && { sshKey: values.get("user.signingkey") ?? "" }),

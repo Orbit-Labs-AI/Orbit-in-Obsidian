@@ -188,9 +188,9 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.equal(edition(["orbit-board"], false), "personal");
     assert.equal(edition([...team, ...personal], false), "mixed");
   });
-  async function repository(t: Parameters<typeof lab>[0], shared = false) {
+  async function repository(t: Parameters<typeof lab>[0], shared = false, rules = ".obsidian/\n") {
     const { root, write, git, commit } = await lab(t);
-    await write(".gitignore", ".obsidian/\n");
+    await write(".gitignore", rules);
     await write("Note.md", "initial");
     const head = await commit();
     const app = {
@@ -210,7 +210,7 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
       await git("config", "remote.origin.url", "https://example.invalid/origin");
       await git("config", "branch.main.remote", "origin");
       await git("config", "branch.main.merge", "refs/heads/main");
-      await git("update-ref", "refs/remotes/origin/main", head);
+      await git("update-ref", "refs/remotes/origin/main", await git("rev-parse", "HEAD"));
     };
     return { git, write, head, inspect, track, device };
   }
@@ -227,6 +227,32 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     await git("add", "Draft.md");
     assert.equal((await inspect()).allSent?.(), false);
   });
+  for (const setting of ["precomposeUnicode", "autocrlf", "fileMode", "excludesFile"] as const) {
+    it(`a clean worktree stays sent with core.${setting}`, async t => {
+      const { git, write, inspect, track } = await repository(t, false, "");
+      const value = setting === "excludesFile" ? ".git/extra-excludes" : setting === "fileMode" ? "false" : "true";
+      await git("config", "core." + setting, value);
+      if (setting === "excludesFile") {
+        await write(value, ".obsidian/\n");
+        await write(plugins, "[]");
+      } else {
+        if (setting === "fileMode") await git("update-index", "--chmod=+x", "Note.md");
+        else {
+          if (setting === "autocrlf") await write("Note.md", "line\r\n");
+          else await write("Cafe\u0301.md", "line\n");
+          await git("add", "-A");
+        }
+        await git("commit", "-qm", "worktree settings");
+        if (setting === "autocrlf") await write("Note.md", "line\r\n");
+      }
+      await track();
+      assert.equal(await git("--no-optional-locks", "status", "--porcelain"), "");
+      const support = await inspect();
+      if (setting === "excludesFile") assert.equal(support.listIsLocal?.(), true);
+      assert.equal(support.allSent?.(), true);
+    });
+  }
+
   it("a solo Git vault must carry the records folder", async t => {
     const { write, inspect, track } = await repository(t);
     await track();
@@ -279,7 +305,8 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.deepEqual(await support.unread!(), [guard]);
     readers.delete("review.old");
     assert.deepEqual((await support.unread!()).map(item => item.en).sort(), ["Protection list", "Reviews"]);
-    const offline = await loadTransferSupport({ details: async () => { throw new Error("unavailable"); } });
+    readers.add("review.old");
+    const offline = await loadTransferSupport({ readers, details: async () => { throw new Error("unavailable"); } });
     assert.equal(offline.carrierReady?.(), false);
     assert.ok((await offline.unread!()).length);
   });

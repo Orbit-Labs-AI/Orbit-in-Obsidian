@@ -178,7 +178,8 @@ async function gitHandoff(root: string, path: string, signal: AbortSignal) {
   });
   if (!repo) return blocked("Fetch the full history of this shallow Git clone before switching.", "请先获取这个 Git 浅克隆的完整历史记录，再切换插件。");
   try {
-    const { remote, branch, noUpstream, excludes, ignoreCase } = await repo.settings(signal);
+    const settings = await repo.settings(signal);
+    const { remote, branch, noUpstream, excludes, ignoreCase } = settings;
     const sample = logFolder + "sample.jsonl";
     const ignored = await repo.ignored([path, sample], { signal, excludes, ignoreCase });
     if (!branch) return blocked("Check out a Git branch before switching.", "请先检出一个 Git 分支，再切换插件。");
@@ -190,7 +191,7 @@ async function gitHandoff(root: string, path: string, signal: AbortSignal) {
     let upstream: string | undefined;
     for await (const ref of repo.refs(signal)) if (ref.name === tracked) { upstream = ref.oid; break; }
     if (!upstream) return blocked("Fetch the upstream of the current Git branch before switching.", "请先获取当前 Git 分支的上游版本，再切换插件。");
-    const sent = upstream === head && !await repo.pendingFiles(signal);
+    const sent = upstream === head && !await repo.pendingFiles(settings, signal);
     return { ready: true, sent, local: ignored.includes(path), follows: true };
   } finally { await repo.dispose(); }
 }
