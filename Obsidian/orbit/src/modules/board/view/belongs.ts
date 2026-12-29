@@ -57,19 +57,19 @@ export function belongsLines(board: Board): Line[] {
     for (const { name } of shown) names.set(name, (names.get(name) ?? 0) + 1)
     for (const { note, name, path } of shown.sort((a, b) => a.name.localeCompare(b.name, language) || (a.path ?? "").localeCompare(b.path ?? "", language))) {
       const facts = [...board.notes.value.is(note) === "deleted" ? [words.deleted] : names.get(name)! > 1 && path?.includes("/") ? [asWritten(path.slice(0, path.lastIndexOf("/")))] : [], ...loadWords(about.get(note))]
-      add(`note.${note}`, asWritten(name), { icon: note === chosen ? "check" : "file-text", current: note === chosen, ...level && { level }, ...inOne(facts), onPress: () => board.narrow(pressed(place, { note })) })
+      add(`note.${note}`, asWritten(name), { icon: "file-text", current: note === chosen, ...level && { level }, ...inOne(facts), onPress: () => board.narrow(pressed(place, { note })) })
     }
   }
   const projectLine = (project: ProjectKey | null): Omit<Line, "id" | "label"> => {
     const chosen = place.project === project
-    return { icon: chosen ? "check" : project === null ? undefined : "folder", current: chosen, ...inOne(loadWords(loads.get(project))), onPress: () => board.narrow(pressed(place, { project })) }
+    return { icon: "folder", current: chosen, ...inOne(loadWords(loads.get(project))), onPress: () => board.narrow(pressed(place, { project })) }
   }
   const project = (key: ProjectKey | null, name: Words) => {
     add(`project.${key ?? ""}`, name, projectLine(key))
     if (place.project === key) noteLines(tasks.items.filter(item => item.project === key), 1)
   }
 
-  if (place.folder !== undefined) add("folder", nameOf(board, { folder: place.folder })!, { icon: "check", current: true, onPress: () => board.narrow({}) })
+  if (place.folder !== undefined) add("folder", nameOf(board, { folder: place.folder })!, { icon: "folder", current: true, onPress: () => board.narrow({}) })
   if (place.project === undefined && place.note !== undefined) noteLines(tasks.items)
   for (const one of board.projects.value) if (!one.archived || one.key === place.project) project(one.key, asWritten(one.name))
   if (loads.has(null) && board.projects.value.length || place.project === null) project(null, pair(taskKind.fields.project.none))

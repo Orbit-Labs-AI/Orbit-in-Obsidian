@@ -55,16 +55,6 @@
     min-inline-size: 0;
   }
 
-  .orbit-schedule-toolbar > .orbit-schedule-overdue,
-  .orbit-schedule-toolbar > .orbit-schedule-overdue > .orbit-disclosure {
-    display: contents;
-  }
-
-  .orbit-schedule-toolbar .orbit-disclosure-body {
-    order: 2;
-    flex: 1 0 100%;
-  }
-
   .orbit-schedule[data-narrow] .orbit-schedule-spacer,
   .orbit-schedule-controls:empty {
     display: none;
@@ -346,6 +336,10 @@
     display: inline-flex;
     align-items: center;
     padding-block-start: 1px;
+  }
+
+  .orbit-schedule-chip > .orbit-schedule-chip-sub {
+    padding-inline-start: calc(1.125em + 4px);
   }
 
   .orbit-schedule-chip-time {

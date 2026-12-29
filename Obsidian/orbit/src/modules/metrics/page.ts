@@ -148,7 +148,7 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
     const scopeChoices = (): readonly Line[] => {
       const people = allowed.value ? roster.value.value?.people ?? [] : [];
       const choices = new Set(["everyone", "me", ...people.map(row => row.person).filter(person => person !== stay.me)]);
-      return [...choices].map(id => ({ id: `metrics.who.${id}`, label: label(id), current: who.value === id, icon: who.value === id ? "check" : undefined, onPress: () => { who.value = id; } }));
+      return [...choices].map(id => ({ id: `metrics.who.${id}`, label: label(id), current: who.value === id, onPress: () => { who.value = id; } }));
     };
     const scopeTool: readonly Tool[] = together ? [{ id: "metrics.who", label: words.whose, icon: "users", onPress: menu(scopeChoices) }] : [];
     const more = (): readonly Line[] => {

@@ -1,0 +1,138 @@
+@layer orbit.parts {
+  .orbit-coach-card {
+    position: fixed;
+    z-index: var(--layer-modal);
+    block-size: auto;
+    inline-size: min(24rem, calc(100vw - 16px));
+    pointer-events: none;
+    overflow: visible;
+    border: 1px solid var(--orbit-line);
+    border-radius: var(--orbit-round);
+    background: var(--orbit-ground);
+    box-shadow: var(--orbit-shadow);
+    color: var(--orbit-ink);
+    font-size: var(--orbit-text);
+    line-height: 1.45;
+  }
+
+  .orbit-coach-inner {
+    display: grid;
+    gap: 6px;
+    max-block-size: calc(100vh - 16px);
+    padding: 12px 14px;
+    overflow: auto;
+  }
+
+  .orbit-coach-card[data-docked="true"] {
+    inline-size: auto;
+  }
+
+  .orbit-coach-card :is(button, a, input, [role="button"]) {
+    pointer-events: auto;
+  }
+
+  .orbit-coach-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .orbit-coach-badge {
+    color: var(--orbit-here);
+    font-size: var(--orbit-side);
+    font-weight: 600;
+  }
+
+  .orbit-coach-step {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-small);
+  }
+
+  .orbit-coach-dots {
+    display: inline-flex;
+    gap: 4px;
+    margin-inline-start: auto;
+  }
+
+  .orbit-coach-dot {
+    inline-size: 6px;
+    block-size: 6px;
+    border-radius: 50%;
+    background: var(--orbit-line);
+  }
+
+  .orbit-coach-dot[data-on="past"] {
+    background: var(--orbit-soft);
+  }
+
+  .orbit-coach-dot[data-on="current"] {
+    background: var(--orbit-here);
+  }
+
+  .orbit-coach-title {
+    margin: 0;
+    font-size: 1.1em;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  .orbit-coach-hint {
+    justify-self: start;
+    padding: 1px 8px;
+    border-radius: var(--orbit-round);
+    background: var(--orbit-touched);
+    color: var(--orbit-here);
+    font-size: var(--orbit-small);
+  }
+
+  .orbit-coach-intro,
+  .orbit-coach-text {
+    margin: 0;
+  }
+
+  .orbit-coach-intro {
+    color: var(--orbit-soft);
+  }
+
+  .orbit-coach-actions {
+    margin-block-start: 4px;
+  }
+
+  .orbit-coach-arrow {
+    position: absolute;
+    inline-size: 10px;
+    block-size: 10px;
+    background: var(--orbit-ground);
+    box-shadow: -1px -1px 0 0 var(--orbit-line);
+    transform: rotate(45deg);
+  }
+
+  .orbit-coach-card[data-side="bottom"] .orbit-coach-arrow {
+    top: -5px;
+  }
+
+  .orbit-coach-card[data-side="top"] .orbit-coach-arrow {
+    bottom: -5px;
+    box-shadow: 1px 1px 0 0 var(--orbit-line);
+  }
+
+  .orbit-coach-card[data-side="left"] .orbit-coach-arrow {
+    right: -5px;
+    box-shadow: 1px -1px 0 0 var(--orbit-line);
+  }
+
+  .orbit-coach-card[data-side="right"] .orbit-coach-arrow {
+    left: -5px;
+    box-shadow: -1px 1px 0 0 var(--orbit-line);
+  }
+
+  .orbit-coach-card[data-docked="true"] .orbit-coach-arrow {
+    display: none;
+  }
+
+  .orbit-coach-target {
+    outline: 2px solid var(--orbit-here);
+    outline-offset: 2px;
+  }
+}
