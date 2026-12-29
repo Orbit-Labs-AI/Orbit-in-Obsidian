@@ -24,7 +24,7 @@ Orbit brings tasks and reviews into your Obsidian vault. You can [organize a pro
   <em>Each subtask covers one check: photos, captions, or dates.</em>
 </p>
 
-> Install this development preview only in a new, empty test vault. Do not use a vault with real notes or enable older Orbit plugins alongside it.
+> This internal development build is for isolated tests only. Use a new, empty vault with made-up notes. Do not enable earlier Orbit plugins alongside it or rely on team access controls.
 
 [Full guide](docs/README.md) · [Platform compatibility](SUPPORT.md#platform-status) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
@@ -33,7 +33,7 @@ Orbit brings tasks and reviews into your Obsidian vault. You can [organize a pro
 Use [Obsidian](https://obsidian.md/) 1.15.0 or later on a computer. Check the [release notes](docs/release-notes/0.1.0-dev.24.md) for known issues and the systems tested with this package.
 
 1. In Obsidian, choose “Manage vaults”, create an empty `Orbit Test` outside your other vaults, open it once and quit Obsidian.
-2. Look for `orbit-installer.zip` on [Releases](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases). [Verify its SHA-256](docs/install.md#what-you-need) against that release’s `SHA256SUMS`. Extract the whole package together and leave the plugin ZIP inside it unopened.
+2. If [Releases](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases) lists `orbit-installer.zip` for this build, [verify its SHA-256](docs/install.md#what-you-need) against that release’s `SHA256SUMS`. Extract the whole package together and leave the plugin ZIP inside it unopened.
 3. Double-click `Install-Orbit.command` on macOS or `Install-Orbit.cmd` on Windows. On Linux, run `bash ./install.sh` in the extracted folder. Check the full path and confirm `Orbit Test` or enter its number. This adds and enables just one plugin, `orbit`.
 4. Reopen the vault. Under “Settings → Community plugins”, allow community plugins for this test vault if prompted and check that Orbit in Obsidian is on. Close Settings. If **Orbit is ready** appears, review the settings and select **Start**.
 
@@ -122,12 +122,12 @@ Check the preview, select **Export**, and choose where to save the file. Your Ma
 
 ## Sync and privacy
 
-In Settings, select Orbit in Obsidian and open **Sync and backup**. Choose how this device sends and receives changes before inviting others to the test vault.
+In Settings, select Orbit in Obsidian and open **Sync and backup** to see how this device sends and receives changes.
 
 - Personal vault: Leave sync off, use Obsidian Sync, or use Git on a computer. If Obsidian Sync transfers changes between devices, use Git for history or backup rather than running a second two-way sync. See [Set up your devices](docs/guide/devices.md).
-- Team space: Git is required on a computer. Obsidian Sync is for personal vaults only. Read the [team setup guide](docs/guide/lead-start.md) before sharing a vault.
+- Team space: The [team setup](docs/guide/lead-start.md) requires Git on a computer. Obsidian Sync is for personal vaults only. Team use is not verified for this build.
 
-Orbit excludes private records from team Git sync but does not encrypt them. Copying the entire vault or sharing old Git history may still expose them. Read [what stays on your device and what can leave it](docs/privacy.md) before sharing.
+Team Git excludes the private record folders but does not encrypt them. Copies of the vault, old Git history and saved tab lists can expose private information. Read [Privacy and data](docs/privacy.md) before testing.
 
 ## Ask AlphainO about a passage
 

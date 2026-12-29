@@ -2,7 +2,7 @@
 
 English | [简体中文](install.zh-CN.md)
 
-The offline installer, `orbit-installer.zip`, includes the `orbit` plugin with PDF export. If the release offers only a plugin ZIP or you built from source, use [manual installation](#manual-installation).
+This internal development build is for isolated tests. If you have a plugin-only ZIP or built from source, use [manual installation](#manual-installation). The offline installer instructions apply only if you have a matching `orbit-installer.zip`.
 
 > [!CAUTION]
 > Use a new, empty test vault, never a vault with real notes. For a test vault that already has Orbit, follow [Update and migrate](update.md) first. Never enable the old and new plugins together.
@@ -11,7 +11,7 @@ The offline installer, `orbit-installer.zip`, includes the `orbit` plugin with P
 
 Use Obsidian `1.15.0` or later. In “Manage vaults”, create `Orbit Test` outside any other vault, open it once, then quit Obsidian completely. The offline installer needs no Node.js. On Linux, have Bash and Python 3 available.
 
-Download `orbit-installer.zip` from the [project releases](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases). Before unpacking, compare the result below with the `orbit-installer.zip` entry in the same release’s published `SHA256SUMS`. Stop if the value is missing or differs. The copy inside the ZIP cannot verify the download itself.
+For a packaged release, look for `orbit-installer.zip` on the [releases page](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases). Before unpacking, compare the result below with the `orbit-installer.zip` entry in the same release’s published `SHA256SUMS`. Stop if the value is missing or differs. The copy inside the ZIP cannot verify the download itself.
 
 | System | Run in the download folder |
 | --- | --- |

@@ -2,7 +2,7 @@
 
 [English](install.md) | 简体中文
 
-离线安装包 `orbit-installer.zip` 内含 `orbit` 插件，已集成 PDF 导出。如果发布页只提供插件压缩包，或你自己从源码构建了插件，请按[手动安装](#手动安装)操作。
+这是内部开发版，仅供隔离测试。如果你只有插件压缩包，或是自己从源码构建了插件，请按[手动安装](#手动安装)操作。只有拿到对应版本的 `orbit-installer.zip` 时，才使用下面的离线安装步骤。
 
 > [!CAUTION]
 > 请新建一个空测试仓库，切勿使用存有真实笔记的仓库。如果测试仓库里已经装了 Orbit，请先阅读[更新与迁移](update.zh-CN.md)。切勿同时启用新旧插件。
@@ -11,7 +11,7 @@
 
 请使用 Obsidian `1.15.0` 或更新版本。在“管理仓库”中，选一个位于其他仓库之外的位置，新建 `Orbit Test`，打开一次后完全退出 Obsidian。离线安装无需 Node.js。Linux 上需有 Bash 和 Python 3。
 
-从[项目发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)下载 `orbit-installer.zip`。解压前，把下面命令的结果与同一版本发布的 `SHA256SUMS` 中 `orbit-installer.zip` 对应的校验值比对。找不到校验值或两者不一致时，请停止安装。压缩包内的校验文件不能用来验证外层压缩包本身。
+如果有发布包，请从[项目发布页](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/releases)下载 `orbit-installer.zip`。解压前，把下面命令的结果与同一版本发布的 `SHA256SUMS` 中 `orbit-installer.zip` 对应的校验值比对。找不到校验值或两者不一致时，请停止安装。压缩包内的校验文件不能用来验证外层压缩包本身。
 
 | 系统 | 在下载目录中运行 |
 | --- | --- |
