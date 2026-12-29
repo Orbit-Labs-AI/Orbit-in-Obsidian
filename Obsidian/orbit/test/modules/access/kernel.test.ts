@@ -264,6 +264,7 @@ test("every operation that can write files names its targets or explains where t
   const lifecycle = "lifecycle.path-rule checks each removal, attachment and restore destination";
   const none: Record<string, string> = {
     "lifecycle.archive": lifecycle, "lifecycle.delete": lifecycle,
+    "lifecycle.settle": "checks that files are still absent and changes only the records referring to them",
     ...modules.some(m => Object.values(m.of.operations ?? {}).some(op => op.id === "lifecycle.restore")) && { "lifecycle.restore": lifecycle },
     "access.carry-rules": "looks whether a folder is there", "access.delete-rule": "looks whether a folder is there", "access.protect": "looks whether a place is there", "access.update": "looks whether a place is there",
     ...Object.fromEntries(["approve", "reopen", "revise", "send-back", "submit"].map(name => ["review." + name, reads])),
