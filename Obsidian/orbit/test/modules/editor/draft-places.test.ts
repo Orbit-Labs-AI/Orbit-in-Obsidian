@@ -415,6 +415,7 @@ test("review draft place names and opens active review step via review.open and 
 test("commentWindow.openNew forwards selection so passage drafts open directly in draftPage", { tags: ["editor.find-drafts"] }, async () => {
   const shown: unknown[] = [];
   const win = commentWindow({
+    capture: () => null,
     about: () => null,
     here: async () => null,
     open: async input => { shown.push(input); },
