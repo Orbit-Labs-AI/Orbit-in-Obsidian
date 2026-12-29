@@ -5,11 +5,11 @@ import {
   AlertBar, Button, columns, component, derived, EmptyState, fill, FootLine, h, list, LoadingState, Page, PlainField, s, Segmented, sentence, state, type Child, type From, type Surface, type Words,
 } from "../../../ui/index.ts"
 import { Board, pair, type Row } from "./board.ts"
-import { due, finishing, project, steps, who } from "./change.ts"
+import { edit, finishing, steps } from "./change.ts"
 import { display, wordsOfDisplay } from "./display.ts"
 import { chips, faces, filters, inEffect, wordsOfFilter } from "./find.ts"
 import { Rows, whens } from "./rows.ts"
-import { BoardTable, factsFor } from "./table.ts"
+import { BoardTable } from "./table.ts"
 import { Trash, TrashFoot, words as trashWords, TRASH_STEP } from "./trash.ts"
 import { ChangedStrip, MissingViewBar, unsupportedLine, viewBesideNote, ViewHeading } from "./views.ts"
 
@@ -26,7 +26,7 @@ const words = {
   choose: ["打开“{title}”", "Open {title}"],
 } as const satisfies Record<string, Words>
 
-const NARROW = 510
+const NARROW = 510, KEYS: Readonly<Record<string, "due" | "assignees" | "project">> = { d: "due", a: "assignees", p: "project" }
 
 const First = component({
   id: "board-first", name: ["第一项任务", "The first task"], purpose: ["还没有任务时，写一行就能新建。", "Where there are no tasks yet, one line makes the first."],
@@ -50,14 +50,13 @@ const Shown = component({
     : board.layout.value === "today" ? h(EmptyState, { reason: words.nothing, primary: { label: words.open, onPress: () => board.show("list") } })
     : h(EmptyState, { reason: words.fits, kind: "filtered", primary: { label: words.clear, onPress: () => board.clear() } })
   return () => {
-    const { value: shown } = board.shown, layout = board.layout.value, view = board.asked.value, custom = board.view.value.fields !== undefined
+    const { value: shown } = board.shown, layout = board.layout.value, view = board.asked.value
     if (!shown || !board.code.value) return h(LoadingState, { shape: layout === "columns" ? "cards" : "rows", count: 8 })
     const drawn = layout === "today" ? today.value : items.value
     if (!drawn.length) return nothing()
-    const facts = layout === "table" ? factsFor(board, board.fields.value, true) : layout === "list" && custom ? factsFor(board, board.fields.value, false) : layout === "columns" && custom ? factsFor(board, board.fields.value, false) : undefined
-    const entries = rows.entries(drawn, view, null, facts)
-    if (layout === "table") return h(BoardTable, { board, entries })
-    if (layout !== "columns") { const own = { ...entries, key: layout }; return list<Row>(own) }
+    const entries = rows.entries(drawn, view, null)
+    if (layout === "table") return h(BoardTable, { key: entries.place, board, entries })
+    if (layout !== "columns") { const own = { ...entries, key: entries.place }; return list<Row>(own) }
     const by = view.group ?? "status"
     return columns<Row>({ ...entries, lanes: rows.lanes(), lane: rows.lane, by, part: rows.part, parts: whens, ...by !== "project" && { group: rows.project, groups: rows.projects.value }, widths: board.widths, means, onMove: move })
   }
@@ -143,7 +142,7 @@ const BoardPage = component({
     const id = at.closest<HTMLElement>("[data-id]")?.dataset["id"], item = id && rows.items().find(row => row.key === id)?.item
     if (event.key === "n") { take(); void board.create({ project: item ? item.project : undefined }); return }
     if (!item) return
-    const opens = event.key === "s" ? (board.stepsOf(item).some(step => !step.destroys) ? steps(board, item) : undefined) : event.key === "d" ? (board.mayField(item, "due") ? due(board, item) : undefined) : event.key === "a" && board.people ? (board.mayField(item, "assignees") ? who(board, item) : undefined) : event.key === "p" ? (board.mayField(item, "project") ? project(board, item) : undefined) : undefined
+    const opens = event.key === "s" ? (board.stepsOf(item).some(step => !step.destroys) ? steps(board, item) : undefined) : KEYS[event.key] && (event.key !== "a" || board.people) && board.mayField(item, KEYS[event.key]!) ? edit(board, item, KEYS[event.key]!) : undefined
     if (opens) { take(); opens(from) }
   })
 

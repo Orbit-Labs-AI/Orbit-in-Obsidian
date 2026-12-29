@@ -49,6 +49,8 @@ export type HiddenState = "done" | "canceled" | "archived"
 
 export interface Field<T> {
   read(item: T): Value | readonly Value[] | undefined
+  /** What it is sorted by, where that is finer than what is read, such as the moment of a day. */
+  order?(item: T): Value
   readonly values?: readonly { readonly value: Value; readonly label: string }[]
   readonly none?: string
   readonly sum?: boolean
@@ -106,7 +108,7 @@ export interface ItemRow<T> extends Place {
 
 export interface Tally {
   readonly chips: Readonly<Record<string, number>>
-  readonly values: Readonly<Record<string, readonly { readonly value: Value; readonly label: string; readonly open: number; readonly overdue: number }[]>>
+  readonly values: Readonly<Record<string, readonly { readonly value: Value; readonly label: string; readonly count: number }[]>>
 }
 
 const plain = either(text(300), number(-1e9, 1e9), flag(), orNull(text(0)))
@@ -188,8 +190,8 @@ export interface ShownField {
   readonly none?: Name
   readonly noneAlone?: Name
   readonly can?: readonly ("column" | "group" | "order" | "filter")[]
+  /** In pixels at a text of 16, for every layout; at most so wide until a person sets it. */
   readonly width?: number
-  readonly least?: number
   readonly rare?: true
 }
 export interface Chip { readonly name: Name; readonly filters: Filters; readonly tone?: "crit" | "warn" | "ai"; readonly for?: "team" }
@@ -198,24 +200,24 @@ export const taskKind = {
   of: "task",
   name: said("任务", "Tasks"),
   fields: {
-    title: { name: said("标题", "Title"), can: ["order", "filter"], width: 34, least: 26 },
-    status: { name: said("状态", "Status"), none: said("状态无法读取", "State can't be read"), can: ["column", "group", "order", "filter"], width: 9 },
-    due: { name: said("截止日期", "Due date"), none: said("没有日期", "No date"), can: ["column", "order", "filter"], width: 10 },
-    assignees: { name: said("负责人", "Assignee"), alone: said("Agent", "Agent"), none: said("还没有人", "Nobody yet"), noneAlone: said("没有交给 Agent", "With no agent"), can: ["column", "group", "order", "filter"], width: 11 },
-    project: { name: said("项目", "Project"), none: said("没有项目", "No project"), can: ["column", "group", "order", "filter"], width: 14 },
-    priority: { name: said("优先级", "Priority"), can: ["column", "group", "order", "filter"], width: 7 },
-    waits: { name: said("在等什么", "Waits for"), can: ["column", "filter"], width: 20 },
-    files: { name: said("笔记", "Notes"), none: said("没有笔记", "No note"), can: ["column", "group", "filter"], width: 16 },
-    tags: { name: said("标签", "Tags"), none: said("没有标签", "No tag"), can: ["column", "group", "filter"], width: 12 },
-    subtasks: { name: said("子任务", "Subtasks"), can: ["column", "order"], width: 7 },
-    acceptor: { name: said("验收人", "Acceptor"), for: "team", none: said("没有验收人", "No acceptor"), can: ["column", "group", "filter"], width: 10 },
-    parents: { name: said("父任务", "Parent task"), none: said("没有父任务", "No parent task"), can: ["column", "group", "filter"], width: 18 },
-    start: { name: said("开始日期", "Start date"), none: said("没有日期", "No date"), can: ["column", "order", "filter"], width: 10, rare: true },
-    estimate: { name: said("预计用时", "Estimate"), can: ["column", "order", "filter"], width: 7, rare: true },
-    askedBy: { name: said("提出人", "Asked by"), for: "team", none: said("不详", "Unknown"), can: ["column", "group", "filter"], width: 10, rare: true },
-    created: { name: said("新建时间", "Created"), can: ["column", "order", "filter"], width: 10, rare: true },
-    changed: { name: said("修改时间", "Changed"), can: ["column", "order", "filter"], width: 10, rare: true },
-    finished: { name: said("完成时间", "Finished"), can: ["column", "order", "filter"], width: 10, rare: true },
+    title: { name: said("标题", "Title"), can: ["order", "filter"] },
+    status: { name: said("状态", "Status"), none: said("状态无法读取", "State can't be read"), can: ["column", "group", "order", "filter"], width: 150 },
+    due: { name: said("截止日期", "Due date"), none: said("没有日期", "No date"), can: ["column", "order", "filter"], width: 124 },
+    assignees: { name: said("负责人", "Assignee"), alone: said("Agent", "Agent"), none: said("还没有人", "Nobody yet"), noneAlone: said("没有交给 Agent", "With no agent"), can: ["column", "group", "order", "filter"], width: 132 },
+    project: { name: said("项目", "Project"), none: said("没有项目", "No project"), can: ["column", "group", "order", "filter"], width: 152 },
+    priority: { name: said("优先级", "Priority"), none: priorities.none, can: ["column", "group", "order", "filter"], width: 84 },
+    waits: { name: said("在等什么", "Waits for"), can: ["column", "order", "filter"], width: 230 },
+    files: { name: said("笔记", "Notes"), none: said("没有笔记", "No note"), can: ["column", "group", "order", "filter"], width: 176 },
+    tags: { name: said("标签", "Tags"), none: said("没有标签", "No tag"), can: ["column", "group", "order", "filter"], width: 140 },
+    subtasks: { name: said("子任务", "Subtasks"), can: ["column", "order"], width: 84 },
+    acceptor: { name: said("验收人", "Acceptor"), for: "team", none: said("没有验收人", "No acceptor"), can: ["column", "group", "order", "filter"], width: 124 },
+    parents: { name: said("父任务", "Parent task"), none: said("没有父任务", "No parent task"), can: ["column", "group", "order", "filter"], width: 180 },
+    start: { name: said("开始日期", "Start date"), none: said("没有日期", "No date"), can: ["column", "order", "filter"], width: 124, rare: true },
+    estimate: { name: said("预计用时", "Estimate"), none: said("没有预计", "No estimate"), can: ["column", "order", "filter"], width: 88, rare: true },
+    askedBy: { name: said("提出人", "Asked by"), for: "team", none: said("不详", "Unknown"), can: ["column", "group", "order", "filter"], width: 124, rare: true },
+    created: { name: said("新建时间", "Created"), can: ["column", "order", "filter"], width: 124, rare: true },
+    changed: { name: said("修改时间", "Changed"), can: ["column", "order", "filter"], width: 124, rare: true },
+    finished: { name: said("完成时间", "Finished"), can: ["column", "order", "filter"], width: 124, rare: true },
     rank: { name: said("手动排序", "Manual order"), can: ["order"] },
     ready: { name: said("可开始", "Ready"), can: ["filter"] },
     overdue: { name: said("逾期", "Overdue"), can: ["filter"] },

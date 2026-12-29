@@ -90,14 +90,14 @@ const EntryView = component({
     if (isCut(at) && at.scrollHeight - at.clientHeight < 1.5 * parseFloat(ui.ground.win.peek().getComputedStyle(at).lineHeight)) whole.value = true; else cut.value = isCut(at);
   });
   return ({ card, row, id, kind, depth, count, lead, how, doing }) => {
-    const { at } = doing, say = (words: Words) => ui.say(words), { path } = card, done = kind === "row" && how.done?.(row) === true;
+    const { at } = doing, say = (words: Words) => ui.say(words), { path } = card, done = kind === "row" && Boolean(how.done?.(row));
     const cell = (part: string, ...kids: unknown[]) => createElement("div", { ...at(part), role: "gridcell" }, ...kids as Child[]);
     const about = { ...at("entry", { kind, done, depth: depth > 0, lifted: lifted.value, unread: kind === "row" && how.unread?.(row) === true }), role: "row", tabIndex: stop.value ? 0 : -1, "data-id": id, "aria-level": depth + 1, style: { "--orbit-level": depth } };
     if (kind === "more") return createElement("div", about, cell("rest", say(fill(WORDS.parts, { count }))));
     const root = path[0]?.row ?? row, project = (one: Row) => how.group ? how.groups.get(how.group(one) ?? "") : undefined, own = project(row), top = project(root);
     const steps: Step[] = [...top ? [{ id: "\ngroup", name: top }] : [], ...path.map(step => ({ id: step.id, name: asWritten(how.name(step.row)), onOpen: (beside: boolean) => doing.open(step.row, beside) }))];
     const { facts } = how, last = facts.slice(-2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell)), before = how.dense || depth > 0 ? [] : facts.slice(0, -2).map(fact => [fact, fact.draw(row)] as const).filter(([, cell]) => !isNothing(cell));
-    const more = lead && !how.dense ? how.more?.(row) : null, belongs = lead && card.apart ? how.belongs?.(row) : null;
+    const more = lead && !how.dense ? how.more?.(row) : null, belongs = lead && card.apart ? how.belongs?.(row, true) : null;
     const fact = ([one, cell]: typeof last[number]) => createElement("span", { ...at("fact", { end: one.end === true }), key: one.id }, createElement("span", { ...at("fact-name"), "data-unseen": one.named ? undefined : "" }, say(one.name), " "), drawCell(say, cell));
     return createElement("div", about,
       lead && steps.length > 0 && cell("path", createElement(Path, { steps, most: 1 })),

@@ -1,4 +1,4 @@
-import { boardView, layouts, taskKind, todayParts, type BoardField, type BoardView, type Layout, type ShownField } from "../../contracts/board.ts"
+import { boardView, layouts, taskKind, todayParts, type BoardField, type BoardView, type Layout, type Order, type ShownField } from "../../contracts/board.ts"
 
 const TODAY: BoardView = {
   layout: "today", group: "today", levels: false, done: "all", order: [{ field: "due" }, { field: "priority" }, { field: "rank" }],
@@ -38,6 +38,8 @@ export const askedOf = (view: BoardView): BoardView => {
 
 export const countedIn = (view: BoardView): BoardView =>
   askedOf(layoutOf(view) === "today" ? { ...definedView(view), layout: "list" } : view)
+
+export const orderBy = (field: string, down: boolean): readonly Order[] => field === "rank" ? [{ field }] : [{ field, direction: down ? "desc" : "asc" }, { field: "rank" }]
 
 export function canUse(field: BoardField, kind: "column" | "group" | "order" | "filter", workspace: "solo" | "team", people: boolean): boolean {
   const meta: ShownField = taskKind.fields[field]

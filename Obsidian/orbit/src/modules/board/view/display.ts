@@ -1,8 +1,9 @@
-import { taskKind, type BoardField, type Order } from "../../../contracts/board.ts"
-import { Advanced, Button, component, derived, FilterChip, h, popover, PropertyList, s, state, Switch, UnfoldingAction, type Live, type Opens, type Option, type Property, type Words } from "../../../ui/index.ts"
-import { canUse } from "../looks.ts"
+import { taskKind, type BoardField } from "../../../contracts/board.ts"
+import { Advanced, Button, component, derived, h, popover, PropertyList, s, state, Switch, UnfoldingAction, type Live, type Opens, type Option, type Property, type Words } from "../../../ui/index.ts"
+import { canUse, orderBy } from "../looks.ts"
 import type { Board } from "./board.ts"
-import { fieldLabel } from "./table.ts"
+import { Toggle } from "./find.ts"
+import { fieldLabel } from "./words.ts"
 
 const words = {
   display: ["显示", "Display"], group: ["分组", "Group by"], noGroup: ["不分组", "None"], order: ["排序", "Order by"],
@@ -26,16 +27,6 @@ const OptionSwitch = component({
   return ({ label, change }) => h(Switch, { label, on, onChange: next => { change(next) } })
 })
 
-const FieldChip = component({
-  id: "board-field-chip", name: ["字段开关", "Field toggle"], purpose: ["按一下显示或隐藏这个字段。", "Shows or hides a field at a press."],
-  props: { label: s.words(), on: s.own<Live<boolean>>(), press: s.own<() => void>() }, words: {}, role: "none", keys: [], states: { rest: ["平时", "At rest"] },
-}, ui => {
-  const on = state(ui.props.peek().on.peek())
-  ui.life.effect(() => { on.value = ui.props.value.on.value })
-  ui.life.effect(() => { if (on.value !== ui.props.peek().on.peek()) ui.props.peek().press() })
-  return ({ label }) => h(FilterChip, { label, on })
-})
-
 const Display = component({
   id: "board-display", name: ["显示选项", "Display options"], purpose: ["选择分组、排序、显示字段以及已完成、已取消、已归档和层级。", "Chooses grouping, order, fields, levels, and whether finished, canceled and archived tasks show."],
   props: { board: s.own<Board>() }, words, role: "group", keys: [], states: { rest: ["平时", "At rest"] },
@@ -47,10 +38,8 @@ const Display = component({
   ui.life.effect(() => { const next = group.value, current = board.asked.peek().group ?? ""; if (next !== current) board.set({ group: next === "" ? null : next }) })
   ui.life.effect(() => { const next = board.asked.value.order?.[0]?.field ?? "due"; if (next !== orderField.peek()) orderField.value = next })
   ui.life.effect(() => {
-    const next = orderField.value, first = board.asked.peek().order?.[0]
-    if (next === (first?.field ?? "due")) return
-    const order: readonly Order[] = next === "rank" ? [{ field: "rank" }] : [{ field: next, direction: "asc" }, { field: "rank" }]
-    board.set({ order })
+    const next = orderField.value
+    if (next !== (board.asked.peek().order?.[0]?.field ?? "due")) board.set({ order: orderBy(next, false) })
   })
 
   const levelsOn = derived(() => board.asked.value.levels !== false)
@@ -79,12 +68,12 @@ const Display = component({
       ...layout === "columns" ? [] : [{ id: "", label: words.noGroup }],
       ...ALL_FIELDS.filter(field => canUse(field, "group", workspace, people)).map(field => ({ id: field, label: fieldLabel(board, field) })),
     ]
-    const orderOptions: readonly Option[] = ALL_FIELDS.filter(field => canUse(field, "order", workspace, people)).map(field => ({ id: field, label: fieldLabel(board, field) }))
+    const orderOptions: readonly Option[] = ALL_FIELDS.filter(field => canUse(field, "order", workspace, people) && (!("rare" in taskKind.fields[field]) || field === primary?.field || board.fields.value.includes(field))).map(field => ({ id: field, label: fieldLabel(board, field) }))
     const arrange: readonly Property[] = [
       { id: "group", name: words.group, value: groupOptions.find(one => one.id === group.value)?.label ?? words.noGroup, change: { options: groupOptions, value: group } },
       {
         id: "order", name: words.order, value: orderOptions.find(one => one.id === orderField.value)?.label, change: { options: orderOptions, value: orderField },
-        ...(!manual && { action: { id: "direction", icon: dir === "desc" ? "arrow-down" : "arrow-up", label: dir === "desc" ? words.desc : words.asc, onPress: () => { board.set({ order: [{ field: orderField.peek(), direction: dir === "desc" ? "asc" : "desc" }, { field: "rank" }] }) } } }),
+        ...(!manual && { action: { id: "direction", icon: dir === "desc" ? "arrow-down" : "arrow-up", label: dir === "desc" ? words.desc : words.asc, onPress: () => { board.set({ order: orderBy(orderField.peek(), dir !== "desc") }) } } }),
       },
     ]
 
@@ -102,7 +91,7 @@ const Display = component({
           h(UnfoldingAction, { key: "hide", icon: "x", label: words.hide, words: "icon", onPress: () => toggleField(id) }),
         ],
       })),
-      ...commonOff.length ? [{ id: "add", name: words.addField, draw: commonOff.map(id => h(FieldChip, { key: id, label: fieldLabel(board, id), on: derived(() => board.fields.value.includes(id)), press: () => toggleField(id) })) }] : [],
+      ...commonOff.length ? [{ id: "add", name: words.addField, draw: commonOff.map(id => h(Toggle, { key: id, label: fieldLabel(board, id), on: derived(() => board.fields.value.includes(id)), press: () => toggleField(id) })) }] : [],
     ]
     const customized = view.group !== undefined || view.order !== undefined || view.fields !== undefined || view.levels !== undefined || view.done !== undefined || view.showCanceled !== undefined || view.showArchived !== undefined
 
@@ -116,7 +105,7 @@ const Display = component({
       h(Advanced, {
         holds: board.alone ? words.moreSolo : words.moreTeam, changed: rareOn.length, place: "board/display/rare",
         onReset: () => { board.set({ fields: board.fields.peek().filter(id => !("rare" in taskKind.fields[id])) }) },
-      }, rare.map(id => h(FieldChip, { key: id, label: fieldLabel(board, id), on: derived(() => board.fields.value.includes(id)), press: () => toggleField(id) }))),
+      }, rare.map(id => h(Toggle, { key: id, label: fieldLabel(board, id), on: derived(() => board.fields.value.includes(id)), press: () => toggleField(id) }))),
       customized && h(Button, { label: words.reset, onPress: () => board.resetDisplay() }),
     ]
   }

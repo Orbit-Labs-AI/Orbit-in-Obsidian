@@ -5,7 +5,7 @@ import { openChrome } from "../../ui/kit/chrome.ts"
 import type { Screen } from "../../ui/kit/screen.ts"
 import { serve } from "../../ui/kit/serve.ts"
 
-interface Known { status: string; due: string | null; title: string; project: string | null; parent: string | null; priority: string; archived: boolean; assignees: number }
+interface Known { status: string; due: string | null; title: string; project: string | null; parent: string | null; priority: string; estimate: number | null; archived: boolean; assignees: number }
 declare const board: {
   readonly orbit: { readonly problems?: readonly unknown[] }; readonly errors: string[]; readonly waiting: { readonly size: number }; readonly keys: ReadonlyMap<string, string>
   get(id: string): Known; all(): readonly { title: string; status: string; parent: string | null }[]; change(id: string, set: object): Promise<null>; add(title: string, parent: string): Promise<null>; show(input?: object): Promise<void>; end(): void
@@ -219,6 +219,57 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.press("I have seen it", ".orbit-layer")
     await page.press("Delete all 2", ".orbit-layer")
     await page.until("both gone", (id: string) => !board.get(id) && !board.all().some(one => one.title === "New below it"), id)
+  }))
+
+  test("a value that somebody else changes while one types stands beside the draft, and nothing is written before one has decided", { timeout: 55_000, tags: ["board.in-place"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "table", fields: ["estimate", "due", "priority"] } }, async page => {
+    const [id] = (await page.titles()).map(key => [...page.keys].find(([, one]) => one === key)![0]).slice(2), cell = (field: string) => `${lineOf(page.key(id!))} [data-fact=${field}] .orbit-editable-word`, theirs = (set: object) => page.screen.run((id: string, set: object) => board.change(id, set), id!, set)
+    const says = (...words: string[]) => page.until(words.join(", "), (words: string[]) => words.every(one => document.querySelector(".orbit-layer")?.textContent?.includes(one)), words), closed = () => page.until("closed", () => !document.querySelector(".orbit-layer"))
+    await page.screen.click(await page.screen.at(cell("estimate")))
+    await page.until("the field", () => document.querySelector(".orbit-layer input"))
+    await page.screen.click(await page.screen.at(".orbit-layer input"))
+    await page.screen.type("7")
+    await theirs({ estimate: 4 })
+    await says("Just changed elsewhere to: 4d", "Keep: 4d")
+    await page.screen.key("Enter")
+    await says("Change to: 7d")
+    strictEqual((await page.get(id!)).estimate, 4)
+    strictEqual(await page.screen.run(() => document.querySelector<HTMLInputElement>(".orbit-layer input")!.value), "7")
+    await page.press("Change to: 7d", ".orbit-layer")
+    await page.is(id!, "estimate", 7)
+    await closed()
+    await page.screen.click(await page.screen.at(cell("priority")))
+    await page.until("the priorities", () => document.querySelector(".orbit-layer")?.textContent?.includes("Urgent"))
+    const other = (await page.get(id!)).priority === "high" ? "medium" : "high", named = other === "high" ? "High" : "Medium"
+    await theirs({ priority: other })
+    await says(`Just changed elsewhere to: ${named}`)
+    await page.press("Low", ".orbit-layer")
+    await says("Change to: Low")
+    strictEqual((await page.get(id!)).priority, other)
+    await page.press(`Keep: ${named}`, ".orbit-layer")
+    await closed()
+    strictEqual((await page.get(id!)).priority, other)
+  }))
+
+  test("canceled tasks fold by themselves under their own word and number, in list and table, and a task of another project says so on its row", { timeout: 55_000, tags: ["board.show-closed"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list", group: null, levels: false, showCanceled: true } }, async page => {
+    const canceled = await page.screen.run(() => board.all().filter(one => one.status === "canceled").length), done = await page.screen.run(() => board.all().filter(one => one.status === "done").length)
+    const folds = async (view: object) => {
+      await page.screen.run((view: object) => board.show({ view }), view)
+      await page.until("the rows", () => document.querySelector(".orbit-page-body [data-kind=row]"))
+      return page.screen.run(async () => {
+        const body = document.querySelector(".orbit-table-view") ?? document.querySelector(".orbit-page-body")!
+        body.scrollTop = 1e7
+        await new Promise(done => setTimeout(done, 250))
+        return [...document.querySelectorAll<HTMLElement>("[data-kind=rest]")].map(one => one.innerText.trim())
+      })
+    }
+    for (const layout of ["list", "table"]) {
+      deepStrictEqual(await folds({ layout, group: null, levels: false, showCanceled: true }), [`${canceled} canceled`])
+      deepStrictEqual(await folds({ layout, group: null, levels: false, showCanceled: true, done: "all" }), [`${done} finished`, `${canceled} canceled`])
+    }
+    for (const levels of [true, false]) {
+      await page.screen.run((levels: boolean) => board.show({ view: { layout: "table", group: null, fields: ["status"], levels, search: "x".slice(1) } }), levels)
+      await page.until("a deep task with its own project", (line: string) => { const at = document.querySelector<HTMLElement>(line); if (!at) { const view = document.querySelector(".orbit-table-view"); if (view) view.scrollTop = view.scrollTop + view.clientHeight < view.scrollHeight - 2 ? view.scrollTop + 300 : 0 } return at?.querySelector(".orbit-table-belongs")?.textContent }, lineOf(page.key("U-005")))
+    }
   }))
 
   test("Undo after somebody else has changed the same field says that nothing was taken back, and why", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {

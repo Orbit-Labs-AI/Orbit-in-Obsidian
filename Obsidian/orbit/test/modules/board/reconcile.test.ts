@@ -1,7 +1,7 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict"
 import { test } from "node:test"
 import { Board } from "../../../src/modules/board/view/board.ts"
-import { lineOf } from "../../../src/modules/board/view/rows.ts"
+import { lineOf } from "../../../src/modules/board/view/words.ts"
 import { state, type Surface } from "../../../src/ui/index.ts"
 import type { Screen, Stay } from "../../../src/kernel/index.ts"
 import { data, reading } from "./world.ts"

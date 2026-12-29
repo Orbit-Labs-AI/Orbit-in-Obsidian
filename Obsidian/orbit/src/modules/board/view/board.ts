@@ -357,6 +357,7 @@ export class Board {
     stay.leaving(() => { if (waits) save() })
   }
 
+  place(layout: string) { return `board/${this.stay.me}/${this.start.value}/${layout}` }
   get alone() { return this.stay.workspace.kind === "solo" }
   get people() { return !this.alone || this.known.value.length > 0 }
   builtins(): readonly BuiltinView[] { return builtinViews(this.stay.workspace.kind) }
@@ -520,6 +521,11 @@ export class Board {
     this.filter(name, next.length ? next : undefined)
     if (this.layout.peek() === "today") this.set({ layout: "list" })
   }
+  only(name: string, value: string) {
+    const filter = this.view.peek().filters?.[name]
+    this.filter(name, same(filter, [value]) ? undefined : [value])
+    if (this.layout.peek() === "today") this.set({ layout: "list" })
+  }
   isOn(chip: Chip) { return Object.entries(chip.filters).every(([name, filter]) => same(this.view.value.filters?.[name], filter)) }
   press(chip: Chip) {
     const on = this.isOn(chip)
@@ -578,23 +584,34 @@ export class Board {
   restore({ key, title, revision, along }: InTrash, event: Event): Promise<Came> {
     const back = act(restoreTask, { tasks: [key, ...along.map(one => one.key)] }, [revision, ...along.map(one => one.revision)]), n = along.length, keys = [key, ...along.map(one => one.key)]
     if (keys.some(one => this.#moving.has(one)) || this.stay.fate(taskRecords, key) !== "deleted") return Promise.resolve("refused")
-    return this.#during(keys, this.#send({ key, title }, back, event, () => n ? fill(words.restoredWith, { title, n }) : fill(words.restored, { title }), false))
+    return this.#during(keys, this.#send({ key, title }, back, event, () => n ? fill(words.restoredWith, { title, n }) : fill(words.restored, { title })).then(came => {
+      if (came === "changed") toast(this.surface.ground, { key, text: fill(words.changed, { title }), tone: "warn" })
+      return came
+    }))
   }
   async #during(keys: readonly string[], run: Promise<Came>): Promise<Came> {
     for (const key of keys) this.#moving.set(key, run)
     try { return await run } finally { for (const key of keys) if (this.#moving.get(key) === run) this.#moving.delete(key) }
   }
-  act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, asks = false): Promise<Came> {
-    const tasks = this.tasks.peek(), before = this.#moving.get(item.key)
+  async act(item: Item, make: (revision: RevisionOf) => Act, event: Event | undefined, said: (row: Task | undefined) => Words, { asks = false, holds }: { readonly asks?: boolean; readonly holds?: (row: Task) => boolean } = {}): Promise<Came> {
+    const tasks = this.tasks.peek(), before = this.#moving.get(item.key), { ground } = this.surface, about = { key: item.key, tone: "warn" as const }
     const drawn: RevisionOf = key => (tasks?.byKey.get(key) ?? item).row.$.revision, now: RevisionOf = key => this.stay.get(taskRecords, key)?.$.revision ?? drawn(key)
     return this.#during([item.key], (async (): Promise<Came> => {
       await before
-      if (!this.stay.get(taskRecords, item.key)) { toast(this.surface.ground, { key: item.key, text: fill(words.gone, { title: item.title }), tone: "warn" }); return "refused" }
-      return this.#send(item, make(before ? now : drawn), event, said, asks)
+      for (;;) {
+        const row = this.stay.get(taskRecords, item.key)
+        if (!row) { toast(ground, { ...about, text: fill(words.gone, { title: item.title }) }); return "refused" }
+        const came = holds?.(row) === false ? "changed" : await this.#send(item, make(before || holds ? now : drawn), event, said)
+        if (came !== "changed") return came
+        const next = this.stay.get(taskRecords, item.key)
+        if (next && holds?.(next) && next.$.revision !== row.$.revision) continue
+        if (!asks) toast(ground, { ...about, text: fill(words.changed, { title: item.title }) })
+        return came
+      }
     })())
   }
-  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words, asks: boolean): Promise<Came> {
-    const { ground } = this.surface, { key, title } = item
+  async #send(item: Pick<Item, "key" | "title">, what: Act, event: Event | undefined, said: (row: Task | undefined) => Words): Promise<Came> {
+    const { ground } = this.surface, { key } = item
     try {
       const { act } = await this.#call(what, event)
       if (!act) return "done"
@@ -603,9 +620,9 @@ export class Board {
       return "done"
     } catch (error) {
       if (!(error instanceof Refusal)) throw error
-      const changed = error.code === "changed"
-      if (!changed || !asks) toast(ground, { key, text: changed ? fill(words.changed, { title }) : pair(error.says), tone: "warn" })
-      return changed ? "changed" : "refused"
+      if (error.code === "changed") return "changed"
+      toast(ground, { key, text: pair(error.says), tone: "warn" })
+      return "refused"
     }
   }
   async undo(act: ActId | null, event: Event) {
@@ -623,10 +640,12 @@ export class Board {
     }
   }
 
-  write(item: Item, name: keyof typeof taskItem.fields & string, change: unknown, event?: Event) {
+  write(item: Item, name: EditField, change: unknown, event?: Event, { asks, seen = item.row[name] }: { readonly asks?: boolean; readonly seen?: unknown } = {}) {
     const write = taskItem.fields[name]!.write as (seen: { readonly key: TaskKey; readonly title: string; readonly revision: Revision }, change: unknown) => Act
-    return this.act(item, revision => write({ key: item.key, title: item.title, revision: revision(item.key) }, change), event, () => fill(words.saved, { title: item.title }))
+    const holds = (row: Task) => name === "assignees" || name === "tags" || same(row[name], seen) || this.stay.wrote(taskRecords, item.key, name)?.act === this.#last
+    return this.act(item, revision => write({ key: item.key, title: item.title, revision: revision(item.key) }, change), event, () => fill(words.saved, { title: item.title }), { ...asks && { asks }, holds })
   }
+  changedBy(key: TaskKey, name: EditField) { return this.stay.wrote(taskRecords, key, name)?.by }
   isNow(item: Item) {
     return (row: Task | undefined): Words => {
       if (!row) return fill(words.deleted, { title: item.title })

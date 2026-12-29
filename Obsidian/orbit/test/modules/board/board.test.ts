@@ -8,8 +8,9 @@ import { callsOf, dropOf, stepsTo } from "../../../src/modules/board/moves.ts"
 import { planDrop } from "../../../src/modules/board/rows/drop.ts"
 import { boardRows, tally } from "../../../src/modules/board/rows/rows.ts"
 import { localDay } from "../../../src/shared/day.ts"
-import { knownIn, lateIn, Tasks, whenOf } from "../../../src/modules/board/tasks.ts"
+import { knownIn, Tasks, whenOf } from "../../../src/modules/board/tasks.ts"
 import { partsOfToday, type ForToday } from "../../../src/modules/board/today.ts"
+import { Rows } from "../../../src/modules/board/view/rows.ts"
 import { older } from "../../../src/modules/board/view/trash.ts"
 import { data, reading } from "./world.ts"
 
@@ -132,16 +133,25 @@ test("finished, canceled and archived tasks are each shown at a word, and counte
   equal(tally(items, source, { ...taskKind.views.list, showArchived: true }, { chips: { all: {} } }).chips["all"], boardRows(items, source, { ...taskKind.views.list, showArchived: true }).count)
 })
 
-test("the overdue number of a column counts the cards that stand in it", { tags: ["board.layout-lanes"] }, () => {
-  const { items, source } = reading(data("ugly")), shown = (view: BoardView) => boardRows(items, source, { ...taskKind.views.columns, ...view }).rows.flatMap(row => row.kind === "item" && !row.context ? [row.item] : [])
-  ok(lateIn(shown({})).get("in-progress")! > 0)
-  deepEqual([...lateIn(shown({ filters: { status: ["todo"] } })).keys()], ["todo"])
+test("the overdue number of a heading and of a column counts the rows that stand there, also where a task has several tags", { tags: ["board.layout-lanes"] }, () => {
+  const { items, source } = reading(data("ugly")), rowsOf = (view: BoardView) => {
+    const asked = askedOf({ layout: "columns", ...view }), shown = boardRows(items, source, asked)
+    return new Rows({ shown: { value: shown }, asked: { value: asked }, view: { value: view }, projects: { value: [] }, stay: { me: "linche" } } as never)
+  }
+  for (const group of ["status", "project", "tags", "assignees"]) {
+    const rows = rowsOf({ group }), slow = new Map<unknown, number>()
+    for (const row of rows.items()) if (row.item.overdue) slow.set(row.group, (slow.get(row.group) ?? 0) + 1)
+    ok(slow.size > 0)
+    deepEqual(new Map(rows.late.value), slow, group)
+    const said = Object.fromEntries(rows.lanes().map(lane => [lane.id, lane.more ? Number(/\d+/.exec(String((lane.more as readonly string[])[1]))![0]) : 0]))
+    for (const [value, n] of slow) equal(said[String(value ?? "")], n, `${group} ${String(value)}`)
+  }
 })
 
 for (const name of ["ugly", "solo"] as const) test(`on Today of ${name} the number at a person or agent is what a press on it shows`, { tags: ["board.filter"] }, () => {
   const { items, source, known } = reading(data(name)), counts = tally(items, source, countedIn({ layout: "today" }), { fields: ["assignees"] }).values["assignees"]!
   ok(known.length > 1)
-  for (const { value, open } of counts) equal(open, boardRows(items, source, askedOf({ layout: "list", filters: { assignees: [value] } })).count, String(value))
+  for (const { value, count } of counts) equal(count, boardRows(items, source, askedOf({ layout: "list", filters: { assignees: [value] } })).count, String(value))
 })
 
 test("a drop is refused before it is let go", () => {
@@ -238,8 +248,33 @@ test("table sort, columns fallback when ungrouped, subtask counts and estimate s
   ok(parent.subtasks.all >= 1)
   const shown = boardRows(items, source, { layout: "table", group: null, done: "all", showCanceled: true, levels: false })
   equal(shown.sums["estimate"], 6)
-  const finished = "2026-12-21T20:00:00Z", doneItem = { ...items[0]!, status: "done" as const, finished }
-  equal(whenOf(doneItem, "2026-12-29"), localDay(finished) >= "2026-12-22" ? "just" : "before")
+  const day = (at: string) => new Date(`${at}T07:00:00`).toISOString(), finishedOn = (at: string) => whenOf({ ...items[0]!, status: "done" as const, finished: day(at) }, "2026-12-29")
+  deepEqual(["2026-12-22", "2026-12-23", "2026-12-29"].map(finishedOn), ["before", "just", "just"])
+  deepEqual(["2027-01-04", "2027-01-05"].map(due => whenOf({ ...items[0]!, status: "todo" as const, due }, "2026-12-29")), ["week", "later"])
+})
+
+test("what was finished at seven in the morning counts for the day of the person, for a filter as for the last seven days, and is still sorted by the minute", () => {
+  const { items, source } = reading(data("ugly")), today = localDay(Date.now()), at = (hour: number, back = 0) => { const day = new Date(); day.setHours(hour, 0, 0, 0); day.setDate(day.getDate() - back); return day.toISOString() }
+  const three = [at(9), at(0), at(7), at(12, 6), at(12, 7)].map((finished, n) => ({ ...items[0]!, key: `task:${n}` as TaskKey, parent: null, status: "done" as const, finished })), here = { ...source, context: { ...source.context, today } }
+  const shown = (filter: object, done: "all" | number = "all") => boardRows(three, here, { done, order: [{ field: "finished", direction: "desc" }], filters: { finished: filter as never } }).rows.flatMap(row => row.kind === "item" ? [row.id] : [])
+  deepEqual(shown({ ref: "today" }), ["task:0", "task:2", "task:1"])
+  deepEqual(shown({ ref: "last-days", days: 7 }), ["task:0", "task:2", "task:1", "task:3"])
+  deepEqual(three.map(one => whenOf(one, today)), ["just", "just", "just", "just", "before"])
+  deepEqual(boardRows(three, here, { done: 2, order: [{ field: "finished" }] }).rows.flatMap(row => row.kind === "item" ? [row.id] : []), ["task:2", "task:0"])
+})
+
+test("a task says its project where neither heading, column nor the row above it does, also without levels", { tags: ["board.layout-list"] }, () => {
+  const { items, source } = reading(data("ugly")), { projects } = data("ugly"), named = (id: string, view: BoardView, apart = false) => {
+    const asked = askedOf(view), rows = new Rows({ shown: { value: null }, asked: { value: asked }, fields: { value: asked.fields }, projects: { value: projects.map(one => ({ key: `project:${one.id}`, name: one.name })) } } as never), row = boardRows(items, source, asked).rows.find(row => row.kind === "item" && row.id === `task:${id}`)
+    const path = rows.belongs(row as never, apart) as { props: { steps: { id: string }[] } } | false
+    return path ? path.props.steps.map(step => step.id) : []
+  }
+  const bare = { layout: "table", group: null, fields: ["status", "due"] } as const
+  deepEqual(named("U-005", bare), ["project:rings"])
+  deepEqual([named("U-002", bare), named("U-001", bare)], [[], ["project:guide"]])
+  deepEqual(named("U-005", { ...bare, levels: false }), ["project:rings", "task:U-001", "task:U-002", "task:U-003", "task:U-004"])
+  deepEqual(named("U-005", { ...bare, levels: false, fields: ["project"] }), ["task:U-001", "task:U-002", "task:U-003", "task:U-004"])
+  deepEqual(named("U-005", { layout: "list" }, true), ["task:U-001", "task:U-002", "task:U-003", "task:U-004"])
 })
 
 test("the trash asks for older ones up to what the operation gives, and offers no more than that", { tags: ["board.show-closed"] }, () => {

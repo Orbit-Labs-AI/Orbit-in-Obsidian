@@ -2,7 +2,7 @@ import { limits, statuses, type InTrash } from "../../../contracts/task.ts"
 import { localDay } from "../../../shared/day.ts"
 import { asWritten, Button, component, fill, FootLine, h, list, LoadingState, s, sentence, StateMark, type Fact, type From, type Words } from "../../../ui/index.ts"
 import { pair, type Board } from "./board.ts"
-import { dayWords } from "./rows.ts"
+import { dayWords } from "./words.ts"
 
 export const words = {
   title: ["回收站", "Trash"], back: ["回到任务", "Back to the tasks"], restore: ["恢复", "Restore"], state: ["状态", "Status"], who: ["谁删除的", "Deleted by"], day: ["删除的日期", "Deleted on"],

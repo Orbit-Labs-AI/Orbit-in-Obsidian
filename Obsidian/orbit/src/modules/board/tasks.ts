@@ -14,7 +14,7 @@ export interface Item {
   readonly row: Task
   readonly status: Status | "archived"
   readonly parent: TaskKey | null
-  readonly path: readonly { readonly key: TaskKey; readonly title: string }[]
+  readonly path: readonly { readonly key: TaskKey; readonly title: string; readonly project: ProjectKey | null }[]
   readonly project: ProjectKey | null
   readonly due: string | null
   readonly finished: string | null
@@ -55,7 +55,7 @@ export class Tasks {
     const found = rows.map(row => {
       const held = heldOf(row, who, (field, member) => look.wrote(taskRecords, row.key, field, member), nameOfAssignee)
       const acceptance = accepted(row, index.openBelow(row.key)), waiting = closed(row) || row.archived ? [] : index.waiting(row.key)
-      const status: Item["status"] = row.archived ? "archived" : row.status, path = index.parents(row.key).map(key => ({ key, title: index.rows.get(key)!.title }))
+      const status: Item["status"] = row.archived ? "archived" : row.status, path = index.parents(row.key).map(key => ({ key, title: index.rows.get(key)!.title, project: index.project(key) }))
       const kids = (index.children.get(row.key) ?? []).map(key => index.rows.get(key)!).filter(child => !child.archived)
       return {
         key: row.key, title: row.title, row, status, parent: path.at(-1)?.key ?? null, path, project: index.project(row.key), due: row.due,
@@ -102,6 +102,7 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
   const names = new Map<string, string>(projects.map(one => [one.key, one.name])), hay = new WeakMap<Item, string>()
   const words = (options: Readonly<Record<string, Name>>) => Object.entries(options).map(([value, name]) => ({ value, label: say(name) }))
   const plain = (read: (item: Item) => Value | readonly Value[], more: Partial<Field<Item>> = {}): Field<Item> => ({ read, ...more })
+  const moment = (at: (item: Item) => string | null) => plain(item => { const found = at(item); return found && localDay(found) }, { order: at })
   const none = (field: "status" | "due" | "project" | "files" | "tags" | "acceptor" | "parents" | "start" | "askedBy") => say(taskKind.fields[field].none)
   const context: FilterContext = { me, today, myAgents: known.filter(one => one.to === "agent" && one.person === me).map(valueOf), weekStartsOn: 1 }
   const people = new Map<string, string>(known.filter(one => one.to === "person").map(one => [one.person, person(one)]))
@@ -130,9 +131,9 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
     start: plain(item => item.row.start, { none: none("start") }),
     estimate: plain(item => item.row.estimate, { sum: true }),
     askedBy: plain(item => item.askedBy, { none: none("askedBy"), values: personList }),
-    created: plain(item => item.created),
-    changed: plain(item => item.changed),
-    finished: plain(item => item.finished),
+    created: moment(item => item.created),
+    changed: moment(item => item.changed),
+    finished: moment(item => item.finished),
     rank: plain(item => item.row.rank, { writable: true }),
     ready: plain(item => item.ready),
     overdue: plain(item => item.overdue),
@@ -160,14 +161,9 @@ export function knownIn(items: readonly Item[], me: string, workspace: "solo" | 
   return [...found.values()]
 }
 
-export function lateIn(items: readonly Item[]): ReadonlyMap<Item["status"], number> {
-  const found = new Map<Item["status"], number>()
-  for (const { status, overdue } of items) if (overdue) found.set(status, (found.get(status) ?? 0) + 1)
-  return found
-}
-
 const WEEK = 7
+/** Today is one of the seven days on either side, as in a filter by the last or the next seven. */
 export function whenOf(item: Item, today: string): "overdue" | "week" | "later" | "none" | "just" | "before" {
-  if (item.status === "done" || item.status === "canceled") return item.finished && localDay(item.finished) >= addDays(today, -WEEK) ? "just" : "before"
-  return !item.due ? "none" : item.due < today ? "overdue" : item.due <= addDays(today, WEEK) ? "week" : "later"
+  if (item.status === "done" || item.status === "canceled") return item.finished && localDay(item.finished) >= addDays(today, 1 - WEEK) ? "just" : "before"
+  return !item.due ? "none" : item.due < today ? "overdue" : item.due <= addDays(today, WEEK - 1) ? "week" : "later"
 }

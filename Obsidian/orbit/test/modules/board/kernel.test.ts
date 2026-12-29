@@ -7,10 +7,11 @@ import { createProject } from "../../../src/contracts/project.ts"
 import { archiveTask, createTask, deletedPlaces, deleteTask, finishTask, submitTask, taskItem, tasks, updateTask, type DeletedPlace, type Task, type TaskKey } from "../../../src/contracts/task.ts"
 import { contract, implement, undo, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { asAct, dropOf } from "../../../src/modules/board/moves.ts"
-import { Board } from "../../../src/modules/board/view/board.ts"
+import type { Board } from "../../../src/modules/board/view/board.ts"
 import { actionsOf, stateWord } from "../../../src/modules/board/view/change.ts"
-import { lineOf } from "../../../src/modules/board/view/rows.ts"
+import { lineOf } from "../../../src/modules/board/view/words.ts"
 import { Tasks } from "../../../src/modules/board/tasks.ts"
+import { boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
 import { Device as Member, module, project } from "../task/fixture.ts"
@@ -212,20 +213,17 @@ test("#4379 #4396 #4356: board actions match task steps and fields, offer give-b
   try {
     await world.finish(orbit.part("board").start())
     const { out: { tasks: [key] } } = await world.finish(orbit.me.call(createTask, { title: "Locked", editing: "asker", assignees: [{ to: "person", person: "bob" }, { to: "person", person: "chen" }] }))
-    const mkBoard = (who: Parameters<typeof orbit.stay>[0]) => {
-      const stay = orbit.stay(who, ctrl.signal)
-      return new Board({ stay, screen: { input: undefined, el: {}, pressed: () => orbit.press() }, life: { own: (f: () => void) => stops.push(f), effect() {}, seen() {}, after: () => () => {} }, ground: { host: { life: { ended: true }, keep: { read: () => null }, language: { value: "en" } }, clock: { now: () => Date.now() }, win: { value: { CSS: { escape: (s: string) => s } }, peek: () => ({ CSS: { escape: (s: string) => s } }) } } } as never, orbit.store.device)
-    }
+    const mkBoard = (who: Parameters<typeof orbit.stay>[0]) => boardOn(orbit, who, ctrl.signal, stops)
     const bobBoard = mkBoard(orbit.as({ person: "bob" }, "window")), adaBoard = mkBoard(orbit.me)
     await world.run()
     const menuOf = (b: Board, id: TaskKey) => actionsOf(b, { key: id, item: b.tasks.peek()!.byKey.get(id)! } as never)
     deepStrictEqual(menuOf(bobBoard, key!).map(a => a.id), ["open", "state", "give-back"])
     deepStrictEqual([bobBoard.mayField(bobBoard.tasks.peek()!.byKey.get(key!)!, "due"), bobBoard.mayField(bobBoard.tasks.peek()!.byKey.get(key!)!, "assignees")], [false, false])
-    deepStrictEqual(menuOf(adaBoard, key!).map(a => a.id), ["open", "state", "due", "priority", "who", "archive", "delete"])
+    deepStrictEqual(menuOf(adaBoard, key!).map(a => a.id), ["open", "state", "due", "priority", "assignees", "archive", "delete"])
     denyDelete = true
     orbit.rightsChanged()
     await world.run()
-    deepStrictEqual(menuOf(adaBoard, key!).map(a => a.id), ["open", "state", "due", "priority", "who", "archive"])
+    deepStrictEqual(menuOf(adaBoard, key!).map(a => a.id), ["open", "state", "due", "priority", "assignees", "archive"])
     denyDelete = false
     orbit.rightsChanged()
     await world.run()
@@ -256,4 +254,26 @@ test("#4379 #4396 #4356: board actions match task steps and fields, offer give-b
     ctrl.abort()
     await device.close()
   }
+})
+
+test("a value that somebody else has changed since it was shown is not written over: the draft comes back, and a second yes is about the new one", async () => {
+  const { world, orbit, me, make, row } = await desk(Member), key = await make({ title: "Print the book", estimate: 2, due: "2027-01-04" }), ctrl = new AbortController(), stops: (() => void)[] = [], bob = orbit.as({ person: "bob" }, "window")
+  try {
+    const board = boardOn(orbit, me, ctrl.signal, stops), event = {} as Event
+    await world.run()
+    const shown = board.tasks.peek()!.byKey.get(key)!
+    for (const [field, theirs, mine] of [["estimate", 4, 7], ["due", "2027-02-01", "2027-03-01"], ["priority", "high", "low"], ["start", "2027-01-02", "2027-01-03"]] as const) {
+      await world.finish(bob.call(updateTask, { tasks: [key], set: { [field]: theirs } } as never))
+      await world.run()
+      strictEqual(await world.finish(board.write(shown, field, mine, event, { asks: true })), "changed", field)
+      deepStrictEqual([row(key)[field], board.changedBy(key, field)?.person], [theirs, "bob"])
+      strictEqual(await world.finish(board.write(shown, field, mine, event, { asks: true, seen: theirs })), "done")
+      strictEqual(row(key)[field], mine)
+    }
+    await world.finish(bob.call(updateTask, { tasks: [key], set: { title: "Print the big book" } }))
+    const again = board.tasks.peek()!.byKey.get(key)!
+    await world.finish(bob.call(updateTask, { tasks: [key], set: { tags: { add: ["press"] } } } as never))
+    strictEqual(await world.finish(board.write(again, "estimate", 9, event)), "done")
+    deepStrictEqual([row(key).estimate, row(key).title, row(key).tags], [9, "Print the big book", ["press"]])
+  } finally { for (const stop of stops.reverse()) stop(); ctrl.abort() }
 })
