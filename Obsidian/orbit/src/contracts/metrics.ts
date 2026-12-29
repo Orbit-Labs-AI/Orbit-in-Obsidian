@@ -312,7 +312,7 @@ export const byMember = setting({
   words: [{ zh: "排名 成员对比 活跃度 按人统计", en: "ranking leaderboard compare members per person activity" }],
 });
 export const shareWriting = setting({
-  id: "metrics.share-writing", feature: "metrics.team-facts", type: flag(), normal: true, for: "person", level: "advanced", agent: "asks", at: "general/work", order: 50, when: { workspace: "team" },
+  id: "metrics.share-writing", feature: "metrics.member-scope", type: flag(), normal: true, for: "person", level: "advanced", agent: "asks", at: "general/work", order: 50, when: { workspace: "team" },
   name: { zh: "写作计入团队统计", en: "My writing counts for the team" }, what: { zh: "把每天的写作字数计入团队合计，不含路径、标题、文字和时段。关闭只影响之后的日子。", en: "Adds the words of each day to the sums of the team, without paths, titles, text or hours. Switching it off counts from then on." },
   says: { on: { zh: "我的写作字数{计入团队合计}。", en: "My words {count for the team}." }, off: { zh: "我的写作字数{只有自己能看到}。", en: "My words {are seen by nobody else}." } },
   words: [{ zh: "隐私 字数 写作统计 不公开", en: "privacy word count hide my writing" }],

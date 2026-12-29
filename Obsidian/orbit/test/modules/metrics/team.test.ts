@@ -56,7 +56,7 @@ test("members and agents see the same totals; a late arrival has only one day in
   await close();
 });
 
-test("stopping sharing leaves the new day's writing private, reports only a coverage count and does not reveal the writer", { tags: ["metrics.team-facts"] }, async () => {
+test("stopping sharing leaves the new day's writing private, reports only a coverage count and does not reveal the writer", { tags: ["metrics.team-facts", "metrics.member-scope"] }, async () => {
   const { world, ann, bob, meet, close } = await two();
   await world.finish(ann.me.call(updateDays, { days: [story(12)] }));
   await world.finish(bob.me.call(updateSettings, { for: "person", set: { [shareWriting.id]: false } }, { press: bob.press() }));
