@@ -17,7 +17,7 @@ import { unsupportedLine, ViewHeading, ViewNews } from "./views.ts"
 
 const words = {
   all: ["全部任务", "All tasks"], search: ["搜索任务", "Search tasks"], create: ["新建任务", "New task"], layout: ["布局", "Layout"], tasks: ["任务", "Tasks"],
-  first: ["写下第一项任务，按回车", "Write the first task and press Enter"], firstLabel: ["第一项任务", "The first task"], nothing: ["今天没有要处理的事", "Nothing for today"], fits: ["没有符合的任务", "No task fits"], clear: ["全部清除", "Clear all"],
+  first: ["写下第一项任务，按回车", "Write the first task and press Enter"], firstLabel: ["第一项任务", "The first task"], nothing: ["今天没有要处理的事", "Nothing for today"], fits: ["没有符合的任务", "No task fits"], closed: ["没有未完成的任务", "No task is open"], clear: ["全部清除", "Clear all"],
   backlog: ["另有 {n} 项待规划", "{n} more in the backlog"], open: ["看全部任务", "See all tasks"],
   shown: ["共 {n} 项", "{n} shown"], hiding: ["共 {n} 项，未显示：{parts}", "{n} shown, not shown: {parts}"], done: ["{n} 项已完成", "{n} done"], canceled: ["{n} 项已取消", "{n} canceled"], away: ["{n} 项已归档", "{n} archived"], filtered: ["{n} 项被筛选掉", "{n} left out by filters"], searched: ["{n} 项不含“{words}”", "{n} without “{words}”"],
   showDone: ["显示已完成的", "Show finished ones"], hideDone: ["隐藏已完成的", "Hide finished ones"], showCanceled: ["显示已取消的", "Show canceled ones"], hideCanceled: ["隐藏已取消的", "Hide canceled ones"], showArchived: ["显示已归档的", "Show archived ones"], hideArchived: ["隐藏已归档的", "Hide archived ones"], today: ["{n} 项在今天的页面上", "{n} on today’s page"],
@@ -29,6 +29,8 @@ const words = {
 } as const satisfies Record<string, Words>
 
 const KEYS: Readonly<Record<string, "due" | "assignees" | "project">> = { d: "due", a: "assignees", p: "project" }
+
+const narrowed = ({ view }: Board) => view.value.search !== undefined || view.value.filters !== undefined
 
 const First = component({
   id: "board-first", name: ["第一项任务", "The first task"], purpose: ["还没有任务时，写一行就能新建。", "Where there are no tasks yet, one line makes the first."],
@@ -49,7 +51,8 @@ const Shown = component({
   const lanes = new Lanes(rows)
   const nothing = (): Child => board.tasks.value!.items.length === 0 ? h(First, { board })
     : board.layout.value === "today" ? h(EmptyState, { reason: words.nothing, primary: { label: words.open, onPress: () => board.show("list") } })
-    : h(EmptyState, { reason: words.fits, kind: "filtered", primary: { label: words.clear, onPress: () => board.clear() } })
+    : narrowed(board) ? h(EmptyState, { reason: words.fits, kind: "filtered", primary: { label: words.clear, onPress: () => board.clear() } })
+    : h(EmptyState, { reason: words.closed, primary: board.shown.value!.hidden.done ? { label: words.showDone, onPress: () => board.set({ done: "all" }) } : board.shown.value!.hidden.canceled ? { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) } : { label: words.showArchived, onPress: () => board.set({ showArchived: true }) } })
   return () => {
     const { value: shown } = board.shown, layout = board.layout.value, view = board.asked.value
     if (!shown || !board.code.value || !board.guests.value) return h(LoadingState, { shape: layout === "columns" ? "cards" : "rows", count: 8 })
@@ -83,7 +86,7 @@ const Foot = component({
     closed && (hidden.canceled > 0 ? h(Button, { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) }) : lists && view.showCanceled && h(Button, { label: words.hideCanceled, onPress: () => board.set({ showCanceled: undefined }) })),
     closed && (hidden.archived > 0 ? h(Button, { label: words.showArchived, onPress: () => board.set({ showArchived: true }) }) : view.showArchived && h(Button, { label: words.hideArchived, onPress: () => board.set({ showArchived: undefined }) })),
     trash,
-    (view.search !== undefined || view.filters !== undefined) && h(Button, { label: words.clear, onPress: () => board.clear() }),
+    narrowed(board) && h(Button, { label: words.clear, onPress: () => board.clear() }),
     extra,
   ])
 })

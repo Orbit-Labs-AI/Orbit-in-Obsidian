@@ -499,6 +499,19 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     strictEqual(await page.screen.run(() => document.querySelector(".orbit-layer")!.textContent!.includes("Reset display")), false)
   }))
 
+  test("the first task is written on the empty page; when the last one is finished the page says that none is open and shows them on a press", { timeout: 40_000 }, () => stand({ data: "none", lang: "en", view: { layout: "list" } }, async page => {
+    await page.screen.click(await page.screen.at(".orbit-page-body input"))
+    await page.screen.type("Order ink")
+    await page.screen.key("Enter")
+    await page.until("its row", () => document.querySelector(".orbit-list-line[data-kind=row] [data-fact=status] .orbit-editable-word"))
+    await page.screen.click(await page.screen.at(".orbit-list-line[data-kind=row] [data-fact=status] .orbit-editable-word"))
+    await page.press("Done", ".orbit-layer")
+    await page.until("none is open", () => document.querySelector(".orbit-page-body")!.textContent!.includes("No task is open"))
+    ok(!(await page.text()).includes("Clear all"))
+    await page.press("Show finished ones", ".orbit-page-body")
+    await page.until("the finished one", () => document.querySelector(".orbit-list-line")?.textContent?.includes("Order ink") || document.querySelector(".orbit-list-line"))
+  }))
+
   test("alone nothing on the page names a colleague, in every layout, Display and both languages", { timeout: 55_000 }, () => stand({}, async page => {
     const team = /负责人|验收人|提出人|团队|同事|成员|Assignee|Acceptor|Asked by|\bteam\b|colleague|member/i
     for (const layout of ["today", "list", "table", "columns"] as const) {

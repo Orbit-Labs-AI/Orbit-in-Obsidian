@@ -1,5 +1,5 @@
 import { taskKind, type BoardField, type LayoutData } from "../../../contracts/board.ts"
-import { Advanced, Button, component, derived, fill, h, popover, PropertyList, s, state, Switch, UnfoldingAction, type Live, type Opens, type Option, type Property, type Words } from "../../../ui/index.ts"
+import { ActionRow, Advanced, Button, component, derived, fill, h, popover, PropertyList, s, state, Switch, UnfoldingAction, type Live, type Opens, type Option, type Property, type Words } from "../../../ui/index.ts"
 import { canUse, orderBy } from "../looks.ts"
 import { pair, type Board } from "./board.ts"
 import { Toggle } from "./find.ts"
@@ -126,7 +126,7 @@ const Display = component({
         },
       }, [
         seldom.length > 0 && h(PropertyList, { key: "seldom", label: words.advanced, properties: seldom }),
-        ...offered.map(({ id, icon, label, blocked, onPress }) => h(Button, { key: id, ...icon && { icon }, ...blocked && { blocked }, label, onPress })),
+        offered.length > 0 && h(ActionRow, { key: "offered" }, offered.map(({ id, icon, label, blocked, onPress }) => h(Button, { key: id, ...icon && { icon }, ...blocked && { blocked }, label, onPress }))),
       ]),
       customized && h(Button, { label: words.reset, onPress: () => board.resetDisplay() }),
     ]
