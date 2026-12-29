@@ -40,7 +40,7 @@ export interface Seat {
 }
 
 /** What a tab shows of something that is not for this workspace, or of which that is not known yet. */
-export const NEUTRAL = { title: "Orbit", icon: "orbit" } as const;
+export const NEUTRAL = { title: "Orbit", icon: "orbit-mark" } as const;
 
 const words = {
   nothing: ["这里现在没有可以显示的内容。", "There is nothing to show here right now."],

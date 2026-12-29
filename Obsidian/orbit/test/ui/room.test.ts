@@ -7,7 +7,7 @@ import { installObsidianStub } from "./rich-field/obsidian-stub.ts";
 
 installObsidianStub();
 
-const { Platform } = await import("obsidian");
+const { Platform, getIconIds } = await import("obsidian");
 const { obsidianHost } = await import("../../src/ui/obsidian.ts");
 const layersMod = await import("../../src/ui/layers.ts");
 const { openLayer } = layersMod;
@@ -459,8 +459,13 @@ test("Host.mod supplies the platform key sign from one source to obsidianHost, K
     assert.doesNotMatch(settingSlot.textContent ?? "", /⌘/);
     stopRow();
 
+    const registered = () => getIconIds().filter(name => name.startsWith("orbit-")).sort();
+    const expected = ["orbit-agent", "orbit-heatmap", "orbit-link-card", "orbit-mark"];
+    assert.deepEqual(registered(), expected);
     ctrlWin.abort();
+    assert.deepEqual(registered(), expected);
     ctrlMac.abort();
+    assert.deepEqual(registered(), []);
   } finally {
     (Platform as { isMacOS: boolean }).isMacOS = prevMac;
     (Platform as { isIosApp: boolean }).isIosApp = prevIos ?? false;

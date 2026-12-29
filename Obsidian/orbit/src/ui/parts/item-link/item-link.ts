@@ -4,7 +4,7 @@ import { hint } from "../../hint.ts";
 import { Icon } from "../../icon.ts";
 import { s } from "../../schema.ts";
 
-const SIGNS = { note: "file-text", task: "circle", decision: "check-check", message: "message-square", web: "globe", canvas: "workflow" } as const;
+const SIGNS = { note: "file-text", task: "circle", decision: "scale", message: "message-square", web: "globe", canvas: "workflow" } as const;
 
 export const ItemLink = component({
   id: "item-link",

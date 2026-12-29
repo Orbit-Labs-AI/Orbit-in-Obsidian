@@ -1,5 +1,6 @@
 import { createElement } from "preact";
 import { component } from "../../component.ts";
+import { Icon } from "../../icon.ts";
 import { s } from "../../schema.ts";
 import { agentLabel } from "../../../shared/author.ts";
 
@@ -31,7 +32,7 @@ export const PersonMark = component({
 }, ui => ({ name, kind, behalf, model, seal, left }) => {
   const agent = kind === "agent", said = agent && behalf ? ui.say(agentLabel([behalf, behalf], [name, name])) : name;
   return createElement("span", ui.at(undefined, { kind, left }),
-    agent ? createElement("svg", { class: "orbit orbit-person-mark-orbit", viewBox: "0 0 20 20", "aria-hidden": "true" }, createElement("circle", { cx: 10, cy: 10, r: 3.2 }), createElement("ellipse", { cx: 10, cy: 10, rx: 8.6, ry: 4.6, transform: "rotate(-32 10 10)" }))
+    agent ? createElement("span", ui.at("orbit"), createElement(Icon, { name: "orbit-agent" }))
       : seal && createElement("i", { ...ui.at("seal"), "aria-hidden": "true" }, [...name][0]),
     createElement("span", { class: "orbit" }, said),
     (model || left) && createElement("span", ui.at("more"), " ", left ? ui.say("left") : model));

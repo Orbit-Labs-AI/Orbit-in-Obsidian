@@ -7,6 +7,7 @@
 @import "./parts/path/path.css";
 @import "./parts/state-mark/state-mark.css";
 @import "./parts/person-mark/person-mark.css";
+@import "./parts/priority-mark/priority-mark.css";
 @import "./parts/time/time.css";
 @import "./parts/chip/chip.css";
 @import "./parts/metric/metric.css";

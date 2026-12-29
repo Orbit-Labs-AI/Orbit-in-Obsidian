@@ -359,7 +359,7 @@ if (scenario === "detail") {
       await hand.until("it is neutral", (says: string) => (window as any).app.workspace.activeLeaf.view.contentEl.innerText.includes(says), NOTHING);
       assert.deepEqual(await pane(), { says: NOTHING, buttons: [], state });
       const { title, icon, page } = await hand.run(() => { const { view } = (window as any).app.workspace.activeLeaf; return { title: view.getDisplayText(), icon: view.getIcon(), page: document.body.innerText }; });
-      assert.deepEqual([title, icon, ours.test(page)], ["Orbit", "orbit", false]);
+      assert.deepEqual([title, icon, ours.test(page)], ["Orbit", "orbit-mark", false]);
     }
     await hand.picture("neutral");
   });

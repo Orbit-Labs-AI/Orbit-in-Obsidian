@@ -85,6 +85,8 @@ import { examples as windowSample } from "./parts/window-sample/examples.ts";
 import { WindowSample } from "../../src/ui/parts/window-sample/window-sample.ts";
 import { examples as sentencePattern } from "./parts/sentence-pattern/examples.ts";
 import { SentencePattern } from "../../src/ui/parts/sentence-pattern/sentence-pattern.ts";
+import { examples as priorityMark } from "./parts/priority-mark/examples.ts";
+import { PriorityMark } from "../../src/ui/parts/priority-mark/priority-mark.ts";
 import { examples as stateMark } from "./parts/state-mark/examples.ts";
 import { StateMark } from "../../src/ui/parts/state-mark/state-mark.ts";
 import { examples as stepRows } from "./parts/step-rows/examples.ts";
@@ -124,6 +126,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "words", declaration: ItemLink.declaration, examples: itemLink },
   { group: "words", declaration: Path.declaration, examples: path },
   { group: "words", declaration: StateMark.declaration, examples: stateMark },
+  { group: "words", declaration: PriorityMark.declaration, examples: priorityMark },
   { group: "words", declaration: PersonMark.declaration, examples: personMark },
   { group: "words", declaration: Time.declaration, examples: time },
   { group: "words", declaration: Chip.declaration, examples: chip },

@@ -58,6 +58,7 @@ export { PropertyList, type Property } from "./parts/property-list/property-list
 export { Segmented, type Option } from "./parts/segmented/segmented.ts";
 export { sentence, type Place } from "./parts/sentence-pattern/sentence-pattern.ts";
 export { SettingCause, SettingFind, SettingFound, SettingIntro, SettingItemRow, SettingListEditor, SettingRow, SettingSheet, SettingTodoRow, SettingWays } from "./settings-row/index.ts";
+export { PriorityMark, priorityOf } from "./parts/priority-mark/priority-mark.ts";
 export { StateMark } from "./parts/state-mark/state-mark.ts";
 export { stepRows, type StepRowsProps } from "./parts/step-rows/step-rows.ts";
 export type { Beside, Ties } from "./causes.ts";
