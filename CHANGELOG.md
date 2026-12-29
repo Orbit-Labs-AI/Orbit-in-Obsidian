@@ -13,6 +13,10 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+### Fixed
+
+- **Link cards behind a proxy and fake-IP TUN networks**: card fetches now verify the site's addresses as public with a trusted resolver (through a proxy by resolver name, then by number), connect through a proxy by the site's name, dial a TUN fake address only with explicit permission from the system lookup, refuse any private or reserved answer from any source, keep IPv4 answers when IPv6 fails, and check the site's TLS certificate on every path.
+
 See the [roadmap](ROADMAP.md) for work still planned.
 
 ## [0.1.0-dev.24] — 2026-12-30

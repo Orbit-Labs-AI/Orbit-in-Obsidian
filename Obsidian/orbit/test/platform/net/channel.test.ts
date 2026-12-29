@@ -10,6 +10,7 @@ const signal = new AbortController().signal;
 const url = "https://public.example/";
 const request = { url, most: 9e6, kind: "head" as const };
 const ip = "93.184.216.34";
+const fake0 = "198.18.0.2";
 const text = (s: string) => new TextEncoder().encode(s);
 const answer = (body = text("ok"), location?: string): Reply => ({
   status: location ? 302 : 200, headers: location ? { location } : {},
@@ -17,7 +18,7 @@ const answer = (body = text("ok"), location?: string): Reply => ({
 });
 const desktop: DesktopWeb = {
   lookup: async () => [ip], proxy: async () => "DIRECT",
-  verify: async () => [ip], send: async () => answer(),
+  verify: async () => ({ kind: "public", addresses: [ip] }), send: async () => answer(),
 };
 function fixture(web: WebPorts, maxConcurrent = 6) {
   const world = new World();
@@ -33,7 +34,7 @@ const refused = (code: string) => (e: unknown) =>
 test("URL and all resolver results must be public before a connection", { tags: ["host.safe-fetch"] }, async () => {
   const sent: string[] = [];
   let addresses = [ip];
-  const { get } = fixture({ ...desktop, lookup: async () => addresses, send: async h => { sent.push(h.address); return answer(); } });
+  const { get } = fixture({ ...desktop, lookup: async () => addresses, send: async h => { sent.push(h.address ?? ""); return answer(); } });
   for (const invalid of ["http://a.org", "file:///x", "https://a.org:80", "https://user:pass@example.org", "https://localhost",
     "https://foo.local.", "https://site.lan", "https://metadata.goog", "https://x.home.arpa", "https://foo.internal"]) {
     await assert.rejects(get(invalid), refused("blocked-url"), invalid);
@@ -71,20 +72,54 @@ test("each hop pins a checked IP and rechecks even the same host", { tags: ["hos
   }
 });
 
-test("synthetic replies need independent public answers, including on a proxy", { tags: ["host.safe-fetch"] }, async () => {
+test("a trusted resolver proves every address public, while the system's fake address is the path", { tags: ["host.safe-fetch"] }, async () => {
   for (const fake of ["198.18.0.2", "198.19.255.254", "2001:2::1"]) {
-    for (const route of ["DIRECT", "PROXY 127.0.0.1:7890", "SOCKS5 [::1]:7891"]) {
+    const sent: Hop[] = [];
+    const { get } = fixture({ ...desktop, lookup: async () => [fake],
+      verify: async () => ({ kind: "public", addresses: [ip] }), send: async h => { sent.push(h); return answer(); } });
+    const reply = await get();
+    assert.equal(reply.route?.[0], "verified");
+    assert.equal(sent[0]?.address, fake);
+    assert.equal(sent[0]?.allowSynthetic, true);
+    assert.equal(sent[0]?.proxy, undefined);
+  }
+  for (const verified of [[], [fake0], ["127.0.0.1"], [ip, "::1"], ["not-an-ip"]]) {
+    let sends = 0;
+    const { get } = fixture({ ...desktop, lookup: async () => [fake0],
+      verify: async () => ({ kind: "public", addresses: verified }),
+      send: async () => { sends++; return answer(); } });
+    await assert.rejects(get(), refused("blocked-address"));
+    assert.equal(sends, 0);
+  }
+});
+
+test("one private or reserved system answer refuses on every path, including a mixed fake and private answer", { tags: ["host.safe-fetch"] }, async () => {
+  for (const route of ["DIRECT", "PROXY 127.0.0.1:7890"]) {
+    for (const lookup of [["10.0.0.1"], ["198.18.0.5", "192.168.1.50"], ["198.18.0.5", "fd00::1"]]) {
+      let sends = 0, proofs = 0;
+      const { get } = fixture({ ...desktop, proxy: async () => route, lookup: async () => lookup,
+        verify: async () => { proofs++; return { kind: "public", addresses: [ip] }; },
+        send: async () => { sends++; return answer(); } });
+      await assert.rejects(get(), refused("blocked-address"));
+      assert.equal(sends, 0);
+      assert.equal(proofs, 0);
+    }
+  }
+});
+
+test("behind a proxy the site goes by name, and an unreachable resolver blocks nothing", { tags: ["host.safe-fetch"] }, async () => {
+  for (const [route, label, host] of [["PROXY proxy.example:8080", "http", "proxy.example"], ["SOCKS5 [::1]:7891", "socks5", "::1"]] as const) {
+    for (const proof of [{ kind: "public" as const, addresses: [ip] }, { kind: "unreachable" as const }]) {
       const sent: Hop[] = [];
-      let verified = [ip];
-      const { get } = fixture({ ...desktop, lookup: async () => [fake], proxy: async () => route,
-        verify: async () => verified, send: async h => { sent.push(h); return answer(); } });
+      const { get } = fixture({ ...desktop, proxy: async () => route,
+        verify: async (_name, _signal, proxy) => { assert.equal(proxy?.host, host); return proof; },
+        send: async h => { sent.push(h); return answer(); } });
       const reply = await get();
-      assert.equal(reply.route?.[0], route === "DIRECT" ? "verified" : route.startsWith("PROXY") ? "http-verified" : "socks5-verified");
+      assert.equal(reply.route?.[0], proof.kind === "public" ? label + "-verified" : label);
+      assert.equal(sent[0]?.name, "public.example");
       assert.equal(sent[0]?.address, ip);
-      for (verified of [[], [fake], ["127.0.0.1"], [ip, "::1"], ["not-an-ip"]]) {
-        await assert.rejects(get(), refused("blocked-address"));
-      }
-      assert.equal(sent.length, 1);
+      assert.equal(sent[0]?.proxy?.host, host);
+      assert.equal(sent[0]?.allowSynthetic, undefined);
     }
   }
 });
@@ -93,7 +128,7 @@ test("no exception from a note, agent or injected list can open a LAN address", 
   const sent: string[] = [];
   const ports = { ...desktop, allowed: () => ["printer.lan", "hidden.example"],
     lookup: async (host: string) => host === "public.example" ? [ip] : ["192.168.0.7"],
-    send: async (h: Hop) => { sent.push(h.address); return answer(undefined, "https://printer.lan"); } };
+    send: async (h: Hop) => { sent.push(h.address ?? ""); return answer(undefined, "https://printer.lan"); } };
   const { get, service } = fixture(ports);
   await assert.rejects(get("https://printer.lan"), refused("blocked-url"));
   await assert.rejects(get(), refused("blocked-redirect"));
@@ -102,17 +137,20 @@ test("no exception from a note, agent or injected list can open a LAN address", 
   assert.deepEqual(sent, [ip]);
 });
 
-test("the proxy receives only a verified number, independent of local DNS", { tags: ["host.safe-fetch"] }, async () => {
+test("the proxy receives the host's name; local DNS failure does not block it", { tags: ["host.safe-fetch"] }, async () => {
   let local = 0;
+  const sent: Hop[] = [];
   const { get, service } = fixture({ ...desktop, proxy: async () => "PROXY proxy.example:8080",
     lookup: async () => { local++; throw new Error("offline"); },
-    verify: async (_name, _signal, proxy) => { assert.equal(proxy?.host, "proxy.example"); return [ip]; },
-    send: async hop => { assert.equal(hop.address, ip); return answer(); },
+    verify: async (_name, _signal, proxy) => { assert.equal(proxy?.host, "proxy.example"); return { kind: "unreachable" }; },
+    send: async hop => { sent.push(hop); return answer(); },
   });
   assert.equal(service.needsPress, false);
-  assert.deepEqual((await get()).route, ["http-verified"]);
-  assert.equal(local, 0);
-  const tun = fixture({ ...desktop, lookup: async () => ["198.18.10.10", "fc00::9"] });
+  assert.deepEqual((await get()).route, ["http"]);
+  assert.equal(sent[0]?.name, "public.example");
+  assert.equal(sent[0]?.address, undefined);
+  assert.equal(local, 1);
+  const tun = fixture({ ...desktop, lookup: async () => ["198.18.10.10", "2001:2::5"] });
   assert.deepEqual((await tun.get()).route, ["verified"]);
 });
 

@@ -5,9 +5,12 @@ import { REDIRECT_CODES } from "../services/net.ts";
 import { blocked, proxyOf, range, redirected, target } from "./policy.ts";
 
 export type Reply = NetAnswer;
+export type Proof = { readonly kind: "public"; readonly addresses: readonly string[] } | { readonly kind: "unreachable" };
 export interface Hop {
   readonly url: URL;
-  readonly address: string;
+  readonly address?: string;
+  readonly name?: string;
+  readonly allowSynthetic?: boolean;
   readonly proxy: ReturnType<typeof proxyOf>;
   readonly headers: Record<string, string>;
   readonly signal: AbortSignal;
@@ -15,7 +18,7 @@ export interface Hop {
 
 export interface DesktopWeb {
   lookup(host: string, signal: AbortSignal): Promise<string[]>;
-  verify(host: string, signal: AbortSignal, proxy: Hop["proxy"]): Promise<string[]>;
+  verify(host: string, signal: AbortSignal, proxy: Hop["proxy"]): Promise<Proof>;
   proxy(origin: string, signal: AbortSignal): Promise<string>;
   send(hop: Hop): Promise<Reply>;
 }
@@ -61,6 +64,10 @@ export async function read(reply: Reply, most: number, head = false) {
   return bytes.slice(0, count);
 }
 
+function pick(addresses: readonly string[]): string | undefined {
+  return addresses.find(ip => !ip.includes(":")) ?? addresses[0];
+}
+
 async function desktopHop(ports: DesktopWeb, to: ReturnType<typeof target>, route: WebRoute[], signal: AbortSignal, online: () => boolean): Promise<Reply> {
   const { host, literal, url } = to;
   const check = () => {
@@ -69,16 +76,37 @@ async function desktopHop(ports: DesktopWeb, to: ReturnType<typeof target>, rout
   };
   const proxy = proxyOf(await ports.proxy(url.origin, signal));
   check();
-  let answers = literal ? [host] : proxy ? [] : await ports.lookup(host, signal);
+  let system: string[] = [];
+  if (!literal) {
+    try { system = await ports.lookup(host, signal); }
+    catch { signal.throwIfAborted(); if (!online()) throw offline(); }
+    check();
+    if (system.some(ip => range(ip) === "reserved")) throw blocked();
+  }
+  const proof: Proof = literal ? { kind: "public", addresses: [host] } : await ports.verify(host, signal, proxy);
   check();
-  const verify = !literal && (proxy !== undefined || answers.some(ip => range(ip) === "synthetic"));
-  route.push(proxy ? (verify ? `${proxy.kind}-verified` : proxy.kind) : verify ? "verified" : "direct");
-  if (verify) answers = await ports.verify(host, signal, proxy);
-  check();
-  if (!answers.length || !answers.every(ip => range(ip) === "public")) throw blocked();
-  const address = answers.find(ip => !ip.includes(":")) ?? answers[0]!;
+  if (proof.kind === "public" && (!proof.addresses.length || !proof.addresses.every(ip => range(ip) === "public"))) throw blocked();
+  const verified = proof.kind === "public" ? proof.addresses : [];
+  const publicSystem = system.filter(ip => range(ip) === "public");
+  const synthetic = system.filter(ip => range(ip) === "synthetic");
   const headers = { "User-Agent": "Orbit/1.0", "Accept-Encoding": "gzip, deflate, br" };
-  return ports.send({ url, headers, address, proxy, signal });
+  if (literal) {
+    route.push(proxy ? proxy.kind : "direct");
+    return ports.send({ url, address: host, proxy, headers, signal });
+  }
+  if (proxy) {
+    route.push(verified.length ? `${proxy.kind}-verified` : proxy.kind);
+    const guard = pick(publicSystem) ?? pick(verified);
+    return ports.send({ url, name: host, ...(guard ? { address: guard } : {}), proxy, headers, signal });
+  }
+  if (synthetic.length) {
+    route.push(verified.length ? "verified" : "direct");
+    return ports.send({ url, address: pick(synthetic)!, allowSynthetic: true, proxy: undefined, headers, signal });
+  }
+  const address = pick(verified) ?? pick(publicSystem);
+  if (!address) throw blocked();
+  route.push(verified.length ? "verified" : "direct");
+  return ports.send({ url, address, proxy: undefined, headers, signal });
 }
 
 async function phoneHop(ports: PhoneWeb, url: URL, route: WebRoute[], most: number, head: boolean): Promise<Reply> {

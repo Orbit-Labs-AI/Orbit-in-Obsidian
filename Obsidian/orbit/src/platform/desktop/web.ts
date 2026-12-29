@@ -7,7 +7,7 @@ import tls from "node:tls";
 import { compose } from "node:stream";
 import { createGunzip, createInflate, createBrotliDecompress } from "node:zlib";
 import type { DesktopWeb, Hop } from "../net/channel.ts";
-import { blocked, proxyError, proxyOf } from "../net/policy.ts";
+import { blocked, proxyError, proxyOf, range } from "../net/policy.ts";
 import { verifyAddress } from "./web-dns.ts";
 
 export async function chooseProxy(origin: string, resolve: (url: string) => Promise<string>): Promise<string> {
@@ -39,15 +39,23 @@ async function handshake(socket: net.Socket, data: Buffer | string, ready: (chun
   throw proxyError();
 }
 
-async function tunnel(socket: net.Socket, { address, proxy }: Hop) {
+async function tunnel(socket: net.Socket, { address, proxy, name, url }: Hop) {
+  const port = url.port ? Number(url.port) : 443;
+  const portBytes = Buffer.alloc(2);
+  portBytes.writeUInt16BE(port, 0);
   if (proxy?.kind === "http") {
-    const dest = (net.isIPv6(address) ? "[" + address + "]" : address) + ":443";
+    const host = name ?? address!;
+    const dest = (net.isIPv6(host) ? "[" + host + "]" : host) + ":" + port;
     const head = await handshake(socket, "CONNECT " + dest + " HTTP/1.1\r\nHost: " + dest + "\r\n\r\n", b => b.includes("\r\n\r\n"));
     if (!/^HTTP\/1\.[01] 200[ \r]/.test(head.toString("latin1"))) throw proxyError();
   } else if (proxy) {
     const method = await handshake(socket, Buffer.from([5, 1, 0]), b => b.length >= 2);
     if (!method.equals(Buffer.from([5, 0]))) throw proxyError();
-    const dest = Buffer.concat([Buffer.from([5, 1, 0]), numberBytes(address), Buffer.from([1, 187])]);
+    const host = Buffer.from(name ?? "", "ascii");
+    if (name !== undefined && (!host.length || host.length > 255)) throw proxyError();
+    const dest = name !== undefined
+      ? Buffer.concat([Buffer.from([5, 1, 0, 3, host.length]), host, portBytes])
+      : Buffer.concat([Buffer.from([5, 1, 0]), numberBytes(address!), portBytes]);
     await handshake(socket, dest, b => {
       if (b.length < 5) return false;
       if (b[0] !== 5 || b[1] !== 0 || b[2] !== 0 || ![1, 3, 4].includes(b[3]!)) throw proxyError();
@@ -101,10 +109,15 @@ export function socketTransport(sockets: {
 } = {}): DesktopWeb["send"] {
   const dial = sockets.dial ?? ((host, port) => net.connect({ host, port }));
   return async hop => {
-    const { signal, proxy, address, url, headers } = hop;
+    const { signal, proxy, address, url, headers, name } = hop;
     signal.throwIfAborted();
-    if (onDeviceSubnet(address)) throw blocked();
-    let socket = dial(proxy?.host ?? address, proxy?.port ?? 443);
+    if (address === undefined) {
+      if (!proxy || name === undefined) throw blocked();
+    } else {
+      const kind = range(address);
+      if (kind === "reserved" || (kind === "synthetic" && hop.allowSynthetic !== true) || (kind === "public" && onDeviceSubnet(address))) throw blocked();
+    }
+    let socket = dial(proxy?.host ?? address!, proxy?.port ?? 443);
     const stop = () => socket.destroy();
     signal.addEventListener("abort", stop, { once: true });
     try {
@@ -140,7 +153,7 @@ export function desktopWeb(proxy: DesktopWeb["proxy"] = chromiumProxy): DesktopW
   return {
     proxy, send,
     lookup: async host => (await lookup(host, { all: true, verbatim: true })).map(item => item.address),
-    verify: (host, signal, via) => verifyAddress(host, signal, hop => send({ ...hop, proxy: via })),
+    verify: (host, signal, via) => verifyAddress(host, signal, send, via),
   };
 }
 
