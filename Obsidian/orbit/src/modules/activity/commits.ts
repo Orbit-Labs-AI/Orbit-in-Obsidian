@@ -20,7 +20,11 @@ const WAY = 7 * 86_400_000;
 /** The first place of a moment: every line of that moment stands behind it. */
 const above = (at: string): Spot => ({ at, line: "\uffff" });
 /** What the engine calls what went wrong; its class lives in the platform, which a module doesn't import. */
-const kindOf = (error: unknown): string | null => error instanceof Error && error.name === "GitError" && typeof (error as { kind?: unknown }).kind === "string" ? (error as { kind: string }).kind : null;
+const kindOf = (error: unknown): string | null => {
+  if (!(error instanceof Error) || error.name !== "GitError") return null;
+  const { kind } = error as Error & { readonly kind?: unknown };
+  return typeof kind === "string" ? kind : null;
+};
 /** Where Git isn't set up at all. */
 const NOT_SET_UP = new Set(["not-repository", "subfolder", "no-git", "too-old"]);
 /** What a person is told instead of what the engine says. */
@@ -33,8 +37,8 @@ const unread: Readonly<Record<string, Name>> = {
   ownership: { zh: "这个文件夹属于另一个系统账号，Git 不信任它", en: "The folder belongs to another account, so Git doesn't trust it" },
   locked: { zh: "另一个程序正在使用这个仓库", en: "Another program is using this repository" },
   "no-space": { zh: "磁盘空间不足", en: "The disk is full" },
-  failed: { zh: "读取 Git 历史时出了问题", en: "Something went wrong while reading the history of Git" },
 };
+const UNREAD: Name = { zh: "读取 Git 历史时出了问题", en: "Something went wrong while reading the history of Git" };
 const decoder = new TextDecoder();
 const body = (bytes: Uint8Array | null): string => bytes ? decoder.decode(bytes).replace(/\r\n?/g, "\n").replace(/^\uFEFF?---\n[\s\S]*?\n---[ \t]*(?:\n|$)/, "").trim() : "";
 
@@ -131,7 +135,7 @@ export class Commits implements HappenedSource {
       const kind = kindOf(error);
       // Alone nobody has to keep Git: where it isn't set up there is nothing older to tell, as where the service isn't there at all.
       if (!team && kind !== null && NOT_SET_UP.has(kind)) return none;
-      throw new Refusal("unread", unread[kind ?? ""] ?? unread.failed);
+      throw new Refusal("unread", (kind === null ? undefined : unread[kind]) ?? UNREAD);
     }
   }
 
