@@ -41,6 +41,12 @@ test("Chinese words, emoji and what is not from the note", { tags: ["comment.exa
   assert.equal(chosen("> [!tip]\n> Look", "TipLook", "Tip"), null);
 });
 
+test("a span of the note leads back to where it is drawn, and a formula to nothing", { tags: ["comment.marks"] }, () => {
+  const text = "The **fee** is $a^2$ now", drawing = "The fee is  now", found = drawnFrom(parse(text), { from: 0, to: text.length }, drawing);
+  assert.deepEqual(found.toDrawn(6, 14), { from: 4, to: 10 });
+  assert.equal(found.toDrawn(16, 19), null);
+});
+
 test("the words of each block are told letter by letter with their places, a formula as one, and without what isn't drawn as these words", { tags: ["comment.marks"] }, () => {
   const source = "- The **fee** is $a^2$ &amp; [[Tide#Low|low]][^1] ![[Map]]\n- <u>two</u>\n\n> ```js\n> a < b\n> ```", all = wordsOf(parse(source));
   assert.deepEqual(all.map(({ text }) => text), ["Thefeeis" + FORMULA + "low", "two", "ab"]);

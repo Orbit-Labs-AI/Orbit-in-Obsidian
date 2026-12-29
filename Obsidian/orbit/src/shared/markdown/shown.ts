@@ -4,6 +4,8 @@ import type { MarkdownTree, Span } from "./tree.ts"
 export interface Drawn {
   /** The words of the note that stand between two places of the drawing; null where nothing of it is from the note. */
   toSource(from: number, to: number): Span | null
+  /** The part of the drawing that shows this span of the note; null where it is drawn without words, such as a picture or a formula. */
+  toDrawn(from: number, to: number): Span | null
 }
 
 const SURE = 4
@@ -46,12 +48,11 @@ export function drawnFrom(tree: MarkdownTree, section: Span, drawing: string): D
     if (!next) break
     ;[a, b] = next
   }
-  return {
-    toSource(from, to) {
-      const first = firstFrom(inDrawing, from), last = firstFrom(inDrawing, to) - 1
-      return last < first ? null : { from: inSource[first]!, to: inSource[last]! + 1 }
-    },
+  const across = (one: readonly number[], other: readonly number[]) => (from: number, to: number): Span | null => {
+    const first = firstFrom(one, from), last = firstFrom(one, to) - 1
+    return last < first ? null : { from: other[first]!, to: other[last]! + 1 }
   }
+  return { toSource: across(inDrawing, inSource), toDrawn: across(inSource, inDrawing) }
 }
 
 /** The words of one paragraph, heading, item, cell or code block, letter by letter: without spaces, without what marks them up, and with one FORMULA for each formula. */
