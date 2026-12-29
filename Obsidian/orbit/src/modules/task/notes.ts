@@ -56,6 +56,7 @@ export function notes(work: Work) {
     const notes = await open();
     const compose = () => readable({
       rows: work.rows(turn, "shared"), today: work.today, eye: turn, say: words => context.say(words),
+      ...(context.workspace.kind === "solo" && { solo: context.me }),
       comments: async keys => {
         const all = new Map<TaskKey, string>(), sources = work.beside.filter(one => one.readable);
         if (expected === undefined || sources.length < expected) throw new Refusal("not-ready", { en: "Discussions are unavailable. The task page has not changed.", zh: "讨论暂不可用，任务页未更新。" });

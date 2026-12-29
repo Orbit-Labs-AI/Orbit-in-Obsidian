@@ -55,6 +55,19 @@ test("only the marked part can change, not a BOM, a line break or words beside i
   assert.throws(() => pageChange(raw, raw), { code: "reserved" });
 });
 
+test("a solo page never lists a former colleague or another person's agent", { tags: ["task.readable-copy"] }, async () => {
+  const { alice, world } = await two({ assignees: [
+    { to: "person", person: "gh-bob" }, { to: "agent", person: "gh-bob", agent: "other" },
+    { to: "agent", person: "gh-alice", agent: "local" },
+  ] });
+  const page = await world.finish(readable({
+    rows: alice.orbit.me.all(tasks), eye: alice.orbit.me, solo: "gh-alice",
+    today: "2026-12-29", say: name => name.en, comments: async () => new Map(),
+  }));
+  assert.doesNotMatch(page, /gh-bob|@other/);
+  assert.match(page, /@local/);
+});
+
 test("recently finished work contributes only its title and ages out on day thirty", { tags: ["task.readable-copy"] }, async () => {
   const { alice, world, key } = await two({ description: "Not part of the title" });
   await alice.finish([key]);

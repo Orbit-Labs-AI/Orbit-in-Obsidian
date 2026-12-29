@@ -42,11 +42,12 @@ interface Reading {
   readonly rows: Iterable<Task>;
   readonly eye: Eye;
   readonly today: string;
+  readonly solo?: string;
   say(words: Words): string;
   comments(keys: readonly TaskKey[]): Promise<ReadonlyMap<TaskKey, string>>;
 }
 
-export async function readable({ rows, eye, today, say, comments }: Reading) {
+export async function readable({ rows, eye, today, solo, say, comments }: Reading) {
   const index = new TaskIndex([...rows].filter(row => !row.$.private && !row.archived), { today });
   const keys: TaskKey[] = [], done: string[] = [];
   for (const row of index.rows.values()) {
@@ -65,7 +66,8 @@ export async function readable({ rows, eye, today, say, comments }: Reading) {
     const groupRows = groups.get(heading) ?? [];
     groups.set(heading, groupRows);
     const title = [...index.parents(key).map(parent => index.rows.get(parent)!.title), row.title].map(plain).join(" › ");
-    const details = [say(statuses[row.status]), ...row.assignees.map(one => "@" + (one.to === "agent" ? one.agent : one.person))];
+    const people = solo === undefined ? row.assignees : row.assignees.filter(one => one.to === "agent" && (one.person === "me" || one.person === solo));
+    const details = [say(statuses[row.status]), ...people.map(one => "@" + (one.to === "agent" ? one.agent : one.person))];
     if (row.due) details.push(row.due);
     for (const wait of index.waiting(key)) {
       const what = wait.on === "start" ? wait.day : wait.on === "prerequisite" ? wait.title : say({ en: "unresolved", zh: "未确定" });
