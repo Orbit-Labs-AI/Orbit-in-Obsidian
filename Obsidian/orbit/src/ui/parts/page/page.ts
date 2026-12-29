@@ -3,6 +3,7 @@ import { component, type Child, type State } from "../../component.ts";
 import { hint } from "../../hint.ts";
 import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
+import { AlertBar } from "../alert-bar/alert-bar.ts";
 import { asWritten, fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
 import { PlainField } from "../plain-field/plain-field.ts";
@@ -103,7 +104,10 @@ export const Page = component({
     hint(ui.ground, ui.life, title.current, { text: () => !ui.props.value.heading && cut() ? ui.say(ui.props.value.title) : null });
   });
   const gathered = (from: From) => popover({ title: ui.props.peek().gathers!.label, draw: () => ui.props.value.gathers?.draw() })(from);
-  return ({ title: name, heading, beside, says, tools, find, controls = [], gathers, margin, foot, children }) => createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), "aria-labelledby": ui.id("title") },
+  return ({ title: name, heading, beside, says, tools, find, controls = [], gathers, margin, foot, children }) => {
+    const warning = ui.host.pageWarning?.value;
+    return createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), "aria-labelledby": ui.id("title") },
+    warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
     createElement("header", { ...ui.at("top"), ref: top },
       createElement("div", ui.at("head"),
         createElement("h2", { ...ui.at("title"), id: ui.id("title"), ref: title }, heading ?? ui.say(name)),
@@ -121,4 +125,5 @@ export const Page = component({
       createElement("div", ui.at("main"), children),
       margin && createElement("aside", ui.at("margin"), margin)),
     foot && createElement("div", ui.at("foot"), foot));
+  };
 });
