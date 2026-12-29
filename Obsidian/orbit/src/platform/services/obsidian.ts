@@ -342,6 +342,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     app.workspace.offref(fileMenuRef);
     unbindLeaving();
     lifetime.abort();
+    access.dispose();
     linksCtrl.dispose();
     filesCtrl.dispose();
     surroundingsCtrl.dispose();
