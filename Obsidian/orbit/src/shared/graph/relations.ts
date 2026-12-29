@@ -8,6 +8,7 @@ export type GraphTask = {
   readonly related?: readonly string[];
   readonly assignees?: readonly string[];
   readonly planned?: boolean;
+  readonly accept?: boolean;
   readonly rank?: string;
   readonly start?: string;
   readonly due?: string;
