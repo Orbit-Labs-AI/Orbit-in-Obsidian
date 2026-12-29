@@ -3,7 +3,7 @@
 [English](README.md) | 简体中文
 
 > [!CAUTION]
-> 本开发指南由智能体编写，尚待人工审核。
+> 本开发指南由 Agent 编写，尚待人工审核。
 
 [启动时](../../main.ts)，Orbit 先检查运行环境是否支持 ES2024 和 Web Locks，再导入内核和[模块清单](../../modules/index.ts)。请使用 iOS 17.4 或更高版本，或较新的 Android WebView。Obsidian 无需等候磁盘响应。调用 Orbit 前，先等待 `plugin.ready`，再检查 `plugin.running`。同一应用的多个窗口共用一个内核。另一个实例要使用同一份本机副本时，须等浏览器释放锁。退出时，Orbit 会先处理待办工作；如果启动或关闭卡住，最多等 5 秒。
 
