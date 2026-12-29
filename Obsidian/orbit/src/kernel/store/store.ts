@@ -7,6 +7,7 @@ import { collectRowPrivateFiles, FileUses } from "./file-uses.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
 import { Lives, type LiveIndex, type Query } from "./live.ts";
 import { Log } from "./log.ts";
+import { withoutCollections } from "./scrub-legacy.ts";
 import { Directory, page, type Index, type Pointer } from "./directory.ts";
 import { personal, refers, separate } from "./private.ts";
 import { hasPrivateFile, PRIVATE_FILE, Refusal, type Fields, type Type } from "./schema.ts";
@@ -197,6 +198,10 @@ export class Store {
     return !this.#host.keys || this.log.owns(act) || this.#provenErase.has(act.act);
   }
   #readAct = (act: Act, mine: boolean): Act | undefined => {
+    if (!mine && act.do.some(change => this.#neverShared.has(change.in))) {
+      this.#scrubPending ||= !this.log.owns(act);
+      return withoutCollections(this.#neverShared)(act);
+    }
     if (act.erase && (!mine || act.by.agent || act.by.person !== this.person && act.by.person !== this.log.linked || act.via !== "window"
       || !this.#eraseTrusted(act) || !this.#privateTargets(act))) return;
     if (act.redacted && (!mine || act.do.some(c => c.redacted && this.#order.erased.get(targetKey(c)) !== c.redacted.by))) return;
@@ -262,10 +267,13 @@ export class Store {
       return scrubbed;
     }, signal);
   }
+  #scrubPending = false;
   async #scrubAtOpening(): Promise<void> {
+    this.#scrubPending = false;
     try { await this.scrubShared(); }
     catch (error) {
       if (!(error instanceof Error)) throw error;
+      this.#scrubPending = true;
       this.#host.privacy?.tell?.({
         en: "Orbit could not yet remove open tabs that an earlier build saved in shared history. It tries again before Git sends and when Orbit next opens.",
         zh: "Orbit 暂时无法从共享历史中移除早期版本保存的已打开标签页。Git 发送前以及下次打开 Orbit 时会再次尝试。",
@@ -620,6 +628,7 @@ export class Store {
     return this.#work.once("kernel:look", "now", async () => {
       const startup = !this.ready;
       if (startup) await this.log.clean();
+      if (startup) await this.#scrubAtOpening();
       const first = !this.#began, paths = !this.ready || this.#scan ? undefined : [...this.#paths], verify = this.#audit;
       this.#scan = this.#audit = false;
       this.#paths.clear();
@@ -655,7 +664,7 @@ export class Store {
       this.#began = this.ready = true;
       await this.#scrubErased();
       if (this.#order.erased.size && !this.#stop.aborted) await this.redactOwn();
-      if (startup) await this.#scrubAtOpening();
+      if (this.#scrubPending) await this.#scrubAtOpening();
       this.#tell();
       if (this.#onAside) {
         let count = 0, newer = false;

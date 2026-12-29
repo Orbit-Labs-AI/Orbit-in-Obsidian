@@ -298,6 +298,8 @@ export class GitCarrier implements Carrier, Transport {
     signal.addEventListener("abort", () => this.#leaving.delete(prepare), { once: true });
   }
 
+  async prepare(signal: AbortSignal): Promise<void> { for (const prepare of [...this.#leaving]) await prepare(signal); }
+
   touched(path: string, { folder = false, byOrbit = false, deleted = false } = {}): void {
     if (!this.#run && !this.#backup) return;
     const reason = neverMoves(path);
@@ -567,7 +569,7 @@ export class GitCarrier implements Carrier, Transport {
       const exchange = new Exchange({
         repo, ...settings, team: this.team, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
         ignoresChanged: () => { if (owner.#opened?.exchange === exchange) owner.#apply(true); },
-        prepare: async signal => { for (const prepare of [...owner.#leaving]) await prepare(signal); },
+        prepare: signal => owner.prepare(signal),
         get guard() { if (!owner.#guard) throw new Trouble("unguarded"); return owner.#guard; }, get receive() { return owner.#receive; },
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });

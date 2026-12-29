@@ -19,6 +19,8 @@ async function lab(t: TestContext) {
   const log: string[] = [];
   const live = new Set<Recorder>();
   t.after(() => Promise.all([...live].map(one => one.close())));
+  let prepare = async (_: (path: string, text: string) => Promise<void>) => {};
+  const before = (run: typeof prepare) => { prepare = run; };
   async function writer(name: string, mixed = false) {
     const { root, device } = await folder(name);
     const write = async (path: string, text: string) => {
@@ -31,7 +33,7 @@ async function lab(t: TestContext) {
     const source: RecordHost = {
       options: { root, configDir: ".obsidian", deviceDir: async () => device, clock: clock() },
       guard: { ...simpleGuard }, local, program: "", mixed: () => mixed, paused: () => false,
-      approved: async () => binding, scope: async () => vault,
+      approved: async () => binding, scope: async () => vault, prepare: async () => { await prepare(write); },
       async sign(line) { log.push(line); return { line, signature: "signed", key: "writer" }; },
     };
     function start() {
@@ -50,7 +52,7 @@ async function lab(t: TestContext) {
     };
     return { root, start, source, write, git, read, interrupt, restore: () => { local.write = save; } };
   }
-  return { writer, log, there, tip, seed, at, road };
+  return { writer, log, there, tip, seed, at, road, before };
 }
 
 test("two computers keep independent roots and never move the staged index, checkout or upstream", { tags: ["git.live-backup", "git.auto-cycle", "git.safe-stops"] }, async t => {
@@ -238,4 +240,15 @@ test("a missing vault identity and two recorders cannot produce a false receipt"
   assert.equal(first.checkpoint!.receipt, null);
   await assert.rejects(second.run(t.signal), /locked/);
   assert.equal(log.length, 0);
+});
+
+test("a backup runs what the store registered before it takes the shared log", { tags: ["git.live-backup"] }, async t => {
+  const { writer, there, tip, before } = await lab(t);
+  const a = await writer("Alice");
+  await a.write("Orbit-Ob/log/dev/w-1-1.0123456789abcdef0123.jsonl", "secret tab\n");
+  before(async write => { await write("Orbit-Ob/log/dev/w-1-1.0123456789abcdef0123.jsonl", "scrubbed\n"); });
+  await a.start().run(t.signal);
+  const files = await there("ls-tree", "--name-only", "-r", await tip());
+  assert.match(files, /Orbit-Ob\/log\//);
+  assert.equal(await there("show", (await tip()) + ":Orbit-Ob/log/dev/w-1-1.0123456789abcdef0123.jsonl"), "scrubbed");
 });

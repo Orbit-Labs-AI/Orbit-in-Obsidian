@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { describe, it, type TestContext } from "node:test";
 import { guardModule } from "../../../src/contracts/guard.ts";
 import {
   layoutHost, layoutModule, listDeviceTabs, openDeviceTabs, saveTabHandoff, setStartupViews, startupConfig, tabHandoff,
 } from "../../../src/contracts/layout.ts";
 import { offer, Orbit, Refusal, type Act, type Module } from "../../../src/kernel/index.ts";
+import { SCRUBBED } from "../../../src/kernel/store/scrub-legacy.ts";
 import guard from "../../../src/modules/guard/index.ts";
 import layout from "../../../src/modules/layout/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -149,9 +151,9 @@ describe("tab handoff stays personal when the vault changes hands", { tags: ["la
     const { orbit } = await start(t, laptop);
     const key = await oldSnapshot(world, orbit, "oldphone");
     assert.ok(log(laptop).includes(first), "the older build wrote the private path into shared history");
-    await world.finish(hub.meet(laptop, "sync"));
+    await world.finish(hub.meet(laptop, "git"));
     const published = [...hub.files].some(([name, raw]) => name.startsWith("log/") && raw.includes(first));
-    await world.finish(hub.meet(peer, "sync"));
+    await world.finish(hub.meet(peer, "git"));
     const arrived = log(peer).includes(first);
     const colleague = await start(t, peer, { team: "bob" });
     assert.deepEqual(await colleague.offers(), []);
@@ -214,22 +216,30 @@ describe("tab handoff stays personal when the vault changes hands", { tags: ["la
   });
 });
 
+const keyed = (id: string) => ({ keys: {
+  id, sign: async (text: string) => createHash("sha256").update(id + text).digest("base64url"),
+  check: async (text: string, seal: { readonly sig: string }) => createHash("sha256").update(id + text).digest("base64url") === seal.sig,
+} });
+const others = (list: Act[]) => list.filter(act => act.op !== saveTabHandoff.id && act.op !== SCRUBBED);
+const carried = (hub: Hub) => [...hub.files].filter(([name]) => name.startsWith("log/")).map(([, raw]) => raw).join("\n");
+
 describe("shared history from earlier builds loses its tab handoffs before it travels", { tags: ["layout.account-tabs"] }, () => {
-  it("a mixed shared file keeps every other act in order and replays it the same", async t => {
+  it("a mixed shared file keeps every other act, leaves no sequence gap and replays the same", async t => {
     const world = new World(125), laptop = new Device(world, modules);
     const first = await start(t, laptop);
     await first.save(second);
     await mixedHistory(world, first.orbit);
-    assert.ok(log(laptop).split("\n").some(line => line.includes(setStartupViews.id)) && tabDetails.test(log(laptop)));
-    const kept = acts(laptop).filter(act => act.op !== saveTabHandoff.id), shown = JSON.stringify([...first.orbit.me.all(startupConfig)]);
+    assert.match(log(laptop), tabDetails);
+    const before = acts(laptop), shown = JSON.stringify([...first.orbit.me.all(startupConfig)]);
     await world.finish(laptop.disk.leave());
     assert.doesNotMatch(log(laptop), tabDetails);
-    assert.deepEqual(acts(laptop), kept);
+    assert.deepEqual(others(acts(laptop)), others(before));
+    assert.deepEqual(acts(laptop).map(act => [act.act, act.n]), before.map(act => [act.act, act.n]));
     assert.ok(log(laptop, "private/log/").includes(second));
     await world.finish(first.orbit.close());
     const again = await start(t, laptop);
     assert.equal(JSON.stringify([...again.orbit.me.all(startupConfig)]), shown);
-    assert.deepEqual(await again.offers(), []);
+    assert.deepEqual((await world.finish(again.orbit.store.health())).missing, []);
     assert.deepEqual([...again.orbit.store.log.unread], []);
   });
 
@@ -239,7 +249,7 @@ describe("shared history from earlier builds loses its tab handoffs before it tr
       const world = new World(300 + nth), laptop = new Device(world, modules);
       const first = await start(t, laptop, { doomed: true });
       await mixedHistory(world, first.orbit);
-      const kept = acts(laptop).filter(act => act.op !== saveTabHandoff.id);
+      const kept = others(acts(laptop));
       laptop.fuse.left = nth;
       void laptop.disk.leave().catch(() => {});
       await world.run(world.now + 60_000);
@@ -253,25 +263,121 @@ describe("shared history from earlier builds loses its tab handoffs before it tr
       laptop.cut("power");
       const again = await start(t, laptop);
       assert.doesNotMatch(log(laptop), tabDetails, `cut at step ${nth}`);
-      assert.deepEqual(acts(laptop), kept, `cut at step ${nth}`);
+      assert.deepEqual(others(acts(laptop)), kept, `cut at step ${nth}`);
       assert.deepEqual([...again.orbit.store.log.unread], [], `cut at step ${nth}`);
     }
     assert.ok(cuts > 2);
   });
 
-  it("neither Git nor Obsidian Sync carries an old handoff that appears while Orbit runs", async t => {
-    for (const [carrier, kind] of [["git", "git"], ["obsidian-sync", "sync"]] as const) {
-      const world = new World(kind === "git" ? 126 : 127), hub = new Hub(world);
-      const laptop = new Device(world, modules), phone = new Device(world, modules);
-      const { orbit } = await start(t, laptop, { carrier });
+  it("Git carries no old handoff that appears while Orbit runs, and a peer sees no gap", async t => {
+    const world = new World(126), hub = new Hub(world);
+    const laptop = new Device(world, modules), phone = new Device(world, modules);
+    const { orbit } = await start(t, laptop, { carrier: "git" });
+    await mixedHistory(world, orbit);
+    const kept = others(acts(laptop));
+    await world.finish(hub.meet(laptop, "git"));
+    assert.doesNotMatch(carried(hub), tabDetails);
+    await world.finish(hub.meet(phone, "git"));
+    assert.deepEqual(others(acts(phone)), kept);
+    const mine = await start(t, phone, { carrier: "git" });
+    assert.deepEqual((await world.finish(mine.orbit.store.health())).missing, []);
+  });
+
+  it("an own signed group keeps a valid signature on every act it keeps", async t => {
+    const world = new World(128), laptop = new Device(world, modules, "me", keyed("k1"));
+    const { orbit } = await start(t, laptop);
+    await mixedHistory(world, orbit);
+    const kept = others(acts(laptop));
+    assert.ok(await world.finish(orbit.store.log.proven(kept[0]!.act)));
+    await world.finish(laptop.disk.leave());
+    assert.doesNotMatch(log(laptop), tabDetails);
+    for (const act of kept) assert.ok(await world.finish(orbit.store.log.proven(act.act)), act.act);
+  });
+
+  it("a group signed by another key is never stripped: Git refuses to send instead", async t => {
+    const world = new World(129), hub = new Hub(world), laptop = new Device(world, modules, "me", keyed("k1"));
+    const first = await start(t, laptop);
+    await mixedHistory(world, first.orbit);
+    await world.finish(first.orbit.close());
+    const later = new Device(world, modules, "me", keyed("k2"));
+    later.disk = laptop.disk; later.local = laptop.local;
+    await start(t, later, { carrier: "git" });
+    const before = log(later);
+    await assert.rejects(world.finish(hub.meet(later, "git")), Refusal);
+    assert.equal(log(later), before);
+    assert.doesNotMatch(carried(hub), tabDetails);
+  });
+
+  it("an unreadable shared log stops Git from sending instead of being skipped", async t => {
+    const world = new World(130), hub = new Hub(world), laptop = new Device(world, modules);
+    const { orbit } = await start(t, laptop, { carrier: "git" });
+    await mixedHistory(world, orbit);
+    const read = laptop.disk.read.bind(laptop.disk);
+    laptop.disk.read = async path => { if (path.startsWith("log/")) throw new Error("EBUSY: resource busy"); return read(path); };
+    await assert.rejects(world.finish(hub.meet(laptop, "git")), /EBUSY/);
+    assert.doesNotMatch(carried(hub), tabDetails);
+    laptop.disk.read = read;
+    await world.finish(hub.meet(laptop, "git"));
+    assert.doesNotMatch(carried(hub), tabDetails);
+  });
+
+  it("a handoff read from shared history at a cold start never enters the tables", async t => {
+    const world = new World(131), laptop = new Device(world, modules);
+    const first = await start(t, laptop);
+    const key = await oldSnapshot(world, first.orbit, "oldphone");
+    await world.finish(first.orbit.close());
+    const again = await start(t, laptop);
+    assert.equal(again.orbit.me.get(tabHandoff, key), undefined);
+    assert.doesNotMatch(log(laptop), tabDetails);
+    await world.finish(again.orbit.close());
+    const third = await start(t, laptop);
+    assert.equal(third.orbit.me.get(tabHandoff, key), undefined);
+  });
+
+  it("with Obsidian Sync, a running peer scrubs an old build's file when it arrives, and the next round removes it from the carrier", async t => {
+    const world = new World(132), hub = new Hub(world);
+    const old = new Device(world, modules), peer = new Device(world, modules);
+    const colleague = await start(t, peer, { team: "bob" });
+    const writer = await start(t, old);
+    const key = await oldSnapshot(world, writer.orbit, "oldphone");
+    await world.finish(hub.meet(old, "sync"));
+    assert.match(carried(hub), tabDetails, "Obsidian Sync carries what an old build wrote: there is no hook before upload");
+    await world.finish(hub.meet(peer, "sync"));
+    await world.finish(colleague.orbit.still());
+    assert.doesNotMatch(log(peer), tabDetails);
+    assert.deepEqual(await colleague.offers(), []);
+    await assert.rejects(() => colleague.resume(key), Refusal);
+    await world.finish(hub.meet(peer, "sync"));
+    assert.doesNotMatch(carried(hub), tabDetails);
+  });
+
+  it("with Obsidian Sync, a peer that opens after an old build's file arrived scrubs it before it reads", async t => {
+    const world = new World(133), hub = new Hub(world);
+    const old = new Device(world, modules), peer = new Device(world, modules);
+    const writer = await start(t, old);
+    const key = await oldSnapshot(world, writer.orbit, "oldphone");
+    await world.finish(hub.meet(old, "sync"));
+    await world.finish(hub.meet(peer, "sync"));
+    assert.match(log(peer), tabDetails);
+    const colleague = await start(t, peer, { team: "bob" });
+    assert.doesNotMatch(log(peer), tabDetails);
+    assert.equal(colleague.orbit.me.get(tabHandoff, key), undefined);
+    assert.deepEqual(await colleague.offers(), []);
+    await assert.rejects(() => colleague.resume(key), Refusal);
+    assert.deepEqual(colleague.opened, []);
+  });
+
+  it("a scrub and new writes at the same time lose no file", async t => {
+    for (const seed of [134, 135, 136, 137]) {
+      const world = new World(seed), laptop = new Device(world, modules);
+      const { orbit } = await start(t, laptop);
       await mixedHistory(world, orbit);
-      const kept = acts(laptop).filter(act => act.op !== saveTabHandoff.id);
-      await world.finish(hub.meet(laptop, kind));
-      const carried = [...hub.files].filter(([name]) => name.startsWith("log/")).map(([, raw]) => raw).join("\n");
-      assert.doesNotMatch(carried, tabDetails, carrier);
-      await world.finish(hub.meet(phone, kind));
-      assert.doesNotMatch(log(phone), tabDetails, carrier);
-      assert.deepEqual(acts(phone), kept, carrier);
+      const mark = (target: string) => orbit.me.call(setStartupViews, { scope: "person", entries: [{ kind: "note", target, place: "tab" }] }, { press: orbit.press() });
+      await world.finish(Promise.all([laptop.disk.leave(), mark("A.md"), mark("B.md"), laptop.disk.leave()]));
+      await world.finish(orbit.still());
+      assert.doesNotMatch(log(laptop), tabDetails, String(seed));
+      assert.deepEqual([...orbit.store.log.unread], [], String(seed));
+      assert.equal(others(acts(laptop)).filter(act => act.op === setStartupViews.id).length, 5, String(seed));
     }
   });
 });

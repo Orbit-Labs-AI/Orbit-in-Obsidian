@@ -56,6 +56,7 @@ export function createDesk(host: DeskHost, setup: Setup, catalogue: Catalogue): 
     const recorder = new Recorder({
       ...host, program: active.program, guard: protect,
       approved: (repo, signal) => access.approved(repo, signal),
+      prepare: signal => carrier.prepare(signal),
       paused: () => carrier.onHold || host.paused() || life.aborted,
     });
     const dirty = new Map<string, boolean>();

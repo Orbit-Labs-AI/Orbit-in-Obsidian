@@ -20,13 +20,14 @@ export class Hub {
   constructor(world: World, merge: Merge = (_, ours) => ours) { this.#world = world; this.#merge = merge; }
 
   meet(device: Device, kind: Kind): Promise<void> {
-    const turn = (this.#turn.get(device) ?? Promise.resolve()).then(() => this.#meet(device, kind));
+    const go = () => this.#meet(device, kind);
+    const turn = (this.#turn.get(device) ?? Promise.resolve()).then(go, go);
     this.#turn.set(device, turn);
     return turn;
   }
 
   async #meet(device: Device, kind: Kind): Promise<void> {
-    await device.disk.leave();
+    if (kind === "git") await device.disk.leave();
     const base = this.#bases.get(device) ?? new Map<string, string>();
     this.#bases.set(device, base);
     const steps: { readonly gone: boolean; readonly name: string; run(): void }[] = [];
