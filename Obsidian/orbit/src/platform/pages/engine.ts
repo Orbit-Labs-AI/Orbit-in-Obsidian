@@ -1,7 +1,8 @@
 import type { Guard } from "../../contracts/guard.ts";
 import type { Protection } from "../host/protection.ts";
 import type { Clock } from "../../kernel/index.ts";
-import { assertVaultPath, normalizeVaultPath } from "../host/names.ts";
+import { assertVaultPath } from "../host/names.ts";
+import { normalizeVaultPath } from "../../shared/path.ts";
 import { clashKeys, clashRecord, type ClashStore } from "./clash.ts";
 import { isRenameTurn, type Origin, type PageChange, type PageNow, type Pages, type PageWork, type Pane } from "./contract.ts";
 import { bytesEqual, decodeBytes, decodeUtf8, encodeBytes, encodeUtf8, isTruncatedBytes, isTruncatedText, sameStamp, type FileStamp, type RecoveryReport, type WriteJournal } from "./journal.ts";

@@ -25,14 +25,14 @@ async function deviceDir(): Promise<string> {
   return folder;
 }
 
-const sameVersion = (seen: string | null) => (now: Uint8Array | null) => now === null ? seen === null :
-  seen !== null && blobId(seen.length === 64 ? "sha256" : "sha1", now) === seen;
-
 export function importGitTimers(root: string, configDir: string, signal: AbortSignal) {
   return bringTimers({ root, configDir, deviceDir }, signal);
 }
 
-export function incomingNotes(pages: Place["pages"], blocked: (path: string) => boolean): Pick<GitCarrierOptions, "note" | "waits"> {
+const sameVersion = (seen: string | null) => (now: Uint8Array | null) => now === null ? seen === null :
+  seen !== null && blobId(seen.length === 64 ? "sha256" : "sha1", now) === seen;
+
+export function incomingNotes(pages: Pick<PagesRuntime, "note"> | undefined, blocked: (path: string) => boolean): Pick<GitCarrierOptions, "note" | "waits"> {
   return {
     waits: path => !pages && isNote(path) ? "later" : blocked(path) ? "open" : null,
     async note(path, seen, bytes, install, guard) {

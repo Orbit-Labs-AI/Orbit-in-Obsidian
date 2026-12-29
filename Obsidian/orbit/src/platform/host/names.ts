@@ -1,4 +1,5 @@
 import { Refusal } from "../../kernel/index.ts";
+import { vaultPathInput } from "../../shared/path.ts";
 
 const IGNORED_IN_NAMES = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu;
 const CONTROL_CHARS = /\p{Cc}/u;
@@ -23,10 +24,6 @@ export interface NameClash {
 export interface PathClashOptions {
   readonly configDir?: string;
   readonly guarded?: readonly string[];
-}
-
-export function normalizeVaultPath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\/+|\/+$/g, "");
 }
 
 export function nameKey(name: string): string {
@@ -117,7 +114,7 @@ export function shortNameTwin(name: string, siblings: Iterable<string> | undefin
 export function isProtectedVaultPath(cleanPath: string, configDir = ".obsidian", target = cleanPath): boolean {
   if (!cleanPath) return false;
   const parts = cleanPath.split("/");
-  const configParts = normalizeVaultPath(configDir).split("/").filter(Boolean).map(nameKey);
+  const configParts = vaultPathInput(configDir).split("/").filter(Boolean).map(nameKey);
   if (configParts.length > 0 && parts.length >= configParts.length && configParts.every((seg, idx) => nameKey(parts[idx]!) === seg)) {
     return true;
   }
@@ -179,7 +176,7 @@ export function pathClashes(
   const guardedRaw = typeof options === "object" && options.guarded
     ? options.guarded
     : [configDir, "Tools/obsidian", "Orbit"];
-  const guardedKeys = guardedRaw.map(item => pathKey(normalizeVaultPath(item))).filter(Boolean);
+  const guardedKeys = guardedRaw.map(item => pathKey(vaultPathInput(item))).filter(Boolean);
   const isGuarded = (key: string) => guardedKeys.some(folder => key === folder || key.startsWith(folder + "/"));
 
   const spellings = new Map<string, Set<string>>();

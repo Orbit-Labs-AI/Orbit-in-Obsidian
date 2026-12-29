@@ -9,7 +9,6 @@ import {
   assertVaultPath,
   isProtectedVaultPath,
   nameKey,
-  normalizeVaultPath,
   pathClashes,
   pathKey,
   portable,
@@ -18,6 +17,7 @@ import {
   portablePath,
   shortNameTwin,
 } from "../../src/platform/host/names.ts";
+import { normalizeVaultPath } from "../../src/shared/path.ts";
 import { joinDiskPath, nativeDiskPath, requirePlainFile, verifyPhysicalPath } from "../../src/platform/desktop/paths.ts";
 import { createObsidianFiles, sanitizeSaveName } from "../../src/platform/services/index.ts";
 import { Device, World } from "../kit/world/world.ts";
