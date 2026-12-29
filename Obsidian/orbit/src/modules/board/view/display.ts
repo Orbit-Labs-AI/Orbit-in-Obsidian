@@ -13,7 +13,7 @@ const words = {
   up: ["上移", "Move up"], down: ["下移", "Move down"], hide: ["隐藏", "Hide"], first: ["已在最前", "Already first"], last: ["已在最后", "Already last"],
   moreTeam: ["开始日期、预计用时、提出人和时间", "Start date, estimate, asked by and timestamps"],
   moreSolo: ["开始日期、预计用时和时间", "Start date, estimate and timestamps"],
-  advanced: ["高级", "Advanced"], layout: ["布局", "Layout"], layouts: ["布局：{names}", "Layout: {names}"],
+  advanced: ["高级", "Advanced"], offered: ["对现在显示的任务", "For the tasks that are shown"], layout: ["布局", "Layout"], layouts: ["布局：{names}", "Layout: {names}"],
   reset: ["恢复默认", "Reset display"],
 } as const satisfies Record<string, Words>
 
@@ -126,7 +126,7 @@ const Display = component({
         },
       }, [
         seldom.length > 0 && h(PropertyList, { key: "seldom", label: words.advanced, properties: seldom }),
-        offered.length > 0 && h(ActionRow, { key: "offered" }, offered.map(({ id, icon, label, blocked, onPress }) => h(Button, { key: id, ...icon && { icon }, ...blocked && { blocked }, label, onPress }))),
+        offered.length > 0 && h(ActionRow, { key: "offered", label: words.offered }, offered.map(({ id, icon, label, blocked, onPress }) => h(Button, { key: id, ...icon && { icon }, ...blocked && { blocked }, label, onPress }))),
       ]),
       customized && h(Button, { label: words.reset, onPress: () => board.resetDisplay() }),
     ]

@@ -509,7 +509,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.until("none is open", () => document.querySelector(".orbit-page-body")!.textContent!.includes("No task is open"))
     ok(!(await page.text()).includes("Clear all"))
     await page.press("Show finished ones", ".orbit-page-body")
-    await page.until("the finished one", () => document.querySelector(".orbit-list-line")?.textContent?.includes("Order ink") || document.querySelector(".orbit-list-line"))
+    await page.until("the finished one", () => document.querySelector(".orbit-list-line[data-kind=row]")?.textContent?.includes("Order ink"))
   }))
 
   test("alone nothing on the page names a colleague, in every layout, Display and both languages", { timeout: 55_000 }, () => stand({}, async page => {
