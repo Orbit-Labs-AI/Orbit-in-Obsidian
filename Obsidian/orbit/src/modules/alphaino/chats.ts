@@ -1,3 +1,4 @@
+import type { MayChange } from "../../contracts/access.ts";
 import { BUILT_IN, cannot, isActive, requests } from "../../contracts/agent.ts";
 import {
   answerOf, chatOf, chatRefusals, chats, inChat, isTeamTurn, keepReading, limits, memberChat, NEW, nextOf, nexts, readingOf, readings, teamTurnOf, turns, updateChat,
@@ -13,6 +14,33 @@ type Reading = Of<typeof keepReading.input>;
 
 const missing = () => new Refusal("missing", { zh: "找不到这条记录。", en: "The record is not here." });
 const refuse = (code: keyof typeof chatRefusals) => new Refusal(code, chatRefusals[code]);
+const allowed = { yes: true } as const;
+const readOnly = { yes: false, code: "not-allowed", says: { zh: "只有发起人可以修改这段团队对话。", en: "Only the member who started this team chat can change it." } } as const;
+
+function ownsChat(chat: Chat, by: By): boolean {
+  return memberChat(chat) && chat.member === by.person && (!by.agent || by.agent.id === BUILT_IN);
+}
+
+export const mayChangeChat: MayChange<typeof chats> = (change, by) => {
+  if (change.is === "create") return !change.set.member || !by.agent && !by.solo && change.set.member === by.person ? allowed : readOnly;
+  const chat = change.before;
+  if (chat.$.private) return allowed;
+  if (!ownsChat(chat, by) || change.is === "change" && change.field === "member" && change.new !== chat.member) return readOnly;
+  return allowed;
+};
+
+export const mayChangeTurn: MayChange<typeof turns, typeof chats> = (change, by) => {
+  if (change.is !== "create") {
+    if (change.before.$.private) return allowed;
+    if (change.before.$.made.by?.person !== by.person || change.is === "change" && change.field === "chat" && change.new !== change.before.chat) return readOnly;
+  }
+  const chat = change.is === "create" ? change.set.chat : change.before.chat;
+  const parent = chat && change.other(chats, chat, "restoring");
+  if (!parent) return readOnly;
+  if (parent === "new" || parent.before.$.private) return change.is === "create" ? allowed : readOnly;
+  return ownsChat(parent.before, by) ? allowed : readOnly;
+};
+
 const letters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function titleOf(words: string): string {
@@ -214,7 +242,8 @@ export function chatHandlers(me: string, team = false): Handlers {
       if (!question || !question.chat || question.after) throw missing();
       const { chat, turn: after } = question, shared = !question.$.private;
       const parent = current(tx.visible, chat, { member: shared ? me : null });
-      if (!inChat(question, parent) || shared && (!team || row.from || holdsSecret(words))) throw refuse("not-yours");
+      if (!inChat(question, parent) || shared && (!team || row.from)) throw refuse("not-yours");
+      if (shared && holdsSecret(words)) throw refuse("secret");
       const turn = answerOf(request), had = tx.visible.get(turns, turn);
       if (had && inChat(had, parent) && had.request === request && had.after === after && had.chat === chat) return { turn, already: true };
       if (had || tx.fate(turns, turn) === "deleted") throw cannot("over");

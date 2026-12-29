@@ -1,6 +1,8 @@
 import { deepStrictEqual, doesNotMatch, match, ok, strictEqual } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { updateSettings } from "../../../src/kernel/index.ts";
+import { viewAnswer } from "../../../src/contracts/answer.ts";
+import { pressOf } from "../../../src/modules/agent/view.ts";
 import { requestsOn, type RequestSeen } from "../../../src/contracts/agent.ts";
 import { answerOf, createQuestion, getChat, type ChatKey } from "../../../src/contracts/alphaino.ts";
 import { createComment } from "../../../src/contracts/comment.ts";
@@ -70,15 +72,19 @@ test("a private note answers its own chat but never reaches the model in the nex
   deepStrictEqual(order(lab), [own.key, shared.ask.request]);
 });
 
-test("a team sending uses only the member's local agent and the shared history, not personal instructions or attachments", {
-  tags: ["alphaino.live-answer", "context.privacy"],
-}, async t => {
+async function teamLab(t: TestContext) {
   const lab = new Lab(), setup = lab.device.setup.bind(lab.device), host = lab.device.host.bind(lab.device);
   lab.device.setup = () => ({ ...setup(), workspace: { kind: "team", name: "Harbour" } });
   lab.device.host = () => ({ ...host(), privacy: { tell() {} } });
   await lab.open();
   t.after(() => lab.device.close());
-  const { me } = lab.orbit;
+  return lab;
+}
+
+test("a team sending uses only the member's local agent and the shared history, not personal instructions or attachments", {
+  tags: ["alphaino.live-answer", "context.privacy"],
+}, async t => {
+  const lab = await teamLab(t), { me } = lab.orbit;
   await lab.soon(me.call(updateSettings, { for: "person", set: { "alphaino.instructions": "PRIVATE_MANNER" } }));
   await lab.soon(me.call(createQuestion, { words: "PRIVATE_QUESTION", files: [{ name: "local", type: "text/plain", title: "PRIVATE_FILE" }] }));
   const send = async (words: string, chat?: ChatKey) => {
@@ -108,7 +114,23 @@ test("a team sending uses only the member's local agent and the shared history, 
   later.end();
   await lab.pass();
   deepStrictEqual(lab.state(pending), ["stopped", null]);
+  const stopped = (await lab.soon(me.call(viewAnswer, { request: pending.ask.request }))).out;
+  deepStrictEqual([stopped.whole, stopped.seen, pressOf(stopped)], [false, null, null]);
   strictEqual((await replies(lab, question.chat)).length, 2);
+});
+
+test("a team reply refused for credentials explains why and never offers manual placement", { tags: ["alphaino.chat", "agent.progress"] }, async t => {
+  const lab = await teamLab(t), { me } = lab.orbit, words = "Check credentials";
+  const { out } = await lab.soon(me.call(createQuestion, { share: "credentials", words }));
+  lab.door.play = one => { one.say("Bearer " + "synthetic".repeat(3)); one.end(); };
+  const request = lab.request({ key: out.turn, words, about: [about(out.turn)] });
+  await lab.send(request);
+  await lab.ends(request);
+  const kept = (await lab.soon(me.call(viewAnswer, { request: request.ask.request }))).out;
+  match(kept.says!.en, /credential/i);
+  match(kept.says!.zh, /凭据/);
+  deepStrictEqual([kept.why, kept.seen, pressOf(kept)], ["refused", null, null]);
+  deepStrictEqual(await replies(lab, out.chat), []);
 });
 
 test("three questions across two chats finish in order; replaying a waiting press or reopening cannot send twice", {

@@ -104,6 +104,7 @@ Writes the answer to a request, once; the request says which chat and question. 
 | `empty` | Nothing is written yet |
 | `not-yours` | Only the run that works on this request may write its answer |
 | `over` | The request was withdrawn or its time has passed |
+| `secret` | This reply may contain a key or sign-in credential. It was not added to the team chat. |
 
 ### Clear attachments and choices for the next question (`alphaino.clear-next`)
 

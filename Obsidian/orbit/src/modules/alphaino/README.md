@@ -24,7 +24,7 @@ Keys, addresses, accounts and limits stay in `model`; the place of the answer an
 
 ## What holds
 
-- **New team chat** uses a separate draft. The `share` field of `alphaino.create-question` identifies the sending, not the member. Orbit derives the turn from that key and the current member. Only the original member can append, with their local AlphainO. Everyone on the team can read the question and the completed answer. Only private chats can be renamed, removed and restored.
+- **New team chat** uses a separate draft. The `share` field of `alphaino.create-question` identifies the sending, not the member. Orbit derives the turn from that key and the current member. Only the original member can append, with their local AlphainO. Everyone on the team can read the question and the completed answer. Record rules reserve changes and conflict resolution for the member who started the chat. Only private chats can be renamed, removed and restored.
 - Team requests include no picks, files, private instructions or source records. They read only complete exchanges from that chat. Private chats retain their original scope; there is no operation to convert one. Keep provider keys and subscription credentials in the device’s credential store, outside the vault.
 
 - A chat sends the confirmed question and the newest complete exchanges that fit together in 60,000 characters. Resuming a reply continues only the unfinished answer to that same question. The host fills picture names with the bytes of private files at the network boundary. It records the numbered sources and marks the ones the answer cited before placing it.

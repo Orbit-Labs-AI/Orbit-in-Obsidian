@@ -426,13 +426,14 @@ export class Answers implements Answering {
     const { text, whole, press = null, drew, to = null } = row, found = isNote(to) ? await this.#passage(to) : null, now = typeof found === "string" ? null : found;
     const target = this.#gone(to) ? null : isNote(to) ? now && { ...to, version: now.version, parts: now.parts } : to;
     const place = isNote(target) ? await this.#context.work.run({ lane: "now" }, caller => previewNote(caller, target, text)) : target;
+    const way = place && wayTo("request:any", { to: place, text });
     const suffix = isNote(place) ? place.closing ?? "" : "";
     const removed = this.#removed(row.sources ?? undefined);
     const lost = this.#gone(to) ? "gone" : typeof found === "string" ? found : !place ? "unsafe" : removed ? "removed" : suffix ? "close" : isNote(to) && now && now.over !== null && isStill(to, now) ? "unsure" : null;
     return { to: place, seen: {
       text: text + suffix, whole, why: lost ?? row.why ?? null, says: lost ? worded({ why: lost, says: lost === "unsafe" || lost === "close" ? keptWhys[lost] : null, drew }) : row.says ?? null, how: to?.how ?? null,
       was: isNote(to) ? to.was : null, now: now && wordsOf(now), over: now?.over ?? null,
-      seen: place && wayTo("request:any", { to: place, text }) ? digest(JSON.stringify([row.$.revision, text, place, press, removed])) : null,
+      seen: way && way.chat !== "team" ? digest(JSON.stringify([row.$.revision, text, place, press, removed])) : null,
     } };
   }
 

@@ -90,6 +90,7 @@ const onlyOrbit: Name = { zh: "只有 Orbit 自己可以这样记录", en: "Only
 
 export const chatRefusals = {
   audience: { zh: "团队对话只能由发起人发送纯文字。私密内容、附件和密钥不能共享。", en: "Only the member who started a team chat can send text to it. Keep private context, attachments and credentials out of team chats." },
+  secret: { zh: "回答中可能包含密钥或登录凭据，未写入团队对话。", en: "This reply may contain a key or sign-in credential. It was not added to the team chat." },
   empty: { zh: "还没有写内容", en: "Nothing is written yet" },
   taken: { zh: "这个编号下已有另一条内容，这次没有写入；你的文字还在", en: "Something else stands under this key. Nothing was written, and your words are still here" },
   deleted: { zh: "这段对话已删除，没有写入；你的文字还在", en: "This chat was deleted, so nothing was written; your words are still here" },
@@ -140,7 +141,7 @@ export const addAnswer = operation({
   input: shape({ request, words, whole: flag({ zh: "是否写完", en: "Whether it was finished" }) }),
   output: shape({ turn: key("turn"), already: flag({ zh: "之前已写入", en: "It stood there before" }) }),
   writes: [writes(chats, { fields: ["last"] }), writes(turns, { create: true })],
-  refuses: { empty: chatRefusals.empty, deleted: chatRefusals.deleted, "not-yours": chatRefusals["not-yours"], over: refusals.over },
+  refuses: { empty: chatRefusals.empty, deleted: chatRefusals.deleted, secret: chatRefusals.secret, "not-yours": chatRefusals["not-yours"], over: refusals.over },
   says: (_, language) => language === "zh" ? "把回答写进对话" : "Write the answer into the chat",
 });
 export const updateChat = operation({

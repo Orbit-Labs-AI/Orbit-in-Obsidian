@@ -32,8 +32,8 @@ If Orbit cannot tell whether an answer finished writing after an interruption, p
 
 ## Find a chat again, also on another device
 
-Find chats by title, ordered by the latest exchange. A team chat shows the member who started it. Only that member can ask follow-up questions. Renaming, deleting and restoring apply to private chats. Stop active work before deleting one.
+Find chats by title, ordered by the latest exchange. A team chat shows the member who started it. Only that member can ask follow-up questions or resolve conflicting copies after syncing. Renaming, deleting and restoring apply to private chats. Stop active work before deleting one.
 
-Only the text in a team chat is shared. Source records, unfinished replies, drafts, model choices and attachments stay out of the shared conversation.
+Only the question and the completed answer are shared. Source records, drafts, model choices and attachments stay out of the conversation. If you stop a reply or Orbit detects credentials in it, the reply stays on this device. You can copy or discard it, but not add it to the team chat.
 
 Anyone who can read the vault or its history can read copies of private files. Before sharing either, check that both `Orbit-Ob/private/` and the older `Orbit/private/` are excluded and that no copies remain in the history.
