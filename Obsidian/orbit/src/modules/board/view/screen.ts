@@ -2,7 +2,7 @@ import { kinds, layouts, type BoardView, type KindData } from "../../../contract
 import { createTask } from "../../../contracts/task.ts"
 import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
-  component, derived, EmptyState, FailedState, fill, find, h, list, LoadingState, Page, PlainField, s, state, type Child, type From, type Line, type Surface, type Words,
+  component, derived, EmptyState, FailedState, fill, find, h, list, LoadingState, Page, PlainField, s, state, type Child, type From, type Line, type State, type Surface, type Words,
 } from "../../../ui/index.ts"
 import type { BoardCache } from "../cache.ts"
 import { KindBoard, kindSwitchLines, scopedStay, type KindInitial } from "../kind.ts"
@@ -44,19 +44,19 @@ const First = component({
 
 const Shown = component({
   id: "board-shown", name: ["看板的内容", "What the board shows"], purpose: ["今天、列表或分列，用的是同一批任务。", "Today, the list or the columns, of the same tasks."],
-  props: { board: s.own<Board>(), rows: s.own<Rows>() }, words, role: "none", keys: [], states: { rest: ["列表", "The list"], loading: ["正在读取", "Loading"], empty: ["没有任务", "No tasks"] },
+  props: { board: s.own<Board>(), rows: s.own<Rows>(), timedOut: s.own<State<boolean>>() }, words, role: "none", keys: [], states: { rest: ["列表", "The list"], loading: ["正在读取", "Loading"], empty: ["没有任务", "No tasks"] },
 }, ui => {
-  const { board, rows } = ui.props.peek()
+  const { board, rows, timedOut } = ui.props.peek()
   const today = derived(() => rows.today()), items = derived(() => rows.items()), given = derived(() => rows.entries(items.value, board.asked.value, null))
   const lanes = new Lanes(rows)
   const nothing = (): Child => board.tasks.value!.items.length === 0 ? h(First, { board })
-    : board.layout.value === "today" ? h(EmptyState, { reason: words.nothing, primary: { label: words.open, onPress: () => board.show("list") } })
-    : narrowed(board) ? h(EmptyState, { reason: words.fits, kind: "filtered", primary: { label: words.clear, onPress: () => board.clear() } })
-    : h(EmptyState, { reason: words.closed, primary: board.shown.value!.hidden.done ? { label: words.showDone, onPress: () => board.set({ done: "all" }) } : board.shown.value!.hidden.canceled ? { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) } : { label: words.showArchived, onPress: () => board.set({ showArchived: true }) } })
+    : board.layout.value === "today" ? h(EmptyState, { reason: words.nothing, exits: [{ label: words.open, onPress: () => board.show("list") }] })
+    : narrowed(board) ? h(EmptyState, { reason: words.fits, kind: "filtered", exits: [{ label: words.clear, onPress: () => board.clear() }] })
+    : h(EmptyState, { reason: words.closed, exits: [board.shown.value!.hidden.done ? { label: words.showDone, onPress: () => board.set({ done: "all" }) } : board.shown.value!.hidden.canceled ? { label: words.showCanceled, onPress: () => board.set({ showCanceled: true }) } : { label: words.showArchived, onPress: () => board.set({ showArchived: true }) }] })
   return () => {
     const { value: shown } = board.shown, layout = board.layout.value, view = board.asked.value, failed = board.loadFailed.value
     if (failed) return h(FailedState, { cause: failed, retry: { label: words.retry, onPress: () => board.retry() } })
-    if (!shown || !board.code.value || !board.guests.value) return h(LoadingState, { shape: layout === "columns" ? "cards" : "rows", count: 8, delay: 150, onRetry: () => board.retry() })
+    if (!shown || !board.code.value || !board.guests.value) return h(LoadingState, { shape: layout === "columns" ? "cards" : "rows", count: 8, delay: 150, onRetry: () => { timedOut.value = false; board.retry() }, onTimeout: () => { timedOut.value = true } })
     const drawn = layout === "today" ? today.value : items.value
     if (!drawn.length) return nothing()
     const guest = board.guest.value
@@ -88,8 +88,9 @@ const BoardPage = component({
   const { surface, device, around, cache, keepInput, onSelectKind } = ui.props.peek(), life = ui.life
   const stay = scopedStay(surface, life, around)
   const board = new Board({ ...surface, stay, life }, device, around, cache, keepInput ? undefined : null)
-  const { ground } = board.surface, rows = new Rows(board), typed = state(board.view.peek().search ?? ""), layout = state<string>(board.layout.peek())
+  const { ground } = board.surface, rows = new Rows(board), typed = state(board.view.peek().search ?? ""), layout = state<string>(board.layout.peek()), timedOut = state(false)
   const otherKinds = state<readonly KindData[]>([])
+  life.effect(() => { if (board.shown.value && board.code.value && board.guests.value && timedOut.peek()) timedOut.value = false })
   life.own(board.stay.items(kinds, all => { otherKinds.value = all.map(one => one.data) }))
   life.effect(() => { layout.value = board.layout.value })
   life.effect(() => { if (layout.value !== board.layout.peek()) board.show(layout.value) })
@@ -145,10 +146,10 @@ const BoardPage = component({
       news: h(ViewNews, { board }),
       wide: !today && (board.layout.value === "columns" || board.guest.value != null),
       ...some && { tools: today ? [] : [filter, ...display ? [display] : []], find: { label: words.search, value: typed }, views: { label: words.layout, value: layout, options: options.value } },
-      act: { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() },
+      ...!board.loadFailed.value && !timedOut.value && { act: { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() } },
       ...some && !today && { counts: counts() }, ...(some || all || phoneInbox) && { more },
       foot: board.chosen.value.size > 0 ? h(ChosenBar, { board, rows }) : h(Foot, { board }),
-    }, h(Faults, { board }), h(Shown, { board, rows }))
+    }, h(Faults, { board }), h(Shown, { board, rows, timedOut }))
   }
 })
 
