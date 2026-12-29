@@ -75,7 +75,7 @@ export class Switch {
     if (!proof.carrierReady?.() || !proof.recordsReady?.()) throw new Refusal("preview", {
       zh: "新版同步和旧记录导入尚未全部就绪。旧版将继续运行。", en: "Sync and record import are not both ready. The old plugins will keep running.",
     });
-    if (!proof.allSent?.()) throw new Refusal("pending", { zh: "请等所有更改都同步后再切换。", en: "Wait until all changes have been sent." });
+    if (!proof.allSent?.()) throw new Refusal("pending", { zh: "请等所有修改都同步后再切换。", en: "Wait until all changes have been sent." });
     if (!proof.listIsLocal?.()) throw new Refusal("shared", { zh: "请先停止在设备间同步插件列表。", en: "Stop sharing the active plugin list between devices first." });
   }
 
