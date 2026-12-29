@@ -87,13 +87,14 @@ export function sharedHandlers(context: Context) {
         const host = context.use(sharedFiles, turn);
         if (!valid() || !host.ready()) throw refused("stale");
         try {
-          await context.work.run({ lane: "now", from: turn }, async owner => {
-            const { out: { token } } = await owner.call(syncHold, { operation: cleanShared.id, for: cleanShared.name });
-            try {
-              const validNow = async () => valid() && (await evidence(turn, true))?.stamp === reviewed.stamp && valid();
-              if (!await host.commit(reviewed.plan, validNow)) throw refused("stale");
-            } finally { await owner.call(syncRelease, { token }); }
-          });
+          const { out: { token } } = await context.work.run({ lane: "now", from: turn }, async owner =>
+            owner.call(syncHold, { operation: cleanShared.id, for: cleanShared.name }));
+          try {
+            const validNow = async () => valid() && (await evidence(turn, true))?.stamp === reviewed.stamp && valid();
+            if (!await host.commit(reviewed.plan, validNow)) throw refused("stale");
+          } finally {
+            await context.work.run({ lane: "now" }, async release => release.call(syncRelease, { token }));
+          }
         } catch (error) {
           throw notify(turn, error instanceof Refusal && error.code === "stale" ? "stale" : "failed");
         }

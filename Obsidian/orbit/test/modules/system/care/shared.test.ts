@@ -1,13 +1,18 @@
 import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
+import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { careContract, cleanShared, inspectShared } from "../../../../src/contracts/system-care.ts";
 import { diagnostic, systemModule } from "../../../../src/contracts/system.ts";
-import { transport, type Transport } from "../../../../src/contracts/sync.ts";
+import { syncStatus, transport, type Transport } from "../../../../src/contracts/sync.ts";
 import { oldVersion, start, transferHost } from "../../../../src/contracts/transfer.ts";
 import { contract, implement, offer, settingsParts, updateSettings } from "../../../../src/kernel/index.ts";
 import { modules } from "../../../../src/modules/index.ts";
 import { careHandlers } from "../../../../src/modules/system/care/index.ts";
 import { sharedCare } from "../../../../src/platform/services/system-care.ts";
+import { blobId } from "../../../../src/platform/desktop/git/index.ts";
+import { Folder } from "../../../../src/platform/desktop/git-carrier/folder.ts";
 import { neverMoves } from "../../../../src/platform/desktop/git-carrier/left-out.ts";
 import { retiredBlobs } from "../../../../src/platform/desktop/git-carrier/outgoing.ts";
 import type { DeviceInfo, DeviceSummary } from "../../../../src/contracts/transfer.ts";
@@ -43,7 +48,7 @@ function workspace() {
   disk.put("Notes/ada.json", JSON.stringify(index));
   disk.put(root + "accounts/ada/identity--" + silent + ".json", '{"entries":{"onboarding.v1":[true,1]}}');
   disk.put("Orbit-Ob/log/pending.json", JSON.stringify(report));
-  const state = { generation: "first", stamp: 1, linked: false, modified: past, interrupt: false, locked: false };
+  const state = { generation: "first", stamp: 1, linked: false, modified: past, interrupt: false, locked: false, delay: 0 };
   const commits: string[][] = [];
   const source: CleanupSource = {
     async read() {
@@ -56,6 +61,7 @@ function workspace() {
       if (state.locked || generation !== state.generation) return false;
       state.locked = true;
       try {
+        if (state.delay) await world.pause(state.delay);
         if (state.interrupt) throw new Error("interrupted");
         if (!await approve() || signal.aborted || generation !== state.generation) return false;
         commits.push(selected.map(file => file.path));
@@ -137,6 +143,39 @@ test("the approved legacy paths are read from the Git tip even though ordinary s
   deepStrictEqual(plan.files.map(file => file.path), [marker, snapshot]);
 });
 
+test("only excluded Collaboration layouts can be cleaned; Agent/collaboration still travels through ordinary sync", { tags }, async () => {
+  const { disk, review, signal, commits } = workspace();
+  const first = "Collaboration/index/ada.json", travelling = "Agent/collaboration/index/ada.json";
+  const device = "Agent/collaboration/devices/ada--" + silent + ".json";
+  disk.put(first, disk.peek(snapshot)!);
+  disk.put(travelling, disk.peek(snapshot)!);
+  disk.put(device, disk.peek(marker)!);
+  equal(neverMoves(travelling), null);
+  const plan = await review();
+  deepStrictEqual(plan.files.map(file => file.path), [first, marker, snapshot]);
+  ok(await plan.commit(async () => true, signal));
+  deepStrictEqual(commits, [[first, marker, snapshot]]);
+});
+
+test("the final identity check refuses a still-open excluded index without a normal carrier entry", {
+  tags, skip: process.platform === "win32",
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "orbit-retired-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, snapshot), bytes = Buffer.from(workspace().disk.peek(snapshot)!);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, bytes);
+  const folder = new Folder(dir, "sha1", join(dir, ".git"), join(dir, ".git"));
+  const selected = await folder.retired(new AbortController().signal, new Map([[snapshot, blobId("sha1", bytes)]]));
+  equal(selected.length, 1);
+  equal(folder.files.has(snapshot), false);
+  const handle = await open(path, "r");
+  try {
+    equal(await folder.stillRetired(selected), false);
+  } finally { await handle.close(); }
+  equal(await folder.stillRetired(selected), true);
+});
+
 const care = contract({ id: "system", name: systemModule.name, signals: [diagnostic], ...careContract });
 async function team(t: TestContext, kind: "solo" | "team" = "team", supported = true) {
   const { world, disk, state, commits, source } = workspace();
@@ -197,6 +236,25 @@ test("personal vaults and unsupported transports have no shared action even for 
     await rejects(preview());
     equal(commits.length, 0);
   }
+});
+
+test("a commit stalled past the job deadline releases its own sync hold and lets the next cleanup run", { tags }, async t => {
+  const { world, orbit, local, state, preview, accept, migrate, commits } = await team(t);
+  await world.finish(orbit.part("sync").start());
+  await world.finish(orbit.me.call(updateSettings, { set: { "sync.git": true }, for: "device" }));
+  local.old = true;
+  await migrate();
+  state.delay = 65_000;
+  await rejects(accept((await preview()).preview!));
+  equal(commits.length, 0);
+  equal(state.locked, false);
+  const { out } = await world.finish(orbit.me.call(syncStatus, {}));
+  equal(out.phase, "settled");
+  equal(out.holds, undefined);
+  equal(local.held, false);
+  state.delay = 0;
+  equal((await accept((await preview()).preview!)).out.removed, 2);
+  deepStrictEqual(commits, [[marker, snapshot]]);
 });
 
 test("a maintainer reviews after takeover; cancel, expiry and an agent cannot use the review, and sync resumes on every exit", { tags }, async t => {

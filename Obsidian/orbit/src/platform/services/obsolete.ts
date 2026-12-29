@@ -42,6 +42,7 @@ function allowlist(view: DeviceSummary) {
   const people = new Set(moved.map(d => d.person).filter(person => GITHUB_LOGIN.test(person)));
   const active = new Set(moved.flatMap(d => [d.device, ...d.old]));
   for (const [root, , state] of oldTeamLayouts) {
+    if (root !== "Collaboration") continue;
     const base = root + "/" + state;
     for (const person of people) allowed.set(base + "index/" + person + ".json", person);
     for (const row of view.devices) {

@@ -203,6 +203,13 @@ export class Folder {
   }
 
   async stillRetired(files: readonly Pick<OldFile, "path" | "identity">[]) {
+    const inodes = new Map<string, string>();
+    for (const { path, identity } of files) {
+      const ino = identity.split(":")[1];
+      if (!ino) return false;
+      inodes.set(path, ino);
+    }
+    if ((await this.inUse([...inodes.keys()], false, inodes)).size) return false;
     const cache = new Map<string, Promise<Set<string> | null>>();
     for (const { path, identity } of files) {
       if (!await this.#directories(path.split("/").slice(0, -1), false) || !await this.#exactPath(path, cache)) return false;
@@ -310,7 +317,7 @@ export class Folder {
     return true;
   }
 
-  async inUse(paths: string[], displaced = false, inodes?: ReadonlyMap<string, number>) {
+  async inUse(paths: string[], displaced = false, inodes?: ReadonlyMap<string, number | string>) {
     const held = new Set<string>();
     for (let i = 0; i < paths.length; i += 96) {
       const batch = paths.slice(i, i + 96), files = batch.map(path => displaced ? join(path, "prior") : join(this.#root, path));
@@ -327,7 +334,7 @@ export class Folder {
       });
       const ids = new Set(result?.stdout.split(/\s+/));
       if (!result) for (const fd of await readdir("/proc/self/fd")) {
-        const info = await targetStat("/proc/self/fd/" + fd).catch(absent);
+        const info = await targetStat("/proc/self/fd/" + fd, { bigint: true }).catch(absent);
         if (info) ids.add("i" + info.ino);
       }
       batch.forEach(path => {

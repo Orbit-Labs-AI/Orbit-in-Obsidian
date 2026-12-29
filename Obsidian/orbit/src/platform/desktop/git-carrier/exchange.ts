@@ -748,7 +748,7 @@ export class Exchange {
           this.#apart.size || this.waiting || this.#touched.size || this.#refresh || this.#dirty || this.ownCommits) throw new Trouble("moved");
       return this.#tip + ":" + guard.generation;
     };
-    const allowed = (path: string) => !this.held.has(path) && !waits(path) && !shareIssue(path, false, guard);
+    const allowed = (path: string) => neverMoves(path) === "excluded" && !this.held.has(path) && !waits(path) && !shareIssue(path, false, guard);
     return reviewCleanup({
       read: async (stop, wanted) => {
         const before = generation(), tracked = await retiredBlobs(repo, this.#tip, wanted, stop);
@@ -771,14 +771,13 @@ export class Exchange {
           expected: tip, remote: remote.push, branch: remote.branch, sign: plan.sign,
           approve: async () => {
             await copy.publishing(held);
-            if (await repo.staged(copy.head, held) || (await folder.inUse(names)).size) return false;
+            if (await repo.staged(copy.head, held)) return false;
             if (!await approve() || !await folder.unchangedRules(names) || !await folder.stillRetired(selected)) return false;
             await stillHeld();
             return generation() === expected && names.every(allowed);
           },
         });
         if (!committed) return false;
-        for (const { path, version } of changes) if (!neverMoves(path)) copy.removed.set(path, version);
         guard.delivered("going");
         return true;
       }),
