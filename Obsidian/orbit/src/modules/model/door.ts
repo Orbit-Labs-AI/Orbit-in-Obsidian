@@ -133,8 +133,8 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
         const say = (message: WorkerStreamReply) => { if (!flow.silent) reply(message); };
         let asksKey = false, reserved = false, left = false, cut = () => {};
         try {
-          const body = event.handle === route.handle && event.model === route.model && event.api === handle.api ? outgoing(format, event.body) : null;
-          if (!body) throw ended("not-allowed");
+          const body = event.handle === route.handle && event.model === route.model && event.api === handle.api ? outgoing(format, event.body, handle.modelId) : null;
+          if (!body || /server-side-fallback/i.test(event.headers["anthropic-beta"] ?? "")) throw ended("not-allowed");
           const bytes = utf8.encode(event.body).byteLength;
           if (bytes > (handle.inputLimits?.maxRequestBytes ?? DEFAULT_MAX_REQUEST_BYTES)) throw ended("too-large");
           if (!keys) throw ended("no-keychain");
@@ -149,6 +149,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
                 return (await caller.call(reserveRequest, { ...wanted, request, exchange: exchangeId, bytes, asked: body.asked })).out;
               });
               reserved = true;
+              if (longest < body.least) throw ended("answer-full");
               cut = context.live(consents, { where: one => one.account === terms.account && one.model === terms.model }, rows => {
                 if (!rows.some(one => one.notice === terms.notice)) flow.stop.abort(ended("consent"));
               });

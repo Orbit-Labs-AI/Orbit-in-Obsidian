@@ -16,6 +16,24 @@ import type {
 } from "./types.ts";
 
 const OPENAI_RESPONSES_MIN_OUTPUT_TOKENS = 16;
+const ANTHROPIC_BUDGET_MIN_OUTPUT_TOKENS = 1025;
+
+export function minEnforcedOutputTokens(
+  model: Pick<PiChatModel, "api" | "reasoning" | "supportedThinkingLevels">,
+  thinkingLevel?: PiThinkingLevel,
+): number {
+  if (model.api === "openai-responses") return OPENAI_RESPONSES_MIN_OUTPUT_TOKENS;
+  if (
+    model.api === "anthropic-messages" &&
+    model.reasoning &&
+    thinkingLevel !== undefined &&
+    thinkingLevel !== "off" &&
+    !model.supportedThinkingLevels.includes("max")
+  ) {
+    return ANTHROPIC_BUDGET_MIN_OUTPUT_TOKENS;
+  }
+  return 1;
+}
 
 export function validateThinkingLevel(
   model: PiChatModel,
@@ -107,7 +125,7 @@ export function resolveAnswerLimit(
   method: AuthMethodKind,
   providerId: string,
   request?: AnswerLimitRequest,
-  _thinkingLevel?: PiThinkingLevel,
+  thinkingLevel?: PiThinkingLevel,
 ): AnswerLimitResult {
   const guidance = request?.guidance ?? "as-needed";
   const modelMaxTokens = model.maxTokens;
@@ -143,7 +161,7 @@ export function resolveAnswerLimit(
     return refuse("hard-output-limit-unsupported");
   }
 
-  if (model.api === "openai-responses" && requested < OPENAI_RESPONSES_MIN_OUTPUT_TOKENS) {
+  if (requested < minEnforcedOutputTokens(model, thinkingLevel)) {
     return refuse("hard-output-limit-unsupported");
   }
 
