@@ -39,7 +39,7 @@ Guides for maintainers who set up, protect, and look after a shared vault, plus 
 | Page | What it tells you |
 | --- | --- |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | Ten-minute setup, change standards, agent attribution, and review flow |
-| [Architecture](architecture.md) | Source layers, module isolation diagram, and bundle budgets |
+| [Architecture](architecture.md) | Source layers, module isolation diagram, and build |
 | [Checks, hooks, and CI](contributing-checks.md) | Verification commands, local hooks, CI jobs, labels, and documentation policy |
 | [GOVERNANCE.md](../GOVERNANCE.md) | Roles, decision making, protected areas, becoming a maintainer, and pre-public gates |
 | [MAINTAINERS.md](../MAINTAINERS.md) | Active maintainers, repository zones, and contact channels |
