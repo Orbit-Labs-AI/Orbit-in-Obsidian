@@ -8,7 +8,7 @@ import { freeze, GONE, ORDER, same, type Head, type Table } from "./table.ts";
 
 interface Edit {
   table: Table; id: string; set: Record<string, unknown>; original: Record<string, AboutPaths>;
-  shown: Rec<any> | undefined; force: Set<string>; made?: true; old?: Omit<Origin, "sum"> & { values: unknown };
+  shown: Rec<any> | undefined; force: Set<string>; changedAfterRestore?: true; made?: true; old?: Omit<Origin, "sum"> & { values: unknown };
 }
 export type Within = (tx: Tx, operation: Operation, input: unknown) => unknown;
 type ImportField = (field: string, value: unknown, mark: string | undefined, current: Head | undefined, order: boolean, unresolved: boolean) => boolean;
@@ -138,7 +138,9 @@ export class Tx {
   }
   change<C extends AnyCollection>(of: C, id: KeyOf<C>, patch: Patch<C>): void {
     this.need(of, id);
-    this.#write(this.#edit(of, id), patch, false);
+    const edit = this.#edit(of, id);
+    if (edit.set[GONE] === null && this.#read.deleted(of, id)) edit.changedAfterRestore = true;
+    this.#write(edit, patch, false);
   }
   delete(of: AnyCollection, id: string): void {
     this.need(of, id);
@@ -289,6 +291,7 @@ export class Tx {
     if (!heads.length || (only && (heads.length !== 1 || table.name(heads[0]!.stamp.act) !== table.name(only)))) throw new Refusal("stale", "the version is no longer current");
     if (!table.accepts(path, value)) throw new Refusal("invalid", "the choice is not a value of this field");
     const edit = this.#edit(of, id);
+    if (path === GONE && value === null) edit.shown ??= this.#read.deleted(of, id);
     edit.set[path] = value;
     if (about) edit.original[path] = about;
     edit.force.add(path);
@@ -298,6 +301,7 @@ export class Tx {
     const of = table.of, expected = this.#expect.get(of.id + "/" + id);
     const fields = new Set(Object.keys(set).map(fieldOf));
     const required = this.#required.filter(rule => rule.in === of.id).flatMap(rule => reviewed(rule, of));
+    if (set[GONE] === null && this.#required.some(rule => rule.in === of.id && rule.restore)) required.push(GONE);
     for (const field of required) fields.add(field);
     const covered = new Set<string>();
     for (const name of new Set([...required, ...Object.keys(set).filter(path => set[path] !== null).map(fieldOf)])) {
@@ -363,6 +367,10 @@ export class Tx {
         continue;
       }
       if (made && set[GONE]) continue;
+      if (edit.changedAfterRestore && set[GONE] === null && Object.keys(set).length > 1) {
+        changes.push(table.change(id, { [GONE]: null }));
+        delete set[GONE];
+      }
       const change = table.change(id, set, made, original);
       if (old) {
         const { values, ...source } = old, sum = await this.#store.hash([old.place, old.by ?? null, old.at ?? null, old.made ?? null, values]);

@@ -28,11 +28,11 @@ export function property<T, const M extends Meta>(spec: Omit<Property<T>, "kind"
 }
 
 export interface Writes<P extends "space" | "device" = "space" | "device"> {
-  readonly in: string; readonly place?: P; readonly create?: true; readonly delete?: true; readonly fields?: readonly string[]; readonly only?: Readonly<Record<string, readonly Json[]>>;
+  readonly in: string; readonly place?: P; readonly create?: true; readonly delete?: true; readonly restore?: true; readonly fields?: readonly string[]; readonly only?: Readonly<Record<string, readonly Json[]>>;
   readonly takes?: Readonly<Record<string, readonly Json[]>>;
 }
 export function writes<C extends AnyCollection>(of: C, what: {
-  readonly create?: true; readonly delete?: true; readonly fields?: readonly FieldOf<C>[];
+  readonly create?: true; readonly delete?: true; readonly restore?: true; readonly fields?: readonly FieldOf<C>[];
   readonly only?: { readonly [F in FieldOf<C>]?: readonly Extract<Values<C>[F & keyof Values<C>], Json>[] };
   readonly takes?: { readonly [F in FieldOf<C>]?: readonly Extract<Values<C>[F & keyof Values<C>], Json>[] };
 }): Writes<C extends Collection<any, any, any, infer P> ? P : "space" | "device"> {
