@@ -132,8 +132,8 @@ test("10,000 files start in under 20 ms beyond loading the image and perform zer
 
   const lookupStart = performance.now();
   for (const [k, path] of sampleKeys) {
-    strictEqual(reg.keyOf(path), k);
-    const state = reg.about(k);
+    strictEqual(reg.keyOf(path, orbit.me), k);
+    const state = reg.about(k, orbit.me);
     strictEqual(state.is, "here");
     strictEqual(state.path, path);
   }

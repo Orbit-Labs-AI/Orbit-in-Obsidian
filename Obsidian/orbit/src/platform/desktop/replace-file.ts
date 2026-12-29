@@ -23,6 +23,7 @@ export interface FileSystem {
 interface Checks extends Retry {
   check?(name: string, create?: boolean): Promise<void>;
   confirm?(): void;
+  beforeCommit?(): Promise<void>;
   flush?(dir: string): Promise<void>;
 }
 
@@ -107,6 +108,7 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
         if (before) await files.access(place, fs.constants.W_OK);
         options.signal?.throwIfAborted();
         options.confirm?.();
+        await options.beforeCommit?.();
         try { await files.rename(temporary, place); }
         catch (error) {
           let stillStaged: Stats | undefined;
@@ -138,5 +140,15 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
       throw error;
     }
     await options.flush?.(dir);
+  });
+}
+
+export async function replaceVaultFile(basePath: string, relativePath: string, before: string, text: string, check: () => void) {
+  const target = join(basePath, relativePath);
+  await replaceFile(target, new TextEncoder().encode(text), fs, {
+    beforeCommit: async () => {
+      if (await fs.readFile(target, "utf8") !== before) throw new Error("Plugin settings changed while switching");
+      check();
+    },
   });
 }
