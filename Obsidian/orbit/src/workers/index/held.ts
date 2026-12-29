@@ -1,6 +1,7 @@
 import type { FromIndex, NamedFile, ReadWords, Sheet, ToIndex } from "../../shared/search/types.ts";
 import { atOnce } from "../../shared/search/types.ts";
-import { Cursors, fold, isNote, Results, type Ask, type Engine, type Item } from "./answer.ts";
+import { foldPath as fold } from "../../shared/search/closed.ts";
+import { Cursors, isNote, Results, type Ask, type Engine, type Item } from "./answer.ts";
 
 export type { Engine };
 

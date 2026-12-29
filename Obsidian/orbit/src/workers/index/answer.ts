@@ -1,6 +1,7 @@
 import type { Answer, Findable, FindInput, Found, Place } from "../../contracts/search.ts";
 import { addDays, localDay, weekday } from "../../shared/day.ts";
 import { hash } from "../../shared/markdown/units.ts";
+import { foldPath as fold } from "../../shared/search/closed.ts";
 import { blockKinds, type Fit, type NamedFile, type PlacesOf, type ReadQuestion, type ReadWords, type Sheet, type SheetOf, type Span, type ToIndex } from "../../shared/search/types.ts";
 
 export type Ask = Extract<ToIndex, { do: "ask" }>;
@@ -14,7 +15,6 @@ export interface Engine {
 }
 
 export const isNote = (path: string) => /\.md$/i.test(path);
-export const fold = (path: string) => path.normalize("NFC").toLowerCase();
 
 function dates(changed: FindInput["changed"], today: string) {
   if (!changed) return () => true;
