@@ -85,7 +85,7 @@ export class Tx {
   require(operation: Operation): void {
     if (operation.does !== "write") return;
     this.#settling ||= operation.id === "ops.resolve-conflict";
-    this.#required.push(...operation.writes);
+    this.#required.push(...operation.writes ?? []);
   }
   fate<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#read.fate(of, key); }
   deleted<C extends AnyCollection>(of: C, key: KeyOf<C>) { return this.#read.deleted(of, key); }
