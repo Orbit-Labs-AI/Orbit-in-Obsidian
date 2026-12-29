@@ -17,9 +17,11 @@ import type { Win } from "../life.ts";
 import { pair, type Language, type Words } from "../words.ts";
 import { insideBlock, parseLinkLine } from "../../shared/markdown/link-line.ts";
 import { caretSource } from "../note-layer/caret.ts";
+import { createPastingExtension, PastingRegistry } from "../note-layer/pasting.ts";
 import { createStandInsExtension } from "../note-layer/stand-ins.ts";
 import { StandInRegistry } from "../stand-ins.ts";
 import { noteTops, openNote } from "./note.ts";
+import { openPasteStrip } from "./paste-strip.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
 import { absence, gone, retry, unnamed } from "./absence.ts";
@@ -65,6 +67,8 @@ export class Shell extends Component {
   readonly #sections = new Sections();
   readonly #noteTop: ReturnType<typeof noteTops>;
   readonly #standIns: StandInRegistry;
+  readonly #pasting: PastingRegistry;
+  readonly #pastingExtension: ReturnType<typeof createPastingExtension>;
   #attached: AbortController | null = null;
 
   constructor(plugin: Plugin, modules: readonly Module[], language: Language) {
@@ -85,6 +89,16 @@ export class Shell extends Component {
     ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
     this.#noteTop = noteTops(plugin.app, this.host, this.host.life);
     this.#standIns = new StandInRegistry(error => this.host.report(error));
+    this.#pasting = new PastingRegistry(error => this.host.report(error));
+    this.#pastingExtension = createPastingExtension({
+      host: this.host,
+      registry: this.#pasting,
+      pathOf: state => {
+        const info = state.field(editorInfoField as never, false) as { readonly file?: { readonly path?: string } | null; readonly orbitField?: true } | undefined;
+        return info && !info.orbitField ? info.file?.path ?? null : null;
+      },
+      openStrip: (_view, place, session, onClosed) => openPasteStrip(this.host, place, session, onClosed),
+    });
     this.#around = { looks: new Looks(this.host.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
   }
 
@@ -118,8 +132,11 @@ export class Shell extends Component {
       lines: (at, about) => this.#lines(at, about),
       noteTop: setup => this.#noteTop(setup),
       standIns: given => this.#standIns.register(given),
+      pasting: given => this.#pasting.register(given),
     });
   }
+
+  get pastingExtension() { return this.#pastingExtension; }
   /** What a person's own act did not do, and nobody has taken the answer. */
   readonly refused = (error: unknown) => { this.host.report(error, this.here); };
 
@@ -140,6 +157,7 @@ export class Shell extends Component {
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
     this.#plugin.registerEditorExtension(caretSource(editorInfoField));
+    this.#plugin.registerEditorExtension(this.#pastingExtension);
     this.#plugin.registerEditorExtension(createStandInsExtension({
       host: this.host,
       registry: this.#standIns,
