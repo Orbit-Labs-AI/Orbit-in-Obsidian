@@ -12,7 +12,7 @@ Declared in `Obsidian/orbit/src/contracts/embed.ts`:
 - `embed.get`: produces the Markdown for an item as a `link`, `card` or `block`.
 - `embed.update`: switches an item in a note between `link`, `card` and `block` in one step of undo.
 - `embed.update-titles`: replaces outdated item titles in a note while preserving custom labels.
-- `embed.list-places`: lists every note and line that names an item.
+- `embed.list-places`: lists the notes and lines that name an item. In item details, expand **Notes that name it** and choose **Find notes that name it** to search. Opening the item alone does not read the notes.
 - `embed.open-here` and `embed.open-picker`: commands to open the item at the cursor or insert an item.
 - `embed.kinds`: contribution point for item kinds outside `detail.items`.
 
