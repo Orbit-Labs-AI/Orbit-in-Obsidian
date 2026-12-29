@@ -8,6 +8,7 @@
 
 声明位于 `Obsidian/orbit/src/contracts/document.ts`：
 
+- `document.check-name` 预览笔记在已有文件夹中或指定笔记旁的路径。`document.create` 执行同样的检查，不覆盖文件，名称仅大小写或 Unicode 形式不同也算重名。重试时沿用相同的 `key` 和输入。可将返回的 `version` 用于 `docmodel.patch`；在团队中，`missed` 列出未能添加的合著者。
 - `FileKey`：`Key<"file">`（无需类型转换即可直接用于 `docmodel` 与 `task`）。
 - `fileRegister`：预热贡献点，提供同步内存查询接口 `FileRegister`（`keyOf`、`about`、`canonical`、`keysOf`、`same`、`watch`）。
 - `ensureFile`（`document.ensure-key`）：同步写操作，可通过 `with` 组合调用（`tx.do(ensureFile, { path })`），让评论、任务或锚点与其笔记编号在同一次操作中落盘。
