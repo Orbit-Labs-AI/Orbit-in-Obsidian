@@ -2,9 +2,6 @@
 
 English | [简体中文](numbers.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Run **Open statistics** from the command palette. Choose a period to see how many words you added and how many tasks you finished. To check a surprising total, start with the daily figures.
 
 ## Open the statistics

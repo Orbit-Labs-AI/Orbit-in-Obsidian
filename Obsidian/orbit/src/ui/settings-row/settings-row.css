@@ -245,7 +245,7 @@
   .orbit-setting-state-name,
   .orbit-setting-row-control > .orbit-segmented[data-along="column"] .orbit-segmented-name,
   .orbit-settings .setting-item.mod-navigable .setting-item-name {
-    font-weight: 500;
+    font-weight: 400;
     overflow-wrap: anywhere;
   }
 
@@ -471,10 +471,12 @@
     border-block-start: 0 !important;
   }
 
+  /* They belong to the row above them, so they step in by one step. */
   .orbit-setting-switches > .orbit-switch {
     display: grid !important;
     align-items: center;
     padding: 8px 0;
+    padding-inline-start: 24px;
   }
 
   .orbit-setting-switches .orbit-switch-head {
@@ -783,7 +785,6 @@
 
   .orbit-settings .orbit-setting-item-name {
     display: block;
-    font-weight: 500;
   }
 
   .orbit-settings .orbit-setting-item-beside {

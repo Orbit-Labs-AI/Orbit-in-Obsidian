@@ -462,7 +462,7 @@ export function evaluateInstallPreflight(
         } else if (plugin.id === "orbit-personal") {
           const version = parsed.value.version;
           if (typeof version === "string" && /^0\.0\.1(?:$|[+-])/.test(version)) markers.push(`${snapshot.configDirName}/plugins/orbit-personal 0.0.1`);
-        } else if (parsed.value.name === "Orbit Personal" || parsed.value.name === "Orbit in Obsidian Personal") {
+        } else if (parsed.value.name === "Orbit Personal" || parsed.value.name === `${productName} Personal`) {
           markers.push(`${snapshot.configDirName}/plugins/orbit-identity`);
         }
       }

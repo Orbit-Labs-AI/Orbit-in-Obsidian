@@ -2,9 +2,6 @@
 
 [English](README.md) | 简体中文
 
-> [!CAUTION]
-> 这份开发者指南由 Agent 撰写，尚待人工审阅。
-
 负责窗口的外观。所有模块共用的界面组件在 [`src/ui`](../../ui/index.ts)。契约见 [ui.ts](../../contracts/ui.ts)。
 
 ## Orbit 的外观或自己的主题

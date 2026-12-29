@@ -2,9 +2,6 @@
 
 English | [简体中文](README.zh-CN.md)
 
-> [!CAUTION]
-> An agent wrote this page. It awaits human review.
-
 This module says how a device is kept in step. It carries nothing itself: that is the work of [`git-carrier`](../../platform/desktop/git-carrier/README.md) and of Obsidian Sync. The contract is [`src/contracts/sync.ts`](../../contracts/sync.ts).
 
 The status bar shows whether changes are out, waiting or stopped, and how many things wait for a person to decide. If files are out of step, it shows the count instead of a sync time; files that stay here on purpose, such as private ones, don't count. Devices that don't use Git show it when a conflict or a device setting needs review. A press opens the page: one sentence on how things stand, or why sync stopped and what can be done now. Below it stands what a person decides: deletions, files that both sides changed, and commits of one's own that can't be shared, with **Follow again** and **Keep my branch**. Files that wait by themselves or stay here on purpose are folded, each with its reason.

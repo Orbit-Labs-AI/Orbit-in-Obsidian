@@ -17,7 +17,8 @@ const call = (who: "me" | "agent", name: string, input: object) => hand.run(asyn
 }, who, name, input);
 
 interface Place { readonly name: string; readonly module: string; readonly box: string; open(): Promise<void> }
-const COMPOSER = form === "phone" ? ".orbit-dialog .orbit-composer .cm-content" : ".orbit-margin-card[data-open] .orbit-composer .cm-content", INBOX = ".workspace-leaf-content[data-type='orbit-inbox.main']";
+const COMPOSER = form === "phone" ? ".orbit-dialog .orbit-composer .cm-content" : ":is(.orbit-dialog, .orbit-margin-card[data-open]) .orbit-composer .cm-content", INBOX = ".workspace-leaf-content[data-type='orbit-inbox.main']";
+const REPLY_COMPOSER = ":is(.orbit-dialog, .orbit-margin-card[data-open]) .orbit-thread .orbit-composer .cm-content";
 const note = async () => { await hand.run(async () => {
   const { app } = window as any, leaf = app.workspace.getLeaf(false);
   await leaf.openFile(app.vault.getAbstractFileByPath("Forms.md"));
@@ -51,7 +52,7 @@ const text = (shape: "line" | "long", name: string): Place => {
 };
 const title = text("line", "the title"), description = text("long", "the description");
 const comment: Place = { name: "a comment", module: "comment", box: COMPOSER, async open() { await note(); await hand.command("comment.open-new"); await shown(this); } };
-const reply: Place = { name: "a reply", module: "comment", box: COMPOSER, async open() { await note(); await call("me", "comment.open", { thread }); await shown(this); } };
+const reply: Place = { name: "a reply", module: "comment", box: REPLY_COMPOSER, async open() { await note(); await call("me", "comment.open", { thread }); await shown(this); } };
 const answer: Place = {
   name: "an answer in the inbox", module: "comment", box: INBOX + " .orbit-composer .cm-content",
   async open() {
@@ -124,20 +125,24 @@ const refuse = (on: boolean) => hand.run(on => {
   w.refused.on = on;
   return w.refused.times as number;
 }, on);
-const afterRefusal = (then: () => Promise<unknown>) => async () => {
+const afterRefusal = (box: string, then: () => Promise<unknown>) => async () => {
   await refuse(true);
   const added = await twice(9)();
-  await hand.until("the field says that its words are only here", () => /can’t be kept|无法保存/.test(document.querySelector<HTMLElement>(".orbit-dialog")!.innerText));
+  await hand.until("the field says that its words are only here", selector => /can’t be kept|无法保存/.test(document.querySelector<HTMLElement>(selector)?.closest<HTMLElement>(".orbit-composer")?.innerText ?? ""), box);
   assert.ok(await refuse(false) > 0, "the disk refused nothing");
   await then();
   return added;
 };
-steps.push(["words that the disk refused go when the app is put away, then killed", () => survives(reply, 50, afterRefusal(() => hand.run(() => {
+steps.push(["words that the disk refused go when the app is put away, then killed", () => survives(reply, 50, afterRefusal(reply.box, () => hand.run(() => {
   Object.defineProperty(document, "hidden", { configurable: true, value: true });
   document.dispatchEvent(new Event("visibilitychange"));
 })))]);
-steps.push(["words that the disk refused go when the field is left, then killed", () => survives(comment, 50, afterRefusal(() =>
-  hand.run(() => { document.querySelector<HTMLElement>(".orbit-dialog-controls > button")!.focus(); })))]);
+steps.push(["words that the disk refused go when the field is left, then killed", () => survives(comment, 50, afterRefusal(comment.box, () =>
+  hand.run(() => {
+    const button = document.querySelector<HTMLElement>(".orbit-dialog-controls > button, .orbit-margin-head button");
+    if (!button) throw new Error("no control beside the field");
+    button.focus();
+  })))]);
 steps.push(["of two edits in the same moment, killed at once, the first is whole and the second is whole or missing", async () => {
   await leave();
   await reply.open();

@@ -2,9 +2,6 @@
 
 English | [简体中文](trouble.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Open **Maintenance** in Orbit settings, or click the Orbit notice in the desktop status bar when one appears, to see what needs attention, take back a recent change, or copy a safe device report.
 
 ## Let Orbit look for it

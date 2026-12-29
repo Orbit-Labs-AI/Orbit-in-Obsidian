@@ -1,4 +1,5 @@
-import { BUILT_IN, cannot, type Terms, type Why } from "../../contracts/agent.ts";
+import { BUILT_IN, cannot, type Terms } from "../../contracts/agent.ts";
+import { without } from "../../contracts/agent-state.ts";
 import type { Wish } from "../../contracts/ask.ts";
 import { crewLimits, type Assignment, type Branch, type CostRecord, type PartWork, type PartWorker } from "../../contracts/crew.ts";
 import type { ModelAnswer, ModelDoor } from "../../contracts/door.ts";
@@ -14,8 +15,6 @@ const LEAVES = 5_000;
 /** How long a part waits before it looks for a free worker again. */
 const SLOT_WAIT = 250;
 const UNSOUND = /[\0\uD800-\uDFFF]/u;
-/** What ends a part without an answer although the person did nothing wrong: his own settings, not the provider. */
-const RULES = new Set<Why>(["rule", "changed", "unavailable", "limit", "tools"]);
 
 /** What a model gets to hand a part of its work to another agent of the same person. */
 export const SWARM_TOOL: ToolSpec = {
@@ -173,7 +172,7 @@ async function answer(context: Context, gate: PartGate, part: PartWork): Promise
     const ended = await now!.ended;
     signal.throwIfAborted();
     if (forbidden) throw cannot("rule");
-    if ("why" in ended) throw RULES.has(ended.why) ? cannot("rule") : new Error(`The part ended as ${ended.why}`);
+    if ("why" in ended) throw without(ended.why);
     signal.throwIfAborted();
     return cost ? { text: unmarked(ended.text), cost } : { text: unmarked(ended.text) };
   } finally {

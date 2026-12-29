@@ -1,4 +1,4 @@
-import { countKey, days, limits, noteKey, recounted, updateDays, type Daily, type History, type Observation } from "../../contracts/metrics.ts";
+import { countKey, days, limits, noteKey, recounted, shareWriting, updateDays, type Daily, type History, type Observation } from "../../contracts/metrics.ts";
 import { vaultHistory } from "../../contracts/services.ts";
 import { files, filesChanged, leaving, type Context, type Day, type FileChange, type FileInfo, type Files, type Origin, type Speaker } from "../../kernel/index.ts";
 import { addDays, localDay } from "../../shared/day.ts";
@@ -48,6 +48,8 @@ export class Counting implements Here {
   #scheduled = false;
   #started = false;
   #incomplete = false;
+  #sharing: boolean | undefined;
+  #cutoff: number | undefined;
   vault: Here["vault"] = null;
   history: History;
   reading: HereDays["reading"] = null;
@@ -63,6 +65,7 @@ export class Counting implements Here {
     context.hear(leaving, (_, caller) => this.#serial(async () => {
       if (this.#scheduled) await this.#flush(caller);
     }));
+    context.defer(context.settings([shareWriting], () => { void this.#serial(() => this.#syncSharing()); }));
     scan();
   }
 
@@ -70,7 +73,16 @@ export class Counting implements Here {
     return this.#context.work.run({ keys: ["writing"], lane: "now" }, work);
   }
 
+  async #syncSharing() {
+    const shared = this.scope.sharing, cutoff = writingConsent(this.#context).after(this.#context.me);
+    if (this.#sharing === shared && this.#cutoff === cutoff) return;
+    this.#sharing = shared;
+    this.#cutoff = cutoff;
+    if (await this.counter.ask("sharing", { shared, at: this.#context.now(), cutoff })) this.#notify(null);
+  }
+
   async #flush(caller: Speaker) {
+    await this.#syncSharing();
     const { mark, rows } = await this.counter.ask("pending", {});
     if (rows.length) {
       const shared = await saveDays(caller, rows, () => this.scope.sharing);
@@ -126,6 +138,7 @@ export class Counting implements Here {
 
   async #scan() {
     await this.scope.ready;
+    await this.#syncSharing();
     const context = this.#context, all = new Map<string, FileInfo>();
     this.#incomplete = false;
     let i = 0;
@@ -171,6 +184,7 @@ export class Counting implements Here {
 
   async #changed({ moved, files: changes }: FileChange) {
     await this.scope.ready;
+    await this.#syncSharing();
     const context = this.#context, now = context.now(), day = localDay(now) as Day, movedTo = new Set<string>();
     let dirty = false;
     for (const { from, to, folder } of moved) {

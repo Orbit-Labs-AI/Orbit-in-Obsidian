@@ -2,9 +2,6 @@
 
 English | [简体中文](memory.zh-CN.md)
 
-> [!CAUTION]
-> An agent drafted this page. A person has not checked it yet.
-
 Run **Open Memory** from the command palette to see what Orbit remembers about you and your projects. New memories are private by default. Agents can look them up, and Orbit can include relevant ones with a question. **Memories with one question** sets the limit.
 
 ## Look at a memory and its source
