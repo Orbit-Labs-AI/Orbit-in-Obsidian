@@ -41,7 +41,6 @@ function sharedLook(eye: Look): Look {
     Boolean(rec && typeof rec === "object" && "$" in rec && (rec as { readonly $?: { readonly private?: boolean } }).$?.private)
   return {
     by: eye.by,
-    workspace: eye.workspace,
     get(of, id) {
       const row = eye.get(of, id)
       return row && !isPrivateRecord(row) ? row : undefined
@@ -53,9 +52,9 @@ function sharedLook(eye: Look): Look {
     },
     fate(of, id) {
       const live = eye.get(of, id)
-      if (live && isPrivateRecord(live)) return "missing"
+      if (live && isPrivateRecord(live)) return "unknown"
       const gone = eye.deleted(of, id)
-      if (gone && isPrivateRecord(gone)) return "missing"
+      if (gone && isPrivateRecord(gone)) return "unknown"
       return eye.fate(of, id)
     },
     deleted(of, id) {
@@ -77,6 +76,7 @@ function sharedLook(eye: Look): Look {
       if (id.startsWith("project:") && isPrivateRecord(eye.get(projectRecords, id as ProjectKey))) return id
       return eye.nameOf(id)
     },
+    readPrivate: () => false,
   }
 }
 

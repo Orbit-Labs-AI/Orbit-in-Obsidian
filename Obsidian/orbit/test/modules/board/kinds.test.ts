@@ -229,7 +229,7 @@ test("decision board watch stops turned callbacks on unmount and kind board hono
   const ground = { win: preactSignal(win), clock, report() {}, host, view: life }
   const ui: Screens = {
     host, here: ground, again() {}, lines: () => [], note: preactSignal(null),
-    notes: { text: async () => null, picked: () => null, show: async () => {} },
+    notes: { text: async () => null, picked: () => null, cursor: () => null, show: async () => {} },
     pressed: () => orbit.press(), stay: signal => orbit.stay(me, signal), open: async () => {},
   }
   const el = win.document.createElement("div")

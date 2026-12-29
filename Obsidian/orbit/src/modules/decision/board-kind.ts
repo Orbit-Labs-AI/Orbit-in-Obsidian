@@ -11,7 +11,6 @@ const TEAM_ORDER: readonly DecisionState[] = ["open", "tie", "unanswered", "coun
 const SOLO_ORDER: readonly DecisionState[] = ["open", "decided", "replaced"];
 const CLOSED_STATES = new Set<DecisionState>(["decided", "applied", "replaced"]);
 const RECENT_DAYS = -30;
-const turnedListeners = new WeakMap<Stay, Set<() => void>>();
 
 function markOf(state: DecisionState, archived: boolean): Mark {
   if (archived || state === "replaced") return "canceled";
@@ -63,6 +62,7 @@ function decisionRow(row: Decision, replaced: boolean, look: Look, context: Cont
 }
 
 export function decisionBoardCode(context: Context): KindCode {
+  const turnedListeners = new WeakMap<Stay, Set<() => void>>();
   return {
     rows(look: Look, today: string): readonly KindRow[] {
       const all = [...look.all(decisions)];
