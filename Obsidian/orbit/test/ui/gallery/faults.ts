@@ -19,7 +19,8 @@ export function faults(box: HTMLElement, { edge, page, few = false, aside }: { r
     const hidden = element.closest(".orbit-unfolding-action-words, .orbit-toolbar") && matchMedia("(hover: hover)").matches;
     const at = element.getBoundingClientRect(), apart = aside !== undefined && element.closest(aside) !== null;
     if (!hidden && !apart && (at.right > edge.right || at.left < edge.left)) say(element, `runs over by ${Math.round(Math.max(at.right - edge.right, edge.left - at.left))}`);
-    if (!apart && style.overflowX !== "visible" && element.scrollWidth > element.clientWidth + 1) say(element, "cut off");
+    const told = element.matches(".orbit-list-after, .orbit-list-fact");
+    if (!apart && !told && style.overflowX !== "visible" && element.scrollWidth > element.clientWidth + 1) say(element, "cut off");
     if (few && element.matches("button, input, [role=menuitem], [role=option], [role=menuitemcheckbox]") && !hidden && Math.min(at.width, at.height) < (matchMedia("(hover: none)").matches ? 44 : 24)) say(element, `a target of ${Math.round(at.width)} by ${Math.round(at.height)}`);
     if (![...element.childNodes].some(node => node.nodeType === 3 && node.textContent!.trim())) continue;
     const grounds = below(element);

@@ -269,7 +269,7 @@ export const above: readonly Proof[] = [
     const before = await size();
     await screen.type("shidi");
     await screen.rest(40);
-    assert.deepEqual([await open(screen, ".orbit-menu-line"), await screen.run(() => document.querySelector(".orbit-menu-nothing")?.textContent), await size()], [0, "没有匹配的选项", before]);
+    assert.deepEqual([await open(screen, ".orbit-menu-line"), await screen.run(() => document.querySelector(".orbit-menu-nothing")?.textContent), await size()], [0, "没有匹配的命令", before]);
     await screen.run(() => { document.querySelector<HTMLInputElement>(".orbit-menu-search")!.select(); });
     await screen.type("学校");
     await screen.rest(40);

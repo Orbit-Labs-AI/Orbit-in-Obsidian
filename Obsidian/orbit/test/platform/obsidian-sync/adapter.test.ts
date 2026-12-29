@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createObsidianSyncAdapter } from "../../../src/platform/obsidian-sync/adapter.ts";
 import { createFakeClock, createFakeObsidianSyncApp, sha256Hex, type FakeSyncOptions } from "./fake-app.ts";
 
-const path = "Orbit/log/dev1/abc123456789-1-1.12ab34cd56ef78012345.jsonl";
+const path = "Orbit-Ob/log/dev1/abc123456789-1-1.12ab34cd56ef78012345.jsonl";
 const piece = { path, bytes: 3, sum: sha256Hex("{}\n").slice(0, 20) };
 const adapter = { tags: ["obsidian-sync.adapter"] };
 const first = { tags: ["obsidian-sync.first-start-wait"] };
@@ -47,10 +47,10 @@ test("only a complete entry in the original vault proves the exact size and dige
 });
 
 test("native skip, excluded subfolder and a disabled type each give a reason on this device", adapter, () => {
-  for (const folder of ["Orbit", "Orbit/log", "Orbit/log/dev1"]) {
+  for (const folder of ["Orbit-Ob", "Orbit-Ob/log", "Orbit-Ob/log/dev1"]) {
     const { a } = fixture({ ignoreFolders: [folder] });
     assert.match(a.inspect().summary.en, /excludes.*task.*comment/);
-    assert.doesNotMatch(a.inspect().summary.en, /Orbit\/log/);
+    assert.doesNotMatch(a.inspect().summary.en, /Orbit-Ob\/log/);
     assert.equal(a.carries(path, 3).yes, false);
     a.dispose();
   }

@@ -125,7 +125,7 @@ for (const [step, nth] of [["fetched", 1], ["written", 1], ["landed", 1], ["land
     await Promise.all([ann.now(), ben.now()]);
     await ben.stop();
     await ann.write("Plan.md", "Ann's\n");
-    await ann.write("Orbit/log/a/one.jsonl", "act\n");
+    await ann.write("Orbit-Ob/log/a/one.jsonl", "act\n");
     await ann.remove("Old.md");
     await ann.now();
     await ben.write("Mine.md", "Ben's\n");
@@ -135,10 +135,10 @@ for (const [step, nth] of [["fetched", 1], ["written", 1], ["landed", 1], ["land
     assert.equal((await again.now()).phase, "settled");
     await ann.now();
     for (const side of [ann, again]) {
-      assert.deepEqual(await Promise.all(["Plan.md", "Orbit/log/a/one.jsonl", "Old.md", "Mine.md", "Ben.md"].map(side.read)), ["Ann's\n", "act\n", null, "Ben's\n", "new\n"]);
+      assert.deepEqual(await Promise.all(["Plan.md", "Orbit-Ob/log/a/one.jsonl", "Old.md", "Mine.md", "Ben.md"].map(side.read)), ["Ann's\n", "act\n", null, "Ben's\n", "new\n"]);
       assert.deepEqual([side.clashes, side.carrier.state.waiting], [[], 0]);
     }
-    assert.deepEqual((await readdir(again.root)).sort(), [".git", "Ben.md", "Mine.md", "Orbit", "Plan.md"]);
+    assert.deepEqual((await readdir(again.root)).sort(), [".git", "Ben.md", "Mine.md", "Orbit-Ob", "Plan.md"]);
     assert.equal(await there("Ben.md"), "new");
     assert.deepEqual((await readdir(join(again.root, ".git"))).filter(name => name.startsWith("orbit")), []);
   });

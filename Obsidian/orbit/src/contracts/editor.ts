@@ -4,6 +4,7 @@ import {
   contract,
   day,
   flag,
+  give,
   list,
   long,
   maybe,
@@ -20,6 +21,7 @@ import {
   writes,
 } from "../kernel/index.ts";
 import type { Name, Pane } from "../kernel/index.ts";
+import { eraseCopies } from "./erase.ts";
 import type { NoteMarksCode, NoteMarksData, NotePaneId, NoteViewMode } from "./editor-marks.ts";
 
 export type * from "./editor-marks.ts";
@@ -208,7 +210,10 @@ export interface ComposerHandle extends ShownHandle {
   discard(): Promise<void>;
   changed(base: DraftBase): void;
   settle(): Promise<SettleResult>;
+  /** While what was sent is at work, the button of an empty field ends it; words that are written meanwhile can be sent as always. Null: nothing is at work. */
+  atWork(end: AtWork | null): void;
 }
+export interface AtWork { readonly label: string; stop(): void }
 
 export interface TextHandle extends ShownHandle {
   readonly el: HTMLElement;
@@ -768,6 +773,11 @@ export const editorModule = contract({
   signals: [draftChanged],
   points: [draftPlaces, noteMarks, notePanels, triggers],
   gives: [
+    give(eraseCopies, {
+      id: "editor.erase-copies",
+      feature: "store.erase-copies",
+      data: { collections: [drafts.id], label: { en: "Unsent drafts", zh: "未发送草稿" } },
+    }),
     command(focusPanel, { needs: "note" }),
     command(openDrafts, { icon: "file-pen-line" }),
   ],

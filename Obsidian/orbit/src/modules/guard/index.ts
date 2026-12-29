@@ -8,6 +8,7 @@ import { deviceSettings, digest, implement, personSettings, Refusal, settings, t
 import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
 import { createMaintainersPart } from "./maintainers.ts";
 import { createSignerPart } from "./signers.ts";
+import { teamUi } from "./team-ui.ts";
 import { privateSorting } from "./private-sort.ts";
 import { logPath, preserved } from "./preserved.ts";
 import { teamProtection } from "./team-wire.ts";
@@ -284,7 +285,7 @@ export default implement(guardModule, (context, caller) => {
     signal.throwIfAborted();
     context.signal.throwIfAborted();
     if (last !== lists.get(direction) || old !== reviews.get(direction) || before !== generation)
-      throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已变化，请重新检查。" });
+      throw new Refusal("changed", { en: "The sync rules changed. Check again.", zh: "同步规则已修改，请重新检查。" });
 
     if (scope === "history") return held;
     const losses = moves.matchMoves(covered, reverse, rules.limit, hold);
@@ -296,6 +297,7 @@ export default implement(guardModule, (context, caller) => {
 
   return {
     gives: {
+      ...teamUi,
       "guard.roster": maintainersPart.maintainers,
       "guard.maintainers": (change, by) => checkMaintainerRecord(change, by, maintainersPart.maintainers.administrator()),
       "guard.protected": checkTeamRule,
@@ -348,7 +350,7 @@ export default implement(guardModule, (context, caller) => {
           counts: [...counts].map(([why, count]) => ({ why, count })),
           limit: rules.limit, setup: rules.team && rules.folder === null ? setupFolder : null,
           held: eye.by.agent ? [] : [...lists.values()].flatMap(list => list.rows.slice(offset, offset + 100)),
-          git: { zh: "Git 同步和备份收发前都会检查私有文件和删除。", en: "Git sync and backup check private files and deletions in both directions." },
+          git: { zh: "Git 同步和备份收发前都会检查私密文件和删除。", en: "Git sync and backup check private files and deletions in both directions." },
           obsidianSync: { zh: "Orbit 无法拦截 Obsidian Sync 的传输或删除。请在 Obsidian Sync 中排除私有文件夹。", en: "Orbit cannot stop Obsidian Sync from sending files or deletions. Exclude private folders in Obsidian Sync." },
           none: { zh: "未启用同步时，不会传输文件。", en: "Without sync, no files are transferred." },
           waiting: eye.by.agent ? [] : [...reviews.values()].map(({ batch, direction, since, order, why, decided, earlier }) => ({

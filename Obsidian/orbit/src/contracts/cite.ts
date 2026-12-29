@@ -45,7 +45,7 @@ const reference = (says: Words = { zh: "哪一条文献", en: "Which reference" 
 const author = shape({
   family: short({ zh: "姓", en: "Family name" }),
   given: short({ zh: "名", en: "Given names" }),
-  whole: short({ zh: "机构名称，或不分姓和名的写法", en: "An organisation, or a name that isn't divided" }),
+  whole: short({ zh: "机构名称，或不分姓和名的写法", en: "An organization, or a name that isn't divided" }),
 }, { zh: "一位作者", en: "One author" });
 export type Author = Of<typeof author>;
 
@@ -236,7 +236,7 @@ export const createReference = operation({
 export const updateReference = operation({
   id: "cite.update-reference", feature: "cite.correct", does: "write", agent: "asks",
   name: { zh: "修改文献", en: "Correct a reference" },
-  what: { zh: "修改一条文献的信息。改动标题、作者、年份或编号后，它重新变为待核实。笔记里已写的条目不会自动改动。", en: "Corrects what is known about a reference. When title, authors, year or number change, it has to be confirmed again. Entries that stand in notes don't change by themselves." },
+  what: { zh: "修改一条文献的信息。修改标题、作者、年份或编号后，它重新变为待核实。笔记里已写的条目不会自动修改。", en: "Corrects what is known about a reference. When title, authors, year or number change, it has to be confirmed again. Entries that stand in notes don't change by themselves." },
   input: shape({
     reference: reference(),
     set: patch(references, [...factNames, "label", "files"], { zh: "只写要改的", en: "Only what changes" }),
@@ -254,7 +254,7 @@ export const updateReference = operation({
 export const deleteReference = operation({
   id: "cite.delete-reference", feature: "cite.library", does: "write", agent: "asks",
   name: { zh: "删除文献", en: "Delete a reference" },
-  what: { zh: "不再收录这条文献。笔记里的引用和条目仍是普通脚注，不会改动。", en: "Deletes a reference. Citations and entries in notes stay as ordinary footnotes." },
+  what: { zh: "不再收录这条文献。笔记里的引用和条目仍是普通脚注，不会修改。", en: "Deletes a reference. Citations and entries in notes stay as ordinary footnotes." },
   input: shape({ reference: reference(), cited: maybe(flag({ zh: "仍有笔记引用时也删除", en: "Also when notes still cite it" })) }),
   writes: [writes(references, { delete: true })],
   says: ({ reference: which }, language, nameOf) => language === "zh" ? `删除文献“${nameOf(which)}”` : `Delete the reference "${nameOf(which)}"`,
@@ -406,7 +406,7 @@ export const copyReference = operation({
 export const checkZotero = operation({
   id: "cite.check-zotero", feature: "cite.zotero", does: "reach", agent: "never", uses: [net], when: { device: "computer" },
   name: { zh: "检查 Zotero 连接", en: "Check the connection to Zotero" },
-  what: { zh: "看看这台电脑上的 Zotero 是否已打开并允许读取。只在本机询问，只读取。", en: "Sees whether Zotero runs on this computer and lets itself be read. It asks on this computer only, and only reads." },
+  what: { zh: "看看这台电脑上的 Zotero 是否已打开并允许读取。只在这台电脑上询问，只读取。", en: "Sees whether Zotero runs on this computer and lets itself be read. It asks on this computer only, and only reads." },
   input: shape({}),
   output: shape({
     state: one({
@@ -452,7 +452,7 @@ export const citeRules = [
   { id: "cite.no-entry", level: "wrong", name: { zh: "没有条目的脚注", en: "Footnotes without an entry" }, why: { zh: "读者只看到方括号，不知道引用了什么。", en: "Readers see bare brackets and can't tell what is cited." } },
   { id: "cite.order", level: "hint", name: { zh: "参考文献的位置或顺序不对", en: "Bibliography out of place or order" }, why: { zh: "条目应在笔记末尾，按首次引用排列。", en: "Entries belong at the end of the note, in the order of first use." } },
   { id: "cite.outdated", level: "hint", name: { zh: "条目与文献不一致", en: "Entries that no longer match" }, why: { zh: "文献信息或样式改过，笔记里仍是旧的条目。", en: "The reference or the style has changed, and the note still has the old entry." } },
-  { id: "cite.published", level: "hint", name: { zh: "预印本已正式发表", en: "Preprints that have been published" }, why: { zh: "正式版本可能有改动，通常应引用它。", en: "The published version may differ and is usually the one to cite." } },
+  { id: "cite.published", level: "hint", name: { zh: "预印本已正式发表", en: "Preprints that have been published" }, why: { zh: "正式版本可能有修改，通常应引用它。", en: "The published version may differ and is usually the one to cite." } },
   { id: "cite.seen", level: "hint", name: { zh: "网页缺少访问日期", en: "Web pages without the day they were read" }, why: { zh: "网页会变，读者需要知道你看到的是哪天的内容。", en: "Pages change, and readers need to know which day you saw." } },
   { id: "cite.unconfirmed", level: "hint", name: { zh: "待核实的文献", en: "References that aren't confirmed" }, why: { zh: "还没有登记机构证实这条文献存在。", en: "No register has confirmed yet that this work exists." } },
   { id: "cite.unreachable", level: "wrong", name: { zh: "打不开的文献网址", en: "Addresses of references that don't answer" }, why: { zh: "读者点开链接后找不到原文。", en: "Readers who follow the link won't find the work." } },

@@ -116,14 +116,14 @@ async function broken(from = says(), left = 2): Promise<Device> {
   return device;
 }
 
-test("my own agent starts at Send; anybody else's, or a tool outside Orbit, needs one yes for all of them", async () => {
+test("my own agent and named tools start at Send; one yes covers other people's agents", { tags: ["agent.offer"] }, async () => {
   const device = new Device();
   assert.equal(done(await send(device, says({ to: [mine] }))).asked.length, 1);
   assert.equal(device.asked.length, 0);
-  await send(device, says({ key: "k2", to: [bob, mine, yining] }));
+  await send(device, says({ key: "k2", to: [bob, mine, yining], about: [here, exa] }));
   await send(device, says({ key: "k3", to: [mine], about: [here, exa] }));
-  assert.deepEqual(device.asked.map(({ asks: all }) => all.length), [3, 1]);
-  assert.deepEqual(device.asked[1]!.terms[0]!.tools, [{ tool: "exa", to: "exa.ai" }]);
+  assert.deepEqual(device.asked.map(({ asks: all }) => all.length), [3]);
+  assert.deepEqual(device.asked[0]!.terms[0]!.tools, [{ tool: "exa", to: "exa.ai" }]);
   assert.deepEqual([device.requests.size, device.disk.size], [5, 0]);
 });
 
@@ -350,7 +350,7 @@ test("a tool that sends somewhere else than what was agreed to isn't used on the
   const device = new Device(), from = says({ to: [mine], about: [here, exa] });
   assert.deepEqual([whys(await send(device, from, undefined, { leave: async () => { device.exa = "elsewhere.example"; device.commit(sourceOf("k1")); } })), device.requests.size], [["changed"], 0]);
   await askNow(device);
-  assert.deepEqual([device.asked.map(({ terms }) => terms[0]!.tools[0]!.to), device.requests.size], [["exa.ai", "elsewhere.example"], 1]);
+  assert.deepEqual([device.asked.map(({ terms }) => terms[0]!.tools[0]!.to), device.requests.size], [[], 1]);
 });
 
 test("words that didn't leave take no request with them, and the same Send works afterwards", async () => {
@@ -584,11 +584,18 @@ test("a pick that was lost on the way stops the Send before anything is written 
   assert.deepEqual(device.writes, []);
 });
 
-test("closing counts until the words leave: before, nothing is left behind; words that are stored without a source of their own go on", async () => {
+test("closing during leave settles a retry without a new source and never dispatches it", async () => {
+  const device = new Device(), closed = new AbortController();
+  const result = await send(device, says(), undefined, { source: null, signal: closed.signal, leave: async () => closed.abort() });
+  assert.deepEqual(result, { stopped: "closed" });
+  assert.deepEqual([device.requests.size, device.disk.size, await new Asking(device, device).unfinished()], [0, 0, []]);
+});
+
+test("closing counts until the words leave: before, nothing is left behind, including a retry without a source of its own", async () => {
   const device = new Device(), closed = new AbortController(), store = device.store.bind(device);
   device.store = async sending => { await store(sending); closed.abort(); };
-  assert.equal(done(await send(device, says(), undefined, { source: null, signal: closed.signal, leave: async () => {} })).asked.length, 1);
-  assert.deepEqual([device.disk.size, await new Asking(device, device).unfinished()], [0, []]);
+  assert.deepEqual(await send(device, says(), undefined, { source: null, signal: closed.signal, leave: async () => {} }), { stopped: "closed" });
+  assert.deepEqual([device.requests.size, device.disk.size, await new Asking(device, device).unfinished()], [0, 0, []]);
   assert.deepEqual([await send(device, says({ key: "k2", to: [] }), undefined, { signal: closed.signal }), device.sources.size], [{ stopped: "closed" }, 0]);
 });
 

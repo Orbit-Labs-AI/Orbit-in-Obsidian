@@ -1,5 +1,6 @@
 import { statuses, type Status } from "../../../contracts/task.ts";
-import { canonical, sha256, uninterrupted, UUID, type Remark } from "../../../shared/old.ts";
+import { canonical, uninterrupted, UUID, type Remark } from "../../../shared/old.ts";
+import { sha256 } from "../../../kernel/index.ts";
 import { isGiven, readFields, titled, type Edition, type Given, type OldTask } from "./fields.ts";
 import { fenceTracker, linesOf, versionsOf, wordsOf, type Line } from "./lines.ts";
 
@@ -119,7 +120,7 @@ const DATES = /(?:\s+[✅❌]\uFE0F?\s*\d{4}-\d{2}-\d{2})+$/u;
 const says = {
   json: { zh: "这项任务的数据已损坏，未导入。原文附在这里。", en: "The data of this task is damaged, so it wasn't taken over. Its text stands here word for word." },
   headless: { zh: "这段文字像是一项任务，但开头的数据缺失，未导入。原文附在这里。", en: "This looks like a task whose first line is lost, so it wasn't taken over. Its text stands here word for word." },
-  newer: { zh: "这项任务由更新版本的 Orbit 写入，未导入。原文附在这里。", en: "A newer Orbit wrote this task, so it wasn't taken over. Its text stands here word for word." },
+  newer: { zh: "这项任务由更新版本的 Orbit 写入，未导入。原文附在这里。", en: "A newer version of Orbit wrote this task, so it wasn't imported. Its text stands here word for word." },
   cut: { zh: "这项任务的结尾缺失，说明可能不完整。", en: "The end of this task is missing, so its description may be incomplete." },
   marks: { zh: "这项任务前后的标记有损坏，请核对它的说明。", en: "The marks around this task are damaged. Check its description." },
   words: { zh: "这些文字写在任务的说明之外，没有放进任务。", en: "These words stood in the task outside its description and aren't part of the task." },

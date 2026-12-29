@@ -1,14 +1,10 @@
 import {
-  eraseCopies,
   eraseDependents,
   eraseLimits,
   eraseRefusals,
   eraseStatusChanged,
   erased,
-  keptVersionPurge,
   unreachableLimits,
-  type EraseCopyData,
-  type EraseCopyScrubber,
   type EraseDependentData,
   type EraseDependentResolver,
   type EraseRecordTarget,
@@ -32,55 +28,21 @@ import {
   type Revision,
   type Speaker,
 } from "../../../kernel/index.ts";
+import { countLocalCopies, eraseLocalCopies } from "./copies.ts";
 import { createEraseScheduler } from "./schedule.ts";
 import { sharedErase } from "./shared.ts";
 import { eraseStatusOperation } from "./status.ts";
 
-export type EraseLocalCopiesFn = (
-  context: Context,
-  targets: readonly EraseRecordTarget[],
-  signal: AbortSignal,
-) => Promise<{ readonly scrubbedCopies: number; readonly purgedVersions: number }>;
-
-export function createStoreErase(
-  context: Context,
-  scrubCopies?: EraseLocalCopiesFn,
-) {
+export function createStoreErase(context: Context) {
   const kernel = context.use(kernelErase);
   sharedErase(context, kernel);
-  let copyItems: readonly Item<EraseCopyData, EraseCopyScrubber>[] = [];
   let dependentItems: readonly Item<EraseDependentData, EraseDependentResolver>[] = [];
   const scrubbing = new Set<ActId>();
 
-  const stopCopies = context.items(eraseCopies, items => { copyItems = items; });
-  const stopDependents = context.items(eraseDependents, items => { dependentItems = items; });
-  context.defer(() => {
-    stopCopies();
-    stopDependents();
-  });
-
-  const runScrubbers: EraseLocalCopiesFn = scrubCopies ?? (async (ctx, targets, signal) => {
-    signal.throwIfAborted();
-    let scrubbedCopies = 0;
-    const paths = new Set<string>();
-    for (const item of copyItems) {
-      signal.throwIfAborted();
-      const scrubber = item.code ?? await item.load();
-      signal.throwIfAborted();
-      const res = await scrubber.scrub(targets, signal);
-      scrubbedCopies += res.scrubbed;
-      for (const path of res.projectionPaths ?? []) paths.add(path);
-    }
-    let purgedVersions = 0;
-    if (paths.size > 0 && ctx.has(keptVersionPurge)) {
-      signal.throwIfAborted();
-      purgedVersions = await ctx.use(keptVersionPurge).purge({ paths: [...paths] });
-    }
-    return { scrubbedCopies, purgedVersions };
-  });
+  context.defer(context.items(eraseDependents, items => { dependentItems = items; }));
 
   const scrub = async (act: ActId, targets: readonly EraseRecordTarget[], signal: AbortSignal) => {
-    const result = await runScrubbers(context, targets, signal);
+    const result = await eraseLocalCopies(context, targets, signal);
     signal.throwIfAborted();
     await kernel.copiesScrubbed(act);
     return result;
@@ -233,11 +195,7 @@ export function createStoreErase(
       };
     });
     const eraseTargets: EraseRecordTarget[] = items.map(item => ({ in: item.of, id: item.key }));
-    let localCopies = 0;
-    for (const item of copyItems) {
-      const scrubber = item.code ?? await item.load();
-      if (scrubber.count) localCopies += await scrubber.count(eraseTargets);
-    }
+    const localCopies = await countLocalCopies(context, eraseTargets, context.signal);
     const env = kernel.environment();
     const limits = unreachableLimits({ ...env, scope });
     return {
