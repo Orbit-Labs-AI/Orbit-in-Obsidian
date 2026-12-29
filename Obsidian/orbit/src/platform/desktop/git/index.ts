@@ -275,7 +275,7 @@ class Repository extends Recorder {
     return objects(this.#git, this.objectFormat, specs, options);
   }
 
-  tree(commit: string, signal?: AbortSignal, paths?: string[]) { return tree(this.#git, oid(commit, this.objectFormat), signal, paths); }
+  tree(commit: string, signal?: AbortSignal) { return tree(this.#git, oid(commit, this.objectFormat), signal); }
 
   diff(base: string, head: string, signal?: AbortSignal) {
     return diff(this.#git, oid(base, this.objectFormat), oid(head, this.objectFormat), signal);
