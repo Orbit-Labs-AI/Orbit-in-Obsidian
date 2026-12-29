@@ -20,7 +20,7 @@ import { caretSource } from "../note-layer/caret.ts";
 import { Margins } from "./margin.ts";
 import { noteTop, openNote } from "./note.ts";
 import { renderedMarks } from "../rich-field/rendered.ts";
-import { Sections } from "./reading.ts";
+import { guardBlock, Sections } from "./reading.ts";
 import { presses } from "./press.ts";
 import { absence, gone, retry, unnamed } from "./absence.ts";
 import { Looks } from "./looks.ts";
@@ -83,7 +83,7 @@ export class Shell extends Component {
     });
     ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, this.host.life, this.#sections));
     this.#margins = new Margins(plugin.app, this.host, this.#sections);
-    this.#around = { looks: new Looks(this.host.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
+    this.#around = { host: this.host, looks: new Looks(this.host.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
   }
 
   get #views() { return [...this.#declared.values()].filter(({ what }) => what.to === views); }
@@ -272,12 +272,16 @@ export class Shell extends Component {
     const { fence } = declared.what.data as FenceData, ends: (() => unknown)[] = [];
     const owner = Object.create(this.#plugin, { register: { value: (end: () => unknown) => { ends.push(end); } } }) as Plugin;
     this.#fences.set(declared, () => { for (const end of ends) end(); });
-    owner.registerMarkdownCodeBlockProcessor(fence, (text, place, context) => {
+    owner.registerMarkdownCodeBlockProcessor(fence, guardBlock((text, place, context) => {
       const ending = new AbortController(), child = new MarkdownRenderChild(place);
       child.register(() => ending.abort());
       context.addChild(child);
       this.#stage(place, declared, { signal: ending.signal, input: undefined, density: "inline", title() {}, close() {}, draw: (code, screen, stay) => code(text, screen, stay) });
-    });
+    }, error => {
+      const orbit = this.#running;
+      if (orbit) orbit.report(declared.what.id, error);
+      else this.refused(error);
+    }));
   }
 
   #lines(at: string, about?: Json, files?: readonly TAbstractFile[]) {
