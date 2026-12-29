@@ -5,6 +5,8 @@
 > [!CAUTION]
 > 本开发指南由智能体编写，尚待人工审核。
 
+启用旧版 Orbit 插件时，统一插件只显示状态栏提示和[切换窗口](src/modules/transfer/README.zh-CN.md)，不会启动第二个看板或同步服务。如果已手动关闭 Orbit，请在**设置 → 第三方插件**中重新启用旧版插件。
+
 `orbit` 插件可在 Obsidian 1.15.0 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。原有的十个插件仍单独构建。npm 仓库没有 1.15 版的类型声明，因此类型检查使用此前发布的 1.14.4 版，防止误用新版接口。
 
 ## 个人工作区的决策

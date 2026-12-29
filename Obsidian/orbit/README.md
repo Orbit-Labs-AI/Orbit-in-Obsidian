@@ -5,6 +5,8 @@ English | [简体中文](README.zh-CN.md)
 > [!CAUTION]
 > This developer guide was written by an agent and awaits human review.
 
+When a legacy Orbit plugin is enabled, the unified package shows only a status line and the [switch dialog](src/modules/transfer/README.md). It will not start a second board or sync service. If you turned Orbit off, use **Settings → Community plugins** to turn your old plugins back on.
+
 The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](src/platform/host/README.md) opens one kernel per vault and profile. [Device services](src/platform/services/README.md) explain which capabilities are unavailable on a phone and how file changes and shutdown are handled. Only the [module registry](src/modules/index.ts) imports individual modules. The ten existing plugins build separately. The npm registry has no 1.15 typings, so the type check uses the preceding release, 1.14.4, to exclude newer APIs.
 
 ## Decisions in a solo workspace

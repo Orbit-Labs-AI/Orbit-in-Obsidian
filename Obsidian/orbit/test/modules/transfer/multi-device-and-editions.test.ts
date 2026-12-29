@@ -5,13 +5,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import type { TargetSchemaCapabilities } from "../../../src/contracts/transfer.ts";
-import {
-  PERSONAL_LEGACY_PLUGINS, TEAM_LEGACY_PLUGINS, inspectTakeover, runHandback, runTakeover, suppressComeback,
-} from "../../../src/modules/transfer/index.ts";
+import { TEAM_LEGACY_PLUGINS, isLegacyPluginId } from "../../../src/modules/transfer/plugins.ts";
 import { DeviceFolder } from "../../kit/transfer/delivery.ts";
-import { readStore } from "../../../../orbit-testkit/old-stores/index.mjs";
-import { FakeTransferHost, createFullTeamHost } from "./fake-host.ts";
 
 const require = createRequire(import.meta.url);
 const { applyCommunityPlugins } = require("../../../../orbit-sync/src/config-apply.js") as {
@@ -20,14 +15,6 @@ const { applyCommunityPlugins } = require("../../../../orbit-sync/src/config-app
     list: readonly string[],
     opts: { self: string; settleMs?: number },
   ) => Promise<{ enabled: string[]; disabled: string[]; skipped: Array<{ id: string; reason: string }>; failed: unknown[] }>;
-};
-
-const ALL_READY: TargetSchemaCapabilities = {
-  taskPassages: true,
-  taskRepetition: true,
-  projectFolders: true,
-  projectRepositories: true,
-  projectBranches: true,
 };
 
 function runGit(cwd: string, args: readonly string[]): string {
@@ -75,7 +62,6 @@ describe("transfer Q3: dev.23 peer interaction across all three community-plugin
       },
     };
 
-    // Real dev.23 Orbit Sync applies a maintainer-signed community-plugins.json containing only ["orbit"]
     const res = await applyCommunityPlugins(fakeDev23App, ["orbit"], { self: "orbit-sync", settleMs: 10 });
 
     assert.equal(res.disabled.length, 9, "dev.23 disables all 9 non-sync legacy plugins");
@@ -86,40 +72,27 @@ describe("transfer Q3: dev.23 peer interaction across all three community-plugin
     assert.equal(disabledCalls.length, 9);
   });
 
-  it("Channel 2 (Obsidian Sync active plugin list): proves DeviceFolder propagation & Device A comeback suppression", async () => {
-    const hostA = createFullTeamHost({ schemaFields: ALL_READY });
-    await runTakeover(hostA);
-
+  it("Channel 2: propagating the plugin list either strands a peer or makes Orbit sleep", () => {
     const folderA = new DeviceFolder();
     const folderB = new DeviceFolder();
     const commPath = ".obsidian/community-plugins.json";
-    folderA.write(commPath, Buffer.from(hostA.files.get(commPath)!));
+    folderA.write(commPath, Buffer.from(JSON.stringify(["orbit"])));
     folderB.write(commPath, Buffer.from(JSON.stringify([...TEAM_LEGACY_PLUGINS])));
 
-    // If Obsidian Sync carries community-plugins.json from A -> B while orbit is not installed on B:
     const deliveryAtoB = folderA.capture([commPath]).file(folderB, commPath);
     assert.equal(deliveryAtoB, "delivered");
     const listOnB = JSON.parse(Buffer.from(folderB.bytes(commPath)!).toString("utf8")) as string[];
     assert.ok(!listOnB.includes("orbit-identity"), "Obsidian Sync stripped legacy plugins on B");
     assert.ok(listOnB.includes("orbit"));
 
-    // Conversely, if B restores legacy plugins and Obsidian Sync carries community-plugins.json from B -> A:
     folderB.write(commPath, Buffer.from(JSON.stringify([...TEAM_LEGACY_PLUGINS])));
     const deliveryBtoA = folderB.capture([commPath]).file(folderA, commPath);
     assert.equal(deliveryBtoA, "delivered");
     const listBackOnA = JSON.parse(Buffer.from(folderA.bytes(commPath)!).toString("utf8")) as string[];
-    await hostA.writeCommunityPlugins(listBackOnA);
-    for (const id of TEAM_LEGACY_PLUGINS) hostA.plugins.get(id)!.loaded = true;
-
-    const suppressed = await suppressComeback(hostA);
-    assert.equal(suppressed.suppressed.length, 10);
-    assert.equal(suppressed.notified, true);
-    const cleanedOnA = await hostA.readCommunityPlugins();
-    assert.ok(cleanedOnA?.includes("orbit"));
-    assert.ok(!cleanedOnA?.includes("orbit-sync"));
+    assert.ok(listBackOnA.some(isLegacyPluginId));
   });
 
-  it("Channel 3 (Git tracking .obsidian/): keeping community-plugins.json unpushed protects Device B while suppressing Device B's list on Device A", async () => {
+  it("Channel 3 (Git tracking .obsidian/): keeping community-plugins.json unpushed protects Device B", async () => {
     const folderA = new DeviceFolder();
     const folderB = new DeviceFolder();
     const commPath = ".obsidian/community-plugins.json";
@@ -129,7 +102,6 @@ describe("transfer Q3: dev.23 peer interaction across all three community-plugin
     folderA.write(commPath, Buffer.from(JSON.stringify(["orbit"])));
     folderA.write(teamRecordPath, Buffer.from('{"act":"a1"}\n'));
 
-    // TE-02 Condition: Device A pushes Orbit/log/* WITHOUT pushing modified .obsidian/community-plugins.json
     const batch = folderA.capture([teamRecordPath]);
     assert.equal(batch.git(folderB), "delivered");
 
@@ -150,7 +122,6 @@ describe("transfer Q4: side-by-side for weeks on the same Git remote with a late
       mkdirSync(bare);
       runGit(bare, ["init", "--bare", "-b", "main"]);
 
-      // Initial dev.23 team repo pushed from devB
       runGit(root, ["clone", bare, devB]);
       mkdirSync(join(devB, ".obsidian"), { recursive: true });
       mkdirSync(join(devB, "Collaboration", "log", "events", "2026-09"), { recursive: true });
@@ -162,11 +133,9 @@ describe("transfer Q4: side-by-side for weeks on the same Git remote with a late
       runGit(devB, ["commit", "-m", "dev.23 initial team vault"]);
       runGit(devB, ["push", "-u", "origin", "main"]);
 
-      // Clone devA (goes first on day 1) and devC (stays offline until day 8)
       runGit(root, ["clone", bare, devA]);
       runGit(root, ["clone", bare, devC]);
 
-      // Day 1: Device A takes over locally, keeps .obsidian/community-plugins.json unpushed, writes new Orbit log
       writeFileSync(join(devA, ".obsidian", "community-plugins.json"), JSON.stringify(["orbit"], null, 2));
       mkdirSync(join(devA, "Orbit", "log", "devA"), { recursive: true });
       writeFileSync(join(devA, "Orbit", "log", "devA", "day1.jsonl"), '{"act":"day1","title":"New dev.24 task"}\n');
@@ -174,7 +143,6 @@ describe("transfer Q4: side-by-side for weeks on the same Git remote with a late
       runGit(devA, ["commit", "-m", "orbit: day 1 record (community-plugins.json kept local)"]);
       runGit(devA, ["push", "origin", "main"]);
 
-      // Days 2..7: Device B stays on dev.23, pulls daily, keeps writing legacy Collaboration records
       runGit(devB, ["pull", "--rebase", "origin", "main"]);
       const bPluginsDay2 = JSON.parse(readFileSync(join(devB, ".obsidian", "community-plugins.json"), "utf8")) as string[];
       assert.deepEqual(bPluginsDay2, [...TEAM_LEGACY_PLUGINS], "Device B still has all 10 dev.23 plugins intact");
@@ -188,7 +156,6 @@ describe("transfer Q4: side-by-side for weeks on the same Git remote with a late
         runGit(devB, ["push", "origin", "main"]);
       }
 
-      // Day 7: Device A pulls all 6 days of dev.23 work cleanly (preserving local community-plugins.json)
       runGit(devA, ["stash", "push", "--", ".obsidian/community-plugins.json"]);
       runGit(devA, ["pull", "--rebase", "origin", "main"]);
       runGit(devA, ["stash", "pop"]);
@@ -197,7 +164,6 @@ describe("transfer Q4: side-by-side for weeks on the same Git remote with a late
       const aLocalPlugins = JSON.parse(readFileSync(join(devA, ".obsidian", "community-plugins.json"), "utf8")) as string[];
       assert.deepEqual(aLocalPlugins, ["orbit"]);
 
-      // Day 8: Device C comes back a week later, pulls everything without conflict, sees all dev.23 + dev.24 records intact
       runGit(devC, ["pull", "--rebase", "origin", "main"]);
       const cPlugins = JSON.parse(readFileSync(join(devC, ".obsidian", "community-plugins.json"), "utf8")) as string[];
       assert.deepEqual(cPlugins, [...TEAM_LEGACY_PLUGINS]);
@@ -206,119 +172,5 @@ describe("transfer Q4: side-by-side for weeks on the same Git remote with a late
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
-  });
-});
-
-describe("transfer Q7: Personal edition, mixed vault (both editions), and partial Team subset", { tags: ["transfer.plugin-takeover"] }, () => {
-  it("takes over and hands back all 8 Personal 0.0.12 plugins using the real personal-0.0.12-device-overlay store", async () => {
-    const bundle = readStore("personal-0.0.12-device-overlay");
-    const files: Record<string, string> = {};
-    for (const [path, buf] of bundle.files.entries()) files[path] = buf.toString("utf8");
-    files[".obsidian/hotkeys.json"] = JSON.stringify({
-      "orbit-personal:show-history": [{ modifiers: ["Mod", "Shift"], key: "h" }],
-      "orbit-split-explorer:show-history": [{ modifiers: ["Alt"], key: "h" }],
-      "orbit-pdf:export": [{ modifiers: ["Mod", "Shift"], key: "p" }],
-      "orbit-personal:comment-selection": [],
-    }, null, 2);
-
-    const ls: Record<string, string> = {};
-    for (const [k, v] of Object.entries(bundle.localStorage)) {
-      ls[k] = typeof v === "string" ? v : JSON.stringify(v);
-    }
-
-    const host = new FakeTransferHost({
-      workspaceKind: "solo",
-      plugins: [
-        ...PERSONAL_LEGACY_PLUGINS.map(id => ({ id, version: "0.0.12", enabled: true, loaded: true })),
-        { id: "orbit", version: "0.1.0-dev.24", enabled: true, loaded: true },
-      ],
-      communityPlugins: [...PERSONAL_LEGACY_PLUGINS, "orbit"],
-      files,
-      localStorage: ls,
-      schemaFields: ALL_READY,
-    });
-
-    const before = await inspectTakeover(host);
-    assert.equal(before.edition, "personal");
-    assert.equal(before.detection.installed.length, 8);
-    assert.ok(before.surface.localStorage["orbit-projects-publications"], "Personal deleted-publication recovery cache must be captured");
-
-    const taken = await runTakeover(host);
-    assert.equal(taken.ok, true);
-    assert.equal(taken.disabledPlugins.length, 8);
-    assert.equal(taken.untranslatableHotkeys, 1, "orbit-split-explorer:show-history must be named as untranslatable");
-
-    const hk = JSON.parse(host.files.get(".obsidian/hotkeys.json")!) as Record<string, unknown>;
-    assert.deepEqual(hk["orbit:history.open"], [{ modifiers: ["Mod", "Shift"], key: "h" }]);
-    assert.deepEqual(hk["orbit:export.open"], [{ modifiers: ["Mod", "Shift"], key: "p" }]);
-    assert.deepEqual(hk["orbit:comment.open-new"], []);
-
-    const back = await runHandback(host);
-    assert.equal(back.ok, true);
-    assert.equal(back.restoredPlugins.length, 8);
-    assert.equal(back.restoredPlugins[0], "orbit-personal", "orbit-personal boots first on Personal handback");
-  });
-
-  it("handles a vault that once had BOTH Team and Personal plugins installed", async () => {
-    const bothIds = [...new Set([...TEAM_LEGACY_PLUGINS, ...PERSONAL_LEGACY_PLUGINS])];
-    const host = new FakeTransferHost({
-      workspaceKind: "team",
-      plugins: [
-        ...bothIds.map(id => ({ id, version: "0.0.9", enabled: true, loaded: true })),
-        { id: "orbit", version: "0.1.0-dev.24", enabled: true, loaded: true },
-      ],
-      communityPlugins: [...bothIds, "orbit"],
-      files: {
-        "Tools/obsidian/sync.json": JSON.stringify({ schema: 1, maintainers: ["linwei"], plugins: {} }),
-        ".obsidian/plugins/orbit-sync/manifest.json": JSON.stringify({ id: "orbit-sync", version: "0.0.9" }),
-      },
-      schemaFields: ALL_READY,
-    });
-
-    const inspected = await inspectTakeover(host);
-    assert.equal(inspected.edition, "mixed");
-    assert.equal(inspected.detection.installed.length, 12);
-
-    const taken = await runTakeover(host);
-    assert.equal(taken.ok, true);
-    assert.equal(taken.disabledPlugins.length, 12);
-    assert.deepEqual(host.syncOverlaps, []);
-    const disableEvents = host.trace.filter(e => e.startsWith("disable:"));
-    assert.ok(disableEvents.indexOf("disable:orbit-identity") < disableEvents.indexOf("disable:orbit-sync"));
-    assert.ok(disableEvents.indexOf("disable:orbit-personal") < disableEvents.indexOf("disable:orbit-sync"));
-
-    const back = await runHandback(host);
-    assert.equal(back.ok, true);
-    assert.equal(back.restoredPlugins.length, 12);
-  });
-
-  it("handles a partial Team device that lacks some of the ten plugins without failing on missing ones", async () => {
-    const subset = ["orbit-identity", "orbit-board", "orbit-sync", "orbit-diagrams"] as const;
-    const host = new FakeTransferHost({
-      workspaceKind: "team",
-      plugins: [
-        ...subset.map(id => ({ id, version: "0.0.9", enabled: true, loaded: true })),
-        { id: "orbit", version: "0.1.0-dev.24", enabled: true, loaded: true },
-      ],
-      communityPlugins: [...subset, "orbit"],
-      files: {
-        "Tools/obsidian/sync.json": JSON.stringify({ schema: 1, maintainers: ["linwei"], plugins: {} }),
-        ".obsidian/plugins/orbit-sync/manifest.json": JSON.stringify({ id: "orbit-sync", version: "0.0.9" }),
-      },
-      schemaFields: ALL_READY,
-    });
-
-    const inspected = await inspectTakeover(host);
-    assert.equal(inspected.edition, "team");
-    assert.equal(inspected.detection.installed.length, 4);
-    assert.equal(inspected.detection.missingFromTeamSuite.length, 6);
-
-    const taken = await runTakeover(host);
-    assert.equal(taken.ok, true);
-    assert.equal(taken.disabledPlugins.length, 4);
-
-    const back = await runHandback(host);
-    assert.equal(back.ok, true);
-    assert.deepEqual(back.restoredPlugins, ["orbit-identity", "orbit-sync", "orbit-board", "orbit-diagrams"]);
   });
 });

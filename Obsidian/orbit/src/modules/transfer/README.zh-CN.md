@@ -1,25 +1,18 @@
-# 旧版插件接管（`transfer`）
+# 切换 Orbit 插件
 
 [English](README.md) | 简体中文
 
-`transfer` 模块负责检测旧版团队版（十个插件）与个人版（八个插件）安装，按带预写日志的安全顺序停用它们，在不删除任何旧文件的前提下承接设置、设备状态与快捷键，并支持随时完整切回。
+只要旧插件仍在启用，新版 Orbit 就会暂停。点击状态栏提示可查看将发生的变化。此版本尚无法验证旧记录导入和同步服务，仅供预览。请继续使用旧版插件。如果已手动关闭 Orbit，请打开**设置 → 第三方插件**，重新启用旧版插件。
 
-## 契约
+## 在这台设备上
 
-声明于 `Obsidian/orbit/src/contracts/transfer.ts`：
+- 启动时，`src/main.ts` 在启动内核、视图、命令或写入服务前检查仓库的 `community-plugins.json` 和运行中的插件。重新开启旧插件或收到含旧插件的列表会使新版停止运行。重新加载后列表生效。Orbit 不会在当前窗口直接开关其他插件。
+- [切换检查](engine.ts)通过后，点击一次即可将当前启用列表保存在本机配置的数据库中，整体替换列表并重新加载 Obsidian。仅限电脑端。新版首次运行时会读取旧设置和草稿，但这不代表各模块已经使用它们。转换后的快捷键会添加到原有设置中，旧条目保持不变。无法确认同步服务运行时，新版会提示并提供切回入口。
+- **切回旧版插件**会恢复原来启用的旧插件，保留其他插件后来发生的变动。没有保存的列表时，将按 Obsidian 的顺序启用已安装的旧插件。切回只移除新版添加且之后未被修改的快捷键，然后重新加载。不会改动旧插件设置或 Git 定时器。请不要卸载旧插件。
+- 请勿跨设备同步已启用的插件列表。检查 Obsidian Sync 中已启用和已安装的社区插件选项，以及团队设置和 Git。如果收到不含 Orbit 的 dev.23 列表，下次启动时只有旧插件运行。新记录仍在磁盘上，但旧版无法显示。
 
-- `transferHost`（`transfer.host`）：宿主适配服务，连接 Obsidian 插件管理、原子文件写入、`localStorage`、SHA-256 摘要、同步交接闸门，以及命名记录迁移钩子 `migrateRecords`（`core-migration`）。
-- `transferState`（`transfer.state`，本机集合）：镜像磁盘接管日志摘要（`phase`、`edition`、`storeStatus`、`takenPlugins`、`missingFields`、`updatedAt`）。
-- `inspect`（`transfer.inspect`）：只读检测旧版插件、繁忙状态、快捷键预览、承接清单、旧版预检与目标字段就绪状态。
-- `open`（`transfer.open`）：通过命令面板打开双语的 `transfer.dialog` 预览与操作窗口。
-- `takeover`（`transfer.takeover`，仅限本人执行）：执行带预写日志的接管流程。
-- `handback`（`transfer.handback`，仅限本人执行）：先停止新同步，按三方合并恢复旧快捷键与插件列表（保留接管后第三方插件的变动），先卸载 `orbit` 以释放共享视图类型，再按启动顺序重新启用旧版插件。
-- `recover`（`transfer.recover`，仅限本人执行）：依据接管日志中的文件前后 SHA-256 摘要继续或安全回滚上次中断的接管。
+## 操作和测试
 
-## 行为与不变量
+新版运行时，`transfer.inspect` 列出已安装的旧插件并说明能否确认同步服务运行。`transfer.open` 打开切换窗口。只有本人能调用 `transfer.handback`。没有自动恢复操作，也不共享切换记录。
 
-- 停用顺序：先停用叶子与业务插件，必须在停用 `orbit-sync` 之前先停用 `orbit-identity`（与 `orbit-personal`），防止 `bootstrapSync` 重新拉起 `orbit-sync`；最后停用 `orbit-sync` 并在卸载后保持对 `obsidian-git` 定时器的抑制。
-- 同步零重叠：新同步仅在确认 `orbit-sync` 卸载后开启；切回或回滚时，先关闭新同步再启动 `orbit-sync`。
-- 切回前释放视图类型：`orbit` 通过操作返回后的延迟卸载先退出自身，再启用旧版插件，避免 `orbit-board` 注册 `orbit-board` 视图类型时发生冲突。
-- 完整命令映射：静态映射全部 113 条旧版命令（团队版 65 条、个人版 48 条，共 91 个完整命令编号），保留被清空的默认快捷键（`[]`），显式报告合并/目标/键位冲突，并用中英双语说明无法直接转换的命令。
-- 就绪闸门：在 `task.passages`、`task.repetition`、`project.folders`、`project.repositories` 与 `project.branches` 全部就绪前，接管保持预览模式，旧存储在仍有未映射字段时不会标为已完成。
+在仓库根目录运行 `node --test --test-timeout=20000 Obsidian/orbit/test/modules/transfer/*.test.ts`。[隔离的 Obsidian 测试](../../../test/modules/transfer/takeover.app.check.ts)使用模拟仓库，仅在切换测试时注入就绪结果，预览测试不注入。测试个人版时，将 `PERSONAL_PLUGINS` 设为个人版工作区的 `Obsidian` 目录。

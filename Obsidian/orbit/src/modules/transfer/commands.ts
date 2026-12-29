@@ -45,29 +45,6 @@ export interface HotkeyConflict {
   readonly message: Name;
 }
 
-export interface UntranslatableHotkey {
-  readonly oldFullId: string;
-  readonly fate: "menu" | "place" | "gone" | "unknown";
-  readonly hotkeys: readonly HotkeySpec[];
-  readonly says: Name;
-}
-
-export interface HotkeyTakeoverRecord {
-  readonly legacyEntries: HotkeysMap;
-  readonly writtenNewEntries: HotkeysMap;
-  readonly preExistingNewEntries: HotkeysMap;
-  readonly translatedMap: Readonly<Record<string, readonly string[]>>;
-}
-
-export interface HotkeyTranslationResult {
-  readonly next: Record<string, readonly HotkeySpec[]>;
-  readonly translated: ReadonlyArray<{ readonly oldFullId: string; readonly newFullId: string; readonly hotkeys: readonly HotkeySpec[]; readonly removedDefault: boolean }>;
-  readonly untranslatable: readonly UntranslatableHotkey[];
-  readonly conflicts: readonly HotkeyConflict[];
-  readonly preservedOtherCount: number;
-  readonly record: HotkeyTakeoverRecord;
-}
-
 const MODIFIER_ORDER = ["Mod", "Ctrl", "Meta", "Alt", "Shift"] as const;
 
 export function normalizeChord(spec: HotkeySpec): string {
@@ -97,268 +74,6 @@ function isLegacyCommandId(fullId: string): boolean {
   return isLegacyPluginId(fullId.slice(0, colon));
 }
 
-function sameHotkeys(a: readonly HotkeySpec[] | undefined, b: readonly HotkeySpec[] | undefined): boolean {
-  if (!a && !b) return true;
-  if (!a || !b || a.length !== b.length) return false;
-  return a.every((spec, idx) => normalizeChord(spec) === normalizeChord(b[idx]!));
-}
-
-export function translateHotkeys(
-  source: HotkeysMap,
-  options: { readonly includeLegacyKeys?: boolean } = {},
-): HotkeyTranslationResult {
-  const includeLegacyKeys = options.includeLegacyKeys ?? true;
-  const next: Record<string, readonly HotkeySpec[]> = {};
-  const legacyEntries: Record<string, readonly HotkeySpec[]> = {};
-  const preExistingNewEntries: Record<string, readonly HotkeySpec[]> = {};
-  const writtenNewEntries: Record<string, readonly HotkeySpec[]> = {};
-  const otherChords = new Map<string, string[]>();
-  const grouped = new Map<string, Array<{ readonly oldFullId: string; readonly hotkeys: readonly HotkeySpec[] }>>();
-  const untranslatable: UntranslatableHotkey[] = [];
-  const conflicts: HotkeyConflict[] = [];
-  const translated: Array<{ readonly oldFullId: string; readonly newFullId: string; readonly hotkeys: readonly HotkeySpec[]; readonly removedDefault: boolean }> = [];
-  let preservedOtherCount = 0;
-
-  for (const fullId of Object.keys(source)) {
-    const specs = source[fullId]!;
-    if (fullId.startsWith("orbit:")) {
-      preExistingNewEntries[fullId] = specs.map(spec => ({ modifiers: [...spec.modifiers], key: spec.key }));
-      next[fullId] = preExistingNewEntries[fullId]!;
-      continue;
-    }
-    if (!isLegacyCommandId(fullId)) {
-      const copy = specs.map(spec => ({ modifiers: [...spec.modifiers], key: spec.key }));
-      next[fullId] = copy;
-      preservedOtherCount++;
-      for (const spec of copy) {
-        const chord = normalizeChord(spec);
-        const holders = otherChords.get(chord) ?? [];
-        holders.push(fullId);
-        otherChords.set(chord, holders);
-      }
-      continue;
-    }
-
-    const copy = specs.map(spec => ({ modifiers: [...spec.modifiers], key: spec.key }));
-    legacyEntries[fullId] = copy;
-    if (includeLegacyKeys) next[fullId] = copy;
-
-    const mapping = LEGACY_COMMAND_MAP.get(fullId);
-    if (!mapping) {
-      untranslatable.push({
-        oldFullId: fullId,
-        fate: "unknown",
-        hotkeys: copy,
-        says: {
-          zh: `未识别的旧版命令：${fullId}。`,
-          en: `Unrecognized legacy command: ${fullId}.`,
-        },
-      });
-      continue;
-    }
-    if (!mapping.newFullId || mapping.fate !== "mapped") {
-      untranslatable.push({
-        oldFullId: fullId,
-        fate: mapping.fate === "mapped" ? "unknown" : mapping.fate,
-        hotkeys: copy,
-        says: mapping.says ?? {
-          zh: "此旧版命令在新版中已合并或移除。",
-          en: "This legacy command was retired or moved in the new plugin.",
-        },
-      });
-      continue;
-    }
-
-    const list = grouped.get(mapping.newFullId) ?? [];
-    list.push({ oldFullId: fullId, hotkeys: copy });
-    grouped.set(mapping.newFullId, list);
-  }
-
-  const translatedMap: Record<string, string[]> = {};
-
-  for (const [newFullId, items] of [...grouped.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    translatedMap[newFullId] = items.map(item => item.oldFullId);
-    const nonEmpty = items.filter(item => item.hotkeys.length > 0);
-    const empty = items.filter(item => item.hotkeys.length === 0);
-
-    let combined: HotkeySpec[];
-    if (nonEmpty.length === 0) {
-      combined = [];
-    } else {
-      const distinctGroups = new Set(nonEmpty.map(item => item.hotkeys.map(normalizeChord).join(",")));
-      if (distinctGroups.size > 1) {
-        conflicts.push({
-          kind: "merge-conflict",
-          targetId: newFullId,
-          sources: nonEmpty.map(item => item.oldFullId),
-          message: {
-            zh: `多个旧命令合并到了 ${newFullId}，且各自设了不同的快捷键，已合并保留。`,
-            en: `Multiple legacy commands merged into ${newFullId} with different hotkeys; all bindings were combined.`,
-          },
-        });
-      }
-      if (empty.length > 0) {
-        conflicts.push({
-          kind: "removed-default-overridden",
-          targetId: newFullId,
-          sources: items.map(item => item.oldFullId),
-          message: {
-            zh: `${newFullId} 同时承接了“清除默认快捷键”与自定义快捷键，已优先保留自定义快捷键。`,
-            en: `${newFullId} received both a cleared default and custom hotkeys; kept the custom hotkeys.`,
-          },
-        });
-      }
-      combined = dedupeSpecs(nonEmpty.flatMap(item => item.hotkeys));
-    }
-
-    if (Object.hasOwn(preExistingNewEntries, newFullId)) {
-      if (!sameHotkeys(preExistingNewEntries[newFullId], combined)) {
-        conflicts.push({
-          kind: "target-conflict",
-          targetId: newFullId,
-          sources: items.map(item => item.oldFullId),
-          message: {
-            zh: `新版命令 ${newFullId} 已有自定义快捷键，保留现有设置未覆盖。`,
-            en: `New command ${newFullId} already had custom hotkeys; kept existing bindings without overwriting.`,
-          },
-        });
-      }
-      continue;
-    }
-
-    next[newFullId] = combined;
-    writtenNewEntries[newFullId] = combined;
-    for (const item of items) {
-      translated.push({
-        oldFullId: item.oldFullId,
-        newFullId,
-        hotkeys: item.hotkeys,
-        removedDefault: item.hotkeys.length === 0,
-      });
-    }
-  }
-
-  const effectiveOrbitChords = new Map<string, readonly HotkeySpec[]>();
-  for (const [orbitId, defaults] of ORBIT_DEFAULT_HOTKEYS) {
-    effectiveOrbitChords.set(orbitId, Object.hasOwn(next, orbitId) ? next[orbitId]! : defaults);
-  }
-  for (const [orbitId, specs] of Object.entries(next)) {
-    if (orbitId.startsWith("orbit:")) effectiveOrbitChords.set(orbitId, specs);
-  }
-
-  for (const [orbitId, specs] of [...effectiveOrbitChords.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    for (const spec of specs) {
-      const chord = normalizeChord(spec);
-      const others = otherChords.get(chord);
-      if (!others?.length) continue;
-      for (const otherCommand of others) {
-        conflicts.push({
-          kind: "chord-collision",
-          targetId: orbitId,
-          sources: translatedMap[orbitId] ?? [orbitId],
-          chord,
-          otherCommand,
-          message: {
-            zh: `快捷键 ${chord} 同时绑定在 ${orbitId} 与其他插件命令 ${otherCommand} 上，未改动其他插件的快捷键。`,
-            en: `Hotkey ${chord} collides between ${orbitId} and third-party command ${otherCommand}; left the other plugin's hotkey untouched.`,
-          },
-        });
-      }
-    }
-  }
-
-  return {
-    next,
-    translated,
-    untranslatable,
-    conflicts,
-    preservedOtherCount,
-    record: {
-      legacyEntries,
-      writtenNewEntries,
-      preExistingNewEntries,
-      translatedMap,
-    },
-  };
-}
-
-export interface HotkeyRestoreResult {
-  readonly next: Record<string, readonly HotkeySpec[]>;
-  readonly restoredLegacyCount: number;
-  readonly preservedThirdPartyCount: number;
-  readonly carriedBackEdits: readonly string[];
-  readonly warnings: readonly string[];
-}
-
-export function restoreHotkeys(
-  current: HotkeysMap,
-  record: HotkeyTakeoverRecord,
-): HotkeyRestoreResult {
-  const next: Record<string, readonly HotkeySpec[]> = {};
-  const carriedBackEdits: string[] = [];
-  const warnings: string[] = [];
-  let preservedThirdPartyCount = 0;
-
-  const singleOriginOf = new Map<string, string>();
-  for (const [newFullId, origins] of Object.entries(record.translatedMap)) {
-    if (origins.length === 1) singleOriginOf.set(origins[0]!, newFullId);
-  }
-
-  let restoredLegacyCount = 0;
-  const restoredLegacy = new Set<string>();
-  const restoreOneLegacy = (oldFullId: string): void => {
-    const original = record.legacyEntries[oldFullId];
-    if (!original) return;
-    restoredLegacy.add(oldFullId);
-    const mappedNewId = singleOriginOf.get(oldFullId);
-    if (mappedNewId && Object.hasOwn(record.writtenNewEntries, mappedNewId)) {
-      const written = record.writtenNewEntries[mappedNewId]!;
-      const nowSpecs = current[mappedNewId];
-      if (nowSpecs && !sameHotkeys(nowSpecs, written)) {
-        next[oldFullId] = nowSpecs.map(spec => ({ modifiers: [...spec.modifiers], key: spec.key }));
-        carriedBackEdits.push(oldFullId);
-        restoredLegacyCount++;
-        return;
-      }
-    }
-    next[oldFullId] = original.map(spec => ({ modifiers: [...spec.modifiers], key: spec.key }));
-    restoredLegacyCount++;
-  };
-
-  for (const fullId of Object.keys(current)) {
-    const specs = current[fullId]!;
-    if (fullId.startsWith("orbit:") && Object.hasOwn(record.writtenNewEntries, fullId) && !Object.hasOwn(record.preExistingNewEntries, fullId)) {
-      continue;
-    }
-    if (isLegacyCommandId(fullId)) {
-      restoreOneLegacy(fullId);
-      continue;
-    }
-    next[fullId] = specs.map(spec => ({ modifiers: [...spec.modifiers], key: spec.key }));
-    if (!fullId.startsWith("orbit:")) preservedThirdPartyCount++;
-  }
-  for (const oldFullId of Object.keys(record.legacyEntries)) {
-    if (!restoredLegacy.has(oldFullId)) restoreOneLegacy(oldFullId);
-  }
-
-  for (const [newFullId, origins] of Object.entries(record.translatedMap)) {
-    if (origins.length <= 1 || !Object.hasOwn(record.writtenNewEntries, newFullId)) continue;
-    const written = record.writtenNewEntries[newFullId]!;
-    const nowSpecs = current[newFullId];
-    if (nowSpecs && !sameHotkeys(nowSpecs, written)) {
-      warnings.push(`Edited hotkey on merged command ${newFullId} could not be split across ${origins.join(", ")}; restored original legacy bindings.`);
-    }
-  }
-
-  return {
-    next,
-    restoredLegacyCount,
-    preservedThirdPartyCount,
-    carriedBackEdits,
-    warnings,
-  };
-}
-
 export interface ExportedShortcut {
   readonly id: string;
   readonly label?: string;
@@ -372,41 +87,79 @@ export interface ExportedShortcutTranslation {
   readonly externalUnchanged: readonly ExportedShortcut[];
 }
 
-export function translateExportedShortcuts(entries: readonly ExportedShortcut[]): ExportedShortcutTranslation {
-  const translated: Array<ExportedShortcut & { readonly from?: string }> = [];
-  const untranslatable: Array<{ readonly entry: ExportedShortcut; readonly fate: "menu" | "place" | "gone" | "unknown"; readonly says: Name }> = [];
-  const externalUnchanged: ExportedShortcut[] = [];
 
+export function translateExportedShortcuts(entries: readonly ExportedShortcut[]): ExportedShortcutTranslation {
+  const translated: (ExportedShortcut & { from: string })[] = [], externalUnchanged: ExportedShortcut[] = [];
+  const untranslatable: Array<ExportedShortcutTranslation["untranslatable"][number]> = [];
   for (const entry of entries) {
     if (!isLegacyCommandId(entry.id)) {
       externalUnchanged.push(entry);
       continue;
     }
     const mapping = LEGACY_COMMAND_MAP.get(entry.id);
-    if (!mapping) {
-      untranslatable.push({
-        entry,
-        fate: "unknown",
-        says: {
-          zh: `外部快捷方式引用了未识别的旧版命令：${entry.id}。`,
-          en: `Exported shortcut references unrecognized legacy command: ${entry.id}.`,
-        },
-      });
-      continue;
-    }
-    if (!mapping.newFullId || mapping.fate !== "mapped") {
-      untranslatable.push({
-        entry,
-        fate: mapping.fate === "mapped" ? "unknown" : mapping.fate,
-        says: mapping.says ?? {
-          zh: "此旧版命令没有一一对应的新命令。",
-          en: "This legacy command has no direct replacement command.",
-        },
-      });
-      continue;
-    }
-    translated.push({ ...entry, id: mapping.newFullId, from: entry.id });
+    if (mapping?.newFullId && mapping.fate === "mapped") translated.push({ ...entry, id: mapping.newFullId, from: entry.id });
+    else untranslatable.push({
+      entry, fate: mapping && mapping.fate !== "mapped" ? mapping.fate : "unknown",
+      says: mapping?.says ?? { zh: "没有对应的新命令。", en: "No matching command." },
+    });
   }
-
   return { translated, untranslatable, externalUnchanged };
+}
+
+export function translateHotkeys(source: HotkeysMap) {
+  const entries = Object.entries(source).map(([id, hotkeys]) => ({ id, hotkeys }));
+  const { translated, untranslatable, externalUnchanged } = translateExportedShortcuts(entries);
+  const others = externalUnchanged.filter(item => !item.id.startsWith("orbit:"));
+  const record: Record<string, readonly HotkeySpec[]> = {}, conflicts: HotkeyConflict[] = [];
+  for (const [targetId, items] of Object.entries(Object.groupBy(translated, item => item.id))) {
+    if (!items) continue;
+    const sources = items.map(item => item.from!);
+    const bindings = items.map(item => item.hotkeys!);
+    const combined = dedupeSpecs(bindings.flat());
+    if (Object.hasOwn(source, targetId)) {
+      if (JSON.stringify(source[targetId]) !== JSON.stringify(combined)) conflicts.push({
+        kind: "target-conflict", targetId, sources,
+        message: { zh: "将保留新版已有的快捷键。", en: "Existing Orbit shortcuts will be kept." },
+      });
+      continue;
+    }
+    if (new Set(bindings.filter(keys => keys.length).map(keys => keys.map(normalizeChord).join(","))).size > 1) conflicts.push({
+      kind: "merge-conflict", targetId, sources,
+      message: { zh: "不同的快捷键将合并保留。", en: "The shortcuts will be combined." },
+    });
+    if (combined.length && bindings.some(keys => !keys.length)) conflicts.push({
+      kind: "removed-default-overridden", targetId, sources,
+      message: { zh: "将优先使用自定义快捷键。", en: "Custom shortcuts will take precedence over a removed default." },
+    });
+    record[targetId] = combined;
+  }
+  const next = { ...source, ...record };
+  const chords = new Map<string, Set<string>>();
+  for (const other of others) for (const key of other.hotkeys!) {
+    const chord = normalizeChord(key);
+    const set = chords.get(chord) ?? new Set<string>();
+    set.add(other.id);
+    chords.set(chord, set);
+  }
+  for (const [targetId, keys] of Object.entries({ ...Object.fromEntries(ORBIT_DEFAULT_HOTKEYS), ...next })) {
+    if (!targetId.startsWith("orbit:")) continue;
+    for (const chord of keys.map(normalizeChord)) {
+      for (const other of chords.get(chord) ?? []) conflicts.push({
+        kind: "chord-collision", targetId, sources: [], chord, otherCommand: other,
+        message: { zh: chord + " 也用于 " + other, en: chord + " is also used by " + other },
+      });
+    }
+  }
+  return {
+    next, record, conflicts, preservedOtherCount: others.length,
+    untranslatable: untranslatable.map(({ entry, fate, says }) => ({ oldFullId: entry.id, hotkeys: entry.hotkeys!, fate, says })),
+  };
+}
+
+export function restoreHotkeys(current: HotkeysMap, added: HotkeysMap) {
+  const next = { ...current };
+  for (const [key, value] of Object.entries(added)) {
+    if (key.startsWith("orbit:") && JSON.stringify(next[key]) === JSON.stringify(value)) delete next[key];
+  }
+  return { next };
 }

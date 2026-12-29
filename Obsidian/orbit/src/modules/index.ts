@@ -30,4 +30,5 @@ export const modules: readonly Module[] = [
 ];
 
 export type { ExportModule, ExportRunInput, ExportRunOutput } from "./export/index.ts";
+export const loadTransfer = () => import("./transfer/dialog.ts");
 export const loadExport = () => import("./export/index.ts");
