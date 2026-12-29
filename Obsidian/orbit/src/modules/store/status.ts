@@ -39,7 +39,7 @@ export function describeAside(
         en: "A private record on this device could not be read and was set aside.",
       },
       action: {
-        zh: "文件未作改动。检查这台设备是否登录了正确账号，或更新 Orbit 后重试。",
+        zh: "文件未作修改。检查这台设备是否登录了正确账号，或更新 Orbit 后重试。",
         en: "The file was left unchanged. Check that this device uses the expected account or update Orbit and try again.",
       },
     };
@@ -72,7 +72,7 @@ export function describeAside(
           en: "Some records could not be verified as yours and were hidden.",
         },
         action: {
-          zh: "原始文件未作改动。确认当前账号设置正确后重新打开。",
+          zh: "原始文件未作修改。确认当前账号设置正确后重新打开。",
           en: "The original files are unchanged. Confirm your account setup and reopen.",
         },
       };
