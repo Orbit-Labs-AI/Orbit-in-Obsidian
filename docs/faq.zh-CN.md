@@ -12,15 +12,15 @@
 
 ## 现在能把当前测试包装进主力仓库吗？
 
-不能。请只在新建的空测试仓库中安装测试包。目前还不能从旧版 Orbit 插件导入记录。详见[安装 Orbit in Obsidian](install.zh-CN.md)。
+不能。请只在新建的空测试仓库中[安装 Orbit](install.zh-CN.md)。要试用旧记录导入功能，请用虚构数据制作可丢弃的测试副本，先查看[迁移限制](release-notes/0.1.0-dev.24.zh-CN.md#已知问题与尚未完成的内容)。
 
 ## Orbit 是否开源、如何收费？
 
-Orbit in Obsidian 使用 [MIT 许可证](../LICENSE)，插件本身不收费。如果启用 AlphainO，模型请求会使用你自己的 API 密钥，直接由 Anthropic、OpenAI 或 Google 按用量计费。
+Orbit in Obsidian 按 [MIT 许可证](../LICENSE)免费提供。模型服务商可能会对请求收费，请在同意发送前核对付费账号。
 
 ## 能否使用 Claude、ChatGPT 或 Google AI Ultra 订阅登录 AlphainO？
 
-当前版本暂不支持（见 `Obsidian/orbit/src/modules/auth/providers.ts`）：目前仅支持 API 密钥，因为 Anthropic 不允许第三方应用使用 Claude 订阅登录，Orbit 也尚未在 OpenAI 和 Google 登记订阅 OAuth 登录。通过 Pi Durable 及受支持的 Pi 模型与登录集成支持每位成员配置多个本地订阅与 API 账号的计划见 [ROADMAP.zh-CN.md](../ROADMAP.zh-CN.md)。
+不能。AlphainO 可以使用 API 密钥，也可以在电脑上连接兼容 OpenAI 接口的本地或自托管模型服务。如果该服务不要求密钥，可以不填。发送内容前仍需你同意。在电脑上，你还可以单独为 `@Pi` [连接 Pi 订阅账号](guide/models.zh-CN.md)，可选 ChatGPT（Codex）、GitHub Copilot 或 Google AI Ultra。登录 Pi 不会同时登录 AlphainO。
 
 ## Orbit 支持离线使用吗？
 
@@ -28,15 +28,15 @@ Orbit in Obsidian 使用 [MIT 许可证](../LICENSE)，插件本身不收费。�
 
 ## 应该选 Obsidian Sync 还是 Git？
 
-团队空间要求在桌面端使用 Git；Obsidian Sync 仅适用于个人仓库。个人使用时，你可以选择 Obsidian Sync（在每台设备上开启“同步其他所有类型”即可跨电脑和手机同步）、在桌面端使用 Git 同步与备份、两者并用（以 Git 做历史与备份），或完全不同步。当前测试包暂不包含 Git 同步与 GitHub 页面。
+团队空间必须在电脑上使用 Git。[个人仓库](guide/devices.zh-CN.md)可以用 Git 或 Obsidian Sync，也可以不同步。如果已经用 Obsidian Sync 同步修改，Git 就只用来查看历史和备份，不要同时开启两种双向同步。
 
 ## 目前支持哪些平台？
 
-macOS 桌面端（`1.16.2`）已完整走查主要流程，Windows 桌面端（`1.16.2`）已走查核心路径；Linux 目前只有自动化测试。iPhone 与 iPad 真机尚未走查。Android 开发与测试当前暂缓，此前仅在模拟器中检查过并存在已知遮挡缺陷。详见[各平台验证状态](install.zh-CN.md#各平台验证状态)。
+请查看[测试构建](release-notes/0.1.0-dev.24.zh-CN.md#验证状态)，确认这个安装包在哪些系统和 Obsidian 版本上试过。提供某个平台的安装程序，不代表插件已经在该平台上通过测试。
 
 ## Orbit 会发送使用数据吗？
 
-社区构建（`npm run build`，默认）不包含任何使用数据代码、设置项或上传地址。使用 `--usage` 编译的直发构建只会在接收服务器开放后发送分档统计，绝不包含笔记内容或密钥；截至 2026-12-29，该服务器尚未对外开放。字段清单与关闭方法见[隐私与数据](privacy.zh-CN.md#使用数据)。
+社区版不含发送模块。用 `--usage` 构建的直发版含有该模块，但默认关闭。只有首次设置页面向你展示说明，并且你主动开启**发送使用数据**，Orbit 才会开始统计。详见[汇总内容和停用方法](privacy.zh-CN.md#使用数据)。
 
 ## 在哪里找旧版插件的指南？
 

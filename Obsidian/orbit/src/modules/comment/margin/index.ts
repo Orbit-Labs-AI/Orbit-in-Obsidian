@@ -202,8 +202,14 @@ export class Margins {
       content: derived(() => visible.value && (cards.value.length || lost.value.length)
         ? { cards: cards.value, head, ...lost.value.length && { foot }, open: card.value, width: width.value, collapsed: collapsed.value }
         : null),
-      onOpen(id) {
-        if (id === null) { if (card.peek() !== NEW) shut(); return; }
+      onOpen(id, from) {
+        if (id === null) {
+          const fresh = card.peek() === NEW;
+          if (fresh && (from.event as Partial<KeyboardEvent>).key !== "Escape") return;
+          shut();
+          if (fresh) margin.focus();
+          return;
+        }
         const talk = rows.peek().find(one => one.thread === id);
         if (!talk) return;
         if (!collapsed.peek() || room.peek() === "moves" && !listed.peek()) {

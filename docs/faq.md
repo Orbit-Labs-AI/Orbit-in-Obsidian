@@ -12,15 +12,15 @@ No. Your notes remain ordinary Markdown files in your vault. Orbit stores its st
 
 ## Can I install the current preview in my main vault today?
 
-No. Install the preview only in a new, empty test vault. It cannot yet import records from earlier Orbit plugins. See [Install Orbit in Obsidian](install.md).
+No. [Install Orbit](install.md) only in a new, empty test vault. To try importing earlier records, use a disposable copy with made-up data and check the [migration limits](release-notes/0.1.0-dev.24.md#known-issues-and-what-is-not-ready-yet).
 
 ## Is Orbit open source, and what does it cost?
 
-Orbit in Obsidian is licensed under the [MIT License](../LICENSE). Using the plugin itself carries no fee. If you enable AlphainO, API requests are billed directly by your chosen provider (Anthropic, OpenAI, or Google) under your own API key.
+Orbit in Obsidian is free to use under the [MIT License](../LICENSE). A model provider may charge for requests. Check which account pays before you agree to send anything.
 
 ## Can I use a Claude, ChatGPT, or Google AI Ultra subscription for AlphainO?
 
-Not in the current build (`Obsidian/orbit/src/modules/auth/providers.ts`): today only API keys are connected, because Anthropic does not permit third-party apps to sign in with Claude subscriptions and Orbit is not yet registered for OpenAI or Google subscription OAuth flows. Planned support for multiple local subscription and API profiles per person via Pi Durable and supported Pi model/login integrations is tracked in [ROADMAP.md](../ROADMAP.md).
+No. For AlphainO, use an API key or, on a computer, an OpenAI-compatible local or self-hosted model server. If the server does not require a key, leave it out. You still need to agree before Orbit sends content. On a computer you can separately [connect a Pi subscription](guide/models.md) for `@Pi` using ChatGPT (Codex), GitHub Copilot or Google AI Ultra. Signing in to Pi does not sign AlphainO in.
 
 ## Does Orbit work offline?
 
@@ -28,15 +28,15 @@ Yes. Network requests and external processes stay off by default (`host.offline-
 
 ## Should I use Obsidian Sync or Git?
 
-Team spaces require Git on desktop; Obsidian Sync is for personal vaults only. If you work alone, you can use Obsidian Sync (turn on Sync all other types on every device to sync across desktop and mobile), Git sync and backup on desktop, both (with Git as history and backup), or neither. The current preview does not yet include Git sync or GitHub pages.
+Team spaces require Git on a computer. For a [personal vault](guide/devices.md), use Git, Obsidian Sync or neither. If Obsidian Sync carries your changes, use Git only for history and backup. Do not run two-way sync with both.
 
 ## Which platforms are supported today?
 
-Desktop macOS (`1.16.2`) and core Windows (`1.16.2`) paths have been walked in real Obsidian. Linux has automated checks only. Physical iPhone and iPad devices have not been walked end to end yet. Active Android development and testing are currently deferred; prior Android checks were emulator-only and left open UI overlap defects. See the [platform status table](install.md#platform-status-at-a-glance).
+See [Tested build](release-notes/0.1.0-dev.24.md#verification-status) for the systems and Obsidian versions tried with this package. An installer for a platform does not mean the plugin was tested there.
 
 ## Does Orbit send usage data?
 
-Community builds (`npm run build`, default) contain no usage-data code, settings, or upload URL. Direct builds compiled with `--usage` send only bucketed operational summaries once a receiver server is opened, never note content or keys; as of 2026-12-29, that server is not open publicly yet. Details and exact schema fields stand in [Privacy and data](privacy.md#usage-data).
+The community build has no sender. A direct build made with `--usage` includes one, but reporting is off by default. Orbit starts counting only after it shows the first-run disclosure and you turn on **Send usage data**. See [what the summaries contain and how to stop sending](privacy.md#usage-data).
 
 ## Where are the guides for the former plugins?
 
