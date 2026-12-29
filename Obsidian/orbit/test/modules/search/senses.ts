@@ -65,7 +65,7 @@ export async function openSenses(t: TestContext, { notes = {} as Readonly<Record
       });
       super(world, [
         ...kit.modules,
-        ...appModules,
+        ...appModules.filter(part => part.of.id !== "tool"),
         { of: tool, load: async () => ({ default: implement(tool, context => { agents = context; return {}; }) }) },
         { of: secretMod, load: async () => ({ default: implement(secretMod, context => ({
           operations: { addSecret: (tx, { title, private: isPrivate }) => ({ item: tx.create(secretRows, { title }, { private: !!isPrivate }) }) },
