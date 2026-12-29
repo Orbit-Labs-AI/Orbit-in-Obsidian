@@ -10,15 +10,15 @@ import {
 } from "../../../ui/index.ts";
 import type { TargetPrivacy } from "../index.ts";
 import {
-  authorPerson, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, myIdsFor, orderByMade, readThread, standingOf,
-  type CommentIdentity, type CommentRead, type VisibleComment,
+  authorPerson, canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, myIdsFor, orderByMade, projectThread, standingOf,
+  type CommentIdentity,
 } from "../rules.ts";
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, type Writes } from "./sending.ts";
 import { reasonOf, words } from "./words.ts";
 
 export interface WindowInput { readonly on?: Key | null; readonly selected?: boolean | null; readonly thread?: ThreadKey | null; readonly comment?: CommentKey | null }
-export interface TrashReads { comments(): readonly Rec<typeof comments>[]; threads(): readonly Rec<typeof threads>[] }
+export interface TrashReads { comments(): readonly Rec<typeof comments>[] }
 
 export interface Around {
   readonly host: Host;
@@ -61,6 +61,7 @@ function windowOf(
   const show = (thread: ThreadKey | null) => { problem.value = null; pressed = false; shown.value = thread; };
   const fail = (error: unknown) => {
     pressed = false;
+    if (error instanceof Refusal && error.code === "too-large") { problem.value = words.tooLarge; return; }
     if (error instanceof Refusal && error.code === "changed") { problem.value = words.changedMeanwhile; return; }
     const { zh, en } = reasonOf(error);
     problem.value = fill(words.failed, { reason: [zh, en] });
@@ -70,17 +71,11 @@ function windowOf(
     try { await stay.call(operation, { thread: row.thread }, { expect: row.$.revision }); } catch (error) { fail(error); }
   };
 
-  const deletedNow = () => { void all.value; void said.value; void trashTick.value; return { comments: trash?.comments() ?? [], threads: trash?.threads() ?? [] }; };
-  const lookNow = (): CommentRead => {
-    const gone = deletedNow();
-    return {
-      get: (of, key) => stay.get(of, key),
-      deleted: (of, key) => (of === comments ? gone.comments.find(one => one.comment === key) : of === threads ? gone.threads.find(one => one.thread === key) : stay.deleted(of, key)) as any,
-      all: of => stay.all(of),
-      deletedOf: of => (of === comments ? gone.comments : of === threads ? gone.threads : stay.deletedOf(of)) as any,
-      wrote: (of, key, field, member) => stay.wrote(of, key, field, member),
-      fate: (of, key) => stay.fate(of, key),
-    };
+  const views = () => {
+    void trashTick.value;
+    const live = Map.groupBy(said.value, row => row.thread);
+    const gone = Map.groupBy(trash?.comments() ?? [], row => row.thread);
+    return (id: ThreadKey) => projectThread(stay, stay.get(threads, id), live.get(id) ?? [], gone.get(id) ?? []);
   };
 
   const whoOf = (made: Stamp): { readonly author: ThreadAuthor; readonly label: string } => {
@@ -124,7 +119,7 @@ function windowOf(
         toast(ground, { key: "comment-undo-refused:" + id, text: words.undoUnavailable });
         return;
       }
-      const gone = kind === "comment" ? deletedNow().comments.find(one => one.comment === id) : deletedNow().threads.find(one => one.thread === id);
+      const gone = kind === "comment" ? trash?.comments().find(one => one.comment === id) : views()(id as ThreadKey).deletedThread;
       if (!gone) return;
       const gesture = screen.pressed(from.event) as Gesture | undefined;
       if (act && gesture) {
@@ -168,7 +163,7 @@ function windowOf(
     return focus;
   };
 
-  const entry = ({ comment: row, deletedBeforeReply }: VisibleComment, threadRow: ThreadRow): ThreadEntry => {
+  const entry = (row: CommentRow, threadRow: ThreadRow): ThreadEntry => {
     const actions: ThreadEntryAction[] = [{
       id: "copy", icon: "copy", label: words.copy,
       onPress: () => { void host.home.win.peek().navigator.clipboard?.writeText(row.said.text).catch(() => {}); toast(ground, { key: "comment-copy:" + row.comment, text: words.copied }); },
@@ -185,7 +180,6 @@ function windowOf(
       body: { key: row.$.revision, draw: (element, own) => { fields(own).show(element, { text: row.said.text, shape: "short", note: path }); } },
       author: whoOf(row.$.made).author,
       actions,
-      ...deletedBeforeReply ? { block: h(AlertBar, { text: fill(words.deletedBeforeReply, { person: whoOf(deletedBeforeReply).label }) }) } : {},
     };
   };
 
@@ -193,21 +187,20 @@ function windowOf(
     id, at: goneRow?.$.made.at ?? "",
     author: { kind: "person", name: say(kind === "deleted" ? words.gone : words.onItsWay) },
     body: { key: kind + ":" + id, draw: () => {} },
-    ...goneRow && checkDeleteRight(goneRow, stay.by, credit.value) === null
+    ...goneRow && canRestoreComment(goneRow, stay.by, credit.value)
       ? { actions: [{ id: "restore", icon: "rotate-ccw", label: words.restore, onPress: () => doRestore("comment", goneRow) }] } : {},
   });
 
-  const entriesOf = (threadRow: ThreadRow, visible: readonly VisibleComment[], gone: readonly CommentRow[]): readonly ThreadEntry[] => {
-    const visibleById = new Map(visible.map(one => [one.comment.comment, one])), goneById = new Map(gone.map(one => [one.comment, one]));
+  const entriesOf = (threadRow: ThreadRow, visible: readonly CommentRow[], gone: readonly CommentRow[]): readonly ThreadEntry[] => {
+    const goneIds = new Set(gone.map(one => one.comment));
     const placed = new Set<CommentKey>(), out: ThreadEntry[] = [];
-    for (const line of linesOf(visible.map(one => one.comment), key => stay.fate(comments, key)) ?? []) {
-      if (line.is !== "here" && !goneById.has(line.comment) && !placed.has(line.comment)) { placed.add(line.comment); out.push(goneEntry(line.comment, line.is)); }
+    for (const line of linesOf(visible, key => stay.fate(comments, key)) ?? []) {
+      if (line.is !== "here" && !goneIds.has(line.comment) && !placed.has(line.comment)) { placed.add(line.comment); out.push(goneEntry(line.comment, line.is)); }
     }
-    for (const item of [...visible.map(one => one.comment), ...gone].sort(orderByMade)) {
+    for (const item of [...visible, ...gone].sort(orderByMade)) {
       if (placed.has(item.comment)) continue;
       placed.add(item.comment);
-      const shownItem = visibleById.get(item.comment);
-      out.push(shownItem ? entry(shownItem, threadRow) : goneEntry(item.comment, "deleted", item));
+      out.push(goneIds.has(item.comment) ? goneEntry(item.comment, "deleted", item) : entry(item, threadRow));
     }
     return out;
   };
@@ -221,28 +214,29 @@ function windowOf(
     h(ActionRow, { key, label: words.deletedSection, ...onRestore ? { end: h(Button, { icon: "rotate-ccw", label: words.restore, onPress: onRestore }) } : {} },
       h(ItemLink, { title: titleText, to: "message", hang: true, onOpen }));
 
-  const trashSection = (aboutKey: Key, goneComments: readonly CommentRow[]): Child => {
-    const goneThreads = deletedNow().threads.filter(row => same(row.on, aboutKey)), total = goneThreads.length + goneComments.length;
+  const trashSection = (goneThreads: readonly Child[], goneComments: readonly CommentRow[]): Child => {
+    const total = goneThreads.length + goneComments.length;
     if (total === 0) return null;
-    const allLive = [...stay.all(comments)];
     return h(Disclosure, { key: "deleted", title: words.deletedSection, summary: asWritten(String(total)), place: "comment.deleted" },
-      ...goneThreads.map(row => {
-        const own = allLive.filter(one => one.thread === row.thread), first = own.find(one => one.after === null) ?? own[0];
-        return trashRow("del-thread:" + row.thread, first ? previewOf(first.said.text) : say(words.deleted), () => show(row.thread),
-          checkDeleteThreadRight(row, own, stay.by, credit.value) === null ? () => doRestore("thread", row) : undefined);
-      }),
+      ...goneThreads,
       ...goneComments.map(row => trashRow("del-comment:" + row.comment, previewOf(row.said.text), () => { if (row.thread) show(row.thread); },
-        checkDeleteRight(row, stay.by, credit.value) === null ? () => doRestore("comment", row) : undefined)),
+        canRestoreComment(row, stay.by, credit.value) ? () => doRestore("comment", row) : undefined)),
     );
   };
 
   const notePage = (aboutKey: Key): Child => {
-    const look = lookNow(), visibleThreads: { readonly row: ThreadRow; readonly first: CommentRow }[] = [], goneComments: CommentRow[] = [];
+    const viewOf = views(), goneThreads: Child[] = [], visibleThreads: { readonly row: ThreadRow; readonly first: CommentRow }[] = [], goneComments: CommentRow[] = [];
     for (const row of all.value) {
-      const view = readThread(look, row.thread);
-      goneComments.push(...view.deleted);
-      const first = view.visible.find(one => one.comment.after === null)?.comment ?? view.visible[0]?.comment;
-      if (first) visibleThreads.push({ row, first });
+      if (!same(row.on, aboutKey)) continue;
+      const view = viewOf(row.thread);
+      const first = view.visible.find(one => one.after === null) ?? view.visible[0];
+      if (view.deletedThread) {
+        goneThreads.push(trashRow("del-thread:" + row.thread, first ? previewOf(first.said.text) : say(words.deleted),
+          () => show(row.thread), () => doRestore("thread", row)));
+      } else {
+        goneComments.push(...view.deleted);
+        if (first) visibleThreads.push({ row, first });
+      }
     }
     const resolved = visibleThreads.filter(({ row }) => standingOf(row).is === "resolved");
     return [
@@ -252,30 +246,28 @@ function windowOf(
         : h(Native, { key: aboutKey + " " + host.language.value, mount: (element, own) => writer(startOn(stay, draftedOn(stay, aboutKey, same), show), words.placeholder, words.send, 0)(element, own) }),
       list("open", words.open, visibleThreads.filter(one => !resolved.includes(one)), true),
       list("resolved", words.resolved, resolved, false),
-      trashSection(aboutKey, goneComments),
+      trashSection(goneThreads, goneComments),
     ];
   };
 
   const threadPage = (thread: ThreadKey): Child => {
-    const view = readThread(lookNow(), thread), row = view.thread;
+    const view = views()(thread), row = view.thread;
     const at = thread === wanted ? input.comment : null, back = on.value && h(Button, { key: "back", icon: "arrow-left", label: words.back, onPress: () => show(null) });
     if (!row || (!view.visible.length && !view.deleted.length)) {
-      const fate = stay.fate(threads, thread);
-      if (fate === "here" && [...stay.all(comments)].some(one => one.thread === thread)) return false;
-      const goneThread = fate === "deleted" ? view.deletedThread : undefined;
-      const ownLive = goneThread ? [...stay.all(comments)].filter(one => one.thread === thread) : [];
+      const goneThread = view.deletedThread;
       return [
         back,
         problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value }),
         h(EmptyState, {
           key: "absent",
-          reason: fate === "deleted" ? words.deleted : fate === "here" ? words.wordless : words.absent,
-          ...goneThread && checkDeleteThreadRight(goneThread, ownLive, stay.by, credit.value) === null
+          reason: goneThread ? words.deleted : row ? words.wordless : words.absent,
+          ...goneThread
             ? { exits: [{ label: words.restoreThread, onPress: () => doRestore("thread", goneThread) }] } : {},
         }),
       ];
     }
-    const standing = standingOf(row).is, resolved = standing === "resolved", visibleComments = view.visible.map(one => one.comment);
+    const standing = standingOf(row).is, resolved = standing === "resolved", visibleComments = view.visible;
+    const deleter = view.deletedBeforeReply && whoOf(view.deletedBeforeReply);
     const confirmTitle = visibleComments.length === 0 ? words.confirmDeleteEmptyThread : visibleComments.length === 1 ? words.confirmDeleteOneThread : fill(words.confirmDeleteThread, { n: visibleComments.length });
     const endActions: Child[] = [
       ...(standing !== "resolved-unseen" ? [h(Button, { key: "resolve", icon: resolved ? "rotate-ccw" : "check", label: resolved ? words.reopen : words.resolve, onPress: press(resolved ? reopenThread : resolveThread, row) })] : []),
@@ -289,7 +281,7 @@ function windowOf(
     ];
     return [
       h(ActionRow, { key: "about", label: words.doable, ...endActions.length > 0 ? { end: endActions } : {} }, back),
-      view.deletedBeforeReply && h(AlertBar, { key: "deleted-before-reply", text: fill(words.deletedBeforeReply, { person: whoOf(view.deletedBeforeReply).label }) }),
+      deleter && h(AlertBar, { key: "deleted-before-reply", text: fill(words.deletedBeforeReply, { person: deleter.author.kind === "me" ? words.you : deleter.label }) }),
       resolved && h(AlertBar, { key: "resolved", text: words.isResolved }),
       standing === "resolved-unseen" && h(AlertBar, { key: "unseen", tone: "warn", text: words.unseen, exits: [{ label: words.resolveAnyway, onPress: press(resolveThread, row) }] }),
       problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value }),

@@ -53,6 +53,8 @@ export const words = {
   picture: ["图片", "Picture"],
   formula: ["公式", "Formula"],
   me: ["我", "Me"],
+  you: ["你", "You"],
+  tooLarge: ["这段讨论太长，无法一次删除。没有删除任何内容。", "This thread is too large to delete in one step. Nothing was deleted."],
   agent: ["智能体", "Agent"],
   somebody: ["作者未知", "Author unknown"],
 } satisfies Record<string, Words>;

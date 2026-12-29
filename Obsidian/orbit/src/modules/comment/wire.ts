@@ -1,4 +1,4 @@
-import { commentRefusals, comments, commentWindowDialog, threads } from "../../contracts/comment.ts";
+import { commentRefusals, comments, commentWindowDialog } from "../../contracts/comment.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { fields, triggers, type TriggerCode } from "../../contracts/editor.ts";
 import { Refusal, type Context, type Draw, type Json, type Key, type Speaker, type Stamp, type Stay } from "../../kernel/index.ts";
@@ -188,7 +188,6 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
 
   const trash = {
     comments: () => [...context.deletedOf(comments)],
-    threads: () => [...context.deletedOf(threads)],
   };
 
   const draw: Draw = (screen, stay) => {

@@ -7,11 +7,11 @@ import {
   type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
-import { hasDeletedUnseen, linesOf, readThread, standingOf, type CommentRead } from "../../../src/modules/comment/rules.ts";
+import { linesOf, readThread, standingOf, type CommentRead } from "../../../src/modules/comment/rules.ts";
 import { agentEntry, agree, contract, implement, questions, resolveConflict, undo, type Act, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { Order, stampOf } from "../../../src/kernel/store/seen.ts";
 import { Table } from "../../../src/kernel/store/table.ts";
-import { Hub } from "../../kit/world/carriers.ts";
+import { carrier, Hub } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
 
 const NOTE_A: Key<"file"> = "file:k7m2q9xd4p";
@@ -34,6 +34,7 @@ class CommentDevice extends BaseDevice {
 }
 
 interface StartOptions {
+  readonly carrier?: ReturnType<typeof carrier>;
   readonly moduleOptions?: CommentOptions | ((index: number) => CommentOptions);
   readonly useDefault?: boolean | ((index: number) => boolean);
   readonly extraModules?: readonly Module[];
@@ -54,7 +55,7 @@ async function start(people: readonly string[], options: StartOptions = {}) {
       }),
     };
     const modules = [commentMod, ...(options.extraModules ?? [])];
-    const device = new CommentDevice(world, modules, person);
+    const device = new CommentDevice(world, modules, person, options.carrier ? { carrier: options.carrier } : {});
     const open = async () => {
       await device.open();
       for (const mod of modules) await world.finish(device.orbit.part(mod.of.id).start());
@@ -908,11 +909,10 @@ test("delete and restore comment and thread keep replies under a deleted placeho
   await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
   await meet();
   for (const who of [one, two]) {
-    assert.equal(who.thread(thread), undefined);
-    assert.equal(who.device.orbit.me.fate(threads, thread), "deleted");
+    assert.ok(viewOf(who, thread).deletedThread);
+    assert.equal(viewOf(who, thread).thread, undefined);
   }
-  const trashedThread = one.device.orbit.store.lookUp.deleted(threads, thread)!;
-  await one.call(restoreThread, { thread }, { expect: trashedThread.$.revision });
+  await bringBackThread(one, thread);
   await meet();
   for (const who of [one, two]) {
     assert.equal(who.thread(thread)?.on, NOTE_A);
@@ -1162,233 +1162,255 @@ test("authorship credit: uncredited me stays device-local, identity.author credi
   await credited.one.call(restoreComment, { comment: shared.out.comment }, { expect: credited.one.device.orbit.store.lookUp.deleted(comments, shared.out.comment)!.$.revision });
   await credited.meet();
 
+  await hide(credited.two, shared.out.thread, shared.out.comment);
   revokedDevice = credited.one.device.orbit.store.device;
+  await bringBack(credited.two, shared.out.comment);
+  assert.equal(credited.two.comment(shared.out.comment)?.said.text, "Credited across devices");
   await assert.rejects(
     credited.two.call(deleteComment, { comment: shared.out.comment }, { expect: [credited.two.comment(shared.out.comment)!.$.revision, credited.two.thread(shared.out.thread)!.$.revision] }),
     refused("not-yours"),
   );
 });
 
-test("deleted here, answered there: comment and thread stay visible in both arrival orders, survive restarts, respect Tuesday replies and converge across 3 devices", { tags: ["comment.delete"] }, async () => {
-  for (const mode of ["comment-after", "comment-thread-reply", "thread"] as const) {
-    for (const order of ["delete-first", "reply-first"] as const) {
-      const { one, two, hub, world } = await start(["gh-ann", "gh-bo"]);
-      const syncInOrder = async (devices: readonly (typeof one)[]) => {
-        for (let round = 0; round < 2; round++) {
-          for (const d of devices) { await world.finish(hub.meet(d.device, "git")); await world.run(); }
-        }
-      };
-      const first = await one.call(createComment, { on: { item: NOTE_A }, text: "Original words" });
-      const thread = first.out.thread, root = first.out.comment;
-      await syncInOrder([one, two]);
+type Peer = Awaited<ReturnType<typeof start>>["one"];
+const viewOf = (who: Peer, id: ThreadKey) => readThread(who.device.orbit.store.lookUp, id);
+const hide = (who: Peer, thread: ThreadKey, comment: CommentKey) =>
+  who.call(deleteComment, { comment }, { expect: [who.comment(comment)!.$.revision, who.thread(thread)!.$.revision] });
+const bringBack = (who: Peer, comment: CommentKey) =>
+  who.call(restoreComment, { comment }, { expect: who.device.orbit.store.lookUp.deleted(comments, comment)!.$.revision });
+const hideThread = (who: Peer, thread: ThreadKey) => who.call(deleteThread, { thread }, { expect: who.thread(thread)!.$.revision });
+const bringBackThread = (who: Peer, thread: ThreadKey) => who.call(restoreThread, { thread }, { expect: viewOf(who, thread).deletedThread!.$.revision });
+async function restart(who: Peer) { await who.device.close(); await who.open(); }
 
-      if (mode === "thread") {
-        await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
-      } else {
-        await one.call(deleteComment, { comment: root }, { expect: [one.comment(root)!.$.revision, one.thread(thread)!.$.revision] });
-      }
-      const reply = await two.call(
-        replyTo,
-        { thread, ...(mode === "comment-after" ? { after: root } : {}), text: "Unseen reply" },
-        { expect: two.thread(thread)!.$.revision },
-      );
-
-      await one.device.close();
-      await one.open();
-      await syncInOrder(order === "delete-first" ? [one, two] : [two, one]);
-
-      for (const who of [one, two]) {
-        const view = readThread(who.device.orbit.store.lookUp, thread);
-        assert.ok(view.thread, `${mode}/${order}: thread visible`);
-        assert.equal(who.thread(thread)!.last, reply.out.comment, `${mode}/${order}: threads.last never offline null`);
-        assert.equal(view.last, reply.out.comment, `${mode}/${order}: readThread.last is reply`);
-        assert.deepEqual(view.visible.map(v => v.comment.comment), [root, reply.out.comment]);
-        if (mode === "thread") {
-          assert.equal(view.deletedBeforeReply?.by?.person, "gh-ann");
-          await assert.rejects(who.call(restoreThread, { thread }, { expect: who.thread(thread)!.$.revision }), refused("stale"));
-        } else {
-          assert.equal(view.visible[0]!.deletedBeforeReply?.by?.person, "gh-ann");
-          assert.equal(view.deleted.length, 0);
-        }
-      }
-
-      if (mode !== "thread") {
-        const rootNow = readThread(one.device.orbit.store.lookUp, thread).visible[0]!.comment;
-        await one.call(deleteComment, { comment: root }, { expect: [rootNow.$.revision, one.thread(thread)!.$.revision] });
-        await syncInOrder([one, two]);
-        for (const who of [one, two]) {
-          const view = readThread(who.device.orbit.store.lookUp, thread);
-          assert.deepEqual(view.visible.map(v => v.comment.comment), [reply.out.comment]);
-          assert.deepEqual(view.deleted.map(c => c.comment), [root]);
-          assert.equal(view.last, reply.out.comment);
-        }
+test("individual deletions survive offline and later replies; resolve alone cannot reopen deleted threads", { tags: ["comment.delete"] }, async () => {
+  for (const action of ["resolve", "delete", "answer", "hide-answer", "hide-root"]) {
+    const { one, two, all, meet } = await start(["gh-ann", "gh-ann", "gh-bo"]);
+    const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Root" });
+    await meet();
+    if (action === "hide-root") await hide(one, thread, comment);
+    else await hideThread(one, thread);
+    if (action === "resolve") await two.call(resolveThread, { thread }, { expect: two.thread(thread)!.$.revision });
+    else if (action === "delete") await hide(two, thread, comment);
+    else {
+      const answer = await two.call(replyTo, { thread, after: comment, text: "Offline" });
+      if (action === "hide-answer") await hide(two, thread, answer.out.comment);
+    }
+    await meet();
+    for (const who of all) {
+      await restart(who);
+      const view = viewOf(who, thread);
+      assert.equal(!!view.thread, action === "answer" || action === "hide-root", action);
+      assert.equal(!!view.deletedBeforeReply, action === "answer", action);
+      if (action === "hide-root") {
+        assert.deepEqual(view.deleted.map(c => c.comment), [comment]);
+        assert.equal(view.last, who.thread(thread)!.last);
+        await assert.rejects(who.call(openThread, { thread, comment }), refused("missing"));
+        await assert.rejects(who.call(replyTo, { thread, after: comment, text: "Not this one" }), refused("missing"));
       }
     }
-  }
-
-  const samePerson = await start(["me", "me"], {
-    moduleOptions: () => ({
-      identity: { author: wrote => (wrote.device && wrote.by?.person === "me" ? "gh-ann" : null), mine: () => ["gh-ann"] },
-    }),
-  });
-  const root2 = await samePerson.one.call(createComment, { on: { item: NOTE_A }, text: "Same person two devices" });
-  await samePerson.meet();
-  await samePerson.one.call(deleteThread, { thread: root2.out.thread }, { expect: samePerson.one.thread(root2.out.thread)!.$.revision });
-  await samePerson.two.call(replyTo, { thread: root2.out.thread, text: "My other device replied" }, { expect: samePerson.two.thread(root2.out.thread)!.$.revision });
-  await samePerson.meet();
-  assert.equal(readThread(samePerson.one.device.orbit.store.lookUp, root2.out.thread).deletedBeforeReply?.by?.person, "me");
-  await samePerson.one.call(deleteThread, { thread: root2.out.thread }, { expect: samePerson.one.thread(root2.out.thread)!.$.revision });
-  await samePerson.meet();
-  assert.equal(samePerson.one.thread(root2.out.thread), undefined);
-  assert.equal(samePerson.two.thread(root2.out.thread), undefined);
-
-  const three = await start(["gh-ann", "gh-bo", "gh-cy"]);
-  const [ann, bo, cy] = three.all as [typeof three.one, typeof three.one, typeof three.one];
-  const syncPair = async (pair: readonly (typeof ann)[]) => {
-    for (let r = 0; r < 2; r++) for (const d of pair) { await three.world.finish(three.hub.meet(d.device, "git")); await three.world.run(); }
-  };
-  const c1 = await ann.call(createComment, { on: { item: NOTE_A }, text: "Root across three" });
-  const t3 = c1.out.thread;
-  await three.meet();
-
-  await ann.call(deleteComment, { comment: c1.out.comment }, { expect: [ann.comment(c1.out.comment)!.$.revision, ann.thread(t3)!.$.revision] });
-  const c2 = await bo.call(replyTo, { thread: t3, text: "Bo offline" }, { expect: bo.thread(t3)!.$.revision });
-  const c3 = await cy.call(replyTo, { thread: t3, text: "Cy offline" }, { expect: cy.thread(t3)!.$.revision });
-
-  await syncPair([ann, bo]);
-  assert.deepEqual(readThread(ann.device.orbit.store.lookUp, t3).visible.map(v => v.comment.comment), [c1.out.comment, c2.out.comment]);
-  const c1Resurfaced = readThread(ann.device.orbit.store.lookUp, t3).visible[0]!.comment;
-  await ann.call(deleteComment, { comment: c1.out.comment }, { expect: [c1Resurfaced.$.revision, ann.thread(t3)!.$.revision] });
-  await syncPair([ann, bo]);
-  assert.deepEqual(readThread(bo.device.orbit.store.lookUp, t3).visible.map(v => v.comment.comment), [c2.out.comment]);
-
-  await three.meet();
-  for (const who of [ann, bo, cy]) {
-    const view = readThread(who.device.orbit.store.lookUp, t3);
-    assert.deepEqual(view.visible.map(v => v.comment.comment), [c1.out.comment, c2.out.comment, c3.out.comment]);
-    assert.equal(view.visible[0]!.deletedBeforeReply?.by?.person, "gh-ann");
-  }
-
-  const c1Again = readThread(ann.device.orbit.store.lookUp, t3).visible[0]!.comment;
-  await ann.call(deleteComment, { comment: c1.out.comment }, { expect: [c1Again.$.revision, ann.thread(t3)!.$.revision] });
-  await three.meet();
-  for (const who of [ann, bo, cy]) {
-    const view = readThread(who.device.orbit.store.lookUp, t3);
-    assert.deepEqual(view.visible.map(v => v.comment.comment), [c2.out.comment, c3.out.comment]);
-    assert.deepEqual(view.deleted.map(c => c.comment), [c1.out.comment]);
-  }
-
-  const tuesday = await start(["gh-ann", "gh-bo", "gh-cy"]);
-  const [a2, b2, cy2] = tuesday.all as [typeof tuesday.one, typeof tuesday.one, typeof tuesday.one];
-  const sync2 = async (pair: readonly (typeof a2)[]) => {
-    for (let r = 0; r < 2; r++) for (const d of pair) { await tuesday.world.finish(tuesday.hub.meet(d.device, "git")); await tuesday.world.run(); }
-  };
-  const m1 = await a2.call(createComment, { on: { item: NOTE_A }, text: "Monday" });
-  await tuesday.meet();
-  await a2.call(deleteComment, { comment: m1.out.comment }, { expect: [a2.comment(m1.out.comment)!.$.revision, a2.thread(m1.out.thread)!.$.revision] });
-  await sync2([a2, b2]);
-  const tueReply = await b2.call(replyTo, { thread: m1.out.thread, text: "Tuesday reply after delete" }, { expect: b2.thread(m1.out.thread)!.$.revision });
-  await sync2([a2, b2]);
-  assert.deepEqual(readThread(b2.device.orbit.store.lookUp, m1.out.thread).visible.map(v => v.comment.comment), [tueReply.out.comment]);
-  const offCy = await cy2.call(replyTo, { thread: m1.out.thread, text: "Cy offline since Monday" }, { expect: cy2.thread(m1.out.thread)!.$.revision });
-  await tuesday.meet();
-  for (const who of [a2, b2, cy2]) {
-    const view = readThread(who.device.orbit.store.lookUp, m1.out.thread);
-    assert.deepEqual(view.visible.map(v => v.comment.comment), [m1.out.comment, tueReply.out.comment, offCy.out.comment]);
-    assert.equal(view.visible[0]!.deletedBeforeReply?.by?.person, "gh-ann");
+    if (action === "hide-root") {
+      await two.call(replyTo, { thread, text: "Tuesday" });
+      await meet();
+      assert.deepEqual(viewOf(one, thread).deleted.map(c => c.comment), [comment]);
+    } else if (action === "answer") {
+      await hideThread(one, thread);
+      await meet();
+      assert.ok(all.every(who => viewOf(who, thread).deletedThread));
+    }
   }
 });
 
-test("2,000 random arrival orders across 3 devices converge to the exact same thread state", { tags: ["comment.delete"] }, async () => {
-  const { all, hub, world, meet } = await start(["gh-ann", "gh-bo", "gh-cy"]);
-  const [ann, bo, cy] = all as [typeof all[0], typeof all[0], typeof all[0]];
-  const syncPair = async (pair: readonly (typeof ann)[]) => {
-    for (let r = 0; r < 2; r++) for (const d of pair) { await world.finish(hub.meet(d.device, "git")); await world.run(); }
+test("restoring a covered reply opens nothing; any writer can restore a thread on solo and team devices", { tags: ["comment.delete"] }, async () => {
+  for (const people of [["me", "me", "me"], ["gh-ann", "gh-bo", "gh-cy"]]) {
+    const { one, two, all, meet } = await start(people);
+    const { out: { thread } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Root" });
+    await meet();
+    const { out: { comment } } = await two.call(replyTo, { thread, text: "Hidden reply" });
+    await hide(two, thread, comment);
+    await meet();
+    await hideThread(one, thread);
+    await bringBack(two, comment);
+    await meet();
+    for (const who of all) {
+      await restart(who);
+      assert.ok(viewOf(who, thread).deletedThread);
+      await assert.rejects(who.call(openThread, { thread }), refused("missing"));
+      await assert.rejects(who.call(replyTo, { thread, text: "Still hidden" }), refused("missing"));
+    }
+    await bringBackThread(all[2]!, thread);
+    await meet();
+    for (const who of all) assert.equal(viewOf(who, thread).visible.length, 2);
+  }
+});
+
+test("deletion requires the current revision of this comment and this thread, not another row of either collection", { tags: ["comment.delete"] }, async () => {
+  const { one } = await start(["gh-ann"]);
+  const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Root" });
+  const other = await one.call(createComment, { on: { item: NOTE_B }, text: "Elsewhere" });
+  const otherThread = one.thread(other.out.thread)!.$.revision;
+  const stale = one.comment(comment)!.$.revision;
+  await hide(one, thread, comment);
+  await bringBack(one, comment);
+  const latest = one.thread(thread)!.$.revision, current = one.comment(comment)!.$.revision;
+  const before = committedActs(one.device).length;
+  await assert.rejects(one.call(deleteComment, { comment }, { expect: [stale, latest] }), refused("changed"));
+  await assert.rejects(one.call(deleteComment, { comment }, { expect: [one.comment(other.out.comment)!.$.revision, latest] }), refused("unseen"));
+  await assert.rejects(one.call(deleteComment, { comment }, { expect: [current, otherThread] }), refused("unseen"));
+  await assert.rejects(one.call(deleteThread, { thread }, { expect: otherThread }), refused("unseen"));
+  assert.equal(committedActs(one.device).length, before);
+  await hide(one, thread, comment);
+  assert.equal(one.comment(comment), undefined);
+});
+
+test("the exact carrier byte limit fits every ID including hidden comments; one byte more refuses without a write", { tags: ["comment.delete"] }, async () => {
+  async function prepare(extra: string) {
+    let limit = carrier(() => true).most;
+    const { one } = await start(["gh-ann"], { carrier: { ...carrier(() => true), get most() { return limit; } } });
+    const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "First" });
+    const names = [comment];
+    for (let i = 0; i < 201; i++) {
+      const id = `comment:prior-${i}${i === 0 ? extra : ""}` as CommentKey;
+      await one.call(replyTo, { thread, comment: id, text: "Reply" });
+      names.push(id);
+    }
+    await hide(one, thread, names[1]!);
+    return { one, thread, names, cap(bytes: number) { limit = bytes; } };
+  }
+  const size = (who: Peer) => {
+    const log = who.device.disk.names().map(path => who.device.disk.peek(path)).find(line => line?.includes('"op":"comment.delete-thread"'));
+    return Buffer.byteLength(log!);
   };
-  const r1 = await ann.call(createComment, { on: { item: NOTE_A }, text: "R1" });
-  const t = r1.out.thread;
-  const r2 = await ann.call(createComment, { on: { item: NOTE_B }, text: "T2 root" });
-  const t2 = r2.out.thread;
-  await meet();
-  const c2 = await bo.call(replyTo, { thread: t, after: r1.out.comment, text: "R2" });
-  await meet();
+  const sample = await prepare("");
+  await hideThread(sample.one, sample.thread);
+  const limit = size(sample.one);
+  await sample.one.device.close();
+  const exact = await prepare("");
+  exact.cap(limit);
+  await hideThread(exact.one, exact.thread);
+  assert.equal(size(exact.one), limit);
+  await restart(exact.one);
+  const gone = viewOf(exact.one, exact.thread).deletedThread!;
+  assert.deepEqual(Object.values(gone.covered).flat().sort(), exact.names.sort());
+  await exact.one.device.close();
+  const over = await prepare("x");
+  over.cap(limit);
+  const before = over.one.device.disk.names();
+  await assert.rejects(hideThread(over.one, over.thread), refused("too-large"));
+  assert.deepEqual(over.one.device.disk.names(), before);
+  assert.ok(viewOf(over.one, over.thread).thread);
+  over.cap(limit + 1);
+  await hideThread(over.one, over.thread);
+  assert.equal(size(over.one), limit + 1);
+  await over.one.device.close();
+});
 
-  await ann.call(deleteComment, { comment: r1.out.comment }, { expect: [ann.comment(r1.out.comment)!.$.revision, ann.thread(t)!.$.revision] });
-  await ann.call(deleteThread, { thread: t2 }, { expect: ann.thread(t2)!.$.revision });
-  const c3 = await bo.call(replyTo, { thread: t, text: "R3 offline" });
-  const c4 = await cy.call(replyTo, { thread: t, after: c2.out.comment, text: "R4 offline" });
-  await bo.call(replyTo, { thread: t2, text: "T2 reply offline" });
-  await syncPair([ann, bo]);
-  await bo.call(deleteComment, { comment: c2.out.comment }, { expect: [bo.comment(c2.out.comment)!.$.revision, bo.thread(t)!.$.revision] });
-  await cy.call(replyTo, { thread: t, text: "R5 cy follow-up" });
-  await cy.call(replyTo, { thread: t2, text: "T2 cy reply" });
-  await meet();
+test("an answer to a thread with 201 individually deleted comments brings none of them back", { tags: ["comment.delete"] }, async () => {
+  const { one } = await start(["gh-ann"]);
+  const { out: { thread, comment } } = await one.call(createComment, { on: { item: NOTE_A }, text: "First" });
+  await hide(one, thread, comment);
+  for (let i = 1; i <= 200; i++) {
+    const { out } = await one.call(replyTo, { thread, text: `Hidden ${i}` });
+    await hide(one, thread, out.comment);
+    if (i >= 198) assert.equal(viewOf(one, thread).visible.length, 0);
+  }
+  const { out } = await one.call(replyTo, { thread, text: "Deliberate reply" });
+  await restart(one);
+  assert.deepEqual(viewOf(one, thread).visible.map(row => row.comment), [out.comment]);
+  assert.equal(viewOf(one, thread).deleted.length, 201);
+});
 
-  const snapshotOf = (look: CommentRead) => [t, t2].map(id => {
-    const view = readThread(look, id);
-    return {
-      id,
-      threadPresent: Boolean(view.thread),
-      threadLast: view.thread?.last ?? null,
-      threadDeletedBy: view.deletedBeforeReply?.act ?? null,
-      visible: view.visible.map(v => [v.comment.comment, v.deletedBeforeReply?.act ?? null]),
-      deleted: view.deleted.map(c => c.comment),
-      last: view.last,
-    };
-  });
-  const expected = snapshotOf(ann.device.orbit.store.lookUp);
-  assert.deepEqual(snapshotOf(bo.device.orbit.store.lookUp), expected);
-  assert.deepEqual(snapshotOf(cy.device.orbit.store.lookUp), expected);
-  assert.ok(expected[0]!.visible.some(([id]) => id === c3.out.comment));
-  assert.ok(expected[0]!.visible.some(([id]) => id === c4.out.comment));
-  assert.ok(expected[1]!.threadPresent && expected[1]!.threadDeletedBy);
-
-  const byAct = new Map<string, Act>();
-  for (const who of [ann, bo, cy]) for (const act of committedActs(who.device) as unknown as readonly Act[]) byAct.set(act.act, act);
-  const allActs = [...byAct.values()];
-  assert.ok(allActs.length >= 8);
-
-  let seed = 0x12345678;
-  const nextRand = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 0x100000000;
-  };
-  const replayOnce = (ordered: readonly Act[]) => {
-    const order = new Order();
-    const tTable = new Table(threads, order);
-    const cTable = new Table(comments, order);
-    for (const incoming of ordered) {
-      for (const { act: line, twin } of order.take(incoming)) {
-        for (const change of line.do) {
-          if (change.in === threads.id) tTable.fold(stampOf(line), change, twin);
-          else if (change.in === comments.id) cTable.fold(stampOf(line), change, twin);
-        }
+function replay(ordered: readonly Act[]): CommentRead {
+  const order = new Order();
+  const tTable = new Table(threads, order);
+  const cTable = new Table(comments, order);
+  for (const incoming of ordered) {
+    for (const { act: line, twin } of order.take(incoming)) {
+      for (const change of line.do) {
+        if (change.in === threads.id) tTable.fold(stampOf(line), change, twin);
+        else if (change.in === comments.id) cTable.fold(stampOf(line), change, twin);
       }
     }
-    const look: CommentRead = {
-      get: (of, key) => (of === threads ? tTable.get(key) : cTable.get(key)) as any,
-      deleted: (of, key) => (of === threads ? tTable.deleted(key) : cTable.deleted(key)) as any,
-      all: of => (of === threads ? tTable.all() : cTable.all()) as any,
-      deletedOf: of => (of === threads ? tTable.deletedOf() : cTable.deletedOf()) as any,
-      wrote: (of, key, field, member) => {
-        const tbl = of === threads ? tTable : cTable;
-        return tbl.heads(key, member ? field + "/" + member : field)[0]?.stamp ?? null;
-      },
-      fate: (of, key) => {
-        const f = (of === threads ? tTable : cTable).fate(key);
-        return f === "travelling" ? "unknown" : f;
-      },
-    };
-    return snapshotOf(look);
+  }
+  const look: CommentRead = {
+    get: (of, key) => (of === threads ? tTable.get(key) : cTable.get(key)) as any,
+    all: of => (of === threads ? tTable.all() : cTable.all()) as any,
+    deletedOf: of => (of === threads ? tTable.deletedOf() : cTable.deletedOf()) as any,
+    wrote: (of, key, field, member) => {
+      const tbl = of === threads ? tTable : cTable;
+      return tbl.heads(key, member ? field + "/" + member : field)[0]?.stamp ?? null;
+    },
   };
+  return look;
+}
 
-  for (let i = 0; i < 2000; i++) {
-    const shuffled = [...allActs];
-    for (let j = shuffled.length - 1; j > 0; j--) {
-      const k = Math.floor(nextRand() * (j + 1));
-      [shuffled[j], shuffled[k]] = [shuffled[k]!, shuffled[j]!];
+function deletionModel() {
+  const written = new Set<CommentKey>(), deleted = new Set<CommentKey>(), covered = new Set<CommentKey>();
+  return { written, deleted, covered, read() {
+    const visible = [...written].filter(id => !deleted.has(id)).sort();
+    const hidden = covered.size > 0 && visible.every(id => covered.has(id));
+    return { hidden, returned: covered.size > 0 && !hidden, visible, deleted: [...deleted].sort() };
+  } };
+}
+
+test("3,000 shuffled deliveries of offline changes on three devices match the coverage model after restarts, for one and two people", { tags: ["comment.delete"] }, async () => {
+  const random = new World(817);
+  for (let scenario = 0; scenario < 30; scenario++) {
+    const model = deletionModel();
+    const { one, all, meet } = await start(["gh-ann", "gh-ann", scenario % 2 ? "gh-bo" : "gh-ann"]);
+    const { out: { thread, comment: root } } = await one.call(createComment, { on: { item: NOTE_A }, text: "Root" });
+    model.written.add(root);
+    await meet();
+    for (const [i, who] of all.entries()) {
+      const known = [root];
+      for (let j = random.below(3); j >= 0; j--) {
+        const { out: { comment } } = await who.call(replyTo, { thread, after: random.pick(known.filter(id => !model.deleted.has(id))), text: `Answer ${i}/${j}` });
+        known.push(comment);
+        model.written.add(comment);
+        if (random.below(2)) {
+          await hide(who, thread, comment);
+          model.deleted.add(comment);
+          if (random.below(2)) {
+            await bringBack(who, comment);
+            model.deleted.delete(comment);
+          }
+        }
+      }
+      if (random.below(2)) {
+        await who.call(resolveThread, { thread }, { expect: who.thread(thread)!.$.revision });
+        if (random.below(2)) await who.call(reopenThread, { thread });
+      }
+      if (i === 0 || (who.device.person === "gh-ann" && random.below(2))) {
+        await hideThread(who, thread);
+        if (random.below(4) === 0) {
+          await restart(who);
+          await bringBackThread(who, thread);
+        } else for (const id of known) model.covered.add(id);
+      }
     }
-    assert.deepEqual(replayOnce(shuffled), expected, `mismatch on random order #${i}`);
+    await meet();
+    const expected = model.read();
+    const snapshot = (look: CommentRead) => {
+      const view = readThread(look, thread);
+      return {
+        hidden: !view.thread, returned: !!view.deletedBeforeReply,
+        visible: view.visible.map(c => c.comment).sort(), deleted: view.deleted.map(c => c.comment).sort(),
+      };
+    };
+    const byAct = new Map<string, Act>();
+    for (const who of all) {
+      await restart(who);
+      assert.deepEqual(snapshot(who.device.orbit.store.lookUp), expected, `disk scenario ${scenario}`);
+      for (const act of committedActs(who.device) as unknown as readonly Act[]) byAct.set(act.act, act);
+      await who.device.close();
+    }
+    const shuffled = [...byAct.values()];
+    for (let i = 0; i < 100; i++) {
+      for (let j = shuffled.length - 1; j > 0; j--) {
+        const k = random.below(j + 1);
+        [shuffled[j], shuffled[k]] = [shuffled[k]!, shuffled[j]!];
+      }
+      assert.deepEqual(snapshot(replay(shuffled)), expected, `scenario ${scenario}, order ${i}`);
+    }
   }
 });
 
@@ -1453,9 +1475,9 @@ test("ops.undo on comment.create, comment.reply (person and agent), delete and d
   const delThread = await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
   await one.device.close();
   await one.open();
-  assert.equal(one.thread(thread), undefined);
+  assert.equal(viewOf(one, thread).thread, undefined);
 
-  const trashedThread = one.device.orbit.store.lookUp.deleted(threads, thread)!;
+  const trashedThread = viewOf(one, thread).deletedThread!;
   const undoneDeleteThread = await one.call(
     undo,
     { act: delThread.act! },

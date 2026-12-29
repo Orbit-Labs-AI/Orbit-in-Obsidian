@@ -42,6 +42,7 @@ import {
   type Module,
   type Setup,
 } from "../../../src/kernel/index.ts";
+import { readThread } from "../../../src/modules/comment/rules.ts";
 import { agentNameFrom, classifyTarget, wireCommentModule } from "../../../src/modules/comment/wire.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
@@ -689,8 +690,9 @@ test("wired comment delete and restore respect solo trash, restart, team privacy
     await h.world.finish(h.device.orbit.me.call(deleteThread, { thread: threadId }, { expect: beforeDelThread }));
     await h.device.close();
     await h.open();
-    assert.equal(h.device.orbit.me.get(threads, threadId), undefined);
-    const trashedThread = h.device.orbit.store.lookUp.deleted(threads, threadId)!;
+    const hidden = readThread(h.device.orbit.store.lookUp, threadId);
+    assert.equal(hidden.thread, undefined);
+    const trashedThread = hidden.deletedThread!;
     assert.ok(trashedThread);
     await h.world.finish(h.device.orbit.me.call(restoreThread, { thread: threadId }, { expect: trashedThread.$.revision }));
     assert.equal(h.device.orbit.me.get(threads, threadId)?.on, file);

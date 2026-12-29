@@ -6,7 +6,7 @@ import {
   type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import {
-  authorPerson, checkDeleteRight, checkDeleteThreadRight, hasDeletedUnseen, isDurableKey, linesOf, mayChange, myIdsFor,
+  authorPerson, checkDeleteRight, checkDeleteThreadRight, isDurableKey, linesOf, mayChange, myIdsFor,
   namesFit, readable, sameAgain, sameSending, standingOf, unsettled,
 } from "../../../src/modules/comment/rules.ts";
 import type { By, Key, Open } from "../../../src/kernel/index.ts";
@@ -327,8 +327,9 @@ test("delete and restore declarations are separate from replyTo and declare agen
     assert.equal(op.feature, "comment.delete");
     assert.equal(op.does, "write");
     assert.equal(op.agent, "asks");
-    assert.ok(op.refuses && "private" in op.refuses && "not-yours" in op.refuses && "old-record" in op.refuses && "unknown-author" in op.refuses, op.id);
-    assert.equal(op.writes.some(rule => rule.delete), true, op.id);
+    assert.ok(op.refuses && "private" in op.refuses);
+    if (op !== restoreThread) assert.ok("not-yours" in op.refuses && "old-record" in op.refuses && "unknown-author" in op.refuses, op.id);
+    assert.equal(op.writes.some(rule => rule.delete), op !== restoreThread, op.id);
   }
   assert.equal(deleted.id, "comment.deleted");
   assert.equal(deleted.is, "deleted");
@@ -381,8 +382,6 @@ test("authorPerson, checkDeleteRight and checkDeleteThreadRight enforce person+d
   assert.equal(checkDeleteThreadRight(stamped(ann), [stamped(ann, true)], ann, credit), "old-record");
   assert.equal(checkDeleteThreadRight(stamped(ann), [unknownAuthor], ann, credit), "unknown-author");
 
-  assert.equal(hasDeletedUnseen({ $: { open: [] } }), false);
-  assert.equal(hasDeletedUnseen({ $: { open: [{ is: "deleted-unseen", wrote: stamped(ann).$.made, since: ["*"] }] } }), true);
   assert.equal(deleteSays.en, "Hidden on all devices. The words stay in the log.");
   assert.equal(deleteSays.zh, "所有设备上都会隐藏，文字仍保留在记录中。");
   assert.equal(/git/i.test(deleteComment.what.en + deleteComment.what.zh + commentModule.labels!["delete-says"]!.en + commentModule.labels!["delete-says"]!.zh), false);

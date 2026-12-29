@@ -40,7 +40,7 @@ export const deleteSays: Name = {
   en: "Hidden on all devices. The words stay in the log.",
 };
 
-const actIds = list(text(100), 200);
+const coverage = named(list(key("comment"), Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER);
 
 export const threads = collection({
   id: "comment.threads",
@@ -52,10 +52,10 @@ export const threads = collection({
     anchor: maybe(key("anchor")),
     resolved: maybe(flag()),
     last: maybe(key("comment")),
-    removed: named(actIds, 10_000, key("comment")),
+    covered: coverage,
   },
-  countsFor: { resolved: ["last"], removed: ["last"] },
-  quiet: ["last", "removed"],
+  countsFor: { resolved: ["last"], covered: [] },
+  quiet: ["last", "covered"],
   replaces: [
     "team/orbit-identity/record/Collaboration/log/events/<uuid>.json",
     "personal/orbit-personal/record/Orbit/data/comments/<YYYY-MM>/<uuid>.json",
@@ -72,7 +72,6 @@ export const comments = collection({
     after: maybe(key("comment")),
     said,
     reactions: byPerson(one(["like", "dislike"])),
-    saw: maybe(actIds),
   },
 });
 
@@ -218,7 +217,7 @@ export const deleteComment = operation({
   name: { zh: "删除评论", en: "Delete a comment" },
   what: deleteSays,
   input: shape({ comment: commentKey }),
-  writes: [writes(comments, { delete: true }), writes(threads, { fields: ["removed"] })],
+  writes: [writes(comments, { delete: true }), writes(threads, { fields: ["last", "covered"] })],
   refuses: deleteRefuses,
   says: (_, language) => language === "zh" ? "删除这条评论" : "Delete this comment",
   example: { input: { comment: "comment:k7m2q9xd4p" } },
@@ -246,7 +245,7 @@ export const deleteThread = operation({
   name: { zh: "删除整段讨论", en: "Delete a whole thread" },
   what: deleteSays,
   input: shape({ thread: threadKey }),
-  writes: [writes(threads, { delete: true })],
+  writes: [writes(threads, { delete: true, fields: ["covered", "last"] })],
   refuses: deleteRefuses,
   says: (_, language) => language === "zh" ? "删除整段讨论" : "Delete the whole thread",
   example: { input: { thread: "thread:k7m2q9xd4p" } },
@@ -260,8 +259,8 @@ export const restoreThread = operation({
   name: { zh: "恢复整段讨论", en: "Restore a whole thread" },
   what: { zh: "让删除的讨论和其中的回复回来。", en: "Brings a deleted thread back with its replies." },
   input: shape({ thread: threadKey }),
-  writes: [writes(threads, { delete: true })],
-  refuses: deleteRefuses,
+  writes: [writes(threads, { fields: ["covered"] })],
+  refuses: { private: commentRefusals.private },
   says: (_, language) => language === "zh" ? "恢复整段讨论" : "Restore the whole thread",
   example: { input: { thread: "thread:k7m2q9xd4p" } },
 });
@@ -373,7 +372,7 @@ export const commentModule = contract({
     "two-wordings": { zh: "这条评论在两台设备上写成了不同的内容", en: "This comment was written differently on two devices" },
     keep: { zh: "用这一版", en: "Keep this one" },
     "delete-says": deleteSays,
-    "deleted-before-reply": { zh: "{person}在这条回复之前删除了它", en: "Deleted by {person} before this reply" },
+    "deleted-before-reply": { zh: "{person}曾删除这个讨论。之后有新评论，所以重新显示。", en: "{person} deleted this thread. A comment has come since, so it is shown again." },
     deleted: { zh: "已删除", en: "Deleted" },
     more: { zh: "展开全文", en: "Show all of it" },
     less: { zh: "收起", en: "Show less" },
