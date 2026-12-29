@@ -8,26 +8,23 @@ import type {
   PdfSettings,
   PrintWindowHandle,
 } from "../../../platform/export-adapter.ts";
+import { noteLanguage } from "../note.ts";
 import { applyCjkFonts, fontList, type FontPatch } from "./fonts.ts";
 import type { TranslateFn } from "./i18n.ts";
 import {
   BASE_CSS,
-  ICONS,
   MATH_SEL,
   PENDING,
-  PRINTED_LINE_PX,
   PX,
   SCAFFOLD,
   computeGeometry,
-  fitZoom,
   loadLinkedStyles,
-  mm,
   num,
   parsePageRange,
   sheetCss,
-  tplContent,
   type PageGeometry,
 } from "./layout.ts";
+import { buildPageRuleCss, fitWideContent, measurePrintedHeight, renderPropertiesBlock } from "./page-layout.ts";
 import { applyPageLinks, resolvePageLinks, type PageLink, type RenderedDocEntry } from "./links.ts";
 import { repairPdfBytes } from "./repair.ts";
 import { MAX_PAGE_MM, clamp } from "./settings.ts";
@@ -192,7 +189,7 @@ export class PrintDocument {
       if (baseEl && typeof location !== "undefined") baseEl.href = location.href;
       doc.title = this.title;
       if (typeof document !== "undefined") {
-        doc.documentElement.lang = document.documentElement.lang || "";
+
         doc.documentElement.className = document.documentElement.className;
         for (const attr of Array.from(document.body.attributes)) {
           if (attr.name !== "class" && attr.name !== "style") sa(doc.body, attr.name, attr.value);
@@ -234,6 +231,8 @@ export class PrintDocument {
           await this.renderFile(this.files[i]!, i);
         }
       }
+      const first = this.docs[0];
+      if (first) doc.documentElement.lang = first.el.lang;
       await this.settle();
       if (this.dead()) return;
       this.copyStyles(Boolean(settings.usePrintStyles));
@@ -330,9 +329,11 @@ export class PrintDocument {
     const prev = new Set<ChildNode>(Array.from(entry.sz.childNodes));
     const holder = this.doc!.createElement("div");
     holder.innerHTML = page.html;
+    entry.el.lang = noteLanguage(holder.textContent ?? "", page.frontmatter?.["language"] ?? page.frontmatter?.["lang"]);
     while (holder.firstChild) {
       entry.sz.appendChild(holder.firstChild);
     }
+
     this.wrapRenderedChildren(entry.sz, prev);
     this.docs.push(entry);
   }
@@ -343,6 +344,7 @@ export class PrintDocument {
     const fm = this.host.parseFrontmatter(md);
     const entry = this.createDocContainer(file, idx, undefined, fm);
     const prev = new Set<ChildNode>(Array.from(entry.sz.childNodes));
+    entry.el.lang = noteLanguage(md, fm?.["language"] ?? fm?.["lang"]);
     await this.host.renderMarkdown(md, entry.sz, file.path, this.lifetime);
     if (this.dead()) return;
     this.wrapRenderedChildren(entry.sz, prev);
@@ -350,61 +352,8 @@ export class PrintDocument {
   }
 
   buildProps(hdr: HTMLElement, fm: Record<string, unknown>): void {
-    const keys = Object.keys(fm).filter(key => key !== "position");
-    if (!keys.length) return;
-    const mk = <K extends keyof HTMLElementTagNameMap = "div">(
-      parent: HTMLElement,
-      suffix: string,
-      tag?: K,
-      attrs?: Record<string, string>,
-    ): HTMLElementTagNameMap[K] => this.el(parent, (tag ?? "div") as K, "metadata-" + suffix, attrs);
-    const box = mk(hdr, "container pp", "div", { "data-property-count": String(keys.length) });
-    mk(mk(box, "properties-heading"), "properties-title").textContent = this.host.t("Properties");
-    const list = mk(mk(box, "content"), "properties");
-    for (const key of keys) {
-      const value = fm[key];
-      const info = this.host.getPropertyType(key, value);
-      let type = info?.type || "";
-      const icon = info?.icon || "";
-      if (!type) {
-        type = key === "tags" || key === "aliases"
-          ? key
-          : Array.isArray(value)
-            ? "multitext"
-            : typeof value === "boolean"
-              ? "checkbox"
-              : typeof value === "number"
-                ? "number"
-                : "text";
-      }
-      const row = mk(list, "property", "div", { "data-property-key": key, "data-property-type": type });
-      const keyEl = mk(row, "property-key");
-      const valEl = mk(row, "property-value", "div", { "data-property-type": type });
-      this.host.setIcon(mk(keyEl, "property-icon", "span"), icon || "lucide-" + (ICONS[type] || "text"));
-      mk(keyEl, "property-key-input", "input", { type: "text", value: key, readonly: "" });
-      if (Array.isArray(value)) {
-        const pills = this.el(valEl, "div", "multi-select-container");
-        for (const item of value) {
-          this.propText(this.el(this.el(pills, "div", "multi-select-pill"), "div", "multi-select-pill-content"), item);
-        }
-      } else if (typeof value === "boolean") {
-        mk(valEl, "input-checkbox", "input", value ? { type: "checkbox", checked: "" } : { type: "checkbox" });
-      } else {
-        this.propText(mk(valEl, "input-longtext"), value);
-      }
-    }
-  }
-
-  private propText(parent: HTMLElement, value: unknown): void {
-    const text = value && typeof value === "object" ? JSON.stringify(value) : String(value ?? "");
-    const link = /^\s*\[\[([^\[\]|]+)(?:\|([^\[\]]+))?\]\]\s*$/.exec(text);
-    if (link?.[1]) {
-      this.el(parent, "a", "internal-link", { "data-href": link[1].trim() }).textContent = (link[2] || link[1]).trim();
-    } else if (/^https?:\/\/\S+$/i.test(text)) {
-      this.el(parent, "a", "external-link", { href: text }).textContent = text;
-    } else {
-      parent.textContent = text;
-    }
+    if (!this.doc) return;
+    renderPropertiesBlock(this.doc, hdr, fm, this.host);
   }
 
   async settle(): Promise<void> {
@@ -599,33 +548,7 @@ export class PrintDocument {
     }
 
     if (settings.fitWide) {
-      const shrink = (node: HTMLElement, room: number, measureWidth: () => number) => {
-        fitZoom(room, zoom => {
-          sp(node, "zoom", String(zoom));
-          return measureWidth();
-        });
-        node.classList.add("fit");
-      };
-      for (const table of qsa<HTMLTableElement>(root, "table")) {
-        const parent = table.parentElement;
-        const style = parent && !parent.closest(".fit") ? cs(parent) : null;
-        const room = style ? parent!.clientWidth - num(style.paddingLeft, 0) - num(style.paddingRight, 0) : 0;
-        if (!(room > 0 && table.offsetWidth > room + 1)) continue;
-        const ownVal = table.style.getPropertyValue("width");
-        const ownPrio = table.style.getPropertyPriority("width");
-        const maxCells = Math.max(0, ...Array.from(table.rows).map(row => row.cells.length));
-        const lines = 1 + maxCells;
-        sp(table, "width", "min-content", "important");
-        shrink(table, room - lines * PRINTED_LINE_PX, () => table.getBoundingClientRect().width);
-        sp(table, "width", ownVal, ownPrio);
-      }
-      const selector = settings.wrapCode ? ".math-block" : ".math-block,pre:not(.frontmatter)";
-      for (const el of qsa(root, selector)) {
-        const room = el.clientWidth;
-        if (!el.closest(".fit") && room > 0 && el.scrollWidth > room + 1) {
-          shrink(el, room, () => (room * el.scrollWidth) / el.clientWidth);
-        }
-      }
+      fitWideContent(win, root, Boolean(settings.wrapCode));
     }
 
     geom.pageHeight = geom.single
@@ -633,45 +556,21 @@ export class PrintDocument {
       : geom.height;
     rp(root, "width");
 
-    const { date, time } = this.host.formatDateNow();
-    const vars = { title: this.title, date, time, vault: this.host.getVaultName() };
-    const hfPt = Math.round(clamp(num(settings.hfFontSize, 9), 5, 24) * 100) / 100;
-    const boxStyle = "font:400 " + hfPt + "pt/1.3 " + (cs(main).fontFamily || this.baseFont) + ";color:" + probe("var(--text-muted)") + ";";
-    let pageCss =
-      "@page{size:" + mm(geom.width) + " " + mm(geom.pageHeight)
-      + ";margin:" + [geom.top, geom.right, geom.bottom, geom.left].map(mm).join(" ") + ";"
-      + (settings.pageBackground ? "background:" + probe("var(--background-primary)") + ";" : "");
-    const edges: readonly [string, "header" | "footer"][] = [["top", "header"], ["bottom", "footer"]];
-    const aligns: readonly [string, "Left" | "Center" | "Right"][] = [["left", "Left"], ["center", "Center"], ["right", "Right"]];
-    for (const [edge, prefix] of edges) {
-      for (const [align, suffix] of aligns) {
-        const key = (prefix + suffix) as keyof PdfSettings;
-        const content = tplContent(settings[key], vars);
-        if (content) pageCss += "@" + edge + "-" + align + "{content:" + content + ";text-align:" + align + ";" + boxStyle + "}";
-      }
+    if (this.pageS) {
+      this.pageS.textContent = buildPageRuleCss(
+        settings,
+        geom,
+        this.title,
+        this.host,
+        cs(main).fontFamily || this.baseFont,
+        probe,
+      );
     }
-    if (this.pageS) this.pageS.textContent = pageCss + "}";
     this.geom = geom;
   }
 
   printedHeight(root: HTMLElement): number {
-    const win = this.win!;
-    const saved: [HTMLElement, string, string, string, string][] = [];
-    for (const table of qsa(root, "table.fit")) {
-      const width = PRINTED_LINE_PX / num(table.style.getPropertyValue("zoom"), 1) + "px";
-      for (const cell of qsa(table, "td,th")) {
-        const current = win.getComputedStyle(cell);
-        for (const side of ["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"]) {
-          if (num(current.getPropertyValue(side), 0) > 0) {
-            saved.push([cell, side, width, cell.style.getPropertyValue(side), cell.style.getPropertyPriority(side)]);
-          }
-        }
-      }
-    }
-    for (const [cell, side, width] of saved) sp(cell, side, width, "important");
-    const { height } = root.getBoundingClientRect();
-    for (const [cell, side, , prevVal, prevPrio] of saved) sp(cell, side, prevVal, prevPrio);
-    return height;
+    return measurePrintedHeight(this.win!, root);
   }
 
   preparedPage(): PreparedPage {

@@ -85,7 +85,7 @@ export const W = {
   ],
   notYetHint: ["暂时还不能把另一台设备上的 Orbit 连进来。", "Orbit on another device can’t be connected yet."],
   advancedHolds: ["关于设备和旧记录、很少用到的几项。", "Things about devices and old records that are rarely needed."],
-  oldRecordsName: ["早先 Personal 版的记录", "Records from the earlier Personal version"],
+  oldRecordsName: ["早先个人版的记录", "Records from the earlier Personal version"],
   oldRecordsLinked: ["已显示为你写的。只改变名字，不授予任何权限。", "Shown under your name. Changes display name only and gives no right."],
   oldRecordsUnlinked: ["旧记录只写了“我”。只改变显示的名字，不授予任何权限。", "Old entries only say “me”. Changes display name only and gives no right."],
   earlierName: ["这台设备重新算作新设备之前的记录", "Records from before this device counted as a new one"],

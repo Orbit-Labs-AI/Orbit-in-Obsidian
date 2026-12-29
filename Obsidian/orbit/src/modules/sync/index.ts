@@ -1,0 +1,79 @@
+import { deletionDecided, policyChanged, transferGuard, type Guard } from "../../contracts/guard.ts";
+import { surroundings } from "../../contracts/services.ts";
+import {
+  gitCarries, heldPage, heldReasons, syncChanged, syncModule, syncPage, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
+} from "../../contracts/sync.ts";
+import { implement, Refusal, type Moment } from "../../kernel/index.ts";
+import { screens, toast } from "../../ui/index.ts";
+import { page } from "./page.ts";
+import { together, turns } from "./said.ts";
+import { statusItem } from "./status-item.ts";
+
+const absent: CarrierState = { phase: "not-set-up", waiting: 0, since: null, says: null, cause: "off" };
+const place = (why: HeldWhy) => together(why) ? 3 : ["you", "orbit", "rule"].indexOf(turns[why]);
+
+export default implement(syncModule, context => {
+  let guard: Guard | null = null, telling = false;
+  const carrier = () => {
+    const found = context.use(transport);
+    if (guard && context.setting(gitCarries)) found.use(true, guard, context.receiveLog);
+    else found.use(false, null);
+    return found;
+  };
+  const tell = () => {
+    if (telling) return;
+    telling = true;
+    void Promise.resolve().then(() => { telling = false; if (!context.signal.aborted) context.emit(syncChanged, null); });
+  };
+  const look = (now: Transport) => {
+    const { phase, waiting, says } = now.state;
+    return { phase, waiting, says, held: [...now.held()].length };
+  };
+  if (context.has(transport)) {
+    context.defer(context.use(transport).watch(tell));
+    carrier();
+    context.hear(policyChanged, () => carrier().nudge());
+    context.hear(deletionDecided, (_, caller) => carrier().now(caller.signal));
+    context.settings([gitCarries], () => { carrier(); tell(); });
+    context.items(transferGuard, items => { guard = items.find(({ module }) => module === "guard")?.code ?? null; carrier(); });
+  }
+  return {
+    operations: {
+      async openSync(_, { by }) {
+        const ui = context.use(screens), open = () => ui.open(syncPage);
+        if (!by.agent) { await open(); return { shown: "here" }; }
+        toast(ui.here, { key: "sync.open", text: ["Agent 想打开同步页", "Your agent wants to show you the state of sync"], action: { label: ["打开", "Open"], onPress: open }, lasting: true });
+        return { shown: "offered" };
+      },
+      syncChoose: { async run({ path, version, action }, turn) {
+        return { accepted: await carrier().choose(path, version, action, turn.signal) };
+      } },
+      syncHeld({ offset = 0 }) {
+        const now = carrier(), all = [...now.held()].sort(([a, why], [b, other]) =>
+          place(why) - place(other) || (a < b ? -1 : a > b ? 1 : 0));
+        return { total: all.length, files: all.slice(offset, offset + heldPage).map(([path, why]) => {
+          const { version, actions } = now.choices(path) ?? { version: "", actions: [] };
+          return { path, why, says: heldReasons[why], version, actions: [...actions] };
+        }) };
+      },
+      syncNow: { async run(_, turn) {
+        const now = carrier();
+        await now.now(turn.signal);
+        return look(now);
+      } },
+      syncStatus({ file }) {
+        const now = context.has(transport) ? carrier() : null, state = now?.state ?? absent, held = [...now?.held() ?? []];
+        const place = file === undefined ? null : now?.place(file) ?? null;
+        if (file !== undefined && !place) throw new Refusal("missing", syncStatus.refuses!["missing"]!);
+        const decisions = held.filter(([, why]) => turns[why] === "you" && !together(why)).length;
+        return {
+          by: [...now && context.setting(gitCarries) ? ["git" as const] : [], ...context.has(surroundings) && context.use(surroundings).carrier === "obsidian-sync" ? ["obsidian-sync" as const] : []],
+          phase: state.phase, waiting: state.waiting, says: state.says, since: state.since as Moment | null, cause: state.cause ?? null,
+          file: place && { at: place.at, says: place.why && heldReasons[place.why] },
+          held: held.length, asks: decisions + Number(held.some(([, why]) => together(why))),
+        };
+      },
+    },
+    gives: { "sync.page": page, "sync.status-item": statusItem },
+  };
+});

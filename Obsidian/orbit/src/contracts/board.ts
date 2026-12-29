@@ -283,16 +283,16 @@ export const taskKind = {
 } as const satisfies { readonly of: string; readonly name: Name; readonly fields: Readonly<Record<string, ShownField>>; readonly chips: Readonly<Record<string, Chip>>; readonly views: Readonly<Record<Layout, BoardView>> }
 export type BoardField = keyof typeof taskKind.fields
 
-const openStatuses = { backlog: statuses.backlog, todo: statuses.todo, "in-progress": statuses["in-progress"], "in-review": statuses["in-review"] } as const
+const cardStatuses = { backlog: statuses.backlog, todo: statuses.todo, "in-progress": statuses["in-progress"], "in-review": statuses["in-review"], done: statuses.done } as const
 const to = shape({
-  status: maybe(one(openStatuses)), priority: maybe(one(priorities)),
+  status: maybe(one(cardStatuses)), priority: maybe(one(priorities)),
   project: maybe(orNull(key("project"))), parent: maybe(orNull(key("task", { zh: "放到哪项任务下面；写空就移到最上层", en: "Below which task; null makes it a top task" }))),
   rank: maybe(tasks.fields.rank),
   assignees: maybe(shape({ add: maybe(list(assignee, taskLimits.members)), remove: maybe(list(assignee, taskLimits.members)) })),
 })
 export type Put = Of<typeof to>
 export const moveCard = operation({
-  id: "board.move-card", feature: "board.drag-groups", does: "write", agent: "never", with: [assignTask, moveTask, reopenTask, submitTask, updateTask],
+  id: "board.move-card", feature: "board.drag-groups", does: "write", agent: "may", with: [assignTask, moveTask, reopenTask, submitTask, updateTask],
   name: { zh: "移动卡片", en: "Move a card" },
   what: { zh: "把任务放到另一列、另一行或另一项任务下，一次改完，一次撤销。", en: "Puts a task into another column or place, or below another task: one act, one step to undo." },
   input: shape({ task: key("task", { zh: "哪一项", en: "Which task" }), to }),
@@ -317,7 +317,11 @@ export const moveCard = operation({
     ].filter(Boolean)
     return language === "zh" ? `移动“${nameOf(task)}”：${parts.join("，")}` : `Move ${nameOf(task)}: ${parts.join(", ")}`
   },
-  refuses: { "no-change": { zh: "它已经在这里了", en: "It is here already" }, archived: { zh: "它已归档，请先取回", en: "It is archived; take it out of the archive first" } },
+  refuses: {
+    "no-change": { zh: "它已经在这里了", en: "It is here already" },
+    archived: { zh: "它已归档，请先取回", en: "It is archived; take it out of the archive first" },
+    "person-only": { zh: "移到已完成列属于完成或验收，只能由本人操作。", en: "Moving a card to Done finishes or accepts the task and can only be done by a person." },
+  },
 })
 const noParent = said("没有父任务", "No parent task")
 export type MoveInput = Of<typeof moveCard.input>
@@ -376,7 +380,7 @@ export const createView = operation({
   example: { input: { name: "To the printer", view: { layout: "list", filters: { project: ["project:guide"], status: ["todo", "in-progress"] }, group: "assignees" } } },
 })
 export const updateView = operation({
-  id: "board.update-view", feature: "board.shared-views", does: "write", agent: "asks",
+  id: "board.update-view", feature: "board.shared-views", does: "write", agent: "may",
   name: { zh: "修改视图", en: "Change a view" }, what: { zh: "改名，或存入现在的样子；只写要改的，用 clear 或 drop 去掉。", en: "Renames it, or keeps how it looks now. Only what changes; clear and drop take things out." },
   input: shape({
     view: whichView, name: maybe(called), set: maybe(boardView),
@@ -388,7 +392,7 @@ export const updateView = operation({
   says: saysView({ zh: "修改视图", en: "Change the view" }),
   refuses: { taken, unnamed, today: noToday, missing: noView, "not-yours": { zh: "不能修改这个视图，请另存为自己的副本", en: "You cannot change this view; save a copy of your own instead" }, "maintainers-only": { zh: "团队先看到哪个视图由维护者决定，现在还没有维护者", en: "A maintainer decides which view the team sees first, and there is none yet" } },
 })
-const deletes = { feature: "board.shared-views", does: "write", agent: "asks", input: shape({ view: whichView }), output: written, says: saysView({ zh: "删除视图", en: "Delete the view" }), refuses: { missing: noView, "not-yours": { zh: "不能删除这个视图", en: "You cannot delete this view" } } } as const
+const deletes = { feature: "board.shared-views", does: "write", agent: "may", input: shape({ view: whichView }), output: written, says: saysView({ zh: "删除视图", en: "Delete the view" }), refuses: { missing: noView, "not-yours": { zh: "不能删除这个视图", en: "You cannot delete this view" } } } as const
 export const deleteView = operation({
   ...deletes, id: "board.delete-view", writes: [writes(views, { delete: true })],
   name: { zh: "删除视图", en: "Delete a view" }, what: { zh: "只删除这种看法，里面的任务不变。", en: "Deletes this way of looking; the tasks in it stay." },
@@ -421,12 +425,13 @@ export const updateLook = operation({
 
 const kindOf = maybe(text(40, { zh: "显示哪一类：task、decision 或 review；不写就是任务", en: "What is shown: task, decision or review; tasks without it" }))
 const start = maybe(text(200, { zh: "已保存视图的编号，或自带视图的名称：today、all、mine、agents", en: "The key of a saved view, or one that is always there: today, all, mine, agents" }))
+const person = maybe(text(80, { zh: "只看这个人的任务", en: "Only the tasks of this person" }))
 
 export const openBoard = operation({
   id: "board.open", feature: "board.open", does: "read", agent: "may",
   name: { zh: "打开看板", en: "Open the board" },
   what: { zh: "打开看板，可以指定视图或筛选；只影响这一次打开。", en: "Opens the board, with a view or filters if you like, for this visit only." },
-  input: shape({ of: kindOf, start, view: maybe(boardView, { zh: "这一次怎么显示", en: "How it looks this time" }) }),
+  input: shape({ of: kindOf, start, view: maybe(boardView, { zh: "这一次怎么显示", en: "How it looks this time" }), person }),
   output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
   refuses: { "no-view": noView, "no-kind": noKind },
   example: { input: { view: { layout: "list", filters: { overdue: [true] } } }, output: { shown: "here" } },
@@ -466,9 +471,10 @@ export const listViews = operation({
 })
 
 export const copyViewLink = operation({
-  id: "board.copy-link", feature: "board.visit-view", does: "reach", agent: "never", uses: [clipboard],
-  name: { zh: "复制视图的链接", en: "Copy a link to the view" }, what: { zh: "链接打开这个视图；没有保存过的样子写在链接里。", en: "The link opens this view; how it looks stands in the link if it isn't saved." },
+  id: "board.copy-link", feature: "board.visit-view", does: "reach", agent: "may", uses: [clipboard],
+  name: { zh: "复制视图的链接", en: "Copy a link to the view" }, what: { zh: "返回这个视图的链接，本人调用时也放进剪贴板；没有保存过的样子写在链接里。", en: "Returns a link to this view and puts it in the clipboard for a person; how it looks stands in the link if it isn't saved." },
   input: shape({ of: kindOf, start, view: maybe(boardView) }),
+  output: shape({ link: text(100_000, { zh: "视图的链接", en: "The link to the view" }) }),
   says: (_, language) => language === "zh" ? "复制视图的链接" : "Copy a link to the view",
 })
 
@@ -477,7 +483,6 @@ export const boardMain = view({ id: "board.main", feature: "board.open", name: {
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into the module; the last one removes this. `takes` are inputs of an operation that is there already.
 
 export const toBuild = {
-  "board-links": { operations: { copyViewLink }, takes: { "board.open": { person: maybe(text(80, { zh: "只看这个人的任务", en: "Only the tasks of this person" })) } } },
   "board-notes": { takes: { "board.open": { path: maybe(text(1_100, { zh: "只看与这篇笔记或这个文件夹有关的任务，写它在仓库中的路径", en: "Only the tasks about this note, or the notes of this folder, by its path in the vault" })) } } },
   "board-kinds": { points: [kinds, boardPage], gives: [give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} })] },
 } as const
@@ -495,7 +500,7 @@ export const boardLink = way("link", openBoard, {
     if (p.review) return { open: "review", path: p.review }
     if (p.member !== undefined && !GITHUB_LOGIN.test(p.member.trim().replace(/^@/, "").toLowerCase())) return null
     const panel = p.panel ?? p.tab ?? "tasks"
-    if (panel === "tasks") return p.member && workspace === "team" ? { open: "board", view: JSON.stringify({ filters: { concerns: [personOfLogin(p.member)] } }) } : { open: "board" }
+    if (panel === "tasks") return p.member && workspace === "team" ? { open: "board", person: personOfLogin(p.member) } : { open: "board" }
     if (panel === "decisions" || panel === "choices") return { open: "decision" }
     if (panel === "reviews") return { open: "review" }
     if (["mentions", "posts", "notices", "comments", "discussions"].includes(panel)) return { open: "inbox" }
@@ -508,7 +513,7 @@ export const boardModule = contract({
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
   points: [boardLayouts],
-  operations: { createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
+  operations: { copyViewLink, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
   gives: [
     boardLink,
     boardMain,

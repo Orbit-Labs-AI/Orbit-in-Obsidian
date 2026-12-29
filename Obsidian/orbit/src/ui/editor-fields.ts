@@ -35,9 +35,11 @@ import {
 import { EditorCalls, type EditorReport } from "./rich-field/editor-calls.ts";
 import { prependScopeHandler } from "./rich-field/commands.ts";
 import { Component, look, Notice, type InternalApp } from "./rich-field/internals.ts";
+import { renderWith } from "./rich-field/rendered.ts";
 import { createNoteHost, type NoteExtension } from "./rich-field/note-host.ts";
 
 export interface EditorServiceOptions {
+  readonly language?: import("./host.ts").Host["language"];
   readonly report?: (where: string, error: unknown) => void;
   readonly registerEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
   readonly unregisterEditorSuggest?: (suggest: EditorSuggest<unknown>) => void;
@@ -109,7 +111,7 @@ export function createEditorServices(
     const module = moduleOf?.(owner);
     options.report?.(module && !where.startsWith(module + ".") ? module + "." + where : where, error);
   };
-  const calls = new EditorCalls(report);
+  const calls = new EditorCalls(report, options.language);
   const noteHost = createNoteHost(calls);
   options.registerEditorExtension?.(noteHost.extension);
 
@@ -144,6 +146,11 @@ export function createEditorServices(
         noteMarks: () => runtime.noteMarks?.() ?? [],
         notePanels: () => runtime.notePanels?.() ?? [],
         isSuggestOpen: () => triggerSuggest.hasOpenList(),
+      });
+      const stopRendering = renderWith(app, (root, reading) => {
+        for (const { id, code } of runtime.noteMarks?.() ?? []) {
+          if (code.rendered) calls.run(id, "rendered", () => code.rendered!(root, reading));
+        }
       });
       const rootScope = (app as InternalApp).scope;
       let modEnterHandler: KeymapEventHandler | undefined;
@@ -199,7 +206,7 @@ export function createEditorServices(
           life.own(endOwner);
         }
 
-        const host: FieldHost = { app, owner };
+        const host: FieldHost = { app, owner, language: calls.language };
         const settleLate = <T extends Component>(made: T): T => {
           if (ownerEnded || disposed) made.unload();
           return made;
@@ -235,6 +242,7 @@ export function createEditorServices(
           modEnterHandler = undefined;
         }
         openFields.clear();
+        stopRendering();
         noteHost.deactivate();
         triggerSuggest.close();
         triggerSuggest.all.clear();
@@ -254,7 +262,7 @@ export function createEditorServices(
         flush: () => writings.flush(),
         isOpen: key => writings.isOpen(key),
         status: () => {
-          const found = look(app);
+          const found = look(app, calls.language);
           return {
             mode: found.Base ? "native" : "plain",
             missing: found.gone.map(item => item.name),

@@ -3,6 +3,7 @@ import {
   addPassage, below, commentRefusals, comments, deleteComment, deleteThread, mostPassages, openNew, orderByMade, projectThread, reopenThread, resolveThread, restoreComment, restoreThread, selections, setSelection, threads,
   type BelowCode, type BelowComment, type CommentAct, type CommentKey, type CommentPassages, type NotePassage, type SelectionKey, type SelectionRow, type ThreadKey,
 } from "../../../contracts/comment.ts";
+import { copyLink } from "../../../contracts/detail.ts";
 import type { FileKey } from "../../../contracts/document.ts";
 import { drafts, type FieldsService } from "../../../contracts/editor.ts";
 import { localRights } from "../../../contracts/access.ts";
@@ -32,6 +33,7 @@ export interface WindowInput {
   readonly selected?: boolean | null;
   readonly thread?: ThreadKey | null;
   readonly comment?: CommentKey | null;
+  readonly missingComment?: true;
   /** What has just been selected: a comment of its own, or with a thread what may be added to it. */
   readonly selection?: SelectionKey | null;
   /** The passage of the thread for which another one was selected. */
@@ -281,7 +283,7 @@ function windowOf(
     own.on(element, "click", keep, { capture: true });
     own.on(element, "keydown", event => { if (event.key === "Enter") keep(event); }, { capture: true });
     const writes = writesOf({ get asker() { return asker.peek(); }, fileOf, now: () => host.clock.now(), press: () => { const { event, terms } = last ?? { event: null, terms: new Map() }; last = null; return { press: byPerson(event), terms }; } });
-    const box = fields(own).composer(element, { ...writes, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", label: say(hint), hint: say(hint), sendLabel: say(send), note: path }), focus = () => box.field.focus("end");
+    const box = fields(own).composer(element, { ...writes, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", get label() { return say(hint); }, get hint() { return say(hint); }, get sendLabel() { return say(send); }, note: path }), focus = () => box.field.focus("end");
     const [, , kind, id] = writes.draft;
     if (kind === "new") own.own(() => { if (box.state === "empty") release(id as SelectionKey); });
     if (!input.embedded && !pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
@@ -311,10 +313,16 @@ function windowOf(
   });
 
   const entry = (row: CommentRow, threadRow: ThreadRow): ThreadEntry => {
-    const actions: ThreadEntryAction[] = [...actsOn(row.comment), {
-      id: "copy", icon: "copy", label: words.copy,
-      onPress: () => { void host.home.win.peek().navigator.clipboard?.writeText(row.said.text).catch(() => {}); toast(ground, { key: "comment-copy:" + row.comment, text: words.copied }); },
-    }];
+    const linkInput = { item: threadRow.on, at: `comments/${row.comment}` };
+    const canCopyLink = !threadRow.on.startsWith("file:") && typeof stay.may === "function" && stay.may(copyLink, linkInput).yes;
+    const actions: ThreadEntryAction[] = [
+      ...actsOn(row.comment),
+      ...(canCopyLink ? [{ id: "copy-link", icon: "link", label: words.copyLink, onPress: ({ event }: From) => { void Promise.resolve(stay.call(copyLink, linkInput, { press: byPerson(event) })).catch(fail); } }] : []),
+      {
+        id: "copy", icon: "copy", label: words.copy,
+        onPress: () => { void host.home.win.peek().navigator.clipboard?.writeText(row.said.text).catch(() => {}); toast(ground, { key: "comment-copy:" + row.comment, text: words.copied }); },
+      },
+    ];
     const problemRight = checkDeleteRight(row, stay.by, credit.value);
     if (canWrite(threadRow, "visibility") && problemRight !== "not-yours") {
       actions.push({
@@ -393,7 +401,7 @@ function windowOf(
             ...row && reads.length > 1 ? { onRemove: () => attempt(async () => stay.call(setSelection, { selection, file: row.file!, reads: row.reads.filter((_, at) => at !== index) })) } : {},
           };
         }),
-        composer: { key: `${selection} ${host.language.value}`, mount: writer(asks => startOnPassages(stay, selection, show, asks), words.placeholder, words.send, 0) },
+        composer: { key: selection, mount: writer(asks => startOnPassages(stay, selection, show, asks), words.placeholder, words.send, 0) },
       }),
     ];
   };
@@ -429,7 +437,7 @@ function windowOf(
       scope === "private" && h(AlertBar, { key: "private", text: keeping.privateStart }),
       readOnly() ? null : scope === "unknown" && !barrier.value ? h(AlertBar, { key: "unknown", tone: "warn", text: words.unknown }) : selected.value
         ? h(AlertBar, { key: "selected", tone: "warn", text: scope === "private" ? words.privatePassage : words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
-        : h(Native, { key: `${aboutKey} ${host.language.value}`, mount: (element, own) => writer(asks => startOn(stay, draftedOn(stay, aboutKey, (one, other) => same(one, other) && privacy(one) === scope), show, asks), words.placeholder, words.send, 0)(element, own) }),
+        : h(Native, { key: aboutKey, mount: (element, own) => writer(asks => startOn(stay, draftedOn(stay, aboutKey, (one, other) => same(one, other) && privacy(one) === scope), show, asks), words.placeholder, words.send, 0)(element, own) }),
       unsentList(aboutKey),
       list("open", words.open, visibleThreads.filter(row => !resolved.includes(row)), true),
       list("resolved", words.resolved, resolved, false),
@@ -516,12 +524,13 @@ function windowOf(
           return passageView(anchor, quotes.value.get(anchor) ?? "…", now, { ...now?.span ? { onJump: jump(anchor) } : {}, ...file && canPoint ? { onChoose: () => away(() => choose({ on: file, thread, anchor })) } : {} });
         }),
         key: thread, label: name.value ? fill(words.thread, { name: name.value }) : words.bare, entries: entriesOf(row, view.visible, view.deleted), place: thread, ...at ? { at } : {},
-        ...readOnly() || !writable ? {} : { composer: { key: `${thread} ${resolved} ${host.language.value}`, mount: writer(asks => replyIn(stay, thread, asks), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
+        ...readOnly() || !writable ? {} : { composer: { key: `${thread} ${resolved}`, mount: writer(asks => replyIn(stay, thread, asks), words.answer, resolved ? words.replyReopen : words.reply, at ? Infinity : NARROW_PX) } },
       }),
     ];
   };
   return () => [
     barrier.value && h(AlertBar, { key: "read-only", tone: "warn", text: both(barrier.value) }),
+    input.missingComment && !shown.value && h(AlertBar, { key: "missing-comment", text: words.missingComment }),
     shown.value ? threadPage(shown.value) : writing.value ? draftPage(writing.value) : on.value && notePage(on.value),
   ];
 }

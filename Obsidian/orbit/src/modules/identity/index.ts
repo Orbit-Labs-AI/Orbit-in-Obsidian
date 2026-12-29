@@ -81,10 +81,11 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const provided = context.has(thisDevice) ? context.use(thisDevice) : null;
     const host: IdentityHost = provided ?? unsignedHost(context.device);
     const seed = context.has(identitySeed) ? context.use(identitySeed) : null;
-    const language: "zh" | "en" = context.say({ zh: "zh", en: "en" }) === "zh" ? "zh" : "en";
+    const language = () => context.has(screens) ? context.use(screens).host.language.peek()
+      : context.say({ zh: "中文", en: "English" }) === "中文" ? "zh" : "en";
     const form: Card["form"] = options.first?.form ?? provided?.form ?? seed?.form ?? "computer";
     const first: FirstCard = {
-      name: options.first?.name ?? provided?.name ?? seed?.name ?? defaultDeviceName(form, language),
+      name: options.first?.name ?? provided?.name ?? seed?.name ?? defaultDeviceName(form, language()),
       form,
       called: options.first?.called ?? provided?.called ?? seed?.called ?? "",
     };
@@ -152,9 +153,12 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const open = (tx: Tx, found: Found): Map<Source, Row> | undefined => {
       if (over() || tx.by.person !== me.person) return;
       let list = listOf(tx);
-      if (!list.has(me.key)) {
+      const own = list.get(me.key);
+      if (!own) {
         list = rules.begin(me, first, listOf(tx, host.previous ?? rules.unsignedKey(me.device)), host.previous);
         if (list.get(me.key)!.conflict) tx.say(context.say(listLost));
+      } else if (!own.self && own.card?.key === me.key && own.card.device === me.device && own.card.person === me.person) {
+        list.set(me.key, { ...own, self: true });
       }
       return rules.hasLeft(list.get(me.key)!) ? undefined : rules.hear(list, me, found);
     };
@@ -227,7 +231,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       },
       localAgents: () => reads.here().agents,
       owner: key => rules.owner(now(), me, first, key),
-      byline: wrote => rules.byline(now(), me, first, wrote, claimOf, language),
+      byline: wrote => rules.byline(now(), me, first, wrote, claimOf, language()),
       who: (id, written) => rules.who(now(), me, id, written),
       author: wrote => rules.author(now(), me, wrote),
       mine: () => rules.mine(now(), me),
@@ -335,7 +339,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         "identity.reads": reads,
         "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null),
         "identity.overview": drawOverview(reads, unanswered),
-        "identity.status": drawStatus(reads, unanswered, language),
+        "identity.status": drawStatus(reads, unanswered, context.has(screens) ? context.use(screens).host.language : undefined),
       },
     };
   });

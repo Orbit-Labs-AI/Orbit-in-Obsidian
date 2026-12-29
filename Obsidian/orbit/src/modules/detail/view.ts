@@ -681,13 +681,13 @@ export class PageView extends View {
   go(item: Key) { return this.screen.desk.open({ item }); }
 
   written(name: string, shape: "line" | "long"): Child {
-    const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name), at = screen.say(label);
-    const hint = field.in === "text" ? page.data.parts[name]?.empty : undefined, asked = hint && screen.say(pair(hint));
+    const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name);
+    const hint = field.in === "text" ? page.data.parts[name]?.empty : undefined;
     if (!base) return sentence(words.loading, {}, "side");
     if (!field.write || !page.may(name)) return h(Native, { key: `${page.key}:${name}:${base.revision}`, mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: base.text, shape }); } });
     return h(Native, { key: `${page.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
       const kept = screen.writing(life).text(element, {
-        shape, label: at, draft: this.draft(name), base, ...(asked && { hint: asked }),
+        shape, get label() { return screen.say(label); }, draft: this.draft(name), base, get hint() { return hint ? screen.say(pair(hint)) : ""; },
         send: async (typed, { base: from }) => screen.sent(await page.save(name, typed, (from ?? base) as Text)),
         ...(shape === "long" && { onTick: async tick => {
           const now = page.text(name), next = now && ticked(now.text, tick);
@@ -814,15 +814,15 @@ export class PageView extends View {
     const { page, screen } = this, { words: asked } = step, slot = `step:${step.id}`;
     return [
       h(Native, { key: `reason:${step.id}`, mount: (element: HTMLElement, life: Life) => {
-        const label = screen.say(pair(asked!.name)), press = lastPress(element, life);
+        const label = () => screen.say(pair(asked!.name)), press = lastPress(element, life);
         this.#restoredStep.value = this.drafts.hasOnDisk(slot) ? step.id : null;
         const composer = screen.writing(life).composer(element, {
-          shape: "short", label, hint: label, draft: this.draft(slot), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
+          shape: "short", get label() { return label(); }, get hint() { return label(); }, draft: this.draft(slot), get sendLabel() { return screen.say(pair(step.name)); }, get sendEmpty() { return asked!.needed ? "" : screen.say(pair(step.name)); }, onCancel: () => { page.drop(); },
           send: async (typed, sending) => await page.confirm(typed, press(), sending.key) ? { done: true } : { failed: screen.say(page.troubles.peek().get(step.id) ? pair(page.troubles.peek().get(step.id)!.says) : words.gone) },
         });
         this.#stepComposer = composer;
         life.own(() => { if (this.#stepComposer === composer) this.#stepComposer = null; if (this.#restoredStep.peek() === step.id) this.#restoredStep.value = null; });
-        life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
+        life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; }, text: () => composer.field.text }));
         composer.field.focus();
       } }),
       this.#restoredStep.value === step.id && this.hasDraft(slot) && sentence(words.draftStepActs, {
@@ -907,7 +907,8 @@ export class PageView extends View {
     if (data.as === "own") {
       const draw = code?.draw;
       if (!draw) return h(AlertBar, { key: name, text: words.failed });
-      return h(Native, { key: name, mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, { item: page.key, at: screen.desk.at.peek() }); } });
+      const at = screen.desk.at.value, here = at === name || at?.startsWith(`${name}/`) ? at : null;
+      return h(Native, { key: here ? `${name}:${here}` : name, mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, { item: page.key, at: here }); } });
     }
     const pendingAdd = data.add?.typed && page.may(name) ? this.restoredDraft(`add:${name}`) : undefined;
     return [
@@ -984,10 +985,13 @@ export class BlankView extends View {
     return saved;
   }
   typing(name: string, shape: "line" | "long", hint: Name | undefined): Child {
-    const { blank, screen } = this, label = screen.say(this.nameOf(name));
+    const { blank, screen } = this, label = this.nameOf(name);
     return h(Native, { key: `${blank.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
-      const both = { label, text: String(blank.values.peek()[name] ?? ""), hint: hint ? screen.say(pair(hint)) : label, onInput: () => { blank.change(name, field.text); } };
-      const field = screen.writing(life).field(element, shape === "line" ? { ...both, shape, onSubmit: () => { this.#text?.focus(); } } : { ...both, shape });
+      const field = screen.writing(life).field(element, {
+        get label() { return screen.say(label); }, get hint() { return screen.say(hint ? pair(hint) : label); },
+        text: String(blank.values.peek()[name] ?? ""), onInput: () => { blank.change(name, field.text); },
+        ...(shape === "line" ? { shape, onSubmit: () => { this.#text?.focus(); } } : { shape }),
+      });
       if (shape === "line") element.querySelector("textarea, [contenteditable='true']")?.setAttribute("data-first", ""); else this.#text = field;
     } });
   }

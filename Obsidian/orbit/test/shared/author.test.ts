@@ -164,7 +164,7 @@ test("nameAuthor handles old Personal and Team records without leaking opaque ID
     { by: { person: "me" }, device: null, old: { from: "personal/0.0.12", place: "note.md" } },
     { me: HEX_A, workspace: "solo" },
   );
-  assert.deepEqual(personal, { kind: "person", name: ["早先的 Personal 版", "Earlier Personal version"], you: false, otherDevice: false });
+  assert.deepEqual(personal, { kind: "person", name: ["早先的个人版", "Earlier Personal version"], you: false, otherDevice: false });
 
   const oldTeamNamed = nameAuthor(
     { by: { person: "gh-alice" }, device: null, old: { from: "dev23", place: "note.md" } },
@@ -262,5 +262,9 @@ test("nameAuthor and authorLabel name agents safely, forbid raw IDs and 智能�
       })),
     },
   );
-  assert.deepEqual(authorLabel(humanIdMatchesCalled), ["Alice的 Alice’s helper", "Alice’s Alice’s helper"]);
+  assert.deepEqual(authorLabel(humanIdMatchesCalled), ["Alice’s helper", "Alice’s helper"]);
+  for (const text of ["Alice's helper", "ALICE’S helper", "Alice的助手", "Alice 的 助手"]) {
+    assert.deepEqual(authorLabel({ ...humanIdMatchesCalled, name: [text, text] }), [text, text]);
+  }
+  assert.deepEqual(authorLabel({ ...humanIdMatchesCalled, name: ["Alicea", "Alicea"] }), ["Alice的 Alicea", "Alice’s Alicea"]);
 });

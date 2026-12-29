@@ -129,7 +129,7 @@ export const countKey = (day: Day, from: Source, person: string, device: string,
 
 const { counts: _, estimated: __, ...told } = dayFields;
 export const updateDays = operation({
-  id: "metrics.update-days", feature: "metrics.incremental", does: "write", agent: "asks",
+  id: "metrics.update-days", feature: "metrics.incremental", does: "write", agent: "may",
   name: { zh: "记下每日统计", en: "Keep the counts of days" },
   what: { zh: "写入本人在这台设备上或 Git 历史中的每日数字，供本人的其他设备读取；在团队中也计入合计。只含数字，不含路径、标题和文字。", en: "Keeps the person’s own numbers of a day, from this device or from Git’s history, for his other devices and, in a team, for its sums. Numbers only: no path, title or text." },
   input: shape({
@@ -246,7 +246,7 @@ const coverage = shape({
 });
 export type Coverage = Of<typeof coverage>;
 
-const who = text(80, { zh: "me 是本人；everyone 是整个团队；或成员名", en: "me, everyone in the team, or the name of a member" });
+const who = text(80, { zh: "me 是本人；everyone 是整个团队；或成员名", en: "`me`, `everyone` in the team, or the name of a member" });
 export const listMetrics = operation({
   id: "metrics.list", feature: "metrics.agent-read", does: "read", agent: "may",
   name: { zh: "读取统计", en: "Read the statistics" },
