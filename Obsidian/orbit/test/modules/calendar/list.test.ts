@@ -6,7 +6,7 @@ import type { Act } from "../../../src/contracts/detail.ts";
 import { inboxModule, listWaiting } from "../../../src/contracts/inbox.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { archiveTask, cancelTask, createTask, tasks, updateTask, type NewTask } from "../../../src/contracts/task.ts";
-import { contract, give, implement, statusItems, switchModule, updateSettings, type Day, type Key, type Of, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { contract, give, implement, statusItems, switchModule, updateSettings, ways, type Day, type Key, type Of, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { calendarModule } from "../../../src/contracts/calendar.ts";
 import { datedTasks } from "../../../src/modules/task/dated.ts";
 import { Work } from "../../../src/modules/task/work.ts";
@@ -182,19 +182,36 @@ test("the message is off without hiding the list; a private item never even coun
   assert.ok(!JSON.stringify(heard).includes("Shared"));
 });
 
-test("two offline readers merge different marks, and today’s first mark drops older days", { tags: ["calendar.acknowledge"] }, async () => {
+class Computer extends Device {
+  override setup() { return { ...super.setup(), environment: { device: "computer" as const } }; }
+}
+
+function watchCount({ orbit }: Device) {
+  let words: string | undefined;
+  orbit.me.items(statusItems, items => {
+    const item = items.find(one => one.id === "calendar.reminders");
+    if (item) void item.load().then(run => run(orbit.me, state => { words = state.words; }));
+  });
+  return () => words;
+}
+
+test("two offline readers merge different marks, update both desktop counts and drop older days on the next read", { tags: ["calendar.acknowledge", "calendar.dialog"] }, async () => {
   const world = new World(16), hub = new Hub(world);
-  const a = new Device(world, [...taskModules, calendar]), b = new Device(world, [...taskModules, calendar]);
-  const left = await desk(a), right = await desk(b);
+  const a = new Computer(world, [...taskModules, calendar]), b = new Computer(world, [...taskModules, calendar]);
+  const left = await desk(a), right = await desk(b), here = watchCount(a), there = watchCount(b);
   const meet = async () => { for (const device of [a, b, a, b]) { await world.finish(hub.meet(device, "git")); await world.run(world.now + 200); } };
   await left.task("One", { due: left.on(0) });
   await left.task("Two", { due: left.on(0) });
   await meet();
   const { reminders } = await right.call(listReminders, {});
   assert.equal(reminders.length, 2);
+  assert.deepEqual([here(), there()], ["2", "2"]);
   await left.call(markRead, { reminders: [reminders[0]!.reminder] });
+  assert.deepEqual([here(), there()], ["1", "2"]);
   await right.call(markRead, { reminders: [reminders[1]!.reminder] });
+  assert.deepEqual([here(), there()], ["1", "1"]);
   await meet();
+  assert.deepEqual([here(), there()], ["", ""]);
   for (const { call } of [left, right]) assert.equal((await call(listReminders, {})).unread, 0);
   await world.run(Date.parse(beginningOf(left.on(1))) + 200);
   const next = await left.call(listReminders, {});
@@ -203,40 +220,53 @@ test("two offline readers merge different marks, and today’s first mark drops 
   assert.deepEqual(Object.values([...left.orbit.me.all(readReminders)][0]!.read), [left.on(1)]);
   await meet();
   assert.equal((await right.call(listReminders, {})).unread, 1);
+  assert.deepEqual([here(), there()], ["1", "1"]);
 });
 
 test("My reminders leads to dates first in the Inbox, or to today when the Inbox is off; its count stays independent of the message", { tags: ["calendar.dialog", "calendar.open"] }, async () => {
   const opened: unknown[] = [];
-  class Desktop extends Device {
+  class Desktop extends Computer {
     override setup() {
       const setup = super.setup();
-      return { ...setup, environment: { device: "computer" as const }, services: [...setup.services!, [screens, {
+      return { ...setup, services: [...setup.services!, [screens, {
         open: async (view: { id: string }, input: unknown) => { opened.push([view.id, input]); },
       }] as const] };
     }
   }
   const inbox = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
-  const { call, task, on, orbit, world } = await desk(new Desktop(new World(17), [...taskModules, calendar, inbox]));
+  const device = new Desktop(new World(17), [...taskModules, calendar, inbox]);
+  const { call, task, on, world } = await desk(device);
   await call(updateSettings, { for: "person", set: { [remind.id]: false } });
-  let count: string | undefined;
-  orbit.me.items(statusItems, items => {
-    const item = items.find(one => one.id === "calendar.reminders");
-    if (item) void item.load().then(run => run(orbit.me, state => { count = state.words; }));
-  });
+  const count = watchCount(device);
   await world.run();
-  assert.equal(count, "");
+  assert.equal(count(), "");
   await task("Later", { due: on(2) });
   await task("Earlier", { due: on(-1) });
-  assert.equal(count, "2");
+  assert.equal(count(), "2");
   await call(openReminders, {});
   assert.deepEqual(opened, [["inbox.main", undefined]]);
   assert.equal((await call(listWaiting, { limit: 1 })).entries[0]?.title, "Earlier");
   const { reminders } = await call(listReminders, {});
   await call(markRead, { reminders: [reminders[0]!.reminder] });
-  assert.equal(count, "1");
+  assert.equal(count(), "1");
   await call(updateSettings, { for: "person", set: { "calendar.reminder-count": false } });
-  assert.equal(count, "");
+  assert.equal(count(), "");
   await call(switchModule, { module: "inbox", on: false, for: "device" });
   await call(openReminders, {});
   assert.deepEqual(opened[1], ["calendar.main", { day: on(0) }]);
+});
+
+test("on a phone the two legacy commands lead to My reminders without a desktop status item", { tags: ["calendar.dialog"] }, async () => {
+  const device = new Device(new World(18), [...taskModules, calendar]);
+  const setup = device.setup();
+  device.setup = () => ({ ...setup, environment: { device: "phone" } });
+  const { orbit, world } = await desk(device);
+  let statuses: string[] | undefined, commands: readonly string[] | undefined;
+  orbit.me.items(statusItems, entries => { statuses = entries.map(item => item.id); });
+  orbit.me.items(ways, entries => {
+    commands = entries.find(item => item.id === openReminders.id)?.data.replaces;
+  });
+  await world.run();
+  assert.ok(statuses && !statuses.includes("calendar.reminders"));
+  assert.deepEqual(commands, ["team/orbit-identity/command/show-my-reminders", "personal/orbit-personal/command/show-my-reminders"]);
 });

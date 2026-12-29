@@ -17,6 +17,19 @@ const create = (title: string) => hand.run(async title => {
 const read = () => hand.until("the day is read", (status, notice) => !document.querySelector(status) && !document.querySelector(notice), status, notice);
 
 await walk(session, hand, "calendar-reminders", ready, [
+  ["an agent offers My reminders without opening the Inbox", async () => {
+    await hand.run(() => { (window as any).app.workspace.rightSplit.collapse(); });
+    const shown = await hand.run(async () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const agent = orbit.as({ person: orbit.me.me, agent: { id: "AlphainO" } }, "agent");
+      return (await agent.call(orbit.named("calendar.open-reminders"), {})).out.shown;
+    });
+    assert.equal(shown, "offered");
+    await hand.until("an offer with one action", selector => !!document.querySelector(selector), notice);
+    assert.ok(await hand.run(() => (window as any).app.workspace.rightSplit.collapsed));
+    await hand.reach("dismiss the offer", selector => document.querySelector(selector), notice + " .orbit-unfolding-action");
+    await read();
+  }],
   ["a single due task is named, Show opens it and removes the count", async () => {
     await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 800, deviceScaleFactor: 1, mobile: false });
     await create("Read the proofs");
@@ -43,7 +56,8 @@ await walk(session, hand, "calendar-reminders", ready, [
     await hand.until("one message and two unread dates", (status, notice) => document.querySelector(status)?.textContent?.trim() === "2"
       && document.querySelectorAll(notice).length === 1 && document.querySelector(notice)?.textContent?.includes("2"), status, notice);
     await hand.reach("the reminder count", selector => document.querySelector(selector), status);
-    await hand.until("the Inbox is open", () => [...document.querySelectorAll<HTMLElement>(".workspace-leaf-content[data-type='orbit-inbox.main']")].some(el => el.innerText.includes("Order the maps")));
+    await hand.until("the Inbox is open", () => !(window as any).app.workspace.rightSplit.collapsed
+      && [...document.querySelectorAll<HTMLElement>(".workspace-leaf-content[data-type='orbit-inbox.main']")].some(el => el.getClientRects().length && el.innerText.includes("Order the maps")));
     await hand.reach("close the notice", selector => document.querySelector(selector), notice + " .orbit-unfolding-action");
     await read();
     assert.equal(await hand.run(async () => {

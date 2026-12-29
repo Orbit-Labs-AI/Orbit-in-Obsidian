@@ -538,7 +538,10 @@ test("a request is bound to Send, and internal device bookkeeping is never offer
   const rows: readonly StaysAsk[] = stays;
   assert.equal(rows.find(row => row.id === "agent.create-request")?.rule, "rights");
   const internal = new Set(rows.filter(row => row.rule === "internal").map(row => row.id));
-  const device = new Device(new World(), modules);
+  const world = new class extends World {
+    override run(until = this.now + 1_000) { return super.run(until); }
+  }();
+  const device = new Device(world, modules);
   const orbit = await device.open();
   try {
     const offered = orbit.offered({ person: device.person, agent: { id: "alphaino" } }, "agent");
