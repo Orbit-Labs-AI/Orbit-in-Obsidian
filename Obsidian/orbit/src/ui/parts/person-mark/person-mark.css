@@ -22,7 +22,8 @@
   }
 
   .orbit-person-mark-seal[data-hue] {
-    background: color-mix(in srgb, hsl(var(--orbit-person-hue) 65% 50%) 28%, var(--orbit-ground));
+    --orbit-person-hue: 0;
+    background: color-mix(in srgb, hsl(from var(--orbit-here) calc(var(--orbit-person-hue) * 1deg) s l) 28%, var(--orbit-ground));
   }
 
   .orbit-person-mark[data-kind="me"] > .orbit-person-mark-seal {
