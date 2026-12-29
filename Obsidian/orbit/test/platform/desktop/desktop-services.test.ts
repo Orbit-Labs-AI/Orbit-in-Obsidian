@@ -50,6 +50,19 @@ test("desktop processes counts starts, enforces concurrency and output limits, s
   assert.equal(await handle.ended, 0);
   assert.equal(chunks.join(""), "echo:hello\n");
 
+  const eofHandle = proc.service.open({
+    program: process.execPath,
+    args: ["-e", 'let s = ""; process.stdin.setEncoding("utf8"); process.stdin.on("data", d => { s += d; }); process.stdin.on("end", () => { process.stdout.write("eof:" + s.length); process.stderr.write("e".repeat(300 * 1024) + "TAIL"); });'],
+  }, new AbortController().signal);
+  await eofHandle.write("a".repeat(2048));
+  await eofHandle.closeInput?.();
+  const eofChunks: string[] = [];
+  for await (const chunk of eofHandle.out) eofChunks.push(new TextDecoder().decode(chunk));
+  assert.equal(await eofHandle.ended, 0);
+  assert.equal(eofChunks.join(""), "eof:2048");
+  const errOut = await eofHandle.err;
+  assert.ok(errOut !== undefined && errOut.length === 256 * 1024 && errOut.endsWith("TAIL"));
+
   const sleeper = proc.service.open({
     program: process.execPath,
     args: ["-e", 'const { spawn } = require("node:child_process"); const kid = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" }); process.stdout.write(process.pid + "," + kid.pid + String.fromCharCode(10)); setInterval(() => {}, 1000);'],

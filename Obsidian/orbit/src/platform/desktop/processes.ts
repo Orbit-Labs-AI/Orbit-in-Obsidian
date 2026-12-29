@@ -162,14 +162,27 @@ export function createDesktopProcesses(options: {
       return { code, out: new Uint8Array(out.buffer, out.byteOffset, out.byteLength), err };
     },
     open(command, signal, receive) {
-      const { child, ended } = launch(command, signal, chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)));
+      let errText = "";
+      const { child, ended } = launch(
+        command,
+        signal,
+        chunk => receive(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)),
+        chunk => { errText = (errText + chunk.toString("utf8")).slice(-DEFAULT_STDERR_LIMIT); },
+      );
+      const err = ended.then(() => errText, () => errText);
       return {
         ended,
+        err,
         async write(data) {
           if (signal.aborted || !child.stdin.writable) throw stoppedProcess();
           await new Promise<void>((resolve, reject) => {
             child.stdin.write(data, error => error ? reject(stoppedProcess()) : resolve());
           });
+        },
+        async closeInput() {
+          if (signal.aborted) throw stoppedProcess();
+          if (child.stdin.writableEnded || child.stdin.destroyed) return;
+          await new Promise<void>(resolve => { child.stdin.end(() => resolve()); });
         },
       };
     },

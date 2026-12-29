@@ -8,11 +8,18 @@ const SHOWN = 500;
 
 export const isPast = (until: string, now: number): boolean => Date.parse(until) <= now;
 
-export function admit(request: NewRequest, me: string, session: string, now: number, look: Pick<Look, "by" | "get" | "all">): void {
+export function admit(
+  request: NewRequest,
+  me: string,
+  session: string,
+  now: number,
+  look: Pick<Look, "by" | "get" | "all">,
+  knownAgent: (agent: string) => boolean = agent => agent === BUILT_IN,
+): void {
   const { ask, until } = request, had = look.get(requests, ask.request);
   if (look.by.person !== me || ask.asker !== me || ask.to.person !== me) throw cannot("not-trusted");
   if (!isWhole(ask)) throw new Refusal("invalid", { zh: "请求与它的摘要不符", en: "The request doesn’t match its digest" });
-  if (ask.to.agent !== BUILT_IN) throw cannot("no-home");
+  if (!knownAgent(ask.to.agent)) throw cannot("no-home");
   if (had) throw cannot(standsAs(had, request) === "over" ? "over" : "reused");
   if (isPast(until, now)) throw cannot("over");
   for (const row of look.all(requests)) if (row.session === session && isActive(row.state)) throw cannot("limit");

@@ -98,7 +98,9 @@ export interface ProcessOpenCommand {
 
 export interface ProcessHandle {
   write(data: string | Uint8Array): Promise<void>;
+  closeInput?(): Promise<void>;
   readonly out: AsyncIterable<Uint8Array>;
+  readonly err?: Promise<string>;
   readonly ended: Promise<number>;
 }
 
