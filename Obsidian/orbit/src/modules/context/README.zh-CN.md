@@ -9,7 +9,7 @@
 [上下文契约](../../contracts/context.ts) 提供 `context.packer` 贡献点。加载其中的 `context.pack`，将本次预览或运行的只读调用者传给 `pack(as, ask, limit)`；它还带有 `get`，能立即回答自己看到的某条记录此刻是什么样（契约中的 `Reader`）。打包器不会另开调用身份。可选的第四个参数为每次读取给出一个函数，就这个调用者可以读取的每一条讨论内容作出判断，被它拒绝的内容会略去。包里的全部内容都在同一时刻成立：打包期间如果有记录、笔记或权限发生变化，就重新打包，最多 20 次，之后以 `changed` 拒绝。`isCurrent(packet)` 立即回答同一个调用者是否仍然可以读取全部内容、是否仍然看得到，以及它们是否与读到时一致；它只看存储此刻的内容，从不依据通知。请求格式错误或摘要不符时返回 `invalid`。如果连问题和说明缺失内容所需的上下文包都放不下，则返回 `too-long`。
 
 - `ContextPacket` 包含 `request`、`words`、`limit`、`used`、`hasPrivate`、`sources` 和 `omitted`。字数限额覆盖序列化后的整个包。`used` 是 `JSON.stringify(packet)` 的长度，包含标题、地址、版本、转义字符和遗漏清单。
-- 每个来源都有 `S1` 这样的引用编号、类型、地址、易读标题、正文和正文字数。收录原因是 `here`、`chosen`、`parent` 或 `around`。将 `revision` 与下次打包时同一地址的版本比对即可核对变化。发生变化的来源携带当前正文、原先的 `seen` 值和 `changed: true`。
+- 每个来源都有 `S1` 这样的引用编号、类型、地址、易读标题、正文和正文字数。收录原因是 `here`、`chosen`、`parent`、`beside` 或 `around`。本人提问时，`context.beside` 在上级条目之后、周围文字之前提供相关记忆。将 `revision` 与下次打包时同一地址的版本比对即可核对变化。发生变化的来源携带当前正文、原先的 `seen` 值和 `changed: true`。
 - 遗漏原因有 `gone`、`changed`、`too-long`、`not-allowed`、`unsupported` 和 `unavailable`。看不到的记录与不存在的记录给出同样的结果。读取被拒绝时不透露标题或私密状态。逐项列出遗漏会挤掉问题时，包内按原因和类型汇总数量。
 
 ## 行为

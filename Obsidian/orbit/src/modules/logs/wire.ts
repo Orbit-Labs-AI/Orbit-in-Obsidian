@@ -44,7 +44,7 @@ function active(context: Context): StateSource {
       const items: StateEntry[] = [];
       if (context.isOn(agentModule) && eye.readPrivate()) {
         for (const row of eye.all(requests)) if (isActive(row.state)) items.push({
-          id: row.request, module: "agent", bucket: "running", title: requests.name, reason: { zh: "Agent 正在处理请求", en: "An agent is handling the request" },
+          id: row.request, module: "agent", bucket: "running", title: agentModule.name, reason: { zh: "Agent 正在处理请求", en: "An agent is handling the request" },
           since: row.$.made.at as Moment ?? null, item: row.on[0] ?? null, private: true,
           action: row.state === "publishing" || !eye.may(stopRequest).yes ? null :
             { kind: "call", target: stopRequest.id, label: stopRequest.name, input: { request: row.request } },
