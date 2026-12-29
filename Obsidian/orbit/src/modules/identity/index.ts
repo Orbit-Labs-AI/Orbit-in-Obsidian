@@ -5,7 +5,7 @@ import {
   identityModule,
   identityRefusals,
   identitySeed,
-  known,
+  known, earlierNames, GITHUB_LOGIN, oldNameWriter,
   linkRecords,
   page,
   removeDevice,
@@ -35,6 +35,7 @@ import { isOpaqueId } from "../../shared/author.ts";
 import { screens } from "../../ui/host.ts";
 import { drawOverview, drawWorkspace } from "./overview.ts";
 import * as rules from "./rules.ts";
+import { oldNames } from "./old.ts";
 import type { Found, List, Me, No, Proven, Row } from "./rules.ts";
 import { drawStatus } from "./status.ts";
 import { drawIdentityPage } from "./view.ts";
@@ -237,7 +238,15 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
       },
       localAgents: () => reads.here().agents,
       owner: key => rules.owner(now(), me, first, key),
-      byline: wrote => rules.byline(now(), me, first, wrote, claimOf, language(), host.former),
+      byline: wrote => {
+        const shown = rules.byline(now(), me, first, wrote, claimOf, language(), host.former);
+        if (!wrote.old || !wrote.by || shown.sure !== "as-written" || context.workspace.kind !== "team") return shown;
+        if (typeof wrote.old !== "object" || !("from" in wrote.old) || typeof wrote.old.from !== "string" || !/^team(?:$|[:/])/.test(wrote.old.from)) return shown;
+        const login = wrote.by.person.replace(/^gh-/, "");
+        if (!GITHUB_LOGIN.test(login)) return shown;
+        const label = context.get(earlierNames, login)?.label;
+        return label && label !== login ? { ...shown, name: label + " (@" + login + ")" } : shown;
+      },
       who: (id, written) => rules.who(now(), me, id, written),
       author: wrote => rules.author(now(), me, wrote),
       mine: () => rules.mine(now(), me),
@@ -259,6 +268,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
 
     return {
       operations: {
+        importNames: oldNameWriter.take, importSoloNames: oldNameWriter.take,
         confirmDevice: byHand<Of<typeof confirmDevice.input>>((list, { seen }) =>
           rules.confirmSelf(list, me, seen ?? []),
         ),
@@ -349,6 +359,7 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
         },
       },
       gives: {
+        "identity.old": oldNames,
         "identity.reads": reads,
         "identity.page": options.draw ?? drawIdentityPage(key => claims.get(key)?.card.person ?? null, source => now().get(source)?.answer ?? null),
         "identity.overview": drawOverview(reads, unanswered),

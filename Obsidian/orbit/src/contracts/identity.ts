@@ -1,3 +1,4 @@
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   checked, collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, Refusal as InvalidFolder, service, setting, settingsPart, shape, signal, statusItems, text, view, whole, writes,
 } from "../kernel/index.ts";
@@ -558,16 +559,24 @@ export const weeklyFolder = setting({
   replaces: [{ key: "team/orbit-identity/setting/weeklyFolder" }],
 });
 
+export const earlierNames = collection({
+  id: "identity.earlier-names", feature: "identity.alias", oldRights: {}, place: "device",
+  name: { zh: "旧版署名", en: "Earlier bylines" }, key: { login: text(40) },
+  fields: { label: text(80), aliases: list(text(80), 100), device: maybe(text(64)) },
+});
+export const oldNameWriter = oldWriter(earlierNames, "identity.alias");
+
 export const identityModule = contract({
   id: "identity",
   fixed: true,
   name: { zh: "身份", en: "Identity" },
   what: { zh: "谁在这里做事：我、我的设备和我的 Agent。", en: "Who acts here: I, my devices and my agents." },
-  collections: [devices, known],
+  collections: [devices, known, earlierNames],
   settings: [memberFolder, weeklyFolder],
   points: [identityReads],
   signals: [identityChanged],
   operations: {
+    importNames: oldNameWriter.team, importSoloNames: oldNameWriter.solo,
     confirmDevice,
     getIdentity,
     linkRecords,
@@ -584,6 +593,7 @@ export const identityModule = contract({
     updateKnown,
   },
   gives: [
+    give(oldKinds, { id: "identity.old", feature: "identity.alias", data: { feature: "identity.alias" } }),
     command(openIdentity, { replaces: ["team/orbit-identity/command/open-identity", "team/orbit-identity/command/publish-member-card"] }),
     overview,
     page,

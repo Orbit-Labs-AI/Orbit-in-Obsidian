@@ -1,3 +1,4 @@
+import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   isOrbitRoot,
   checked,
@@ -91,6 +92,7 @@ export const registeredFiles = collection({
   id: "document.files",
   feature: "document.move-tracking",
   name: { en: "Registered files", zh: "已登记的文件" },
+  oldRights: {},
   key: { file: fileKey },
   shownAs: "path",
   fields: {
@@ -372,6 +374,8 @@ export const newNoteDialog = dialog({
   id: "document.new", feature: "document.create-attributed", name: { zh: "新建笔记", en: "New note" }, icon: "file-plus-2", size: "small",
   main: createNote, input: shape({ path: maybe(where) }),
 });
+export const oldFileWriter = oldWriter(registeredFiles, "document.move-tracking");
+
 export const documentModule = contract({
   id: "document",
   fixed: true,
@@ -384,10 +388,11 @@ export const documentModule = contract({
   reads: [settings, deviceSettings],
   collections: [registeredFiles, fileSnapshot],
   settings: [excludedFolders, watchedFolders],
-  operations: { checkNote, checkName, createNote, ensureFile, getFile, saveSnapshot, updateRegister },
+  operations: { importFiles: oldFileWriter.team, importSoloFiles: oldFileWriter.solo, checkNote, checkName, createNote, ensureFile, getFile, saveSnapshot, updateRegister },
   signals: [registerChanged],
   points: [fileRegister, noteScope],
   gives: [
+    give(oldKinds, { id: "document.old", feature: "document.move-tracking", data: { feature: "document.move-tracking" }, order: -100 }),
     command(createNote, { icon: "file-plus-2", replaces: ["team/orbit-identity/command/create-attributed-note"] }),
     newNoteDialog,
     way("menu", createNote, { id: "document.new-here", at: "file", group: "change", icon: "file-plus-2" }),

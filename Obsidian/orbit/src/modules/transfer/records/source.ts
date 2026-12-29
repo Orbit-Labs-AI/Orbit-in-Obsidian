@@ -1,3 +1,4 @@
+import { lifecyclePath } from "../../../contracts/old-lifecycle.ts";
 import type { OldFile, OldKind, OldRemark, OldSource, RecordHost } from "../../../contracts/old-records.ts";
 import { Refusal } from "../../../kernel/index.ts";
 import { canonical, oldTeamConfig, plain } from "../../../shared/old.ts";
@@ -153,15 +154,11 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
     file(path, at) {
       const key = JSON.stringify([path, at]);
       if (!resolved.has(key)) {
-        let id = host.file(path, at);
-        if (!id) {
-          const moved = host.moved(path, at);
-          if (moved) {
-            if (host.private(moved)) privatePaths.add(path);
-            id = host.file(moved, at);
-          }
-        }
-        resolved.set(key, id);
+        const moved = host.moved(path, at);
+        if (moved && host.private(moved)) privatePaths.add(path);
+        const file = host.file(moved ?? path, at);
+        if (!file) return null;
+        resolved.set(key, file);
       }
       return resolved.get(key)!;
     },
@@ -172,6 +169,7 @@ async function scan(host: RecordHost, paths: ReadonlySet<string>, edition: OldSo
         if (personalNotes && edition === "team" && personalNotes.has(entry.path)) continue;
         const text = entry.text ?? await load(entry.path);
         if (text === undefined) continue;
+        if (lifecyclePath(entry.path)) entry.text = text;
         if (personalNotes && edition === "team" && !team.test(entry.path) && /\.md$/i.test(entry.path) && kinds.some(one => one.personalNote?.(text))) {
           personalNotes.set(entry.path, text);
         } else yield { ...entry, text };

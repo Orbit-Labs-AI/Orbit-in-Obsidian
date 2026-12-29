@@ -38,7 +38,8 @@ export function legacyVault(app: App, who: () => { readonly me: string; readonly
     for (const name of Object.keys(localStorage)) {
       if (!name.startsWith(start + prefix)) continue;
       const key = name.slice(start.length);
-      if (!/^(?:orbit-(?:personal|identity|notify|comments|projects|personal-history|board|lifecycle|ui)|split-explorer)-/.test(key)) continue;
+      if (!/^(?:orbit-(?:personal|identity|notify|comments|projects|personal-history|board|lifecycle|ui)|split-explorer)-/.test(key) && !/^orbit-decisions-drafts(?::|$)/.test(key)) continue;
+      if (/^orbit-(?:comments|decisions)-drafts(?::|$)/.test(key) && key !== prefix) continue;
       const raw = localStorage.getItem(name);
       if (raw !== null) found[key] = JSON.parse(raw);
     }

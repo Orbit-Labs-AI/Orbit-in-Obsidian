@@ -108,6 +108,8 @@ test("old move chains follow the original document, not the new note at its form
   const files = new Map([["A", "B", "one"], ["B", "C", "one"], ["A", "D", "two"]].map(([from, to, doc], index) =>
     [`Collaboration/log/documents/${index}.json`, JSON.stringify({ schema: 1, id: String(index), documentId: doc,
       event: "moved", path: from + ".md", to: to + ".md", by: "mira", at: `2026-09-0${index + 2}T10:00:00Z` })]));
+  const original = files.get("Collaboration/log/documents/0.json")!;
+  files.set("Collaboration/documents/0.json", JSON.stringify(JSON.parse(original), null, 2));
   const trail = trackMoves({ paths: () => files.keys(), read: async path => files.get(path) });
   const paths = [];
   for await (const path of trail.paths()) paths.push(path);
@@ -118,7 +120,7 @@ test("old move chains follow the original document, not the new note at its form
   const scans = await sources({
     ...host, ...trackMoves(host), workspace: "team", maintainer: true, roster: [], settled: async () => true, pause: async () => {},
     progress() {}, report() {},
-    person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : null,
+    person: (login, edition) => edition === "personal" ? "self" : "gh-" + login, private: path => path === "C.md", file: path => path === "C.md" ? "file:secret" as const : path === "A.md" ? "file:reused" as const : null,
   }, "mixed", [one], () => {}, async () => {});
   const { input } = scans[0]!.source(one);
   equal(input.person("me"), "gh-me");
