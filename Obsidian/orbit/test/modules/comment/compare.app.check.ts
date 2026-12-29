@@ -103,14 +103,14 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
       await back();
     }
   }],
-  ["a passage that was cut keeps its thread and says that there is no history, and comes back with its words", async () => {
+  ["a passage that was cut keeps its thread, says when it was last there, and comes back with its words", async () => {
     await sourceMode(false);
     await row("Why the last?");
     await until("the last passage is selected", () => (window as any).app.workspace.getLeavesOfType("markdown")[0].view.editor.getSelection() === "last paragraph");
     await change("The last paragraph stays.\n\n", "");
     await shows("it is lost", "Not found again so far", "last paragraph");
     await pressed("why", "Not found again so far");
-    await shows("no history", "There is no edit history to check");
+    await shows("it was last there", "Still there");
     same("no empty comparison", await hand.run(view => document.querySelectorAll(view + " .orbit-diff").length, VIEW), 0);
     await hand.picture("7-gone");
     await hand.run(() => { (window as any).app.workspace.getLeavesOfType("markdown")[0].view.editor.undo(); });
@@ -118,7 +118,7 @@ await walk(session, hand, "comment-compare", async () => { await until("Obsidian
     await until("its mark is back", () => [...document.querySelectorAll<HTMLElement>('[data-orbit-mark-owner="comment.marks"]')].some(one => one.innerText.includes("last paragraph")));
   }],
   ["a passage is chosen anew, says who chose it, and leads back to the original", async () => {
-    await pressCommentAction(session, ["Choose the passage again"], VIEW + " .orbit-thread-foot .orbit-action-row");
+    await pressCommentAction(session, ["Choose the passage again"], VIEW + " :is(.orbit-thread-head .orbit-thread-passage-note, .orbit-thread-foot .orbit-action-row)");
     await select("Somewhere else");
     await command("comment.open-new");
     await shows("the offer", "Somewhere else");

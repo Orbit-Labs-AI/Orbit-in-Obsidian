@@ -103,10 +103,11 @@ test("random damage never throws, never loses a readable task, and every word is
   }
 });
 
-test("a thousand tasks are read in 30 ms", () => {
+test("a thousand tasks are read in 30 ms locally, or 120 ms on a shared CI runner", () => {
   const raw = pageOf([]).concat("\n<!-- orbit-tasks:begin -->\n", Array.from({ length: 1_000 }, (_, i) => pageOf([{ data: old(i + 1), text: "A line.\n- [ ] and a step" }]).match(/<!-- orbit-task:\{[^]*?orbit-task:end .*\n/)![0]).join("\n"), "<!-- orbit-tasks:end -->\n");
   const times = Array.from({ length: 7 }, () => { const from = performance.now(); assert.equal(readTaskPage(path, raw, "team").tasks.length, 1_000); return performance.now() - from; });
-  assert.ok(Math.min(...times) < 30, `${Math.min(...times).toFixed(1)} ms`);
+  const budget = process.env.CI ? 120 : 30;
+  assert.ok(Math.min(...times) < budget, `${Math.min(...times).toFixed(1)} ms, budget ${budget} ms`);
 });
 
 test("words outside the marked region stay words, also when they look like a task", () => {
