@@ -8,7 +8,7 @@ import type { Day, Key, Name, Revision, Stamp, Type } from "../../kernel/index.t
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, lastPress, list, menu, Native, parseNaturalDate, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, lastPress, list, menu, Native, parseNaturalDate, PickerList, PlainField, popover, PriorityMark, priorityOf, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Fold, type Form, type From, type Life, type Line as MenuLine, type Opened as Unfolded, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { RepeatEditor } from "./repeat.ts";
@@ -509,8 +509,9 @@ abstract class View {
 
   word(name: string): Child | Words {
     const field = this.source.data.fields[name]!, value = this.said(name, this.source.values()[name]), said = ["choice", "day"].includes(controlOf(field.type)) ? inside(value) : value, missing = pair(field.empty ?? nameOfField(field, this.workspace));
-    if (!field.write || !this.source.may(name)) return said ?? missing;
-    return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
+    const priority = name === "priority" ? priorityOf(this.source.values()[name]) : "none";
+    if (!field.write || !this.source.may(name)) return priority === "none" ? said ?? missing : h(PriorityMark, { priority, label: said });
+    return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), ...priority !== "none" && { sign: h(PriorityMark, { priority, words: "none" }) }, missing, change: { slip: (close: () => void) => this.opened(name, close) } });
   }
   sentence(said: Name, stateWord: Child | Words, where?: Child | Words): Child {
     const places = placesOf(said.en);
@@ -542,8 +543,9 @@ abstract class View {
           draw: [h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }), note],
         };
       }
-      return writable ? { id: name, name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }
-        : { id: name, name: this.nameOf(name), draw: said ?? (field.empty ? pair(field.empty) : words.nothing) };
+      const priority = name === "priority" ? priorityOf(values[name]) : "none";
+      return writable ? { id: name, name: this.nameOf(name), ...(said && { value: said }), ...priority !== "none" && { sign: h(PriorityMark, { priority, words: "none" }) }, missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }
+        : { id: name, name: this.nameOf(name), draw: priority === "none" ? said ?? (field.empty ? pair(field.empty) : words.nothing) : h(PriorityMark, { priority, label: said }) };
     });
     return names.length > 0 && h(PropertyList, { label, properties });
   }
@@ -681,14 +683,14 @@ export class PageView extends View {
   go(item: Key) { return this.screen.desk.open({ item }); }
 
   written(name: string, shape: "line" | "long"): Child {
-    const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name), at = screen.say(label);
-    const hint = field.in === "text" ? page.data.parts[name]?.empty : undefined, asked = hint && screen.say(pair(hint));
+    const { page, screen } = this, field = page.data.fields[name]!, base = page.text(name), label = this.nameOf(name);
+    const hint = field.in === "text" ? page.data.parts[name]?.empty : undefined;
     if (!base) return sentence(words.loading, {}, "side");
     if (field.literal) return h(Native, { key: `${page.key}:${name}:${base.revision}`, mount: (element: HTMLElement) => { element.textContent = base.text; } });
     if (!field.write || !page.may(name)) return h(Native, { key: `${page.key}:${name}:${base.revision}`, mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: base.text, shape }); } });
     return h(Native, { key: `${page.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
       const kept = screen.writing(life).text(element, {
-        shape, label: at, draft: this.draft(name), base, ...(asked && { hint: asked }),
+        shape, get label() { return screen.say(label); }, draft: this.draft(name), base, get hint() { return hint ? screen.say(pair(hint)) : ""; },
         send: async (typed, { base: from }) => screen.sent(await page.save(name, typed, (from ?? base) as Text)),
         ...(shape === "long" && { onTick: async tick => {
           const now = page.text(name), next = now && ticked(now.text, tick);
@@ -815,10 +817,10 @@ export class PageView extends View {
     const { page, screen } = this, { words: asked } = step, slot = `step:${step.id}`;
     return [
       h(Native, { key: `reason:${step.id}`, mount: (element: HTMLElement, life: Life) => {
-        const label = screen.say(pair(asked!.name)), press = lastPress(element, life);
+        const label = () => screen.say(pair(asked!.name)), press = lastPress(element, life);
         this.#restoredStep.value = this.drafts.hasOnDisk(slot) ? step.id : null;
         const composer = screen.writing(life).composer(element, {
-          shape: "short", label, hint: label, draft: this.draft(slot), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
+          shape: "short", get label() { return label(); }, get hint() { return label(); }, draft: this.draft(slot), get sendLabel() { return screen.say(pair(step.name)); }, get sendEmpty() { return asked!.needed ? "" : screen.say(pair(step.name)); }, onCancel: () => { page.drop(); },
           send: async (typed, sending) => await page.confirm(typed, press(), sending.key) ? { done: true } : { failed: screen.say(page.troubles.peek().get(step.id) ? pair(page.troubles.peek().get(step.id)!.says) : words.gone) },
         });
         this.#stepComposer = composer;
@@ -986,10 +988,13 @@ export class BlankView extends View {
     return saved;
   }
   typing(name: string, shape: "line" | "long", hint: Name | undefined): Child {
-    const { blank, screen } = this, label = screen.say(this.nameOf(name));
+    const { blank, screen } = this, label = this.nameOf(name);
     return h(Native, { key: `${blank.key}:${name}`, mount: (element: HTMLElement, life: Life) => {
-      const both = { label, text: String(blank.values.peek()[name] ?? ""), hint: hint ? screen.say(pair(hint)) : label, onInput: () => { blank.change(name, field.text); } };
-      const field = screen.writing(life).field(element, shape === "line" ? { ...both, shape, onSubmit: () => { this.#text?.focus(); } } : { ...both, shape });
+      const field = screen.writing(life).field(element, {
+        get label() { return screen.say(label); }, get hint() { return screen.say(hint ? pair(hint) : label); },
+        text: String(blank.values.peek()[name] ?? ""), onInput: () => { blank.change(name, field.text); },
+        ...(shape === "line" ? { shape, onSubmit: () => { this.#text?.focus(); } } : { shape }),
+      });
       if (shape === "line") element.querySelector("textarea, [contenteditable='true']")?.setAttribute("data-first", ""); else this.#text = field;
     } });
   }

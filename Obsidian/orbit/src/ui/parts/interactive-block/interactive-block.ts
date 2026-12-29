@@ -33,8 +33,8 @@ export type BlockFooterAction = {
 
 const KIND_ICON: Readonly<Record<BlockKind, string>> = {
   approval: "git-branch",
-  decision: "check-check",
-  link: "globe",
+  decision: "scale",
+  link: "orbit-link-card",
   view: "table-2",
   form: "file-text",
 };

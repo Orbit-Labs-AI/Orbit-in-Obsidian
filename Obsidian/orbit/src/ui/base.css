@@ -165,6 +165,10 @@
     container: orbit / inline-size;
   }
 
+  .orbit-layer[data-kind="dialog"] .orbit-root > :not([hidden]) ~ :not([hidden]) {
+    margin-block-start: 14px;
+  }
+
   .orbit-icon {
     flex: none;
     display: block;

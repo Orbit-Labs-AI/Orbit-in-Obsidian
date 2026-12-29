@@ -3,42 +3,17 @@ import { test } from "node:test";
 import { command, contract, implement, offer, operation, Orbit, shape, switchModule, view, ways, type Json, type Module, type Setup, type When } from "../../../src/kernel/index.ts";
 import { belongs } from "../../../src/ui/belongs.ts";
 import { screens, type Screens } from "../../../src/ui/host.ts";
-import { standing, type Widths } from "../../../src/ui/parts/places/room.ts";
 import { absence, unnamed } from "../../../src/ui/shell/absence.ts";
 import { Looks } from "../../../src/ui/shell/looks.ts";
 import { restored, type Declared } from "../../../src/ui/shell/stage.ts";
 import { goes, placesOf, type Offers } from "../../../src/ui/shell/ways.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
-const wide: Widths = { pages: [60, 70, 80, 110, 70], beside: { words: 200, icons: 100 }, more: 32, here: 0, always: true, room: 622 };
-
-test("the words of what stands beside go first, then the last pages, and at last all is in one menu", { tags: ["ui.places"] }, () => {
-  const at = (room: number, here = 0) => standing({ ...wide, room, here });
-  assert.deepEqual(at(622), { pages: [0, 1, 2, 3, 4], beside: "words", more: true });
-  assert.deepEqual(at(621), { pages: [0, 1, 2, 3, 4], beside: "icons", more: true });
-  assert.deepEqual(at(521), { pages: [0, 1, 2, 3], beside: "icons", more: true });
-  assert.deepEqual(at(360, 3), { pages: [0, 3], beside: "icons", more: true });
-  assert.deepEqual(at(192), { pages: [0], beside: "icons", more: true });
-  assert.equal(at(191), "menu");
-  assert.deepEqual(at(200, -1), { pages: [0], beside: "icons", more: true });
-});
-
-test("the row never needs more than there is, for any widths, room and present page", () => {
-  let seed = 7;
-  const next = (most: number) => (seed = seed * 48271 % 2147483647) % most;
-  for (let turn = 0; turn < 20_000; turn += 1) {
-    const pages = Array.from({ length: next(8) }, () => 30 + next(200)), icons = next(3) * 44, widths = { pages, beside: { words: icons + next(200), icons }, more: 44, here: pages.length ? next(pages.length + 1) - 1 : -1, always: next(2) === 1, room: next(1200) }, now = standing(widths);
-    if (now === "menu") { assert.ok((pages[widths.here] ?? 0) + icons + 44 > widths.room); continue; }
-    const needs = now.pages.reduce((sum, at) => sum + pages[at]!, widths.beside[now.beside] + (now.more ? 44 : 0));
-    assert.ok(needs <= widths.room && (widths.here < 0 || now.pages.includes(widths.here)) && (now.more || now.pages.length === pages.length), JSON.stringify({ widths, now }));
-  }
-});
-
 function memory() {
   const all = new Map<string, unknown>();
   return { all, read: (key: string) => structuredClone(all.get(key) ?? null), write: (key: string, value: unknown) => { if (value === null) all.delete(key); else all.set(key, structuredClone(value)); return true; } };
 }
-test("two tabs never take each other's look, also when one is a copy of the other", { tags: ["ui.places"] }, () => {
+test("two tabs never take each other's look, also when one is a copy of the other", { tags: ["ui.places", "ui.move-window"] }, () => {
   const looks = new Looks(memory()), named: string[] = [], left = looks.open(undefined, () => named.push("left")), right = looks.open(undefined, () => named.push("right"));
   assert.deepEqual([left.key, left.value, named], [undefined, undefined, []]);
   left.keep({ search: "Tes" });
@@ -59,7 +34,7 @@ test("a look that this device does not know begins empty under its key, and the 
   assert.equal([...kept.all.keys()].filter(key => key.startsWith("look:")).length, 200);
   assert.deepEqual([kept.read("look:from-elsewhere"), (kept.read("looks") as string[]).length], [{ n: -1 }, 200]);
 });
-test("the layout holds the key of a look and the input, and neither takes the other for its own", { tags: ["ui.places", "store.view-snapshots"] }, () => {
+test("the layout holds the key of a look and the input, and neither takes the other for its own", { tags: ["ui.places", "ui.move-window", "store.view-snapshots"] }, () => {
   assert.deepEqual(restored(shape({}), { look: "k1", input: {} }), { kept: { input: {} }, input: {}, lost: false, look: "k1" });
   assert.deepEqual(restored(undefined, { look: 7 }), { kept: {}, input: undefined, lost: false, look: undefined });
 });
@@ -86,7 +61,7 @@ async function open(setup: Setup) {
     turn: async (module: string, on: boolean) => { await world.finish(Promise.resolve(orbit.me.call(switchModule, { module, on, for: "device" }, { press: orbit.press() }))); await world.finish(orbit.still()); },
   };
 }
-test("line, command and restored tab give one answer: alone, the message board is there only with an agent to write to", { tags: ["ui.places", "ui.solo-copy-guard"] }, async () => {
+test("title menu, command and restored tab give one answer: alone, the message board is there only with an agent to write to", { tags: ["ui.places", "ui.solo-copy-guard"] }, async () => {
   const { line, offered, hidden, turn } = await open({ workspace: { kind: "solo", name: "" } });
   assert.deepEqual(line(), ["board", "decisions", "messages", "inbox", "bot"]);
   assert.deepEqual([offered(), hidden()], [["board", "bot", "decisions", "detail", "inbox", "messages"], ["votes"]]);

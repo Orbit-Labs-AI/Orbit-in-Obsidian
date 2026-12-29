@@ -80,7 +80,36 @@ export function paths(dir: string, pattern: string) {
   return globSync(pattern, { cwd: dir }).map(file => file.split(sep).join("/")).sort();
 }
 
-export function imports(api: API, dir: string, file: string, includeUrls = false): Import[] {
+function member(expression: ts.Expression) {
+  const node = unwrap(expression);
+  return ts.isIdentifier(node) ? node.text : ts.isAccessExpression(node) ? accessName(node) : undefined;
+}
+
+function languageSource(node: ts.Node) {
+  if (ts.isIdentifier(node) && node.text === "getLanguage") return "getLanguage";
+  if (ts.isAccessExpression(node)) {
+    const name = accessName(node), owner = member(node.expression);
+    if (name === "getLanguage") return name;
+    if (owner === "navigator" && (name === "language" || name === "languages")) return "navigator." + name;
+    if (owner === "moment" && name === "locale") return "moment.locale";
+    if (owner === "localStorage" && name === "language") return "localStorage.language";
+  }
+  if (ts.isCallExpression(node)) {
+    const name = member(node.expression), key = node.arguments[0];
+    if (key && ts.isStringLiteralLikeNode(key) && key.text === "language" && name && ["getItem", "setItem", "loadLocalStorage", "saveLocalStorage"].includes(name)) return name + "(language)";
+  }
+  if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer) {
+    const owner = member(node.initializer);
+    for (const element of node.name.elements) {
+      const name = bindingName(element);
+      if (owner === "navigator" && (name === "language" || name === "languages")) return "navigator." + name;
+      if (owner === "moment" && name === "locale") return "moment.locale";
+      if (owner === "localStorage" && name === "language") return "localStorage.language";
+    }
+  }
+}
+
+export function imports(api: API, dir: string, file: string, includeUrls = false, onLanguage?: (source: string) => void): Import[] {
   const lease = api.createSourceFile(file, readFileSync(join(dir, file), "utf8"));
   const edges: Import[] = [];
   const handled = new Set<ts.Node>();
@@ -92,6 +121,10 @@ export function imports(api: API, dir: string, file: string, includeUrls = false
     edges.push({ name, mode, target, reexport });
   }
   function walk(node: ts.Node) {
+    if (onLanguage) {
+      const source = languageSource(node);
+      if (source) onLanguage(source);
+    }
     if (ts.isImportDeclaration(node)) {
       add(node.moduleSpecifier, node.importClause?.phaseModifier === ts.SyntaxKind.TypeKeyword ? "type" : "static");
     } else if (ts.isExportDeclaration(node) && node.moduleSpecifier) {

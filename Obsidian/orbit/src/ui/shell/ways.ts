@@ -1,6 +1,7 @@
 import type { Menu, Plugin } from "obsidian";
 import { Refusal, type AnyOperation, type DialogData, type Gesture, type Json, type Item, type Orbit, type ViewData, type Way } from "../../kernel/index.ts";
 import type { Line, Section } from "../parts/menu/lines.ts";
+import type { Host } from "../host.ts";
 import { inLanguage, pair, type Language, type Words } from "../words.ts";
 import { absence, deviceRefusal, gone } from "./absence.ts";
 import { taken, type Declared } from "./stage.ts";
@@ -23,11 +24,24 @@ export const lacking = ({ zh, en }: { readonly zh: string; readonly en: string }
 const SECTIONS: Record<NonNullable<Way["group"]>, Section> = { open: "open", change: "change", copy: "share", danger: "danger" };
 const isObject = (value: unknown): value is Readonly<Record<string, Json>> => typeof value === "object" && value !== null && !Array.isArray(value);
 const over = (fixed: Json | undefined, about: Json | undefined) => isObject(fixed) && isObject(about) ? { ...fixed, ...about } : about ?? fixed;
+const atPlace = (wayAt: Way["at"], at: string) => Array.isArray(wayAt) ? wayAt.includes(at) : wayAt === at;
+function fitAbout(invokes: AnyOperation, about: Json | undefined): Json | undefined {
+  if (!isObject(about) || typeof about.path !== "string") return about;
+  const fields = invokes.input.fields;
+  if (!fields || fields.path) return about;
+  const { path, ...rest } = about;
+  if (fields.paths && !("paths" in about)) return { ...rest, paths: [path] };
+  if (fields.folder && !("folder" in about)) return { ...rest, folder: path };
+  return about;
+}
 
 /** The one question for every way: can it be offered here, now, to this person, with exactly this input? Then what a press does: the operation itself, or the dialog that takes this input and asks for the rest. Else why not. */
 export function ask({ orbit, note, dialogs, open }: Offers, { data: { invokes, input, needs } }: AnyWay, about?: Json): Go | Refusal {
   if (needs === "note" && !note) return new Refusal("missing", { zh: "先打开一篇笔记。", en: "Open a note first." });
-  const given = over(input, needs === "note" && invokes.input.fields?.path ? over({ path: note! }, about) : about), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
+  const fitted = fitAbout(invokes, about);
+  const fields = invokes.input.fields;
+  const active = needs === "note" && (fields?.path || fields?.paths) ? fitAbout(invokes, { path: note! }) : undefined;
+  const given = over(input, over(active, fitted)), whole = (given === undefined ? [undefined, {}, null] : [given]).map(one => ({ one, found: invokes.input.check(one) })).find(({ found }) => found.ok);
   const may = orbit.me.may(invokes, whole?.found.ok ? whole.found.value : given);
   if (!may.yes) return new Refusal(may.code, may.says, may);
   if (whole) return async press => { await orbit.me.call(invokes as AnyOperation, whole.one, { press }); };
@@ -55,7 +69,7 @@ export function frontOf(offers: Offers, ways: readonly AnyWay[], module: string)
 
 /** The lines of all modules for the menu of one place, or all `commands` or signs of the `ribbon` that can work now. `about` is what the menu belongs to; it is laid over the input of the way. */
 export function linesOf(offers: Offers, ways: readonly AnyWay[], at: string, about: Json | undefined, press: Press): readonly Line[] {
-  return ways.filter(way => (at === "commands" ? way.data.kind === "command" : at === "ribbon" ? way.data.kind === "ribbon" : way.data.kind === "menu" && way.data.at === at) && offered(offers, way, about)).map((way): Line => {
+  return ways.filter(way => (at === "commands" ? way.data.kind === "command" : at === "ribbon" ? way.data.kind === "ribbon" : way.data.kind === "menu" && atPlace(way.data.at, at)) && offered(offers, way, about)).map((way): Line => {
     const { data } = way;
     return {
       id: way.id, label: pair(data.name ?? data.invokes.name), icon: data.icon, order: data.order,
@@ -70,9 +84,10 @@ export const isSide = ({ what }: Declared) => (what.data as ViewData).place === 
 export const placesOf = (views: Iterable<Declared>, orbit?: Orbit) => [...views].filter(one => rankOf(one) !== undefined && !(orbit && absence(orbit, one.module, one.what.when))).sort((a, b) => Number(isSide(a)) - Number(isSide(b)) || rankOf(a)! - rankOf(b)!);
 
 /** A menu of Obsidian gets the same lines, in one group of its own. */
-export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], language: Language, press: (line: Line, event: Event) => void) {
+export function intoMenu(menu: Menu, lines: readonly (readonly Line[])[], language: Host["language"], press: (line: Line, event: Event) => void) {
   for (const line of lines.flat()) menu.addItem(item => {
-    item.setSection("orbit").setTitle(inLanguage(line.label, language)).onClick(event => press(line, event));
+    item.setSection("orbit").onClick(event => press(line, event));
+    menu.onHide(language.subscribe(now => { item.setTitle(inLanguage(line.label, now)); }));
     if (line.icon) item.setIcon(line.icon);
     if (line.section === "danger") item.setWarning(true);
   });
@@ -104,7 +119,7 @@ export function hotkeysOf({ data }: AnyWay, known: Readonly<Record<string, unkno
 export class Ways {
   readonly #known = new Map<string, Known>();
   readonly #plugin: Plugin;
-  readonly #language: Language;
+  #language: Language;
   readonly #run: (way: AnyWay, event: unknown) => void;
   readonly #offers: () => Offers | null;
 
@@ -117,9 +132,11 @@ export class Ways {
 
   #is(test: typeof stands, way: AnyWay) { const offers = this.#offers(); return offers !== null && test(offers, way); }
 
-  show(ways: readonly AnyWay[]) {
+  show(ways: readonly AnyWay[], language = this.#language) {
+    const changed = this.#language !== language;
+    this.#language = language;
     const wanted = new Map(ways.filter(way => (way.data.kind === "command" || way.data.kind === "ribbon") && this.#is(stands, way)).map(way => [`${way.data.kind}:${way.id}`, way]));
-    for (const [key, { item, end }] of this.#known) if (wanted.get(key)?.data !== item.data) { end(); this.#known.delete(key); }
+    for (const [key, { item, end }] of this.#known) if (changed || wanted.get(key)?.data !== item.data) { end(); this.#known.delete(key); }
     for (const [key, item] of wanted) if (!this.#known.has(key)) this.#known.set(key, { item, end: item.data.kind === "command" ? this.#command(item) : this.#sign(item) });
   }
 

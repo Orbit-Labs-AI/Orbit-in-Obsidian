@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { cards, fetchCard } from "../kit/world/contracts/cards.ts";
 import { commentToTask, comments, postComment } from "../kit/world/contracts/comments.ts";
 import { acceptTask, changeTask, createTask, deleteTask, findTasks, moveBranch, tasks } from "../kit/world/contracts/tasks.ts";
-import { collection, contract, implement, key, operation, Refusal, updateSettings, shape, switchModule, text, undo, whole, writes, type Module, type Orbit } from "../../src/kernel/index.ts";
+import { collection, contract, implement, key, maybe, operation, Refusal, updateSettings, shape, switchModule, text, undo, whole, writes, type Module, type Orbit } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { serve, type Answer, type Port } from "../kit/world/platform/port.ts";
 import { toolsOf } from "../kit/world/platform/tools.ts";
@@ -109,6 +109,71 @@ test("a repeated call does nothing twice: at once, later, after a restart, and o
     strictEqual([...store.table(tasks).all()].filter(task => task.id === first!.out.id).length, 1);
     deepStrictEqual(store.table(tasks).rivals(first!.out.id), [], "equal values are no conflict");
   }
+});
+
+for (const removal of ["undo", "delete"]) test(`restore and edit in one act after ${removal} preserves untouched fields, checks writes and replays undo`,
+  { tags: ["store.atomic-staging", "ops.check-access"] }, async () => {
+  const rows = collection({ id: "pin.rows", feature: "pin.edit", key: { id: text(40) },
+    fields: { label: text(40), note: maybe(text(40)), owner: text(40) } });
+  const name = { en: "Pin", zh: "固定" };
+  const op = { feature: "pin.edit", name, what: name, does: "write", agent: "may", input: shape({}), says: () => name.en } as const;
+  const add = operation({ ...op, id: "pin.add", writes: [writes(rows, { create: true, restore: true, fields: ["label"] })] });
+  const drop = operation({ ...op, id: "pin.drop", writes: [writes(rows, { delete: true })] });
+  const revive = operation({ ...op, id: "pin.revive", writes: [writes(rows, { restore: true, fields: ["label", "note"] })] });
+  const of = contract({ id: "pin", collections: [rows], operations: { add, revive, ...(removal === "delete" && { drop }) } });
+  let forbidden = true, erase = false;
+  const mod: Module = { of, load: async () => ({ default: implement(of, () => ({ operations: {
+    add(tx) {
+      if (erase) tx.delete(rows, "one");
+      else if (tx.get(rows, "one")) tx.change(rows, "one", { label: "updated" });
+      else tx.create(rows, { label: "old", owner: "ada" }, { key: "one" });
+    },
+    ...(removal === "delete" && { drop(tx) { tx.delete(rows, "one"); } }),
+    revive(tx) {
+      tx.restore(rows, "one");
+      tx.change(rows, "one", { label: "new", note: "first", ...(forbidden && { owner: "eve" }) });
+    },
+  } })) }) };
+  const { world, mac, orbit } = await start(603, [mod]), call = orbit.me.call;
+  const other = new Device(world, [...modules, mod], "ben"), second = await other.open(), hub = new Hub(world);
+  await world.finish(second.part("pin").start());
+  const made = await world.finish(call(add, {}));
+  erase = true;
+  await rejects(world.finish(call(add, {})), { code: "forbidden" });
+  erase = false;
+  if (removal === "undo") await world.finish(call(undo, { act: made.act! }));
+  else {
+    await world.finish(call(add, {}));
+    strictEqual(orbit.me.get(rows, "one")?.label, "updated");
+    await world.finish(call(drop, {}, { expect: orbit.me.get(rows, "one")!.$.revision }));
+  }
+  const removed = orbit.store.lookUp.deleted(rows, "one")!.$;
+  const restore = () => world.finish(call(revive, {}, { expect: removed.revision }));
+  await rejects(restore(), { code: "forbidden" });
+  strictEqual(orbit.store.lookUp.deleted(rows, "one")?.$.last.act, removed.last.act);
+  forbidden = false;
+  await rejects(world.finish(call(revive, {})), { code: "unseen" });
+  const done = await restore();
+  const replay = async (visible: boolean) => {
+    for (const d of [mac, other]) await world.finish(hub.meet(d, "git"));
+    for (const reader of [orbit.me, second.me]) {
+      const row = reader.get(rows, "one");
+      strictEqual(!!row, visible);
+      if (visible) {
+        deepStrictEqual([row?.label, row?.note, row?.owner, row?.$.open.length], ["new", "first", "ada", 0]);
+        strictEqual(reader.wrote(rows, "one", "owner")?.act, made.act);
+      }
+    }
+  };
+  await replay(true);
+  const edits = (await world.finish(orbit.store.log.find(done.act!)))!.do;
+  deepStrictEqual(edits.map(c => Object.keys(c.set)), [["$gone"], ["label", "note"]]);
+  strictEqual(orbit.me.get(rows, "one")?.$.last.act, done.act);
+  const back = await world.finish(call(undo, { act: done.act! }));
+  deepStrictEqual(back.out.kept, []);
+  await replay(false);
+  await world.finish(call(undo, { act: back.act! }));
+  await replay(true);
 });
 
 test("a dry run shows what would change and changes nothing", async () => {

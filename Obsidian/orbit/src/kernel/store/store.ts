@@ -159,7 +159,7 @@ export class Store {
       if (of.place === "device") return { text: String(heads[0]?.value ?? ""), revision, clashes: [] };
       const all = await this.log.findAll(new Set(heads.map(h => h.stamp.act)));
       const values = heads.map(head => {
-        const value = all.get(head.stamp.act)?.do.find(c => c.in === of.id && c.id === id)?.set[field];
+        const value = all.get(head.stamp.act)?.do.find(c => c.in === of.id && c.id === id && Object.hasOwn(c.set, field))?.set[field];
         if (value === undefined) throw new Refusal("on-its-way", "a text is not here yet");
         return String(value ?? "");
       });
@@ -171,7 +171,7 @@ export class Store {
       if (of.place === "device") return new Map(heads.map(([id]) => [id, String(table.heads(id, field)[0]?.value ?? "")]));
       const acts = await this.log.findAll(new Set(heads.map(([, act]) => act)));
       return new Map(heads.map(([id, act]) => {
-        const value = acts.get(act)?.do.find(c => c.in === of.id && c.id === id)?.set[field];
+        const value = acts.get(act)?.do.find(c => c.in === of.id && c.id === id && Object.hasOwn(c.set, field))?.set[field];
         if (value === undefined) throw new Refusal("on-its-way", "a text is not here yet");
         return [id, String(value ?? "")];
       }));

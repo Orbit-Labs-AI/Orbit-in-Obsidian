@@ -296,7 +296,7 @@ export interface AskedPassage { readonly path: string; readonly place: string; r
 export interface AskedPassages { mark(passages: readonly AskedPassage[]): () => void }
 
 export const chatView = view({
-  id: "alphaino.chat", feature: "alphaino.chat", name: { zh: "AlphainO", en: "AlphainO" }, icon: "orbit", place: "side", rank: 20,
+  id: "alphaino.chat", feature: "alphaino.chat", name: { zh: "AlphainO", en: "AlphainO" }, icon: "orbit-agent", place: "side", rank: 20,
   input: shape({ chat: maybe(key("chat")), turn: maybe(key("turn")), fresh: maybe(flag()) }),
 });
 
@@ -328,8 +328,8 @@ export const toBuild = {
   page: {
     operations: { openChat, openNew }, settings: [enterSends],
     gives: [
-      chatView, command(openChat), command(openNew, { needs: "note", icon: "orbit" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit" }),
-      way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit" }),
+      chatView, command(openChat), command(openNew, { needs: "note", icon: "orbit-agent" }), way("ribbon", openChat, { id: "alphaino.ribbon", icon: "orbit-agent" }),
+      way("menu", openNew, { id: "alphaino.ask-here", at: "editor", group: "open", icon: "orbit-agent" }), way("menu", openNew, { id: "alphaino.ask-note", at: "file", group: "open", icon: "orbit-agent" }),
     ],
   },
   below: { operations: { getSources }, gives: [give(belowAnswer, { id: "alphaino.sources", feature: "alphaino.answer-sources", data: { order: 10 } })] },

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { signal } from "@preact/signals";
 import { history, undo } from "@codemirror/commands";
 import { Compartment, EditorState, Text, type Extension, type StateField, type TransactionSpec } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type WidgetType } from "@codemirror/view";
@@ -1175,14 +1176,13 @@ test(
 for (const [language, message] of [["zh", "无法显示此面板。"], ["en", "This panel couldn’t be displayed."]] as const) {
   test(`a broken panel reports once and leaves the note editable (${language})`, { tags: ["editor.live-field"] }, async () => {
     const faults: string[] = [];
-    const host = createNoteHost(new EditorCalls(where => faults.push(where)));
+    const host = createNoteHost(new EditorCalls(where => faults.push(where), signal(language)));
     let panels!: NotePanelHost;
     const contributor: ContributedNotePanels = {
       id: "mention.box", data: {}, code: { watch(h) { panels = h; return () => {}; } },
     };
     host.activate({ triggers: () => [], noteMarks: () => [], notePanels: () => [contributor], isSuggestOpen: () => false });
     const pane = new NotePaneHarness("first\n\nsecond ", host.extension);
-    Object.assign(pane.doc.defaultView, { localStorage: { getItem: () => language } });
     let ended = 0;
     let draws = 0;
     panels.set([{ id: "box", at: 2, render(body) { draws++; body.textContent = "words in the box"; } }]);

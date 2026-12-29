@@ -79,6 +79,9 @@ export function personSettings(module: string, solo: boolean, person: string): s
   return solo ? `${module}@me` : person === "me" ? undefined : `${module}@${person}`;
 }
 
+export const revivalPair = (restore?: Change, edit?: Change) =>
+  restore?.set[GONE] === null && edit?.in === restore.in && edit.id === restore.id && !Object.hasOwn(edit.set, GONE);
+
 export interface UndoPlan { readonly act: Act; readonly keep: Set<string> }
 
 const UNDO_CHUNK = 256;
@@ -229,6 +232,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
   };
   type Step = {
     readonly change: Change;
+    readonly revived?: boolean;
     readonly path: string;
     before: PriorHead[] | undefined;
     verifiedHead?: string;
@@ -261,29 +265,33 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         const needed = new Map<string, { readonly step: number; readonly slot: number }[]>();
         const pendingSlots: (PriorHead | undefined)[][] = [];
         const pendingStepIndexes: number[] = [];
+        const enqueue = (change: Change, path: string, revived?: boolean) => {
+          const over = Object.hasOwn(change.over ?? {}, path) ? change.over![path]! : [];
+          if (!over.length) {
+            steps.push({ change, path, before: [], ...(revived && { revived }) });
+            return;
+          }
+          const stepIndex = steps.length;
+          const slots: (PriorHead | undefined)[] = new Array(over.length);
+          steps.push({ change, path, before: undefined, ...(revived && { revived }) });
+          pendingStepIndexes.push(stepIndex);
+          pendingSlots.push(slots);
+          for (let slot = 0; slot < over.length; slot++) {
+            const priorId = over[slot]!;
+            let refs = needed.get(priorId);
+            if (!refs) needed.set(priorId, refs = []);
+            refs.push({ step: pendingSlots.length - 1, slot });
+          }
+        };
         for (let i = 0; i < act.do.length; i++) {
           const change = act.do[i]!;
+          if (revivalPair(act.do[i - 1], change)) continue;
           if (change.made && change.in !== settings.id && change.in !== deviceSettings.id) {
             steps.push({ change, path: GONE, before: [] });
+          } else if (revivalPair(change, act.do[i + 1])) {
+            enqueue(change, GONE, true);
           } else {
-            for (const path of Object.keys(change.set)) {
-              const over = Object.hasOwn(change.over ?? {}, path) ? change.over![path]! : [];
-              if (!over.length) {
-                steps.push({ change, path, before: [] });
-                continue;
-              }
-              const stepIndex = steps.length;
-              const slots: (PriorHead | undefined)[] = new Array(over.length);
-              steps.push({ change, path, before: undefined });
-              pendingStepIndexes.push(stepIndex);
-              pendingSlots.push(slots);
-              for (let slot = 0; slot < over.length; slot++) {
-                const priorId = over[slot]!;
-                let refs = needed.get(priorId);
-                if (!refs) needed.set(priorId, refs = []);
-                refs.push({ step: pendingSlots.length - 1, slot });
-              }
-            }
+            for (const path of Object.keys(change.set)) enqueue(change, path);
           }
           if (i > 0 && i % UNDO_CHUNK === 0) { await breathe(); eye.signal.throwIfAborted(); }
         }
@@ -382,7 +390,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           altChars += entry.length + 2;
         };
         for (const step of steps) {
-          const { change, path, before } = step;
+          const { change, path, before, revived } = step;
           const of = find(change.in), id = change.id, target = `${change.in}/${id}/${path}`;
           const leave = () => { keep.add(change.in); kept.push(target); };
           if (!of || !before) { leave(); continue; }
@@ -401,7 +409,8 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           if (path === GONE && change.set[GONE] !== true) {
             const last = table.lastChanges(id).map(table.name), covered = old?.about?.["*"]?.map(table.name) ?? [];
             const madeUnchanged = last.every(same) || (step.verifiedTips !== undefined && equal([...last].sort(), [...step.verifiedTips].sort()));
-            if (!tx.get(of, id) || (change.made ? !madeUnchanged : old?.value !== true || !equal(last.sort(), covered.sort()))) {
+            const untouched = change.made ? madeUnchanged : revived ? last.length > 0 && madeUnchanged : equal(last.sort(), covered.sort());
+            if (!tx.get(of, id) || !untouched || (!change.made && old?.value !== true)) {
               leave();
               if (!change.made) addAlt(target + ": keep / delete");
               continue;
@@ -437,12 +446,12 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
         let chosen = head?.stamp.act;
         if (!chosen && heads.length === 1) {
           const previous = await store.log.find(heads[0]!.stamp.act);
-          const options = previous?.do.find(c => c.in === input.of && c.id === input.key)?.over?.[path];
+          const options = previous?.do.find(c => c.in === input.of && c.id === input.key && Object.hasOwn(c.set, path))?.over?.[path];
           if (previous?.op === resolveConflict.id && options?.includes(input.take)) chosen = input.take;
         }
         if (!chosen || !table.get(input.key)) throw new Refusal("changed", "that alternative is no longer present");
         const act = await store.log.find(chosen);
-        const value = act?.do.find(c => c.in === input.of && c.id === input.key)?.set[path];
+        const value = act?.do.find(c => c.in === input.of && c.id === input.key && Object.hasOwn(c.set, path))?.set[path];
         if (value === undefined) throw new Refusal("on-its-way", "the original is not here");
         return { of, path, value, source: act!.op };
       },

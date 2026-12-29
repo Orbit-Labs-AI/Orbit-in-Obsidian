@@ -63,10 +63,8 @@ import { examples as metric } from "./parts/metric/examples.ts";
 import { Metric } from "../../src/ui/parts/metric/metric.ts";
 import { examples as page } from "./parts/page/examples.ts";
 import { Page } from "../../src/ui/parts/page/page.ts";
-import { examples as places } from "./parts/places/examples.ts";
 import { examples as windowSketch } from "./parts/window-sketch/examples.ts";
 import { WindowSketch } from "../../src/ui/parts/window-sketch/window-sketch.ts";
-import { Places } from "../../src/ui/parts/places/places.ts";
 import { examples as path } from "./parts/path/examples.ts";
 import { Path } from "../../src/ui/parts/path/path.ts";
 import { examples as personMark } from "./parts/person-mark/examples.ts";
@@ -83,12 +81,16 @@ import { examples as popover } from "./parts/popover/examples.ts";
 import { Popover } from "../../src/ui/parts/popover/popover.ts";
 import { examples as propertyList } from "./parts/property-list/examples.ts";
 import { PropertyList } from "../../src/ui/parts/property-list/property-list.ts";
+import { examples as schedule } from "./parts/schedule/examples.ts";
+import { Schedule } from "../../src/ui/parts/schedule/schedule.ts";
 import { examples as segmented } from "./parts/segmented/examples.ts";
 import { Segmented } from "../../src/ui/parts/segmented/segmented.ts";
 import { examples as windowSample } from "./parts/window-sample/examples.ts";
 import { WindowSample } from "../../src/ui/parts/window-sample/window-sample.ts";
 import { examples as sentencePattern } from "./parts/sentence-pattern/examples.ts";
 import { SentencePattern } from "../../src/ui/parts/sentence-pattern/sentence-pattern.ts";
+import { examples as priorityMark } from "./parts/priority-mark/examples.ts";
+import { PriorityMark } from "../../src/ui/parts/priority-mark/priority-mark.ts";
 import { examples as stateMark } from "./parts/state-mark/examples.ts";
 import { StateMark } from "../../src/ui/parts/state-mark/state-mark.ts";
 import { examples as stepRows } from "./parts/step-rows/examples.ts";
@@ -130,6 +132,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "words", declaration: ItemLink.declaration, examples: itemLink },
   { group: "words", declaration: Path.declaration, examples: path },
   { group: "words", declaration: StateMark.declaration, examples: stateMark },
+  { group: "words", declaration: PriorityMark.declaration, examples: priorityMark },
   { group: "words", declaration: PersonMark.declaration, examples: personMark },
   { group: "words", declaration: Time.declaration, examples: time },
   { group: "words", declaration: Chip.declaration, examples: chip },
@@ -175,7 +178,7 @@ export const stock: readonly { readonly group: keyof typeof groups; readonly dec
   { group: "charts", declaration: Heatmap.declaration, examples: heatmap },
   { group: "charts", declaration: Diagram.declaration, examples: diagram },
   { group: "charts", declaration: ChartGrid.declaration, examples: chartGrid },
-  { group: "patterns", declaration: Places.declaration, examples: places },
+  { group: "lists", declaration: Schedule.declaration, examples: schedule },
   { group: "patterns", declaration: WindowSketch.declaration, examples: windowSketch },
   { group: "patterns", declaration: Page.declaration, examples: page },
   { group: "patterns", declaration: Margin.declaration, examples: margin },

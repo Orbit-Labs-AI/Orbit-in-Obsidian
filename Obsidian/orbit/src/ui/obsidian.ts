@@ -1,6 +1,7 @@
 import { signal } from "@preact/signals";
-import { Platform, PopoverSuggest, Scope, TFile, TFolder, getIcon, parseFrontMatterAliases, type App } from "obsidian";
+import { addIcon, removeIcon, Platform, PopoverSuggest, Scope, TFile, TFolder, getIcon, parseFrontMatterAliases, type App } from "obsidian";
 import { canRegisterPath } from "../contracts/document.ts";
+import { signs } from "./brand.ts";
 import type { Ground } from "./component.ts";
 import type { Clock } from "./draft.ts";
 import type { Host } from "./host.ts";
@@ -9,6 +10,14 @@ import { deviceHands, joinBack } from "./program.ts";
 import { Life, type End, type Win } from "./life.ts";
 
 const KEPT = "orbit-ui:";
+let hosts = 0;
+
+function brand(life: Life) {
+  if (hosts++ === 0) for (const [name, drawing] of Object.entries(signs)) addIcon(name, drawing);
+  life.own(() => {
+    if (--hosts === 0) for (const name of Object.keys(signs)) removeIcon(name);
+  });
+}
 /** Always drawn above a layer of ours, by their own z-index. */
 const HIGHER = ".menu, .suggestion-container, .notice-container, .tooltip";
 const BARS = ".mobile-navbar, .mobile-toolbar", DIALOG = ".modal, .prompt", FRONT = `${DIALOG}, .menu, .suggestion-container, .notice, ${BARS}`;
@@ -22,6 +31,7 @@ const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .
 export function obsidianHost(app: App, around: { readonly language: Host["language"]; readonly clock: Clock; readonly leaving: AbortSignal; report(error: unknown, pressed?: Ground): void }): Host {
   const first = { win: signal(app.workspace.containerEl.ownerDocument.defaultView as Win), clock: around.clock, report: (error: unknown) => around.report(error) }, life = new Life(first);
   if (around.leaving.aborted) life.end(); else life.on(around.leaving as EventTarget, "abort", () => life.end());
+  if (!life.ended) brand(life);
   const win = first.win.peek(), hands = signal(deviceHands(Platform, false, 0));
   let typed = false;
   const update = (pressed: boolean) => {

@@ -59,6 +59,12 @@ test("each forbidden edge names the importer, import and broken rule, including 
     ["extra/misplaced", "export const x = 1", "misplaced", "outside"],
     ["ui/old", 'import "../../../orbit-core/a.ts"', "../../../orbit-core/a.ts", "outside"],
     ["ui/suffix", 'import "./component.js"', "./component.js", ".ts"],
+    ["ui/lang", 'import { getLanguage as language } from "obsidian"', "getLanguage", "platform/language"],
+    ["ui/locale", 'window.moment.locale()', "moment.locale", "platform/language"],
+    ["ui/navigator", 'window.navigator?.["language"]', "navigator.language", "platform/language"],
+    ["platform/browser", 'const {languages} = navigator', "navigator.languages", "platform/language"],
+    ["platform/stored", 'localStorage.getItem("language")', "getItem(language)", "platform/language"],
+    ["platform/vault", 'app.loadLocalStorage("language")', "loadLocalStorage(language)", "platform/language"],
     ["main", 'import("./platform/desktop/os.ts")', "./platform/desktop/os.ts", "platform"],
   ];
   const root = fixture(t, Object.fromEntries(violations.map(([file, source]) => [`src/${file}.ts`, source])));

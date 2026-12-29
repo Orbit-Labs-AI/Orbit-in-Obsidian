@@ -1,14 +1,14 @@
 import { digest, type AboutPaths, type ActId, type By, type Change, type Origin } from "./act.ts";
 import type { Operation, Writes } from "../declare.ts";
 import type { AnyCollection, FieldOf, KeyOf, Look, OldRecord, Patch, Rec, Revision, Values } from "./record.ts";
-import { plain, privateRead, Refusal, type Each, type Fields, type ListChange } from "./schema.ts";
+import { plain, privateRead, Refusal, type Each, type Fields, type ListChange, type Type } from "./schema.ts";
 import { personal, separate } from "./private.ts";
 import type { Store } from "./store.ts";
 import { freeze, GONE, ORDER, same, type Head, type Table } from "./table.ts";
 
 interface Edit {
   table: Table; id: string; set: Record<string, unknown>; original: Record<string, AboutPaths>;
-  shown: Rec<any> | undefined; force: Set<string>; made?: true; old?: Omit<Origin, "sum"> & { values: unknown };
+  shown: Rec<any> | undefined; force: Set<string>; changedAfterRestore?: true; made?: true; old?: Omit<Origin, "sum"> & { values: unknown };
 }
 export type Within = (tx: Tx, operation: Operation, input: unknown) => unknown;
 type ImportField = (field: string, value: unknown, mark: string | undefined, current: Head | undefined, order: boolean, unresolved: boolean) => boolean;
@@ -128,10 +128,13 @@ export class Tx {
     if (!edit) this.#edits.set(key, edit = { table, id, set: Object.create(null), original: Object.create(null), shown: this.#read.get(of, id), force: new Set() });
     return edit;
   }
+  fresh<K extends string>(type: Type<K>): K {
+    this.#check(); const id = this.#seed ? this.#seed + (++this.#made > 1 ? "-" + this.#made : "") : this.#random(16);
+    return type.check((type.prefix ? type.prefix + ":" : "") + id, "key");
+  }
   create<C extends AnyCollection>(of: C, values: Values<C>, more: { readonly key?: KeyOf<C>; readonly private?: boolean } = {}): KeyOf<C> {
     if (more.private && of.place === "device") separate();
-    const type = Object.values(of.key)[0]!, next = () => this.#seed ? this.#seed + (++this.#made > 1 ? "-" + this.#made : "") : this.#random(16);
-    const id = type.check(more.key ?? (type.prefix ? type.prefix + ":" : "") + next(), "key");
+    const type = Object.values(of.key)[0]!, id = more.key === undefined ? this.fresh(type) : type.check(more.key, "key");
     if (this.#store.table(of).rows.has(id) || this.#edits.has(of.id + "/" + id)) throw new Refusal("conflict", "the record already exists or was deleted");
     if (of.place !== "device" && this.#store.privateRecord(id) && !more.private) separate();
     const edit = this.#edit(of, id, more.private ?? false);
@@ -141,7 +144,12 @@ export class Tx {
   }
   change<C extends AnyCollection>(of: C, id: KeyOf<C>, patch: Patch<C>): void {
     this.need(of, id);
-    this.#write(this.#edit(of, id), patch, false);
+    const edit = this.#edit(of, id);
+    if (edit.set[GONE] === null) {
+      if (!this.#read.deleted(of, id)) throw new Refusal("stale", "the record is already visible");
+      edit.changedAfterRestore = true;
+    }
+    this.#write(edit, patch, false);
   }
   delete(of: AnyCollection, id: string): void {
     this.need(of, id);
@@ -292,6 +300,10 @@ export class Tx {
     if (!heads.length || (only && (heads.length !== 1 || table.name(heads[0]!.stamp.act) !== table.name(only)))) throw new Refusal("stale", "the version is no longer current");
     if (!table.accepts(path, value)) throw new Refusal("invalid", "the choice is not a value of this field");
     const edit = this.#edit(of, id);
+    if (path === GONE && value === null) {
+      if (!heads.some(h => h.value === true)) throw new Refusal("stale", "the deletion is no longer current");
+      edit.shown ??= this.#read.deleted(of, id);
+    }
     edit.set[path] = value;
     if (about) edit.original[path] = about;
     edit.force.add(path);
@@ -301,6 +313,7 @@ export class Tx {
     const of = table.of, expected = this.#expect.get(of.id + "/" + id);
     const fields = new Set(Object.keys(set).map(fieldOf));
     const required = this.#required.filter(rule => rule.in === of.id).flatMap(rule => reviewed(rule, of));
+    if (set[GONE] === null && this.#required.some(rule => rule.in === of.id && rule.restore)) required.push(GONE);
     for (const field of required) fields.add(field);
     const covered = new Set<string>();
     for (const name of new Set([...required, ...Object.keys(set).filter(path => set[path] !== null).map(fieldOf)])) {
@@ -366,6 +379,10 @@ export class Tx {
         continue;
       }
       if (made && set[GONE]) continue;
+      if (edit.changedAfterRestore && set[GONE] === null && Object.keys(set).length > 1) {
+        changes.push(table.change(id, { [GONE]: null }));
+        delete set[GONE];
+      }
       const change = table.change(id, set, made, original);
       if (old) {
         const { values, ...source } = old, sum = await this.#store.hash([old.place, old.by ?? null, old.at ?? null, old.made ?? null, values]);

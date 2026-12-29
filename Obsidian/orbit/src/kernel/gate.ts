@@ -5,7 +5,7 @@ import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Rec, type Revision } from "./store/record.ts";
 import { privateRead, Refusal, text, type Of, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
-import { agree, deviceSettings, expired, questions, resolveConflict, settings, stopWaiting, switchModule, undo, updateSettings, type UndoPlan } from "./own.ts";
+import { agree, deviceSettings, expired, questions, resolveConflict, revivalPair, settings, stopWaiting, switchModule, undo, updateSettings, type UndoPlan } from "./own.ts";
 import { freeze, GONE, ORDER, same, type DeviceAnswer } from "./store/table.ts";
 import { personal, separate } from "./store/private.ts";
 import { reviewed, Tx } from "./store/tx.ts";
@@ -37,7 +37,7 @@ export interface Done<O> { readonly out: O; readonly plan?: Plan; readonly act?:
 export type Outcome<O> = { readonly is: "never" } | { readonly is: "uncertain" } | { readonly is: "done"; readonly out: O; readonly act: ActId | null };
 const request = (store: Store, by: By, key: string) => store.hash([by.person, by.agent?.id ?? null, key]);
 function undoInput(original: Operation, act: Act, mine: boolean): unknown {
-  const edits = act.do.filter(c => !c.made), ids = edits.map(c => c.id);
+  const edits = act.do.filter((c, i) => !c.made && !revivalPair(c, act.do[i + 1])), ids = edits.map(c => c.id);
   const inputs = Object.entries(original.input.fields ?? {}).flatMap(([name, type]) => {
     const value = type.prefix && ids.length === 1 ? ids[0] : type.of?.prefix ? ids : undefined;
     if (!ids.length || !value) return [];
@@ -557,14 +557,16 @@ export class Gate {
           else checkConfig(path);
         }
         if (!change.old && of.fields[field]?.merges === "persons" && path !== field + "/" + caller.by.person) throw new Refusal("not-allowed", "only the author changes this entry");
-        const permits = (rule: Writes, v: unknown, creating = false) => field === GONE ? !!rule.delete :
+        const permits = (rule: Writes, v: unknown, creating = false) => field === GONE ? !!rule.delete || (v === null && !!rule.restore) :
           Object.hasOwn(rule.only ?? {}, field) ? rule.only![field]!.some(item => same(item, v)) : creating || !!rule.fields?.includes(field);
         const matching = (v: unknown) => rules.filter(([, rule]) => permits(rule, v));
         const writers = direct.filter(([, rule]) => (!change.made || rule.create) && permits(rule, value, !!change.made));
         if (special) {
           const choices = matching(value);
-          if (field === GONE) allowed(choices.length > 0 || reversing?.by.person === caller.by.person && direct.some(([, rule]) => rule.create) &&
-            reversing.do.some(c => c.made && c.in === change.in && c.id === change.id), path);
+          if (field === GONE && !choices.length) {
+            const own = reversing?.by.person === caller.by.person && reversing.do.find(c => c.in === change.in && c.id === change.id);
+            allowed(!!own && direct.some(([, rule]) => !!own.made && !!rule.create || own.set[GONE] === null && !!rule.restore), path);
+          }
           requireOne(choices);
         } else {
           allowed(writers.length > 0, path);

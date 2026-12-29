@@ -2,7 +2,7 @@ import { deepStrictEqual, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { Hub } from "../kit/world/carriers.ts";
 import { Device, World } from "../kit/world/world.ts";
-import { collection, command, contract, event, flag, implement, key, operation, Refusal, resolveConflict, service, setting, settings, updateSettings, shape, text, undo, view, writes } from "../../src/kernel/index.ts";
+import { collection, command, contract, event, flag, implement, key, list, operation, Refusal, resolveConflict, service, setting, settings, updateSettings, shape, text, undo, view, way, ways, writes } from "../../src/kernel/index.ts";
 
 const entries = collection({
   id: "later.entries", feature: "later.list", key: { key: key("later") },
@@ -289,4 +289,15 @@ test("choosing a disputed title requires seeing the same alternatives", async ()
   await world.finish(orbit.me.call(resolveConflict, input, { expect: now.$.revision }));
   strictEqual(orbit.me.get(entries, key)?.title, alternative.value);
   deepStrictEqual(orbit.me.get(entries, key)?.$.open, []);
+});
+
+test("a menu way may name several places", async () => {
+  const act = operation({ id: "multi.act", feature: "multi.act", name, what: name, does: "read", agent: "may", input: shape({ paths: list(text(200), 100) }) });
+  const menuWay = way("menu", act, { id: "multi.menu", at: ["file", "folder", "files-multi"], group: "change" });
+  const part = contract({ id: "multi", name, what: name, operations: { act }, gives: [menuWay] });
+  const world = new World(), orbit = await new Device(world, [{ of: part, load: async () => ({ default: implement(part, () => ({ operations: { act() {} } })) }) }]).open();
+  let offered: readonly unknown[] = [];
+  orbit.me.items(ways, items => { offered = items; });
+  await world.finish(orbit.still());
+  deepStrictEqual((offered[0] as { data: { at: readonly string[] } }).data.at, ["file", "folder", "files-multi"]);
 });

@@ -213,7 +213,7 @@ export const items = point<ItemData, ItemCode>({ id: "detail.items", feature: "d
 export const parts = point<PartData & { readonly on: readonly string[] | "every" }, PartCode>({ id: "detail.parts", feature: "detail.item", name: { zh: "详情里的部分", en: "Parts of the details" } });
 
 const item = text<Key>(400, { zh: "哪一条，例如 task:it12bhwxblp5xmmv", en: "Which one, such as task:it12bhwxblp5xmmv" });
-const inPlace = { item, at: maybe(text(400, { zh: "打开后停在哪里：某个部分，或其中的一条，例如 comments 或 comments/comment:7f3k", en: "Where in it: a part, or one thing in a part, such as comments or comments/comment:7f3k" })) };
+const inPlace = { item, at: maybe(text(400, { zh: "打开后停在哪里：某个部分，或其中的一条，例如 comments 或 comments/comment:7f3k", en: "Where in it: a part, or one thing in a part, such as `comments` or `comments/comment:7f3k`" })) };
 export const place = shape(inPlace);
 export type Place = Of<typeof place>;
 

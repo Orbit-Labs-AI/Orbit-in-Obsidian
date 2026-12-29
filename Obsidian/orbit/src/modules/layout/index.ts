@@ -52,13 +52,16 @@ export default implement(layoutModule, (context, caller) => {
   const widthWords = ({ pixels: n, source }: Pick<ResolvedTextWidth, "pixels" | "source">) =>
     inWords(fill(source === "note" ? ["本篇 {n} 像素", "{n} px, this note"] : ["{n} 像素", "{n} px"], { n }));
 
-  const syncTextWidthVisuals = (emit = false) => {
+  let lastResolved: ResolvedTextWidth = currentTextWidth();
+  const syncTextWidthVisuals = (emit = false): ResolvedTextWidth => {
+    if (context.signal.aborted) return lastResolved;
     const leafResult = host?.refreshLeafWidths?.();
     if (leafResult) activeNoteWidth = leafResult.activeNoteWidth;
     const resolved = currentTextWidth();
     host?.applyDeviceWidth?.(isActiveDeviceWidth(resolved) ? scaleToPixels(resolved.fallbackValue) : null);
     textWidthShow?.({ words: widthWords(resolved) });
     statusBar.refresh();
+    lastResolved = resolved;
     if (emit) context.emit(textWidthChangedSignal, resolved);
     return resolved;
   };
@@ -157,24 +160,28 @@ export default implement(layoutModule, (context, caller) => {
   );
   const stopWatch = host?.watchWorkspace?.({
     onLayoutChange: () => {
+      if (context.signal.aborted) return;
       recordLiveTabs();
       const dev = readDevice(), kept = keptAfterLayout(dev.keptCoreTabs, host.rightSidebarTypes?.() ?? []);
       if (kept.length !== dev.keptCoreTabs.length) void writeDevice({ keptCoreTabs: kept }).catch(() => {});
       syncTextWidthVisuals(false);
     },
     onActiveLeafChange: (type, inRight) => {
+      if (context.signal.aborted) return;
       if (type) {
         const dev = readDevice(), kept = keptAfterActive(dev.keptCoreTabs, type, inRight);
         if (kept.length !== dev.keptCoreTabs.length) void writeDevice({ keptCoreTabs: kept }).catch(() => {});
       }
       syncTextWidthVisuals(false);
     },
-    onNoteWidthChange: () => { syncTextWidthVisuals(false); },
-    onIdleBlur: () => { void flushTabHandoff().catch(() => {}); },
+    onNoteWidthChange: () => { if (!context.signal.aborted) syncTextWidthVisuals(false); },
+    onIdleBlur: () => { if (!context.signal.aborted) void flushTabHandoff().catch(() => {}); },
   });
+  let watchEnded = false;
+  const endWatch = () => { if (!watchEnded) { watchEnded = true; stopWatch?.(); } };
 
   context.hear(leaving, async (_value, actor) => { await flushTabHandoff(actor); });
-  context.defer(() => { stopViews(); stopWays(); stopWidthSetting(); stopSideGuard?.(); stopMenus?.(); stopWatch?.(); statusBar.dispose(); host?.clearWidths?.(); });
+  context.defer(() => { endWatch(); stopViews(); stopWays(); stopWidthSetting(); stopSideGuard?.(); stopMenus?.(); statusBar.dispose(); host?.clearWidths?.(); });
 
   let bootDone = false;
   context.work.once("layout-boot", "now", async actor => {
@@ -370,11 +377,17 @@ export default implement(layoutModule, (context, caller) => {
           show({ words: words ? inWords(words) : "" });
         };
         for (const kind of [deviceState, teamTemplate, tabHandoff]) stay.live(kind, {}, tell);
+        return ui?.host.language.subscribe(tell);
       },
       [statusTextWidth.id]: (stay: Stay, show: (state: { readonly words: string; readonly tone?: "quiet" | "attention" }) => void) => {
         textWidthShow = show;
-        show({ words: widthWords(currentTextWidth()) });
-        const cleanup = () => { if (textWidthShow === show) textWidthShow = null; };
+        const tell = () => show({ words: widthWords(currentTextWidth()) });
+        const stop = ui?.host.language.subscribe(tell);
+        if (!stop) tell();
+        const cleanup = () => {
+          stop?.();
+          if (textWidthShow === show) textWidthShow = null;
+        };
         stay.leaving(cleanup);
         return cleanup;
       },

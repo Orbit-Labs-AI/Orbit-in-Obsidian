@@ -37,7 +37,7 @@ const visible = (id: string) => { const row = document.querySelector(`[data-id="
 const scroll = async (screen: Screen, top: number) => { await screen.run((top: number) => { document.querySelector("#list")!.scrollTop = top; }, top); await screen.rest(20); };
 
 export const list: readonly Proof[] = [
-  { name: "of ten thousand rows only the seen ones are in the page, in the scroll bar of the place around it, and the last one can be reached", async run({ screen }) {
+  { tags: ["ui.chunked-lists"], name: "of ten thousand rows only the seen ones are in the page, in the scroll bar of the place around it, and the last one can be reached", async run({ screen }) {
     await screen.run(long, 10_000);
     await screen.rest(60);
     for (const top of [0, 100, 333, 7000, 121_111, 1e9, 212, 0]) {
@@ -90,7 +90,7 @@ export const list: readonly Proof[] = [
     await screen.rest(40);
     assert.deepEqual([await screen.run(focus), await screen.run(visible, "r3")], ["r3", true], "a row that was scrolled away comes back");
   } },
-  { name: "keys go through all rows and keep the focused one in sight, also far away", async run({ screen }) {
+  { tags: ["ui.chunked-lists"], name: "keys go through all rows and keep the focused one in sight, also far away", async run({ screen }) {
     await screen.run(long, 10_000);
     await screen.rest(60);
     await screen.run(() => document.querySelector<HTMLElement>('[data-id="r0"]')!.focus());
@@ -300,7 +300,7 @@ export const list: readonly Proof[] = [
         for (let y = 0; ; y += 500) {
           scrollTo(0, y);
           await new Promise(done => requestAnimationFrame(() => setTimeout(done)));
-          for (const row of box.querySelectorAll<HTMLElement>(".orbit-list-line")) seen.set(row.dataset.id!, row.innerText);
+          for (const row of box.querySelectorAll<HTMLElement>(".orbit-list-line")) seen.set(row.dataset.id!, row.textContent ?? "");
           if (box.scrollWidth > width) wrong.push(`${width}: ${box.scrollWidth} px wide`);
           if (y > document.documentElement.scrollHeight) break;
         }
@@ -363,7 +363,7 @@ export const list: readonly Proof[] = [
     const small = await screen.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-list-line, .orbit-list-line button, .orbit-stem-fold")].map(one => [one.className.replaceAll("orbit ", ""), Math.round(one.getBoundingClientRect().height)] as const).filter(([, height]) => height < 44));
     assert.deepEqual(small, []);
   } },
-  { name: "an empty fact draws nothing and shows no leader dots, while a filled fact keeps its dots", async run({ screen }) {
+  { name: "a blank fact draws nothing and neither blank nor filled facts have leader dots", async run({ screen }) {
     await screen.size(1100, 760, false);
     await screen.run(() => {
       type Item = { readonly id: string; readonly name: string; readonly under: string | null };
@@ -396,6 +396,6 @@ export const list: readonly Proof[] = [
     });
     assert.deepEqual(state.empty, { dots: false, cellText: "" }, JSON.stringify(state));
     assert.deepEqual(state.blank, { dots: false, cellText: "" }, JSON.stringify(state));
-    assert.deepEqual(state.filled, { dots: true, cellText: "Due tomorrow" }, JSON.stringify(state));
+    assert.deepEqual(state.filled, { dots: false, cellText: "Due tomorrow" }, JSON.stringify(state));
   } },
 ];
