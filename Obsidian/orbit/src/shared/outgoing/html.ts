@@ -2,8 +2,8 @@ import type { Span } from "../markdown/tree.ts";
 import type { Cut, FileRef, NoteRef, Ways } from "../outgoing.ts";
 import {
   MEDIA_TAGS, MENTION_BEFORE, PAIRED_MEDIA_TAGS, RESOURCE_TAGS, URL_ATTRS, WEB_SCHEME,
-  classifyTarget, commentWhat, findCloseTag, htmlTagAt, sortedSpansOverlap, summary,
-  trimTrailingPunctuation, wikiWords, type HtmlLimits,
+  classifyTarget, commentWhat, findCloseTag, htmlTagAt, labelForRef, sortedSpansOverlap, summary,
+  trimTrailingPunctuation, wikiWords, type HtmlLimits, type HtmlTag,
 } from "./helpers.ts";
 
 export interface HtmlScanContext {
@@ -25,8 +25,8 @@ export function scanTextForLocalAndMentions(ctx: HtmlScanContext, from: number, 
   const { source, addCut } = ctx;
   const slice = source.slice(from, to);
   const blocked: Span[] = [];
-  if (slice.includes(":")) {
-    const bareAddress = /<([a-z][a-z0-9+.-]*:[^>\s]*)>|(?<![\w/])(?:([a-z][a-z0-9+.-]*:\/\/[^\s<>)"'`\]]+)|((?:obsidian|file|app|vscode(?:-insiders)?|cursor):\/??[^\s<>)"'`\]]+)|([A-Za-z]:[\\/][^\s<>)"'`\]]+))/gi;
+  if (slice.includes(":") || slice.includes("\\\\")) {
+    const bareAddress = /<([a-z][a-z0-9+.-]*:[^>\s]*)>|(?<![\w/\\])(?:([a-z][a-z0-9+.-]*:\/\/[^\s<>)"'`\]]+)|((?:obsidian|file|app|vscode(?:-insiders)?|cursor):\/??[^\s<>)"'`\]]+)|([A-Za-z]:[\\/][^\s<>)"'`\]]+)|(\\\\[^\s\\/<>)"'`\]]+\\[^\s<>)"'`\]]+))/gi;
     for (const m of slice.matchAll(bareAddress)) {
       const hitFrom = from + m.index;
       const isBracketed = m[1] !== undefined;
@@ -98,7 +98,7 @@ export function scanHtmlRegion(ctx: HtmlScanContext, from: number, to: number, b
       const tag = htmlTagAt(source, pos, to, limits);
       if (tag) {
         flushText(pos);
-        if (!tag.close && !tag.selfClosing && (tag.name === "code" || tag.name === "pre" || tag.name === "style")) {
+        if (!tag.close && !tag.selfClosing && (tag.name === "code" || tag.name === "pre")) {
           const closer = findCloseTag(source, tag.name, tag.end, to, limits);
           pos = closer ? closer.end : to;
           textStart = pos;
@@ -127,6 +127,7 @@ export function scanHtmlRegion(ctx: HtmlScanContext, from: number, to: number, b
               continue;
             }
           }
+          stripPrivateUrlAttrs(tag, addCut, true);
           pos = tag.end;
           textStart = pos;
           continue;
@@ -177,7 +178,8 @@ export function scanHtmlRegion(ctx: HtmlScanContext, from: number, to: number, b
             textStart = pos;
             continue;
           }
-          if (tag.name === "script" && closer) { pos = closer.end; textStart = pos; continue; }
+        } else if (!tag.close) {
+          stripPrivateUrlAttrs(tag, addCut, false);
         }
         pos = tag.end;
         textStart = pos;
@@ -205,4 +207,35 @@ export function scanHtmlRegion(ctx: HtmlScanContext, from: number, to: number, b
   }
   flushText(to);
   return to;
+}
+
+function stripPrivateUrlAttrs(tag: HtmlTag, addCut: (cut: Cut) => boolean, skipHref: boolean): void {
+  for (const attr of tag.attrs) {
+    if (skipHref && (attr.name === "href" || attr.name === "xlink:href")) continue;
+    if (attr.name === "srcset") {
+      let firstBad: { readonly kind: Cut["kind"]; readonly what: string; readonly ref?: FileRef } | null = null;
+      for (const part of attr.value.split(",")) {
+        const url = part.trim().split(/\s+/)[0] ?? "";
+        if (!url) continue;
+        const cls = classifyTarget(url, true, true);
+        if (cls.kind === "local") { firstBad = { kind: "local-address", what: summary(cls.address) }; break; }
+        if (cls.kind === "attachment" || cls.kind === "vault-note") {
+          const target = cls.kind === "attachment" ? cls.target : cls.ref.note;
+          firstBad ??= { kind: "attachment", what: summary(target), ref: { target, words: "", width: null } };
+        }
+      }
+      if (firstBad) {
+        addCut({ from: attr.from, to: attr.to, insert: "", kind: firstBad.kind, does: "out", what: firstBad.what, ...(firstBad.ref ? { ref: firstBad.ref } : {}) });
+      }
+    } else if ((URL_ATTRS as readonly string[]).includes(attr.name)) {
+      const cls = classifyTarget(attr.value, true, false);
+      if (cls.kind === "local") {
+        addCut({ from: attr.from, to: attr.to, insert: "", kind: "local-address", does: "out", what: summary(cls.address) });
+      } else if (cls.kind === "attachment") {
+        addCut({ from: attr.from, to: attr.to, insert: "", kind: "attachment", does: "out", what: summary(cls.target), ref: { target: cls.target, words: "", width: null } });
+      } else if (cls.kind === "vault-note" || cls.kind === "anchor-block") {
+        addCut({ from: attr.from, to: attr.to, insert: "", kind: "vault-link", does: "out", what: summary(labelForRef(cls.ref)), ref: cls.ref });
+      }
+    }
+  }
 }
