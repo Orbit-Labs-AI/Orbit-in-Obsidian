@@ -13,7 +13,6 @@ import type {
 } from "../../contracts/editor.ts";
 import type { Life } from "../life.ts";
 import { NoteEffects, type EditorCalls } from "./editor-calls.ts";
-import { setAccessibleLabel } from "./frame.ts";
 import { setIcon } from "./internals.ts";
 import { noteInfoOf, paneIdOf, rectFromCoords } from "./paragraph.ts";
 import { fieldLife } from "./ports.ts";
@@ -206,9 +205,7 @@ export class MarkBadgeWidget extends WidgetType {
       button.appendChild(iconHost);
     }
     if (this.#badge.text) button.setAttribute("data-orbit-text", this.#badge.text);
-    if (this.#badge.label) {
-      setAccessibleLabel(button, this.#badge.label, button);
-    }
+    if (this.#badge.label) button.setAttribute("data-orbit-label", this.#badge.label);
     return button;
   }
 

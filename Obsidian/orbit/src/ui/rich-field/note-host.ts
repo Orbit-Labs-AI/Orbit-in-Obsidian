@@ -5,7 +5,7 @@ import type { MarkdownPostProcessor } from "./internals.ts";
 import { createNoteMarksExtension, type NoteMarksPaneHandle } from "./note-marks.ts";
 import { createNotePanelsExtension, type NotePanelsPaneHandle } from "./note-panels.ts";
 import { createNotePicksExtension, type NotePicksPaneHandle } from "./note-picks.ts";
-import { createNoteReadingHost } from "./note-reading.ts";
+import { createNoteReadingHost, type NoteViews } from "./note-reading.ts";
 import type { Trigger } from "./types.ts";
 
 export type NoteExtension = Extension;
@@ -25,10 +25,12 @@ export interface NoteHostController {
   syncTriggers(): void;
   syncNoteMarks(): void;
   syncNotePanels(): void;
+  /** An editor sees this by itself, a drawn note doesn't. */
+  notesRenamed(): void;
   deactivate(): void;
 }
 
-export function createNoteHost(calls = new EditorCalls()): NoteHostController {
+export function createNoteHost(calls = new EditorCalls(), views?: NoteViews): NoteHostController {
   let active = false;
   let ports: NoteHostPorts | null = null;
   const pickPanes = new Set<NotePicksPaneHandle>();
@@ -78,7 +80,7 @@ export function createNoteHost(calls = new EditorCalls()): NoteHostController {
     },
   });
 
-  const readingHost = createNoteReadingHost(getNoteMarks, calls);
+  const readingHost = createNoteReadingHost(getNoteMarks, calls, views);
 
   return {
     extension: [picksHost.extension, marksExtension, panelsExtension],
@@ -103,6 +105,9 @@ export function createNoteHost(calls = new EditorCalls()): NoteHostController {
     },
     syncNotePanels() {
       for (const pane of [...panelPanes]) pane.sync();
+    },
+    notesRenamed() {
+      readingHost.sync();
     },
     deactivate() {
       active = false;
