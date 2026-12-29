@@ -432,6 +432,8 @@ test("export.markdown: dialog, properties, Leave them out AlertBar, folder/zip/m
       },
     },
   );
+  const said: string[] = [];
+  mod.say = text => { said.push(mod.inLanguage(text)); };
   await mod.pdf.load();
 
   const runFolder = await mod.run({
