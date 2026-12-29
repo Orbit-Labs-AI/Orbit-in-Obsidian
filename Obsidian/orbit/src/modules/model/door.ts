@@ -8,6 +8,7 @@ import { isHostRefusalReason } from "../../shared/model/exchange.ts";
 import { belongsTo, ownerId } from "../../shared/model/profiles.ts";
 import { mostBytes, outgoing } from "../../shared/model/routes.ts";
 import { isOwn } from "../../shared/model/server.ts";
+import { monthLimitApplies } from "./consent.ts";
 import { Flow } from "./flow.ts";
 import type { Plan, Wanted } from "./selection.ts";
 
@@ -154,7 +155,7 @@ export function doorOf<Known>(context: Context, { keys: ring, known, stands, cho
     if (asked && longest < 1) throw new Refusal("answer-full", refuses["answer-full"]);
     const read = terms.work === "vectors" && terms.provider === "google" ? bytes : Math.min(bytes, contextWindow);
     const cost = Math.ceil(read * dearest.read + longest * dearest.written);
-    if (month.limit > 0 && month.used! + cost > month.limit * 1_000_000) throw new Refusal("month-limit", refuses["month-limit"]);
+    if (monthLimitApplies(terms) && month.used! + cost > month.limit * 1_000_000) throw new Refusal("month-limit", refuses["month-limit"]);
     return { terms, read, longest, cost };
   };
   /** Everything as it stands at this moment, except for what one exchange has reserved for itself. */
