@@ -46,7 +46,15 @@ const general = async () => {
 const says = (sentence: string) => hand.until("it says: " + sentence, sentence => [...document.querySelectorAll<HTMLElement>(".setting-item")].some(one => one.innerText.replace(/\s+/g, " ").trim().includes(sentence)), sentence);
 const closeSettings = () => hand.run(() => { (window as any).app.setting.close(); });
 const file = async (name: string) => (await session.readVaultFile(".obsidian/themes/Orbit/" + name)).text;
-const appearance = async () => JSON.parse((await session.readVaultFile(".obsidian/appearance.json")).text ?? "{}") as Record<string, unknown>;
+/** Obsidian writes its configuration a second after a change; whoever reloads it before gets the old one. */
+const saved = async (theme: string) => {
+  let now: unknown;
+  for (const end = Date.now() + 6000; Date.now() < end; await new Promise(done => setTimeout(done, 200))) {
+    now = (JSON.parse((await session.readVaultFile(".obsidian/appearance.json")).text || "{}") as Record<string, unknown>)["cssTheme"] ?? "";
+    if (now === theme) return;
+  }
+  assert.equal(now, theme, "Obsidian has saved the theme");
+};
 
 if (scenario === "first") {
   let before: Record<string, string>;
@@ -88,9 +96,7 @@ if (scenario === "first") {
     await closeSettings();
   });
   step("the look is there from the first moment after a restart, and stays when Orbit is switched off", async () => {
-    await hand.until("Obsidian has kept it", () => true);
-    for (const end = Date.now() + 6000; Date.now() < end && (await appearance())["cssTheme"] !== "Orbit";) await new Promise(done => setTimeout(done, 200));
-    assert.equal((await appearance())["cssTheme"], "Orbit");
+    await saved("Orbit");
     await session.relaunch();
     await wears(samples.light["--background-primary"]);
     await ready();
@@ -228,6 +234,7 @@ if (scenario === "first") {
   });
   step("on a phone and on a tablet a finger puts it on, and the settings say so", async () => {
     await dark(false);
+    await saved("");
     for (const [name, width, height] of [["phone", 390, 844], ["tablet", 820, 1180]] as const) {
       await shape(width, height, true);
       await session.host.cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: true });
@@ -247,6 +254,7 @@ if (scenario === "first") {
         await hand.picture("phone-orbit");
         await hand.press("the button", words.go);
         await pageGone();
+        await saved("Orbit");
       }
       await general();
       await says(words.wears.orbit);

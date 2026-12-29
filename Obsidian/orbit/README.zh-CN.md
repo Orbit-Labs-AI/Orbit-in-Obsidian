@@ -38,6 +38,8 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 
 `node Obsidian/orbit/test/modules/config/connected.app.check.ts` 在 Obsidian 中检查设置、首页和查找，可选部分为 `kept`、`off`、`first`、`again`、`find`、`looks-en`、`looks-zh`、`ways-one`、`ways-six` 和 `ways-ribbon`。在 `kept`、`off` 或 `find` 后加上 `-own`，设置会在独立窗口中打开，这也是 Obsidian 的默认方式。
 
+`node Obsidian/orbit/test/modules/ui/look.app.check.ts` 在 Obsidian 中走一遍 Orbit 的外观与自己的主题之间的选择，可选部分为 `first`、`start`、`own`、`refused`、`looks-en` 和 `looks-zh`。`npm run check:look` 说明安装包里的外观是否就是映射生成的那一个；修改方法见[模块说明](src/modules/ui/README.zh-CN.md)。
+
 `node Obsidian/orbit/test/modules/export/settings.app.check.ts` 在 Obsidian 中以英文和中文检查导出的两项设置：接管 `orbit-pdf` 原来保存的值，修改后“导出为 PDF”立即生效。
 
 最后两条命令需要 Obsidian 桌面端。第二条接受 `ways`、`states`、`offered`、`lost`、`team`、`restart`、`note` 或 `phone` 之一，在隔离的仓库中检查样例模块。改用 `detail` 可检查 `detail.open` 返回后任务页是否仍能接收更新并启动任务。第一条使用的[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)会检查桌面端的导入，并在单独加载、模拟手机以及与原有插件同时加载时，检查反复重载后是否残留节点、监听器或全局变量。
