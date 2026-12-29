@@ -75,6 +75,7 @@ test("the status bar says whether work is out, waits or has stopped, and is quie
   strictEqual(calm(at, now({ phase: "working", waiting: 1 })).phase, "working");
   strictEqual(calm(null, asking).phase, "working");
   strictEqual(calm(now({ phase: "offline" }), asking).phase, "working");
+  deepStrictEqual(said(now({ held: 1 })).long, ["其余内容都已同步。", "Everything else is in step."], "a page never says that all is out above a file that isn't");
   ok(said(at).short.every(words => /\d\d/.test(words)));
 });
 
