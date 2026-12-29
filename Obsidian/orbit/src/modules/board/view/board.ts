@@ -1,8 +1,9 @@
 import { boardLayouts, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { act, amongOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
+import { countWaiting as inboxCountWaiting, inboxModule, openInbox as openInboxOp } from "../../../contracts/inbox.ts"
 import { projects as projectRecords, type Project } from "../../../contracts/project.ts"
-import { deletedPlaces, listDeleted, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, TieSources, type Assignee, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../contracts/task.ts"
+import { createTask, deletedPlaces, listDeleted, restoreTask, statuses, taskFields, taskItem, tasks as taskRecords, TieSources, type Assignee, type DeletedPlace, type InTrash, type Task, type TaskKey } from "../../../contracts/task.ts"
 import { Refusal, undo, type Draw, type Item as Contributed, type Json, type Key, type Revision, type Screen, type Stay } from "../../../kernel/index.ts"
 import { asWritten, derived, fill, state, toast, type From, type Line as MenuLine, type Live, type Screens, type State, type Surface, type ToolbarAction, type Widths, type Words } from "../../../ui/index.ts"
 import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
@@ -20,7 +21,7 @@ export type EditField = "due" | "start" | "estimate" | "priority" | "project" | 
 type RevisionOf = (key: TaskKey) => Revision
 export type Came = "done" | "changed" | "refused"
 export type Guest = Contributed<LayoutData, Draw>
-export type Around = Pick<Screens, "again" | "lines" | "pressed" | "stay">
+export type Around = Pick<Screens, "again" | "lines" | "pressed" | "stay"> & { readonly notes?: Pick<Screens["notes"], "show"> }
 
 const CHIPS: Readonly<Record<string, Chip>> = taskKind.chips
 export const pair = (name: Name): Words => [name.zh, name.en]
@@ -72,6 +73,8 @@ export class Board {
   readonly counts: Live<Tally>
   readonly widths: State<Widths>
   readonly deleted = state<{ readonly all: number; readonly places: ReadonlyMap<string, DeletedPlace> }>({ all: 0, places: new Map() })
+  readonly loadFailed = state<Words | null>(null)
+  readonly inboxWaiting = state(0)
   /** The rows that are chosen, by their IDs, to be changed in one act. */
   readonly chosen = state<ReadonlySet<string>>(new Set())
   readonly trash = state(0)
@@ -83,7 +86,12 @@ export class Board {
   readonly #identityTick = state(0)
   readonly #device: string
   readonly #call: Send
+
   readonly #moving = new Map<string, Promise<unknown>>()
+  #watchStops: (() => void)[] = []
+  #watch: () => void = () => {}
+  #inboxOn = false
+  #stopInbox: (() => void) | undefined
   #now = new WeakMap<Item, ItemNow | null>()
   #cameFromToday = false
   #last: { readonly key: string; readonly back: Back } | null = null
@@ -98,7 +106,6 @@ export class Board {
     this.reads = key => readable(stay.fate(taskRecords, key as TaskKey))
     const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, screen)
     this.view = opened.view
-    life.own(stay.items(boardLayouts, all => { this.guests.value = all.filter(one => one.data.of.includes(taskKind.of)) }))
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
     this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value, guests.value))
     this.guest = derived(() => this.guests.value?.find(one => one.data.layout === this.layout.value))
@@ -122,16 +129,40 @@ export class Board {
       for (const [box, value] of late) box.value = value as never
       late.clear()
     })
-    life.own(stay.live(taskRecords, {}, rows => { this.#now = new WeakMap(); show(this.rows, rows) }))
-    life.own(stay.live(projectRecords, {}, rows => { this.#now = new WeakMap(); show(this.#projects, rows) }))
-    life.own(stay.answer(deletedPlaces, {}, ({ all, places }) => show(this.deleted, { all, places: new Map(places.map(one => [one.key, one])) })))
+    const clearFail = () => { if (this.loadFailed.peek()) this.loadFailed.value = null }
+    const watchInbox = () => {
+      this.#stopInbox?.()
+      this.#stopInbox = undefined
+      if (!this.#inboxOn) { this.inboxWaiting.value = 0; return }
+      this.#stopInbox = stay.answer(inboxCountWaiting, {}, ({ count }) => show(this.inboxWaiting, count), () => show(this.inboxWaiting, 0))
+    }
+    this.#watch = () => {
+      for (const stop of this.#watchStops) stop()
+      this.#watchStops = [
+        stay.items(boardLayouts, all => { this.guests.value = all.filter(one => one.data.of.includes(taskKind.of)) }),
+        stay.live(taskRecords, {}, rows => { this.#now = new WeakMap(); clearFail(); show(this.rows, rows) }),
+        stay.live(projectRecords, {}, rows => { this.#now = new WeakMap(); clearFail(); show(this.#projects, rows) }),
+        stay.answer(deletedPlaces, {}, ({ all, places }) => show(this.deleted, { all, places: new Map(places.map(one => [one.key, one])) }), () => {}),
+        stay.items(itemPages, all => { this.#now = new WeakMap(); this.code.value = all.find(one => one.data.kind === taskKind.of)?.code }),
+      ]
+      if (this.#inboxOn) watchInbox()
+    }
+    this.#watch()
+    if (typeof stay.modules === "function") {
+      life.own(stay.modules(all => {
+        const on = all.some(one => one.of.id === inboxModule.id && one.state === "running")
+        if (on === this.#inboxOn) return
+        this.#inboxOn = on
+        watchInbox()
+      }))
+    }
+    life.own(() => { this.#stopInbox?.(); this.#stopInbox = undefined; for (const stop of this.#watchStops) stop(); this.#watchStops = [] })
     life.effect(() => {
       const limit = this.trash.value
       if (limit) return stay.answer(listDeleted, { limit }, found => { this.inTrash.value = found })
       this.inTrash.value = null
     })
     life.own(stay.rights(() => { this.#now = new WeakMap(); show(this.#rights, this.#rights.peek() + 1) }))
-    life.own(stay.items(itemPages, all => { this.#now = new WeakMap(); this.code.value = all.find(one => one.data.kind === taskKind.of)?.code }))
     if (typeof stay.items === "function") {
       life.own(stay.items(identityReads, all => {
         const item = all[0]
@@ -178,8 +209,12 @@ export class Board {
     let drawn: BoardRows<Item> | undefined
     this.shown = derived(() => this.#projects.value && this.tasks.value && (drawn = boardRows(this.tasks.value.items, this.source.value, this.asked.value, drawn)))
     this.counts = derived(() => {
-      const base = ["status", "project", "priority", "assignees"], group = this.asked.value.group
-      return tally(this.tasks.value?.items ?? [], this.source.value, askedOf(this.view.value, guests.value), { chips: Object.fromEntries(this.chips().map(([id, chip]) => [id, chip.filters])), fields: group && !base.includes(group) ? [...base, group] : base })
+      const base = ["status", "when", "project", "priority", "assignees", "tags"], group = this.asked.value.group
+      const chipSpecs = Object.fromEntries([
+        ...this.chips().map(([id, chip]) => [id, chip.filters] as const),
+        ...this.alone ? [] : [["related", { concerns: [{ ref: "me" as const }] }] as const],
+      ])
+      return tally(this.tasks.value?.items ?? [], this.source.value, askedOf(this.view.value, guests.value), { chips: chipSpecs, fields: group && !base.includes(group) ? [...base, group] : base })
     })
 
     stay.on(showing, ({ item, open }) => {
@@ -189,7 +224,21 @@ export class Board {
 
   }
 
-  place(layout: string) { return `board/${this.stay.me}/${this.opened.start.value}/${layout}` }
+  place(_layout?: string) { return `${this.opened.visit ? "visit:" : ""}board/${this.stay.me}/${this.opened.start.value}` }
+  retry() {
+    this.loadFailed.value = null
+    this.#watch()
+  }
+  showNote(path: string): boolean {
+    const show = this.ui.notes?.show
+    if (!show) return false
+    void show(path)
+    return true
+  }
+  openInbox() {
+    if (!this.#inboxOn) return
+    return this.stay.call(openInboxOp, {})
+  }
   get alone() { return this.stay.workspace.kind === "solo" }
   get people() { return !this.alone || this.known.value.length > 0 }
   chips() { return Object.entries(CHIPS).filter(([, chip]) => !(this.alone && chip.for)) }
@@ -264,6 +313,7 @@ export class Board {
     for (const [name, filter] of Object.entries(chip.filters)) this.filter(name, on ? undefined : filter)
   }
   clear() { this.#cameFromToday = false; this.set({ search: undefined, filters: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
+  clearFilters() { this.set({ filters: undefined }) }
   resetDisplay() { this.set({ group: undefined, order: undefined, fields: undefined, levels: undefined, done: undefined, showCanceled: undefined, showArchived: undefined }) }
   all(part: TodayPart) { this.#cameFromToday = false; this.#leaveToday(); this.set({ layout: "list", search: undefined, filters: { today: [part] }, done: "all" }) }
 
@@ -302,9 +352,22 @@ export class Board {
     const keys = this.trash.peek() ? this.inTrash.peek()?.tasks.map(one => one.key) ?? [] : this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.item.key] : []) ?? []
     return this.stay.call(openItem, { item: item.key, among: amongOf(keys, item.key) })
   }
+  /** Why the board cannot write right now, or null when writes are allowed. */
+  readOnlyReason(): Words | null {
+    this.#rights.value
+    const may = this.stay.may(createTask, { title: "x" })
+    return may.yes ? null : pair(may.says)
+  }
   /** What other modules offer for all that is shown, such as an export: their operations get it as `items`. */
   offered(): readonly MenuLine[] {
     return this.ui.lines("board", { items: this.shown.peek()?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.id] : []) ?? [] })
+  }
+  /** The one list of board-level menu lines (export, fetch, scan scope) that any head menu can draw without naming other modules. */
+  menu(): readonly MenuLine[] {
+    return this.ui.lines("board", { items: this.shown.value?.rows.flatMap(row => row.kind === "item" && !row.context ? [row.id] : []) ?? [] })
+  }
+  offeredAt(at: string): readonly MenuLine[] {
+    return this.ui.lines(at)
   }
   /** What they offer for a task and for any item, under the signs of a row as in the dialog. */
   offeredFor(item: Item): readonly ToolbarAction[] {
@@ -408,7 +471,7 @@ export class Board {
       const name = row?.title ?? title
       if (!row) return fill(words.deleted, { title: name })
       if (row.archived !== item.row.archived) return fill(row.archived ? words.archived : words.back, { title: name })
-      return fill(words.now, { title: name, state: pair(statuses[row.status]) })
+      return fill(words.now, { title: name, state: pair(statuses[row.status] ?? taskKind.fields.status.none) })
     }
   }
 }

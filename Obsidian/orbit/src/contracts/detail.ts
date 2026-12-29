@@ -66,6 +66,8 @@ export interface PartData {
   readonly as: "text" | "rows" | "own";
   readonly for?: Workspace;
   readonly empty?: Name;
+  /** One line at first that says what is in it; one press opens it. */
+  readonly folded?: true;
   readonly add?: { readonly name: Name; readonly typed?: (item: never, words: string, rank: string) => Act; readonly chosen?: (item: never, all: readonly Seen<never>[], rank: string) => Act };
   readonly move?: (item: never, moved: Seen<never>, to: Moved) => Act;
 }
@@ -119,11 +121,12 @@ export const itemKind = <const K extends string>(kind: K) => ({
 });
 
 export type Mark = "backlog" | "todo" | "in-progress" | "in-review" | "done" | "canceled" | "waiting" | "overdue" | "failed" | "running";
-export type Said = string | number | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day };
+/** A name says the same in both languages, such as several people or a part of a sentence. */
+export type Said = string | number | Name | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day };
 export interface Line { readonly words: Name; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
 
 export interface Answer { readonly words: string; readonly along: readonly Seen[] }
-export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number>> }
+export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number | Name>> }
 export interface Step {
   readonly id: string;
   readonly name: Name;
@@ -144,7 +147,8 @@ interface Shown {
   readonly values: Values;
   readonly texts: Readonly<Record<string, Text>>;
   readonly path: readonly { readonly title: string; readonly item?: Key }[];
-  readonly state: { readonly words: Name; readonly mark: Mark };
+  /** `whole`: the words are a sentence of their own, not one word that a step changes. */
+  readonly state: { readonly words: Name; readonly mark: Mark; readonly whole?: true };
   readonly lines: readonly Line[];
 }
 export type ItemNow =
@@ -167,6 +171,8 @@ export interface Row {
 export interface PartCode {
   readonly rows?: (item: Key, stay: Stay, show: (rows: readonly Row[]) => void) => Stop;
   readonly draw?: Draw;
+  /** For a part of its own: says in words what is in it, beside its name. As long as that is null there is nothing, and the part isn't there. */
+  readonly says?: (item: Key, stay: Stay, show: (what: Name | null) => void) => Stop;
 }
 /** `refused` locks it and says why, with the way that would close a circle; it stands there all the same. */
 export interface Choice { readonly value: unknown; readonly title: string; readonly under?: string; readonly mark?: Mark; readonly refused?: Name }
