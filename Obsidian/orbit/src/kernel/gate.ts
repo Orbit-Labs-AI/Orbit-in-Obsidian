@@ -59,6 +59,8 @@ const reaches = collection({ id: "ops.reaches", feature: "ops.dispatch", place: 
 export interface Eye extends Look, Archive {
   readonly signal: AbortSignal;
   readonly by: By;
+  /** What the gate would say to this caller now, the limits of its run included. It takes no input, so the answer tells nothing about a record. */
+  may(operation: Operation): May;
 }
 type Speak = (caller: Caller, eye: Look & Archive, key: string) => Speaker & Eye & { readonly key: string };
 export interface Doing<I = any, O = any, P = any, S = any> {
@@ -649,7 +651,7 @@ export class Gate {
           await this.#enter(living.signal, { ...caller, signal: turn });
           stopped();
           allow(this.may(caller, operation, input));
-          const eye = Object.freeze({ signal: turn, ...this.look(by, turn, observe, of => home.owns(of), undefined, shared) });
+          const eye = Object.freeze({ signal: turn, ...this.look(by, turn, observe, of => home.owns(of), undefined, shared), may: (other: Operation) => this.may(caller, other) });
           return this.#look(look(value, eye), call, () => { last = this.#host.clock.now(); });
         }, () => last);
       }

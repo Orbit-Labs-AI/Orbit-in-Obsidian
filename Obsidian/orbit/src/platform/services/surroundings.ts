@@ -1,5 +1,6 @@
 import type { App, EventRef, Platform } from "obsidian";
 import type { Clock, Language } from "../../kernel/index.ts";
+import { usesSync } from "../obsidian-sync/borrowed.ts";
 import type { BorrowedReport } from "../borrowed.ts";
 import { surroundingsChanged, type Surroundings } from "../../contracts/services.ts";
 
@@ -23,6 +24,7 @@ export interface SurroundingsController {
 
 export function createSurroundingsController(options: {
   readonly read: () => Surroundings;
+  readonly readCarrier?: () => Surroundings["carrier"];
   readonly emit: (snapshot: Surroundings) => void;
   readonly signal: AbortSignal;
 }): SurroundingsController {
@@ -51,7 +53,7 @@ export function createSurroundingsController(options: {
     get timeZone() { return current.timeZone; },
     get reducedMotion() { return current.reducedMotion; },
     get online() { return current.online; },
-    get carrier() { return current.carrier; },
+    get carrier() { return carrierOverride !== undefined || !options.readCarrier ? current.carrier : options.readCarrier(); },
   };
 
   return {
@@ -108,13 +110,11 @@ export function createObsidianSurroundings(options: {
     : platform.isMacOS ? "mac" : platform.isWin ? "windows" : platform.isLinux ? "linux" : "other";
   const windows = new Map<Window, { stop: AbortController; observer: MutationObserver | undefined }>();
 
-  const readCarrier = (): Surroundings["carrier"] => {
-    if (borrowed.read("syncPlugin", sync => sync.enabled)) return "obsidian-sync";
-    if (detectGit?.()) return "git";
-    return null;
-  };
+  let git = false;
+  const readCarrier = (): Surroundings["carrier"] => usesSync(app) ? "obsidian-sync" : git ? "git" : null;
 
   const read = (): Surroundings => {
+    git = detectGit?.() === true;
     const doc = typeof document !== "undefined" ? document : undefined;
     const win = typeof window !== "undefined" ? window : undefined;
     const dark = Boolean(doc?.body?.classList.contains("theme-dark"));
@@ -137,7 +137,7 @@ export function createObsidianSurroundings(options: {
   };
 
   const controller = createSurroundingsController({
-    read,
+    read, readCarrier,
     emit: snapshot => emit(surroundingsChanged, snapshot),
     signal,
   });

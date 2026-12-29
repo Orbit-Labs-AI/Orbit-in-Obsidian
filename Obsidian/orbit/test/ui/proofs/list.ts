@@ -174,6 +174,35 @@ export const list: readonly Proof[] = [
     await screen.rest(60);
     assert.equal(await screen.run(focus), "group\nguide");
   } },
+  { name: "a whereabouts step uses the room it has without cutting off, and when shortened opens in full via its hint", async run({ screen }) {
+    await screen.run(() => {
+      orbit.speak("en");
+      const rows = Array.from({ length: 24 }, (_, i) => ({ id: `t${i}`, name: i === 0 ? "Deliver the first edition of the migratory bird handbook to press" : `Task ${i}`, ...(i === 1 ? { of: "t0" } : i === 2 ? { of: "t1" } : i >= 3 ? { of: "t2" } : {}) }));
+      orbit.stand("list", () => orbit.list({
+        label: ["任务", "Tasks"], empty: ["空", "Empty"], place: "path-hint", rows,
+        id: r => r.id, name: r => r.name, facts: [], parent: r => r.of ?? null,
+        group: () => "guide", groups: [{ id: "guide", name: ["候鸟手册", "Guide to migratory birds"] }],
+      }), "height:320px;width:360px;overflow:auto");
+    });
+    await screen.rest(60);
+    await screen.run(() => { const row = document.querySelector<HTMLElement>('[data-id="t0"]')!; document.querySelector("#list")!.scrollTop = row.offsetTop + 1; });
+    await screen.rest(60);
+    const lone = await screen.run(() => { const step = document.querySelector<HTMLElement>(".orbit-whereabouts-step")!; return { count: document.querySelectorAll(".orbit-whereabouts-step").length, text: step.textContent, cut: step.scrollWidth > step.clientWidth + 1 }; });
+    assert.deepEqual(lone, { count: 1, text: "Guide to migratory birds", cut: false });
+    await screen.run(() => { const row = document.querySelector<HTMLElement>('[data-id="t8"]')!; document.querySelector("#list")!.scrollTop = row.offsetTop; });
+    await screen.rest(60);
+    const target = await screen.run(() => {
+      const steps = [...document.querySelectorAll<HTMLElement>(".orbit-whereabouts-step")];
+      const cut = steps.find(step => step.scrollWidth > step.clientWidth + 1);
+      if (!cut) return null;
+      const box = cut.getBoundingClientRect();
+      return { text: cut.textContent, x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    });
+    assert.ok(target, "expected at least one deep whereabouts step to shorten at 360 px");
+    await screen.move(target);
+    await screen.rest(520);
+    assert.equal(await screen.run(() => document.querySelector('.orbit-layer[data-kind="hint"]')?.textContent ?? null), target.text);
+  } },
   { name: "a press opens the row, but not one on something in it, on its sign to collapse, or while text is being marked", async run({ screen }) {
     await screen.run(long, 40);
     await screen.rest(40);
