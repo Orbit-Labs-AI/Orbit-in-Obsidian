@@ -6,9 +6,11 @@ import { viewType } from "../host.ts";
 import { inLanguage, type Language } from "../words.ts";
 import type { Look, Looks } from "./looks.ts";
 import { NEUTRAL, restored, taken, type Declared, type Seat } from "./stage.ts";
+import { whenTabVisible, type VisibilityAround } from "./visibility.ts";
 
 /** What the shell gives the views: their page, their look, and places for the title of a main view, until it is told to end. */
 export interface Around {
+  readonly host: VisibilityAround;
   readonly looks: Looks;
   stage(place: HTMLElement, declared: Declared, seat: Seat): void;
   places(declared: Declared, leaf: WorkspaceLeaf): Live<readonly Line[]>;
@@ -20,8 +22,9 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 const dataOf = ({ what }: Declared) => what.data as ViewData;
 export const typeOf = (declared: Declared) => viewType(declared.what.id);
 
+
 /** The views of one declaration, for the leaves of Obsidian. Their layout keeps only the name of the view and its input. Obsidian asks for the name before the view is complete. */
-export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { looks, stage, places }: Around) {
+export function viewOf(declared: Declared, language: () => Language, belongs: () => boolean | undefined, { host, looks, stage, places }: Around) {
   const { icon, name } = declared.what, data = dataOf(declared);
   return class extends ItemView {
     override navigation = data.place === "main";
@@ -29,6 +32,7 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
     declare readonly titleEl?: HTMLElement;
     title: string | undefined;
     #shown: AbortController | null = null;
+    #wait: (() => void) | null = null;
     #input: unknown;
     #lost = false;
     #kept: Readonly<Record<string, unknown>> = {};
@@ -53,30 +57,37 @@ export function viewOf(declared: Declared, language: () => Language, belongs: ()
       const start = taken(data.input, undefined);
       if (!this.#shown && start.ok) this.#show(start.value, false);
     }
-    protected override async onClose() { this.#shown?.abort(); this.#look?.end(); }
+    protected override async onClose() { this.#wait?.(); this.#wait = null; this.#shown?.abort(); this.#look?.end(); }
 
     #show(input: unknown, lost: boolean, known?: string) {
+      this.#wait?.();
+      this.#wait = null;
       this.#shown?.abort();
       this.#look?.end();
       const renamed = () => { this.app.workspace.requestSaveLayout(); }, look = this.#look = looks.open(known, renamed);
-      this.#shown = new AbortController();
+      const shown = this.#shown = new AbortController();
       this.#input = input;
       this.#lost = lost;
       this.title = undefined;
       this.givesWay = true;
-      stage(this.contentEl, declared, {
-        inView: true, ...data.place === "main" && { places: places(declared, this.leaf) },
-        signal: this.#shown.signal, input, lost,
-        title: words => {
-          this.title = words;
-          this.titleEl?.setText(words);
-          (this.leaf as WorkspaceLeaf & { updateHeader?(): void }).updateHeader?.();
-        },
-        close: () => this.leaf.detach(),
-        draw: (code, screen, stay) => {
-          this.givesWay = false;
-          return code({ ...screen, look: look.value, keep: (value: Json) => { this.givesWay = true; if (this.#look === look) look.keep(value); } }, stay);
-        },
+      const place = this.contentEl;
+      this.#wait = whenTabVisible(host, place, this.app.workspace, () => {
+        this.#wait = null;
+        if (shown.signal.aborted) return;
+        stage(place, declared, {
+          inView: true, ...data.place === "main" && { places: places(declared, this.leaf) },
+          signal: shown.signal, input, lost,
+          title: words => {
+            this.title = words;
+            this.titleEl?.setText(words);
+            (this.leaf as WorkspaceLeaf & { updateHeader?(): void }).updateHeader?.();
+          },
+          close: () => this.leaf.detach(),
+          draw: (code, screen, stay) => {
+            this.givesWay = false;
+            return code({ ...screen, look: look.value, keep: (value: Json) => { this.givesWay = true; if (this.#look === look) look.keep(value); } }, stay);
+          },
+        });
       });
     }
   };
