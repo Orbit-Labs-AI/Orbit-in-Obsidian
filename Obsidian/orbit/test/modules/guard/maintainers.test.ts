@@ -5,10 +5,10 @@ import {
   type Module, type Revision, type Screen, type Setup, type Stamp, type Stay, type When,
 } from "../../../src/kernel/index.ts";
 import { privateFolder as privateRoot } from "../../../src/shared/orbit-root.ts";
-import { pathPrivacy, privateFolder } from "../../../src/contracts/guard.ts";
+import { pathPrivacy, privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import {
-  guardGit, handOverMaintainers, maintainerRoster, maintainers, maintainersChanged,
-  type GitMaintainerSnapshot, type GuardGit, type Maintainers,
+  approvePluginBuild, guardGit, handOverMaintainers, heldConfig, importMaintainers, maintainerRoster, maintainers, maintainersChanged, updateProtectedPaths,
+  type GitMaintainerSnapshot, type GuardGit, type Maintainers, type TeamChecks,
 } from "../../../src/contracts/guard-team.ts";
 import { identityChanged, identityReads, type IdentityReads, type Wrote } from "../../../src/contracts/identity.ts";
 import { replay, samePeople, changesIn, changesFrom, judgeTermRole, type MaintainerWrite } from "../../../src/modules/guard/replay.ts";
@@ -987,6 +987,65 @@ describe("guard-team G1: live Orbit integration, transactions, multi-device mutu
     stopC.abort();
     await alice.dev.close();
     await cold.dev.close();
+  });
+
+  test("an author rejected by identity cannot approve synced settings by claiming a maintainer name", { tags: ["guard.maintainer-chain"] }, async () => {
+    const world = new World(209), guard = makeGuardTestModule();
+    const id = fakeIdentityModule({ author: () => null });
+    const dev = new WorkspaceDevice(world, [id.module, guard.module], "alice", "team");
+    const orbit = await dev.open();
+    try {
+      await world.finish(orbit.part("identity").start());
+      await world.finish(orbit.part("guard").start());
+      await world.finish(orbit.me.call(seedRosterOp, { members: ["alice"], written: ["alice"], logins: {}, source: "store" }));
+      await world.finish(orbit.still());
+      strictEqual(guard.getApi()!.maintained({ act: "settings", n: 1, by: { person: "alice" }, device: "unverified" }), null);
+    } finally {
+      await dev.close();
+    }
+  });
+
+  test("native maintainer IDs bind Git authors and only exact approved build digests clear device holds", { tags: ["guard.maintainer-signatures", "guard.hold-unverified-config", "guard.unapproved-plugins", "guard.protected-paths"] }, async () => {
+    const world = new World(210), person = "gh-alice", version = "a".repeat(40), hash = "b".repeat(64);
+    let checks: TeamChecks | undefined, actual = "c".repeat(64);
+    const git = fakeGitService(async () => ({ verified: null, genesis: null, maintainers: [], diverged: false, terms: [] }), {
+      bind(value) { checks = value; },
+      async verifyTeamFile(path) { return { path, trusted: true, unverifiable: false, reason: "ok", author: "alice", headBlob: version, sha256: actual }; },
+    });
+    const dev = new WorkspaceDevice(world, modules.filter(m => m.of.id === "guard"), person, "team", { role: "maintainer", services: [git.service] });
+    const orbit = await dev.open();
+    try {
+      let guard: Guard | undefined;
+      const stop = orbit.me.items(transferGuard, items => { guard = items[0]?.code; });
+      await world.finish(orbit.part("guard").start());
+      await world.finish(orbit.me.call(importMaintainers.team, {
+        key: TEAM_ROSTER_KEY, record: { from: "orbit-sync", edition: "team", place: "Tools/obsidian/sync.json",
+          values: { members: [person], written: [person], logins: {}, genesis: null, source: "old" } },
+      }, { press: orbit.press() }));
+      await world.finish(orbit.still());
+      ok(checks && guard);
+      const trust = await checks.inspect({
+        head: version, order: [{ id: version, email: "1+alice@users.noreply.github.com", at: new Date(world.now).toISOString(), parents: [] }],
+        rosters: new Map(), signers: new Map(), verify: async () => new Map(),
+      });
+      strictEqual(trust.allows(version), true);
+      const generation = guard.generation;
+      await world.finish(orbit.me.call(updateProtectedPaths, { paths: ["Owned/"], topLevel: true }, { press: orbit.press() }));
+      await world.finish(orbit.still());
+      ok(guard.generation > generation);
+      await world.finish(orbit.me.call(approvePluginBuild, { pluginId: "reviewed", assets: { "manifest.json": hash, "main.js": hash } }, { press: orbit.press() }));
+      const files = ["main.js", "manifest.json"].map(asset => ({ path: ".obsidian/plugins/reviewed/" + asset, gone: false, tracked: true, ignored: false, version }));
+      const arriving = guard;
+      const inspect = () => world.finish(arriving.coming(files, new AbortController().signal));
+      await inspect();
+      strictEqual([...orbit.me.all(heldConfig)].length, 2);
+      actual = hash;
+      await inspect();
+      strictEqual([...orbit.me.all(heldConfig)].length, 0);
+      stop();
+    } finally {
+      await dev.close();
+    }
   });
 
   test("a Git pass automatically sorts into the active private root without needing an additional private folder", { tags: ["guard.private-sort"] }, async () => {

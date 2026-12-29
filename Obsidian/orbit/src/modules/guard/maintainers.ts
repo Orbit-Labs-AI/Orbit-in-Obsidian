@@ -25,6 +25,7 @@ const OID_RE = /^[0-9a-f]{40,64}$/i;
 const MAX_TERMS = 200;
 
 function legacyLoginFromOld(wrote: Stamp): string | null {
+  if (!wrote.old) return null;
   const byPerson = wrote.by?.person;
   if (typeof byPerson === "string" && byPerson.startsWith("old:team:")) {
     return normalizeLogin(byPerson.slice("old:team:".length));
@@ -222,7 +223,8 @@ export function createMaintainersPart(
   };
 
   const maintained = (wrote: Stamp): boolean | null => {
-    const resolvedAuthor = identity?.author(wrote) ?? wrote.by?.person ?? null;
+    const resolvedAuthor = identity ? identity.author(wrote)
+      : wrote.device === context.device && wrote.by?.person === context.me ? context.me : null;
     if (solo) {
       if (!resolvedAuthor) return null;
       return state.maintainers.includes(normalizePerson(resolvedAuthor));
