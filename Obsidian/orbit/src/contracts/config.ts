@@ -462,6 +462,7 @@ export const keepOwnAppearance = declareSetting({
     || old === "true"
     || (typeof old === "object" && old !== null && !Array.isArray(old)
       && Object.values(old).some(v => v !== null && v !== undefined && (!Array.isArray(v) || v.length > 0))) }],
+  words: [{"zh":"主题 外观 字体 配色 覆盖 恢复团队外观","en":"theme appearance fonts css snippets reset team theme"},{"zh":"我的主题总被团队覆盖掉","en":"team keeps resetting my obsidian theme"}],
   at: "general/window",
   order: 20,
   says: {

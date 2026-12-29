@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import {
   layoutHost,
@@ -15,7 +14,7 @@ import {
   type RenderedStatusEntry,
   type ResolvedTextWidth,
 } from "../../../src/contracts/layout.ts";
-import { offer, Orbit, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
+import { offer, Orbit, updateSettings, type Module } from "../../../src/kernel/index.ts";
 import { screens, type Screens } from "../../../src/ui/index.ts";
 import layoutImpl from "../../../src/modules/layout/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -81,20 +80,6 @@ async function openWidthEnv(options: {
 }
 
 describe("text width", { tags: ["layout.text-width"] }, () => {
-  it("declares the two layout settings matching scripts/settings/register.jsonl", () => {
-    const rows = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8")
-      .trim().split("\n").map(line => JSON.parse(line));
-    for (const one of [settingTextWidthDefault, settingStatusBarEntries] as readonly Setting[]) {
-      const row = rows.find(({ id }: { id: string }) => id === one.id);
-      assert.ok(row, `missing register row for ${one.id}`);
-      assert.deepEqual(
-        { id: one.id, for: one.for, level: one.level, normal: one.normal, name: one.name, what: one.what, says: one.says, words: one.words, when: one.when },
-        { id: row.id, for: row.for, level: row.level, normal: row.normal, name: row.name, what: row.what, says: row.says, words: row.words, when: row.when },
-      );
-      assert.equal(one.at, `${row.page}/${row.group}`);
-    }
-  });
-
   it("resolves layered precedence note > device > person > team > normal and supports widen/narrow/reset", async () => {
     const env = await openWidthEnv({ workspace: { kind: "team", name: "Crew" } });
     const signals: ResolvedTextWidth[] = [];

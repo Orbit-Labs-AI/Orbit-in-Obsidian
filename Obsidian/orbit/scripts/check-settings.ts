@@ -2,6 +2,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import vm from "node:vm";
+import type { Setting } from "../src/kernel/index.ts";
+import { FINDS } from "../src/modules/config/finds.ts";
+import { PAGES } from "../src/modules/config/pages.ts";
+import { declared, installed, rowOf, testedFeatures } from "./settings/all.ts";
 import { speaksOf } from "../src/modules/config/speaks.ts";
 
 export interface RegisterSetting {
@@ -10,7 +14,9 @@ export interface RegisterSetting {
   readonly for: "team" | "person" | "device";
   readonly level: "main" | "advanced";
   readonly agent?: "may" | "asks";
+  readonly waits?: string;
   readonly type: {
+    readonly nullable?: boolean;
     readonly kind: "flag" | "whole" | "text" | "one" | "list";
     readonly min?: number;
     readonly max?: number;
@@ -44,6 +50,8 @@ export interface CheckOptions {
   readonly teamRoot?: string;
   readonly personalRoot?: string;
   readonly overrides?: {
+    readonly declared?: readonly Setting[];
+    readonly tested?: ReadonlySet<string>;
     readonly register?: readonly { readonly data: RegisterSetting; readonly num: number }[];
     readonly pages?: readonly any[];
     readonly dropped?: readonly Record<string, string>[];
@@ -204,6 +212,8 @@ function collectSourceKeys(teamRoot: string, personalRoot?: string): { keys: { e
     const cfgSync = readTeam("orbit-sync/src/config-sync.js");
     assertSrcHas(cfgSync, "config-sync.js", "this.keepsAppearance");
     assertSrcHas(cfgSync, "config-sync.js", "this.signersPin");
+    assertSrcHas(cfgSync, "config-sync.js", "value.privateFolder");
+    add("team", "orbit-sync", ["protection.privateFolder"]);
     const cfgPolicy = readTeam("orbit-sync/src/config-policy.js");
     for (const field of ["e.policy", "e.keys", "e.local", "e.defaults", "raw.startup"]) assertSrcHas(cfgPolicy, "config-policy.js", field);
     add("team", "orbit-sync", [
@@ -299,7 +309,7 @@ export function valuesOf(s: RegisterSetting): [string, unknown][] {
   if (t.kind === "flag") return [["on", true], ["off", false]];
   if (t.kind === "one") return Object.keys(t.options ?? {}).map(key => [key, key]);
   if (t.kind === "whole") return [...new Set([t.min ?? 0, s.normal as number, t.max ?? 0])].map(n => [n === 0 && s.says.none ? "none" : "some", n]);
-  if (t.kind === "text") return [...(s.says.none ? [["none", ""]] as [string, unknown][] : []), ...(TEXTS[s.id] ?? ["Archive", LONG]).map(x => ["some", x] as [string, unknown])];
+  if (t.kind === "text") return [...(t.nullable ? [["undecided", null]] as [string, unknown][] : []), ...(s.says.none ? [["none", ""]] as [string, unknown][] : []), ...(TEXTS[s.id] ?? ["Archive", LONG]).map(x => ["some", x] as [string, unknown])];
   const items = ITEMS[s.id] ?? FOLDERS;
   return [["none", []], ["one", items.slice(0, 1)], ["some", items.slice(0, 2)], ["some", items]];
 }
@@ -310,22 +320,40 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   const errors: string[] = [];
   const fail = (msg: string) => { errors.push(msg); };
 
-  const register = options.overrides?.register
+  const pending = options.overrides?.register
     ? [...options.overrides.register]
     : parseJsonl<RegisterSetting>(path.join(dataDir, "register.jsonl"), fail);
+  const owners = options.overrides?.declared ?? declared, tested = options.overrides?.tested ?? testedFeatures();
+  const register = [...pending];
+  for (const setting of owners) {
+    const ctx = `setting(${setting.id})`;
+    if (!setting.at || !Number.isFinite(setting.order)) fail(`${ctx}: give it a place (at) and order`);
+    if (!setting.type.check(setting.normal).ok) fail(`${ctx}: normal does not fit its type`);
+    try { register.push({ data: rowOf(setting), num: 0 }); }
+    catch (error) { fail(`${ctx}: ${String(error)}`); }
+  }
+  const owned = new Set(owners.map(setting => setting.id));
+  for (const { data: row, num } of pending) {
+    const ctx = `register.jsonl:${num} (${row.id})`;
+    if (owned.has(row.id)) fail(`${ctx}: already declared; remove the row`);
+    if (row.waits !== undefined && (typeof row.waits !== "string" || !row.waits.trim())) fail(`${ctx}: waits must name the missing part`);
+    if (installed.has(row.id.split(".")[0]!) && tested.has(row.feature) && !row.waits && !owned.has(row.id)) {
+      fail(`${ctx}: ${row.feature} has tests; declare its setting or name the missing part in waits`);
+    }
+  }
   const dropped = options.overrides?.dropped
     ? [...options.overrides.dropped]
     : parseCsv(fs.readFileSync(path.join(dataDir, "dropped.csv"), "utf8"));
   const pages = options.overrides?.pages
     ? [...options.overrides.pages]
-    : parseJsonl(path.join(dataDir, "pages.jsonl"), fail).map(x => x.data);
+    : [...PAGES];
   const words = parseJsonl(path.join(dataDir, "words.jsonl"), fail).map(x => x.data);
   const modules = new Set<string>(parseJsonl(path.join(dataDir, "modules.jsonl"), fail).map(x => x.data.id));
   const validFeatures = new Set<string>(JSON.parse(fs.readFileSync(path.join(dataDir, "features.json"), "utf8")) as string[]);
   const oldCommands = new Set<string>(JSON.parse(fs.readFileSync(path.join(dataDir, "old-commands.json"), "utf8")) as string[]);
   const finds = options.overrides?.finds
     ? [...options.overrides.finds]
-    : parseJsonl(path.join(dataDir, "finds.jsonl"), fail).map(x => x.data);
+    : [...FINDS];
   const parts = options.overrides?.parts
     ? [...options.overrides.parts]
     : parseJsonl(path.join(dataDir, "parts.jsonl"), fail).map(x => x.data);
@@ -403,6 +431,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
 
   function checkValueMatchesType(val: unknown, type: RegisterSetting["type"] | undefined, ctx: string): void {
     if (!type || typeof type !== "object") { fail(`${ctx}: missing type`); return; }
+    if (type.nullable && val === null) return;
     switch (type.kind) {
       case "flag":
         if (typeof val !== "boolean") fail(`${ctx}: normal must be boolean for flag`);
@@ -474,7 +503,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
   const coveredByRegister = new Map<string, string>();
 
   for (const { data: s, num } of register) {
-    const ctx = `register.jsonl:${num} (${s.id || "?"})`;
+    const ctx = num ? `register.jsonl:${num} (${s.id || "?"})` : `setting(${s.id})`;
     if (!s.id || !/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/.test(s.id)) fail(`${ctx}: invalid setting id`);
     if (seenIds.has(s.id)) fail(`${ctx}: duplicate setting id`);
     seenIds.add(s.id);
@@ -484,7 +513,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     if (s.type?.kind === "flag" && /^(disable|hide|no|skip|off)-/.test(rest || "")) {
       fail(`${ctx}: boolean switch must be named positively (got "${s.id}")`);
     }
-    if (!validFeatures.has(s.feature) && mod && modulesWithFeatures.has(mod)) {
+    if (num && !validFeatures.has(s.feature) && mod && modulesWithFeatures.has(mod)) {
       fail(`${ctx}: unknown feature "${s.feature}"`);
     }
     if (!["team", "person", "device"].includes(s.for)) fail(`${ctx}: invalid for "${s.for}"`);
@@ -534,8 +563,8 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
         }
       }
     }
-    if (!s.why?.trim()) fail(`${ctx}: missing why`);
-    if (!s.does?.trim()) fail(`${ctx}: missing does`);
+    if (num && !s.why?.trim()) fail(`${ctx}: missing why`);
+    if (num && !s.does?.trim()) fail(`${ctx}: missing does`);
     const enNoDomains = (s.what?.en || "").replace(/\b[a-z0-9-]+\.(?:com|org|io|md|docx)\b/gi, "DOMAIN");
     if (enNoDomains.split(/(?<=\S)[.!?]+(?=\s|$)/).filter(x => x.trim()).length > 1) fail(`${ctx}: what.en must be one sentence`);
     if ((s.what?.zh || "").split(/[。！？]+/).filter(x => x.trim()).length > 1) fail(`${ctx}: what.zh must be one sentence`);
@@ -575,7 +604,7 @@ export function checkSettings(options: CheckOptions = {}): CheckResult {
     }
 
     if (!Array.isArray(s.replaces)) fail(`${ctx}: replaces must be an array`);
-    if (s.replaces?.length > 0 && !s.fromOld?.trim()) fail(`${ctx}: replaces is non-empty so fromOld is required`);
+    if (num && s.replaces?.length > 0 && !s.fromOld?.trim()) fail(`${ctx}: replaces is non-empty so fromOld is required`);
     for (const r of s.replaces ?? []) {
       const eds = r.edition === "both" ? ["team", "personal"] : [r.edition];
       for (const ed of eds) {

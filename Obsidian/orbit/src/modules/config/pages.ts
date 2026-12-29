@@ -38,6 +38,11 @@ export const PAGES: readonly Page[] = [
         ],
         "zh": "笔记正文的宽度",
         "en": "how wide note text is"
+      },
+      {
+        "of": ["task.default-due"],
+        "zh": "新任务的默认截止日期",
+        "en": "when new tasks are due"
       }
     ],
     "tells": "identity.workspace",

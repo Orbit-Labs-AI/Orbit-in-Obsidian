@@ -240,6 +240,7 @@ export const saveSnapshot = operation({
 const folders = list(text(200), 100);
 const folderHint = { en: "Enter folder paths relative to the vault.", zh: "请输入相对于仓库根目录的文件夹路径。" };
 export const excludedFolders = setting({
+  words: [{"zh":"排除 忽略 文件夹 扫描范围 模板 附件","en":"exclude ignore skip folder scan scope templates attachments"},{"zh":"模板里的待办出现在看板上","en":"template checkboxes show up on board"}],
   id: "document.excluded-folders", feature: "document.scan-scope", for: "team", level: "advanced", agent: "asks", at: "files/folders", order: 20,
   type: checked(folders.json, (raw, path) => {
     const names = folders.check(raw, path).map(name => name.replaceAll("\\", "/").replace(/\/$/, ""));

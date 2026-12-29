@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { allSettings } from "../../../scripts/settings/all.ts";
 import type {
   Json,
   ModuleState,
@@ -39,8 +40,7 @@ export interface StandinStats {
 }
 
 export function loadRegisterSettings(ids?: readonly string[]): readonly Setting[] {
-  const file = path.resolve(import.meta.dirname, "../../../scripts/settings/register.jsonl");
-  const rows = fs.readFileSync(file, "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
+  const rows = allSettings();
   const wanted = ids ? new Set(ids) : null;
   const out: Setting[] = [];
   for (const row of rows) {

@@ -1,0 +1,55 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import type { JsonSchema, Setting } from "../../src/kernel/index.ts";
+import { modules } from "../../src/modules/index.ts";
+import { readTests } from "../registry/check.ts";
+import { discoverTestFiles } from "../test-files.ts";
+import type { RegisterSetting } from "../check-settings.ts";
+
+export const installed = new Set(modules.map(({ of }) => of.id));
+export const declared: readonly Setting[] = modules.flatMap(({ of }) => Array.isArray(of.settings) ? of.settings : []);
+const root = resolve(import.meta.dirname, "../..");
+
+let tested: ReadonlySet<string> | undefined;
+export function testedFeatures() {
+  if (!tested) {
+    const files = discoverTestFiles(root).map(testFile => ({ testFile, source: readFileSync(resolve(root, testFile), "utf8") }));
+    const { tests, errors } = readTests(files);
+    if (errors.length) throw new Error(errors.join("\n"));
+    tested = new Set(tests.keys());
+  }
+  return tested;
+}
+
+function describe(schema: JsonSchema, option: Setting): RegisterSetting["type"] {
+  if (schema.type === "boolean") return { kind: "flag" };
+  if (Array.isArray(schema.enum)) return { kind: "one", options: option.type.options ?? {} };
+  if (schema.type === "integer") return { kind: "whole", min: Number(schema.minimum), max: Number(schema.maximum) };
+  if (schema.type === "string") return { kind: "text", max: Number(schema.maxLength) };
+  if (schema.type === "array") return { kind: "list", of: describe(schema.items as JsonSchema, option), max: Number(schema.maxItems) };
+  if (Array.isArray(schema.anyOf) && schema.anyOf.length === 2 && schema.anyOf[0]?.type === "string" && schema.anyOf[1]?.type === "null") {
+    return { ...describe(schema.anyOf[0], option), nullable: true };
+  }
+  throw new Error(`${option.id}: no settings control for ${JSON.stringify(schema)}`);
+}
+
+export function rowOf(option: Setting): RegisterSetting {
+  const [page = "", group = ""] = (option.at ?? "").split("/");
+  const replaces = (option.replaces ?? []).map(({ key }) => {
+    const match = /^(team|personal)\/([^/]+)\/setting\/(.+)$/.exec(key);
+    if (!match) throw new Error(`${option.id}: invalid old setting key ${key}`);
+    return { edition: match[1]!, plugin: match[2]!, key: match[3]! };
+  });
+  return {
+    ...option, page, group, replaces, type: describe(option.type.json, option),
+    words: option.words ?? [], says: option.says ?? {},
+  };
+}
+
+export function pendingSettings(): RegisterSetting[] {
+  return readFileSync(resolve(import.meta.dirname, "register.jsonl"), "utf8").trim().split(/\r?\n/).map(line => JSON.parse(line));
+}
+
+export function allSettings(): RegisterSetting[] {
+  return [...pendingSettings(), ...declared.map(rowOf)];
+}

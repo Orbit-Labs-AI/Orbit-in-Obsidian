@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
+import { allSettings } from "../../../scripts/settings/all.ts";
 import { after, before, describe, test } from "node:test";
 import { assertLocalBudget } from "../../kit/timing.ts";
 import { openChrome } from "../../ui/kit/chrome.ts";
@@ -8,9 +7,7 @@ import type { Screen } from "../../ui/kit/screen.ts";
 import { serve } from "../../ui/kit/serve.ts";
 import type { RawRegisterRow } from "./harness.ts";
 
-const registerPath = path.resolve(import.meta.dirname, "../../../scripts/settings/register.jsonl");
-const RAW_ROWS: readonly RawRegisterRow[] = fs.readFileSync(registerPath, "utf8")
-  .trim().split(/\r?\n/).map(line => JSON.parse(line) as RawRegisterRow);
+const RAW_ROWS = allSettings() as readonly RawRegisterRow[];
 
 describe("config settings pages in Chrome", () => {
   let files: Awaited<ReturnType<typeof serve>>;
