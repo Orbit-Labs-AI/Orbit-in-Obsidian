@@ -73,8 +73,8 @@ export function daily(context: Context, dates: Dates) {
     context.work.at(beginningOf(addDays(day, 1)), "day", arm, "every-device");
   }
 
-  context.settings([remind], show);
-  context.settings([reminderCount], count);
-  context.defer(withdraw);
+  context.defer(context.settings([remind], show));
+  context.defer(context.settings([reminderCount], count));
+  context.defer(() => { stop?.(); withdraw(); });
   return { arm, status };
 }

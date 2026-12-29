@@ -24,7 +24,8 @@ export function insertion(tree: MarkdownTree, from: number, to = from): Span | n
   const { text } = tree
   if (from < 0 || to < from || to > text.length || splitsCharacter(text, from) || splitsCharacter(text, to)) return null
   const start = from ? text.lastIndexOf("\n", from - 1) + 1 : 0
-  const next = text.indexOf("\n", from), end = next < 0 ? text.length : next
+  const next = text.indexOf("\n", from), rawEnd = next < 0 ? text.length : next
+  const end = rawEnd > start && text[rawEnd - 1] === "\r" ? rawEnd - 1 : rawEnd
   if (to > end) return null
   const row = [...tree.blocks(start, Math.max(start + 1, end))]
   if (row.some(b => ["properties", "code", "formula", "comment", "html", "footnote", "linkDefinition", "rule"].includes(b.kind))) return null
@@ -37,16 +38,25 @@ export function insertion(tree: MarkdownTree, from: number, to = from): Span | n
   let left = Math.max(start, loc.from), right = Math.min(end, loc.to)
   if (block.kind === "heading" || block.kind === "callout") {
     if (!block.title) return null
-    const limit = block.kind === "callout" ? loc.own.to : loc.to
+    const limit = Math.min(end, loc.own.to)
     if (from > limit) return null
     left = text.lastIndexOf(block.title, limit - block.title.length)
     if (left < loc.from) return null
-    right = left + block.title.length
+    const titleEnd = left + block.title.length
+    let after = titleEnd
+    while (after < limit && (text[after] === " " || text[after] === "\t")) after++
+    right = after === limit ? limit : Math.max(titleEnd, after - 1)
   }
-  const line = text.slice(left, right).trimEnd()
-  const id = findTrailingId(line)
-  right = left + (id?.hideFrom ?? line.length)
-  if (id && right === left) return null
+  const raw = text.slice(left, right)
+  const id = findTrailingId(raw)
+  if (id) {
+    if (id.hideFrom === 0) return null
+    right = left + id.caret - 1
+  } else if (block.kind === "paragraph" && loc.to > end && raw.endsWith("  ")) {
+    let cut = raw.length
+    while (cut > 0 && raw[cut - 1] === " ") cut--
+    right = left + cut
+  }
   if (from !== to && (from < left || to > right)) return null
 
   const parts = tree.inline(block)

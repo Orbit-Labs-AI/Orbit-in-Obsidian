@@ -1,9 +1,10 @@
 import { blanks, items, openItem, type BlankKey, type ItemCode, type ItemData, type Values } from "../../contracts/detail.ts";
 import { fileRegister, pagePrivacy, type FileRegister } from "../../contracts/document.ts";
 import type { DraftKey, DraftPlaceCode } from "../../contracts/editor.ts";
-import { Refusal, type Collection, type Context, type Item, type Key, type Name, type Stay } from "../../kernel/index.ts";
+import { Refusal, type Context, type Item, type Key, type Name, type Stay } from "../../kernel/index.ts";
 import { noteTitle } from "../../shared/path.ts";
 import { screens } from "../../ui/host.ts";
+import { homesOf } from "./page.ts";
 import { nameOfField, sameDraft } from "./rules.ts";
 
 const STEP_NAMES: Readonly<Record<string, Name>> = {
@@ -30,7 +31,7 @@ function slotLabel(data: ItemData, slot: string, workspace: "solo" | "team", lab
 export function detailDraftPlace(context: Context): DraftPlaceCode {
   let kinds: readonly Item<ItemData, ItemCode>[] = [];
   let regItem: Item<unknown, FileRegister> | undefined;
-  let homes = new Map<string, { readonly of: Collection<any>; readonly labels: Readonly<Record<string, Name>> }>();
+  let homes = homesOf([]);
   let liveStay: Stay | undefined;
 
   const stay = (): Stay | undefined => {
@@ -42,14 +43,7 @@ export function detailDraftPlace(context: Context): DraftPlaceCode {
   context.defer(() => { liveStay = undefined; });
   context.defer(context.items(items, all => { kinds = all; }));
   context.defer(context.items(fileRegister, all => { regItem = all[0]; }));
-  context.defer(context.modules(all => {
-    homes = new Map(all.flatMap(({ of: { collections = [], labels = {} } }) =>
-      collections.flatMap(of => {
-        const kind = Object.values(of.key)[0]?.prefix;
-        return kind && of.place !== "device" ? [[kind, { of, labels }] as const] : [];
-      }),
-    ));
-  }));
+  context.defer(context.modules(all => { homes = homesOf(all); }));
 
   const parse = (parts: DraftKey) => {
     if (parts.length < 5 || parts[0] !== "detail") return null;
