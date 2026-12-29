@@ -14,7 +14,7 @@ import {
   type FileChange, type Module, type Operation, type Options, type Stay,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
-import { mayChangeReview } from "../../../src/modules/review/state.ts";
+import { mayChangeReview, type AccessActor, type RecordChange } from "../../../src/modules/review/rule.ts";
 import { VaultFiles } from "../document/harness.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -225,9 +225,14 @@ test("final decisions require a person with a press; agents cannot approve, send
   assert.equal(resubmitted.state, "waiting");
   assert.equal(resubmitted.round, 2);
 
-  assert.equal(mayChangeReview("decisions", { person: a.me.me, agent: { id: "alphaino" } }).yes, false);
-  assert.equal(mayChangeReview("decisions", { person: a.me.me, agent: { id: "alphaino" } }).yes, false);
-  assert.equal(mayChangeReview("requests", { person: a.me.me, agent: { id: "alphaino" } }).yes, true);
+  const row = a.me.get(reviews, resubmitted.review)!;
+  const agentActor: AccessActor = { person: a.me.me, agent: { id: "alphaino" }, device: "d1", maintains: true, solo: true, now: 3000, restores: false };
+  const dummyChange = (field: "decisions" | "requests", next: unknown): RecordChange<typeof reviews> => ({
+    key: row.review, is: "change", field, old: row[field], new: next, before: row,
+    wrote: (f: keyof typeof reviews.fields, m?: string) => a.me.wrote(reviews, row.review, f, m), other: () => null,
+  } as unknown as RecordChange<typeof reviews>);
+  assert.equal(mayChangeReview(dummyChange("decisions", [...row.decisions, { id: "d-agent", round: 2, kind: "approve", version: resubmitted.version, versionAt: 2500, reason: "", by: a.me.me, at: "2026-12-29T10:00:00.000Z", supersedes: [] }]), agentActor).yes, false);
+  assert.equal(mayChangeReview(dummyChange("requests", [...row.requests, { id: "r-agent", round: 2, kind: "submit", version: resubmitted.version, versionAt: 2500, note: "retry", by: a.me.me, agent: "alphaino", at: "2026-12-29T10:01:00.000Z" }]), agentActor).yes, true);
 });
 
 test("review follows renamed pages, preserves each review across name swaps, and never leaks to copies or deleted pages", {

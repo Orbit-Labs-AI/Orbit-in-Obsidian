@@ -1,6 +1,6 @@
 import { reviewKeyOf, reviewRefusals, reviews, versionOf, type Review, type ReviewFileState, type ReviewKey } from "../../contracts/review.ts";
 import { ensureFile, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { digest, Refusal, type By, type Eye, type Files, type Look, type May, type Tx } from "../../kernel/index.ts";
+import { digest, Refusal, type Eye, type Files, type Look, type Tx } from "../../kernel/index.ts";
 
 export interface TargetInput { readonly review?: ReviewKey | undefined; readonly file?: FileKey | undefined; readonly path?: string | undefined }
 export interface Target { readonly review: ReviewKey | null; readonly file: FileKey | null; readonly path: string | null; readonly fileState: ReviewFileState; readonly rows: readonly Review[] }
@@ -95,9 +95,3 @@ export const createReview = (tx: Tx, file: FileKey, values: Pick<Review, "reques
 };
 export const entryId = (device: string, tx: Tx, tag: string, seed: string): string => digest(JSON.stringify([device, tx.by.person, tx.by.agent?.id ?? null, tx.now, tag, seed]));
 export const momentOf = (tx: Tx): string => new Date(tx.now).toISOString();
-
-/** Pure rule reserving decisions for humans (for undo and conflict guards). */
-export function mayChangeReview(field: keyof typeof reviews.fields | "$gone", by: By): May {
-  if (!by.agent || field !== "decisions" && field !== "$gone") return { yes: true };
-  return { yes: false, code: "person-only", says: { zh: "只有本人能作出或撤回审阅结论。", en: "Only a person can record or alter a review decision." } };
-}

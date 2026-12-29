@@ -48,7 +48,8 @@ export function partsOf(context: Context, reads: Reviews, names: Names): Readonl
       const { item } = screen.input as { item: ReviewKey }, now = checked(stay, life, () => ({ review: item, withText: true }));
       return () => {
         const out = now.value, from = out && comparedWith(out);
-        return from ? changesOf(out, [...stay.all(reviewTexts)].some(one => one.version === from)) : null;
+        const tooLong = out ? (out.fileState === "here" && out.currentVersion !== null && out.currentText === null) || [...stay.all(reviewTexts)].some(one => one.version === from) : false;
+        return from ? changesOf(out, tooLong) : null;
       };
     });
   };

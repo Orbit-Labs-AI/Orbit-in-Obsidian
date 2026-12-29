@@ -8,6 +8,8 @@ import type { Context, Eye, FileInfo, Files, Look, Stamp } from "../../../src/ke
 import { countedReviews } from "../../../src/modules/review/counted.ts";
 import { Reviews } from "../../../src/modules/review/read.ts";
 import { heldOf, mayDo, type Actor } from "../../../src/modules/review/rights.ts";
+import { mayChangeReview, mayChangeReviewText, type AccessActor, type RecordChange } from "../../../src/modules/review/rule.ts";
+import { reviews, reviewTexts } from "../../../src/contracts/review.ts";
 import { Versions } from "../../../src/modules/review/versions.ts";
 import { identities } from "../../../src/shared/held.ts";
 
@@ -161,4 +163,76 @@ test("a note is read once, again only when it has changed, and never answered wi
   assert.equal(await versions.of("a.md", look, register), null);
   assert.equal(await versions.of("Private/s.md", look, register), null);
   assert.equal(await versions.of("a.md", look, undefined), null);
+});
+
+test("same-version send-back beats approval regardless of file clock skew, and unasked decisions never count in a team", { tags: ["review.two-devices", "review.people-decide"] }, () => {
+  const asked = asks("alice");
+  const approveNewerClock = says("bob", "approve", { version: v1, versionAt: 9000 });
+  const sendBackOlderClock = says("bob", "send-back", { version: v1, versionAt: 1000, reason: "Fix section 2" });
+  const soloEval = evaluateReview({ requests: [asked], decisions: [approveNewerClock, sendBackOlderClock] }, v1);
+  assert.equal(soloEval.state, "sent-back");
+  assert.equal(soloEval.holding?.id, sendBackOlderClock.id);
+
+  const rogueApprove = says("dan", "approve", { version: v1 });
+  const rogueSendBack = says("dan", "send-back", { version: v1, reason: "Sneak in" });
+  const teamEval = evaluateReview({ requests: [asked], decisions: [rogueApprove, rogueSendBack] }, v1, { team: team({ asked: ["bob", "carol"] }) });
+  assert.equal(teamEval.state, "waiting", "unasked dan cannot approve or block a team review");
+  assert.equal(teamEval.people.some(p => p.person === "dan"), false, "unasked dan must not enter people or gain reviewer role");
+  assert.deepEqual(mayDo({ person: "dan", solo: false, maintains: false, writes: true }, teamEval, "alice"), []);
+
+  const withdrawn = asks("alice", { kind: "withdraw", round: 2 });
+  const sameRoundRogue = says("bob", "approve", { round: 2, version: v1 });
+  const wEval = evaluateReview({ requests: [asked, withdrawn], decisions: [sameRoundRogue] }, v1, { team: team() });
+  assert.equal(wEval.state, "withdrawn");
+  assert.deepEqual(mayDo({ person: "bob", solo: false, maintains: false, writes: false }, wEval, "alice"), []);
+});
+
+test("record rules enforce decision immutability, author-only undo, asked reviewers, answered lock and immutable texts", { tags: ["review.people-decide", "review.approve"] }, () => {
+  const st = (person: string, more: Partial<Stamp> = {}) => ({ act: "a.1", n: 1, by: { person }, device: person, ...more }) as Stamp;
+  const act = (person: string, more: Partial<AccessActor> = {}): AccessActor => ({ person, device: person, maintains: false, solo: false, now: 1000, restores: false, ...more });
+  const askReq = asks("alice"), bobDec = says("bob", "approve", { version: v1 });
+  const baseRow = {
+    review: "review:1", file: "file:1", requests: [askReq], decisions: [bobDec], asked: ["bob", "carol"], enough: "one", due: null,
+    $: { of: reviews.id, revision: "r1", made: st("alice"), last: st("bob"), private: false, open: [] },
+  } as unknown as Review;
+  const writers: Record<string, Stamp> = {
+    [`requests:${askReq.id}`]: st("alice"),
+    [`decisions:${bobDec.id}`]: st("bob"),
+    "asked:bob": st("alice"),
+    "asked:carol": st("alice"),
+  };
+  const change = <F extends keyof Review>(field: F, next: Review[F]): RecordChange<typeof reviews> => ({
+    key: baseRow.review, is: "change", field, old: baseRow[field], new: next, before: baseRow,
+    wrote: (f: keyof typeof reviews.fields, m?: string) => writers[m ? `${f}:${m}` : f] ?? null, other: () => null,
+  } as unknown as RecordChange<typeof reviews>);
+  const codeOf = (m: ReturnType<typeof mayChangeReview>) => m.yes ? null : m.code;
+
+  const carolDec = says("carol", "approve", { version: v1 });
+  assert.equal(mayChangeReview(change("decisions", [bobDec, carolDec]), act("carol")).yes, true);
+  assert.equal(mayChangeReview(change("decisions", [bobDec, carolDec]), act("bob")).yes, false, "cannot forge Carol's by");
+  assert.equal(mayChangeReview(change("decisions", [bobDec, carolDec]), act("carol", { agent: { id: "alphaino" } })).yes, false, "agent never writes decisions");
+  assert.equal(codeOf(mayChangeReview(change("decisions", [bobDec, says("dan", "approve", { version: v1 })]), act("dan"))), "not-asked", "unasked Dan refused");
+  assert.equal(mayChangeReview(change("decisions", [{ ...bobDec, reason: "edited" }]), act("bob")).yes, false, "decisions are never edited");
+  assert.equal(mayChangeReview(change("decisions", []), act("bob")).yes, false, "cannot remove own decision outside undo");
+  assert.equal(mayChangeReview(change("decisions", []), act("bob", { restores: true })).yes, true, "author may undo own decision");
+  assert.equal(mayChangeReview(change("decisions", []), act("carol", { restores: true })).yes, false, "another person cannot undo Bob's decision");
+  assert.equal(mayChangeReview(change("decisions", [bobDec]), act("carol")).yes, false, "unchanged value write is not allowed");
+  assert.equal(codeOf(mayChangeReview(change("asked", ["carol"]), act("alice", { restores: true }))), "answered", "cannot take off reviewer who answered, even via undo");
+  assert.equal(mayChangeReview(change("asked", ["bob"]), act("carol")).yes, true, "carol who hasn't answered can give back");
+  assert.equal(mayChangeReview(change("enough", "every"), act("dan")).yes, false);
+  assert.equal(mayChangeReview(change("enough", "every"), act("alice")).yes, true);
+  assert.equal(mayChangeReview(change("due", "2027-01-10"), act("dan", { maintains: true })).yes, true);
+
+  const textRow = { kept: "review-text:1-v1", file: "file:1", version: v1, text: { length: 10 }, parts: [], $: { of: reviewTexts.id, revision: "r1", made: st("bob"), last: st("bob"), private: false, open: [] } } as any;
+  const textChange = (is: "create" | "change" | "delete" | "restore") => (is === "create"
+    ? { key: textRow.kept, is, set: { file: "file:1", version: v1, text: "hello", parts: [] }, other: () => null }
+    : is === "change"
+      ? { key: textRow.kept, is, field: "text", old: textRow.text, new: "tampered", before: textRow, wrote: () => st("bob"), other: () => null }
+      : { key: textRow.kept, is, before: textRow, wrote: () => st("bob"), other: () => null }) as unknown as RecordChange<typeof reviewTexts>;
+  assert.equal(mayChangeReviewText(textChange("create"), act("bob")).yes, true);
+  assert.equal(mayChangeReviewText(textChange("create"), act("bob", { agent: { id: "alphaino" } })).yes, false);
+  assert.equal(mayChangeReviewText(textChange("change"), act("bob")).yes, false, "text is written once and never changed");
+  assert.equal(mayChangeReviewText(textChange("delete"), act("bob")).yes, false);
+  assert.equal(mayChangeReviewText(textChange("delete"), act("bob", { restores: true })).yes, true);
+  assert.equal(mayChangeReviewText(textChange("delete"), act("carol", { restores: true })).yes, false);
 });

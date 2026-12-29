@@ -1,26 +1,50 @@
 import {
-  evaluateReview, reviewLimits, reviewModule, reviewRefusals, reviews, reviewTextKeyOf, reviewTexts, versionOf, type ReviewDecision,
+  countedText, evaluateReview, reviewLimits, reviewModule, reviews, reviewTextKeyOf, reviewTexts, versionOf, type ReviewDecision, type ReviewKey,
 } from "../../contracts/review.ts";
 import type { FileKey, FileRegister } from "../../contracts/document.ts";
-import { Refusal, type Archive, type Context, type Implementation, type Look, type Tx } from "../../kernel/index.ts";
+import { Refusal, type Act, type Archive, type Context, type Eye, type Implementation, type Look, type Tx } from "../../kernel/index.ts";
 import type { Reviews } from "./read.ts";
 import { standingOf, summaryOf } from "./read.ts";
-import { createReview, entryId, filed, momentOf, noteTitle, prepare, readVaultFile, refuse, resolveTarget, type Seen, type TargetInput } from "./state.ts";
+import { mayDo, teamOf } from "./rights.ts";
+import { createReview, entryId, filed, momentOf, notePrivacy, noteTitle, prepare, readVaultFile, refuse, resolveTarget, type Seen, type TargetInput } from "./state.ts";
 
 type Ops = Implementation<typeof reviewModule>["operations"];
 
-const textsOf = (look: Pick<Look, "all">, files: ReadonlySet<FileKey>, version: string) => [...look.all(reviewTexts)].filter(one => one.version === version && one.file && files.has(one.file));
+type KeptText =
+  | { readonly is: "text"; readonly text: string }
+  | { readonly is: "too-long" }
+  | { readonly is: "missing" | "on-its-way" };
+
+/** Finds the text that a verdict was about, checking live records first and then deleted ones kept in the archive (so another reviewer's Undo never strips a shared text). */
+async function keptTextOf(eye: Look & Archive, register: FileRegister | undefined, file: FileKey, version: string): Promise<KeptText> {
+  const keys = new Set([file, ...register?.keysOf(file, eye) ?? []]);
+  const live = [...eye.all(reviewTexts)].filter(one => one.version === version && one.file && keys.has(one.file));
+  const archived = [...eye.deletedOf(reviewTexts)].filter(one => one.version === version && one.file && keys.has(one.file));
+  let tooLong = false, onItsWay = false;
+  for (const { kept, text: { length } } of [...live, ...archived]) {
+    if (!length) { tooLong = true; continue; }
+    try {
+      const { text } = await eye.text(reviewTexts, kept, "text");
+      if (versionOf(text) === version) return { is: "text", text };
+    } catch (error) {
+      if (error instanceof Refusal && error.code === "on-its-way") onItsWay = true;
+    }
+  }
+  return onItsWay ? { is: "on-its-way" } : tooLong ? { is: "too-long" } : { is: "missing" };
+}
+
 /** The text that a verdict was about, under any key that the note has had. A text that doesn't fit its version counts as missing. */
 export async function reviewedText(eye: Look & Archive, register: FileRegister | undefined, file: FileKey, version: string): Promise<string | null> {
-  for (const { kept, text: { length } } of textsOf(eye, new Set([file, ...register?.keysOf(file, eye) ?? []]), version)) if (length) {
-    const { text } = await eye.text(reviewTexts, kept, "text");
-    if (versionOf(text) === version) return text;
-  }
-  return null;
+  const found = await keptTextOf(eye, register, file, version);
+  return found.is === "text" ? found.text : null;
 }
+
 function keepText(tx: Tx, file: FileKey, { raw, version }: Seen["note"], isPrivate: boolean): void {
   const key = reviewTextKeyOf(file, version), taken = tx.fate(reviewTexts, key) === "deleted";
-  if (taken ? textsOf(tx, new Set([file]), version).some(one => one.$.private === isPrivate) : tx.get(reviewTexts, key)?.$.private === isPrivate) return;
+  const hasLive = taken
+    ? [...tx.all(reviewTexts)].some(one => one.version === version && one.file === file && one.$.private === isPrivate)
+    : tx.get(reviewTexts, key)?.$.private === isPrivate;
+  if (hasLive) return;
   const fresh = taken || tx.get(reviewTexts, key) !== undefined;
   tx.create(reviewTexts, { file, version, parts: [], ...raw.length <= reviewLimits.text && { text: raw } }, { ...!fresh && { key }, ...isPrivate && { private: true } });
 }
@@ -31,41 +55,81 @@ export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveRe
     if (input.version && input.version !== seen.note.version) refuse("changed");
     return seen;
   };
+  const checkUndo = async (act: Act, eye: Eye) => {
+    const register = await reads.register();
+    for (const change of act.do) {
+      if (change.in !== reviews.id) continue;
+      const row = eye.get(reviews, change.id as ReviewKey) ?? eye.deleted(reviews, change.id as ReviewKey);
+      if (!row?.file) continue;
+      const about = register?.about(row.file, eye);
+      if (about?.is === "here" && notePrivacy(about.path, eye, register) === "unknown") refuse("no-note");
+    }
+  };
   const decide = (tx: Tx, seen: Seen, kind: ReviewDecision["kind"], reason: string) => {
     if (seen.private && !reads.solo) refuse("private");
-    const { file, rows } = filed(tx, seen), { version, versionAt } = seen.note, now = rows.length ? reads.of(tx, seen.register, rows, version) : null;
-    const round = now?.round ?? 1, known = (now?.held.decisions ?? []).filter(one => one.round === round);
+    const { file, rows } = filed(tx, seen), { version, versionAt } = seen.note;
+    const now = rows.length ? reads.of(tx, seen.register, rows, version) : null;
+    const team = reads.solo || !now ? undefined : teamOf(now.held);
+    const actor = { person: tx.by.person, solo: reads.solo, maintains: reads.solo, writes: true, ...tx.by.agent && { agent: tx.by.agent } };
+    const can = mayDo(actor, now, team?.asker ?? null);
+    if (!can.includes(kind)) {
+      const own = now?.people.find(one => one.person === tx.by.person);
+      if (kind === "approve" && (reads.solo ? now?.state === "approved" && now.approvedVersion !== null : own?.is === "approved" && Boolean(own.decision?.version))) refuse("already-approved");
+      refuse("not-asked");
+    }
+    const round = !now ? 1 : reads.solo && now.state === "withdrawn" ? now.round + 1 : now.round;
+    const known = (now?.held.decisions ?? []).filter(one => one.round === round);
+    const open = now ? [...now.holding ? [now.holding] : [], ...now.others, ...now.people.flatMap(one => one.decision ? [one.decision] : [])].map(one => one.id) : [];
+    const supersedes = [...new Set([...open, ...known.map(one => one.id)])].slice(-reviewLimits.supersedes);
+    let seq = known.length, id = entryId(context.device, tx, kind, `${file}:${round}:${version}:${seq}`);
+    const existing = rows[0];
+    while (existing && (tx.wrote(reviews, existing.review, "decisions", id) !== null || known.some(one => one.id === id))) {
+      id = entryId(context.device, tx, kind, `${file}:${round}:${version}:${++seq}`);
+    }
     const entry: ReviewDecision = {
-      id: entryId(context.device, tx, kind, `${file}:${round}:${version}:${known.length}`), round, kind, version, versionAt, reason, by: tx.by.person, at: momentOf(tx),
-      supersedes: known.map(one => one.id).slice(-reviewLimits.supersedes),
+      id, round, kind, version, versionAt, reason, by: tx.by.person, at: momentOf(tx), supersedes,
     };
-    const key = rows[0]?.review ?? createReview(tx, file, { requests: [], decisions: [entry] }, seen.private);
-    if (rows.length) tx.change(reviews, key, { decisions: { add: [entry] } });
+    const key = existing?.review ?? createReview(tx, file, { requests: [], decisions: [entry] }, seen.private);
+    if (existing) tx.change(reviews, key, { decisions: { add: [entry] } });
     keepText(tx, file, seen.note, seen.private);
-    const { state } = evaluateReview({ requests: now?.held.requests ?? [], decisions: [...now?.held.decisions ?? [], entry] }, version);
+    const { state } = evaluateReview({ requests: now?.held.requests ?? [], decisions: [...now?.held.decisions ?? [], entry] }, version, team && { team });
     return { review: key, file, round, state, version };
   };
 
   return {
-    approveReview: { look, do: (tx, { reason }, seen) => decide(tx, seen, "approve", reason?.trim() ?? "") },
+    approveReview: { checkUndo, look, do: (tx, { reason }, seen) => decide(tx, seen, "approve", reason?.trim() ?? "") },
     sendBackReview: {
-      look(input, eye) { if (!input.reason.trim()) refuse("no-reason"); return look(input, eye); },
-      do: (tx, { reason }, seen) => decide(tx, seen, "send-back", reason.trim()),
+      checkUndo,
+      look(input, eye) { if (!(input.reason?.trim() ?? "")) refuse("no-reason"); return look(input, eye); },
+      do: (tx, { reason }, seen) => decide(tx, seen, "send-back", (reason ?? "").trim()),
     },
     async checkReview(input, eye) {
       const register = await reads.register(), { vault } = reads, target = resolveTarget(input, eye, register, vault), { path, rows } = target;
       const read = target.fileState === "here" && path ? await readVaultFile(path, eye, register, vault) : null;
       const fileState = target.fileState === "here" && read?.is === "missing" ? "unknown" : target.fileState;
-      const currentText = read?.is === "ok" ? read.note.raw : null, currentVersion = read?.is === "ok" ? read.note.version : null;
+      const currentRaw = read?.is === "ok" ? read.note.raw : null;
+      const currentText = currentRaw !== null && currentRaw.length <= reviewLimits.text ? currentRaw : null;
+      const currentVersion = read?.is === "ok" ? read.note.version : null;
       const nothing = { askedBy: null, people: [], turn: [], enough: "one", due: null, can: [] } as const;
       if (!rows.length) return {
         exists: false, approved: false, review: null, file: target.file, path, title: noteTitle(path, target.file ?? ""), fileState, state: null, round: null,
         currentVersion, approvedVersion: null, reason: "", note: "", waiting: false, since: null, holding: null, others: [], answered: null, ...nothing, ...input.withText && { answeredText: null, currentText }, revision: null,
       };
       const now = reads.of(eye, register, rows, currentVersion), file = target.file ?? now.file;
-      const answered = now.answered ?? now.approvedVersion, answeredText = input.withText && answered ? await reviewedText(eye, register, file, answered) : null;
+      const unreadable = rows.some(row => eye.fate(reviews, row.review) === "on-its-way" || row.$.open.some(o => o.is === "unreadable" || o.is === "incomplete"));
+      let approvedKept: KeptText | null = null;
+      let approved = false;
+      if (fileState === "here" && now.state === "approved" && now.approvedVersion !== null && !unreadable && currentRaw !== null) {
+        approvedKept = await keptTextOf(eye, register, file, now.approvedVersion);
+        approved = approvedKept.is === "text"
+          ? countedText(approvedKept.text) === countedText(currentRaw)
+          : approvedKept.is === "too-long" && currentRaw.length > reviewLimits.text;
+      }
+      const answered = now.answered ?? now.approvedVersion;
+      const answeredKept = !input.withText || !answered ? null : answered === now.approvedVersion && approvedKept ? approvedKept : await keptTextOf(eye, register, file, answered);
+      const answeredText = answeredKept?.is === "text" ? answeredKept.text : null;
       return {
-        exists: true, approved: fileState === "here" && now.state === "approved" && now.approvedVersion !== null, review: now.review, file, path, title: noteTitle(path, now.review), fileState,
+        exists: true, approved, review: now.review, file, path, title: noteTitle(path, now.review), fileState,
         state: now.state, round: now.round, currentVersion, approvedVersion: now.approvedVersion, reason: now.reason, note: now.note, waiting: now.waiting, since: now.since,
         holding: now.holding && summaryOf(now.holding), others: now.others.map(summaryOf), answered: now.answered, ...standingOf(now), ...input.withText && { answeredText, currentText }, revision: now.revision,
       };

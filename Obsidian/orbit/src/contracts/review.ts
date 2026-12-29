@@ -128,13 +128,15 @@ export const reviewKeyOf = (file: FileKey): ReviewKey => `review:${file.slice(5)
  */
 export function compareDecisions(a: ReviewDecision, b: ReviewDecision, currentVersion?: string | null): number {
   if (a.round !== b.round) return b.round - a.round;
+  if (a.version === b.version) {
+    if (a.kind !== b.kind) return a.kind === "send-back" ? -1 : 1;
+    return a.at !== b.at ? (a.at < b.at ? 1 : -1) : a.id.localeCompare(b.id);
+  }
   if (currentVersion) {
     const aNow = a.version === currentVersion ? 1 : 0, bNow = b.version === currentVersion ? 1 : 0;
     if (aNow !== bNow) return bNow - aNow;
   }
   if (a.versionAt !== b.versionAt) return b.versionAt - a.versionAt;
-  if (a.version !== b.version) return a.at !== b.at ? (a.at < b.at ? 1 : -1) : a.id.localeCompare(b.id);
-  if (a.kind !== b.kind) return a.kind === "send-back" ? -1 : 1;
   return a.at !== b.at ? (a.at < b.at ? 1 : -1) : a.id.localeCompare(b.id);
 }
 
@@ -181,8 +183,9 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions">, curr
   const latestRequest = row.requests.filter(one => one.round === round && one.kind !== "give-back")
     .toSorted((a, b) => (a.at === b.at ? (a.id < b.id ? 1 : -1) : a.at < b.at ? 1 : -1))[0] ?? null;
 
-  const whose = (one: ReviewDecision) => team ? one.by : "", every = team?.enough === "every";
-  const given = row.decisions.filter(one => one.round === round).toSorted((a, b) => compareDecisions(a, b, currentVersion));
+  const whose = (one: ReviewDecision) => team ? one.by : "", every = team?.enough === "every", asked = team ? team.asked : [""];
+  const withdrawn = latestRequest?.kind === "withdraw";
+  const given = withdrawn ? [] : row.decisions.filter(one => one.round === round && (!team || asked.includes(one.by))).toSorted((a, b) => compareDecisions(a, b, currentVersion));
   const settles = (one: ReviewDecision, old: ReviewDecision) => one.supersedes.includes(old.id) && (whose(one) === whose(old) || !every && one.kind === "approve" && old.kind === "send-back");
   const open = given.filter(old => !given.some(one => settles(one, old)));
   const answers = new Map<string, ReviewDecision>();
@@ -190,10 +193,10 @@ export function evaluateReview(row: Pick<Review, "requests" | "decisions">, curr
 
   const fits = (one: ReviewDecision) => !one.version || !currentVersion || holds(one.version);
   const standing = [...answers.values()], blocks = standing.filter(one => one.kind === "send-back"), approvals = standing.filter(one => one.kind === "approve");
-  const asked = team ? team.asked : [""], sound = approvals.filter(fits), lapsed = approvals.filter(one => !fits(one) && asked.includes(whose(one)));
+  const sound = approvals.filter(fits), lapsed = approvals.filter(one => !fits(one) && asked.includes(whose(one)));
   const missing = asked.filter(one => !answers.has(one)), enough = sound.length > 0 && (!every || !lapsed.length && !missing.length);
-  const state: ReviewState = blocks.length ? "sent-back" : enough ? "approved" : lapsed.length && (!every || !missing.length) ? "changed"
-    : latestRequest?.kind === "withdraw" ? "withdrawn" : latestRequest?.kind === "revise" ? "revised" : "waiting";
+  const state: ReviewState = withdrawn ? "withdrawn" : blocks.length ? "sent-back" : enough ? "approved" : lapsed.length && (!every || !missing.length) ? "changed"
+    : latestRequest?.kind === "revise" ? "revised" : "waiting";
   const holding = (state === "sent-back" ? blocks : state === "approved" ? sound : state === "changed" ? lapsed : [])[0] ?? null;
   const waiting = state === "waiting" || state === "revised" || state === "changed";
 
@@ -218,8 +221,8 @@ const anybody = ["writer", "asker", "reviewer", "maintainer"] as const;
 export const reviewRights = {
   submit: { from: ["none", "waiting", "revised", "sent-back", "changed"], roles: anybody, running: ["asker", "maintainer"], agent: "may" },
   update: { from: ["waiting", "revised", "sent-back", "changed", "approved"], roles: ["asker", "maintainer"], agent: "asks" },
-  approve: { from: ["waiting", "revised", "sent-back", "changed", "approved"], roles: ["reviewer"], agent: "never" },
-  "send-back": { from: ["waiting", "revised", "sent-back", "changed", "approved"], roles: ["reviewer"], agent: "never" },
+  approve: { from: ["none", "waiting", "revised", "sent-back", "changed", "approved"], roles: ["reviewer"], agent: "never" },
+  "send-back": { from: ["none", "waiting", "revised", "sent-back", "changed", "approved"], roles: ["reviewer"], agent: "never" },
   "give-back": { from: ["waiting", "revised", "changed"], roles: ["reviewer"], agent: "never" },
   revise: { from: ["sent-back"], roles: ["writer", "asker"], agent: "may" },
   reopen: { from: ["approved", "changed"], roles: anybody, agent: "never" },
@@ -306,7 +309,7 @@ export const approveReview = operation({
   what: { zh: "由本人通过他看到的这一版笔记，并保存当时的全文；之后有修改会自动标出。只能由人操作。", en: "Approves the version of a note that the person saw and keeps its text, so later edits show up by themselves. Only a person can do this." },
   input: shape({ ...targetFields, version: seenVersion, reason: maybe(text(limits.reason, { zh: "附注理由（可选）", en: "Optional note" })) }),
   output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "decisions"] }), writes(reviewTexts, { create: true })], with: [ensureFile],
-  refuses: refuses("no-target", "no-note", "changed", "deleted", "on-its-way", "folder"),
+  refuses: refuses("no-target", "no-note", "changed", "deleted", "on-its-way", "folder", "unseen", "unsaved", "not-asked", "already-approved", "private"),
   says: saysNote({ zh: "通过", en: "Approve" }), replaces: ["personal/orbit-personal/operation/review.approve"],
   example: { input: { path: "Notes/Plan.md" } },
 });
@@ -369,9 +372,9 @@ export const sendBackReview = operation({
   id: "review.send-back", feature: "review.changes", does: "write", agent: "never", uses: [files],
   name: { zh: "要求修改", en: "Request changes" },
   what: { zh: "由本人对当前版本的笔记提出修改要求并写明理由。只能由人操作。", en: "Requests changes to the current version of a note, with a reason. Only a person can do this." },
-  input: shape({ ...targetFields, version: seenVersion, reason: text(limits.reason, { zh: "需要改什么，为什么", en: "What should change, and why" }) }),
+  input: shape({ ...targetFields, version: seenVersion, reason: maybe(text(limits.reason, { zh: "需要改什么，为什么（写过评论时可不填）", en: "What should change, and why (optional if you have commented)" })) }),
   output: writtenReview, writes: [writes(reviews, { create: true, fields: ["file", "decisions"] }), writes(reviewTexts, { create: true })], with: [ensureFile],
-  refuses: refuses("no-target", "no-note", "no-reason", "changed", "deleted", "on-its-way", "folder"),
+  refuses: refuses("no-target", "no-note", "no-reason", "changed", "deleted", "on-its-way", "folder", "unseen", "unsaved", "not-asked", "private"),
   says: saysNote({ zh: "要求修改", en: "Request changes" }), replaces: ["personal/orbit-personal/operation/review.changes"],
   example: { input: { path: "Notes/Plan.md", reason: "Clarify section 2" } },
 });

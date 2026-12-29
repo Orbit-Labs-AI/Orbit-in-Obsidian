@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { documentModule, ensureFile, fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
-import { approveReview, checkReview, listReviews, reviews, reviewTexts, submitReview } from "../../../src/contracts/review.ts";
+import { approveReview, checkReview, listReviews, reviewModule, reviews, reviewTexts, sendBackReview, submitReview, versionOf } from "../../../src/contracts/review.ts";
 import { createTask } from "../../../src/contracts/task.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import {
-  agentEntry, contract, files, filesChanged, implement, offer,
+  agentEntry, contract, files, filesChanged, implement, offer, undo, updateSettings,
   type AgentEntry, type FileChange, type Module, type Stay,
 } from "../../../src/kernel/index.ts";
+import { changesOf } from "../../../src/modules/review/diff.ts";
+import { Hub } from "../../kit/world/carriers.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { follow } from "../../../src/modules/review/follow.ts";
 import { attachReviewLine } from "../../../src/modules/review/line.ts";
@@ -292,4 +295,135 @@ test("work-49: opening and closing 50 note panes or 50 follow watchers leaves no
   assert.equal(liveCount, 0);
   assert.equal(rightsCount, 0);
   assert.equal(itemsCount, 0);
+});
+
+async function teamDesk(t: TestContext, seed = 61) {
+  const world = new World(seed), hub = new Hub(world);
+  const { when: _soloOnly, ...teamReview } = reviewModule;
+  const openDevice = async (person: string, seedNotes: Record<string, string>) => {
+    let emitChange: ((c: FileChange) => void) | undefined;
+    const vault = new VaultFiles(() => world.now, c => emitChange?.(c));
+    for (const [p, text] of Object.entries(seedNotes)) vault.seed(p, text, 1000);
+    const bridge: Module = {
+      of: bridgeContract,
+      load: async () => ({ default: implement(bridgeContract, ctx => { emitChange = c => { if (!ctx.signal.aborted) ctx.emit(filesChanged, c); }; return {}; }) }),
+    };
+    const teamMods = modules.map(m => m.of.id === "review" ? { ...m, of: teamReview } as Module : m);
+    const dev = new Device(world, [...teamMods, bridge], person);
+    const baseSetup = dev.setup.bind(dev);
+    dev.setup = () => ({ ...baseSetup(), workspace: { kind: "team", name: "Crew" }, services: [...(baseSetup().services ?? []), offer(files, vault.service)] });
+    const orbit = await dev.open();
+    t.after(() => dev.close());
+    await world.finish(orbit.part(bridgeContract.id).start());
+    await world.finish(orbit.part(guardModule.id).start());
+    await world.finish(orbit.part(documentModule.id).start());
+    await world.finish(orbit.part("review").start());
+    await world.run();
+    return { dev, orbit, vault };
+  };
+  return { world, hub, openDevice };
+}
+
+test("team decide refuses unasked person with not-asked; Bob+Carol 1 MB approve writes text once and Carol's text survives Bob's Undo across restart and two devices", {
+  tags: ["review.approve", "review.people-decide", "review.two-devices", "review.check"],
+}, async t => {
+  const bigNote = "# Big Plan\n" + "0123456789abcdef".repeat(65_536);
+  assert.ok(bigNote.length > 1_000_000);
+  const { world, hub, openDevice } = await teamDesk(t, 63);
+  const alice = await openDevice("alice", { "Notes/Big.md": bigNote });
+  const bob = await openDevice("bob", { "Notes/Big.md": bigNote });
+  const carol = await openDevice("carol", { "Notes/Big.md": bigNote });
+  await world.finish(alice.orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }));
+  await world.finish(hub.meet(alice.dev, "sync"));
+  await world.finish(hub.meet(bob.dev, "sync"));
+  await world.finish(hub.meet(carol.dev, "sync"));
+  await world.run();
+
+  const sub = (await world.finish(alice.orbit.me.call(submitReview, { path: "Notes/Big.md", note: "Check 1 MB" }))).out;
+  await world.finish(alice.orbit.store.commit({
+    by: { person: "alice" }, via: "window", op: submitReview.id,
+    do: [alice.orbit.store.table(reviews).change(sub.review, { "asked/bob": true, "asked/carol": true })],
+  }));
+  await world.finish(hub.meet(alice.dev, "sync"));
+  await world.finish(hub.meet(bob.dev, "sync"));
+  await world.finish(hub.meet(carol.dev, "sync"));
+
+  const dan = bob.orbit.as({ person: "dan" }, "window");
+  await assert.rejects(
+    world.finish(dan.call(approveReview, { path: "Notes/Big.md", version: sub.version }, { press: bob.orbit.press() })),
+    { code: "not-asked" },
+  );
+  await assert.rejects(
+    world.finish(dan.call(sendBackReview, { path: "Notes/Big.md", version: sub.version, reason: "Unasked" }, { press: bob.orbit.press() })),
+    { code: "not-asked" },
+  );
+
+  const bobAct = await world.finish(bob.orbit.me.call(approveReview, { path: "Notes/Big.md", version: sub.version }, { press: bob.orbit.press() }));
+  assert.equal(bobAct.out.state, "approved");
+  await world.finish(hub.meet(bob.dev, "sync"));
+  await world.finish(hub.meet(carol.dev, "sync"));
+
+  const textsBeforeCarol = [...carol.orbit.me.all(reviewTexts)].length;
+  assert.equal(textsBeforeCarol, 1);
+  const carolAct = await world.finish(carol.orbit.me.call(approveReview, { path: "Notes/Big.md", version: sub.version }, { press: carol.orbit.press() }));
+  assert.equal(carolAct.out.state, "approved");
+  assert.equal([...carol.orbit.me.all(reviewTexts)].length, 1, "second reviewer of the same 1 MB version writes no text");
+
+  await world.finish(hub.meet(carol.dev, "sync"));
+  await world.finish(hub.meet(bob.dev, "sync"));
+  const undone = await world.finish(bob.orbit.me.call(undo, { act: bobAct.act! }, { press: bob.orbit.press() }));
+  assert.ok(undone.out.undone >= 1);
+
+  await world.finish(hub.meet(bob.dev, "sync"));
+  await world.finish(hub.meet(carol.dev, "sync"));
+
+  for (const dev of [bob, carol]) {
+    const chk = (await world.finish(dev.orbit.me.call(checkReview, { path: "Notes/Big.md", withText: true }))).out;
+    assert.equal(chk.approved, true, "Carol's approval still holds and verifies full text after Bob's Undo");
+    assert.equal(chk.answeredText, bigNote, "text that Carol's approval is about must still be there after Bob's Undo");
+  }
+
+  await carol.dev.close();
+  const carolAgain = await carol.dev.open();
+  await world.finish(carolAgain.part(guardModule.id).start());
+  await world.finish(carolAgain.part(documentModule.id).start());
+  await world.finish(carolAgain.part("review").start());
+  await world.run();
+  const afterRestart = (await world.finish(carolAgain.me.call(checkReview, { path: "Notes/Big.md", withText: true }))).out;
+  assert.equal(afterRestart.approved, true);
+  assert.equal(afterRestart.answeredText, bigNote);
+});
+
+test("notes over 2,000,000 chars are approved without crashing withText and explain why they cannot be compared; missing kept text or incomplete review is never approved", {
+  tags: ["review.check", "review.approve"],
+}, async t => {
+  const { world, orbit, vault } = await privacyDesk(t);
+  const huge = "# Huge\n" + "a".repeat(2_000_050);
+  vault.seed("Notes/Huge.md", huge, 1000);
+  await world.run();
+
+  const approved = (await world.finish(orbit.me.call(approveReview, { path: "Notes/Huge.md", version: versionOf(huge) }, { press: orbit.press() }))).out;
+  assert.equal(approved.state, "approved");
+
+  const checked = (await world.finish(orbit.me.call(checkReview, { path: "Notes/Huge.md", withText: true }))).out;
+  assert.equal(checked.approved, true);
+  assert.equal(checked.currentText, null);
+  assert.equal(checked.answeredText, null);
+  const notice = JSON.stringify(changesOf(checked, true));
+  assert.match(notice, /too long|太长/);
+
+  vault.seed("Notes/NoText.md", "# Only decision\n", 1000);
+  await world.run();
+  const { file } = (await world.finish(orbit.me.call(ensureFile, { path: "Notes/NoText.md" }))).out;
+  const ver = versionOf("# Only decision\n");
+  await world.finish(orbit.store.commit({
+    by: { person: "me" }, via: "window", op: approveReview.id,
+    do: [orbit.store.table(reviews).change(`review:${file.slice(5)}`, {
+      file,
+      "decisions/d1": { id: "d1", round: 1, kind: "approve", version: ver, versionAt: 1000, reason: "", by: "me", at: "2026-12-29T10:00:00.000Z", supersedes: [] },
+    }, true)],
+  }));
+  const noTextCheck = (await world.finish(orbit.me.call(checkReview, { path: "Notes/NoText.md" }))).out;
+  assert.equal(noTextCheck.state, "approved");
+  assert.equal(noTextCheck.approved, false, "without the kept text to compare, review.check never returns approved: true");
 });
