@@ -6,6 +6,7 @@ import { identityChanged, identityReads, type IdentityReads } from "../../contra
 import { putAwayRequest, requestKey, type Known, type NewRequest, type Offered, type Requests } from "../../contracts/mention.ts";
 import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
 import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
+import { isOpaqueId } from "../../shared/author.ts";
 import { derived, mount, screens, state, type Life, type Screens } from "../../ui/index.ts";
 import { inlay } from "../../ui/inlay.ts";
 import type { Around } from "./ask.ts";
@@ -43,11 +44,26 @@ export function wireMention(context: Context): { readonly around: Around; readon
   only(context, identityReads, code => { identity.value = code; });
   only(context, fileRegister, code => { register.value = code; });
   context.hear(identityChanged, () => { told.value += 1; });
+  const team = context.workspace.kind === "team";
   const agents = derived((): readonly AgentRow[] => {
     void told.value;
-    return (identity.value?.localAgents() ?? []).map(({ id, name }) => ({ is: "agent", agent: { to: "agent", person: context.me, agent: id }, name, can: driven.value.filter(one => one === id).length === 1 }));
+    const reads = identity.value;
+    if (!reads) return [];
+    const here = reads.here(), person = context.me, ids = [person, here.device, here.key];
+    const owner = team ? [here.called, reads.byline({ by: { person }, device: null }).name].find(value => !isOpaqueId(value, ids))?.trim() : undefined;
+    const device = isOpaqueId(here.name, ids) ? "" : here.name.trim();
+    return here.agents.map(({ id, name }) => ({
+      is: "agent", agent: { to: "agent", person, agent: id }, name, device, ...(owner ? { owner } : {}),
+      can: driven.value.filter(one => one === id).length === 1,
+    }));
   });
-  const names = derived(() => new Names(agents.value.map(({ agent, name }) => ({ address: agent, names: [name, agent.agent] })), context.workspace.kind === "team"));
+  const names = derived(() => {
+    const owners = new Map(agents.value.flatMap(({ owner, agent }) => owner ? [[agent.person, owner] as const] : []));
+    return new Names([
+      ...[...owners].map(([person, owner]) => ({ address: { to: "person" as const, person }, names: [owner] })),
+      ...agents.value.map(({ agent, name }) => ({ address: agent, names: [name, agent.agent] })),
+    ], team);
+  });
 
   const ui: Screens | null = context.has(screens) ? context.use(screens) : null, stay = ui?.stay(context.signal) ?? null;
   const paying = new Map<string, Gesture>();

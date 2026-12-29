@@ -11,7 +11,7 @@ export interface Listed {
   readonly was?: readonly string[];
 }
 
-const fold = (name: string): string => name.trim().normalize("NFKC").toLowerCase();
+export const fold = (name: string): string => name.trim().normalize("NFKC").toLowerCase();
 const EVERYONE = ["all", "everyone", "所有人"];
 const HAS_CJK = new RegExp(CJK, "u");
 const LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
@@ -144,7 +144,7 @@ export function written(target: Address, names: Names, everyone = "所有人"): 
   const plain = (name: string): string => (/^[\p{L}\p{N}_-]+$/u.test(name) ? `@${name}` : `@{${name}}`);
   const owners = target.to === "agent" ? names.known.find(({ address }) => address.to === "person" && address.person === target.person)?.names ?? [] : [];
   const id = target.to === "agent" ? String(target.agent) : "", spelled = own.find(name => fold(name) === fold(id)) ?? id;
-  const tries = target.to === "agent" ? (names.team ? owners.map(owner => `@{${owner}@${spelled}}`) : [plain(spelled)]) : own.map(plain);
+  const tries = target.to === "agent" ? (names.team && owners.length ? owners.map(owner => `@{${owner}@${spelled}}`) : [plain(spelled)]) : own.map(plain);
   const good = tries.find(text => { if (text.search(MARKUP) >= 0) return false; const { names: back } = namesIn(`${text} `, [], names); return back.length === 1 && back[0]!.to === text.length && sameAddress(back[0]!.target as Address, target); });
   if (good) return good;
   return linkOf(target, names);
@@ -152,6 +152,7 @@ export function written(target: Address, names: Names, everyone = "所有人"): 
 function linkOf(target: Address, names: Names): string {
   const first = (address: Address): string => names.known.find(one => sameAddress(one.address, address))?.names[0] ?? "?";
   if (target.to === "everyone") return "@所有人";
-  const label = `@${target.to === "agent" && names.team ? `${first({ to: "person", person: target.person })}@${first(target)}` : first(target)}`;
+  const owner = target.to === "agent" && names.team ? first({ to: "person", person: target.person }) : "?";
+  const label = owner === "?" ? `@${first(target)}` : `@${owner}@${first(target)}`;
   return link(label, target);
 }

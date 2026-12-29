@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { BUILT_IN, cannot } from "../../../src/contracts/agent.ts";
 import { commentModule, commentOf, comments, deleteComment, deleteThread, restoreComment, restoreThread, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { triggers, type PickedItem, type Sending, type Sent, type TriggerCode } from "../../../src/contracts/editor.ts";
-import { identityModule } from "../../../src/contracts/identity.ts";
+import { identityModule, update, updateAgent } from "../../../src/contracts/identity.ts";
 import { asking, linkTo, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type TermsShown } from "../../../src/contracts/mention.ts";
 import { offer, type Key, type Point } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
@@ -24,7 +24,7 @@ class Window extends Bench {
   list!: TriggerCode<Row>;
   presses = true;
   get terms(): TermsShown { return new Map([[termsKey({ person: this.orbit.me.me, agent: BUILT_IN }, noWish), runsOf(this.program.current)]]); }
-  constructor(programs: 0 | 1 | 2 = 1, host?: Screens["host"]) {
+  constructor(programs: 0 | 1 | 2 = 1, host?: Screens["host"], kind: "solo" | "team" = "solo") {
     super({ programs, more: [
       { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
       { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
@@ -32,7 +32,7 @@ class Window extends Bench {
     ] });
     const bench = this, seat = { host: host ?? { language: state("en" as const) }, stay: (signal: AbortSignal) => bench.orbit.stay(bench.orbit.me, signal) } as unknown as Screens;
     const { device } = this, setup = device.setup.bind(device);
-    device.setup = () => { const has = setup(); return { ...has, services: [...has.services ?? [], offer(screens, seat)] }; };
+    device.setup = () => { const has = setup(); return { ...has, workspace: { kind, name: "" }, services: [...has.services ?? [], offer(screens, seat)] }; };
   }
   override async open(): Promise<this> {
     await super.open();
@@ -47,7 +47,7 @@ class Window extends Bench {
   }
   async given<T>(point: Point<any, T>): Promise<T> {
     let found: Promise<T> | undefined;
-    this.orbit.me.items(point, ([one]) => { if (one) found = one.load(); });
+    this.orbit.me.items(point, ([one]) => { if (one) found ??= one.load(); });
     await this.pass();
     return await found!;
   }
@@ -71,6 +71,33 @@ test("AlphainO is in the list from the first day, and can be asked once somethin
     const bench = await new Window(programs).open();
     assert.deepEqual((await bench.rowsFor()).map(row => row.is === "agent" && [row.name, row.agent.person, row.agent.agent, row.can]), [["AlphainO", bench.orbit.me.me, BUILT_IN, can]]);
   }
+});
+
+test("the picked agent uses the team owner in the note and distinguishes two local agents on the Send line", { tags: ["mention.choose", "mention.recipients"] }, async () => {
+  const { host, win, dispose } = domHost(), bench = await new Window(1, host, "team").open();
+  try {
+    const asking = { query: "", note: "", where: "short" as const, sends: true, inside: [], signal: new AbortController().signal };
+    const { orbit, list } = bench;
+    assert.equal(list.text((await bench.rowsFor())[0]!, asking), "@AlphainO ");
+    await bench.soon(orbit.me.call(update, { called: "Ada", device: "Studio" }, { press: orbit.press() }));
+    await bench.pass();
+    assert.equal(list.text((await bench.rowsFor())[0]!, asking), "@{Ada@AlphainO} ");
+    await bench.soon(orbit.me.call(updateAgent, { agent: "agent:second", name: "AlphainO" }, { press: orbit.press() }));
+    await bench.pass();
+    const labels = (await bench.rowsFor()).map(row => {
+      const el = win.document.createElement("div");
+      list.show(row, el);
+      return el.querySelector(".suggestion-note")!.textContent!;
+    });
+    assert.match(labels.join(" "), /Ada/);
+    assert.notEqual(labels[0]!.split(" · ")[0], labels[1]!.split(" · ")[0]);
+    const pick = await bench.pick("@AlphainO"), line = win.document.createElement("div");
+    list.strip!([pick], line, () => {}, { text: pick.text, picks: [pick], lapsed: [] });
+    await bench.pass();
+    assert.match(line.textContent!, /AlphainO \(Ada/);
+    assert.doesNotMatch(labels.join(" ") + line.textContent, /agent:second/);
+    assert.equal(bench.program.runs.length, 0);
+  } finally { await bench.device.close(); dispose(); }
 });
 
 test("Send with an agent that was picked writes the comment and asks once; about it stand the comment and its note", { tags: ["mention.ask"] }, async () => {
