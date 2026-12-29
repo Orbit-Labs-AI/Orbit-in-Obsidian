@@ -195,7 +195,7 @@ test("tasks that wait for each other in a circle, made on two devices apart, ope
   await world.finish(other.me.call(updateTask, { tasks: [two], set: { prerequisites: { add: [one] } } }));
   await meet();
   const page = await open(one);
-  deepStrictEqual([page.here.lines.map(line => line.words.en), page.here.state.mark, page.here.next], [["These tasks wait for each other, or each was put below the other. Change one of them to go on.", "It waits until {name} is finished."], "waiting", undefined]);
+  deepStrictEqual([page.here.lines.map(line => line.words.en), page.here.state.mark, page.here.next], [["These tasks wait for each other, or each was placed under the other. Change one to continue.", "It waits until {name} is finished."], "waiting", undefined]);
   await on(page.seen.parts["prerequisites"]![0]!.remove!.act);
   deepStrictEqual([page.here.lines, page.here.next, orbit.me.get(tasks, two)!.prerequisites], [[], "start", [one]]);
 });

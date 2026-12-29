@@ -29,7 +29,7 @@ export const datedTasks = (work: Work): DatedSource => ({
   },
   move({ item, sort, revision }, to, stay) {
     const row = stay.get(tasks, item as TaskKey);
-    if (!row || !revision) return { zh: "任务已改变，请重新查看", en: "The task changed. Review it again." };
+    if (!row || !revision) return { zh: "任务已改变，请重新查看", en: "The task changed. Check it again." };
     const start = row.start && row.start > to ? { start: to } : {};
     return act(updateTask, { tasks: [row.key], set: sort === "start" ? { start: to } : { due: to, ...start } }, [revision]);
   },
