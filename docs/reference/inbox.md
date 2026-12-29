@@ -245,7 +245,7 @@ At the switch of this device, reads the read, put away, and snoozed marks of the
 
 | Property | Value |
 | --- | --- |
-| Kind | Write |
+| Kind | External action |
 | Rights | Person only; uses `transfer.old-version`, `transfer.old-device` |
 | Feature | `inbox.reminder-import` |
 
@@ -276,7 +276,8 @@ Marks entries as read or unread, puts them away or back, or snoozes them. The ma
 | --- | --- | --- | --- |
 | `entries` | `array<object> (<= 500)` | Yes | Which entries |
 | `set` | `object` | Yes | — |
-| `private` | `boolean` | No | Keep marks for private entries in the private log |
+| `private` | `boolean` | No | Require private storage. Private entries always use it. |
+| `ifUnmarked` | `boolean` | No | Write only if none of the entries have a mark |
 
 #### Answer
 
@@ -286,6 +287,8 @@ No output.
 
 | Code | Meaning |
 | --- | --- |
+| `changed` | The inbox changed. Refresh it and try again. |
+| `private` | Mark private and shared entries separately. |
 | `wrong-time` | Entries can be snoozed for up to 30 days |
 
 #### Example
