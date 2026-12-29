@@ -494,9 +494,9 @@ export const boardLink = way("link", openBoard, {
   readOld(p: Readonly<Record<string, string>>, workspace: "solo" | "team"): Readonly<Record<string, string>> | null {
     const keys = Object.keys(p)
     if (keys.some(key => !oldBoardKeys.has(key) || !p[key] || oldUnsafe.test(p[key]!))) return null
-    if (p.task) return { open: "item", item: `task:${p.task}` }
-    if (p.decision) return { open: "item", item: `decision:${p.decision}` }
-    if (p.choice) return { open: "item", item: `decision:${p.choice}` }
+    if (p.task) return { open: "item", item: p.task.startsWith("task:") ? p.task : `task:${p.task}` }
+    if (p.decision) return { open: "item", item: p.decision.startsWith("decision:") ? p.decision : `decision:${p.decision}` }
+    if (p.choice) return { open: "item", item: p.choice.startsWith("decision:") ? p.choice : `decision:${p.choice}` }
     if (p.review) return { open: "review", path: p.review }
     if (p.member !== undefined && !GITHUB_LOGIN.test(p.member.trim().replace(/^@/, "").toLowerCase())) return null
     const panel = p.panel ?? p.tab ?? "tasks"

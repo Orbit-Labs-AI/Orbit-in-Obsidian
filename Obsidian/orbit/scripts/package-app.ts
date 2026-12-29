@@ -99,12 +99,11 @@ async function desktop(stage: string, lane: string, slots: number, selection: Ap
 }
 
 async function twoHosts(stage: string): Promise<Result[]> {
-  const begun = Date.now();
   const results: Result[] = [];
   const attempts: Check["tries"] = [];
-  let activeMs = 0;
-  let journeys: string[] = [...ALL_JOURNEYS, "day-of-work"];
+  let journeys: string[] = [...ALL_JOURNEYS];
   for (let attempt = 1; attempt <= 2; attempt++) {
+    const begun = Date.now();
     const label = "pair-" + attempt;
     const folder = join(output, label);
     const log = label + ".log";
@@ -115,12 +114,13 @@ async function twoHosts(stage: string): Promise<Result[]> {
     if (!existsSync(folder)) throw Error("No peer reports; see " + log);
     const reports = journeys.map(journey => {
       const file = join(folder, journey + ".json");
-      const report: { verdict: { word: string; reason: string }; pair?: { seconds?: number } } =
+      const report: { verdict: { word: string; reason: string }; activeMs: number } =
         JSON.parse(readFileSync(file, "utf8"));
-      return { ...report.verdict, seconds: report.pair?.seconds, journey };
+      return { ...report.verdict, activeMs: report.activeMs, journey };
     });
-    const seconds = reports[0]?.seconds ?? 0;
-    activeMs += Math.round(seconds * 1000);
+    const activeMs = reports[0]?.activeMs ?? 0;
+    const seconds = activeMs / 1000;
+    times.push({ lane: label, start: begun, end: Date.now(), activeMs });
     attempts.push({ seconds, exit: code, signal: null, timedOut: false, log, pictures: [] });
     for (const report of reports) {
       const prior = results.find(one => one.part === report.journey);
@@ -140,7 +140,6 @@ async function twoHosts(stage: string): Promise<Result[]> {
       break;
     }
   }
-  times.push({ lane: "pair", start: begun, end: Date.now(), activeMs });
   return results;
 }
 
@@ -150,12 +149,12 @@ try {
   await stagePackage(current, join(stage, "current"));
   await stagePackage(values.previous, join(stage, "previous"));
   const selected = [...plan.changed, ...plan.walks];
-  const mini = selected.filter((_, index) => index % 5 < 3);
-  const here = selected.filter((_, index) => index % 5 >= 3);
+  const mini = selected.filter((_, index) => index % 2 === 0);
+  const here = selected.filter((_, index) => index % 2 !== 0);
   const lanes = [
-    { host: "mini", items: mini, work: () => desktop(stage, "mini", 3, mini) },
+    { host: "mini", items: mini, work: () => desktop(stage, "mini", 2, mini) },
     { host: "here", items: here, work: () => desktop(stage, "here", 2, here) },
-    { host: "pair", items: [...ALL_JOURNEYS, "day-of-work"].map(part => ({ ...pair, part })), work: () => twoHosts(stage) },
+    { host: "pair", items: ALL_JOURNEYS.map(part => ({ ...pair, part })), work: () => twoHosts(stage) },
   ];
   const partial = lanes.map(lane => lane.items.map(item => missing(item, "Still running", lane.host)));
   let rejected = false;

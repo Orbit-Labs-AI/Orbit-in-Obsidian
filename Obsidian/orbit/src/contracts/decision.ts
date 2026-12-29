@@ -1,6 +1,7 @@
 import { happened } from "./activity.ts";
 import { decisions as tellDecisions } from "./notify.ts";
 import { dated } from "./calendar.ts";
+import { kinds } from "./component.ts";
 import { act, detailModule, itemKind, items, openNew } from "./detail.ts";
 import { reference } from "./reference.ts";
 import { progress, waiting } from "./inbox.ts";
@@ -434,7 +435,7 @@ export const propose = operation({
 });
 
 export const conclude = operation({
-  id: "decision.conclude", feature: "decision.outcome", does: "write", agent: "never",
+  id: "decision.conclude", feature: "decision.outcome", does: "write", agent: "never", inNotes: true,
   name: { zh: "作出决定", en: "Decide" },
   what: { zh: "选定一个或几个选项，或写下自己的决定，并说明理由。等它的任务随即可以开始。apply 写明随之落实的修改，与决定一起写入，撤销一次即可全部收回。只能由人做。", en: "Settles on one option, on several, or on words of one's own, with the reason. Tasks that waited for it can begin. What follows from it goes along in apply and is written in the same act; one undo takes both back. Only a person does this." },
   input: shape({
@@ -636,6 +637,29 @@ export const openDecisions = operation({
 
 export const decisionList = view({ id: "decision.list", feature: "decision.browse", name: { zh: "决策", en: "Decisions" }, icon: "scale", place: "main", rank: 30, picture: true, type: "orbit-decisions" });
 
+export const decisionBlockKind = give(kinds, {
+  id: "decision.block", feature: "component.decision-block", order: 60,
+  data: {
+    name: "decision", icon: "scale", words: { zh: "决策", en: "Decision" },
+    when: { zh: "一个决策或投票，在讨论它的地方直接回答。", en: "One decision or vote, answered where it is discussed." },
+    examples: [
+      { zh: "decision: 第一版印多少册？\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4", en: "decision: How many copies for the first print?\nid: decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4" },
+    ],
+  },
+});
+
+export const decisionsBlockKind = give(kinds, {
+  id: "decision.list-block", feature: "decision.card", order: 65,
+  data: {
+    name: "decisions", icon: "scale", words: { zh: "决策列表", en: "Decisions" },
+    when: { zh: "还没定的，或者已经定下的事，每件都能点开。", en: "What is still open, or what was decided, with the way to each." },
+    examples: [
+      { zh: "decisions: 待处理的决策\nstatus: open", en: "decisions: Open decisions\nstatus: open" },
+      { zh: "decisions: 已决定的事项\nstatus: decided", en: "decisions: Settled decisions\nstatus: decided" },
+    ],
+  },
+});
+
 const metrics: readonly Metric[] = [
   { id: "decision.started", name: { zh: "提出的决策", en: "Decisions started" }, unit: units.decisions, how: { zh: "记下的待决定问题，算在记下的那一天和记下它的人名下。删除的不算。", en: "Questions that were written down, on that day and for whoever wrote them. Deleted ones don’t count." } },
   { id: "decision.decided", name: { zh: "作出的决定", en: "Decisions made" }, unit: units.decisions, how: { zh: "现在有结果的决策，算在作出决定的那一天。重新决定的，只算最后一次。", en: "Decisions that have an outcome now, on the day it was settled. One that was decided again counts once, on the last day." } },
@@ -649,6 +673,7 @@ export const decisionModule = contract({
   operations: { applyDecision, archiveDecision, conclude, correctWording, createDecision, deleteDecision, getDecision, listDecisions, objectToDecision, openDecisions, propose, reopenDecision, restoreDecision, reword, startVote, updateDecision, vote, withdraw },
   events: [applied, concluded, created, deleted, restored, started, updated, voteCast], signals: [turned],
   gives: [
+    decisionBlockKind,
     give(counted, { id: "decision.counted", feature: "metrics.decisions", data: { metrics } }),
     command(openNew, { id: "decision.create", name: { zh: "新建决策", en: "New decision" }, input: { by: createDecision.id }, icon: "scale", replaces: ["team/orbit-decisions/command/insert-decision", "team/orbit-decisions/command/start-vote", "personal/orbit-board/command/new-choice", "personal/orbit-personal/command/insert-choice"] }),
     give(dated, { id: "decision.dated", feature: "decision.again", data: {} }),
@@ -656,6 +681,7 @@ export const decisionModule = contract({
     give(items, { id: "decision.item", feature: "detail.item", data: decisionItem }),
     way("link", openDecisions, { id: "decision.link" }),
     decisionList,
+    decisionsBlockKind,
     command(openDecisions, { icon: "scale", replaces: ["team/orbit-decisions/command/open-decision"] }),
     give(progress, { id: "decision.progress", feature: "inbox.progress", data: {} }),
     give(reference, { id: "decision.reference", feature: "lifecycle.reference-registry", data: {} }),

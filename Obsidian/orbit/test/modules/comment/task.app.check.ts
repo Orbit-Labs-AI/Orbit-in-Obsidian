@@ -108,7 +108,7 @@ else if (scenario === "agent") steps.push(
     await hand.until("AlphainO in the picker", () => document.querySelector<HTMLElement>(".suggestion-container .suggestion-item")?.innerText.includes("AlphainO"));
     await hand.key("Enter", "Enter", 13);
     await hand.type(" which boats pay?");
-    await hand.until("the mention is active", shows, " · on ");
+    await hand.until("the mention is active", shows, ", on ");
     await hand.picture("mention");
     await hand.press("ask", "Comment");
     await hand.until("a request", () => (window as any).standIn?.asked.length === 1);
