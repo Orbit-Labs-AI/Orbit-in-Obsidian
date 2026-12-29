@@ -1,7 +1,8 @@
 import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { beginBuild, BuildMemory, markAttempt, type BuildStorage } from "../../../../src/platform/services/system-build.ts";
+import { beginBuild, saveTabs } from "../../../../src/platform/services/system-build.ts";
+import { BuildMemory, observeLaunch, type BuildStorage, type Starts, type Snapshot } from "../../../../src/platform/services/build-memory.ts";
 import type { Release, BuildFile } from "../../../../src/contracts/system-build.ts";
 import { MemoryDisk, World } from "../../../kit/world/world.ts";
 
@@ -16,155 +17,191 @@ function build(version: string) {
 const good = build("0.1.0-dev.24"), bad = build("0.1.0-dev.25");
 const files = Object.keys(good.contents) as BuildFile[];
 
-test("two consecutive failures are counted by version; host sleep and stale callbacks cannot fake an attachment", {
-  tags: ["system.build-rollback"],
-}, () => {
-  const device = new Map<string, unknown>();
-  const app = {
-    loadLocalStorage(key: string) { return device.get(key); },
-    saveLocalStorage(key: string, value: unknown) { device.set(key, value); },
-  };
-  const first = markAttempt(app, "0.1.0-dev.25");
-  equal(first.failures, 0);
-  const sleeping = markAttempt(app, "0.1.0-dev.25");
-  sleeping.settle(true);
-  const second = markAttempt(app, "0.1.0-dev.25");
-  equal(second.failures, 1);
-  first.settle(false);
-  const third = markAttempt(app, "0.1.0-dev.25");
-  equal(third.failures, 2);
-  third.settle(false);
-  equal(markAttempt(app, "0.1.0-dev.25").failures, 0);
-  equal(markAttempt(app, "0.1.0-dev.26").failures, 0);
-});
-
-async function setup() {
+function setup() {
   const world = new World(), disk = new MemoryDisk(world);
-  const install = (set: typeof good) => { for (const key of files) disk.put(key, set.contents[key]); };
+  const install = (set: Snapshot) => { for (const name of files) disk.put(name, set.contents[name]); };
   install(good);
-  let record: Awaited<ReturnType<BuildStorage["load"]>>, cut = -1, moved = 0;
-  const storage: BuildStorage = {
-    async load() { return structuredClone(record); },
-    async save(value) { record = structuredClone(value); },
-    async read(name) { return disk.peek(name)!; },
-    async change(name, before, after) {
-      if (moved++ === cut) throw new Error("power");
-      if (disk.peek(name) !== before) throw new Error("newer");
-      disk.put(name, after);
+  let saved: Snapshot | undefined, mark: ReturnType<Starts["read"]>, serial = Promise.resolve();
+  const starts: Starts = {
+    read: () => mark, write: value => { mark = value; },
+    serial(run) {
+      const done = serial.then(run);
+      serial = done.then(() => {});
+      return done;
     },
-    supports: v => v === "1.15.0",
   };
-  const owner = () => new BuildMemory(storage);
-  const active = owner();
-  await active.confirm(good.receipt, good.receipt.version);
-  install(bad);
-  await active.stage(bad.receipt, good.receipt.version);
-  return { disk, owner, storage, install, interrupt: (at: number) => { moved = 0; cut = at; } };
+  const moved: BuildFile[] = [], waits: number[] = [];
+  const storage: BuildStorage = {
+    load: async () => structuredClone(saved),
+    async save(value) { saved = structuredClone(value); },
+    read: async name => disk.peek(name)!,
+    async change(name, before, after) {
+      const part = name + ".part";
+      await world.finish(disk.write(part, after));
+      if (disk.peek(name) !== before) throw Error("file changed");
+      await world.finish(disk.rename(part, name));
+      moved.push(name);
+    },
+    supports: version => version === "1.15.0",
+    async wait(ms) { waits.push(ms); await world.run(world.now + ms); },
+  };
+  const memory = new BuildMemory(storage);
+  const offers: (() => Promise<void>)[] = [], faults: unknown[] = [];
+  const start = (version = good.receipt.version) => {
+    const boot = observeLaunch(memory, version, starts, restore => offers.push(restore), error => faults.push(error));
+    const attach = () => boot.attached((ms, done) => world.later(ms, done));
+    return { ...boot, attach };
+  };
+  return { world, disk, install, memory, storage, moved, waits, offers, faults, start, starts };
 }
 
 test("launch never waits for a stale restore marker or broken profile", { tags: ["system.build-rollback"] }, async () => {
   const app = {
-    vault: { configDir: ".obsidian", adapter: {}, getName: () => "test" }, workspace: {},
-    loadLocalStorage: () => { throw Error("unavailable profile"); }, saveLocalStorage() {},
+    vault: { configDir: ".obsidian", adapter: {} }, workspace: {},
+    loadLocalStorage: () => { throw Error("unavailable profile"); },
   } as unknown as Parameters<typeof beginBuild>[0];
-  const boot = beginBuild(app, bad.receipt.version, () => true, true, new AbortController().signal);
-  equal(boot.entry[1].version, bad.receipt.version);
-  await boot.attached(false);
+  const badProfile = Promise.withResolvers<unknown>();
+  const boot = beginBuild(app, bad.receipt.version, () => true, true, new AbortController().signal, {
+    problem: badProfile.resolve, offer() { throw Error("must not restore"); }, async flush() {},
+  });
+  ok(await badProfile.promise);
+  boot.close();
 });
 
 test("saving skips deferred tabs and saves loaded notes before the layout", { tags: ["system.deferred-reload"] }, async () => {
   const calls: string[] = [];
-  const app = {
-    vault: { configDir: ".obsidian", adapter: {}, getName: () => "test" },
-    workspace: {
-      getLeavesOfType: () => [{ isDeferred: true, view: {} }, { view: { save() { calls.push("note"); } } }],
-      requestSaveLayout: () => ({ run() { calls.push("layout"); } }),
-    },
-    loadLocalStorage() {}, saveLocalStorage() {},
-  } as unknown as Parameters<typeof beginBuild>[0];
-  const boot = beginBuild(app, good.receipt.version, () => true, false, new AbortController().signal);
-  await boot.entry[1].save();
+  await saveTabs({ workspace: {
+    getLeavesOfType: () => [{ isDeferred: true, view: {} }, { view: { save() { calls.push("note"); } } }],
+    requestSaveLayout: () => ({ run() { calls.push("layout"); } }),
+  } } as unknown as Parameters<typeof saveTabs>[0]);
   deepStrictEqual(calls, ["note", "layout"]);
 });
 
-test("the running bytes are archived offline without a check for updates", { tags: ["system.build-rollback"] }, async () => {
-  const { owner, storage, install } = await setup();
-  install(good);
-  await storage.save(undefined!);
-  const memory = owner();
-  await memory.started(good.receipt.version);
-  equal((await storage.load())?.good.contents["main.js"], good.contents["main.js"]);
+test("the exact running bytes are archived offline after 30 seconds even if an update arrives in between", { tags: ["system.build-rollback"] }, async () => {
+  const { start, world, storage, install, starts, faults } = setup();
+  const boot = start();
+  await boot.snapshot();
+  boot.attach();
+  install(bad);
+  await world.run(world.now + 29_999);
+  equal(await storage.load(), undefined);
+  equal(starts.read()?.tries, 1);
+  await world.run(world.now + 1);
+  await boot.done;
+  deepStrictEqual(await storage.load(), good);
+  equal(starts.read(), undefined);
+  deepStrictEqual(faults, []);
 });
 
-test("mere attachment cannot promote a build that breaks ten seconds later", { tags: ["system.build-rollback"] }, async () => {
-  const { owner, storage } = await setup();
-  await owner().started(bad.receipt.version);
-  equal((await storage.load())?.good.receipt.version, good.receipt.version);
+test("two windows, sleep and clean early close do not count as failed starts", { tags: ["system.build-rollback"] }, async () => {
+  const { start, world, storage, starts, offers, faults } = setup();
+  const first = start(), other = start();
+  await Promise.all([first.snapshot(), other.snapshot()]);
+  equal(starts.read()?.tries, 1);
+  first.attach();
+  other.attach();
+  await world.run(world.now + 10_000);
+  first.close();
+  await first.done;
+  other.close();
+  await other.done;
+  equal(starts.read(), undefined);
+  equal(await storage.load(), undefined);
+  const asleep = start();
+  asleep.close();
+  await asleep.done;
+  equal(starts.read(), undefined);
+  equal(offers.length, 0);
+  deepStrictEqual(faults, []);
 });
 
-test("only the set which reached ready is kept; one failure or a sleeping takeover is not a rollback", {
+test("a failure ten seconds after attachment leaves the working build intact; only a second failure and a press restore it", {
   tags: ["system.build-rollback", "system.verified-build-delivery"],
 }, async () => {
-  const { owner, storage } = await setup();
-  const memory = owner();
-  equal(await memory.recoverable(bad.receipt.version, 1), false);
-  equal(await memory.recoverable(bad.receipt.version, 2), true);
-  equal(await memory.recoverable(good.receipt.version, 2), false);
-  equal((await storage.load())?.good.receipt.version, good.receipt.version);
-  await memory.started(bad.receipt.version);
-  equal((await storage.load())?.good.receipt.version, bad.receipt.version);
-  equal(await memory.recoverable(bad.receipt.version, 2), false);
-});
-
-test("each interrupted authorized swap resumes from device memory; no other bytes are replaced", {
-  tags: ["system.build-rollback"],
-}, async () => {
-  for (const cut of [0, 1, 2]) {
-    const { owner, disk, interrupt } = await setup();
-    interrupt(cut);
-    await rejects(owner().restore(bad.receipt.version, 2), /power/);
-    interrupt(-1);
-    await owner().resume();
-    deepStrictEqual(files.map(name => disk.peek(name)), files.map(name => good.contents[name]));
-    equal(await owner().recoverable(bad.receipt.version, 3), false);
+  const { start, world, storage, install, disk, moved, offers, faults } = setup();
+  await storage.save(good);
+  install(bad);
+  for (let i = 0; i < 2; i++) {
+    const boot = start(bad.receipt.version);
+    boot.attach();
+    await world.run(world.now + 10_000);
+    boot.failed();
+    await boot.done;
+    deepStrictEqual(await storage.load(), good);
+    equal(offers.length, i);
+    equal(disk.peek("main.js"), bad.contents["main.js"]);
   }
-  const { owner, disk, interrupt } = await setup();
-  interrupt(1);
-  await rejects(owner().restore(bad.receipt.version, 2), /power/);
-  disk.put("main.js", "newer edit");
-  await rejects(owner().resume());
-  equal(disk.peek("main.js"), "newer edit");
+  await offers[0]!();
+  equal(disk.peek("main.js"), good.contents["main.js"]);
+  deepStrictEqual(moved, ["styles.css", "manifest.json", "main.js"]);
+  deepStrictEqual(faults, []);
 });
 
-test("a partial, incompatible, altered or late delivery and unapproved restore never qualify", {
+test("a cut at every file leaves a complete main.js; an intervening installation wins over an old restore", { tags: ["system.build-rollback"] }, async () => {
+  for (const cut of [0, 1, 2, 3]) {
+    const { disk, memory, storage, install, moved } = setup();
+    await storage.save(good);
+    install(bad);
+    const change = storage.change;
+    storage.change = async (...args) => {
+      if (moved.length === cut) throw Error("power");
+      await change(...args);
+    };
+    if (cut < 3) await rejects(memory.restore(bad, 2), /power/);
+    else await memory.restore(bad, 2);
+    equal(disk.peek("main.js"), (cut === 3 ? good : bad).contents["main.js"]);
+    const later = build("0.1.0-dev.26");
+    install(later);
+    await rejects(memory.restore(bad, 2), { code: "stale" });
+    deepStrictEqual(await memory.capture(later.receipt.version), later);
+  }
+});
+
+test("a full disk and a file held by Windows leave the target whole; a short hold retries", { tags: ["system.build-rollback"] }, async () => {
+  for (const code of ["ENOSPC", "EPERM", "EBUSY"]) {
+    const { memory, disk, storage, waits, install } = setup();
+    await storage.save(good);
+    install(bad);
+    const change = storage.change;
+    storage.change = async (name, before, after) => {
+      if (name === "main.js" && (code !== "EBUSY" || waits.length < 2)) throw Object.assign(Error(code), { code });
+      await change(name, before, after);
+    };
+    if (code === "EBUSY") await memory.restore(bad, 2);
+    else await rejects(memory.restore(bad, 2), { code });
+    equal(disk.peek("main.js"), (code === "EBUSY" ? good : bad).contents["main.js"]);
+    deepStrictEqual(waits, code === "ENOSPC" ? [] : code === "EBUSY" ? [50, 100] : [50, 100, 200]);
+  }
+});
+
+test("a partial, incompatible or altered build, corrupt backup, and unapproved restore never qualify", {
   tags: ["system.build-rollback", "system.verified-build-delivery"],
 }, async () => {
-  const { owner, disk, storage } = await setup();
-  const m = owner();
-  await rejects(m.restore(bad.receipt.version, 1));
-  await rejects(m.stage({ ...bad.receipt, minAppVersion: "9.0.0" }, good.receipt.version));
-  await rejects(m.stage(good.receipt, bad.receipt.version));
+  const { disk, storage, memory, install } = setup();
+  await storage.save(good);
+  install(bad);
+  await rejects(memory.restore(bad, 1));
+  await rejects(memory.check({ ...bad.receipt, minAppVersion: "9.0.0" }));
   for (const name of files) {
     disk.put(name, "x".repeat(bad.contents[name].length));
-    await rejects(m.stage(bad.receipt, good.receipt.version));
-    await rejects(m.started(bad.receipt.version));
+    await rejects(memory.check(bad.receipt));
+    await rejects(memory.restore(bad, 2));
     disk.put(name, bad.contents[name]);
   }
-  const record = await storage.load();
-  ok(record);
-  await storage.save({ ...record, good: { ...record.good, contents: { ...record.good.contents, "main.js": "bad" } } });
-  await rejects(m.restore(bad.receipt.version, 2));
+  await storage.save({ ...good, contents: { ...good.contents, "main.js": "bad" } });
+  await rejects(memory.restore(bad, 2));
   equal(disk.peek("main.js"), bad.contents["main.js"]);
 });
 
-test("an edit arriving while the restart receipt is persisted invalidates the candidate", {
-  tags: ["system.verified-build-delivery"],
-}, async () => {
-  const { storage, disk } = await setup();
-  const owner = new BuildMemory({ ...storage, async save(record) {
-    await storage.save(record);
-    disk.put("styles.css", "someone changed this");
-  } });
-  await rejects(owner.stage(bad.receipt, good.receipt.version), { code: "stale" });
-  equal(disk.peek("styles.css"), "someone changed this");
+test("a later edit before the final rename survives", { tags: ["system.verified-build-delivery"] }, async () => {
+  const { storage, disk, install, memory } = setup();
+  await storage.save(good);
+  install(bad);
+  const change = storage.change;
+  storage.change = async (name, before, after) => {
+    if (name === "main.js") disk.put(name, "someone changed this");
+    await change(name, before, after);
+  };
+  await rejects(memory.restore(bad, 2), /file changed/);
+  equal(disk.peek("main.js"), "someone changed this");
 });

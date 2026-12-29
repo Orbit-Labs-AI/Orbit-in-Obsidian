@@ -25,6 +25,25 @@ async function syncFolder(dir: string) {
   finally { await handle.close(); }
 }
 
+export async function writeBeside(file: string, text: string, confirm?: () => void | Promise<void>) {
+  const tmp = join(dirname(file), partial());
+  const handle = await open(tmp, "wx");
+  try {
+    try {
+      const ready = confirm?.();
+      if (ready) await ready;
+      await handle.writeFile(text);
+      await handle.sync();
+    } finally { await handle.close(); }
+    const ready = confirm?.();
+    if (ready) await ready;
+    await rename(tmp, file);
+  } catch (error) {
+    await rm(tmp, { force: true });
+    throw error;
+  }
+}
+
 export function computer(root: string, skipped?: (path: string) => void): Storage & { number(): Promise<string>; devices(): Promise<string[]> } {
   let keeps: Storage["keeps"] = process.platform === "win32" ? "app" : "power";
   async function flush(dir: string) {
@@ -79,21 +98,9 @@ export function computer(root: string, skipped?: (path: string) => void): Storag
       catch (error) { if (absent(error)) return undefined; throw error; }
     },
     async write(path, text, confirm) {
-      const file = await physical(parts(path), true), dir = dirname(file), tmp = join(dir, partial());
-      const handle = await open(tmp, "wx");
-      try {
-        try {
-          confirm?.();
-          await handle.writeFile(text);
-          await handle.sync();
-        } finally { await handle.close(); }
-        confirm?.();
-        await rename(tmp, file);
-      } catch (error) {
-        await rm(tmp, { force: true });
-        throw error;
-      }
-      await flush(dir);
+      const file = await physical(parts(path), true);
+      await writeBeside(file, text, confirm);
+      await flush(dirname(file));
     },
     async remove(path) {
       const file = await physical(parts(path));

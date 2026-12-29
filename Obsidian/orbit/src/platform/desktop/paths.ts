@@ -1,5 +1,11 @@
 import { lstat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { writeBeside } from "./disk.ts";
+
+export async function replacePlainFile(root: string, path: string, text: string, confirm: () => Promise<void>) {
+  await requirePlainFile(root, path);
+  await writeBeside(join(root, path), text, confirm);
+}
 
 export async function requirePlainFile(root: string, path: string): Promise<void> {
   const names = path.split("/");

@@ -1,4 +1,4 @@
-import { getLanguage, Notice, Platform, Plugin, requireApiVersion } from "obsidian";
+import { ButtonComponent, getLanguage, Notice, Platform, Plugin, requireApiVersion } from "obsidian";
 import { beginBuild } from "./platform/services/system-build.ts";
 import { filesHeld } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
@@ -33,6 +33,7 @@ export default class OrbitPlugin extends Plugin {
   shell: Shell | undefined;
   exportModule: ExportModule | undefined;
   readonly #opening = new AbortController();
+  #build: ReturnType<typeof beginBuild> | undefined;
   #window: ReturnType<typeof start> | undefined;
   #services: HostServicesRuntime | undefined;
   #pages: PagesRuntime | undefined;
@@ -77,6 +78,7 @@ export default class OrbitPlugin extends Plugin {
 
   override async onload() {
     this.ready = this.#open().catch(error => {
+      this.#build?.failed();
       console.error(error);
       new Notice(failed[getLanguage().startsWith("zh") ? "zh" : "en"], 10000);
     });
@@ -93,12 +95,36 @@ export default class OrbitPlugin extends Plugin {
     };
     const missing = lacks();
     if (missing) return tell(missing);
-    const updateProblem = { zh: "无法核实程序文件。如果 Orbit 启动不了，请用官方安装程序恢复。", en: "Could not verify the plugin files. If Orbit cannot start, use the official installer." };
-    let boot: ReturnType<typeof beginBuild> | undefined;
-    try { boot = beginBuild(this.app, this.manifest.version, requireApiVersion, !Platform.isMobile, this.#opening.signal); }
-    catch { tell(updateProblem); }
     const life = new AbortController();
     this.register(() => life.abort());
+    const updateProblem = { zh: "未能保存或恢复本机版本。当前启动不受影响。", en: "Could not save or restore this build. Startup is unaffected." };
+    const boot = this.#build = beginBuild(this.app, this.manifest.version, requireApiVersion, !Platform.isMobile, life.signal, {
+      problem: () => { if (!life.signal.aborted) tell(updateProblem); },
+      flush: async () => {
+        const result = await this.#services?.leaving.trigger();
+        if (result?.timedOut) throw new Error("Pending work did not finish");
+      },
+      offer: restore => {
+        if (life.signal.aborted) return;
+        const body = document.createDocumentFragment();
+        body.createDiv({ text: language === "zh" ? "Orbit 已有两次未能启动。" : "Orbit failed to start twice." });
+        const button = new ButtonComponent(body.createDiv({ cls: "setting-item-control" }))
+          .setButtonText(language === "zh" ? "恢复上次可用的版本" : "Restore the last working build");
+        const notice = new Notice(body, 0);
+        button.onClick(async event => {
+          if (!event.isTrusted || life.signal.aborted) return;
+          button.setDisabled(true);
+          try {
+            if (!await restore()) tell({ zh: "已恢复上次可用的版本。重启 Obsidian 后生效。", en: "Build restored. Restart Obsidian to use it." });
+            notice.hide();
+          } catch {
+            button.setDisabled(false);
+            tell(updateProblem);
+          }
+        });
+        life.signal.addEventListener("abort", () => notice.hide(), { once: true });
+      },
+    });
     const [{ loadTransfer }, { obsidianHost }, { state }] = await Promise.all([
       import("./modules/index.ts"), import("./ui/obsidian.ts"), import("./ui/component.ts"),
     ]);
@@ -132,6 +158,7 @@ export default class OrbitPlugin extends Plugin {
     const pause = async () => {
       if (sleeping) return this.#closing;
       sleeping = true;
+      boot.close();
       if (owner) {
         const closing = this.close();
         this.removeChild(owner);
@@ -174,23 +201,6 @@ export default class OrbitPlugin extends Plugin {
       if (this.#closing) return;
       active.registerEditorExtension(noteLayer);
       const shell = this.shell = active.addChild(new Shell(active, modules, language));
-      if (boot) {
-        const build = boot;
-        const recovery = await build.recovery().catch(() => { tell(updateProblem); return "unavailable"; });
-        if (recovery === "unavailable") return;
-        if (recovery !== "start") {
-          const resume = async () => {
-            if (!await build.restart()) tell({ zh: "上个版本已恢复。保存工作后重启 Obsidian 即可使用。", en: "Previous build restored. Save your work and restart Obsidian to use it." });
-          };
-          if (recovery === "restored") await resume();
-          else (await import("./ui/index.ts")).toast(shell.here, {
-            key: "system.rollback", lasting: true,
-            text: ["新版 Orbit 已有两次未能启动。要恢复上次可用的版本吗？", "Orbit failed to start twice. Restore the last working version?"],
-            action: { label: ["恢复", "Restore"], onPress: async () => { await build.restore(); await resume(); } },
-          });
-          return;
-        }
-      }
       const services = await createHostServices({
         app: this.app,
         signal: this.#opening.signal,
@@ -232,7 +242,7 @@ export default class OrbitPlugin extends Plugin {
         clipboard: services.clipboard,
       });
       diagrams.start();
-      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [...boot ? [boot.entry] : [], offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: [...services.modules, pages.module, ...modules], setup: { ...setup, services: [boot.entry, offer(transferHost, { open, inspect: () => gate.inspect(), handback: () => gate.back() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], shell.service, offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active)], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     const restart = (newAuthor = false) => {
       const previous = this.#window;
@@ -287,13 +297,14 @@ export default class OrbitPlugin extends Plugin {
         }
       }).catch(async error => {
         if (this.#closing || this.ready !== opening) return;
+        boot.failed();
         console.error(error);
         if (this.shell) this.shell.detach([failed.zh, failed.en]);
         tell(failed);
         await this.close();
       });
       void opening.then(() => {
-        if (!this.#closing && this.ready === opening && this.running?.orbit) return boot?.attached(true);
+        if (!this.#closing && this.ready === opening && this.running?.orbit) boot.attached(this.running.orbit);
       }).catch(() => tell(updateProblem));
     };
     restart();
@@ -318,6 +329,7 @@ export default class OrbitPlugin extends Plugin {
   }
 
   close(): Promise<void> {
+    this.#build?.close();
     this.#clearWarning?.();
     this.#clearWarning = undefined;
     this.running = undefined;

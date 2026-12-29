@@ -15,6 +15,16 @@ export function newer(version: string, than: string): boolean {
   return !!a && !!b && (Number(a[1]) > Number(b[1]) || a[1] === b[1] && Number(a[2] ?? Infinity) > Number(b[2] ?? Infinity));
 }
 
+const waitingFor = one({
+  work: { zh: "正在完成本机操作。", en: "Finishing work on this device." },
+  draft: { zh: "正在保存未发送的文字。", en: "Saving unsent text." },
+  export: { zh: "正在导出文件。", en: "Finishing an export." },
+  answer: { zh: "正在等智能体答复。", en: "Waiting for the agent to finish answering." },
+  tour: { zh: "导览结束后再重启。", en: "Waiting for the tour to finish." },
+  recording: { zh: "正在保存当前可用版本。", en: "Keeping the current working build." },
+});
+export type WaitingFor = Of<typeof waitingFor>;
+
 export interface BuildHost {
   readonly version: string;
   rollback(): "restored" | "failed" | undefined;
@@ -23,7 +33,7 @@ export interface BuildHost {
   accepts(minimum: string): boolean;
   verify(release: Release, signal: AbortSignal): Promise<void>;
   changed(run: () => void): Stop;
-  blocked(): boolean;
+  blocked(): WaitingFor | undefined;
   idle(run: () => void): Stop;
   save(): Promise<void>;
   restart(): boolean;
@@ -45,12 +55,13 @@ export const buildStatus = shape({
     current: { zh: "本机文件与官方版本一致。", en: "The installed files match the official release." },
     available: { zh: "有新版本可用。", en: "A newer release is available." },
     ready: { zh: "已核实本机的新版本，可在空闲时重启。", en: "The new files are verified. Restart when idle." },
-    waiting: { zh: "关闭弹窗和编辑器后会自动重启。", en: "Waiting for dialogs and edits to finish before restarting." },
+    waiting: { zh: "手头的工作完成后重启。", en: "Restarting when the work finishes." },
+    paused: { zh: "已等了一分钟。可以继续等，或取消重启。", en: "A minute has passed. Keep waiting or cancel the restart." },
     restarting: { zh: "正在重启 Obsidian…", en: "Restarting Obsidian…" },
     incompatible: { zh: "请先更新 Obsidian。", en: "Update Obsidian first." },
     failed: { zh: "未能安全更新，仍使用当前版本。", en: "The update could not be applied safely. This version is still running." },
   }, { zh: "更新状态", en: "Update status" }),
-  version: maybe(text(40)),
+  version: maybe(text(40)), reason: maybe(waitingFor),
 });
 export type BuildStatus = Of<typeof buildStatus>;
 
@@ -62,11 +73,11 @@ export const checkBuild = operation({
   input: shape({}), output: buildStatus, example: { input: {} },
 });
 export const restartBuild = operation({
-  id: "system.restart", feature: reload, does: "reach", agent: "may", uses: [builds],
+  id: "system.restart", feature: reload, does: "reach", agent: "never", uses: [builds],
   name: { zh: "空闲时重启", en: "Restart when idle" },
-  what: { zh: "编辑和弹窗结束后，保存标签页并再次核对文件，然后重启 Obsidian。", en: "After edits and dialogs close, save tabs and verify the files again before restarting Obsidian." },
+  what: { zh: "等正在进行的工作完成，保存标签页并再次核对文件后重启 Obsidian。", en: "Wait for work to finish, save the tabs and recheck the files before restarting Obsidian." },
   says: (_, language) => language === "zh" ? "空闲时重启 Obsidian" : "Restart Obsidian when idle",
-  input: shape({}), example: { input: {} },
+  input: shape({ action: maybe(one("cancel")) }), example: { input: {} },
 });
 const releaseAction = (id: `system.${string}`, name: { en: string; zh: string }, copy = false) => operation({
   id, name, feature: news, does: "reach", agent: "may", uses: copy ? [clipboard] : [builds],
