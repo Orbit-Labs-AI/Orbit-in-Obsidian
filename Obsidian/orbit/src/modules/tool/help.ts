@@ -1,5 +1,7 @@
 import { getHelp, skillTexts, type SkillTexts } from "../../contracts/tool.ts";
-import type { Context, Eye, Language, Of } from "../../kernel/index.ts";
+import { updateSettings, type Context, type Eye, type Language, type Of } from "../../kernel/index.ts";
+import { guideAccess, type GuideWhenEnv } from "../../shared/guide/index.ts";
+import { loadGuideBody, loadGuideMeta } from "../../ui/guide-pack.ts";
 import { Catalogue, formatOperationDetail, formatOperationShort, paginate, permissionTag } from "./catalogue.ts";
 import { availableSkills, serveSkill } from "./skills.ts";
 
@@ -20,7 +22,7 @@ function headerFor(context: Context, eye: Eye, language: Language): string {
 export function createHelpHandler(context: Context, catalogue: Catalogue) {
   const getSkillTexts = (): SkillTexts => (context.has(skillTexts) ? context.use(skillTexts) : {});
 
-  return (input: Of<typeof getHelp.input>, eye: Eye): Of<typeof getHelp.output> => {
+  return async (input: Of<typeof getHelp.input>, eye: Eye): Promise<Of<typeof getHelp.output>> => {
     const language: Language = input.language ?? (context.say({ zh: "zh", en: "en" }) === "zh" ? "zh" : "en");
     const part = input.part ?? 1;
     const about = input.about?.trim() ?? "";
@@ -47,9 +49,55 @@ export function createHelpHandler(context: Context, catalogue: Catalogue) {
         for (const s of skills) lines.push(`- ${s.id}: ${s.description || s.name}`);
       }
       lines.push("", language === "zh"
-        ? "可用 about 传入技能名、模块名、操作名，或要查找的词。"
-        : "Pass a skill name, module name, operation name, or keywords in about.");
+        ? "可用 about 传入技能名、模块名、操作名、guide/<page>（或 guide/ 列出指南页），或要查找的词。"
+        : "Pass a skill name, module name, operation name, guide/<page> (or guide/ to list guide pages), or keywords in about.");
       return paginate(lines.join("\n"), part);
+    }
+
+    const lowerAbout = about.toLowerCase();
+    if (lowerAbout === "guide" || lowerAbout.startsWith("guide/")) {
+      const rest = lowerAbout === "guide" ? "" : about.slice(6).trim();
+      const env: GuideWhenEnv = {
+        workspace,
+        role: workspace === "team" && context.own.may(updateSettings, { set: {}, for: "team" }).yes ? "maintainer" : undefined,
+      };
+      const access = guideAccess(await loadGuideMeta(), env);
+      if (!rest) {
+        const pages = access.visiblePages();
+        const lines: string[] = [
+          language === "zh"
+            ? "当前可读的指南页面（用 about 传 guide/<page> 阅读，可加 #小节 定位）："
+            : "Guide pages you can read (pass guide/<page> in about to read one, optionally with #section):",
+        ];
+        if (!pages.length) lines.push(language === "zh" ? "当前没有可读的指南页面。" : "No guide pages are available right now.");
+        for (const group of access.visibleGroups()) {
+          const inGroup = pages.filter(page => page.group === group.id);
+          if (!inGroup.length) continue;
+          lines.push("", `${group[language]}:`);
+          for (const page of inGroup) lines.push(`- guide/${page.id} — ${page[language]}: ${page.question[language]}`);
+        }
+        return paginate(lines.join("\n"), part);
+      }
+      const hash = rest.indexOf("#");
+      const rawPage = (hash >= 0 ? rest.slice(0, hash) : rest).trim();
+      const rawSection = hash >= 0 ? rest.slice(hash + 1).trim() : "";
+      const body = await loadGuideBody();
+      const readable = rawPage && !rawPage.includes("/") ? access.readPage(body, rawPage, language, rawSection || undefined) : null;
+      if (readable) {
+        const lines = [`guide/${readable.page.id} — ${readable.page[language]}`];
+        if (readable.section) lines.push(readable.section[language]);
+        if (readable.redirectedFrom) {
+          lines.push(language === "zh"
+            ? `（已从当前不可见的 guide/${readable.redirectedFrom} 转到本页）`
+            : `(Redirected here from guide/${readable.redirectedFrom}, which is not visible in this workspace)`);
+        }
+        lines.push("", readable.markdown);
+        return paginate(lines.join("\n"), part);
+      }
+      const miss = language === "zh"
+        ? `没有找到指南页面“guide/${rest}”。用 about 传 guide/ 查看当前可读的指南页面。`
+        : `No guide page for "guide/${rest}". Pass guide/ in about to list the guide pages you can read.`;
+      return paginate(miss, part);
     }
 
     const skillKey = Object.keys(texts).find(k => k.toLowerCase() === about.toLowerCase());
