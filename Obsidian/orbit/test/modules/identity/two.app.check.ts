@@ -46,9 +46,9 @@ const look = async (name: string) => {
 const give = (seat: Seat) => deliver(hand, seat);
 const feed = async (seat: Seat) => {
   const files = await hand.run(async () => {
-    const { adapter } = (window as any).app.vault, found: [string, string][] = [];
-    const walk = async (folder: string) => { const { files, folders } = await adapter.list(folder); for (const file of files) found.push([file.slice(6), await adapter.read(file)]); for (const one of folders) await walk(one); };
-    await walk("Orbit");
+    const { adapter } = (window as any).app.vault, root = "Orbit-Ob", found: [string, string][] = [];
+    const walk = async (folder: string) => { const { files, folders } = await adapter.list(folder); for (const file of files) found.push([file.slice(root.length + 1), await adapter.read(file)]); for (const one of folders) await walk(one); };
+    await walk(root);
     return found;
   });
   for (const [path, text] of files) if ((seat.disk.data.get(path)?.length ?? -1) < text.length) seat.disk.data.set(path, text);

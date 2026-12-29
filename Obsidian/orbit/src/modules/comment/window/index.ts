@@ -9,7 +9,7 @@ import type { FileKey } from "../../../contracts/document.ts";
 import { drafts, type FieldsService } from "../../../contracts/editor.ts";
 import { localRights } from "../../../contracts/access.ts";
 import { cardFor, identityChanged, identityReads, openCard, type IdentityReads } from "../../../contracts/identity.ts";
-import type { Asker, TermsShown } from "../../../contracts/mention.ts";
+import type { Asker } from "../../../contracts/mention.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
 import { Refusal, undo, type ActId, type Draw, type Gesture, type Item, type Key, type Look, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
 import {
@@ -26,7 +26,6 @@ import {
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, startOnPassages, unsentOn, type Asks, type Writes } from "./sending.ts";
 import { drawnQuote, foldCommentText, foldQuote, passageView } from "./standing.ts";
-import { unaskedIn } from "./unasked.ts";
 import { onDevice, reasonOf, words } from "./words.ts";
 
 export interface WindowInput {
@@ -274,14 +273,20 @@ function windowOf(
 
   const path = () => note.peek()?.path ?? "";
   const previewOf = (text: string) => firstWords(text, { picture: say(words.picture), formula: say(words.formula) });
-  const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined, unasked = unaskedIn(stay, life, asker, byPerson);
+  const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined;
   const writer = (writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
-    let last: { readonly event: Event; readonly terms: TermsShown } | null = null;
-    const keep = (event: Event): void => { if (box.state !== "sending" && box.state !== "asking") last = { event, terms: asker.peek()?.terms() ?? new Map() }; };
-    own.on(element, "click", keep, { capture: true });
-    own.on(element, "keydown", event => { if (event.key === "Enter") keep(event); }, { capture: true });
-    const writes = writesOf({ get asker() { return asker.peek(); }, fileOf, now: () => host.clock.now(), press: () => { const { event, terms } = last ?? { event: null, terms: new Map() }; last = null; return { press: byPerson(event), terms }; } });
-    const box = fields(own).composer(element, { ...writes, asksAgents: true, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", get label() { return say(hint); }, get hint() { return say(hint); }, get sendLabel() { return say(send); }, note: path }), focus = () => box.field.focus("end");
+    const writes = writesOf({ fileOf, bind(field, plain) {
+      let submit = plain;
+      own.effect(() => {
+        const current = asker.value;
+        if (!current) { submit = plain; return; }
+        const scope = own.child();
+        submit = current.box.send(element, scope, { ...field, busy: () => box.state === "sending" || box.state === "asking" });
+        return () => scope.end();
+      });
+      return (text, sending) => submit(text, sending);
+    } });
+    const box = fields(own).composer(element, { ...writes, asksAgents: true, shape: "short", get label() { return say(hint); }, get hint() { return say(hint); }, get sendLabel() { return say(send); }, note: path }), focus = () => box.field.focus("end");
     const [, , kind, id] = writes.draft;
     if (kind === "new") own.own(() => { if (box.state === "empty") release(id as SelectionKey); });
     if (!input.embedded && !pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
@@ -298,7 +303,8 @@ function windowOf(
     id, icon, label: both(name), stays: true, onPress: async ({ event }) => { problem.value = null; try { await run(byPerson(event)); } catch (error) { fail(error); } },
   }));
   const beneath = (on: CommentKey): Child => [
-    unasked.under(on),
+    asker.value && h(Native, { key: "unasked:" + on, mount: (element: HTMLElement, own: Life) =>
+      own.effect(() => asker.value?.box.under(on, element)) }),
     ...others.value.flatMap(({ id, code }) => code ? h(Native, { key: id, mount: (element: HTMLElement, own: Life) => inlay(code.draw, element, own, stay, { host, input: { on } satisfies BelowComment, pressed: byPerson }) }) : []),
   ];
   const quotes = derived(() => new Map<string, string>(pointed.value.flatMap(row => {

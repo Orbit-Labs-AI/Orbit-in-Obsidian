@@ -5,7 +5,7 @@ export const deliver = async (hand: Hand, seat: Seat) => {
   await hand.run(async files => {
     const { vault } = (window as any).app;
     for (const [rel, body] of files) {
-      const path = "Orbit/" + rel, parts = path.split("/");
+      const path = "Orbit-Ob/" + rel, parts = path.split("/");
       for (let at = 1; at < parts.length; at += 1) { const folder = parts.slice(0, at).join("/"); if (!(await vault.adapter.exists(folder))) await vault.createFolder(folder); }
       const there = vault.getAbstractFileByPath(path);
       if (!there) await vault.create(path, body).catch(() => vault.adapter.write(path, body));

@@ -33,7 +33,7 @@ import {
   inspectOrbitStore,
   sanitizeStorePath,
 } from "../../../src/modules/store/status.ts";
-import { renderStoreReadme } from "../../../src/modules/store/readme.ts";
+import { renderStoreReadme } from "../../../src/contracts/store-pages.ts";
 
 function memoryDisk(): Host["disk"] {
   const files = new Map<string, string>();
@@ -249,7 +249,7 @@ test("store.catalog and store.layout report live collections, legacy folders, an
     assert.equal(pending.place, "device");
 
     const layout = await orbit.me.call(storeLayout, {});
-    assert.equal(layout.out.folder, "Orbit/");
+    assert.equal(layout.out.folder, "Orbit-Ob/");
     assert.equal(layout.out.layout, "unified-v1");
     assert.equal(layout.out.workspace, "solo");
     assert.deepEqual(layout.out.legacyFolders, ["Collaboration", "Orbit/data"]);
@@ -271,7 +271,7 @@ test("store.catalog and store.layout report live collections, legacy folders, an
   }
 });
 
-test("store.ensure-readme writes bilingual Orbit/README.md without overwriting existing content", { tags: ["store.readme"] }, async () => {
+test("store.ensure-readme writes bilingual Orbit-Ob/README.md without overwriting existing content", { tags: ["store.readme"] }, async () => {
   const host = makeHost();
   let runningRef: { readonly orbit: Orbit; readonly host: Host } | undefined;
   const declared: Module[] = [
@@ -287,7 +287,7 @@ test("store.ensure-readme writes bilingual Orbit/README.md without overwriting e
 
   try {
     const first = await orbit.me.call(ensureStoreReadme, {}, { press: orbit.press() });
-    assert.deepEqual(first.out, { path: "Orbit/README.md", created: true });
+    assert.deepEqual(first.out, { path: "Orbit-Ob/README.md", created: true });
     const written = await host.disk.read("README.md");
     assert.ok(written);
     assert.match(written, /# Orbit/);
@@ -296,7 +296,7 @@ test("store.ensure-readme writes bilingual Orbit/README.md without overwriting e
 
     await host.disk.write("README.md", "# Custom README\nKeep this.");
     const second = await orbit.me.call(ensureStoreReadme, {}, { press: orbit.press() });
-    assert.deepEqual(second.out, { path: "Orbit/README.md", created: false });
+    assert.deepEqual(second.out, { path: "Orbit-Ob/README.md", created: false });
     assert.equal(await host.disk.read("README.md"), "# Custom README\nKeep this.");
 
     const teamText = renderStoreReadme("team");

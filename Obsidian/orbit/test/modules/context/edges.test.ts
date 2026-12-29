@@ -4,6 +4,7 @@ import { createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
+import { Packet } from "../../../src/modules/context/budget.ts";
 import { makeAsk, openHarness } from "./harness.ts";
 import type { ContextPacket } from "../../../src/contracts/context.ts";
 import { createTask, taskModule } from "../../../src/contracts/task.ts";
@@ -285,5 +286,21 @@ test("deduplicates repeated handles keeping highest priority, supports selected 
     assert.equal(offPacket.omitted[0]!.title, null);
   } finally {
     await env.close();
+  }
+});
+
+test("a source displaced by an omission summary is counted, without naming private material", { tags: ["context.budget", "context.privacy"] }, () => {
+  const ask = makeAsk("Which?", [{ on: { to: "item", item: "thread:boats" }, seen: null, words: null, why: "here" }]);
+  for (const hidden of [false, true]) {
+    const full = new Packet(ask, 1000);
+    full.add({ kind: "thread", address: "thread:sensitive", why: "here", title: "PrivateTitle", revision: "v", seen: null, changed: false, private: hidden }, ["x".repeat(615)]);
+    assert.equal(full.end, 1);
+    full.omit("task", "task:else", "gone");
+    const packet = full.finish();
+    assertInvariants(packet);
+    assert.equal(packet.sources.length, 0);
+    assert.deepEqual(packet.omitted.map(o => o.kind), ["task", "thread"]);
+    assert.equal(packet.omitted[1]?.address, hidden ? "" : "thread:sensitive");
+    if (hidden) assert.doesNotMatch(JSON.stringify(packet), /sensitive|PrivateTitle/);
   }
 });
