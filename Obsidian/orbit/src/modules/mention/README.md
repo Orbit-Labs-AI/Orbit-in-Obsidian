@@ -34,7 +34,7 @@ Use the right arrow in the @ list to open a note, a heading and a paragraph. Cho
 
 ## From a mention to a task
 
-In a team, open a reminder and review the source and suggested title. Choose **Create task** or **Attach to a task**. An existing task must still have the revision you chose. The note stays unchanged: Orbit keeps the passage with the link. Detach it from the task details to see the reminder again.
+In a team, open a reminder and review the source and suggested title. Create a task or select an existing one to attach. An existing task must still have the revision you chose. The note stays unchanged: Orbit keeps the passage with the link. Detach it from the task details to see the reminder again.
 
 `mention.convert` uses the same task for the same source and recipient, even offline. A deleted task stays deleted. Only the recipient or their agent can change the link. The task, passage, link, and reminder’s read mark commit together.
 

@@ -11,7 +11,7 @@ type Pin = Awaited<ReturnType<Anchors["read"]>>;
 type Request = Of<typeof convertMention.input>;
 type Ops = Pick<Implementation<typeof mentionModule>["operations"], "convertMention" | "unlinkMention" | "openConvert">;
 
-function refuse(reason: keyof typeof convertMention.refuses): never {
+function refuse(reason: "other-person" | "not-found" | "changed" | "duplicate"): never {
   throw new Refusal(reason, convertMention.refuses[reason]);
 }
 
