@@ -60,6 +60,22 @@ describe("what a carrier brings through the queue", () => {
     assert.deepEqual(kit.outlived, []);
   });
 
+  it("a crash during installation leaves unsaved words in device storage until a successful save", { tags: ["sync.delivery-status"] }, async () => {
+    const { kit } = open("one\n\ntwo\n");
+    const pane = kit.openPane(path);
+    pane.type(" typed", 3);
+    const kept = () => [...kit.files].filter(([name]) => name.startsWith("device:private/conflicts/")).map(([, raw]) => JSON.parse(raw).ours);
+    await assert.rejects(kit.engine.note(path, sees("one\n\ntwo\n"), utf8("one\n\ntwo remote\n"), {
+      guard: { async beforeWrite() {} },
+      async install() { throw new Error("interrupted"); },
+    }), /interrupted/);
+    assert.deepEqual(kept(), ["one typed\n\ntwo\n"]);
+    assert.equal(kit.readRaw(path), "one\n\ntwo\n");
+    await kit.save(path);
+    assert.equal(kit.readRaw(path), "one typed\n\ntwo\n");
+    assert.deepEqual(kept(), []);
+  });
+
   it("creates only where nothing is, and keeps a byte order mark", async () => {
     const { world, kit } = open("one\n");
     assert.equal(await kit.engine.note(path, sees(null), utf8("two\n")), false);
