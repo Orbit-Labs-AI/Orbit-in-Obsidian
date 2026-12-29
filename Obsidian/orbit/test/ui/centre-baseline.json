@@ -104,14 +104,6 @@
     "limit": 4
   },
   {
-    "page": "dialog/task-plain",
-    "size": "1100x800",
-    "owner": "work",
-    "metric": "lineKinds",
-    "count": 5,
-    "limit": 4
-  },
-  {
     "page": "gallery/bar-chart#2",
     "size": "390x844",
     "owner": "ui",
