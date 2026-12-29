@@ -1,13 +1,17 @@
-import { choices, choose, chooseAccount, consents, createConsent, listAccounts, listModels, modelModule, monthLimit, longestAnswer, payers, supplies, theChoice, type AccountFacts, type Blocked, type Supply, type SupplyRole } from "../../contracts/model.ts";
+import { choices, choose, chooseAccount, consents, createConsent, listAccounts, listModels, modelModule, monthLimit, longestAnswer, payers, settingUp, status, supplies, theChoice, type AccountFacts, type Blocked, type Supply, type SupplyRole } from "../../contracts/model.ts";
+import { connected, connecting } from "../../contracts/auth.ts";
+import { openSettings } from "../../contracts/config.ts";
 import { surroundings } from "../../contracts/services.ts";
-import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Rec, type Words } from "../../kernel/index.ts";
+import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Rec, type Stay, type Words } from "../../kernel/index.ts";
 import { readOf, termsOf, withheld } from "./consent.ts";
 import { spendingView, reader, picker } from "./dialogs.ts";
 import { doorOf, isUsedUp, type Standing } from "./door.ts";
 import { lister } from "./listing.ts";
+import { dialogFor } from "./next.ts";
 import { drawAccounts } from "./page.ts";
 import type { CatalogueSnapshot } from "../../shared/model/catalogue.ts";
 import { SUPPORTED_WORKER_ROUTES } from "../../shared/model/exchange.ts";
+import { screens, type Screens } from "../../ui/host.ts";
 import { accountsFailed, accountsOf, accountsOff, accountsUnreadable, blockedBy, readAccounts, selection, type Choice, type Wanted } from "./selection.ts";
 
 const catalogueOff = blockedBy("catalogue-off", "模型目录现在读不到，请稍后再试。", "The list of models can't be read now. Try again in a moment.");
@@ -23,6 +27,20 @@ interface LoadedSupply {
 export default implement(modelModule, async context => {
   let items: readonly Item<SupplyRole, Supply>[] = [];
   await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });
+  let person: Stay | undefined;
+  const me = (ui: Screens): Stay => person ??= ui.stay(context.signal);
+  const goOn = async (): Promise<void> => {
+    if (!context.has(screens)) return;
+    const ui = context.use(screens), next = dialogFor((await me(ui).call(status, {})).out.blocked);
+    if (next) await ui.open(next, {});
+  };
+  context.hear(connected, goOn);
+  context.hear(settingUp, async () => {
+    if (!context.has(screens)) return;
+    const ui = context.use(screens), [{ out: { blocked } }, { out: { accounts } }] = await Promise.all([me(ui).call(status, {}), me(ui).call(listAccounts, {})]);
+    const next = accounts.length ? dialogFor(blocked) : connecting;
+    if (next) await ui.open(next, {}); else await me(ui).call(openSettings, { page: "agents" });
+  });
   const catalogueFacts = (catalogue: CatalogueSnapshot) => ({ catalogue, routes: SUPPORTED_WORKER_ROUTES, form: context.use(surroundings).form });
   const list = lister(context, catalogue =>
     listModels.output.fields!.models!.check(selection({ ...catalogueFacts(catalogue), accounts: [], choice: undefined, payers: [], longest: 0 }).models()).ok);
@@ -120,7 +138,8 @@ export default implement(modelModule, async context => {
       async listModels({ find }, eye) {
         const catalogue = await catalogueOr();
         if ("why" in catalogue) return { models: [], blocked: catalogue };
-        return { models: selection(factsFrom(eye, accountsFrom(await sources(), eye), catalogue)).models(find), blocked: null };
+        const models = selection(factsFrom(eye, accountsFrom(await sources(), eye), catalogue)).models(find), usual = new Set(catalogue.providers.map(({ id, defaultModelId }) => `${id}/${defaultModelId}`));
+        return { models: catalogue.providers.flatMap(({ id }) => models.filter(({ provider }) => provider === id).sort((a, b) => Number(usual.has(b.model)) - Number(usual.has(a.model)))), blocked: null };
       },
       async listAccounts({ provider }, eye) {
         const accounts = accountsFrom(await sources(), eye);
@@ -187,6 +206,6 @@ export default implement(modelModule, async context => {
         for (const row of [...tx.all(consents)]) if (row.account === account && row.notice) tx.change(consents, row.key, { notice: "" });
       },
     },
-    gives: { "model.accounts": drawAccounts, "model.pick": picker, "model.terms": reader, "model.month": spendingView, "model.here": door, "model.sends": keyed, "model.used": { used } },
+    gives: { "model.accounts": drawAccounts, "model.pick": picker(goOn), "model.terms": reader, "model.month": spendingView, "model.here": door, "model.sends": keyed, "model.used": { used } },
   };
 });

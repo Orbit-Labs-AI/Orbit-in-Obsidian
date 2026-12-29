@@ -17,6 +17,7 @@ import {
   type Child, type From, type Host, type Life, type Live, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
+import { modelTitle } from "../../../shared/model/levels.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
 import {
   canRestoreComment, checkDeleteRight, checkDeleteThreadRight, creditFor, linesOf, resolveIdentity, standingOf, taskBarrier,
@@ -204,7 +205,7 @@ function windowOf(
     const name = say(named.name);
     const behalf = named.behalf ? say(named.behalf) : undefined;
     const author: ThreadAuthor = named.kind === "agent"
-      ? { kind: "agent", name, ...(named.model ? { model: named.model } : {}), ...(behalf ? { behalf } : {}) }
+      ? { kind: "agent", name, ...(named.model ? { model: modelTitle(named.model) } : {}), ...(behalf ? { behalf } : {}) }
       : { kind: named.kind, name };
     const labelWords = authorLabel(named);
     return { author, label: say(labelWords), words: labelWords, you: named.you };
