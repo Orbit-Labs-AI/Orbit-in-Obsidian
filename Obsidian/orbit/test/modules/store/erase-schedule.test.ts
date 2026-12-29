@@ -77,7 +77,7 @@ const noteProxy = operation({
   name: words("Note proxy"),
   what: words("Try calling erase from a note step"),
   says: () => "Proxy",
-  input: shape({ id: key("mem"), revision: text(4000) }),
+  input: shape({ id: key("mem"), revision: text(4000), later: flag() }),
   output: shape({ ok: flag() }),
 });
 
@@ -106,6 +106,7 @@ function harness(seed: number, existing?: { disk?: Disk; local?: Disk; clock?: T
     random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[pick(36)]).join(""),
     ...(existing?.carrier && { carrier: existing.carrier }),
   };
+  let session: Orbit;
   const demoMod: Module = {
     of: demoContract,
     load: async () => ({
@@ -123,7 +124,10 @@ function harness(seed: number, existing?: { disk?: Disk; local?: Disk; clock?: T
           },
           noteProxy: {
             async run(input, turn) {
-              await turn.call(eraseNow, { scope: "private", targets: [{ of: memories.id, key: input.id, revision: input.revision }] });
+              const targets = [{ of: memories.id, key: input.id, revision: input.revision }];
+              const press = session.press();
+              if (input.later) await turn.call(scheduleErase, { scope: "private", targets, deleteActs: [], delayMs: 60_000, label: "proxy" }, { press });
+              else await turn.call(eraseNow, { scope: "private", targets }, { press });
               return { ok: true };
             },
           },
@@ -160,6 +164,7 @@ function harness(seed: number, existing?: { disk?: Disk; local?: Disk; clock?: T
     });
     await orbit.caughtUp();
     await orbit.still();
+    session = orbit;
     return orbit;
   };
   return { disk, local, clock, scrubbed, purged, openOrbit };
@@ -187,11 +192,16 @@ test("store.erase and store.schedule-erase require a person press in the window 
     await assert.rejects(Promise.resolve(cli.call(eraseNow, { scope: "private", targets }, { press: orbit.press() })), { code: "person-only" });
     await assert.rejects(Promise.resolve(note.call(eraseNow, { scope: "private", targets }, { press: orbit.press() })), { code: "not-allowed" });
 
-    const notePlan = await note.call(noteProxy, { id: "mem:one", revision: targets[0]!.revision }, { dry: true, press: orbit.press() });
-    await assert.rejects(
-      Promise.resolve(note.call(noteProxy, { id: "mem:one", revision: targets[0]!.revision }, { plan: notePlan.plan!.seal, press: orbit.press() })),
-      { code: "person-only" },
-    );
+    for (const later of [false, true]) {
+      const input = { id: "mem:one", revision: targets[0]!.revision, later };
+      const notePlan = await note.call(noteProxy, input, { dry: true, press: orbit.press() });
+      await assert.rejects(
+        Promise.resolve(note.call(noteProxy, input, { plan: notePlan.plan!.seal, press: orbit.press() })),
+        { code: "person-only" },
+      );
+    }
+    assert.equal([...orbit.me.all(pendingErases)].length, 0);
+    assert.equal(orbit.me.get(memories, "mem:one")?.title, secret);
 
     await assert.rejects(Promise.resolve(orbit.me.call(scheduleErase, { scope: "private", targets, deleteActs: [], delayMs: 60_000, label: "x" })), { code: "person-only" });
     await assert.rejects(Promise.resolve(agent.call(scheduleErase, { scope: "private", targets, deleteActs: [], delayMs: 60_000, label: "x" }, { press: orbit.press() })), { code: "person-only" });

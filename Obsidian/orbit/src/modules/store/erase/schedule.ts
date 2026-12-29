@@ -131,6 +131,7 @@ export function createEraseScheduler(
       return { eraseAt: new Date(context.now() + input.delayMs).toISOString() };
     },
     do(tx, input, { eraseAt }) {
+      if (tx.via !== "window") throw new Refusal("person-only", eraseRefusals["not-allowed"]);
       const ticket = tx.create(pendingErases, {
         scope: input.scope,
         targets: input.targets,

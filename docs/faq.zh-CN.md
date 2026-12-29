@@ -20,7 +20,7 @@ Orbit in Obsidian 使用 [MIT 许可证](../LICENSE)，插件本身不收费。�
 
 ## 能否使用 Claude、ChatGPT 或 Google AI Ultra 订阅登录 AlphainO？
 
-目前不能（见 `Obsidian/orbit/src/modules/auth/providers.ts`）：Anthropic 不允许第三方应用使用 Claude 订阅登录，Orbit 也尚未在 OpenAI 和 Google 登记订阅 OAuth 登录。请改用 API 密钥。
+当前版本暂不支持（见 `Obsidian/orbit/src/modules/auth/providers.ts`）：目前仅支持 API 密钥，因为 Anthropic 不允许第三方应用使用 Claude 订阅登录，Orbit 也尚未在 OpenAI 和 Google 登记订阅 OAuth 登录。通过 Pi Durable 及受支持的 Pi 模型与登录集成支持每位成员配置多个本地订阅与 API 账号的计划见 [ROADMAP.zh-CN.md](../ROADMAP.zh-CN.md)。
 
 ## Orbit 支持离线使用吗？
 
@@ -28,11 +28,11 @@ Orbit in Obsidian 使用 [MIT 许可证](../LICENSE)，插件本身不收费。�
 
 ## 应该选 Obsidian Sync 还是 Git？
 
-如果需要在电脑和手机之间同步，选择 Obsidian Sync（并在每台设备上开启同步其他所有类型）。Git 同步与备份仅支持桌面端，可以关闭，也可以在对应版本中与 Obsidian Sync 配合使用。注意：测试包 `b845c33c1` 暂不包含 Git 同步与 GitHub 页面。
+团队空间要求在桌面端使用 Git；Obsidian Sync 仅适用于个人仓库。个人使用时，你可以选择 Obsidian Sync（在每台设备上开启“同步其他所有类型”即可跨电脑和手机同步）、在桌面端使用 Git 同步与备份、两者并用（以 Git 做历史与备份），或完全不同步。注意：测试包 `b845c33c1` 暂不包含 Git 同步与 GitHub 页面。
 
 ## 目前支持哪些平台？
 
-macOS 桌面端（`1.16.2`）已完整走查主要流程，Windows 桌面端（`1.16.2`）已走查核心路径；Linux 目前只有自动化测试。iPhone、iPad 和 Android 真机尚未走查，Android 仅在模拟器中检查过并存在已知遮挡缺陷。详见[各平台验证状态](install.zh-CN.md#各平台验证状态)。
+macOS 桌面端（`1.16.2`）已完整走查主要流程，Windows 桌面端（`1.16.2`）已走查核心路径；Linux 目前只有自动化测试。iPhone 与 iPad 真机尚未走查。Android 开发与测试当前暂缓，此前仅在模拟器中检查过并存在已知遮挡缺陷。详见[各平台验证状态](install.zh-CN.md#各平台验证状态)。
 
 ## Orbit 会发送使用数据吗？
 

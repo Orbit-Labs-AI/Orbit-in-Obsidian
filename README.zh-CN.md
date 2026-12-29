@@ -61,7 +61,7 @@ Orbit in Obsidian 由 Orbit Labs 制作。Obsidian 的开发方没有参与，�
 
 ### 同步与历史
 
-查看 Obsidian Sync 状态并处理冲突，保护私有文件夹和删除操作，在桌面端通过私有 `refs/orbit/` 引用运行可选的 Git 同步与实时备份。[同步](Obsidian/orbit/src/modules/sync/README.zh-CN.md)。
+在个人仓库中查看 Obsidian Sync 状态并处理冲突，保护私有文件夹和删除操作，在桌面端通过私有 `refs/orbit/` 引用运行 Git 同步（团队空间必选）与可选实时备份。笔记历史视图已在包中注册。[同步](Obsidian/orbit/src/modules/sync/README.zh-CN.md)。
 
 ### AlphainO
 
@@ -77,7 +77,7 @@ Orbit in Obsidian 由 Orbit Labs 制作。Obsidian 的开发方没有参与，�
 
 - 笔记始终是仓库里的普通 Markdown 文件。Orbit 把自己的结构化记录放在 `Orbit/log/` 和 `Orbit/private/log/` 里；停用插件不会删除你的笔记。
 - 默认本地优先。任务、评论、决策、审阅和导出都不依赖 Orbit 服务器；未发送的草稿和本地索引保存在仓库之外、这台设备的 IndexedDB 里。
-- 同步方式可选。可以配合 Obsidian Sync，也可以在电脑上启用 Git 同步与实时备份，或者完全不同步。
+- 个人仓库同步方式可选：可使用 Obsidian Sync、在电脑上启用 Git 同步与实时备份、两者并用，或完全不同步。团队空间要求使用 Git；Obsidian Sync 仅适用于个人仓库。
 - 一个插件同时服务个人和团队。单独使用时隐藏成员列表、分配控件和投票规则，不再需要从两套安装包里二选一。
 
 ## 三步安装
@@ -142,15 +142,15 @@ Orbit 需要 Obsidian `1.15.0` 或更新版本（`isDesktopOnly: false`）。从
   </picture>
 </p>
 
-界面按钮、命令和 AlphainO 的工具调用都先经过同一层操作与权限检查，再写入任何记录。这一层负责可见性判断、预览确认、撤销以及“最终决定由人作出”的规则。个人仓库使用 Obsidian Sync 时，`Orbit/private/` 会同步到你自己的其他设备；团队仓库使用 Obsidian Sync 时，私密记录留在写入它的那台设备上。模块边界和构建命令见[架构概览](docs/architecture.zh-CN.md)、[开发包说明](Obsidian/orbit/README.zh-CN.md)和[内核说明](Obsidian/orbit/src/kernel/README.zh-CN.md)。
+界面按钮、命令和 AlphainO 的工具调用都先经过同一层操作与权限检查，再写入任何记录。这一层负责可见性判断、预览确认、撤销以及“最终决定由人作出”的规则。团队空间要求使用 Git，`Orbit/private/` 下的私密记录留在写入它的那台设备上，不会共享给队友；Obsidian Sync 仅用于个人仓库，会将 `Orbit/private/` 同步到你自己的其他设备。模块边界和构建命令见[架构概览](docs/architecture.zh-CN.md)、[开发包说明](Obsidian/orbit/README.zh-CN.md)和[内核说明](Obsidian/orbit/src/kernel/README.zh-CN.md)。
 
 ## 隐私说明
 
 1. 笔记始终是仓库中的 Markdown 文件；Orbit 记录存放在 `Orbit/log/`（共享）和 `Orbit/private/log/`（私密），未发送草稿保存在仓库外、这台设备的 IndexedDB 中。
-2. 分目录存放不等于加密：共享仓库或其 Git 历史会暴露 `Orbit/private/` 中曾经写入的内容；团队仓库使用 Obsidian Sync 时，私密内容只留在当前设备上。
+2. 分目录存放不等于加密：Orbit 会将 `Orbit/private/` 排除在团队 Git 同步之外，但手动共享仓库目录或未清理的 Git 历史仍会暴露 `Orbit/private/` 中曾经写入的内容。
 3. 网络请求和子进程默认关闭，只有在启用 Git 同步、GitHub 或 AlphainO 等需要联网的功能时才开启。
 4. 模型 API 密钥只写入 Obsidian 的设备钥匙串（同一仓库的其他插件也可读取），不会进入仓库或参与同步；只有在你同意发送条款并处于每月估算限额内时，提问才会直连所选服务商。
-5. 可选使用数据代码（`Obsidian/orbit/src/modules/telemetry/`，接收程序仅监听 `127.0.0.1`）位于本仓库中，默认社区构建会自动剔除；当前没有开放公共服务器。完整说明见 [docs/privacy.zh-CN.md](docs/privacy.zh-CN.md)。
+5. 可选使用数据（`Obsidian/orbit/src/modules/telemetry/` 与仅监听 `127.0.0.1` 的接收程序 `Obsidian/orbit/server/telemetry/pulse.ts`）位于本仓库中，默认社区构建会自动剔除；当前没有开放公共服务器。完整说明见 [docs/privacy.zh-CN.md](docs/privacy.zh-CN.md)。
 
 ## 文档、路线图与社区
 
@@ -183,7 +183,7 @@ Orbit 需要 Obsidian `1.15.0` 或更新版本（`isDesktopOnly: false`）。从
 
 ### 开源协议
 
-Orbit in Obsidian 按 [MIT 协议](LICENSE)发布。归属声明见 [NOTICE.zh-CN.md](NOTICE.zh-CN.md)，商标说明见 [TRADEMARKS.zh-CN.md](TRADEMARKS.zh-CN.md)。打包依赖和静态语言数据（包括 Unicode Unihan `18.0.0` 与 opencc-data TSCharacters `1.4.2`）的摘要见 [THIRD_PARTY_NOTICES.zh-CN.md](THIRD_PARTY_NOTICES.zh-CN.md)，完整许可原文见 [`Obsidian/orbit/THIRD_PARTY_NOTICES.txt`](Obsidian/orbit/THIRD_PARTY_NOTICES.txt)。
+Orbit in Obsidian 按 [MIT 协议](LICENSE) 发布。归属声明见 [NOTICE.zh-CN.md](NOTICE.zh-CN.md)，商标说明见 [TRADEMARKS.zh-CN.md](TRADEMARKS.zh-CN.md)。打包依赖和静态语言数据（包括 Unicode Unihan `18.0.0` 与 opencc-data TSCharacters `1.4.2`）的摘要见 [THIRD_PARTY_NOTICES.zh-CN.md](THIRD_PARTY_NOTICES.zh-CN.md)，完整许可原文见 [`Obsidian/orbit/THIRD_PARTY_NOTICES.txt`](Obsidian/orbit/THIRD_PARTY_NOTICES.txt)。
 
 ### 致谢
 

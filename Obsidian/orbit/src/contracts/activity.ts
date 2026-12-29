@@ -71,7 +71,7 @@ export interface Past {
     readonly arrived?: string;
   }): Promise<{
     /** Newest first by the clock of whoever made them. `happened`: the events that modules have declared and that fit, by the rule of the followers. */
-    readonly acts: readonly { readonly act: Act; readonly fresh: boolean; readonly happened: readonly { readonly event: Event<any>; readonly change: Change }[] }[];
+    readonly acts: readonly { readonly act: Act; readonly fresh: boolean; readonly happened: readonly { readonly event: Event; readonly change: Change }[] }[];
     readonly next: string | null;
     readonly arrived: string;
     /** Everything since this moment is here; null if nothing is known to be missing or unreadable. */
