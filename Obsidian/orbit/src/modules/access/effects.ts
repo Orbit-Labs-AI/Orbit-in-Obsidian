@@ -1,4 +1,4 @@
-import type { Actor, Known, RecordChange, RecordRule } from "../../contracts/access.ts";
+import type { Actor, Known, RecordRule } from "../../contracts/access.ts";
 import type { AnyCollection, Change, Each, Look, May, Solid } from "../../kernel/index.ts";
 
 type Values = Readonly<Record<string, unknown>>;
@@ -42,7 +42,7 @@ function values(of: AnyCollection, set: Values, before?: Values): Values {
   return result;
 }
 
-export function effects(look: Look, changes: readonly Change[], actor: Actor, who: RecordChange<AnyCollection>["who"]) {
+export function effects(look: Look, changes: readonly Change[], actor: Actor) {
   const created = new Map<string, Set<string>>();
   for (const change of changes) if (change.made) {
     let keys = created.get(change.in);
@@ -58,7 +58,10 @@ export function effects(look: Look, changes: readonly Change[], actor: Actor, wh
       if (of !== collection && !reads.includes(collection)) throw new Error("Undeclared collection");
       return created.get(collection.id)?.has(id) ? "new" as const : known(collection, id);
     };
-    const base = { key, other, who };
+    const base = { key, other };
+    if (Object.hasOwn(set, "$gone") && Object.keys(set).length !== 1) {
+      return { yes: false, code: "invalid", says: { en: "Restore or delete separately from an edit.", zh: "请将恢复或删除与编辑分开操作。" } };
+    }
     if (made) return may({ ...base, is: "create", set: values(of, set) }, actor);
     const current = known(of, key, true);
     if (!current) throw new Error("Record unavailable");

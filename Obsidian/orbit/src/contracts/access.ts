@@ -5,6 +5,8 @@ export interface Actor extends By {
   readonly device: NonNullable<Stamp["device"]>;
   readonly maintains: boolean;
   readonly solo: boolean;
+  readonly now: number;
+  readonly restores: boolean;
 }
 
 type Written<T> = T extends LongText ? string : T;
@@ -18,7 +20,6 @@ export type RecordChange<C extends AnyCollection, R extends AnyCollection = neve
   readonly [readsOf]?: (of: R) => void;
   readonly key: KeyOf<C>;
   readonly other: <O extends C | R>(of: O, key: KeyOf<O>) => Known<O> | "new" | null;
-  readonly who: (id: By["person"], written: Pick<Stamp, "device"> & { readonly old?: unknown }) => By["person"] | null;
 } & (
   | { readonly is: "create"; readonly set: { readonly [F in FieldOf<C>]?: Written<Rec<C>[F]> } }
   | Known<C> & { readonly is: "delete" | "restore" }

@@ -64,17 +64,24 @@ export const actorOf = (by: By): Actor => ({ person: by.person, ...(by.agent && 
 export const ownAssignees = (assignees: readonly Assignee[], by: By): readonly Assignee[] =>
   assignees.filter(one => one.person === by.person && (!by.agent || one.to === "agent" && one.agent === by.agent.id));
 
+function authority(by: By, device: string, solo: boolean, maintains: boolean) {
+  const who = identities(solo ? "solo" : "team", by.person, device);
+  const actor = { ...actorOf(by), maintains, solo };
+  const stood = (wrote: KnownTask["wrote"]): By | undefined => {
+    const now = wrote("status"), author = authorOf(now), person = now && author ? who(author.person, now, "writer") : null;
+    return author && person ? { ...author, person } : undefined;
+  };
+  const heldBy = ({ before, wrote }: KnownTask): Held => ({
+    ...heldOf(before, who, wrote, nameOfAssignee), submitted: before.status === "in-review" ? stood(wrote) : undefined,
+  });
+  return { who, actor, stood, heldBy };
+}
+
 export function rights(context: Context, look: Look, by: By, row: Task, deleted = false) {
-  const who = identities(context.workspace.kind, context.me, context.device);
-  const wrote: WroteOf = (field, member) => look.wrote(tasks, row.key, field, member);
-  const stamp = row.status === "in-review" ? look.wrote(tasks, row.key, "status") : null;
-  const author = authorOf(stamp);
-  const person = stamp && author ? who(author.person, stamp) : null;
-  const submitted = author && person ? { ...author, person } : undefined;
-  const held = { ...heldOf(row, who, wrote, nameOfAssignee), deleted, submitted };
-  const solo = context.workspace.kind === "solo";
-  const owner = solo && by.person === context.me;
-  const actor = { ...actorOf(by), maintains: owner, solo: owner };
+  const solo = context.workspace.kind === "solo" && by.person === context.me;
+  const { who, actor, heldBy } = authority(by, context.device, solo, solo);
+  const wrote: KnownTask["wrote"] = (field, member) => look.wrote(tasks, row.key, field, member);
+  const held = { ...heldBy({ before: row, wrote }), deleted };
   const may = (action: TaskAction, remove?: readonly Assignee[]) => allows(action, actor, held, remove);
   const refusal = (action: TaskAction, remove?: readonly Assignee[]) =>
     eligible(action, actor, held, remove) ? new Refusal("unavailable", soloWords.unavailable) : denied();
@@ -103,17 +110,11 @@ export function checkTaskRestoreParent(row: Task, parent: Task | null | undefine
 }
 
 export function mayChangeTask(change: TaskRecordChange, by: GuardActor): May {
-  const { who } = change;
-  const actor: Actor = { person: by.person, maintains: by.maintains, solo: by.solo && !by.agent, ...(by.agent && { agent: by.agent.id }) };
-  const stood = (wrote: KnownTask["wrote"]): By | undefined => {
-    const now = wrote("status"), author = authorOf(now), person = now && author ? who(author.person, now) : null;
-    return author && person ? { ...author, person } : undefined;
-  };
-  const heldBy = ({ before, wrote }: KnownTask): Held => ({ ...heldOf(before, who, wrote, nameOfAssignee), submitted: before.status === "in-review" ? stood(wrote) : undefined });
+  const { who, actor, stood, heldBy } = authority(by, by.device, by.solo, by.maintains);
   const under = (parent: TaskKey | null | undefined): boolean => {
     if (!parent) return true;
     const at = change.other(tasks, parent);
-    return at === "new" || at !== null && allows("attach", actor, heldBy(at));
+    return at === "new" || (at ? eligible("attach", actor, heldBy(at)) : by.solo);
   };
   if (change.is === "create") return under(change.set.parent) ? yes : notYours;
   const { before, wrote } = change, held = heldBy(change);
