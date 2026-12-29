@@ -31,10 +31,10 @@ export const about = (key: Key, why: Handle["why"] = "here"): Handle => ({ ...he
 export const taskIn = async (lab: Lab): Promise<TaskKey> => (await lab.soon(lab.orbit.me.call(createTask, { title: "Paint the quay", description: "Blue, before the regatta." }))).out.tasks[0]!;
 
 /** Asks as the note itself does: with the whole place of the paragraph, the version and its words. */
-export async function aboutLine(lab: Harbour, key: string) {
-  const pane = lab.notes.open(NOTE), { out: { file } } = await lab.soon(lab.orbit.me.call(ensureFile, { path: NOTE })), { out: { version } } = await lab.soon(lab.orbit.me.call(getBlocks, { file }));
+export async function aboutLine(lab: Harbour, key: string, path = NOTE) {
+  const pane = lab.notes.open(path), { out: { file } } = await lab.soon(lab.orbit.me.call(ensureFile, { path })), { out: { version } } = await lab.soon(lab.orbit.me.call(getBlocks, { file }));
   const tree = parse(pane.text), place = placeOf(tree, file, spotOf([tree.roots.find(block => tree.source(block) === LINE)!]));
   const type = (was: string, now: string): void => { const from = pane.text.indexOf(was); pane.type({ from, to: from + was.length, insert: now }); };
-  const save = (): void => { lab.notes.files.set(NOTE, pane.text); };
+  const save = (): void => { lab.notes.files.set(path, pane.text); };
   return { pane, type, save, request: lab.request({ key, answer: "below", about: [here({ to: "place", place }, version, LINE)] }) };
 }

@@ -9,6 +9,8 @@ When a legacy Orbit plugin is enabled, the unified package shows only a status l
 
 The `orbit` plugin loads on desktop and phone from Obsidian 1.15.0. Its [host](src/platform/host/README.md) opens one kernel per vault and profile. [Device services](src/platform/services/README.md) explain which capabilities are unavailable on a phone and how file changes and shutdown are handled. Only the [module registry](src/modules/index.ts) imports individual modules. The ten existing plugins build separately. The npm registry has no 1.15 typings, so the type check uses the preceding release, 1.14.4, to exclude newer APIs.
 
+[Sync protection](src/modules/guard/README.md) explains private folders, team setup, deletion reviews, excluded notes and how to restore a local version.
+
 [Obsidian Sync](src/platform/obsidian-sync/README.md) reports the state of this device in “Sync and backup”. On a new device Orbit waits while Sync brings in records. If the download stalls, you can start without waiting.
 
 The [store](src/kernel/store/README.md) keeps private work separate. The [file register](src/modules/document/README.md) checks the path before assigning a key.
@@ -23,7 +25,17 @@ The [importer](src/modules/transfer/records/index.ts) resumes from the log. Late
 
 When you work alone, start a discussion on a note in a folder named `Private`, `私有` or `私人` at any depth. The comment, its replies and changes to its resolved state stay in the private log. Drafts stay on this device. If Orbit cannot tell who can see the note, it does not post.
 
-Moving a note never publishes its private discussions or takes back words already shared. A discussion from the other log is read-only. Start a new discussion on the note to use its current sharing rule.
+In a team workspace, Orbit also checks the team’s private folder setting. Private discussions stay on this device.
+
+Moving a note never publishes its private discussions or takes back words already shared. When a note becomes private or is deleted, you can still delete or restore earlier shared comments and discussions if you had that right. This records only the original keys, never the private path, title or text. You cannot reply to or resolve those discussions. A private discussion stays read-only when the note becomes shared. Start a new discussion to use the note’s current sharing rule.
+
+## Words you have not sent
+
+What you type into a comment, a reply, a title or a description goes to this device with every change, before you send or save it. If Obsidian is ended or its web view crashes, the words are back in the same field. A word that an input method was still composing comes back as the letters that stood there. Nothing is sent by itself.
+
+If the device cannot keep the words, the field says so. Orbit tries again with your next key, when you leave the field and when the app goes into the background. If two changes follow each other within a few milliseconds and the app ends in that moment, the second can be lost.
+
+A draft stays until you send it or throw it away. Once its field is closed it goes after 90 days on which you used Orbit and did not change it. A wrong clock does not shorten that.
 
 ## Decisions in a solo workspace
 
