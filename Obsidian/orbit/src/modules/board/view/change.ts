@@ -113,7 +113,7 @@ const EditSlip = component({
       theirs !== first && h(AlertBar, { tone: "warn", text: byWhom(), exits: draft ? [{ label: fill(words.put, { mine: said(draft.value) }), onPress: (from: From) => send(draft.value, from.event, theirs) }, keep] : [keep] }),
       field === "priority" ? h(Segmented, { label, along: "column", value: typed, options: priorityOptions, onPick: (value: string, event: Event) => send(value, event) })
         : field === "estimate" ? h(PlainField, { label: words.estimate, placeholder: words.estimate, value: typed, kind: "number", min: 0, max: 1000, onCommit: (raw: string) => send(raw.trim() ? Number(raw) : null) })
-        : dateSlip({ label, value: typed.value, today: board.today.peek(), onClose: close, onCommit: day => { typed.value = day; void send(day || null) } }),
+        : dateSlip({ label, value: typed.value, today: board.today.peek(), onClose: why => { if (why !== "done") close() }, onCommit: day => { typed.value = day; void send(day || null) } }),
     ]
   }
 })

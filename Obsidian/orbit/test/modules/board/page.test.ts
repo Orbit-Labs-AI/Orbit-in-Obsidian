@@ -248,6 +248,16 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     await page.press(`Keep: ${named}`, ".orbit-layer")
     await closed()
     strictEqual((await page.get(id!)).priority, other)
+    await page.screen.click(await page.screen.at(cell("due")))
+    await page.until("the calendar", () => document.querySelector(".orbit-layer [data-day]"))
+    await theirs({ due: "2026-12-20" })
+    await says("Just changed elsewhere to:")
+    await page.screen.click(await page.screen.at(".orbit-layer [data-day='2026-12-17']"))
+    await says("Change to:")
+    strictEqual((await page.get(id!)).due, "2026-12-20")
+    await page.press("Change to:", ".orbit-layer")
+    await page.is(id!, "due", "2026-12-17")
+    await closed()
   }))
 
   test("canceled tasks fold by themselves under their own word and number, in list and table, and a task of another project says so on its row", { timeout: 55_000, tags: ["board.show-closed"] }, () => stand({ data: "ugly", team: true, lang: "en", view: { layout: "list", group: null, levels: false, showCanceled: true } }, async page => {
