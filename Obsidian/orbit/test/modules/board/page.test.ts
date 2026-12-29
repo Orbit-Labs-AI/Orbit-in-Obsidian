@@ -314,7 +314,7 @@ describe("the board on a page, on the real kernel", { concurrency: 3 }, () => {
     }
   }))
 
-  test("Undo after somebody else has changed the same field says that nothing was taken back, and why", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list" } }, async page => {
+  test("Undo after somebody else has changed the same field says that nothing was taken back, and why", { timeout: 40_000 }, () => stand({ lang: "en", view: { layout: "list", fields: ["status", "priority", "due"] } }, async page => {
     const id = await page.screen.run(() => [...board.keys].find(([id]) => board.get(id).priority === "high" && document.querySelector(`[data-id="item:0:${board.keys.get(id)}"]`))![0])
     await page.screen.click(await page.screen.at(`${lineOf(page.key(id))} [data-fact=priority] .orbit-editable-word`))
     await page.press("Urgent", ".orbit-layer")
