@@ -1,4 +1,4 @@
-import { collection, contract, flag, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, shape, signal, text, view, whole, writes } from "../kernel/index.ts";
+import { collection, contract, flag, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, shape, signal, text, view, way, whole, writes } from "../kernel/index.ts";
 import { editorModule } from "./editor.ts";
 import { clipboard } from "./services.ts";
 import type { AnyOperation, Day, Done, Draw, Each, Gesture, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
@@ -227,6 +227,8 @@ export const openItem = operation({
   example: { input: { item: "task:it12bhwxblp5xmmv", at: "subtasks" }, output: { shown: "dialog" } },
 });
 
+export const itemLink = way("link", openItem, { id: "item.link" });
+
 export const openNew = operation({
   id: "detail.open-new", feature: "detail.new", does: "read", agent: "may",
   name: { zh: "打开空白详情", en: "Open an empty page" },
@@ -338,6 +340,7 @@ export const detailModule = contract({
   collections: [blanks],
   operations: { dropBlank, keepBlank, openItem, openNew },
   signals: [showing],
+  gives: [itemLink],
   needs: [editorModule],
   points: [items, parts],
   skill: {

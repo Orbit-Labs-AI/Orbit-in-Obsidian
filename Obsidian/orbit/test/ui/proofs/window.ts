@@ -339,10 +339,12 @@ export const windows: readonly Proof[] = [
     const twice = async (at: { x: number; y: number }) => { await screen.move(at); for (const clicks of [1, 2]) { await screen.mouse("mousePressed", at, clicks); await screen.mouse("mouseReleased", at, clicks); } await screen.rest(40); };
     await twice(words);
     assert.deepEqual(await frame(screen), start);
+    await screen.run(() => { window.getSelection()?.removeAllRanges(); });
     await twice(free);
     assert.deepEqual(await frame(screen), [55, 40, 990, 720]);
     await twice({ x: 500, y: 60 });
     assert.deepEqual(await frame(screen), start);
+    assert.equal(await screen.run(() => window.getSelection()?.toString() ?? ""), "");
     await screen.drag(free, { x: free.x + 40, y: free.y });
     assert.deepEqual((await frame(screen)).map((value, index) => value - start[index]!), [40, 0, 0, 0], "moving isn't resizing");
     await screen.key("Escape");

@@ -19,10 +19,8 @@ type Empty = Record<string, never>;
 export type DetailForm = Form<Empty>;
 
 export const pair = ({ zh, en }: Name): Words => [zh, en];
-/** "Today" stands alone in a list, but as today in a sentence; the short name of a weekday keeps its capital. */
-const dayInside = ([zh, en]: Words): Words => [zh, /^(Today|Tomorrow|Yesterday)$/.test(en) ? en.toLowerCase() : en];
-/** A word of a list of choices, as it stands in the middle of a sentence. */
-const inside = (words: Words | undefined): Words | undefined => words && [words[0], /^[A-Z][a-z]/.test(words[1]) ? words[1][0]!.toLowerCase() + words[1].slice(1) : words[1]];
+/** One of several choices, or a day such as Today, as it stands in the middle of a sentence. */
+const inside = (words: Words | undefined): Words | undefined => words && [words[0], /^(?:[A-Z][a-z]+$|(?:Today|Tomorrow|Yesterday)\b)/.test(words[1]) ? words[1][0]!.toLowerCase() + words[1].slice(1) : words[1]];
 const both = (make: (language: "zh" | "en") => string): Words => [make("zh"), make("en")];
 const idOf = (value: unknown): string => typeof value === "string" ? value : value && typeof value === "object" && "key" in value ? String(value.key) : JSON.stringify(value ?? "");
 const text = (value: unknown): string => value === null || value === undefined ? "" : typeof value === "string" ? value : typeof value === "number" ? String(value) : JSON.stringify(value);
@@ -174,7 +172,7 @@ abstract class View {
   }
 
   word(name: string): Child | Words {
-    const field = this.source.data.fields[name]!, value = this.said(name, this.source.values()[name]), said = field.says ? inside(value) : value && controlOf(field.type) === "day" ? dayInside(value) : value, missing = pair(field.empty ?? nameOfField(field, this.workspace));
+    const field = this.source.data.fields[name]!, value = this.said(name, this.source.values()[name]), said = ["choice", "day"].includes(controlOf(field.type)) ? inside(value) : value, missing = pair(field.empty ?? nameOfField(field, this.workspace));
     if (!field.write || !this.source.may(name)) return said ?? missing;
     return h(EditableWord, { name: this.nameOf(name), ...(said && { value: said }), missing, change: { slip: (close: () => void) => this.opened(name, close) } });
   }
@@ -204,7 +202,7 @@ abstract class View {
 }
 
 function arrangedOf(page: Page) {
-  const values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => part.data.as === "own" && page.says[part.name]?.value !== null || (page.rows[part.name]?.value?.length ?? 0) > 0).map(part => part.name));
+  const values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => page.rows[part.name] ? (page.rows[part.name]!.value?.length ?? 0) > 0 : part.data.as === "own" && page.says[part.name]?.value !== null).map(part => part.name));
   return arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind, (shownOf(page.now.value)?.path.length ?? 0) > 0);
 }
 
@@ -349,7 +347,7 @@ export class PageView extends View {
   }
 
   lineWords(line: Line, linked = false): Words {
-    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" ? one : "day" in one ? both(language => formatDay(one.day, language)) : authorLabel(this.#author({ person: one.person }))]])));
+    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" ? one : "day" in one ? inside(both(language => formatDay(one.day, language)))! : authorLabel(this.#author({ person: one.person }))]])));
   }
   line(line: Line, at: number): Child {
     const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: "task", bare: true, onOpen: () => { this.go(one.item); } })]] : []));
@@ -451,7 +449,7 @@ export class PageView extends View {
   /** What a word of the folded line says about its part. */
   says({ name, data }: Part): Words {
     const all = this.page.rows[name]?.value ?? [], n = all.length, done = all.filter(row => row.over).length;
-    if (data.as !== "rows") return pair(this.page.says[name]?.value ?? data.name);
+    if (!this.page.rows[name]) return pair(this.page.says[name]?.value ?? data.name);
     const said = data.says ? fill(pair(n === 1 ? data.says.one : data.says.many), { n }) : fill(words.counted, { name: pair(data.name), n });
     return done ? fill(done === n ? words.allDone : words.done, { says: said, done }) : said;
   }

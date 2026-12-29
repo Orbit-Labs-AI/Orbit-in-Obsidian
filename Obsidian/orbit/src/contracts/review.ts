@@ -324,6 +324,17 @@ export const listReviews = operation({
   example: { input: { waitingOnly: true } },
 });
 
+export const openReview = operation({
+  id: "review.open", feature: "review.copy-link", does: "read", agent: "may", uses: [files],
+  name: { zh: "打开待审阅的笔记", en: "Open note for review" },
+  what: { zh: "在新标签页中打开这篇待审阅的笔记；不打开私密或系统路径。", en: "Opens the reviewed note in its own tab without opening private or system paths." },
+  input: shape({ path: notePath }),
+  output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
+  refuses: refuses("no-note", "folder"),
+  example: { input: { path: "Notes/Plan.md" }, output: { shown: "here" } },
+});
+export const reviewLink = way("link", openReview, { id: "review.link" });
+
 export const reopenReview = operation({
   id: "review.reopen", feature: "review.reopen", does: "write", agent: "never", uses: [files],
   name: { zh: "重新打开审阅", en: "Reopen review" },
@@ -515,12 +526,13 @@ export const reviewModule = contract({
   id: "review", name: { zh: "审阅", en: "Reviews" },
   what: { zh: "跟踪 Agent 或你修改后的笔记审阅状态，按版本通过、退回修改并自动发现通过后的变动。", en: "Tracks review rounds on a note by its lasting file key, approves one version, sends back with a reason, and flags later edits without Git." },
   when: { workspace: "solo" }, needs: [detailModule, documentModule], uses: [files], collections: [reviews, reviewTexts], reads: [registeredFiles],
-  operations: { approveReview, checkReview, listReviews, reopenReview, reviseReview, sendBackReview, submitReview },
+  operations: { approveReview, checkReview, listReviews, openReview, reopenReview, reviseReview, sendBackReview, submitReview },
   events: [reviewChanged, reviewCreated],
   gives: [
     command(approveReview, { needs: "note", icon: "check-circle" }),
     give(counted, { id: "review.counted", feature: "metrics.personal-reviews", data: { metrics } }),
     give(items, { id: "review.item", feature: "detail.item", data: reviewItem }),
+    reviewLink,
     command(reopenReview, { needs: "note", icon: "rotate-ccw" }),
     command(submitReview, { needs: "note", icon: "file-check" }),
     way("menu", submitReview, { at: "file", group: "change", icon: "file-check" }),

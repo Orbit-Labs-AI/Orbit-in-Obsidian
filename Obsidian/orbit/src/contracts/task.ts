@@ -577,6 +577,7 @@ export class TieSources {
     let stops: Stop[] = [];
     const bind = () => {
       for (const stop of stops) stop();
+      if (stay.signal.aborted) { this.#changes.delete(bind); return; }
       stops = [...this.#sources.values()].flatMap(source => source.watch?.(stay, refresh) ?? []);
       refresh();
     };

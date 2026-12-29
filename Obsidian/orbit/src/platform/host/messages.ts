@@ -30,10 +30,6 @@ export const failed = {
   en: "Orbit could not open the records. Check access to Orbit/ and reload the plugin.",
   zh: "Orbit 无法打开记录。请检查 Orbit/ 的访问权限，重新加载插件。",
 };
-export const exportFailed = {
-  en: "Export could not start, so notes can’t be exported now. Everything else in Orbit works. Reload the plugin to try again.",
-  zh: "导出功能未能启动，暂时无法导出笔记，Orbit 的其他功能不受影响。请重新加载插件再试。",
-};
 export function writeError(error: unknown): Name {
   const code = (error as { code?: string; name?: string } | null)?.code;
   if (code === "ENOSPC" || code === "EDQUOT" || (error instanceof DOMException && error.name === "QuotaExceededError")) {

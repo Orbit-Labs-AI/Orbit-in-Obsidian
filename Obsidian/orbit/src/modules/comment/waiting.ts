@@ -7,7 +7,7 @@ import type { PrivacyCheck } from "./privacy.ts";
 import { standingOf } from "./rules.ts";
 import { replyIn } from "./window/sending.ts";
 
-export type NameOfTarget = (on: Key) => string | null | Promise<string | null>;
+export type NameOfTarget = (on: Key, eye: Eye) => string | null | Promise<string | null>;
 const start = (words: string, most: number) => { const all = Array.from(words.replace(/\s+/g, " ").trim()); return all.length > most ? all.slice(0, most - 1).join("") + "…" : all.join(""); };
 const means = (target: unknown, me: string) => {
   const { to, person } = (target ?? {}) as { readonly to?: unknown; readonly person?: unknown };
@@ -29,7 +29,7 @@ export const waitingThreads = (context: Pick<Watch, "me" | "workspace">, nameOf:
         return writer && (writer.person === me || one.said.names.some(name => means(name.target, me)));
       })) continue;
       if (privacy && await privacy(thread.on, look) !== "shared") continue;
-      const where = await nameOf(thread.on), said = start(row.said.text, limits.title);
+      const where = await nameOf(thread.on, look), said = start(row.said.text, limits.title);
       found.push({
         entry: `answer/${thread.thread}`, round: row.comment, kind: !agent && row.said.names.some(name => means(name.target, me)) ? "mention" : "answer",
         item: thread.thread, title: said, line: null, where: where ?? (look.nameOf(thread.on) === thread.on ? null : look.nameOf(thread.on)),

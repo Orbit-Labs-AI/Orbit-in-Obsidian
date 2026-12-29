@@ -9,6 +9,7 @@ import type { From } from "../../press.ts";
 import { s } from "../../schema.ts";
 import { fill, type Words } from "../../words.ts";
 import { Button } from "../button/button.ts";
+import { Tooltip } from "../tooltip/tooltip.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { settleIn } from "./corner.ts";
 import { act, saying, Shelf, type Note, type ToastSpec } from "./shelf.ts";
@@ -106,7 +107,9 @@ export const Toast = component({
     const { spec: { action }, times, busy, id } = note, { text, tone } = saying(note), name = ui.id(`text-${id}`);
     return createElement("div", { ...ui.at("card", { tone, note: id, waits }), key: id, role: "group", "aria-labelledby": name },
       tone !== "ink" && createElement(Icon, { name: "circle-alert" }),
-      createElement("p", { ...ui.at("text"), id: name }, ui.say(text), times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
+      createElement("p", { ...ui.at("text"), id: name },
+        note.spec.detail && !note.failed.value ? createElement(Tooltip, { says: note.spec.detail }, createElement("span", null, ui.say(text))) : ui.say(text),
+        times > 1 && createElement("span", ui.at("times"), ` ×${times}`)),
       createElement("div", ui.at("actions"),
         action && createElement(Button, { label: action.label, blocked: busy.value && !pressed.has(note) ? ui.words("doing") : undefined, onPress: press(note) }),
         createElement(UnfoldingAction, { icon: "x", label: ui.words("close"), toward: "start", onPress: () => close(note) })));
