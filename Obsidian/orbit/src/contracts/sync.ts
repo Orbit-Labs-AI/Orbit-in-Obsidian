@@ -14,7 +14,7 @@ export const stopCauses = [
   "off", "no-git", "too-old", "not-repository", "subfolder", "shallow", "no-remote", "no-branch", "no-author", "detached", "moved", "separate-history", "rewritten",
   "unfinished", "conversion", "signs", "hooks", "addresses", "ownership", "damaged", "no-space",
   "authentication", "forbidden", "hook-refused", "rejected", "offline", "timeout",
-  "old-sync", "second", "plugins", "unguarded", "policy", "unread-log", "volume", "locked", "owner", "held", "unknown",
+  "old-sync", "second", "plugins", "unguarded", "policy", "name-clash", "unread-log", "volume", "locked", "owner", "held", "unknown",
 ] as const;
 export type StopCause = (typeof stopCauses)[number];
 export interface CarrierState {

@@ -90,7 +90,6 @@ function createMemoryHarness(): PagesHarness {
   };
 }
 
-/** Also shows a note as a page to read. What it gives reads the text in the editor behind the page, in the view, and on the page. */
 function createObsidianHarness(keep: (path: string, bytes: Uint8Array, reason: string) => Promise<void> = async () => {}, mobile = true): PagesHarness & Pick<ObsidianPagesController, "note"> & { read(pane: HarnessPane): () => readonly string[] } {
   const world = new World(2);
   const device = new Device(world, []);
