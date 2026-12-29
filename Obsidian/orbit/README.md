@@ -81,6 +81,7 @@ Run these commands at the repository root with Node.js 22.19 or newer and npm. T
 npm ci --ignore-scripts
 npm run typecheck
 npm run check:boundaries
+npm run check:craft
 npm run check:budgets
 npm run check:notices
 npm run notices
@@ -91,6 +92,8 @@ npm run check:docs
 node Obsidian/orbit/test/e2e/lifecycle.mjs
 npm run test:apps
 ```
+
+`npm run check:craft` looks at how the sources are built: files and exports that nothing in the product reaches (tests do not count), the same twelve lines in two places, files over 700 lines, a subscription, timer, listener or process whose end is thrown away, `any`, casts through `unknown` and `@ts-` comments, and state at the top of a file. What stands today is listed for each file in [`scripts/craft.json`](scripts/craft.json), and that list only gets shorter: more is an error that names the place and the way out. `npm run check:craft -- --renew` writes a shorter list; the landing does that, so leave the file out of your own commits. A long file that is one thing, or code whose caller lands later, gets its reason in `scripts/craft-reasons.json`, for example `{ "long": { "src/shared/table.ts": "one generated table" } }`. `npm run check:craft -- --show copies` prints every place of one rule.
 
 `npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) enforces a single 4,000,000-byte budget for `main.js`, the other files’ individual budgets and a 5,000,000-byte sync limit per file, and `npm run check:budgets` also verifies [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) against the bundled dependencies and approved licenses. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
 

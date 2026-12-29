@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { API } from "typescript/sync";
-import { deadCodeErrors } from "./dead-exports.ts";
 import { imports, paths } from "./imports.ts";
 import { layer, violation } from "./policy.ts";
 
@@ -58,7 +57,6 @@ export function boundaryErrors(dir: string) {
         errors.push(`${relative(dir, issue.fileName!)}: shared requires plain ECMAScript: ${issue.text}`);
       }
     }
-    errors.push(...deadCodeErrors(dir, api));
     return errors;
   } finally {
     api.close();

@@ -81,6 +81,7 @@ Orbit 的每个页面上方有一行，写出可以去的地方，当前所在�
 npm ci --ignore-scripts
 npm run typecheck
 npm run check:boundaries
+npm run check:craft
 npm run check:budgets
 npm run check:notices
 npm run notices
@@ -91,6 +92,8 @@ npm run check:docs
 node Obsidian/orbit/test/e2e/lifecycle.mjs
 npm run test:apps
 ```
+
+`npm run check:craft` 检查源代码的结构：产品中没有任何入口用到的文件和导出（测试不算）、两处相同的十二行代码、超过 700 行的文件、被丢弃了结束函数的订阅、计时器、监听器或进程、`any`、经由 `unknown` 的类型转换和 `@ts-` 注释，以及文件顶层的可变状态。现有问题按文件记在 [`scripts/craft.json`](scripts/craft.json) 中，这份清单只会变短：一旦增加就会报错，并指出位置和改法。`npm run check:craft -- --renew` 会写入变短后的清单；合入时会自动执行，因此不要把这个文件放进自己的提交。确实只做一件事的长文件，或调用方稍后才合入的代码，在 `scripts/craft-reasons.json` 中写明理由，例如 `{ "long": { "src/shared/table.ts": "one generated table" } }`。`npm run check:craft -- --show copies` 会列出某一条规则的所有位置。
 
 `npm run build` 会替换 `Obsidian/orbit/dist/`。如需指定其他输出目录，请运行 `npm run build -- --out <folder>`，指定新目录或空目录。只分发 `main.js`、`manifest.json` 和可选的 `styles.css`，不要提交构建目录中的这些文件。[构建脚本](scripts/build.ts)对 `main.js` 统一执行 4,000,000 字节的预算，对其他文件执行各自的预算，并检查每个文件是否超过 5,000,000 字节的同步上限；`npm run check:budgets` 同时核对 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) 与实际打入包的依赖及允许许可证列表。可在 `src/ui/` 下添加样式表入口 `styles.css`，本地 `@import` 引用的样式会一同打包。
 
