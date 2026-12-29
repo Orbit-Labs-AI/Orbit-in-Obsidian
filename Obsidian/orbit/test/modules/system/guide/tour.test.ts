@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openBoard } from "../../../../src/contracts/board.ts";
 import { listTeamLayouts } from "../../../../src/contracts/layout.ts";
-import { noteSeen, startTour } from "../../../../src/contracts/system-guide.ts";
-import { switchModule } from "../../../../src/kernel/index.ts";
+import { guideHost, noteSeen, startTour, touring } from "../../../../src/contracts/system-guide.ts";
+import { contract, implement, offer, switchModule } from "../../../../src/kernel/index.ts";
 import { stops, type Stop } from "../../../../src/modules/system/guide/stops.ts";
 import { Tour, type Ending, type Shown } from "../../../../src/modules/system/guide/tour.ts";
+import { screens, state, type Screens } from "../../../../src/ui/index.ts";
+import { Life } from "../../../../src/ui/life.ts";
 import { guideDevice, solo, team } from "./fixture.ts";
 
 const ids = ["board", "inbox", "comments", "decisions"];
@@ -97,5 +99,24 @@ test("progress outlives a crash and the change from working alone to a team, and
   device.workspace = team;
   const orbit = await device.open();
   assert.deepEqual((await world.finish(orbit.me.call(startTour, {}))).out, { active: false, seen: 2, total: 4 });
+  await device.close();
+});
+
+test("whoever has to wait for the tour hears it begin and end, also when no place can be seen and the card never stands", { tags: ["system.interface-tour"] }, async () => {
+  const heard: boolean[] = [], ear = contract({ id: "ear", words: said });
+  const life = new Life({ win: state(undefined as never), clock: { now: () => 0, after: () => () => {} }, report: error => { throw error; } });
+  life.end();
+  const host = { life, report: (error: unknown) => { throw error; } }, looked: string[] = [];
+  const { world, device, orbit } = await guideDevice(solo, {
+    modules: [{ of: ear, load: async () => ({ default: implement(ear, context => { context.hear(touring, ({ active }) => { heard.push(active); }); return {}; }) }) }],
+    services: opened => [
+      offer(screens, { host: { ...host, home: { host } }, stay: signal => opened().stay(opened().me, signal), note: state(null) } as unknown as Screens),
+      offer(guideHost, { sign: name => { looked.push(name); return null; }, front: () => null, lastNote: () => null }),
+    ],
+  });
+  await world.finish(orbit.part("ear").start());
+  assert.deepEqual((await world.finish(orbit.me.call(startTour, {}))).out, { active: false, seen: 0, total: 4 });
+  await world.run();
+  assert.deepEqual([heard, looked], [[true, false], ["Open the board"]]);
   await device.close();
 });

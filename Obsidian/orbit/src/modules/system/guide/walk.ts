@@ -16,8 +16,6 @@ const words = {
 } satisfies Record<string, Words>;
 const pair = ({ zh, en }: Name): Words => [zh, en];
 
-type Card = ReturnType<ReturnType<typeof popover>>;
-
 /** The tour in the first window, where the signs stand. It holds the one card and all that follows the tour, and ends them together. */
 export class Walk implements Stage {
   readonly stops = stops;
@@ -30,7 +28,9 @@ export class Walk implements Stage {
   readonly #life: Life;
   readonly #shown = state<Shown | null>(null);
   readonly #tour: Tour;
-  #card: Card = null;
+  #card: ReturnType<ReturnType<typeof popover>> = null;
+  /** Which opening of a card counts: the last one. */
+  #turn = 0;
 
   constructor({ ui, host, stay, seen, note, over }: {
     readonly ui: Doing["ui"]; readonly host: GuideHost; readonly stay: Stay;
@@ -81,11 +81,12 @@ export class Walk implements Stage {
   #open(stop: Stop, lost?: Element) {
     const at = [this.#host.sign(this.#stay.say(stop.by.name)), this.#host.front()].find(place => place && place !== lost);
     if (!at) { this.#tour.leave(); return; }
-    const card = this.#card = popover({
+    const turn = ++this.#turn, stands = () => this.#turn === turn && this.#shown.peek()?.stop === stop;
+    this.#card = popover({
       title: pair(stop.name), stays: true, draw: () => this.#draw(stop),
       onClose: reason => {
-        if (this.#card !== card || this.#shown.peek()?.stop !== stop) return;
-        if (reason === "anchor") this.#life.frame(() => { if (this.#shown.peek()?.stop === stop) this.#open(stop, at); });
+        if (!stands()) return;
+        if (reason === "anchor") this.#life.frame(() => { if (stands()) this.#open(stop, at); });
         else if (reason !== "done" && reason !== "replaced") this.#tour.leave(reason === "owner" || reason === "window" ? "stopped" : "left");
       },
     })({ at, ground: this.#ui.host.home, life: this.#life });

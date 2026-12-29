@@ -99,6 +99,8 @@ await walk(session, hand, `guide on a ${form} in ${language}`, async () => {
     await press("the tour", step("tour"));
     await hand.until("the card of the board", card, say(stop("board").name));
     if (form === "computer") assert.deepEqual(await hand.run(() => [...document.querySelectorAll(".orbit-pointed")].map(one => one.getAttribute("aria-label"))), [say(stop("board").by.name)]);
+    assert.equal(await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("system.start-tour"), {})).out.active; }), true, "while the card stands the tour says that it is under way");
+    await hand.until("still one card", () => document.querySelectorAll("[role=dialog]").length === 1);
     await picture("7-tour-board");
     await hand.reach("try the board", button, say(stop("board").by.name), "[role=dialog]");
     await hand.until("the board opens beside the card", () => !!document.querySelector(".workspace-leaf.mod-active [data-type='orbit-board'], .workspace-leaf.mod-active .orbit-page"));

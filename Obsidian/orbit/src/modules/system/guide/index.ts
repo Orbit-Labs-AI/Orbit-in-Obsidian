@@ -5,7 +5,12 @@ import { stops } from "./stops.ts";
 import { Walk } from "./walk.ts";
 
 export function guideHandlers(context: Context, _caller: Speaker): Implementation<{ id: "system" } & typeof guideContract> {
-  let walk: Walk | null = null;
+  let walk: Walk | null = null, told = false;
+  const tell = (active: boolean) => {
+    if (active === told || context.signal.aborted) return;
+    told = active;
+    context.emit(touring, { active });
+  };
   const seen = (): ReadonlySet<string> => new Set(context.own.get(guideProgress, "here")?.seen);
   const begin = () => {
     if (walk) { walk.again(); return; }
@@ -13,9 +18,10 @@ export function guideHandlers(context: Context, _caller: Speaker): Implementatio
     const next = walk = new Walk({
       ui, host: context.use(guideHost), stay, seen,
       note: ({ id }) => { stay.call(noteSeen, { seen: id }).then(undefined, (error: unknown) => { ui.host.report(error); }); },
-      over: () => { walk = null; context.emit(touring, { active: false }); },
+      over: () => { walk = null; tell(false); },
     });
-    if (next.begin()) context.emit(touring, { active: true }); else walk = null;
+    tell(true);
+    if (!next.begin()) { walk = null; tell(false); }
   };
   context.defer(() => { walk?.stop(); });
 
