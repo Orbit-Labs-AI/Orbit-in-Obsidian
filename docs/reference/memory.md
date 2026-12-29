@@ -450,6 +450,7 @@ Chosen on this device by rule, without a model: first what always goes along, th
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `words` | `string (<= 20000)` | Yes | The words of the question |
+| `chosen` | `array<string> (<= 1000)` | No | Use only these entries in the given order instead of matching automatically |
 | `near` | `array<string (<= 2000)> (<= 200)` | Yes | The places and items that are read for it and the people it names, such as project:ID and person:ID |
 | `on` | `date` | No | The day for which it is asked; without it today |
 | `most` | `integer (1..40)` | No | How many at most, 12 unless said otherwise |

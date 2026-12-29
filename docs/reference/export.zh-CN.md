@@ -9,14 +9,16 @@
 | 模块 | `export` |
 | 依赖 | [`component`](component.zh-CN.md)、[`docmodel`](docmodel.zh-CN.md) |
 | 适用范围 | 始终启用 |
-| 平台 | 3 全平台，14 有差异（[详情](platforms.zh-CN.md)） |
+| 平台 | 7 全平台，10 有差异（[详情](platforms.zh-CN.md)） |
 
 ## 命令
 
 | 标识 | 名称 | 快捷键 | 对应操作 | 条件 |
 | --- | --- | --- | --- | --- |
+| `export.copy-markdown` | 复制为 Markdown | — | `export.copy-markdown` | 打开笔记时 |
 | `export.open` | 导出这篇笔记 | — | `export.open` | 打开笔记时 |
 | `export.run` | 按上次的选项导出这篇笔记 | — | `export.open` | 打开笔记时；仅电脑 |
+| `export.run-markdown` | 将这篇笔记导出为 Markdown | — | `export.open` | 打开笔记时 |
 | `export.run-word` | 将这篇笔记导出为 Word | — | `export.open` | 打开笔记时 |
 
 ## 设置
@@ -31,7 +33,6 @@
 | 类型与范围 | `string (<= 20000)` |
 | 适用层级 | 个人（所有设备） |
 | 层级 | 高级 |
-| 条件 | 仅电脑 |
 
 | 取值 | 说明句 |
 | --- | --- |
@@ -48,7 +49,6 @@ Orbit 的导出可以选择版式、字体、页眉和页脚。
 | 类型与范围 | `boolean` |
 | 适用层级 | 仅这台设备 |
 | 层级 | 主要 |
-| 条件 | 仅电脑 |
 
 | 取值 | 说明句 |
 | --- | --- |
@@ -56,6 +56,95 @@ Orbit 的导出可以选择版式、字体、页眉和页脚。
 | `false` | 在这台设备上，“导出为 PDF”打开 Obsidian 自带的导出。 |
 
 ## 操作
+
+### 复制为 Markdown (`export.copy-markdown`)
+
+把选中的文字或整篇笔记复制成可以贴到邮件、聊天或 GitHub 里的 Markdown，不带私有内容。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 外部操作 |
+| 权限 | 仅限本人；依赖服务 `clipboard`、`files`、`vault.links` |
+| 所属功能 | `export.markdown-copy` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `path` | `string (<= 1100)` | 是 | 哪篇笔记 |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `copied` | `enum: note \| selection` | 是 | — |
+| `left` | `array<string (<= 40)> (<= 40)` | 是 | 哪几类内容没有带上 |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `gone` | 笔记中已没有这个位置。 |
+| `no-note` | 没有这篇笔记。 |
+| `unsafe` | 无法确认导出内容可以分享，已停止导出。 |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "path": "Guide/Harbour.md"
+  }
+}
+```
+
+### 取得可交给别人的 Markdown (`export.get-markdown`)
+
+把一篇笔记或其中一部分写成在 GitHub、其他编辑器或邮件里也好读的 Markdown，并列出哪些内容没有带上、哪些会一起带走。不写入文件，也不发送。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent；依赖服务 `files`、`vault.links` |
+| 所属功能 | `export.markdown` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `file` | `string (<= 1100)` | 是 | 哪篇笔记：在仓库中的路径或持久编号（file:…） |
+| `at` | `string (<= 2000)` | 否 | 只要这个块或章节，照抄 docmodel.get 或 docmodel.get-outline 给出的位置 |
+| `reader` | `enum: github \| plain` | 否 | 给谁看；不写就是 GitHub 和同类程序 |
+| `properties` | `array<string (<= 200)> (<= 200)` | 否 | 要带上的笔记属性；不写就都不带 |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `text` | `string (<= 5000000)` | 是 | 可以交给别人的 Markdown |
+| `stays` | `array<object> (<= 40)` | 是 | 没有带上的内容 |
+| `files` | `array<object> (<= 5000)` | 是 | 要一起交出去的图片和附件 |
+| `notes` | `array<string (<= 1100)> (<= 5000)` | 是 | 文字被一起带上的其他笔记 |
+| `addresses` | `array<string (<= 4000)> (<= 10000)` | 是 | 文中出现的网址 |
+
+#### 拒绝情况
+
+| 错误码 | 说明 |
+| --- | --- |
+| `gone` | 笔记中已没有这个位置。 |
+| `no-note` | 没有这篇笔记。 |
+| `unsafe` | 无法确认导出内容可以分享，已停止导出。 |
+
+#### 示例
+
+```json
+{
+  "input": {
+    "file": "Guide/Harbour.md",
+    "reader": "github"
+  }
+}
+```
 
 ### 导出这篇笔记 (`export.open`)
 
@@ -73,7 +162,7 @@ Orbit 的导出可以选择版式、字体、页眉和页脚。
 | --- | --- | --- | --- |
 | `path` | `string (<= 4000)` | 否 | 一篇笔记或一个文件夹 |
 | `paths` | `array<string (<= 4000)> (<= 20000)` | 否 | 多篇笔记或多个文件夹 |
-| `format` | `enum: pdf \| docx` | 否 | 打开时选中的格式 |
+| `format` | `enum: pdf \| docx \| md` | 否 | 打开时选中的格式 |
 | `quick` | `boolean` | 否 | 不打开弹窗，按上次的选项导出 PDF |
 
 #### 返回

@@ -40,6 +40,13 @@ export function *oldLines(text: string) {
   }
 }
 
+export const deviceSilence = 180 * 86_400_000;
+export const oldTeamLayouts = [
+  ["Collaboration", "team/", "state/"],
+  ["Agent/collaboration", "", ""],
+  ["Collaboration", "", ""],
+] as const;
+
 export const oldTeamConfig = /^Tools\/obsidian\/(?:(?:projects|sync|protection|collaboration-plugins|team-plugins|access)\.json|allowed_signers)$/i;
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const fold = (name: string) => name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();

@@ -2,8 +2,8 @@ import { blanks, dropBlank, keepBlank, sends, type Act, type BlankKey, type Item
 import { Refusal, type ActId, type Key, type Name, type Stay } from "../../kernel/index.ts";
 import { samePerson } from "../../shared/author.ts";
 import { state } from "../../ui/index.ts";
-import { clearItemDrafts, draftActKey, type FieldDrafts } from "./drafts.ts";
-import { reasonOf, type Home, type Ports } from "./page.ts";
+import { clearItemDrafts, type FieldDrafts } from "./drafts.ts";
+import { makeFromDraft, reasonOf, type Home, type Ports } from "./page.ts";
 import { changed, hasValue, sameDraft, takenByNew, takesNull } from "./rules.ts";
 
 type Wait = (ms: number, run: () => void) => () => void;
@@ -101,18 +101,10 @@ export class Blank {
   mayMake(name: string): boolean { const { make } = this.data.fields[name]!; return make !== undefined && this.stay.may(make.act("x").by).yes; }
   make(name: string, words: string, event?: unknown, key?: string): Promise<boolean> {
     if (this.busy.peek()) return Promise.resolve(false);
-    const { act, made } = this.data.fields[name]!.make!, { by, input } = act(words);
+    const { act, made } = this.data.fields[name]!.make!, action = act(words);
     const making = (async (): Promise<Name | null> => {
       try {
-        const actKey = key ?? await draftActKey(this.#ports.stay, this.key, `add:${name}`, words, this.#ports.random);
-        let out: unknown;
-        if (actKey) {
-          const outcome = await this.#ports.stay.became(by, actKey);
-          if (outcome.is === "done") out = outcome.out;
-          else ({ out } = await this.#send({ by, input }, event, { key: actKey }));
-        } else {
-          ({ out } = await this.#send({ by, input }, event));
-        }
+        const { out } = await makeFromDraft(this.#ports, this.#send, this.key, name, words, action, event, key);
         const value = (made as (out: unknown) => unknown)(out);
         const list = this.data.fields[name]?.type.merges === "each";
         if (list || this.values.peek()[name] !== value) this.#set(name, value);
