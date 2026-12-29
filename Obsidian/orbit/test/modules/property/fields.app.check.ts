@@ -19,7 +19,7 @@ const MOD = process.platform === "darwin" ? 4 : 2;
 
 const row = (name: string) => `.workspace-leaf.mod-active .metadata-property[data-property-key="${name.toLowerCase()}"]`;
 /** Who stands in a row, as it is read; null where the field is Obsidian's own. */
-const named = (selector: string) => { const place = document.querySelector(`${selector} .orbit-property-place`); return place && [...place.querySelectorAll(".orbit-person-mark")].map(mark => [...mark.children].filter(part => part.getAttribute("aria-hidden") !== "true").map(part => part.textContent!.trim()).join(" ")); };
+const named = (selector: string) => { const place = document.querySelector(`${selector} .orbit-property-place`); return place && [...place.querySelectorAll(".orbit-person-mark")].map(mark => [...mark.children].filter(part => part.getAttribute("aria-hidden") !== "true").map(part => part.textContent!.trim()).filter(Boolean).join(" ")); };
 const says = (name: string, people: readonly string[] | null, at = hand) => at.until(`${name}: ${JSON.stringify(people)}`, (named: string, selector: string, wanted: string) => JSON.stringify((0, eval)(`(${named})`)(selector)) === wanted, String(named), row(name), JSON.stringify(people));
 const inTitle = (seals: string | null) => hand.until(`the title: ${seals}`, (seals: string | null) => {
   const place = document.querySelector(".workspace-leaf.mod-active .view-header .orbit-property-place"), seen = place && [...place.querySelectorAll(".orbit-person-mark-seal")].map(one => one.textContent).join("");
