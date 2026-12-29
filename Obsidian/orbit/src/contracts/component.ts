@@ -1,12 +1,13 @@
 import { docmodelModule, managedNotes, noteEdit } from "./docmodel.ts";
 import type { Filter } from "./board.ts";
 import {
-  collection, contract, either, fence, flag, give, list, maybe, moment, named, one, operation, orNull, point, shape, text, whole, writes,
+  collection, contract, either, fence, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, shape, text, whole, writes,
 } from "../kernel/index.ts";
-import type { Caller, Done, Gesture, Json, JsonSchema, Language, Of, Operation, Plan, Revision, Stay, Stop, Words } from "../kernel/index.ts";
+import type { Caller, Done, Gesture, Json, JsonSchema, Language, Of, Operation, Plan, Revision, Signal, Stay, Stop, Words } from "../kernel/index.ts";
 
 export type { Filter };
-export const blockLimits = { characters: 8_192, lines: 60, values: 50, rows: 50, numbers: 6, places: 120, series: 5, blocks: 500, answer: 200_000 } as const;
+/** `fields` and `typed` are one measure for what a form asks for, a draft keeps and a row takes: nothing can be typed that can't be kept and sent. */
+export const blockLimits = { characters: 8_192, lines: 60, values: 50, rows: 50, numbers: 6, places: 120, series: 5, blocks: 500, answer: 200_000, fields: 100, typed: 5_000 } as const;
 const limits = blockLimits;
 
 export type FindingCode =
@@ -16,6 +17,7 @@ export type Taken<T> =
   | { readonly value: T; readonly loose?: true }
   | { readonly wrong: Words; readonly part?: string; readonly propose?: string; readonly drop?: true };
 export interface NamedChoice { readonly id: string; readonly words?: Words; readonly also?: readonly string[] }
+/** A name stands for the key of what it names; a person for his ID, an agent for `person/agent`, as in the filters of the board. */
 export type NameSpace = "project" | "person" | "label" | "note" | "column" | "metric" | "template" | "folder" | "field" | "blank";
 
 /** How the value of one line is read and written. Every way that `says` teaches between backticks is read back by a test. */
@@ -42,8 +44,8 @@ export interface BlockLine<T = unknown> {
 export type BlockLines = Readonly<Record<string, BlockLine<any>>>;
 export type Values = Readonly<Record<string, unknown>>;
 
-/** New text of whole lines; null takes the line out. */
-export interface Repair { readonly lines: readonly { readonly line: number; readonly to: string | null }[] }
+/** New text of whole lines; null takes the line out. All of them together or none: half of an exchange would lose a line. */
+export type Repair = Of<typeof repair>;
 export interface Finding {
   /** Lines count from 1 inside the block, columns from 0. */
   readonly line: number;
@@ -74,13 +76,12 @@ export type TableSource =
   | { readonly link: string }
   | { readonly notes: "in" | "tagged"; readonly name: string }
   | { readonly statistics: true };
-/** The one table that was read. `called` is how a person knows it: the table under “Red”. */
+/** The one table that was read. */
 export interface TableTarget {
-  readonly file: string;
-  readonly since: string;
-  readonly at: string;
-  readonly head: { readonly at: string; readonly text: string };
+  /** Goes into an act as it is. */
+  readonly table: TableAt & { readonly head: NonNullable<TableAt["head"]> };
   readonly columns: readonly string[];
+  /** How a person knows it, in his language: the table under “Red”. `nameOf` says it for the place of the table, so it stands in the sentence of the act. */
   readonly called: string;
 }
 export interface BlockWorld {
@@ -93,6 +94,8 @@ export interface Placed extends Reading { readonly table: CellTable | null; read
 
 export interface Here {
   readonly note: string | null;
+  /** This copy of the block stands in an archived or excluded note. The item that it shows may be alive all the same. */
+  readonly archived: boolean;
   readonly workspace: "alone" | "team";
   readonly me: string;
   readonly myAgents: readonly string[];
@@ -103,16 +106,37 @@ export interface Here {
 /** `paper` says the same without words that hold only today or only for this reader. */
 export type Said = string | { readonly now: string; readonly paper: string };
 
+interface InputLine { readonly words: Words; readonly also?: readonly string[]; readonly teamOnly?: true }
 export interface NoteAct {
   readonly operation: Operation;
-  /** An input that is not named here cannot be written in a block. */
-  readonly inputs: Readonly<Record<string, { readonly words: Words; readonly also?: readonly string[]; readonly teamOnly?: true; readonly names?: NameSpace }>>;
+  /** An input that is not named here cannot be written in a block. `as` makes what the operation takes from a name that was found. */
+  readonly inputs: Readonly<Record<string, InputLine & { readonly names?: NameSpace; as?(name: string): unknown }>>;
+  /** This input is the table that the block means. Only the frame fills it, from `TableTarget.table`. */
+  readonly table?: string;
   /** Further lines go into this input under names of the space. */
   readonly rest?: { readonly into: string; readonly names: NameSpace };
-  /** Inputs that may name an agent. If one does, the plan is shown before anything runs. */
-  readonly wakes?: readonly string[];
 }
-export interface Act { readonly does: string; readonly with: Values; readonly expect?: Revision }
+type Needed<I> = { [K in keyof I]-?: Record<never, never> extends Pick<I, K> ? never : K }[keyof I];
+type Taking<I, V> = { [K in keyof I]-?: NonNullable<I[K]> extends V ? K : never }[keyof I] & string;
+type Single<T> = NonNullable<T> extends readonly (infer M)[] ? M : NonNullable<T>;
+type LineFor<T> = [Single<T>] extends [string | number | boolean]
+  ? InputLine & { readonly names?: NameSpace; as?(name: string): Single<T> }
+  : InputLine & { readonly names: NameSpace; as(name: string): Single<T> };
+/** Opens an operation to notes. It doesn't compile without `inNotes`, when something needed is left out, or when a name isn't what the operation takes. */
+export const noteAct = <I, const N extends { readonly [K in keyof I]?: LineFor<I[K]> }, const T extends Taking<I, TableAt> = never, const R extends Taking<I, Readonly<Record<string, string>>> = never>(act: {
+  readonly operation: Operation<I, any, any> & { readonly inNotes: true };
+  readonly inputs: N & Readonly<Record<Exclude<keyof N, keyof I>, never>>;
+  readonly table?: T;
+  readonly rest?: { readonly into: R; readonly names: NameSpace };
+} & ([Exclude<Needed<I>, keyof N | T | R>] extends [never] ? unknown : { readonly missing: Exclude<Needed<I>, keyof N | T | R> })): NoteAct => act as unknown as NoteAct;
+
+export interface Act {
+  readonly does: string;
+  readonly with: Values;
+  readonly expect?: Revision;
+  /** It names an agent, who may begin to work: the plan is shown before anything runs. */
+  readonly agent?: true;
+}
 export interface Asked {
   readonly name: string;
   readonly label: string;
@@ -120,12 +144,15 @@ export interface Asked {
   readonly start?: string;
   readonly as: "text" | "long" | "number" | "day" | "choice" | "yes";
   readonly choices?: readonly { readonly id: string; readonly text: string }[];
+  /** So many characters at most, and never more than a draft keeps. */
+  readonly most: number;
 }
-/** Each input stands in one place: given in the block, asked from the person, or left open. */
+/** Each input stands in one place: given in the block, asked from the person, or left open. `says` is the operation's own sentence, with its table and everything that is given. */
 export interface Bound { readonly act: Act; readonly name: Words; readonly asked: readonly Asked[]; readonly open: readonly string[]; readonly says: string }
 
 export interface Want {
-  readonly ask?: { readonly read: Operation; readonly with: Json };
+  /** `renews`: the question is asked again when this comes, for what changes without a record, such as the end of a vote. */
+  readonly ask?: { readonly read: Operation; readonly with: Json; readonly renews?: Signal<any> };
   readonly table?: TableSource;
   /** The headings of this note. */
   readonly headings?: true;
@@ -222,25 +249,31 @@ export interface BlockTarget { readonly file: string; readonly since: string; re
 /** Sealed when it is drawn. A press works on this and on nothing else, or it is refused. */
 export interface ReadyAct extends Act {
   readonly on: BlockTarget;
-  readonly table?: TableTarget;
   readonly says: string;
   readonly blocked?: string;
 }
+/** `pending`: it stands in the open note and not yet in the file, and settles by itself. `uncertain`: it may have been done, and only the person can tell. After every other `why` nothing was done. */
 export type PressOutcome =
   | { readonly done: true; readonly says: string; undo?(): Promise<PressOutcome> }
-  | { readonly done: false; readonly why: "person-only" | "stale" | "left" | "not-allowed" | "failed"; readonly says: string };
+  | { readonly done: false; readonly why: "person-only" | "stale" | "left" | "not-allowed" | "pending" | "uncertain" | "failed"; readonly says: string };
 export interface BlockDraft {
-  readonly id: string;
+  readonly id: string | null;
   readonly values: Readonly<Record<string, string>>;
+  /** `sending`: an attempt is under way, and the fields wait for it. `uncertain`: it may stand there already. */
+  readonly state: "typing" | "sending" | "uncertain";
+  /** Typed into a form that has changed or is gone. It is offered, never put in by itself. */
   readonly lost?: { readonly id: string; readonly values: Readonly<Record<string, string>> };
 }
 /** What a drawn part gets from the frame. */
 export interface BlockFrame {
   readonly here: Here;
   ready(act: Act): ReadyAct;
-  run(act: ReadyAct, event: Event, filled?: Values): Promise<PressOutcome>;
+  /** `typed` is what stands in the fields, as it was typed. The frame alone clears the draft, and only when the outcome is `done`. */
+  run(act: ReadyAct, event: Event, typed?: Readonly<Record<string, string>>): Promise<PressOutcome>;
   readonly draft: BlockDraft;
+  /** With every input event. The next write goes when the last has answered, as for all drafts. After `uncertain` it says that nothing stands there, and the next press is a new attempt. */
   keep(values: Readonly<Record<string, string>>): void;
+  /** A person's own choice: these words aren't wanted, or what was `uncertain` stands there already. */
   drop(id: string): void;
   /** Opens an item or a place in the note; changes nothing. */
   go(act: Act, event: Event): void;
@@ -251,19 +284,27 @@ export interface NotePress { readonly by: Caller; readonly press: Gesture }
 /** What the way from a press to its effect needs. */
 export interface PressHands {
   readonly stay: Stay;
+  /** The block still reads the same, and its note has neither been archived nor taken out since. */
   stands(on: BlockTarget): Promise<boolean>;
   look(says: string, plan: Plan): Promise<boolean>;
 }
-export type PressAct = (act: ReadyAct, pressed: NotePress | undefined, filled: Values | null, draft: string, hands: PressHands) => Promise<PressOutcome>;
+/** `act` is whole: what was typed has joined it. `draft` is the half-filled form that it comes from. */
+export type PressAct = (act: ReadyAct, pressed: NotePress | undefined, draft: DraftKey | null, hands: PressHands) => Promise<PressOutcome>;
 /** What the shell adds to the screen of a fence, as `stands`: where the block stands in its note. */
 export interface NotePlace {
   readonly path: string;
   /** The whole text around the block and its lines, counted from 0; null where Obsidian draws text that is no note. */
   around(): { readonly text: string; readonly from: number; readonly to: number } | null;
+  /** Whether this note is archived or excluded, by its folder or by Obsidian's own list. Asked when the block is drawn and again at a press. */
+  archived(): boolean;
   /** Nothing without a person's own event: a block that is only drawn, scrolled to or updated has no caller that could act. */
   pressed(event: unknown): NotePress | undefined;
 }
 export type RowWritten = Done<Of<typeof addRow.output>>;
+export type TableAt = Of<typeof tableAt>;
+export type DraftKey = Of<typeof draftKey>;
+/** An attempt of which it isn't known yet whether it was written. */
+export type Attempt = Of<typeof attempt>;
 
 export const kinds = point<KindData, KindCode>({
   id: "component.kind", feature: "component.kinds", name: { zh: "块的种类", en: "Kinds of blocks" }, eager: true,
@@ -283,12 +324,15 @@ const line = whole(0, limits.lines + 1, { zh: "块里的第几行，从 1 数起
 const findingCodes = [
   "nothing", "kind", "name", "twice", "value", "line", "needed", "together", "nested", "size", "unseen", "unknown-here", "several", "operation", "alone", "loose",
 ] as const satisfies readonly [FindingCode, ...FindingCode[]];
+const repair = shape({
+  lines: list(shape({ line, to: orNull(text(limits.characters)) }), limits.lines + 1),
+}, { zh: "要一起改的各行；to 是整行的新写法，null 是删去这一行。要么全改，要么都不改", en: "Lines to change together, all of them or none; `to` is the whole new line, null takes it out" });
 const finding = shape({
   line,
   level: one({ wrong: { zh: "看不懂，块不会画出来", en: "Not understood; the block isn't drawn" }, skipped: { zh: "看不懂，画的时候没有算上这一行", en: "Not understood; the block is drawn without this line" }, loose: { zh: "看得懂，建议换个写法", en: "Understood, better written otherwise" } }),
   code: one(findingCodes),
   says: text(1_000, { zh: "哪里不对，该怎么写", en: "What is wrong and what to write" }),
-  to: maybe(orNull(text(limits.characters)), { zh: "建议换成的整行；null 是删去这一行", en: "The whole line to write instead; null takes it out" }),
+  repair: maybe(repair),
 });
 const noNote = { zh: "没有这篇笔记。", en: "There is no such note." };
 
@@ -339,64 +383,78 @@ export const getBlock = operation({
   example: { input: { file: "Projects/Delta.md", at: "/k3f9x2ab" } },
 });
 
+const cells = named(text(limits.typed), limits.fields, text(500), { zh: "列名或项目名，以及填的内容", en: "Names of columns or inputs with what goes in" });
+export const tableAt = shape({
+  file, since,
+  at: place({ zh: "表格的位置，照抄 docmodel.get 的结果", en: "Place of the table, as docmodel.get gave it" }),
+  head: maybe(shape({ at: place({ zh: "表头行的位置", en: "Place of the row of heads" }), text: text(60_000, { zh: "读到的表头行原文", en: "The row of heads, word for word" }) })),
+}, { zh: "哪篇笔记里的哪张表格", en: "Which table of which note" });
 export const addRow = operation({
-  id: "component.add-row", feature: "component.add-row", does: "reach", agent: "may", inNotes: true,
+  id: "component.add-row", feature: "component.add-row", does: "reach", resumes: true, agent: "may", inNotes: true,
   name: { zh: "给表格加一行", en: "Add a row to a table" },
-  what: { zh: "在笔记里一张表格的末尾加一行，其他内容不动，撤销一次即可撤回。表格的列改过，或分不清是哪张表时，什么也不写。", en: "Adds one row at the end of a table in a note and touches nothing else; one undo takes it back. If the columns have changed or the table can't be told apart, nothing is written." },
-  input: shape({
-    file, since,
-    table: place({ zh: "表格的位置，照抄 docmodel.get 的结果", en: "Place of the table, as docmodel.get gave it" }),
-    head: maybe(shape({ at: place({ zh: "表头行的位置", en: "Place of the row of heads" }), text: text(20_000, { zh: "读到的表头行原文", en: "The row of heads, word for word" }) })),
-    row: named(text(20_000), 100, text(500), { zh: "列名和要填的内容；没写的列留空", en: "Names of columns with what goes in; a column left out stays empty" }),
-  }),
+  what: { zh: "在笔记里一张表格的末尾加一行，其他内容不动，撤销一次即可撤回。成功表示这一行已经存进文件。表格的列改过，或分不清是哪张表时，什么也不写。", en: "Adds one row at the end of a table in a note and touches nothing else; one undo takes it back. When it succeeds, the row is in the file. If the columns have changed or the table can't be told apart, nothing is written." },
+  input: shape({ table: tableAt, row: cells }),
   output: shape({
     path: text(1_100, { zh: "笔记路径", en: "Where the note is" }), since,
-    back: list(noteEdit, 10, { zh: "撤回这一行所需的修改，交给 docmodel.patch", en: "What takes the row back, for docmodel.patch" }),
+    back: list(noteEdit, 10, { zh: "撤回这一行所需的修改，交给 docmodel.patch；笔记后来又改过则为空", en: "What takes the row back, for docmodel.patch; empty if the note was changed since" }),
   }),
-  says: ({ file: note, row }, language, nameOf) => {
-    const name = note.startsWith("file:") ? nameOf(note) : note, zh = language === "zh";
-    const cells = Object.entries(row).filter(([, value]) => value.trim()).map(([column, value]) => zh ? `${column}：${value}` : `${column}: ${value}`).join(zh ? "，" : ", ");
-    return zh ? `在“${name}”的表格里加一行（${cells}）` : `Add a row to a table in "${name}" (${cells})`;
+  says: ({ table: { file: note, at }, row }, language, nameOf) => {
+    const zh = language === "zh", called = nameOf(at), name = note.startsWith("file:") ? nameOf(note) : note;
+    const filled = Object.entries(row).filter(([, value]) => value.trim()).map(([column, value]) => zh ? `${column}：${value}` : `${column}: ${value}`).join(zh ? "，" : ", ");
+    if (called !== at) return zh ? `在${called}末尾加一行（${filled}）` : `Add a row to ${called} (${filled})`;
+    return zh ? `在“${name}”的一张表格末尾加一行（${filled}）` : `Add a row to a table in "${name}" (${filled})`;
   },
   refuses: {
     "no-note": noNote,
-    changed: { zh: "这张表的列改过了，什么也没有写。", en: "The columns of this table have changed. Nothing was written." },
+    changed: { zh: "这张表改过了，什么也没有写。", en: "This table has changed. Nothing was written." },
     unsure: { zh: "分不清是哪一张表了，什么也没有写。", en: "Several tables could be the one that was meant. Nothing was written." },
     gone: { zh: "那张表已经不在了，什么也没有写。", en: "The table is gone. Nothing was written." },
     "no-column": { zh: "表格里没有这一列。", en: "The table has no such column." },
     empty: { zh: "先填一格再添加。", en: "Fill in at least one cell first." },
+    pending: { zh: "这一行已经在打开的笔记里，还没有存进文件。它会随笔记一起保存，不要再加一次。", en: "The row stands in the open note and isn't in the file yet. It is saved with the note; don't add it again." },
+    conflict: { zh: "这一行可能已经加过，请先看一下表格。", en: "This row may have been added already. Look at the table before you add it again." },
   },
-  example: { input: { file: "Birds/2026.md", since: "k3f9x2ab01", table: "/7mq2c1xd", row: { Species: "Dunlin", Count: "12" } } },
+  example: { input: { table: { file: "Birds/2026.md", since: "k3f9x2ab01", at: "/7mq2c1xd" }, row: { Species: "Dunlin", Count: "12" } } },
 });
 
-const filled = named(text(20_000), limits.lines, text(500), { zh: "每一格填了什么", en: "What was typed into each field" });
+const draftKey = key("form", { zh: "哪一份没填完的表单", en: "Which half-filled form" });
+const attempt = shape({
+  key: text(80, { zh: "这一次的编号，由草稿和提交的内容算出", en: "The key of this attempt, made from the draft and what was sent" }),
+  does: text(100, { zh: "哪个操作", en: "Which operation" }),
+  with: json(2_000_000, { zh: "提交的内容，一字不差", en: "What was sent, word for word" }),
+}, { zh: "已经提交、还不知道写进去没有的一次", en: "An attempt of which it isn't known yet whether it was written" });
 export const blockDrafts = collection({
-  id: "component.device", feature: "component.drafts", name: { zh: "没填完的表单", en: "Half-filled forms" }, place: "device", most: 200,
-  key: { key: text(80, { zh: "哪一份", en: "Which one" }) }, shownAs: "note",
+  id: "component.device", feature: "component.drafts", name: { zh: "没填完的表单", en: "Half-filled forms" }, place: "device",
+  key: { key: draftKey }, shownAs: "note",
   fields: {
     note: text(1_100, { zh: "表单在哪篇笔记", en: "The note of the form" }),
     asks: text(80, { zh: "表单问的是哪些问题", en: "Which questions the form asks" }),
     block: maybe(place({ zh: "表单的位置；找不到了就没有", en: "Place of the form; none once it can't be found" })),
     table: maybe(place({ zh: "要写入的表格的位置", en: "Place of the table it writes to" })),
-    values: filled,
+    values: cells,
+    sent: maybe(attempt),
     at: maybe(moment({ zh: "最后填写的时间", en: "When it was last typed into" })),
   },
 });
 export const keepDraft = operation({
-  id: "component.keep-draft", feature: "component.drafts", does: "write", silent: true, agent: "may",
+  id: "component.keep-draft", feature: "component.drafts", does: "write", silent: true, agent: "never",
   name: { zh: "保留没填完的表单", en: "Keep a half-filled form" },
-  what: { zh: "把笔记里一张表单填了一半的内容留在这台设备上。", en: "Keeps on this device what was typed into a form of a note." },
+  what: { zh: "由模块自己把表单里填了一半的内容，以及正在提交的那一次，留在这台设备上。", en: "By the module itself: keeps on this device what was typed into a form, and the attempt that is under way." },
   input: shape({
-    draft: text(80, { zh: "哪一份", en: "Which one" }), note: text(1_100, { zh: "表单在哪篇笔记", en: "The note of the form" }), asks: text(80, { zh: "表单问的是哪些问题", en: "Which questions the form asks" }),
-    block: orNull(place({ zh: "表单的位置", en: "Place of the form" })), table: orNull(place({ zh: "表格的位置", en: "Place of the table" })), values: filled,
+    draft: maybe(draftKey, { zh: "不写就是新的一份", en: "Without it a new one begins" }),
+    note: blockDrafts.fields.note, asks: blockDrafts.fields.asks,
+    block: orNull(place({ zh: "表单的位置", en: "Place of the form" })), table: orNull(place({ zh: "表格的位置", en: "Place of the table" })),
+    values: cells,
+    sent: orNull(attempt, { zh: "没有正在提交的就写 null", en: "null when no attempt is under way" }),
   }),
-  writes: [writes(blockDrafts, { create: true, fields: ["note", "asks", "block", "table", "values", "at"] })],
+  output: shape({ draft: draftKey }),
+  writes: [writes(blockDrafts, { create: true, fields: ["note", "asks", "block", "table", "values", "sent", "at"] })],
 });
 export const dropDraft = operation({
-  id: "component.drop-draft", feature: "component.drafts", does: "write", silent: true, agent: "may",
+  id: "component.drop-draft", feature: "component.drafts", does: "write", silent: true, agent: "never",
   name: { zh: "清掉没填完的表单", en: "Drop a half-filled form" },
-  what: { zh: "从这台设备上清掉一份没填完的表单。", en: "Drops a half-filled form from this device." },
-  input: shape({ draft: text(80, { zh: "哪一份", en: "Which one" }) }),
+  what: { zh: "由模块自己清掉一份表单：已经存进文件，或本人不要了。", en: "By the module itself: drops a form that is in the file, or that the person doesn't want." },
+  input: shape({ draft: draftKey }),
   writes: [writes(blockDrafts, { delete: true })],
 });
 
@@ -405,7 +463,9 @@ export const orbitFence = fence({ id: "component.orbit", feature: "component.blo
 export const decisionFence = fence({ id: "component.old-decision", feature: "component.old-blocks", fence: "orbit-decision", name: { zh: "旧的投票块", en: "Old vote block" }, replaces: ["team/orbit-decisions/fence/orbit-decision"], ...surface });
 export const choiceFence = fence({ id: "component.old-choice", feature: "component.old-blocks", fence: "orbit-choice", name: { zh: "旧的选择块", en: "Old choice block" }, replaces: ["personal/orbit-personal/fence/orbit-choice"], ...surface });
 
-export const addRowAct = give(acts, { id: "component.add-row", feature: "component.add-row", data: { operation: addRow, inputs: {}, rest: { into: "row", names: "column" } } });
+export const addRowAct = give(acts, { id: "component.add-row", feature: "component.add-row", data: noteAct({ operation: addRow, inputs: {}, table: "table", rest: { into: "row", names: "column" } }) });
+/** The notes as this module reads them, for `check` and `get`. A row is written by `docmodel.patch`. */
+export const ownNotes = give(managedNotes, { id: "component.notes", feature: "component.check", data: {} });
 
 export const componentModule = contract({
   id: "component", fixed: true, alarms: true,
@@ -414,7 +474,7 @@ export const componentModule = contract({
   needs: [docmodelModule], collections: [blockDrafts],
   operations: { addRow, checkBlocks, dropDraft, getBlock, keepDraft, listKinds },
   points: [kinds, acts, nameSources],
-  gives: [addRowAct, choiceFence, decisionFence, orbitFence, give(managedNotes, { id: "component.notes", feature: "component.add-row", data: {} })],
+  gives: [addRowAct, choiceFence, decisionFence, orbitFence, ownNotes],
   skill: {
     zh: "需要会自己更新、能勾选、能点或能填的内容时，在笔记里写一个 orbit 块：第一行是“种类: 标题”，其余每行一项“名称: 值”，不嵌套。先用 component.list-kinds 看有哪些种类和写法，写完用 component.check 检查。普通文字、表格和列表照常写 Markdown。",
     en: "Where a note needs something that stays up to date, is ticked, pressed or filled in, write an orbit block: the first line is `kind: title`, each further line one fact `name: value`, never nested. See component.list-kinds for the kinds and their lines, and run component.check afterwards. Prose, tables and lists stay plain Markdown.",
