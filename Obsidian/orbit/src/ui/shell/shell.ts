@@ -158,7 +158,7 @@ export class Shell extends Component {
   sayNote(path: string, text: Words, action?: ToastSpec["action"]) {
     const message = toast(this.host.home, {
       text, action, lasting: !!action,
-      note: { title: path, onOpen: () => this.#notes.show(path) },
+      note: { title: path, onOpen: async () => { await this.#notes.show(path); } },
     });
     if (this.#attached) this.host.life.on(this.#attached.signal, "abort", message.close, { once: true });
     return message.open;

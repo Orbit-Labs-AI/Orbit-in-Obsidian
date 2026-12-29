@@ -74,6 +74,6 @@
   }
 
   ::highlight(orbit-place) {
-    background-color: var(--text-highlight-bg, var(--orbit-touched));
+    background-color: var(--orbit-touched);
   }
 }

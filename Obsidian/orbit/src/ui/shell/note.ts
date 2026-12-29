@@ -141,7 +141,9 @@ export function openNote({ workspace, vault }: App, { life, clock, tab }: { read
       const { view } = showing(path) ?? {}, file = vault.getAbstractFileByPath(path);
       return view instanceof MarkdownView ? view.getViewData() : file instanceof TFile ? vault.cachedRead(file) : null;
     },
-    async show(path, place, { fresh = false, current } = {}) {
+    async show(path, rawPlace, rawHow) {
+      const { fresh = false, current } = typeof rawHow === "function" ? { current: rawHow } : (rawHow ?? {});
+      const place = rawPlace && "from" in rawPlace && "to" in rawPlace ? { span: rawPlace } : rawPlace;
       const file = vault.getAbstractFileByPath(path);
       if (!(file instanceof TFile)) return "none";
       const at = tabFor(path, fresh ? "new" : tab());
