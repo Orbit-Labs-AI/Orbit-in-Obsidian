@@ -397,12 +397,15 @@ abstract class View {
     ];
   }
   restoredBars(): Child {
+    if (!this.drafts.entries.value.size) return [];
     const bars: Child[] = [];
     for (const [name, field] of Object.entries(this.source.data.fields)) {
-      if (!field.write || !this.source.may(name)) continue;
+      if (!field.write || ["title", "text", "rows"].includes(field.in) || (field.for && field.for !== this.workspace) || !this.source.may(name)) continue;
+      const dayDraft = this.restoredDraft(name), addDraft = this.restoredDraft(`add:${name}`);
+      if (!dayDraft && !addDraft) continue;
       const control = controlOf(field.type);
       if (control === "day") {
-        const draft = this.restoredDraft(name);
+        const draft = dayDraft;
         if (!draft) continue;
         const stored = this.source.values()[name], storedText = text(stored), savedSaid = this.said(name, stored);
         const overtaken = draft.base !== null && storedText !== draft.base.text;
@@ -463,8 +466,9 @@ abstract class View {
     const values = this.source.values(), properties = names.map((name): Property => {
       const field = this.source.data.fields[name]!, said = this.said(name, values[name]);
       const writable = Boolean(field.write && this.source.may(name));
-      const draft = writable && controlOf(field.type) === "number" ? this.restoredDraft(name) : undefined;
-      if (draft || (writable && controlOf(field.type) === "number" && this.focusedRestored.value.has(name))) {
+      const draft = writable ? this.restoredDraft(name) : undefined;
+      const keep = writable && this.focusedRestored.value.has(name);
+      if ((draft || keep) && controlOf(field.type) === "number") {
         return { id: name, name: this.nameOf(name), draw: this.restoredPlain(name, draft) };
       }
       return writable ? { id: name, name: this.nameOf(name), ...(said && { value: said }), missing: pair(field.empty ?? { zh: words.nothing[0], en: words.nothing[1] }), change: { slip: close => this.opened(name, close) } }
@@ -491,7 +495,7 @@ function arrangedOf(page: Page, drafts?: ReadonlyMap<string, SavedDraft>, focuse
   const filled = new Set(page.parts.filter(part => part.data.as === "own" || (page.rows[part.name]?.value?.length ?? 0) > 0 || Boolean(drafts?.has(`add:${part.name}`))).map(part => part.name));
   const out = arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind);
   if (!drafts?.size && !focused?.size) return out;
-  const extra = out.add.filter(name => page.data.fields[name]?.in === "facts" && controlOf(page.data.fields[name]!.type) === "number" && (drafts?.has(name) || focused?.has(name)));
+  const extra = out.add.filter(name => (drafts?.has(name) || focused?.has(name)) && page.data.fields[name]?.in === "facts" && controlOf(page.data.fields[name]!.type) === "number");
   return extra.length ? { ...out, facts: [...out.facts, ...extra], add: out.add.filter(name => !extra.includes(name)) } : out;
 }
 export const hasBeside = (page: Page): boolean => arrangedOf(page).beside.length > 0;
@@ -893,7 +897,7 @@ export class BlankView extends View {
   body(): Child {
     const { blank, screen } = this, { creates, fields, parts, kind } = blank.data, values = blank.values.value, workspace = this.workspace, states = creates!.states;
     const arranged = arrange(blank.data, {}, values, new Set(), name => blank.may(name), workspace);
-    const draftFacts = arranged.add.filter(name => fields[name]?.in === "facts" && controlOf(fields[name]!.type) === "number" && (this.hasDraft(name) || this.focusedRestored.value.has(name)));
+    const draftFacts = arranged.add.filter(name => (this.hasDraft(name) || this.focusedRestored.value.has(name)) && fields[name]?.in === "facts" && controlOf(fields[name]!.type) === "number");
     const facts = [...arranged.facts, ...draftFacts], add = arranged.add.filter(name => !draftFacts.includes(name)), said = arranged.sentence;
     const path = Object.entries(fields).filter(([, field]) => field.in === "path").map(([name]) => name);
     const at = states ? String(values[states.field] ?? states.normal) : "", waits = screen.desk.waiting.value.filter(one => one.key !== blank.key).at(-1), trouble = blank.trouble.value;
