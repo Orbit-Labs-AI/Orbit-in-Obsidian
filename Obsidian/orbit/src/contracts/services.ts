@@ -272,7 +272,7 @@ export interface Pdf {
 export const pdf: Service<Pdf> = service<Pdf>("pdf", {
   en: "PDF files can’t be read on this device.",
   zh: "此设备无法读取 PDF 文件。",
-}, "named");
+}, "named", ["read"]);
 
 /** Where the links of notes lead, by Obsidian's own rules. */
 export interface NoteLinks {

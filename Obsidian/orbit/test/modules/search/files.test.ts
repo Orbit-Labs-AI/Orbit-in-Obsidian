@@ -187,6 +187,19 @@ test("attachment cache evicts changed, deleted and restricted paths even while s
   v.end();
 });
 
+test("a rename from an uncached source evicts the cached destination even for identical bytes", { tags: ["search.files"] }, async () => {
+  const v = searching();
+  const file = "Files/report.pdf", signal = new AbortController().signal;
+  try {
+    v.disk.seed(file, pdfBytes({ pages: ["harbour"] }));
+    await v.files.listExcerpts({ file }, signal);
+    assert.equal(v.calls.count, 1);
+    await v.keep.changed({ files: [], moved: [{ from: "Files/unseen.pdf", to: file, folder: false, origin: { is: "other" } }] });
+    await v.files.listExcerpts({ file }, signal);
+    assert.equal(v.calls.count, 2);
+  } finally { v.end(); }
+});
+
 test("attachment cache isolates Canvas and text readers", { tags: ["search.files"] }, async () => {
   const raw = JSON.stringify({ nodes: [{ text: "harbour" }] });
   const v = plain();

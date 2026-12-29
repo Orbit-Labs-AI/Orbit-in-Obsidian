@@ -398,7 +398,7 @@ export class SearchFiles {
         if (replaced && replaced !== key) keys.add(replaced);
         this.#keys.delete(from);
         this.#keys.set(to, key);
-      }
+      } else paths.add(to);
       paths.add(from);
     }
     for (const [controller, path] of this.#pending) if (paths.has(path)) controller.abort();

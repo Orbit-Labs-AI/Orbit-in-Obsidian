@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { settingsTab, type SettingsTab } from "../../../src/contracts/config.ts";
 import { noteScope } from "../../../src/contracts/document.ts";
 import { createProject } from "../../../src/contracts/project.ts";
-import { closedFolders, copyFound, deleteSearch, find, forgetSearches, keepRecent, rebuildIndex, recentSearches, rememberSearch, savedSearches, saveSearch, searchStatus } from "../../../src/contracts/search.ts";
+import { closedFolders, copyFound, deleteSearch, find, forgetSearches, keepRecent, listExcerpts, rebuildIndex, recentSearches, rememberSearch, savedSearches, saveSearch, searchStatus } from "../../../src/contracts/search.ts";
+import { pdf, type Pdf } from "../../../src/contracts/services.ts";
 import { createTask } from "../../../src/contracts/task.ts";
 import { agentEntry, contract, implement, offer, undo, updateSettings, type Context } from "../../../src/kernel/index.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
@@ -24,7 +25,7 @@ const agentContract = contract({
   uses: [agentEntry],
 });
 
-async function setup(withScope = true, team = false) {
+async function setup(withScope = true, team = false, pdfReader?: Pdf) {
   const world = new World();
   let agents!: Context;
   const notices: string[] = [];
@@ -50,6 +51,7 @@ async function setup(withScope = true, team = false) {
         workspace: { kind: team ? "team" as const : "solo" as const, name: "Harbour" },
         services: [
           ...base.services!,
+          ...(pdfReader ? [offer(pdf, pdfReader)] : []),
           offer(settingsTab, { device: { form: "computer" } } as unknown as SettingsTab),
         ],
       };
@@ -160,6 +162,38 @@ test("copy takes a single press and writes links for every visible page but no c
     assert.match(copied, /\[\[Notes\/Harbour 200\.md\]\]/);
     assert.ok(copied.includes(encodeURIComponent(tasks[0]!)));
     assert.ok(!copied.includes("Personal/") && !copied.includes("[today](x)"));
+  } finally { await v.close(); }
+});
+
+test("the joined search module uses the offered PDF reader for both excerpts and indexed matches", { tags: ["search.files"] }, async () => {
+  const calls: string[] = [];
+  const fakePdf: Pdf = {
+    async *read(bytes) {
+      const id = new TextDecoder().decode(bytes);
+      calls.push(id);
+      yield { page: 1, text: id === "A" ? "harbour" : "lighthouse" };
+    },
+  };
+  const v = await setup(true, false, fakePdf);
+  try {
+    const { device, orbit, world } = v;
+    device.kit.files.seed("Projects/report.pdf", "A");
+    const { out } = await world.finish(orbit.me.call(listExcerpts, { file: "Projects/report.pdf" }));
+    assert.deepEqual(out.excerpts, [{ at: "page=1", page: 1, text: "harbour" }]);
+    assert.deepEqual(calls, ["A"]);
+    device.kit.files.seed("Projects/plan.pdf", "B");
+    const result = await world.finish(orbit.me.call(find, { words: "lighthouse", kinds: ["file"] }));
+    assert.deepEqual(calls, ["A", "B"]);
+    assert.deepEqual(result.out.found.map(row => [row.file, row.places[0]?.at]), [["Projects/plan.pdf", "page=1"]]);
+  } finally { await v.close(); }
+});
+
+test("the joined search module can read text excerpts without a PDF service", { tags: ["search.files"] }, async () => {
+  const v = await setup();
+  try {
+    v.device.kit.files.seed("Projects/report.txt", "harbour");
+    const { out } = await v.world.finish(v.orbit.me.call(listExcerpts, { file: "Projects/report.txt" }));
+    assert.equal(out.excerpts[0]?.text, "harbour");
   } finally { await v.close(); }
 });
 
