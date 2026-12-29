@@ -252,7 +252,12 @@ class Source {
   }
 
   #identity: IdentityReads | undefined;
-  setIdentity(identity: IdentityReads | undefined) { this.#identity = identity; }
+  setIdentity(identity: IdentityReads | undefined) {
+    if (this.#identity === identity) return;
+    this.#identity = identity;
+    this.#index = undefined;
+    for (const each of [...this.#shows]) each();
+  }
   named(input: AuthorInput) {
     return nameAuthor(input, {
       me: this.stay.me,

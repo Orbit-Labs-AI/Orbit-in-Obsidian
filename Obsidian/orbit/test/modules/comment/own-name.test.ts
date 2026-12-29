@@ -20,6 +20,16 @@ import {
   type ThisDevice,
 } from "../../../src/contracts/identity.ts";
 import { offer, Orbit, type Key } from "../../../src/kernel/index.ts";
+import { boardModule, listBoard } from "../../../src/contracts/board.ts";
+import { detailModule, items as detailItems, type ItemCode } from "../../../src/contracts/detail.ts";
+import { editorModule } from "../../../src/contracts/editor.ts";
+import { projectModule } from "../../../src/contracts/project.ts";
+import { createTask, deleteTask, taskModule, tasks, updateTask } from "../../../src/contracts/task.ts";
+import { contract, flag, implement, setting, updateSettings } from "../../../src/kernel/index.ts";
+import { foreignEditWords, lockWords } from "../../../src/modules/config/sentence.ts";
+import { explained } from "../../../src/modules/config/stay.ts";
+import { rows as identityRows } from "../../../src/modules/identity/rules.ts";
+import { nameAuthor } from "../../../src/shared/author.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { checkDeleteRight, creditFor } from "../../../src/modules/comment/rules.ts";
 import { drawWindow, type Around } from "../../../src/modules/comment/window/index.ts";
@@ -53,6 +63,7 @@ async function openPeer(
     readonly called?: string;
     readonly form?: Card["form"];
     readonly language?: "zh" | "en";
+    readonly full?: boolean;
   },
 ): Promise<KernelPeer> {
   const disk = new Disk();
@@ -79,6 +90,14 @@ async function openPeer(
   const modules = [
     { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
     { of: commentModule, load: async () => ({ default: createCommentModule({ privacy: () => "shared" }) }) },
+    ...(options.full ? [
+      { of: projectModule, load: () => import("../../../src/modules/project/index.ts") },
+      { of: taskModule, load: () => import("../../../src/modules/task/index.ts") },
+      { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
+      { of: detailModule, load: () => import("../../../src/modules/detail/index.ts") },
+      { of: boardModule, load: () => import("../../../src/modules/board/index.ts") },
+      { of: testSettingModule, load: async () => ({ default: implement(testSettingModule, () => ({})) }) },
+    ] : []),
   ];
   const orbit = await Orbit.open(
     {
@@ -251,6 +270,25 @@ function mountThreadWindow(peer: KernelPeer, thread: ThreadKey, lang: "zh" | "en
 }
 
 const NOTE = "file:harbour01" as Key<"file">;
+const testFlag = setting({
+  id: "own-name.flag",
+  feature: "own-name.flag",
+  type: flag(),
+  normal: false,
+  for: "person",
+  level: "main",
+  at: "general/everyday",
+  order: 1,
+  name: { zh: "测试开关", en: "Test flag" },
+  what: { zh: "测试用设置。", en: "Test setting." },
+  says: { on: { zh: "开", en: "On" }, off: { zh: "关", en: "Off" } },
+});
+const testSettingModule = contract({
+  id: "own-name",
+  version: "0.1.0-dev.24",
+  name: { zh: "测试", en: "Test" },
+  settings: [testFlag],
+});
 
 test("solo two-kernel unsigned: another device's comment reads Me, on another device and never a 32-char ID, without granting edit rights", async t => {
   const a = await openPeer(t, { name: "Mac", workspace: "solo", unsigned: true });
@@ -360,4 +398,111 @@ test("team two-kernel: unknown person reads Somebody not known yet and never lea
   const afterEn = view.authors();
   assert.equal(afterEn.find(row => row.id === fromLin)!.who.includes("Lin"), true, JSON.stringify(afterEn));
   assert.equal(afterEn.find(row => row.id === fromLinAgent)!.who.includes("Lin"), true, JSON.stringify(afterEn));
+});
+
+test("non-comment surfaces (tasks, version stamps, board, settings, identity rows) never show 32-char person, device or agent IDs", async t => {
+  const soloA = await openPeer(t, { name: "Mac", workspace: "solo", unsigned: true, full: true });
+  const soloB = await openPeer(t, { name: "Laptop", workspace: "solo", unsigned: true, full: true });
+  await soloA.orbit.part("task").start();
+  await soloB.orbit.part("task").start();
+  await soloA.orbit.part("board").start();
+
+  const { tasks: [taskKey] } = (await soloA.orbit.me.call(createTask, { title: "Check harbour" })).out;
+  await syncPeers(soloA, soloB);
+  const revA = soloA.orbit.me.get(tasks, taskKey!)!.$.revision;
+  const revB = soloB.orbit.me.get(tasks, taskKey!)!.$.revision;
+  await soloA.orbit.me.call(updateTask, { tasks: [taskKey!], set: { title: "Check harbour north" } }, { expect: revA });
+  await soloB.orbit.me.call(updateTask, { tasks: [taskKey!], set: { title: "Check harbour south" } }, { expect: revB });
+  await syncPeers(soloA, soloB);
+
+  const conflictStamp = soloA.orbit.me.wrote(tasks, taskKey!, "title");
+  assert.ok(conflictStamp);
+  const versionNamed = nameAuthor(conflictStamp, { me: soloA.person, workspace: "solo", device: soloA.host.id, identity: soloA.identity });
+  assert.ok(versionNamed.name[1] === "Me" || versionNamed.name[1] === "Me, on another device");
+  const openRivals = soloA.orbit.me.get(tasks, taskKey!)!.$.open;
+  let otherValueCount = 0;
+  for (const rival of openRivals) {
+    if (rival.is !== "other-value") continue;
+    otherValueCount += 1;
+    const rivalNamed = nameAuthor(rival.wrote, { me: soloA.person, workspace: "solo", device: soloA.host.id, identity: soloA.identity });
+    assert.ok(rivalNamed.name[1] === "Me" || rivalNamed.name[1] === "Me, on another device", JSON.stringify(rivalNamed));
+    assert.ok(!rivalNamed.name[0].includes(soloB.person) && !rivalNamed.name[1].includes(soloB.person));
+    assert.ok(!rivalNamed.name[0].includes(soloB.host.id) && !rivalNamed.name[1].includes(soloB.host.id));
+  }
+  assert.ok(otherValueCount > 0, JSON.stringify(openRivals));
+
+  let taskItemRef: { readonly code?: ItemCode | undefined; load(): Promise<ItemCode> } | undefined;
+  soloA.orbit.me.items(detailItems, all => { taskItemRef = all.find(one => one.data.kind === "task"); });
+  await soloA.rest();
+  const taskCode = taskItemRef?.code ?? (taskItemRef ? await taskItemRef.load() : undefined);
+  assert.ok(taskCode);
+  const { tasks: [delKey] } = (await soloA.orbit.me.call(createTask, { title: "Temp task" })).out;
+  await syncPeers(soloA, soloB);
+  const delRev = soloB.orbit.me.get(tasks, delKey!)!.$.revision;
+  await soloB.orbit.me.call(deleteTask, { tasks: [delKey!] }, { expect: [delRev], press: soloB.orbit.press() });
+  await syncPeers(soloA, soloB);
+  let deletedNow: unknown;
+  const stopWatch = taskCode.watch(delKey!, soloA.orbit.me, now => { deletedNow = now; });
+  await soloA.rest();
+  stopWatch();
+  const deletedJson = JSON.stringify(deletedNow);
+  assert.ok(deletedJson.includes("Me, on another device"), deletedJson);
+  assert.ok(!deletedJson.includes(soloB.person) && !deletedJson.includes(soloB.host.id), deletedJson);
+
+  const fakeExplain = {
+    value: false,
+    from: "team" as const,
+    locked: true,
+    wrote: { act: "a.1", at: Date.parse("2026-12-29T00:00:00Z"), device: soloB.host.id, by: { kind: "person" as const, id: soloB.person, name: soloB.person } },
+  };
+  const lockText = lockWords(fakeExplain);
+  const foreignText = foreignEditWords(testFlag as never, fakeExplain);
+  assert.ok(lockText && !lockText[0].includes(soloB.person) && !lockText[1].includes(soloB.person));
+  assert.ok(!foreignText[0].includes(soloB.person) && !foreignText[1].includes(soloB.person));
+
+  await soloB.orbit.me.call(updateSettings, { set: { "own-name.flag": true }, for: "person" });
+  await syncPeers(soloA, soloB);
+  const explainedRow = explained<boolean>(soloA.orbit.me, testFlag as never, false, soloA.identity);
+  assert.equal(explainedRow.wrote?.by.name, "Me, on another device");
+  const realForeignText = foreignEditWords(testFlag as never, explainedRow);
+  assert.ok(realForeignText[1].includes("Me, on another device") && !realForeignText[1].includes(soloB.person), realForeignText[1]);
+
+  const teamA = await openPeer(t, { name: "Mac", called: "Ada", workspace: "team", full: true });
+  const teamB = await openPeer(t, { name: "iPad", called: "Lin", form: "tablet", workspace: "team", full: true });
+  await teamA.orbit.part("task").start();
+  await teamA.orbit.part("board").start();
+  await teamB.orbit.part("task").start();
+
+  const opaqueAgent = "agent-0123456789abcdef0123456789abcdef";
+  await teamB.orbit.me.call(createTask, {
+    title: "Team task",
+    assignees: [{ to: "person", person: teamB.person }, { to: "agent", person: teamB.person, agent: opaqueAgent }],
+  });
+  await syncPeers(teamA, teamB);
+
+  let teamTaskRef: { readonly code?: ItemCode | undefined; load(): Promise<ItemCode> } | undefined;
+  teamA.orbit.me.items(detailItems, all => { teamTaskRef = all.find(one => one.data.kind === "task"); });
+  await teamA.rest();
+  const teamTaskCode = teamTaskRef?.code ?? (teamTaskRef ? await teamTaskRef.load() : undefined);
+  assert.ok(teamTaskCode);
+  assert.equal(teamTaskCode.nameOf("person", teamB.person, teamA.orbit.me), "Somebody not known yet");
+  assert.equal(teamTaskCode.nameOf("assignees", { to: "agent", person: teamB.person, agent: opaqueAgent }, teamA.orbit.me), "Somebody not known yet’s Agent");
+
+  const boardBefore = (await teamA.orbit.me.call(listBoard, { start: "all" })).out;
+  const boardBeforeJson = JSON.stringify(boardBefore);
+  assert.ok(!boardBeforeJson.includes(teamB.host.key!));
+
+  await teamA.orbit.me.call(trustDevice, { key: teamB.host.key!, person: teamB.person }, { press: teamA.orbit.press() });
+  await teamA.rest();
+  assert.equal(teamTaskCode.nameOf("person", teamB.person, teamA.orbit.me), "Lin");
+  assert.equal(teamTaskCode.nameOf("assignees", { to: "agent", person: teamB.person, agent: opaqueAgent }, teamA.orbit.me), "Lin’s Agent");
+
+  const cardlessKey = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijk012345";
+  const builtRows = identityRows(
+    new Map([[cardlessKey, { source: cardlessKey, self: false, answer: null, whose: null, gone: false, card: null, said: null, kept: null, conflict: null, $: { made: { act: "a.1", n: 1, device: cardlessKey }, last: { act: "a.1", n: 1, device: cardlessKey }, revision: "r1", open: [], private: false } } as never]]),
+    { key: "k1", device: "k1", person: teamA.person },
+    { name: "Mac", form: "computer", called: "Ada" },
+    [],
+  );
+  assert.equal(builtRows.some(r => r.name.includes(cardlessKey)), false, JSON.stringify(builtRows));
 });

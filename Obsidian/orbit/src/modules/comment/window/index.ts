@@ -156,14 +156,23 @@ function windowOf(
 
   const whoOf = (made: Stamp): { readonly author: ThreadAuthor; readonly label: string; readonly you: boolean } => {
     void identityTick.value;
-    const reads: AuthorIdentity | undefined = identityNow.value ?? (identity?.byline ? identity as AuthorIdentity : undefined);
+    const reads: AuthorIdentity | undefined = identityNow.value ?? (identity?.byline ? {
+      byline: wrote => {
+        const found = identity.byline!(wrote);
+        const sure = "sure" in found && typeof found.sure === "string"
+          ? found.sure as ReturnType<IdentityReads["byline"]>["sure"]
+          : (found.you || found.person !== null ? "known" : "open");
+        return { ...found, sure };
+      },
+      ...(identity.mine ? { mine: () => identity.mine!() } : {}),
+    } : undefined);
     const named = nameAuthor(made, {
       me: stay.me,
       workspace: stay.workspace.kind,
       device,
       identity: reads,
       nameOf: id => stay.nameOf(id),
-      agentName,
+      agentName: agentName ? () => agentName(made) : undefined,
     });
     const name = say(named.name);
     const behalf = named.behalf ? say(named.behalf) : undefined;
