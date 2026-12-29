@@ -38,7 +38,7 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 
 `node Obsidian/orbit/test/modules/config/connected.app.check.ts` 在 Obsidian 中检查设置、首页和查找，可选部分为 `kept`、`off`、`first`、`again`、`find`、`looks-en`、`looks-zh`、`ways-one`、`ways-six` 和 `ways-ribbon`。在 `kept`、`off` 或 `find` 后加上 `-own`，设置会在独立窗口中打开，这也是 Obsidian 的默认方式。
 
-`node Obsidian/orbit/test/modules/comment/passages.app.check.ts` 在 Obsidian 中走一遍对选中文字的评论：几处原文、之后补充一处、重新选择一处、阅读视图和重启。设置 `ORBIT_SHOTS=<文件夹>` 后，会在浅色和深色下按 1100 和 360 像素截图。
+`node Obsidian/orbit/test/modules/comment/passages.app.check.ts` 在 Obsidian 中走一遍对选中文字的评论：几处原文、之后补充一处、重新选择一处、阅读视图和重启。加上 `--recovery`，检查公式不会被选成单个数字、第二个窗格不会沿用第一个窗格的选区、未发送的草稿可以编辑并重新选择原文，以及私密笔记不提供更换原文的操作。设置 `ORBIT_SHOTS=<文件夹>` 后，会在浅色和深色下按 1100 和 360 像素截图。
 
 `node Obsidian/orbit/test/modules/export/settings.app.check.ts` 在 Obsidian 中以英文和中文检查导出的两项设置：接管 `orbit-pdf` 原来保存的值，修改后“导出为 PDF”立即生效。
 

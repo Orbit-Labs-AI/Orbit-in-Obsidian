@@ -19,7 +19,6 @@ export interface CommentWindow {
   openThread(input: OpenThreadInput, eye: Eye): OpenThreadOutput | Promise<OpenThreadOutput>;
 }
 
-
 export type PrivacyCheck = (target: Key, eye: Eye) => TargetPrivacy | Promise<TargetPrivacy>;
 
 export interface CommentOptions {
@@ -238,7 +237,8 @@ export function createCommentModule(options: CommentOptions = {}) {
       setSelection(tx, { selection, file, reads }) {
         if (tx.by.agent) throw new Refusal("person-only", commentRefusals["person-only"]);
         const row = selection ? tx.get(selections, selection) : undefined;
-        if (!reads.length || row && !chosenIn(row, tx.by) || selection && !row && !draftSelections(tx, tx.by.person).has(selection)) throw new Refusal("no-passage", commentRefusals["no-passage"]);
+        const mine = row ? chosenIn(row, tx.by) : !selection || draftSelections(tx, tx.by.person).has(selection);
+        if (!reads.length || !mine) throw new Refusal("no-passage", commentRefusals["no-passage"]);
         if (row?.file && !same(row.file, file)) throw new Refusal("other-note", commentRefusals["other-note"]);
         if (!row) return { selection: tx.create(selections, { file, reads }, selection ? { key: selection } : {}) };
         tx.change(selections, row.selection, { reads });

@@ -54,6 +54,7 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
   const wanted = input.thread ?? null, say = (text: Words) => text[host.language.value === "zh" ? 0 : 1];
   const on = state<Key | null>(input.on ?? (wanted && stay.get(threads, wanted)?.on) ?? null);
   const writing = state<SelectionKey | null>(wanted ? null : input.selection ?? null), offered = state<SelectionKey | null>(wanted ? input.selection ?? null : null);
+  life.own(() => { if (offered.peek()) release(offered.peek()!); });
   const shown = state<ThreadKey | null>(wanted), selected = state(input.selected === true), problem = state<Words | null>(null);
   const all = live<ThreadRow>(threads, () => { const note = on.value; return { where: (row: ThreadRow) => row.thread === wanted || note !== null && same(row.on, note) }; });
   const ids = derived(() => all.value.map(row => row.thread).join(" "));
@@ -157,10 +158,12 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
     return [
       trouble(),
       !allowed && h(AlertBar, { key: "private", tone: "warn", text: words.private }),
-      !reads.length && h(AlertBar, { key: "dropped", tone: "warn", text: words.dropped,
-        exits: allowed ? [{ label: words.choose, onPress: () => away(() => choose({ on: about, selection })) }] : [] }),
       h(Thread, {
-        key: selection, label: fill(words.passages, { name: name.value }), entries: [], empty: { reason: words.pointed },
+        key: selection, label: fill(words.passages, { name: name.value }), entries: [],
+        empty: reads.length ? { reason: words.pointed } : {
+          reason: words.dropped,
+          starters: allowed ? [{ label: words.choose, onPick: () => away(() => choose({ on: about, selection })) }] : [],
+        },
         passages: reads.map((read, index) => {
           const now = writingAt.value.get(read);
           return {
@@ -186,6 +189,7 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
   const notePage = (about: Key): Child => {
     const rows = all.value.filter(row => said.value.some(one => one.thread === row.thread)), resolved = rows.filter(row => standingOf(row).is === "resolved");
     return [
+      about.startsWith("file:") && !shared(about) && h(AlertBar, { key: "private", tone: "warn", text: words.private }),
       selected.value
         ? h(AlertBar, { key: "selected", tone: "warn", text: words.selected, exits: [{ label: words.whole, onPress: () => { selected.value = false; } }] })
         : h(Native, { key: `${about} ${host.language.value}`, mount: (element, own) => writer(startOn(stay, draftedOn(stay, about, same), show), words.placeholder, words.send, 0)(element, own) }),
@@ -201,9 +205,10 @@ function windowOf({ host, fields, about, same, passages: marks, choose, show: go
     const { version: since, span } = first;
     const take = () => attempt(async () => {
       if (!row.file || !shared(row.file)) throw new Refusal("private", commentRefusals.private);
-      if (anchor) await stay.call(moveAnchor, { anchor, to: { at: row.file!, since, ...span ? { span } : {} } });
+      if (anchor) await stay.call(moveAnchor, { anchor, to: { at: row.file, since, ...span ? { span } : {} } });
       else await stay.call(addPassage, { thread, on: { selection } });
       offered.value = null;
+      release(selection);
     });
     return h(AlertBar, {
       key: "offered", icon: "file-text", text: fill(words.chosen, { words: drawnQuote(quoteOf(first)).slice(0, 80) }),

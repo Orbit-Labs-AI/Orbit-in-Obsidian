@@ -124,7 +124,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   };
 
   const release = (selection: SelectionKey) => {
-    if (meant && "selection" in meant && meant.selection === selection) return;
+    if (context.signal.aborted || meant && "selection" in meant && meant.selection === selection) return;
     const row = context.get(selections, selection);
     if (row && !draftSelections(context, context.me).has(selection)) {
       void getStay(getScreens()).call(forgetSelection, { selection }, { expect: row.$.revision });
@@ -133,7 +133,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   context.live(selections, { where: row => row.$.made.by?.person === context.me }, (rows, _, run) => {
     if (rows.length <= DRAFTS_KEPT) return;
     const writing = draftSelections(context, context.me);
-    const unused = rows.find(row => !writing.has(row.selection));
+    const unused = rows.slice(0, -1).find(row => !writing.has(row.selection));
     if (unused) void run.call(forgetSelection, { selection: unused.selection }, { expect: unused.$.revision });
   });
 
