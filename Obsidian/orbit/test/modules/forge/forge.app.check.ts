@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { routeToStandIn } from "../../kit/accounts.ts";
 import { openOrbitApp } from "../../e2e/app.ts";
-import { Hand } from "../../e2e/hand.ts";
+import { Hand, pastFirstPage } from "../../e2e/hand.ts";
 import { FakeGitHub, comment, issue, repo } from "./fake-github.ts";
 
 const fake = new FakeGitHub();
@@ -63,7 +63,11 @@ async function capture(place: string) {
     }
   }
 }
+let opened = false;
 try {
+  await session.launch({ enableOrbit: true });
+  opened = true;
+  await pastFirstPage(hand);
   await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
   await hand.until("the kernel runs", () => (window as any).app?.plugins?.plugins?.orbit?.running && (window as any).app.commands.commands["orbit:forge.open"]);
   await hand.run(routeToStandIn, (server.address() as AddressInfo).port, ["api.github.com"]);
@@ -89,6 +93,7 @@ try {
   assert.ok(fake.requests.every(req => req.user === "alice"));
   assert.equal(session.host.consoleErrors.length, 0);
 } catch (error) {
+  if (!opened) throw error;
   await hand.picture("failure");
   console.log("network paths", fake.requests.map(request => request.path));
   console.log("console errors", session.host.consoleErrors.map(error => String(error).replaceAll("synthetic-first-entry", "[hidden]").slice(0, 220)));
