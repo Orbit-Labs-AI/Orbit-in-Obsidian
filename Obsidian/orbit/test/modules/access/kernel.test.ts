@@ -83,7 +83,7 @@ for (const restarted of [false, true]) test(`a write needs no frame after ${rest
   assert.equal(row()?.title, "First");
 });
 
-test("a view opened before the first frame loads the other records its owner checks", async () => {
+test("a view opened before the first frame leaves a write-only dependency cold until a change", async () => {
   const { call, device, world, frame } = await library(() => yes, { noFrame: true });
   await frame();
   await call(create, { count: 1 });
@@ -91,6 +91,8 @@ test("a view opened before the first frame loads the other records its owner che
   const orbit = await device.open();
   const stop = orbit.me.live(books, {}, () => {});
   await world.run();
+  assert.equal(orbit.store.has(catalogs), false);
+  await call(revise, { title: "Second" });
   assert.equal(orbit.store.has(catalogs), true);
   stop();
   await device.close();

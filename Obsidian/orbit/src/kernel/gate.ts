@@ -604,10 +604,7 @@ export class Gate {
         if (!Array.isArray(reads)) throw new Error("access reads must be a list");
         for (const read of reads) {
           if (!read || this.#find(read.id) !== read) throw new Error("unknown collection in access rule");
-          if (warming) {
-            this.#sightReads.add(read.id);
-            if (!this.#store.table(of).rows.size) continue;
-          }
+          if (warming) this.#sightReads.add(read.id);
           if (!this.#store.has(read)) cold.add(read);
         }
       } catch (error) {

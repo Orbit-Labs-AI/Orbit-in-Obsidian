@@ -11,7 +11,8 @@ export function sightOf(context: Context) {
     },
     reads(of: AnyCollection, forChanges: readonly AnyCollection[]) {
       const rule = rules.get(of.id);
-      return rule ? [...new Set([of, ...rule.reads, ...forChanges])] : forChanges;
+      if (!rule || !rule.reads.length) return forChanges;
+      return forChanges.length ? [...new Set([...rule.reads, ...forChanges])] : rule.reads;
     },
     sees(by: By, of: AnyCollection, key: string): boolean {
       const rule = rules.get(of.id);
@@ -20,7 +21,7 @@ export function sightOf(context: Context) {
       const row = known(context, of, key, true);
       if (!row) return false;
       const other = (collection: AnyCollection, id: string) => {
-        if (collection !== of && !rule.reads.includes(collection)) throw new Error("Undeclared visibility dependency");
+        if ((collection !== of || id !== key) && !rule.reads.includes(collection)) throw new Error("Undeclared visibility dependency");
         return known(context, collection, id);
       };
       return rule.may({ ...row, key, other }, {

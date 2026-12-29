@@ -40,15 +40,15 @@ for (const reverse of [false, true]) for (const state of ["idle", "off", "failed
   });
 }
 
-test("before judging a change the guard can read a collection whose module has never run", { tags: ["ops.check-access"] }, async () => {
+for (const sight of [false, true]) test(`a cold ${sight ? "visibility" : "write-only"} dependency opens at first use without starting its owner`, { tags: ["ops.check-access"] }, async () => {
   const links = collection({ id: "links.records", feature: "links.link", key: { id: text(100) }, fields: { note: text(100) } });
   const source = contract({ id: "links", name: words("links"), collections: [links] });
   const access = contract({ id: "access", name: words("access"), guards: true });
   let checked = false, started = false;
   const { world, device, orbit } = await start([drive(source, () => { started = true; return {}; }), drive(access, context => ({
     guard: {
-      reads: (of: Collection<any>) => of === notes ? [links] : [],
-      sees: (_: unknown, of: Collection<any>, id: string) => of !== notes || !context.get(links, id),
+      reads: (of: Collection<any>, looking?: true) => of === notes && (!looking || sight) ? [links] : [],
+      sees: (_: unknown, of: Collection<any>, id: string) => !sight || of !== notes || !context.get(links, id),
       may: ({ changes, past }: Asked) => {
         if (past && changes?.length) context.get(notes, changes[0]!.id);
         if (changes?.length) checked = !context.get(links, changes[0]!.id);
@@ -56,7 +56,8 @@ test("before judging a change the guard can read a collection whose module has n
       },
     },
   }))]);
-  assert.equal(orbit.store.has(links), false);
+  assert.equal(orbit.store.has(links), sight);
+  assert.equal(started, false);
   const call = () => world.finish(device.orbit.me.call(add, { title: "one" }, { key: "saved" }));
   const { act, out: { id } } = await call();
   assert.equal(checked, true);
