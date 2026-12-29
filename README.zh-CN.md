@@ -127,7 +127,7 @@ Orbit 会保存审阅时的全文。以后再修改笔记，可以点**有什么
 - 个人仓库：可以不开启同步，也可以使用 Obsidian Sync，或在电脑上使用 Git。如果已经通过 Obsidian Sync 在设备间同步，可以用 Git 保留历史或备份，避免同时开启两套双向同步。详见[设备设置](docs/guide/devices.zh-CN.md)。
 - 团队空间：[设置团队空间](docs/guide/lead-start.zh-CN.md)需要在电脑上使用 Git。Obsidian Sync 只用于个人仓库。这个版本的团队使用场景尚未通过验证。
 
-团队 Git 同步会排除私有记录文件夹，但不会给它们加密。仓库副本、旧的 Git 历史和保存的标签页列表都可能泄露私人信息。测试前请阅读[隐私与数据](docs/privacy.zh-CN.md)。
+团队 Git 同步会排除私有记录文件夹，但不会给它们加密。仓库副本和旧的 Git 历史都可能泄露私人信息。测试前请阅读[隐私与数据](docs/privacy.zh-CN.md)。
 
 ## 就一段原文向 AlphainO 提问
 

@@ -30,11 +30,12 @@ updated: 2026-12-29
 - 可以插入交互块、图表、示意图、热力图和模板，在[链接与卡片](docs/guide/cards.zh-CN.md)间切换，整理[笔记属性](docs/guide/properties.zh-CN.md)，运行写作检查。[文献引用](docs/guide/cite.zh-CN.md)使用 Markdown 脚注，支持离线查找、按需联网查询、查询本机 Zotero 和整理参考文献。
 - 支持本地运行的电脑可以用 EmbeddingGemma 2 [按意思查找](docs/guide/find.zh-CN.md)。下载前可以查看许可和可用磁盘空间，也可以停止下载或移除模型。还可以选用远程向量模型。
 - 在[日历](docs/guide/calendar.zh-CN.md)上查看任务和决策，在[动态记录](docs/guide/done.zh-CN.md)中回顾变化，查看[写作和任务统计](docs/guide/numbers.zh-CN.md)，设置[自动规则](docs/guide/automate.zh-CN.md)。
+- [分栏显示文件](docs/guide/panes.zh-CN.md)，可以收起各栏，选择每栏显示的文件夹，或换回单个列表，不会移动文件。
 - 可以在 Orbit 内读取使用指南，查看诊断结果，在[维护](docs/guide/lead-care.zh-CN.md)中预览过期文件。社区版不含使用数据发送模块。用 `--usage` 构建的直发版只有在[展示说明并征得你同意](docs/privacy.zh-CN.md#使用数据)后，才会统计或发送使用数据。
 - **外观、设置与撤销**：提供单一可搜索的 **Orbit in Obsidian** 设置入口，停用功能时保留已有数据；在跟随 Obsidian 主题之外新增 Orbit 自己的浅色与深色外观；删除任务和决策等可撤销操作直接执行并在右下角显示**撤销**提示条。
 - **统一安装器、发布与来源校验**：新增电脑端离线安装器（`orbit-installer.zip`）、面向 `orbit-v<version>` 标签的 `draft-release.yml` 工作流、`scripts/provenance-guard.mjs`、`scripts/public-readiness.mjs`，以及第三方声明自动生成与校验（`npm run notices` 与 `npm run check:notices`）。
 - PDF、Word 和 Markdown 共用预览上方的一行工具。窗口较窄时，可以在导出窗口内切换预览和选项。
-- 每位成员可以在电脑上选择不同的 Pi 订阅账号。登录信息由 Pi 保存在仓库外。Orbit 也会按成员和设备分开管理 API 账号和本地模型服务。
+- 每位成员可以在电脑上选择不同的 Pi 订阅账号。Pi 将登录信息保存在仓库外，只供 `@Pi` 使用，不会让 AlphainO 登录。Orbit 也会按成员和设备分开管理 API 账号和本地模型服务。
 - 在电脑上，每位成员可分别为语义检索和结果排序选择 Google 或自己服务器上的模型，并按用途单独授权。切换付费账号会停止正在进行的模型检索。停用其中一个模型只会撤销它的授权，不影响另一个模型或聊天。
 - 迁移完成后，团队维护者可以在维护页预览过期索引和长期不用的设备标记，一次 Git 提交只移除已确认的文件。预览内容有变时，清理会停止。
 

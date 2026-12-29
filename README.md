@@ -127,7 +127,7 @@ In Settings, select Orbit in Obsidian and open **Sync and backup** to see how th
 - Personal vault: Leave sync off, use Obsidian Sync, or use Git on a computer. If Obsidian Sync transfers changes between devices, use Git for history or backup rather than running a second two-way sync. See [Set up your devices](docs/guide/devices.md).
 - Team space: The [team setup](docs/guide/lead-start.md) requires Git on a computer. Obsidian Sync is for personal vaults only. Team use is not verified for this build.
 
-Team Git excludes the private record folders but does not encrypt them. Copies of the vault, old Git history and saved tab lists can expose private information. Read [Privacy and data](docs/privacy.md) before testing.
+Team Git excludes the private record folders but does not encrypt them. Copies of the vault and old Git history can expose private information. Read [Privacy and data](docs/privacy.md) before testing.
 
 ## Ask AlphainO about a passage
 
