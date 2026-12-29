@@ -1,24 +1,16 @@
 import type { SaveAs } from "../../contracts/services.ts";
-import { isolateSvgIds, parseViewBox } from "../../shared/diagram/svg.ts";
-import { asWritten, fill, h, mount, Native, openDialog, toast, UnfoldingAction, type From, type Screens, type Words } from "../../ui/index.ts";
+import { isolateSvgIds, parseViewBox, titleIn } from "../../shared/diagram/svg.ts";
+import { asWritten, Button, fill, h, mount, Native, openDialog, state, toast, UnfoldingAction, type From, type Screens, type Words } from "../../ui/index.ts";
 
 const ZOOM_STYLES = ["width", "height", "max-width", "margin", "display", "cursor", "user-select", "touch-action", "outline", "opacity"] as const;
 
-export const FULL_VIEW_ICONS = {
-  zoomOut: "zoom-out",
-  fit: "maximize-2",
-  actual: "rotate-ccw",
-  zoomIn: "zoom-in",
-  copy: "copy",
-  save: "download",
-} as const;
+export const FULL_VIEW_ICONS = { zoomOut: "zoom-out", zoomIn: "zoom-in", copy: "copy", save: "download" } as const;
+const FOLLOWS = 4;
 
 export const DIAGRAM_WORDS = {
   title: ["示意图", "Diagram"],
   controls: ["示意图视图控制", "Diagram viewer controls"],
   zoomOut: ["缩小", "Zoom out"],
-  fit: ["适应窗口", "Fit to window"],
-  actual: ["原尺寸", "Actual size"],
   zoomIn: ["放大", "Zoom in"],
   copyImage: ["复制图片", "Copy image"],
   saveImage: ["保存图片", "Save image"],
@@ -45,10 +37,17 @@ function parseSvgNode(doc: Document, html: string): SVGSVGElement | null {
   return node ? (doc.importNode(node, true) as unknown as SVGSVGElement) : null;
 }
 
+/** The name of the note or the heading that the picture stands below. */
+function headingAbove(svg: SVGSVGElement): string {
+  const page = svg.closest(".markdown-source-view, .markdown-preview-view"), all = page?.querySelectorAll(".inline-title, h1, h2, h3, h4, h5, h6, .HyperMD-header") ?? [];
+  return [...all].filter(one => one.compareDocumentPosition(svg) & FOLLOWS).at(-1)?.textContent?.replace(/^\s*#{1,6}\s/, "") ?? "";
+}
+
 function titleOfSvg(svg: SVGSVGElement): { readonly words: Words; readonly stem: string } {
-  const raw = svg.querySelector?.("title, .pele-title, .orbit-heatmap-title")?.textContent?.trim() ?? "";
-  const clean = raw.replace(/\s+/g, " ").trim();
-  if (clean && clean.length <= 80) return { words: asWritten(clean), stem: clean };
+  for (const raw of [titleIn(svg), headingAbove(svg)]) {
+    const clean = raw.replace(/\s+/g, " ").trim();
+    if (clean && clean.length <= 80) return { words: asWritten(clean), stem: clean };
+  }
   return { words: DIAGRAM_WORDS.title, stem: "diagram" };
 }
 
@@ -120,7 +119,7 @@ export function createDiagramFullView(deps: DiagramFullViewDeps) {
     const layer = openDialog(deps.ui.here, deps.ui.host.life, {
       key: "diagram:full-view",
       title: words,
-      width: "large",
+      width: "full",
       start: {},
       onClose: () => { if (active === layer) active = null; },
       draw: form => h(Native, {
@@ -139,8 +138,9 @@ export function createDiagramFullView(deps: DiagramFullViewDeps) {
           stage.appendChild(cloned.node);
 
           let scale = 1, x = 0, y = 0, manual = false;
+          const percent = state(100);
           const box = () => stage.getBoundingClientRect();
-          const apply = () => { cloned.node.style.transform = `translate(${x}px, ${y}px) scale(${scale})`; };
+          const apply = () => { cloned.node.style.transform = `translate(${x}px, ${y}px) scale(${scale})`; percent.value = Math.round(scale * 100); };
           const place = (nextScale: number, user = true) => {
             if (user) manual = true;
             const r = box();
@@ -209,7 +209,9 @@ export function createDiagramFullView(deps: DiagramFullViewDeps) {
           });
           life.on(stage, "pointerup", end);
           life.on(stage, "pointercancel", end);
-          life.on(stage, "dblclick", () => { if (Math.abs(scale - 1) < 0.01) fitView(true); else place(1, true); });
+          /** Between the real size and the whole picture. */
+          const turn = () => { if (Math.abs(scale - 1) < 0.01) fitView(true); else place(1, true); };
+          life.on(stage, "dblclick", turn);
 
           life.on(form.layer.element, "keydown", e => {
             if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -265,8 +267,7 @@ export function createDiagramFullView(deps: DiagramFullViewDeps) {
 
           const controls = mount(deps.ui.host, bar, () => [
             h(UnfoldingAction, { key: "zoom-out", icon: FULL_VIEW_ICONS.zoomOut, label: DIAGRAM_WORDS.zoomOut, words: "icon", tone: "quiet", onPress: () => zoom(0.8) }),
-            h(UnfoldingAction, { key: "fit", icon: FULL_VIEW_ICONS.fit, label: DIAGRAM_WORDS.fit, words: "icon", tone: "quiet", onPress: () => fitView(true) }),
-            h(UnfoldingAction, { key: "actual", icon: FULL_VIEW_ICONS.actual, label: DIAGRAM_WORDS.actual, words: "icon", tone: "quiet", onPress: () => place(1, true) }),
+            h(Button, { key: "scale", label: asWritten(`${percent.value}%`), onPress: turn }),
             h(UnfoldingAction, { key: "zoom-in", icon: FULL_VIEW_ICONS.zoomIn, label: DIAGRAM_WORDS.zoomIn, words: "icon", tone: "quiet", onPress: () => zoom(1.25) }),
             h(UnfoldingAction, { key: "copy", icon: FULL_VIEW_ICONS.copy, label: DIAGRAM_WORDS.copyImage, words: "icon", tone: "quiet", onPress: onCopy }),
             h(UnfoldingAction, { key: "save", icon: FULL_VIEW_ICONS.save, label: DIAGRAM_WORDS.saveImage, words: "icon", tone: "quiet", onPress: onSave }),
