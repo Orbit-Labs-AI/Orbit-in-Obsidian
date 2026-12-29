@@ -74,6 +74,8 @@ const stuck = () => hand.run(() => {
 });
 async function looks(language: "en" | "zh") {
   for (const dark of [false, true]) for (const [width, height, finger] of [[1100, 800, false], [390, 844, true], [360, 740, true]] as const) {
+    await night(dark);
+    await hand.until("the requested theme", dark => document.body.classList.contains(dark ? "theme-dark" : "theme-light"), dark);
     await shape(width, height, finger);
     await touch(finger);
     for (const name of ["split", "join"] as const) {
