@@ -2,7 +2,7 @@ import { getLanguage, Notice, Platform, Plugin, type App } from "obsidian";
 import { filesHeld, guardModule, restoreKept } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
-import { transferHost, type TransferSupport } from "./contracts/transfer.ts";
+import { listDevices, transferHost, type TransferSupport } from "./contracts/transfer.ts";
 import { transferDevice } from "./platform/services/transfer.ts";
 import { registerCommand } from "./platform/command.ts";
 import { takeOutside } from "./ui/shell/external.ts";
@@ -274,7 +274,10 @@ export default class OrbitPlugin extends Plugin {
       };
       this.app.workspace.onLayoutReady(show);
     };
-    const open = () => openSwitch(uiHost(), gate, sleeping, device.details, declaredCommands);
+    const open = () => openSwitch(uiHost(), gate, sleeping, device.details, declaredCommands, async () => {
+      const orbit = this.running?.orbit;
+      return orbit ? (await orbit.me.call(listDevices, {})).out : null;
+    });
     const status = (words: Name) => {
       if (life.signal.aborted) return;
       if (!line) {
@@ -403,7 +406,7 @@ export default class OrbitPlugin extends Plugin {
           return checks.filter((p): p is string => p !== null);
         },
       ));
-      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, inspect: () => gate.inspect() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
+      return { start, modules: allModules, setup: { ...setup, services: [offer(transferHost, { open, versions: device.versions(this.manifest.version), inspect: () => gate.inspect() }), pages.entry, offer(diagramHost, diagrams.host), ...editor.entries, ...setup.services ?? [], offer(settingsTab, { for: () => tab }), offer(layoutHost, layout), this.#exports(active), storeService], refused: shell.refused }, services, pages, shell, editor, diagrams };
     });
     let leftWindow: ReturnType<typeof start> | undefined;
     const finishPendingRestart = () => {

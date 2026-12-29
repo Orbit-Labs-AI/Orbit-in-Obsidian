@@ -1,5 +1,5 @@
 import { Refusal } from "../../kernel/index.ts";
-import type { LegacyEdition } from "../../contracts/transfer.ts";
+import { devicePlaces, type DeviceSummary, type LegacyEdition } from "../../contracts/transfer.ts";
 import {
   ActionRow, AlertBar, Button, Disclosure, h, openDialog, PropertyList, SettingIntro, SettingSheet, state,
   type Host, type Life, type Property, type Words,
@@ -16,6 +16,35 @@ const EDITION_WORDS: Record<LegacyEdition, Words> = {
   mixed: ["团队与个人混合", "Team and Personal"],
   none: ["无旧版插件", "None"],
 };
+
+function versionRows(summary: DeviceSummary): Property[] {
+  const rows: Property[] = [];
+  const rule = (id: string, name: Words, waiting: readonly string[]) => {
+    const blocked = summary.problems.length || !summary.devices.length;
+    const draw: Words = blocked ? ["无法核对，请先检查设备记录", "Check the device records first"]
+      : waiting.length ? ["等待更新：" + waiting.join("、"), "Waiting for an update: " + waiting.join(", ")] : ["可升级", "Ready"];
+    rows.push({ id, name, draw });
+  };
+  rule("store", ["存储格式", "Store format"], summary.storeWaiting);
+  if (summary.team) {
+    const { decisionWaiting, decisionFormat, tieBreaker, maintainers } = summary.team;
+    rule("decision", ["决策格式 2", "Decision format 2"], decisionWaiting);
+    rows.push({ id: "current", name: ["当前决策格式", "Current decision format"], draw: [String(decisionFormat), String(decisionFormat)] });
+    if (tieBreaker) rows.push({ id: "tie", name: ["平票裁决人", "Tie-breaker"], draw: [tieBreaker, tieBreaker] });
+    if (maintainers.length) rows.push({ id: "maintainers", name: ["维护者", "Maintainers"], draw: [maintainers.join("、"), maintainers.join(", ")] });
+  }
+  for (const problem of summary.problems) {
+    rows.push({ id: "issue-" + rows.length, name: ["无法核对", "Could not verify"], draw: [problem, problem] });
+  }
+  for (const row of summary.devices) {
+    const state = devicePlaces[row.is], who = row.person + " · " + row.device.slice(0, 8);
+    rows.push({
+      id: "version-" + rows.length, name: row.here ? ["本机", "This device"] : [who, who],
+      draw: [row.build + " · " + state.zh + " · 决策格式 " + row.decisionFormat, row.build + " · " + state.en + " · Decision format " + row.decisionFormat],
+    });
+  }
+  return rows;
+}
 
 const watching = new WeakSet<Life>();
 
@@ -83,6 +112,7 @@ export function openSwitch(
   sleeping: boolean,
   details: () => Promise<{ team: boolean; sync: boolean; git: boolean; policy: boolean }>,
   declaredCommands?: () => readonly string[],
+  versions?: () => Promise<DeviceSummary | null>,
 ) {
   const d = gate.device;
   const initialLive = d.live();
@@ -100,7 +130,7 @@ export function openSwitch(
   }));
   const problem = state<Words | null>(null);
   const actionError = state<Words | null>(null);
-  const info = state<Property[]>([]);
+  const info = state<Property[]>([]), devices = state<Property[]>([]);
   const installedCount = state(initialInstalled.length);
   const busy = state(false);
   const offered = state(false);
@@ -169,6 +199,10 @@ export function openSwitch(
       rows.push({ id: "conflict-" + rows.length, name: [one.targetId, one.targetId], draw: [one.message.zh, one.message.en] });
     }
     info.value = rows;
+    if (!sleeping && versions) {
+      const summary = await versions();
+      devices.value = summary ? versionRows(summary) : [];
+    }
     if (sleeping) {
       offered.value = false;
       needsReload.value = false;
@@ -229,7 +263,10 @@ export function openSwitch(
         h(Disclosure, { label: ["详细信息", "Details"], place: "transfer.details", folds: [{
           id: "plugins", says: [installedCount.value + " 个旧插件", installedCount.value + " legacy plugins"],
           draw: () => h(PropertyList, { label: ["接管详情", "Takeover details"], properties: info.value }),
-        }] }),
+        }, ...devices.value.length ? [{
+          id: "devices", says: ["设备与格式兼容性", "Devices and format compatibility"] as Words,
+          draw: () => h(PropertyList, { label: ["设备兼容性", "Device compatibility"], properties: devices.value }),
+        }] : []] }),
       );
     },
   });
