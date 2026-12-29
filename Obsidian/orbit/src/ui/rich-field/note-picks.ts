@@ -151,7 +151,8 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
     runtime.triggers().find(trigger => trigger.id === id);
   const paneRefreshes = new WeakMap<EditorView, () => void>();
   const liveViews = new Set<EditorView>();
-  const left = new WeakMap<object, readonly { pick: Picked; question: string }[]>();
+  type Saved = readonly { pick: Picked; question: string }[];
+  const left = new WeakMap<object, Saved>();
 
   const buildDecorations = (
     view: EditorView,
@@ -199,6 +200,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
       readonly #pane: NotePaneId;
       readonly #unregister: () => void;
       #file: object | undefined;
+      #passing: Saved | undefined;
       #note = "";
       #lastPicks: readonly Picked[] = [];
       readonly #effects: NoteEffects;
@@ -225,6 +227,8 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
       }
 
       #leave(doc = this.#view.state.doc): void {
+        if (this.#file && this.#passing && !doc.length && !left.has(this.#file)) left.set(this.#file, this.#passing);
+        this.#passing = undefined;
         if (!this.#file || !this.#lastPicks.length) return;
         left.set(this.#file, this.#lastPicks.map(pick => ({
           pick, question: digest(paragraphAt(doc, pick.from).text),
@@ -239,6 +243,10 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         if (!stale.length && !saved) return;
         left.delete(file);
         const snapshot = this.#view.state.doc;
+        if (!snapshot.length) {
+          this.#passing = saved;
+          return;
+        }
         Promise.resolve().then(() => {
           if (!this.#alive || this.#file !== file) return;
           const { state } = this.#view;
@@ -260,6 +268,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
       };
 
       readonly #clear = (): void => {
+        this.#passing = undefined;
         if (!this.#alive) return;
         const had = this.#lastPicks;
         this.#lastPicks = [];
@@ -312,6 +321,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
           this.#return(picksOf(update.state));
           return;
         }
+        if (update.docChanged) this.#passing = undefined;
         const renamed = info.note !== this.#note;
         this.#note = info.note;
         const forced = update.transactions.some(tr =>

@@ -306,7 +306,7 @@ class NotePaneHarness {
   constructor(
     initialDoc: string,
     extension: Extension,
-    options: { note?: string; live?: boolean; orbitField?: boolean; docName?: string } = {},
+    options: { note?: string | { path: string }; live?: boolean; orbitField?: boolean; docName?: string } = {},
   ) {
     this.doc = new MiniDoc(options.docName ?? "main");
     this.dom = this.doc.createElement("div");
@@ -315,7 +315,7 @@ class NotePaneHarness {
 
     const infoValue = options.orbitField
       ? { file: null, orbitField: true as const }
-      : { file: options.note !== undefined ? { path: options.note } : { path: "Note.md" } };
+      : { file: typeof options.note === "object" ? options.note : { path: options.note ?? "Note.md" } };
 
     this.state = EditorState.create({
       doc: initialDoc,
@@ -655,6 +655,27 @@ test("moving the same file keeps the waiting name, and reusing its old path does
   assert.equal(updates.at(-1)?.note, file.path);
   pane.destroy();
 });
+
+for (const exit of ["switch", "destroy"] as const) {
+  test(`Obsidian clearing the old file before a ${exit} does not consume a waiting name`, { tags: ["editor.live-field"] }, async () => {
+    const host = createNoteHost();
+    host.activate({ triggers: () => [mention], noteMarks: () => [], notePanels: () => [], isSuggestOpen: () => false });
+    const file = { path: "A.md" };
+    const original = new NotePaneHarness("@Ada why?", host.extension, { note: file });
+    original.dispatch({ effects: addPicks.of([ada]) });
+    original.destroy();
+    const blank = new NotePaneHarness("", host.extension, { note: file });
+    await flushMicrotasks();
+    assert.equal(picksOf(blank.state).length, 0);
+    if (exit === "switch") blank.switchNote("Other.md", "untouched");
+    blank.destroy();
+    const reopened = new NotePaneHarness("@Ada why?", host.extension, { note: file });
+    await flushMicrotasks();
+    assert.equal(picksOf(reopened.state)[0]?.id, ada.id);
+    assert.equal(reopened.mountedWidgets.length, 1);
+    reopened.destroy();
+  });
+}
 
 for (const when of ["before restore", "after restore", "changed question"] as const) {
   test(`a pick missing on reopen cannot authorize a paste: ${when}`, { tags: ["editor.live-field", "editor.submit-keys"] }, async () => {
