@@ -9,14 +9,13 @@ type Code<P extends Point> = Exclude<P["code"], undefined>;
 type Provider<C> = { readonly code: C | undefined; load(): Promise<C> };
 
 function observe<T>(signal: Lifetime, subscribe: (publish: (value: T, pending?: () => Promise<T>) => T | undefined) => Stop, changed?: (value: T) => void) {
-  let resolve!: Stop;
-  const ready = new Promise<void>(done => { resolve = done; });
+  let waiting = Promise.withResolvers<void>();
   let turn = 0, ended = false, known = false, now: T | undefined, stop: Stop | undefined;
   const dispose = () => {
     if (ended) return;
     ended = true;
     signal.removeEventListener("abort", dispose);
-    resolve();
+    waiting.resolve();
     stop?.();
   };
   if (signal.aborted) dispose();
@@ -27,8 +26,9 @@ function observe<T>(signal: Lifetime, subscribe: (publish: (value: T, pending?: 
       const mine = ++turn, previous = now;
       const set = (next: T, settled: boolean) => {
         if (ended || mine !== turn) return;
+        if (!settled && known) waiting = Promise.withResolvers<void>();
         known = settled;
-        if (settled) resolve();
+        if (settled) waiting.resolve();
         if (now !== next) { now = next; changed?.(next); }
       };
       set(value, !pending);
@@ -39,7 +39,7 @@ function observe<T>(signal: Lifetime, subscribe: (publish: (value: T, pending?: 
     });
     if (ended) stop();
   }
-  return { ready, dispose, get known() { return known || ended; }, get now() { return now; } };
+  return { get ready() { return waiting.promise; }, dispose, get known() { return known || ended; }, get now() { return now; } };
 }
 
 export function watchPoint<P extends Point>(
@@ -61,5 +61,5 @@ export function watchItems<T, Caller = unknown>(
     const before = publish(items);
     if (before) changed?.(items, before, caller);
   }));
-  return { ready: watch.ready, dispose: watch.dispose, get now() { return watch.now ?? []; } };
+  return { get ready() { return watch.ready; }, dispose: watch.dispose, get now() { return watch.now ?? []; } };
 }
