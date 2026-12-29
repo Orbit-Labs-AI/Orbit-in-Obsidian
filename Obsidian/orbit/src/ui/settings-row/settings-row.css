@@ -33,16 +33,6 @@
     .orbit-settings .orbit-root {
       --orbit-target: max(44px, var(--orbit-control));
     }
-
-    .orbit-setting-row-head > .orbit-unfolding-action {
-      min-inline-size: 0;
-      max-inline-size: 100%;
-    }
-
-    .orbit-setting-row-head > .orbit-unfolding-action > .orbit-unfolding-action-words {
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
   }
 
   .setting-item.orbit-settings-row[data-empty],
@@ -872,7 +862,6 @@
   }
 
   .orbit-setting-group {
-    max-inline-size: 45em;
     margin-block-start: 1.5em;
   }
 

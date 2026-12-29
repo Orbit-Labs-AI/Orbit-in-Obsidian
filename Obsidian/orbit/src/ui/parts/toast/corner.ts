@@ -1,6 +1,6 @@
 import type { Ground } from "../../component.ts";
 import { inFront, isCovered, roomOf } from "../../layers.ts";
-import { px } from "../../place.ts";
+import { px, type Box } from "../../place.ts";
 
 /** In this order they are tried. A window as narrow as the messages has only two of them. */
 const CORNERS = ["below-end", "below-start", "above-start", "above-end"] as const;
@@ -28,18 +28,28 @@ function crowd(card: Element, fronts: readonly Element[], presses: string): numb
   return found.size;
 }
 
-function bottomFeet(ground: Ground, room: { readonly top: number; readonly height: number }): readonly Element[] {
+/** The last lines of the views in this area, and the fields one writes a message in. */
+function bottomFeet(ground: Ground, { left, top, width, height }: Box): readonly Element[] {
   if (isCovered(ground)) return [];
   const win = ground.win.peek();
-  return [...win.document.querySelectorAll<HTMLElement>(".orbit-foot-line")].filter(foot => {
+  return [...win.document.querySelectorAll<HTMLElement>(".orbit-foot-line, .orbit-composer")].filter(foot => {
     const rect = foot.getBoundingClientRect();
-    return rect.height > 0 && rect.bottom > win.innerHeight - 120 && rect.top > room.top + room.height / 2;
+    return rect.height > 0 && rect.right > left && rect.left < left + width && rect.top > top + height / 2 && (foot.matches(".orbit-composer") || rect.bottom > win.innerHeight - 120);
   });
 }
 
-/** Above the keyboard, safe areas, the bars of a phone, and any visible foot line at the bottom of the window. */
-function lift(stack: HTMLElement, ground: Ground, bars: readonly Element[], feet: readonly Element[]) {
-  const win = ground.win.peek(), room = roomOf(win);
+/** What lies over the views with a face of its own, without the shade around it. */
+const facesOf = (fronts: readonly Element[]) => fronts.flatMap(front => front.matches(".modal, .prompt") ? [front] : [...front.querySelectorAll(".orbit-dialog, .orbit-confirm")]).map(face => face.getBoundingClientRect());
+
+/** The views between the side panes, unless a dialog lies over all of them, a drawer of a phone has pushed them away or a message has no room there. */
+function areaOf(stack: HTMLElement, ground: Ground, room: Box, main: Element | null | undefined, narrow: boolean): Box {
+  const rect = main && !narrow && !isCovered(ground) ? main.getBoundingClientRect() : null;
+  return rect && rect.width >= stack.offsetWidth + 2 * STEP_PX ? { left: Math.max(room.left, rect.left), top: room.top, width: Math.min(room.left + room.width, rect.right) - Math.max(room.left, rect.left), height: room.height } : room;
+}
+
+/** Above the keyboard, safe areas, the bars of a phone, and what stands last in the views of the area. */
+function lift(stack: HTMLElement, ground: Ground, room: Box, bars: readonly Element[], feet: readonly Element[]) {
+  const win = ground.win.peek();
   const below = Math.max(0, win.innerHeight - room.top - room.height);
   const right = Math.max(0, win.innerWidth - room.left - room.width);
   const own = parseFloat(win.getComputedStyle(stack).bottom) || 0;
@@ -48,9 +58,10 @@ function lift(stack: HTMLElement, ground: Ground, bars: readonly Element[], feet
   stack.style.marginInline = `${px(room.left)} ${px(right)}`;
 }
 
-export function settleIn(stack: HTMLElement, ground: Ground, banner = false) {
-  const win = ground.win.peek(), room = roomOf(win), feet = bottomFeet(ground, room);
-  const { elements, presses, bars } = ground.host.front(win);
+/** Whoever insists may lie over a dialog, where nothing can be pressed; everybody else waits for ground beside it. */
+export function settleIn(stack: HTMLElement, ground: Ground, { banner, insists }: { readonly banner: boolean; readonly insists: boolean }) {
+  const win = ground.win.peek(), { elements, presses, bars, main } = ground.host.front(win), whole = roomOf(win);
+  const narrow = whole.width <= COMPACT_PX || ["is-phone", "is-mobile"].some(name => win.document.body?.classList.contains(name)), room = areaOf(stack, ground, whole, main, narrow), feet = bottomFeet(ground, room);
   const cards = [...win.document.querySelectorAll<Element>(OPEN_CARD)].filter(card => card.getClientRects().length > 0);
   const fronts = [...inFront(ground), ...elements, ...cards];
   const card = stack.querySelector<HTMLElement>(":scope > .orbit-toast-card"), now = CORNERS.find(corner => corner === stack.dataset.corner);
@@ -58,16 +69,16 @@ export function settleIn(stack: HTMLElement, ground: Ground, banner = false) {
   stack.dataset.asks = "";
   stack.dataset.corner = CORNERS[0];
   delete stack.dataset.fallback;
-  lift(stack, ground, bars, feet);
-  const narrow = room.width <= COMPACT_PX || ["is-phone", "is-mobile"].some(name => win.document.body?.classList.contains(name));
+  lift(stack, ground, room, bars, feet);
   /** A corner is kept only while something lies over the views; the bar of a phone is always there. */
   const order: string[] = now && fronts.some(front => !bars.includes(front)) ? [now, ...CORNERS.filter(one => one !== now)] : [...CORNERS];
-  if (!narrow && fronts.some(front => front.matches("[data-kind=dialog]"))) order.push("side-end", "side-start");
-  const fits = !!card && order.some(corner => {
+  if (!narrow && insists && fronts.some(front => front.matches("[data-kind=dialog]"))) order.push("side-end", "side-start");
+  const faces = facesOf(fronts), free = (beside: boolean) => (corner: string) => {
     stack.dataset.corner = corner;
-    const { top, bottom } = card.getBoundingClientRect();
-    return top >= room.top && bottom <= room.top + room.height && (!fronts.length || crowd(card, fronts, all) === 0);
-  });
+    const { left, top, right, bottom } = card!.getBoundingClientRect();
+    return top >= room.top && bottom <= room.top + room.height && !(beside && faces.some(face => left < face.right && right > face.left && top < face.bottom && bottom > face.top)) && (!fronts.length || crowd(card!, fronts, all) === 0);
+  };
+  const fits = !!card && (order.some(free(true)) || insists && faces.length > 0 && order.some(free(false)));
   if (!fits && banner && card && narrow) {
     let pick: string | undefined, least = Infinity;
     for (const corner of BANNERS) {

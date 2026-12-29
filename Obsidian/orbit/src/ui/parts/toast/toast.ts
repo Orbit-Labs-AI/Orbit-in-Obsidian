@@ -13,7 +13,7 @@ import { ItemLink } from "../item-link/item-link.ts";
 import { Tooltip } from "../tooltip/tooltip.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 import { settleIn } from "./corner.ts";
-import { act, saying, Shelf, type Note, type ToastSpec } from "./shelf.ts";
+import { act, saying, Shelf, undoes, type Note, type ToastSpec } from "./shelf.ts";
 
 const words = {
   close: ["关闭", "Close"], doing: ["正在进行…", "Under way…"],
@@ -37,7 +37,7 @@ export const Toast = component({
     action: ["可以撤销", "With a way to undo it"],
     trouble: ["没有成功，停留得久一些", "Something did not work; it stays longer"],
     lasting: ["一直留到有人处理", "Stays until somebody has decided"],
-    many: ["只显示最新一条", "Only the newest notice"],
+    many: ["只显示一条，撤销优先", "One notice at a time, an Undo first"],
   },
 }, ui => {
   const { shelf, ground } = ui.props.peek(), { life } = ui, stack = createRef<HTMLElement>();
@@ -52,8 +52,8 @@ export const Toast = component({
       const note = shelf.current.peek();
       if (note && !isCovered(ground)) stood.add(note);
       /** What was said before a dialog or a sheet opened waits until that is closed, rather than lie on its title. */
-      const banner = !!note && saying(note).tone !== "ink" && !stood.has(note);
-      const { fits, fronts, feet } = settleIn(stack.current, ground, banner);
+      const tone = note && saying(note).tone, banner = !!note && tone !== "ink" && !stood.has(note);
+      const { fits, fronts, feet } = settleIn(stack.current, ground, { banner, insists: banner || tone === "crit" || !!note && undoes(note.spec) });
       changes.watch([...fronts, ...feet]);
       shelf.stand.fits.value = fits;
     }

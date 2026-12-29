@@ -370,10 +370,10 @@ export const toasts: readonly Proof[] = [
     await say(screen, "七");
     await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { text: ["已复制", "Copied"] }); });
     await screen.rest(60);
-    assert.deepEqual(await heard(screen), ["已复制"], "below a dialog the Undo cannot be used yet");
+    assert.deepEqual(await heard(screen), [], "below a dialog the Undo cannot be used yet, and what came after it waits behind it");
     await screen.key("Escape");
     await screen.rest(300);
-    assert.deepEqual(await heard(screen), []);
+    assert.deepEqual(await heard(screen), ["已归档七"]);
     await say(screen, "八");
     await screen.rest(60);
     assert.deepEqual(await heard(screen), ["已归档八"]);
@@ -430,6 +430,74 @@ export const toasts: readonly Proof[] = [
     await press(screen, 1);
     await screen.rest(60);
     assert.deepEqual([await did(screen), await texts(screen)], [["五"], []]);
+  } },
+  { name: "a plain notice waits behind an Undo until its ten seconds are over, and has its own time then", async run({ screen }) {
+    await screen.run(stand);
+    await say(screen, "一");
+    await wait(screen, 3);
+    await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { text: ["已复制", "Copied"] }); });
+    await screen.rest(40);
+    assert.deepEqual(await texts(screen), ["已归档一"]);
+    await wait(screen, 6);
+    assert.deepEqual(await texts(screen), ["已归档一"]);
+    await wait(screen, 2);
+    assert.deepEqual(await texts(screen), ["已复制"]);
+    await wait(screen, 2);
+    assert.deepEqual(await texts(screen), ["已复制"]);
+    await wait(screen, 3);
+    assert.deepEqual(await texts(screen), []);
+  } },
+  { name: "it stands in the corner of the views, beside an open side pane, and above the field in which somebody writes", async run({ screen }) {
+    await screen.size(1100, 800);
+    await screen.run(stand);
+    await screen.run(() => {
+      for (const [name, css] of [["mod-root", "left:40px;right:300px;top:0;bottom:0"], ["orbit-composer", "left:810px;width:280px;bottom:90px;height:100px"]] as const) { const place = document.createElement("div"); place.className = `bench ${name}`; place.style.cssText = `position:fixed;${css}`; document.body.append(place); }
+    });
+    const box = () => screen.run(() => { const { right, bottom } = document.querySelector(".orbit-toast-card")!.getBoundingClientRect(); return { right, bottom }; });
+    await say(screen, "一");
+    await screen.rest(60);
+    assert.deepEqual(await box(), { right: 784, bottom: 760 });
+    await screen.run(() => { document.querySelector<HTMLElement>(".orbit-composer")!.style.left = "500px"; });
+    await say(screen, "二");
+    await screen.rest(60);
+    assert.deepEqual(await box(), { right: 784, bottom: 602 });
+    await screen.size(390, 844, true);
+    await screen.run(() => { document.querySelector<HTMLElement>(".mod-root")!.style.cssText = "position:fixed;left:-328px;width:390px;top:0;bottom:0"; dispatchEvent(new Event("resize")); });
+    await screen.rest(60);
+    assert.ok(await screen.run(() => document.querySelector(".orbit-toast-card")!.getBoundingClientRect().width > 300), "a drawer that pushes the views away leaves the message its width");
+    await screen.run(() => { for (const place of document.querySelectorAll(".bench")) place.remove(); });
+  } },
+  { name: "over a dialog that leaves no free corner only a failure and an Undo are shown; a plain notice waits until it is closed", async run({ screen }) {
+    for (const [width, height, touch] of [[1100, 800, false], [390, 844, true]] as const) {
+      await screen.size(width, height, touch);
+      await screen.run(() => { orbit.clear(); });
+      await screen.run(stand);
+      await screen.run(front);
+      await cover(screen);
+      const plain = () => screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { key: "news", text: ["等你决定", "Waits for you"], action: { label: ["打开", "Open"], onPress: () => {} } }); });
+      await plain();
+      await screen.rest(60);
+      assert.deepEqual(await standing(screen), [], `${width}`);
+      await say(screen, "一");
+      await screen.rest(60);
+      assert.equal((await standing(screen)).length, 1);
+      await wait(screen, 1);
+      await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+      await screen.run(() => { orbit.toast(orbit.grounds.get("view")!, { text: ["没有保存", "Not saved"], tone: "crit" }); });
+      await screen.rest(60);
+      assert.equal((await standing(screen)).length, 1);
+      await screen.click(await screen.at(".orbit-toast-card .orbit-unfolding-action"));
+      await plain();
+      await screen.rest(60);
+      assert.deepEqual(await standing(screen), []);
+      await screen.run(() => { document.querySelector<HTMLElement>(".modal")!.style.top = "60%"; dispatchEvent(new Event("resize")); });
+      await screen.rest(60);
+      assert.match((await standing(screen)).join(), /等你决定 top/, "above a sheet there is room");
+      await back(screen);
+      await screen.rest(60);
+      assert.match((await standing(screen)).join(), /等你决定 bottom/);
+      await wait(screen, 20);
+    }
   } },
   { name: "one notice keeps a failure until it is read and remembers only the latest ordinary message", async run({ screen }) {
     await screen.run(stand);
@@ -713,6 +781,9 @@ export const toasts: readonly Proof[] = [
       foot: document.querySelectorAll('.orbit-toast[data-place="foot"] .orbit-toast-card').length,
     }));
     assert.deepEqual(reverse, { corner: 1, foot: 0 });
+    await press(screen, 1);
+    await screen.rest(60);
+    assert.deepEqual([await did(screen), await texts(screen)], [["foot-first"], ["尚未创建；已保留草稿。"]]);
     await press(screen, 1);
     await screen.rest(60);
     assert.deepEqual([await did(screen), await texts(screen)], [["draft-2"], []]);

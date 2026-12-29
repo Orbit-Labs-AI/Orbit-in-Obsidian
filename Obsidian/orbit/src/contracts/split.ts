@@ -1016,7 +1016,7 @@ export const splitHistoryPart = settingsPart({
 const legacyTab = (pane: "agent" | "middle") => view({
   id: `split.previous-${pane}`, type: `split-explorer-${pane}`, feature: "split.three-panes", keepLayout: true,
   name: pane === "agent" ? { zh: "Agent 栏", en: "Agent pane" } : { zh: "中栏", en: "Middle pane" },
-  icon: "folder-tree", place: "side",
+  icon: pane === "agent" ? "bot" : "folder-tree", place: "side",
   replaces: ["personal", "team"].map(line => `${line}/orbit-split-explorer/view/split-explorer-${pane}`),
 });
 
