@@ -52,7 +52,7 @@ test("project.people names lead and members to ask across devices, gives a membe
     const read = (await world.finish(local.me.call(getProject, { project }))).out;
     assert.deepEqual([read.lead, read.members], [null, []]);
     assert.equal(local.me.may(setPeople, { project, set: { members: { add: ["ada"] } } }).yes, false);
-    await assert.rejects(local.me.call(setPeople, { project, set: { lead: "ada" } }));
+    await assert.rejects(Promise.resolve(local.me.call(setPeople, { project, set: { lead: "ada" } })));
   } finally {
     await solo.close();
   }

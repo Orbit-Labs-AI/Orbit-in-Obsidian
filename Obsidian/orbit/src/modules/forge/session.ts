@@ -6,6 +6,7 @@ import { diagnostic } from "../../contracts/system.ts";
 import { oldSecret } from "../../contracts/transfer.ts";
 import { digest, Refusal, type Context, type Eye, type Gesture, type Key, type Moment, type Of, type Speaker } from "../../kernel/index.ts";
 import { watchPoint } from "../../shared/points.ts";
+import { sameLogin } from "./facts.ts";
 import { empty, GitHub } from "./client.ts";
 import { refuse, type Line } from "./once.ts";
 import { defaultBase, hostOf, normalizeBase } from "./connection/host.ts";
@@ -136,8 +137,7 @@ export class Session implements Entry {
     const client = this.#client, login = this.login, host = this.host;
     if (revision !== this.#sync() || !client || !login || !host) return { problem: this.#problem };
     const identity = Object.freeze({ host, login, connection: revision });
-    const current = () => this.#sync() === revision && !!this.login && this.login === login && this.#client === client;
-    return { line: client.line(identity, current) };
+    return { line: client.line(identity, this.#current(client, revision, login)) };
   }
 
   lineOf = async (confirmed: Identity): Promise<Line> => {
@@ -145,10 +145,14 @@ export class Session implements Entry {
     if (revision !== account.connection || account.host !== this.host || account.login !== this.login) throw refuse("account");
     await this.#ensure();
     const client = this.#client;
-    const current = () => this.#sync() === revision && !!this.login && this.login === account.login && this.#client === client;
+    const current = this.#current(client, revision, account.login);
     if (!client || !current()) throw refuse("account");
     return client.line(account, current);
   };
+
+  #current(client: GitHub | undefined, revision: number, login: string) {
+    return () => this.#sync() === revision && !!this.login && this.login === login && this.#client === client;
+  }
 
   #sync() {
     const row = this.#ctx.get(connection, this.key), revision = row?.revision ?? 1;
@@ -268,11 +272,11 @@ export class Session implements Entry {
     const scope = this.base;
     if (value !== null && (!scope || scope !== normalizeBase(base))) return { problem: "denied" };
     const pending = this.#pending;
-    const old = typeof value === "object" && value && "old" in value;
+    const command = value && typeof value === "object" ? value : null;
+    const old = command && "old" in command;
     if (old && !this.oldAvailable) return { problem: "missing" };
-    if (value && typeof value === "object" && "accept" in value && (!pending || value.accept !== pending.ticket))
-      return { problem: "denied" };
-    const discover = value && typeof value === "object" && "discover" in value ? ++this.#attempt : undefined;
+    if (command && "accept" in command && (!pending || command.accept !== pending.ticket)) return { problem: "denied" };
+    const discover = command && "discover" in command ? ++this.#attempt : undefined;
     const request: { found?: Candidate } = {};
     if (discover) this.#signIns.set(discover, request);
     let revision: number;
@@ -362,7 +366,7 @@ export class Session implements Entry {
       base: this.#base, login: answer.login, id: answer.id, since: new Date(this.#ctx.now()).toISOString() as Moment,
       source: this.#source, method: candidate.method, temporary: candidate.method !== "token" || !this.#ctx.has(secrets),
     };
-    if (candidate.old || (this.#ctx.workspace.kind === "team" && profile.login.toLowerCase() !== this.#ctx.me.toLowerCase())) {
+    if (candidate.old || (this.#ctx.workspace.kind === "team" && !sameLogin(profile.login, this.#ctx.me))) {
       client.end();
       this.#client = undefined;
       this.#pending = { candidate, profile, ticket: revision };
@@ -403,10 +407,8 @@ export class Session implements Entry {
     const expected = this.#ctx.workspace.kind === "team" && this.#ctx.me ? this.#ctx.me : null;
     const connected = this.info?.login ?? null;
     const pending = this.#pending?.profile.login ?? null;
-    const matched = expected === null
-      ? !!connected
-      : !!connected && connected.toLowerCase() === expected.toLowerCase();
-    const alternate = expected !== null && !!connected && connected.toLowerCase() !== expected.toLowerCase();
+    const matched = !!connected && (expected === null || sameLogin(connected, expected));
+    const alternate = !!connected && !matched;
     return { expected, connected, pending, matched, alternate };
   }
 
@@ -439,25 +441,19 @@ export class Session implements Entry {
   }
 
   consumers(): GitHubConsumers {
+    const consume = async <T, E>(run: (client: GitHub) => Promise<T>, fail: (problem: Problem) => E): Promise<T | E> => {
+      if (this.identityGate().waiting) return fail("denied");
+      const revision = this.#sync();
+      await this.#ensure();
+      const client = this.#client;
+      if (revision !== this.#sync() || !client || !this.login) return fail(this.#problem);
+      return run(client);
+    };
     return {
       account: () => this.info,
       ready: () => !this.identityGate().waiting && !!this.info,
-      fetchCard: async (path, signal) => {
-        if (this.identityGate().waiting) return { ok: false, problem: "denied" };
-        const revision = this.#sync();
-        await this.#ensure();
-        const client = this.#client;
-        if (revision !== this.#sync() || !client || !this.login) return { ok: false, problem: this.#problem };
-        return client.consumerGet(path, signal);
-      },
-      remoteHead: async (repo, branch, signal) => {
-        if (this.identityGate().waiting) return { problem: "denied" };
-        const revision = this.#sync();
-        await this.#ensure();
-        const client = this.#client;
-        if (revision !== this.#sync() || !client || !this.login) return { problem: this.#problem };
-        return client.remoteHead(repo, branch, signal);
-      },
+      fetchCard: (path, signal) => consume(client => client.consumerGet(path, signal), problem => ({ ok: false as const, problem })),
+      remoteHead: (repo, branch, signal) => consume(client => client.remoteHead(repo, branch, signal), problem => ({ problem })),
       watch: listener => {
         this.#watchers.add(listener);
         return () => { this.#watchers.delete(listener); };

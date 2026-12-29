@@ -1,8 +1,23 @@
 import { projects, repository, type Project } from "../../contracts/project.ts";
 import type { Task } from "../../contracts/task.ts";
-import type { Key, Look } from "../../kernel/index.ts";
-import type { Item } from "../../contracts/forge.ts";
+import type { Context, Key, Look, Stay } from "../../kernel/index.ts";
+import { copyLink, type Item } from "../../contracts/forge.ts";
 import { parse } from "../../shared/markdown/parser.ts";
+import { screens, toast } from "../../ui/index.ts";
+import { encodeRef, sameLogin } from "./facts.ts";
+
+export function openWeb(ctx: Context, url: string) {
+  ctx.use(screens).here.win.peek().open(url, "_blank", "noopener,noreferrer");
+}
+
+export async function copyItemLink(ctx: Context, stay: Stay, event: unknown, repository: string, number: number, of?: CopyTarget) {
+  const ui = ctx.use(screens);
+  await stay.call(copyLink, { repository, number, ...(of && { of }) }, { press: ui.pressed(event) });
+  if (of && "branch" in of) toast(ui.here, { key: "forge.copy-branch", text: ["已复制分支链接", "Branch link copied"] });
+  else toast(ui.here, { key: "forge.copy", text: ["已复制链接", "Link copied"] });
+}
+
+export const folderPath = (path: string) => path.replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
 
 export const itemKey = (repo: string, number: number): Key<"github"> => `github:${repo.toLowerCase()}#${number}`;
 export function address(key: string) {
@@ -10,7 +25,7 @@ export function address(key: string) {
   return match && repository(match[1]!) && Number.isSafeInteger(Number(match[2])) ? { repository: match[1]!, number: Number(match[2]) } : undefined;
 }
 export const linked = (row: Task, key: Key<"github">) => row.related.includes(key) || row.prerequisites.includes(key);
-export const allows = (names: readonly string[], repo: string) => names.some(name => name.toLowerCase() === repo.toLowerCase());
+export const allows = (names: readonly string[], repo: string) => names.some(name => sameLogin(name, repo));
 export const bound = (look: Look, repo: string, preferred?: unknown) => {
   if (typeof preferred === "string" && preferred.startsWith("project:")) {
     const selected = look.get(projects, preferred as Key<"project">);
@@ -22,23 +37,25 @@ export const bound = (look: Look, repo: string, preferred?: unknown) => {
 export type CopyTarget = { readonly comment: number } | { readonly review: number } | { readonly branch: string } | { readonly whole: "repository" };
 export function urlOf(repo: string, item: Pick<Item, "kind" | "number">, of?: CopyTarget, host = "github.com"): string {
   const base = `https://${host || "github.com"}/${repo}`;
-  if (!of) return `${base}/${item.kind === "issue" ? "issues" : "pull"}/${item.number}`;
+  const path = `${base}/${item.kind === "issue" ? "issues" : "pull"}/${item.number}`;
+  if (!of) return path;
   if ("whole" in of) return base;
-  if ("branch" in of) return `${base}/tree/${of.branch.split("/").map(encodeURIComponent).join("/")}`;
-  if ("comment" in of) return `${base}/${item.kind === "issue" ? "issues" : "pull"}/${item.number}#issuecomment-${of.comment}`;
+  if ("branch" in of) return `${base}/tree/${encodeRef(of.branch)}`;
+  if ("comment" in of) return `${path}#issuecomment-${of.comment}`;
   return `${base}/pull/${item.number}#pullrequestreview-${of.review}`;
 }
 
+export const destination = (host: string, repo: string) => host.toLowerCase() === "github.com" ? repo : host + "/" + repo;
 export const newPullUrl = (repo: string, host = "github.com") => `https://${host || "github.com"}/${repo}/compare`;
 
 export function projectForFolder(all: readonly Project[], rawPath: string): Project | undefined {
-  const clean = rawPath.replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
+  const clean = folderPath(rawPath);
   if (!clean) return undefined;
   let best: Project | undefined, depth = -1;
   for (const project of all) {
     if (project.archived) continue;
     for (const folder of Object.values(project.folders)) {
-      const f = folder.replace(/\\/g, "/").trim().replace(/^\/+|\/+$/g, "");
+      const f = folderPath(folder);
       if (f === "" || clean === f || clean.startsWith(f + "/")) {
         const d = f === "" ? 0 : f.split("/").length;
         if (d > depth) { best = project; depth = d; }

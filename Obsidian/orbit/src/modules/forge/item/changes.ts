@@ -1,13 +1,14 @@
-import { copyLink, type Item, type Problem } from "../../../contracts/forge.ts";
+import type { Item, Problem } from "../../../contracts/forge.ts";
 import {
   getPull, refusals, resolveThread, type Check, type Commit, type PullFile, type PullThread,
 } from "../../../contracts/forge-act.ts";
+import { surroundings } from "../../../contracts/services.ts";
 import { Refusal, type Context, type Of, type Stay } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, Chip, Diff, Disclosure, EmptyState, LoadingState, Native, Segmented, StateMark, Time,
-  asWritten, fill, h, screens, sentence, state, toast, type Child, type Fold, type From, type Life, type State, type Words,
+  ActionRow, AlertBar, Button, Diff, Disclosure, EmptyState, LoadingState, Segmented, StateMark, Thread, Time, UnfoldingAction,
+  asWritten, fill, h, screens, sentence, state, type Child, type Fold, type From, type Life, type State, type Words,
 } from "../../../ui/index.ts";
-import { parseUnifiedPatch, urlOf } from "../display.ts";
+import { openWeb as openUrl, parseUnifiedPatch, urlOf } from "../display.ts";
 import { keyOf } from "../once.ts";
 import type { Session } from "../session.ts";
 
@@ -23,8 +24,7 @@ const words = {
   commits: ["提交", "Commits"],
   retry: ["重试", "Retry"],
   openGitHub: ["在 GitHub 中打开", "Open on GitHub"],
-  copyLink: ["复制链接", "Copy link"],
-  copied: ["已复制链接", "Link copied"],
+  open: ["{file} · {n} 条未解决", "{file} · {n} open"],
   noChecks: ["暂无检查记录。", "No checks recorded."],
   noFiles: ["没有文件修改。", "No file changes."],
   noCommits: ["没有提交记录。", "No commits found."],
@@ -34,7 +34,7 @@ const words = {
   emptyDiff: ["没有文本差异。", "No diff lines."],
   renamed: ["重命名自 {before}", "Renamed from {before}"],
   outdated: ["已过时", "Outdated"],
-  resolved: ["已解决", "Resolved"],
+  resolved: ["已解决的讨论（{n}）", "Resolved threads ({n})"],
   resolve: ["解决", "Resolve"],
   reopen: ["重新打开", "Reopen"],
   line: ["第 {n} 行", "Line {n}"],
@@ -67,6 +67,7 @@ export function createChangesPart(
   renderText: (el: HTMLElement, text: string, life: Life) => void,
 ) {
   const initialItem = getItem();
+  const desktop = !ctx.has(surroundings) || ctx.use(surroundings).form === "computer";
   const autoChecks = initialItem?.checks === "failure" || initialItem?.checks === "pending";
   const tab = state<Tab>(autoChecks ? "checks" : "files");
   const checks = state<readonly Check[]>([]);
@@ -192,39 +193,19 @@ export function createChangesPart(
     }
   };
 
-  const openWeb = (href: string) => () => {
-    ctx.use(screens).here.win.peek().open(href, "_blank", "noopener,noreferrer");
-  };
+  const openWeb = (href: string) => () => openUrl(ctx, href);
 
-  const renderThreads = (path: string): Child[] => {
-    const list = threads.value.filter(t => t.path === path);
-    if (!list.length) return [];
-    const signedIn = !!session.account;
-    return list.map(thread => [
-      h(ActionRow, {
-        label: asWritten(path),
-        end: signedIn ? h(Button, {
-          label: thread.resolved ? words.reopen : words.resolve,
-          icon: thread.resolved ? "rotate-ccw" : "check",
-          onPress: toggleThread(thread),
-        }) : undefined,
-      },
-      h(StateMark, {
-        state: thread.resolved ? "done" : "in-progress",
-        label: thread.resolved ? words.resolved : words.line,
-        words: "none",
-      }),
-      thread.line !== null && h(Chip, { label: fill(words.line, { n: thread.line }) }),
-      thread.outdated && h(Chip, { label: words.outdated }),
-      thread.resolved && h(Chip, { label: words.resolved })),
-      ...thread.comments.map(comment => [
-        sentence(asWritten(`@${comment.author || "—"}`), {}, "side"),
-        h(Native, {
-          key: `thread:${thread.id}:${comment.id}`,
-          mount: (el: HTMLElement, l: Life) => renderText(el, comment.body, l),
-        }),
-      ]),
-    ]);
+  const renderThread = (thread: PullThread): Child => {
+    const label = thread.line === null ? asWritten(thread.path) : fill(words.line, { n: thread.line });
+    return [
+      h(ActionRow, { label, end: session.account && h(Button, {
+        label: thread.resolved ? words.reopen : words.resolve, icon: thread.resolved ? "rotate-ccw" : "check", onPress: toggleThread(thread),
+      }) }, sentence(label, {}), thread.outdated && sentence(words.outdated, {}, "side")),
+      h(Thread, { label, entries: thread.comments.map(({ id, author, at, body }) => ({
+        id: String(id), at, author: { name: author || "—", kind: "person" as const },
+        body: { key: String(id), draw: (el: HTMLElement, l: Life) => renderText(el, body, l) },
+      })) }),
+    ];
   };
 
   return (): Child => {
@@ -246,79 +227,49 @@ export function createChangesPart(
       ],
     });
 
-    let body: Child = null;
-    if (active === "checks") {
-      const list = checks.value;
-      body = isBusy && !list.length
-        ? h(LoadingState, {})
-        : !list.length && !err
-          ? h(EmptyState, { reason: words.noChecks })
-          : list.map(check => h(ActionRow, {
-            key: `${check.app}:${check.name}`,
-            label: asWritten(check.name),
-            end: check.url ? [
-              h(Button, { label: words.openGitHub, icon: "external-link", onPress: openWeb(check.url) }),
-              h(Button, {
-                label: words.copyLink,
-                icon: "copy",
-                onPress: async ({ event }) => {
-                  const ui = ctx.use(screens);
-                  await stay.call(copyLink, { repository: repo, number }, { press: ui.pressed(event) });
-                  toast(ui.here, { key: "forge.copy", text: words.copied });
-                },
-              }),
-            ] : undefined,
-          },
-          h(StateMark, { state: checkMark[check.state], label: words[check.state], words: "shown" }),
-          h(Chip, { label: asWritten(check.app ? `${check.name} · ${check.app}` : check.name) })));
-    } else if (active === "files") {
-      const list = staleFiles ? [] : files.value;
-      const folds: Fold[] = list.map(file => ({
-        id: file.path,
-        says: asWritten(`${file.path}  +${file.added} -${file.removed}${file.is === "renamed" && file.before ? ` ← ${file.before}` : ""}`),
+    const shown = { files: files.value, checks: checks.value, commits: commits.value };
+    const place = `forge.files.${repo.toLowerCase()}#${number}`;
+    const byPath = active === "files" ? Map.groupBy(threads.value, thread => thread.path) : null;
+    const fileFold = (file: PullFile): Fold => {
+      const { path, added, removed, before, without, patch } = file;
+      const here = byPath?.get(path) ?? [];
+      const open = here.filter(t => !t.resolved), resolved = here.filter(t => t.resolved);
+      const name = `${path}  +${added} -${removed}`;
+      return {
+        id: path, waits: open.length > 0, says: open.length ? fill(words.open, { file: name, n: open.length }) : asWritten(name),
         draw: () => [
-          file.is === "renamed" && file.before && sentence(fill(words.renamed, { before: asWritten(file.before) }), {}, "side"),
-          file.without === "large"
-            ? h(AlertBar, { text: words.largeFile, tone: "ink", exits: [{ label: words.openGitHub, onPress: openWeb(prUrl + "/files") }] })
-            : file.without === "binary"
-              ? h(AlertBar, { text: words.binaryFile, tone: "ink", exits: [{ label: words.openGitHub, onPress: openWeb(prUrl + "/files") }] })
-              : file.patch
-                ? h(Diff, parseUnifiedPatch(file.patch))
-                : sentence(words.emptyDiff, {}, "side"),
-          ...renderThreads(file.path),
+          file.is === "renamed" && before && sentence(fill(words.renamed, { before }), {}, "side"),
+          without === "large" || without === "binary"
+            ? h(AlertBar, { text: without === "large" ? words.largeFile : words.binaryFile, tone: "ink", exits: [{ label: words.openGitHub, onPress: openWeb(prUrl + "/files") }] })
+            : patch ? h(Diff, parseUnifiedPatch(patch)) : sentence(words.emptyDiff, {}, "side"),
+          ...open.map(renderThread),
+          !!resolved.length && h(Disclosure, { label: words.files, place: place + ":" + path, folds: [
+            { id: "resolved", says: fill(words.resolved, { n: resolved.length }), draw: () => resolved.map(renderThread) },
+          ] }),
         ],
-      }));
-      body = staleFiles
-        ? [h(AlertBar, { text: words.commitChanged, tone: "ink" }), h(LoadingState, {})]
-        : isBusy && !list.length
-          ? h(LoadingState, {})
-          : !list.length && !err
-            ? h(EmptyState, { reason: words.noFiles })
-            : h(Disclosure, { label: words.files, folds, place: `forge.files.${repo.toLowerCase()}#${number}` });
-    } else {
-      const list = commits.value;
-      body = isBusy && !list.length
-        ? h(LoadingState, {})
-        : !list.length && !err
-          ? h(EmptyState, { reason: words.noCommits })
-          : list.map(c => h(ActionRow, {
-            key: c.sha,
-            label: asWritten(c.words),
-            end: h(Time, { at: c.at }),
-          },
-          h(Chip, { label: asWritten(c.sha.slice(0, 7)) }),
-          sentence(asWritten(`${c.words}${c.author ? ` · @${c.author}` : ""}`), {}, "side")));
-    }
+      };
+    };
+    const body = active === "files" && staleFiles ? [h(AlertBar, { text: words.commitChanged, tone: "ink" }), h(LoadingState, {})]
+      : !shown[active].length ? isBusy ? h(LoadingState, {}) : !err && h(EmptyState, {
+        reason: active === "files" ? words.noFiles : active === "checks" ? words.noChecks : words.noCommits,
+      })
+      : active === "files" ? h(Disclosure, { label: words.files, place, folds: files.value.map(fileFold) })
+      : active === "checks" ? checks.value.map(({ app, name, url, state }) => h(ActionRow, {
+        key: app + ":" + name, label: asWritten(name),
+        end: url && h(UnfoldingAction, { icon: "external-link", words: "icon", label: words.openGitHub, onPress: openWeb(url) }),
+      }, h(StateMark, { state: checkMark[state], label: words[state], words: "shown" }), name, app && sentence(asWritten(app), {}, "side")))
+      : commits.value.map(({ sha, words, at, author }) => h(ActionRow, {
+        key: sha, label: asWritten(words), end: h(Time, { at }),
+      }, sentence(asWritten(sha.slice(0, 7)), {}, "side"), words.split("\n", 1)[0],
+      desktop && !!author && sentence(asWritten("@" + author), {}, "side")));
 
     return [
       h(Segmented, {
         label: words.section,
         value: tab,
-        options: [
-          { id: "checks", label: words.checks },
-          { id: "files", label: words.files },
-          { id: "commits", label: words.commits },
-        ],
+        options: (["checks", "files", "commits"] as const).map(id => ({
+          id, label: words[id], count: id === "files" ? item.facts?.pull?.files : loaded.has(id) ? shown[id].length : undefined,
+        })),
       }),
       gapBar,
       threadError.value && h(AlertBar, { text: threadError.value, tone: "warn" }),

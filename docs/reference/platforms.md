@@ -25,7 +25,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`decision`](decision.md) | 37 | 0 | 0 | 37 |
 | [`delivery`](delivery.md) | 7 | 7 | 0 | 0 |
 | [`detail`](detail.md) | 13 | 11 | 2 | 0 |
-| [`diagram`](diagram.md) | 19 | 15 | 4 | 0 |
+| [`diagram`](diagram.md) | 17 | 13 | 4 | 0 |
 | [`docmodel`](docmodel.md) | 13 | 13 | 0 | 0 |
 | [`document`](document.md) | 10 | 0 | 0 | 10 |
 | [`editor`](editor.md) | 10 | 8 | 2 | 0 |
@@ -48,7 +48,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`logs`](logs.md) | 6 | 5 | 1 | 0 |
 | [`memory`](memory.md) | 15 | 15 | 0 | 0 |
 | [`mention`](mention.md) | 17 | 16 | 1 | 0 |
-| [`message`](message.md) | 20 | 0 | 0 | 20 |
+| [`message`](message.md) | 21 | 21 | 0 | 0 |
 | [`metrics`](metrics.md) | 40 | 37 | 3 | 0 |
 | [`model`](model.md) | 10 | 8 | 2 | 0 |
 | [`notify`](notify.md) | 20 | 14 | 6 | 0 |
@@ -69,7 +69,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | [`tool`](tool.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.md) | 17 | 16 | 1 | 0 |
-| Total | 1035 | 565 | 134 | 336 |
+| Total | 1034 | 584 | 134 | 316 |
 
 ## Differences by module
 
@@ -124,7 +124,7 @@ Generated from the `platforms` field in `src/modules/*/features.ts` and bilingua
 | Feature | Name | Platforms | Support | How or why |
 | --- | --- | --- | --- | --- |
 | `comment.margin` | Comments beside the text | Phone | Another way | a press on the marked words or on the small mark beside them opens the thread as a sheet, and the right drawer lists all threads of the note |
-| `comment.write` | Comment on a passage, note or item | Tablet, Phone | Another way | a button at the words that a long press has marked; the shortcuts need a hardware keyboard |
+| `comment.write` | Comment on a passage, note or item | Tablet, Phone | Another way | long-press words and tap Comment near the lower edge, clear of the selection menu; the shortcuts need a hardware keyboard |
 
 ### Block reuse (`compose`)
 

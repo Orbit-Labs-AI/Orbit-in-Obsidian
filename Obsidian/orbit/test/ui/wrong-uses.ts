@@ -1,4 +1,4 @@
-import { Button, EditableWord, EmptyState, FailedState, InteractiveBlock, LoadingState, TextField, Thread, Toolbar, UnfoldingAction, component, h, mount, openDialog, s, sentence, state, treeTable, type Ground, type Host, type Life } from "../../src/ui/index.ts";
+import { Button, EditableWord, EmptyState, FailedState, InteractiveBlock, list, LoadingState, table, TextField, Thread, Toolbar, UnfoldingAction, component, confirm, h, mount, openDialog, s, sentence, state, treeTable, type Ground, type Host, type Life } from "../../src/ui/index.ts";
 
 /** What must not compile. tsc fails when one of these lines is right after all: then its mark is not needed. */
 export function wrongUses(ground: Ground, life: Life, host: Host, place: Element) {
@@ -54,14 +54,28 @@ export function wrongUses(ground: Ground, life: Life, host: Host, place: Element
   h(TextField, { label, value: title.value });
 
   type Row = { readonly id: string; readonly name: string };
-  const table = { label, empty: label, place: "p", rows: [] as Row[], id: (row: Row) => row.id, parent: () => null };
-  treeTable<Row>({ ...table, columns: [{ id: "name", name: label, width: 100, draw: row => row.name }] });
+  const entries = { label, empty: label, place: "p", rows: [] as Row[], id: (row: Row) => row.id, parent: () => null };
+  treeTable<Row>({ ...entries, columns: [{ id: "name", name: label, width: 100, draw: row => row.name }] });
   // @ts-expect-error a column that draws what the row does not have
-  treeTable<Row>({ ...table, columns: [{ id: "name", name: label, width: 100, draw: row => row.title }] });
+  treeTable<Row>({ ...entries, columns: [{ id: "name", name: label, width: 100, draw: row => row.title }] });
   // @ts-expect-error empty column name
-  treeTable({ ...table, columns: [{ id: "name", name: ["", ""], width: 100, draw: row => row.name }] });
+  treeTable({ ...entries, columns: [{ id: "name", name: ["", ""], width: 100, draw: row => row.name }] });
   // @ts-expect-error empty table label
-  treeTable({ ...table, label: ["", ""], columns: [{ id: "name", name: label, width: 100, draw: row => row.name }] });
+  treeTable({ ...entries, label: ["", ""], columns: [{ id: "name", name: label, width: 100, draw: row => row.name }] });
+
+  const facts = [{ id: "due", name: label, width: 100, draw: (row: Row) => row.id }], listed = { ...entries, name: (row: Row) => row.name };
+  list({ ...listed, facts });
+  table({ ...listed, facts });
+  list({ ...listed, facts: [{ id: "due", name: label, width: 100, draw: (row: Row) => row.id }] });
+  table({ ...listed, facts: [{ id: "due", name: label, width: 100, draw: (row: Row) => row.id }] });
+  // @ts-expect-error a fact with empty words
+  list({ ...listed, facts: [{ id: "due", name: ["", ""], width: 100, draw: (row: Row) => row.id }] });
+  // @ts-expect-error a fact with empty words
+  table({ ...listed, facts: [{ id: "due", name: ["", ""], width: 100, draw: (row: Row) => row.id }] });
+  // @ts-expect-error a fact whose words are blank in one language
+  list({ ...listed, facts: [{ id: "due", name: ["截止日期", " "], width: 100, draw: (row: Row) => row.id }] });
+  // @ts-expect-error a fact whose words are blank in one language
+  table({ ...listed, facts: [{ id: "due", name: ["截止日期", " "], width: 100, draw: (row: Row) => row.id }] });
 
   openDialog(ground, life, { key: "task:1", title: label, start: { name: "" }, draw: form => h(TextField, { label, value: form.fields.name }) });
   // @ts-expect-error raw single-language text inside a dialog slot
@@ -93,6 +107,16 @@ export function wrongUses(ground: Ground, life: Life, host: Host, place: Element
   h(InteractiveBlock, { kind: "approval", title: label });
   // @ts-expect-error interactive block with an unknown kind
   h(InteractiveBlock, { kind: "iframe", title: label });
+
+  confirm({ title: label, says: label, act: { label, onPress } });
+  // @ts-expect-error a question that names nothing
+  confirm({ title: ["", ""], says: label, act: { label, onPress } });
+  // @ts-expect-error consequences that are blank in one language
+  confirm({ title: label, says: ["删除后无法找回。", " "], act: { label, onPress } });
+  // @ts-expect-error an act without a verb
+  confirm(() => ({ title: label, says: label, act: { label: ["", ""] as const, onPress } }));
+  // @ts-expect-error a property that the question does not know
+  confirm({ title: label, says: label, act: { label, onPress }, extra: 1 });
 
   // @ts-expect-error a property that may be missing is used as if it were there
   component({ ...more, id: "wrong", props: { size: s.optional(s.number()) }, words }, () => ({ size }) => size.toFixed());

@@ -55,8 +55,8 @@ Asks the server which models it has and notes them. Nothing of your notes is sen
 
 | Property | Value |
 | --- | --- |
-| Kind | Silent device write |
-| Rights | Person or agent; uses `net` |
+| Kind | External action |
+| Rights | Person only; uses `net` |
 | Feature | `model.own-server` |
 
 #### Input
@@ -344,6 +344,102 @@ No input.
   "input": {}
 }
 ```
+
+### Check the local search model (`model.local-info`)
+
+Checks the runtime, model size and free space on this computer without going online.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent; uses `localEmbeddings` |
+| Feature | `model.search-models` |
+
+#### Input
+
+No input.
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `supported` | `boolean` | Yes | — |
+| `storageBlocked` | `boolean` | No | This device cannot store the model safely outside the vault |
+| `free` | `integer (>= 0)` | Yes | — |
+| `bytes` | `integer (>= 0)` | Yes | — |
+| `sha` | `string (<= 64)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
+
+### Manage the local search model (`model.manage-local`)
+
+Review the licence and size of EmbeddingGemma 2, download and enable it after confirmation, or remove the local file.
+
+| Property | Value |
+| --- | --- |
+| Kind | External action |
+| Rights | Person only; uses `localEmbeddings` |
+| Feature | `model.search-models` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | `enum: review \| install \| remove` | Yes | — |
+| `ticket` | `string (<= 80)` | No | Download confirmation or SHA-256 of the file to remove |
+
+#### Answer
+
+`object | null`
+
+#### Example
+
+```json
+{
+  "input": {
+    "action": "review"
+  }
+}
+```
+
+### Save a model server check (`model.record-server-check`)
+
+Only Orbit can save the model list or problem from the check on this device.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `model.own-server` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `server` | `key(server)` | Yes | Which model server |
+| `revision` | `integer (>= 1)` | Yes | — |
+| `models` | `array<object> (<= 200)` | No | — |
+| `trouble` | `enum: unreachable \| refused \| no-list` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `models` | `integer (0..200)` | Yes | — |
+| `trouble` | `enum: unreachable \| refused \| no-list \| null` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `gone` | This model server is no longer on this device. |
+| `not-allowed` | Only Orbit can save a check result. |
 
 ### Reserve what a request can cost (`model.reserve-request`)
 

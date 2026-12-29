@@ -13,7 +13,7 @@ import { checkLicenses, hostedTestGroups, PACKAGE_TEST_GROUPS, partitionLegacyTe
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 });
 const names = value => value.split("\0").filter(Boolean);
 const GROUP_MODES = ["full", "changed"];
-const LINUX_PARTS = ["1", "2", "3", "4"];
+const LINUX_PARTS = Array.from({ length: 12 }, (_, i) => String(i + 1));
 const legacyGroup = /^legacy-([1-9]\d*)$/;
 const commandTimeout = 300_000;
 

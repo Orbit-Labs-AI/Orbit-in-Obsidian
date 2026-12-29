@@ -12,7 +12,7 @@ import { describeWarnings, type WordInspectionResult } from "./run.ts";
 import { defaultPaperForLanguage, mergeTheme, themeForLanguage } from "../../shared/word-themes.ts";
 
 export type Format = "pdf" | "docx";
-type Printed = { readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo };
+type Printed = { readonly check: () => void; readonly key: string; readonly bytes: Uint8Array; readonly info: PdfPreviewInfo };
 type Look = { readonly found: WordInspectionResult; readonly theme: StillTheme; readonly formula: Formula };
 
 const SETTLES_MS = 350;
@@ -148,7 +148,11 @@ export class ExportSession {
       const now = this.options.now.peek(), key = settingsKey(now), preview = this.#preview, isCurrent = () => key === settingsKey(this.options.now.peek());
       const kept = this.printed.peek();
       if (this.#life.ended || !preview || kept?.key === key && this.#filled === preview) return;
-      if (kept?.key === key) { if (await preview.show(kept.bytes)) this.#filled = preview; continue; }
+      if (kept?.key === key) {
+        kept.check?.();
+        if (await preview.show(kept.bytes)) this.#filled = preview;
+        continue;
+      }
       try {
         if (this.#job?.theme !== now.theme || !this.#job.print.ready) {
           this.#drop();
@@ -160,7 +164,7 @@ export class ExportSession {
         const bytes = await print.printToBytes(now), info = await preview.show(bytes);
         if (this.#life.ended) return;
         this.vaultLinks.value = print.vaultLinks(this.separate);
-        if (info) { this.#filled = preview; this.printed.value = { key, bytes, info }; }
+        if (info) { this.#filled = preview; this.printed.value = { key, check: print.checkSources, bytes, info }; }
       } catch (error) {
         this.#drop();
         if (this.#life.ended || isCurrent()) throw error;
@@ -217,6 +221,7 @@ export class ExportSession {
     let { bytes } = printed;
     if (range.text) await (this.#work = this.#alone(async () => { bytes = await print.printToBytes(some); }));
     if (this.#life.ended) return true;
+    printed.check?.();
     await desktop.writeFile(path, bytes);
     this.#told(1, path);
     if (now.openAfterExport) desktop.openPath(path);

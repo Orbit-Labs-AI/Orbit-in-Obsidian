@@ -15,7 +15,9 @@ export function compareStamps(a: Pick<Stamp, "act" | "n">, b: Pick<Stamp, "act" 
 }
 
 export function moreRecent(a: FileRecord, b: FileRecord): boolean {
-  return a.$.private === b.$.private ? compareStamps(a.$.last, b.$.last) > 0 : a.$.private;
+  if (a.$.private !== b.$.private) return a.$.private;
+  if (a.gone && b.gone && !!a.$.last.old !== !!b.$.last.old) return !a.$.last.old;
+  return compareStamps(a.$.last, b.$.last) > 0;
 }
 
 function compareRowsForCanonical(a: FileRecord, b: FileRecord): number {

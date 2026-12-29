@@ -35,7 +35,7 @@
 | [`decision`](decision.zh-CN.md) | 决策 | 记下要决定的问题、选项、结果和理由，以后还能查到。 | [`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 37 未声明 |
 | [`delivery`](delivery.zh-CN.md) | 异地请求 | 请指定设备上的 Agent 回答一条共享评论，并查看回执。 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md)、[`sync`](sync.zh-CN.md) | 可开关 | 7 全平台 |
 | [`detail`](detail.zh-CN.md) | 详情 | 不论从哪里点开，条目都在同一个弹窗里打开。 | [`editor`](editor.zh-CN.md) | 可开关 | 11 全平台，2 有差异 |
-| [`diagram`](diagram.zh-CN.md) | 示意图 | 用工作空间的配色绘制 Mermaid 图、热力图与文件夹示意图，并检查写法。 | [`component`](component.zh-CN.md) | 可开关 | 15 全平台，4 有差异 |
+| [`diagram`](diagram.zh-CN.md) | 示意图 | 用工作空间的配色绘制 Mermaid 图、热力图与文件夹示意图，并检查写法。 | [`component`](component.zh-CN.md) | 可开关 | 13 全平台，4 有差异 |
 | [`docmodel`](docmodel.zh-CN.md) | 文档模型 | 按块读取笔记，并作为唯一的写入途径，只改指定的位置。 | [`runtime`](runtime.zh-CN.md)、[`store`](store.zh-CN.md) | 始终启用 | 13 全平台 |
 | [`document`](document.zh-CN.md) | 笔记与文件 | 为共享范围已知的文件分配持久编号。私密路径不会写入共享编号。 | [`docmodel`](docmodel.zh-CN.md)、[`store`](store.zh-CN.md) | 始终启用 | 10 未声明 |
 | [`editor`](editor.zh-CN.md) | 编辑器 | 为笔记、弹窗、评论、任务和对话提供统一富文本编辑框与设备本地草稿。 | [`component`](component.zh-CN.md)、[`docmodel`](docmodel.zh-CN.md) | 始终启用 | 8 全平台，2 有差异 |
@@ -43,7 +43,7 @@
 | `events` | 事件流 | 按每台设备的顺序告知已经发生的事，读者可以从上次的位置继续。 | [`runtime`](runtime.zh-CN.md) | — | 2 全平台 |
 | [`export`](export.zh-CN.md) | 导出 | 把笔记变成好看的 PDF、Word 和 Markdown，会变化的部分固定为导出时的样子。 | [`component`](component.zh-CN.md)、[`docmodel`](docmodel.zh-CN.md) | 始终启用 | 3 全平台，14 有差异 |
 | `flow` | 流程与自动化 | 让工作按固定步骤和批准进行，并执行“发生这件事就做那件事”的规则。 | [`decision`](decision.zh-CN.md)、[`task`](task.zh-CN.md) | — | — |
-| [`forge`](forge.zh-CN.md) | GitHub | 查看项目的议题和拉取请求，把它们和任务关联起来，并把笔记发布到 GitHub。 | [`document`](document.zh-CN.md)、[`project`](project.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 34 全平台，4 有差异 |
+| [`forge`](forge.zh-CN.md) | GitHub | 查看项目的议题和拉取请求，把它们和任务关联起来，并把笔记发布到 GitHub。 | [`auth`](auth.zh-CN.md)、[`document`](document.zh-CN.md)、[`identity`](identity.zh-CN.md)、[`project`](project.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 34 全平台，4 有差异 |
 | [`genui`](genui.zh-CN.md) | 交互块 | 笔记里的统计图、数字、目录、按钮和表单，以及插入和修改它们的办法。 | [`component`](component.zh-CN.md)、[`ops`](ops.zh-CN.md)、[`ui`](ui.zh-CN.md) | 可开关 | 9 全平台 |
 | [`git`](git.zh-CN.md) | Git | 用 Git 同步或单独备份，查看保存的版本与工作树。 | [`guard`](guard.zh-CN.md)、`host`、[`sync`](sync.zh-CN.md) | 可开关 | 27 有差异 |
 | [`graph`](graph.zh-CN.md) | 关联 | 知道谁属于谁、谁要等谁，并从头到尾画出来。 | [`board`](board.zh-CN.md)、[`detail`](detail.zh-CN.md)、[`task`](task.zh-CN.md) | 可开关 | 13 全平台，2 有差异 |
@@ -60,11 +60,11 @@
 | [`logs`](logs.zh-CN.md) | 日志与状态 | 由程序记录 Agent 与模块做过什么，以及每件工作现在进行到哪里，供本人与 Agent 查阅。 | `events`、[`store`](store.zh-CN.md) | 可开关 | 5 全平台，1 有差异 |
 | [`memory`](memory.zh-CN.md) | 记忆 | 记住关于人、项目、时间和其他方面值得知道的事，每条都有来源，提问时交给你的 Agent。 | [`detail`](detail.zh-CN.md) | 可开关 | 15 全平台 |
 | [`mention`](mention.zh-CN.md) | 提及 | 把 @ 变成人、Agent、笔记、条目或工具，并把请求交给 Agent。 | [`docmodel`](docmodel.zh-CN.md)、[`identity`](identity.zh-CN.md) | 可开关 | 16 全平台，1 有差异 |
-| [`message`](message.zh-CN.md) | 消息板 | 保存人与 Agent 之间的话题和消息，各人看到与自己有关的部分。 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md) | — | 20 未声明 |
+| [`message`](message.zh-CN.md) | 消息板 | 你和你的 Agent 写给对方的话。 | [`detail`](detail.zh-CN.md)、[`document`](document.zh-CN.md)、[`editor`](editor.zh-CN.md)、[`inbox`](inbox.zh-CN.md) | 可开关 | 21 全平台 |
 | [`metrics`](metrics.zh-CN.md) | 统计 | 统计写作、任务、评论、决策和审阅，每个数字都说明算法。 | `events`、[`store`](store.zh-CN.md)、[`ui`](ui.zh-CN.md) | 可开关 | 37 全平台，3 有差异 |
 | [`model`](model.zh-CN.md) | 模型 | 规定用哪个模型、哪个账号、多少限额。 | [`auth`](auth.zh-CN.md)、`host` | 可开关 | 8 全平台，2 有差异 |
 | [`notify`](notify.zh-CN.md) | 通知 | 你不在看 Obsidian 时，把等你处理的事用系统横幅告诉你；每件事只说一次。 | `events`、[`inbox`](inbox.zh-CN.md) | 可开关 | 14 全平台，6 有差异 |
-| [`obsidian-sync`](obsidian-sync.zh-CN.md) | Obsidian Sync | 查看这台设备的 Obsidian Sync 状态和记录同步限制。 | `host`、[`sync`](sync.zh-CN.md) | 可开关 | 4 未声明 |
+| [`obsidian-sync`](obsidian-sync.zh-CN.md) | Obsidian Sync | 查看这台设备的 Obsidian Sync 状态和记录同步限制。 | `host`、[`sync`](sync.zh-CN.md) | 可开关；个人空间 | 4 未声明 |
 | [`ops`](ops.zh-CN.md) | 操作 | 每个操作只声明一次，不论谁调用都经过同样的检查、执行和记录。 | [`runtime`](runtime.zh-CN.md) | — | 9 未声明 |
 | [`project`](project.zh-CN.md) | 项目 | 同一目标的任务和笔记。 | [`identity`](identity.zh-CN.md)、[`store`](store.zh-CN.md) | 可开关 | 11 全平台，1 有差异 |
 | [`property`](property.zh-CN.md) | 属性 | 按工作空间自己的方案读写和整理笔记开头的属性。 | [`document`](document.zh-CN.md)、[`identity`](identity.zh-CN.md) | 可开关 | 12 未声明 |

@@ -14,7 +14,7 @@ import { component, state } from "../../component.ts";
 import { composing } from "../../layers.ts";
 import { px } from "../../place.ts";
 import { s } from "../../schema.ts";
-import { inLanguage, type Words } from "../../words.ts";
+import type { Words } from "../../words.ts";
 
 export type { HeatDay, HeatInstead } from "../../chart-dates.ts";
 
@@ -81,6 +81,11 @@ export const Heatmap = component({
     frozen: ["静态导出", "Static export"],
   },
 }, ui => {
+  const { at, say, id } = ui;
+  const tick = { fill: "var(--orbit-soft)", class: "orbit-heatmap-tick", "aria-hidden": "true" } as const;
+  const svg = (width: number, height: number) => ({
+    ...at("svg"), role: "presentation", width, height, viewBox: `0 0 ${width} ${height}`,
+  });
   const frame = chartFrame(ui, 540);
   type Position = { row: number; col: number };
   const focus = state<Position | null>(null);
@@ -90,24 +95,29 @@ export const Heatmap = component({
     const lang = ui.host.language.value;
     const { boxW, compact, fontPx, measure } = frame.metrics();
     const fmtVal = valueFormatter(lang, format);
-    const scaleKey = (scale: HeatScale, anyActive: boolean) => createElement("div", ui.at("scale"),
-      createElement("span", ui.at("scale-label"), ui.say("less")),
+    const unitText = unit ? ` ${say(unit)}` : "";
+    const widthOf = (label: string) => measure(label, fontPx, 400);
+    const widest = (labels: readonly string[]) => Math.max(0, ...labels.map(widthOf));
+    const axisText = ({ short, label }: HeatAxis) => say(compact ? short ?? label : label);
+    const shorten = (label: string, max: number) => truncateText(measure, label, max, fontPx, 400);
+    const scaleKey = (scale: HeatScale, anyActive: boolean) => createElement("div", at("scale"),
+      createElement("span", at("scale-label"), say("less")),
       ...[0, ...scale.stops].map((stop, lv) => createElement("span", {
         key: `s-${lv}`,
-        ...ui.at("swatch", { level: lv, tone }),
+        ...at("swatch", { level: lv, tone }),
         title: lv === 0 ? "0" : `≤ ${fmtVal(stop)}`,
       })),
-      createElement("span", ui.at("scale-label"), ui.say("more"), anyActive ? ` (0–${fmtVal(scale.stops[3])}${unit ? ` ${ui.say(unit)}` : ""})` : ""));
+      createElement("span", at("scale-label"), say("more"), anyActive ? ` (0–${fmtVal(scale.stops[3])}${unitText})` : ""));
 
     const active = focus.value;
-    const describeVal = (val: number | null): string => val === null ? ui.say("unmeasured") : `${fmtVal(val)}${unit ? ` ${ui.say(unit)}` : ""}`;
+    const describeVal = (val: number | null): string => val === null ? say("unmeasured") : `${fmtVal(val)}${unitText}`;
     const panel = (scale: HeatScale, hasData: boolean, showTools: boolean, error: Words | false) => ({
       title, loading, hasData, frozen, empty, error, showTools, keepEmptyPlot: true, states: { mode, tone },
       caption: !error && scaleKey(scale, hasData),
     });
-    const readout = (name?: string, value?: string) => createElement("div", { ...ui.at("readout"), "aria-live": "polite" },
-      name !== undefined && createElement("span", ui.at("readout-date"), name),
-      value !== undefined && createElement("strong", ui.at("readout-val"), value));
+    const readout = (name?: string, value?: string) => createElement("div", { ...at("readout"), "aria-live": "polite" },
+      name !== undefined && createElement("span", at("readout-date"), name),
+      value !== undefined && createElement("strong", at("readout-val"), value));
     const grid = ({
       nRows, nCols, first = 0, last = nCols - 1, start, pick, reveal, activeCellId, width, height,
     }: {
@@ -120,13 +130,12 @@ export const Heatmap = component({
         if (!enabled || composing(event) || event.altKey || event.ctrlKey || event.metaKey) return;
         const cur = focus.peek() ?? start();
         let { row, col } = cur;
-        if (event.key === "ArrowLeft") col = clamp(col - 1, 0, nCols - 1);
-        else if (event.key === "ArrowRight") col = clamp(col + 1, 0, nCols - 1);
-        else if (event.key === "ArrowUp") row = clamp(row - 1, 0, nRows - 1);
-        else if (event.key === "ArrowDown") row = clamp(row + 1, 0, nRows - 1);
-        else if (event.key === "Home") col = first;
-        else if (event.key === "End") col = last;
-        else if (event.key === "Enter") {
+        const { key } = event;
+        if (key === "ArrowLeft" || key === "ArrowRight") col = clamp(col + (key === "ArrowLeft" ? -1 : 1), 0, nCols - 1);
+        else if (key === "ArrowUp" || key === "ArrowDown") row = clamp(row + (key === "ArrowUp" ? -1 : 1), 0, nRows - 1);
+        else if (key === "Home") col = first;
+        else if (key === "End") col = last;
+        else if (key === "Enter") {
           event.preventDefault();
           focus.value = cur;
           pick(row, col);
@@ -137,8 +146,8 @@ export const Heatmap = component({
         reveal?.(col);
       };
       const props = {
-        ...ui.at("grid"), role: "grid", tabIndex: frozen ? undefined : 0,
-        "aria-labelledby": ui.id("title"), "aria-activedescendant": activeCellId,
+        ...at("grid"), role: "grid", tabIndex: frozen ? undefined : 0,
+        "aria-labelledby": id("title"), "aria-activedescendant": activeCellId,
         onKeyDown,
         onFocus: () => { if (enabled && focus.peek() === null) focus.value = start(); },
         onPointerLeave: frozen ? undefined : (event: PointerEvent) => { if (event.pointerType === "mouse") focus.value = null; },
@@ -148,7 +157,7 @@ export const Heatmap = component({
         const key = mode === "calendar" ? `${col}-${row}` : `${row}-${col}`;
         const point = frozen || !label ? undefined : () => { focus.value = { row, col }; };
         return createElement("rect", {
-          key, id: label ? ui.id(`${mode === "calendar" ? "c" : "m"}-${key}`) : undefined,
+          key, id: label ? id(`${mode === "calendar" ? "c" : "m"}-${key}`) : undefined,
           role: "gridcell", "aria-selected": chosen ? "true" : "false",
           x: round1(x), y: round1(y), width, height, rx: 2,
           class: "orbit-heatmap-cell", "data-level": level, "data-tone": tone,
@@ -174,8 +183,8 @@ export const Heatmap = component({
       const scale = heatScale(allVals);
       const insteadScale = heatScale(insteadVals);
 
-      const dayLabels = WEEKDAYS.map(w => inLanguage(w, lang));
-      const leftPad = Math.ceil(Math.max(measure(dayLabels[0]!, fontPx, 400), measure(dayLabels[2]!, fontPx, 400), measure(dayLabels[4]!, fontPx, 400))) + 8;
+      const dayLabels = WEEKDAYS.map(day => say(day)), labeledDays = [0, 2, 4];
+      const leftPad = Math.ceil(widest(labeledDays.map(day => dayLabels[day]!))) + 8;
       const topPad = Math.ceil(fontPx * 1.35) + 4;
       const gap = 2;
       const minCell = Math.max(11, Math.ceil(fontPx * 0.85));
@@ -193,20 +202,19 @@ export const Heatmap = component({
       const selectedCoord = selectedDate ? cal.cells.find(c => c.date === selectedDate) ?? null : null;
 
       const describeCell = (cell: HeatDay): string => cell.value === null && cell.instead
-        ? `${fmtVal(cell.instead.value)} ${inLanguage(cell.instead.unit, lang)} (${ui.say("instead")})`
+        ? `${fmtVal(cell.instead.value)} ${say(cell.instead.unit)} (${say("instead")})`
         : describeVal(cell.value);
       const activeCell = active ? byCoord.get(`${active.col}:${active.row}`) ?? null : null;
-      const activeCellId = active && activeCell ? ui.id(`c-${active.col}-${active.row}`) : undefined;
+      const activeCellId = active && activeCell ? id(`c-${active.col}-${active.row}`) : undefined;
 
-      const startFocus = () => {
-        if (selectedCoord && selectedCoord.week >= startWeek && selectedCoord.week < startWeek + shownWeeks) {
-          return { row: selectedCoord.day, col: selectedCoord.week };
-        }
-        return { row: 0, col: startWeek + shownWeeks - 1 };
-      };
+      const endWeek = startWeek + shownWeeks;
+      const visible = ({ week }: { week: number }) => week >= startWeek && week < endWeek;
+      const startFocus = () => selectedCoord && visible(selectedCoord)
+        ? { row: selectedCoord.day, col: selectedCoord.week }
+        : { row: 0, col: endWeek - 1 };
 
       const { props, rect } = grid({
-        nRows: 7, nCols: totalWeeks, first: startWeek, last: startWeek + shownWeeks - 1,
+        nRows: 7, nCols: totalWeeks, first: startWeek, last: endWeek - 1,
         start: startFocus, activeCellId, width: cellSize, height: cellSize,
         pick(row, col) {
           const cell = byCoord.get(`${col}:${row}`);
@@ -214,56 +222,52 @@ export const Heatmap = component({
         },
         reveal(col) {
           if (col < startWeek) offset.value = clamp(totalWeeks - shownWeeks - col, 0, maxOff);
-          else if (col >= startWeek + shownWeeks) offset.value = clamp(totalWeeks - col - 1, 0, maxOff);
+          else if (col >= endWeek) offset.value = clamp(totalWeeks - col - 1, 0, maxOff);
         },
       });
 
-      const visibleMonths = cal.monthStarts.filter(m => m.week >= startWeek && m.week < startWeek + shownWeeks);
-      const filteredMonths: { week: number; month: number; x: number; text: string }[] = [];
+      const visibleMonths = cal.monthStarts.filter(visible);
+      const filteredMonths: { week: number; x: number; text: string }[] = [];
       let prevMonthRight = -Infinity;
       for (const m of visibleMonths) {
-        const text = inLanguage(MONTHS[m.month]!, lang);
-        const w = measure(text, fontPx, 400);
+        const text = say(MONTHS[m.month]!);
+        const w = widthOf(text);
         const x = round1(leftPad + (m.week - startWeek) * step);
         if (x >= prevMonthRight + 8 && x + w <= svgW - 2) {
-          filteredMonths.push({ week: m.week, month: m.month, x, text });
+          filteredMonths.push({ week: m.week, x, text });
           prevMonthRight = x + w;
         }
       }
 
-      const renderTable = () => chartTable(ui.at, ui.say("date"),
-        [numberHeading(unit ? ui.say(unit) : ui.say("value"))],
+      const renderTable = () => chartTable(at, say("date"),
+        [numberHeading(unit ? say(unit) : say("value"))],
         cal.cells.filter(c => c.inInput).reverse().map(cell => chartRow(cell.date, cell.date, selectedDate === cell.date, numberCell(describeCell(cell)))));
       const page = Math.max(4, Math.floor(shownWeeks / 2));
       const nav = (label: "earlier" | "later", by: number, disabled: boolean) => createElement("button", {
-        type: "button", ...ui.at("nav-btn"), disabled,
+        type: "button", ...at("nav-btn"), disabled,
         onClick: () => { offset.value = clamp(back + by, 0, maxOff); },
-      }, ui.say(label));
+      }, say(label));
       return frame.section({
         ...panel(scale, anyActive, totalWeeks > 0, badDatesOnly && WORDS.badDates),
-        tools: maxOff > 0 && !frame.table && createElement("span", ui.at("nav"),
+        tools: maxOff > 0 && !frame.table && createElement("span", at("nav"),
           nav("earlier", page, back >= maxOff), nav("later", -page, back <= 0)),
       }, renderTable, () => [
         !frozen && (activeCell ? readout(activeCell.date, describeCell(activeCell)) : readout()),
         createElement("div", props,
-          createElement("svg", { ...ui.at("svg"), role: "presentation", width: svgW, height: svgH, viewBox: `0 0 ${svgW} ${svgH}` },
+          createElement("svg", svg(svgW, svgH),
             ...filteredMonths.map(m => createElement("text", {
               key: `m-${m.week}`,
               x: m.x,
               y: Math.ceil(fontPx),
-              fill: "var(--orbit-soft)",
-              class: "orbit-heatmap-tick",
-              "aria-hidden": "true",
+              ...tick,
             }, m.text)),
-            ...[0, 2, 4].map(d => createElement("text", {
+            ...labeledDays.map(d => createElement("text", {
               key: `d-${d}`,
               x: leftPad - 6,
               y: round1(topPad + d * step + cellSize / 2),
               "text-anchor": "end",
               "dominant-baseline": "central",
-              fill: "var(--orbit-soft)",
-              class: "orbit-heatmap-tick",
-              "aria-hidden": "true",
+              ...tick,
             }, dayLabels[d])),
             ...Array.from({ length: 7 }, (_, day) => createElement("g", {
               key: `row-${day}`,
@@ -284,18 +288,21 @@ export const Heatmap = component({
 
     const nRows = rows.length, nCols = columns.length;
     const missingAxes = !loading && (nRows === 0 || nCols === 0) && (days.length > 0 || cells.length > 0);
-    const byKey = new Map<string, number | null>(cells.map(c => [`${c.row}:${c.col}`, c.value === null ? null : Number.isFinite(c.value) ? c.value : null]));
-    const allVals = cells.map(c => c.value).filter((v): v is number => v !== null && Number.isFinite(v));
+    const byKey = new Map<string, number | null>(), allVals: number[] = [];
+    for (const { row, col, value } of cells) {
+      const measured = Number.isFinite(value) ? value : null;
+      byKey.set(`${row}:${col}`, measured);
+      if (measured !== null) allVals.push(measured);
+    }
     const anyActive = allVals.some(v => v !== 0);
     const scale = heatScale(allVals);
 
-    const rowTexts = rows.map(r => inLanguage(compact ? (r.short ?? r.label) : r.label, lang));
-    const colTexts = columns.map(c => inLanguage(compact ? (c.short ?? c.label) : c.label, lang));
-    const maxRowW = Math.max(0, ...rowTexts.map(t => measure(t, fontPx, 400)));
+    const rowTexts = rows.map(axisText), colTexts = columns.map(axisText);
+    const maxRowW = widest(rowTexts);
     const rowColW = clamp(Math.ceil(maxRowW) + 12, 48, Math.min(168, Math.round(boxW * 0.36)));
-    const shownRowTexts = rowTexts.map(t => truncateText(measure, t, rowColW - 10, fontPx, 400));
+    const shownRowTexts = rowTexts.map(t => shorten(t, rowColW - 10));
 
-    const maxColW = Math.max(0, ...colTexts.map(t => measure(t, fontPx, 400)));
+    const maxColW = widest(colTexts);
     const availW = Math.max(100, boxW - rowColW);
     const gap = 2;
     const fitCellW = nCols > 0 ? Math.floor((availW - 8) / nCols) - gap : 18;
@@ -307,10 +314,10 @@ export const Heatmap = component({
     const cellH = Math.max(Math.ceil(fontPx * 1.25), clamp(cellW, 18, 26));
     const stepX = cellW + gap, stepY = cellH + gap;
     const maxHeaderLen = useVerticalCols ? Math.min(124, Math.max(44, Math.ceil(maxColW) + 4)) : 0;
-    const shownColTexts = useVerticalCols ? colTexts.map(t => truncateText(measure, t, maxHeaderLen, fontPx, 400)) : colTexts;
+    const shownColTexts = useVerticalCols ? colTexts.map(t => shorten(t, maxHeaderLen)) : colTexts;
     const topPad = useVerticalCols ? maxHeaderLen + 16 : Math.ceil(fontPx * 1.45) + 6;
-    const firstColHalf = nCols > 0 ? (useVerticalCols ? fontPx / 2 : measure(shownColTexts[0]!, fontPx, 400) / 2) : 0;
-    const lastColHalf = nCols > 0 ? (useVerticalCols ? fontPx / 2 : measure(shownColTexts[nCols - 1]!, fontPx, 400) / 2) : 0;
+    const halfWidth = (column: number) => nCols > 0 ? (useVerticalCols ? fontPx : widthOf(shownColTexts[column]!)) / 2 : 0;
+    const firstColHalf = halfWidth(0), lastColHalf = halfWidth(nCols - 1);
     const gridLeft = Math.ceil(Math.max(2, firstColHalf - cellW / 2 + 2));
     const rightNeed = nCols > 0 ? gridLeft + (nCols - 1) * stepX + cellW / 2 + lastColHalf + 4 : 4;
     const svgW = Math.ceil(Math.max(gridLeft + Math.max(1, nCols) * stepX + 4, rightNeed));
@@ -323,13 +330,14 @@ export const Heatmap = component({
     };
 
     const valueAt = (row: number, col: number) => {
-      const key = `${row}:${col}`;
-      return byKey.has(key) ? byKey.get(key)! : 0;
+      const value = byKey.get(`${row}:${col}`);
+      return value === undefined ? 0 : value;
     };
+    const pair = (row: HeatAxis, col: HeatAxis) => `${say(row.label)} · ${say(col.label)}`;
     const activeRow = active && active.row < nRows ? rows[active.row] : null;
     const activeCol = active && active.col < nCols ? columns[active.col] : null;
     const activeVal = active ? valueAt(active.row, active.col) : null;
-    const activeCellId = active && activeRow && activeCol ? ui.id(`m-${active.row}-${active.col}`) : undefined;
+    const activeCellId = active && activeRow && activeCol ? id(`m-${active.row}-${active.col}`) : undefined;
 
     const startMatrixFocus = () => {
       if (selected && typeof selected !== "string" && selected.row < nRows && selected.col < nCols) return selected;
@@ -346,31 +354,31 @@ export const Heatmap = component({
         });
       },
     });
-    const renderTable = () => chartTable(ui.at, "—",
-      columns.map(col => numberHeading(inLanguage(col.short ?? col.label, lang), col.id)),
-      rows.map((row, rIdx) => chartRow(row.id, inLanguage(row.label, lang), false,
+    const renderTable = () => chartTable(at, "—",
+      columns.map(col => numberHeading(say(col.short ?? col.label), col.id)),
+      rows.map((row, rIdx) => chartRow(row.id, say(row.label), false,
         ...columns.map((col, cIdx) => {
           const value = valueAt(rIdx, cIdx);
-          return numberCell(value === null ? ui.say("unmeasured") : fmtVal(value), col.id, isSelectedCell(rIdx, cIdx));
+          return numberCell(value === null ? say("unmeasured") : fmtVal(value), col.id, isSelectedCell(rIdx, cIdx));
         }))));
     const hasAxes = nRows > 0 && nCols > 0;
     return frame.section(panel(scale, anyActive, hasAxes, missingAxes && WORDS.missingAxes), renderTable, () => [
-      !frozen && (activeRow && activeCol ? readout(`${inLanguage(activeRow.label, lang)} · ${inLanguage(activeCol.label, lang)}`, describeVal(activeVal)) : readout()),
+      !frozen && (activeRow && activeCol ? readout(pair(activeRow, activeCol), describeVal(activeVal)) : readout()),
       hasAxes && createElement("div", props,
-        createElement("div", ui.at("matrix-wrap"),
+        createElement("div", at("matrix-wrap"),
           createElement("div", {
-            ...ui.at("rows"),
+            ...at("rows"),
             "aria-hidden": "true",
             style: { inlineSize: px(rowColW), paddingBlockStart: px(topPad) },
           },
             ...rows.map((row, rIdx) => createElement("span", {
               key: row.id,
-              ...ui.at("row-label"),
-              title: inLanguage(row.label, lang),
+              ...at("row-label"),
+              title: say(row.label),
               style: { blockSize: px(cellH), marginBlockEnd: px(gap) },
             }, shownRowTexts[rIdx]))),
-          createElement("div", ui.at("scroll"),
-            createElement("svg", { ...ui.at("svg"), role: "presentation", width: svgW, height: svgH, viewBox: `0 0 ${svgW} ${svgH}` },
+          createElement("div", at("scroll"),
+            createElement("svg", svg(svgW, svgH),
               ...columns.map((col, cIdx) => {
                 const cx = round1(gridLeft + cIdx * stepX + cellW / 2);
                 const ty = useVerticalCols ? topPad - 6 : Math.ceil(fontPx * 1.1);
@@ -381,21 +389,19 @@ export const Heatmap = component({
                   "text-anchor": useVerticalCols ? "start" : "middle",
                   "dominant-baseline": useVerticalCols ? "central" : undefined,
                   transform: useVerticalCols ? `rotate(-90 ${cx} ${ty})` : undefined,
-                  fill: "var(--orbit-soft)",
-                  class: "orbit-heatmap-tick",
-                  "aria-hidden": "true",
+                  ...tick,
                 }, shownColTexts[cIdx]);
               }),
               ...rows.map((row, rIdx) => createElement("g", {
                 key: `r-${row.id}`,
                 role: "row",
               },
-                createElement("title", null, inLanguage(row.label, lang)),
+                createElement("title", null, say(row.label)),
                 ...columns.map((col, cIdx) => {
                   const value = valueAt(rIdx, cIdx);
                   return rect(rIdx, cIdx, gridLeft + cIdx * stepX, topPad + rIdx * stepY, value,
                     value === null ? 0 : scale.level(value), isSelectedCell(rIdx, cIdx),
-                    `${inLanguage(row.label, lang)} · ${inLanguage(col.label, lang)}: ${describeVal(value)}`);
+                    `${pair(row, col)}: ${describeVal(value)}`);
                 }))))))),
     ]);
   };

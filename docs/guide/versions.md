@@ -15,11 +15,11 @@ If a version has comments, expand the comments and choose **Open thread** to rea
 
 ## Compare, and take something back
 
-Choose **With previous** to see what changed in the version you picked. **Highlight in the note** looks for the first change in the note as it stands now.
+Choose **With previous** to see what changed in the version you picked. On wider screens in **With previous** mode, **Highlight in the note** looks for the first change in the note as it stands now.
 
-To recover the paragraph, choose **With note now**. Find the passage in the comparison and choose the earlier wording there. Check the changes in one column with **Inline** or side by side with **Split**.
+To recover the paragraph, choose **With note now**. Find the passage in the comparison and choose the earlier wording there. On wider screens, check the changes in one column with **Inline** or side by side with **Split**.
 
-Use **Restore this version** only if you want the whole note back as it was. Orbit keeps a copy of the note you are replacing on this device for 30 days. If you changed the note while comparing, press **Refresh** and compare again before restoring.
+Use **Restore this version** only if you want the whole note back as it was. Versions larger than 1 MB cannot be shown or restored. Orbit keeps a copy of the note you are replacing on this device for 30 days. If you changed the note while comparing, press **Refresh** and compare again before restoring.
 
 ## Where versions come from
 
@@ -27,4 +27,4 @@ The list draws on File recovery, Obsidian Sync and copies kept on this device. O
 
 ## See what changed since you last looked
 
-Turn on **Since last look** to show new versions. Orbit remembers the latest version it showed you from each source on this device. If the history is open but out of sight, it doesn't count as read.
+When new versions arrive since your last look, turn on **Since last look** to show only those. Orbit remembers the latest version it showed you from each source on this device. If the history is open but out of sight, it doesn't count as read.

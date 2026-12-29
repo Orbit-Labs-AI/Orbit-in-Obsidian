@@ -1,3 +1,4 @@
+import { Refusal } from "../../../kernel/index.ts";
 import type { Block, Heading, Inline, MarkdownTree, Mark, Span } from "../../../shared/markdown/tree.ts";
 import {
   stillRunsToPlain,
@@ -92,7 +93,7 @@ export interface NoteExportWays {
     readonly alt: string;
     readonly width?: number;
     readonly height?: number;
-  }) => ResolvedPicture | null | undefined | Promise<ResolvedPicture | null | undefined>;
+  }, from: string) => ResolvedPicture | null | undefined | Promise<ResolvedPicture | null | undefined>;
   readonly diagram?: (language: string, source: string) => ResolvedDiagram | null | Promise<ResolvedDiagram | null>;
   /** Gives a block that stands for a drawing which is made only once somebody sees it. */
   readonly later?: (draw: () => Promise<Still>) => Still;
@@ -295,10 +296,10 @@ export function pictureBlock(picture: PlacedPicture): Still {
   return { ...pictureRun(picture), ...(picture.caption ? { caption: picture.caption } : {}) };
 }
 
-function resolveHtmlPicture(state: ConverterState, tag: HtmlTag): Promise<PlacedPicture | null> {
+function resolveHtmlPicture(state: ConverterState, from: string, tag: HtmlTag): Promise<PlacedPicture | null> {
   const size = (name: string) => Number.parseInt(tag.attributes.get(name) ?? "", 10) || undefined;
   return resolvePicture(
-    state,
+    state, from,
     decodeUriSafe(tag.attributes.get("src") ?? ""),
     tag.attributes.get("alt") ?? "",
     size("width"),
@@ -368,7 +369,7 @@ export async function renderInlineRange(
     } else if (tag.name === "br") {
       flow.push({ is: "break" });
     } else if (tag.name === "img") {
-      const picture = await resolveHtmlPicture(state, tag);
+      const picture = await resolveHtmlPicture(state, ctx.file, tag);
       if (picture) flow.push(pictureRun(picture));
     } else if (tag.name === "a" && end && tag.attributes.has("href")) {
       const inner = await renderInside(tag.to, end.from, marksAt(tag.from));
@@ -478,7 +479,7 @@ export async function renderInlineRange(
   const renderWikilink = async (tok: Extract<Inline, { kind: "wikilink" }>, activeMarks: TextMarks): Promise<void> => {
     if (tok.embed && IMAGE_EXT_RE.test(tok.target)) {
       const { alt, width, height } = parsePictureAlias(tok.alias);
-      const picture = await resolvePicture(state, tok.target, alt, width, height);
+      const picture = await resolvePicture(state, ctx.file, tok.target, alt, width, height);
       if (picture) flow.push(pictureRun(picture));
       return;
     }
@@ -510,7 +511,7 @@ export async function renderInlineRange(
     const address = decodeEntities(source);
     if (tok.embed) {
       const { alt, width, height } = parsePictureAlias(decodeEntities(tok.label));
-      const picture = await resolvePicture(state, decodeUriSafe(address), alt, width, height);
+      const picture = await resolvePicture(state, ctx.file, decodeUriSafe(address), alt, width, height);
       if (picture) flow.push(pictureRun(picture));
       return;
     }
@@ -599,7 +600,7 @@ export async function convertHtml(ctx: DocContext, state: ConverterState, raw: s
       endLine();
       out.push({ is: "rule" });
     } else if (piece.name === "img") {
-      const picture = await resolveHtmlPicture(state, piece);
+      const picture = await resolveHtmlPicture(state, ctx.file, piece);
       if (!picture) continue;
       const run = pictureRun(picture);
       placed.set(run, picture);
@@ -628,6 +629,7 @@ export async function convertHtml(ctx: DocContext, state: ConverterState, raw: s
 
 export async function resolvePicture(
   state: ConverterState,
+  from: string,
   target: string,
   alt: string,
   width?: number,
@@ -643,7 +645,7 @@ export async function resolvePicture(
       alt,
       ...(width !== undefined ? { width } : {}),
       ...(height !== undefined ? { height } : {}),
-    });
+    }, from);
     if (!res) {
       state.omissions.add("picture-missing", 1, stripVaultPath(target));
       return null;
@@ -657,7 +659,8 @@ export async function resolvePicture(
       says,
       ...(alt ? { caption: alt } : {}),
     };
-  } catch {
+  } catch (error) {
+    if (error instanceof Refusal) throw error;
     state.omissions.add("picture-missing", 1, stripVaultPath(target));
     return null;
   }
