@@ -38,7 +38,6 @@ export interface BuildTabOptions {
   readonly modules: readonly ModuleState[];
   readonly parts?: readonly SettingsPartItem[] | undefined;
   readonly language?: Language | undefined;
-  readonly hiddenPages?: ReadonlySet<PageId> | undefined;
   readonly mod?: string | undefined;
   readonly onChanged?: (() => void) | undefined;
   /** What was drawn for the rows before. A row that is still the same keeps its `draw`, and so its slip and what is typed in it. */
@@ -60,8 +59,6 @@ class Rows {
     return draw;
   }
 }
-
-const DEFAULT_HIDDEN_PAGES: ReadonlySet<PageId> = new Set<PageId>(["agents"]);
 
 function envOf(stay: SettingsStay, modules: readonly ModuleState[]): SettingEnv {
   return {
@@ -200,7 +197,6 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
   const drawn = new Rows(options.before);
   const features = new Map<string, Name>();
   const language: Language = options.language ?? options.host.language.peek();
-  const hidden = options.hiddenPages ?? DEFAULT_HIDDEN_PAGES;
   const env = envOf(options.stay, options.modules);
   const mod = options.mod ?? "⌘";
 
@@ -237,7 +233,6 @@ function buildTab(options: BuildTabOptions): { readonly groups: readonly TabGrou
   const pageEntries: TabPage[] = [];
 
   for (const page of PAGES) {
-    if (hidden.has(page.id)) continue;
     if (!matchesWhen(page.when, env)) continue;
 
     const pageTopParts: TabRow[] = [];
@@ -391,7 +386,6 @@ export interface ConnectSettingsTabOptions {
   readonly host: Host;
   readonly stay: SettingsStay;
   readonly tab: SettingsTab;
-  readonly hiddenPages?: ReadonlySet<PageId> | undefined;
   readonly mod?: string | undefined;
   /** The search above the list of pages, and what the palette offers now, which it finds too. */
   readonly finds?: { readonly now: Search; commands(): readonly Line[] } | undefined;
@@ -428,7 +422,6 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
       modules: latestModules,
       parts: latestParts,
       language: options.host.language.peek(),
-      hiddenPages: options.hiddenPages,
       mod: options.mod,
       onChanged,
       before,
