@@ -41,173 +41,89 @@ export interface SerializeNativeOptions {
   readonly readImageDataUrl?: (src: string, img: HTMLImageElement) => Promise<string | null>;
 }
 
-interface CapacitorPluginHeader {
-  readonly name?: string;
-  readonly methods?: readonly { readonly name?: string; readonly rtype?: string }[];
-}
-
-interface CapacitorAppPlugin {
-  printToPdf?: (payload: NativePdfRequest) => Promise<unknown>;
-}
-
-interface CapacitorBridge {
+interface CapBridge {
   getPlatform?: () => string;
   isNativePlatform?: () => boolean;
-  PluginHeaders?: readonly CapacitorPluginHeader[];
-  Plugins?: { readonly App?: CapacitorAppPlugin };
-  nativePromise?: (pluginName: string, methodName: string, options: NativePdfRequest) => Promise<unknown>;
-}
-
-interface WindowWithCapacitor {
-  readonly Capacitor?: CapacitorBridge;
-  readonly location?: { readonly href?: string };
+  PluginHeaders?: readonly { readonly name?: string; readonly methods?: readonly { readonly name?: string }[] }[];
+  Plugins?: { readonly App?: { printToPdf?: (payload: NativePdfRequest) => Promise<unknown> } };
+  nativePromise?: (plugin: string, method: string, options: NativePdfRequest) => Promise<unknown>;
 }
 
 export interface ProbeMobilePdfDeps {
   readonly platform?: { readonly canExportPdf?: boolean | undefined } | undefined;
-  readonly win?: WindowWithCapacitor | null | undefined;
+  readonly win?: { readonly Capacitor?: CapBridge; readonly location?: { readonly href?: string } } | null | undefined;
 }
 
-const NATIVE_PAGE_SIZES: ReadonlySet<NativePdfPageSize> = new Set([
-  "A3", "A4", "A5", "Legal", "Letter", "Tabloid",
-]);
+const SIZES: ReadonlySet<string> = new Set(["A3", "A4", "A5", "Legal", "Letter", "Tabloid"]);
+const DEV_PATH = /file:\/\/|capacitor_file_|app:\/\/(?!obsidian\.md(?:[/?#"'\s)]|$))|(?:^|[\s"'(=:])\/(?:Users|var\/mobile|private\/var|storage\/emulated|sdcard|Volumes)\/|(?:^|[\s"'(=:])\/home\/[^/\s"'<>]+\/|(?:^|[\s"'(=:])[A-Za-z]:(?:\\|\/(?:Users|Windows|Program Files|[^/\s"'<>]+\/))/i;
+const URL_RE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]+))\s*\)/gi;
 
-const DEVICE_PATH_RE = /file:\/\/|capacitor_file_|app:\/\/(?!obsidian\.md(?:[/?#"'\s)]|$))|(?:^|[\s"'(=:])\/(?:Users|var\/mobile|private\/var|storage\/emulated|sdcard|Volumes)\/|(?:^|[\s"'(=:])\/home\/[^/\s"'<>]+\/|(?:^|[\s"'(=:])[A-Za-z]:(?:\\|\/(?:Users|Windows|Program Files|[^/\s"'<>]+\/))/i;
+export const normalizeNativePageSize = (size: PdfPaperSize, fallback: NativePdfPageSize = "A4"): NativePdfPageSize =>
+  SIZES.has(size) ? (size as NativePdfPageSize) : fallback;
 
-const CSS_URL_RE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]+))\s*\)/gi;
-
-export function normalizeNativePageSize(size: PdfPaperSize, fallback: NativePdfPageSize = "A4"): NativePdfPageSize {
-  return NATIVE_PAGE_SIZES.has(size as NativePdfPageSize) ? (size as NativePdfPageSize) : fallback;
-}
-
-export function nativeMarginsFor(margin: PdfMarginPreset): NativePdfMargins {
-  if (margin === "none" || margin === "custom") return 1;
-  if (margin === "narrow") return 2;
-  return 0;
-}
+export const nativeMarginsFor = (margin: PdfMarginPreset): NativePdfMargins =>
+  margin === "none" || margin === "custom" ? 1 : margin === "narrow" ? 2 : 0;
 
 export function safeBaseUrl(raw: string | undefined): string {
   if (!raw) return "";
   try {
-    const parsed = new URL(raw);
-    if (parsed.protocol === "capacitor:") {
-      return parsed.hostname === "localhost" ? `capacitor://${parsed.host}/` : "";
-    }
-    if (parsed.protocol === "app:") {
-      return parsed.hostname === "obsidian.md" ? "app://obsidian.md/" : "";
-    }
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1" ? `${parsed.origin}/` : "";
-    }
-    return "";
-  } catch {
-    return "";
-  }
+    const u = new URL(raw);
+    if (u.protocol === "capacitor:" && u.hostname === "localhost") return `capacitor://${u.host}/`;
+    if (u.protocol === "app:" && u.hostname === "obsidian.md") return "app://obsidian.md/";
+    if ((u.protocol === "http:" || u.protocol === "https:") && (u.hostname === "localhost" || u.hostname === "127.0.0.1")) return `${u.origin}/`;
+  } catch {}
+  return "";
 }
 
-export function containsDevicePath(text: string): boolean {
-  return DEVICE_PATH_RE.test(text);
-}
+export const containsDevicePath = (text: string): boolean => DEV_PATH.test(text);
 
-function isLocalOrDeviceUrl(raw: string): boolean {
-  const value = raw.trim();
-  if (!value || value.startsWith("data:") || value.startsWith("#")) return false;
-  if (/^obsidian:/i.test(value)) return false;
-  if (containsDevicePath(value)) return true;
-  if (/^(?:app|capacitor|file):/i.test(value)) return true;
-  if (/^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?\//i.test(value) && value.includes("_capacitor_file_")) return true;
-  return false;
-}
+const cleanCss = (css: string): string =>
+  css
+    .replace(URL_RE, (full, d?: string, s?: string, u?: string) => {
+      const raw = d ?? s ?? u ?? "";
+      return raw && !raw.startsWith("data:") && DEV_PATH.test(raw) ? "none" : full;
+    })
+    .replace(/<\/(style)/gi, "<\\/$1");
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
-async function defaultReadImageDataUrl(src: string, img: HTMLImageElement): Promise<string | null> {
+async function readLocalImage(src: string, img: HTMLImageElement): Promise<string | null> {
   if (typeof fetch === "function") {
     try {
-      const response = await fetch(src);
-      if (response.ok) {
-        const mime = (response.headers.get("content-type") || "image/png").split(";")[0]!.trim() || "image/png";
-        const bytes = new Uint8Array(await response.arrayBuffer());
-        if (bytes.byteLength > 0) return `data:${mime};base64,${bytesToBase64(bytes)}`;
+      const res = await fetch(src);
+      if (res.ok) {
+        const mime = (res.headers.get("content-type") || "image/png").split(";")[0]!.trim() || "image/png";
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        if (bytes.byteLength) {
+          let bin = "";
+          for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          return `data:${mime};base64,${btoa(bin)}`;
+        }
       }
-    } catch {
-    }
+    } catch {}
   }
   if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0 && img.ownerDocument) {
     try {
-      const canvas = img.ownerDocument.createElement("canvas");
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.drawImage(img, 0, 0);
-        return canvas.toDataURL("image/png");
-      }
-    } catch {
-    }
+      const c = img.ownerDocument.createElement("canvas");
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const ctx = c.getContext("2d");
+      if (ctx) { ctx.drawImage(img, 0, 0); return c.toDataURL("image/png"); }
+    } catch {}
   }
   return null;
 }
 
-function sanitizeCssText(css: string): string {
-  const withoutDeviceUrls = css.replace(CSS_URL_RE, (full, d?: string, s?: string, u?: string) => {
-    const raw = d ?? s ?? u ?? "";
-    if (!raw || raw.startsWith("data:")) return full;
-    if (containsDevicePath(raw)) return "none";
-    return full;
-  });
-  return withoutDeviceUrls.replace(/<\/(style)/gi, "<\\/$1");
-}
-
-function mathJaxSheetCss(hostDoc: Document | undefined): string {
-  const styleEl = hostDoc?.getElementById("MJX-CHTML-styles") as HTMLStyleElement | null;
-  if (!styleEl) return "";
+function pageBg(page: PreparedNativePage, settings: Pick<PdfSettings, "pageBackground" | "theme">): string {
+  const dark = page.document.body.classList.contains("theme-dark");
+  if (!settings.pageBackground && !dark) return "#ffffff";
   try {
-    if (styleEl.sheet?.cssRules?.length) {
-      return Array.from(styleEl.sheet.cssRules, rule => rule.cssText).join("\n");
-    }
-  } catch {
-  }
-  return styleEl.textContent || "";
-}
-
-function resolvePageBackground(page: PreparedNativePage, settings: Pick<PdfSettings, "pageBackground" | "theme">): string {
-  const isDark = page.document.body.classList.contains("theme-dark");
-  if (!settings.pageBackground && !isDark) return "#ffffff";
-  try {
-    const win = page.document.defaultView;
     const probe = page.document.createElement("span");
     probe.style.cssText = "position:absolute;visibility:hidden;color:var(--background-primary)";
     page.document.body.appendChild(probe);
-    const color = win?.getComputedStyle(probe).color || "";
+    const color = page.document.defaultView?.getComputedStyle(probe).color || "";
     probe.remove();
     if (color && color !== "rgba(0, 0, 0, 0)" && color !== "transparent") return color;
-  } catch {
-  }
-  return isDark ? "#1e1e1e" : "#ffffff";
-}
-
-function stripDevicePathAttributes(root: Element): void {
-  const attrs = ["href", "src", "data-src", "srcset", "poster"] as const;
-  for (const el of Array.from(root.querySelectorAll("*"))) {
-    for (const name of attrs) {
-      const val = el.getAttribute(name);
-      if (!val) continue;
-      if (name === "href" && /^obsidian:/i.test(val.trim())) continue;
-      if (containsDevicePath(val)) el.removeAttribute(name);
-    }
-    const inlineStyle = el.getAttribute("style");
-    if (inlineStyle && containsDevicePath(inlineStyle)) {
-      el.setAttribute("style", sanitizeCssText(inlineStyle));
-    }
-  }
+  } catch {}
+  return dark ? "#1e1e1e" : "#ffffff";
 }
 
 export async function serializePreparedPageForNative(
@@ -215,77 +131,56 @@ export async function serializePreparedPageForNative(
   settings: Pick<PdfSettings, "pageSize" | "landscape" | "margin" | "pageBackground" | "theme">,
   options: SerializeNativeOptions = {},
 ): Promise<NativePdfRequest> {
-  const doc = page.document;
-  const clone = doc.documentElement.cloneNode(true) as HTMLElement;
-  const head = clone.querySelector("head");
-  const baseUrl = safeBaseUrl(options.baseUrl ?? doc.baseURI);
+  const doc = page.document, clone = doc.documentElement.cloneNode(true) as HTMLElement;
+  const head = clone.querySelector("head"), baseUrl = safeBaseUrl(options.baseUrl ?? doc.baseURI);
+  for (const el of clone.querySelectorAll("script")) el.remove();
+  for (const base of clone.querySelectorAll("base")) if (baseUrl) base.setAttribute("href", baseUrl); else base.remove();
 
-  for (const script of Array.from(clone.querySelectorAll("script"))) script.remove();
-  for (const base of Array.from(clone.querySelectorAll("base"))) {
-    if (baseUrl) base.setAttribute("href", baseUrl);
-    else base.remove();
-  }
-
-  const readImage = options.readImageDataUrl ?? defaultReadImageDataUrl;
-  const sourceImgs = Array.from(doc.querySelectorAll<HTMLImageElement>("img"));
-  const cloneImgs = Array.from(clone.querySelectorAll<HTMLImageElement>("img"));
+  const readImg = options.readImageDataUrl ?? readLocalImage;
+  const liveImgs = Array.from(doc.querySelectorAll<HTMLImageElement>("img"));
   const cache = new Map<string, Promise<string | null>>();
-
-  await Promise.all(cloneImgs.map(async (cloneImg, idx) => {
-    const src = cloneImg.getAttribute("src") || "";
-    if (!isLocalOrDeviceUrl(src)) return;
-    let pending = cache.get(src);
-    if (!pending) {
-      const liveImg = sourceImgs[idx] ?? cloneImg;
-      pending = readImage(src, liveImg).catch(() => null);
-      cache.set(src, pending);
-    }
-    const inlined = await pending;
-    if (inlined && inlined.startsWith("data:") && !containsDevicePath(inlined)) {
-      cloneImg.setAttribute("src", inlined);
-    } else {
-      cloneImg.removeAttribute("src");
-    }
+  await Promise.all(Array.from(clone.querySelectorAll<HTMLImageElement>("img")).map(async (img, idx) => {
+    const src = (img.getAttribute("src") || "").trim();
+    if (!src || src.startsWith("data:") || src.startsWith("#") || /^obsidian:/i.test(src)) return;
+    if (!DEV_PATH.test(src) && !/^(?:app|capacitor|file):/i.test(src)) return;
+    const p = cache.get(src) ?? (cache.set(src, readImg(src, liveImgs[idx] ?? img).catch(() => null)), cache.get(src)!);
+    const data = await p;
+    if (data?.startsWith("data:") && !DEV_PATH.test(data)) img.setAttribute("src", data);
+    else img.removeAttribute("src");
   }));
 
   const cloneRoot = clone.querySelector<HTMLElement>("#p");
   if (cloneRoot) {
     cloneRoot.style.removeProperty("width");
-    if (Math.abs(page.geometry.scale - 1) > 0.001) {
-      cloneRoot.style.setProperty("zoom", String(page.geometry.scale));
-    }
+    if (Math.abs(page.geometry.scale - 1) > 0.001) cloneRoot.style.setProperty("zoom", String(page.geometry.scale));
   }
 
   const hostDoc = options.hostDocument ?? (typeof document !== "undefined" ? document : undefined);
   if (head && clone.querySelector("mjx-container") && !clone.querySelector("#MJX-CHTML-styles")) {
-    const mjxCss = mathJaxSheetCss(hostDoc);
-    if (mjxCss) {
-      const styleEl = doc.createElement("style");
-      styleEl.id = "MJX-CHTML-styles";
-      styleEl.textContent = mjxCss;
-      head.appendChild(styleEl);
-    }
+    const mjx = hostDoc?.getElementById("MJX-CHTML-styles") as HTMLStyleElement | null;
+    let css = mjx?.textContent || "";
+    try { if (mjx?.sheet?.cssRules?.length) css = Array.from(mjx.sheet.cssRules, r => r.cssText).join("\n"); } catch {}
+    if (css) { const s = doc.createElement("style"); s.id = "MJX-CHTML-styles"; s.textContent = css; head.appendChild(s); }
   }
 
   if (head) {
-    const bg = resolvePageBackground(page, settings);
     const { top, right, bottom, left } = page.geometry;
-    const extraMarginPrint = settings.margin === "custom" || settings.margin === "wide"
-      ? `@media print{body.pb{padding:${top}mm ${right}mm ${bottom}mm ${left}mm!important;box-sizing:border-box!important}}`
-      : "";
-    const mobileStyle = doc.createElement("style");
-    mobileStyle.setAttribute("data-orbit-mobile-pdf", "");
-    mobileStyle.textContent =
-      `html,body{background:${bg}!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}`
-      + `@media screen{body.pb{padding:${top}mm ${right}mm ${bottom}mm ${left}mm!important;box-sizing:border-box!important}}`
-      + extraMarginPrint;
-    head.appendChild(mobileStyle);
+    const pad = `body.pb{padding:${top}mm ${right}mm ${bottom}mm ${left}mm!important;box-sizing:border-box!important}`;
+    const s = doc.createElement("style");
+    s.setAttribute("data-orbit-mobile-pdf", "");
+    s.textContent = `html,body{background:${pageBg(page, settings)}!important;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}@media screen{${pad}}${settings.margin === "custom" || settings.margin === "wide" ? `@media print{${pad}}` : ""}`;
+    head.appendChild(s);
   }
 
-  stripDevicePathAttributes(clone);
-  for (const styleEl of Array.from(clone.querySelectorAll("style"))) {
-    styleEl.textContent = sanitizeCssText(styleEl.textContent || "");
+  for (const el of clone.querySelectorAll("*")) {
+    for (const a of ["href", "src", "data-src", "srcset", "poster"]) {
+      const v = el.getAttribute(a);
+      if (v && !(a === "href" && /^obsidian:/i.test(v.trim())) && DEV_PATH.test(v)) el.removeAttribute(a);
+    }
+    const st = el.getAttribute("style");
+    if (st && DEV_PATH.test(st)) el.setAttribute("style", cleanCss(st));
   }
+  for (const s of clone.querySelectorAll("style")) s.textContent = cleanCss(s.textContent || "");
 
   return {
     title: page.title,
@@ -297,84 +192,49 @@ export async function serializePreparedPageForNative(
   };
 }
 
-function stoppedRefusal(): Refusal {
-  return new Refusal("stopped", { en: "PDF printing was stopped.", zh: "PDF 打印已中止。" });
-}
+const stopped = () => new Refusal("stopped", { en: "PDF printing was stopped.", zh: "PDF 打印已中止。" });
 
 export function probeMobilePdf(deps: ProbeMobilePdfDeps = {}): MobilePdfPort | null {
   if (!deps.platform?.canExportPdf) return null;
-  const win = deps.win !== undefined ? deps.win : (typeof window !== "undefined" ? (window as unknown as WindowWithCapacitor) : null);
+  const win = deps.win !== undefined ? deps.win : (typeof window !== "undefined" ? (window as unknown as ProbeMobilePdfDeps["win"]) : null);
   const cap = win?.Capacitor;
   if (!cap) return null;
-  const isNative = typeof cap.isNativePlatform === "function"
-    ? Boolean(cap.isNativePlatform())
-    : typeof cap.getPlatform === "function"
-      ? cap.getPlatform() !== "web"
-      : false;
-  if (!isNative) return null;
-
-  if (Array.isArray(cap.PluginHeaders)) {
-    const appHeader = cap.PluginHeaders.find(entry => entry.name === "App");
-    const hasPrint = Boolean(appHeader?.methods?.some((method: { readonly name?: string }) => method.name === "printToPdf"));
-    if (!hasPrint) return null;
-  }
-
-  const appPlugin = cap.Plugins?.App;
-  const invoke = typeof appPlugin?.printToPdf === "function"
-    ? (req: NativePdfRequest) => appPlugin.printToPdf!(req)
+  const native = typeof cap.isNativePlatform === "function" ? Boolean(cap.isNativePlatform()) : typeof cap.getPlatform === "function" ? cap.getPlatform() !== "web" : false;
+  if (!native) return null;
+  if (Array.isArray(cap.PluginHeaders) && !cap.PluginHeaders.find(e => e.name === "App")?.methods?.some((m: { readonly name?: string }) => m.name === "printToPdf")) return null;
+  const app = cap.Plugins?.App;
+  const invoke = typeof app?.printToPdf === "function"
+    ? (req: NativePdfRequest) => app.printToPdf!(req)
     : typeof cap.nativePromise === "function"
       ? (req: NativePdfRequest) => cap.nativePromise!("App", "printToPdf", req)
       : null;
   if (!invoke) return null;
-
   return {
-    async printToPdf(request: NativePdfRequest, signal?: AbortSignal): Promise<void> {
-      if (signal?.aborted) throw stoppedRefusal();
-      const sanitized: NativePdfRequest = {
-        ...request,
-        baseUrl: safeBaseUrl(request.baseUrl),
-      };
-      await invoke(sanitized);
-      if (signal?.aborted) throw stoppedRefusal();
+    async printToPdf(request, signal) {
+      if (signal?.aborted) throw stopped();
+      await invoke({ ...request, baseUrl: safeBaseUrl(request.baseUrl) });
+      if (signal?.aborted) throw stopped();
     },
-    baseUrl(): string {
-      return safeBaseUrl(win?.location?.href ?? (typeof document !== "undefined" ? document.baseURI : undefined));
-    },
+    baseUrl: () => safeBaseUrl(win?.location?.href ?? (typeof document !== "undefined" ? document.baseURI : undefined)),
   };
 }
 
-export function openMobilePrintSurface(
-  options: { readonly width: number; readonly height: number },
-  hostDoc?: Document,
-): PrintSurfaceHandle {
+export function openMobilePrintSurface(options: { readonly width: number; readonly height: number }, hostDoc?: Document): PrintSurfaceHandle {
   const owner = hostDoc ?? (typeof document !== "undefined" ? document : undefined);
   if (!owner?.body) throw new Error("The print window could not be opened.");
-  const iframe = owner.createElement("iframe");
-  iframe.setAttribute("aria-hidden", "true");
-  iframe.setAttribute("tabindex", "-1");
-  iframe.style.cssText =
-    `position:fixed;left:-10000px;top:0;width:${Math.max(100, Math.round(options.width))}px;height:${Math.max(100, Math.round(options.height))}px;border:0;visibility:hidden;pointer-events:none;`;
-  owner.body.appendChild(iframe);
-  const win = iframe.contentWindow;
-  const doc = iframe.contentDocument;
-  if (!win || !doc) {
-    iframe.remove();
-    throw new Error("The print window could not be opened.");
-  }
+  const frame = owner.createElement("iframe");
+  frame.setAttribute("aria-hidden", "true");
+  frame.setAttribute("tabindex", "-1");
+  const px = (n: number) => `${Math.max(100, Math.round(n))}px`;
+  frame.style.cssText = `position:fixed;left:-10000px;top:0;width:${px(options.width)};height:${px(options.height)};border:0;visibility:hidden;pointer-events:none;`;
+  owner.body.appendChild(frame);
+  if (!frame.contentWindow || !frame.contentDocument) { frame.remove(); throw new Error("The print window could not be opened."); }
   let closed = false;
   return {
-    win,
-    doc,
-    resize(width: number, height: number): void {
-      if (closed) return;
-      iframe.style.width = `${Math.max(100, Math.round(width))}px`;
-      iframe.style.height = `${Math.max(100, Math.round(height))}px`;
-    },
-    close(): void {
-      if (closed) return;
-      closed = true;
-      iframe.remove();
-    },
+    win: frame.contentWindow,
+    doc: frame.contentDocument,
+    resize(w, h) { if (!closed) { frame.style.width = px(w); frame.style.height = px(h); } },
+    close() { if (!closed) { closed = true; frame.remove(); } },
   };
 }
 
@@ -383,48 +243,31 @@ export function createMobilePdfBackend(deps: ProbeMobilePdfDeps = {}): MobilePdf
   if (!port) return null;
   return {
     openSurface: options => openMobilePrintSurface(options),
-    prepareRequest: (page, settings, options) => serializePreparedPageForNative(page, settings, {
-      baseUrl: port.baseUrl(),
-      ...options,
-    }),
+    prepareRequest: (page, settings, options) => serializePreparedPageForNative(page, settings, { baseUrl: port.baseUrl(), ...options }),
     printToPdf: (request, signal) => port.printToPdf(request, signal),
     baseUrl: () => port.baseUrl(),
   };
 }
 
-export function createMobilePrinting(options: {
-  readonly port: MobilePdfPort;
-  readonly signal: AbortSignal;
-}): PrintingController {
+export function createMobilePrinting(options: { readonly port: MobilePdfPort; readonly signal: AbortSignal }): PrintingController {
   let active = 0;
-
-  const service: Printing = {
-    async pdf(_html, _rawOptions, callSignal): Promise<Uint8Array> {
-      const scope = AbortSignal.any([options.signal, callSignal]);
-      if (scope.aborted) throw stoppedRefusal();
-      throw new Refusal("off", {
-        en: "This device exports PDF through Obsidian's native print sheet and cannot return PDF bytes.",
-        zh: "这台设备通过 Obsidian 原生打印导出 PDF，无法直接返回 PDF 字节。",
-      });
-    },
-    async printToPdf(request, callSignal): Promise<void> {
-      const scope = AbortSignal.any([options.signal, callSignal]);
-      if (scope.aborted) throw stoppedRefusal();
-      active++;
-      try {
-        await options.port.printToPdf(request, scope);
-      } catch (error) {
-        if (error instanceof Refusal) throw error;
-        if (scope.aborted) throw stoppedRefusal();
-        throw new Refusal("failed", { en: "Could not render the PDF.", zh: "无法生成 PDF 文件。" });
-      } finally {
-        active--;
-      }
-    },
-  };
-
   return {
-    service,
+    service: {
+      async pdf(_h, _o, callSignal) {
+        if (AbortSignal.any([options.signal, callSignal]).aborted) throw stopped();
+        throw new Refusal("off", { en: "This device exports PDF through Obsidian's print sheet and cannot return PDF bytes.", zh: "这台设备通过 Obsidian 原生打印导出 PDF，无法直接返回 PDF 字节。" });
+      },
+      async printToPdf(request, callSignal) {
+        const scope = AbortSignal.any([options.signal, callSignal]);
+        if (scope.aborted) throw stopped();
+        active++;
+        try { await options.port.printToPdf(request, scope); } catch (error) {
+          if (error instanceof Refusal) throw error;
+          if (scope.aborted) throw stopped();
+          throw new Refusal("failed", { en: "Could not render the PDF.", zh: "无法生成 PDF 文件。" });
+        } finally { active--; }
+      },
+    } satisfies Printing,
     get activeCount() { return active; },
     async dispose() {},
   };
