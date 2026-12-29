@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { history, undo } from "@codemirror/commands";
-import { EditorState, Text } from "@codemirror/state";
+import { EditorState, Text, type Extension } from "@codemirror/state";
+import { StreamLanguage } from "@codemirror/language";
+import { tags } from "@lezer/highlight";
 import type { EditorView } from "@codemirror/view";
 import type { App, Editor } from "obsidian";
 import { installObsidianStub } from "./obsidian-stub.ts";
@@ -15,13 +17,14 @@ const { editorInfoField } = await import("../../../src/ui/rich-field/internals.t
 const { choose, opened, readTriggerPrefix, textCommands, Triggers } = await import("../../../src/ui/rich-field/triggers.ts");
 const { addPicks, picked, picksOf, pickStands } = await import("../../../src/ui/rich-field/picks.ts");
 
-function makeFakeView(docText: string, head: number, notePath = "Note.md") {
+function makeFakeView(docText: string, head: number, notePath = "Note.md", language: Extension = []) {
   let charsRead = 0;
   let state = EditorState.create({
     doc: docText,
     selection: { anchor: head },
     extensions: [
       history(),
+      language,
       picked,
       editorInfoField.init(() => ({ file: { path: notePath } }) as never),
     ],
@@ -78,6 +81,27 @@ function makeFakeView(docText: string, head: number, notePath = "Note.md") {
       charsRead = 0;
     },
   };
+}
+
+for (const place of ["canvas", "cell", "frontmatter"] as const) {
+  test(`no hidden waiting action or block command in ${place}`, { tags: ["editor.insert-menu"] }, () => {
+    const opens = place === "frontmatter" ? "/" : "@";
+    const yaml = StreamLanguage.define({
+      token(stream) { stream.skipToEnd(); return "frontmatter"; },
+      tokenTable: { frontmatter: tags.meta },
+    });
+    const fake = makeFakeView(opens, 1, place === "canvas" ? "" : "N.md", place === "frontmatter" ? yaml : []);
+    if (place === "cell") Object.assign(fake.editor, { inTableCell: true });
+    const list = new Triggers({ workspace: {} } as App);
+    let searches = 0;
+    list.add({
+      id: "test.menu", opens, find() { searches++; return ["row"]; }, show() {}, text: () => "row",
+      ...(opens === "@" ? { waiting: () => ({ label: "Ask" }) } : {}),
+    });
+    assert.ok(!list.onTrigger({ line: 0, ch: 1 }, fake.editor));
+    assert.equal(searches, 0);
+    list.close();
+  });
 }
 
 test("a failing find leaves the next trigger on the same character available", { tags: ["editor.insert-menu"] }, () => {

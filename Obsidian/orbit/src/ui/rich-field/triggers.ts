@@ -35,7 +35,7 @@ import { addPicks, picksOf } from "./picks.ts";
 import type { Asking, Picked, Shape, Trigger, TriggerFound } from "./types.ts";
 import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
 
-type WithView = Editor & { readonly cm?: EditorView };
+type WithView = Editor & { readonly cm?: EditorView; readonly inTableCell?: boolean };
 
 interface Place {
   readonly at: Pick<Asking, "where" | "note" | "sends">;
@@ -134,7 +134,7 @@ export function readTriggerPrefix(doc: Text, head: number, maxBack = LONGEST + 2
   return newline >= 0 ? chunk.slice(newline + 1) : chunk;
 }
 
-const LITERAL = /codeblock|inline-code|math|comment/;
+const LITERAL = /codeblock|inline-code|math|comment|frontmatter/;
 export const literalAt = (state: EditorState, at: number): boolean =>
   LITERAL.test(syntaxTree(state).resolveInner(at, -1).type.name);
 
@@ -376,7 +376,9 @@ export class Triggers extends EditorSuggest<Row> {
     const mainHead = main.state.selection.main.head;
     const activePicks = picksOf(main.state);
 
+    const noteBody = at.note && main === view && !(editor as WithView).inTableCell;
     for (const { trigger, query } of candidates) {
+      if (at.where === "note" && trigger.waiting && !noteBody) continue;
       const length = query.length + trigger.opens.length;
       const from = head - length;
       const mainFrom = mainHead - length;
