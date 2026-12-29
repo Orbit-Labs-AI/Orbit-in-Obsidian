@@ -107,7 +107,7 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     const key = await screen.run(async (paper: object) => { const key = await votes.make(paper as never); await votes.cast("p-marta", key, [0]); await votes.cast("p-shen", key, [1]); await votes.cast("p-jonas", key, [1]); return key; }, PAPER);
     await open(key);
     await answer(1);
-    await until(() => document.querySelector(".orbit-dialog .orbit-button[data-tone=main]")?.textContent === "End the vote");
+    await shows("4 of 4 have voted");
     await press("End the vote");
     await shows("Counting, with the result in about two minutes.");
     await screen.run(() => { votes.jump(125_000); });
@@ -121,6 +121,7 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     await press("Add the reason");
     await until((key: DecisionKey) => votes.row(key).reason.length > 0, key);
     await shows("It takes the colours better.");
+    await shows("“Which paper for the cover?” The reason is written down");
     await picture("decided-1100");
   }));
 
@@ -136,10 +137,10 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     await answer(2);
     deepStrictEqual((await read()).map(one => one.split("|", 1)[0]), ["off", "off", "out"], "what isn’t tied can’t be chosen");
     await answer(1);
-    await shows("2 tasks can begin.");
+    await shows("2 tasks can begin; no day to look again.");
     await press("2 tasks can begin");
     for (const step of ["Start it", "Cancel it"]) { await press("can begin", step === "Start it" ? 0 : -1); await press(step); }
-    await shows("Starts 1 task, cancels 1.");
+    await shows("Starts 1 task, cancels 1; no day to look again.");
     await picture("tie-1100");
     await screen.key("Escape");
     await screen.click(await screen.at(".orbit-dialog textarea"));
@@ -150,6 +151,18 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     await press("Undo");
     await until((key: DecisionKey, start: TaskKey, stop: TaskKey) => !votes.row(key).outcome && votes.status(start) === "todo" && votes.status(stop) === "todo", key, start, stop);
     await shows("Tie: you choose among the answers that are tied.");
+  }));
+
+  test("whoever is named breaks a tie, also where a vote asks for more than half; the others read who it is and choose nothing", { tags: ["decision.tie-breaker"] }, t => use(t, async ({ screen, open, shows, read }) => {
+    const key = await screen.run(async (paper: object) => {
+      const key = await votes.make({ ...paper, tieBreaker: "p-anna", majority: true } as never);
+      await votes.cast("p-marta", key, [0]); await votes.cast("p-shen", key, [1]);
+      await votes.end(key);
+      return key;
+    }, PAPER);
+    await open(key);
+    await shows("Tie: Anna decides, also without more than half.");
+    deepStrictEqual((await read()).map(one => one.split("|", 1)[0]), ["shown", "shown", "shown"]);
   }));
 
   test("when the question changed the page says what one had chosen and preselects nothing", { tags: ["decision.wording"] }, t => use(t, async ({ screen, open, answer, shows, read, picture }) => {
@@ -230,6 +243,8 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     await open(key);
     await answer(2);
     await picture("ugly-360-zh");
+    const foot = await screen.run(() => { const { bottom, left } = document.querySelector(".orbit-dialog")!.getBoundingClientRect(); return [2, 8, 16].map(up => Boolean(document.elementFromPoint(left + 60, bottom - up)?.closest(".orbit-action-row"))); });
+    deepStrictEqual(foot, [true, true, true], "the line of actions stands at the lower edge, and no answer shows below it");
     const { over, low, count, told } = await screen.run(() => {
       const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, box = dialog.getBoundingClientRect(), found = [...dialog.querySelectorAll<HTMLElement>("button")].filter(one => one.getClientRects().length && getComputedStyle(one).visibility === "visible").map(one => ({ height: Math.round(one.getBoundingClientRect().height), words: one.innerText.slice(0, 20) }));
       return {
@@ -244,15 +259,15 @@ describe("a decision in a real window", { concurrency: 3 }, () => {
     ok(!/p-(lin|max|ouyang)|undefined|null/.test(told), told);
   }, { language: "zh", width: 360, height: 780, touch: true }));
 
-  test("at rest one thing stands out: at most four actions, one of them filled, one folded line and no open field", { tags: ["decision.details"] }, t => use(t, async ({ screen, open, answer, until }) => {
+  test("at rest one thing stands out: while a vote runs at most four quiet actions, one folded line and no open field, for the act is the press on an answer", { tags: ["decision.details"] }, t => use(t, async ({ screen, open, answer, until }) => {
     const key = await screen.run(async (paper: object) => { const key = await votes.make(paper as never); await votes.cast("p-marta", key, [0]); await votes.cast("p-shen", key, [1]); await votes.cast("p-jonas", key, [1]); return key; }, PAPER);
     await open(key);
     await answer(1);
-    await until(() => document.querySelector(".orbit-dialog .orbit-button[data-tone=main]") !== null);
+    await until(() => document.querySelector(".orbit-dialog .orbit-disclosure")?.textContent?.includes("4 of 4 have voted") === true);
     const seen = await screen.run(() => {
       const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!, shown = (selector: string) => [...dialog.querySelectorAll<HTMLElement>(selector)].filter(one => one.getClientRects().length && getComputedStyle(one).visibility === "visible" && getComputedStyle(one).opacity !== "0").length;
       return { actions: shown(".orbit-action-row button"), filled: shown(".orbit-button[data-tone=main]"), lines: shown(".orbit-disclosure"), inputs: shown("input, textarea") };
     });
-    ok(seen.actions <= 4 && seen.filled === 1 && seen.lines === 1 && seen.inputs === 0, JSON.stringify(seen));
+    ok(seen.actions <= 4 && seen.filled === 0 && seen.lines === 1 && seen.inputs === 0, JSON.stringify(seen));
   }));
 });

@@ -6,7 +6,7 @@ import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorInput } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, list, menu, Native, PickerList, PlainField, popover, pressIn, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
+  ActionRow, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, ItemLink, lastPress, list, menu, Native, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
   type Child, type Fold, type Form, type From, type Life, type Line as MenuLine, type Opened as Unfolded, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { RepeatEditor } from "./repeat.ts";
@@ -347,7 +347,7 @@ export class PageView extends View {
   }
 
   lineWords(line: Line, linked = false): Words {
-    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" ? one : "day" in one ? inside(both(language => formatDay(one.day, language)))! : authorLabel(this.#author({ person: one.person }))]])));
+    return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" || "zh" in one ? one : "day" in one ? inside(both(language => formatDay(one.day, language)))! : authorLabel(this.#author({ person: one.person }))]])));
   }
   line(line: Line, at: number): Child {
     const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: "task", bare: true, onOpen: () => { this.go(one.item); } })]] : []));
@@ -402,10 +402,10 @@ export class PageView extends View {
   reason(step: Step): Child {
     const { page, screen } = this, { words: asked } = step;
     return h(Native, { key: `reason:${step.id}`, mount: (element: HTMLElement, life: Life) => {
-      const label = screen.say(pair(asked!.name)), pressed = pressIn(element, life);
+      const label = screen.say(pair(asked!.name)), press = lastPress(element, life);
       const composer = screen.writing(life).composer(element, {
         shape: "short", label, hint: label, draft: this.draft(`step:${step.id}`), sendLabel: screen.say(pair(step.name)), ...(!asked!.needed && { sendEmpty: screen.say(pair(step.name)) }), onCancel: () => { page.drop(); },
-        send: async typed => await page.confirm(typed, pressed()) ? { done: true } : { failed: screen.say(page.troubles.peek().get(step.id) ? pair(page.troubles.peek().get(step.id)!.says) : words.gone) },
+        send: async typed => await page.confirm(typed, press()) ? { done: true } : { failed: screen.say(page.troubles.peek().get(step.id) ? pair(page.troubles.peek().get(step.id)!.says) : words.gone) },
       });
       life.own(page.writes({ settle: () => composer.settle(), get field() { return !composer.field.empty; } }));
       composer.field.focus();
@@ -480,7 +480,7 @@ export class PageView extends View {
     if (!now) return sentence(words.loading, {});
     if (!shown) return h(AlertBar, { text: now.fate === "on-its-way" ? words.away : words.unknown });
     const { words: said, centre, add } = this.arranged.value, sign = h(StateMark, { state: shown.state.mark, words: "none" });
-    const stateWord = this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : pair(shown.state.words);
+    const stateWord = !shown.state.whole && this.states().length ? h(EditableWord, { name: words.state, value: pair(shown.state.words), sign, change: { turn: menu(() => this.states()) as never } }) : pair(shown.state.words);
     return [
       this.sentence(said, stateWord, this.where()),
       now.fate === "deleted" ? this.gone(now) : shown.lines.slice(0, 1).map((line, at) => this.line(line, at)),

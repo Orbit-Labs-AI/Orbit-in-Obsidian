@@ -140,7 +140,8 @@
     overflow: auto;
     overscroll-behavior: contain;
     scroll-padding-block-end: calc(var(--orbit-target) + 24px);
-    padding: 2px 24px 20px;
+    --orbit-foot: 20px;
+    padding: 2px 24px var(--orbit-foot);
   }
 
   /* What is written where it stands keeps the line of the page; the edge of its field stands outside. */
@@ -184,7 +185,8 @@
   /* What one can do now stays in sight below a long text. */
   .orbit-dialog-text > .orbit-action-row {
     position: sticky;
-    inset-block-end: 0;
+    /* It stands at the edge itself: below it, in the room that the page leaves there, nothing may show through. */
+    inset-block-end: calc(-1 * var(--orbit-foot));
     z-index: 1;
     padding-block: 6px;
     background: var(--orbit-ground);

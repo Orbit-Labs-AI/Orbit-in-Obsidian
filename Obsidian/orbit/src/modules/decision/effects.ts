@@ -3,10 +3,9 @@ import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
 import type { Day, Of, Stay } from "../../kernel/index.ts";
 import { closed } from "../../shared/tasks.ts";
 import {
-  ActionRow, asWritten, dateSlip, EditableWord, fill, formatDay, h, menu, PlainField, sentence, state, UnfoldingAction,
+  ActionRow, asWritten, dateSlip, EditableWord, fill, formatDay, h, pair, menu, PlainField, sentence, state, UnfoldingAction,
   type Child, type Keep, type Life, type Line, type State, type Words,
 } from "../../ui/index.ts";
-import { pair } from "./list.ts";
 import type { People } from "./people.ts";
 
 type Steps = NonNullable<Of<typeof conclude.input>["apply"]>;

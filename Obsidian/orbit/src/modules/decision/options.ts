@@ -5,12 +5,12 @@ import { sends } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
 import { digest, undo, type ActId, type Context, type Day, type Draw, type Name, type Of } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Answers, asWritten, Button, counted, h, mount, Native, PlainField, pressIn, state, toast, UnfoldingAction,
+  ActionRow, AlertBar, Answers, asWritten, Button, counted, h, mount, Native, pair, PlainField, lastPress, state, toast, UnfoldingAction,
   type Answer, type Child, type From, type Keep, type Life, type State, type Words,
 } from "../../ui/index.ts";
 import { ballotWriter, isEmpty, nothing, type Ballot } from "./ballots.ts";
 import { effects } from "./effects.ts";
-import { pair, why } from "./list.ts";
+import { why } from "./list.ts";
 import type { People } from "./people.ts";
 import { poll, showPoll } from "./poll.ts";
 
@@ -126,7 +126,7 @@ export const options = (context: Context, people: People): Draw => (screen, stay
         return text === null ? { outcome: inOrder(choice.peek()) } : text && text.length <= decisionLimits.option ? { words: text } : null;
       };
       const settle = (): Child => h(Native, { key: `settle:${wording}`, mount: (element: HTMLElement, active: Life) => {
-        const pressed = pressIn(element, active), label = stay.say(decisionFields.reason), act = stay.say(carries ? { zh: words.carry[0], en: words.carry[1] } : conclude.name);
+        const pressed = lastPress(element, active), label = stay.say(decisionFields.reason), act = stay.say(carries ? { zh: words.carry[0], en: words.carry[1] } : conclude.name);
         const begin = (base?: { text: string; revision: string }) => {
           if (active.ended) return;
           context.use(fields)(active).composer(element, {
@@ -183,7 +183,7 @@ export const options = (context: Context, people: People): Draw => (screen, stay
           label: pair(decisionFields.options), answers, several, chosen: deciding ? chosen : voting && writing.value ? [...several ? idsOf(stands) : [], OTHER] : idsOf(stands), ...voting ? { onPick: press } : deciding ? { onPick: choose } : {},
         }),
         voting && writing.value && h(Native, { key: "own", mount: (element: HTMLElement, active: Life) => {
-          const pressed = pressIn(element, active), label = stay.say({ zh: words.other[0], en: words.other[1] });
+          const pressed = lastPress(element, active), label = stay.say({ zh: words.other[0], en: words.other[1] });
           context.use(fields)(active).composer(element, {
             label, hint: label, shape: "line", enter: "send", draft: ["decision", prefix, "own"], sendLabel: stay.say(vote.name), onCancel: () => { writing.value = false; },
             send: async typed => {

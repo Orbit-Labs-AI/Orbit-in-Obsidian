@@ -12,7 +12,7 @@ import { kernel, memory, modules, wear } from "../../detail/page/page.ts";
 /** Everybody who votes here, by the ID that must never be read on the page. */
 export const NAMES: Readonly<Record<string, string>> = {
   "p-lin": "林澈", "p-shen": "沈以宁", "p-marta": "Marta Okafor", "p-jonas": "Jonas Weber", "p-max": "Maximiliane Hohenstein-Brückner", "p-ouyang": "欧阳若曦", "p-bart": "Bartholomew Featherstonehaugh", "p-aygul": "阿依古丽·买买提",
-  "p-situ": "司徒文远", "p-wei": "Wei Ning", "p-chen": "陈思源", "p-ola": "Aleksandra Wojciechowska",
+  "p-anna": "Anna", "p-situ": "司徒文远", "p-wei": "Wei Ning", "p-chen": "陈思源", "p-ola": "Aleksandra Wojciechowska",
 };
 const ME = "p-lin";
 type Input = Partial<Of<typeof createDecision.input>> & { readonly question: string };

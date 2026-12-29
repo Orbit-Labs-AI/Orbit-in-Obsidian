@@ -2,9 +2,9 @@ import { correctWording, decisionFields, decisions, decisionRefusals, reword, tu
 import { sends } from "../../contracts/detail.ts";
 import { digest, type Context, type Draw, type Name, type Of, type Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, fill, h, mount, Native, PlainField, Segmented, sentence, state, UnfoldingAction, type Child, type From, type Keep, type Life, type State, type Words,
+  ActionRow, AlertBar, asWritten, Button, fill, h, mount, Native, pair, PlainField, Segmented, sentence, state, UnfoldingAction, type Child, type From, type Keep, type Life, type State, type Words,
 } from "../../ui/index.ts";
-import { pair, why } from "./list.ts";
+import { why } from "./list.ts";
 import type { People } from "./people.ts";
 import { poll, showPoll, type Poll } from "./poll.ts";
 import { rulesOf } from "./rules.ts";

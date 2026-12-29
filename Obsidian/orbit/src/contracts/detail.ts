@@ -128,11 +128,12 @@ export const itemKind = <const K extends string>(kind: K) => ({
 });
 
 export type Mark = "backlog" | "todo" | "in-progress" | "in-review" | "done" | "canceled" | "waiting" | "overdue" | "failed" | "running";
-export type Said = string | number | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day };
+/** A name says the same in both languages, such as several people or a part of a sentence. */
+export type Said = string | number | Name | { readonly item: Key; readonly title: string } | { readonly person: string } | { readonly day: Day };
 export interface Line { readonly words: Name; readonly with?: Readonly<Record<string, Said>>; readonly tone?: "crit" | "warn" | "ai"; readonly acts?: readonly Step[] }
 
 export interface Answer { readonly words: string; readonly along: readonly Seen[] }
-export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number>> }
+export interface Told { readonly words: Name; readonly with?: Readonly<Record<string, string | number | Name>> }
 export interface Step {
   readonly id: string;
   readonly name: Name;
@@ -164,7 +165,8 @@ interface Shown {
   readonly values: Values;
   readonly texts: Readonly<Record<string, Text>>;
   readonly path: readonly { readonly title: string; readonly item?: Key }[];
-  readonly state: { readonly words: Name; readonly mark: Mark };
+  /** `whole`: the words are a sentence of their own, not one word that a step changes. */
+  readonly state: { readonly words: Name; readonly mark: Mark; readonly whole?: true };
   readonly lines: readonly Line[];
 }
 export type ItemNow =

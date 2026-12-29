@@ -3,9 +3,8 @@ import { amongOf, openItem, openNew, sends } from "../../contracts/detail.ts";
 import { Refusal, type Draw, type Name, type Of } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { reminders } from "./waiting.ts";
-import { AlertBar, asWritten, Button, EmptyState, formatDay, h, list, mount, Page, Segmented, state, type From, type Words } from "../../ui/index.ts";
+import { AlertBar, asWritten, Button, EmptyState, formatDay, h, list, mount, Page, pair, Segmented, state, type From, type Words } from "../../ui/index.ts";
 
-export const pair = ({ zh, en }: Name): Words => [zh, en];
 export const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存或读取决策，请重试。", "Could not save or read the decision. Try again."];
 const title: Words = ["决策", "Decisions"];
 const tabs = [

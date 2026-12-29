@@ -1,7 +1,6 @@
 import { decisionLimits, updateDecision, type Decision } from "../../contracts/decision.ts";
 import type { Of, Stay } from "../../kernel/index.ts";
-import { EditableWord, fill, h, menu, PickerList, PlainField, sentence, state, type Child, type PickerOption, type Words } from "../../ui/index.ts";
-import { pair } from "./list.ts";
+import { EditableWord, fill, h, menu, pair, PickerList, PlainField, sentence, state, type Child, type PickerOption, type Words } from "../../ui/index.ts";
 import type { People } from "./people.ts";
 import { breakerOf } from "./poll.ts";
 

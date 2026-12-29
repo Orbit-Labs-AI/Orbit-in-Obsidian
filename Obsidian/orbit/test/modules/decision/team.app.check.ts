@@ -15,8 +15,13 @@ const call = (id: string, input: object) => hand.run(async (id, input) => {
 }, id, input);
 const show = (words: string) => hand.until(words, words => document.body.innerText.includes(words), words);
 const press = async (words: string) => { await hand.until(words, words => [...document.querySelectorAll<HTMLElement>("button, [role=button], [role^=menuitem]")].some(one => one.getClientRects().length > 0 && one.innerText.trim() === words), words); await hand.press(words, words); };
-const answer = (at: number) => hand.reach(`answer ${at}`, at => document.querySelectorAll(".orbit-dialog button.orbit-answers-press")[at], at);
-const stands = (at: number, on: boolean) => hand.until(`answer ${at} ${on}`, (at, on) => document.querySelectorAll<HTMLElement>(".orbit-dialog button.orbit-answers-press")[at]?.ariaChecked === String(on), at, on);
+const answer = (at: number) => hand.reach(`answer ${at}`, at => document.querySelectorAll(".orbit-dialog-body:not([inert]) button.orbit-answers-press")[at], at);
+const stands = (at: number, on: boolean) => hand.until(`answer ${at} ${on}`, (at, on) => document.querySelectorAll<HTMLElement>(".orbit-dialog-body:not([inert]) button.orbit-answers-press")[at]?.ariaChecked === String(on), at, on);
+/** What stands on my ballot in the record, not only on the page. */
+const cast = (decision: string, labels: readonly string[] | null) => hand.until(`ballot ${labels}`, async (decision, labels) => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  return JSON.stringify((await orbit.me.call(orbit.named("decision.get"), { decision })).out.poll.ballots[0]?.labels ?? null) === JSON.stringify(labels);
+}, decision, labels);
 const later = () => hand.run(() => { const { clock } = (window as any).app.plugins.plugins.orbit.running.host, now = clock.now.bind(clock); clock.now = () => now() + 200_000; });
 const close = async () => { await hand.key("Escape", "Escape", 27); await hand.until("closed", () => !document.querySelector(".orbit-dialog")); };
 /** What sticks out of the dialog at the side, or is cut there. */
@@ -39,15 +44,15 @@ await walk(session, hand, "team decision", ready, [["one press votes, the keyboa
   await show(say("2 人中 1 人已投票", "1 of 2 have voted"));
   await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog [role=radio][aria-checked=true]")!.focus());
   await hand.key("ArrowDown", "ArrowDown", 40);
-  assert.deepEqual((await get()).poll.ballots[0].labels, [options[0]!.words], "an arrow chooses nothing");
+  await cast(decision, [options[0]!.words]);
   await hand.key(" ", "Space", 32);
   await stands(1, true);
-  assert.deepEqual((await get()).poll.ballots[0].labels, [options[1]!.words]);
+  await cast(decision, [options[1]!.words]);
   await hand.picture("vote");
   assert.deepEqual(await over(), []);
   await answer(1);
   await show(say("已撤回你的选票。", "Your vote is withdrawn."));
-  assert.equal((await get()).poll.ballots.length, 0);
+  await cast(decision, null);
   await press(say("撤销", "Undo"));
   await stands(1, true);
   await press(say("结束投票", "End the vote"));
@@ -80,6 +85,7 @@ await walk(session, hand, "team decision", ready, [["one press votes, the keyboa
   await hand.type(own);
   await hand.key("Enter", "Enter", 13);
   await hand.until("own answer stands with the others", own => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [role=checkbox][aria-checked=true]")].some(one => one.innerText.includes(own)), own);
+  await cast(decision, options.map(one => one.words));
   const { ballots } = (await get()).poll;
   assert.deepEqual([ballots.length, ballots[0].labels, ballots[0].words], [1, options.map(one => one.words), own]);
   await hand.picture("several");
