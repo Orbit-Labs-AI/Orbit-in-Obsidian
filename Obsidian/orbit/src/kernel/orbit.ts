@@ -143,7 +143,7 @@ export class Orbit {
   readonly #gate: Gate;
   readonly #stop = new AbortController();
   readonly #parts = new Map<string, Part>();
-  readonly #ordered: Part[] = [];
+  readonly #parentsFirst: Part[] = [];
   readonly #follows: Follows;
   readonly #hears = new Map<Signal<any>, Set<(value: any, from: Caller) => void>>();
   readonly #callers = new WeakMap<Speaker, Caller>();
@@ -234,7 +234,7 @@ export class Orbit {
         here = Math.max(here, visit(parent) + 1);
       }
       checking.delete(part);
-      this.#ordered.push(part);
+      this.#parentsFirst.push(part);
       seen.set(part, here);
       return here;
     };
@@ -441,7 +441,7 @@ export class Orbit {
 
   #apply(): void {
     const turnedOn: Part[] = [], turnedOff: Part[] = [];
-    for (const part of this.#ordered) {
+    for (const part of this.#parentsFirst) {
       const on = this.#when(part.of.when) && (part.of.fixed === true || this.#value("orbit", `on.${part.id}`) !== false)
         && (part.of.needs ?? []).every(need => this.part(need.id).on);
       if (on === part.on) continue;
@@ -652,9 +652,13 @@ export class Orbit {
     const watch = this.#watch(caller, part);
     const services = new Map<Service, unknown>();
     const denied = () => new Refusal("not-allowed", "a module can act only on its own device records");
-    const own: Caller = { ...caller, own: part, observe: name => { if (!part.ownsDevice(name)) throw denied(); } };
-    const { get, all } = this.#gate.look(own.by, signal, own.observe);
-    const voice = Object.freeze({ ...this.#speaker(own), get, all });
+    const check = (name: string) => { if (!part.ownsDevice(name)) throw denied(); };
+    const own: Caller = { ...caller, own: part, observe: check };
+    const voice = Object.freeze<Context["own"]>({
+      ...this.#speaker(own),
+      get: (of, id) => { check(of.id); return watch.get(of, id); },
+      all: (of, scope) => { check(of.id); return watch.all(of, scope); },
+    });
     this.#callers.set(voice, own);
     const source = (from?: Speaker, job = false) => {
       this.#gate.outside();

@@ -39,7 +39,8 @@ function receipts() {
   const publish = operation({ ...base("publish"), id: "mail.publish", does: "write", agent: "may", input: given, says: () => "publish", writes: [kernel.writes(shared, { create: true })] });
   const deliver = operation({ ...base("deliver"), id: "mail.deliver", does: "reach", agent: "may", input: given, says: () => "deliver" });
   const saved = kernel.signal<string>("mail.saved");
-  const of = contract({ id: "mail", collections: [rows, shared], reads: [notes], operations: { save, publish, deliver } });
+  const peek = operation({ ...base("peek"), id: "mail.peek", does: "read", agent: "may", input: given, output: kernel.text(300) });
+  const of = contract({ id: "mail", collections: [rows, shared], reads: [notes], operations: { save, publish, deliver, peek } });
   let context: kernel.Context;
   const module: kernel.Module = { of, load: async () => ({ default: kernel.implement(of, ctx => {
     context = ctx;
@@ -48,6 +49,7 @@ function receipts() {
         const note = id === "copy" ? [...tx.all(notes)][0]!.title : id;
         tx.create(rows, { note }, { key: id });
       },
+      peek: ({ id }) => id === "all" ? [...ctx.own.all(rows)].map(row => row.note).sort().join(",") : ctx.own.get(rows, id)?.note ?? "",
       publish(tx, { id }) { tx.create(shared, { note: id }); },
       deliver: { async run({ id }) {
         await ctx.work.run({ lane: "now", from: ctx.own }, async turn => {
@@ -57,7 +59,7 @@ function receipts() {
       } },
     } };
   }) }) };
-  return { module, rows, shared, save, publish, deliver, saved, get context() { return context; } };
+  return { module, rows, shared, save, publish, deliver, saved, peek, get context() { return context; } };
 }
 
 test("an agent can cause a device receipt, not a shared write, a reach or another module's operation in the module's name", { tags: ["ops.operator-attribution"] }, async () => {
@@ -134,6 +136,22 @@ test("the module's voice cannot pass a private record on through a silent transa
   await assert.rejects(world.finish(work.run({ from: own }, turn => turn.call(mail.save, { id: "copy" }))), denied);
   await assert.rejects(world.finish(run.call(mail.deliver, { id: "copy" })), denied);
   assert.equal([...me.all(mail.rows)].length, 0);
+});
+
+test("watched reads through the module voice follow one device record or the whole collection", { tags: ["ops.dispatch"] }, async () => {
+  const mail = receipts(), { me, world } = await setup([mail.module]);
+  const row: string[] = [], all: string[] = [];
+  me.answer(mail.peek, { id: "a" }, answer => row.push(answer));
+  await world.run();
+  await world.finish(mail.context.own.call(mail.save, { id: "b" }));
+  await world.run();
+  assert.deepEqual(row, [""]);
+  me.answer(mail.peek, { id: "all" }, answer => all.push(answer));
+  await world.run();
+  await world.finish(mail.context.own.call(mail.save, { id: "a" }));
+  await world.run();
+  assert.deepEqual(row, ["", "a"]);
+  assert.deepEqual(all, ["b", "a,b"]);
 });
 
 test("a pending module receipt does not change the caller of a separate save or bind its services", { tags: ["ops.operator-attribution"] }, async () => {
