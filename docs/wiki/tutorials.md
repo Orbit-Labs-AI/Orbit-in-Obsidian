@@ -22,7 +22,7 @@ At the end of this walkthrough, your test vault holds an intertidal survey note,
 1. Create a new note named `Autumn Survey.md` and write a short paragraph plus one checkbox line: `- [ ] Check salinity log for Station B`.
    You should see an ordinary Markdown note with an unticked checkbox and no extra markup added by Orbit.
 2. Open the command palette with Cmd+P on macOS (Ctrl+P on Windows and Linux) and run **Open the board**.
-   You should see the board open in a tab, with a first-entry guide card pointing out the layout buttons; press **Next** to read it or **Skip** to close it.
+   You should see the board open in a tab, with a first-entry guide card pointing out the layout buttons; move through it step by step, or skip the rest to close it.
 3. Press **New task**, enter `Compile autumn survey summary` as the title, inspect the default due date seven days ahead (or click the date and pick **Tomorrow**), then press **Create**.
    You should see the new task appear on the board under **Today** and **Todo**, while your note stays untouched.
 4. On the board, expand **Checkboxes in notes**, find `Check salinity log for Station B`, and turn it into a task by giving it a due date.
