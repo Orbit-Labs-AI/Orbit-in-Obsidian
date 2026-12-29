@@ -3,7 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Span } from "../../shared/markdown/tree.ts";
 import type { NotePlace } from "../host.ts";
-import type { End } from "../life.ts";
+import type { Life } from "../life.ts";
 
 const GLOWS_MS = 1_600, GLOW = "orbit-place", FOLDS = 12;
 
@@ -52,10 +52,11 @@ export async function unfoldHeadings(drawn: () => HTMLElement | null, above: () 
 }
 
 /** Marks these words for a moment without touching the page. */
-export function glow(range: Range, after: (ms: number, run: () => void) => End): void {
+export function glow(range: Range, life: Life): void {
   const win = range.startContainer.ownerDocument!.defaultView, marks = win?.CSS.highlights;
-  if (!win || !marks) return;
+  if (!win || !marks || life.ended) return;
   const mark = new win.Highlight(range);
   marks.set(GLOW, mark);
-  after(GLOWS_MS, () => { if (marks.get(GLOW) === mark) marks.delete(GLOW); });
+  const stop = life.own(() => { if (marks.get(GLOW) === mark) marks.delete(GLOW); });
+  life.after(GLOWS_MS, stop);
 }

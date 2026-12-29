@@ -180,7 +180,7 @@ describe("one-step installer for Windows", () => {
     const shell = path.join(process.env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const command = [
       '$lock = [IO.File]::Open($env:LOCKED, "Open", "Read", "Read")',
-      'try { & $env:SHELL_EXE -NoProfile -ExecutionPolicy Bypass -File $env:INSTALLER -Vault $env:TARGET -Uninstall -Yes; exit $LASTEXITCODE } finally { $lock.Dispose() }',
+      'try { & $env:SHELL_EXE -NoProfile -ExecutionPolicy Bypass -File $env:INSTALLER -Edition team -Vault $env:TARGET -Uninstall -Yes; exit $LASTEXITCODE } finally { $lock.Dispose() }',
     ].join("\n");
     const program = path.join(target, ".obsidian", "plugins", "orbit-identity", "main.js");
     chmodSync(program, 0o444);

@@ -9,8 +9,8 @@ Makes notes or inserts structured passages from ordinary Markdown templates with
 Declared in `Obsidian/orbit/src/contracts/template.ts`:
 
 - `template.list`: lists templates in the configured, Obsidian or Templater template folder with counts of blanks, tasks and left-out parts.
-- `template.get`: parses a template and previews the filled note text, blanks, planned tasks and left-out Templater parts without writing.
-- `template.create-note`: creates a note and its `{{task}}` checkboxes as Orbit tasks in a resumable run.
+- `template.get`: previews the filled note, blanks, planned tasks and skipped Templater parts without writing. Above 500,000 characters, the preview omits the text and keeps the blanks editable. Creation and insertion refuse the whole result rather than cutting it short.
+- `template.create-note`: creates a note and its `{{task}}` checkboxes as Orbit tasks in a resumable run. For creation and insertion, a private template or an included note that is not known to be shared requires a private destination with no team tasks selected. This includes notes reached through other includes.
 - `template.insert`: inserts a template at a block or end of an existing note, adding only missing frontmatter properties.
 - `template.undo`: reverses a template run in one step (tasks first, then note if unchanged since).
 - `template.create`: saves an existing note as a template or writes one of the 5 ready-made examples.

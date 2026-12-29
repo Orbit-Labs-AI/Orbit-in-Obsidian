@@ -8,7 +8,7 @@ import {
 } from "../../../src/contracts/lifecycle.ts";
 import { pathRules, type PathRule } from "../../../src/contracts/reference.ts";
 import { createTask, finishTask, restoreTask, tasks } from "../../../src/contracts/task.ts";
-import { contract, give, implement, offer, undo, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { contract, digest, give, implement, offer, Refusal, undo, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice, type VaultFiles } from "../document/harness.ts";
@@ -141,6 +141,51 @@ test("undo refuses a replacement at the archived path and does not mark it retur
   assert.equal(dev.vault.textOf("Archive/" + path), "stranger");
   assert.equal(me.get(outcomes, ticket!)?.state, "not-returned");
   assert.deepEqual(me.get(outcomes, ticket!)?.back, []);
+});
+
+for (const action of ["restore", "undo"] as const) test(`archive ${action} uses fresh evidence after a timestamp change and isolates a refused sibling`, { tags: ["lifecycle.restore", "lifecycle.crash-safe"] }, async t => {
+  const world = new World(916);
+  const dev = new LifecycleDevice(world, [...taskModules, lifecycle]);
+  t.after(() => dev.close());
+  const { vault } = dev;
+  const paths = ["Plans/One.md", "Plans/Two.md", "Plans/Three.md"];
+  vault.seedFolder("Plans");
+  for (const path of paths) vault.seed(path, path, 1000);
+  const orbit = await dev.open();
+  const { me } = orbit;
+  const page = (await world.finish(me.call(impact, { action: "archive", path: "Plans" }))).out;
+  const { act, out: { tickets: [ticket] } } = await world.finish(me.call(archiveNote, { path: "Plans", stamp: page.stamp }, { expect: page.expect }));
+  const archived = paths.map(path => "Archive/" + path);
+  vault.seed(archived[0]!, paths[0]!, 2000);
+  const move = vault.service.move;
+  vault.service.move = async (from, to, options) => {
+    const file = vault.service.get(from)!;
+    const expected = `${digest(await vault.service.read(from))}:${file.bytes}:${file.changed}`;
+    if (options?.evidence !== expected || to === paths[1]) throw new Refusal("changed", "The file changed.");
+    return move(from, to, options);
+  };
+  if (action === "restore") {
+    const preview = (await world.finish(me.call(impact, { action: "restore", paths: archived }))).out;
+    await world.finish(me.call(restoreNote, { paths: archived, stamp: preview.stamp }, { expect: preview.expect }));
+  } else {
+    await world.finish(me.call(undo, { act }, { press: orbit.press() }));
+  }
+  await world.run();
+  assert.equal(vault.textOf(paths[0]!), paths[0]);
+  assert.equal(vault.textOf(archived[1]!), paths[1]);
+  assert.equal(vault.textOf(paths[2]!), paths[2]);
+  const result = me.get(outcomes, ticket!)!;
+  assert.equal(result.state, "not-returned");
+  assert.deepEqual([...result.back].sort(), [paths[0], paths[2]]);
+  if (action === "restore") {
+    assert.deepEqual(result.returning, [paths[1]]);
+    vault.service.move = move;
+    await world.finish(me.call(retryMove, { ticket: ticket! }));
+    await world.run();
+    assert.equal(vault.textOf(paths[1]!), paths[1]);
+    assert.equal(me.get(outcomes, ticket!)?.state, "returned");
+    assert.deepEqual(me.get(outcomes, ticket!)?.returning, []);
+  }
 });
 
 test("partial restore groups siblings, records only successful moves and retries the rest on reopen", { tags: ["lifecycle.restore", "lifecycle.crash-safe"] }, async t => {
