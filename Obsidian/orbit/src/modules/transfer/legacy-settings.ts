@@ -7,7 +7,6 @@ import {
 import { collapseMargin, marginWidth, showInMargin, showResolved } from "../../contracts/comment.ts";
 import { keepOwnAppearance } from "../../contracts/config.ts";
 import { defaultTieBreaker } from "../../contracts/decision.ts";
-import { openNotes } from "../../contracts/detail.ts";
 import { diagramFitWidth, diagramFullSizeButton, diagramOrbitTheme } from "../../contracts/diagram.ts";
 import { excludedFolders, watchedFolders } from "../../contracts/document.ts";
 import { pdfCustomCss, replaceBuiltinPdf } from "../../contracts/export.ts";
@@ -32,7 +31,7 @@ export const LEGACY_SETTINGS: readonly Setting[] = [
   enforceRules, remind, align, cacheLimit, cardWidth, colorScheme, dateFormat, density, fetchOnline, mediaHeight, namedLinks,
   pasteAsCard, refreshHours, showIn, showInArchive, xCommunityNotes, xCounts, xCoverSensitive, xMedia, xPlayHere,
   xPreviews, xQuotes, xReplyTo, collapseMargin, marginWidth, showInMargin, showResolved, keepOwnAppearance, defaultTieBreaker,
-  openNotes, diagramFitWidth, diagramFullSizeButton, diagramOrbitTheme, excludedFolders, watchedFolders, pdfCustomCss,
+  diagramFitWidth, diagramFullSizeButton, diagramOrbitTheme, excludedFolders, watchedFolders, pdfCustomCss,
   replaceBuiltinPdf, hostAddress, signInWith, askGitHubFirst, gitBranch, gitInterval, gitProgram, gitRunner, privateFolder,
   memberFolder, rosterNote, weeklyFolder, settingStatusBarEntries, settingTextWidthDefault, archiveFolder, agents, comments,
   decisions, edits, groupMinutes, mentions, reviews, systemBanners, tasks, auto, settingDefaultMoveScope, settingDeviceRules,
@@ -71,7 +70,7 @@ export interface LegacySettingsPlan { readonly settings: readonly PlannedSetting
 
 const SPECIAL_ONLY = new Set([
   "system.guide-note", "split.layout", "notify.system-banners", "card.show-in", "card.fetch-online",
-  "document.excluded-folders", "decision.tie-breaker", "guard.private-folder", "detail.open-notes",
+  "document.excluded-folders", "decision.tie-breaker", "guard.private-folder",
 ]);
 
 const own = (obj: Record<string, unknown> | undefined, key: string): Json | undefined =>
@@ -264,11 +263,6 @@ export function planLegacySettings(input: LegacySettingsInput): LegacySettingsPl
     }
     return oldStorageValue(input.local[prefix + "default"]) ?? (unkeyed ? oldStorageValue(input.local[unkeyed]) : undefined);
   };
-
-  const notifyStored = oldStorageValue(input.local["orbit-notify-device"]);
-  const notifyDevice = plain(notifyStored) ? notifyStored : undefined;
-  const openInRaw = own(notifyDevice, "openIn") ?? fieldValue(input.data.get("orbit-notify"), "openIn");
-  if (openInRaw !== undefined) put(openNotes, readerOf(openNotes, input.line, "openIn")(openInRaw));
 
   const apiBaseLocal = oldStorageValue(input.local["orbit-projects:apiBase"]);
   if (apiBaseLocal !== undefined) put(hostAddress, readerOf(hostAddress, input.line, "apiBase")(apiBaseLocal));

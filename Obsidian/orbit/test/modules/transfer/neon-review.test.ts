@@ -154,7 +154,6 @@ test("B3: authentic dev.23 localStorage settings migrate from their real storage
   const k = await openFull("team", "gh-ada", "maintainer");
   t.after(() => k.close());
   await k.world.finish(new Switch(d.machine).awake(k.orbit.me));
-  assert.equal(k.orbit.me.setting(findSetting("detail.open-notes")), "new");
   assert.equal(k.orbit.me.setting(findSetting("forge.api-address")), "https://ghe.example.com/api/v3");
   assert.equal(k.orbit.me.setting(findSetting("forge.auth-source")), "gh");
   assert.equal(k.orbit.me.setting(findSetting("comment.show-resolved")), true);
