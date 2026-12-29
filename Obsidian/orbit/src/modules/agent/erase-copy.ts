@@ -1,4 +1,4 @@
-import { purgeAnswers, purgeRequests, requests, type RequestRow } from "../../contracts/agent.ts";
+import { askBacks, proposals, purgeAnswers, purgeRequests, requestCopies, requests, type RequestRow } from "../../contracts/agent.ts";
 import { answers, type KeptAnswer } from "../../contracts/answer.ts";
 import { eraseRequestKeys, type EraseCopyScrubber, type EraseRecordTarget } from "../../contracts/erase.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
@@ -35,6 +35,15 @@ function answerMatches(
 }
 
 export function createAgentEraseCopy(context: Context): EraseCopyScrubber {
+  const copies = async function* (rows: readonly RequestRow[]) {
+    if (!rows.length) return;
+    const targets = rows.map(row => ({ in: requests.id, id: row.request }));
+    const items: Promise<EraseCopyScrubber>[] = [];
+    context.items(requestCopies, all => {
+      for (const item of all) items.push(item.load());
+    })();
+    for (const item of items) yield { scrubber: await item, targets };
+  };
   const findMatches = (targets: readonly EraseRecordTarget[], matchedRequests = new Set<RequestKey>()) => {
     const { exact, derivedRequests } = eraseRequestKeys(targets);
     if (!exact.size) return { requestRows: [] as RequestRow[], answerRows: [] as KeptAnswer[] };
@@ -53,9 +62,14 @@ export function createAgentEraseCopy(context: Context): EraseCopyScrubber {
   };
 
   return {
-    count(targets) {
-      const { requestRows, answerRows } = findMatches(targets);
-      return requestRows.length + answerRows.length;
+    async count(targets) {
+      const matched = new Set<RequestKey>();
+      const { requestRows, answerRows } = findMatches(targets, matched);
+      let total = requestRows.length + answerRows.length;
+      for (const row of context.all(askBacks)) if (matched.has(row.request)) total++;
+      for (const row of context.all(proposals)) if (matched.has(row.request)) total++;
+      for await (const copy of copies(requestRows)) total += await copy.scrubber.count?.(copy.targets) ?? 0;
+      return total;
     },
     async scrub(targets, signal) {
       signal.throwIfAborted();
@@ -74,6 +88,10 @@ export function createAgentEraseCopy(context: Context): EraseCopyScrubber {
         signal.throwIfAborted();
         const { requestRows, answerRows } = findMatches(targets, matched);
         try {
+          for await (const copy of copies(requestRows)) {
+            signal.throwIfAborted();
+            scrubbed += (await copy.scrubber.scrub(copy.targets, signal)).scrubbed;
+          }
           await purge(answerRows, async rows => {
             const { out } = await context.work.run({ lane: "now", from: context.own }, caller =>
               caller.call(purgeAnswers, { answers: rows.map(row => row.request) }, { expect: rows.map(row => row.$.revision) }));

@@ -51,6 +51,7 @@ export default implement(toolModule, async context => {
       [approvalsPart.id]: drawApprovalsPart(() => operations),
       "tool.changes": { draw: drawBelowAnswer(context, () => operations) },
       [connectDialog.id]: drawConnectDialog(context, () => moduleStates),
+      "tool.erase-copies": book.eraseCopies(),
       "tool.outside-here": outsideHub,
       [planDialog.id]: drawPlanDialog(context, () => operations),
       [programsPart.id]: drawProgramsPart(context),

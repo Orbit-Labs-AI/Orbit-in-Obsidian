@@ -2,6 +2,7 @@ import {
   allowSteps, chooseSteps, declineSteps, forgetPlan, getSteps, keepPlan, limits, plans,
   type Became, type Change, type FromStep, type Plan, type Step,
 } from "../../contracts/tool.ts";
+import { eraseRows } from "../../contracts/erase.ts";
 import { approvalOperations } from "./approvals.ts";
 import { Refusal, type Context, type Eye, type Json, type Of, type Revision, type Tx } from "../../kernel/index.ts";
 
@@ -80,14 +81,31 @@ export class Plans {
     } finally { this.#writing.delete(plan); }
   }
 
+  async #forget(row: Plan): Promise<void> {
+    if (this.#writing.has(row.plan)) throw new Refusal("changed", allowSteps.refuses.changed);
+    this.#writing.set(row.plan, null);
+    try { await this.#context.own.call(forgetPlan, { plan: row.plan }, { expect: row.$.revision }); }
+    finally { this.#writing.delete(row.plan); }
+  }
+
+  eraseCopies() {
+    return eraseRows<Plan>(this.#context, {
+      all: () => this.all(),
+      current: row => this.get(row.plan),
+      matches: targets => {
+        const keys = new Set(targets.map(target => target.id));
+        return row => !!row.on && keys.has(row.on);
+      },
+      remove: (_, row) => this.#forget(row),
+    });
+  }
+
   async trim(): Promise<void> {
     const old = this.all().filter(row => row.state !== "working" && row.state !== "waits")
       .sort((a, b) => b.$.made.n - a.$.made.n).slice(limits.kept);
     for (const row of old) {
       if (this.#writing.has(row.plan)) continue;
-      this.#writing.set(row.plan, null);
-      try { await this.#context.own.call(forgetPlan, { plan: row.plan }, { expect: row.$.revision }); }
-      finally { this.#writing.delete(row.plan); }
+      await this.#forget(row);
     }
   }
 

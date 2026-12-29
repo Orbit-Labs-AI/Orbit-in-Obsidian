@@ -3,7 +3,8 @@ import { test, type TestContext } from "node:test";
 import { answerAskBack, applyProposal, askBacks, BUILT_IN, proposals, type AgentChangeRequest, type Handoff } from "../../../src/contracts/agent.ts";
 import { docmodelModule, getBlocks, patchNote } from "../../../src/contracts/docmodel.ts";
 import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
-import { toolModule } from "../../../src/contracts/tool.ts";
+import { plans, toolModule } from "../../../src/contracts/tool.ts";
+import { countLocalCopies, eraseLocalCopies } from "../../../src/modules/store/erase/copies.ts";
 import {
   collection, contract, files, implement, key, offer, operation, pages, Refusal, shape, text, writes, type AnyOperation, type Key, type Module, type Tx,
 } from "../../../src/kernel/index.ts";
@@ -99,7 +100,7 @@ async function open(t: TestContext, { team = true, notes }: { team?: boolean; no
   return {
     bench, secret, drawer,
     read: async (handoff: Handoff) => (await handoff.as.call(readSecret, { secret })).out.body,
-    async run(work: (handoff: Handoff) => Promise<unknown>): Promise<unknown> {
+    async run(work: (handoff: Handoff) => Promise<unknown>, note?: Key): Promise<unknown> {
       let error: unknown = null;
       bench.program.work = async handoff => {
         try { await work(handoff); } catch (reason) { error = reason; }
@@ -107,7 +108,7 @@ async function open(t: TestContext, { team = true, notes }: { team?: boolean; no
       };
       await bench.send(bench.request({
         key: `own-chat-${++asked}`, words: "@{AlphainO} Summarize my salary",
-        about: [{ on: { to: "item", item: ownTurnKey }, seen: null, words: null, why: "here" }],
+        about: [ownTurnKey, ...note ? [note] : []].map(item => ({ on: { to: "item", item }, seen: null, words: null, why: "here" })),
       }));
       await bench.pass(4_000);
       return error;
@@ -117,6 +118,45 @@ async function open(t: TestContext, { team = true, notes }: { team?: boolean; no
     items: () => [...bench.orbit.me.all(sharedItems)],
   };
 }
+
+test("erasing a note scrubs its request, proposals, questions and tool plans but preserves unrelated requests", { tags: ["store.erase-copies", "agent.ask-back", "agent.proposals", "tool.changes"] }, async t => {
+  const desk = await open(t, { team: false }), { bench } = desk, { me } = bench.orbit;
+  const note = "note:salary" as Key, other = "note:salary-extra" as Key;
+  me.live(plans, {}, () => undefined);
+  for (const target of [note, other]) {
+    const words = target === note ? SECRET : "Keep this other note";
+    let failure: unknown;
+    await desk.run(async handoff => {
+      try {
+        const { answer } = await handoff.askBack({ question: "Confirm " + words, defaultAnswer: words });
+        await handoff.change({ key: "proposal-" + target, why: answer, steps: [{ operation: fileAway.id, input: { title: answer } }] });
+        await handoff.change({ key: "plan-" + target, why: answer, steps: [{ operation: amendSecret.id, input: { secret: desk.secret, body: "Plan: " + answer }, expect: [me.get(privateSecrets, desk.secret)!.$.revision] }] });
+      } catch (error) { failure = error; }
+    }, target);
+    const pending = [...me.all(askBacks)].find(row => row.state === "waiting")!;
+    await bench.soon(me.call(answerAskBack, { askBack: pending.askBack }, { press: bench.orbit.press() }));
+    await bench.pass(4_000);
+    assert.ifError(failure);
+  }
+  const copies = () => [desk.proposed(), [...me.all(askBacks)], [...me.all(plans)]];
+  for (const rows of copies()) {
+    assert.equal(rows.length, 2, JSON.stringify(rows));
+    assert.ok(JSON.stringify(rows).includes(SECRET));
+  }
+  const targets = [{ in: "document.notes", id: note }], context = bench.program.context;
+  const counted = await bench.soon(countLocalCopies(context, targets));
+  const { scrubbedCopies } = await bench.soon(eraseLocalCopies(context, targets, t.signal));
+  for (const rows of copies()) {
+    assert.ok(!JSON.stringify(rows).includes(SECRET), JSON.stringify(rows));
+    assert.equal(rows.length, 1);
+    assert.ok(JSON.stringify(rows).includes("Keep this other note"));
+  }
+  assert.equal(counted, 4);
+  assert.equal(scrubbedCopies, counted);
+  assert.equal(bench.rows().length, 1);
+  assert.ok(bench.rows()[0]!.on.includes(other));
+  assert.equal(await bench.soon(countLocalCopies(context, targets)), 0);
+});
 
 const isPrivateRefusal = (error: unknown): boolean => error instanceof Refusal && error.code === "not-allowed" && /private sources/.test(error.says.en);
 

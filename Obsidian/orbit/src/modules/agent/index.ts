@@ -1,4 +1,4 @@
-import { agentModule, cannot, createRequest, isActive, isResumable, permission, requests, requestsOn, resumeAsk, resumePlace, resumeRequest, stopRequest, targetOf, type Permit, type RequestsShown, type Terms, type VerifiedPlace } from "../../contracts/agent.ts";
+import { agentModule, askBacks, cannot, createRequest, isActive, isResumable, permission, proposals, requests, requestsOn, resumeAsk, resumePlace, resumeRequest, stopRequest, targetOf, type Permit, type RequestsShown, type Terms, type VerifiedPlace } from "../../contracts/agent.ts";
 import { limits } from "../../contracts/alphaino.ts";
 import { answers as kept } from "../../contracts/answer.ts";
 import { crewRefusals, dailyRemote } from "../../contracts/crew.ts";
@@ -206,6 +206,15 @@ export default implement(agentModule, async context => {
         if (tx.by.agent || tx.by.person !== context.me) throw cannot("not-trusted");
         let removed = 0;
         const forgotten: (typeof input.requests)[number][] = [];
+        const keys = new Set(input.requests);
+        for (const row of tx.all(askBacks)) if (keys.has(row.request)) {
+          tx.delete(askBacks, row.askBack);
+          removed++;
+        }
+        for (const row of tx.all(proposals)) if (keys.has(row.request)) {
+          tx.delete(proposals, row.proposal);
+          removed++;
+        }
         for (const req of input.requests) {
           if (tx.get(requests, req)) {
             tx.delete(requests, req);
