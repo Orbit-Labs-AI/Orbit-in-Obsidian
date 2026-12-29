@@ -127,6 +127,7 @@ export const workers: Service<Workers> = service<Workers>("workers", {
 }, "named", ["start"]);
 
 export interface Surroundings {
+  readonly form: "computer" | "tablet" | "phone";
   readonly language: Language;
   readonly dark: boolean;
   readonly fontSize: number;

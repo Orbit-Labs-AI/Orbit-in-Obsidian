@@ -174,6 +174,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
 
   const surroundingsCtrl = createObsidianSurroundings({
     app,
+    form: desktop ? "computer" : Platform.isTablet ? "tablet" : "phone",
     clock: time,
     borrowed,
     getLanguage,
