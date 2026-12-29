@@ -490,7 +490,7 @@ export async function buildPlugin(dir = root, usage = false) {
   return files;
 }
 
-export async function checkPlugin(
+export async function checkPluginReport(
   dir = root,
   usage = false,
   options: { changed?: readonly string[] | null; caps?: Readonly<Record<string, number>> } = {},
@@ -501,6 +501,15 @@ export async function checkPlugin(
   const parts = checkPartCaps(metafiles[0]!, options.caps ?? partCaps, changed);
   verifyNotices(dir, metafiles);
   return { files, parts };
+}
+
+export async function checkPlugin(
+  dir = root,
+  usage = false,
+  options: { changed?: readonly string[] | null; caps?: Readonly<Record<string, number>> } = {},
+) {
+  const { files } = await checkPluginReport(dir, usage, options);
+  return files;
 }
 
 export function writePlugin(dir: string, files: Map<string, Buffer>) {
@@ -522,7 +531,7 @@ export function buildOptions(args: string[]) {
 if (isEntryPoint(import.meta)) {
   const values = buildOptions(process.argv.slice(2));
   if (values.check) {
-    const { files, parts } = await checkPlugin(root, values.usage, values.all ? { changed: null } : {});
+    const { files, parts } = await checkPluginReport(root, values.usage, values.all ? { changed: null } : {});
     for (const row of parts) console.log(`${row.part}: ${row.bytes} / ${row.cap} bytes`);
     for (const [file, data] of files) console.log(`${file}: ${data.length} bytes (budget ${budgets.get(file)})`);
   } else {
