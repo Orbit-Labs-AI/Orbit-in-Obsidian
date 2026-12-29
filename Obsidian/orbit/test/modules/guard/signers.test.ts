@@ -12,7 +12,7 @@ import { guardModule } from "../../../src/contracts/guard.ts";
 import { inspectTeam, type TrustInput } from "../../../src/modules/guard/signers.ts";
 import { DesktopGuard, SigningDelay } from "../../../src/platform/desktop/guard-git.ts";
 import { GitError } from "../../../src/platform/desktop/git/index.ts";
-import { guardGit, handOverMaintainers, importMaintainers, signerPin, signerStatusOp, pinSignersOp, type TeamChecks, type GuardGit, type GitSignerStatus, type SignerLedger } from "../../../src/contracts/guard-team.ts";
+import { guardGit, handOverMaintainers, importMaintainers, importSignerPin, signerPin, signerStatusOp, pinSignersOp, type TeamChecks, type GuardGit, type GitSignerStatus, type SignerLedger } from "../../../src/contracts/guard-team.ts";
 import { TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
 
 const signal = new AbortController().signal;
@@ -264,21 +264,27 @@ test("a past maintainer does not regain authority by signing a handover with a l
   assert.notEqual(next.allows(second), true);
 });
 
-async function realGitDevice(seed: number, root: string, repo: Awaited<ReturnType<typeof openLocalGit>>) {
-  const world = new World(seed), device = new Device(world, [], "gh-alice");
+async function sshSigner(home: string, name: string, addr: string, env: NodeJS.ProcessEnv) {
+  const file = join(home, name);
+  await promisify(execFile)("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", file], { env, timeout: 10_000 });
+  return { key: file, line: addr + " " + await readFile(file + ".pub", "utf8") };
+}
+
+async function realGitDevice(seed: number, root: string, repo: Awaited<ReturnType<typeof openLocalGit>>, person = "gh-alice") {
+  const world = new World(seed), device = new Device(world, [], person);
   const guard = new DesktopGuard(root, { now: () => world.now }, () => repo);
   let cached: GitSignerStatus | undefined;
   const service: GuardGit = {
     bind: (value, sig) => guard.bind(value, sig),
     signerStatus: async sig => cached ?? guard.signerStatus(sig),
-    replayMaintainers: async () => ({ verified: true, genesis: null, maintainers: ["gh-alice"], diverged: false, terms: [] }),
+    replayMaintainers: async () => ({ verified: true, genesis: null, maintainers: [person], diverged: false, terms: [] }),
     syncPreCommitHook: async () => ({ status: "skipped" }),
     checkBinaryAttributes: async () => [],
     verifyTeamFile: (path, sig, tip) => guard.verifyTeamFile(path, sig, tip),
     sortPrivate: async () => ({ moved: [], removed: [], secrets: 0, waiting: 0, failed: 0 }),
   };
   const orbit = await world.finish(Orbit.open(device.host(), modules.filter(m => m.of.id === "guard"), {
-    workspace: { kind: "team", name: "Studio" }, person: "gh-alice",
+    workspace: { kind: "team", name: "Studio" }, person,
     environment: { role: "maintainer", device: "computer", carrier: "git" },
     services: [offer(guardGit, service)],
   }));
@@ -297,11 +303,8 @@ async function realGitDevice(seed: number, root: string, repo: Awaited<ReturnTyp
 test("a demoted maintainer on a native team cannot forge Tools/obsidian/sync.json to hijack allowed_signers or trust team files", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, async t => {
   const { root, home, git, write, env } = await lab(t);
   const bobEmail = "102+bob@users.noreply.github.com";
-  const aliceKey = join(home, "alice-key"), bobKey = join(home, "bob-key");
-  await promisify(execFile)("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", aliceKey], { env, timeout: 10_000 });
-  await promisify(execFile)("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", bobKey], { env, timeout: 10_000 });
-  const aliceLine = email + " " + await readFile(aliceKey + ".pub", "utf8");
-  const bobLine = bobEmail + " " + await readFile(bobKey + ".pub", "utf8");
+  const { key: aliceKey, line: aliceLine } = await sshSigner(home, "alice-key", email, env);
+  const { key: bobKey, line: bobLine } = await sshSigner(home, "bob-key", bobEmail, env);
   const both = aliceLine + bobLine;
   await git("config", "gpg.format", "ssh");
   await write(signers, both);
@@ -523,4 +526,177 @@ test("native founder handover and pre-demotion intermediate rotation keep pinned
   assert.equal(forkResult.status.state, "untrusted");
   assert.equal(forkResult.status.pinned?.commit, first);
   assert.notEqual(forkResult.allows(fork), true);
+});
+
+test("after Orbit store demotion on a migrated team, DesktopGuard refuses real SSH-signed sync.json self-removal and tampered files", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, async t => {
+  const { root, home, git, write, env } = await lab(t);
+  const bobEmail = "102+bob@users.noreply.github.com";
+  const { key: aliceKey, line: aliceLine } = await sshSigner(home, "alice-key", email, env);
+  const { key: bobKey, line: bobLine } = await sshSigner(home, "bob-key", bobEmail, env);
+  const both = aliceLine + bobLine;
+  await git("config", "gpg.format", "ssh");
+  await write("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["alice", "bob"] }));
+  await write(signers, both);
+  await git("add", "Tools/obsidian/sync.json", signers);
+  await git("-c", "user.signingkey=" + aliceKey, "commit", "-S", "--author", "Alice <" + email + ">", "-qm", "Legacy genesis");
+  const c1 = await git("rev-parse", "HEAD");
+  const repo = await openLocalGit(root);
+  t.after(() => repo.dispose());
+  const { world, orbit, guard, trustCommit } = await realGitDevice(222, root, repo);
+  try {
+    await world.finish(orbit.me.call(importMaintainers.team, {
+      key: TEAM_ROSTER_KEY,
+      record: {
+        from: "orbit-sync", edition: "team", place: "Tools/obsidian/sync.json",
+        values: { members: ["gh-alice", "gh-bob"], written: ["gh-alice", "gh-bob"], logins: {}, genesis: c1, source: "old" },
+      },
+    }, { press: orbit.press() }));
+    await world.finish(orbit.still());
+    await trustCommit(c1);
+    await world.finish(orbit.me.call(handOverMaintainers, { successor: "gh-alice" }, { press: orbit.press() }));
+    await world.finish(orbit.me.call(handOverMaintainers, { remove: ["gh-bob"] }, { press: orbit.press() }));
+    await world.finish(orbit.still());
+    const before = await guard.signerStatus(signal);
+    assert.equal(before.state, "pinned");
+    assert.equal(before.pinned?.commit, c1);
+    assert.equal(before.pinned?.fingerprints.length, 2);
+    await write(signers, bobLine);
+    await write(".obsidian/app.json", '{"tampered":true}');
+    await write(".obsidian/plugins/team-tool/main.js", "evil();");
+    await git("add", signers, ".obsidian/app.json", ".obsidian/plugins/team-tool/main.js");
+    await git("-c", "user.signingkey=" + bobKey, "commit", "-S", "--author", "Bob <" + bobEmail + ">", "-qm", "Hijack after migration");
+    await write("Tools/obsidian/sync.json", JSON.stringify({ schema: 1, maintainers: ["alice"] }));
+    await git("add", "Tools/obsidian/sync.json");
+    await git("-c", "user.signingkey=" + bobKey, "commit", "-S", "--author", "Bob <" + bobEmail + ">", "-qm", "Self-remove after migration");
+    const status = await guard.signerStatus(signal);
+    assert.equal(status.state, "untrusted");
+    assert.equal(status.pinned?.commit, c1);
+    assert.equal(status.pinned?.fingerprints.length, 2);
+    assert.equal((await guard.verifyTeamFile(".obsidian/app.json", signal)).trusted, false);
+    assert.equal((await guard.verifyTeamFile(".obsidian/plugins/team-tool/main.js", signal)).trusted, false);
+  } finally {
+    await world.finish(orbit.close());
+  }
+});
+
+test("DesktopGuard preserves a pinned native team across real SSH founder handover and successor rotation", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, async t => {
+  const bobEmail = "102+bob@users.noreply.github.com";
+  const { root, home, git, write, env } = await lab(t);
+  const { key: aliceKey, line: aliceLine } = await sshSigner(home, "alice-key", email, env);
+  const { key: bobKey, line: bobLine } = await sshSigner(home, "bob-key", bobEmail, env);
+  await git("config", "gpg.format", "ssh");
+  await write(signers, aliceLine + bobLine);
+  await git("add", signers);
+  await git("-c", "user.signingkey=" + bobKey, "commit", "-S", "--author", "Bob <" + bobEmail + ">", "-qm", "Founder signers");
+  const c1 = await git("rev-parse", "HEAD");
+  const repo = await openLocalGit(root);
+  t.after(() => repo.dispose());
+  const { world, orbit, guard, trustCommit } = await realGitDevice(223, root, repo, "gh-bob");
+  try {
+    await world.finish(orbit.me.call(handOverMaintainers, { add: ["gh-alice"] }, { press: orbit.press() }));
+    await world.finish(orbit.still());
+    await trustCommit(c1);
+    await world.finish(orbit.me.call(handOverMaintainers, { remove: ["gh-bob"], successor: "gh-alice" }, { press: orbit.press() }));
+    await world.finish(orbit.still());
+    await write(signers, aliceLine);
+    await write(".obsidian/app.json", '{"founderHandover":true}');
+    await git("add", signers, ".obsidian/app.json");
+    await git("-c", "user.signingkey=" + aliceKey, "commit", "-S", "--author", "Alice <" + email + ">", "-qm", "Remove founder key");
+    const c2 = await git("rev-parse", "HEAD");
+    const status = await guard.signerStatus(signal);
+    assert.equal(status.state, "pinned");
+    assert.equal(status.required, true);
+    assert.equal(status.pinned?.root, c1);
+    assert.equal(status.pinned?.commit, c2);
+    assert.equal(status.pinned?.fingerprints.length, 1);
+    const verdict = await guard.verifyTeamFile(".obsidian/app.json", signal);
+    assert.equal(verdict.trusted, true);
+    assert.equal(verdict.reason, "ok");
+  } finally {
+    await world.finish(orbit.close());
+  }
+});
+
+test("DesktopGuard preserves a pinned pre-demotion intermediate rotation while refusing unpinned ex-maintainer rotations", { tags: ["guard.maintainer-signatures", "guard.maintainer-chain"] }, async t => {
+  const bobEmail = "102+bob@users.noreply.github.com";
+  const { root, home, git, write, env } = await lab(t);
+  const { key: aliceKey1, line: aliceLine1 } = await sshSigner(home, "alice-key-1", email, env);
+  const { key: aliceKey2, line: aliceLine2 } = await sshSigner(home, "alice-key-2", email, env);
+  const { key: bobKey, line: bobLine } = await sshSigner(home, "bob-key", bobEmail, env);
+  await git("config", "gpg.format", "ssh");
+  await write(signers, aliceLine1 + bobLine);
+  await git("add", signers);
+  await git("-c", "user.signingkey=" + aliceKey1, "commit", "-S", "--author", "Alice <" + email + ">", "-qm", "Initial signers");
+  const c1 = await git("rev-parse", "HEAD");
+  const repo = await openLocalGit(root);
+  t.after(() => repo.dispose());
+
+  const firstDevice = await realGitDevice(224, root, repo, "gh-alice");
+  let advancedPin: NonNullable<GitSignerStatus["pinned"]>;
+  let c2: string;
+  try {
+    await firstDevice.world.finish(firstDevice.orbit.me.call(handOverMaintainers, { add: ["gh-bob"] }, { press: firstDevice.orbit.press() }));
+    await firstDevice.world.finish(firstDevice.orbit.still());
+    await firstDevice.trustCommit(c1);
+    await write(signers, aliceLine2 + bobLine);
+    await write(".obsidian/app.json", '{"preDemotion":true}');
+    await git("add", signers, ".obsidian/app.json");
+    await git("-c", "user.signingkey=" + bobKey, "commit", "-S", "--author", "Bob <" + bobEmail + ">", "-qm", "Rotate Alice key");
+    c2 = await git("rev-parse", "HEAD");
+    const stepped = await firstDevice.guard.signerStatus(signal);
+    assert.equal(stepped.state, "pinned");
+    assert.equal(stepped.pinned?.root, c1);
+    assert.equal(stepped.pinned?.commit, c2);
+    assert.equal(stepped.pinned?.how, "advanced");
+    advancedPin = stepped.pinned!;
+  } finally {
+    await firstDevice.world.finish(firstDevice.orbit.close());
+  }
+
+  const secondDevice = await realGitDevice(225, root, repo, "gh-alice");
+  try {
+    await secondDevice.world.finish(secondDevice.orbit.me.call(importSignerPin.team, {
+      key: "pin:device",
+      record: {
+        from: "orbit-sync", edition: "team", place: ".git/orbit-sync/signers-pin.json",
+        values: {
+          root: advancedPin.root, commit: advancedPin.commit, fingerprints: [...advancedPin.fingerprints],
+          how: "advanced", at: new Date(secondDevice.world.now).toISOString(),
+        },
+      },
+    }, { press: secondDevice.orbit.press() }));
+    await secondDevice.world.finish(secondDevice.orbit.me.call(handOverMaintainers, { add: ["gh-bob"] }, { press: secondDevice.orbit.press() }));
+    await secondDevice.world.finish(secondDevice.orbit.me.call(handOverMaintainers, { remove: ["gh-bob"] }, { press: secondDevice.orbit.press() }));
+    await secondDevice.world.finish(secondDevice.orbit.still());
+    assert.equal(secondDevice.orbit.me.get(signerPin, "pin:device")?.root, c1);
+    assert.equal(secondDevice.orbit.me.get(signerPin, "pin:device")?.commit, c2);
+
+    await write(signers, bobLine);
+    await write(".obsidian/app.json", '{"hijack":true}');
+    await git("add", signers, ".obsidian/app.json");
+    await git("-c", "user.signingkey=" + bobKey, "commit", "-S", "--author", "Bob <" + bobEmail + ">", "-qm", "Demoted rotation");
+    const refused = await secondDevice.guard.signerStatus(signal);
+    assert.equal(refused.state, "untrusted");
+    assert.equal(refused.pinned?.commit, c2);
+    assert.equal(refused.pinned?.fingerprints.length, 2);
+    assert.equal((await secondDevice.guard.verifyTeamFile(".obsidian/app.json", signal)).trusted, false);
+
+    await git("reset", "--hard", c2);
+    await write(signers, aliceLine2);
+    await write(".obsidian/app.json", '{"afterDemotion":true}');
+    await git("add", signers, ".obsidian/app.json");
+    await git("-c", "user.signingkey=" + aliceKey2, "commit", "-S", "--author", "Alice <" + email + ">", "-qm", "Remove demoted key");
+    const c3 = await git("rev-parse", "HEAD");
+    const after = await secondDevice.guard.signerStatus(signal);
+    assert.equal(after.state, "pinned");
+    assert.equal(after.required, true);
+    assert.equal(after.pinned?.root, c1);
+    assert.equal(after.pinned?.commit, c3);
+    assert.equal(after.pinned?.fingerprints.length, 1);
+    const verdict = await secondDevice.guard.verifyTeamFile(".obsidian/app.json", signal);
+    assert.equal(verdict.trusted, true);
+    assert.equal(verdict.reason, "ok");
+  } finally {
+    await secondDevice.world.finish(secondDevice.orbit.close());
+  }
 });
