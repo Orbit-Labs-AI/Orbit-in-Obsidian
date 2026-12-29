@@ -499,6 +499,7 @@ describe("guide page checks (rules 1 to 5 and section 5)", () => {
           pg("publish", "work", [sec("a", ["forge.publish-pr"], { from: ["forge"] })]),
           pg("tasks", "work", [sec("a", ["task.make"], { from: ["task"] })]),
         ],
+        plain: [],
       };
       const files: Record<string, string> = {
         "docs/guide/publish.md": "# Page publish\n\nEnglish | [简体中文](publish.zh-CN.md)\n\n## Section a\n\nChoose **Pull request** or **Issue**.\n",
