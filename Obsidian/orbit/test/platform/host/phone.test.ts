@@ -190,3 +190,19 @@ test("a wake revisits a cloud stub without discarding the copy that was still re
   assert.equal(clock.due.size, 0);
   life.abort();
 });
+
+test("a replacement withdrawn by sync while being read cannot cost the last phone copy", { tags: ["host.atomic-write"] }, async () => {
+  const adapter = vault(), { files, read } = adapter, disk = phone(adapter, () => {});
+  await disk.write(path, "temporary replacement");
+  files.set(backup, "saved");
+  adapter.read = async name => {
+    const text = await read(name);
+    if (name === target) files.delete(target);
+    return text;
+  };
+  await disk.list("log", 10);
+  adapter.read = read;
+  assert.equal(files.get(backup), "saved");
+  await disk.list("log", 10);
+  assert.equal(await disk.read(path), "saved");
+});

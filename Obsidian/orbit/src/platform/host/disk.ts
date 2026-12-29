@@ -196,7 +196,10 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
 
   async function retire(old: string, target: string, confirm?: () => void, expected?: string) {
     const content = await adapter.read(target);
-    if (typeof content !== "string" || (expected !== undefined && expected !== content)) throw new Error("Unverified replacement");
+    const current = await adapter.stat(target);
+    if (current?.type !== "file" || typeof content !== "string" || (!content && current.size) || (expected !== undefined && expected !== content)) {
+      throw new Error("Unverified replacement");
+    }
     confirm?.();
     await adapter.remove(old);
   }
@@ -213,7 +216,7 @@ export function phone(adapter: Adapter, skipped?: (path: string) => void): Stora
       }
     }
     const tmp = dir + "/" + partial(), old = tmp.slice(0, -4) + "old." + name;
-    const previous = await adapter.stat(target) ? await adapter.read(target) : undefined;
+    const previous = await read(target);
     let publishing = false;
     try {
       confirm?.();

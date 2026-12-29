@@ -40,17 +40,21 @@ function same(a: Stats, b: Stats) {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs;
 }
 
+function sameRevision(a: Stats, b: Stats) {
+  return b.isFile() && same(a, b) && a.ctimeMs === b.ctimeMs && a.mode === b.mode;
+}
+
 async function unchanged(files: FileSystem, name: string, before: Stats | undefined) {
   const current = await present(files.lstat(name));
   if (!before && !current) return;
-  if (!before || !current || !current.isFile() || !same(before, current) || before.ctimeMs !== current.ctimeMs || before.mode !== current.mode) {
+  if (!before || !current || !sameRevision(before, current)) {
     throw new Error("The file changed during the save");
   }
 }
 
-async function unlink(files: FileSystem, name: string, options: Checks) {
+async function unlink(files: FileSystem, name: string, options: Checks, staged?: Stats) {
   await options.check?.(name);
-  const before = await files.lstat(name);
+  const before = staged ?? await files.lstat(name);
   await retryBusy(async () => {
     await options.check?.(name);
     await unchanged(files, name, before);
@@ -82,14 +86,17 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
       await files.access(place, fs.constants.W_OK);
     }
     const handle = await files.open(temporary, "wx", before ? before.mode & 0o777 : 0o666);
+    let opened: Stats | undefined, prepared: Stats | undefined;
     try {
       try {
+        opened = await files.lstat(temporary);
         await handle.writeFile(bytes);
         await handle.sync();
       } finally {
         await handle.close();
       }
-      const staged = await files.lstat(temporary);
+      const staged = prepared = await files.lstat(temporary);
+      if (opened.ino !== staged.ino || opened.dev !== staged.dev || staged.size !== bytes.byteLength) throw new Error("Staged file changed");
       await retryBusy(async () => {
         if (options.check) {
           await options.check(temporary);
@@ -108,8 +115,9 @@ export async function replaceFile(target: string, bytes: Uint8Array, files: File
         }
       }, options.signal, options.wait);
     } catch (error) {
-      if (await present(files.lstat(temporary))) {
-        await unlink(files, temporary, { ...(options.check && { check: options.check }), ...(options.wait && { wait: options.wait }) });
+      const current = await present(files.lstat(temporary));
+      if (opened && current && current.ino === opened.ino && current.dev === opened.dev && (!prepared || sameRevision(prepared, current))) {
+        await unlink(files, temporary, { ...(options.check && { check: options.check }), ...(options.wait && { wait: options.wait }) }, current);
       }
       throw error;
     }

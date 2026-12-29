@@ -194,3 +194,31 @@ test("a different record at the same name cannot be removed on a retry", { tags:
   await assert.rejects(store.remove("one"));
   assert.equal(await disk.read("one"), "a later edit");
 });
+
+test("an export cannot publish or erase a staging file replaced by another writer", { tags: ["host.atomic-write"] }, async t => {
+  const { root } = await vault(t), target = join(root, "paper.pdf");
+  await writeFile(target, "original");
+  let stage = "";
+  const control = retries(async () => {
+    await fs.unlink(stage);
+    await writeFile(stage, "someone else's work");
+  });
+  await assert.rejects(replaceFile(target, Uint8Array.of(42), {
+    ...fs, async rename(from) { stage = from; throw fault("EBUSY"); },
+  }, control));
+  assert.equal(await readFile(target, "utf8"), "original");
+  assert.equal(await readFile(stage, "utf8"), "someone else's work");
+});
+
+test("an unlink that completed before the error is not repeated", { tags: ["store.atomic-staging"] }, async t => {
+  const { root, disk } = await vault(t), control = retries(), unlink = fs.unlink;
+  await disk.write("one", "old");
+  let calls = 0;
+  fs.unlink = async file => { calls++; await unlink(file); throw fault("EBUSY"); };
+  syncBuiltinESMExports();
+  t.after(() => { fs.unlink = unlink; syncBuiltinESMExports(); });
+  await computer(root, undefined, control).remove("one");
+  assert.equal(calls, 1);
+  assert.deepEqual(control.waits, []);
+  assert.equal(await disk.read("one"), undefined);
+});
