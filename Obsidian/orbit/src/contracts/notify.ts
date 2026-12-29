@@ -10,7 +10,7 @@ export const limits = { remembered: 5_000, atOnce: 500, sources: 100, title: 120
 // What is told
 
 export const systemBanners = setting({
-  id: "notify.system-banners", feature: "notify.system-banners", for: "device", level: "main", at: "notify/banners", order: 10, normal: "plain",
+  id: "notify.system-banners", feature: "notify.system-banners", for: "device", level: "main", at: "notify/banners", order: 10, normal: "plain", when: { device: "computer" },
   type: one({ off: { zh: "不弹出横幅", en: "No banners" }, plain: { zh: "横幅不显示内容", en: "Banners without the text" }, text: { zh: "横幅显示内容", en: "Banners with the text" } }),
   name: { zh: "系统横幅", en: "System banners" }, what: { zh: "横幅由系统弹出，锁屏时别人也可能看到。", en: "The system shows banners, and others may see them on a locked screen." },
   says: { off: { zh: "有新通知时，这台设备{不弹出横幅}。", en: "For a new notification, this device {shows no banner}." }, plain: { zh: "有新通知时，这台设备{弹出横幅，不显示内容}。", en: "For a new notification, this device {shows a banner without the text}." }, text: { zh: "有新通知时，这台设备{弹出横幅，并显示内容}。", en: "For a new notification, this device {shows a banner with the text}." } },
@@ -155,11 +155,11 @@ export const thisDevice = "here:notify" satisfies Key<"here">;
 
 const matter = key("matter", { zh: "哪一件事的编号", en: "The key of the matter" });
 export const rememberTold = operation({
-  id: "notify.keep-told", feature: "notify.receipts", does: "write", silent: true, agent: "never",
+  id: "notify.keep-told", feature: "notify.receipts", does: "write", silent: true, agent: "may",
   name: { zh: "记住通知过什么", en: "Remember what was told" },
   what: { zh: "在这台设备上记住哪些事已经通知过。先记住再弹出横幅；系统没有接收时，再把它们去掉。", en: "Remembers on this device what has been told. It is noted before the banner is shown, and taken back if the system refuses it." },
   input: shape({
-    told: list(shape({ matter, group: text(40) }), limits.remembered), back: maybe(list(matter, limits.atOnce)),
+    told: list(shape({ matter, group: text(40), quiet: maybe(flag()) }), limits.remembered), back: maybe(list(matter, limits.atOnce)),
     sources: maybe(list(text(100), limits.sources, { zh: "第一次见到的来源", en: "Sources that are seen for the first time" })), refused: maybe(flag({ zh: "系统没有接收；横幅恢复后写 false", en: "The system refused it; false once a banner works again" })),
   }),
   writes: [writes(told, { create: true, delete: true, fields: ["group", "at"] }), writes(here, { create: true, fields: ["sources", "refused"] })],
@@ -211,7 +211,8 @@ export const openSystemSettings = operation({
   what: { zh: "打开系统设置中允许 Obsidian 发送通知的那一页。", en: "Opens the page of the system’s settings where Obsidian is allowed to send notifications." },
   input: shape({}), says: (_, language) => language === "zh" ? "打开系统的通知设置" : "Open the notification settings of the system",
 });
-export const checkLine = settingsPart({ id: "notify.test", feature: "notify.banner-test", name: { zh: "试一试横幅", en: "Try a banner" }, icon: "bell-ring", at: "notify/banners", order: 20 });
+export const mobileBanners = settingsPart({ id: "notify.mobile-banners", feature: "notify.system-banners", name: { zh: "系统横幅", en: "System banners" }, icon: "bell", at: "notify/banners", order: 10, when: { device: "phone" } });
+export const checkLine = settingsPart({ id: "notify.test", feature: "notify.banner-test", name: { zh: "试一试横幅", en: "Try a banner" }, icon: "bell-ring", at: "notify/banners", order: 20, when: { device: "computer" } });
 
 // How often
 
@@ -251,6 +252,7 @@ export const notifyModule = contract({
   collections: [here, told],
   operations: { rememberTold },
   settings: [agents, comments, decisions, mentions, reviews, systemBanners, tasks],
+  gives: [mobileBanners],
   skill: {
     zh: "使用者说没有收到通知时，用 notify.check 查明原因，再把办法告诉他。不要替他发送测试横幅，只有他自己知道有没有看到。通知不会启动 Agent；要让人知道一件事，用评论、留言或任务，它会进入收件箱，再由 Orbit 通知他。",
     en: "When the person says that he gets no notifications, find the reason with notify.check and tell him what helps. Don’t send a test banner for him: only he knows whether he saw it. A notification never starts an agent. To let somebody know something, write a comment, a message or a task; it goes to his Inbox and Orbit tells him.",

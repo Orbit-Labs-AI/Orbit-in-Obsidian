@@ -5,7 +5,7 @@
 {"old":"discuss/notify.folding","to":"notify.folding"}
 {"old":"discuss/notify.held-vote","to":"notify.held-vote"}
 {"old":"discuss/notify.initial-baseline","to":"notify.initial-baseline"}
-{"old":"discuss/notify.kind-settings","to":"notify.kind-settings","why":"Makes alert, preview and kind toggles personal preferences (never team-locked), drops obsolete 0.0.6 hold alerts and hidden threadFoldMinutes mismatch, unifies openIn and moves foldMinutes to Advanced."}
+{"old":"discuss/notify.kind-settings","to":"notify.kind-settings","why":"Keeps alert and preview on this device while kind toggles remain personal preferences that a team can also lock via config, drops obsolete 0.0.6 hold alerts and hidden threadFoldMinutes mismatch, unifies openIn and moves foldMinutes to Advanced."}
 {"old":"discuss/notify.managed-settings","to":"notify.managed-settings"}
 {"old":"discuss/notify.native-open-focus","to":"notify.native-open-focus"}
 {"old":"discuss/notify.personal-device-migration","to":"notify.personal-device-migration"}
@@ -17,5 +17,5 @@
 {"old":"discuss/notify.vote-end","to":"notify.vote-end"}
 {"old":"identity/mention.delivery","to":"notify.mention-delivery"}
 {"old":"identity/notify.device-receipts","to":"notify.receipts"}
-{"old":"settings/config.notify-settings","to":"notify.kind-settings","why":"Makes alert, preview and kind toggles personal preferences (never team-locked), drops obsolete 0.0.6 hold alerts and hidden threadFoldMinutes mismatch, unifies openIn and moves foldMinutes to Advanced."}
+{"old":"settings/config.notify-settings","to":"notify.kind-settings","why":"Keeps alert and preview on this device while kind toggles remain personal preferences that a team can also lock via config, drops obsolete 0.0.6 hold alerts and hidden threadFoldMinutes mismatch, unifies openIn and moves foldMinutes to Advanced."}
 {"old":"settings/notify.commands-and-menus","to":"notify.commands","why":"Unifies mismatched Team/Personal command IDs and removes one-time setup commands from the command palette."}
