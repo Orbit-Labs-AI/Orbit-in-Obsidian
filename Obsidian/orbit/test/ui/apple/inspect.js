@@ -4,7 +4,8 @@ import themes from "../host/themes.json" with { type: "json" };
 
 const pause = ms => new Promise(done => setTimeout(done, ms));
 async function until(condition, label) {
-  for (let turn = 0; turn < 80; turn++) {
+  const end = performance.now() + 3500;
+  while (performance.now() < end) {
     if (condition()) return;
     await pause(25);
   }
@@ -91,6 +92,6 @@ export async function check(row, page) {
     controls: controls.length, errors, findings, title: root.innerText.slice(0, 100), font: getComputedStyle(root).fontFamily,
     support: { has: CSS.supports("selector(:has(*))"), container: CSS.supports("container-type", "inline-size"),
       backdrop: CSS.supports("backdrop-filter", "blur(1px)"), dialog: typeof HTMLDialogElement === "function",
-      clipboard: !!navigator.clipboard, touch: navigator.maxTouchPoints, nativeHover: window.appleHover, simulatedCSSHover: "none" },
+      clipboard: !!navigator.clipboard, touch: navigator.maxTouchPoints, visibility: document.visibilityState, nativeHover: window.appleHover, simulatedCSSHover: "none" },
   };
 }

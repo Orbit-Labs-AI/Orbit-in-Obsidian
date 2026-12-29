@@ -24,6 +24,7 @@ struct WebView {
         let url = URL(string: args[1])!
         let output = URL(fileURLWithPath: args[2], isDirectory: true)
         let script = """
+        if (window.appleErrors.length) return {errors: window.appleErrors};
         const test = import(location.origin + '/test/ui/apple/inspect.js').then(m => m.check(row, page));
         const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("Timeout: " + document.body.innerText.slice(0, 120))), 6000));
         return await Promise.race([test, timeout]).catch(e => ({errors: [String(e), String(e.stack), ...window.appleErrors]}));
@@ -43,7 +44,10 @@ struct WebView {
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 375, height: 812), configuration: config)
         let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = view
-        window.setFrameOrigin(NSPoint(x: -4000, y: 0))
+        guard let screen = NSScreen.main else { throw CocoaError(.featureUnsupported) }
+        window.hasShadow = false
+        window.ignoresMouseEvents = true
+        window.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - 2, y: screen.visibleFrame.minY))
         window.orderFrontRegardless()
         defer { view.stopLoading(); window.orderOut(nil) }
         let pages = try JSONSerialization.jsonObject(with: Data(args[4].utf8)) as! [String: String]
