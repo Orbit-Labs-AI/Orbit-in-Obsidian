@@ -107,15 +107,16 @@ test("whoever waits for the tour sees its reload hold begin and release, also wh
   const life = new Life({ win: state(undefined as never), clock: { now: () => 0, after: () => () => {} }, report: error => { throw error; } });
   life.end();
   const host = { life, report: (error: unknown) => { throw error; } }, looked: string[] = [];
-  const { world, device, orbit } = await guideDevice(solo, {
+  const { world, device, orbit } = await guideDevice(solo, { skip: ["forge"],
     services: opened => [
       offer(screens, { host: { ...host, home: { host } }, stay: (signal: AbortSignal) => opened().stay(opened().me, signal), note: state(null) } as unknown as Screens),
       offer(guideHost, { places: name => { trace.push("places"); looked.push(name); return []; }, lastNote: () => null }),
     ],
   });
   const off = orbit.work.onActivity(() => { trace.push("activity"); });
-  assert.deepEqual((await world.finish(orbit.me.call(startTour, {}))).out, { active: false, seen: 0, total: 4 });
-  await world.run();
+  const started = orbit.me.call(startTour, {});
+  await world.run(world.now + 1_000);
+  assert.deepEqual((await started).out, { active: false, seen: 0, total: 4 });
   off();
   const at = trace.indexOf("places");
   assert.deepEqual([at > 0 && trace[at - 1] === "activity" && trace[at + 1] === "activity", orbit.work.activity("system:restart"), looked], [true, undefined, [openBoard.name.zh]]);

@@ -11,16 +11,6 @@ export interface SourceFiles {
   readonly ignoreCase?: boolean | undefined;
 }
 
-export async function retiredBlobs(repo: Pick<GitRepository, "tree">, tip: string, wanted: ReadonlySet<string>, signal: AbortSignal) {
-  const tracked = new Map<string, string>(), paths = [...wanted];
-  for (let i = 0; i < paths.length; i += 100) {
-    for await (const { path, mode, oid } of repo.tree(tip, signal, paths.slice(i, i + 100))) {
-      if (mode === "100644" && wanted.has(path)) tracked.set(path, oid);
-    }
-  }
-  return tracked;
-}
-
 export class Spellings {
   readonly #names = new Map<string, string | null>();
   #conflict = false;
