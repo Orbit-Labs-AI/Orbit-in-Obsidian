@@ -1,10 +1,17 @@
 import { createElement, createRef } from "preact";
-import { clamp, formatValue, niceScale, round1, toneVar, xTickIndices, type ChartTone } from "../../charts.ts";
+import { clamp, formatValue, niceScale, round1, toneVar, xTickIndices, type ChartTone, type ValueFormat } from "../../charts.ts";
 import { component, state } from "../../component.ts";
 import { composing } from "../../layers.ts";
 import { s } from "../../schema.ts";
 import { fill, inLanguage, type Words } from "../../words.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
+
+export type BarPart = {
+  readonly id: string;
+  readonly name: Words;
+  readonly value: number;
+  readonly tone?: ChartTone;
+};
 
 export type BarItem = {
   readonly id: string;
@@ -13,6 +20,8 @@ export type BarItem = {
   readonly value: number;
   readonly share?: number;
   readonly tone?: ChartTone;
+  readonly parts?: readonly BarPart[];
+  readonly date?: string;
 };
 
 const PAD_TOP = 14, PAD_BOTTOM = 28, PAD_LEFT = 46, PAD_RIGHT = 12;
@@ -35,6 +44,7 @@ export const BarChart = component({
   props: {
     title: s.words(),
     unit: s.optional(s.words()),
+    format: s.optional(s.own<ValueFormat>()),
     bars: s.list(s.own<BarItem>()),
     orientation: s.preset(s.choice("vertical", "horizontal"), "horizontal"),
     selected: s.optional(s.text()),

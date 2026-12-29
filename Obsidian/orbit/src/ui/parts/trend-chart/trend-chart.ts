@@ -1,5 +1,5 @@
 import { createElement, createRef } from "preact";
-import { clamp, formatValue, limitSeries, markerPath, niceScale, round1, stackLabels, toneVar, xTickIndices, type ChartTone } from "../../charts.ts";
+import { clamp, formatValue, limitSeries, markerPath, niceScale, round1, stackLabels, toneVar, xTickIndices, type ChartTone, type ValueFormat } from "../../charts.ts";
 import { component, state } from "../../component.ts";
 import { composing } from "../../layers.ts";
 import { s } from "../../schema.ts";
@@ -46,9 +46,11 @@ export const TrendChart = component({
   props: {
     title: s.words(),
     unit: s.optional(s.words()),
+    format: s.optional(s.own<ValueFormat>()),
     points: s.list(s.own<TrendPoint>()),
     series: s.list(s.own<TrendSeries>()),
     variant: s.preset(s.choice("line", "sparkline"), "line"),
+    selected: s.optional(s.text()),
     fromZero: s.preset(s.flag(), true),
     loading: s.preset(s.flag(), false),
     frozen: s.preset(s.flag(), false),

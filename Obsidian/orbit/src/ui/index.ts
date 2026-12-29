@@ -10,7 +10,8 @@ export { Native } from "./native.ts";
 export { ActionRow } from "./parts/action-row/action-row.ts";
 export { Advanced } from "./parts/advanced/advanced.ts";
 export { AlertBar, type Exit } from "./parts/alert-bar/alert-bar.ts";
-export { BarChart, type BarItem } from "./parts/bar-chart/bar-chart.ts";
+export type { ChartTone, ValueFormat } from "./charts.ts";
+export { BarChart, type BarItem, type BarPart } from "./parts/bar-chart/bar-chart.ts";
 export { Button } from "./parts/button/button.ts";
 export { ChartGrid, type ChartTile } from "./parts/chart-grid/chart-grid.ts";
 export { Checkbox } from "./parts/checkbox/checkbox.ts";
@@ -32,7 +33,7 @@ export { FailedState, formatFailureDetails, type FailedDetails, type FailedExit 
 export { LoadingState } from "./parts/loading-state/loading-state.ts";
 export { FilterChip } from "./parts/filter-chip/filter-chip.ts";
 export { FootLine } from "./parts/foot-line/foot-line.ts";
-export { Heatmap, type HeatAxis, type HeatCell, type HeatDay, type HeatPicked } from "./parts/heatmap/heatmap.ts";
+export { Heatmap, type HeatAxis, type HeatCell, type HeatDay, type HeatInstead, type HeatPicked, type HeatSelected } from "./parts/heatmap/heatmap.ts";
 export { InteractiveBlock, type BlockFooterAction, type BlockHeaderAction, type BlockKind, type BlockState } from "./parts/interactive-block/interactive-block.ts";
 export { ItemLink } from "./parts/item-link/item-link.ts";
 export { KeyHint } from "./parts/key-hint/key-hint.ts";

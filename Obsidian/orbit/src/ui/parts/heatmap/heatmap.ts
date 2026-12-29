@@ -1,15 +1,17 @@
 import { createElement, createRef } from "preact";
-import { buildCalendar, clamp, formatValue, heatScale, round1, xTickIndices, type ChartTone } from "../../charts.ts";
+import { buildCalendar, clamp, formatValue, heatScale, round1, xTickIndices, type ChartTone, type ValueFormat } from "../../charts.ts";
 import { component, state } from "../../component.ts";
 import { composing } from "../../layers.ts";
 import { s } from "../../schema.ts";
 import { inLanguage, type Words } from "../../words.ts";
 import { UnfoldingAction } from "../unfolding-action/unfolding-action.ts";
 
-export type HeatDay = { readonly date: string; readonly value: number };
+export type HeatInstead = { readonly value: number; readonly unit: Words };
+export type HeatDay = { readonly date: string; readonly value: number | null; readonly instead?: HeatInstead };
 export type HeatAxis = { readonly id: string; readonly label: Words; readonly short?: Words };
-export type HeatCell = { readonly row: number; readonly col: number; readonly value: number };
-export type HeatPicked = { readonly row: number; readonly col: number; readonly key: string; readonly label: Words; readonly value: number };
+export type HeatCell = { readonly row: number; readonly col: number; readonly value: number | null };
+export type HeatPicked = { readonly row: number; readonly col: number; readonly key: string; readonly label: Words; readonly value: number | null; readonly instead?: HeatInstead };
+export type HeatSelected = string | { readonly row: number; readonly col: number };
 
 const WEEKDAYS: readonly Words[] = [
   ["一", "Mon"], ["二", "Tue"], ["三", "Wed"], ["四", "Thu"], ["五", "Fri"], ["六", "Sat"], ["日", "Sun"],
@@ -38,11 +40,13 @@ export const Heatmap = component({
   props: {
     title: s.words(),
     unit: s.optional(s.words()),
+    format: s.optional(s.own<ValueFormat>()),
     mode: s.preset(s.choice("calendar", "matrix"), "calendar"),
     days: s.optional(s.list(s.own<HeatDay>())),
     rows: s.optional(s.list(s.own<HeatAxis>())),
     columns: s.optional(s.list(s.own<HeatAxis>())),
     cells: s.optional(s.list(s.own<HeatCell>())),
+    selected: s.optional(s.own<HeatSelected>()),
     tone: s.preset(s.choice("here", "ink", "ai", "warn", "good", "crit"), "here"),
     loading: s.preset(s.flag(), false),
     frozen: s.preset(s.flag(), false),
@@ -96,7 +100,7 @@ export const Heatmap = component({
     if (mode === "calendar") {
       const cal = buildCalendar(days);
       const totalWeeks = cal.weeks;
-      const allVals = cal.cells.map(c => c.value);
+      const allVals = cal.cells.map(c => c.value).filter((v): v is number => v !== null);
       const anyPos = allVals.some(v => v > 0);
       const scale = heatScale(allVals);
       const leftPad = 32, topPad = 20, gap = 2;
@@ -144,7 +148,7 @@ export const Heatmap = component({
       }
 
       const swatchStops = [0, scale.stops[0], scale.stops[1], scale.stops[2], scale.stops[3]];
-      const nonZero = cal.cells.filter(c => c.value > 0);
+      const nonZero = cal.cells.filter(c => c.value !== null && c.value > 0);
 
       return createElement("section", {
         ...ui.at(undefined, { mode: "calendar", tone, loading, empty: !loading && !anyPos, frozen }),
@@ -230,8 +234,8 @@ export const Heatmap = component({
                     const week = startWeek + wi;
                     return Array.from({ length: 7 }, (_, day) => {
                       const cell = byCoord.get(`${week}:${day}`);
-                      const value = cell?.value ?? 0;
-                      const lv = scale.level(value);
+                      const value = cell ? cell.value : 0;
+                      const lv = value === null ? 0 : scale.level(value);
                       const isFocus = active?.col === week && active?.row === day;
                       const x = round1(leftPad + wi * step);
                       const y = round1(topPad + day * step);
@@ -257,8 +261,8 @@ export const Heatmap = component({
     }
 
     const nRows = rows.length, nCols = columns.length;
-    const byKey = new Map(cells.map(c => [`${c.row}:${c.col}`, Number.isFinite(c.value) ? Math.max(0, c.value) : 0]));
-    const allVals = cells.map(c => c.value);
+    const byKey = new Map<string, number | null>(cells.map(c => [`${c.row}:${c.col}`, c.value === null ? null : Number.isFinite(c.value) ? Math.max(0, c.value) : 0]));
+    const allVals = cells.map(c => c.value).filter((v): v is number => v !== null);
     const anyPos = allVals.some(v => Number.isFinite(v) && v > 0);
     const scale = heatScale(allVals);
     const labelW = clamp(Math.round(boxW * (compact ? 0.22 : 0.18)), 52, 112);
@@ -369,8 +373,8 @@ export const Heatmap = component({
                     class: "orbit-heatmap-tick",
                   }, inLanguage(compact ? (row.short ?? row.label) : row.label, lang)),
                   ...columns.map((col, cIdx) => {
-                    const value = byKey.get(`${rIdx}:${cIdx}`) ?? 0;
-                    const lv = scale.level(value);
+                    const value = byKey.has(`${rIdx}:${cIdx}`) ? byKey.get(`${rIdx}:${cIdx}`)! : 0;
+                    const lv = value === null ? 0 : scale.level(value);
                     const isFocus = active?.row === rIdx && active?.col === cIdx;
                     return createElement("rect", {
                       key: `${rIdx}-${cIdx}`,

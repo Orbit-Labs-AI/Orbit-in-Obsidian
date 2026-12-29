@@ -1,6 +1,7 @@
 import type { Language, Words } from "./words.ts";
 
 export type ChartTone = "ink" | "here" | "ai" | "warn" | "good" | "crit" | "soft";
+export type ValueFormat = "number" | "percent" | "hours" | ((value: number, language: Language, opts?: { readonly compact?: boolean; readonly digits?: number }) => string);
 
 export const SERIES_TONES: readonly ChartTone[] = ["ink", "here", "ai", "warn"];
 export const SERIES_DASHES: readonly string[] = ["", "6 3", "2 3", "8 3 2 3"];
@@ -26,7 +27,11 @@ function getFormat(language: Language, compact: boolean, digits: number): Intl.N
   return fmt;
 }
 
-export function formatValue(value: number | null | undefined, language: Language, { compact = false, digits = 1 }: { compact?: boolean; digits?: number } = {}): string {
+export function formatValue(value: number | null | undefined, language: Language, { compact = false, digits = 1, format = "number" }: { compact?: boolean; digits?: number; format?: ValueFormat } = {}): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
+  if (typeof format === "function") return format(value, language, { compact, digits });
+  if (format === "percent") return `${formatValue(value * 100, language, { compact: false, digits })}%`;
+  if (format === "hours") return `${formatValue(value, language, { compact: false, digits })}${language === "zh" ? " 小时" : " h"}`;
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
   const abs = Math.abs(value);
   const useCompact = compact && abs >= 10_000;
@@ -36,7 +41,7 @@ export function formatValue(value: number | null | undefined, language: Language
   return value < 0 && /[1-9]/.test(text) ? `${MINUS}${text}` : text;
 }
 
-export type Scale = { readonly min: number; readonly max: number; readonly ticks: readonly number[] };
+export type Scale = { readonly min: number; readonly max: number; readonly step: number; readonly ticks: readonly number[] };
 
 export function niceScale(rawMin: number, rawMax: number, { count = 4, fromZero = true }: { count?: number; fromZero?: boolean } = {}): Scale {
   let lo = Number.isFinite(rawMin) ? rawMin : 0;
@@ -46,7 +51,7 @@ export function niceScale(rawMin: number, rawMax: number, { count = 4, fromZero 
     if (hi < 0) hi = 0;
   }
   if (lo === hi) {
-    if (hi === 0) return { min: 0, max: 1, ticks: [0, 1] };
+    if (hi === 0) return { min: 0, max: 1, step: 1, ticks: [0, 1] };
     if (hi > 0) { lo = fromZero ? 0 : hi * 0.8; hi = hi * 1.2; }
     else { hi = fromZero ? 0 : hi * 0.8; lo = lo * 1.2; }
   }
@@ -62,7 +67,7 @@ export function niceScale(rawMin: number, rawMax: number, { count = 4, fromZero 
     const clean = Math.abs(v) < step * 1e-6 ? 0 : Math.round(v * 1e6) / 1e6;
     ticks.push(clean);
   }
-  return { min, max, ticks };
+  return { min, max, step, ticks };
 }
 
 export function xTickIndices(count: number, plotWidth: number, minGapPx = 96): readonly number[] {
@@ -138,21 +143,23 @@ export function heatScale(values: readonly number[]): HeatScale {
   };
 }
 
-export type CalendarCell = { readonly date: string; readonly value: number; readonly week: number; readonly day: number; readonly month: number };
+export type CalendarInstead = { readonly value: number; readonly unit: Words };
+export type CalendarCell = { readonly date: string; readonly value: number | null; readonly instead?: CalendarInstead; readonly week: number; readonly day: number; readonly month: number };
 
-export function buildCalendar(days: readonly { readonly date: string; readonly value: number }[]): { readonly weeks: number; readonly cells: readonly CalendarCell[]; readonly monthStarts: readonly { readonly week: number; readonly month: number }[] } {
+export function buildCalendar(days: readonly { readonly date: string; readonly value: number | null; readonly instead?: CalendarInstead }[]): { readonly weeks: number; readonly cells: readonly CalendarCell[]; readonly monthStarts: readonly { readonly week: number; readonly month: number }[] } {
   const parsed = days
     .map(item => {
       const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(item.date);
       if (!m) return null;
       const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
       if (Number.isNaN(dt.getTime())) return null;
-      return { date: item.date, value: Number.isFinite(item.value) ? Math.max(0, item.value) : 0, time: dt.getTime(), dow: (dt.getUTCDay() + 6) % 7, month: dt.getUTCMonth() };
+      const value = item.value === null ? null : Number.isFinite(item.value) ? item.value : null;
+      return { date: item.date, value, instead: item.instead, time: dt.getTime(), dow: (dt.getUTCDay() + 6) % 7, month: dt.getUTCMonth() };
     })
     .filter((x): x is NonNullable<typeof x> => x !== null)
     .sort((a, b) => a.time - b.time);
   if (!parsed.length) return { weeks: 0, cells: [], monthStarts: [] };
-  const byDate = new Map(parsed.map(p => [p.date, p.value]));
+  const byDate = new Map(parsed.map(p => [p.date, p]));
   const first = parsed[0]!, last = parsed.at(-1)!;
   const startMs = first.time - first.dow * 86_400_000;
   const endMs = last.time + (6 - last.dow) * 86_400_000;
@@ -171,7 +178,8 @@ export function buildCalendar(days: readonly { readonly date: string; readonly v
       monthStarts.push({ week, month });
       prevMonth = month;
     }
-    cells.push({ date: iso, value: byDate.get(iso) ?? 0, week, day, month });
+    const found = byDate.get(iso);
+    cells.push({ date: iso, value: found ? found.value : 0, ...(found?.instead ? { instead: found.instead } : {}), week, day, month });
   }
   return { weeks, cells, monthStarts };
 }
