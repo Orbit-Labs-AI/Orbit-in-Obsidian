@@ -131,12 +131,37 @@ describe("tab handoff stays personal when the vault changes hands", { tags: ["la
     const laptop = new Device(world, modules), peer = new Device(world, modules);
     const { orbit } = await start(t, laptop);
     const key = await oldSnapshot(world, orbit, "oldphone");
+    assert.ok(log(laptop).includes(first), "the older build wrote the private path into shared history");
     await world.finish(hub.meet(laptop, "sync"));
+    const published = [...hub.files].some(([name, raw]) => name.startsWith("log/") && raw.includes(first));
     await world.finish(hub.meet(peer, "sync"));
+    const arrived = log(peer).includes(first);
     const colleague = await start(t, peer, { team: "bob" });
     assert.deepEqual(await colleague.offers(), []);
     await assert.rejects(() => colleague.resume(key), Refusal);
     assert.deepEqual(colleague.opened, []);
+    assert.deepEqual({ published, arrived, opened: log(peer).includes(first) }, { published: false, arrived: false, opened: false });
+  });
+
+  it("joining a team with a previous build's shared handoff does not send old paths to a new peer", async t => {
+    const world = new World(124), hub = new Hub(world);
+    const source = new Device(world, modules), peer = new Device(world, modules);
+    const solo = await start(t, source);
+    const key = await oldSnapshot(world, solo.orbit, "oldphone");
+    assert.ok(log(source).includes(first));
+    await world.finish(solo.orbit.close());
+    const joined = await start(t, source, { team: "alice", paths: [second] });
+    await joined.leave();
+    await world.finish(hub.meet(source, "sync"));
+    const published = [...hub.files].some(([name, raw]) => name.startsWith("log/") && raw.includes(first));
+    await world.finish(hub.meet(peer, "sync"));
+    const arrived = log(peer).includes(first);
+    const colleague = await start(t, peer, { team: "bob" });
+    assert.deepEqual(await colleague.offers(), []);
+    await assert.rejects(() => colleague.resume(key), Refusal);
+    assert.deepEqual(colleague.opened, []);
+    assert.equal(log(peer).includes(second), false, "open team tabs stay on their device");
+    assert.deepEqual({ published, arrived, opened: log(peer).includes(first) }, { published: false, arrived: false, opened: false });
   });
 
   it("restoring a vault with an older shared row does not publish the next note on leave", async t => {

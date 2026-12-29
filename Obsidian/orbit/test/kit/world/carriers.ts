@@ -26,6 +26,7 @@ export class Hub {
   }
 
   async #meet(device: Device, kind: Kind): Promise<void> {
+    await device.disk.leave();
     const base = this.#bases.get(device) ?? new Map<string, string>();
     this.#bases.set(device, base);
     const steps: { readonly gone: boolean; readonly name: string; run(): void }[] = [];

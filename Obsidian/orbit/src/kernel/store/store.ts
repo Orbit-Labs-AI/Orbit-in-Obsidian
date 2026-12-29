@@ -252,6 +252,16 @@ export class Store {
     const removedAttachments = candidateAttachments.size ? await this.#eraseUnreferencedAttachments(candidateAttachments) : 0;
     return { act: act.act, rewrittenFiles: rewrite.rewrittenFiles, pendingRemovals: rewrite.pendingRemovals, removedAttachments };
   }
+  readonly #neverShared = new Set<string>();
+  async scrubShared(signal?: AbortSignal): Promise<number> {
+    if (!this.#neverShared.size || this.#stop.aborted) return 0;
+    return this.#work.do([IMAGES], "now", async () => {
+      await this.log.settle();
+      const scrubbed = await this.log.scrubShared(this.#neverShared, signal);
+      if (scrubbed && this.ready) await this.#save();
+      return scrubbed;
+    }, signal);
+  }
   async redactOwn(signal?: AbortSignal): Promise<RedactResult> {
     if (!this.#order.erased.size) return { rewrittenFiles: 0, removedFiles: 0, pendingRemovals: 0 };
     return this.#work.do([IMAGES], "now", async () => {
@@ -503,6 +513,7 @@ export class Store {
     this.#onAside = onAside;
     this.device = device;
     this.log = new Log(host, device, stop, () => void work.watch("carrier", () => host.carrier?.nudge()), team ? person : undefined, this.#readAct);
+    host.disk.leaving?.(signal => this.scrubShared(signal), stop);
     this.#files = new FileUses({
       schemas: this.#schemas, fileColumns: this.#privateFileCols, isHeld: name => this.#isHeld(name),
       log: this.log, work, stop, tables: this.#tables, order: () => this.#order, now: () => host.clock.now(), whole: () => !this.#hasUnloadedPrivateWork(),
@@ -515,8 +526,10 @@ export class Store {
     this.#isHeld = isHeld;
     this.#privateFileCols.clear();
     this.#schemas.clear();
+    this.#neverShared.clear();
     for (const of of cols) {
       this.#schemas.set(of.id, of);
+      if (of.neverShared) this.#neverShared.add(of.id);
       const fields = new Map(Object.entries(of.fields as Fields).filter(([, t]) => hasPrivateFile(t)));
       if (fields.size) this.#privateFileCols.set(of.id, { of, fields });
     }
@@ -631,6 +644,7 @@ export class Store {
       this.#began = this.ready = true;
       await this.#scrubErased();
       if (this.#order.erased.size && !this.#stop.aborted) await this.redactOwn();
+      if (startup) await this.scrubShared();
       this.#tell();
       if (this.#onAside) {
         let count = 0, newer = false;

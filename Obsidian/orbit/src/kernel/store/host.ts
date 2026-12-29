@@ -15,6 +15,7 @@ export interface Disk {
   rename(from: string, to: string): Promise<void>;
   remove(path: string): Promise<void>;
   watch(look: (path?: string) => void, signal: AbortSignal): void;
+  leaving?(prepare: (signal: AbortSignal) => Promise<unknown>, signal: AbortSignal): void;
 }
 
 export interface Clock {

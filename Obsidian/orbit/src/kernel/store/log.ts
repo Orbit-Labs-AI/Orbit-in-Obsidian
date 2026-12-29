@@ -7,6 +7,7 @@ import type { Archive, Health } from "./record.ts";
 import { Refusal } from "./schema.ts";
 import { Seen } from "./seen.ts";
 import { Directory } from "./directory.ts";
+import { rewriteLog, withoutCollections } from "./scrub-legacy.ts";
 
 const NAME = /^(?:private\/)?log\/([a-z0-9-]{1,40})\/(?:([a-z0-9]{12,64})-([1-9]\d*)-([1-9]\d*)|joined)\.([0-9a-f]{20})\.jsonl$/;
 async function publish(disk: Host["disk"], name: string, text: string): Promise<void> {
@@ -591,6 +592,44 @@ export class Log {
       }
     }
     return { rewrittenFiles, removedFiles, pendingRemovals: this.pendingRemovals.size };
+  }
+
+  async scrubShared(never: ReadonlySet<string>, signal?: AbortSignal): Promise<number> {
+    if (this.copied || !never.size) return 0;
+    const disk = this.#host.disk, keep = withoutCollections(never);
+    let scrubbed = 0;
+    for (const oldName of new Set([...this.files.keys(), ...await disk.list(this.shared.folder)])) {
+      if (signal?.aborted || this.#stop.aborted) break;
+      if (this.#writer(oldName) !== this.shared || !NAME.test(oldName) || this.unread.has(oldName)) continue;
+      const pointers = await this.files.get(oldName)?.directory?.select(this.#host.local, undefined, () => this.reindex(oldName));
+      if (pointers && !pointers.some(([, targets]) => targets.some(([of]) => never.has(of)))) continue;
+      const content = await this.#read(oldName);
+      if (typeof content === "string" || content.warning) continue;
+      const result = await rewriteLog(content.text, keep, text => this.#hash(text), async (_, of, sum) => ({ seal: "", of, sum }));
+      if (typeof result === "string") continue;
+      if (result.text) {
+        const newName = this.#replacementName(oldName, await this.#hash(result.text));
+        if (!newName) continue;
+        const mine = content.acts.every(act => this.owns(act));
+        if (await disk.read(newName) !== result.text) {
+          if (mine) for (const sum of result.sums) if (!this.captured.has(sum)) await writeWhole(this.#host.local, ORIGIN + sum, this.#device);
+          this.shared.staging = newName;
+          try { await publish(disk, newName, result.text); }
+          finally { this.shared.staging = ""; }
+        }
+        const verified = await this.decode(newName, await disk.read(newName) ?? "", true);
+        if (verified.warning || verified.text !== result.text) throw new Refusal("failed", "the shared log could not be rewritten safely");
+        if (mine) for (const sum of result.sums) this.captured.add(sum);
+        this.#keep(newName, verified);
+      }
+      await disk.remove(oldName);
+      this.files.delete(oldName);
+      this.pendingRemovals.delete(oldName);
+      this.changed.add(oldName);
+      scrubbed++;
+    }
+    if (scrubbed) void Promise.resolve().then(this.#nudge);
+    return scrubbed;
   }
 
   async eraseStatus(
