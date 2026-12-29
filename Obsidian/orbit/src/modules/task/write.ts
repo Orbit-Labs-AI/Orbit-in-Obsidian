@@ -1,6 +1,8 @@
 import {
   cancelTask, createTask, defaultDue, editDescription, finishTask, getDescription, limits, restoreTask, skipTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
+import { getBlocks, patchNote } from "../../contracts/docmodel.ts";
+import { writeLine } from "../../contracts/task-notes.ts";
 import { noProject, projects } from "../../contracts/project.ts";
 import { Refusal, type Day, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
 import { addDays } from "../../shared/day.ts";
@@ -12,7 +14,7 @@ import { assignments, denied, rights, unknownPerson } from "./rights.ts";
 import { checkRepeat, follow, repeating, type Repeating } from "./repeat.ts";
 import { changed, missing, need, type Work } from "./work.ts";
 
-type Writes = Omit<Implementation<typeof taskModule>["operations"], "deletedPlaces" | "getTask" | "getDescription" | "listDeleted" | "listTasks" | "importTeamTasks" | "importSoloTasks">;
+type Writes = Omit<Implementation<typeof taskModule>["operations"], keyof typeof import("../../contracts/task-notes.ts").noteOperations | "promoteCheckbox" | "deletedPlaces" | "getTask" | "getDescription" | "listDeleted" | "listTasks" | "importTeamTasks" | "importSoloTasks">;
 type Draft = NewTask & Pick<Of<typeof createTask.input>, "home" | "rank">;
 const refuse = (code: string): never => { throw new Refusal(code, createTask.refuses![code]!); };
 const invalid = () => new Refusal("invalid", { zh: "请列出任务，每个任务只写一次", en: "Name each task once." });
@@ -165,13 +167,28 @@ export function writes(work: Work): Writes {
     if (rows.some(row => row.prerequisites.length)) checkEdges(index, "blocks", new Map(rows.map(row => [row.key, row.prerequisites])));
   }
 
+  function takeTitle(tx: Tx, keys: readonly TaskKey[], title: string | undefined) {
+    if (title === undefined) return;
+    if (keys.length !== 1) throw invalid();
+    const input = { tasks: keys, set: { title } };
+    tx.authorize(updateTask, input);
+    tx.do(updateTask, input);
+  }
+  function changeLine(tx: Tx, row: Task, patch: TaskPatch) {
+    if (tx.by.agent && row.home?.as === "line" && ("title" in patch || "status" in patch || "assignees" in patch || "due" in patch || "priority" in patch)) {
+      tx.authorize(getBlocks, { file: row.home.file });
+      tx.authorize(writeLine, { task: row.key });
+      tx.authorize(patchNote);
+    }
+    tx.change(tasks, row.key, patch);
+  }
   function apply(tx: Tx, keys: readonly TaskKey[], action: TaskAction, set: TaskPatch | ((row: Task) => TaskPatch), words?: string) {
     unique(keys);
     for (const key of keys) {
       const row = needVisible(tx, key);
       if ((action === "submit" || action === "cancel" || action === "repeat") && closed(row)) refuse("closed");
       check(tx, row, action);
-      tx.change(tasks, key, typeof set === "function" ? set(row) : set);
+      changeLine(tx, row, typeof set === "function" ? set(row) : set);
     }
     if (words) tx.say(words);
     return { tasks: keys };
@@ -179,6 +196,10 @@ export function writes(work: Work): Writes {
 
   return {
     createTask(tx, { parent, subtasks = [], ...draft }) {
+      if (draft.home?.as === "line" && tx.by.agent) {
+        tx.authorize(getBlocks, { file: draft.home.file });
+        tx.authorize(patchNote);
+      }
       if (draft.status === "done" && subtasks.some(child => child.status !== "done")) {
         throw new Refusal("open-below", finishTask.refuses!["open-below"]!);
       }
@@ -268,7 +289,7 @@ export function writes(work: Work): Writes {
         if (links?.length) added.set(key, links);
         if (set.related?.add?.includes(key)) refuse("circle");
         named(tx, [...links ?? [], ...set.related?.add?.filter(link => !row.related.includes(link)) ?? []]);
-        tx.change(tasks, key, { ...set, ...(set.title && { title: set.title.trim() }), ...(transition && !start.has(key) && { status }) });
+        changeLine(tx, row, { ...set, ...(set.title && { title: set.title.trim() }), ...(transition && !start.has(key) && { status }) });
         if (!tx.by.agent) for (const end of holding(tx, key, set)) {
           if (rights(context, tx, tx.by, end).may("update")) tx.change(tasks, end.key, { related: { remove: [key] } });
         }
@@ -314,14 +335,16 @@ export function writes(work: Work): Writes {
     assignTask(tx, { tasks: keys, add, remove, reason }) {
       unique(keys);
       for (const key of keys) {
-        const { may, change, refusal } = rights(context, tx, tx.by, needVisible(tx, key));
+        const row = needVisible(tx, key);
+        const { may, change, refusal } = rights(context, tx, tx.by, row);
         if (!may("assign", remove) && (add?.length || !may("giveBack", remove))) throw refusal("assign", remove);
-        tx.change(tasks, key, { assignees: change(add, remove) });
+        changeLine(tx, row, { assignees: change(add, remove) });
       }
       if (reason) tx.say(reason);
       return { tasks: keys };
     },
-    submitTask(tx, { tasks: keys, report, files }) {
+    submitTask(tx, { tasks: keys, report, files, title }) {
+      takeTitle(tx, keys, title);
       return apply(tx, keys, "submit", row => {
         if (report && row.status === "in-review" && !files?.some(file => !row.files.includes(file))) {
           throw new Refusal("already-submitted", submitTask.refuses!["already-submitted"]!);
@@ -350,7 +373,7 @@ export function writes(work: Work): Writes {
           check(tx, row, row.status === "in-review" ? "accept" : row.status === "done" ? "accept-again" : "finish");
           const next = row.status !== "done" && row.repeat && follow(work, tx, row, repeats);
           if (next) made.push(next);
-          tx.change(tasks, key, { status: "done", accepted: accepted(row, index.openBelow(key)) ? true : null });
+          changeLine(tx, row, { status: "done", accepted: accepted(row, index.openBelow(key)) ? true : null });
         }
         if (reason) tx.say(reason);
         return { tasks: [...made, ...keys] };
@@ -377,7 +400,11 @@ export function writes(work: Work): Writes {
       const requested = repeat && checkRepeat(repeat);
       return apply(tx, keys, "repeat", row => ({ repeat: row.repeat && checkRepeat(row.repeat) === requested ? row.repeat : repeat }));
     },
-    reopenTask: (tx, input) => apply(tx, input.tasks, "reopen", { status: "todo", accepted: null }, input.reason),
+    reopenTask(tx, input) {
+      const result = apply(tx, input.tasks, "reopen", { status: "todo", accepted: null }, input.reason);
+      takeTitle(tx, input.tasks, input.title);
+      return result;
+    },
     archiveTask: (tx, input) => apply(tx, input.tasks, "archive", { archived: true }),
     setAcceptor: (tx, input) => apply(tx, input.tasks, "acceptor", { acceptor: input.acceptor === null ? null : resolved([input.acceptor])[0]! }),
     setPermission(tx, { tasks: keys, editing, add, remove }) {

@@ -1,3 +1,4 @@
+import { closing } from "../../shared/markdown/close.ts";
 import { commentOf, draftOf, namesFit, sourceOf, threadOf, type Comment, type CommentKey, type Said, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import type { Task, TaskKey } from "../../contracts/task.ts";
 import { classifyTarget, type TargetWorkspace } from "../../shared/privacy.ts";
@@ -205,14 +206,7 @@ export function readable(
   rows: readonly { readonly name: string; readonly day: string; readonly text: string; readonly private: boolean }[],
 ): string {
   return rows.filter(row => !row.private).map(({ name, day, text }) => {
-    let fence = "";
-    for (const line of text.split("\n")) {
-      const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      if (!mark) continue;
-      if (!fence) fence = mark[1]!;
-      else if (mark[1]![0] === fence[0] && mark[1]!.length >= fence.length && !mark[2]!.trim()) fence = "";
-    }
-    const closed = fence ? `${text}\n${fence}` : text;
+    const closed = text + (closing(text) ?? "");
     return `- **${name}**, ${day}\n${closed.split("\n").map(line => line ? `  ${line}` : "").join("\n")}`;
   }).join("\n");
 }

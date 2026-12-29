@@ -6,7 +6,8 @@ import type { Protection } from "../host/protection.ts";
 import type { OriginTracker } from "../services/files.ts";
 import { createObsidianPages as createPagesAdapter, type ObsidianPagesController } from "./adapter.ts";
 import { deviceClashes, pagesModule } from "./clash.ts";
-import { pages, type PageChange, type Pages, type pageChanged } from "./contract.ts";
+import type { pageChanged, PageChange } from "../../contracts/services.ts";
+import { pages, type Pages } from "./contract.ts";
 
 export interface PagesRuntime extends ObsidianPagesController {
   readonly entry: readonly [Service, unknown];

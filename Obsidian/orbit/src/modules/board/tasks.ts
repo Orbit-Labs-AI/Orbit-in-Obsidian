@@ -55,6 +55,7 @@ export class Tasks {
   readonly byKey: ReadonlyMap<string, Item>
 
   constructor(rows: readonly Task[], { look, me, device, workspace, today, deleted, ties }: Asking, before?: Tasks) {
+    if (ties?.register) rows = rows.filter(row => ties.present(row, look))
     const index = this.index = taskReading(rows, { today, deleted, isDeleted: key => look.fate(taskRecords, key) === "deleted", ...ties && { other: ties.reader(look) } }), who = identities(workspace, me, device)
     const sees = new Map<ProjectKey, boolean>(), projectOf = (key: TaskKey) => {
       const project = index.project(key)
