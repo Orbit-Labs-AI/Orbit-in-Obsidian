@@ -16,7 +16,7 @@ export function createVaultHistory(root: string, lifetime: AbortSignal): VaultHi
     },
     async self(call) {
       const { repo, signal } = await open(call);
-      try { return (await repo.settings(signal)).author ?? null; }
+      try { return (await repo.settings(signal)).author; }
       finally { await repo.dispose(); }
     },
     async *commits(head, after, call) {

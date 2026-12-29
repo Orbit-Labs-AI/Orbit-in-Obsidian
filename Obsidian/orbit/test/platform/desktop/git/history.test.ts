@@ -11,6 +11,7 @@ test("vault history maps authors and renames, keeps missing blobs in order, and 
   assert.equal(await history.head(t.signal), null);
   await git("config", "user.name", "Alice");
   await git("config", "user.email", "author@example.invalid");
+  assert.deepEqual(await history.self(t.signal), { name: "Alice", email: "author@example.invalid" });
   await write("old.md", "one");
   const first = await commit("first", "Bob");
   await git("mv", "old.md", "new.md");
@@ -18,7 +19,6 @@ test("vault history maps authors and renames, keeps missing blobs in order, and 
   assert.equal(await history.head(t.signal), tip);
   const [recent, earlier] = await all(history.commits(tip, null, t.signal));
   assert.equal(recent!.author.local, true);
-  assert.equal((await history.self(t.signal))?.email, recent!.author.email);
   assert.equal(earlier!.author.name, "Bob");
   assert.ok(!earlier!.author.local && !earlier!.author.person);
   assert.equal(recent!.changes[0]!.was, "old.md");
@@ -30,6 +30,7 @@ test("vault history maps authors and renames, keeps missing blobs in order, and 
   await assert.rejects(all(history.commits(first, tip, t.signal)), { reason: "rewritten" });
   life.abort();
   await assert.rejects(history.head(t.signal), { name: "AbortError" });
+  await assert.rejects(history.self(t.signal), { name: "AbortError" });
 });
 
 test("one walk gives whole history, exact paths, blobs, authors and an incremental boundary", async t => {
