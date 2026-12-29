@@ -55,6 +55,9 @@ test("native skip, excluded subfolder and a disabled type each give a reason on 
   delete i.skippedFiles[path];
   i.filter = { ...i.filter, allowTypes: new Set() };
   assert.match(a.inspect().summary.en, /is off/);
+  assert.match(a.inspect().summary.en, /tasks and comments/);
+  const excluded = a.carries(path, 3);
+  assert.ok(!excluded.yes && excluded.why === "other-types-off");
   assert.equal(a.enableOtherTypes(), true);
   assert.match(a.inspect().summary.en, /on this device/);
   a.dispose();

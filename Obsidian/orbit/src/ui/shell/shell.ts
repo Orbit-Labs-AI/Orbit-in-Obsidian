@@ -40,8 +40,8 @@ export class Shell extends Component {
     const orbit = (this.#orbit.value, this.#turn.value, this.#running), given = this.#given.value;
     return orbit && { orbit, note: this.#note().value?.path ?? null, dialogs: [...this.#declared.values()].filter(({ what }) => what.to === dialogs && given?.has(giftKey(what))), open: ({ what }, input) => this.open(what, input as Json) };
   });
-  readonly #pressed = presses(() => this.#running?.press());
-  readonly #refused = refusals(() => this.#running, this.#pressed);
+  readonly pressed = presses(() => this.#running?.press());
+  readonly #refused = refusals(() => this.#running, this.pressed);
   readonly #note: ReturnType<typeof openNote>;
   #attached: AbortController | null = null;
 
@@ -83,7 +83,7 @@ export class Shell extends Component {
         if (!shell.#running) throw notReady();
         return shell.#running.stay(shell.#running.me, until);
       },
-      pressed: this.#pressed,
+      pressed: this.pressed,
       open: (what, input) => this.open(what, input),
       lines: (at, about) => this.#lines(at, about),
     });
@@ -159,7 +159,7 @@ export class Shell extends Component {
   readonly #stage = (place: HTMLElement, declared: Declared, seat: Seat) => stage(this.host, {
     belongs: this.#belongs, orbit: this.#orbit, given: this.#given, broken: this.#broken, turn: this.#turn, go: (way, event) => this.#press(way, undefined, event),
     front: module => { const offers = this.#offers.value; return offers ? frontOf(offers, this.#ways.value, module) : undefined; },
-  }, this.#pressed, place, declared, seat);
+  }, this.pressed, place, declared, seat);
 
   #dialog(declared: Declared, input: unknown) {
     const { what } = declared, given = state(pair(what.name)), title = computed((): Words => this.#belongs(declared) ? given.value : [NEUTRAL.title, NEUTRAL.title]), ending = new AbortController(), { host, here } = this;
@@ -198,7 +198,7 @@ export class Shell extends Component {
   readonly #press: Press = async (way, about, event) => {
     const offers = this.#offers.peek(), go = offers ? goes(offers, way, about) : notReady();
     if (go instanceof Refusal) throw go;
-    await go(this.#pressed(event));
+    await go(this.pressed(event));
   };
   #told(work: Promise<unknown>) { const { here } = this; work.catch(error => this.host.report(error, here)); }
   readonly #choose = (line: Line, event: Event) => {

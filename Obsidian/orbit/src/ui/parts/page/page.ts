@@ -1,6 +1,7 @@
 import { createElement } from "preact";
 import { component } from "../../component.ts";
 import { s } from "../../schema.ts";
+import { AlertBar } from "../alert-bar/alert-bar.ts";
 
 export const Page = component({
   id: "page",
@@ -24,7 +25,10 @@ export const Page = component({
   states: {
     rest: ["标题、工具、控件和正文", "Heading, tools, controls and what is shown"], margin: ["旁边还有一栏", "With a margin beside it"], long: ["正文很长，只有它滚动", "Long, and only that scrolls"], narrow: ["窄处：工具在标题下面，旁边一栏在正文之后", "In a narrow place the margin follows below"],
   },
-}, ui => ({ title, beside, says, tools, controls = [], margin, foot, children }) => createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), "aria-labelledby": ui.id("title") },
+}, ui => ({ title, beside, says, tools, controls = [], margin, foot, children }) => {
+  const warning = ui.host.pageWarning?.value;
+  return createElement("section", { ...ui.at(undefined, { margin: Boolean(margin) }), "aria-labelledby": ui.id("title") },
+  warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
   createElement("header", ui.at("top"),
     createElement("div", ui.at("head"),
       createElement("h2", { ...ui.at("title"), id: ui.id("title") }, ui.say(title)),
@@ -35,4 +39,5 @@ export const Page = component({
   createElement("div", ui.at("body"),
     createElement("div", ui.at("main"), children),
     margin && createElement("aside", ui.at("margin"), margin)),
-  foot && createElement("div", ui.at("foot"), foot)));
+  foot && createElement("div", ui.at("foot"), foot));
+});

@@ -23,6 +23,7 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     get home() { return { ...first, host, view: life }; },
     life,
     language: around.language,
+    pageWarning: signal(null),
     clock: around.clock,
     report: (error, pressed) => around.report(error, pressed),
     keep: {

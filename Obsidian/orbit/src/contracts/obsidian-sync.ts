@@ -4,6 +4,7 @@ import type { CarrierState } from "./sync.ts";
 export interface ObsidianSyncReport {
   readonly phase: CarrierState["phase"] | "unknown";
   readonly summary: Name;
+  readonly otherTypesOff: boolean;
   readonly canEnableOtherTypes: boolean;
   readonly canOpenSettings: boolean;
 }

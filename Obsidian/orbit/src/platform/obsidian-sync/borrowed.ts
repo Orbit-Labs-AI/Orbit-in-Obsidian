@@ -85,7 +85,7 @@ function observe(plugin: Plugin, online: boolean, original: string | null | unde
     !filter.ignoreFolders.every(dir => typeof dir === "string" && dir.length > 0)) return "unknown";
   const allowed = immediate(filter.allowSyncFile(path, false));
   if (typeof allowed !== "boolean") return "unknown";
-  if (path.endsWith(".jsonl") && !filter.allowTypes.has("unsupported")) return allowed ? "unknown" : "type-off";
+  if (path.endsWith(".jsonl") && !filter.allowTypes.has("unsupported")) return allowed ? "unknown" : "other-types-off";
   if (!allowed || (path === sample && filter.ignoreFolders.some(dir => dir.startsWith(log)))) return "excluded";
   if (!server || immediate(server.isConnected()) !== true || !validNumber(server.perFileMax) || !validNumber(bytes)) return "unknown";
   if (bytes > server.perFileMax) return "too-large";
@@ -141,7 +141,7 @@ export function borrow(app: unknown, online: () => boolean) {
     open: () => read(() => immediate(native().openSettings()) === undefined) === true,
     enable: () => read(() => {
       const sync = native();
-      return check() === "type-off" && immediate(sync.setSyncType("unsupported", true)) === undefined &&
+      return check() === "other-types-off" && immediate(sync.setSyncType("unsupported", true)) === undefined &&
         native() === sync && sync.filter.allowTypes instanceof Set && sync.filter.allowTypes.has("unsupported");
     }) === true,
   };

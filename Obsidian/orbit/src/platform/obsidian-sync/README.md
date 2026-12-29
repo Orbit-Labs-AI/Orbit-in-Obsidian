@@ -7,6 +7,8 @@ English | [简体中文](README.zh-CN.md)
 
 In **Sync and backup**, “connected and idle” means this device reports a live connection, a finished initial download, an empty incoming queue and no work or errors. It does not mean another device has received anything. When Sync reports a pause, an error, an excluded folder in `Orbit/log`, an oversized record or a disabled file type, Orbit names the problem. If it cannot verify the facts, it says so.
 
+If **Sync all other types** is off on this device, notes can arrive without tasks or comments. Orbit shows one notice and a warning above pages and lists. Use the button to enable the switch here. The warning and notice disappear when the switch is on. Orbit cannot check that switch on another device.
+
 **Open Obsidian Sync settings** opens the native page. **Turn on “Sync all other types”** needs a person's press and checks that the switch changed. Orbit never changes the pause switch. A missing or changed internal API can make either button unavailable.
 
 ## First download and record checks

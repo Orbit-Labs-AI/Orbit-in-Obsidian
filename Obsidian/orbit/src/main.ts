@@ -1,4 +1,5 @@
 import { getLanguage, Notice, Plugin } from "obsidian";
+import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import type { FieldsService } from "./contracts/editor.ts";
 import { offer, type Name, type Setup } from "./kernel/index.ts";
@@ -27,6 +28,36 @@ export default class OrbitPlugin extends Plugin {
   #home: Running | undefined;
   #editor: OfferedEditorServices | undefined;
   #closing: Promise<void> | undefined;
+  #clearWarning?: () => void;
+
+  #watchSync(shell: Shell, services: HostServicesRuntime, language: "zh" | "en") {
+    const warning = shell.host.pageWarning;
+    if (!warning) return;
+    let told = false, notice: Notice | undefined;
+    const clear = () => { notice?.hide(); notice = undefined; warning.value = null; };
+    const update = (report: ObsidianSyncReport) => {
+      if (!report.otherTypesOff) return clear();
+      const action = report.canEnableOtherTypes ? enableObsidianSyncOtherTypes : report.canOpenSettings ? openObsidianSyncSettings : null;
+      if (!told) {
+        told = true;
+        notice = new Notice(report.summary[language], 10_000);
+      }
+      if (warning.peek()?.action?.label[1] === action?.name.en && warning.peek()) return;
+      warning.value = {
+        text: [report.summary.zh, report.summary.en],
+        ...action && { action: {
+          label: [action.name.zh, action.name.en],
+          onPress: ({ event }) => {
+            const press = shell.pressed(event);
+            if (press && this.running) return this.running.orbit.me.call(action, {}, { press });
+          },
+        } },
+      };
+    };
+    const stop = services.obsidianSync.watch(update);
+    this.#clearWarning = () => { stop(); clear(); };
+    update(services.obsidianSync.inspect());
+  }
 
   override async onload() {
     const language = getLanguage().startsWith("zh") ? "zh" : "en";
@@ -71,6 +102,7 @@ export default class OrbitPlugin extends Plugin {
         registerEditorExtension: extension => this.registerEditorExtension(extension),
       });
       this.#services = services;
+      this.#watchSync(shell, services, language);
       this.#pages = pages;
       const tab = createObsidianSettingsTab(this.app, this, { device: {
         form: services.desktop ? "computer" : "phone",
@@ -140,6 +172,7 @@ export default class OrbitPlugin extends Plugin {
   override onExternalSettingsChange() { void this.exportModule?.onExternalSettingsChange(); }
 
   close(): Promise<void> {
+    this.#clearWarning?.();
     this.running = undefined;
     this.exportModule?.stop();
     this.exportModule = undefined;

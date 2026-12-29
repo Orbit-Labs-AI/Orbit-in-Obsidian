@@ -10,7 +10,7 @@ const messages = {
   paused: { en: "Obsidian Sync is paused on this device.", zh: "本机的 Obsidian Sync 已暂停。" },
   expired: { en: "Obsidian Sync reports an expired subscription.", zh: "Obsidian Sync 提示订阅已过期。" },
   failed: { en: "Obsidian Sync reports an error on this device.", zh: "本机的 Obsidian Sync 报告了错误。" },
-  "type-off": { en: "“Sync all other types” is off on this device. Orbit records need it.", zh: "本机未开启“同步所有其他文件类型”，无法同步 Orbit 记录。" },
+  "other-types-off": { en: "“Sync all other types” is off on this device. Obsidian Sync leaves out tasks and comments.", zh: "本机未开启“同步所有其他文件类型”，Obsidian Sync 不会同步任务和评论。" },
   excluded: { en: "Obsidian Sync excludes all or part of Orbit/log on this device.", zh: "本机的 Obsidian Sync 排除了 Orbit/log 或其中的部分文件。" },
   "too-large": { en: "A file is too large for Obsidian Sync on this device.", zh: "本机有文件过大，Obsidian Sync 无法同步。" },
   unknown: { en: "Orbit cannot confirm Sync status on this device. Check Obsidian Sync settings.", zh: "Orbit 无法确认本机的同步状态，请检查 Obsidian Sync 设置。" },
@@ -41,11 +41,13 @@ export function createObsidianSyncAdapter({ app, clock, isOnline = () => true, s
   let revision = 0;
 
   function inspect(): ObsidianSyncReport {
-    const reason = stopped.aborted ? "stopped" : listeners.size && !stop ? "unknown" : sync.check();
+    const observed = stopped.aborted ? "stopped" : sync.check();
+    const reason = observed === "settled" && listeners.size && !stop ? "unknown" : observed;
     return {
-      phase: reason === "expired" || reason === "type-off" || reason === "too-large" || reason === "excluded" ? "failed" : reason,
+      phase: reason === "expired" || reason === "other-types-off" || reason === "too-large" || reason === "excluded" ? "failed" : reason,
       summary: messages[reason],
-      canEnableOtherTypes: reason === "type-off" && sync.canEnable(),
+      otherTypesOff: reason === "other-types-off",
+      canEnableOtherTypes: reason === "other-types-off" && sync.canEnable(),
       canOpenSettings: !stopped.aborted && sync.canOpen(),
     };
   }
@@ -94,7 +96,7 @@ export function createObsidianSyncAdapter({ app, clock, isOnline = () => true, s
       if (stopped.aborted) return "not-yet";
       const result = sync.check(piece.path, piece.bytes, piece);
       if (result === "settled") return "yes";
-      return result === "type-off" || result === "excluded" || result === "too-large" ? "never" : "not-yet";
+      return result === "other-types-off" || result === "excluded" || result === "too-large" ? "never" : "not-yet";
     },
     async waitForFirstDownload({ timeoutMs = 60_000 } = {}, signal) {
       const cancel = signal ? AbortSignal.any([signal, stopped]) : stopped;

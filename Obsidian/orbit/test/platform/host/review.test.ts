@@ -470,10 +470,11 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
   });
   const hooks = registerHooks({
     resolve: (name, context, next) => name === "obsidian" ? { url: "stub:obsidian", shortCircuit: true } : next(name, context),
-    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Component { registerEvent() {} } export class ItemView {} export class FileView {} export class MarkdownRenderChild {} export class Scope {} export class EditorSuggest {} export class FuzzySuggestModal {} export class Modal {} export class PluginSettingTab {} export class TFile {} export class TFolder {} export class Keymap {} export class MarkdownPreviewRenderer {} export class MarkdownRenderer {} export const debounce = run => run; export const setIcon = () => {}; export const setTooltip = () => {}; export const getFrontMatterInfo = () => ({ exists: false }); export const htmlToMarkdown = text => text; export const loadPdfJs = async () => null; export const parseLinktext = path => ({ path, subpath: '' }); export const parseYaml = () => ({}); export const prepareFuzzySearch = () => () => null; export const requireApiVersion = () => true; export const getIcon = () => null; export class Plugin { manifest = { id: 'orbit', dir: '.obsidian/plugins/orbit' }; constructor(app) { this.app = app; } register() {} registerView() {} registerDomEvent() {} addSettingTab() {} addCommand(command) { return command; } removeCommand() {} addRibbonIcon() { return { detach() {} }; } registerMarkdownCodeBlockProcessor() {} async loadData() { return null; } async saveData() {} registerEvent() {} addChild(child) { child.onload(); return child; } registerEditorExtension() {} } export class MarkdownView {} export const editorInfoField = {}; export class Notice {} export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
+    load: (url, context, next) => url === "stub:obsidian" ? { format: "module", shortCircuit: true, source: "export class Component { registerEvent() {} } export class ItemView {} export class FileView {} export class MarkdownRenderChild {} export class Scope {} export class EditorSuggest {} export class FuzzySuggestModal {} export class Modal {} export class PluginSettingTab {} export class TFile {} export class TFolder {} export class Keymap {} export class MarkdownPreviewRenderer {} export class MarkdownRenderer {} export const debounce = run => run; export const setIcon = () => {}; export const setTooltip = () => {}; export const getFrontMatterInfo = () => ({ exists: false }); export const htmlToMarkdown = text => text; export const loadPdfJs = async () => null; export const parseLinktext = path => ({ path, subpath: '' }); export const parseYaml = () => ({}); export const prepareFuzzySearch = () => () => null; export const requireApiVersion = () => true; export const getIcon = () => null; export class Plugin { manifest = { id: 'orbit', dir: '.obsidian/plugins/orbit' }; constructor(app) { this.app = app; } register() {} registerView() {} registerDomEvent() {} addSettingTab() {} addCommand(command) { return command; } removeCommand() {} addRibbonIcon() { return { detach() {} }; } registerMarkdownCodeBlockProcessor() {} async loadData() { return null; } async saveData() {} registerEvent() {} addChild(child) { child.onload(); return child; } registerEditorExtension() {} } export class MarkdownView {} export const editorInfoField = {}; export class Notice { static active = 0; static total = 0; constructor() { Notice.active++; Notice.total++; } hide() { Notice.active--; } } export const getLanguage = () => 'en'; export const Platform = { isMobile: true };" } : next(url, context),
   });
   t.after(() => hooks.deregister());
   const { default: OrbitPlugin } = await import("../../../src/main.ts");
+  const notices = (await import("obsidian")).Notice as unknown as { active: number; total: number };
   const never = new Promise<never>(() => {}), asked = Promise.withResolvers<void>();
   const quitting: ((tasks: { add(task: () => Promise<void>): void }) => void)[] = [];
   const workspace = {
@@ -488,13 +489,13 @@ async function plugin(t: TestContext, adapter?: ReturnType<typeof obsidian>, syn
     containerEl: { ownerDocument: { defaultView: window } },
   };
   const app = { appId: "vault", internalPlugins: { plugins: { sync } }, viewRegistry: { viewByType: {} }, commands: { commands: {} }, hotkeyManager: { customKeys: {}, defaultKeys: {} }, workspace, vault: { configDir: ".obsidian", getName() { return "Vault"; }, on() {}, offref() {}, getAllLoadedFiles() { return []; }, adapter: adapter ?? { stat() { asked.resolve(); return never; } } } };
-  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; running?: { orbit: Orbit } })(app);
+  const orbit = new (OrbitPlugin as unknown as new (app: unknown) => { onload(): Promise<void>; close(): Promise<void>; ready?: Promise<void>; shell?: { host: import("../../../src/ui/host.ts").Host }; running?: { orbit: Orbit } })(app);
   const quit = async () => {
     const tasks: Promise<void>[] = [];
     for (const hear of quitting) hear({ add: task => { tasks.push(task()); } });
     await Promise.all(tasks);
   };
-  return { orbit, asked: asked.promise, quit };
+  return { orbit, asked: asked.promise, quit, notices };
 }
 
 const within = (ms: number, work: Promise<unknown>) => {
@@ -527,8 +528,36 @@ test("the plugin opens no store on a new device until Sync drains the first down
     f.emit("status-change");
     await orbit.ready;
     assert.ok(orbit.running);
-    assert.equal(f.listenerCount(), 0);
+    assert.equal(f.listenerCount(), 2);
   } finally { await orbit.close(); }
+  assert.equal(f.listenerCount(), 0);
+});
+
+test("the running plugin warns without opening settings, once per start, only on the device missing the switch", { tags: ["obsidian-sync.settings-status"] }, async t => {
+  profile(t);
+  const f = createFakeObsidianSyncApp({ allowTypes: ["unsupported"] });
+  const { orbit, notices } = await plugin(t, obsidian(), f.syncPluginWrapper);
+  try {
+    await orbit.onload();
+    await orbit.ready;
+    const warning = orbit.shell!.host.pageWarning!;
+    const before = notices.total;
+    assert.equal(warning.peek(), null);
+    f.instance.setSyncType("unsupported", false);
+    f.emit("new-log");
+    assert.match(warning.peek()!.text[1], /tasks and comments/);
+    assert.match(warning.peek()!.action!.label[0], /开启/);
+    assert.equal(notices.total, before + 1);
+    f.instance.setSyncType("unsupported", true);
+    assert.equal(warning.peek(), null);
+    assert.equal(notices.active, 0);
+    f.instance.setSyncType("unsupported", false);
+    assert.ok(warning.peek() && notices.total === before + 1);
+    f.syncPluginWrapper.enabled = false;
+    f.emit("status-change");
+    assert.equal(warning.peek(), null);
+  } finally { await orbit.close(); }
+  assert.equal(f.listenerCount(), 0);
 });
 
 test("when Obsidian quits, words that are not saved yet are kept before Orbit closes", { tags: ["runtime.quit-flush"] }, async t => {

@@ -1,10 +1,11 @@
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
-import type { Ground, Live } from "./component.ts";
+import type { Ground, Live, State } from "./component.ts";
 import type { End, Life, Win } from "./life.ts";
 import type { Line } from "./parts/menu/lines.ts";
-import type { Language } from "./words.ts";
+import type { Language, Words } from "./words.ts";
+import type { Exit } from "./parts/alert-bar/alert-bar.ts";
 
 export type Front = {
   readonly elements: readonly Element[];
@@ -19,6 +20,7 @@ export type Front = {
 /** All that the interface needs from the program around it. Obsidian is one, a page with the gallery another. */
 export interface Host {
   readonly language: ReadonlySignal<Language>;
+  readonly pageWarning?: State<{ readonly text: Words; readonly action?: Exit } | null>;
   readonly clock: Clock;
   /** Values of this device: places of windows, widths of columns, drafts. */
   readonly keep: Keep;
