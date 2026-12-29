@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { shared, type Side } from "./two.ts";
 
-const tags = ["sync.exact-commit"];
 const tip = (side: Side) => side.git("rev-parse", "HEAD");
 const send = () => AbortSignal.timeout(5_000);
 
@@ -29,7 +28,7 @@ async function privateHistory(side: Side) {
 }
 
 for (const merged of [false, true]) {
-  test("a removed ignored note never reaches the bare store through " + (merged ? "a merge parent" : "a later clean tip"), { tags }, async t => {
+  test("a removed ignored note never reaches the bare store through " + (merged ? "a merge parent" : "a later clean tip"), { tags: ["sync.exact-commit"] }, async t => {
     const { add, open, server, at, there } = await shared(t);
     const author = await add("Author");
     await author.now();
@@ -65,7 +64,7 @@ for (const merged of [false, true]) {
   });
 }
 
-test("concurrent hand histories survive a push race with their original identities in both object formats", { tags }, async t => {
+test("concurrent hand histories survive a push race with their original identities in both object formats", { tags: ["sync.exact-commit"] }, async t => {
   await Promise.all((["sha1", "sha256"] as const).map(async format => {
     const { at, server, add } = await shared(t, undefined, format);
     const [a, b] = await Promise.all([add("Anne"), add("Ben")]);
@@ -99,7 +98,7 @@ test("concurrent hand histories survive a push race with their original identiti
   }));
 });
 
-test("rewinding or rewording local history cannot restore a colleague's older note on either device", { tags }, async t => {
+test("rewinding or rewording local history cannot restore a colleague's older note on either device", { tags: ["sync.exact-commit"] }, async t => {
   const { add, there } = await shared(t);
   const a = await add("Anne");
   await a.now();
@@ -133,7 +132,7 @@ test("rewinding or rewording local history cannot restore a colleague's older no
   }
 });
 
-test("Follow again preserves both the branch and a discarded file without silently choosing to send it", { tags }, async t => {
+test("Follow again preserves both the branch and a discarded file without silently choosing to send it", { tags: ["sync.exact-commit"] }, async t => {
   const { add, there, at, server } = await shared(t);
   const [a, b] = await Promise.all([add("Anne"), add("Ben")]);
   await Promise.all([a.now(), b.now()]);

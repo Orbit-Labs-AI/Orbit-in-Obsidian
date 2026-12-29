@@ -6,7 +6,6 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import { shared, type Side } from "./two.ts";
 
-const tags = ["sync.exact-commit"];
 const run = promisify(execFile);
 const tip = (side: Side) => side.git("rev-parse", "HEAD");
 const index = (side: Side) => side.git("ls-files", "--stage");
@@ -31,7 +30,7 @@ async function untouched(side: Side, before: { head: string; staged: string }, w
   assert.equal(await side.read("Index.md"), "another paragraph on disk\n", when);
 }
 
-test("a refused push discards its proposal without moving the branch or consuming a later staged edit", { tags }, async t => {
+test("a refused push discards its proposal without moving the branch or consuming a later staged edit", { tags: ["sync.exact-commit"] }, async t => {
   const { add, at, server, open, there } = await shared(t);
   const a = await add("Anne");
   await a.now();
@@ -58,7 +57,7 @@ test("a refused push discards its proposal without moving the branch or consumin
 });
 
 test("a restart at each hand-commit boundary retains staged bytes and publishes the original history only once", {
-  tags, skip: process.platform === "win32",
+  tags: ["sync.exact-commit"], skip: process.platform === "win32",
 }, async t => {
   const { add, open, at, server, seed, there } = await shared(t);
   const a = await add("Anne");
@@ -99,7 +98,7 @@ test("a restart at each hand-commit boundary retains staged bytes and publishes 
   assert.equal(await a.read("Peer.md"), "a paragraph from Ben\n");
 });
 
-test("a running operation, a staged edit, another checkout or a linked worktree keeps ownership of the branch and index", { tags }, async t => {
+test("a running operation, a staged edit, another checkout or a linked worktree keeps ownership of the branch and index", { tags: ["sync.exact-commit"] }, async t => {
   const { add, home, open, at } = await shared(t);
   const a = await add("Anne");
   await a.now();

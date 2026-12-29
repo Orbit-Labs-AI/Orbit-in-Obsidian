@@ -213,7 +213,7 @@ export const syncModule = contract({
   what: { zh: "让同一仓库的多台设备保持一致，并如实说明每个文件到了哪里。", en: "Keeps the devices of one vault in step and says truthfully where each file has arrived." },
   settings: [gitCarries],
   signals: [syncChanged],
-  operations: { syncChoose, syncHeld, syncNow, openSync, syncStatus, keepBranch, followAgain },
+  operations: { syncChoose, followAgain, syncHeld, keepBranch, syncNow, openSync, syncStatus },
   gives: [
     command(openSync, { replaces: ["team/orbit-sync/command/open-status"] }), syncPage,
     command(syncNow, { id: "sync.run", name: { zh: "立即同步", en: "Sync now" }, input: {}, replaces: ["team/orbit-sync/command/sync-now"] }), syncItem,
