@@ -2,7 +2,7 @@
 
 English | [简体中文](07-ui-design-layout-onboarding.zh-CN.md)
 
-Five modules decide what a person sees in Orbit and how the first hour goes. The interface kit draws every view and owns the language and the look of the window. Window layout arranges the width of the text, the ribbon, the status bar and the tabs. The split view lists the files of the vault, those of people and those of agents apart. Settings hold every option with its layers and its search. Diagnostics and maintenance carry the guide, the first steps and the checks. After this chapter you can change the language and the look, arrange the window and keep human and agent files apart. You can also find any setting by typing what you want, switch modules off and find your way through the guides.
+Five modules decide what a person sees in Orbit and how the first hour goes. The interface kit draws every view and handles the language and the look of the window. Window layout arranges the width of the text, the ribbon, the status bar and the tabs. The split view lists the files of the vault, those of people and those of agents apart. Settings hold every option with its layers and its search. Diagnostics and maintenance carry the guide, the first steps and the checks. After this chapter you can change the language and the look, arrange the window and keep human and agent files apart. You can also find any setting by typing what you want, switch modules off and find your way through the guides.
 
 <!-- PLATE: everywhere -->
 
@@ -55,7 +55,7 @@ sequenceDiagram
 
 ## UI kit (`ui`)
 
-The interface kit is the stock of controls that every Orbit view is drawn with: buttons, segmented controls, menus, dialogs, tables, timelines, and pickers for dates, people and tasks. It also owns the two things a person chooses for the whole window, the language of the interface and the look of the window. It has no page of its own; you meet it in every view and on the **General** page of the settings.
+The interface kit is the stock of controls that every Orbit view is drawn with: buttons, segmented controls, menus, dialogs, tables, timelines, and pickers for dates, people and tasks. It also handles two settings for the whole window: the language of the interface and the look of the window. It has no page of its own; you meet it in every view and on the **General** page of the settings.
 
 **Interface language** follows Obsidian by default, and **Simplified Chinese** and **English** are the other choices. The window changes at once. Open views, dialogs and drafts stay as they are, and notes and exported files are never translated. **Look of the window** switches between Orbit's own look, light and dark, and the theme you had before. Orbit keeps your theme when it is installed or updated and offers its own look once, in a quiet prompt that goes away by itself. The commands **Use Orbit's own look** and **Go back to my own theme** do the same at any time, and files of the look that you have changed are never overwritten.
 
@@ -189,7 +189,7 @@ In a personal workspace the team pages and their search words are not there, and
 
 ## Diagnostics and maintenance (`system`)
 
-This module has two faces. One is the guide: the pages you read inside Orbit, the first steps above its first page, the tour of the interface and the card that shows the controls of a module the first time it opens. The other is the check: what needs your attention, the log of this device, updates and clean-up. You meet the first in the **Guide** view and on the first page, the second in the status bar and under **Maintenance**.
+This module handles two kinds of work. One is the guide: the pages you read inside Orbit, the first steps above its first page, the tour of the interface and the card that shows the controls of a module the first time it opens. The other is the check: what needs your attention, the log of this device, updates and clean-up. You meet the first in the **Guide** view and on the first page, the second in the status bar and under **Maintenance**.
 
 <!-- PLATE: first-steps -->
 
@@ -259,7 +259,7 @@ Copying a report and restarting are for a person: `system.copy-report` and `syst
 ## Related pages
 
 - [Chapter 1: How Orbit is built](01-architecture-kernel-store.md): what a module is, and what happens when one is switched off.
-- [Chapter 2: Sync, history, identity and security](02-sync-history-security.md): how settings and records reach your other devices, and what stays on this one.
+- [Chapter 2: Devices, history and access](02-sync-history-security.md): how settings and records reach your other devices, and what stays on this one.
 - [Chapter 3: Tasks, decisions and review](03-tasks-board-workflow.md): the board and the decisions that the tour points at.
 - [Chapter 6: AlphainO, search and memory](06-alphaino-agent-search-memory.md): what an agent may do in the places whose cards this chapter lists.
 - [Reference index](../reference/README.md): every declared operation, field, setting and refusal code, generated from the code.
