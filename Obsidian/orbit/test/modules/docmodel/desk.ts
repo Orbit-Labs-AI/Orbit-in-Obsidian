@@ -26,7 +26,7 @@ export class Desk extends Device {
       write: async (path, seen, text) => { if (seen !== null || this.pages.files.has(path)) return false; this.pages.files.set(path, text); this.pages.meanwhile("replaced", path); return true }, move: async () => false, trash: async () => {},
     }
     const base = super.setup()
-    return { ...base, services: [...base.services!, offer(files, vault), ...(this.hasPages ? [offer(pages, this.pages)] : [])] }
+    return { ...base, services: [...base.services!, offer(files, { for: () => vault }), ...(this.hasPages ? [offer(pages, this.pages)] : [])] }
   }
   get agent() { return this.orbit.as({ person: "ada", agent: { id: "alphaino" } } as never, "tool") }
   finish<T>(call: Call<T, never>) { return this.world.finish(call.then(({ out }) => out)) }
@@ -56,10 +56,12 @@ export async function deskWithRuns(texts?: Readonly<Record<string, string>>, mor
   one.orbit.me.items(growingAnswers, items => { answers = items[0]?.code })
   await one.world.finish(one.orbit.part("docmodel").start())
   await one.world.run()
-  const run = (id: string, allows: readonly Operation<any, any>[] = [getBlocks, patchNote]) => {
+  type Bounds = Parameters<AgentEntry["open"]>[0]["bounds"]
+  const bounded = (id: string, may: (asked: Parameters<Bounds>[0]) => boolean) => {
     const stop = new AbortController()
-    const bounds: Parameters<AgentEntry["open"]>[0]["bounds"] = ({ operation }) => allows.includes(operation) ? { yes: true } : { yes: false, code: "not-allowed", says: { en: operation.id, zh: operation.id } }
+    const bounds: Bounds = asked => may(asked) ? { yes: true } : { yes: false, code: "not-allowed", says: { en: asked.operation.id, zh: asked.operation.id } }
     return { stop, speaker: entry.open({ from: one.orbit.me, agent: { id }, signal: stop.signal, bounds }) }
   }
-  return { one, run, answers: answers! }
+  const run = (id: string, allows: readonly Operation<any, any>[] = [getBlocks, patchNote]) => bounded(id, ({ operation }) => allows.includes(operation))
+  return { one, run, bounded, answers: answers! }
 }

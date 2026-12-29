@@ -1,13 +1,13 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { getOutline, growingAnswers, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts"
+import { getBlocks, getOutline, growingAnswers, keepIntent, noteRegions, patchNote } from "../../../src/contracts/docmodel.ts"
 import type { GrowingAnswer, GrowingAnswers, NoteRefusal } from "../../../src/contracts/docmodel.ts"
 import { ensureFile } from "../../../src/contracts/document.ts"
 import { contract, give, implement, Refusal } from "../../../src/kernel/index.ts"
 import type { Module } from "../../../src/kernel/index.ts"
 import { growingIn } from "../../../src/ui/note-layer/index.ts"
 import type { Cut } from "../../kit/world/world.ts"
-import { DELTA, Desk, desk, TEXT } from "./desk.ts"
+import { DELTA, Desk, desk, deskWithRuns, TEXT } from "./desk.ts"
 import { Crash } from "./pages.ts"
 import type { Moment } from "./pages.ts"
 
@@ -155,6 +155,17 @@ for (const how of ["killed", "power"] as readonly Cut[]) for (const moment of ["
   await again.close()
 })
 
+test("what became of a write is told while another one is at work", { tags: ["docmodel.patch"] }, async () => {
+  const { one, run } = await deskWithRuns(), allows = [getBlocks, keepIntent, patchNote], ao = run("ao", allows), input = { file: DELTA, edits: [{ do: "insert" as const, text: "The answer." }], key: "k" }
+  one.pages.meanwhile = moment => { if (moment === "replaced") throw new Crash() }
+  await assert.rejects(one.world.finish(ao.speaker.call(patchNote, input)))
+  one.pages.meanwhile = () => {}
+  const [other, told] = await one.world.finish(Promise.all([run("bo", allows).speaker.call(patchNote, { file: DELTA, edits: [{ do: "insert", text: "Another one." }] }), ao.speaker.call(patchNote, { ...input, dryRun: true })]))
+  assert.ok(other.out.saved)
+  assert.deepEqual([told.out.kept, told.out.already, told.out.saved], ["meant", true, true])
+  await one.close()
+})
+
 test("the same key of a person and of his agent are two pieces of work", { tags: ["docmodel.patch"] }, async () => {
   const one = await desk(), input = (text: string) => ({ file: DELTA, edits: [{ do: "insert" as const, text }], key: "k" })
   await one.patch(input("From the agent."))
@@ -218,15 +229,16 @@ for (const isOpen of [true, false]) for (const moment of ["at once", "read", "ke
   await one.close()
 })
 
-for (const moment of ["read", "decided", "replaced"]) test("a call with a key is stopped, " + moment + ": what it wrote stands once, and the same call is told so", { tags: ["docmodel.patch"] }, async () => {
+for (const moment of ["read", "decided", "replaced"]) test("a call with a key is stopped, " + moment + ": " + (moment === "read" ? "it writes nothing, and the same call writes once" : "what it wrote stands once, and the same call is told so"), { tags: ["docmodel.patch"] }, async () => {
   const one = await desk(), { version, blocks } = await one.read({ file: DELTA, words: "tonnes" }), stop = new AbortController()
   const input = { file: DELTA, since: version, edits: [{ do: "insert" as const, at: blocks[0]!.at, text: "The answer." }], key: "k" }
   one.pages.meanwhile = now => { if (now === moment) stop.abort() }
   await assert.rejects(one.finish(one.agent.call(patchNote, input, { signal: stop.signal })))
   await one.world.run()
   one.pages.meanwhile = () => {}
-  const done = await one.patch(input)
-  assert.ok(done.already && done.saved && done.wrote === done.version && done.back.length === 1, JSON.stringify(done))
+  const isWritten = one.pages.files.get(DELTA) !== TEXT, done = await one.patch(input)
+  assert.equal(isWritten, moment !== "read")
+  assert.ok(done.already === isWritten && done.saved && (done.wrote ?? done.version) === done.version && done.back.length === 1, JSON.stringify(done))
   assert.equal(one.pages.files.get(DELTA), TEXT.replace("tonnes.", "tonnes.\n\nThe answer."))
   await one.close()
 })
