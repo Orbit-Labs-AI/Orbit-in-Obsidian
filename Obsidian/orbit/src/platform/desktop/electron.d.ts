@@ -28,6 +28,7 @@ declare module "electron" {
   export interface ElectronRemote {
     session?: { defaultSession?: { resolveProxy(url: string): Promise<string> } };
     getCurrentWindow(): unknown;
+    readonly app?: { getPath(name: "userData"): string };
     BrowserWindow?: new (options: Record<string, unknown>) => RemoteBrowserWindow;
     dialog: {
       showSaveDialog(browserWindow: unknown, options: Record<string, unknown>): Promise<ElectronSaveDialogResult>;
