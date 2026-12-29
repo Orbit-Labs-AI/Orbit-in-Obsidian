@@ -132,7 +132,7 @@ function boot(t: TestContext, image = initial(), hooks: Hooks = {}) {
     },
   } as unknown as App;
   const options = {
-    app, clock, journal: deviceJournal(storage), signal: lifetime.signal, origins: new OriginTracker(clock),
+    app, mobile: false, clock, journal: deviceJournal(storage), signal: lifetime.signal, origins: new OriginTracker(clock),
     clashes: deviceClashes(storage), protection: { excluded: () => false, check() {}, async keep() {} },
     emit() {}, keptAside() {}, outlived() {},
   };
