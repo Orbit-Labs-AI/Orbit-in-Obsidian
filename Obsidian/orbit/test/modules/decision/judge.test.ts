@@ -74,7 +74,8 @@ test('two independent agent drafts on one decision do not collide or confer deci
   assert.deepEqual([...b.me.all(proposals)].map(p=>p.answer.reason),['bob only']);
   await assert.rejects(b.call(conclude,{...draft,review:shown.revision}),{code:'tied'});
   await assert.rejects(run()(conclude,{...draft,review:shown.revision}),{code:'person-only'});
-  const done=await act(shown,{...draft,reason:'human version',apply:undefined});
+  const {apply: _apply, ...manual} = draft;
+  const done=await act(shown,{...manual,reason:'human version'});
   await meet();const row=await b.get();
   assert.equal(row.outcome!.by.person,'ann');assert.equal(row.outcome!.by.agent,null);assert.equal(row.outcome!.preparedBy!.agent,'alphaino');
   await assert.rejects(run()(reopenDecision,{decision}),{code:'person-only'});

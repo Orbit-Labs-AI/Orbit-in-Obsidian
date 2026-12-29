@@ -76,7 +76,18 @@ export const standIn = (life: Life, ground?: Ground) => ({
     bar.className = "standin-bar";
     no.textContent = "×";
     no.onclick = () => onCancel?.();
-    yes.onclick = async () => { const sent = await send(field.text, { key: "k", picks: [], lapsed: [], base: undefined, action: "send", question: "none" }); if (sent && "done" in sent) drafts.delete(key); };
+    const error = parent.ownerDocument.createElement("div");
+    error.className = "standin-error";
+    yes.onclick = async () => {
+      const sent = await send(field.text, { key: "k", picks: [], lapsed: [], base: undefined, action: "send", question: "none" });
+      if (sent && "failed" in sent) {
+        error.textContent = sent.failed;
+        parent.append(error);
+      } else {
+        error.remove();
+        if (sent && "done" in sent) drafts.delete(key);
+      }
+    };
     names();
     bar.append(yes, no);
     parent.append(bar);
