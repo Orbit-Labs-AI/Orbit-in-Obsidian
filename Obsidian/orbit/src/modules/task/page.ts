@@ -225,12 +225,11 @@ class Source {
 
   constructor(work: Work, stay: Stay) { this.work = work; this.stay = stay; }
 
-  get index() {
-    if (!this.#index) {
-      this.#index = this.work.index(this.stay);
-      if (!this.#shows.size) queueMicrotask(() => { if (!this.#shows.size) this.#index = undefined; });
-    }
-    return this.#index;
+  get index() { return this.#index ??= this.work.index(this.stay); }
+
+  once<T>(run: () => T): T {
+    if (this.#shows.size) return run();
+    try { return run(); } finally { this.#index = undefined; }
   }
 
   follow(show: () => void): Stop {
@@ -345,7 +344,7 @@ export function page(work: Work): ItemCode {
   };
 
   return {
-    now(item, stay) { return of(stay).now(item as TaskKey, undefined); },
+    now(item, stay) { const source = of(stay); return source.once(() => source.now(item as TaskKey, undefined)); },
     watch(item, stay, show) {
       const key = item as TaskKey, source = of(stay);
       let text: { readonly text: string; readonly revision: Task["$"]["revision"] } | undefined, last = "", asked = "", over = false;
@@ -375,15 +374,18 @@ export function page(work: Work): ItemCode {
       related: rows((row, source, readOnly) => ends(...source.index.related.get(row.key) ?? []).map(key => source.other(key as Related, !readOnly && source.held(row).may("update") ? { remove: { name: says.off, act: act(updateTask, { tasks: [row.key], set: { related: { remove: [key as Related] } } }, []) } } : {}, readOnly))),
     },
     choices(name, item, stay) {
-      const source = of(stay), row = item ? source.index.rows.get(item as TaskKey) : undefined, solo = work.context.workspace.kind === "solo";
-      if (name === "project") return [...stay.all(projects)].filter(one => !one.archived).map(one => ({ value: one.key, title: one.name }));
-      if (name === "parent") { const below = inside(source, item); return taskChoices(source, one => !closed(one) && !below.has(one.key)).map(one => ({ ...one, value: (one.value as Seen).key })); }
-      if (name === "subtasks") { const above = new Set<string>([...item ? [item, ...source.index.parents(item as TaskKey)] : []]); return taskChoices(source, one => !above.has(one.key) && one.parent !== item); }
-      if (name === "prerequisites") { const below = inside(source, item); return taskChoices(source, one => !closed(one) && !below.has(one.key) && !row?.prerequisites.includes(one.key)); }
-      if (name === "related") return taskChoices(source, one => one.key !== item && !source.index.related.get(item as TaskKey)?.has(one.key));
-      if (name === "tags") return [...new Set([...source.index.rows.values()].flatMap(one => one.tags))].sort().map(value => ({ value, title: value }));
-      if (name === "assignees") return known(source, solo).map(value => ({ value, title: nameOf("assignees", value, stay) }));
-      return known(source, false).filter(one => one.to === "person").map(one => ({ value: one.person, title: nameOf("person", one.person, stay) }));
+      const source = of(stay);
+      return source.once(() => {
+        const row = item ? source.index.rows.get(item as TaskKey) : undefined, solo = work.context.workspace.kind === "solo";
+        if (name === "project") return [...stay.all(projects)].filter(one => !one.archived).map(one => ({ value: one.key, title: one.name }));
+        if (name === "parent") { const below = inside(source, item); return taskChoices(source, one => !closed(one) && !below.has(one.key)).map(one => ({ ...one, value: (one.value as Seen).key })); }
+        if (name === "subtasks") { const above = new Set<string>([...item ? [item, ...source.index.parents(item as TaskKey)] : []]); return taskChoices(source, one => !above.has(one.key) && one.parent !== item); }
+        if (name === "prerequisites") { const below = inside(source, item); return taskChoices(source, one => !closed(one) && !below.has(one.key) && !row?.prerequisites.includes(one.key)); }
+        if (name === "related") return taskChoices(source, one => one.key !== item && !source.index.related.get(item as TaskKey)?.has(one.key));
+        if (name === "tags") return [...new Set([...source.index.rows.values()].flatMap(one => one.tags))].sort().map(value => ({ value, title: value }));
+        if (name === "assignees") return known(source, solo).map(value => ({ value, title: nameOf("assignees", value, stay) }));
+        return known(source, false).filter(one => one.to === "person").map(one => ({ value: one.person, title: nameOf("person", one.person, stay) }));
+      });
     },
     nameOf,
   };
