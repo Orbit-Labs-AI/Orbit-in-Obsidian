@@ -14,7 +14,7 @@ import { World } from "../../kit/world/world.ts";
 import { named } from "../identity/named.ts";
 import { home, type Home } from "./home.ts";
 
-const doc = "Work/Plan.md", leaf = "Work/Restricted/a.png", free = "Free.md";
+const doc = "Work/Plan.md", leaf = "Work/Restricted/a.png", free = "Work/Free.md";
 const files = { [doc]: "Draft", [leaf]: "bytes", [free]: "Start" };
 const acts = ["archive", "delete", "restore"] as const;
 function witness(): Module {
@@ -62,6 +62,7 @@ test("a file lock survives role and caller changes until explicitly cleared", {t
     assert.equal(rule(h)(action, doc, h.agent.by), "locked");
     assert.equal(rule(h)(action, free), "yes");
   }
+  assert.equal(rule(ben)("delete", "Root.md"), "protected");
   await assert.rejects(ben.press(protectPlace, { path: doc, locked: false }));
   await ana.protect(doc, { locked: false });
   await sync();

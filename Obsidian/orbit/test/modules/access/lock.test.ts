@@ -3,6 +3,26 @@ import { test } from "node:test";
 import type { NoteLock } from "../../../src/contracts/access.ts";
 import { home } from "./home.ts";
 
+test("a move arriving through a carrier or another sync program rechecks the open editor without changing the received text", { tags: ["access.lock", "access.commit-hold"] }, async t => {
+  let show!: Parameters<NoteLock["watch"]>[0];
+  const lock: NoteLock = { watch(listener) { show = listener; return () => {}; } };
+  const one = await home({ "Closed/Rule.md": "", "Draft.md": "Words from another device" }, { lock });
+  t.after(() => one.close());
+  await one.protect("Closed", { locked: true });
+  await one.world.run();
+  let path = "Draft.md", locked = true;
+  const stop = show({ path: () => path, lock: value => { locked = value; } });
+  t.after(stop);
+  assert.equal(locked, false);
+  path = "Closed/Draft.md";
+  await one.move("Draft.md", path, { is: "carrier" });
+  assert.equal(locked, true);
+  assert.equal(one.pages.files.get(path), "Words from another device");
+  path = "Draft.md";
+  await one.move("Closed/Draft.md", path, { is: "other" });
+  assert.equal(locked, false);
+});
+
 test("locks reach every open pane, follow the current note, and leave other fields and panes alone", { tags: ["access.lock", "access.explorer-hints"] }, async () => {
   let show!: Parameters<NoteLock["watch"]>[0], ended = 0;
   let hint: Parameters<NoteLock["watch"]>[1];
