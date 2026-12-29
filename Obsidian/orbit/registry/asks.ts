@@ -134,12 +134,6 @@ export const goes = [
   { kind: "confirm", id: "src/modules/detail/view.ts#PageView.destroying", zone: "work", instead: "Delete to trash at once with a quiet Toast naming subtasks and Undo." },
 
   { kind: "operation", id: "auth.finish-removal", gate: "asks", zone: "talk", instead: "Change to agent may; cleanup after key is already gone." },
-  { kind: "operation", id: "comment.delete", gate: "asks", zone: "talk", instead: "Change to agent may with Undo; words stay in the log." },
-  { kind: "operation", id: "comment.delete-thread", gate: "asks", zone: "talk", instead: "Change to agent may with Undo; words stay in the log." },
-  { kind: "operation", id: "comment.list-wordings", gate: "asks", zone: "talk", instead: "Change to agent may; read operation." },
-  { kind: "operation", id: "comment.react", gate: "asks", zone: "talk", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "comment.restore", gate: "asks", zone: "talk", instead: "Change to agent may with Undo." },
-  { kind: "operation", id: "comment.restore-thread", gate: "asks", zone: "talk", instead: "Change to agent may with Undo." },
   { kind: "operation", id: "identity.link-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; name attribution gives no right." },
   { kind: "operation", id: "identity.unlink-records", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible and grants no right." },
   { kind: "operation", id: "identity.update", gate: "never", zone: "talk", instead: "Change to agent may with Undo; reversible rename." },
