@@ -1,5 +1,5 @@
 import { accessModule, recordAccess, recordRule } from "../contracts/access.ts";
-import { activityModule } from "../contracts/activity.ts";
+import { activityModule, taskChanges } from "../contracts/activity.ts";
 import { agentModule } from "../contracts/agent.ts";
 import { anchorModule } from "../contracts/anchor.ts";
 import { alphainoModule, chats, turns } from "../contracts/alphaino.ts";
@@ -104,7 +104,9 @@ const forgottenRule = recordRule(forgotten, (change, by) => {
 
 export const modules: readonly Module[] = [
   { of: accessModule, load: () => import("./access/index.ts") },
-  { of: activityModule, load: () => import("./activity/index.ts") },
+  { of: guarded(activityModule, recordRule(taskChanges, () => ({
+    yes: false, code: "not-allowed", says: { zh: "只能通过迁移接管旧版任务动态。", en: "Only the migration can import earlier task activity." },
+  }))), load: () => import("./activity/index.ts") },
   { of: agentModule, load: () => import("./agent/index.ts") },
   { of: anchorModule, load: () => import("./anchor/index.ts") },
   { of: guarded(alphainoModule, recordRule(chats, mayChangeChat), recordRule(turns, mayChangeTurn, [chats])), load: () => import("./alphaino/index.ts") },

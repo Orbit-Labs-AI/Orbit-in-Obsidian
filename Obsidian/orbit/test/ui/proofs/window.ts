@@ -200,7 +200,11 @@ export const windows: readonly Proof[] = [
     await screen.rest(60);
     await screen.click(await screen.at(".orbit-confirm-foot button", 1));
     await screen.rest(60);
+    assert.equal(await count(screen, ".orbit-dialog"), 0);
     assert.deepEqual([await screen.run(() => orbit.host.keep.read("draft:account:1")), await toasts(screen)], [{ values: { name: "Lin" }, since: { name: "" }, sent: {} }, ["没有保存。输入的内容还留着，只有密钥没有留下。"]]);
+    await screen.click(await screen.at("#view button"));
+    await screen.rest(60);
+    assert.deepEqual(await screen.run(() => Array.from(document.querySelectorAll<HTMLInputElement>(".orbit-dialog input"), input => input.value)), ["Lin", ""]);
   } },
   { name: "each conflict names its field, the choice belongs to that field alone, and a secret is quoted nowhere", async run({ screen }) {
     type Own = { stored: { value: object }; form: { fields: Record<string, { value: string }> }; fail(error: Error): void };
