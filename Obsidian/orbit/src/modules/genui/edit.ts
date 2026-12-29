@@ -83,7 +83,7 @@ export function editor(knows: () => Promise<Knows>, undo: () => Stay): Draw {
           : h(TextField, { key: id, label, value, placeholder: pair(line.without ?? line.takes.says) });
         (line.needed || initial || id === "as" ? main : extra).push(control);
       }
-      return [...main, extra.length ? h(Advanced, { holds: ["更多选项", "More options"] }, extra) : null,
+      return [...main, extra.length ? h(Advanced, { place: `genui.edit.${block.kind?.name}`, holds: ["更多选项", "More options"] }, extra) : null,
         h(Button, { tone: "main", label: ["保存", "Save"], onPress: save })];
     });
     host.life.on(screen.signal, "abort", () => view.end(), { once: true });
