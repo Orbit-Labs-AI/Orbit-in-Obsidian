@@ -160,7 +160,7 @@ test("late decompression errors after input ends or mid-stream socket close neve
     dial: () => net.connect(port, "127.0.0.1"),
     secure: socket => socket,
   });
-  await assert.rejects(web(send).fetch(request, life.signal), { code: "failed" });
+  await assert.rejects(web(send).fetch({ ...request, most: sourceText.length }, life.signal), { code: "failed" });
   assert.deepEqual(errors, []);
 });
 
