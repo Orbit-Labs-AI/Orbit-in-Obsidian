@@ -19,7 +19,7 @@ const ready = () => hand.until("the library and citation commands are ready", ()
 });
 const command = (id: string) => hand.run(id => (window as any).app.commands.executeCommandById("orbit:cite." + id), id);
 const closed = () => hand.until("the dialog closed", () => !document.querySelector(".orbit-dialog"));
-const library = ".workspace-leaf-content[data-type=orbit-references] .orbit-page";
+const library = ".workspace-leaf-content[data-type='orbit-cite.references'] .orbit-page";
 const row = (scope: string, title: string) => [...document.querySelectorAll<HTMLElement>(scope + " [role=row][data-id]")].find(el => el.innerText.includes(title));
 const field = ".orbit-dialog .orbit-text-field input";
 const saveTitle = async (before: string, title: string) => {
@@ -49,16 +49,17 @@ const saved = async (path: string, expected: string) => {
 };
 const layout = async (zh: boolean) => {
   await hand.until("the saved reference is visible", row, library, zh ? corrected : original);
+  await hand.until("the library fits its width", (scope, narrow) => document.querySelector(scope + (narrow ? " .orbit-list" : " .orbit-table"))?.getClientRects().length, library, zh);
   const state = await hand.run(scope => {
     const root = document.querySelector<HTMLElement>(scope)!;
     const title = root.querySelector<HTMLElement>(".orbit-page-title")!, add = root.querySelector<HTMLElement>(".orbit-page-actions > button")!;
     const a = title.getBoundingClientRect(), b = add.getBoundingClientRect();
-    const counts = root.querySelector<HTMLElement>(".orbit-page-counts")!;
+    const counts = root.querySelector<HTMLElement>(".orbit-page-counts")!, c = counts.getBoundingClientRect();
     return {
       title: title.innerText.trim(), add: add.textContent?.trim(), search: root.querySelector<HTMLInputElement>(".orbit-page-find input")?.placeholder,
       counts: counts.textContent, singleLine: a.width > 0 && b.width > 0 && a.right <= b.left && a.top < b.bottom && b.top < a.bottom,
       fits: b.right <= innerWidth && root.scrollWidth <= root.clientWidth + 1,
-      rows: root.querySelector(".orbit-page-main > .orbit-table") ? "table" : root.querySelector(".orbit-page-main > .orbit-list") ? "list" : "",
+      countsOnRight: c.width > 0 && c.top >= b.bottom && c.right >= b.right - 1,
     };
   }, library);
   assert.equal(state.title, zh ? "文献" : "References");
@@ -66,7 +67,7 @@ const layout = async (zh: boolean) => {
   assert.equal(state.search, zh ? "标题、作者或编号" : "Title, author or identifier");
   assert.match(state.counts!, zh ? /待核实/ : /Not confirmed/);
   assert.ok(state.singleLine && state.fits, JSON.stringify(state));
-  assert.equal(state.rows, zh ? "list" : "table");
+  if (!zh) assert.ok(state.countsOnRight, JSON.stringify(state));
 };
 
 await walk(session, hand, "cite", ready, [
@@ -83,6 +84,7 @@ await walk(session, hand, "cite", ready, [
     await hand.type("currents");
     await hand.reach("open the search result", row, library, original);
     await saveTitle(original, corrected);
+    await hand.picture("corrected");
   }],
   ["a reference kept for a private note is offered there but not in a shared note", async () => {
     await hand.run(async title => {
