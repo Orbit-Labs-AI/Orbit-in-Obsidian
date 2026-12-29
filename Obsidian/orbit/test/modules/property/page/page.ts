@@ -1,11 +1,11 @@
-import { identityReads } from "../../../../src/contracts/identity.ts";
+import { identityChanged, identityReads } from "../../../../src/contracts/identity.ts";
 import { handOver, updatePeople, updateProperties, type About, type PropertyHost, type PropertyPlace, type PropertyValues } from "../../../../src/contracts/property.ts";
 import type { Context, Operation, Stay } from "../../../../src/kernel/index.ts";
 import { fields } from "../../../../src/modules/property/fields.ts";
 import type { Desk, Member, Rules, Scheme } from "../../../../src/modules/property/parts.ts";
 import { probeBorrowed } from "../../../../src/platform/borrowed.ts";
 import { createObsidianProperties } from "../../../../src/platform/services/properties.ts";
-import { screens, state } from "../../../../src/ui/index.ts";
+import { screens } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
 import themes from "../../../ui/host/themes.json" with { type: "json" };
 import { headOf, Note, Obsidian } from "./obsidian.ts";
@@ -24,7 +24,8 @@ export function start() {
   wear(asked.get("theme") ?? "orbit-light");
   const ends = new AbortController(), calls: { readonly by: string; readonly input: unknown }[] = [], kinds: string[] = [], problems: string[] = [];
   const settings = { scheme: (team ? "seven" : "four") as Scheme, refuse: null as string | null, may: true, wait: 0, late: 0, quiet: false }, again: (() => void)[] = [], rights: (() => void)[] = [];
-  const members = state<readonly Member[]>([{ key: "ben", name: "Ben Lind", left: false }, { key: "ada", name: "Ada Okafor", left: false }, { key: "marta", name: "Marta Silva", left: false }, { key: "gus", name: "Gus Nan", left: true }]);
+  const signals = new EventTarget();
+  let members: readonly Member[] = [{ key: "ben", name: "Ben Lind", left: false }, { key: "ada", name: "Ada Okafor", left: false }, { key: "marta", name: "Marta Silva", left: false }, { key: "gus", name: "Gus Nan", left: true }];
   const host: PropertyHost = createObsidianProperties({
     app: app as never, borrowed: probeBorrowed(app, { desktop: false }), headOf, signal: ends.signal,
     registerPropertyType: (name, kind) => { kinds.push(`${name} ${kind}`); }, report: error => { problems.push(String(error)); },
@@ -58,15 +59,20 @@ export function start() {
     settings: (_: unknown, show: () => void) => { again.push(show); show(); return () => {}; }, rights: (show: () => void) => { rights.push(show); return () => {}; },
     items: (_: typeof identityReads, show: (items: readonly unknown[]) => void) => { show([{ code: { localAgents: () => [{ id: "a", name: "AlphainO", answers: true }, { id: "c", name: "Claude Code", answers: true }] } }]); return () => {}; },
     may: (by: { readonly id: string }) => settings.may && [updatePeople, updateProperties, handOver].some(({ id }) => id === by.id) ? { yes: true } : no,
+    on: (signal: typeof identityChanged, show: () => void) => signals.addEventListener(signal.id, show, { signal: ends.signal }),
     call: answer,
   } as unknown as Stay;
   const context = { ...stay, has: () => true, use: (of: unknown) => of === screens ? { host: around.host, stay: () => stay } : undefined, defer() {} } as unknown as Context;
   const desk: Desk = {
-    context, host, notes: new Promise(() => {}), members: () => team ? members.value : [], schemeOf: () => settings.scheme, isLeftAlone: path => path.startsWith("Templates/"),
+    context, host, notes: new Promise(() => {}), members: () => team ? members : [], schemeOf: () => settings.scheme, isLeftAlone: path => path.startsWith("Templates/"),
     rules: { read: ({ path, scheme }: { path: string; scheme: Scheme }, values: PropertyValues) => read(path, scheme, values) } as unknown as Rules,
   };
   const bench = {
-    app, host, calls, kinds, problems, settings, members, errors: around.errors, speak: around.speak, wear, textOf, change, fields: () => fields(desk), end: () => ends.abort(),
+    app, host, calls, kinds, problems, settings, errors: around.errors, speak: around.speak, wear, textOf, change, fields: () => fields(desk), end: () => ends.abort(),
+    rename(key: string, name: string) {
+      members = members.map(member => member.key === key ? { ...member, name } : member);
+      signals.dispatchEvent(new Event(identityChanged.id));
+    },
     open: (path: string, lists: Lists) => app.open(path, textOf(lists)), again: () => { for (const show of again) show(); }, turn: () => { for (const show of rights) show(); },
     /** A plain drawing, for what the host promises to anybody. */
     draw(names: readonly string[], takes = (_: string, __: PropertyValues, ___: string) => true, signal = ends.signal) {

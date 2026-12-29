@@ -25,6 +25,15 @@ describe("people and agents in the properties of a note", { concurrency: 3 }, ()
       Array.from({ length: 4 }, () => ["0px", "0px", "rgba(0, 0, 0, 0)", "none", 0, 30]));
   }));
 
+  test("a renamed member is shown on the open note without changing its author key", { tags: ["property.people-fields"] }, t => on(t, "team&lang=en", async page => {
+    await open(page, DELTA, { Author: ["ada"] });
+    deepStrictEqual(await shown(page, "Author"), ["Ada Okafor"]);
+    await page.screen.run(() => property.rename("ada", "Ada Mills"));
+    await page.until("the current name", () => document.querySelector(".orbit-person-mark")?.textContent?.includes("Ada Mills"));
+    deepStrictEqual(await shown(page, "Author"), ["Ada Mills"]);
+    deepStrictEqual(await calls(page), []);
+  }));
+
   test("ticks are written once, when the list closes, as what was added and what was taken out; then the keyboard is where it was", { tags: ["property.people-fields", "property.change-authors"] }, t => on(t, "team&lang=en", async page => {
     const { screen, until, press } = page;
     await open(page, DELTA, { Author: ["ada", "gus"], Owner: "ada" });
