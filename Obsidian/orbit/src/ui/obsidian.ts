@@ -1,7 +1,7 @@
 import { signal } from "@preact/signals";
 import { addIcon, removeIcon, Platform, Scope, TFile, TFolder, getIcon, parseFrontMatterAliases, type App } from "obsidian";
 import { canRegisterPath } from "../contracts/document.ts";
-import signs from "./brand.json" with { type: "json" };
+import { signs } from "./brand.ts";
 import type { Ground } from "./component.ts";
 import type { Clock } from "./draft.ts";
 import type { Host } from "./host.ts";

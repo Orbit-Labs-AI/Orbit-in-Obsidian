@@ -3,7 +3,7 @@ import { Life, type End, type Win } from "../../../src/ui/life.ts";
 import type { Clock } from "../../../src/ui/draft.ts";
 import type { Host } from "../../../src/ui/host.ts";
 import type { Language } from "../../../src/ui/words.ts";
-import signs from "../../../src/ui/brand.json" with { type: "json" };
+import { signs } from "../../../src/ui/brand.ts";
 import icons from "./icons.json" with { type: "json" };
 
 type Shapes = Readonly<Record<string, readonly (readonly [tag: string, values: Readonly<Record<string, string | number>>])[]>>;

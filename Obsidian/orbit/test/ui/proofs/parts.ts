@@ -28,7 +28,7 @@ export const parts: readonly Proof[] = [
       orbit.stand("signs", () => [
         orbit.h(orbit.PersonMark, { kind: "agent", name: "AlphainO" }),
         orbit.h(orbit.StateMark, { state: "running" }),
-        ...["orbit-mark", "orbit-agent", "orbit-link-card", "orbit-heatmap"].map(name => orbit.h(orbit.Button, { label: [name, name], icon: name })),
+        ...["orbit-mark", "orbit-agent", "orbit-link-card", "orbit-heatmap"].map(name => orbit.h(orbit.Button, { label: [name, name], icon: name, onPress: () => {} })),
       ]);
     });
     await screen.rest(40);
