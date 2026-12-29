@@ -9,13 +9,15 @@ Orbit 把你的笔记保持为仓库里的普通 Markdown 文件，并默认关�
 | 数据 | 位置 | 是否随仓库同步 |
 | --- | --- | --- |
 | 笔记与附件 | 仓库里的普通 Markdown 和资源文件 | 仅在开启同步服务时同步 |
-| 共享 Orbit 记录（任务、评论、决策、审阅、设置） | 仓库内的 `Orbit/log/`（`Orbit/README.md` 说明其用途） | 通过 Git（团队空间必选）同步，或在个人仓库开启“同步其他所有类型”（`Sync all other types`）的 Obsidian Sync 时同步 |
-| 私密 Orbit 记录 | 仓库内的 `Orbit/private/log/`（分目录存放不等于加密） | 排除在团队 Git 同步之外；在个人仓库使用 Obsidian Sync 时会同步到你自己的其他设备 |
+| 共享 Orbit 记录（任务、评论、决策、审阅、设置） | 仓库内的 `Orbit-Ob/log/`（可生成 `Orbit-Ob/README.md` 说明其用途） | 通过 Git（团队空间必选）同步，或在个人仓库开启“同步其他所有类型”（`Sync all other types`）的 Obsidian Sync 时同步 |
+| 私密 Orbit 记录 | 仓库内的 `Orbit-Ob/private/log/`（分目录存放不等于加密） | 排除在团队 Git 同步之外；在个人仓库中可通过 Obsidian Sync 同步到你自己的其他设备 |
 | 插件文件 | `<vault>/.obsidian/plugins/orbit/`（`main.js`、`manifest.json`、`styles.css`） | 仅在开启插件同步时同步 |
 | 这台设备的本地状态（设备编号、同步选择、恢复记录） | Obsidian WebView 的 `localStorage` 与 `IndexedDB`（包括改写笔记前写入的 `private/pages-recovery/<id>.json`） | 否 |
 | 模型 API 密钥 | Obsidian `secretStorage` / 操作系统钥匙串 | 否 |
 
-删除测试仓库会一并删掉笔记和 `Orbit/` 记录；Obsidian 可能在这台设备上保留一小份该仓库的 WebView 本地数据。删除仓库前，请先移除已连接的模型账号，以便把密钥从钥匙串删掉。
+共享仓库或其历史之前，请确认已排除 `Orbit-Ob/private/` 和旧版的 `Orbit/private/`，并检查历史中是否还留有私密文件的副本。
+
+删除测试仓库会一并删掉笔记和 `Orbit-Ob/` 记录；Obsidian 可能在这台设备上保留一小份该仓库的 WebView 本地数据。删除仓库前，请先移除已连接的模型账号，以便把密钥从钥匙串删掉。
 
 ## 使用数据
 
