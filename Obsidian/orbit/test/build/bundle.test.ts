@@ -5,7 +5,9 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
+import { compressedBytes } from "../../src/platform/worker.ts";
+import { packBytes } from "../../scripts/pack-text.ts";
 import { buildPlugin, buildWorkers, checkPartCaps, checkSize, compileBundle, measureParts, workerShims, writePlugin } from "../../scripts/build.ts";
 import { partCaps } from "../../scripts/bundle-caps.ts";
 import { fixture, linkDependencies } from "./fixture.ts";
@@ -135,6 +137,19 @@ test("a large character table is shared with the isolated worker without rewriti
   assert.ok(main.length < Buffer.byteLength(table) + 10_000, `table charged twice in ${main.length} bytes`);
 });
 
+test("printable byte pairs preserve the exact gzip stream at every final bit offset", () => {
+  const offsets = new Set<number>();
+  const source = Array.from({ length: 900 }, (_, i) => `中文\\${i}/${(i * 313) % 701}`).join("\n");
+  for (let end = source.length; end > source.length - 100 && offsets.size < 13; end--) {
+    const value = source.slice(0, end), data = gzipSync(value, { level: 9 }), packed = packBytes(value);
+    assert.ok(!/[^!-~]|["'\\\\]/.test(packed));
+    assert.ok(packed.length < data.toString("base64").length);
+    assert.ok(data.equals(compressedBytes(packed)));
+    offsets.add(data.length * 8 % 13);
+  }
+  assert.equal(offsets.size, 13);
+});
+
 test("a script runs as the entry point even on Node without import.meta.main", () => {
   const filename = import.meta.filename;
   assert.equal(isEntryPoint({ filename }, filename), true);
@@ -163,9 +178,10 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   const mainText = readFileSync(join(dir, "main.js"), "utf8");
   const intended = (await buildWorkers()).sources.alphaino;
   assert.ok(intended);
-  const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*)["']/g)];
-  const matches = payloads.filter(([, data]) => gunzipSync(Buffer.from(data!, "base64")).equals(Buffer.from(intended)));
+  const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*|~[01]!#[^"']+)["']/g)];
+  const matches = payloads.filter(([, data]) => gunzipSync(compressedBytes(data!)).equals(Buffer.from(intended)));
   assert.equal(matches.length, 1, "main.js must contain exactly one gzip copy of the built AlphainO worker");
+  assert.match(matches[0]![1]!.slice(0, 4), /^~[01]!#$/, "large worker payloads use printable byte pairs");
   assert.match(mainText, /UNICODE LICENSE V3/);
   assert.match(mainText, /Apache License/);
   assert.doesNotMatch(mainText, /Notify listeners when watched paths change\./);

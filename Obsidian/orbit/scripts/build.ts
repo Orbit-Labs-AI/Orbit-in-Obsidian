@@ -4,12 +4,11 @@ import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, wri
 import { builtinModules, isBuiltin, SourceMap } from "node:module";
 import { basename, dirname, join, posix, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { gzipSync } from "node:zlib";
 import { build, type Metafile, type Plugin } from "esbuild";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import { partCaps } from "./bundle-caps.ts";
-import { packText } from "./pack-text.ts";
+import { packBytes, packText } from "./pack-text.ts";
 import { PINYIN_TABLE } from "../src/shared/match/pinyin-data.ts";
 import { T2S_SIMP, T2S_TRAD } from "../src/shared/match/t2s-data.ts";
 import { formatBanner, verifyNotices } from "./notices.ts";
@@ -351,17 +350,16 @@ export function createWorkerBundlePlugin(dir = root) {
 export const receiver = "http://127.0.0.1:8411";
 
 function packWorker(source: string) {
-  const encode = (value: string) => gzipSync(value, { level: 9 }).toString("base64");
   const tables = [PINYIN_TABLE, T2S_SIMP, T2S_TRAD].map(value => ({ value, at: source.indexOf(value) }))
     .filter(table => table.at >= 0).sort((a, b) => a.at - b.at);
-  if (!tables.length) return encode(source);
+  if (!tables.length) return packBytes(source);
   const parts: string[] = [];
   let offset = 0;
   for (const { value, at } of tables) {
-    parts.push(encode(source.slice(offset, at)), value);
+    parts.push(packBytes(source.slice(offset, at)), value);
     offset = at + value.length;
   }
-  parts.push(encode(source.slice(offset)));
+  parts.push(packBytes(source.slice(offset)));
   return parts;
 }
 

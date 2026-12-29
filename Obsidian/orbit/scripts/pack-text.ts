@@ -3,6 +3,35 @@ import { transformSync } from "esbuild";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 
+export function packBytes(source: string) {
+  const compressed = gzipSync(source, { level: 9 });
+  const pairs = Math.ceil(compressed.length * 8 / 13);
+  const alphabet = Array.from({ length: 94 }, (_, i) => i + 33).filter(code => code !== 34 && code !== 39 && code !== 92);
+  const header = 2 + alphabet.length;
+  if (header + 2 * pairs >= 4 * Math.ceil(compressed.length / 3)) return compressed.toString("base64");
+  const packed = Buffer.alloc(header + 2 * pairs);
+  packed[0] = 126;
+  packed[1] = 48 + Math.floor(pairs * 13 / 8) - compressed.length;
+  packed.set(alphabet, 2);
+  let value = 0, bits = 0, offset = header;
+  for (const byte of compressed) {
+    value |= byte << bits;
+    bits += 8;
+    if (bits >= 13) {
+      const pair = value & 8191;
+      packed[offset++] = alphabet[pair % 91]!;
+      packed[offset++] = alphabet[Math.floor(pair / 91)]!;
+      value >>>= 13;
+      bits -= 13;
+    }
+  }
+  if (bits) {
+    packed[offset++] = alphabet[value % 91]!;
+    packed[offset] = alphabet[Math.floor(value / 91)]!;
+  }
+  return packed.toString("ascii");
+}
+
 function valuePosition(node: ts.Node) {
   const parent = node.parent;
   if (!parent) return false;
@@ -17,7 +46,7 @@ function valuePosition(node: ts.Node) {
 }
 
 function data(node: ts.Node): unknown {
-  if (ts.isStringLiteralLikeNode(node)) return node.text.startsWith("H4sI") ? undefined : node.text;
+  if (ts.isStringLiteralLikeNode(node)) return /^(H4sI|~[01]!#)/.test(node.text) ? undefined : node.text;
   if (ts.isNullLiteral(node)) return null;
   if (ts.isBooleanLiteral(node)) return node.kind === ts.SyntaxKind.TrueKeyword;
   if (ts.isNumericLiteral(node)) {
@@ -202,7 +231,7 @@ export function packText(source: string, replaced?: (offset: number, bytes: numb
     offset = end;
   }
   chunks.push(source.slice(offset), `\nvar ${table},${copy};function ${install}(t,c){${table}=t;${copy}=c}\n`);
-  const packed = gzipSync(JSON.stringify(values), { level: 9 }).toString("base64");
+  const packed = packBytes(JSON.stringify(values));
   const code = chunks.join("").replace(assignment, () => install).replace(payload, () => JSON.stringify(packed));
   return source.slice(0, header) + transformSync(code, {
     target: "es2022", format: "cjs", charset: "utf8", minify: true, legalComments: "inline",
