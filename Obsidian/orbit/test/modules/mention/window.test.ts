@@ -4,8 +4,8 @@ import { BUILT_IN, cannot } from "../../../src/contracts/agent.ts";
 import { commentModule, commentOf, comments, deleteComment, deleteThread, restoreComment, restoreThread, threads, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { triggers, type PickedItem, type Sending, type Sent, type TriggerCode } from "../../../src/contracts/editor.ts";
 import { identityModule } from "../../../src/contracts/identity.ts";
-import { asking, linkTo, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type TermsShown } from "../../../src/contracts/mention.ts";
-import { offer, type Key, type Point } from "../../../src/kernel/index.ts";
+import { asking, asks, storeSending, linkTo, mentionModule, noWish, sendings, stops, TRIGGER, type Asker, type TermsShown } from "../../../src/contracts/mention.ts";
+import { offer, questions, type Key, type Point } from "../../../src/kernel/index.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { replyIn, startOn, type Asks } from "../../../src/modules/comment/window/sending.ts";
 import { sendFrom } from "../../../src/modules/mention/box.ts";
@@ -192,6 +192,22 @@ test("a second Send of the same draft while the first is leaving is refused in w
   go();
   assert.ok("done" in await bench.soon(first));
   assert.deepEqual([bench.said().length, bench.program.runs.length], [1, 1]);
+});
+
+test("even a source-free sending saved by an agent starts no work and cannot be retried without a press", { tags: ["mention.unasked"] }, async () => {
+  const bench = await new Window().open(), person = bench.orbit.me.me, key = "k1";
+  const agent = bench.orbit.as({ person, agent: { id: BUILT_IN } }, "agent");
+  const planned = asks({ key, asker: person, words: "boats?", names: [], answer: "reply", to: [{ agent: { person, agent: BUILT_IN }, wish: null }],
+    about: [{ on: { to: "file", file: NOTE as Key<"file"> }, seen: "v1", words: "boats", why: "here" }] });
+  const at = new Date(bench.world.now).toISOString(), until = new Date(bench.world.now + 86_400_000).toISOString();
+  await bench.soon(agent.call(storeSending, { key, source: null, asks: planned, at, until }));
+  await bench.pass();
+  const [left] = await bench.soon(bench.asker.unfinished());
+  assert.equal(left?.open.length, 1);
+  await bench.soon(bench.asker.again(key, bench.terms));
+  await bench.pass();
+  assert.deepEqual([bench.rows(), bench.program.runs, bench.said(), [...bench.orbit.me.all(questions)]], [[], [], [], []]);
+  assert.equal(bench.stored(), 1);
 });
 
 test("without a real press the words go out, nobody is asked, and one press on Ask now makes up for it", { tags: ["mention.unasked"] }, async () => {

@@ -3,10 +3,10 @@ import { comments, visibleComment } from "../../contracts/comment.ts";
 import { getBlocks } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { putAwayRequest, requestKey, type Known, type NewRequest, type Offered, type Requests } from "../../contracts/mention.ts";
+import { putAway, putAwayRequest, requestKey, showRequest, type Known, type NewRequest, type Offered, type Requests } from "../../contracts/mention.ts";
 import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
 import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
-import { derived, mount, screens, state, type Screens } from "../../ui/index.ts";
+import { derived, mount, screens, state, toast, type Screens } from "../../ui/index.ts";
 import { inlay } from "../../ui/inlay.ts";
 import type { Around } from "./ask.ts";
 import { createBox, turnStanding } from "./box.ts";
@@ -169,6 +169,17 @@ export function wireMention(context: Context): { readonly around: Around; readon
     if (context.workspace.kind !== "solo") throw new Refusal("private", refusals.private);
     return (await stay.call(ensureFile, { path })).out.file;
   };
+  stay.live(putAway, {}, (_, change) => {
+    if (change.all) return;
+    for (const request of change.came) {
+      const row = stay.get(putAway, request);
+      if (!row) continue;
+      toast(ui.here, {
+        key: `mention.hidden.${request}`, text: words.hidden,
+        action: { label: words.undo, onPress: () => stay.call(showRequest, { request }, { expect: row.$.revision }) },
+      });
+    }
+  });
   const waiting = new Waiting({
     host: ui.host, me: context.me, signal: context.signal, lines,
     now: () => context.now(),
