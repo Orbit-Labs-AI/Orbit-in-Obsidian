@@ -323,7 +323,7 @@ export async function runEditorAppCheck() {
 
     const filesAfter: string[] = [];
     for (const path of await listNonConfigFiles(session.vault)) {
-      const acts = path.startsWith("Orbit-Ob/log/") ? ((await session.readVaultFile(path)).text ?? "").trim().split("\n").map(line => JSON.parse(line)).filter(line => "op" in line) : [];
+      const acts = path.startsWith("Orbit-Ob/log/") || path.startsWith("Orbit-Ob/private/log/") ? ((await session.readVaultFile(path)).text ?? "").trim().split("\n").map(line => JSON.parse(line)).filter(line => "op" in line) : [];
       if (!acts.length || acts.some(act => act.op !== "layout.save-tab-handoff" && !String(act.op).startsWith("identity."))) filesAfter.push(path);
     }
     assert.deepEqual(filesAfter, [SEED_NOTE_PATH], "beside the note only boot/tab handoff logs may exist after restart and disable");
