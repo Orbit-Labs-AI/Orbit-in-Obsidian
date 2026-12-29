@@ -195,6 +195,7 @@ test("team workspace defaults unknown note visibility to private and hides forbi
     person: "alice",
     workspace: "team",
     shared: true,
+    classify: () => "unknown",
     guard: {
       may: () => ({ yes: true }),
       sees: (by, of, id) => {

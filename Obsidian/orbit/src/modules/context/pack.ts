@@ -32,7 +32,10 @@ const picked = ({ on, why, seen, words }: Handle): Picked => ({
 });
 const different = (seen: string | null, revision: string) => !!seen && seen !== revision && seen !== digest(revision);
 const denied = () => new Refusal("not-allowed", "Not allowed");
-type Classify = (key: Key, path?: string) => Promise<boolean>;
+interface Privacy {
+  classify(key: Key, path?: string): Promise<boolean>;
+  shared(path: string): boolean;
+}
 
 export interface Moments {
   /** Says at once what a note is at this moment. */
@@ -54,8 +57,8 @@ export async function pack(...given: Given): Promise<ContextPacket> {
   throw new Refusal("changed", contextRefusals.changed);
 }
 
-type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, classify: Classify, notesNow: () => Promise<Moments>, takes?: Takes];
-async function compose(checks: Checks, ...[context, as, ask, limit, classify, notesNow, takes = () => () => true]: Given): Promise<ContextPacket> {
+type Given = readonly [context: Context, as: Reader, ask: Ask, limit: number, privacy: Privacy, notesNow: () => Promise<Moments>, takes?: Takes];
+async function compose(checks: Checks, ...[context, as, ask, limit, { classify, shared }, notesNow, takes = () => () => true]: Given): Promise<ContextPacket> {
   if (!asked.check(ask).ok || !isWhole(ask) || !Number.isInteger(limit) || limit < contextLimits.minBudget || limit > contextLimits.maxBudget) {
     throw new Refusal("invalid", contextRefusals.invalid);
   }
@@ -85,6 +88,11 @@ async function compose(checks: Checks, ...[context, as, ask, limit, classify, no
     if (key.startsWith("task:") && taskPrivacy.has(key as TaskKey)) return taskPrivacy.get(key as TaskKey)!;
     const [mark] = await marks([key]);
     if (mark == null) throw new Refusal("missing", "Not found");
+    if (path && context.workspace.kind === "team") {
+      const visible = shared(path);
+      holds(() => shared(path), visible);
+      if (!visible) return true;
+    }
     return mark || await classify(key, path);
   }
 
