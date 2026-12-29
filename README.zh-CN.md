@@ -7,184 +7,139 @@
 
 <h1 align="center">Orbit in Obsidian</h1>
 
-<p align="center">一个 Obsidian 插件，把任务、原文旁评论、审阅与决策、同步、导出以及内置 Agent AlphainO 放进由普通 Markdown 文件组成的仓库里。</p>
+<p align="center">跟踪任务，围绕原文讨论，审阅并确认要分享的笔记版本。</p>
 
 <p align="center">
-  <a href="Obsidian/orbit/manifest.json"><img alt="manifest.json 中的开发版本" src="https://img.shields.io/badge/version-dev%20build%20(manifest.json)-5f6b6f?style=flat-square"></a>
+  <a href="Obsidian/orbit/manifest.json"><img alt="开发版本" src="https://img.shields.io/badge/build-development-5f6b6f?style=flat-square"></a>
+  <a href="SUPPORT.zh-CN.md#平台支持状态"><img alt="Obsidian 1.15+" src="https://img.shields.io/badge/Obsidian-1.15%2B-3f4650?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT 许可" src="https://img.shields.io/badge/license-MIT-4f6d7a?style=flat-square"></a>
-  <a href="https://obsidian.md/"><img alt="Obsidian 1.15+" src="https://img.shields.io/badge/Obsidian-1.15%2B-3f4650?style=flat-square"></a>
-  <a href="#平台与系统要求"><img alt="平台 macOS Windows iOS iPadOS" src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20iOS%20%7C%20iPadOS-5f6b6f?style=flat-square"></a>
-  <a href=".github/workflows/verify.yml"><img alt="PR 检查工作流" src="https://img.shields.io/badge/checks-PR%20checks-4f6d7a?style=flat-square"></a>
-  <a href="README.md"><img alt="语言 英文与简体中文" src="https://img.shields.io/badge/languages-EN%20%7C%20%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-5f6b6f?style=flat-square"></a>
-  <a href="CONTRIBUTING.zh-CN.md"><img alt="欢迎提交拉取请求" src="https://img.shields.io/badge/PRs-welcome-4f6d7a?style=flat-square"></a>
 </p>
-<!-- markdownlint-enable MD033 MD041 -->
 
 [English](README.md) | 简体中文
 
-Orbit in Obsidian 由 Orbit Labs 制作。Obsidian 的开发方没有参与，也没有为它背书。当前版本（见 [`Obsidian/orbit/manifest.json`](Obsidian/orbit/manifest.json)）是开发中的测试版本：请只装在新建的空测试仓库里，不要装进存有真实笔记的仓库。
+使用 Orbit，你可以在 Obsidian 仓库里跟踪任务、审阅笔记，还可以[管理项目](docs/guide/projects.zh-CN.md)、[记录决策](docs/guide/decide.zh-CN.md)，或就一段原文[向内置的 Agent AlphainO 提问](docs/guide/ask-agent.zh-CN.md)。个人仓库和团队仓库使用同一个插件，笔记仍是 Markdown 文件。
 
-<!-- markdownlint-disable-next-line MD033 -->
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/board-desktop-dark.png">
-    <img src="docs/assets/readme/board-desktop-light.png" alt="Orbit in Obsidian 桌面端任务看板，展示合成测试任务、视图切换和状态计数" width="840">
-  </picture>
+  <img src="docs/assets/readme/field-guide-task.png" alt="观鸟手册的章节任务，列出了截止日期、任务说明和三项子任务" width="480"><br>
+  <em>核对照片、图注和日期，各是一项子任务。</em>
 </p>
 
-<!-- markdownlint-disable-next-line MD033 -->
-<p align="center"><sub>开发构建中的任务看板（合成仓库数据，2026-12-29 截取）。</sub></p>
+> 请只在新建的空测试仓库中安装这个开发预览版。不要把它装进存有真实笔记的仓库，也不要与旧版 Orbit 插件同时启用。
 
-## 核心功能
+[完整指南](docs/README.zh-CN.md) · [平台兼容性](SUPPORT.zh-CN.md#平台支持状态) · [更新日志](CHANGELOG.zh-CN.md) · [路线图](ROADMAP.zh-CN.md)
 
-同一个安装包既适合个人仓库，也适合团队仓库，独自使用时隐藏团队控件。
+## 在测试仓库中安装
 
-### 任务与看板
+请在电脑上使用 [Obsidian](https://obsidian.md/) 1.15.0 或更新版本。[插件清单](Obsidian/orbit/manifest.json)中标有构建版本。如果已有预览版压缩包，解压后即可得到 `orbit` 文件夹。没有压缩包时，可按下面的说明从源码构建。
 
-可以从看板或笔记复选框新建任务，在列表、表格、分列和依赖图之间切换，设置重复规则、前置任务、项目和默认一周后截止日期。归档与删除均支持撤销。[管理任务](docs/guide/tasks.zh-CN.md)、[项目](docs/guide/projects.zh-CN.md)和[笔记里的任务](docs/guide/note-tasks.zh-CN.md)。
+<details>
+<summary>使用 Git 和 Node.js 22.19.0 或更新版本从源码构建</summary>
 
-### 讨论与提及
+```sh
+git clone --branch next --single-branch https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian.git
+cd Orbit-in-Obsidian
+npm ci --ignore-scripts
+npm run build
+```
 
-可以对选中的字词、多段原文或整篇笔记发起评论，重启后保留未发送草稿。用 `@` 提及成员或 AlphainO，在收件箱与通知设置中处理到期任务和回复。[写评论](docs/guide/comment.zh-CN.md)、[待处理](docs/guide/waiting.zh-CN.md)和[通知](docs/guide/notices.zh-CN.md)。
+构建完成后，插件文件位于 `Obsidian/orbit/dist/`。第 3 步会用到这些文件。
 
-### 审阅与决策
+</details>
 
-把笔记提交审阅，跟踪通过、要求修改以及签收后的再次编辑。可以创建个人决策，也可以发起带截止时间、法定人数和关联任务处理的团队投票。[做决定](docs/guide/decide.zh-CN.md)和[审阅 Agent 笔记](docs/guide/agent-notes.zh-CN.md)。
+1. 在 Obsidian 的仓库菜单中选择“管理仓库”。点“创建新仓库”旁的“创建”，将仓库命名为 `Orbit test`，选一个位于其他仓库之外的目录，然后点“创建”。
+2. 在新仓库中打开“设置”，选择“第三方插件”。为这个测试仓库关闭“安全模式”，点“已安装插件”旁的文件夹图标，打开插件目录。
+3. 把解压得到的 `orbit` 文件夹复制到插件目录。如果从源码构建，请在插件目录中新建 `orbit` 文件夹，再把构建好的文件复制进去。确认 `main.js`、`manifest.json` 和 `styles.css` 直接位于 `Orbit test/.obsidian/plugins/orbit/` 下。
+4. 回到“第三方插件”，点“已安装插件”旁的刷新图标。启用 Orbit in Obsidian，关闭设置。看到 **Orbit 可以用了** 后，选择外观，点**开始使用**。
 
-### 日历与统计
-
-日期条目（截止、开始、决策截止和复盘日期）以及统计指标定义已在包中注册，供后续视图和 Agent 调用。完整的日历和统计界面见路线图。[日历](Obsidian/orbit/src/modules/calendar/features.ts)和[统计](Obsidian/orbit/src/modules/metrics/features.ts)。
-
-### 写作与导出
-
-使用统一的富文本输入，绘制 Mermaid 示意图和热力图，并在同一个窗口中把笔记导出为 PDF 或 Word（`.docx`）文件。[写作](docs/guide/write.zh-CN.md)、[示意图](docs/guide/diagrams.zh-CN.md)和[导出](docs/guide/export.zh-CN.md)。
-
-### 同步与历史
-
-在个人仓库中查看 Obsidian Sync 状态并处理冲突，保护私有文件夹和删除操作，在桌面端通过私有 `refs/orbit/` 引用运行 Git 同步（团队空间必选）与可选实时备份。笔记历史视图已在包中注册。[同步](Obsidian/orbit/src/modules/sync/README.zh-CN.md)。
-
-### AlphainO
-
-使用你自己的 Anthropic、OpenAI 或 Google API 密钥，在笔记、评论和任务中直接向内置 Agent 提问，支持每月估算费用限额和发送前确认。真实模型服务商目前仅用替身测试过。[Agent 账号](Obsidian/orbit/src/modules/auth/README.zh-CN.md)。
-
-### 人与 Agent 共用同一操作
-
-界面按钮、命令和 Agent 工具调用都经过同一份操作清单和权限检查。投票、批准、定论和验收由人确认，每次写入都记录发起者。[内核说明](Obsidian/orbit/src/kernel/README.zh-CN.md)。
-
-仍在开发或计划中的内容见[开发里程碑 1](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1)。
-
-## 为什么这样设计
-
-- 笔记始终是仓库里的普通 Markdown 文件。Orbit 把自己的结构化记录放在 `Orbit/log/` 和 `Orbit/private/log/` 里；停用插件不会删除你的笔记。
-- 默认本地优先。任务、评论、决策、审阅和导出都不依赖 Orbit 服务器；未发送的草稿和本地索引保存在仓库之外、这台设备的 IndexedDB 里。
-- 个人仓库同步方式可选：可使用 Obsidian Sync、在电脑上启用 Git 同步与实时备份、两者并用，或完全不同步。团队空间要求使用 Git；Obsidian Sync 仅适用于个人仓库。
-- 一个插件同时服务个人和团队。单独使用时隐藏成员列表、分配控件和投票规则，不再需要从两套安装包里二选一。
-
-## 三步安装
-
-> 当前开发版本只能装在新建的空测试仓库里。不要放进存有真实笔记的仓库，也不要与旧版 Orbit 插件同时启用。
-
-1. 解压发布压缩包，得到包含 `main.js`、`manifest.json` 和 `styles.css` 的 `orbit` 文件夹；也可以在安装 Node.js 22.19 或更新版本后从源码构建：
-
-   ```sh
-   npm ci --ignore-scripts && npm run build
-   ```
-
-   构建产物位于 `Obsidian/orbit/dist/`。
-2. 把包含上述三个文件的 `orbit` 文件夹放进 `<vault>/.obsidian/plugins/`。
-3. 打开 Obsidian，进入“设置 → 第三方插件”，退出受限模式，重新加载插件，然后启用 Orbit in Obsidian。
-
-完整图文步骤见[安装 Orbit](docs/install.zh-CN.md)和[开始使用 Orbit](docs/guide/start.zh-CN.md)。
-
-## 上手前十分钟
-
-打开命令面板（macOS 按 `Cmd+P`，Windows 和 Linux 按 `Ctrl+P`），输入 `orbit`：
-
-1. 选择 **打开看板**，点 **新建任务**，输入标题（截止日期默认填为一周后），再点 **新建**。
-2. 打开任务，推进状态或标为完成，再点提示里的 **撤销**，确认修改能完整退回。
-3. 在笔记里选中几个字，运行“评论选中的文字或整篇笔记”，写一条评论，再留一条未发送回复，重启后确认草稿仍在。
-4. 运行 **新建决策**，填写两三个选项，选定其中一项并作出决定。
-5. 打开一篇笔记，运行“提交审阅”，查看页面顶部的审阅栏。
-6. 运行“导出这篇笔记”，选择 PDF 或 Word 文档。
-7. 可选：打开设置，进入 Orbit in Obsidian 的 Agent 页，连接 Anthropic、OpenAI 或 Google API 密钥并同意发送条款，在一篇测试笔记里输入 `@AlphainO` 提问。
-
-## 平台与系统要求
-
-Orbit 需要 Obsidian `1.15.0` 或更新版本（`isDesktopOnly: false`）。从源码构建需要 Node.js `>=22.19.0`；GitHub 工作流使用 Node.js `26`。
-
-| 平台 | 最低要求 | 当前验证状态 |
-| --- | --- | --- |
-| macOS | Obsidian `1.15.0` 或更新版本 | 已在 Obsidian `1.16.2` 中测试（桌面端、中英文、浅色与深色）。 |
-| Windows | Obsidian `1.15.0` 或更新版本 | 已检查安装、重启与崩溃恢复，已配置 CI 工作流；完整交互走查进行中。 |
-| iPhone（iOS） | iOS `17.4+`（ES2024、Web Locks）及 Obsidian `1.15.0+` | 已在 Obsidian 手机模式检查；真机验证待完成。 |
-| iPad（iPadOS） | iPadOS `17.4+`（ES2024、Web Locks）及 Obsidian `1.15.0+` | 已在 Obsidian 平板模式检查；真机验证待完成。 |
-| Linux | Obsidian `1.15.0` 或更新版本 | 尚未在 Obsidian 桌面端验证。 |
-| Android | 较新 WebView（ES2024、Web Locks） | 暂缓测试，暂无设备验证记录。 |
-
-<!-- markdownlint-disable-next-line MD033 -->
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/board-phone-dark.png">
-    <img src="docs/assets/readme/board-phone-light.png" alt="Orbit in Obsidian 在 390 px 手机宽度下的任务看板（合成测试数据）" width="240">
-  </picture>
+  <img src="docs/assets/readme/first-start.png" alt="首次启动窗口提供两种外观预览，右下角是“开始使用”按钮" width="560"><br>
+  <em>可以在这里选择外观，以后也可以在 Orbit 设置中更改。</em>
 </p>
 
-<!-- markdownlint-disable-next-line MD033 -->
-<p align="center"><sub>390 px 视口下的任务看板（合成仓库数据，2026-12-29 截取）。</sub></p>
+如果列表里没有 Orbit，请先核对[安装路径](docs/install.zh-CN.md)，再刷新列表。截图来自示例仓库，界面语言为简体中文。[更改界面语言](docs/guide/settings.zh-CN.md)不会改变笔记内容。
 
-## 内部结构
+## 审阅观鸟手册的一条图注
 
-<!-- markdownlint-disable-next-line MD033 -->
+图注初稿写的是幼鸟，但资料里没有注明鸟龄。下面从标出疑问开始，修改图注，再确认定稿。整个过程无需开启同步，也不需要模型账号。
+
+在 macOS 上按 <kbd>Cmd+P</kbd>，在 Windows 和 Linux 上按 <kbd>Ctrl+P</kbd> 打开命令面板。输入 `Orbit` 就能找到下文的命令。
+
+### 1. 新建任务
+
+运行**打开看板**，点**新建任务**。输入标题“核对第 3 篇的图注”，点**新建**。切换到**列表**，即可按标题找到这项任务。你可以在这里修改截止日期，也可以[拆分子任务](docs/guide/tasks.zh-CN.md)。
+
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/architecture-zh-dark.svg">
-    <img src="docs/assets/readme/architecture-zh-light.svg" alt="Orbit in Obsidian 架构图：成员操作、命令和 AlphainO 经统一操作与权限层进入共享与私密记录、本机 IndexedDB 与钥匙串、同步载体以及模型 API 边界" width="680">
-  </picture>
+  <img src="docs/assets/readme/new-task.png" alt="新建任务窗口中，光标停在标题栏，下面是截止日期，底部是“新建”按钮" width="482"><br>
+  <em>只填写标题即可新建任务，说明可以留空。</em>
 </p>
 
-界面按钮、命令和 AlphainO 的工具调用都先经过同一层操作与权限检查，再写入任何记录。这一层负责可见性判断、预览确认、撤销以及“最终决定由人作出”的规则。团队空间要求使用 Git，`Orbit/private/` 下的私密记录留在写入它的那台设备上，不会共享给队友；Obsidian Sync 仅用于个人仓库，会将 `Orbit/private/` 同步到你自己的其他设备。模块边界和构建命令见[架构概览](docs/architecture.zh-CN.md)、[开发包说明](Obsidian/orbit/README.zh-CN.md)和[内核说明](Obsidian/orbit/src/kernel/README.zh-CN.md)。
+### 2. 在有疑问的原文旁评论
 
-## 隐私说明
+新建一篇名为“冬季鸻鹬”的笔记，写下“勺形的嘴在幼鸟期就已经成形。”选中“在幼鸟期”，运行**评论选中的文字或整篇笔记**。在**写评论**中输入“资料里注明鸟龄了吗？”，点**评论**。
 
-1. 笔记始终是仓库中的 Markdown 文件；Orbit 记录存放在 `Orbit/log/`（共享）和 `Orbit/private/log/`（私密），未发送草稿保存在仓库外、这台设备的 IndexedDB 中。
-2. 分目录存放不等于加密：Orbit 会将 `Orbit/private/` 排除在团队 Git 同步之外，但手动共享仓库目录或未清理的 Git 历史仍会暴露 `Orbit/private/` 中曾经写入的内容。
-3. 网络请求和子进程默认关闭，只有在启用 Git 同步、GitHub 或 AlphainO 等需要联网的功能时才开启。
-4. 模型 API 密钥只写入 Obsidian 的设备钥匙串（同一仓库的其他插件也可读取），不会进入仓库或参与同步；只有在你同意发送条款并处于每月估算限额内时，提问才会直连所选服务商。
-5. 可选使用数据（`Obsidian/orbit/src/modules/telemetry/` 与仅监听 `127.0.0.1` 的接收程序 `Obsidian/orbit/server/telemetry/pulse.ts`）位于本仓库中，默认社区构建会自动剔除；当前没有开放公共服务器。完整说明见 [docs/privacy.zh-CN.md](docs/privacy.zh-CN.md)。
+<p align="center">
+  <img src="docs/assets/readme/passage-comment.png" alt="一条关于幼鸟嘴形的评论，下方附有所选原文" width="380"><br>
+  <em>评论下方的引文标明了疑问所指的原文。</em>
+</p>
 
-## 文档、路线图与社区
+[发表评论](docs/guide/comment.zh-CN.md)不会改动笔记。决定删去有关鸟龄的说法后，打开这段讨论，点**解决**。回到笔记，把原句改为“照片中可以看到勺形的嘴。”
 
-| 主题 | 链接 |
-| --- | --- |
-| 文档索引 | [docs/README.zh-CN.md](docs/README.zh-CN.md) |
-| 安装 | [docs/install.zh-CN.md](docs/install.zh-CN.md) |
-| 更新与迁移 | [docs/update.zh-CN.md](docs/update.zh-CN.md) |
-| 隐私说明 | [docs/privacy.zh-CN.md](docs/privacy.zh-CN.md) |
-| 故障排查与常见问题 | [docs/troubleshooting.zh-CN.md](docs/troubleshooting.zh-CN.md)、[docs/faq.zh-CN.md](docs/faq.zh-CN.md) |
-| 团队指南 | [docs/team.zh-CN.md](docs/team.zh-CN.md) |
-| 维护者指南 | [docs/maintainers.zh-CN.md](docs/maintainers.zh-CN.md) |
-| 设置说明 | [docs/guide/settings.zh-CN.md](docs/guide/settings.zh-CN.md) |
-| 开发包与构建说明 | [Obsidian/orbit/README.zh-CN.md](Obsidian/orbit/README.zh-CN.md) |
-| 路线图 | [ROADMAP.zh-CN.md](ROADMAP.zh-CN.md)、[开发里程碑 1](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1) |
-| 版本发布与更新日志 | [CHANGELOG.zh-CN.md](CHANGELOG.zh-CN.md)、[docs/releases.zh-CN.md](docs/releases.zh-CN.md) |
-| 参与贡献 | [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md) |
-| 治理与维护者 | [GOVERNANCE.zh-CN.md](GOVERNANCE.zh-CN.md)、[MAINTAINERS.zh-CN.md](MAINTAINERS.zh-CN.md) |
-| 获取帮助 | [SUPPORT.zh-CN.md](SUPPORT.zh-CN.md) |
-| 编程 Agent 规则 | [AGENTS.zh-CN.md](AGENTS.zh-CN.md) |
-| 行为准则 | [.github/CODE_OF_CONDUCT.md](.github/CODE_OF_CONDUCT.md) |
-| 安全报告 | [.github/SECURITY.md](.github/SECURITY.md) |
-| 开源协议 | [MIT 协议](LICENSE) |
-| 声明与商标 | [NOTICE.zh-CN.md](NOTICE.zh-CN.md)、[TRADEMARKS.zh-CN.md](TRADEMARKS.zh-CN.md) |
-| 第三方许可声明 | [THIRD_PARTY_NOTICES.zh-CN.md](THIRD_PARTY_NOTICES.zh-CN.md)、[THIRD_PARTY_NOTICES.txt](Obsidian/orbit/THIRD_PARTY_NOTICES.txt) |
+### 3. 审阅并通过修改后的笔记
 
-### 路线图
+在实时预览或阅读模式下打开笔记，运行**提交审阅**。读完修改后的图注，点笔记顶部审阅栏中的**通过**。
 
-计划中的功能、里程碑与社区插件目录提交进度见 [ROADMAP.zh-CN.md](ROADMAP.zh-CN.md) 与[开发里程碑 1](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/milestone/1)。
+<p align="center">
+  <img src="docs/assets/readme/review-bar.png" alt="笔记顶部的审阅栏，右侧是“通过”按钮" width="679"><br>
+  <em>通过的是刚刚读过的这一版。</em>
+</p>
 
-### 开源协议
+Orbit 会保存审阅时的全文。以后再修改笔记，可以点**有什么变化**，[对照当前版本和已通过的版本](docs/guide/agent-notes.zh-CN.md)。审阅必须由人确认，Agent 不能代为通过。回到[看板](docs/guide/board.zh-CN.md)，打开“核对第 3 篇的图注”，点**完成**，这项任务就结束了。
 
-Orbit in Obsidian 按 [MIT 协议](LICENSE) 发布。归属声明见 [NOTICE.zh-CN.md](NOTICE.zh-CN.md)，商标说明见 [TRADEMARKS.zh-CN.md](TRADEMARKS.zh-CN.md)。打包依赖和静态语言数据（包括 Unicode Unihan `18.0.0` 与 opencc-data TSCharacters `1.4.2`）的摘要见 [THIRD_PARTY_NOTICES.zh-CN.md](THIRD_PARTY_NOTICES.zh-CN.md)，完整许可原文见 [`Obsidian/orbit/THIRD_PARTY_NOTICES.txt`](Obsidian/orbit/THIRD_PARTY_NOTICES.txt)。
+### 4. 导出副本
 
-### 致谢
+重新打开笔记，运行**导出这篇笔记**。需要固定版式时选 PDF，需要继续编辑时选 Word。预览会随所选格式更新。
 
-感谢 Orbit 创始成员、[AlphainO](https://github.com/Alphainfix/AlphainO) 作者 Alphainfix 提供小熊猫形象美美，来源与授权状态记录在[素材说明](docs/assets/readme/README.zh-CN.md)（对外再分发的书面授权在发布清单中跟进）。感谢 [Obsidian](https://obsidian.md/) 社区及第三方许可声明中所列开源项目的维护者。
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px)" srcset="docs/assets/readme/export-page.png">
+    <img src="docs/assets/readme/export-preview.png" alt="观鸟手册的图文预览，上方可选 PDF 或 Word，当前选中 PDF" width="840">
+  </picture><br>
+  <em>在预览区上方可以切换 PDF 和 Word。</em>
+</p>
+
+如果要把 PDF 发给别人，请打开**链接和保存**，在**指向其他笔记的链接**下选择**仅保留文字**，以免链接地址泄露仓库名称和笔记路径。
+
+检查预览，点**导出**，再选择保存位置。原来的 Markdown 笔记仍留在仓库中。更多选项见[导出指南](docs/guide/export.zh-CN.md)。
+
+## 同步与隐私
+
+打开“设置”，选择 Orbit in Obsidian，进入**同步与备份**，查看这台设备如何收发修改。
+
+- 个人仓库：可以不开同步，也可以使用 Obsidian Sync，或在电脑上使用 Git。如果已经通过 Obsidian Sync 在设备间同步，可以用 Git 保留历史或备份，不要再开一套双向同步。详见[设备设置](docs/guide/devices.zh-CN.md)。
+- 团队空间：必须使用 Git。Obsidian Sync 只用于个人仓库。共享仓库前，请阅读[团队设置指南](docs/team.zh-CN.md)。
+
+Orbit 在团队 Git 同步时会排除私密记录，但这不等于加密。复制整个仓库或分享旧的 Git 历史仍可能泄露这些记录。共享前，请先了解[哪些内容留在本机，哪些可能发往外部](docs/privacy.zh-CN.md)。
+
+## 就一段原文向 AlphainO 提问
+
+AlphainO 是 Orbit 内置的 Agent。试用时，请选择一篇你愿意将内容发给模型服务商的示例笔记。请求可能产生费用。
+
+1. 在 Orbit 设置中打开 **Agent**，找到**模型和账号**。点**连接账号**，按[账号设置指南](docs/guide/models.zh-CN.md)操作。再点**选择模型**，选一个可用的模型。
+2. 点**查看并决定**，核对服务商、发送地址、付费账号和价格，再决定是否点**同意发送**。服务商可能收到你的问题、所在段落和附近的原文。
+3. 在实时预览模式下另起一段，输入 `@`，选择 **AlphainO**。问“这条图注是怎么描述鸟龄的？”核对模型和账号后，点**提问**。[回答会出现在段落下方](docs/guide/ask-agent.zh-CN.md)。
+
+Orbit 把 API 密钥保存在这台设备的钥匙串中，不写入仓库。同一仓库中的其他插件也可以读取 Obsidian 的钥匙串。
+
+## 获取帮助与参与贡献
+
+- [报告缺陷](https://github.com/Orbit-Labs-AI/Orbit-in-Obsidian/issues/new?template=bug_report.yml)时，请附上在测试仓库中可以复现的步骤。发现安全漏洞或数据泄露时，请改用[私密报告渠道](.github/SECURITY.md)。
+- 参与贡献前，请阅读[贡献指南](CONTRIBUTING.zh-CN.md)和[行为准则](.github/CODE_OF_CONDUCT.md)。[架构概览](docs/architecture.zh-CN.md)介绍了各模块如何协作。请向 `next` 分支提交拉取请求。
+- [治理规则](GOVERNANCE.zh-CN.md)说明项目如何决策，[维护者名单](MAINTAINERS.zh-CN.md)列出了各部分的负责人。
+
+## 许可与致谢
+
+Orbit Labs 以 [MIT 许可证](LICENSE)发布代码和文档。另请参阅[归属声明](NOTICE.zh-CN.md)、[第三方许可](THIRD_PARTY_NOTICES.zh-CN.md)和[商标使用规则](TRADEMARKS.zh-CN.md)。
+
+小熊猫吉祥物美美由 [AlphainO](https://github.com/Alphainfix/AlphainO) 的作者 Alphainfix 创作。标志和截图的来源见[素材说明](docs/assets/readme/README.zh-CN.md)。Orbit 是独立项目，Obsidian 的开发方没有参与，也未为其背书。
+
+<!-- markdownlint-enable MD033 MD041 -->

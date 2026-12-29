@@ -2,28 +2,28 @@
 
 [English](README.md) | 简体中文
 
-本目录存放仓库 `README.md` 和 `README.zh-CN.md` 使用的标志、示意图和产品截图。所有标志均按各自权利方的规范使用。
+[英文首页](../../../README.md)和[简体中文首页](../../../README.zh-CN.md)使用同一组图片。[MIT 许可证](../../../LICENSE)适用于项目代码和文档，不授予商标使用权。详见[商标使用规则](../../../TRADEMARKS.zh-CN.md)和[归属声明](../../../NOTICE.zh-CN.md)。
 
 ## 标志
 
-| 文件 | 权利方与来源 | 说明 |
+- Orbit Labs 提供的 `orbit-o-icon.svg` 和 `orbit-o-icon-night.svg` 来自 Orbit Brand 的 `01-app-icon` 图标集。俯视正 O 保留原始路径，浅色背景用石板灰填色，深色背景用香槟金渐变。移除应用图标底板并裁切 viewBox 后，背景和圆心均透明。
+- Orbit Labs 另提供了 Orbit Brand 的 `03-mark` 标志集中的 `orbit-mark-ink.svg` 和 `orbit-mark-paper.svg`，两者均未改动。产品图标 `orbit-mark-product.svg` 来自同一仓库的 `products/orbit-in-obsidian/icons/mark.svg`，在 Obsidian 中注册为 `orbit-mark`。
+- Orbit 创始成员 Alphainfix 为 [AlphainO](https://github.com/Alphainfix/AlphainO) 创作了小熊猫美美。矢量图 `alphaino-mark.svg` 取自 `plugin/src/icon.ts` 中的 `alphaino-panda-color`。公开再分发所需的书面授权仍是发布前的待确认事项。
+- Obsidian 的 `obsidian-logo-gradient.svg` 使用未经修改的[原始文件](https://obsidian.md/images/obsidian-logo-gradient.svg)，按照[品牌规范](https://obsidian.md/brand)单独展示，并链接到 [Obsidian](https://obsidian.md/)。Orbit 由 Orbit Labs 独立制作，Obsidian 没有参与，也未为其背书。
+
+## 截图
+
+截图从开发版的实际运行画面中裁取，界面语言为简体中文，笔记和名称均为虚构的测试数据。每张截图只展示一个界面，控件和文字均保留原样。
+
+| 图片 | 内容 | 原始截图 |
 | --- | --- | --- |
-| `orbit-o-icon.svg` | Orbit Labs，`Orbit Brand`（`main` `0170385`），`identity/kits/2026-10-31/01-app-icon/orbit-o-icon.svg` | 俯视正 O（浅色主题），背景透明。保留原始路径和石板灰填色，移除应用图标底板并裁去留白。SHA-256：`e6ef3694d97c6a0a7e0201a0b414cbe965759f3bead9655edee67500a9651f88`。 |
-| `orbit-o-icon-night.svg` | Orbit Labs，`Orbit Brand`（`main` `0170385`），`identity/kits/2026-10-31/01-app-icon/orbit-o-icon-night.svg` | 俯视正 O（深色主题），背景透明。保留原始路径和香槟金渐变，移除应用图标底板并裁去留白。SHA-256：`2925571cdf5b4022ad2fc1949c38df75e4acdc616e7c3281c9c3295307954788`。 |
-| `orbit-mark-ink.svg` | Orbit Labs，`Orbit Brand`（`main` `0170385`），`identity/kits/2026-10-31/03-mark/orbit-mark-ink.svg` | 未改动的石板灰标志（`#5f6b6f`），用于浅色背景。SHA-256：`cf447793c5a58da316b8cbd724bebfe8a42746e91364c6ad8de95cd71a0c7c40`。 |
-| `orbit-mark-paper.svg` | Orbit Labs，`Orbit Brand`（`main` `0170385`），`identity/kits/2026-10-31/03-mark/orbit-mark-paper.svg` | 未改动的纸白标志（`#f5f4f0`），用于深色背景。SHA-256：`e5207f047c50ae9e241e2e786af4194e6f701dcf7f961b746ac8b145163b8f72`。 |
-| `orbit-mark-product.svg` | Orbit Labs，`Orbit Brand`（`feat/orbit-in-obsidian` `37a17d9`），`products/orbit-in-obsidian/icons/mark.svg` | 未改动的产品图标，在 Obsidian 内注册为 `orbit-mark`。16 px 时笔画较细（0.2 到 0.7 单位）；小尺寸加粗版在 `Orbit Brand` 中等待审阅。SHA-256：`1281c2c09a7b26ef6c7028b47966ec358fe054d40665c00c86d57c378c1c6a1d`。 |
-| `alphaino-mark.svg` | Alphainfix（Orbit 创始成员），`AlphainO`（`9e8663f`），`plugin/src/icon.ts`（`alphaino-panda-color`） | 小熊猫形象美美的矢量导出，使用三种纯色填充（`#FAF5E3`、`#EB4222`、`#6A0907`）。对外再分发的书面授权记录在发布清单中跟进。SHA-256：`a750e0489abad8c31b8eb12091ee8119255bcf4ed1c236813b119fa05a5ce606`。 |
-| `obsidian-logo-gradient.svg` | Obsidian，2026-12-29 直接下载自 `https://obsidian.md/images/obsidian-logo-gradient.svg` | 按 [Obsidian 品牌规范](https://obsidian.md/brand) 逐字节原样保留：不修改、不变形、不换色、不与其他标志合并。独立展示并链接到 [obsidian.md](https://obsidian.md/)。SHA-256：`119b01b96c99f736098742c329f440313b6763bd2aea22cafe08179699431280`。 |
+| `field-guide-task.png` | 手册的章节任务及其子任务 | `work-dialogs-1280.png` |
+| `first-start.png` | 首次使用时的外观选择 | `first-page-after.png` |
+| `new-task.png` | 任务标题、截止日期和“新建”按钮 | `work-dialogs-1280.png` |
+| `passage-comment.png` | 评论及其对应的原文 | `talk/discussions.png` |
+| `review-bar.png` | 笔记顶部的审阅通过按钮 | `day-12-review-bar.png` |
+| `export-preview.png`、`export-page.png` | PDF 预览，以及为窄屏单独裁出的第一页近景 | `notes-2-export.png` |
 
-Orbit in Obsidian 由 Orbit Labs 制作。Obsidian 的开发方没有参与，也没有为它背书。
+## 其他插图
 
-## 示意图与截图
-
-| 文件 | 内容 | 来源 |
-| --- | --- | --- |
-| `architecture-en-light.svg`、`architecture-en-dark.svg`、`architecture-zh-light.svg`、`architecture-zh-dark.svg` | 请求经统一操作层进入共享与私密记录、本机存储、同步载体和模型 API 边界的数据流 | 为本仓库绘制；已在 680 px 宽度下完成无头布局校验 |
-| `board-desktop-light.png`、`board-desktop-dark.png` | 桌面端任务看板的浅色与深色外观（1600 x 1075，压缩 PNG） | 2026-12-29 取自开发构建，使用合成测试仓库数据 |
-| `board-phone-light.png`、`board-phone-dark.png` | 390 px 手机宽度的任务看板浅色与深色外观（600 x 1298，压缩 PNG） | 2026-12-29 取自开发构建，使用合成测试仓库数据 |
-
-发布前界面定稿后，请用正式构建重新截取上述四张看板图片。所有截图只能包含合成笔记和虚构名称。
+较早的看板截图（`board-desktop-light.png`、`board-desktop-dark.png`、`board-phone-light.png`、`board-phone-dark.png`）也使用了虚构的仓库数据。架构图（`architecture-en-light.svg`、`architecture-en-dark.svg`、`architecture-zh-light.svg`、`architecture-zh-dark.svg`）为本仓库绘制，说明各项操作如何访问存储、同步服务和模型服务商。
