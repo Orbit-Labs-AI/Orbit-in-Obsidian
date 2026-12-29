@@ -1,6 +1,6 @@
-export function compressedBytes(packed: string) {
+export function compressedBytes(packed: string, decodeBase64: (data: string) => string) {
   if (packed[0] !== "~") {
-    const raw = atob(packed), bytes = new Uint8Array(raw.length);
+    const raw = decodeBase64(packed), bytes = new Uint8Array(raw.length);
     for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
     return bytes;
   }

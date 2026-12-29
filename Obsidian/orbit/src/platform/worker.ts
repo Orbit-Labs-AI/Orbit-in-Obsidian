@@ -4,7 +4,7 @@ import { compressedBytes } from "../shared/compressed-bytes.ts";
 declare const ORBIT_WORKERS: Record<string, string | readonly string[]>;
 
 export function unpack(packed: string) {
-  return gunzipSync(compressedBytes(packed));
+  return gunzipSync(compressedBytes(packed, atob));
 }
 
 class WorkerSources {

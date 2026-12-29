@@ -190,7 +190,7 @@ test("printable byte pairs preserve the exact gzip stream at every final bit off
     const value = source.slice(0, end), data = gzipSync(value, { level: 9 }), packed = packBytes(value);
     assert.ok(!/[^!-~]|["'\\\\]/.test(packed));
     assert.ok(packed.length < data.toString("base64").length);
-    assert.ok(data.equals(compressedBytes(packed)));
+    assert.ok(data.equals(compressedBytes(packed, atob)));
     offsets.add(data.length * 8 % 13);
   }
   assert.equal(offsets.size, 13);
@@ -225,7 +225,7 @@ test("the plugin is a reproducible, desktop and phone Obsidian plugin without si
   const intended = (await buildWorkers()).sources.alphaino;
   assert.ok(intended);
   const payloads = [...mainText.matchAll(/["'](H4sI[A-Za-z0-9+/]+=*|~[01]!#[^"']+)["']/g)];
-  const matches = payloads.filter(([, data]) => gunzipSync(compressedBytes(data!)).equals(Buffer.from(intended)));
+  const matches = payloads.filter(([, data]) => gunzipSync(compressedBytes(data!, atob)).equals(Buffer.from(intended)));
   assert.equal(matches.length, 1, "main.js must contain exactly one gzip copy of the built AlphainO worker");
   assert.match(matches[0]![1]!.slice(0, 4), /^~[01]!#$/, "large worker payloads use printable byte pairs");
   assert.match(mainText, /UNICODE LICENSE V3/);
