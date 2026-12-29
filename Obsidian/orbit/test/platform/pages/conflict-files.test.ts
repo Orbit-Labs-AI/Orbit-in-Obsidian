@@ -13,8 +13,14 @@ const encoder = new TextEncoder(), decoder = new TextDecoder();
 function setup(path: string, text = "a") {
   const disk = new Map([[path, encoder.encode(text)]]);
   const edited = { typed: "", composing: false, fail: false, replaces: 0, backups: 0 };
+  const entries = new Map<string, { path: string }>();
+  const opened: string[] = [];
   const app = { vault: {
-    getFileByPath: (name: string) => disk.has(name) ? { path: name } : null,
+    getFileByPath(name: string) {
+      if (!disk.has(name)) return null;
+      if (!entries.has(name)) entries.set(name, { path: name });
+      return entries.get(name);
+    },
     adapter: { exists: async (name: string) => [...disk.keys()].some(key => key.toLowerCase() === name.toLowerCase()) },
     readBinary: async ({ path }: { path: string }) => disk.get(path)!.slice().buffer,
     async createBinary(name: string, contents: ArrayBuffer) {
@@ -24,7 +30,9 @@ function setup(path: string, text = "a") {
     },
     async modifyBinary({ path }: { path: string }, contents: ArrayBuffer) { disk.set(path, new Uint8Array(contents)); },
     async trash({ path }: { path: string }) { disk.delete(path); },
-  }, workspace: { getLeavesOfType: () => [], on: () => ({}), offref() {} } } as unknown as App;
+  }, workspace: { getLeavesOfType: () => [], on: () => ({}), offref() {}, setActiveLeaf() {},
+    getLeaf(mode: string) { return { async openFile(file: { path: string }) { opened.push(mode + ":" + file.path); } }; },
+  } } as unknown as App;
   const guard = { generation: 1, privacy: () => "shared", async beforeWrite() {
     edited.backups++;
     if (edited.fail) throw new Error("no space");
@@ -45,7 +53,7 @@ function setup(path: string, text = "a") {
   const stop = service.connect(async () => [], () => {}, () => guard);
   const inspect = (name = path) => service.inspect(name, by, signal);
   const replace = (seen: ConflictVersion, value: string | null) => service.replace(path, seen, value === null ? null : encoder.encode(value), by, signal);
-  return { signal, stop, service, disk, edited, drafts, inspect, replace };
+  return { signal, stop, service, disk, edited, drafts, inspect, replace, opened };
 }
 
 test("the native Sync log, not a lookalike name or an old entry, attests a conflict copy", { tags: ["sync.conflict-copies"] }, () => {
@@ -86,6 +94,18 @@ test("a preserved binary uses a portable, bounded name and verifies bytes withou
   assert.equal(decoder.decode(s.disk.get(first.path)), "keep");
   assert.equal((await s.inspect(next.path)).sum, version.sum);
   await assert.rejects(s.inspect("../outside.bin"));
+  s.stop();
+});
+
+test("two large copies open beside one another only for the reviewed bytes", { tags: ["sync.conflict-copies", "sync.conflict-card"] }, async () => {
+  const s = setup("A.png");
+  s.disk.set("B.png", encoder.encode("b"));
+  const a = { path: "A.png", sum: (await s.inspect()).sum! }, b = { path: "B.png", sum: (await s.inspect("B.png")).sum! };
+  await s.service.beside!(a, b, s.signal);
+  assert.deepEqual(s.opened, ["tab:A.png", "split:B.png"]);
+  s.disk.set("B.png", encoder.encode("changed"));
+  await assert.rejects(s.service.beside!(a, b, s.signal), { code: "stale" });
+  assert.equal(s.opened.length, 2);
   s.stop();
 });
 

@@ -222,6 +222,28 @@ export function conflictAccess(host: Host): ConflictAccess {
       await clashes.remove(id);
       active?.changed();
     },
+    async beside(first, second, signal) {
+      if (first.path === second.path) throw changed();
+      const verify = async ({ path, sum }: typeof first) => {
+        const check = live(path, signal);
+        check();
+        const file = vault.getFileByPath(path);
+        if (!file || await checksum(await readVaultBytes(vault, file)) !== sum) throw changed();
+        return () => {
+          check();
+          if (file.path !== path || vault.getFileByPath(path) !== file) throw changed();
+          return file;
+        };
+      };
+      const [left, right] = await Promise.all([verify(first), verify(second)]);
+      const a = left(), b = right();
+      const start = workspace.getLeaf("tab");
+      await start.openFile(a);
+      signal.throwIfAborted();
+      if (right() !== b) throw changed();
+      workspace.setActiveLeaf(start);
+      await workspace.getLeaf("split", "vertical").openFile(b);
+    },
     syncCopy: path => trusted?.has(path) ?? false,
     connect(join, changed, guard = () => undefined) {
       host.signal.throwIfAborted();

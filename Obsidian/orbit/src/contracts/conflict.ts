@@ -203,6 +203,7 @@ export interface ConflictFiles {
   replace(path: string, seen: ConflictVersion, next: Uint8Array | null, by: By, signal: AbortSignal,
     review?: { readonly guardKept: boolean; readonly check: () => void }): Promise<boolean>;
   dismissLocal?(id: string, binding: string, signal: AbortSignal): Promise<void>;
+  beside?(first: Of<typeof copy>, second: Of<typeof copy>, signal: AbortSignal): Promise<void>;
 }
 export const conflictFiles = service<ConflictFiles>("sync.conflict-files", {
   en: "Files are unavailable here. Both versions are kept.", zh: "当前无法访问文件。两版内容都已保留。",
