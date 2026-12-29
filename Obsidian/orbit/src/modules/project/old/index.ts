@@ -35,7 +35,7 @@ const says = {
   which: { zh: "有几个项目使用这个名称或编号。原文已保留，请选择项目。", en: "Several projects use this name or ID. The original words are kept. Choose a project." },
   same: { zh: "这些名称可能指同一个项目，请确认。确认前全部保留。", en: "These names may mean one project. All of them are kept until somebody confirms." },
   folder: { zh: "两个项目用了同一个文件夹。它先归旧版选中的那个，发布前请确认。", en: "Two projects had the same folder. It stays with the one that the old build chose; confirm before anything is published." },
-  later: { zh: "文件夹、Git 仓库、分支和发布位置已保留，等项目有这些字段时再放入。", en: "Folders, repository, branch and publishing folder are kept until projects have these fields." },
+  later: { zh: "已保留 Git 仓库、分支和发布位置，以便稍后设置。", en: "Repository, branch and publishing folder are kept for later setup." },
 } as const;
 
 const REPOSITORY = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/, HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d+)?$/;
@@ -194,7 +194,8 @@ export function *projectSteps(files: readonly OldProjects[], texts: Iterable<str
   for (const { key, old: one, names } of taken) {
     yield;
     const about = { ...(one.place && { path: one.place }), id: one.id }, name = oneLine(one.name);
-    if (one.connection.folders.length || one.connection.repositories.length) remarks.push({ is: "later", says: says.later, words: JSON.stringify(one.connection), ...about });
+    const { repositories, branches, targets } = one.connection;
+    if (repositories.length) remarks.push({ is: "later", says: says.later, words: JSON.stringify({ repositories, branches, targets }), ...about });
     const values: Values<typeof collection> = { name, formerNames: names.filter(other => other !== name), note: null, files: [], lead: null, members: [], archived: false };
     projects.push({ key, later: one.connection, record: { from: one.from, place: one.place, values: fit(collection.fields, values, (field, how, words) => remarks.push({ is: "value", says: says[how], words, field, ...about })) } });
   }
