@@ -144,9 +144,9 @@ export async function requirePlainFile(root: string, path: string): Promise<void
     requireFile: true,
     singleLink: true,
   });
+}
 
 export async function replacePlainFile(root: string, path: string, text: string, confirm: () => Promise<void>) {
   await requirePlainFile(root, path);
   await writeBeside(joinDiskPath(root, path.split("/")), text, confirm);
-}
 }
