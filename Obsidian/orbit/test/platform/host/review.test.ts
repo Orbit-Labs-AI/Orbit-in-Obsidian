@@ -532,7 +532,7 @@ const within = (ms: number, work: Promise<unknown>) => {
 };
 
 test("restoring a second profile neither lists nor opens the first person's kept file", { tags: ["guard.kept-versions"] }, async t => {
-  const { rows } = profile(t);
+  profile(t);
   const { app } = await plugin(t, obsidian());
   const { start } = await import("../../../src/platform/host/start.ts");
   const { keepVersion, listVersions, readVersion } = await import("../../../src/platform/host/versions.ts");
@@ -542,14 +542,16 @@ test("restoring a second profile neither lists nor opens the first person's kept
   t.after(() => sync.dispose());
   const now = new World(3).now;
   let first = "";
-  for (const person of ["ada", "ben", "ada"]) {
-    if (first) {
-      const active = [...rows.keys()].filter(key => key.endsWith("/person"));
-      assert.equal(active.length, 1);
-      rows.set(active[0]!, person);
-    }
-    const session = start(app, [], first ? {} : { person }, () => {}, { language: "en", sync, restart: () => assert.fail("unexpected restart") });
-    try {
+  let requested = false;
+  const open = () => start(app, [], {}, () => {}, { language: "en", sync, restart: () => { requested = true; } });
+  let session = open();
+  try {
+    for (const person of ["ada", "ben", "ada"]) {
+      requested = false;
+      await (await session.ready).changePerson({ kind: "signIn", name: person });
+      assert.ok(requested);
+      await session.close();
+      session = open();
       const { host } = await session.ready;
       assert.equal(host.person.id, person);
       const { versions } = host;
@@ -563,8 +565,8 @@ test("restoring a second profile neither lists nor opens the first person's kept
       assert.deepEqual(saved.map(row => row.path), [person + ".md"]);
       first ||= saved[0]!.id;
       if (person === "ada") assert.equal(new TextDecoder().decode((await readVersion(versions, first, now)).bytes), "ada");
-    } finally { await session.close(); }
-  }
+    }
+  } finally { await session.close(); }
 });
 
 test("the plugin opens no store on a new device until Sync drains the first download", { tags: ["obsidian-sync.first-start-wait"] }, async t => {

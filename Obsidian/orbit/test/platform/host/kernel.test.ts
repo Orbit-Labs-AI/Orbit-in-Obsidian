@@ -11,7 +11,7 @@ import { clock } from "../../../src/platform/host/clock.ts";
 import { computer } from "../../../src/platform/desktop/disk.ts";
 import { deviceServices, kernel, type Host } from "../../../src/platform/host/kernel.ts";
 import { device, hash, person, random, type HostRenewal } from "../../../src/platform/host/device.ts";
-import { offline } from "../../../src/platform/host/storage.ts";
+import { offline, projection } from "../../../src/platform/host/storage.ts";
 import { memoryProfile } from "./profile.ts";
 import { Time } from "../../kernel/store/disk.ts";
 import { modules } from "../../kit/world/modules/index.ts";

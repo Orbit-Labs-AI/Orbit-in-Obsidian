@@ -226,11 +226,10 @@ export function openSwitch(
         },
         h(SettingIntro, { text: intro.value }),
         shownProblem && h(AlertBar, { tone: "warn", text: shownProblem }),
-        h(
-          Disclosure,
-          { title: ["详细信息", "Details"], summary: [installedCount.value + " 个旧插件", installedCount.value + " legacy plugins"] },
-          h(PropertyList, { label: ["接管详情", "Takeover details"], properties: info.value }),
-        ),
+        h(Disclosure, { label: ["详细信息", "Details"], place: "transfer.details", folds: [{
+          id: "plugins", says: [installedCount.value + " 个旧插件", installedCount.value + " legacy plugins"],
+          draw: () => h(PropertyList, { label: ["接管详情", "Takeover details"], properties: info.value }),
+        }] }),
       );
     },
   });
