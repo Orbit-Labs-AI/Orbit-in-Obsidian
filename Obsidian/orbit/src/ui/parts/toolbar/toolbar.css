@@ -28,6 +28,11 @@
     min-inline-size: 100%;
   }
 
+  /* Actions that follow a sentence belong to it, so their icons share its edge. */
+  .orbit-sentence-pattern + .orbit-toolbar[data-along="column"][data-edge="start"][data-words="shown"] .orbit-unfolding-action {
+    margin-inline-start: calc(-1 * var(--orbit-inset));
+  }
+
   .orbit-toolbar[data-along="column"] .orbit-unfolding-action + .orbit-unfolding-action[data-tone="danger"] {
     margin-block-start: 4px;
     border-block-start: 1px solid var(--orbit-line);

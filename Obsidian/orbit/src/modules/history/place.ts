@@ -51,7 +51,7 @@ const REASONS = {
   ],
   replaced: [
     "这段文字已在后续修改中被改写，无法在当前笔记中精确标出，可以从这里恢复旧版文字。",
-    "This passage was rewritten in a later edit and no longer stands in the note. You can bring back the earlier wording.",
+    "This passage was rewritten in a later edit and is no longer in the note. You can restore the earlier wording.",
   ],
 } as const;
 

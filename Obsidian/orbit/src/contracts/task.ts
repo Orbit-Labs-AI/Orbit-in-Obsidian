@@ -4,6 +4,7 @@ import { managedNotes, noteRegions } from "./docmodel.ts";
 import { at as boxAt, checkboxes, listCheckboxes, makeNoteTask, readSource, reconcileNote, takeLine, updateCheckbox, writeLine, writePage } from "./task-notes.ts";
 import { dated } from "./calendar.ts";
 import { noteMarks } from "./editor.ts";
+import { acts as componentActs, kinds as componentKinds, nameSources as componentNames, noteAct } from "./component.ts";
 import { reference } from "./reference.ts";
 import { createProject, noPerson, projects } from "./project.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
@@ -259,7 +260,7 @@ const mentionMissing: Name = { zh: "指定的提及必须包含在原文列表�
 
 const createdOutput = shape({ ...written.fields, due: orNull(day({ zh: "新任务的截止日期；没有就是 null", en: "Due date of the new task, or null when none" })) });
 export const createTask = operation({
-  ...authority("create"), feature: "task.create", does: "write",
+  ...authority("create"), feature: "task.create", does: "write", inNotes: true,
   with: [createAnchor],
   name: { zh: "创建任务", en: "Create a task" },
   what: { zh: "新建一个任务，可以连同子任务。提出人是新建的人；由提及或原文而来的，是写下第一处原文的人。", en: "Makes a task, with its subtasks if you like. Whoever makes it has asked for it; when it comes from a mention or passage, whoever wrote the first passage has." },
@@ -455,7 +456,7 @@ export const finishSeen = (shown: readonly Pick<Task, "key" | "$">[]) => ({
   input: { tasks: shown.map(row => row.key) }, options: { expect: shown.map(row => row.$.revision) },
 });
 export const finishTask = operation({
-  ...authority("finish"), feature: "task.acceptance", does: "write",
+  ...authority("finish"), feature: "task.acceptance", does: "write", inNotes: true,
   name: { zh: "完成 / 验收", en: "Done / Accept" },
   what: { zh: "只完成看过的任务，每项都要写明所见版本。还有未列出的子任务没完成就先列出来。", en: "Finish only the tasks shown, with expect for each. Other open subtasks are named for review first." },
   input: shape({ tasks: which, reason }),
@@ -500,7 +501,7 @@ export const repeatTask = operation({
 });
 
 export const reopenTask = operation({
-  ...authority("reopen"), feature: "task.status", does: "write",
+  ...authority("reopen"), feature: "task.status", does: "write", inNotes: true,
   name: { zh: "重新打开任务", en: "Reopen a task" },
   what: { zh: "已完成或已取消的任务回到待处理，之前的完成留在历史里。已验收的任务只能由人重新打开。", en: "Returns a done or canceled task to Todo and keeps the earlier completion in history. Only a person can reopen accepted work." },
   with: [updateTask],
@@ -911,6 +912,40 @@ const metrics: readonly Metric[] = [
   { id: "task.overdue", name: { zh: "逾期的任务", en: "Overdue tasks" }, unit: units.tasks, now: true, how: { zh: "截止日期早于今天而仍未完成的任务。", en: "Open tasks whose due date is before today." } },
 ];
 
+const parseNoteAssignee = (one: string): Assignee => {
+  const [person = "", agent] = one.split("/");
+  return agent ? { to: "agent", person, agent } : { to: "person", person };
+};
+export const createTaskAct = give(componentActs, {
+  id: "task.note-create", feature: "component.kinds",
+  data: noteAct({
+    operation: createTask,
+    inputs: {
+      title: { words: { en: "Title", zh: "标题" }, also: ["name"] },
+      description: { words: { en: "Description", zh: "说明" } },
+      due: { words: { en: "Due", zh: "截止日期" }, also: ["deadline"] },
+      start: { words: { en: "Start", zh: "开始日期" } },
+      estimate: { words: { en: "Estimate", zh: "预计工作日" } },
+      priority: { words: { en: "Priority", zh: "优先级" } },
+      private: { words: { en: "Private", zh: "仅自己可见" } },
+      status: { words: { en: "Status", zh: "状态" } },
+      project: { words: { en: "Project", zh: "项目" }, names: "project" },
+      tags: { words: { en: "Tags", zh: "标签" }, names: "label" },
+      assignees: { words: { en: "Assignees", zh: "负责人" }, also: ["assignee"], names: "person", teamOnly: true, as: parseNoteAssignee },
+    },
+  }),
+});
+export const taskBlockKind = give(componentKinds, {
+  id: "task.block", feature: "component.kinds", order: 50,
+  data: {
+    name: "task", icon: "circle-check", words: { zh: "一个任务", en: "Task" },
+    when: { zh: "在正文里显示一个任务现在的样子。", en: "One task, shown in the text as it stands now." },
+    examples: [{ zh: "task: 核对初稿\nid: task:it12bhwxblp5xmmv", en: "task: Check the first draft\nid: task:it12bhwxblp5xmmv" }],
+  },
+});
+export const taskTagNames = give(componentNames, {
+  id: "task.block-tags", feature: "component.kinds", data: { space: "label" },
+});
 export const oldTaskWriter = oldWriter(tasks, "task.legacy-records");
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
@@ -933,6 +968,8 @@ export const taskModule = contract({
   ],
   gives: [
     give(itemParts, { id: "passages", feature: "task.open-source", data: { on: ["task"], name: taskFields.passages, place: "folded", order: 140, as: "own" } }),
+    taskBlockKind,
+    taskTagNames,
     give(counted, { id: "task.counted", feature: "metrics.completed", data: { metrics } }),
     give(dated, { id: "task.dated", feature: "task.due", data: {} }),
     command(openFromSelection, { needs: "note", icon: "square-check-big" }),
@@ -940,6 +977,7 @@ export const taskModule = contract({
     give(items, { id: "task.item", feature: "detail.item", data: taskItem }),
     give(noteMarks, { id: "task.marks", feature: "task.open-source", data: {} }),
     command(openNew, { id: "task.new", name: { zh: "新建任务", en: "New task" }, input: { by: createTask.id }, icon: "plus", replaces: ["team/orbit-board/command/new-task", "personal/orbit-board/command/new-task"] }),
+    createTaskAct,
     give(managedNotes, { id: "task.notes", feature: "task.minimal-rewrite", data: {} }),
     give(itemParts, { id: "task.of-project", feature: "project.page", data: { ...ofProject, on: ["project"] } }),
     give(oldKinds, { id: "task.old", feature: oldTaskWriter.team.feature, data: { feature: oldTaskWriter.team.feature } }),

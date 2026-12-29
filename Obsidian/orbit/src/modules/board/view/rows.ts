@@ -84,7 +84,7 @@ export class Rows {
     if (row.item.status === "archived" || this.board.layout.peek() === "today" || actions.length === 1) return actions
     const chooseAction = {
       id: "choose-several",
-      icon: "check-square",
+      icon: "check-check",
       label: words.chooseSeveral,
       onPress: () => {
         const next = new Set(this.board.chosen.peek())

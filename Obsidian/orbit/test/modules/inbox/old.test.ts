@@ -16,7 +16,7 @@ const oldId = (login: string, key: readonly string[]) => createHash("sha256").up
 const account = (device: string, entries: Record<string, [unknown, number]>) => JSON.stringify({ schema: 1, namespace: "notify", device, entries });
 const delivery = (login: string, rows: readonly OldRow[]) =>
   JSON.stringify({ format: 1, seq: 1, moved: "", actors: { [login]: { receipts: {}, folds: {}, inbox: rows, recent: [] } }, coverage: {}, cursors: {} });
-const unreadable = { zh: "这个旧文件读不出来，原样留着。", en: "This old file could not be read and stays as it is." };
+const unreadable = { zh: "无法读取这个旧文件，原文件保持原样。", en: "This old file could not be read and stays as it is." };
 
 /** A device of Personal 0.0.12: its marks under Orbit/data/state, what it announced in the plugin folder. The files are only read. */
 function old(files: Record<string, string>, ids: readonly string[]) {

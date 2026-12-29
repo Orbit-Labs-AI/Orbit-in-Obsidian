@@ -21,7 +21,7 @@ function drawnIn(view: FileView): Range | null | undefined {
  * The note that the person came from: he may press in the sidebar, in a dialog or in another window and it stays, until something else
  * covers it or it is closed. Obsidian's activeEditor is no help, because a field of ours in a dialog sets it.
  */
-export function openNote({ workspace, vault }: App, { life, clock, tab }: { readonly life: Life; readonly clock: Host["clock"]; readonly tab: () => "known" | "current" | "new" }, sections: Sections): { now(): Live<OpenNote | null>; readonly notes: Notes } {
+export function openNote({ workspace, vault }: App, { life, tab }: { readonly life: Life; readonly clock?: Host["clock"]; readonly tab: () => "known" | "current" | "new" }, sections: Sections): { now(): Live<OpenNote | null>; readonly notes: Notes } {
   const now = state<OpenNote | null>(null);
   let leaf: WorkspaceLeaf | null = null, heard: Document | null = null, deaf: End | null = null, mode: string | null = null, drawn: Range | null = null;
   const readingStamp = new WeakMap<WorkspaceLeaf, number>();
@@ -76,28 +76,33 @@ export function openNote({ workspace, vault }: App, { life, clock, tab }: { read
     const gives = last && !last.getViewState().pinned && !beside(last) && (wanted === "current" || last.view.getViewType() === "empty");
     return gives ? last : workspace.getLeaf("tab");
   };
-  const frame = () => new Promise<void>(done => { clock.after(16, done); });
+  const frame = () => new Promise<void>(done => {
+    if (life.ended) { done(); return; }
+    const stop = life.own(done);
+    life.after(16, stop);
+  });
   const showSource = async (view: MarkdownView, span: Span) => {
     const { editor } = view, { cm } = editor as unknown as { readonly cm?: unknown }, from = editor.offsetToPos(span.from), to = editor.offsetToPos(span.to);
     if (cm) unfoldSource(cm, span);
     editor.setSelection(from, to);
     editor.scrollIntoView({ from, to }, true);
     await frame();
-    glowSource(cm, span, clock.after);
+    glowSource(cm, span, life);
   };
   const showDrawn = async (view: MarkdownView, text: string, span: Span) => {
     const line = text.slice(0, span.from).split("\n").length - 1, { contentEl } = view;
     view.setEphemeralState({ line });
     const section = await unfoldHeadings(() => sections.at(contentEl, line), () => sections.above(contentEl, line), frame);
     const nodes = section ? sections.nodesOf(section, text, span) : [], [first] = nodes;
-    if (!section || !first) return;
+    if (life.ended || !section || !first) return;
     unfoldDrawn(first, section);
     await frame();
+    if (life.ended) return;
     first.parentElement?.scrollIntoView({ block: "center" });
     const range = contentEl.ownerDocument.createRange();
     range.setStartBefore(first);
     range.setEndAfter(nodes.at(-1)!);
-    glow(range, clock.after);
+    glow(range, life);
   };
   const notes: Notes = {
     caret(path: string): number | null {

@@ -8,6 +8,7 @@ import { archiveTask, cancelTask, createTask, deleteTask, finishTask, tasks, typ
 import { contract, implement, type Module, type Orbit, type Refusal } from "../../../src/kernel/index.ts"
 import { Board } from "../../../src/modules/board/view/board.ts"
 import { changedBetween, patchBetween, rebase, startOf, unsupportedIn, viewOf } from "../../../src/modules/board/views.ts"
+import { phoneInboxLine, viewBeside } from "../../../src/modules/board/view/views.ts"
 import { boardOn } from "./stand.ts"
 import { Hub } from "../../kit/world/carriers.ts"
 import { Device as Alone, World } from "../../kit/world/world.ts"
@@ -537,4 +538,24 @@ test("saved views and board.list stay responsive on 2,000 tasks", async () => {
   const sorted = [...samples].sort((a, b) => a - b)
   const median = sorted[Math.floor(sorted.length / 2)]!
   ok(median < 250, `expected board.list median < 250 ms on 2,000 tasks, got ${median.toFixed(1)} ms`)
+})
+
+test("saved-view visibility moves to Page.beside when unchanged and phone waiting inbox moves to Page.more", { tags: ["board.shared-views"] }, async () => {
+  const from = await desk(Member), { world, me } = from
+  const sharedKey = (await world.finish(me.call(createView, { name: "Sprint", view: { layout: "list" }, shared: true }))).out.view
+  const ownKey = (await world.finish(me.call(createView, { name: "Mine", view: { layout: "list" }, shared: false }))).out.view
+  const { board, close } = await open(from, { start: sharedKey })
+  deepStrictEqual(viewBeside(board), ["已共享", "Shared"])
+  board.set({ layout: "columns" })
+  strictEqual(viewBeside(board), undefined)
+  board.opened.select(ownKey)
+  await world.run()
+  deepStrictEqual(viewBeside(board), ["仅自己", "Only for me"])
+  board.inboxWaiting.value = 3
+  strictEqual(phoneInboxLine(board), null)
+  const phoneBoard = Object.assign(Object.create(Object.getPrototypeOf(board)), board, { phone: { value: true } })
+  const line = phoneInboxLine(phoneBoard)
+  ok(line && line.id === "board.inbox" && line.icon === "inbox")
+  deepStrictEqual(line.label, ["3 项等你处理", "3 wait for you"])
+  close()
 })

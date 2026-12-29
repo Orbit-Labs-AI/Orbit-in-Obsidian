@@ -9,7 +9,7 @@
 
 ## Orbit 的外观或自己的主题
 
-首页、“通用”设置页、两条命令和 Agent（需先征得同意）都使用同一个操作 `ui.set-look { look: "orbit" | "own" }`。它返回之前用的是哪一个；已经是所选的外观时，什么也不改变。
+首页、“通用”设置页和外观命令都通过 `ui.set-look { look: "orbit" | "own" }` 切换外观。Agent 调用前必须先征得同意。操作返回之前的外观；如果当前已使用所选的外观，就不做改动。
 
 Orbit 的外观是 Obsidian 的一个主题，名称为 `Orbit`，而不是插件的样式。因此它在启动的第一刻就已生效，用户的 CSS 代码片段仍然优先，停用 Orbit 之后它也保留。
 
@@ -40,7 +40,7 @@ node Obsidian/orbit/test/ui/look/record.ts
 node Obsidian/orbit/test/ui/look/measure.ts --numbers
 ```
 
-后两条命令需要 Chrome 和已安装的 Obsidian。`record.ts` 记下 Obsidian 在哪里设置我们的变量，以及组件验证时使用的外观。`measure.ts` 检查对比度、语法、代码片段和强调色，并确认有错误的映射会被拒绝；写出 `values`、`snippets`、`accents` 或 `faults` 时只运行对应的部分。
+`record.ts` 和 `measure.ts` 需要 Chrome 和已安装的 Obsidian。`record.ts` 记下 Obsidian 在哪里设置我们的变量，以及组件验证时使用的外观。`measure.ts` 检查对比度、语法、代码片段和强调色，并确认有错误的映射会被拒绝；写出 `values`、`snippets`、`accents` 或 `faults` 时只运行对应的部分。
 
 ## 测试
 

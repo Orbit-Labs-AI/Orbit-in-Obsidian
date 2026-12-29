@@ -3,7 +3,7 @@ import type { EditorView } from "@codemirror/view";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Span } from "../../shared/markdown/tree.ts";
 import type { NotePlace } from "../host.ts";
-import type { End } from "../life.ts";
+import type { Life } from "../life.ts";
 
 const GLOWS_MS = 1_600, GLOW = "orbit-place", FOLDS = 12;
 
@@ -30,14 +30,14 @@ export function unfoldSource(view: unknown, { from, to }: Span): void {
   if (effects.length) dispatch({ effects });
 }
 
-export function glowSource(view: unknown, span: Span, after: (ms: number, run: () => void) => End): void {
+export function glowSource(view: unknown, span: Span, life: Life): void {
   const cm = view as EditorView | undefined;
-  if (!cm?.dom.isConnected) return;
+  if (life.ended || !cm?.dom.isConnected) return;
   const range = cm.dom.ownerDocument.createRange(), { from: top, to: end } = cm.viewport;
   const first = cm.domAtPos(Math.max(top, Math.min(span.from, end))), last = cm.domAtPos(Math.max(top, Math.min(span.to, end)));
   range.setStart(first.node, first.offset);
   range.setEnd(last.node, last.offset);
-  glow(range, after);
+  glow(range, life);
 }
 
 export function unfoldDrawn(node: Node, within: Element): void {
@@ -58,10 +58,12 @@ export async function unfoldHeadings(drawn: () => HTMLElement | null, above: () 
   return drawn();
 }
 
-export function glow(range: Range, after: (ms: number, run: () => void) => End): void {
+/** Marks these words for a moment without touching the page. */
+export function glow(range: Range, life: Life): void {
   const win = range.startContainer.ownerDocument!.defaultView, marks = win?.CSS.highlights;
-  if (!win || !marks) return;
+  if (!win || !marks || life.ended) return;
   const mark = new win.Highlight(range);
   marks.set(GLOW, mark);
-  after(GLOWS_MS, () => { if (marks.get(GLOW) === mark) marks.delete(GLOW); });
+  const stop = life.own(() => { if (marks.get(GLOW) === mark) marks.delete(GLOW); });
+  life.after(GLOWS_MS, stop);
 }
