@@ -60,6 +60,54 @@ const prepares = async () => {
   return { ...found, alphaino, change };
 };
 
+test("the owner's agent starts, corrects and rewords an open vote, but cannot vote or transfer an existing ballot to new wording", { tags: ["decision.start-end", "decision.wording"] }, async () => {
+  const { a, b, alphaino, decision, world, meet } = await prepares();
+  const draft = await a.get();
+  const other = b.orbit.as({ person: b.me.me, agent: { id: "alphaino" } }, "agent");
+  await assert.rejects(world.finish(other.call(startVote, { decision }, { expect: (await b.get()).revision })), only("not-owner"));
+  await world.finish(alphaino.call(startVote, { decision, review: draft.revision }, { expect: draft.revision }));
+  const open = await a.get();
+  assert.equal(open.state, "open");
+  const corrected = await world.finish(alphaino.call(correctWording, { decision, wording: open.wording, question: "Which printer?" }, { expect: open.revision }));
+  assert.equal((await a.get()).question, "Which printer?");
+  await world.finish(alphaino.call(undo, { act: corrected.act! }, { expect: (await a.get()).revision }));
+  assert.equal((await a.get()).question, draft.question);
+  await meet();
+  await b.cast(0);
+  await meet();
+  const cast = await a.get();
+  await assert.rejects(world.finish(alphaino.call(vote, { decision, wording: cast.wording, options: [cast.options[0]!.id] }, { expect: cast.revision })), only("person-only"));
+  await assert.rejects(world.finish(alphaino.call(correctWording, { decision, wording: cast.wording, question: "Change the meaning?" }, { expect: cast.revision })), only("ballots-cast"));
+  await world.finish(alphaino.call(reword, { decision, wording: cast.wording, question: "Which press is nearer?" }, { expect: cast.revision }));
+  const changed = await a.get();
+  assert.equal(changed.poll!.ballots.length, 0);
+  assert.deepEqual(changed.poll!.revote, ["bob"]);
+});
+
+test("an agent can carry out the exact settled answer with Undo but cannot object or reopen it", { tags: ["decision.discussion", "decision.apply"] }, async () => {
+  const { a, alphaino, decision, world, start } = await prepares();
+  await start();
+  await a.cast(0);
+  await a.end();
+  await world.run(world.now + 120_000);
+  const shown = await a.get();
+  const objection = { decision, review: shown.revision, wording: shown.wording, words: "High cost" };
+  await assert.rejects(world.finish(alphaino.call(objectToDecision, objection, { expect: shown.revision })), only("person-only"));
+  await a.call(objectToDecision, objection, { expect: shown.revision });
+  const after = await a.get();
+  assert.deepEqual(after.poll!.objections, [{ person: a.me.me, words: "High cost" }]);
+  const create = ["Get a quote"];
+  await assert.rejects(world.finish(alphaino.call(applyDecision, { decision, review: shown.revision, create }, { expect: after.revision })), only("changed"));
+  const { act } = await world.finish(alphaino.call(applyDecision, { decision, review: after.revision, create }, { expect: after.revision }));
+  assert.equal((await a.get()).state, "applied");
+  const task = [...a.me.all(tasks)].find(row => row.title === create[0])!;
+  assert.ok(task);
+  await world.finish(alphaino.call(undo, { act: act! }, { expect: [(await a.get()).revision, task.$.revision] }));
+  assert.equal((await a.get()).state, "decided");
+  assert.equal(a.me.get(tasks, task.key), undefined);
+  await assert.rejects(world.finish(alphaino.call(reopenDecision, { decision }, { expect: (await a.get()).revision })), only("person-only"));
+});
+
 test("an agent adds to a running vote, and changes nothing more once ballots or a person have settled it, until a person reopens it", { tags: ["decision.rights", "decision.edit"] }, async () => {
   const { a, b, decision, world, meet, start, ask, change } = await prepares();
   const other = await ask({ question: "Which paper?" });

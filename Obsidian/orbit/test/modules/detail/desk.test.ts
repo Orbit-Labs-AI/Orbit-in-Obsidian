@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { blanks, detailModule, dropBlank, keepBlank, type Seen, type Step, type Text } from "../../../src/contracts/detail.ts";
+import { blanks, copyLink, detailModule, dropBlank, keepBlank, type Seen, type Step, type Text } from "../../../src/contracts/detail.ts";
 import { deleteDraft, DRAFTS_KEPT, drafts, editorModule, setDraft } from "../../../src/contracts/editor.ts";
 import { createProject, projectModule, projects } from "../../../src/contracts/project.ts";
 import { archiveTask, cancelTask, createTask, defaultDue, deleteTask, finishTask, limits, moveTask, reopenTask, restoreTask, submitTask, taskFields, taskItem, taskModule, tasks, updateTask, type TaskKey } from "../../../src/contracts/task.ts";
@@ -1008,6 +1008,7 @@ test("task.default-due: empty page begins with the default due day, clearing kee
   blank().change("title", "Zero setting");
   const zero = await world.finish(desk.create(blank(), "click")) as TaskKey;
   strictEqual(me.get(tasks, zero)?.due, null);
+  strictEqual(copyLink.agent, "may");
 });
 
 test("W1: a new task saves typed title and description immediately without a 250ms timer and survives a kill before the first tick", async () => {
