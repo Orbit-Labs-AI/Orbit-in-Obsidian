@@ -371,6 +371,36 @@ const door: typeof steps = [
     await rest();
     assert.ok(done.refused && !(await one(path)).includes("4 boats") && Math.abs(await top() - before) < 3, String([done.refused, before, await top()]));
   }],
+  ["a note that is open to read, as it was opened or turned over from Live Preview: what a module writes stands on the page, in the properties and in the editor behind them, what is refused stands nowhere, and typing goes on from there", async () => {
+    const path = "Kept Read.md", turn = (mode: string) => hand.run(async (mode: string) => { const { activeLeaf } = (window as any).app.workspace, now = activeLeaf.getViewState(); await activeLeaf.setViewState({ ...now, state: { ...now.state, mode, source: false } }); }, mode);
+    const all = async () => [...await hand.run((path: string) => {
+      const { view } = (window as any).app.workspace.getLeavesOfType("markdown").find((leaf: any) => leaf.view.file?.path === path), texts = [view.editor.cm.state.doc.toString(), view.data, view.getViewData()].map(text => /owner: (\w+)/.exec(text)![1] + " " + /(\w+) boats/.exec(text)![1]);
+      return [...texts, view.contentEl.querySelector(".metadata-property-value").innerText.trim() + " " + /(\w+) boats/.exec(view.contentEl.querySelector(view.getMode() === "preview" ? ".markdown-preview-view" : ".cm-content").innerText)![1]];
+    }, path), await file(path).then(text => /owner: (\w+)/.exec(text)![1] + " " + /(\w+) boats/.exec(text)![1])];
+    for (const isTurned of [false, true]) {
+      await open("Other.md");
+      await writeFile(join(session.vault, path), "---\nowner: ben\n---\n" + KEPT);
+      await rest(500);
+      await open(path);
+      if (!isTurned) { await open("Other.md"); await hand.run(async (path: string) => { const { workspace, vault } = (window as any).app; await workspace.getLeaf(false).openFile(vault.getFileByPath(path), { state: { mode: "preview" } }); }, path); }
+      else await turn("preview");
+      await rest(500);
+      assert.ok((await keeper.write("me", { file: path, was: "3 boats", now: "4 boats" })).out);
+      assert.ok((await keeper.write("me", { file: path, was: "owner: ben", now: "owner: gus" })).out);
+      await rest(300);
+      assert.deepEqual(await all(), Array(5).fill("gus 4"));
+      const done = await atTheFile(path, () => keeper.write("bo", { file: path, was: "owner: gus", now: "owner: eve" }), async () => { assert.deepEqual(await all(), [...Array(4).fill("eve 4"), "gus 4"]); await keeper.stop("bo"); });
+      assert.ok(done.refused, "it is told");
+      assert.deepEqual(await all(), Array(5).fill("gus 4"));
+      await hand.picture("page to read");
+      await turn("source");
+      await rest(300);
+      await put(path, "Mine");
+      await hand.type(" typed");
+      await saved(path, "---\nowner: gus\n---\n" + KEPT.replace("3 boats", "4 boats").replace("Mine", "Mine typed"));
+      assert.deepEqual(await all(), Array(5).fill("gus 4"));
+    }
+  }],
   ["another note takes its place in the same tab while the write waits at the file, or before a file that another program has changed is saved: everything is in the file once, whatever the same call is told", async () => {
     const path = "Kept Left.md", line = (now: string) => ({ file: path, now, key: now }), leave = () => open("Other.md");
     const wanted = (text: string, now: string) => text.replace("</keeper>", now + "\n</keeper>");
