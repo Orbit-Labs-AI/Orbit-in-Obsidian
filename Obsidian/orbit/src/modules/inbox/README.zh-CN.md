@@ -9,7 +9,7 @@
 | `entries.ts` | 询问每个来源，叠加标记，按截止日期与等待时长排成单一列表，搜索，管理本机缓存与离开前落盘，并为下一个会改变列表的时刻设一个提醒 |
 | `index.ts` | 操作 `inbox.list`、`inbox.count-waiting`、`inbox.count-panels`、`inbox.update`、`inbox.save-snapshot`、`inbox.ring` 和 `inbox.open`（附带命令、侧栏图标和 `inbox.link`） |
 | `marks.ts` | 根据来源的私密性，把当前可见轮次的已读与收起标记写入相应日志 |
-| `old.ts` | 在本人确认执行 `inbox.take-over` 后，将 dev.23 的快照和投递记录与当前提醒匹配 |
+| `old.ts` | 在本人确认执行 `inbox.take-over` 后，将旧版快照和投递记录与当前提醒匹配 |
 | `page.ts` | 单一列表视图：每行以一个词标明类型，支持行内设置截止日期、缓存先行渲染与离开前冲刷待保存写入 |
 | [`task/waiting.ts`](../task/waiting.ts)、[`comment/waiting.ts`](../comment/waiting.ts) | 任务（含 `deadline` 与感知实质编辑的轮次）和讨论中有什么在等 |
 
