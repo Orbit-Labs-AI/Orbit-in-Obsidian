@@ -1,38 +1,15 @@
 import {
-  applyTeamLayout,
-  deleteTeamLayout,
-  deviceState,
-  dismissTeamLayout,
-  openDeviceTabs,
-  restorePreviousSidebars,
-  tabHandoff,
-  teamTemplate,
-  type DeviceLayoutRec,
-  type TabHandoffRec,
-  type TeamTemplateRec,
+  applyTeamLayout, deleteTeamLayout, deviceState, dismissTeamLayout, openDeviceTabs,
+  restorePreviousSidebars, tabHandoff, teamTemplate,
+  type DeviceLayoutRec, type TabHandoffRec, type TeamTemplateRec,
 } from "../../contracts/layout.ts";
 import type { Screen, Stay } from "../../kernel/index.ts";
 import {
-  ActionRow,
-  AlertBar,
-  Button,
-  Chip,
-  confirm,
-  Disclosure,
-  EmptyState,
-  FootLine,
-  h,
-  mount,
-  PropertyList,
-  state,
-  toast,
-  type Child,
-  type Property,
-  type Words,
+  ActionRow, AlertBar, Button, Chip, confirm, Disclosure, EmptyState, FootLine,
+  h, mount, PropertyList, state, toast, type Child, type Property, type Words,
 } from "../../ui/index.ts";
 
 const w = {
-  title: ["窗口布局与接续标签页", "Window layout and tab offers"],
   undoBar: ["已应用团队推荐侧边栏；可一键撤销并恢复你原本的布置。", "A team sidebar arrangement was applied; undo to restore your exact prior layout."],
   undoBtn: ["撤销并恢复原布置", "Undo and restore prior layout"],
   undoDone: ["已恢复之前的侧边栏布置。", "Restored your previous sidebar layout."],
@@ -67,11 +44,9 @@ export function drawLayoutOffers(deviceId: string) {
   return (screen: Screen, stay: Stay) => {
     const host = screen.host;
     if (!host) return;
-
     const deviceRows = state<readonly DeviceLayoutRec[]>([]);
     const teamRows = state<readonly TeamTemplateRec[]>([]);
     const tabRows = state<readonly TabHandoffRec[]>([]);
-
     const stopDevice = stay.live(deviceState, {}, rows => { deviceRows.value = rows; });
     const stopTeam = stay.live(teamTemplate, {}, rows => { teamRows.value = rows; });
     const stopTabs = stay.live(tabHandoff, {}, rows => { tabRows.value = rows; });
@@ -83,22 +58,14 @@ export function drawLayoutOffers(deviceId: string) {
       const offers = isTeam ? teamRows.value.filter(row => !dismissed.has(row.id)) : [];
       const lastApplied = dev?.lastAppliedTabsAt ?? "";
       const tabs = tabRows.value.filter(row =>
-        row.person === stay.me
-        && row.device !== deviceId
-        && row.paths.length > 0
-        && (!lastApplied || (row.savedAt ?? "") > lastApplied),
+        row.person === stay.me && row.device !== deviceId && row.paths.length > 0 && (!lastApplied || (row.savedAt ?? "") > lastApplied),
       );
-      const canRestore = Boolean(dev?.priorSidebars);
       const canDelete = isTeam && stay.may(deleteTeamLayout, { id: "check", expectedDigest: "check" }).yes;
-
       const blocks: Child[] = [];
 
-      if (canRestore) {
+      if (dev?.priorSidebars) {
         blocks.push(h(AlertBar, {
-          key: "undo-bar",
-          tone: "warn",
-          icon: "undo-2",
-          text: w.undoBar,
+          key: "undo-bar", tone: "warn", icon: "undo-2", text: w.undoBar,
           exits: [{
             label: w.undoBtn,
             onPress: async from => {
@@ -110,17 +77,9 @@ export function drawLayoutOffers(deviceId: string) {
       }
 
       if (isTeam && offers.length > 0) {
-        blocks.push(h(AlertBar, {
-          key: "team-info",
-          tone: "ink",
-          icon: "layout-panel-left",
-          text: offers.length > 1 ? w.multipleNote : w.teamIntro,
-        }));
-
+        blocks.push(h(AlertBar, { key: "team-info", tone: "ink", icon: "layout-panel-left", text: offers.length > 1 ? w.multipleNote : w.teamIntro }));
         for (const offer of offers) {
-          const title: Words = offer.note
-            ? [offer.note, offer.note]
-            : [`${w.offerTitle[0]} · ${offer.id}`, `${w.offerTitle[1]} · ${offer.id}`];
+          const title: Words = offer.note ? [offer.note, offer.note] : [`${w.offerTitle[0]} · ${offer.id}`, `${w.offerTitle[1]} · ${offer.id}`];
           const props: Property[] = [
             ...(offer.publishedBy ? [{ id: "by", name: w.publisher, draw: [offer.publishedBy, offer.publishedBy] as Words }] : []),
             { id: "digest", name: w.digestLabel, draw: [offer.digest, offer.digest] as Words },
@@ -128,35 +87,23 @@ export function drawLayoutOffers(deviceId: string) {
           ];
           const actions: Child[] = [
             h(Button, {
-              key: "apply",
-              tone: "main",
-              icon: "check",
-              label: w.applyBtn,
+              key: "apply", tone: "main", icon: "check", label: w.applyBtn,
               onPress: async from => {
                 await stay.call(applyTeamLayout, { templateId: offer.id, preserveOwnSizes: true, preserveKeptCoreTabs: true, openTeamStartup: offer.startupViews.length > 0 }, { press: screen.pressed(from.event) });
                 toast(from.ground, { key: `apply-${offer.id}`, text: w.appliedToast });
               },
             }),
             h(Button, {
-              key: "keep",
-              tone: "quiet",
-              label: w.keepMineBtn,
+              key: "keep", tone: "quiet", label: w.keepMineBtn,
               onPress: async from => {
                 await stay.call(dismissTeamLayout, { templateId: offer.id }, { press: screen.pressed(from.event) });
                 toast(from.ground, { key: `keep-${offer.id}`, text: w.dismissedToast });
               },
             }),
-          ];
-          if (canDelete) {
-            actions.push(h(Button, {
-              key: "delete",
-              tone: "quiet",
-              icon: "trash-2",
-              label: w.deleteBtn,
+            ...(canDelete ? [h(Button, {
+              key: "delete", tone: "quiet", icon: "trash-2", label: w.deleteBtn,
               onPress: confirm({
-                title: w.deleteConfirmTitle,
-                says: w.deleteConfirmSay,
-                tone: "danger",
+                title: w.deleteConfirmTitle, says: w.deleteConfirmSay, tone: "danger",
                 act: {
                   label: w.deleteConfirmBtn,
                   onPress: async from => {
@@ -165,90 +112,34 @@ export function drawLayoutOffers(deviceId: string) {
                   },
                 },
               }),
-            }));
-          }
-          blocks.push(h(Disclosure, {
-            key: `offer-${offer.id}`,
-            title,
-            summary: [`${offer.startupViews.length} 启动项`, `${offer.startupViews.length} startup`],
-          },
-          h(PropertyList, { key: "props", label: w.previewTitle, properties: props }),
-          h(ActionRow, { key: "acts", label: title }, ...actions)));
+            })] : []),
+          ];
+          blocks.push(h(Disclosure, { key: `offer-${offer.id}`, title, summary: [`${offer.startupViews.length} 启动项`, `${offer.startupViews.length} startup`], open: true },
+            h(PropertyList, { key: "props", label: w.previewTitle, properties: props }),
+            h(ActionRow, { key: "acts", label: title }, ...actions)));
         }
       }
 
       for (const tab of tabs) {
-        const label: Words = [
-          `${tab.deviceName || tab.device}（${tab.paths.length} 个标签页）`,
-          `${tab.deviceName || tab.device} (${tab.paths.length} tabs)`,
-        ];
-        blocks.push(h(Disclosure, {
-          key: `tabs-${tab.key}`,
-          title: label,
-          summary: w.tabsSection,
-        },
-        h(PropertyList, {
-          key: "list",
-          label,
-          properties: tab.paths.slice(0, 8).map((p, i): Property => ({
-            id: `p-${i}`,
-            name: [`标签 ${i + 1}`, `Tab ${i + 1}`],
-            draw: [p, p] as Words,
-          })),
-        }),
-        h(ActionRow, { key: "acts", label },
-          h(Button, {
-            key: "append",
-            tone: "main",
-            label: w.tabsOpenAppend,
-            onPress: async from => {
-              const res = await stay.call(openDeviceTabs, { snapshotKey: tab.key, mode: "append" }, { press: screen.pressed(from.event) });
-              toast(from.ground, {
-                key: `open-${tab.key}`,
-                text: res.out.skippedMissing > 0 ? w.tabsMissing : w.tabsOpenDone,
-              });
-            },
-          }),
-          h(Button, {
-            key: "replace",
-            tone: "quiet",
-            label: w.tabsOpenReplace,
-            onPress: async from => {
-              const res = await stay.call(openDeviceTabs, { snapshotKey: tab.key, mode: "replace" }, { press: screen.pressed(from.event) });
-              toast(from.ground, {
-                key: `replace-${tab.key}`,
-                text: res.out.skippedMissing > 0 ? w.tabsMissing : w.tabsOpenDone,
-              });
-            },
-          }),
-        )));
+        const label: Words = [`${tab.deviceName || tab.device}（${tab.paths.length} 个标签页）`, `${tab.deviceName || tab.device} (${tab.paths.length} tabs)`];
+        const openTabs = (mode: "append" | "replace") => async (from: { event: Event; ground: Parameters<typeof toast>[0] }) => {
+          const res = await stay.call(openDeviceTabs, { snapshotKey: tab.key, mode }, { press: screen.pressed(from.event) });
+          toast(from.ground, { key: `${mode}-${tab.key}`, text: res.out.skippedMissing > 0 ? w.tabsMissing : w.tabsOpenDone });
+        };
+        blocks.push(h(Disclosure, { key: `tabs-${tab.key}`, title: label, summary: w.tabsSection, open: true },
+          h(PropertyList, { key: "list", label, properties: tab.paths.slice(0, 8).map((p, i): Property => ({ id: `p-${i}`, name: [`标签 ${i + 1}`, `Tab ${i + 1}`], draw: [p, p] as Words })) }),
+          h(ActionRow, { key: "acts", label },
+            h(Button, { key: "append", tone: "main", label: w.tabsOpenAppend, onPress: openTabs("append") }),
+            h(Button, { key: "replace", tone: "quiet", label: w.tabsOpenReplace, onPress: openTabs("replace") }))));
       }
 
-      if (!blocks.length) {
-        blocks.push(h(EmptyState, {
-          key: "empty",
-          icon: "layout-panel-left",
-          density: "inline",
-          reason: isTeam ? w.emptyTeam : w.emptySolo,
-        }));
-      }
-
-      blocks.push(h(FootLine, { key: "foot" },
-        h(Chip, { icon: "layout-panel-left", label: isTeam ? w.footTeam : w.footSolo }),
-      ));
-
+      if (!blocks.length) blocks.push(h(EmptyState, { key: "empty", icon: "layout-panel-left", density: "inline", reason: isTeam ? w.emptyTeam : w.emptySolo }));
+      blocks.push(h(FootLine, { key: "foot" }, h(Chip, { icon: "layout-panel-left", label: isTeam ? w.footTeam : w.footSolo })));
       return blocks;
     });
 
     let ended = false;
-    const cleanup = () => {
-      if (ended) return;
-      ended = true;
-      stopDevice();
-      stopTeam();
-      stopTabs();
-      mounted.end();
-    };
+    const cleanup = () => { if (ended) return; ended = true; stopDevice(); stopTeam(); stopTabs(); mounted.end(); };
     host.life.on(screen.signal, "abort", cleanup, { once: true });
     stay.leaving(cleanup);
   };

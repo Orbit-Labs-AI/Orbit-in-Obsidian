@@ -112,6 +112,15 @@ describe("context menus", { tags: ["layout.context-menus"] }, () => {
       mk("perf", way("menu", openSide, { id: `perf.item-${i}`, at: "file", group: "open", order: i })),
     );
     const start = performance.now();
+    const multi = collectMenuEntries({
+      ways: [mk("m", way("menu", openSide, { id: "m.multi", at: "files-multi", group: "open", order: 5 }))],
+      target: "files-multi",
+      about: { paths: ["Notes/a.md", "Notes/b.md"] },
+      may: () => ({ yes: true }),
+      invoke: () => {},
+    });
+    assert.deepEqual(multi.map(e => e.id), ["m.multi"]);
+
     const all = collectMenuEntries({ ways: forty, target: "file", about: { path: "Notes/a.md" }, may: () => ({ yes: true }), invoke: () => {} });
     const elapsed = performance.now() - start;
     assert.equal(all.length, 40);

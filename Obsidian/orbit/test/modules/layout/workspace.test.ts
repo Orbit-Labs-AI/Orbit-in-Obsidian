@@ -255,10 +255,14 @@ describe("startup views (ui-57)", { tags: ["layout.startup-views"] }, () => {
     await world.finish(first.orbit.close());
 
     const fake2 = createFakeWorkspaceHost({ hasStoredWorkspace: true });
-    const second = await bootDevice(world, fake2, { device: dev, workspace: { kind: "team", name: "Crew" } });
+    const second = await bootDevice(world, fake2, { device: dev, workspace: { kind: "team", name: "Crew" }, role: "member" });
     assert.deepEqual(fake2.getStartupOpened().map(e => e.target), ["Notes/a.md"]);
     const onDemandTeam = (await world.finish(second.orbit.me.call(openStartupViews, { scope: "team" }))).out;
     assert.deepEqual(onDemandTeam.opened, ["Notes/team.md"]);
+    await assert.rejects(
+      () => world.finish(second.orbit.me.call(setStartupViews, { scope: "team", entries: [{ kind: "note", target: "Notes/a.md", place: "tab" }] }, { press: second.orbit.press() })),
+      (e: unknown) => e instanceof Refusal && e.reason === "maintainer-only",
+    );
     await world.finish(second.orbit.close());
 
     const fakeBlank = createFakeWorkspaceHost({ hasStoredWorkspace: false });
