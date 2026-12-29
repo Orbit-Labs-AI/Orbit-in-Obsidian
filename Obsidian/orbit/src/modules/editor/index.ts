@@ -13,8 +13,7 @@ import {
   type TriggerData,
 } from "../../contracts/editor.ts";
 import { implement, leaving, Refusal, type Item } from "../../kernel/index.ts";
-import { writtenAt } from "../../shared/author.ts";
-import { createKernelDraftPort, oldestClosed } from "./drafts.ts";
+import { createKernelDraftPort, draftAt, oldestClosed } from "./drafts.ts";
 
 export default implement(editorModule, context => {
   const liveTriggers = new Map<string, ContributedTrigger>();
@@ -99,7 +98,7 @@ export default implement(editorModule, context => {
     operations: {
       setDraft(tx, input) {
         const existing = tx.get(drafts, input.draft);
-        const oldest = existing ? undefined : oldestClosed(tx.all(drafts), isOpen);
+        const oldest = existing ? undefined : oldestClosed(tx, isOpen);
         if (oldest?.key !== input.replace) throw new Refusal("full", setDraft.refuses.full);
         const lapsed = input.lapsed ?? existing?.lapsed;
         const values = {
@@ -112,7 +111,7 @@ export default implement(editorModule, context => {
           base: input.base === undefined ? existing?.base ?? null : input.base,
           sending: input.sending === undefined ? existing?.sending ?? null : input.sending,
           question: input.question === undefined ? existing?.question ?? null : input.question,
-          at: input.at ?? new Date(context.now()).toISOString(),
+          at: input.at ?? (existing && !existing.at ? null : new Date(context.now()).toISOString()),
         };
         if (existing) tx.change(drafts, input.draft, values);
         else tx.create(drafts, values, { key: input.draft });
@@ -127,19 +126,16 @@ export default implement(editorModule, context => {
         const limit = input.limit ?? 200;
         const rows = [...eye.all(drafts)]
           .filter(row => !input.module || row.module === input.module)
-          .sort((a, b) => {
-            const atA = a.at ?? writtenAt(a.$.last) ?? "";
-            const atB = b.at ?? writtenAt(b.$.last) ?? "";
-            return atB.localeCompare(atA) || a.key.localeCompare(b.key);
-          })
+          .map(row => ({ row, updatedAt: draftAt(eye, row) }))
+          .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.row.key.localeCompare(b.row.key))
           .slice(0, limit);
         return {
-          drafts: rows.map(row => ({
+          drafts: rows.map(({ row, updatedAt }) => ({
             key: row.key,
             module: row.module,
             preview: row.preview,
             length: row.text.length,
-            updatedAt: row.at ?? writtenAt(row.$.last) ?? "",
+            ...(updatedAt ? { updatedAt } : {}),
             sending: row.sending ?? null,
           })),
         };

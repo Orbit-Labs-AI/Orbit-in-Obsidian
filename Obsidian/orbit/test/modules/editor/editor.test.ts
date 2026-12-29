@@ -516,6 +516,37 @@ test("with 200 drafts kept and all of them open, a new field says that its words
   await device.close();
 });
 
+test("editor.composer: recording a send does not date an undated draft or expire it on restart", { tags: ["editor.composer"] }, async () => {
+  const world = new World(42);
+  const { device, fake } = await openDevice(world, [editor]);
+  const key: DraftKey = ["comment", "undated"];
+  await world.finish(fake.store().put({ key, text: "Old words", at: new Date(world.now).toISOString() }));
+  await device.close();
+  const path = "kernel/device.editor.drafts";
+  const file = JSON.parse(device.local.peek(path)!);
+  for (const row of file.rows) row[4] = row[4].filter(([field]: [string]) => field !== "at");
+  for (const stamp of file.stamps) delete stamp.at;
+  device.local.put(path, JSON.stringify(file));
+
+  const restored = await openDevice(world, [editor], { device });
+  const store = restored.fake.store();
+  const found = await world.finish(store.get(key));
+  assert.equal(found?.at, "");
+  await world.finish(store.put({ ...found!, sending: "offline" }));
+  await device.close();
+
+  device.skew += 91 * 86_400_000;
+  const reopened = await openDevice(world, [editor], { device });
+  await world.run(world.now + 100);
+  const saved = await world.finish(reopened.fake.store().get(key));
+  assert.equal(saved?.text, "Old words");
+  assert.equal(saved?.sending, "offline");
+  assert.equal(saved?.at, "");
+  const listed = await world.finish(reopened.orbit.me.call(listDrafts, {}));
+  assert.equal(listed.out.drafts[0]?.updatedAt, undefined);
+  await device.close();
+});
+
 test("drafts older than 90 days are purged automatically while newer and open drafts stay", async () => {
   const world = new World(4);
   const { device, orbit } = await openDevice(world, [editor]);

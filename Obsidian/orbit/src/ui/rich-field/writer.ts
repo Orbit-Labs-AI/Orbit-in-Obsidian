@@ -187,7 +187,7 @@ export abstract class Writer extends Component {
         await writing.flush();
       }
       if (retained && writing.mine) {
-        this.restore(writing.text, writing.picks, writing.lapsed);
+        this.restore(writing.read(), writing.picks, writing.lapsed);
       }
     } else if (writing.unread) {
       await writing.load(found => this.#join(found));

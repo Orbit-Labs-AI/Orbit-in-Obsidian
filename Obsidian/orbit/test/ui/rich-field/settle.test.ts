@@ -1062,15 +1062,68 @@ interface Sender {
 function senders(store: MemoryDraftStore, clock: FakeClock, triggers: readonly Trigger[], send: ComposerOptions["send"]) {
   const writings = new Writings(store, clock);
   const shared: Shared = { triggers, writings, clock, merge: standInMergeThree, notify: () => {} };
-  const open = async (draft: DraftKey): Promise<Sender> => {
+  const mount = (draft: DraftKey): Sender => {
     const host = makeHost();
     const parent = new TestEl("div", "en") as unknown as HTMLElement;
     const box = host.owner.addChild(new TestableComposer(host, parent, { label: "Reply", draft, send }, shared));
-    await box.ready;
     return { box, close: () => host.owner.unload() };
   };
-  return { writings, open };
+  const open = async (draft: DraftKey) => {
+    const sender = mount(draft);
+    await sender.box.ready;
+    return sender;
+  };
+  return { writings, open, mount };
 }
+
+test("editor.composer: typing during the refused close save's retry survives reopening", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "retry"];
+  const { open, mount } = senders(store, clock, [], async () => ({ done: true }));
+  const first = await open(key);
+  first.box.headlessField.type("Hello");
+  await clock.flushMicrotasks();
+  store.failPuts("no space");
+  first.box.headlessField.type(" world");
+  first.close();
+  await clock.advance(300);
+  assert.equal((await store.get(key))?.text, "Hello");
+  store.failPuts(null);
+  const retry = store.holdNextPut();
+  const second = mount(key);
+  await clock.flushMicrotasks();
+  second.box.headlessField.type(", typed after reopening");
+  const typed = "Hello world, typed after reopening";
+  assert.equal(second.box.headlessField.text, typed);
+  retry.resolve();
+  await second.box.ready;
+  assert.equal(second.box.headlessField.text, typed);
+  assert.equal(await second.box.settle(), "kept");
+  assert.equal((await store.get(key))?.text, typed);
+  second.close();
+  await clock.flushMicrotasks();
+});
+
+test("editor.composer: sending new words does not mark an older unread draft as seen", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "unseen"];
+  store.seed({ key, text: "Earlier", at: new Date(clock.now()).toISOString() });
+  store.failGets("offline");
+  const { open } = senders(store, clock, [], async () => ({ done: true }));
+  const first = await open(key);
+  first.box.headlessField.type("Sent");
+  await first.box.send();
+  assert.equal(first.box.headlessField.text, "");
+  const second = await open(key);
+  second.box.headlessField.type("Next");
+  assert.equal(await second.box.settle(), "only here");
+  store.failGets(null);
+  assert.equal((await store.get(key))?.text, "Earlier");
+  assert.equal(await second.box.settle(), "kept");
+  assert.equal(first.box.headlessField.text, "Earlier\nNext");
+  assert.equal((await store.get(key))?.text, "Earlier\nNext");
+  first.close();
+  second.close();
+  await clock.flushMicrotasks();
+});
 
 for (const earlier of ["", "Earlier"]) {
   test(`editor.composer: timeout never acknowledges a blocked edit after "${earlier}"`, { tags: ["editor.composer"] }, async () => {

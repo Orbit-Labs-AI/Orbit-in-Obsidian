@@ -61,7 +61,7 @@ export class Writing {
 
   #due = false;
   #pendingEdits = 0;
-  #editedAt: number | undefined;
+  #editedAt: number | string | undefined;
   #confirmed: Draft | undefined;
   #writingLoop: Promise<void> | undefined;
   #pauseCancel: (() => void) | undefined;
@@ -135,7 +135,7 @@ export class Writing {
   load(join: (found: Draft) => void): Promise<void> {
     this.#join = join;
     if (this.#loaded && (!this.#unread || this.onItsWay)) return this.#loaded;
-    if (this.#forgetGen > 0) {
+    if (this.#forgetGen > 0 && !this.#unread) {
       this.#isLoaded = true;
       this.#unread = false;
       this.#loaded = Promise.resolve();
@@ -179,7 +179,7 @@ export class Writing {
     const { text, picks = [], lapsed = [], base, sending, question, at } = draft;
     this.#confirmed = draft;
     this.#pendingEdits = 0;
-    this.#editedAt = at ? Date.parse(at) : 0;
+    this.#editedAt = at;
     this.text = text;
     this.picks = [...picks];
     this.lapsed = [...lapsed];
@@ -264,7 +264,7 @@ export class Writing {
       const draft: Draft | undefined = own ? {
         key: [...key] as DraftKey,
         text,
-        at: new Date(this.#editedAt ?? this.#clock.now()).toISOString(),
+        at: typeof this.#editedAt === "string" ? this.#editedAt : new Date(this.#editedAt ?? this.#clock.now()).toISOString(),
         ...(picks.length ? { picks } : {}),
         ...(lapsed.length ? { lapsed } : {}),
         ...(base ? { base } : {}),
@@ -401,7 +401,8 @@ export class Writings {
     const cutoff = now - RETENTION_DAYS * DAY_MS;
     for (const { key, at } of await this.store.list()) {
       if (this.isOpen(key)) continue;
-      if (Date.parse(at) < cutoff) await this.store.delete(key);
+      const edited = Date.parse(at);
+      if (edited && edited < cutoff) await this.store.delete(key);
     }
   }
 }

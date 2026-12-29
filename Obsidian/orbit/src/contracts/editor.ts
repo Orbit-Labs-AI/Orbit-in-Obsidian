@@ -438,7 +438,7 @@ export const listDrafts = operation({
         module: text(60, { zh: "所属模块", en: "Owning module" }),
         preview: text(240, { zh: "草稿摘要", en: "Draft preview" }),
         length: whole(0, 200_000, { zh: "草稿字数", en: "Draft length in characters" }),
-        updatedAt: moment({ zh: "最后编辑时间", en: "Last edit time" }),
+        updatedAt: maybe(moment({ zh: "最后编辑时间（如已知）", en: "Last edit time, if known" })),
         sending: orNull(text(120, { zh: "正在发送的请求键", en: "In-flight send key" })),
       }),
       200,

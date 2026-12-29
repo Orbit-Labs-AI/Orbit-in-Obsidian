@@ -68,15 +68,40 @@ test("editor.composer: late acknowledgement never confirms later typing, even on
   assert.equal(store.events.filter(e => e.startsWith("put:end")).length, 2, "close is not another edit");
 });
 
-test("editor.composer: an undated restored draft can record a send without becoming the newest edit", { tags: ["editor.composer"] }, async () => {
-  const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "undated"];
+test("editor.composer: flush answers only here if later typing is pending when the write finishes", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "pending"];
   const writing = new Writing(store, key, clock);
-  writing.adopt({ key, text: "Old words", at: "" });
+  writing.text = "First";
+  writing.touch();
+  await clock.flushMicrotasks();
+  writing.text = "Second";
+  writing.touch();
+  const held = store.holdNextPut();
+  const result = writing.flush();
+  await clock.flushMicrotasks();
+  writing.text = "Third";
+  writing.touch();
+  held.resolve();
+  assert.equal(await result, "only here");
+  assert.equal((await store.get(key))?.text, "Second");
+  assert.equal(await writing.flush(), "kept");
+  assert.equal((await store.get(key))?.text, "Third");
+});
+
+test("editor.composer: an undated draft stays undated after an offline send and survives the next tidy", { tags: ["editor.composer"] }, async () => {
+  const clock = new FakeClock(), store = new MemoryDraftStore(), key: DraftKey = ["comment", "undated"];
+  store.seed({ key, text: "Old words", at: "" });
+  const { writing, leave } = new Writings(store, clock).take(key);
+  await writing.load(found => writing.adopt(found));
   writing.sending = "send-key";
   assert.equal(await writing.flush(), "kept");
   const saved = await store.get(key);
   assert.equal(saved?.sending, "send-key");
-  assert.equal(saved?.at, new Date(0).toISOString());
+  await leave();
+  await clock.advance(91 * 86_400_000);
+  await new Writings(store, clock).tidy();
+  assert.equal((await store.get(key))?.text, "Old words");
+  assert.equal(saved?.at, "");
 });
 
 test("editor.composer: a refused deletion is retried, not reported as a clean flush", { tags: ["editor.composer"] }, async () => {
