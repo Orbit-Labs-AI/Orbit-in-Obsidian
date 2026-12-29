@@ -14,7 +14,7 @@ const says = {
   line: { zh: "这一行任务记录已损坏，未导入。原文附在这里。", en: "This line of the task log is damaged, so it wasn't taken over. It stands here word for word." },
   part: { zh: "这一行任务记录有一部分已损坏，只采用了可以识别的内容。原文附在这里。", en: "Part of this line of the task log is damaged. Only what can be understood was used. The line stands here word for word." },
   newer: { zh: "这一行由更新版本的 Orbit 写入，未导入。原文附在这里。", en: "A newer Orbit wrote this line, so it wasn't taken over. It stands here word for word." },
-  conflict: { zh: "这份任务记录留有未解决的 Git 冲突，两边的内容都已读取。", en: "This task log holds an unsettled Git conflict. Both sides were read." },
+  conflict: { zh: "这条任务记录留有未解决的 Git 冲突，两边的内容都已读取。", en: "This task log holds an unsettled Git conflict. Both sides were read." },
   other: { zh: "另一处同时写了别的内容。已采用较晚的一次，另一次附在这里。", en: "Something else was written here at the same time. The later one counts; the other stands here." },
   late: { zh: "任务删除后，才传来较早的修改。任务仍为已删除，修改附在这里。", en: "An earlier change arrived after the task was deleted. The task stays deleted; the change stands here." },
 } as const;
