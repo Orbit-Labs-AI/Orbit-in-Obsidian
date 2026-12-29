@@ -75,14 +75,16 @@ test("a persisted Send survives a kill before its result; the retry cannot repla
   assert.equal([...me.all(requests)].length, 0);
 });
 
-test("a team stores personal instructions in the shared settings log and other members can read them", { tags: ["alphaino.instructions"] }, async t => {
+test("a teammate cannot read personal instructions through the shared settings log", { tags: ["alphaino.instructions"] }, async t => {
   const { orbit, me, disk } = await open(t, { team: true });
   const value = "Start by quoting the tide table.";
   await me.call(updateSettings, { for: "person", set: { "alphaino.instructions": value } });
   await orbit.still();
-  assert.ok(JSON.stringify([...disk.data]).includes(value));
+  assert.equal(JSON.stringify([...disk.data]).includes(value), false);
+  assert.equal(me.get(settings, "alphaino@ann/private")?.values["alphaino.instructions"], value);
   const { me: other } = await open(t, { team: true, person: "ben", disk, seed: 12 });
-  assert.ok(JSON.stringify(other.get(settings, "alphaino@ann")?.values).includes(value));
+  assert.equal(other.get(settings, "alphaino@ann/private"), undefined);
+  assert.equal(other.get(settings, "alphaino@ann")?.values["alphaino.instructions"], undefined);
 });
 
 test("a team chat, its long words, attachments, renamed title and receipts stay off the shared disk, even from a colleague who knows its key", { tags: ["alphaino.attach", "alphaino.chat", "alphaino.follow-devices", "alphaino.model-choice"] }, async t => {

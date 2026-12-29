@@ -26,7 +26,8 @@ async function written(model = MODEL, files: Brought[] = []) {
   me.live(readings, {}, () => undefined);
   const terms = lab.door.terms;
   lab.door.terms = async (...args) => ({ ...await terms(...args), model });
-  await lab.soon(me.call(updateSettings, { for: "person", set: { "alphaino.instructions": instructions, "alphaino.answer-length": "short" } }));
+  await lab.soon(me.call(updateSettings, { for: "person", set: { "alphaino.instructions": instructions } }));
+  await lab.soon(me.call(updateSettings, { for: "person", set: { "alphaino.answer-length": "short" } }));
   const { turn, chat } = (await lab.soon(me.call(createQuestion, { words, files }))).out;
   const request = lab.request({ key: turn, words, about: [about(turn)] });
   return { lab, request, chat, turn };
