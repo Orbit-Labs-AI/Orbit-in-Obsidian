@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { confirmAnswer, dropAnswer } from "../../../src/contracts/answer.ts";
 import { checkNote } from "../../../src/modules/agent/note.ts";
 import { Refusal } from "../../../src/kernel/index.ts";
+import { noteEditorLife } from "../../../src/ui/note-layer/index.ts";
 import { refused, TEXT } from "./desk.ts";
 import { DONE, LINE, NOTE, NOW, NoteDesk } from "./note-desk.ts";
 
@@ -50,6 +51,30 @@ test("a press cannot confirm the result of an earlier look once the note changes
   assert.equal(desk.became(sent)?.why, "unclear");
   await confirm((await check()).seen, false);
   assert.equal(desk.became(sent)?.state, "kept");
+});
+
+test("the open and close events each recheck a doubtful receipt, elapsed time does not", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
+  let reads = 0;
+  desk.notes.turn = async (_path, _origin, work) => {
+    reads++;
+    const { write, then } = work({ raw: pane.text, panes: [pane] });
+    return then(write === null);
+  };
+  await desk.go();
+  await desk.pass();
+  assert.equal(desk.became(sent)?.why, "unclear");
+  const before = reads;
+  await desk.pass(120_000);
+  assert.equal(reads, before);
+  const life = noteEditorLife(pane);
+  await desk.pass();
+  assert.ok(reads > before);
+  const after = reads;
+  life.destroy();
+  await desk.pass();
+  assert.ok(reads > after);
+  assert.equal(desk.became(sent)?.why, "unclear");
 });
 
 const LIST = "# Delta\n\n- " + LINE + "\n\nNobody has paid yet.\n";

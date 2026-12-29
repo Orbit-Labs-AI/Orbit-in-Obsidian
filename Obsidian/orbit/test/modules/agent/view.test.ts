@@ -85,6 +85,11 @@ test("the person reads the current note before confirming; copying never places 
     await desk.pass();
     flushFrames();
     assert.equal(copied, TEXT);
+    Object.defineProperty(win, "navigator", { configurable: true, value: {} });
+    buttons[1]!.click();
+    await desk.pass();
+    flushFrames();
+    assert.match(el.textContent!, /copy it manually/);
     assert.equal(desk.became(sent)?.state, "writing");
     buttons[0]!.click();
     await desk.pass();

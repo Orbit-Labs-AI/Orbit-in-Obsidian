@@ -137,10 +137,11 @@ export function onNoteEditor(open: (pane: Pane) => void, close?: () => void): ()
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
-const arrivals = ViewPlugin.define(view => {
-  for (const listener of [...listeners]) listener.open(view);
+export function noteEditorLife(pane: Pane) {
+  for (const listener of [...listeners]) listener.open(pane);
   return { destroy() { for (const listener of [...listeners]) listener.close?.(); } };
-});
+}
+const arrivals = ViewPlugin.define(noteEditorLife);
 
 /** One step of undo of its own: neither the typing before nor the typing after joins it. `ends`: the answer that these changes put into the text. */
 export const asOneStep = (changes: TransactionSpec["changes"], ends?: string): TransactionSpec =>
