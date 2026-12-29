@@ -92,7 +92,6 @@ export interface NoteMeta {
 
 export interface ExplorerItem { readonly path: string; readonly children?: readonly ExplorerItem[] }
 export interface NativeLists {
-  readonly area: HTMLElement;
   readonly root: ExplorerItem;
   find(path: string): ExplorerItem | null;
   attach(ids: readonly PaneId[], includes: (id: PaneId, item: ExplorerItem) => boolean): {
@@ -103,7 +102,7 @@ export interface NativeLists {
 }
 export interface SplitHostAdapter {
   readonly dots?: ((show: (path: string) => boolean, report: (error: unknown) => void) => { ready: Promise<void>; stop(): Promise<void> }) | undefined;
-  explorer?(mount: (lists: NativeLists) => () => void, unavailable: () => void): () => void;
+  explorer?(mount: (lists: NativeLists) => () => void, unavailable: (filesOff?: boolean) => void): () => void;
   readonly configDir: string;
   readonly storeRoot: string;
   readonly currentMemberFolder?: string;

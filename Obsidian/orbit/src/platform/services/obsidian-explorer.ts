@@ -1,6 +1,16 @@
 import type { App, Events, TAbstractFile, TFolder, View, WorkspaceLeaf } from "obsidian";
 import type { NativeLists, PaneId, SplitHostAdapter } from "../../contracts/split.ts";
 
+function replace<T extends object, K extends keyof T>(object: T, key: K, method: T[K]) {
+  const before = Object.getOwnPropertyDescriptor(object, key);
+  object[key] = method;
+  return () => {
+    if (object[key] !== method) return;
+    if (before) Object.defineProperty(object, key, before);
+    else Reflect.deleteProperty(object, key);
+  };
+}
+
 type Reconcile = (real: string, path: string, recursive?: boolean) => Promise<void>;
 interface DesktopAdapter {
   reconcileDeletion: Reconcile;
@@ -19,21 +29,26 @@ export function desktopFolders(app: App): SplitHostAdapter["dots"] {
   return (show, report) => {
     const original = a.reconcileDeletion, added = new Set<string>();
     let active = true;
-    const wanted = (path: string) => active && typeof path === "string" && /(?:^|\/)\./.test(path) && show(path);
+    const dotted = /(?:^|\/)\./;
+    const wanted = (path: string) => active && typeof path === "string" && dotted.test(path) && show(path);
     const reconcile: Reconcile = async (real, path, deep) => {
       if (wanted(path)) {
+        const own = !app.vault.getAbstractFileByPath(path);
         try {
           await a.reconcileFileInternal(real, path);
-          if (wanted(path)) { added.add(path); return; }
+          if (wanted(path)) {
+            if (own) added.add(path);
+            return;
+          }
         } catch (error) {
           if ((error as { code?: string })?.code !== "ENOENT") report(error);
         }
       }
       await original.call(a, real, path, deep);
     };
-    a.reconcileDeletion = reconcile;
+    const restore = replace(a, "reconcileDeletion", reconcile);
     async function visit(folder: TFolder) {
-      if (!active) return;
+      if (!active || (dotted.test(folder.path) && !show(folder.path))) return;
       const prefix = folder.path === "/" ? "" : folder.path + "/";
       const names = await a.fsPromises.readdir(a.getFullPath(folder.path));
       for (const name of names) {
@@ -50,7 +65,7 @@ export function desktopFolders(app: App): SplitHostAdapter["dots"] {
     const ready = visit(app.vault.getRoot()).catch(report);
     return { ready, async stop() {
       active = false;
-      if (a.reconcileDeletion === reconcile) a.reconcileDeletion = original;
+      restore();
       await ready;
       for (const path of added) if (app.vault.getAbstractFileByPath(path)) {
         await a.queue(() => original.call(a, a.getRealPath(path), path, true));
@@ -64,6 +79,7 @@ interface Explorer extends View {
   navFileContainerEl: HTMLElement;
   fileItems: Record<string, Row>;
   sortOrder: string;
+  onCreate(file: TAbstractFile): void;
   sort(): void;
   getSortedFolderItems(folder: TFolder): Row[];
   revealInFolder(file: TAbstractFile): void;
@@ -81,7 +97,7 @@ interface Explorer extends View {
 function supported(v: Explorer) {
   const sc = v?.tree?.infinityScroll;
   return v?.navFileContainerEl?.parentElement && v.fileItems &&
-    [v.load, v.unload, v.sort, v.getSortedFolderItems, v.tree?.setCollapseAll, sc?.rootEl?.vChildren?.setChildren,
+    [v.load, v.unload, v.onCreate, v.sort, v.getSortedFolderItems, v.tree?.setCollapseAll, sc?.rootEl?.vChildren?.setChildren,
       sc?.invalidate, sc?.queueCompute].every(fn => typeof fn === "function");
 }
 
@@ -90,12 +106,15 @@ type Factory = (leaf: WorkspaceLeaf) => Explorer;
 function listsOf(app: App, main: Explorer, create: Factory): NativeLists {
   const root = app.vault.getRoot(), area = main.navFileContainerEl.parentElement!;
   const find = (path: string) => path ? app.vault.getAbstractFileByPath(path) : root;
-  return { area, root, find, attach(ids, includes) {
+  return { root, find, attach(ids, includes) {
     const doc = area.ownerDocument, stack = doc.createElement("div"), original = main.navFileContainerEl;
     stack.className = "orbit-split";
     original.before(stack);
     const undo: (() => void)[] = [];
+    let closed = false;
     const close = () => {
+      if (closed) return;
+      closed = true;
       for (const end of undo.splice(0).reverse()) end();
       stack.replaceWith(original);
       main.sort();
@@ -114,41 +133,49 @@ function listsOf(app: App, main: Explorer, create: Factory): NativeLists {
         stack.append(head, body);
         if (v !== main) {
           body.replaceChildren(v.navFileContainerEl);
+          for (const event of ["contextmenu", "click", "dblclick"]) body.addEventListener(event, e => e.stopPropagation());
+          const add = v.onCreate;
+          v.onCreate = function(file) {
+            if (file === root || includes(id, file)) return add.call(this, file);
+          };
           v.tree.id = "orbit-split-" + id;
           v.sortOrder = main.sortOrder;
           undo.push(() => v.unload());
         }
         const sorted = v.getSortedFolderItems;
         const list = (folder: TFolder) => {
+          if (closed) return sorted.call(v, folder);
+          if (v !== main) {
+            for (const file of folder.children) if (!v.fileItems[file.path] && includes(id, file)) v.onCreate(file);
+          }
           const rows = sorted.call(v, folder).filter(row => includes(id, row.file));
           if (folder === root) body.toggleAttribute("data-empty", !rows.length);
           return rows;
         };
         undo.push(() => {
-          if (v.getSortedFolderItems === list) v.getSortedFolderItems = sorted;
           delete body.dataset.orbitPane;
           delete body.dataset.empty;
           delete body.dataset.folded;
           body.style.removeProperty("--orbit-share");
         });
-        v.getSortedFolderItems = list;
+        undo.push(replace(v, "getSortedFolderItems", list));
         if (v !== main) v.load();
         return { head, body, collapse: () => v.tree.setCollapseAll(true) };
       });
       if (typeof main.revealInFolder === "function") {
         const reveal = main.revealInFolder;
         const route = (file: TAbstractFile) => {
+          if (closed) return reveal.call(main, file);
           const pane = ids.find(id => includes(id, file));
           const owner = pane && views.get(pane);
           if (!owner || owner === main || typeof owner.revealInFolder !== "function") return reveal.call(main, file);
           return owner.revealInFolder(file);
         };
-        main.revealInFolder = route;
-        undo.push(() => { if (main.revealInFolder === route) main.revealInFolder = reveal; });
+        undo.push(replace(main, "revealInFolder", route));
       }
       return { panes, close, refresh(folders) {
         for (const v of views.values()) {
-          if (!folders) { v.sort(); continue; }
+          if (!folders) { if (v === main) v.sort(); continue; }
           const scroll = v.tree.infinityScroll;
           for (const path of folders) {
             if (!path) {
@@ -205,12 +232,12 @@ function explorer(app: App): NonNullable<SplitHostAdapter["explorer"]> {
       end?.();
       end = undefined;
       watching = leaf?.view;
-      if (!watching) unavailable();
+      if (!watching) unavailable(true);
       else if (!leaf?.isDeferred) observer.observe(watching.containerEl);
       else watching = undefined;
     };
-    const ref = workspace.on("layout-change", observe);
+    const ref = workspace.on("layout-change", observe), active = workspace.on("active-leaf-change", observe);
     workspace.onLayoutReady(observe);
-    return () => { closed = true; workspace.offref(ref); observer.disconnect(); end?.(); };
+    return () => { closed = true; workspace.offref(ref); workspace.offref(active); observer.disconnect(); end?.(); };
   };
 }

@@ -38,7 +38,10 @@ function controls(ui: Screens, actor: () => Stay, panes: readonly PaneConfig[], 
     bar.setAttribute("aria-label", host.language.value === "zh" ? pane.name.zh : pane.name.en);
     bar.setAttribute("aria-orientation", "horizontal");
     bar.tabIndex = 0;
-    head.before(bar);
+    const announcement = head.ownerDocument.createElement("span");
+    announcement.setAttribute("aria-live", "polite");
+    announcement.className = "orbit-split-height";
+    head.before(bar, announcement);
     const resize = () => {
       const sizes = items.map(x => x.body.clientHeight), total = sizes.reduce((a, b) => a + b);
       const hidden = sizes.map(h => !h);
@@ -52,7 +55,10 @@ function controls(ui: Screens, actor: () => Stay, panes: readonly PaneConfig[], 
         });
         const percent = Math.round(100 * next.slice(0, i).reduce((a, b) => a + b, 0) / total);
         bar.setAttribute("aria-valuenow", String(percent));
-        if (save) void actor().call(togglePane, { pane: pane.id, weights });
+        if (save) {
+          announcement.textContent = host.language.value === "zh" ? `上方占 ${percent}%` : `Above: ${percent}%`;
+          void actor().call(togglePane, { pane: pane.id, weights });
+        }
       };
     };
     const blocked = () => host.front(head.ownerDocument.defaultView!).dialog;
@@ -97,8 +103,10 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
   let actor: Stay | undefined;
   const person = () => actor ??= ui.stay(context.signal);
   let refresh: ((all: boolean, paths?: readonly string[]) => void) | undefined, warned = false;
-  const unavailable = () => {
-    if (!warned) toast(ui.here, { key: "split", tone: "warn", text: ["分栏不可用，请使用 Obsidian 的文件列表。", "Split view is unavailable. Use Obsidian’s Files list."] });
+  const unavailable = (filesOff = false) => {
+    if (!warned) toast(ui.here, { key: "split", tone: "warn", text: filesOff
+      ? ["请先启用 Obsidian 的文件列表，再使用分栏。", "Enable Files in Obsidian to use split view."]
+      : ["分栏不可用，已保留 Obsidian 的原有文件列表。", "Split view is unavailable, so Obsidian’s Files list is unchanged."] });
     warned = true;
   };
   context.hear(splitChangedSignal, ({ reason, paths }) =>
@@ -128,7 +136,8 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
         const panes = resolved.visible.filter(p => mode !== "lists" || p.id === resolved.catchAllId || p.id === resolved.agentPaneId);
         const ids = panes.map(p => p.id);
         const next = membership(ids, ({ path, children }) => {
-          const folder = !!children, section = classifier.sectionOf(path, folder), kind = classifier.kindOf(path, folder);
+          const folder = !!children, section = classifier.sectionOf(path, folder), kind = folder ? null : classifier.kindOf(path);
+          if (!folder) classifier.forgetPath(path);
           const id = mode === "lists" ? (section === "agent" && resolved.agentPaneId || resolved.catchAllId) : resolved.paneFor(path, section, folder);
           return visibilityOf(path, folder, section, kind, id, vis).visible ? id : null;
         });
@@ -168,7 +177,8 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
         try { await draw(); }
         catch (error) {
           active?.close();
-          active = undefined;
+          lists?.close();
+          active = lists = masks = undefined;
           ui.host.report(error);
           unavailable();
         }

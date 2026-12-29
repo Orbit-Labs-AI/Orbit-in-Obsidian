@@ -5,7 +5,7 @@ import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, walk } from "../../e2e/hand.ts";
 
 const [scenario = "ground", shots] = process.argv.slice(2);
-assert.ok(["ground", "menus", "looks", "native", "solo", "team", "scale", "manager", "hidden"].includes(scenario), scenario);
+assert.ok(["ground", "menus", "looks", "native", "solo", "team", "scale", "manager", "hidden", "mobile"].includes(scenario), scenario);
 const seedFiles: Record<string, string> = {
   ...scenario === "hidden" && { ".claude/notes.md": "# Guide", ".git/internal.md": "# Not a note" },
   ...scenario === "team" && { "Collaboration/team/guide.md": "# Guide" },
@@ -63,7 +63,41 @@ const setting = (set: Record<string, unknown>) => hand.run(async set => {
   await orbit.still();
 }, set);
 
-if (scenario === "hidden") {
+if (scenario === "mobile") {
+  step("Obsidian mobile: Files remains usable on phone and tablet in both orientations", async () => {
+    const size = (width: number, height: number) => session.host.cdp!.send("Emulation.setDeviceMetricsOverride",
+      { width, height, deviceScaleFactor: 1, mobile: true });
+    await size(390, 844);
+    await session.host.cdp!.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+    await hand.run(() => { setTimeout(() => (window as any).app.emulateMobile(true), 0); });
+    await new Promise(done => setTimeout(done, 2500));
+    await hand.until("mobile Files is ready", () => (window as any).app?.isMobile && (window as any).app.workspace.layoutReady);
+    await ready();
+    for (const [width, height] of [[390, 844], [820, 1180], [1180, 820], [620, 820]] as const) {
+      await size(width, height);
+      await hand.run(async () => {
+        const { workspace } = (window as any).app;
+        await workspace.revealLeaf(workspace.getLeavesOfType("file-explorer")[0]);
+        workspace.leftSplit.expand();
+      });
+      await sidebar();
+      await settle();
+      const fit = await hand.run(() => {
+        const list = document.querySelector<HTMLElement>(".orbit-split")!;
+        const box = list.getBoundingClientRect();
+        const top = list.querySelector(".orbit-split-head button")!.getBoundingClientRect();
+        return { left: box.left, width: box.width, right: box.right, height: box.height,
+          button: top.height, overflow: list.scrollWidth - list.clientWidth };
+      });
+      console.log("Mobile", width, fit);
+      await hand.picture(String(width));
+      assert.ok(fit.left >= -1 && fit.width > 0 && fit.right <= width + 1 && fit.overflow <= 2 && fit.button >= 44);
+    }
+    await hand.press("fold Files", "Files");
+    await hand.until("only Files folded", () => document.querySelector('[data-orbit-pane="middle"][data-folded]') &&
+      document.querySelectorAll("[data-orbit-pane][data-folded]").length === 1);
+  });
+} else if (scenario === "hidden") {
   step("opt-in dot folders are native, protected folders stay out, and switching off forgets only the listing", async () => {
     await sidebar();
     const has = (path: string) => hand.run(path => !!(window as any).app.vault.getAbstractFileByPath(path), path);
@@ -195,7 +229,44 @@ if (scenario === "hidden") {
     await hand.picture("outside");
     await turn(false);
     await settle();
-    console.log({ off: await native() });
+    const off = await native();
+    console.log({ off });
+    assert.ok(on.median! <= off.median! + 0.3, "root listing regression");
+    await hand.run(() => {
+      const w = window as any, app = w.app;
+      w.slices = [];
+      const main = app.workspace.getLeavesOfType("file-explorer")[0].view, sort = main.sort;
+      main.sort = function() {
+        const start = performance.now();
+        try { return sort.call(main); }
+        finally { w.slices.push(["original", "sort", performance.now() - start]); }
+      };
+      const reg = app.viewRegistry, create = reg.getViewCreatorByType;
+      reg.getViewCreatorByType = function(type: string) {
+        const make = create.call(this, type);
+        if (type !== "file-explorer") return make;
+        return (leaf: unknown) => {
+          const view = make(leaf);
+          for (const method of ["load", "sort"]) {
+            const fn = view[method];
+            view[method] = function(...args: unknown[]) {
+              const start = performance.now();
+              try { return fn.apply(this, args); }
+              finally { w.slices.push([this.tree.id, method, performance.now() - start, Object.keys(this.fileItems).length]); }
+            };
+          }
+          return view;
+        };
+      };
+    });
+    await turn(true);
+    await sidebar();
+    const times = await hand.run(() => (window as any).slices);
+    console.log("Native drawing", times);
+    const loads = (times as [string, string, number, number][]).filter(([, event]) => event === "load");
+    assert.equal(loads.length, 2);
+    for (const [name, , , count] of loads) assert.ok(count < 120, name + " copied unrelated native items");
+    await hand.run(() => { delete (window as any).app.viewRegistry.getViewCreatorByType; });
   });
 } else if (scenario === "native") {
   step("the Files sidebar opens directly in panes with native folder and note rows", async () => {
@@ -216,12 +287,6 @@ if (scenario === "hidden") {
     await expect(folder("agent", "Drafts"));
     await hand.clickOn(folder("agent", "Drafts"));
     await settle();
-    console.log("Open", await hand.run(async () => {
-      const a = (window as any).app, { orbit } = a.plugins.plugins.orbit.running;
-      return [document.querySelector('[data-orbit-pane="agent"]')?.innerHTML.slice(0, 400),
-        (await orbit.me.call(orbit.named("split.inspect-path"), { path: "Drafts/legacy-agent.md" })).out,
-        orbit.problems.map((p: any) => p.error.message)];
-    }));
     await expect('[data-orbit-pane="agent"] .nav-file-title[data-path="Drafts/legacy-agent.md"]');
     await hand.picture("expanded");
     await hand.press("Agent note", "legacy-agent", "right");
@@ -246,14 +311,39 @@ if (scenario === "hidden") {
     await rename(join(session.vault, "Notes/new-name.md"), join(session.vault, "Moved.md"));
     await expect("Notes/new-name.md", false);
     await expect("Moved.md", true);
-    await unlink(join(session.vault, "Moved.md"));
+    await writeFile(join(session.vault, "Moved.md"), "---\nworkspace: agent\n---\nEdited outside");
     await expect("Moved.md", false);
+    await hand.until("metadata moves the note to Agent", () =>
+      document.querySelector('[data-orbit-pane="agent"] .nav-file-title[data-path="Moved.md"]')?.getClientRects().length);
+    await unlink(join(session.vault, "Moved.md"));
+    await hand.until("no stale row", () => !document.querySelector('.nav-file-title[data-path="Moved.md"]'));
+    await expect("Moved.md", false);
+  });
+  step("a real selection of two notes opens both native and Orbit menu actions", async () => {
+    const rows = await hand.run(() => [...document.querySelectorAll('[data-orbit-pane="middle"] .nav-file-title')].map(row => {
+      const rect = row.getBoundingClientRect();
+      return { x: rect.left + 60, y: rect.top + rect.height / 2 };
+    }));
+    assert.equal(rows.length, 2);
+    await hand.click(rows[0]!.x, rows[0]!.y);
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await session.host.cdp!.send("Input.dispatchMouseEvent", {
+        type, ...rows[1]!, button: "left", modifiers: 8, clickCount: 1,
+      });
+    }
+    await hand.click(rows[1]!.x, rows[1]!.y, "right");
+    await hand.until("multiple items menu", () => document.querySelector(".menu .menu-item"));
+    const labels = await hand.run(() => [...document.querySelectorAll<HTMLElement>(".menu .menu-item")].map(el => el.innerText));
+    await hand.picture("multi");
+    await hand.key("Escape", "Escape", 27);
+    assert.ok(labels.some(t => /Switch to Agent/.test(t)) && labels.some(t => /2 (files|items)|Move 2/i.test(t)), labels.join(", "));
   });
   step("the divider resizes only; unified and split return to the same sidebar", async () => {
     const height = () => hand.run(() => document.querySelector('[data-orbit-pane="middle"]')!.clientHeight);
     const before = await height();
     await hand.run(() => document.querySelector<HTMLElement>('.orbit-split [role="separator"]:not([hidden])')!.focus());
     await hand.key("ArrowDown", "ArrowDown", 40);
+    await hand.until("divider announces the new proportion", () => [...document.querySelectorAll(".orbit-split-height")].some(e => e.textContent?.includes("%")));
     await hand.until("taller Files pane", before => document.querySelector('[data-orbit-pane="middle"]')!.clientHeight > before, before);
     const after = await height();
     assert.ok(after - before <= 17);
@@ -305,7 +395,7 @@ if (scenario === "hidden") {
     });
     try {
       await turn(true);
-      await hand.until("fallback", () => document.body.innerText.includes("Split view is unavailable."));
+      await hand.until("fallback", () => document.body.innerText.includes("Split view is unavailable"));
       await ordinary();
     } finally {
       await hand.run(() => { delete (window as any).app.viewRegistry.getViewCreatorByType; });

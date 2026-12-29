@@ -278,7 +278,7 @@ export default implement(splitModule, async context => {
             paneFolders: targetPane.folders,
             archiveFolder: "Archive",
             configDir: engine.configDir(),
-            isProtected: p => engine.isProtected(p) || !vaultFiles?.get(p)?.folder || owner(p) !== targetPane.id,
+            isProtected: p => engine.isStoreRoot(p) || engine.isProtected(p) || !vaultFiles?.get(p)?.folder || owner(p) !== targetPane.id,
             fallback: () => engine.topFolders(),
             allowVaultRoot: !folder && targetPane.id === resolved.catchAllId && context.workspace.kind === "solo",
             ...(context.workspace.kind === "team" && host?.currentMemberFolder ? { currentMemberFolder: host.currentMemberFolder } : {}),

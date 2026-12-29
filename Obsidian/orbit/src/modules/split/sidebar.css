@@ -32,6 +32,14 @@
   gap: 4px;
 }
 
+.orbit-split-height {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .orbit-split-head .orbit-button {
   min-width: 0;
   justify-content: flex-start;
@@ -64,5 +72,6 @@
 }
 
 @media (pointer: coarse) {
-  .orbit-split > [role=separator] { flex-basis: 20px; }
+  .orbit-split > [role=separator] { flex-basis: 44px; }
+  .orbit-split-head :is(.orbit-unfolding-action, .orbit-button) { min-height: 44px; min-width: 44px; }
 }
