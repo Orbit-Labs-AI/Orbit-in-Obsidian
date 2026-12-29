@@ -15,6 +15,7 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 See the [roadmap](ROADMAP.md) for work still planned.
 
+- [Comments](docs/guide/comment.md) now switch by status above one list. Pressing Escape and opening another thread keeps the reply box available. Inbox rows put the next step first, waiting devices keep removal under More actions, and file previews show the destination separately.
 - [Switching from earlier versions](docs/guide/earlier.md) keeps reviews, card positions and task completion dates. An earlier approval does not confirm the current note.
 - The switch dialog names missing import and sync requirements. A task link can follow two earlier renames even when the task was edited later.
 - Earlier daily task counts and Personal word counts carry over without sharing private writing data. Daily mention totals accept a count for each person.
