@@ -5,7 +5,7 @@ import {
 } from "../../contracts/model.ts";
 import type { AnyOperation, Line, LineWord, Lines, Of, Operation, Press, Stay, Words } from "../../kernel/index.ts";
 import { levelName } from "../../shared/model/levels.ts";
-import { money } from "./words.ts";
+import { money, pays } from "./words.ts";
 
 /** More than so many are no choice in one word. */
 const FEW = 6;
@@ -71,12 +71,14 @@ function sentences({ now: { choice, terms, blocked }, payers, models, usage }: K
     else lines.push(say("model.answers", "由{model}回答。", "{model} answers.", { model }));
   }
   const there = payers.accounts.filter(one => one.provider === option?.provider), used = there.find(({ inUse }) => inUse);
-  if (used && option) lines.push(there.length === 1 && used.label === option.providerName ? say("model.pays", `费用由你的 ${option.providerName} 账号支付。`, `Your ${option.providerName} account pays.`)
-    : say("model.pays", `费用由你在 ${option.providerName} 的账号{account}支付。`, `Your account {account} at ${option.providerName} pays.`, {
-    account: there.length > 1 && there.length <= FEW
-      ? { now: used.account, name: { zh: "付费的账号", en: "Account that pays" }, choose: there.map(({ account, label }) => ({ id: account, words: called(label), caption: called(label), act: { by: chooseAccount, input: { account } } })) }
-      : { words: { zh: `“${used.label}”`, en: `“${used.label}”` } },
-  }));
+  if (used && option) {
+    const isNamed = there.length > 1 || used.label !== option.providerName, { zh, en } = pays(option.providerName, isNamed ? "{account}" : "");
+    lines.push(say("model.pays", zh, en, isNamed ? {
+      account: there.length > 1 && there.length <= FEW
+        ? { now: used.account, name: { zh: "付费的账号", en: "Account that pays" }, choose: there.map(({ account, label }) => ({ id: account, words: called(label), caption: called(label), act: { by: chooseAccount, input: { account } } })) }
+        : { words: { zh: `“${used.label}”`, en: `“${used.label}”` } },
+    } : {}));
+  }
   if (terms && blocked?.why !== "consent") lines.push(say("model.receives", "你的问题和 AlphainO 为它读到的内容会发给{provider}。", "Your questions, and what AlphainO reads for them, go to {provider}.", {
     provider: { words: called(terms.providerName), act: { opens: reading, input: {}, name: { zh: "谁会收到", en: "Who receives it" } } },
   }));

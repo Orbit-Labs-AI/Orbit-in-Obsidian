@@ -318,6 +318,7 @@ const task: Steps = [
   ["a question in the thread of a task reaches the provider with the task", async () => {
     const [item] = done(await call("task.create", { title: "Count the boats in the harbour", description: "Nine of the twelve pay." })).tasks;
     done(await call("detail.open", { item }));
+    await hand.press("the comments", "Comments");
     await hand.until("the field of the thread", selector => !!document.querySelector(selector), BOX);
     await hand.run(selector => { document.querySelector(selector)!.scrollIntoView({ block: "center" }); }, BOX);
     await hand.clickOn(BOX);

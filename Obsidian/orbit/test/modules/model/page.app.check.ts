@@ -94,7 +94,10 @@ const chooseModel = async (find: string, byKey = false) => {
   await into('.orbit-dialog input[role="combobox"]', find);
   await pane.until("the model is found", find => document.querySelector(".orbit-dialog [role=option]")?.textContent?.includes(find), find);
   if (byKey) await pane.key("Enter", "Enter", 13); else await pane.clickOn(".orbit-dialog [role=option]");
+  const before = providers.asked.length;
   await press("use", t("用 ", "Use ") + find);
+  await titled(t("内容发给谁", "Who receives what you ask"));
+  assert.equal(providers.asked.length, before, "nothing leaves the device before he agrees");
 };
 const agree = async () => {
   await titled(t("内容发给谁", "Who receives what you ask"));

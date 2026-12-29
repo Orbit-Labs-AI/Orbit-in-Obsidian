@@ -1,7 +1,8 @@
-import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { accounts, authModule, connecting, deleteAccount, keyEntry, newKey, type AccountKey, type KeyEntry } from "../../../src/contracts/auth.ts";
 import { accountsPart, consents, choose, chooseAccount, choosing, createConsent, listAccounts, listModels, modelModule, reading, status } from "../../../src/contracts/model.ts";
+import { modelDoor, type ModelDoor } from "../../../src/contracts/door.ts";
 import { net, secrets, workers } from "../../../src/contracts/services.ts";
 import { offer, Orbit, settingsParts, type AnyOperation, type Line, type Press } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
@@ -25,10 +26,11 @@ async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys
   const keychain = { get: async (name: string) => raw.get(name), set: async (name: string, value: string | null) => { if (value === null) raw.delete(name); else raw.set(name, value); } };
   const orbit = here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device }, services: [offer(net, web.service), ...withKeys ? [offer(secrets, keychain)] : [], offer(workers, fake.service), modelHost(end.signal, form)] }));
   await world.finish(orbit.caughtUp());
-  let lines: readonly Line[] = [], entry: KeyEntry | undefined;
+  let lines: readonly Line[] = [], entry: KeyEntry | undefined, door: ModelDoor | undefined;
   const settle = async () => { for (let turn = 0; turn < 20; turn++) { await world.run(); await new Promise(setImmediate); } };
   const stay = orbit.stay(orbit.me, end.signal);
   stay.items(keyEntry, ([item]) => { void item?.load().then(one => { entry = one; }); });
+  stay.items(modelDoor, ([item]) => { void item?.load().then(one => { door = one; }); });
   stay.items(settingsParts, items => { void items.find(one => one.id === accountsPart.id)?.load().then(draw => { draw(stay, next => { lines = next; }); }); });
   await settle();
   const press = async (operation: AnyOperation, input: unknown, more: object = {}) => { await world.finish(orbit.me.call(operation, input, { press: orbit.press(), ...more })); await settle(); };
@@ -44,6 +46,7 @@ async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys
     rows: () => lines.flatMap(one => one.kind === "item" ? [[one.name.en, one.beside?.en]] : []),
     async take(way: Press) { if ("opens" in way) throw new Error("it opens a dialog"); await press(way.by, way.input); },
     async connect(label: string, key = google) { const made = await world.finish(entry!.connect({ provider: "google", label, key }, { caller: orbit.me, press: orbit.press() })); await settle(); return made.account; },
+    ask: () => world.finish(door!.terms({}, end.signal)),
     remove: (account: AccountKey) => press(deleteAccount, { account }),
     async agree() {
       const { terms } = (await world.finish(orbit.me.call(status, {}))).out, input = { account: terms!.account, model: terms!.model, notice: terms!.notice };
@@ -80,10 +83,14 @@ test("connecting, choosing and agreeing follow each other, and only the one acco
   const home = await it.connect("Home", second);
   strictEqual(await payer(), null, "between two the person chooses");
   await it.remove(home);
+  const before = it.providers.asked.length;
   await it.press(chooseAccount, { account: work });
   strictEqual(await next(), reading);
+  await rejects(it.ask(), { code: "consent" });
+  deepStrictEqual([it.providers.asked.length, it.providers.answers.length], [before, 0], "nothing leaves the device before he agrees");
   await it.agree();
   strictEqual(await next(), null);
+  strictEqual((await it.ask()).account, work);
   const other = await it.connect("Home", second);
   await it.remove(work);
   deepStrictEqual([await next(), await payer()], [null, other], "its terms are still to be read, and they name it");

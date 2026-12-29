@@ -5,7 +5,7 @@ import {
 } from "../../ui/index.ts";
 import { levelName } from "../../shared/model/levels.ts";
 import { onlyPayer } from "./next.ts";
-import { money } from "./words.ts";
+import { money, pays } from "./words.ts";
 
 type Option = Of<typeof listModels.output>["models"][number];
 type Usage = Of<typeof listUsage.output>;
@@ -76,7 +76,7 @@ const PickModel = component({
     onSelect: ({ id }: PickerOption) => pick(all.peek().find(({ model }) => model === id)!),
   } as const;
   return () => {
-    const one = all.value.find(({ model }) => model === picked.value);
+    const one = all.value.find(({ model }) => model === picked.value), payer = one && payerOf(one);
     if (closed.value) return h(AlertBar, { tone: "crit", text: pair(closed.value) });
     if (!all.value.length) return h(LoadingState, { kind: "line" });
     return h(SettingSheet, { act: h(Button, {
@@ -90,7 +90,7 @@ const PickModel = component({
         h(SettingIntro, { text: ["思考越多，回答越慢，写出的 Token 也越多，费用随之增加。", "More thinking makes answers slower and writes more tokens, which cost more."] }),
       ],
     }] }),
-    one && payerOf(one) && h(SettingIntro, { text: [`费用由账号“${payerOf(one)!.label}”支付。`, `The account “${payerOf(one)!.label}” pays.`] }),
+    one && payer && h(SettingIntro, { text: pair(pays(one.providerName, payer.label === one.providerName ? "" : `“${payer.label}”`)) }),
     trouble.value && h(AlertBar, { tone: "crit", text: pair(trouble.value) }));
   };
 });
