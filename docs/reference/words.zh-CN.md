@@ -255,7 +255,7 @@
 | `subscription` | Subscription | 订阅 | 在模型服务商处购买的套餐，登录后代替 API 密钥使用。 | — | 通用 |
 | `subtask` | Subtask | 子任务 | 属于另一项任务一部分的任务。 | — | 通用 |
 | `suggestion` | Suggestion | 建议 | 人或 Agent 提出的对笔记的修改；有人采纳之前，正文保持原样。 | — | 通用 |
-| `swarm` | Swarm | Agent 小队 | 分担同一件事的几个 Agent。 | — | 通用 |
+| `swarm` | Swarm | Swarm | 多人多 Agent 协作的功能模块，区别于单人对话。 | Agent 小队 | 通用 |
 | `swimlane` | Swimlane | 泳道 | 横跨所有列、放同一分组卡片的一条。 | — | 通用 |
 | `sync` | Sync | 同步 | 让所有设备上的文件保持一致。 | — | 通用 |
 | `tab` | Tab | 标签页 | Obsidian 主区域里打开的一页：笔记、看板或搜索。 | — | 通用 |
