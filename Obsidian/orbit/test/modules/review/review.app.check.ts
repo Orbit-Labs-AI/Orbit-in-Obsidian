@@ -42,6 +42,18 @@ const acts = () => hand.run(async at => {
 const stands = (path: string, state: string) => hand.until(`${path} is ${state}`, async (path, state) => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; return (await orbit.me.call(orbit.named("review.check"), { path })).out.state === state; }, path, state);
 const more = async (words: string) => { await hand.press("the rest of the acts", say("更多", "More")); await hand.press(words, words); };
 const closed = async () => { await hand.key("Escape", "Escape", 27); await hand.until("the dialog has closed", () => !document.querySelector(".orbit-dialog")); };
+const foldedSays = (fold: string, words: string, visible: readonly string[]) => hand.until(
+  `folded ${fold} says: ${words}`,
+  (fold, words, visible) => {
+    const button = document.querySelector<HTMLElement>(`.orbit-dialog .orbit-disclosure button[data-fold="${fold}"]`);
+    if (!button || button.getAttribute("aria-expanded") !== "false") return false;
+    const labelled = button.getAttribute("aria-labelledby");
+    const accessible = (labelled ? document.getElementById(labelled)?.textContent : button.innerText)?.trim() ?? "";
+    const shown = button.innerText;
+    return accessible.includes(words) && (!labelled || visible.every(part => shown.includes(part)));
+  },
+  fold, words, visible,
+);
 const write = (path: string, text: string) => { writeFileSync(join(session.vault, path), text, "utf8"); };
 const width = async (px: number) => { await send("Emulation.setDeviceMetricsOverride", { width: px, height: px === 390 ? 844 : 800, deviceScaleFactor: 1, mobile: false }); await new Promise(done => setTimeout(done, 200)); };
 /** What is cut off or stands outside, how high the line is and how many acts one sees at once. */
@@ -111,7 +123,7 @@ const alone: [string, () => Promise<void>][] = [
     await hand.until("the thread is named", words => [...document.querySelectorAll<HTMLElement>(".orbit-menu-line")].some(one => one.innerText.includes(words)), say("1 段讨论", "1 thread"));
     await hand.key("Escape", "Escape", 27);
     await more(say("详情", "Details"));
-    await hand.until("one folded line says it", words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words) ?? false, say("1 段讨论未解决", "1 open thread"));
+    await foldedSays("comments", say("1 段讨论未解决", "1 open thread"), [say("评论", "Comments"), "1"]);
     assert.equal(await hand.run(() => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText.includes("Which tag exactly?")), false, "folded at first");
     await closed();
   }],
@@ -262,7 +274,8 @@ const together: [string, () => Promise<void>][] = [
       await open(`Team/${name}.md`);
       await hand.until("the line stands", at => !!document.querySelector(at), LINE);
       if (name === "my approval lapsed") await hand.press("what changed", "What changed"); else if ((await acts())[0] === "Details") await hand.press("details", "Details"); else await more("Details");
-      await hand.until("the dialog says: " + words, words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words) ?? false, words);
+      if (name === "one in a crowd") await foldedSays("people", words, ["Reviewers", "2/12"]);
+      else await hand.until("the dialog says: " + words, words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words) ?? false, words);
       if (name === "one in a crowd") {
         await hand.run(() => { [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-disclosure button")].find(one => one.innerText.startsWith("Reviewers"))!.click(); });
         await hand.until("twelve people stand there", () => document.querySelectorAll(".orbit-dialog .orbit-person-mark").length === 12);
