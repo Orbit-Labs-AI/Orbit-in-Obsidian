@@ -105,10 +105,6 @@ const details = on.item({
  * spreads it into the contract below, together with its code: nothing is offered before it works.
  */
 export const toBuild = {
-  changes: { operations: { getPull } },
-  list: { operations: { getRepository } },
-  words: { operations: { createComment, createIssue, reviewPull } },
-  state: { operations: { mergePull, react, resolveThread, updateItem } },
   others: { alarms: true, collections: [news, pulls, requests], operations: { checkRequests, getHead }, settings: [tellNews, watchByItself] },
   publish: { needs: [documentModule], collections: [publications], operations: { checkNote, listPublished, publishNote, recordPublication } },
   window: {
@@ -124,7 +120,10 @@ export const forgeModule = contract({
   what: { zh: "查看项目的议题和拉取请求，把它们和任务关联起来。", en: "Read project issues and pull requests and link them to tasks." },
   needs: [projectModule, taskModule], reads: [projects, tasks], collections: [attempts, connection], signals: [changed, copiesCleared],
   settings: [hostAddress, signInWith], uses: [processes, secrets, surroundings],
-  operations: { rotate, clearCopies, copyLink, getAccount, keepAttempt, keepCopies, linkItem, openGitHub, readGitHub, settleAttempt }, points: [gitHubEntry],
+  operations: {
+    rotate, clearCopies, copyLink, createComment, createIssue, getAccount, getPull, getRepository, keepAttempt, keepCopies,
+    linkItem, mergePull, openGitHub, react, readGitHub, resolveThread, reviewPull, settleAttempt, updateItem,
+  }, points: [gitHubEntry],
   gives: [
     accountPart, connectGitHub,
     give(gitHubEntry, { id: "forge.entry", feature: "forge.account-pinned", data: {} }),

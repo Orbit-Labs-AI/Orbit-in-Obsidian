@@ -19,7 +19,15 @@ export const bound = (look: Look, repo: string, preferred?: unknown) => {
   for (const project of look.all(projects)) if (!project.archived && allows(project.repositories, repo)) return project;
 };
 
-export const urlOf = (repo: string, item: Item, host = "github.com") => `https://${host}/${repo}/${item.kind === "issue" ? "issues" : "pull"}/${item.number}`;
+export type CopyTarget = { readonly comment: number } | { readonly review: number } | { readonly branch: string } | { readonly whole: "repository" };
+export function urlOf(repo: string, item: Pick<Item, "kind" | "number">, of?: CopyTarget, host = "github.com"): string {
+  const base = `https://${host || "github.com"}/${repo}`;
+  if (!of) return `${base}/${item.kind === "issue" ? "issues" : "pull"}/${item.number}`;
+  if ("whole" in of) return base;
+  if ("branch" in of) return `${base}/tree/${of.branch.split("/").map(encodeURIComponent).join("/")}`;
+  if ("comment" in of) return `${base}/${item.kind === "issue" ? "issues" : "pull"}/${item.number}#issuecomment-${of.comment}`;
+  return `${base}/pull/${item.number}#pullrequestreview-${of.review}`;
+}
 
 export function select(items: readonly Item[], search: string, kind: string, state: string) {
   const terms = search.trim().toLowerCase().split(/\s+/);

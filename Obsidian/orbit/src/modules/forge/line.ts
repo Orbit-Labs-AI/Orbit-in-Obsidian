@@ -6,16 +6,56 @@ import type { Line, Reply } from "./once.ts";
 import { Limits } from "./limits.ts";
 
 import { graphOf } from "./connection/host.ts";
+
+export const api = "https://api.github.com";
 export class Failure extends Error {
   readonly problem: Problem;
   readonly definite: boolean;
-  constructor(problem: Problem = "failed", definite = false) { super(problem); this.problem = problem; this.definite = definite; }
+  readonly status: number;
+  readonly says: string | undefined;
+  constructor(problem: Problem = "failed", definite = false, status = 0, says?: string) {
+    super(problem);
+    this.problem = problem;
+    this.definite = definite;
+    this.status = status;
+    this.says = says;
+  }
 }
 
 type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 type Timing = Pick<Context, "work" | "now" | "signal">;
-const no = (why: Exclude<ActRefusal, "unsure">, wait = {}): Reply => ({ is: "refused", why, ...wait });
+const no = (why: Exclude<ActRefusal, "unsure">, wait: { readonly says?: string; readonly until?: number } = {}): Reply => ({ is: "refused", why, ...wait });
 let serial = 0;
+
+function messageOf(text: string, secret: string): string | undefined {
+  if (!text) return undefined;
+  try {
+    const parsed = JSON.parse(text) as { message?: unknown };
+    if (typeof parsed?.message === "string") {
+      const clean = parsed.message.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 300);
+      if (!clean || (secret && clean.includes(secret))) return undefined;
+      return clean;
+    }
+  } catch {}
+  return undefined;
+}
+
+export function nextPath(link: string, currentPath: string, page: number): string {
+  const match = /<([^>]+)>;\s*rel="next"/i.exec(link);
+  if (!match) {
+    if (/;\s*rel\s*=\s*"?next\b/i.test(link.replace(/<[^>]*>/g, ""))) throw new Failure();
+    return "";
+  }
+  const next = new URL(match[1]!), base = new URL(api + currentPath);
+  const alias = /^\/repositories\/\d+(\/.*)$/.exec(next.pathname)?.[1];
+  if (next.origin !== api || next.username || next.password || next.hash || next.href.length > 1024 ||
+    (next.pathname !== base.pathname && alias !== base.pathname.replace(/^\/repos\/[^/]+\/[^/]+\//, "/")) ||
+    ![...base.searchParams].every(([key, value]) => key === "page" || next.searchParams.get(key) === value) ||
+    !(next.searchParams.get("page") === String(page + 1) || (!next.searchParams.has("page") && next.searchParams.has("after")))) {
+    throw new Failure();
+  }
+  return next.pathname + next.search;
+}
 
 export class Wire {
   readonly limits: Limits;
@@ -68,18 +108,21 @@ export class Wire {
     for await (const chunk of answer.out) text += decoder.decode(chunk, { stream: true });
     text += decoder.decode();
     signal.throwIfAborted();
-    if (limited) throw new Failure("limited", true);
-    if (status === 401) throw new Failure("rejected", true);
+    if (limited) throw new Failure("limited", true, status);
+    if (status === 401) throw new Failure("rejected", true, status);
     if (status === 403) {
       if (/secondary rate limit|abuse detection/i.test(text)) {
         this.limits.block();
-        throw new Failure("limited", true);
+        throw new Failure("limited", true, status);
       }
-      throw new Failure("denied", true);
+      throw new Failure("denied", true, status);
     }
-    if (status === 404) throw new Failure("missing", true);
-    if (status === 410) throw new Failure("gone", true);
-    if (status !== 304 && (status < 200 || status >= 300)) throw new Failure("failed", status >= 400 && status < 500);
+    if (status === 404) throw new Failure("missing", true, status);
+    if (status === 410) throw new Failure("gone", true, status);
+    if (status !== 304 && (status < 200 || status >= 300)) {
+      const says = (status === 405 || status === 409) ? messageOf(text, this.#token) : undefined;
+      throw new Failure("failed", status >= 400 && status < 500, status, says);
+    }
     return { status, tag: h.etag ?? "", link: h.link, data: status === 204 || status === 304 ? null : JSON.parse(text) as unknown };
   }
 
@@ -100,21 +143,31 @@ export class Wire {
           }, background));
         if (answer.status === 304) return { is: "unsure" };
         if (path === "/graphql") {
-          const result = answer.data as { data?: unknown; errors?: { type?: string }[] };
+          const result = answer.data as { data?: unknown; errors?: { type?: string; message?: string }[] };
           if (result?.errors?.some(error => error.type === "RATE_LIMITED")) {
             if (!this.limits.wait().until) this.limits.block();
             return no("limited", this.limits.wait());
           }
-          if (!result?.data || result.errors?.length) return { is: "unsure" };
+          if (result?.errors?.length) {
+            const types = result.errors.map(error => String(error.type ?? "").toUpperCase());
+            const says = result.errors.map(error => error.message).find(Boolean)?.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 300);
+            if (types.includes("FORBIDDEN")) return no("denied", says ? { says } : {});
+            if (types.includes("NOT_FOUND")) return no("missing", says ? { says } : {});
+            if (types.includes("UNPROCESSABLE")) return no("refused", says ? { says } : {});
+            return { is: "unsure" };
+          }
+          if (!result?.data) return { is: "unsure" };
         }
-        return { is: "done", data: answer.data };
+        return answer.link ? { is: "done", data: answer.data, link: answer.link } : { is: "done", data: answer.data };
       } catch (error) {
         if (error instanceof Failure && error.definite) {
           const why = error.problem;
           if (why === "rejected") await reject();
           if (why === "signed-out" || why === "rejected") return no("account");
           if (why === "limited") return no("limited", this.limits.wait(background ? path.startsWith("/search/") ? "search" : path === "/graphql" ? "graphql" : "core" : undefined));
-          return no(why === "offline" || why === "denied" || why === "missing" || why === "gone" ? why : "refused");
+          if (error.status === 409) return no("changed", error.says ? { says: error.says } : {});
+          const extra = error.says ? { says: error.says } : {};
+          return no(why === "offline" || why === "denied" || why === "missing" || why === "gone" ? why : "refused", extra);
         }
         return sent ? { is: "unsure" } : no(current() ? "offline" : "account");
       } finally {
