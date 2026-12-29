@@ -1,3 +1,4 @@
+import type { Guard } from "../../contracts/guard.ts";
 import type { Protection } from "../host/protection.ts";
 import type { Clock } from "../../kernel/index.ts";
 import { normalizeVaultPath } from "../services/files.ts";
@@ -5,6 +6,7 @@ import { clashKeys, clashRecord, type ClashStore } from "./clash.ts";
 import type { Origin, PageChange, PageNow, Pages, PageWork, Pane } from "./contract.ts";
 import { joinPages, type Clash, type JoinFn } from "./join.ts";
 import { PageRestEmitter } from "./rest.ts";
+import { originalBytes } from "../../shared/markdown/text.ts";
 import { bare, patchRaw, plain, styleOf, takeBack } from "./text.ts";
 import { Written, type Edited } from "./withdraw.ts";
 
@@ -29,11 +31,17 @@ export interface LooseWords {
   saved?(whole: string): void;
 }
 
+export interface NoteLanding {
+  readonly guard: Pick<Guard, "beforeWrite">;
+  install(ready: () => boolean): Promise<void>;
+}
+
 export interface PagesHostAdapter {
   readonly clock: Clock;
   readonly signal: AbortSignal;
   readonly clashes: ClashStore;
   readonly protection?: Pick<Protection, "excluded" | "check" | "keep">;
+  readonly requiresLanding?: boolean;
   readonly join?: JoinFn;
   readonly restMs?: number;
   readonly composePollMs?: number;
@@ -41,7 +49,7 @@ export interface PagesHostAdapter {
   exists(path: string): Promise<boolean>;
   read(path: string): Promise<string>;
   readBytes(path: string): Promise<Uint8Array | null>;
-  writeBytes(path: string, bytes: Uint8Array | null): Promise<void>;
+  writeBytes(path: string, bytes: Uint8Array | null, install?: () => Promise<void>): Promise<void>;
   process(path: string, origin: Origin, work: (found: string) => string | null, ownBase?: string): Promise<void>;
   panesOf(path: string): readonly ManagedPane[];
   looseOf(path: string): readonly LooseWords[];
@@ -496,27 +504,40 @@ export class PagesEngine {
     else this.#settle(page, disk, panes, plan, origin);
   }
 
-  async note(path: string, isSeen: (now: Uint8Array | null) => boolean, bytes: Uint8Array | null): Promise<boolean> {
+  async note(path: string, isSeen: (now: Uint8Array | null) => boolean, bytes: Uint8Array | null, landing?: NoteLanding): Promise<boolean> {
     const clean = isValidPagePath(path);
-    const { signal } = this.#adapter;
-    if (!clean || signal.aborted) return false;
+    const { signal, protection } = this.#adapter;
+    if (!clean || signal.aborted || this.#adapter.requiresLanding && !landing) return false;
     return await this.#on(clean, async page => {
-      if (!await this.#waitNotComposing(page, signal)) return false;
-      if (!this.#adapter.panesOf(page.path).length && this.#wordsOf(page).length && !await this.#save(page)) return false;
-      const found = await this.#adapter.readBytes(page.path);
-      const panes = this.#adapter.panesOf(page.path);
-      if (page.gone || signal.aborted || !isSeen(found) || panes.some(item => item.isComposing())) return false;
-      if (found && this.#adapter.protection) {
-        await this.#adapter.protection.keep(page.path, found, "carrier");
-        if (page.gone || signal.aborted || !isSeen(await this.#adapter.readBytes(page.path))) return false;
-      }
+      const panes = this.#adapter.panesOf(clean);
+      if (panes.some(item => item.isComposing())) return false;
+      if (!panes.length && this.#wordsOf(page).length && !await this.#save(page)) return false;
+      const found = await this.#adapter.readBytes(clean);
+      if (!isSeen(found)) return false;
       const now = found && new TextDecoder().decode(found);
       const next = bytes && new TextDecoder().decode(bytes);
-      const plan = this.#plan(page, next ?? now ?? "", panes);
-      if (plan.clashes.length || (next === null && (page.leaving.size || plan.text !== plain(now ?? "")))) return false;
-      if (now !== null) this.#rest.seedKnown(page.path, plain(now));
-      await this.#adapter.writeBytes(page.path, bytes);
-      if (next !== null && !page.gone) this.#take(page, next, CARRIER);
+      const current = this.#adapter.panesOf(clean);
+      if (page.gone || page.path !== clean || signal.aborted || current.some(item => item.isComposing())) return false;
+      const plan = this.#plan(page, next ?? now ?? "", current);
+      const drafts = this.#unsaved(page);
+      if (plan.clashes.length || next === null && (page.leaving.size || drafts.length || plan.text !== plain(now ?? ""))) return false;
+      const ready = () => {
+        if (page.gone || page.path !== clean || signal.aborted || this.#adapter.panesOf(clean).some(item => item.isComposing())) return false;
+        const latest = this.#unsaved(page);
+        return latest.length === drafts.length && latest.every(({ text, base }, i) => text === drafts[i]!.text && base === drafts[i]!.base);
+      };
+      if (found && landing) await landing.guard.beforeWrite(clean, found, "carrier");
+      else if (found && protection) await protection.keep(clean, found, "carrier");
+      if (landing && drafts.length) {
+        if (!ready()) return false;
+        for (const draft of drafts) await this.#keep(page, wholeClashes([draft]), draft.text);
+      }
+      if (found && (landing || protection) || landing && drafts.length) {
+        if (!isSeen(await this.#adapter.readBytes(clean)) || !ready()) return false;
+      }
+      if (now !== null) this.#rest.seedKnown(clean, plain(now));
+      await this.#adapter.writeBytes(clean, bytes, landing && (() => landing.install(ready)));
+      if (next !== null && !page.gone && page.path === clean) this.#take(page, next, CARRIER);
       return true;
     });
   }
@@ -536,7 +557,12 @@ export class PagesEngine {
         text = plan.text;
         open = [...clashKeys(plan.clashes)].filter(([key]) => !kept.has(key));
         if (open.length || !this.#settle(page, disk, panes, plan, this.#outside(page.path))) return null;
-        return Object.assign(settled, { plan, raw: patchRaw(disk, plan.text) }).raw;
+        let restored: string | null = null;
+        for (const { pane } of panes) {
+          restored = originalBytes(pane.state.doc, disk, plan.text);
+          if (restored !== null) break;
+        }
+        return Object.assign(settled, { plan, raw: restored ?? patchRaw(disk, plan.text) }).raw;
       });
       if (page.gone) return true;
       if (!isThere) return await this.#outlive(page, page.closing);
