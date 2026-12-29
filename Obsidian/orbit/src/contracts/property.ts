@@ -370,6 +370,7 @@ export const propertyModule = contract({
   properties: seven,
   points: [propertyReads],
   gives: [
+    give(startsWithOrbit, { id: "property.credit", feature: "property.edit-credit", data: null }),
     recordRule(handovers, (change, by) => {
       if (!by.restores && !by.solo) {
         if (change.is === "create" && change.set.file && change.set.to && change.set.done === false) return { yes: true };
@@ -378,7 +379,6 @@ export const propertyModule = contract({
       }
       return { yes: false, code: "not-allowed", says: { zh: "转交记录只能随笔记的转交更新。", en: "Only handing over the note can change its history." } };
     }),
-    give(startsWithOrbit, { id: "property.credit", feature: "property.edit-credit", data: null }),
     give(managedNotes, { id: "property.notes", feature: "property.safe-edit", data: {} }),
     give(noteRegions, { id: "property.owner", feature: "property.transfer-owner", data: { use: handOver.id, sealed: true }, ...inTeam }),
     give(propertyReads, { id: "property.reads", feature: "property.model", data: {} }),
