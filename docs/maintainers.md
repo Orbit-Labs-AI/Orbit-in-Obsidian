@@ -5,7 +5,19 @@ English | [简体中文](maintainers.zh-CN.md)
 Guides for maintainers who set up, protect, and look after a shared vault, plus links to developer and governance documentation. What Orbit is and the other entry pages stand in the [README](../README.md) of the repository.
 
 <!-- guide:start -->
-Guide pages for maintainers of the unified plugin will appear here as their modules land.
+## Start here
+
+| Page | Question |
+| --- | --- |
+| [Set up a team space](guide/lead-start.md) | How do I make a vault for a team and get everybody in? |
+| [Say who may change what](guide/lead-rules.md) | How do I protect folders and files, and what can't be prevented? |
+
+## For maintainers
+
+| Page | Question |
+| --- | --- |
+| [Set up a team space](guide/lead-start.md) | How do I make a vault for a team and get everybody in? |
+| [Say who may change what](guide/lead-rules.md) | How do I protect folders and files, and what can't be prevented? |
 
 ## Team guide pages
 
@@ -13,6 +25,7 @@ Guide pages for maintainers of the unified plugin will appear here as their modu
 
 | Page | Question |
 | --- | --- |
+| [Share tasks](guide/share-tasks.md) | How do I give somebody a task, and who says that it is done? |
 | [Join a team](guide/join.md) | How do I get in, and what do the others see of me? |
 | [Decide together](guide/vote.md) | How does the team vote, and when does a vote count? |
 <!-- guide:end -->
