@@ -43,7 +43,7 @@ export interface Each<M> extends Solid<readonly M[]> { readonly merges: "each"; 
 export interface Named<T, K extends string = string> extends Solid<Readonly<Record<K, T>>> { readonly merges: "names"; readonly member: Type<T> }
 export interface ByPerson<T> extends Solid<Readonly<Record<string, T>>> { readonly merges: "persons"; readonly member: Type<T> }
 export interface Long extends Solid<string> { readonly merges: "words"; readonly apart: true; readonly optional: true }
-export interface LongText { readonly long: true; readonly length: number }
+export interface LongText { readonly long: true; readonly length: number; readonly digest: string }
 export interface ListChange<M> { readonly add?: readonly M[]; readonly remove?: readonly M[]; readonly order?: readonly M[] }
 export type Fields = Readonly<Record<string, Type<any>>>;
 export type Of<T> = T extends Type<infer V> ? V : never;

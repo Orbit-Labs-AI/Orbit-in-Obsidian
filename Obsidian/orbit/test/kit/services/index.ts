@@ -11,6 +11,7 @@ import { createFakeWorkers, type FakeWorkers } from "./workers.ts";
 
 export * from "./files.ts";
 export * from "./surroundings.ts";
+export * from "./themes.ts";
 export * from "./net.ts";
 export * from "./secrets.ts";
 export * from "./processes.ts";
