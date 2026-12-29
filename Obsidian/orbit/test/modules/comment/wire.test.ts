@@ -634,21 +634,23 @@ test("agentNameFrom reads picker display name from @ trigger and never falls bac
   const signal = new AbortController().signal;
   const trigger = {
     find: () => [
-      { name: "AlphainO", id: "alphaino-internal" },
+      { name: "AlphainO", id: "alphaino-internal", owner: "me" },
+      { name: "Bo's AlphainO", id: "alphaino-internal", owner: "gh-bo" },
       { id: "scout-internal" },
     ],
     text: (row: unknown) => (row as { id?: string }).id === "scout-internal" ? "@Scout" : "@AlphainO",
-    value: (row: unknown) => JSON.stringify({ target: { to: "agent", agent: (row as { id?: string }).id } }),
+    value: (row: unknown) => JSON.stringify({ target: { to: "agent", agent: (row as { id?: string }).id, ...((row as { owner?: string }).owner ? { owner: (row as { owner?: string }).owner } : {}) } }),
   } as any;
-  const stampFor = (agentId?: string) => ({
+  const stampFor = (agentId?: string, person = "me") => ({
     act: "w.1",
     n: 1,
     at: "2026-12-29T00:00:00.000Z",
     device: "dev-1",
-    by: agentId ? { person: "me", agent: { id: agentId } } : { person: "me" },
+    by: agentId ? { person, agent: { id: agentId } } : { person },
   });
 
-  assert.equal(agentNameFrom(trigger, stampFor("alphaino-internal"), signal), "AlphainO");
+  assert.equal(agentNameFrom(trigger, stampFor("alphaino-internal", "me"), signal), "AlphainO");
+  assert.equal(agentNameFrom(trigger, stampFor("alphaino-internal", "gh-bo"), signal), "Bo's AlphainO");
   assert.equal(agentNameFrom(trigger, stampFor("scout-internal"), signal), "Scout");
   assert.equal(agentNameFrom(trigger, stampFor("unknown-secret-agent-id"), signal), null);
   assert.equal(agentNameFrom(trigger, stampFor(undefined), signal), null);
@@ -699,7 +701,7 @@ test("wired comment delete and restore respect solo trash, restart, team privacy
       () => h.world.finish(h.device.orbit.me.call(
         deleteComment,
         { comment: made.out.comment },
-        { expect: h.device.orbit.me.get(comments, made.out.comment)!.$.revision },
+        { expect: [h.device.orbit.me.get(comments, made.out.comment)!.$.revision, h.device.orbit.me.get(threads, threadId)!.$.revision] },
       )),
       isPrivate,
     );

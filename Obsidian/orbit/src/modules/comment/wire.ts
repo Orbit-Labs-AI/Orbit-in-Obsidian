@@ -21,11 +21,7 @@ const dialogInput = (input: WindowInput): Record<string, Json> => {
   return payload;
 };
 
-export function agentNameFrom(
-  trigger: TriggerCode | undefined,
-  wrote: Stamp,
-  signal: AbortSignal,
-): string | null {
+export function agentNameFrom(trigger: TriggerCode | undefined, wrote: Stamp, signal: AbortSignal): string | null {
   const id = wrote.by?.agent?.id;
   if (!id || !trigger) return null;
   const asking = { query: "", note: "", where: "short" as const, sends: false, inside: [] as readonly unknown[], signal };
@@ -34,16 +30,14 @@ export function agentNameFrom(
     if (!Array.isArray(found)) return null;
     for (const row of found as readonly Record<string, unknown>[]) {
       const raw = trigger.value?.(row);
-      if (raw) {
-        try {
-          const parsed = JSON.parse(raw) as { readonly target?: { readonly to?: string; readonly agent?: string } };
-          if (parsed.target?.to === "agent" && parsed.target.agent === id) {
-            if (typeof row.name === "string" && row.name.trim()) return row.name.trim();
-            const label = trigger.text(row, asking)?.replace(/^@/, "").trim();
-            if (label) return label;
-          }
-        } catch {}
-      }
+      if (!raw) continue;
+      try {
+        const target = (JSON.parse(raw) as { readonly target?: { readonly to?: string; readonly agent?: string; readonly owner?: string; readonly person?: string } }).target;
+        const owner = target?.owner ?? target?.person;
+        if (target?.to === "agent" && target.agent === id && (!owner || !wrote.by?.person || owner === wrote.by.person)) {
+          return (typeof row.name === "string" && row.name.trim()) || trigger.text(row, asking)?.replace(/^@/, "").trim() || null;
+        }
+      } catch {}
     }
   } catch {}
   return null;
@@ -124,27 +118,11 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   });
 
   const stopTriggers = context.items(triggers, items => {
-    const turn = ++triggerGeneration;
-    const item = items.find(one => one.data.opens === "@");
-    if (!item) {
-      mentionTrigger = undefined;
-      triggerTick.value += 1;
-      return;
-    }
-    if (item.code) {
-      mentionTrigger = item.code;
-      triggerTick.value += 1;
-      return;
-    }
-    void item.load().then(
-      code => {
-        if (turn === triggerGeneration && !context.signal.aborted) {
-          mentionTrigger = code;
-          triggerTick.value += 1;
-        }
-      },
-      () => {},
-    );
+    const turn = ++triggerGeneration, item = items.find(one => one.data.opens === "@");
+    if (!item || item.code) { mentionTrigger = item?.code; triggerTick.value += 1; return; }
+    void item.load().then(code => {
+      if (turn === triggerGeneration && !context.signal.aborted) { mentionTrigger = code; triggerTick.value += 1; }
+    }, () => {});
   });
 
   context.defer(() => {
@@ -221,6 +199,8 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
       fields: boundFields,
       about,
       same,
+      device: context.device,
+      privacy,
       trash,
       agentName,
     })(screen, stay);
