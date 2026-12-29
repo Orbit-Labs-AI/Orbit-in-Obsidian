@@ -331,10 +331,6 @@ export class Writings {
     this.clock = clock;
   }
 
-  save(): void {
-    for (const { writing } of this.#open.values()) writing.save();
-  }
-
   async flush(): Promise<void> {
     const results = await Promise.all([...this.#open].map(async ([name, known]) => {
       const kept = await known.writing.flush();

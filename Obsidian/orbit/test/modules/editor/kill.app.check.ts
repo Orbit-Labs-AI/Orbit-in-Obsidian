@@ -151,4 +151,5 @@ steps.push(["of two edits in the same moment, killed at once, the first is whole
   assert.ok([before + " one", before + " one two"].includes(after!), `"${after}" after "${before}"`);
 }]);
 steps.push(["nothing was sent and nothing was stored by itself", nothingSent]);
-await walk(session, hand, "kill " + form, () => hand.emulate(form), steps);
+/** Obsidian itself may be killed while it writes its settings, and then says so at the next start. */
+await walk(session, hand, "kill " + form, () => hand.emulate(form), steps, /failed to read JSON \.obsidian\//);

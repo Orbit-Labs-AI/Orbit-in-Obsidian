@@ -164,12 +164,12 @@ test("editor.composer: words that the disk refused go again when the field is le
   assert.equal(writing.kept, "only here");
   store.failPuts(null);
 
-  writings.save();
+  writing.save();
   await clock.flushMicrotasks();
   assert.equal(writing.kept, "kept");
   assert.equal((await store.get(key))?.text, "Last words");
   const puts = () => store.events.filter(event => event.startsWith("put:start:")).length, before = puts();
-  writings.save();
+  writing.save();
   await clock.flushMicrotasks();
   assert.equal(puts(), before, "what is kept is not written again");
   await leave();
