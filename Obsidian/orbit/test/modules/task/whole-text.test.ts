@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
+import { anchorModule } from "../../../src/contracts/anchor.ts";
 import {
   createTask, editDescription, getDescription, getTask, limits, taskModule, tasks, updateTask,
   type TaskKey,

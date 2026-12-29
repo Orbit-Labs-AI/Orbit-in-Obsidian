@@ -3,6 +3,7 @@ import { detailModule } from "../../../../src/contracts/detail.ts";
 import { editorModule, fields, type FieldsService } from "../../../../src/contracts/editor.ts";
 import { graphModule } from "../../../../src/contracts/graph.ts";
 import { createProject, projectModule } from "../../../../src/contracts/project.ts";
+import { anchorModule } from "../../../../src/contracts/anchor.ts";
 import {
   cancelTask, createTask, finishTask, submitTask, taskModule, tasks, updateTask,
   type Task, type TaskKey,
