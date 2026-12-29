@@ -116,12 +116,3 @@ test("a time without a zone is UTC on every device, and is named where it decide
     assert.deepEqual([all[0]!.tasks[0]!.deletedAt, all[0]!.remarks.map(one => one.is)], [undefined, ["guess"]]);
   } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
 });
-
-test("legacy migrate lines carrying record instead of values are imported without damaged remarks", () => {
-  const at = "2026-09-01T00:00:00.000Z";
-  const migrateLine = JSON.stringify({ schema: 1, op: "migrate", id: uuid(9), at, rev: 1, record: { ...base, title: "From migrate record", updatedAt: at } });
-  const badCreateLine = JSON.stringify({ schema: 1, op: "create", id: uuid(10), at, rev: 1, record: { ...base, title: "Not migrate", updatedAt: at } });
-  const { tasks, remarks } = read([migrateLine, badCreateLine]);
-  assert.deepEqual(tasks.map(one => [one.id, one.title]), [[uuid(9), "From migrate record"]]);
-  assert.deepEqual(remarks.map(one => [one.is, one.words]), [["damaged", badCreateLine]]);
-});

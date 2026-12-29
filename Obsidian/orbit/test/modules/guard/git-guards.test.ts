@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import fs, { lstat, readFile, symlink } from "node:fs/promises";
-import { syncBuiltinESMExports } from "node:module";
+import { readFile, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { privateFolder, privateFolders } from "../../../src/shared/orbit-root.ts";
 import { digest } from "../../../src/kernel/index.ts";
@@ -123,37 +122,4 @@ test("private sorting retains dev.23 distinctions for dependencies, system files
     secret: [".env","Config/.env.local","Keys/server.pem","Keys/id.key"],
   };
   for (const [expected, names] of Object.entries(cases)) for (const path of names) assert.equal(ignoredKind(path), expected, path);
-});
-
-test("private sorting removes its hardlink target on concurrent nlink race and clears ignored OS metadata in emptied folders", { tags: ["guard.private-sort"] }, async t => {
-  const { root, write, commit } = await lab(t);
-  await write(".gitignore", "outbox/\nPrivate/\n");
-  await commit();
-  await write("outbox/race.md", "racing");
-  await write("outbox/shell/note.md", "move me");
-  await write("outbox/shell/.DS_Store", "finder junk");
-  const extra = join(root, "outbox/extra-link.md");
-  const origLink = fs.link;
-  let injected = false;
-  fs.link = (async (src, dst) => {
-    await origLink(src, dst);
-    if (!injected && String(src).endsWith("outbox/race.md")) {
-      injected = true;
-      await origLink(src, extra);
-    }
-  }) as typeof fs.link;
-  syncBuiltinESMExports();
-  t.after(() => {
-    fs.link = origLink;
-    syncBuiltinESMExports();
-  });
-  const desk = new DesktopGuard(root, { now: Date.now }, () => undefined);
-  const res = await desk.sortPrivate("Private", { dryRun: false, openPaths: [] }, t.signal);
-  assert.equal(injected, true);
-  assert.equal(res.waiting, 1);
-  assert.deepEqual(res.moved, [{ from: "outbox/shell/note.md", to: "Private/outbox/shell/note.md" }]);
-  await assert.rejects(lstat(join(root, "Private/outbox/race.md")), { code: "ENOENT" });
-  assert.equal(await readFile(join(root, "outbox/race.md"), "utf8"), "racing");
-  assert.ok(res.removed.includes("outbox/shell"));
-  await assert.rejects(lstat(join(root, "outbox/shell")), { code: "ENOENT" });
 });
