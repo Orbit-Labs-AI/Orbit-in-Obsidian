@@ -27,7 +27,7 @@ function digestOf(tree: MarkdownTree): string {
 
 const VERSIONS = 16, CHARACTERS = 8_000_000, EDITS = 10_000, TRIES = 8
 /** What led from one text to the next: every edit, or null if two texts were compared, which can take one of two equal blocks for the other. */
-interface Link { readonly tree: MarkdownTree; readonly steps: Step[] | null }
+interface Link { readonly tree: MarkdownTree; readonly steps: Step[] | null; undo?: { readonly after: string; readonly changes: readonly Change[] } }
 interface Live { path: string; tree: MarkdownTree; readonly past: Link[]; readonly marks: WeakMap<Pane, Edited>; readonly drafts: Set<Draft>; readonly standing: Map<string, Standing>; readonly told: WeakMap<MarkdownTree, Version>; readonly times: Map<string, number> }
 
 type Made = Plan | { readonly refused: readonly Refused[] }
@@ -327,7 +327,13 @@ export class Notes {
         if (more && (isOnDisk || old!.state === "saved" || (dryRun && old!.state === "pending" && !isSame))) return stay(stands(isOnDisk || old!.state === "saved", more))
         if (more && (isSame || standing?.isWhole(asDoc(tree.text)))) { stood = old; return save(more) }
         if (old && !(old.state === "meant" && old.was === was)) return no({ edit: 0, why: "conflict" })
-        if (last?.tree !== tree || last.raw !== raw) last = { tree, raw, made: make(live, (changes, text) => fileWith(raw, tree.text, changes, text)) }
+        if (last?.tree !== tree || last.raw !== raw) {
+          const made = make(live, (changes, text) => {
+            const back = live.past.findLast(link => link.undo?.after === tree.text && link.tree.text === text)?.undo
+            return fileWith(raw, tree.text, changes, text, back?.changes)
+          })
+          last = { tree, raw, made }
+        }
         const { made } = last
         if ("refused" in made) return no(...made.refused)
         const { changes, moves, after, back } = made, version = digestOf(after), isDone = after.text === tree.text
@@ -338,11 +344,17 @@ export class Notes {
         stood = mine
         if (isDone) return save({ back: [] })
         panes.forEach((pane, i) => pane.dispatch(i || job.quiet ? asMirror(changes, job.ends) : asOneStep(changes, job.ends)))
-        const doc = asDoc(after.text), advance = () => { for (const one of live.standing.values()) one.step(moves, doc); this.#advance(live, after, [moves], true); this.#mark(live, panes) }
+        const doc = asDoc(after.text), advance = () => {
+          for (const one of live.standing.values()) one.step(moves, doc)
+          this.#advance(live, after, [moves], true)
+          const previous = live.past.at(-1)
+          if (previous?.tree === tree && made.file?.undo) previous.undo = { after: after.text, changes: made.file.undo }
+          this.#mark(live, panes)
+        }
         put = { before: tree }
         if (panes.length) advance()
         if (panes.length && key !== undefined) live.standing.set(key, new Standing(tree.text, changes, after.text))
-        return { write: made.raw!, then: (saved): Patched => { if (!panes.length) advance(); return { ok: true, version: this.#version(live), changes, back, saved, already: false } } }
+        return { write: made.file!.raw, then: (saved): Patched => { if (!panes.length) advance(); return { ok: true, version: this.#version(live), changes, back, saved, already: false } } }
       }).catch(async (error: unknown) => { if (put) here!.standing.delete(key!); else await never(); throw error })
       if (!("intent" in answer)) {
         if (!dryRun && (answer.ok ? answer.saved : put)) here!.standing.delete(key!)

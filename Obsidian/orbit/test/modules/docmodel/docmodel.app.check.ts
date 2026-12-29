@@ -107,8 +107,7 @@ const steps: [string, () => Promise<void>][] = [
       await patch(name, mac.since, [{ do: "words", at: mixed.at, find: "Windows", text: "an old PC" }, { do: "insert", at: mac.at, text: "Added." }]);
       await rest(300);
       const got = await file(name);
-      assert.equal(got.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n"), wanted.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n"), name);
-      assert.ok(got.startsWith("\uFEFF# Mixed\r\n\r\n") && got.endsWith("🙂.\r\n") && got.includes("a Mac.\n"), name + JSON.stringify(got));
+      assert.equal(got, wanted, name);
     }
   }],
   ["another program changes the file, closed or open: the write is refused with what stands there now, gets through at the second try, and all words are kept", async () => {
