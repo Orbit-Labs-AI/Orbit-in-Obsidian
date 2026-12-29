@@ -305,7 +305,14 @@ test("inbox.reply opens inline composer by keyboard, prevents duplicate sends, a
   row.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "r", bubbles: true }));
   await settle(world, dom);
 
-  assert.ok(mounted.el.querySelector(".orbit-composer"), "R opens the inline reply composer below the list");
+  const box = row.querySelector<HTMLElement>(".orbit-composer"), area = box?.querySelector<HTMLElement>("textarea");
+  assert.ok(box && area, "R opens the reply composer below its own row");
+  assert.equal(mounted.el.querySelector(".orbit-page-foot .orbit-composer"), null, "the reply composer is not at the foot of the page");
+  box.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }));
+  area.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  area.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await settle(world, dom);
+  assert.deepEqual([mounted.el.querySelector("[data-id^='answer/'] .orbit-composer") !== null, dom.win.document.activeElement === area], [true, true], "a press, an arrow and Enter in the reply composer never reach the row");
   mounted.el.querySelector<HTMLButtonElement>(".fake-cancel")!.click();
   await settle(world, dom);
   assert.equal(mounted.el.querySelector(".orbit-composer"), null, "Cancel closes the inline composer");
@@ -364,6 +371,50 @@ test("inbox.stability keeps focus and open reply on refresh and shows new-rows b
   assert.equal(body.scrollTop, 0, "Jump to new scrolls back to the top");
   assert.equal(scrolledBehavior, "auto", "honors prefers-reduced-motion: reduce");
 
+  mounted.unmount();
+  dom.dispose();
+});
+test("inbox.open hands a click with Ctrl, ⌘ or the middle button on a notification to its source, a plain one does not", { tags: ["inbox.open", "detail.open-mode"] }, async () => {
+  const dom = domHost();
+  const seen: (boolean | undefined)[] = [];
+  const sourceContract = contract({
+    id: "noter",
+    name: { zh: "通知测试", en: "Noter" },
+    gives: [give(waiting, { id: "noter.waiting", feature: "inbox.open", data: {} })],
+  });
+  const sourceMod: Module = {
+    of: sourceContract,
+    load: async () => ({
+      default: implement(sourceContract, () => ({
+        gives: {
+          "noter.waiting": {
+            read: () => ({
+              entries: [{
+                entry: "accept/task:note1", round: "r1", kind: "accept", item: "task:note1" as Key,
+                title: "A task for you", line: null, where: null, since: null, due: null, from: null, revision: null, private: false,
+              }],
+            }),
+            opens: (one, beside) => { seen.push(beside); return act(updateEntries, { entries: [{ entry: one.entry, round: one.round }], set: { read: true } }, []); },
+          } satisfies WaitingSource,
+        },
+      })),
+    }),
+  };
+  const inboxMod: Module = { of: inboxModule, load: () => import("../../../src/modules/inbox/index.ts") };
+  const world = new World(302), device = new Device(world, [...taskModules, inboxMod, sourceMod], "me");
+  await device.open();
+  await world.finish(device.orbit.part("inbox").start());
+
+  const mounted = mountInbox(world, device, dom, makeFields().service);
+  await settle(world, dom);
+  const row = mounted.el.querySelector<HTMLElement>("[data-id='accept/task:note1']");
+  assert.ok(row, "row is rendered");
+  row.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }));
+  row.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true, metaKey: true }));
+  row.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true, ctrlKey: true }));
+  row.dispatchEvent(new dom.win.MouseEvent("auxclick", { bubbles: true, button: 1 }));
+  await settle(world, dom);
+  assert.deepEqual(seen, [false, true, true, true]);
   mounted.unmount();
   dom.dispose();
 });

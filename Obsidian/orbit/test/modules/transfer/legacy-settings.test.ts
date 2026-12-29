@@ -61,7 +61,6 @@ function sampleFor(option: Setting, field: string, entry: NonNullable<Setting["r
     "guidePage/guidePage": { raw: "Guides/Legacy Guide.md" },
     "layout.text-width-default/textWidthDefault": { raw: 80 },
     "card.fetch-online/offline": { raw: false },
-    "detail.open-notes/openIn": { raw: "tab" },
     "layout.status-bar-entries/textWidthSlider": { raw: false },
     "calendar.reminders/remindersEnabled": { raw: false, expected: false },
     "decision.tie-breaker/team.tieBreaker": { raw: "linwei", expected: "gh-linwei" },

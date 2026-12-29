@@ -52,9 +52,9 @@ export function foot(answer: Answer, next: () => void, back?: () => void, status
       ...status && status.meaning ? [sentence(["{note}", "{note}"], { note: meaningNote(status.meaning) })] : [],
     ],
   });
-  const label = fill(answer.left.some(one => one.why !== "private")
-    ? ["{notes}/{of} 篇 · 有遗漏", "{notes}/{of} · Left out"]
-    : ["已查找 {notes}/{of} 篇", answer.looked.of === 1 ? "{notes}/{of} note" : "{notes}/{of} notes"], answer.looked);
+  const { notes, of } = answer.looked, whole = notes >= of;
+  const read = fill(whole ? ["已查找全部 {of} 篇笔记", of === 1 ? "Searched 1 note" : "Searched all {of} notes"] : ["已查找 {notes}/{of} 篇笔记", "Searched {notes} of {of} notes"], { notes, of });
+  const label = answer.left.some(one => one.why !== "private") ? fill(["{read}，有内容没有查找", "{read}, some content was left out"], { read }) : read;
   return h(FootLine, {}, [
     h(Button, { label: known ? fill(["{label} · {known}", "{label} · {known}"], { label, known }) : label, onPress: details }),
     back && h(UnfoldingAction, { label: ["上一页", "Previous page"], icon: "chevron-left", words: "icon", onPress: back }),

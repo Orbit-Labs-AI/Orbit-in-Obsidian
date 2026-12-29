@@ -117,7 +117,15 @@ export class OrbitComposer extends Writer implements Composer {
     const ends = state === "empty" ? this.#work : null;
     this.#endsSince = ends && (this.#endsSince ?? this.clock.now());
     const label = ends?.label ?? (field.empty && sendEmpty ? sendEmpty : sendLabel);
-    if (this.#send.textContent !== label) this.#send.setText(label);
+    const sign = (this.options as ComposerOptions).sendSign ? ends ? "square" : "arrow-up" : undefined;
+    if (this.#send.textContent !== label || this.#send.dataset.sign !== sign) {
+      this.#send.setText(sign ? "" : label);
+      if (sign) {
+        this.#send.dataset.sign = sign;
+        setIcon(this.#send, sign);
+        setAccessibleLabel(this.#send, label, this.#send);
+      }
+    }
     this.#send.disabled = away || (state === "empty" && !sendEmpty && !ends);
     this.drawStrip(field, this.#strip, this.#send);
     this.say(this.#show);

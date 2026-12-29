@@ -6,8 +6,8 @@ import {
 import { digest, Refusal, undo, type ActId, type Day, type Revision, type Stay } from "../../../kernel/index.ts";
 import { isDay, localDay } from "../../../shared/day.ts";
 import {
-  asWritten, confirm, DateField, fill, h, openDialog, pair, sentence, TextField, toast,
-  WritingField, type ConfirmSpec, type From, type Screens, type ToolbarAction, type Words,
+  asWritten, confirm, DateField, fill, h, openDialog, pair, sentence, TextField, toast, withoutMarks,
+  WritingField, written, type ConfirmSpec, type From, type Screens, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { canForget, type teamEntries } from "../team.ts";
 import { batches } from "./presentation.ts";
@@ -46,7 +46,7 @@ export async function reviewForget(stay: Stay, selected: readonly Seen[], done: 
     says: goes.some(one => one.more)
       ? ["下列记忆和未展开的说明都会移除。可在操作后撤销。", "The following memories and their hidden details will be removed. You can undo this."]
       : ["下列记忆都会移除。可在操作后撤销。", "The following memories will be removed. You can undo this."],
-    items: [...summaries, ...goes.filter(one => one.chosen)].map(one => one.text),
+    items: [...summaries, ...goes.filter(one => one.chosen)].map(one => withoutMarks(one.text)),
     also: [
       summaries.length === 1 ? sentence(["包括由它们总结出的 1 条记忆。", "Includes one summary based on your selection."], {})
         : summaries.length > 1 && sentence(fill(["包括由它们总结出的 {n} 条记忆。", "Includes {n} summaries based on your selection."], { n: summaries.length }), {}),
@@ -91,7 +91,7 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
       says: share ? ["团队成员都能阅读和更正以下内容。", "Everyone on the team can read and correct the following."]
         : ["已有的阅读记录和副本无法收回。", "This cannot take back what others already read or copied."],
       also: [
-        sentence(["{text}", "{text}"], { text: asWritten(row.text) }),
+        sentence(["{text}", "{text}"], { text: written(row.text, ui.host) }),
         !!out.details && sentence(["{details}", "{details}"], { details: asWritten(out.details) }),
         !!out.about.length && sentence(["归类：{names}", "About: {names}"], { names: asWritten(out.about.map(one => one.about === "person:me" ? stay.me : one.name).join(", ")) }),
         row.since && sentence(["从 {day} 起", "Since {day}"], { day: asWritten(row.since) }),
@@ -116,7 +116,7 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
     openDialog(ui.here, ui.host.life, {
       key: `memory.replace:${row.key}`, title: ["情况变了", "It has changed"], start: { text: "", day: String(localDay(now())) },
       draw: ({ fields }) => [
-        sentence(["之前：{text}", "Previously: {text}"], { text: asWritten(row.text) }),
+        sentence(["之前：{text}", "Previously: {text}"], { text: written(row.text, ui.host) }),
         h(WritingField, { label: ["现在的情况", "What holds now"], value: fields.text, first: true }),
         h(DateField, { label: ["从哪天起", "Since"], value: fields.day, clearable: false }),
       ],
@@ -135,7 +135,7 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
     if (!first || rows.length < 2 || rows.some(row => row.$.private !== first.$.private)) throw new Refusal("not-several", memoryRefusals["not-several"]);
     openDialog(ui.here, ui.host.life, {
       key: `memory.merge:${digest(JSON.stringify(selected))}`, title: ["合成一条记忆", "Merge memories"], start: { text: first.text },
-      draw: ({ fields }) => [h(WritingField, { label: ["合并后的内容", "Merged text"], value: fields.text, first: true }), ...rows.map(row => sentence(["{text}", "{text}"], { text: asWritten(row.text) }, "side"))],
+      draw: ({ fields }) => [h(WritingField, { label: ["合并后的内容", "Merged text"], value: fields.text, first: true }), ...rows.map(row => sentence(["{text}", "{text}"], { text: written(row.text, ui.host) }, "side"))],
       save: { label: ["合并", "Merge"], run: async ({ text }) => {
         const { act } = await stay.call(mergeEntries, { entries: rows.map(row => row.key), text }, { expect: selected.map(row => row.revision) });
         done(["已合成一条记忆", "Memories merged"], act);
@@ -174,7 +174,7 @@ export function memoryActions(stay: Stay, ui: Screens, publicSources: PublicSour
           done(row.lent ? ["已停止用于共享回答", "No longer used in shared answers"] : ["可用于共享回答", "Allowed in shared answers"], act);
         };
         if (row.lent) return run(from);
-        return confirm({ title: ["允许用于共享回答？", "Allow use in shared answers?"], says: ["记忆仍然私密，但他人能从回答中读到相关内容。", "The memory stays private, but others may read its contents in an answer."], items: [row.text], tone: "main", act: { label: ["允许", "Allow"], onPress: run } })(from);
+        return confirm({ title: ["允许用于共享回答？", "Allow use in shared answers?"], says: ["记忆仍然私密，但他人能从回答中读到相关内容。", "The memory stays private, but others may read its contents in an answer."], items: [withoutMarks(row.text)], tone: "main", act: { label: ["允许", "Allow"], onPress: run } })(from);
       },
     });
     if (canForget(row, stay.me)) actions.push({ id: "memory.forget", icon: "trash-2", tone: "danger", label: forgetLabel, onPress: from => forget([seen], from) });
