@@ -305,7 +305,14 @@ test("inbox.reply opens inline composer by keyboard, prevents duplicate sends, a
   row.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "r", bubbles: true }));
   await settle(world, dom);
 
-  assert.ok(mounted.el.querySelector(".orbit-composer"), "R opens the inline reply composer below the list");
+  const box = row.querySelector<HTMLElement>(".orbit-composer"), area = box?.querySelector<HTMLElement>("textarea");
+  assert.ok(box && area, "R opens the reply composer below its own row");
+  assert.equal(mounted.el.querySelector(".orbit-page-foot .orbit-composer"), null, "the reply composer is not at the foot of the page");
+  box.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }));
+  area.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  area.dispatchEvent(new dom.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await settle(world, dom);
+  assert.deepEqual([mounted.el.querySelector("[data-id^='answer/'] .orbit-composer") !== null, dom.win.document.activeElement === area], [true, true], "a press, an arrow and Enter in the reply composer never reach the row");
   mounted.el.querySelector<HTMLButtonElement>(".fake-cancel")!.click();
   await settle(world, dom);
   assert.equal(mounted.el.querySelector(".orbit-composer"), null, "Cancel closes the inline composer");
