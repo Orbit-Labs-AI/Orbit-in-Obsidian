@@ -34,9 +34,9 @@ const text = (value: unknown): string => value === null || value === undefined ?
 
 const words = {
   state: ["状态", "State"], add: ["添加", "Add"], all: ["全部操作", "All actions"], doable: ["可以做的事", "What can be done"], facts: ["信息", "Facts"],
-  refused: ["{field}没有改：{reason}", "{field} was not changed: {reason}"], stepRefused: ["没有完成：{reason}", "It was not done: {reason}"], close: ["知道了", "Understood"],
-  loading: ["正在打开…", "Opening…"], away: ["它还没到这台设备。连上同步后会自己出现。", "It isn’t on this device yet. It appears by itself once this device has synced."], unknown: ["找不到这一条。它可能已经删除，或者你看不到它。", "This can’t be found. It may have been deleted, or you may not be able to see it."],
-  deleted: ["它已经删除，这里是它最后的内容。", "It has been deleted; this is what it said last."], failed: ["这一部分没能显示。", "This part could not be shown."],
+  refused: ["{field}未修改：{reason}", "{field} was not changed: {reason}"], stepRefused: ["操作未完成：{reason}", "Action could not be completed: {reason}"], close: ["知道了", "Understood"],
+  loading: ["正在打开…", "Opening…"], away: ["这项内容尚未同步到这台设备。连接同步后会自动出现。", "This item hasn’t synced to this device yet. It will appear automatically once synced."], unknown: ["找不到这一条。它可能已删除，或你没有查看权限。", "This item can’t be found. It may have been deleted, or you may not have permission to view it."],
+  deleted: ["它已经删除，这里是它最后的内容。", "It has been deleted; this is what it said last."], failed: ["这一部分暂时无法显示。", "This section could not be displayed."],
   anyway: ["仍改成“{value}”", "Change it to {value}"], clearAnyway: ["仍然清空", "Clear it"],
   withWords: ["{name}，并写几句…", "{name} with a few words…"], gone: ["现在不能这样做了，因为它的状态已经变化。", "This can’t be done any more, because its state has changed."], moved: ["这一行已经变了，请再看一次。", "This line has changed. Look at it again."],
   done: ["{says}，完成 {done} 个", "{says}, {done} done"], allDone: ["{says}，都完成了", "{says}, all done"], counted: ["{name} {n}", "{name} {n}"], more: ["另 {n} 项信息", "{n} more facts"], oneMore: ["另 1 项信息", "1 more fact"], rest: ["其余内容", "Everything else"], up: ["上移", "Move up"], down: ["下移", "Move down"], next: ["下一条", "Next"], previous: ["上一条", "Previous"], nothing: ["还没有", "Nothing yet"],

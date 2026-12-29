@@ -182,7 +182,7 @@ export class Shell extends Component {
 
   override onload() {
     const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.#language,
-      () => this.#offers.value, (way, event) => { this.#told(this.#press(way, undefined, event)); });
+      () => this.#offersNow(), (way, event) => { this.#told(this.#press(way, undefined, event)); });
     const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.host;
     registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
     for (const declared of this.#declared.values()) {
@@ -349,13 +349,17 @@ export class Shell extends Component {
     }));
   }
 
+  #offersNow(peek = false): Offers | null {
+    this.#note();
+    return peek ? this.#offers.peek() : this.#offers.value;
+  }
   #lines(at: string, about?: Json, files?: readonly TAbstractFile[]) {
     const kinds = files?.map(file => file instanceof TFile ? file.extension === "md" ? "note" : "other" : "folder");
-    const all = this.#ways.value.filter(({ data: { only } }) => !only || !kinds || kinds.some(kind => only.includes(kind))), offers = this.#offers.value;
+    const all = this.#ways.value.filter(({ data: { only } }) => !only || !kinds || kinds.some(kind => only.includes(kind))), offers = this.#offersNow();
     return offers ? linesOf(offers, all, at, about, this.#press) : [];
   }
   readonly #press: Press = async (way, about, event) => {
-    const offers = this.#offers.peek(), go = offers ? goes(offers, way, about) : notReady();
+    const offers = this.#offersNow(true), go = offers ? goes(offers, way, about) : notReady();
     if (go instanceof Refusal) throw go;
     await go(this.pressed(event));
   };
