@@ -94,11 +94,6 @@
     overflow: visible;
   }
 
-  .orbit-thread-passage-says {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
-  }
-
   .orbit-thread-who-btn {
     min-block-size: var(--orbit-target);
     margin-block: calc((1.6em - var(--orbit-target)) / 2);
@@ -159,15 +154,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 8px;
-  }
-
-  .orbit-thread-stream {
-    position: relative;
-  }
-
-  .orbit-thread-item[data-away] {
-    position: absolute;
-    inset-inline: 0;
   }
 
   .orbit-thread-item {
@@ -251,21 +237,11 @@
     color: var(--orbit-soft);
   }
 
-  .orbit-thread-time {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
-  }
-
   .orbit-thread-entry-actions {
     align-self: center;
     margin-inline: auto var(--orbit-hang);
     margin-block: calc((1.6em - var(--orbit-target)) / 2);
     gap: 2px;
-  }
-
-  .orbit-thread-entry-action {
-    display: inline-flex;
-    align-items: center;
   }
 
   @media (hover: hover) {
@@ -310,11 +286,6 @@
     50% { background: transparent; }
   }
 
-  .orbit-thread-steps {
-    display: grid;
-    gap: 4px;
-  }
-
   .orbit-thread-steps-head,
   .orbit-thread-divider-btn,
   .orbit-thread-fold-btn,
@@ -339,17 +310,6 @@
     color: var(--orbit-ink);
   }
 
-  .orbit-thread-steps-chevron,
-  .orbit-thread-resolved-chevron {
-    display: inline-flex;
-    transition: transform var(--orbit-quick);
-  }
-
-  .orbit-thread-steps[data-open] .orbit-thread-steps-chevron,
-  .orbit-thread[data-open] .orbit-thread-resolved-chevron {
-    transform: rotate(90deg);
-  }
-
   .orbit-thread-steps-list {
     list-style: none;
     display: grid;
@@ -368,10 +328,6 @@
   .orbit-thread-step-title {
     color: var(--orbit-ink);
     font-weight: 500;
-  }
-
-  .orbit-thread-step-dur {
-    font-variant-numeric: tabular-nums;
   }
 
   .orbit-thread-divider {
@@ -403,11 +359,6 @@
 
   .orbit-thread-reaction:first-child {
     margin-inline-start: -6px;
-  }
-
-  .orbit-thread-reaction:hover {
-    background: var(--orbit-near);
-    color: var(--orbit-ink);
   }
 
   .orbit-thread-reaction[data-mine] {
