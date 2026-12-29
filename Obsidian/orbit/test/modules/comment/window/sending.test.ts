@@ -16,6 +16,20 @@ const sending = (key: string, picks: readonly PickedItem[] = [], lapsed: readonl
 const open = async (world: World, device: Device) => { await device.open(); await world.finish(device.orbit.part("comment").start()); };
 const opened = async (seed: number) => { privacy = "shared"; const world = new World(seed), device = new Device(world, [editor, comment]); await open(world, device); return { world, device }; };
 
+test("the folded line of a task says how many comments it has, and invites the first one", { tags: ["comment.in-item"] }, async () => {
+  const { world, device } = await opened(2), { me } = device.orbit, item = "task:bridge", said: string[] = [];
+  const stop = me.items(parts, all => { all.find(one => one.id === "comments")?.code?.says?.(item, me, words => { if (words && words.en !== said.at(-1)) said.push(words.en); }); });
+  await world.run();
+  const { out: { thread } } = await world.finish(me.call(createComment, { on: { item }, text: "Where?" }));
+  await world.finish(me.call(createComment, { on: { item: "task:other" }, text: "Elsewhere" }));
+  await world.finish(replyIn(me, thread).send("Here", sending("answer")));
+  await world.finish(me.call(resolveThread, { thread }, { expect: me.get(threads, thread)!.$.revision }));
+  await world.run();
+  stop();
+  deepStrictEqual(said, ["Write a comment", "1 comment", "2 comments", "2 comments, resolved"]);
+  await device.close();
+});
+
 test("the comments part opens at a reply only on the task that owns it", { tags: ["comment.in-item"] }, async () => {
   const world = new World(), inputs: unknown[] = [];
   const draw: Draw = screen => { inputs.push(screen.input); };

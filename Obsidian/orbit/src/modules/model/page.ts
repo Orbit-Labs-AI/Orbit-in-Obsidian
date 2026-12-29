@@ -25,7 +25,7 @@ const connect = (provider?: string): Press => ({ opens: connecting, input: provi
 const pick: Press = { opens: choosing, input: {}, name: { zh: "选择模型", en: "Choose a model" } };
 const retype = (account: string): Press => ({ opens: newKey, input: { account }, name: { zh: "换一个密钥", en: "Enter another key" }, icon: "key-round" });
 const check = (account: string): Press => ({ by: checkAccount, input: { account }, name: { zh: "再检查一次", en: "Check again" }, icon: "refresh-cw" });
-const settingOf = ({ id }: { readonly id: string }): Press => ({ by: openSettings, input: { page: "agents", setting: id }, name: { zh: "修改上限", en: "Change the limit" } });
+const settingOf = ({ id }: { readonly id: string }): Press => ({ by: openSettings, input: { page: "agents", setting: id }, name: { zh: "修改限额", en: "Change limit" } });
 const payWith = ({ account, label }: Payer): Press => ({ by: chooseAccount, input: { account }, name: { zh: `用“${label}”付费`, en: `Pay with “${label}”` } });
 
 /** What keeps the agent from answering, with the ways out, or nothing. */
@@ -38,8 +38,8 @@ function todo({ now: { blocked }, kept, payers, models }: Known): Line | null {
     zh: "还没有连接模型账号，所以你的 Agent 还不能回答。", en: "No model account is connected yet, so your agents can't answer.",
   }, connect());
   if (!blocked) return used?.usedUp ? line({
-    zh: `服务商没有接受“${used.label}”的上一次提问：额度或余额用完了，或者请求太多。请到服务商那里查看余额，过一会儿再问，或者换一个。`,
-    en: `The provider turned the last question of “${used.label}” away: its allowance or credit is used up, or there were too many requests. Look at your credit there, ask again later, or change to another.`,
+    zh: `服务商拒绝了“${used.label}”的上一次请求：额度或余额可能已用完，或者当前请求过多。请到服务商处查看余额，稍后重试，或切换其他账号。`,
+    en: `The provider rejected the last request on “${used.label}”: its quota or credit may be exhausted, or requests are being rate-limited. Check your balance with the provider, try again later, or switch accounts.`,
   }, ...others, pick) : null;
   const says = kept.accounts.find(({ account }) => account === used?.account)?.blocked?.says ?? blocked.says;
   switch (blocked.why) {
@@ -83,7 +83,7 @@ function sentences({ now: { choice, terms, blocked }, payers, models, usage }: K
     provider: { words: called(terms.providerName), act: { opens: reading, input: {}, name: { zh: "谁会收到", en: "Who receives it" } } },
   }));
   if (usage.lines.length) lines.push(say("model.spent", "按 Orbit 的估算，这台设备本月到现在{cost}。", "By Orbit's estimate, this device has spent {cost} so far this month.", {
-    cost: { words: money(usage.cost), act: { opens: spending, input: {}, name: { zh: "本月用量", en: "Use of this month" } } },
+    cost: { words: money(usage.cost), act: { opens: spending, input: {}, name: { zh: "本月用量", en: "This month’s usage" } } },
   }));
   return lines;
 }
@@ -95,7 +95,7 @@ function rowOf(one: AccountLine, payer: Payer | undefined): Line {
     kind: "item", id: account, icon: "key-round", name: called(one.label),
     beside: blocked && !payer?.inUse ? blocked.says : one.label === one.providerName ? standing : { zh: `${one.providerName}，${standing.zh}`, en: `${one.providerName}, ${standing.en.toLowerCase()}` },
     ...(state !== "ready" && { waits: true }),
-    acts: leaving ? stuck ? [{ by: deleteAccount, input, name: { zh: "再移除一次", en: "Remove it once more" }, icon: "trash-2" }] : [] : [
+    acts: leaving ? stuck ? [{ by: deleteAccount, input, name: { zh: "再移除一次", en: "Try removing again" }, icon: "trash-2" }] : [] : [
       ...payer && !payer.inUse ? [{ ...payWith(payer), icon: "wallet" }] : [],
       check(account), retype(account),
       { opens: renaming, input, name: { zh: "改名", en: "Rename" }, icon: "pencil" },
@@ -121,6 +121,6 @@ export const drawAccounts: Lines = (stay: Stay, show) => {
     known[name] = answer;
     if (names.every(one => one in known)) show(linesOf(known as unknown as Known));
   }, why => {
-    show([{ kind: "todo", id: "model.unread", says: (why as { readonly says?: Words } | null)?.says ?? { zh: "现在读不到模型和账号。关掉设置再打开试试。", en: "Models and accounts can't be read now. Close the settings and open them again." } }]);
+    show([{ kind: "todo", id: "model.unread", says: (why as { readonly says?: Words } | null)?.says ?? { zh: "暂时无法读取模型和账号信息，请关闭设置后重新打开试试。", en: "Unable to load models and accounts right now. Close Settings and open it again." } }]);
   });
 };
