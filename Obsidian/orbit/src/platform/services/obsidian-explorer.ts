@@ -2,6 +2,7 @@ import type { App, Events, TAbstractFile, TFolder, View, WorkspaceLeaf } from "o
 import type { NativeLists, PaneId, PaneList, PaneShows, SplitHostAdapter } from "../../contracts/split.ts";
 import { acceptClipboard } from "./explorer-paste.ts";
 import { replace, shareBar, type OpenPane, type OpenPanes } from "./explorer-parts.ts";
+import { patchCoreReveal } from "./explorer-reveal.ts";
 
 type Reconcile = (real: string, path: string, recursive?: boolean) => Promise<void>;
 interface DesktopAdapter {
@@ -83,6 +84,7 @@ export interface Explorer extends View {
   setSortOrder?(order: string): void;
   setAutoReveal?(on: boolean): void;
   onToggleAutoReveal?(): void;
+  onFileOpen?(file: TAbstractFile | null): void;
   revealActiveFile?(): void;
   activeDom?: Row | null;
   getSortedFolderItems(folder: TFolder): Row[];
@@ -183,7 +185,12 @@ function listsOf(app: App, main: Explorer, create: Factory, onScreen: OpenPanes)
         if (!supported(v) || v !== main && v.containerEl === main.containerEl) throw Error("File explorer unavailable");
         const head = doc.createElement("div"), body = v === main ? original : v.containerEl;
         const reveal = v.revealInFolder;
-        const pane: OpenPane = { id, view: v, body, hears, lists: file => lists(id, file), reveal: file => reveal?.call(v, file) };
+        const pane: OpenPane = {
+          id, view: v, head, body, hears,
+          scope: () => topOf(id)?.path ?? null,
+          lists: file => lists(id, file),
+          reveal: file => reveal?.call(v, file),
+        };
         views.set(id, pane);
         head.className = "orbit-split-head";
         body.dataset.orbitPane = id;
@@ -279,6 +286,7 @@ function listsOf(app: App, main: Explorer, create: Factory, onScreen: OpenPanes)
           else void onScreen.reveal(file, () => reveal(file));
         }));
       }
+      undo.push(patchCoreReveal(app, onScreen));
       return { panes, close, refresh(folders) {
         for (const { id, view } of views.values()) relist(view, folders, topOf(id)?.path);
       } };

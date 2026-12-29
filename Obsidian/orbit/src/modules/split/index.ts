@@ -1,8 +1,8 @@
 import {
-  restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, followPaths, importRules, markKind, panes, places,
+  restoreSnapshot, restoreStep, deviceRules, deviceState, dialogHistory, followPaths, importRules, listHost, markKind, panes, places,
   applyLocalRules, snapshots, splitHost, splitModule, switchSection, updatePane, updateRules, vaultRules, toggleKindVisibility, togglePane,
   settingShowHidden, settingHiddenExceptions, settingLayout, toggleUnified, openFiles,
-  type FolderEntry, type PaneConfig, type PlaceEntry,
+  type FolderEntry, type ListHost, type PaneConfig, type PlaceEntry,
   type SplitHostAdapter,
 } from "../../contracts/split.ts";
 import { digest, files, filesChanged, implement, key, Refusal, resolveConflict, undo, updateSettings, type Tx, type Of, type Speaker, type Context, type Files, type Service } from "../../kernel/index.ts";
@@ -17,6 +17,7 @@ import { importDifference, legacyUnion, takeoverLegacyRules } from "./legacy.ts"
 import { canKeepCatchAll, outermostPaths, resolveNewItemFolder } from "./panes.ts";
 import { follow, promotedPlaces } from "./records.ts";
 import { hiddenVisibility, revealKey } from "./hidden.ts";
+import { revealInPane, watchFinding } from "./find.ts";
 import { mountSidebar } from "./sidebar.ts";
 import { previousTab, mountHistoryDialog, mountPaneManager, statusSettingsLines } from "./view.ts";
 
@@ -146,7 +147,10 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
   };
 
   const ui = optionalService<Screens>(context, screens);
+  const lists = optionalService<ListHost>(context, listHost);
   let actor: Speaker | undefined;
+  const stayActor = () => ui ? ui.stay(context.signal) : context.own;
+  const finding = watchFinding(engine, host, () => (actor ??= stayActor()) as never, () => sidebar?.flush() ?? Promise.resolve());
   const moving = fileMoves(engine, followChanges, ui && {
     get actor() { return actor ??= ui.stay(context.signal); },
     report: error => ui.host.report(error),
@@ -400,7 +404,9 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
             isProtected: p => engine.isStoreRoot(p) || engine.isProtected(p) || !vaultFiles?.get(p)?.folder || owner(p) !== targetPane.id,
             fallback: () => engine.topFolders(),
             allowVaultRoot: !folder && targetPane.id === resolved.catchAllId && context.workspace.kind === "solo",
-            ...(context.workspace.kind === "team" && host?.currentMemberFolder ? { currentMemberFolder: host.currentMemberFolder } : {}),
+            ...(context.workspace.kind === "team" && (finding.currentMemberFolder() ?? host?.currentMemberFolder)
+              ? { currentMemberFolder: finding.currentMemberFolder() ?? host?.currentMemberFolder }
+              : {}),
           });
           if (targetFolder === null) throw new Refusal("missing", {
             zh: "请先在这一栏选择可写的文件夹。", en: "Choose a writable folder in this pane first.",
@@ -664,6 +670,12 @@ export const splitWithPrivacy = (privacy: typeof pagePrivacy) => implement(split
           if (!rec.layout) notRestored.push("device-layout");
           if (!rec.deviceHidden || !rec.vaultHidden) notRestored.push("hidden-exceptions");
           return { restored: true, notRestored };
+        },
+      },
+
+      revealFile: {
+        async run({ path }, caller) {
+          return revealInPane(engine, caller, host, lists, () => sidebar?.flush() ?? Promise.resolve(), path);
         },
       },
 

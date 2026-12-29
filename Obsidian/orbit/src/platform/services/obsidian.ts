@@ -306,7 +306,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     });
   });
 
-  const onScreen = openPanes();
+  const onScreen = openPanes(app);
   const splitHostSvc = createObsidianSplitHost(app, { desktop, onScreen });
   const ignoresSvc = createObsidianIgnores(app, signal);
   const entries: (readonly [Service, unknown])[] = [

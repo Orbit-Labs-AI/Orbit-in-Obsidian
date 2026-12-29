@@ -1,6 +1,8 @@
-import type { TAbstractFile } from "obsidian";
+import type { App, TAbstractFile } from "obsidian";
 import type { ListHears, ListHost, PaneId } from "../../contracts/split.ts";
 import { parentOf } from "../../shared/paths.ts";
+import { iconicPart } from "./explorer-icons.ts";
+import { oneActiveMark, revealOnlyListed } from "./explorer-reveal.ts";
 import type { Explorer } from "./obsidian-explorer.ts";
 
 export function replace<T extends object, K extends keyof T>(object: T, key: K, method: T[K]) {
@@ -16,21 +18,14 @@ export function replace<T extends object, K extends keyof T>(object: T, key: K, 
 export interface OpenPane {
   readonly id: PaneId;
   readonly view: Explorer;
+  readonly head: HTMLElement;
   readonly body: HTMLElement;
   readonly hears: ListHears;
+  scope(): string | null;
   lists(file: TAbstractFile): boolean;
   reveal(file: TAbstractFile): void;
 }
 export type ListPart = (pane: OpenPane) => () => void;
-
-const revealOnlyListed: ListPart = ({ view, lists }) => {
-  const reveal = view.revealActiveFile;
-  if (typeof reveal !== "function") return () => {};
-  return replace(view, "revealActiveFile", () => {
-    const file = view.activeDom?.file;
-    if (file && lists(file)) reveal.call(view);
-  });
-};
 
 export const listParts: readonly ListPart[] = [
   revealOnlyListed,
@@ -57,8 +52,13 @@ export function shareBar(main: Explorer, others: readonly Explorer[], sorted: { 
   return ends;
 }
 
-export function openPanes() {
+export function openPanes(app?: App, extraParts: readonly ListPart[] = []) {
   const open = new Map<PaneId, OpenPane>(), routes = new Set<(path: string) => Promise<boolean>>();
+  const parts: readonly ListPart[] = [
+    ...listParts,
+    ...(app ? [oneActiveMark(app), iconicPart(app)] : []),
+    ...extraParts,
+  ];
   const host: ListHost = {
     watchReveal(route) {
       routes.add(route);
@@ -81,7 +81,7 @@ export function openPanes() {
     host,
     join(pane: OpenPane) {
       open.set(pane.id, pane);
-      const ends = listParts.map(part => part(pane));
+      const ends = parts.map(part => part(pane));
       return () => {
         open.delete(pane.id);
         for (const end of ends.reverse()) end();

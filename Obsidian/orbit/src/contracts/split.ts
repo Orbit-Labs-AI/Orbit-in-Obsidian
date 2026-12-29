@@ -986,7 +986,6 @@ export const splitToBuild = {
       }),
     ],
   },
-  finding: { operations: { revealFile }, settings: [settingMemberFolders, settingNewestFirst] },
 } as const;
 
 export const dialogPaneManager = dialog({
@@ -1019,7 +1018,7 @@ export const splitModule = contract({
   operations: {
     applyLocalRules, continueMove, copyFiles, createInPane, createSnapshot, expandAll, followPaths, importRules, inspectPath,
     keepMove, keepPrevious, listHistory, listPanes, markKind, moveFiles,
-    moveDeviceRulesToVault, openAgent, openFiles, openFolderPicker, openHistory, restoreSnapshot, restoreStep, scopePane,
+    moveDeviceRulesToVault, openAgent, openFiles, openFolderPicker, openHistory, restoreSnapshot, restoreStep, revealFile, scopePane,
     setSort, status, switchSection, takeOver, toggleKindVisibility, togglePane, toggleUnified, undoDeviceChange, undoLast, undoLastChange, undoMove,
     updatePane, updateRules,
   },
@@ -1027,7 +1026,7 @@ export const splitModule = contract({
   signals: [splitChangedSignal],
   settings: [
     settingDefaultMoveScope, settingDeviceRules, settingHiddenExceptions, settingHiddenExtensions, settingHiddenSection,
-    settingKeepHistory, settingLayout, settingSectionProperty, settingShowHidden,
+    settingKeepHistory, settingLayout, settingMemberFolders, settingNewestFirst, settingSectionProperty, settingShowHidden,
   ],
   properties: [workspaceProperty],
   gives: [

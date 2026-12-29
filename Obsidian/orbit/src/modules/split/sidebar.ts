@@ -1,6 +1,6 @@
 import {
   dialogPaneManager, expandAll, KIND_ICONS, scopePane, setSort, settingDeviceRules, settingHiddenExceptions, settingHiddenExtensions,
-  settingHiddenSection, settingLayout, settingSectionProperty, settingShowHidden, splitChangedSignal, toggleKindVisibility, togglePane, toggleUnified,
+  settingHiddenSection, settingLayout, settingNewestFirst, settingSectionProperty, settingShowHidden, splitChangedSignal, toggleKindVisibility, togglePane, toggleUnified,
   type AgentItemKind, type NativeLists, type PaneConfig, type PaneId, type SplitHostAdapter,
 } from "../../contracts/split.ts";
 import type { Stay } from "../../kernel/index.ts";
@@ -138,9 +138,10 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
     refresh?.(reason !== "unified" && (paths === "all" || reason !== "place" && reason !== "kind"),
       paths === "all" || reason === "unified" ? [] : paths, reason === "kind"));
   context.defer(context.settings([settingLayout, settingHiddenExtensions, settingHiddenExceptions, settingHiddenSection,
-    settingDeviceRules, settingSectionProperty, settingShowHidden], () => refresh?.(true)));
+    settingDeviceRules, settingNewestFirst, settingSectionProperty, settingShowHidden], () => refresh?.(true)));
   const hears = hearsOf(engine, person), unfolding = new Map<PaneId, object>();
   let active: ReturnType<typeof controls> | undefined;
+  let flushDraw: (() => Promise<void>) | undefined;
   context.defer(explorer(source => {
     let lists: Lists | undefined, masks: ReturnType<typeof membership> | undefined;
     let rebuild = true, previous = "", ended = false;
@@ -206,10 +207,18 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
         }
       });
     };
+    flushDraw = async () => {
+      if (ended) return;
+      rebuild = true;
+      await draw();
+    };
     refresh(true);
-    return () => { ended = true; refresh = undefined; active?.close(); active = undefined; };
+    return () => { ended = true; refresh = undefined; flushDraw = undefined; active?.close(); active = undefined; };
   }, unavailable));
   return {
+    async flush() {
+      await flushDraw?.();
+    },
     async unfoldAll(pane: PaneId, open: boolean) {
       const mine = {}, on = active;
       unfolding.set(pane, mine);

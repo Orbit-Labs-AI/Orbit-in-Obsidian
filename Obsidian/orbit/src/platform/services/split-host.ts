@@ -10,7 +10,7 @@ export function createObsidianSplitHost(app: App, options: { readonly desktop: b
     storeRoot: "Orbit",
     desktop: options.desktop,
     readPrevious: files => readPrevious(app, files),
-    ...explorerHooks(app, options.desktop, options.onScreen ?? openPanes()),
+    ...explorerHooks(app, options.desktop, options.onScreen ?? openPanes(app)),
     topFolders: () => app.vault.getRoot().children.filter(f => f instanceof TFolder).map(f => f.path).sort(),
     async showExplorer() {
       const leaf = app.workspace.getLeavesOfType("file-explorer")[0];
