@@ -16,9 +16,9 @@ import { page } from "./page.ts";
 import { ProposalReads } from "./proposal.ts";
 import { reads, source } from "./read.ts";
 import { decisionReferences } from "./reference.ts";
-import { alarms } from "./poll.ts";
+import { alarms, whoOf } from "./poll.ts";
 import { progressDecisions, waitingDecisions } from "./waiting.ts";
-import { writes } from "./write.ts";
+import { decisionRules, writes } from "./write.ts";
 
 import { DecisionNotes } from "./places.ts";
 import { noteActions } from "./notes.ts";
@@ -26,7 +26,8 @@ import { slash } from "./quick.ts";
 
 export default implement(decisionModule, context => {
   const receipts = new ProposalReads(), notes = new DecisionNotes(context);
-  const pollAlarms = alarms(context);
+  const who = whoOf(context);
+  const pollAlarms = alarms(context, who);
   const watchDrafts = draftAlarms(context);
   return {
     alarms() {
@@ -34,8 +35,8 @@ export default implement(decisionModule, context => {
       watchDrafts();
     },
     operations: {
-      ...writes(context, receipts), ...reads(context, receipts, notes),
-      ...noteActions(context, notes), ...readHistory(context), ...decisionDraftOps(context),
+      ...writes(context, receipts, who), ...reads(context, receipts, notes, who),
+      ...noteActions(context, notes), ...readHistory(context, who), ...decisionDraftOps(context),
       async openDecisions(_, { by }) {
         const ui = context.use(screens), open = () => ui.open(decisionList);
         if (!by.agent) { await open(); return { shown: "here" }; }
@@ -44,12 +45,13 @@ export default implement(decisionModule, context => {
       },
     },
     gives: {
+      ...decisionRules(who),
       "decision.block": decisionKindCode,
-      "decision.board": decisionBoardCode(context),
-      "decision.counted": countedDecisions(context), "decision.dated": datedDecisions(context), "decision.found": foundDecisions(context), "decision.happened": finishedVotes(context),
-      "decision.item": page(context, receipts, notes), "decision.list": listView(context), "decision.list-block": decisionsKindCode,
-      "decision.notes": door => notes.attach(door), "decision.of-project": ofProject(context), "decision.old": oldDecisions,
-      "decision.progress": progressDecisions(context, notes), "decision.reference": decisionReferences(context), "decision.slash": slash(context, notes), "decision.ties": source(context, notes), "decision.waiting": waitingDecisions(context, notes),
+      "decision.board": decisionBoardCode(context, who),
+      "decision.counted": countedDecisions(context, who), "decision.dated": datedDecisions(context, who), "decision.found": foundDecisions(context), "decision.happened": finishedVotes(context, who),
+      "decision.item": page(context, receipts, notes, who), "decision.list": listView(context), "decision.list-block": decisionsKindCode,
+      "decision.notes": door => notes.attach(door), "decision.of-project": ofProject(context, who), "decision.old": oldDecisions,
+      "decision.progress": progressDecisions(context, notes, who), "decision.reference": decisionReferences(context, who), "decision.slash": slash(context, notes), "decision.ties": source(context, notes, who), "decision.waiting": waitingDecisions(context, notes, who),
     },
   };
 });

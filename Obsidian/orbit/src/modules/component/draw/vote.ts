@@ -7,17 +7,30 @@ const pair = (text: string): Words => [text, text];
 export interface VoteSlot {
   readonly busy: ReturnType<typeof state<boolean>>;
   frame: BlockFrame;
+  actor: string;
   revision: VotePart["revision"];
+  chosen: string;
+  readonly observers: Set<(slot: VoteSlot) => void>;
 }
 
-function slotOf(slots: Map<string, VoteSlot>, placeKey: string, frame: BlockFrame, revision: VotePart["revision"]): VoteSlot {
+function slotOf(
+  slots: Map<string, VoteSlot>,
+  placeKey: string,
+  frame: BlockFrame,
+  actor: string,
+  revision: VotePart["revision"],
+  chosen: string,
+): VoteSlot {
   let slot = slots.get(placeKey);
   if (!slot) {
-    slot = { busy: state(false), frame, revision };
+    slot = { busy: state(false), frame, actor, revision, chosen, observers: new Set() };
     slots.set(placeKey, slot);
   } else {
     slot.frame = frame;
+    slot.actor = actor;
     slot.revision = revision;
+    slot.chosen = chosen;
+    for (const observe of [...slot.observers]) observe(slot);
   }
   return slot;
 }
@@ -57,37 +70,103 @@ export function drawVote(
     });
   }
 
-  const slot = slotOf(slots, placeKey, frame, part.revision);
+  const chosen = part.options.filter(opt => opt.mine).map(opt => opt.id);
+  const chosenKey = [...chosen].sort().join(",");
+  const slot = slotOf(slots, placeKey, frame, here.me, part.revision, chosenKey);
   const { busy } = slot;
-  const runAct = async (act: Act, event: Event, undoAct?: Act) => {
+  const runAct = async (act: Act, event: Event, expectedChosen: string, undoAct?: Act) => {
     if (busy.peek()) return;
     const ready = frame.ready(act);
     if (ready.blocked) {
       onOutcome?.(ready.blocked);
       return;
     }
+    const actor = here.me;
+    const beforeRevision = part.revision;
+    let expectedRevision: VotePart["revision"] = undefined;
+    let invalidated = false;
+    let used = false;
+    const observe = undoAct
+      ? (current: VoteSlot) => {
+        if (current.actor !== actor) {
+          invalidated = true;
+          slot.observers.delete(observe!);
+          return;
+        }
+        if (beforeRevision !== undefined) {
+          if (current.revision === beforeRevision) return;
+          if (expectedRevision === undefined) {
+            if (current.chosen === expectedChosen && current.revision) {
+              expectedRevision = current.revision;
+            } else {
+              invalidated = true;
+              slot.observers.delete(observe!);
+            }
+            return;
+          }
+          if (current.revision !== expectedRevision || current.chosen !== expectedChosen) {
+            invalidated = true;
+            slot.observers.delete(observe!);
+          }
+        } else if (current.chosen !== expectedChosen) {
+          invalidated = true;
+          slot.observers.delete(observe!);
+        }
+      }
+      : null;
+    if (observe) slot.observers.add(observe);
     busy.value = true;
     try {
       const outcome = await frame.run(ready, event);
+      if (!outcome.done && observe) slot.observers.delete(observe);
       const undoHandler = outcome.done
         ? (undoAct
-          ? (undoEvent: unknown) => {
+          ? async (undoEvent: unknown) => {
             const current = slot.frame;
-            const nextAct: Act = slot.revision ? { ...undoAct, expect: slot.revision } : undoAct;
+            const stale = () => ({
+              done: false as const,
+              why: "stale" as const,
+              says: say(current.here, "It has been changed since, so nothing was undone.", "之后又有修改，所以未撤销。"),
+            });
+            if (used || invalidated || slot.actor !== actor || current.here.me !== actor) {
+              invalidated = true;
+              if (observe) slot.observers.delete(observe);
+              return stale();
+            }
+            if (beforeRevision !== undefined) {
+              if (expectedRevision === undefined || slot.revision !== expectedRevision || slot.chosen !== expectedChosen) {
+                invalidated = true;
+                if (observe) slot.observers.delete(observe);
+                return stale();
+              }
+            } else if (slot.chosen !== expectedChosen) {
+              invalidated = true;
+              if (observe) slot.observers.delete(observe);
+              return stale();
+            }
+            used = true;
+            if (observe) slot.observers.delete(observe);
+            const nextAct: Act = expectedRevision ? { ...undoAct, expect: expectedRevision } : undoAct;
             return current.run(current.ready(nextAct), undoEvent as Event);
           }
           : outcome.undo)
         : undefined;
       onOutcome?.(outcome.says, undoHandler);
+    } catch (error) {
+      if (observe) slot.observers.delete(observe);
+      throw error;
     } finally {
       busy.value = false;
     }
   };
 
-  const optionActs = new Map<string, { readonly act: Act; readonly undo?: Act }>();
+  const optionActs = new Map<string, { readonly act: Act; readonly expected: string; readonly undo?: Act }>();
   for (const opt of part.options) {
     if (opt.act && !frame.ready(opt.act).blocked) {
-      optionActs.set(opt.id, { act: opt.act, ...(opt.undo ? { undo: opt.undo } : {}) });
+      const expected = part.several
+        ? [...(opt.mine ? chosen.filter(id => id !== opt.id) : [...chosen, opt.id])].sort().join(",")
+        : (opt.mine ? "" : opt.id);
+      optionActs.set(opt.id, { act: opt.act, expected, ...(opt.undo ? { undo: opt.undo } : {}) });
     }
   }
   const canPick = optionActs.size > 0 && !busy.value;
@@ -106,8 +185,6 @@ export function drawVote(
     ...(opt.out ? { out: true } : {}),
     ...(opt.won ? { won: true } : {}),
   }));
-
-  const chosen = part.options.filter(opt => opt.mine).map(opt => opt.id);
   const headNode = h(Native, {
     key: `vote-head:${placeKey}:${part.question}:${part.state.id}:${stateText}`,
     mount(root: HTMLElement, life: Life) {
@@ -147,7 +224,7 @@ export function drawVote(
     ...(canPick ? {
       onPick: (id: string, event: Event) => {
         const picked = optionActs.get(id);
-        if (picked) void runAct(picked.act, event, picked.undo);
+        if (picked) void runAct(picked.act, event, picked.expected, picked.undo);
       },
     } : {}),
   }) : null;
@@ -182,7 +259,7 @@ export function drawVote(
         key: "withdraw",
         tone: "quiet",
         label: ["撤回选票", "Withdraw vote"],
-        onPress: async (from: From) => { await runAct(withdrawAct, from.event, withdrawUndo); },
+        onPress: async (from: From) => { await runAct(withdrawAct, from.event, "", withdrawUndo); },
       }));
     }
   }

@@ -52,7 +52,6 @@ import { uiModule } from "../contracts/ui.ts";
 import type { Contract, Given, Module } from "../kernel/index.ts";
 import { mayChangeChat, mayChangeTurn } from "./alphaino/chats.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
-import { mayChangeDecision } from "./decision/write.ts";
 import { mayChangeEntry } from "./memory/team.ts";
 import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "./message/rules.ts";
 import { mayChangeProject } from "./project/rights.ts";
@@ -100,7 +99,7 @@ export const modules: readonly Module[] = [
   { of: componentModule, load: () => import("./component/index.ts") },
   { of: config, load: () => import("./config/main.ts") },
   { of: contextModule, load: () => import("./context/index.ts") },
-  { of: guarded(decisionModule, recordRule(decisions, mayChangeDecision), recordRule(proposals, mayChangeProposal)), load: () => import("./decision/index.ts") },
+  { of: guarded(decisionModule, recordRule(decisions, "owner"), recordRule(proposals, mayChangeProposal)), load: () => import("./decision/index.ts") },
   { of: deliveryModule, load: () => import("./delivery/index.ts") },
   { of: detailModule, load: () => import("./detail/index.ts") },
   { of: diagramModule, load: () => import("./diagram/index.ts") },
