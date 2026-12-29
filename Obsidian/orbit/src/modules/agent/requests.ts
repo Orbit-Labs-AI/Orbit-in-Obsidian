@@ -5,14 +5,12 @@ import { isWhole, type Ask, type NewRequest, type RequestKey } from "../../contr
 import { agentEntry, digest, Refusal, type By, type Context, type Item, type Key, type Of, type Speaker, type Tx } from "../../kernel/index.ts";
 import { isPast, keepsWish, trim } from "./admission.ts";
 
-const LONGEST = 15 * 60_000, LAST_WRITE = 60_000, AGAIN = 5_000;
+const PLACES = 8, LONGEST = 15 * 60_000, LAST_WRITE = 60_000, AGAIN = 5_000;
 const ONLY_READS = { zh: "Agent 在这次运行中只能读取", en: "The agent may only read in this run" };
 const DOUBTFUL: ReadonlySet<string> = new Set(["uncertain", "cancelled", "off", "over", "too-long", "not-saved"]);
 const ANY_END_IS_HEARD = Promise.resolve();
 export const over = (signal: AbortSignal, done?: AbortSignal): Promise<void> =>
   signal.aborted ? Promise.resolve() : new Promise(resolve => { AbortSignal.any(done ? [signal, done] : [signal]).onabort = () => resolve(); });
-
-const isSame = (a: Terms, b: Terms): boolean => (Object.keys(b) as (keyof Terms)[]).every(name => a[name] === b[name]);
 
 type Write = Parameters<Handoff["publish"]>[0];
 interface Run {
@@ -29,8 +27,7 @@ interface Run {
 export class Runs {
   readonly session: string;
   readonly #context: Context;
-  readonly #sent = new Map<RunKey, Ask>();
-  #shown: { readonly run: RunKey; readonly at: number; readonly terms: Terms; readonly ask: Ask } | undefined;
+  readonly #asked = new Map<RunKey, { readonly ask: Ask; readonly planned: number; readonly sent: boolean }>();
   readonly #begun = new Set<string>();
   readonly #moving = new Set<string>();
   readonly #outer = new WeakMap<Handoff, Speaker>();
@@ -40,7 +37,7 @@ export class Runs {
   constructor(context: Context, session: string) { this.#context = context; this.session = session; }
 
   async open(): Promise<void> {
-    this.#context.defer(() => { this.#sent.clear(); this.#shown = undefined; this.#begun.clear(); });
+    this.#context.defer(() => { this.#asked.clear(); this.#begun.clear(); });
     await new Promise<void>(ready => this.#context.items(drivers, all => {
       this.#drivers = all.filter(({ data }) => data.agent === BUILT_IN);
       if (this.#live && !this.#drivers.some(({ id }) => id === this.#live!.driver)) this.#break(this.#live, "unavailable");
@@ -54,14 +51,16 @@ export class Runs {
 
   #runOf({ ask, until }: NewRequest): RunKey { return `run:${digest(JSON.stringify([ask.request, ask.digest, until, this.session]))}`; }
 
-  take(request: NewRequest, terms: Terms, planned: number, looked: number): RunKey {
-    const { ask } = request, run = this.#runOf(request), shown = this.#shown?.run === run ? this.#shown : undefined;
-    const previews = Math.floor(looked) <= planned && planned <= this.#context.now();
-    if (previews) this.#shown = { run, at: planned, terms, ask };
-    else {
-      if (shown) this.#shown = undefined;
-      if (shown?.at !== planned || isSame(shown.terms, terms)) this.#sent.set(run, ask);
+  /** A preview is planned after its own look. A save keeps the time of its preview, so it is older than its look or meets that preview here. Previews leave first: none pushes out a question that is being saved. */
+  take(request: NewRequest, planned: number, looked: number): RunKey {
+    const run = this.#runOf(request), had = this.#asked.get(run);
+    const sent = had?.sent || had?.planned === planned || planned < Math.floor(looked);
+    this.#asked.delete(run);
+    if (this.#asked.size === PLACES) {
+      const all = [...this.#asked], [first] = all.find(([, one]) => !one.sent) ?? all[0]!;
+      this.#asked.delete(first);
     }
+    this.#asked.set(run, { ask: request.ask, planned, sent });
     return run;
   }
 
@@ -69,11 +68,8 @@ export class Runs {
     const driver = await this.#only().load();
     const terms = await this.#context.work.run({ lane: "now", signal }, from => driver.terms(request, this.#reader(from, { id: BUILT_IN }, signal)));
     keepsWish(request, terms);
-    this.#forgetLater();
     return terms;
   }
-  /** Apart from `terms`, whose scope would keep the question in memory for as long as this waits. */
-  #forgetLater(): void { this.#context.work.after(LONGEST, "sent", () => this.#sent.clear()); }
 
   #reader(from: Speaker, agent: NonNullable<By["agent"]>, signal: AbortSignal): Speaker {
     const { sends } = this.#only().data;
@@ -108,25 +104,20 @@ export class Runs {
 
   #follow(rows: readonly RequestRow[]): void {
     const active = rows.filter(row => isActive(row.state));
-    if (this.#sent.size) for (const row of rows) if (!isActive(row.state) && row.run) this.#forget(row.run);
     for (const run of this.#begun) if (!active.some(row => row.run === run)) this.#begun.delete(run);
     if (this.#live && !active.some(row => row.run === this.#live!.run)) this.#live.stop.abort();
     for (const row of active) {
       const { request, run, session, state } = row;
       if (!run || this.#begun.has(run)) continue;
       this.#begun.add(run);
-      const ask = this.#sent.get(run) ?? (this.#shown?.run === run ? this.#shown.ask : undefined);
-      this.#forget(run);
+      const ask = this.#asked.get(run)?.ask;
       if (session !== this.session) void this.#end({ request, run }, brokeOff(state));
       else if (this.#live) void this.#end({ request, run }, "busy");
       else void this.#work(row, run, ask);
     }
+    for (const [run, { ask }] of this.#asked) if (rows.some(row => row.request === ask.request)) this.#asked.delete(run);
   }
 
-  #forget(run: RunKey): void {
-    this.#sent.delete(run);
-    if (this.#shown?.run === run) this.#shown = undefined;
-  }
   #clear(): void { this.#context.work.forget("wake-limit"); this.#context.work.forget("limit"); }
   #break(run: Run, why: Why): void { run.why ??= why; run.stop.abort(); }
   #late(run: Run): boolean { if (this.#context.now() < run.deadline) return false; this.#break(run, "time"); return true; }
