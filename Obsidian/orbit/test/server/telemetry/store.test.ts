@@ -249,6 +249,43 @@ test("looking gives the same sums without writing them", { tags: ["telemetry.sen
   deepStrictEqual(await all(store.messages("2027-01-01", "2027-01-01")), [JSON.stringify(full)]);
 });
 
+test("exporting while a day is closed misses nothing and doesn't fail", { tags: ["telemetry.send"] }, async t => {
+  let time = at("2027-01-05");
+  const { store, place } = await newStore(t, { now: () => time });
+  const first = text({ day: "2027-01-04" }), second = text({ day: "2027-01-05" }), open = text({ day: "2027-01-20" });
+  strictEqual((await store.take(first)).status, 204);
+  strictEqual((await store.take(second)).status, 204);
+  await writeFile(place.folder + "/raw/2027-01-03.jsonl", first.slice(0, 40));
+  time = at("2027-01-21");
+  strictEqual((await store.take(open)).status, 204);
+
+  const looked = store.look("2027-01-01", "2027-01-31");
+  const got = [(await looked.next()).value!];
+  strictEqual(got[0]!.day, "2027-01-04");
+  await store.refresh();
+  for await (const one of looked) got.push(one);
+  deepStrictEqual(got.map(one => [one.day, one.versions[quiet.version]!.messages]), [["2027-01-04", 1], ["2027-01-05", 1], ["2027-01-20", 1]]);
+
+  time = at("2027-01-22");
+  const closing = text({ day: "2027-01-06" }), later = text({ day: "2027-01-22" });
+  await writeFile(place.folder + "/raw/2027-01-05.jsonl", text({ day: "2027-01-05" }) + "\n");
+  await writeFile(place.folder + "/raw/2027-01-06.jsonl", closing + "\n");
+  await writeFile(place.folder + "/raw/2027-01-02.jsonl", closing.slice(0, 40));
+  strictEqual((await store.take(later)).status, 204);
+  const raw = store.messages("2027-01-01", "2027-01-31");
+  const exported = [(await raw.next()).value!];
+  await store.refresh();
+  for await (const line of raw) exported.push(line);
+  ok(exported.includes(open) && exported.includes(later));
+  ok(!exported.includes(closing));
+
+  const away = place.folder + "-away", dying = store.look("2027-01-01", "2027-01-31");
+  await dying.next();
+  await rename(place.folder, away);
+  t.after(() => rename(away, place.folder).catch(() => undefined));
+  await rejects((async () => { for await (const _ of dying) undefined; })(), why("missing"));
+});
+
 test("versions are ordered as they came out", { tags: ["telemetry.send"] }, () => {
   deepStrictEqual(["0.1.0", "0.1.0-dev.24", "0.0.12", "0.1.0-dev.9", "0.1.1-dev.1"].sort(compareVersions), ["0.0.12", "0.1.0-dev.9", "0.1.0-dev.24", "0.1.0", "0.1.1-dev.1"]);
 });

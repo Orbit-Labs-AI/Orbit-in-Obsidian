@@ -221,16 +221,19 @@ export class Store {
     const root = await this.#root(), places = new Places(root + "/builds"), raw = new Set(await daysIn(root + "/raw", ".jsonl"));
     for (const day of [...new Set([...raw, ...await daysIn(root + "/sums", ".json")])].sort())
       if (day >= from && day <= to) {
-        const sums = raw.has(day) ? (await this.#sum(root, places, day)).sums : await readSums(root, day);
-        if (!isEmpty(sums)) yield sums;
+        const sums = await (raw.has(day) ? this.#sum(root, places, day).then(one => one.sums, error => missing(error) ? readSums(root, day) : Promise.reject(error)) : readSums(root, day))
+          .catch(async error => { if (!missing(error)) throw error; await this.#root(); return undefined; });
+        if (sums && !isEmpty(sums)) yield sums;
       }
   }
   async *messages(from: string, to: string): AsyncGenerator<string> {
     const root = await this.#root();
-    for (const day of await daysIn(root + "/raw", ".jsonl")) {
-      const file = root + "/raw/" + day + ".jsonl";
-      if (day >= from && day <= to) for await (const message of messagesIn(file, (await stat(file)).size, () => undefined)) yield JSON.stringify(message);
-    }
+    for (const day of await daysIn(root + "/raw", ".jsonl"))
+      if (day >= from && day <= to) {
+        const file = root + "/raw/" + day + ".jsonl";
+        try { for await (const message of messagesIn(file, (await stat(file)).size, () => undefined)) yield JSON.stringify(message); }
+        catch (error) { if (!missing(error)) throw error; await this.#root(); }
+      }
   }
 
   async addBuild(json: string, map: string): Promise<string> {
@@ -274,6 +277,7 @@ export class Store {
   }
 }
 
+const missing = (error: unknown): boolean => error instanceof Error && "code" in error && error.code === "ENOENT";
 const isEmpty = ({ versions }: Sums): boolean => Object.keys(versions).length === 0;
 const sumsFile = (root: string, day: string): string => root + "/sums/" + day + ".json";
 async function readSums(root: string, day: string): Promise<Sums> {
