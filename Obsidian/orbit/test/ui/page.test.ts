@@ -21,7 +21,8 @@ import { table } from "./proofs/table.ts";
 import { toasts } from "./proofs/toast.ts";
 import { treeTable } from "./proofs/tree-table.ts";
 import { tones } from "./proofs/tones.ts";
-import { windows } from "./proofs/window.ts";
+import { scrolling, windows } from "./proofs/window.ts";
 import { words } from "./proofs/words.ts";
 
+provePages({ scrolling }, { bars: true });
 provePages({ above, confirms, windows, toasts, folds, actions, answers, charts, words, sizes, tones, dialog, fields, layers, pages, parts, patterns, places, facts, list, columns, table, treeTable, mistakes });

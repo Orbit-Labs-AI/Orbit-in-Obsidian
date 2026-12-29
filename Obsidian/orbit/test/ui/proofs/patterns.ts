@@ -677,6 +677,27 @@ export const patterns: readonly Proof[] = [
     },
   },
   {
+    name: "dragging over part of a comment selects just those words in a non-selectable host",
+    async run({ screen }) {
+      await screen.run(() => {
+        const body = { key: "survey", draw(el: HTMLElement) { el.textContent = "Select these words here"; el.id = "comment"; } };
+        orbit.stand("thread", () => orbit.h(orbit.Thread, {
+          label: ["讨论", "Discussion"], entries: [{ id: "1", at: "2026-12-28T16:20:00+08:00", author: { kind: "me", name: "Me" }, body }],
+        }), "width:420px;height:300px;overflow:auto;user-select:none");
+      });
+      await screen.rest();
+      const { from, to } = await screen.run(() => {
+        const text = document.querySelector("#comment")!.firstChild!, range = document.createRange();
+        range.setStart(text, 7);
+        range.setEnd(text, 18);
+        const { left, top, right, height } = range.getBoundingClientRect(), y = top + height / 2;
+        return { from: { x: left, y }, to: { x: right, y } };
+      });
+      await screen.drag(from, to);
+      assert.equal(await screen.run(() => window.getSelection()?.toString()), "these words");
+    },
+  },
+  {
     name: "thread leaves a partly visible link under the pointer between press and release",
     async run({ screen }) {
       await screen.run(() => {
