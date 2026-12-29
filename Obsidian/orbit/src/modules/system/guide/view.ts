@@ -1,7 +1,8 @@
-import { guideNote, type GuideHost } from "../../../contracts/system-guide.ts";
+import { guideNote, resetModuleGuides, startModuleGuide, type GuideHost } from "../../../contracts/system-guide.ts";
 import { openGuide } from "../../../contracts/system-reader.ts";
 import { settings, type Screen, type Stay } from "../../../kernel/index.ts";
-import { ActionRow, Button, Disclosure, fill, h, list, mount, sentence, state, StateMark, type Words } from "../../../ui/index.ts";
+import { ActionRow, Button, Disclosure, fill, h, list, mount, sentence, state, StateMark, type Child, type Words } from "../../../ui/index.ts";
+import { moduleTours } from "./module-tours.ts";
 import type { Doing } from "./commenting.ts";
 import { FirstSteps, type Row } from "./first-steps.ts";
 
@@ -13,6 +14,10 @@ const words = {
   how: ["查看做法", "Read how"],
   done: ["已完成", "Done"],
   open: ["待完成", "To do"],
+  modules: ["模块操作引导", "Module guides"],
+  modulesHint: ["{n} 个模块，随时可以重看", "{n} modules, replay any time"],
+  start: ["开始 {name}", "Start {name}"],
+  reset: ["重置全部引导", "Reset all guides"],
 } satisfies Record<string, Words>;
 
 export function teamGuide(stay: Stay, previous: string | undefined, hasNote: GuideHost["hasNote"], show: (path: string) => Promise<unknown>) {
@@ -55,15 +60,30 @@ export function showFirstSteps(screen: Screen, stay: Stay, ui: Doing["ui"], host
         onOpen: row => act(row),
       });
     };
-    return () => {
-      const all = rows.value, guide = link.value && h(Button, link.value);
-      if (!all?.length) return guide ?? null;
+    const stepsOf = (all: readonly Row[] | null) => {
+      if (!all?.length) return null;
       const done = all.filter(row => row.done).length;
-      const steps = h(Disclosure, { label: words.steps, place: "system.first-steps", folds: [{
+      return h(Disclosure, { label: words.steps, place: "system.first-steps", folds: [{
         id: "steps", says: done === all.length ? words.all : fill(words.some, { done, total: all.length }),
         waits: all.some(row => row.step.begins && !row.done), draw: table,
       }] });
-      return guide ? [guide, steps] : steps;
+    };
+    const run = (work: PromiseLike<unknown>) => { Promise.resolve(work).then(undefined, (error: unknown) => { ui.host.report(error); }); };
+    const launcher = h(Disclosure, { label: words.modules, place: "system.module-guides", folds: [{
+      id: "modules", says: fill(words.modulesHint, { n: moduleTours.length }),
+      draw: () => h(ActionRow, { label: words.modules },
+        ...moduleTours.map(def => h(Button, {
+          key: def.module, label: fill(words.start, { name: def.badge }), onPress: () => { run(stay.call(startModuleGuide, { module: def.module })); },
+        })),
+        h(Button, { key: "reset", label: words.reset, onPress: () => { run(stay.call(resetModuleGuides, {})); } })),
+    }] });
+    return () => {
+      const all = rows.value, guide = link.value && h(Button, link.value), parts: Child[] = [];
+      if (guide) parts.push(guide);
+      const steps = stepsOf(all);
+      if (steps) parts.push(steps);
+      parts.push(launcher);
+      return parts.length === 1 ? parts[0]! : parts;
     };
   });
 }

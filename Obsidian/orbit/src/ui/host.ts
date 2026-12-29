@@ -1,4 +1,5 @@
 import type { NoteChoice } from "../contracts/ui.ts";
+import type { GuideSurface } from "../contracts/system-guide.ts";
 import type { ReadonlySignal } from "@preact/signals";
 import { service, type Draw, type Gesture, type Given, type Json, type Stay } from "../kernel/index.ts";
 import type { Clock, Keep } from "./draft.ts";
@@ -229,6 +230,8 @@ export interface Screens {
   visible?(view: Given<Draw, "view">): boolean;
   /** What all modules declare for the menu of this place, or `commands` and `ribbon` for those of the palette and the ribbon that can work now; `about` is laid over their input. For `menu(() => …)`, which follows it. */
   lines(at: string, about?: Json): readonly Line[];
+  /** Tells when a view or dialog of the product comes into the window or leaves it. */
+  watchSurfaces?(hear: (change: GuideSurface) => void): End;
   /** Mounts a hairline strip at the top of every open note view. */
   dragSelection?(label: string, onPress: (path: string) => void, move: (picked: Picked, path: string, at: number) => Promise<void>): End;
   noteTop?(setup: (path: Live<string>, ground: Ground, life: Life) => () => Child): End;

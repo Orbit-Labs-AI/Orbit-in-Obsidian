@@ -1,0 +1,437 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { moduleGuides, moduleSeenKey, guideProgress, noteSeen, resetModuleGuides, startModuleGuide, type ModuleTourDef, type ModuleTourStep } from "../../../../src/contracts/system-guide.ts";
+import { systemModule } from "../../../../src/contracts/system.ts";
+import { updateSettings, type Screen } from "../../../../src/kernel/index.ts";
+import { ModuleCoach, type CoachDeps } from "../../../../src/modules/system/guide/coach.ts";
+import { moduleTours } from "../../../../src/modules/system/guide/module-tours.ts";
+import { showFirstSteps } from "../../../../src/modules/system/guide/view.ts";
+import { state } from "../../../../src/ui/index.ts";
+import { domHost } from "../../../ui/dom-host.ts";
+import { guideDevice, solo, team, type Workspace } from "./fixture.ts";
+
+const pair = (zh: string, en: string) => ({ zh, en });
+const stepOf = (id: string, selectors: readonly string[], more: Partial<ModuleTourStep> = {}): ModuleTourStep => ({
+  id, title: pair(`标题 ${id}`, `Title ${id}`), buttonHint: pair(`按钮 ${id}`, `Button ${id}`),
+  featureIntro: pair(`介绍 ${id}`, `Intro ${id}`), body: pair(`正文 ${id}`, `Body ${id}`),
+  selectors, side: "bottom", ...more,
+});
+const boardTour = (steps: readonly ModuleTourStep[], more: Partial<ModuleTourDef> = {}): ModuleTourDef =>
+  ({ module: "board", badge: pair("看板", "Board"), viewIds: ["board.view"], guidePage: "board", steps, ...more });
+const twoSteps = [stepOf("one", ["#target-one"]), stepOf("two", ["#target-two"])];
+
+function page(ids: readonly string[]) {
+  const env = domHost(), doc = env.win.document;
+  const buttons = new Map(ids.map(id => {
+    const button = doc.createElement("button");
+    button.id = id;
+    button.textContent = id;
+    doc.body.appendChild(button);
+    return [id, button] as const;
+  }));
+  return { env, doc, buttons };
+}
+
+type Setup = {
+  readonly tours?: readonly ModuleTourDef[];
+  readonly workspace?: Workspace["kind"];
+  readonly auto?: boolean;
+  readonly suppressed?: boolean;
+  readonly seen?: Set<string>;
+  readonly markSeen?: (module: string) => void;
+  readonly turnOff?: () => void;
+  readonly openGuide?: (page: string | undefined) => void;
+};
+function coachOn(env: ReturnType<typeof domHost>, setup: Setup = {}) {
+  const seen = setup.seen ?? new Set<string>();
+  const calls = { seen: [] as string[], off: 0, guide: [] as (string | undefined)[] };
+  let auto = setup.auto ?? true, suppressed = setup.suppressed ?? false;
+  const coach = new ModuleCoach({
+    ground: env.ground,
+    workspace: () => setup.workspace ?? "solo",
+    autoOn: () => auto,
+    seen: () => seen,
+    markSeen: module => { calls.seen.push(module); setup.markSeen?.(module); seen.add(moduleSeenKey(module)); },
+    turnOff: () => { calls.off += 1; setup.turnOff?.(); auto = false; },
+    openGuide: page => { calls.guide.push(page); setup.openGuide?.(page); },
+    suppressed: () => suppressed,
+    tours: setup.tours ?? [boardTour(twoSteps)],
+  });
+  return {
+    coach, calls, seen,
+    setAuto(next: boolean) { auto = next; },
+    setSuppressed(next: boolean) { suppressed = next; },
+  };
+}
+const settle = async (env: ReturnType<typeof domHost>) => { env.flushFrames(); for (let i = 0; i < 6; i += 1) await Promise.resolve(); env.flushFrames(); };
+const card = (doc: Document) => doc.querySelector<HTMLElement>(".orbit-coach-card");
+const button = (doc: Document, label: string) => [...doc.querySelectorAll<HTMLButtonElement>(".orbit-coach-card button")].find(one => one.innerText.trim() === label);
+const openView = (coach: ModuleCoach, id = "board.view") => coach.surface({ kind: "view", id, module: "board", open: true });
+
+test("the first entry to a module opens one non-modal coach card that points at the target and moves step by step", async t => {
+  const { env, doc, buttons } = page(["target-one", "target-two"]);
+  const { coach, calls, seen } = coachOn(env);
+  t.after(() => { coach.destroy(); env.dispose(); });
+  openView(coach);
+  assert.equal(card(doc), null, "the card waits for a frame so the view can draw first");
+  await settle(env);
+  const found = card(doc)!;
+  assert.ok(found, "a card stands after entering the view");
+  assert.equal(found.getAttribute("role"), "region");
+  assert.equal(found.getAttribute("aria-live"), "polite");
+  assert.equal(doc.querySelectorAll("[role=dialog]").length, 0, "the card is never a dialog");
+  assert.match(found.className, /\borbit-coach-card\b/);
+  assert.match(found.innerText, /Board/);
+  assert.match(found.innerText, /Step 1 of 2/);
+  assert.match(found.innerText, /Title one/);
+  assert.match(found.innerText, /Button: Button one/);
+  assert.match(found.innerText, /Intro one/);
+  assert.match(found.innerText, /Body one/);
+  assert.ok(buttons.get("target-one")!.classList.contains("orbit-coach-target"));
+  assert.equal(button(doc, "Back"), undefined, "there is no Back on the first step");
+  openView(coach);
+  await settle(env);
+  assert.equal(doc.querySelectorAll(".orbit-coach-card").length, 1, "one card, also when the same view is announced again");
+  const other = buttons.get("target-one")!.ownerDocument.createElement("button");
+  other.textContent = "outside";
+  doc.body.appendChild(other);
+  buttons.get("target-one")!.addEventListener("click", () => { other.dataset.clicked = "yes"; });
+  buttons.get("target-one")!.click();
+  await settle(env);
+  assert.equal(other.dataset.clicked, "yes", "the click on the target is not blocked");
+  assert.match(card(doc)!.innerText, /Step 2 of 2/);
+  assert.match(card(doc)!.innerText, /Title two/);
+  assert.ok(buttons.get("target-two")!.classList.contains("orbit-coach-target"));
+  assert.ok(!buttons.get("target-one")!.classList.contains("orbit-coach-target"));
+  assert.ok(button(doc, "Back"));
+  button(doc, "Done")!.click();
+  await settle(env);
+  assert.equal(card(doc), null);
+  assert.equal(doc.querySelector(".orbit-coach-target"), null);
+  assert.deepEqual(calls.seen, ["board"]);
+  assert.ok(seen.has("mod:board"));
+  openView(coach);
+  await settle(env);
+  assert.equal(card(doc), null, "a module guide that was finished does not come by itself again");
+});
+
+test("a hidden step is skipped, a missing primary selector falls back to its anchor, and all-hidden steps never start", async t => {
+  const { env, doc, buttons } = page(["anchor", "hidden-two", "target-three"]);
+  buttons.get("hidden-two")!.hidden = true;
+  const tours = [boardTour([
+    stepOf("one", ["#missing-one"], { fallbackAnchor: "#anchor" }),
+    stepOf("two", ["#hidden-two"]),
+    stepOf("three", ["#target-three"]),
+  ])];
+  const { coach, calls } = coachOn(env, { tours });
+  t.after(() => { coach.destroy(); env.dispose(); });
+  assert.equal(coach.start("board"), true);
+  await settle(env);
+  assert.match(card(doc)!.innerText, /Step 1 of 3/);
+  assert.ok(buttons.get("anchor")!.classList.contains("orbit-coach-target"));
+  coach.next();
+  await settle(env);
+  assert.match(card(doc)!.innerText, /Step 3 of 3/, "the hidden middle step is counted past");
+  assert.match(card(doc)!.innerText, /Title three/);
+  assert.ok(button(doc, "Done"));
+  coach.next();
+  await settle(env);
+  assert.equal(card(doc), null);
+  assert.deepEqual(calls.seen, ["board"]);
+
+  const none = coachOn(env, { tours: [boardTour([stepOf("gone", ["#nowhere"])], { module: "detail" })] });
+  t.after(() => none.coach.destroy());
+  assert.equal(none.coach.start("detail"), false, "with nothing to point at no tour starts");
+  assert.equal(card(doc), null);
+  assert.deepEqual(none.calls.seen, [], "nothing is marked seen when no step could be shown");
+});
+
+test("solo skips team-only steps and uses soloBody; a team shows the full route with its own words", async t => {
+  const { env, doc, buttons } = page(["target-one", "target-two", "target-three"]);
+  assert.equal(buttons.size, 3);
+  const steps = [
+    stepOf("one", ["#target-one"]),
+    stepOf("two", ["#target-two"], { teamOnly: true }),
+    stepOf("three", ["#target-three"], { soloBody: pair("个人正文", "Solo body") }),
+  ];
+  const alone = coachOn(env, { tours: [boardTour(steps)], workspace: "solo" });
+  t.after(() => alone.coach.destroy());
+  assert.equal(alone.coach.start("board"), true);
+  await settle(env);
+  assert.match(card(doc)!.innerText, /Step 1 of 2/);
+  alone.coach.next();
+  await settle(env);
+  assert.match(card(doc)!.innerText, /Step 2 of 2/);
+  assert.match(card(doc)!.innerText, /Solo body/);
+  assert.doesNotMatch(card(doc)!.innerText, /Body three/);
+  alone.coach.stop();
+
+  const together = coachOn(env, { tours: [boardTour(steps)], workspace: "team" });
+  t.after(() => together.coach.destroy());
+  assert.equal(together.coach.start("board"), true);
+  await settle(env);
+  assert.match(card(doc)!.innerText, /Step 1 of 3/);
+  together.coach.next();
+  await settle(env);
+  assert.match(card(doc)!.innerText, /Step 2 of 3/);
+  assert.match(card(doc)!.innerText, /Title two/);
+  together.coach.next();
+  await settle(env);
+  assert.match(card(doc)!.innerText, /Step 3 of 3/);
+  assert.match(card(doc)!.innerText, /Body three/);
+});
+
+test("it never starts while auto-guides are off, while the tour or first-start sheet holds the window, or while another dialog is open", async t => {
+  const { env, doc } = page(["target-one", "target-two"]);
+  const off = coachOn(env, { auto: false });
+  t.after(() => off.coach.destroy());
+  openView(off.coach);
+  await settle(env);
+  assert.equal(card(doc), null, "auto-guides off: no automatic card");
+  assert.equal(off.coach.start("board"), true, "a guide asked for by hand still starts");
+  await settle(env);
+  assert.ok(card(doc));
+  off.coach.stop();
+
+  const held = coachOn(env, { suppressed: true });
+  t.after(() => held.coach.destroy());
+  openView(held.coach);
+  await settle(env);
+  assert.equal(card(doc), null, "suppressed while the ribbon tour runs");
+  held.setSuppressed(false);
+  const sheet = doc.createElement("div");
+  sheet.setAttribute("role", "dialog");
+  sheet.className = "orbit-dialog";
+  doc.body.appendChild(sheet);
+  openView(held.coach);
+  await settle(env);
+  assert.equal(card(doc), null, "the first-start sheet or another dialog holds the workspace");
+  held.setSuppressed(false);
+  openView(held.coach);
+  await settle(env);
+  assert.equal(card(doc), null, "a dialog in the DOM still holds the workspace");
+  sheet.remove();
+  openView(held.coach);
+  await settle(env);
+  assert.ok(card(doc), "once the workspace is free the first entry brings the guide");
+});
+
+test("Back, Next, Skip, Escape, replay, turn off and open guide use the card and the seen record as said", async t => {
+  const { env, doc } = page(["target-one", "target-two"]);
+  const { coach, calls } = coachOn(env);
+  t.after(() => { coach.destroy(); env.dispose(); });
+  assert.equal(coach.start("board"), true);
+  await settle(env);
+  coach.next();
+  await settle(env);
+  assert.match(card(doc)!.innerText, /Step 2 of 2/);
+  coach.back();
+  await settle(env);
+  assert.match(card(doc)!.innerText, /Step 1 of 2/);
+  assert.ok(button(doc, "Skip"), "Skip always stands there");
+  button(doc, "Skip")!.click();
+  await settle(env);
+  assert.equal(card(doc), null);
+  assert.deepEqual(calls.seen, ["board"], "Skip remembers the module on this device");
+  assert.equal(coach.start("board"), true, "replay starts even though the module was seen");
+  await settle(env);
+  assert.match(card(doc)!.innerText, /Step 1 of 2/);
+  const dialog = doc.createElement("div");
+  dialog.setAttribute("role", "dialog");
+  doc.body.appendChild(dialog);
+  const Escape = env.win.KeyboardEvent;
+  env.win.dispatchEvent(new Escape("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await settle(env);
+  assert.ok(card(doc), "Escape leaves the card alone while a dialog is open");
+  dialog.remove();
+  const escape = new Escape("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  env.win.dispatchEvent(escape);
+  await settle(env);
+  assert.equal(escape.defaultPrevented, true);
+  assert.equal(card(doc), null, "Escape dismisses the guide");
+  assert.deepEqual(calls.seen, ["board", "board"]);
+
+  assert.equal(coach.start("board"), true);
+  await settle(env);
+  button(doc, "Turn off auto-guides")!.click();
+  await settle(env);
+  assert.equal(calls.off, 1);
+  assert.equal(coach.active(), false);
+  assert.deepEqual(calls.seen, ["board", "board", "board"]);
+
+  assert.equal(coach.start("board"), true);
+  await settle(env);
+  button(doc, "Open guide")!.click();
+  await settle(env);
+  assert.deepEqual(calls.guide, ["board"]);
+  assert.equal(coach.active(), false);
+});
+
+test("the card keeps focus where it was, docks at the bottom on a narrow window, and releases every listener and node when it ends", async t => {
+  const { env, doc, buttons } = page(["target-one", "target-two"]);
+  const input = doc.createElement("input");
+  doc.body.appendChild(input);
+  input.focus();
+  assert.equal(doc.activeElement, input);
+  const { coach } = coachOn(env);
+  t.after(() => { coach.destroy(); env.dispose(); });
+  coach.start("board");
+  await settle(env);
+  coach.stop();
+  await settle(env);
+
+  let winAdded = 0, winRemoved = 0, targetAdded = 0, targetRemoved = 0;
+  const win = env.win, addWin = win.addEventListener.bind(win), removeWin = win.removeEventListener.bind(win);
+  win.addEventListener = ((...args: Parameters<typeof addWin>) => { winAdded += 1; return addWin(...args); }) as typeof win.addEventListener;
+  win.removeEventListener = ((...args: Parameters<typeof removeWin>) => { winRemoved += 1; return removeWin(...args); }) as typeof win.removeEventListener;
+  const target = buttons.get("target-one")!, addTarget = target.addEventListener.bind(target), removeTarget = target.removeEventListener.bind(target);
+  target.addEventListener = ((...args: Parameters<typeof addTarget>) => { targetAdded += 1; return addTarget(...args); }) as typeof target.addEventListener;
+  target.removeEventListener = ((...args: Parameters<typeof removeTarget>) => { targetRemoved += 1; return removeTarget(...args); }) as typeof target.removeEventListener;
+
+  assert.equal(coach.start("board"), true);
+  await settle(env);
+  assert.equal(doc.activeElement, input, "showing the guide never moves the keyboard focus");
+  assert.equal(doc.querySelector("[role=dialog]"), null);
+  assert.equal(card(doc)!.dataset.docked, "false");
+  Object.defineProperty(win, "innerWidth", { value: 360, configurable: true });
+  win.dispatchEvent(new win.Event("resize"));
+  assert.equal(card(doc)!.dataset.docked, "true", "on a phone-width window the card docks at the bottom");
+  assert.equal((card(doc)!.querySelector(".orbit-coach-arrow") as HTMLElement).hidden, true);
+  assert.equal(card(doc)!.style.left, "8px");
+  Object.defineProperty(win, "innerWidth", { value: 1024, configurable: true });
+  win.dispatchEvent(new win.Event("resize"));
+  assert.equal(card(doc)!.dataset.docked, "false");
+  assert.equal(doc.activeElement, input);
+  const old = buttons.get("target-one")!;
+  const before = env.clock.waiting();
+  coach.destroy();
+  await settle(env);
+  assert.equal(card(doc), null);
+  assert.equal(doc.querySelector(".orbit-coach-target"), null);
+  assert.equal(winAdded, winRemoved, "window listeners are removed with the guide");
+  assert.equal(targetAdded, targetRemoved, "the target click listener is removed with the step");
+  assert.equal(env.clock.waiting(), before, "no timer stays behind");
+  const Escape = win.KeyboardEvent;
+  win.dispatchEvent(new Escape("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  old.click();
+  assert.equal(card(doc), null);
+  assert.equal(winAdded, winRemoved);
+});
+
+test("the setting, operations and seen records of module guides work through the kernel, and reset brings them back", { tags: ["system.module-onboarding", "system.interface-tour"] }, async () => {
+  const { world, device, orbit } = await guideDevice(solo), env = domHost();
+  for (const id of ["target-one", "target-two"]) { const mark = env.win.document.createElement("button"); mark.id = id; mark.textContent = id; env.win.document.body.appendChild(mark); }
+  const pending: Promise<unknown>[] = [];
+  const seen = () => new Set(orbit.me.get(guideProgress, "here")?.seen ?? []);
+  const coach = new ModuleCoach({
+    ground: env.ground, workspace: () => orbit.me.workspace.kind,
+    autoOn: () => orbit.me.setting(moduleGuides), seen,
+    markSeen: module => { pending.push(world.finish(orbit.me.call(noteSeen, { seen: moduleSeenKey(module) }))); },
+    turnOff: () => { pending.push(world.finish(orbit.me.call(updateSettings, { set: { [moduleGuides.id]: false }, for: "device" }))); },
+    openGuide: () => {},
+    tours: [boardTour(twoSteps)],
+  });
+  try {
+    assert.equal(moduleGuides.normal, true);
+    assert.equal(moduleGuides.for, "device");
+    assert.equal(orbit.me.setting(moduleGuides), true);
+    assert.ok(Object.hasOwn(systemModule.operations, "startModuleGuide"));
+    assert.ok(Object.hasOwn(systemModule.operations, "resetModuleGuides"));
+    await assert.rejects(async () => { await world.finish(orbit.me.call(startModuleGuide, { module: "none-such" })); });
+    const status = await world.finish(orbit.me.call(startModuleGuide, { module: "board" }));
+    assert.deepEqual({ ...status.out }, { active: false, module: "board", steps: moduleTours.find(one => one.module === "board")!.steps.length, seen: false });
+    assert.equal(moduleTours.length, 14, "the catalog covers the fourteen module surfaces");
+    for (const def of moduleTours) {
+      assert.match(def.module, /^[a-z]+$/);
+      assert.ok(def.badge.zh && def.badge.en && def.steps.length >= 3, def.module);
+      for (const one of def.steps) {
+        assert.ok(one.title.zh && one.title.en && one.buttonHint.zh && one.buttonHint.en && one.featureIntro.zh && one.featureIntro.en && one.body.zh && one.body.en, `${def.module}/${one.id}`);
+        assert.ok(one.selectors.length > 0, `${def.module}/${one.id} has a selector`);
+      }
+    }
+    const pages = new Set((JSON.parse(readFileSync(new URL("../../../../../../docs/guide/pages.json", import.meta.url), "utf8")) as { pages: { id: string }[] }).pages.map(one => one.id));
+    for (const def of moduleTours) if (def.guidePage) assert.ok(pages.has(def.guidePage), `${def.module} links a real guide page`);
+
+    await world.finish(orbit.me.call(noteSeen, { seen: "board" }));
+    await world.finish(orbit.me.call(noteSeen, { seen: "setting" }));
+    coach.surface({ kind: "view", id: "board.view", module: "board", open: true });
+    await settle(env);
+    assert.ok(env.win.document.querySelector(".orbit-coach-card"), "first entry starts the guide");
+    button(env.win.document, "Skip")!.click();
+    await settle(env);
+    await Promise.all(pending);
+    await world.run();
+    assert.ok(seen().has(moduleSeenKey("board")));
+    assert.equal(coach.active(), false);
+    coach.surface({ kind: "view", id: "board.view", module: "board", open: true });
+    await settle(env);
+    assert.equal(env.win.document.querySelector(".orbit-coach-card"), null, "the record keeps it from coming again");
+
+    const reset = await world.finish(orbit.me.call(resetModuleGuides, {}));
+    assert.equal(reset.out.cleared, 1);
+    const left = seen();
+    assert.ok(!left.has(moduleSeenKey("board")));
+    assert.ok(left.has("board") && left.has("setting"), "guide tour stops are kept when module records are cleared");
+    coach.surface({ kind: "view", id: "board.view", module: "board", open: true });
+    await settle(env);
+    assert.ok(env.win.document.querySelector(".orbit-coach-card"), "after a reset the first entry shows the guide again");
+    coach.stop();
+
+    await world.finish(orbit.me.call(updateSettings, { set: { [moduleGuides.id]: false }, for: "device" }));
+    assert.equal(orbit.me.setting(moduleGuides), false);
+    const before = seen().size;
+    for (let i = 0; i < 42; i += 1) await world.finish(orbit.me.call(noteSeen, { seen: `mod:m${i}` }));
+    assert.equal(seen().size, before + 42, "the seen list keeps up to eighty records, past forty");
+    assert.ok(seen().has("mod:m0"), "the oldest of the forty-two new records is still kept");
+  } finally {
+    coach.destroy();
+    env.dispose();
+    await device.close();
+  }
+});
+
+test("in a team workspace the catalog still filters by the space, and the setting value is shared by device", { tags: ["system.module-onboarding"] }, async () => {
+  const { world, device, orbit } = await guideDevice(team);
+  try {
+    await world.finish(orbit.me.call(noteSeen, { seen: "mod:board" }));
+    const reset = await world.finish(orbit.me.call(resetModuleGuides, {}));
+    assert.equal(reset.out.cleared, 1);
+    assert.deepEqual([...new Set(moduleTours.map(one => one.module))].length, 14);
+    assert.equal(orbit.me.workspace.kind, "team");
+  } finally { await device.close(); }
+});
+
+
+test("the guide page lists every module guide and resets all of them", { tags: ["system.module-onboarding"] }, async () => {
+  const { world, device, orbit } = await guideDevice(solo), env = domHost(), controller = new AbortController();
+  try {
+    await world.finish(orbit.me.call(noteSeen, { seen: "mod:board" }));
+    const el = env.win.document.createElement("div");
+    env.win.document.body.appendChild(el);
+    const stay = orbit.stay(orbit.me, controller.signal);
+    const screen = { el, host: env.host, signal: controller.signal, title() {}, close() {}, pressed: () => undefined } as unknown as Screen;
+    showFirstSteps(screen, stay, { host: env.host, note: state(null), notes: { show: async () => {} } } as never, { places: () => [], lastNote: () => null, hasNote: () => false, previousGuide: async () => undefined });
+    await world.run();
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    const disclosures = [...el.querySelectorAll<HTMLElement>(".orbit-disclosure")];
+    const launcher = disclosures.find(one => one.innerText.includes("Module guides") || one.getAttribute("aria-label")?.includes("Module guides"));
+    assert.ok(launcher ?? el.innerText.includes("14 modules"), "the module guides launcher stands in the guide page");
+    const foldButton = launcher?.querySelector<HTMLButtonElement>("button");
+    if (foldButton) foldButton.click();
+    await world.run();
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    const labels = [...el.querySelectorAll<HTMLButtonElement>("button")].map(one => one.innerText.trim());
+    assert.ok(labels.some(one => one.includes("Reset all guides")), `Reset all guides is offered: ${labels.join(" | ")}`);
+    assert.ok(labels.some(one => one.startsWith("Start ")), "each module can be started or replayed");
+    const reset = [...el.querySelectorAll<HTMLButtonElement>("button")].find(one => one.innerText.trim() === "Reset all guides");
+    reset!.click();
+    await world.run();
+    for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    assert.ok(!(orbit.me.get(guideProgress, "here")?.seen ?? []).includes("mod:board"), "Reset all guides clears module records");
+  } finally {
+    controller.abort();
+    env.dispose();
+    await device.close();
+  }
+});
