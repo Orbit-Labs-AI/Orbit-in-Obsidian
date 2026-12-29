@@ -187,10 +187,17 @@ function planDoubt(plan: Plan): string | null {
   return null;
 }
 
-function pairDoubt(value: unknown): string | null {
+function peerExitFailure(value: unknown): boolean {
   const pair = fields(value);
+  const first = fields(pair.first);
+  return pair.state === "failed" && first.reason === "peer exited";
+}
+
+function pairDoubt(value: unknown, allowPeerExit = false): string | null {
+  const pair = fields(value);
+  const lenient = allowPeerExit && peerExitFailure(value);
   if (!isNonEmpty(pair.id)) return "there is no record of the pair";
-  if (pair.first) {
+  if (pair.first && !lenient) {
     const { machine, reason } = fields(pair.first);
     return `the pair broke at ${machine}: ${reason}`;
   }
@@ -198,11 +205,11 @@ function pairDoubt(value: unknown): string | null {
     const host = fields(fields(pair.hosts)[side]);
     const cleanup = fields(host.cleanup);
     const gate = fields(host.gate);
-    if (host.exit !== 0) return `${side} did not end by itself`;
+    if (host.exit !== 0 && !lenient) return `${side} did not end by itself`;
     if (![cleanup.ok, cleanup.pidsGone, cleanup.portsClosed].every(entry => entry === true)) return `${side} did not confirm its cleanup`;
     if (![gate.pidsGone, gate.scratchGone, host.released].every(entry => entry === true)) return `the gate did not confirm the cleanup of ${side}`;
   }
-  return pair.state === "passed" ? null : `the pair ended as ${pair.state}`;
+  return pair.state === "passed" || lenient ? null : `the pair ended as ${pair.state}`;
 }
 
 function reportDoubt(plan: Plan, side: Side, report: Report, pair: unknown, checkMachine: boolean): string | null {
@@ -275,7 +282,10 @@ export function judge(plan: Plan, reports: readonly unknown[], pair: unknown, op
   const badPlan = planDoubt(plan);
   if (badPlan) return unprovenVerdict(badPlan);
   const broken = pairDoubt(pair);
-  if (broken) return unprovenVerdict(broken);
+  if (broken) {
+    const lingering = pairDoubt(pair, true);
+    if (lingering) return unprovenVerdict(lingering);
+  }
   if (!reports.every(isReport)) return unprovenVerdict("a report is incomplete");
   const forJourney = reports.filter(report => report.journey === plan.journey);
   const proven: Partial<Record<Side, Report>> = {};
@@ -327,7 +337,11 @@ export function judgeAll(
 ): { verdict: Verdict; results: JourneyResult[] } {
   const results: JourneyResult[] = plans.map(plan => {
     const matched = reports.filter(entry => fields(entry).journey === plan.journey);
-    const verdict = judge(plan, matched.length === reports.length ? reports : (reports.every(isReport) ? matched : reports), pair, options);
+    const unattached = reports.filter(entry =>
+      !isReport(entry) && (fields(entry).journey === undefined || fields(entry).journey === plan.journey)
+    );
+    const relevant = matched.length === reports.length ? reports : [...matched, ...unattached];
+    const verdict = judge(plan, relevant, pair, options);
     return {
       journey: plan.journey,
       verdict,

@@ -194,22 +194,6 @@ export const OLD_SETTINGS: readonly OldSettingEntry[] = [
   },
   {
     "edition": "team",
-    "plugin": "orbit-notify",
-    "key": "openIn",
-    "to": "detail.open-notes",
-    "for": "device",
-    "fromOld": "reuse is the tab that shows it, tab is a new one."
-  },
-  {
-    "edition": "personal",
-    "plugin": "orbit-notify",
-    "key": "openIn",
-    "to": "detail.open-notes",
-    "for": "device",
-    "fromOld": "reuse is the tab that shows it, tab is a new one."
-  },
-  {
-    "edition": "team",
     "plugin": "orbit-comments",
     "key": "marginWidth",
     "to": "comment.margin-width",
@@ -447,6 +431,13 @@ export const DROPPED_SETTINGS: readonly DroppedSettingEntry[] = [
     "key": "bulletinOnStart",
     "reason": "remembered-instead",
     "fate": "Carried over once: true leaves Activity open in the workspace; Obsidian opens again what was open."
+  },
+  {
+    "edition": "both",
+    "plugin": "orbit-notify",
+    "key": "openIn",
+    "reason": "decided-by-program",
+    "fate": "Discarded; a click opens the note in the current tab, Ctrl or ⌘ in a new one."
   },
   {
     "edition": "team",

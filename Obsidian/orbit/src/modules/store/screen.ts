@@ -1,4 +1,5 @@
 import { readmePath } from "../../shared/orbit-root.ts";
+import { eraseStatus } from "../../contracts/erase.ts";
 import {
   ensureStoreReadme,
   storeLayout,
@@ -6,7 +7,7 @@ import {
   type StoreLayoutReport,
   type StoreStatusReport,
 } from "../../contracts/store.ts";
-import type { Name, Screen, Stay } from "../../kernel/index.ts";
+import type { Name, Of, Screen, Stay } from "../../kernel/index.ts";
 import {
   Button,
   Disclosure,
@@ -102,18 +103,21 @@ export function showStoreDiagnostics(screen: Screen, stay: Stay) {
   mount(screen, stay, () => {
     const status = state<StoreStatusReport | null>(null);
     const layout = state<StoreLayoutReport | null>(null);
+    const erase = state<Of<typeof eraseStatus.output> | null>(null);
     const busy = state(false);
     const readmeNote = state<Words | null>(null);
 
     const refresh = async () => {
       busy.value = true;
       try {
-        const [nextStatus, nextLayout] = await Promise.all([
+        const [nextStatus, nextLayout, nextErase] = await Promise.all([
           stay.call(storeStatus, {}),
           stay.call(storeLayout, {}),
+          stay.call(eraseStatus, {}),
         ]);
         status.value = nextStatus.out;
         layout.value = nextLayout.out;
+        erase.value = nextErase.out;
       } finally {
         busy.value = false;
       }
@@ -154,9 +158,11 @@ export function showStoreDiagnostics(screen: Screen, stay: Stay) {
         `Folder: ${currentLayout.folder} · ${currentLayout.readiness.ready}/${currentLayout.readiness.total} collections ready`,
       ];
 
+      const eraseSays = erase.value?.says;
       return [
         h(SettingSheet, { act: refreshButton },
           sentence(pair(current.summary), {}),
+          eraseSays && sentence([eraseSays.zh, eraseSays.en], {}, "side"),
           sentence(pair(current.capacity.summary), {}, "side"),
           readmeNote.value && sentence(readmeNote.value, {}, "side"),
         ),
