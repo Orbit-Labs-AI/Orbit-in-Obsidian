@@ -18,7 +18,7 @@ Drag the line after any column header (including the title) left or right to res
 
 ## Group, sort and order by hand
 
-Use **Display** to pick how tasks group and sort. Under **Group by**, choose **Status**, **Project**, **Notes**, **Priority**, **Tags**, **Parent task**, or **None** (in **Columns**, **None** is unavailable). If you work alone and have agents, you can also group by **Agent**. In a team, you can group by **Assignee**, **Acceptor**, or **Asked by**. Click a group heading or the fold chevron beside a parent task to collapse or expand it; Orbit remembers what you folded on this device across **List**, **Table**, and **Columns**.
+Use **Display** to pick how tasks group and sort. Under **Group by**, choose **Status**, **Project**, **Notes**, **Priority**, **Tags**, **Parent task**, or **None** (in **Columns**, **None** is unavailable). If you work alone and have agents, you can also group by **Agent**. Click a group heading or the fold chevron beside a parent task to collapse or expand it; Orbit remembers what you folded on this device across **List**, **Table**, and **Columns**.
 
 Under **Order by**, pick a field and press the arrow beside it to switch direction, or choose **Manual order**. Clicking a column header in **Table** sorts by that column (ascending, descending, then back to **Manual order**).
 
@@ -42,7 +42,7 @@ When you change a saved view, the line below the heading offers **Keep** (or **K
 Use these keys on a computer (or a tablet with a physical keyboard) when focus is on the board outside a text box:
 
 - Press `/` to focus the search box, `f` to open **Filter**, and `n` to create a new task.
-- On a focused task row, press `s` to change **Status**, `d` for **Due date**, or `p` for **Project**. Press `a` for **Agent** if you work alone and have agents, or for **Assignee** in a team.
+- On a focused task row, press `s` to change **Status**, `d` for **Due date**, or `p` for **Project**. Press `a` for **Agent** if you work alone and have agents.
 - Press `m` to open **Move to…**. Alt+ArrowUp and Alt+ArrowDown move a row among its siblings; the first press in an automatic order switches to **Manual order** and asks you to press again. Alt+ArrowLeft moves a row out one level, and Alt+ArrowRight nests it under the previous row (or moves a focused column header right in **Table**).
 - In **Table** and **Columns**, Shift+ArrowLeft and Shift+ArrowRight resize the focused column; Shift+Enter fits the column in **Table** or resets paired column widths in **Columns**.
 - Press Mod+Z (Cmd+Z on macOS, Ctrl+Z on Windows and Linux) to undo the last change. Press Escape to leave the trash view.
