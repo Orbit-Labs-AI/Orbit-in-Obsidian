@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { truncate } from "node:fs/promises";
+import { join } from "node:path";
 import { test } from "node:test";
 import { simpleGuard } from "./simple-guard.ts";
 import { shared, type Side } from "./two.ts";
@@ -83,6 +85,85 @@ test("two devices commit during the same proposal and retry with the new shared 
   assert.equal(await b.read("A.md"), "one");
   assert.equal(await a.git("status", "--short"), "");
   assert.equal(await b.git("status", "--short"), "");
+});
+
+test("keep stays listed across restart; follow saves the private branch, not one file is changed", { tags }, async t => {
+  const s = await shared(t), a = await s.add("A", { guard });
+  await a.now();
+  await a.write("Private.md", "only here");
+  const head = await commit(a, "private");
+  const state = await a.now();
+  assert.deepEqual(state.ownCommits, { head, reason: "private", kept: false });
+  assert.equal(await s.there("Private.md"), null);
+  assert.equal(await a.carrier.keepBranch(head, t.signal), true);
+  assert.equal(a.carrier.state.ownCommits?.kept, true);
+  assert.equal(a.carrier.state.says, null);
+  await a.stop();
+  const again = await s.open("A", { guard });
+  assert.deepEqual((await again.now()).ownCommits, { head, reason: "private", kept: true });
+  await again.write("Plan.md", "unsent");
+  assert.equal(await again.carrier.followAgain(head, t.signal), true);
+  assert.equal(await again.git("rev-parse", "HEAD"), await s.at(s.server, "rev-parse", "main"));
+  assert.equal(await again.git("write-tree"), await again.git("rev-parse", "HEAD^{tree}"));
+  assert.equal(await again.git("for-each-ref", "--format=%(objectname)", "refs/heads/orbit-kept-*"), head);
+  assert.equal(await again.read("Private.md"), "only here");
+  assert.equal(await again.read("Plan.md"), "unsent");
+  assert.equal(await s.there("Plan.md"), "one");
+  assert.equal(again.carrier.state.ownCommits, undefined);
+});
+
+test("neither a stale decision nor staged work grants permission to change branch or index", { tags }, async t => {
+  const s = await shared(t), a = await s.add("A", { guard });
+  await a.now();
+  await a.write("Private.md", "secret");
+  const first = await commit(a, "private");
+  await a.now();
+  const second = await commit(a, "new message", "--amend");
+  assert.equal(await a.carrier.followAgain(first, t.signal), false);
+  await a.now();
+  await a.write("Plan.md", "staged");
+  await a.git("add", "Plan.md");
+  assert.equal(await a.carrier.followAgain(second, t.signal), false);
+  assert.equal(await a.git("rev-parse", "HEAD"), second);
+  assert.equal(await a.git("show", ":Plan.md"), "staged");
+  assert.equal(await a.git("for-each-ref", "--format=%(refname)", "refs/heads/orbit-kept-*"), "");
+});
+
+test("intermediate ignored, unknown, oversized, and unsupported files cannot ride an otherwise empty merge", { tags }, async t => {
+  const s = await shared(t, { "Plan.md": "one", ".gitignore": "Ignored.md\n" });
+  for (const [name, reason] of [["Ignored.md", "excluded"], ["Unknown.md", "unknown"], ["Big.bin", "too-large"], ["aux.md", "name"]] as const) {
+    const a = await s.add(reason, { guard: { ...simpleGuard, privacy: path => path === "Unknown.md" ? "unknown" : "shared" } });
+    await a.now();
+    await a.write(name, "not shared");
+    if (name === "Big.bin") await truncate(join(a.root, name), 50 * 1024 * 1024 + 1);
+    await a.git("add", "-f", name);
+    const first = await commit(a, "intermediate");
+    await a.remove(name);
+    await commit(a, "gone");
+    assert.equal((await a.now()).ownCommits?.reason, reason);
+    await assert.rejects(s.at(s.server, "cat-file", "-e", first));
+    await a.stop();
+  }
+});
+
+test("a new ignore rule after a proposal was built also covers a path found only in its history", { tags }, async t => {
+  const s = await shared(t);
+  let armed = false;
+  const a = await s.add("A", { passed: async step => {
+    if (armed && step === "built") { armed = false; await a.write(".gitignore", "Gone.md\n"); }
+  } });
+  await a.now();
+  await a.write("Gone.md", "hidden later");
+  const first = await commit(a, "temporary");
+  await a.remove("Gone.md");
+  await a.write("Plan.md", "public");
+  await commit(a, "ready");
+  armed = true;
+  await a.now();
+  assert.equal(armed, false);
+  await assert.rejects(s.at(s.server, "cat-file", "-e", first));
+  assert.equal((await a.now()).ownCommits?.reason, "excluded");
+  assert.equal(await s.there("Plan.md"), "public");
 });
 
 test("an amended commit with identical contents joins once even without a file to send", { tags }, async t => {

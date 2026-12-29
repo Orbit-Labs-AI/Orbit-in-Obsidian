@@ -90,7 +90,9 @@ test("an unpushed commit shares its contents without its private history; stagin
 test("discard on a divergent personal branch needs an explicit choice before it changes the server", { tags: ["sync.exact-commit"] }, async t => {
   const s = await shared(t), a = await s.add("A"), b = await s.add("B");
   await Promise.all([a.now(), b.now()]);
-  await a.git("commit", "--allow-empty", "-qm", "personal");
+  await a.write(".personal", "not shared");
+  await a.git("add", ".personal");
+  await a.git("commit", "-qm", "personal");
   await b.write("Peer.txt", "peer");
   await b.now(); await a.now();
   assert.match(a.carrier.state.says?.en ?? "", /branch/);
