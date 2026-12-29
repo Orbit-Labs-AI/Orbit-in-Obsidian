@@ -1,5 +1,5 @@
 import { namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
-import { options, type Collection, type Contract, type Gesture, type Operation, type Writes } from "./declare.ts";
+import { options, type Collection, type Contract, type Event, type Gesture, type Operation, type Writes } from "./declare.ts";
 import type { AgentEntry, Reach, Speaker } from "./orbit.ts";
 import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Revision } from "./store/record.ts";
@@ -8,6 +8,8 @@ import type { Store } from "./store/store.ts";
 import { agree, deviceSettings, expired, questions, resolveConflict, settings, stopWaiting, switchModule, undo, updateSettings, type UndoPlan } from "./own.ts";
 import { freeze, GONE, ORDER, same, type DeviceAnswer } from "./store/table.ts";
 import { separate } from "./store/private.ts";
+import { matches } from "./follow.ts";
+import { position } from "./store/directory.ts";
 import { reviewed, Tx } from "./store/tx.ts";
 import type { Work } from "./work.ts";
 
@@ -164,6 +166,7 @@ export class Gate {
   readonly #aliases = new Map<string, Operation>();
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
   readonly #guards: Home[] = [];
+  readonly #events = new Map<string, { event: Event<any>; home: Home }[]>();
   readonly #running = new Map<string, { readonly operation: Operation; readonly sum: string; readonly done: Promise<Done<any>>; readonly run: AgentRun | undefined }>();
   readonly #report: (where: string, error: unknown, unheard?: Caller) => void;
 
@@ -198,6 +201,11 @@ export class Gate {
         if (this.#aliases.has(id) && this.#aliases.get(id) !== operation) throw new Error(`two operations replace ${id}`);
         this.#aliases.set(id, operation);
       }
+    }
+    for (const event of contract.events ?? []) {
+      const events = this.#events.get(event.of.id) ?? [];
+      events.push({ event, home });
+      this.#events.set(event.of.id, events);
     }
     if (contract.guards) this.#guards.push(home);
   }
@@ -302,12 +310,23 @@ export class Gate {
       observe?.(of.id, id);
       return !signal.aborted && (source === "internal" ? this.#store.visible(by, id) : this.sees(by, of, id));
     };
-    const readable = (act: Act) => act.do.length > 0 && act.do.every(change => {
-      const of = this.#find(change.in);
-      return !!of && allowed(of, change.id) && (source !== "internal" || this.sees(by, of, change.id));
-    });
+    const sees = (name: string, id: string) => {
+      const of = this.#find(name);
+      return !!of && allowed(of, id) && (source !== "internal" || this.sees(by, of, id));
+    };
+    const readable = (act: Act) => act.do.length > 0 && act.do.every(change => sees(change.in, change.id));
     return {
       by,
+      past: async ask => {
+        observe?.("*");
+        const personal = !shared && !by.agent && by.person === this.#store.person;
+        const { acts: found, more, arrived, since } = await this.#store.past(ask, sees, personal);
+        const acts = found.filter(({ act }) => readable(act)).map(one => ({
+          ...one, happened: one.act.do.flatMap(change => (this.#events.get(change.in) ?? [])
+            .filter(({ home, event }) => home.on && matches(event, change)).map(({ event }) => ({ event, change }))),
+        }));
+        return { acts, arrived, since, next: more && acts.length ? position(acts.at(-1)!.act) : null };
+      },
       said: async (of, id, field) => {
         if (!allowed(of, id)) return null;
         const found = await this.#store.said(of, id, field);

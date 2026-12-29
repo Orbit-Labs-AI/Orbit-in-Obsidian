@@ -23,7 +23,14 @@ test("only the words of the act that still sets this field are visible, and only
   assert.equal(await world.finish(pending), null);
   assert.equal(await read(), null);
   assert.equal((await world.finish(orbit.me.said(tasks, key, "status")))?.words, report?.words);
+  const changes = await world.finish(bob.past({ records: [key], most: 10 }));
+  assert.equal(changes.acts.some(one => one.act.act === act), false);
+  assert.doesNotMatch(JSON.stringify(changes), /All pages are numbered/);
+  assert.deepEqual((await world.finish(bob.past({ most: 1, acts: [act!] }))).acts, []);
   hidden.clear();
+  const all = await world.finish(bob.past({ records: [key], most: 10 }));
+  const submitted = all.acts.find(one => one.act.act === act);
+  assert.equal(submitted?.happened.filter(({ event }) => event.id === "task.submitted").length, 20);
   await world.finish(orbit.me.call(updateTask, { tasks: [key], status: "in-progress" }));
   assert.equal(await read(), null);
   await device.close();

@@ -1,8 +1,9 @@
 import { canonical, digest, LAST_N, namedAuthor, parents, type Act, type ActId } from "./act.ts";
 import type { Rec, Stamp } from "../declare.ts";
-import type { AnyCollection, Archive, Difference, Health, Look } from "./record.ts";
+import type { AnyCollection, Archive, Difference, Health, Look, PastAsk } from "./record.ts";
 import { decoded, writeWhole, type Host } from "./host.ts";
 import { Log } from "./log.ts";
+import { Directory, page, type Index, type Pointer } from "./directory.ts";
 import { personal, refers, separate } from "./private.ts";
 import { Refusal } from "./schema.ts";
 import { created, Order, Seen, stampOf, type Receipt } from "./seen.ts";
@@ -13,7 +14,7 @@ export interface Query<T> { readonly where?: (row: T) => boolean; readonly order
 export type News = (act: Act, past: boolean, local?: boolean) => void;
 type Write = Omit<Act, "v" | "act" | "device" | "n" | "at" | "after" | "solo">;
 interface Image { readonly print: string; readonly file: string; readonly since: string[]; readonly delta?: string }
-type File = [name: string, holds: string | null, length: number, joined?: number];
+type File = [name: string, holds: string | null, length: number, joined?: number | null, pointers?: Pointer[] | Index];
 export interface Head {
   v: 1; owner?: string; author?: string; device: string; began: boolean; origins: string; seen: string; n: number; mine?: ActId; missing: ActId[];
   personal?: { owner: string; linked?: boolean; groups?: string[]; acts: string; ids: string; n: number; mine?: ActId };
@@ -103,6 +104,32 @@ export class Store {
     },
     wrote: (of, id, field, member) => this.table(of).heads(id, member === undefined ? field : field + "/" + member)[0]?.stamp ?? null,
   };
+  async past(ask: PastAsk, sees: (of: string, id: string) => boolean, personal: boolean) {
+    const most = Math.max(1, Math.min(100, Math.floor(ask.most) || 1));
+    const selected = new Set<ActId>(), wanted = ask.acts && new Set(ask.acts);
+    let more = false;
+    for await (const [key, targets] of page(this.#host.local, this.log.files.values(), ask)) {
+      const act = key.slice(key.lastIndexOf("/") + 1);
+      if (wanted && !wanted.has(act) || !this.knows(act) || !personal && this.privateAct(act)) continue;
+      const first = this.#order.first.get(this.#order.name(act));
+      if (first && first.act !== act || !targets.every(([of, id]) => sees(of, id))) continue;
+      if (selected.size === most) { more = true; break; }
+      selected.add(act);
+    }
+    const arrived = new Seen(), included = (id: string) => personal || !this.#order.personal.hasWriter(id);
+    for (const run of this.#order.seen.runs()) if (included(run[0])) arrived.add(...run);
+    const known = ask.arrived ? Seen.from(ask.arrived) : undefined;
+    const found = selected.size ? await this.log.findAll(selected) : new Map<ActId, Act>();
+    const acts = [...selected].flatMap(id => {
+      const act = found.get(id);
+      return act ? [{ act, fresh: !!known && !known.has(id) }] : [];
+    });
+    const held = this.#held();
+    const partial = found.size !== selected.size || this.#order.seen.gaps().some(included)
+      || [...arrived.runs()].some(run => !held.covers(...run)) || [...this.#missing, ...this.#order.blocked.keys()].some(included)
+      || [...this.log.unread.keys()].some(name => personal || !name.startsWith("private/"));
+    return { acts, more, arrived: arrived.toString(), since: partial ? when(this.#host.clock.now()) : null };
+  }
   async said(of: AnyCollection, id: string, field: string): Promise<Act | undefined> {
     const stamp = this.lookUp.wrote(of, id, field);
     if (!stamp || stamp.old || of.place === "device") return;
@@ -175,6 +202,7 @@ export class Store {
   ready = false;
   #unsaved = false;
   #catalog: string | undefined;
+  readonly #directories = new Map<string, string>();
   #previous = "";
   readonly #paths = new Set<string>();
   readonly #reserved = new Map<string, Promise<Act>>();
@@ -234,9 +262,11 @@ export class Store {
     order.seen = Seen.from(head.seen);
     this.#catalog = head.catalog;
     for (const id of head.missing) this.#missing.add(id);
-    for (const [name, holds, length, joined] of [...this.#base, ...head.files]) {
+    for (const [name, holds, length, joined, pointers] of [...this.#base, ...head.files]) {
+      if (pointers && !Array.isArray(pointers)) this.#directories.set(name, pointers.image);
+      else this.#directories.delete(name);
       if (holds === null) this.log.files.delete(name);
-      else this.log.files.set(name, { holds: Seen.from(holds), length, ...(joined !== undefined && { joined }) });
+      else this.log.files.set(name, { holds: Seen.from(holds), length, ...(joined != null && { joined }), ...(pointers && { directory: new Directory(pointers) }) });
     }
     this.#base = [];
     for (const [name] of head.files) this.log.changed.add(name);
@@ -581,13 +611,17 @@ export class Store {
       }
     }
     const captured = [...this.log.captured], changes = this.log.changed;
+    const indexed = new Map<string, Directory | undefined>();
     const file = (name: string): File => {
       const one = this.log.files.get(name);
       const entry: File = [name, one?.holds.toString() ?? null, one?.length ?? 0];
-      if (one?.joined !== undefined) entry.push(one.joined);
+      indexed.set(name, one?.directory);
+      if (one?.directory) entry.push(one.joined ?? null, one.directory.save(fresh, () => this.#imageName("past"), DELTA));
+      else if (one?.joined !== undefined) entry.push(one.joined);
       return entry;
     };
     if (changes.size > DELTA) {
+      for (const name of changes) if (!this.log.files.has(name)) indexed.set(name, undefined);
       if (this.#catalog) this.#obsolete.add(this.#catalog);
       this.#catalog = this.#imageName("files");
       fresh.set(this.#catalog, JSON.stringify([...this.log.files.keys()].map(file)));
@@ -612,6 +646,7 @@ export class Store {
       if (text !== this.#previous) await writeWhole(local, HEAD, text);
       this.#previous = text;
     } catch (error) {
+      for (const dir of indexed.values()) if (dir?.index && fresh.has(dir.index.image)) dir.index = undefined;
       for (const [name, img] of this.#images) if (fresh.has(img.file)) this.#images.delete(name);
       if (fresh.has(this.#index)) { this.#index = ""; this.#indexed = 0; }
       if (this.#catalog && fresh.has(this.#catalog)) {
@@ -619,6 +654,12 @@ export class Store {
         for (const name of this.log.files.keys()) changes.add(name);
       }
       throw error;
+    }
+    for (const [name, dir] of indexed) {
+      const old = this.#directories.get(name), next = dir?.index?.image;
+      if (old && old !== next) this.#obsolete.add(old);
+      if (next) this.#directories.set(name, next);
+      else this.#directories.delete(name);
     }
     await this.log.retire(captured);
     for (const name of this.#obsolete) { if (name) await local.remove(name); this.#obsolete.delete(name); }

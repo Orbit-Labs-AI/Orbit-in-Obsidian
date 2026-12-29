@@ -93,6 +93,23 @@ async function start(more: Partial<Host> = {}, team = false, person = "ann") {
   return { orbit, me, disk, local, notices, policy, list: async () => (await me.call(titles, {})).out };
 }
 const secret = { title: "Unsent diagnosis", secret: true };
+
+test("shared agent history omits even the arrival marker of a private child, while its owner can read their own words", async () => {
+  const { orbit, me } = await start({ privacy: { tell() {} } }, true);
+  const shared = orbit.stay(orbit.as({ person: "bob", agent: { id: "helper" } }, "agent"), new AbortController().signal);
+  await me.call(write, common);
+  const before = await shared.past({ most: 10 });
+  const child = await me.call(write, secret);
+  assert.equal((await me.said(notes, child.out, "title"))?.words, secret.title);
+  assert.equal(await shared.said(notes, child.out, "title"), null);
+  const after = await shared.past({ most: 10 });
+  assert.equal(after.arrived, before.arrived);
+  assert.deepEqual(after.acts.map(one => one.act.words), [common.title]);
+  assert.deepEqual((await shared.past({ most: 10, records: [child.out] })).acts, []);
+  assert.equal((await me.past({ most: 10 })).acts.length, 2);
+  await orbit.close();
+});
+
 const common = { title: "Public meeting", secret: false };
 const contents = (disk: Disk, prefix = "") => [...disk.data].filter(([path]) => path.startsWith(prefix)).map(([, body]) => body).join("");
 
