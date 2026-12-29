@@ -6,7 +6,7 @@ import {
   config,
   keepOwnAppearance,
   revertAppearance,
-  sharedObsidian,
+  mayChangeSharedObsidian, sharedObsidian,
   shareObsidianFile,
   type ObsidianFilesPort,
 } from "../../../src/contracts/config.ts";
@@ -22,7 +22,7 @@ import {
   withObsidianGitignoreBlock,
 } from "../../../src/modules/config/policy.ts";
 import { maintainers as maintainersPoint, type Maintainers } from "../../../src/contracts/maintainers.ts";
-import { drawRevertAppearancePart, drawSharedPart, mayChangeSharedObsidian, ObsidianConfigSync, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler } from "../../../src/modules/config/obsidian-shared.ts";
+import { drawRevertAppearancePart, drawSharedPart, ObsidianConfigSync, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler } from "../../../src/modules/config/obsidian-shared.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 

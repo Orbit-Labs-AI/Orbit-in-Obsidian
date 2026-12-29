@@ -435,3 +435,20 @@ describe("seeded multi-actor stories: typing, saves, pulls, Orbit turns, composi
     });
   }
 });
+
+it("keeps a person's paste or drop marked through a burst of typing, but not a plugin insertion", { tags: ["property.edit-credit"] }, async t => {
+  const { world, kit } = makeEnv();
+  t.after(() => kit.dispose());
+  const path = "Draft.md";
+  kit.seed(path, "one");
+  const pane = kit.openPane(path);
+  const edit = (text: string, source: boolean | "pasted") => kit.engine.onPaneEdited(path, pane, text, source, false);
+  edit("one!", true);
+  edit("one!two", "pasted");
+  edit("one!two.", true);
+  await world.run();
+  edit("one!two.!", "pasted");
+  edit("one!two.!plugin", false);
+  await world.run();
+  assert.deepEqual(kit.events.map(e => e.origin), [{ is: "typed", pasted: true }, { is: "other" }]);
+});

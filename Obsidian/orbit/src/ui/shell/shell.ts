@@ -10,7 +10,7 @@ import { screens, type Host } from "../host.ts";
 import { Native } from "../native.ts";
 import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
-import { focusDialog } from "../layers.ts";
+import { closeDialogs, focusDialog } from "../layers.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
 import { menu } from "../parts/menu/menu.ts";
@@ -71,7 +71,10 @@ export class Shell extends Component {
   });
   readonly #around: Around;
   readonly pressed = presses(() => this.#running?.press());
-  readonly #refused = refusals(() => this.#running, this.pressed);
+  readonly #refused = refusals(() => this.#running, this.pressed, async (path, line) => {
+    const before = (await this.#notes.text(path) ?? "").split("\n").slice(0, line), to = before.join("\n").length;
+    await this.#notes.show(path, { from: to - (before.at(-1)?.length ?? 0), to });
+  });
   readonly #note: ReturnType<typeof openNote>["now"];
   readonly #notes: ReturnType<typeof openNote>["notes"];
   readonly #sections = new Sections();
@@ -395,7 +398,7 @@ export class Shell extends Component {
     if (!this.#belongs(declared)) throw this.#running ? gone() : notReady();
     const type = (what.data as ViewData | DialogData).input, found = taken(type, input);
     if (!found.ok) throw lacking(declared.what.name);
-    if (what.to === views) await reveal(this.#plugin.app, declared, found.value, activeWindow);
+    if (what.to === views) { closeDialogs(this.here); await reveal(this.#plugin.app, declared, found.value, activeWindow); }
     else this.#dialog(declared, found.value);
   }
 

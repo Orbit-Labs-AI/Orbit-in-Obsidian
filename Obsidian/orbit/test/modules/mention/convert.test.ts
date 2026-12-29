@@ -101,7 +101,7 @@ test("a named shared passage is pinned with its task in one write and the source
   const world = new World(87), path = "Port.md", text = "# Harbour\n\n@everyone Check the night rate.\n";
   const device = new class extends VaultDevice {
     override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Port" } }; }
-  }(world, [...taskModules, ...modules.filter(one => ["mention", "anchor", "guard"].includes(one.of.id))]);
+  }(world, [...taskModules, ...modules.filter(one => ["mention", "guard"].includes(one.of.id))]);
   device.vault.seed(path, text);
   const orbit = await device.open(), { me } = orbit;
   try {
