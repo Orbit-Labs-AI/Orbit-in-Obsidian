@@ -1,17 +1,17 @@
-import { accessModule, recordRule } from "../contracts/access.ts";
+import { accessModule, recordAccess, recordRule } from "../contracts/access.ts";
 import { agentModule } from "../contracts/agent.ts";
 import { anchorModule } from "../contracts/anchor.ts";
 import { alphainoModule, chats, turns } from "../contracts/alphaino.ts";
 import { authModule } from "../contracts/auth.ts";
-import { boardModule } from "../contracts/board.ts";
+import { boardModule, views } from "../contracts/board.ts";
 import { calendarModule } from "../contracts/calendar.ts";
 import { citeModule } from "../contracts/cite.ts";
 import { commentModule, comments, threads } from "../contracts/comment.ts";
 import { componentModule } from "../contracts/component.ts";
-import { config } from "../contracts/config.ts";
+import { config, sharedObsidian } from "../contracts/config.ts";
 import { contextModule } from "../contracts/context.ts";
 import { decisionModule, decisions, proposals } from "../contracts/decision.ts";
-import { deliveryModule } from "../contracts/delivery.ts";
+import { deliveryModule, letters } from "../contracts/delivery.ts";
 import { detailModule } from "../contracts/detail.ts";
 import { diagramModule } from "../contracts/diagram.ts";
 import { docmodelModule } from "../contracts/docmodel.ts";
@@ -20,41 +20,50 @@ import { editorModule } from "../contracts/editor.ts";
 import { embedModule } from "../contracts/embed.ts";
 import { exportModule } from "../contracts/export.ts";
 import { forgeModule } from "../contracts/forge.ts";
-import { gitModule } from "../contracts/git.ts";
+import { gitModule, backupReceipts } from "../contracts/git.ts";
 import { genuiModule } from "../contracts/genui.ts";
 import { graphModule } from "../contracts/graph.ts";
 import { guardModule } from "../contracts/guard.ts";
 import { historyModule } from "../contracts/history.ts";
 import { obsidianSyncModule } from "../contracts/obsidian-sync.ts";
 import { devices, identityModule, known, memberFolders, people } from "../contracts/identity.ts";
-import { inboxModule } from "../contracts/inbox.ts";
-import { layoutModule } from "../contracts/layout.ts";
-import { lifecycleModule } from "../contracts/lifecycle.ts";
+import { inboxModule, marks } from "../contracts/inbox.ts";
+import { layoutModule, startupConfig, tabHandoff, teamTemplate } from "../contracts/layout.ts";
+import { lifecycleModule, moves, outcomes } from "../contracts/lifecycle.ts";
 import { lintModule } from "../contracts/lint.ts";
 import { logsModule } from "../contracts/logs.ts";
 import { entries, forgotten, memoryModule, memoryRefusals } from "../contracts/memory.ts";
-import { mentionModule } from "../contracts/mention.ts";
+import { mentionModule, mentionLinks } from "../contracts/mention.ts";
 import { acknowledgements, coSenderConfirms, messageModule, messages, replyWaits } from "../contracts/message.ts";
 import { metricsModule } from "../contracts/metrics.ts";
 import { modelModule } from "../contracts/model.ts";
 import { notifyModule } from "../contracts/notify.ts";
-import { projectModule } from "../contracts/project.ts";
-import { reviewModule } from "../contracts/review.ts";
+import { projectModule, projects } from "../contracts/project.ts";
+import { reviewModule, reviews, reviewTexts } from "../contracts/review.ts";
 import { searchModule } from "../contracts/search.ts";
 import { storeModule } from "../contracts/store.ts";
-import { syncModule } from "../contracts/sync.ts";
+import { syncModule, editing } from "../contracts/sync.ts";
 import { taskModule, tasks } from "../contracts/task.ts";
 import { toolModule } from "../contracts/tool.ts";
 import { templateModule } from "../contracts/template.ts";
-import { transferModule } from "../contracts/transfer.ts";
+import { transferModule, orbitDevices } from "../contracts/transfer.ts";
 import { uiModule } from "../contracts/ui.ts";
 import type { Contract, Given, Module } from "../kernel/index.ts";
 import { mayChangeChat, mayChangeTurn } from "./alphaino/chats.ts";
+import { mayChangeView } from "./board/views.ts";
 import { mayChangeProposal } from "./decision/proposal.ts";
 import { mayChangeDecision } from "./decision/write.ts";
+import { mayChangeMark } from "./inbox/marks.ts";
+import { mayChangeHandoff, mayChangeStartup, mayChangeTemplate } from "./layout/rights.ts";
+import { mayChangeMove, mayChangeOutcome } from "./lifecycle/rights.ts";
 import { mayChangeEntry } from "./memory/team.ts";
+import { mayChangeLink } from "./mention/rights.ts";
 import { mayChangeAcknowledgement, mayChangeCoSenderConfirm, mayChangeMessage, mayChangeReplyWait } from "./message/rules.ts";
+import { mayChangeProjectRecord } from "./project/reference.ts";
+import { mayChangeReview, mayChangeReviewText } from "./review/rights.ts";
+import { mayChangeEditing } from "./sync/presence.ts";
 import { mayChangeTask } from "./task/rights.ts";
+import { mayChangeReport } from "./transfer/devices.ts";
 
 const guarded = (of: Contract, ...rules: Given[]): Contract => ({
   ...of, needs: [...of.needs ?? [], accessModule], gives: [...of.gives ?? [], ...rules],
@@ -78,15 +87,15 @@ export const modules: readonly Module[] = [
   { of: anchorModule, load: () => import("./anchor/index.ts") },
   { of: guarded(alphainoModule, recordRule(chats, mayChangeChat), recordRule(turns, mayChangeTurn, [chats])), load: () => import("./alphaino/index.ts") },
   { of: authModule, load: () => import("./auth/index.ts") },
-  { of: boardModule, load: () => import("./board/index.ts") },
+  { of: guarded(boardModule, recordRule(views, mayChangeView)), load: () => import("./board/index.ts") },
   { of: calendarModule, load: () => import("./calendar/index.ts") },
   { of: citeModule, load: () => import("./cite/index.ts") },
   { of: guarded(commentModule, recordRule(comments, "owner", [threads]), recordRule(threads, "owner", [comments])), load: () => import("./comment/wire.ts") },
   { of: componentModule, load: () => import("./component/index.ts") },
-  { of: config, load: () => import("./config/main.ts") },
+  { of: guarded(config, recordRule(sharedObsidian, (_, by) => recordAccess(by.maintains))), load: () => import("./config/main.ts") },
   { of: contextModule, load: () => import("./context/index.ts") },
   { of: guarded(decisionModule, recordRule(decisions, mayChangeDecision), recordRule(proposals, mayChangeProposal)), load: () => import("./decision/index.ts") },
-  { of: deliveryModule, load: () => import("./delivery/index.ts") },
+  { of: guarded(deliveryModule, recordRule(letters, (change, by) => recordAccess(change.is === "create" && !by.agent))), load: () => import("./delivery/index.ts") },
   { of: detailModule, load: () => import("./detail/index.ts") },
   { of: diagramModule, load: () => import("./diagram/index.ts") },
   { of: docmodelModule, load: () => import("./docmodel/index.ts") },
@@ -95,33 +104,33 @@ export const modules: readonly Module[] = [
   { of: embedModule, load: () => import("./embed/index.ts") },
   { of: exportModule, load: () => import("./export/index.ts") },
   { of: forgeModule, load: () => import("./forge/index.ts") },
-  { of: gitModule, load: () => import("./git/index.ts") },
+  { of: guarded(gitModule, recordRule(backupReceipts, change => recordAccess(change.is === "create"))), load: () => import("./git/index.ts") },
   { of: genuiModule, load: () => import("./genui/index.ts") },
   { of: graphModule, load: () => import("./graph/index.ts") },
   { of: guardModule, load: () => import("./guard/index.ts") },
   { of: historyModule, load: () => import("./history/index.ts") },
   { of: obsidianSyncModule, load: () => import("./obsidian-sync/index.ts") },
   { of: guarded(identityModule, recordRule(devices, "owner"), recordRule(people, "owner", [known]), recordRule(memberFolders, "owner", [memberFolders, people, known])), load: () => import("./identity/index.ts") },
-  { of: inboxModule, load: () => import("./inbox/index.ts") },
+  { of: guarded(inboxModule, recordRule(marks, mayChangeMark)), load: () => import("./inbox/index.ts") },
   { of: notifyModule, load: () => import("./notify/index.ts") },
-  { of: layoutModule, load: () => import("./layout/index.ts") },
-  { of: lifecycleModule, load: () => import("./lifecycle/index.ts") },
+  { of: guarded(layoutModule, recordRule(startupConfig, mayChangeStartup), recordRule(tabHandoff, mayChangeHandoff), recordRule(teamTemplate, mayChangeTemplate)), load: () => import("./layout/index.ts") },
+  { of: guarded(lifecycleModule, recordRule(moves, mayChangeMove), recordRule(outcomes, mayChangeOutcome, [moves])), load: () => import("./lifecycle/index.ts") },
   { of: lintModule, load: () => import("./lint/index.ts") },
   { of: logsModule, load: () => import("./logs/index.ts") },
   { of: guarded(memoryModule, recordRule(entries, mayChangeEntry), forgottenRule), load: () => import("./memory/index.ts") },
-  { of: mentionModule, load: () => import("./mention/index.ts") },
+  { of: guarded(mentionModule, recordRule(mentionLinks, mayChangeLink)), load: () => import("./mention/index.ts") },
   { of: guarded(messageModule, recordRule(messages, mayChangeMessage), recordRule(coSenderConfirms, mayChangeCoSenderConfirm, [messages]), recordRule(acknowledgements, mayChangeAcknowledgement, [messages]), recordRule(replyWaits, mayChangeReplyWait, [messages])), load: () => import("./message/index.ts") },
   { of: metricsModule, load: () => import("./metrics/index.ts") },
   { of: modelModule, load: () => import("./model/index.ts") },
-  { of: projectModule, load: () => import("./project/index.ts") },
-  { of: reviewModule, load: () => import("./review/index.ts") },
+  { of: guarded(projectModule, recordRule(projects, mayChangeProjectRecord)), load: () => import("./project/index.ts") },
+  { of: guarded(reviewModule, recordRule(reviews, mayChangeReview), recordRule(reviewTexts, mayChangeReviewText)), load: () => import("./review/index.ts") },
   { of: searchModule, load: () => import("./search/index.ts") },
   { of: storeModule, load: () => import("./store/index.ts") },
-  { of: syncModule, load: () => import("./sync/index.ts") },
+  { of: guarded(syncModule, recordRule(editing, mayChangeEditing)), load: () => import("./sync/index.ts") },
   { of: guarded(taskModule, recordRule(tasks, mayChangeTask)), load: () => import("./task/index.ts") },
   { of: toolModule, load: () => import("./tool/index.ts") },
   { of: templateModule, load: () => import("./template/index.ts") },
-  { of: transferModule, load: () => import("./transfer/index.ts") },
+  { of: guarded(transferModule, recordRule(orbitDevices, mayChangeReport)), load: () => import("./transfer/index.ts") },
   { of: uiModule, load: () => import("./ui/index.ts") },
 ];
 

@@ -130,6 +130,8 @@ A check that fails runs once more on its own at the end. A passing retry is `moo
 
 ## Sync and backup
 
+Orbit checks your current rights when you undo a change or choose between conflicting versions. For example, if you are no longer a maintainer, you cannot undo a change to the team’s startup list. [What the checks cover](../../docs/guide/lead-rules.md)
+
 [Git sync](src/platform/desktop/git-carrier/README.md) uses private Git refs. A clean working branch follows the shared commit once incoming files have landed. [Sync protection](src/modules/guard/README.md) explains private folders, team setup, deletion reviews, excluded notes and how to restore a local version.
 
 ## Task comments

@@ -2,6 +2,7 @@ import {
   createView, deleteView, layouts, openBoard, ownViews, updateView, viewFields, views,
   type BoardView, type Filter, type Name, type OwnSavedView, type SavedView, type ViewField, type ViewKey,
 } from "../../contracts/board.ts"
+import { recordAccess, type MayChange } from "../../contracts/access.ts"
 import { Refusal, type By, type Look, type Tx } from "../../kernel/index.ts"
 import { identities } from "../../shared/held.ts"
 import { forWorkspace, stripSearch } from "./looks.ts"
@@ -66,6 +67,9 @@ export const unsupportedIn = ({ layout, swimlane, checkboxes }: BoardView, guest
 const isMaker = (row: SavedView, by: By, { workspace, me, device }: ViewContext) => workspace === "solo" ? by.person === me : !!row.$.made.by && by.person === identities(workspace, me, device)(row.$.made.by.person, row.$.made)
 const isShared = (row: Saved) => "shared" in row && row.shared
 export const mayChange = (row: Saved, by: By, context: ViewContext) => "owner" in row ? row.owner === by.person : isMaker(row, by, context)
+export const mayChangeView: MayChange<typeof views> = (change, by) => recordAccess(
+  change.is === "create" || isMaker(change.before, by, { workspace: by.solo ? "solo" : "team", me: by.person, device: by.device })
+)
 export function savedViews(look: Look, context: ViewContext, of = "task"): { readonly own: readonly Saved[]; readonly shared: readonly SavedView[] } {
   const all = [...look.all(views)].filter(row => row.of === of)
   if (context.workspace === "solo") return { own: all, shared: [] }

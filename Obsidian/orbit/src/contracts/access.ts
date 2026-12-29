@@ -9,6 +9,10 @@ export interface Actor extends By {
   readonly restores: boolean;
 }
 
+export function recordAccess(allowed: boolean): May {
+  return allowed ? { yes: true } : { yes: false, code: "not-allowed", says: { en: "You cannot change this record.", zh: "你无权修改这条记录。" } };
+}
+
 export function localRights(here: Pick<Watch, "workspace" | "me" | "role">, by: By) {
   const local = by.person === here.me;
   const solo = local && here.workspace.kind === "solo";
@@ -25,7 +29,7 @@ declare const readsOf: unique symbol;
 export type RecordChange<C extends AnyCollection, R extends AnyCollection = never> = {
   readonly [readsOf]?: (of: R) => void;
   readonly key: KeyOf<C>;
-  readonly other: <O extends C | R>(of: O, key: KeyOf<O>, include?: "restoring") => Known<O> | "new" | null;
+  readonly other: <O extends C | R>(of: O, key: KeyOf<O>, include?: "restoring" | "deleted") => Known<O> | "new" | null;
 } & (
   | { readonly is: "create"; readonly set: { readonly [F in FieldOf<C>]?: Written<Rec<C>[F]> } }
   | Known<C> & { readonly is: "delete" | "restore" }

@@ -1,3 +1,5 @@
+import { recordAccess, type MayChange } from "../../contracts/access.ts";
+import { madeBy } from "../../shared/held.ts";
 import { GITHUB_LOGIN, identityReads, personOfLogin } from "../../contracts/identity.ts";
 import { watchPoint } from "../../shared/points.ts";
 import {
@@ -125,6 +127,10 @@ async function earlier(files: DeviceFiles, now: number, members: Set<string>, pr
   }
   return { team, old };
 }
+
+export const mayChangeReport: MayChange<typeof orbitDevices> = (change, by) => recordAccess(
+  change.key === by.device && (change.is === "create" || madeBy(change.before.$.made, by) && change.before.$.made.device === by.device)
+);
 
 export function deviceReports(context: Context) {
   const solo = context.workspace.kind === "solo";

@@ -34,6 +34,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ### Fixed
 
+- Undo and conflict choices now respect who owns a saved board view, who leads a project, and who can change team settings. They cannot remove someone else’s review decision.
 - Only the author can remove or merge shared memories. After joining a team, your agent can still merge private entries and forget them with your approval. Sharing or taking back a changed entry requires another review. Shared answers can use relevant lent sentences without exposing private sources, details or state errors.
 - A colleague’s request now omits private quotes from shared notes. Orbit also rejects stale context when a file moves, disappears, or changes sharing scope.
 - After local storage is cleared, Orbit waits for you to choose an identity even if the vault has only one author. It warns about missing local drafts and no longer opens that author’s private records automatically.

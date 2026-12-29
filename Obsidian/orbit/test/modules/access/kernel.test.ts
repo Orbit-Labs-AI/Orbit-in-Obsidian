@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createEntry, forgetEntries, forgotten, traceOf } from "../../../src/contracts/memory.ts";
+import { mentionLinkKey } from "../../../src/contracts/mention.ts";
 import { byMember, shareWriting } from "../../../src/contracts/metrics.ts";
 import { accessModule, recordRule, recordRules, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
-  byPerson, collection, contract, deviceSettings, each, implement, key, maybe, named, operation, questions,
+  byPerson, collection, contract, deviceSettings, digest, each, implement, key, maybe, named, operation, questions,
   resolveConflict, settings, shape, switchModule, text, undo, updateSettings, whole, writes, type By, type Change, type Module, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -323,34 +324,129 @@ test("a private forgotten memory can be undone after joining a team under a diff
   assert.equal(team.me.get(forgotten, marker.key)?.lifted, false);
 });
 
-test("only access guards, and each shared collection is accounted for by its owner or explicitly unguarded", () => {
+test("the registered owners check actual changes, including undo and conflict choices", { tags: ["access.check"] }, async t => {
+  const world = new World();
+  const owners = new Set(["board", "config", "delivery", "git", "inbox", "layout", "lifecycle", "mention", "project", "review", "sync", "transfer"]);
+  const installed = modules.filter(m => owners.has(m.of.id)).map(({ of }) => ({
+    of: contract({ id: of.id, collections: of.collections!, gives: of.gives?.filter(g => g.to === recordRules) ?? [] }),
+    load: async () => ({ default: () => ({}) }),
+  }));
+  const device = new Device(world, [...access, ...installed], "ann");
+  device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Harbour" } });
+  const orbit = await device.open();
+  t.after(() => device.close());
+  for (const owner of owners) await world.finish(orbit.part(owner).start());
+  const guard = orbit.part("access").living!.guard!;
+  const ann = orbit.me.by, bob = { person: "bob" }, agent = { ...ann, agent: { id: "alphaino" } };
+  const here = orbit.store.device;
+  const row = (name: string, id: string, set: Change["set"]): Change => ({ in: name, id, set, seen: [], made: true });
+  const view = row("board.views", "view:one", { name: "Board", shared: true });
+  const project = row("project.projects", "project:one", { name: "Project", lead: "ann", archived: false });
+  const mark = row("inbox.marks", "mark:one", { person: "ann" });
+  const startup = row("layout.startup", "team", { entries: [] });
+  const tabs = row("layout.tab-handoff", "ann--" + here, { person: "ann", device: here });
+  const offer = row("layout.team-template", "offer", { publishedBy: "ann" });
+  const config = row("config.obsidian-shared", "app.json", { content: "{}" });
+  const letter = row("delivery.letters", "letter", { line: "sent" });
+  const receipt = row("git.receipts", "receipt", { line: "backup" });
+  const link = row("mention.links", mentionLinkKey("note", "ann"), { source: "note", person: "ann" });
+  const move = row("lifecycle.moves", "ticket:one", { path: "Note.md" });
+  const outcome = row("lifecycle.outcomes", move.id, { state: "applied" });
+  const edit = row("sync.editing", digest(JSON.stringify([here, ""])), { agent: "", note: "note" });
+  const report = row("transfer.devices", here, { build: "1" });
+  const decision = {
+    id: "answer", by: "ann", kind: "approve", round: 1, version: "v1", versionAt: 1, reason: "", supersedes: [],
+    at: "2026-12-29T00:00:00.000Z",
+  };
+  const review = row("review.reviews", "review:one", { "decisions/answer": decision });
+  const snapshot = row("review.texts", "review-text:one", { text: "Reviewed" });
+  const records = [view, project, mark, startup, tabs, offer, config, letter, receipt, link, move, outcome, edit, report, review, snapshot];
+  await world.finish(orbit.store.commit({ by: ann, via: "test", op: "test.seed", do: records }));
+  const may = (record: Change, by: By, set?: Change["set"], operation: Operation = resolveConflict) => guard.may({
+    operation, by, via: "window", input: {}, changes: [set ? { in: record.in, id: record.id, seen: [], set } : record],
+  }).yes;
+  const refused = [
+    [view, { name: "Taken" }], [project, { lead: "bob" }], [mark, { readMark: { round: "a", on: true } }],
+    [startup, { entries: [] }], [tabs, { paths: [] }], [offer, { publishedBy: "bob" }], [config, { content: "{}" }],
+    [letter, { line: "changed" }], [receipt, { signature: "changed" }], [link, { words: "changed" }],
+    [move, { destination: "Elsewhere" }], [outcome, { state: "retrying" }], [edit, { section: "elsewhere" }],
+    [report, { build: "2" }], [review, { "decisions/answer": null }], [snapshot, { text: "Edited" }],
+  ] as const;
+  assert.deepEqual(refused.filter(([record, patch]) => may(record, bob, patch)).map(([record]) => record.in), []);
+  assert.deepEqual(records.filter(record => may(record, bob, { $gone: true }, undo)).map(record => record.in), []);
+  assert.deepEqual(records.filter(record => may(record, bob, { $gone: null }, undo)).map(record => record.in), []);
+  for (const record of [view, project, mark, tabs, link, move, edit, report, review, snapshot]) {
+    assert.equal(may(record, ann, { $gone: true }, undo), true, record.in);
+  }
+  assert.equal(may(move, ann, { destination: "Elsewhere" }), false);
+  assert.equal(may(outcome, ann, { state: "retrying" }), true);
+  assert.equal(may(outcome, bob), false);
+  assert.equal(may(letter, agent), false);
+  assert.equal(may(receipt, ann, { line: "changed" }), false);
+  assert.equal(may(project, ann, { lead: "bob" }), true);
+  assert.equal(may(view, ann, { name: "New" }), true);
+  assert.equal(may(mark, agent, { readMark: { round: "a", on: true } }), false);
+  assert.equal(may({ ...startup, id: "person:ann" }, ann), true);
+  assert.equal(may({ ...startup, id: "person:bob" }, ann), false);
+  assert.equal(may(tabs, ann, { person: "bob" }), false);
+  assert.equal(may(edit, ann, { agent: "other" }), false);
+  assert.equal(may(edit, agent, { section: "other" }), false);
+  assert.equal(may({ ...report, id: "other" }, ann), false);
+  assert.equal(may({ ...link, set: { ...link.set, person: "bob" } }, ann), false);
+  assert.equal(may({ ...mark, set: { person: "bob" } }, ann), false);
+  assert.equal(may({ ...project, set: { lead: "bob" } }, ann), false);
+  assert.equal(may(review, agent), false);
+  assert.equal(may(review, bob, { "decisions/answer": decision }), false);
+  assert.equal(may(review, ann, { "decisions/answer": null }, undo), true);
+  assert.equal(may(review, agent, { $gone: true }, undo), false);
+  assert.equal(may(snapshot, agent), false);
+  assert.equal(may(review, bob), false);
+  assert.equal(may(review, ann), true);
+  assert.equal(may(review, agent, { "decisions/next": { ...decision, id: "next" } }, create), false);
+  assert.equal(may(review, ann, { "decisions/answer": { ...decision, kind: "send-back" } }, create), false);
+  assert.equal(may(review, bob, { "decisions/next": { ...decision, by: "bob", id: "next" } }, create), true);
+  assert.equal(may(offer, ann, { $gone: true }, undo), false);
+  orbit.setRole("maintainer");
+  assert.equal(may(config, ann, { content: "{}" }), true);
+  assert.equal(may(startup, ann, { entries: [] }), true);
+  assert.equal(may(offer, ann, { $gone: true }, undo), true);
+  assert.equal(may(offer, ann, { publishedBy: "bob" }), false);
+  assert.equal(may({ ...startup, id: "person:bob" }, ann), false);
+  orbit.setRole(undefined);
+  assert.equal(may(config, ann, { content: "{}" }, undo), false);
+});
+
+test("only access guards, and each shared collection has one owner rule or an explicit write policy", () => {
   assert.deepEqual(modules.filter(m => m.of.guards === true).map(m => m.of.id), ["access"]);
   assert.deepEqual(modules.filter(m => m.of.guards === "shared").map(m => m.of.id), ["docmodel", "document"]);
-  const unguarded = [deviceSettings, questions].map(c => c.id);
+  assert.equal(deviceSettings.place, "device");
+  assert.equal(questions.place, "device");
+  const policies = {
+    "alphaino.readings": "keepReading only creates private evidence for the active local request.",
+    "anchor.passages": "Any member may reposition a passage or set its step. The anchor operations check scope and evidence.",
+    "cite.references": "Members maintain a common bibliography, including corrections, merging and removal.",
+    "document.files": "The document module guards the shared file register directly.",
+    "forge.publications": "Publication history is keyed by note and remote issue or pull request, not by publisher; a later publication updates it.",
+    "graph.places": "Any member can position a visible task card on the shared graph.",
+    "identity.groups": "Members manage shared mention groups, which grant no roles.",
+    "lifecycle.kept": "Settle refreshes the file references of a shared item, not a person's choices.",
+    "search.saved": "Save creates private searches only; change and delete require a private row.",
+  };
+  const withoutRule: string[] = [];
   for (const { of } of modules) {
     const rules = of.gives?.filter(g => g.to === recordRules) ?? [];
+    for (const rule of rules) {
+      const data = rule.data as NonNullable<typeof recordRules.data>;
+      assert.equal(rule.id, data.of.id);
+      assert.ok(of.collections?.includes(data.of), rule.id);
+      assert.notEqual(data.of.place, "device", rule.id);
+    }
     for (const collection of of.collections ?? []) {
-      const found = rules.filter(g => g.id === collection.id);
-      if (!found.length) unguarded.push(collection.id);
-      else assert.equal(found.length, 1);
+      if (collection.place === "device") continue;
+      const count = rules.filter(g => g.id === collection.id).length;
+      if (!count) withoutRule.push(collection.id);
+      else assert.equal(count, 1, collection.id);
     }
   }
-  assert.deepEqual(unguarded.sort(), [
-    "agent.answers", "agent.parts", "agent.programs", "agent.requests", "alphaino.nexts", "alphaino.readings",
-    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
-    "cite.references", "comment.selections", "component.device", "config.appearance-state", "config.device-settings", "config.obsidian-shared", "config.start",
-    "decision.drafts", "delivery.choices", "delivery.evidence", "delivery.letters", "delivery.set-aside", "detail.blanks",
-    "docmodel.intents", "document.files", "document.snapshot", "editor.drafts", "export.memory", "forge.attempts",
-    "forge.connection", "forge.news", "forge.publications", "forge.pulls", "forge.requests", "git.receipts", "graph.places", "guard.held-config", "guard.private-moves",
-    "guard.signer-pin", "history.looks", "identity.folder-moves", "identity.groups", "identity.known",
-    "inbox.clock", "inbox.marks", "inbox.reports", "inbox.snapshots", "layout.device-state", "layout.startup",
-    "layout.tab-handoff", "layout.team-template", "lifecycle.copied", "lifecycle.kept", "lifecycle.moves", "lifecycle.outcomes",
-    "lint.aside", "logs.incidents", "logs.runs", "memory.looks",
-    "mention.links", "mention.put-away", "mention.sendings", "message.drafts",
-    "model.choices", "model.consents", "model.exchanges", "model.payers", "model.servers", "notify.here", "notify.told",
-    "ops.questions", "project.projects", "review.reviews", "review.texts", "search.recent", "search.saved",
-    "store.pending-erases", "sync.conflict-receipts", "sync.decisions", "sync.editing", "sync.stops",
-    "template.runs", "tool.approvals", "tool.plans",
-    "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "ui.looks",
-  ]);
+  assert.deepEqual(withoutRule.sort(), Object.keys(policies).sort());
 });

@@ -1,10 +1,11 @@
+import { recordAccess, type Actor, type MayChange } from "../../contracts/access.ts";
 import type { FileKey } from "../../contracts/document.ts";
 import {
   archiveProject, deleteProject, projectRights, projects, restoreProject, updateProject,
   type Project,
 } from "../../contracts/project.ts";
 import { fileReferences, type References } from "../../contracts/reference.ts";
-import type { Context, Look, May } from "../../kernel/index.ts";
+import type { Context, Look, May, Stamp } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
 import { identities } from "../../shared/held.ts";
 
@@ -20,16 +21,31 @@ export function mayChangeProject(
   action: keyof typeof projectRights,
   deleted: boolean,
 ): May {
-  const solo = context.workspace.kind === "solo";
-  const who = identities(context.workspace.kind, context.me, context.device);
-  const wrote = look.wrote(projects, row.key, "lead");
+  const { person } = look.by;
+  return projectAccess({ solo: context.workspace.kind === "solo" && person === context.me, device: context.device, person },
+    row, look.wrote(projects, row.key, "lead"), action, deleted);
+}
+
+export const mayChangeProjectRecord: MayChange<typeof projects> = (change, by) => {
+  if (change.is === "create") return recordAccess(by.solo ? !change.set.lead : change.set.lead === by.person);
+  const action = change.is !== "change" ? change.is
+    : change.field === "lead" || change.field === "members" ? "people"
+    : change.field === "archived" ? change.new ? "archive" : "unarchive" : "update";
+  return projectAccess(by, change.before, change.wrote("lead"), action, change.is === "restore");
+};
+
+function projectAccess(
+  { solo, person, device }: Pick<Actor, "solo" | "person" | "device">, row: Project, wrote: Stamp | null,
+  action: keyof typeof projectRights, deleted: boolean,
+): May {
+  const who = identities(solo ? "solo" : "team", person, device);
   const lead = row.lead && wrote ? who(row.lead, wrote) : null;
   const rule = projectRights[action], roles = new Set(["member"]);
-  if (solo && context.me === look.by.person) roles.add("maintains");
+  if (solo) roles.add("maintains");
   if (!row.lead) roles.add("unowned");
-  if (look.by.person === lead) roles.add("leads");
+  if (person === lead) roles.add("leads");
   const maker = authorOf(row.$.made);
-  if (maker && look.by.person === who(maker.person, row.$.made)) roles.add("made");
+  if (maker && person === who(maker.person, row.$.made)) roles.add("made");
   const state = deleted ? "deleted" : row.archived ? "archived" : "live";
   if (!rule.roles.some(role => roles.has(role))) return { yes: false, code: "not-allowed", says: deny.notAllowed };
   if (rule.state !== "any" && rule.state !== state) return { yes: false, code: "unavailable", says: deny.unavailable };

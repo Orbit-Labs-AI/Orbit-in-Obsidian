@@ -1,9 +1,38 @@
 import {
-  reviewActions, reviewRights, reviews, type Enough, type Review, type ReviewAction, type ReviewDecision, type ReviewEvaluation, type ReviewRequest, type ReviewRole, type ReviewTeam,
+  reviewActions, reviewRights, reviews, type reviewTexts, type Enough, type Review, type ReviewAction, type ReviewDecision, type ReviewEvaluation, type ReviewRequest, type ReviewRole, type ReviewTeam,
 } from "../../contracts/review.ts";
-import type { By, Day, Look } from "../../kernel/index.ts";
+import { recordAccess, type MayChange } from "../../contracts/access.ts";
+import { same, type By, type Day, type Look } from "../../kernel/index.ts";
 import { authorOf } from "../../shared/author.ts";
-import type { Who } from "../../shared/held.ts";
+import { madeBy, type Who } from "../../shared/held.ts";
+
+export const mayChangeReviewText: MayChange<typeof reviewTexts> = (change, by) => recordAccess(
+  !by.agent && (change.is === "create" || by.restores && change.is !== "change" && madeBy(change.before.$.made, by))
+);
+
+export const mayChangeReview: MayChange<typeof reviews> = (change, by) => {
+  const own = (entry: ReviewRequest | ReviewDecision) => entry.by === by.person && ("agent" in entry
+    ? entry.agent === (by.agent?.id ?? null) && (!by.agent || entry.kind !== "reopen") : !by.agent);
+  if (change.is === "create") return recordAccess((!by.agent || !change.set.decisions?.length)
+    && (change.set.decisions ?? []).every(own) && (change.set.requests ?? []).every(own));
+  if (change.is !== "change") return recordAccess(by.restores && !by.agent && madeBy(change.before.$.made, by)
+    && change.before.requests.every(own) && change.before.decisions.every(own));
+  if (change.field !== "requests" && change.field !== "decisions") return recordAccess(false);
+  if (change.field === "decisions" && by.agent) return recordAccess(false);
+  const prior = new Map<string, ReviewRequest | ReviewDecision>();
+  for (const entry of change.old) prior.set(entry.id, entry);
+  for (const entry of change.new) {
+    const previous = prior.get(entry.id);
+    if (previous ? !same(previous, entry) : !own(entry) || by.restores) return recordAccess(false);
+    prior.delete(entry.id);
+  }
+  if (by.restores && !prior.size) return recordAccess(false);
+  for (const entry of prior.values()) {
+    const stamp = change.wrote(change.field, entry.id);
+    if (!by.restores || by.agent || !own(entry) || !stamp || !madeBy(stamp, by)) return recordAccess(false);
+  }
+  return recordAccess(true);
+};
 
 /** What of a record holds: whoever is named, resolved to the person he is here, and only the decisions that he made himself. */
 export interface Held {

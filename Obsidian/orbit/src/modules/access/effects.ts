@@ -54,10 +54,10 @@ export function effects(look: Look, changes: readonly Change[], actor: Actor) {
     return before ? { before, wrote: (field, member) => look.wrote(of, key, field, member) } : null;
   };
   return ({ of, reads, may }: RecordRule, { id: key, made, set }: Change): May => {
-    const other = (collection: AnyCollection, id: string, include?: "restoring") => {
+    const other = (collection: AnyCollection, id: string, include?: "restoring" | "deleted") => {
       if (of !== collection && !reads.includes(collection)) throw new Error("Undeclared collection");
       const state = entering.get(collection.id)?.get(id);
-      return state === "new" ? state : known(collection, id, include === "restoring" && state === include);
+      return state === "new" ? state : known(collection, id, include === "deleted" || include === "restoring" && state === include);
     };
     const base = { key, other };
     if (Object.hasOwn(set, "$gone") && Object.keys(set).length !== 1) {

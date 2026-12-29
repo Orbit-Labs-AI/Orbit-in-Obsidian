@@ -14,6 +14,8 @@ Git sync pauses deletions in either direction when the number of missing files e
 
 ## What rules can't prevent
 
+Orbit checks your current rights before it saves a change, including when you undo a change or choose a version after a conflict. Only a maintainer can change the team’s startup list. That role does not let you change someone else’s personal startup list, rename their saved board view, or take back their review decision. If one change is refused, Orbit saves none of the changes in that action.
+
 Files that were already pushed to Git before being excluded remain in the remote repository until removed from the remote and its history. Stopping sync does not erase earlier copies.
 
 These checks apply to transfers through Orbit. They cannot stop someone sending a file with another Git program.
