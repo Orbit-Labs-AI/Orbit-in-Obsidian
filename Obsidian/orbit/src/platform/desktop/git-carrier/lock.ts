@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Clock } from "../../../kernel/index.ts";
 import { Trouble } from "./trouble.ts";
+import { inspectWindows } from "../windows-job.ts";
 
 const run = async (file: string, ...args: string[]) => (await promisify(execFile)(file, args, {
   timeout: 5000, windowsHide: true, env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
@@ -16,9 +17,7 @@ async function identity(pid: number) {
     return { boot: await readFile("/proc/sys/kernel/random/boot_id", "utf8"), start: stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] };
   }
   if (process.platform === "win32") {
-    const ps = join(process.env.SystemRoot ?? "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe");
-    const [boot, start] = (await run(ps, "-NoProfile", "-NonInteractive", "-Command",
-      "(Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime().Ticks; (Get-Process -Id " + pid + ").StartTime.ToUniversalTime().Ticks")).split(/\s+/);
+    const [boot, start] = (await inspectWindows("--owner", [String(pid)])).split(/\s+/);
     return { boot, start };
   }
   return { boot: await run("/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"), start: await run("/bin/ps", "-p", String(pid), "-o", "lstart=") };
