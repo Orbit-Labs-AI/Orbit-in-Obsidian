@@ -119,10 +119,10 @@
 
   .orbit-dependency-graph-scroller {
     min-block-size: 0;
-    overflow: hidden auto;
+    overflow: hidden scroll;
     overflow-anchor: none;
     padding: 3px;
-    margin: -3px;
+    margin: -3px 0 0 -3px;
     touch-action: pan-y;
   }
 
@@ -409,13 +409,18 @@
     position: relative;
     min-block-size: 0;
     overflow: hidden auto;
-    border-block-start: 1px solid var(--orbit-line);
-    padding-block: 0.75em;
+    margin-inline-start: -10px;
+    padding-inline-start: 10px;
+    padding-block-end: 0.75em;
     background: var(--orbit-ground);
     overflow-wrap: anywhere;
   }
 
   .orbit-dependency-graph[data-beside] > .orbit-dependency-graph-explains {
+    padding-block-end: 0;
+  }
+
+  .orbit-dependency-graph[data-beside] > .orbit-dependency-graph-explains > .orbit-dependency-graph-top {
     border-block-start: 0;
     padding-block-start: 0;
   }
@@ -426,15 +431,20 @@
     max-block-size: 40vh;
   }
 
+  .orbit-dependency-graph-explains .orbit-dependency-graph-name {
+    padding-block: 0.25em;
+  }
+
   .orbit-dependency-graph-top {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    border-block-start: 1px solid var(--orbit-line);
+    background: var(--orbit-ground);
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     column-gap: 0.75em;
-    padding-block-end: 0.5em;
-  }
-
-  .orbit-dependency-graph-close {
-    margin-inline-end: calc((var(--orbit-text) * 1.125 - var(--orbit-target)) / 2);
+    padding-block: 0.5em;
   }
 
   .orbit-dependency-graph-foot {

@@ -21,11 +21,12 @@ export async function within<T>(ms: number, what: string, work: Promise<T>): Pro
 }
 
 /** Chrome without a window. Only a call that waits keeps this program running, never the open Chrome; it ends with the program. Every call has an end after `patience`; when Chrome itself is silent or gone, all calls end at once, also those that come later. */
-export async function openChrome({ patience = 20_000 } = {}) {
+/** With `bars` a scroll bar takes room, as it does on Windows and in Obsidian's own styles. */
+export async function openChrome({ patience = 20_000, bars = false } = {}) {
   const program = places.find(place => place && existsSync(place));
   if (!program) throw new Error("Chrome not found; set CHROME_PATH");
   const profile = mkdtempSync(join(tmpdir(), "orbit-ui-"));
-  const chrome = spawn(program, [...flags, `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
+  const chrome = spawn(program, [...flags.filter(flag => !bars || flag !== "--hide-scrollbars"), `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
   const to = chrome.stdio[3] as Socket, from = chrome.stdio[4] as Socket, gone = once(chrome, "close").catch(() => {});
   const waiting = new Map<number, Call>(), windows = new Set<string>(), ids = new WeakMap<Screen, string>(), logs: string[] = [];
   let rest = Buffer.alloc(0), serial = 0, ended: string | undefined, asking: Promise<unknown> | undefined;
