@@ -277,7 +277,7 @@ export class Answers implements Answering {
     const lost = !isNote(to) ? null : typeof found === "string" ? found : now && now.over !== null && isStill(to, now) ? "unsure" : null;
     return { to: place, seen: {
       text, whole, why: lost ?? row.why ?? null, says: lost ? worded({ why: lost, says: null, drew }) : row.says ?? null, how: to?.how ?? null,
-      was: isNote(to) ? to.was : null, now: now && (now.over === null ? wordsOf(now) : `${now.over}\n\n${wordsOf(now)}`),
+      was: isNote(to) ? to.was : null, now: now && wordsOf(now), over: now?.over ?? null,
       seen: place && wayTo("request:any", { to: place, text }) ? digest(JSON.stringify([text, place, press])) : null,
     } };
   }

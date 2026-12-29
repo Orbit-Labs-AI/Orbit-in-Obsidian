@@ -78,18 +78,17 @@ test("where the document model is unsure after another device's change, the answ
   await desk.go();
   assert.deepEqual([desk.text, desk.state(sent), desk.kept(sent)?.why], [now, ["failed", "not-placed"], "unsure"]);
   const view = await desk.look(sent);
-  assert.deepEqual([view.was, view.now], [LINE, "# Delta\n\n" + LINE]);
+  assert.deepEqual([view.was, view.now, view.over], [LINE, LINE, "# Delta"]);
   await desk.place(sent, view.seen!);
   assert.equal(desk.text, now.replace(LINE, LINE + "\n\n" + TEXT));
 });
 
 const TWIN = NOW + "\n## Other section\n\n" + LINE + "\n";
-const OTHER = "## Other section\n\n" + LINE;
 const twins = (): MemoryPages => { const notes = new MemoryPages(); notes.files.set(NOTE, TWIN); return notes; };
 
 test("an uncertain place is no place: while the same words stand elsewhere, what another device did to the note lets nothing be written by itself", { tags: ["agent.answer-in-note"] }, async () => {
   const cases: readonly (readonly [string, string | null])[] = [
-    [TWIN.replace("30", "31"), OTHER], [TWIN.replace(LINE, ""), OTHER], [TWIN.replace(LINE + "\n\n", ""), OTHER], [TWIN.replace("Nobody", "Somebody").replace("# Delta", "# Epsilon"), null],
+    [TWIN.replace("30", "31"), LINE], [TWIN.replace(LINE, ""), LINE], [TWIN.replace(LINE + "\n\n", ""), LINE], [TWIN.replace("Nobody", "Somebody").replace("# Delta", "# Epsilon"), null],
   ];
   for (const [now, shown] of cases) {
     const desk = await new NoteDesk(twins()).open(), sent = await desk.askNote();
@@ -97,7 +96,7 @@ test("an uncertain place is no place: while the same words stand elsewhere, what
     await desk.go();
     assert.deepEqual([desk.text, desk.state(sent), desk.kept(sent)?.why, desk.kept(sent)?.text], [now, ["failed", "not-placed"], "unsure", TEXT]);
     const view = await desk.look(sent);
-    assert.deepEqual([view.now, view.seen !== null, view.why], [shown, shown !== null, "unsure"]);
+    assert.deepEqual([view.now, view.over, view.seen !== null, view.why], [shown, shown && "## Other section", shown !== null, "unsure"]);
   }
   const copied = await new NoteDesk().open(), sent = await copied.askNote();
   copied.notes.outside(NOTE, TWIN.replace("30", "31"));
@@ -125,7 +124,8 @@ test("a passage that the document model finds again by its neighbours still wait
   assert.equal(out.blocks[0]!.text, long);
   await desk.go();
   assert.deepEqual([desk.text, desk.kept(sent)?.why], [now, "unsure"]);
-  assert.equal((await desk.look(sent)).now, "# Delta\n\n" + long);
+  const { now: stands, over } = await desk.look(sent);
+  assert.deepEqual([stands, over], [long, "# Delta"]);
 });
 
 test("an old press never follows the words to another place: it refuses, and the next look says what stands there now", { tags: ["agent.answer-in-note"] }, async () => {
@@ -136,7 +136,7 @@ test("an old press never follows the words to another place: it refuses, and the
     desk.notes.outside(NOTE, now);
     await assert.rejects(desk.place(sent, seen!), refused("moved"));
     const next = await desk.look(sent);
-    assert.deepEqual([desk.text, next.now, next.why, next.text], [now, now.includes("Unrelated") ? OTHER.replace("Other section", "Unrelated") : OTHER, "unsure", TEXT]);
+    assert.deepEqual([desk.text, next.now, next.over, next.why, next.text], [now, LINE, now.includes("Unrelated") ? "## Unrelated" : "## Other section", "unsure", TEXT]);
     assert.notEqual(next.seen, seen);
   }
 });
