@@ -1,8 +1,7 @@
-import type { Signal } from "@preact/signals";
 import { finds, listFinds, retryMove, settle, type Find } from "../../contracts/lifecycle.ts";
 import type { Of, Screen, Stay } from "../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, Button, EmptyState, FilterChip, h, list, mount, state, toast, type Child, type Words,
+  ActionRow, AlertBar, Button, EmptyState, FilterChip, h, list, mount, state, toast, type Child, type State, type Words,
 } from "../../ui/index.ts";
 
 type FindsOut = Of<typeof listFinds.output>;
@@ -15,13 +14,13 @@ export async function showFinds(screen: Screen, stay: Stay) {
   const initialOf = (screen.input as { readonly of?: Find } | undefined)?.of;
   const active = state<Find | undefined>(initialOf);
   const data = state<FindsOut | null>(null);
-  const flagOf = (of: Find | undefined): Signal<boolean> => ({
+  const flagOf = (of: Find | undefined): State<boolean> => ({
     get value() { return active.value === of; },
     set value(on: boolean) { if (on) active.value = of; else if (active.peek() === of) active.value = undefined; },
     peek: () => active.peek() === of,
-  }) as unknown as Signal<boolean>;
+  }) as unknown as State<boolean>;
   const allFlag = flagOf(undefined);
-  const flags = new Map<Find, Signal<boolean>>((Object.keys(finds) as Find[]).map(of => [of, flagOf(of)]));
+  const flags = new Map<Find, State<boolean>>((Object.keys(finds) as Find[]).map(of => [of, flagOf(of)]));
 
   const load = async (of: Find | undefined) => {
     const { out } = await stay.call(listFinds, of ? { of } : {});

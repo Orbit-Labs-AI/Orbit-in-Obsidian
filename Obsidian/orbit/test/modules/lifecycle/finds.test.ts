@@ -15,7 +15,7 @@ import { reference, type Reference, type References } from "../../../src/contrac
 import { reviewModule, submitReview } from "../../../src/contracts/review.ts";
 import { createTask, taskModule, tasks } from "../../../src/contracts/task.ts";
 import {
-  agree, contract, files, give, implement, offer, Orbit, questions, Refusal, updateSettings, type Files, type Module, type Setup,
+  agree, contract, files, give, implement, offer, Orbit, questions, Refusal, updateSettings, type Files, type Module, type Setup, type Stay,
 } from "../../../src/kernel/index.ts";
 import { World } from "../../kit/world/world.ts";
 import { domHost } from "../../ui/dom-host.ts";
@@ -349,7 +349,7 @@ test("finds dialog filters on a chip press and offers deleting a loose thread", 
     dom.win.document.body.appendChild(el);
     const end = new AbortController();
     const base = orbit.stay(orbit.me, end.signal);
-    const stay = { ...base, call: (op: Parameters<typeof base.call>[0], input: unknown, options?: Parameters<typeof base.call>[2]) => { calls.push([op.id, input]); return base.call(op, input, options); } };
+    const stay = { ...base, call: (op: any, input: any, options?: any) => { calls.push([op.id, input]); return base.call(op, input, options); } } as unknown as Stay;
     const screen = { el, input: {}, signal: end.signal, host: dom.host, title: () => {}, pressed: () => orbit.press(), close: () => end.abort() } as never;
     await showFinds(screen, stay);
     await flushed();
