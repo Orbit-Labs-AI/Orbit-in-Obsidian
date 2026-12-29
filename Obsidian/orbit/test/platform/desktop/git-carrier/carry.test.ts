@@ -69,6 +69,9 @@ test("when both changed a page both versions are kept, and the one here stays", 
   assert.equal(await ben.git("--git-dir", server, "show", "main:Plan.md"), "Ann's");
   assert.deepEqual(ben.clashes, [{ path: "Plan.md", base: "one\n", ours: "Ben's\n", theirs: "Ann's\n" }]);
   assert.deepEqual(ben.carrier.place("Plan.md"), { at: "held-back", why: "clash" });
+  await ben.write("Plan.md", "Ben's new text\n");
+  await ben.now();
+  assert.deepEqual(ben.clashes.map(row => row.ours), ["Ben's\n", "Ben's new text\n"]);
   await ben.stop();
 });
 

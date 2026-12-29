@@ -69,7 +69,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
     signal.throwIfAborted();
     const current = hooks?.current;
     const [a, b] = order(ours, theirs) <= 0 ? [ours, theirs] : [theirs, ours];
-    const hold = { path, hold: "clash" } as const;
+    const hold = { path, hold: "clash", ...(hooks?.carrier && { retry: true as const }) } as const;
     const ready = (bytes: Uint8Array | null, records: Key<"conflict">[] = []): Landing => ({ path, bytes, records });
     const allowed = permitted([path], signal);
     if (!allowed || !generation) return hold;
@@ -199,7 +199,7 @@ export function join(context: Context, ledger: Pick<ConflictLedger, "save">, fil
         }
         catch {
           caller.signal.throwIfAborted();
-          done.push({ path: entry.path, hold: "clash" });
+          done.push({ path: entry.path, hold: "clash", ...(turn && { retry: true as const }) });
         }
       }
       return done;

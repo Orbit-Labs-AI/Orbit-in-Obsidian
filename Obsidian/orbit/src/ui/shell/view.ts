@@ -181,10 +181,10 @@ export function substitute(app: App, declared: Declared, stay: Stay, report: (er
     const on = present && stay.setting(instead.when);
     pending = pending.then(() => set(on)).catch(report);
   };
-  stay.items(views, items => { present = items.some(item => item.id === declared.what.id); move(); });
-  stay.settings([instead.when], move);
+  const stopItems = stay.items(views, items => { present = items.some(item => item.id === declared.what.id); move(); });
+  const stopSettings = stay.settings([instead.when], move);
   workspace.onLayoutReady(() => { if (!stay.signal.aborted) { ready = true; move(); } });
-  stay.leaving(() => pending.then(() => set(false)));
+  stay.leaving(() => { stopItems(); stopSettings(); return pending.then(() => set(false)); });
 }
 
 export async function searchVault({ workspace }: App, query: string) {
