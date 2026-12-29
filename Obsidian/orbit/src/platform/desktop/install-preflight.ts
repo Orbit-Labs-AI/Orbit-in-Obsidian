@@ -71,6 +71,10 @@ export async function runInstallPreflight(
   }
 
   const topLevelNames = vaultKind === "folder" ? await readdir(vaultPath) : [];
+  const collaborationName = topLevelNames.find(name => name.toLowerCase() === "collaboration");
+  const collaborationStorePath = collaborationName ? path.join(vaultPath, collaborationName, "store.json") : null;
+  const collaborationStoreKind = collaborationStorePath ? await entryKind(collaborationStorePath) : null;
+  const collaborationStoreText = collaborationStorePath ? await readTextIfFile(collaborationStorePath, collaborationStoreKind) : null;
   const orbitPath = path.join(vaultPath, "Orbit");
   const orbitDirKind = vaultKind === "folder" ? await entryKind(orbitPath) : null;
   const orbitLogKind = orbitDirKind === "folder" ? await entryKind(path.join(orbitPath, "log")) : null;
@@ -159,6 +163,7 @@ export async function runInstallPreflight(
     scopeFileText,
     plugins,
     ...(buildSources ? { buildSources } : {}),
+    ...(collaborationStorePath ? { collaborationStoreKind, collaborationStoreText } : {}),
   };
 
   return evaluateInstallPreflight(snapshot, options, PRODUCT_NAME);

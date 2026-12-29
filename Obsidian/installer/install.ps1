@@ -220,7 +220,7 @@ function Fetch([string]$url, [string]$out, [string]$accept = '') {
 
 function Team-Reason([string]$v) {
   foreach ($s in @('Tools', 'tools')) {
-    foreach ($n in @('sync.json', 'collaboration-plugins.json')) { if (Has (P $v $s 'obsidian' $n)) { return "$s/obsidian/$n" } }
+    foreach ($n in @('sync.json', 'collaboration-plugins.json', 'team-plugins.json', 'protection.json')) { if (Has (P $v $s 'obsidian' $n)) { return "$s/obsidian/$n" } }
   }
   if (Has (P $v '.git' 'orbit-sync') Container) { return '.git/orbit-sync' }
   return ''
@@ -236,9 +236,33 @@ function Assert-OrbitSupportedVault {
     }
     if (-not $marker -and (Has (P $pluginsDir 'orbit-personal' 'manifest.json') Leaf)) {
       $ver = ''
-      try { $ver = [string](Read-Json (P $pluginsDir 'orbit-personal' 'manifest.json')).version }
-      catch { Stop-U 'The old plugin manifest orbit-personal/manifest.json cannot be read. Fix or remove it.' }
+      try {
+        $doc = Read-Json (P $pluginsDir 'orbit-personal' 'manifest.json')
+        if ($null -ne $doc -and $doc.PSObject.Properties['version']) { $ver = [string]$doc.version }
+      }
+      catch { Stop-U 'This vault may hold an unsupported Personal 0.0.1, but plugins/orbit-personal/manifest.json cannot be read as JSON. Repair or remove it, then run this installer again.' }
       if ($ver -match '^0\.0\.1(?:$|[+-])') { $marker = 'plugins/orbit-personal 0.0.1' }
+    }
+    if (-not $marker -and (Has (P $pluginsDir 'orbit-identity' 'manifest.json') Leaf)) {
+      $name = ''
+      try {
+        $doc = Read-Json (P $pluginsDir 'orbit-identity' 'manifest.json')
+        if ($null -ne $doc -and $doc.PSObject.Properties['name']) { $name = [string]$doc.name }
+      }
+      catch { Stop-U 'This vault may hold an unsupported Personal 0.0.1, but plugins/orbit-identity/manifest.json cannot be read as JSON. Repair or remove it, then run this installer again.' }
+      if ($name -ceq 'Orbit Personal' -or $name -ceq 'Orbit in Obsidian Personal') { $marker = 'plugins/orbit-identity' }
+    }
+    if (-not $marker) {
+      $collab = Get-ChildItem -LiteralPath $vaultPath -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq 'collaboration' } | Select-Object -First 1
+      if ($null -ne $collab -and (Has (P $collab.FullName 'store.json') Leaf)) {
+        $moved = ''
+        try {
+          $doc = Read-Json (P $collab.FullName 'store.json')
+          if ($null -ne $doc -and $doc.PSObject.Properties['movedBy']) { $moved = [string]$doc.movedBy }
+        }
+        catch { Stop-U "This vault may hold an unsupported Personal 0.0.1, but $($collab.Name)/store.json cannot be read as JSON. Repair or remove it, then run this installer again." }
+        if ($moved -ceq 'me') { $marker = "$($collab.Name)/store.json" }
+      }
     }
   }
   if ($marker) {
@@ -249,13 +273,28 @@ function Assert-OrbitSupportedVault {
 function Test-OldSharedList {
   if ($Edition -cne 'orbit' -or $Uninstall -or -not $teamReason) { return $false }
   if (-not (Has (P $vaultPath '.git'))) { return $false }
+  $rel = '.obsidian/community-plugins.json'
+  if (Get-Command git -ErrorAction SilentlyContinue) {
+    & git -C $vaultPath --no-optional-locks ls-files --error-unmatch -- $rel 2>$null | Out-Null
+    if ($LASTEXITCODE -eq 0) { return $true }
+    & git -C $vaultPath --no-optional-locks check-ignore -q -- $rel 2>$null | Out-Null
+    $code = $LASTEXITCODE
+    if ($code -eq 1) { return $true }
+    if ($code -eq 0) { return $false }
+  }
   $ignore = P $vaultPath '.gitignore'
   if (-not (Has $ignore Leaf)) { return $true }
   $ignored = $false
   foreach ($line in [System.IO.File]::ReadAllLines($ignore, $Utf8)) {
     $one = $line.Trim()
-    if ($one -ceq '!.obsidian/community-plugins.json') { return $true }
-    if (@('.obsidian/', '.obsidian/*', '.obsidian/community-plugins.json', '/.obsidian/', '/.obsidian/*', '/.obsidian/community-plugins.json') -ccontains $one) { $ignored = $true }
+    if (-not $one -or $one.StartsWith('#')) { continue }
+    $negated = $false
+    if ($one.StartsWith('!')) { $negated = $true; $one = $one.Substring(1) }
+    while ($one.StartsWith('/')) { $one = $one.Substring(1) }
+    while ($one.EndsWith('/')) { $one = $one.Substring(0, $one.Length - 1) }
+    if ($one -cin @('.obsidian', '.obsidian/*', '.obsidian/**', '.obsidian/community-plugins.json', 'community-plugins.json')) {
+      $ignored = -not $negated
+    }
   }
   return -not $ignored
 }
@@ -496,12 +535,14 @@ function Invoke-Changes {
     Ensure-Folder $configDir; Ensure-Folder $pluginsDir
     foreach ($id in $Plugins) {
       Ensure-Folder (P $pluginsDir $id)
-      foreach ($n in @('styles.css', 'manifest.json')) { Change-File (P $pluginsDir $id $n) (P $backup $id $n) (P $stage $id $n) }
+      foreach ($n in @('styles.css', 'manifest.json', 'main.js')) { Change-File (P $pluginsDir $id $n) (P $backup $id $n) (P $stage $id $n) }
     }
+    foreach ($id in $Plugins) { Assert-SameFile (P $pluginsDir $id 'main.js') (P $stage $id 'main.js') }
     if ($listChanged) { Change-File $enabledFile $savedList $nextList }
     else { Assert-EnabledUnchanged $oldList }
-    foreach ($id in $Plugins) { Change-File (P $pluginsDir $id 'main.js') (P $backup $id 'main.js') (P $stage $id 'main.js') }
   } else {
+    if ($listChanged) { Change-File $enabledFile $savedList $nextList }
+    else { Assert-EnabledUnchanged $oldList }
     foreach ($id in $Plugins) {
       $dir = P $pluginsDir $id
       if (Has $dir) { Change-File (P $dir 'main.js') (P $backup $id 'main.js') '' }
@@ -510,8 +551,6 @@ function Invoke-Changes {
       $dir = P $pluginsDir $id
       if (Has $dir) { foreach ($n in @('styles.css', 'manifest.json')) { Change-File (P $dir $n) (P $backup $id $n) '' } }
     }
-    if ($listChanged) { Change-File $enabledFile $savedList $nextList }
-    else { Assert-EnabledUnchanged $oldList }
   }
   foreach ($change in $script:Touched) { Assert-SameFile $change.Dest $change.Next }
   if (-not $listChanged) { Assert-EnabledUnchanged $oldList }

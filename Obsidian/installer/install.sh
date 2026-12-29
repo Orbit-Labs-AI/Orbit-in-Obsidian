@@ -238,6 +238,11 @@ elif op == "compare":
     a, b = vkey(args[0]), vkey(args[1]); print("?" if a is None or b is None else (a > b) - (a < b))
 elif op == "manifest":
     v = load(args[0], {}) or {}; print(f"{v.get('id', '')}\t{v.get('version', '')}")
+elif op == "field":
+    v = load(args[0], {})
+    if not isinstance(v, dict): raise SystemExit(1)
+    x = v.get(args[1], "")
+    print(x if isinstance(x, str) else "")
 elif op == "descriptor":
     d, m, arc = load(args[0]), load(args[1]), args[2]
     files = {args[i]: {"size": int(args[i+1]), "sha256": args[i+2]} for i in range(2, len(args), 3)}
@@ -329,6 +334,7 @@ function run(argv) {
   }
   if (op === "compare") { const a = vkey(args[0]), b = vkey(args[1]); return a && b ? String(Math.sign(cmp(a, b))) : "?"; }
   if (op === "manifest") { const v = load(args[0], {}) || {}; return (v.id || "") + "\t" + (v.version || ""); }
+  if (op === "field") { const v = load(args[0], null); if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("not an object"); const x = v[args[1]]; return typeof x === "string" ? x : ""; }
   if (op === "descriptor") {
     const d = load(args[0]), m = load(args[1]), arc = args[2], v = m.version;
     if (d.schema !== 1 || d.tag !== "orbit-v" + v || d.prerelease !== v.includes("-") ||
@@ -481,7 +487,7 @@ checked() {
 
 team_vault_reason() {
   local s f
-  for s in Tools tools; do for f in sync.json collaboration-plugins.json; do
+  for s in Tools tools; do for f in sync.json collaboration-plugins.json team-plugins.json protection.json; do
     if [[ -e "$vault/$s/obsidian/$f" || -L "$vault/$s/obsidian/$f" ]]; then printf '%s' "$s/obsidian/$f"; return 0; fi
   done; done
   if [[ -d "$vault/.git/orbit-sync" ]]; then printf '%s' ".git/orbit-sync"; return 0; fi
@@ -503,7 +509,7 @@ refuse_edition() {
 }
 
 refuse_unsupported_v001() {
-  local marker="" id ver
+  local marker="" id ver name collab
   if [[ -e "$vault/Orbit/store-v1.json" || -L "$vault/Orbit/store-v1.json" ]]; then marker="Orbit/store-v1.json"
   elif [[ -e "$vault/.orbit-personal-v1" || -L "$vault/.orbit-personal-v1" ]]; then marker=".orbit-personal-v1"
   else
@@ -511,9 +517,23 @@ refuse_unsupported_v001() {
       if [[ -e "$plugins_dir/$id" || -L "$plugins_dir/$id" ]]; then marker="plugins/$id"; break; fi
     done
     if [[ -z "$marker" && -f "$plugins_dir/orbit-personal/manifest.json" && ! -L "$plugins_dir/orbit-personal/manifest.json" ]]; then
-      ver="$(json manifest "$plugins_dir/orbit-personal/manifest.json" 2>/dev/null || true)"
+      ver="$(json manifest "$plugins_dir/orbit-personal/manifest.json" 2>/dev/null)" || die_u "this vault may hold an unsupported Personal 0.0.1, but plugins/orbit-personal/manifest.json cannot be read as JSON. Repair or remove it, then run this installer again."
       ver="${ver#*$'\t'}"
       if [[ "$ver" =~ ^0\.0\.1([+-]|$) ]]; then marker="plugins/orbit-personal 0.0.1"; fi
+    fi
+    if [[ -z "$marker" && -f "$plugins_dir/orbit-identity/manifest.json" && ! -L "$plugins_dir/orbit-identity/manifest.json" ]]; then
+      name="$(json field "$plugins_dir/orbit-identity/manifest.json" name 2>/dev/null)" || die_u "this vault may hold an unsupported Personal 0.0.1, but plugins/orbit-identity/manifest.json cannot be read as JSON. Repair or remove it, then run this installer again."
+      if [[ "$name" == "Orbit Personal" || "$name" == "Orbit in Obsidian Personal" ]]; then marker="plugins/orbit-identity"; fi
+    fi
+    if [[ -z "$marker" ]]; then
+      for collab in "$vault"/*; do
+        [[ -d "$collab" && ! -L "$collab" ]] || continue
+        [[ "${collab##*/}" == [Cc][Oo][Ll][Ll][Aa][Bb][Oo][Rr][Aa][Tt][Ii][Oo][Nn] ]] || continue
+        [[ -f "$collab/store.json" && ! -L "$collab/store.json" ]] || continue
+        name="$(json field "$collab/store.json" movedBy 2>/dev/null)" || die_u "this vault may hold an unsupported Personal 0.0.1, but ${collab##*/}/store.json cannot be read as JSON. Repair or remove it, then run this installer again."
+        if [[ "$name" == "me" ]]; then marker="${collab##*/}/store.json"; fi
+        break
+      done
     fi
   fi
   [[ -z "$marker" ]] || die_u "this vault runs an unsupported Personal 0.0.1 with its old store ($marker). Upgrade to Orbit Personal 0.0.9 or later and open the vault in Obsidian once, then run this installer again."
@@ -522,13 +542,31 @@ refuse_unsupported_v001() {
 list_shared_old_sync() {
   [[ "$edition" == "orbit" && $uninstall -eq 0 && -n "$team_reason" ]] || return 1
   [[ -e "$vault/.git" || -L "$vault/.git" ]] || return 1
+  local rel=".obsidian/community-plugins.json" rc
+  if command -v git >/dev/null 2>&1; then
+    if git -C "$vault" --no-optional-locks ls-files --error-unmatch -- "$rel" >/dev/null 2>&1; then return 0; fi
+    git -C "$vault" --no-optional-locks check-ignore -q -- "$rel" >/dev/null 2>&1
+    rc=$?
+    if [[ $rc -eq 1 ]]; then return 0; fi
+    if [[ $rc -eq 0 ]]; then return 1; fi
+  fi
   [[ -f "$vault/.gitignore" && ! -L "$vault/.gitignore" ]] || return 0
-  local line ignored=0
+  local line ignored=0 neg pat
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="${line%$'\r'}"
-    case "$line" in
-      "!.obsidian/community-plugins.json") return 0 ;;
-      ".obsidian/"|".obsidian/*"|".obsidian/community-plugins.json"|"/.obsidian/"|"/.obsidian/*"|"/.obsidian/community-plugins.json") ignored=1 ;;
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -n "$line" ]] || continue
+    [[ "$line" == \#* ]] && continue
+    neg=0
+    if [[ "$line" == !* ]]; then neg=1; line="${line#!}"; fi
+    while [[ "$line" == /* ]]; do line="${line#/}"; done
+    while [[ "$line" == */ ]]; do line="${line%/}"; done
+    [[ -n "$line" ]] || continue
+    pat="$line"
+    case "$pat" in
+      ".obsidian"|".obsidian/*"|".obsidian/**"|".obsidian/community-plugins.json"|"community-plugins.json")
+        if [[ $neg -eq 1 ]]; then ignored=0; else ignored=1; fi ;;
     esac
   done < "$vault/.gitignore"
   [[ $ignored -eq 0 ]]
@@ -737,16 +775,19 @@ apply_changes() {
     create_dir "$config_dir"; create_dir "$plugins_dir"
     for id in "${plugin_ids[@]}"; do
       dir="$plugins_dir/$id"; create_dir "$dir"
-      for name in styles.css manifest.json; do change_file "$dir/$name" "$backup/$id/$name" "$stage/$id/$name"; done
+      for name in styles.css manifest.json main.js; do change_file "$dir/$name" "$backup/$id/$name" "$stage/$id/$name"; done
+    done
+    for id in "${plugin_ids[@]}"; do
+      dir="$plugins_dir/$id"
+      matches "$dir/main.js" "$stage/$id/main.js" || die "verification failed for $dir/main.js."
     done
     if [[ "$enabled" != 0 ]]; then change_file "$enabled_file" "$saved_list" "$next_list"
     else enabled_unchanged "$old_list" || die "$enabled_file changed during installation."
     fi
-    for id in "${plugin_ids[@]}"; do
-      dir="$plugins_dir/$id"
-      change_file "$dir/main.js" "$backup/$id/main.js" "$stage/$id/main.js"
-    done
   else
+    if [[ "$enabled" != 0 ]]; then change_file "$enabled_file" "$saved_list" "$next_list"
+    else enabled_unchanged "$old_list" || die "$enabled_file changed during installation."
+    fi
     for id in "${plugin_ids[@]}"; do
       dir="$plugins_dir/$id"
       if [[ -d "$dir" ]]; then change_file "$dir/main.js" "$backup/$id/main.js" ""; fi
@@ -757,9 +798,6 @@ apply_changes() {
         for name in styles.css manifest.json; do change_file "$dir/$name" "$backup/$id/$name" ""; done
       fi
     done
-    if [[ "$enabled" != 0 ]]; then change_file "$enabled_file" "$saved_list" "$next_list"
-    else enabled_unchanged "$old_list" || die "$enabled_file changed during installation."
-    fi
   fi
   for ((i = 0; i < ${#targets[@]}; i++)); do
     matches "${targets[$i]}" "${replacements[$i]}" || die "verification failed for ${targets[$i]}."

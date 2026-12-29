@@ -1,6 +1,7 @@
 "use strict";
 
-import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const PLUGIN_ID = /^[a-z0-9][a-z0-9-]*$/;
@@ -29,6 +30,11 @@ async function verify(file, expected) {
   if (expected === null ? actual !== null : !actual?.equals(expected)) throw new Error(`Verification failed for ${file}.`);
 }
 
+async function readManifest(file, label) {
+  try { return JSON.parse(await readFile(file, "utf8")); }
+  catch (error) { throw new Error(`This vault may hold an unsupported Personal 0.0.1, but ${label} cannot be read as JSON (${error.message}). Repair or remove it, then run the installer again. Nothing was installed.`); }
+}
+
 async function unsupportedV001Marker(vault, configDirName) {
   for (const marker of ["Orbit/store-v1.json", ".orbit-personal-v1"]) {
     if (await statOrNull(path.join(vault, ...marker.split("/")))) return marker;
@@ -37,31 +43,81 @@ async function unsupportedV001Marker(vault, configDirName) {
   for (const id of ["orbit-service", "orbit-core-service"]) {
     if (await statOrNull(path.join(pluginsPath, id))) return `plugins/${id}`;
   }
-  const manifestFile = path.join(pluginsPath, "orbit-personal", "manifest.json");
-  const st = await statOrNull(manifestFile);
-  if (st?.isFile() && !st.isSymbolicLink()) {
-    let manifest;
-    try { manifest = JSON.parse(await readFile(manifestFile, "utf8")); }
-    catch (error) { throw new Error(`plugins/orbit-personal/manifest.json cannot be read (${error.message}). Nothing was installed.`); }
+  const personalFile = path.join(pluginsPath, "orbit-personal", "manifest.json");
+  const personalSt = await statOrNull(personalFile);
+  if (personalSt?.isFile() && !personalSt.isSymbolicLink()) {
+    const manifest = await readManifest(personalFile, "plugins/orbit-personal/manifest.json");
     if (typeof manifest?.version === "string" && /^0\.0\.1(?:$|[+-])/.test(manifest.version)) return "plugins/orbit-personal 0.0.1";
+  }
+  const identityFile = path.join(pluginsPath, "orbit-identity", "manifest.json");
+  const identitySt = await statOrNull(identityFile);
+  if (identitySt?.isFile() && !identitySt.isSymbolicLink()) {
+    const manifest = await readManifest(identityFile, "plugins/orbit-identity/manifest.json");
+    if (manifest?.name === "Orbit Personal" || manifest?.name === "Orbit in Obsidian Personal") return "plugins/orbit-identity";
+  }
+  const collaboration = (await readdir(vault)).find(name => name.toLowerCase() === "collaboration");
+  if (collaboration) {
+    const storeFile = path.join(vault, collaboration, "store.json");
+    const storeSt = await statOrNull(storeFile);
+    if (storeSt?.isFile() && !storeSt.isSymbolicLink()) {
+      const store = await readManifest(storeFile, `${collaboration}/store.json`);
+      if (store && typeof store === "object" && !Array.isArray(store) && store.movedBy === "me") return `${collaboration}/store.json`;
+    }
   }
   return null;
 }
 
+async function teamVaultMarked(vault) {
+  for (const rel of ["Tools/obsidian/sync.json", "Tools/obsidian/collaboration-plugins.json", "Tools/obsidian/team-plugins.json", "Tools/obsidian/protection.json", "tools/obsidian/sync.json", "tools/obsidian/collaboration-plugins.json", "tools/obsidian/team-plugins.json", "tools/obsidian/protection.json", ".git/orbit-sync"]) {
+    if (await statOrNull(path.join(vault, ...rel.split("/")))) return true;
+  }
+  return false;
+}
+
+function runGit(cwd, args) {
+  return new Promise(resolve => {
+    execFile("git", ["-C", cwd, "--no-optional-locks", ...args], { timeout: 5000, windowsHide: true }, error => {
+      if (!error) return resolve(0);
+      if (typeof error.code === "number") return resolve(error.code);
+      resolve(null);
+    });
+  });
+}
+
+function gitignoreIgnored(text, configDirName) {
+  const rel = `${configDirName}/community-plugins.json`;
+  const escape = value => value.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  const glob = pattern => new RegExp(`^${pattern.split("**").map(part => part.split("*").map(escape).join("[^/]*")).join(".*")}$`);
+  let ignored = false;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    let pattern = line;
+    let negated = false;
+    if (pattern.startsWith("!")) { negated = true; pattern = pattern.slice(1); }
+    else if (pattern.startsWith("\\!")) pattern = pattern.slice(1);
+    if (pattern.startsWith("/")) pattern = pattern.slice(1);
+    if (pattern.endsWith("/")) pattern = pattern.slice(0, -1);
+    if (!pattern) continue;
+    const re = glob(pattern);
+    const matched = pattern.includes("/") ? re.test(rel) : (re.test(configDirName) || re.test("community-plugins.json"));
+    if (matched) ignored = !negated;
+  }
+  return ignored;
+}
+
 async function oldSyncSharesList(vault, configDirName) {
+  if (!(await teamVaultMarked(vault))) return false;
   if (!(await statOrNull(path.join(vault, ".git")))) return false;
+  const rel = `${configDirName}/community-plugins.json`;
+  if (await runGit(vault, ["ls-files", "--error-unmatch", "--", rel]) === 0) return true;
+  const ignoredCode = await runGit(vault, ["check-ignore", "-q", "--", rel]);
+  if (ignoredCode === 1) return true;
+  if (ignoredCode === 0) return false;
   const ignore = path.join(vault, ".gitignore");
   const st = await statOrNull(ignore);
   if (!st || st.isSymbolicLink() || !st.isFile()) return true;
-  const wanted = `!${configDirName}/community-plugins.json`;
-  const ignores = new Set([`${configDirName}/`, `${configDirName}/*`, `${configDirName}/community-plugins.json`, `/${configDirName}/`, `/${configDirName}/*`, `/${configDirName}/community-plugins.json`]);
-  let ignored = false;
-  for (const raw of (await readFile(ignore, "utf8")).split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line === wanted) return true;
-    if (ignores.has(line)) ignored = true;
-  }
-  return !ignored;
+  return !gitignoreIgnored(await readFile(ignore, "utf8"), configDirName);
 }
 
 async function pluginPlan({ sourceDir, id }, files, pluginsPath, replace) {
@@ -191,7 +247,7 @@ export async function planInstallPlugins({ sources, vaultPath, configDirName = "
     if (marker) throw new Error(`This vault runs an unsupported Personal 0.0.1 with its old store (${marker}). Upgrade to Orbit Personal 0.0.9 or later, open Obsidian once, and run the installer again. Nothing was installed.`);
   }
   const sharedList = sharedListGuard ? await oldSyncSharesList(vault, configDirName) : false;
-  const enabledState = enable || transformEnabled || refuseEnabled || sharedList ? await readEnabledList(config) : null;
+  const enabledState = await readEnabledList(config);
   if (refuseEnabled && enabledState) {
     const blocked = enabledState.list.find(id => refuseEnabled.match(id));
     if (blocked) throw new Error(refuseEnabled.message(blocked));
@@ -226,12 +282,18 @@ export async function planInstallPlugins({ sources, vaultPath, configDirName = "
 
 export async function applyInstallPlan(plan, { rename: move = rename, signal } = {}) {
   const { config, directories, results, changes, guards = [] } = plan;
-  const ordered = [
-    ...changes.filter(change => path.basename(change.dest) === "styles.css"),
-    ...changes.filter(change => path.basename(change.dest) === "manifest.json"),
-    ...changes.filter(change => !["styles.css", "manifest.json", "main.js"].includes(path.basename(change.dest))),
-    ...changes.filter(change => path.basename(change.dest) === "main.js"),
-  ];
+  const rank = change => {
+    const base = path.basename(change.dest);
+    if (base === "styles.css") return 0;
+    if (base === "manifest.json") return 1;
+    if (base === "main.js") return 2;
+    return 3;
+  };
+  const ordered = changes.map((change, index) => ({ change, index }))
+    .sort((a, b) => rank(a.change) - rank(b.change) || a.index - b.index)
+    .map(item => item.change);
+  const program = ordered.filter(change => change.key !== ENABLED_LIST);
+  const lists = ordered.filter(change => change.key === ENABLED_LIST);
   const work = await mkdtemp(path.join(config, ".orbit-install-backup-"));
   const created = [], touched = [];
   let keep = false;
@@ -252,8 +314,16 @@ export async function applyInstallPlan(plan, { rename: move = rename, signal } =
       await mkdir(dir);
       created.push(dir);
     }
-    for (const change of ordered) {
+    for (const change of program) {
       signal?.throwIfAborted();
+      await checkParent(change.dest);
+      await verify(change.dest, change.before);
+      touched.push(change);
+      await move(change.stage, change.dest);
+    }
+    for (const change of program) await verify(change.dest, change.next);
+    signal?.throwIfAborted();
+    for (const change of lists) {
       await checkParent(change.dest);
       await verify(change.dest, change.before);
       touched.push(change);
