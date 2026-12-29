@@ -1,7 +1,9 @@
 import type { ManagedNotes } from "../../contracts/docmodel.ts";
 import { openPicker } from "../../contracts/embed.ts";
-import type { Context, Eye, Key, Of } from "../../kernel/index.ts";
+import { Refusal, type Context, type Eye, type Key, type Of } from "../../kernel/index.ts";
 import { parseItemAddress, writeItemMarkdown } from "../../shared/item-link.ts";
+import { insertion } from "../../shared/markdown/insertion.ts";
+import { parse } from "../../shared/markdown/parser.ts";
 import { screens, toast } from "../../ui/index.ts";
 import type { KnownItems } from "./known.ts";
 
@@ -18,18 +20,20 @@ export function createInserter(context: Context, known: KnownItems, getManaged: 
     const managed = getManaged();
     const ui = context.has(screens) ? context.use(screens) : undefined;
     if (!managed) return false;
+    const turn = ui ? ui.stay(eye.signal) : context.own;
+    const note = await managed.read({ file: path }, turn);
+    const caret = ui?.notes.caret?.(path) ?? note.text.length;
+    const where = insertion(parse(note.text), caret);
+    if (!where) throw new Refusal("here", { zh: "这里不能插入条目。", en: "An item cannot be inserted here." });
     const entry = await known.snapshot(item, eye);
     const markdown = writeItemMarkdown(item, entry.title || item, "link");
-    const caret = ui?.notes.caret?.(path) ?? null;
-    const turn = ui ? ui.stay(eye.signal) : context.own;
     await managed.write(
       {
         file: path,
         undo: "own step",
         make(now) {
-          const at = caret !== null && caret >= 0 && caret <= now.text.length ? caret : now.text.length;
-          const prefix = at === now.text.length && now.text.length > 0 && !now.text.endsWith("\n") ? "\n" : "";
-          return [{ from: at, to: at, insert: prefix + markdown }];
+          if (now.version !== note.version) throw new Refusal("changed", { zh: "笔记已变动，未插入条目。", en: "The note changed. Nothing was inserted." });
+          return [{ ...where, insert: markdown }];
         },
       },
       { operation: openPicker, input: { path }, turn },
