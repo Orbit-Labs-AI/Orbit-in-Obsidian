@@ -4,7 +4,7 @@ import { getBlocks } from "../../contracts/docmodel.ts";
 import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { getIdentity, identityChanged, identityReads, openIdentity, type IdentityReads } from "../../contracts/identity.ts";
 import { putAway, putAwayRequest, requestKey, showRequest, type Known, type NewRequest, type Offered, type Requests } from "../../contracts/mention.ts";
-import { listAccounts, listModels, modelModule } from "../../contracts/model.ts";
+import { listAccounts, listModels, modelModule, settingUp, status } from "../../contracts/model.ts";
 import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { derived, mount, screens, state, toast, type Life, type Screens } from "../../ui/index.ts";
@@ -135,8 +135,9 @@ export function wireMention(context: Context): { readonly around: Around; readon
       offers.renew();
     }, () => { models.value = []; });
     stay.answer(listAccounts, {}, ({ accounts }) => { payers.value = accounts; offers.renew(); }, () => { payers.value = []; });
+    stay.answer(status, {}, () => offers.renew(), () => undefined);
   }
-  const { going, strip, lines, end } = stripOf({ host: ui.host, agents, models, payers, offers, names: () => names.peek() });
+  const { going, strip, lines, end } = stripOf({ host: ui.host, agents, models, payers, offers, names: () => names.peek(), setUp: () => { context.emit(settingUp, null, stay); } });
   context.defer(end);
   const list = listOf({
     host: ui.host, notes, agents: () => agents.peek(), names: () => names.peek(),
@@ -175,7 +176,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
     look(going) { for (const { agent, choice } of going) offers.of(agent, choice.wish); },
     nameOf: agent => nameOf(agents.peek(), agent),
     async putAway(request) { await stay.call(putAwayRequest, { request, at: new Date(context.now()).toISOString() }); },
-    draw(request, el, life, hide, again) {
+    draw(request, el, life, hide, beside, again) {
       let own: Life | null = null;
       const clear = (): void => { own?.end(); own = null; el.replaceChildren(); };
       life.own(clear);
@@ -183,7 +184,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
         clear();
         if (!code || life.ended) return;
         own = life.child();
-        inlay(code.draw, el, own, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide }, ...again ? { again: { name: { zh: words.askAgain[0], en: words.askAgain[1] }, ready: again.ready, run: again.run } } : {} } satisfies RequestsShown, pressed: event => ui.pressed(event) });
+        inlay(code.draw, el, own, stay, { host: ui.host, input: { on: request, done: true, ...beside && { beside }, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide }, ...again ? { again: { name: { zh: words.askAgain[0], en: words.askAgain[1] }, ready: again.ready, run: again.run } } : {} } satisfies RequestsShown, pressed: event => ui.pressed(event) });
       }));
     },
     async fileOf(path) {

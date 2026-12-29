@@ -286,10 +286,10 @@ const asked: readonly (readonly [string, () => Promise<void>])[] = [
     await wait(300);
     await pictures("answered");
   }],
-  ["Hide takes the box away and leaves the text", async () => {
-    await hand.press("the box", "Hide");
-    await hand.until("no box", () => !document.querySelector(".orbit-note-panel"));
-    assert.equal(await text(), body("@AlphainO how many boats pay? Tell me", "Nine of the twelve boats pay."));
+  ["nothing stands between the question and its answer; Undo is a sign at the end of the question", async () => {
+    await hand.until("only the sign", () => { const all = [...document.querySelectorAll<HTMLElement>(".orbit-note-panel")]; return all.length === 1 && all[0]!.hasAttribute("data-beside"); });
+    const lines = await hand.run(() => [".orbit-pick-chip", ".orbit-note-panel button"].map(one => document.querySelector(one)!.getBoundingClientRect()).map(({ top, bottom }) => (top + bottom) / 2));
+    assert.ok(Math.abs(lines[0]! - lines[1]!) < 6, `Undo stands in the line of the question: ${lines}`);
   }],
 ];
 

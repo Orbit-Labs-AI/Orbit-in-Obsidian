@@ -420,6 +420,8 @@ export interface NotePanelSpec {
   readonly pickId?: string;
   readonly key?: string;
   readonly label?: string;
+  /** A sign at the end of the line instead of lines below the paragraph: nothing comes between it and the next one. */
+  readonly beside?: true;
   render(el: HTMLElement, context: NotePanelContext): (() => void) | void;
 }
 

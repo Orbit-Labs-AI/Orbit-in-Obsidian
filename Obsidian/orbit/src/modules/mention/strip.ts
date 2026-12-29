@@ -17,6 +17,8 @@ export interface Around {
   readonly payers: Live<readonly Payer[]>;
   readonly offers: Offers;
   names(): Names;
+  /** Asks him for what an answer still needs: an account, a model, his yes. */
+  setUp(): void;
 }
 export interface Going {
   readonly agent: Extract<Address, { to: "agent" }>;
@@ -65,7 +67,7 @@ function wordFor(name: Words, now: string | null, value: Words, options: readonl
   return h(EditableWord, { name, value, change: { options: all, value: chosen as typeof held } });
 }
 
-export function stripOf({ host, agents, models, payers, offers, names }: Around): Required<Pick<TriggerCode, "going" | "strip">> & { lines(going: readonly Going[], change: Change | null, label?: Words): Child; end(): void } {
+export function stripOf({ host, agents, models, payers, offers, names, setUp }: Around): Required<Pick<TriggerCode, "going" | "strip">> & { lines(going: readonly Going[], change: Change | null, label?: Words): Child; end(): void } {
   const shown = new Map<HTMLElement, { readonly mounted: Mounted; seen: boolean }>(), isOpen = state(false);
   const sweep = (parent: HTMLElement | null): void => {
     for (const [line, one] of shown) {
@@ -87,7 +89,11 @@ export function stripOf({ host, agents, models, payers, offers, names }: Around)
     const says = runs && saysOf(runs, models.value, payers.value), named = models.value.find(one => one.model === choice.wish.model)?.name;
     const on = says?.model ?? (named ? asWritten(named) : words.itsOwn);
     const model = !change || !models.value.length ? on : wordFor(words.model, choice.wish.model, on, models.value.map(({ model, name, blocked }) => ({ id: model, label: asWritten(name), ...blocked ? { blocked } : {} })), id => wish({ model: id, thinking: null }));
-    if (!runs || !says) return h(ActionRow, { key, label }, sentence(words.runs, { ...who, model, account: not ? [not.zh, not.en] : words.looking }, "side"), leave);
+    if (not) {
+      const isNew = !payers.value.length;
+      return h(ActionRow, { key, label }, sentence(words.why, { why: isNew ? words.noAccount : [not.zh, not.en] }, "side"), h(Button, { label: isNew ? words.connect : words.setUp, onPress: setUp }), leave);
+    }
+    if (!runs || !says) return h(ActionRow, { key, label }, sentence(words.runs, { ...who, model, account: words.looking }, "side"), leave);
     const levels = models.value.find(one => one.model === runs.model)?.levels ?? [], level = says.level ?? words.itsOwn;
     const more = sentence(words.thinks, { to: says.to, level: change && levels.length ? wordFor(words.level, choice.wish.thinking, level, levels.map(level => ({ id: level, label: asWritten(level) })), id => wish({ thinking: id })) : level }, "side");
     const end = [

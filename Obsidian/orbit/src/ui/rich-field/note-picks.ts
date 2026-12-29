@@ -174,6 +174,8 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
       return para;
     };
     const ranges = [];
+    /** One action at the end of the line, where one stops typing; between the name and the question it would read as a word of the sentence. */
+    const offered = new Set<string>();
     for (const pick of sorted) {
       const trigger = findTrigger(pick.trigger);
       if (!trigger?.waiting) continue;
@@ -182,12 +184,14 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         get paragraph() { return paragraphFor(pick.from); },
         text: () => view.state.doc.toString(),
       }));
-      if (!action) continue;
+      const { to } = view.state.doc.lineAt(Math.min(pick.to, view.state.doc.length)), seat = `${trigger.id} ${to}`;
+      if (!action || offered.has(seat)) continue;
+      offered.add(seat);
       ranges.push(
         Decoration.widget({
           side: 1,
           widget: new PickActionWidget(runtime.calls, pick, trigger, action, note, pane, refresh),
-        }).range(pick.to),
+        }).range(to),
       );
     }
     return ranges.length ? Decoration.set(ranges, true) : Decoration.none;

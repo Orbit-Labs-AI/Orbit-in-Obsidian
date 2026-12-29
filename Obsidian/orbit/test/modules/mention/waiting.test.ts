@@ -811,3 +811,27 @@ test("after a restart, uncertain or deleted passages wait in one kept-answer lis
     dispose();
   }
 });
+
+test("once the answer stands, only a sign is left at the end of the question, and after Undo the question waits as if it had never been asked", { tags: ["mention.ask-here", "agent.answer-in-note", "agent.progress"] }, async () => {
+  const { host, win, dispose } = domHost(), note = await new Open(undefined, undefined, host).open(), el = win.document.createElement("span");
+  try {
+    const { from } = await note.pick(), beside = () => note.panels.map(({ beside }) => Boolean(beside));
+    note.program.work = async handoff => { const draft = note.begin(handoff); draft.say(TEXT); return note.end(draft); };
+    assert.deepEqual([beside(), note.waiting.length], [[false], 1]);
+    await note.press(from);
+    await note.pass();
+    assert.deepEqual([note.text, beside(), note.waiting], [around(`${ASK}\n\n${TEXT}`), [true], []]);
+    const end = note.panels[0]!.render(el as never, {} as never) as () => void;
+    try {
+      await note.pass();
+      const [undo, ...others] = [...el.querySelectorAll("button")];
+      assert.deepEqual([undo?.textContent?.trim(), others.length], ["Undo the answer", 0]);
+      undo!.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
+      await note.pass(1_000);
+      assert.deepEqual([note.text, beside(), note.waiting.length], [around(ASK), [false], 1]);
+      await note.press(from);
+      await note.pass();
+      assert.deepEqual([note.text, note.asked.length, new Set(note.asked.map(({ request }) => request)).size], [around(`${ASK}\n\n${TEXT}`), 2, 2]);
+    } finally { end(); }
+  } finally { dispose(); }
+});

@@ -220,8 +220,12 @@ const askBelow = async (words: string) => {
   await hand.key("Enter", "Enter", 13);
   await hand.key("Enter", "Enter", 13);
   await mention(words);
-  await hand.until("Ask", () => !!document.querySelector(".orbit-note-pick-action"));
-  await hand.clickOn(".orbit-note-pick-action");
+  await hand.until("Ask", () => {
+    const all = [...document.querySelectorAll<HTMLElement>(".orbit-note-pick-action")];
+    all.forEach((one, at) => { one.toggleAttribute("data-last", at === all.length - 1); });
+    return all.length > 0;
+  });
+  await hand.clickOn(".orbit-note-pick-action[data-last]");
   return next();
 };
 const note: Steps = [
@@ -256,6 +260,7 @@ const note: Steps = [
     asking.say("the twelve boats pay.");
     asking.end();
     await reads(QUESTION + "\n\nNine of the twelve boats pay.");
+    await hand.until("nothing but the sign for Undo is left", () => { const all = [...document.querySelectorAll<HTMLElement>(".orbit-note-panel")]; return all.length === 1 && all[0]!.hasAttribute("data-beside"); });
     await hand.picture("4-answer");
     await small("4-answer");
   }],
@@ -269,6 +274,7 @@ const note: Steps = [
     await reads(QUESTION.replace("Twelve", "Two") + "\n\nNine of the twelve boats pay.");
     await hand.press("undo", "Undo the answer");
     await reads(QUESTION.replace("Twelve", "Two"));
+    await hand.until("the question waits again", () => document.querySelectorAll(".orbit-note-pick-action").length === 1);
     await hand.picture("5-undone");
   }],
   ["an untracked change above a final answer gives a reason and leaves both texts", async () => {
