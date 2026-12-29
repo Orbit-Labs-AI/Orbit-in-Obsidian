@@ -280,7 +280,8 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
   const show = async (on: Key, span: Evidence["span"], version?: string | null) => {
     const path = about(on)?.path;
     if (path === undefined) throw new Refusal("no-note", nameOf(words.noteUnknown));
-    await getScreens().notes.show(path, span ?? undefined, text => !!version && anchors.now?.versionOf(text) === version);
+    const { notes, here } = getScreens(), at = await notes.show(path, span ? { span } : undefined, { current: text => !!version && anchors.now?.versionOf(text) === version });
+    if (at === "gone") toast(here, { key: "comment:place", text: words.placeGone, tone: "warn" });
   };
   const choose = async (next: Meant) => {
     if (currentPrivacy(next.on) !== "shared") throw new Refusal("private", commentRefusals.private);
@@ -332,7 +333,7 @@ export const wireCommentModule = (context: Context, caller: Speaker) => {
     if (target.startsWith("task:")) checkTask(target as TaskKey, eye);
     return privacy(target, eye, change);
   };
-  return createCommentModule({ window: pane, draw, privacy: mayComment, currentPrivacy, checkTask, identity, same, anchors: anchorsNow, passages, marks, register: () => waitRegister(), async nameOf(on, eye) { await waitRegister(eye); return about(on, eye)?.name ?? null; } })(context, caller);
+  return createCommentModule({ window: pane, draw, privacy: mayComment, registerReady: register.ready, currentPrivacy, checkTask, identity, same, anchors: anchorsNow, passages, marks, register: () => waitRegister(), async nameOf(on, eye) { await waitRegister(eye); return about(on, eye)?.name ?? null; } })(context, caller);
 };
 
 export default wireCommentModule;

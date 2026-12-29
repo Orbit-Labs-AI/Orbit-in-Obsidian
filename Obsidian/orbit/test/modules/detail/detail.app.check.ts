@@ -79,11 +79,11 @@ step("it is put into a new project by its name, and taken out again", async () =
   await new Promise(done => setTimeout(done, 400));
   await hand.picture("project");
   await hand.key(...ENTER);
-  await hand.until("the sentence names it", () => document.querySelector(".orbit-dialog .orbit-sentence-pattern")?.textContent?.includes("Guide"));
+  await hand.until("the facts row names it", () => document.querySelector('.orbit-dialog .orbit-property-list[data-along="row"]')?.textContent?.includes("Guide"));
   await hand.press("all", "All actions");
   await hand.press("place", "Put it elsewhere");
   await hand.press("out", "Take it out of Guide");
-  await hand.until("it is out", () => !document.querySelector(".orbit-dialog .orbit-sentence-pattern")?.textContent?.includes("Guide"));
+  await hand.until("it is out", () => !document.querySelector('.orbit-dialog .orbit-property-list[data-along="row"]')?.textContent?.includes("Guide"));
   const dueAt = await hand.run(() => {
     const el = [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-editable-word")].find(one => {
       const id = one.getAttribute("aria-labelledby")?.split(" ")[0];
@@ -354,7 +354,7 @@ const crashSuite = (form: "phone" | "tablet", lang: "zh" | "en", ages: { readonl
         const root = document.querySelector(s);
         return root ? [...root.querySelectorAll<HTMLElement>("button, [role=button], [role=menuitem], [role=option]")].filter(one => one.getClientRects().length && (one.innerText.trim() === words || one.getAttribute("aria-label") === words)).at(-1) : null;
       }, TASK_DIALOG, words);
-      if (await hand.run((s: string) => !!document.querySelector(s + ' [data-fold="facts"][aria-expanded="false"]'), TASK_DIALOG)) await pressIn("open facts", zh ? "另 1 项信息" : "1 more fact");
+      if (await hand.run((s: string) => !!document.querySelector(s + ' [data-fold="facts"][aria-expanded="false"]'), TASK_DIALOG)) await hand.reach("open facts", (s: string) => document.querySelector<HTMLElement>(s + ' [data-fold="facts"]'), TASK_DIALOG);
       await pressIn("open estimate slip", w.estimateUnit);
       await hand.until("estimate input stands", () => {
         const pop = document.querySelector<HTMLElement>(".orbit-popover");

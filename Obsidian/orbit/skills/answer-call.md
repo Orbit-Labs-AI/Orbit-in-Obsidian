@@ -13,7 +13,7 @@ English | [简体中文](answer-call.zh-CN.md)
 1. Read the request and what came with it. Inspect the context returned for this call, call `context.discussion` for the surrounding discussion when available, and check `context.record-privacy` before quoting related items. Note anything marked missing before you write.
 2. Tell a question from a request to change. A question expects an answer and writes nothing to the target content. Make changes only when the caller explicitly asks for them.
 3. Give one answer under the key of the request. Before retrying after an interruption, inspect the recorded response with `agent.view-answer`. Never send a duplicate reply under a fresh key. Use `agent.stop-request` only to stop a running request that is no longer needed.
-4. Match the answer to the place. Keep quick replies brief and put full explanations where the note or document belongs. Link every note or item you rely on or changed.
+4. Match the answer to the place. Keep quick replies brief and put full explanations in the body of the note. Link every note or item you rely on or changed.
 5. Handle change and doubt cleanly. If the target changed while you worked, read the fresh version and decide again. When a required fact is missing or the request is ambiguous, ask one clear question instead of guessing.
 
 <!-- with: mention -->

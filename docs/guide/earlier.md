@@ -6,9 +6,9 @@ Orbit keeps earlier plugin folders, settings, and shortcuts intact while checkin
 
 ## Before you change over
 
-When Orbit starts, it checks `community-plugins.json` and the active plugins before starting its views or writers. While an installed earlier Orbit plugin is enabled or running, Orbit stays asleep and shows **Orbit is asleep. Review the switch** in the status bar. `obsidian-git` alone does not put Orbit to sleep.
+When Orbit starts, it checks `community-plugins.json` and the active plugins before starting its views or writers. While an installed earlier Orbit plugin is enabled or running, Orbit stays asleep and shows **Orbit is asleep. Check the switch** in the status bar. `obsidian-git` alone does not put Orbit to sleep.
 
-1. Click **Orbit is asleep. Review the switch** in the status bar (or, when Orbit is running, run **Review legacy plugins** from the command palette) to open **Switch Orbit plugins**.
+1. Click **Orbit is asleep. Check the switch** in the status bar (or, when Orbit is running, run **Review legacy plugins** from the command palette) to open **Switch Orbit plugins**.
 2. Open **Details** to check **Legacy edition**, **Settings and drafts**, and which sync channels this device uses.
 3. Keep `community-plugins.json` local to each computer. In Obsidian Sync, turn off "Active community plugin list" and check "Installed community plugins".
 
@@ -30,4 +30,4 @@ When earlier records only carry a local placeholder author or predate a reset on
 
 Before Orbit replaces `community-plugins.json` or `hotkeys.json` on a computer, it saves a copy of the original file on that device. Earlier plugin files, settings, and drafts stay in place.
 
-To use the earlier plugins again, enable them in Settings → Community plugins. Orbit pauses automatically. New records stay in `Orbit/`, but the earlier plugins cannot display them.
+To use the earlier plugins again, enable them in Settings → Community plugins. Orbit pauses automatically. New records stay in `Orbit-Ob/`, but the earlier plugins cannot display them.

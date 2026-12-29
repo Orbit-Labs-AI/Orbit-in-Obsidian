@@ -35,7 +35,7 @@ export function hands() {
 }
 
 export async function desk(settings: Partial<Of<typeof createDecision.input>> = {}, more: readonly Module[] = []) {
-  const world = new Clock(77), hub = new Hub(world), all = [...modules, ...more];
+  const world = new Clock(77), hub = new Hub(world), all = [...modules.filter(live => !more.some(stub => stub.of.id === live.of.id)), ...more];
   class Team extends Device {
     override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Press" } }; }
   }

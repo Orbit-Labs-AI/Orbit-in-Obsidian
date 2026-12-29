@@ -1,3 +1,4 @@
+import { itemSources } from "./search.ts";
 import { oldKinds, oldWriter } from "./old-records.ts";
 import {
   byPerson, collection, command, contract, dialog, digest, each, either, event, flag, give, json, key, list, maybe, moment, named, one, operation, orNull, point, setting, shape, text, view, whole, writes,
@@ -910,6 +911,7 @@ export const commentModule = contract({
   settings: [showResolved],
   gives: [
     give(counted, { id: "comment.counted", feature: "metrics.comment-count", data: { metrics } }),
+    give(itemSources, { id: "comment.found", feature: "search.items", data: { kind: "comment", name: { zh: "评论", en: "Comment" }, icon: "message-square" } }),
     give(noteMarks, { id: "comment.marks", feature: "comment.marks", data: {} }),
     give(oldKinds, { id: "comment.old-comments", feature: oldCommentsWriter.team.feature, data: { feature: oldCommentsWriter.team.feature } }),
     give(oldKinds, { id: "comment.old-threads", feature: oldThreadsWriter.team.feature, data: { feature: oldThreadsWriter.team.feature } }),
@@ -931,7 +933,7 @@ export const commentModule = contract({
     give(versionMarks, { id: "comment.version-marks", feature: "history.comment-versions", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
-    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 150, as: "own" } }),
+    give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task", "decision"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 180, as: "own" } }),
   ],
   labels: {
     placeholder: { zh: "写评论", en: "Write a comment" },

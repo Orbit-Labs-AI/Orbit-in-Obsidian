@@ -185,10 +185,18 @@ test("offline, a refusal and a redirect do not disclose a key to another destina
   fake.intercept = () => response(422, { message: "Invalid value: " + keys.alice });
   const rejected = await post(current);
   assert.equal(rejected.is, "refused");
+  fake.intercept = () => response(409, { message: "x".repeat(295) + keys.alice });
+  const split409 = await post(current);
+  assert.equal(split409.is, "refused");
+  assert.ok(!JSON.stringify(split409).includes(keys.alice.slice(0, 8)));
+  fake.intercept = () => response(200, { errors: [{ type: "FORBIDDEN", message: "y".repeat(295) + keys.alice }] });
+  const splitGql = await current.graph("query { viewer { login } }", {}, new AbortController().signal);
+  assert.equal(splitGql.is, "refused");
+  assert.ok(!JSON.stringify(splitGql).includes(keys.alice.slice(0, 8)));
   fake.intercept = () => response(307, {}, { location: "https://elsewhere.test/comments" });
   const moved = await post(current);
   assert.notEqual(moved.is, "done");
-  assert.equal(fake.requests.length, count + 2);
+  assert.equal(fake.requests.length, count + 4);
   assert.ok(fake.requests.every(request => !request.follow));
   assert.ok(!JSON.stringify([rejected, moved, fake.requests]).includes(keys.alice));
   for (const disk of [device.local, device.disk]) {

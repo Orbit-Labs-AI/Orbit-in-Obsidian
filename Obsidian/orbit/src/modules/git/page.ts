@@ -45,7 +45,7 @@ type Review = Of<typeof reviewGit.output>;
 
 const pair = ({ zh, en }: Name): Words => [zh, en];
 const why = (error: unknown): Words =>
-  error instanceof Refusal ? pair(error.says) : ["没有完成，请再试一次。", "That didn't work. Try again."];
+  error instanceof Refusal ? pair(error.says) : ["操作未完成，请重试。", "Could not complete that action. Try again."];
 
 const title: Words = ["Git 备份", "Git backups"];
 
@@ -105,11 +105,11 @@ export const backupSummaryLines: Lines = (stay, show) => {
           id: "git.summary.mobile",
           says: out.receipt
             ? {
-                zh: `上次由电脑确认的仓库备份时间：${out.receipt.at}${out.receipt.partial ? "（部分文件）" : ""}。这不保证本机最新修改已备份。`,
+                zh: `上次由电脑确认的仓库备份时间：${out.receipt.at}${out.receipt.partial ? "（部分文件）" : ""}。这不保证这台设备的最新修改已备份。`,
                 en: `Last verified computer backup for this vault: ${out.receipt.at}${out.receipt.partial ? " (partial)" : ""}. This does not guarantee newer edits on this phone are backed up.`,
               }
             : {
-                zh: "手机和平板无法运行 Git。请在电脑上开启 Git 备份，此处会显示最近确认的回执时间。",
+                zh: "手机和平板无法运行 Git。请在电脑上启用 Git 备份，此处会显示最近确认的回执时间。",
                 en: "Phones and tablets cannot run Git. Enable Git backup on a computer to see verified receipts here.",
               },
           places: {},
@@ -123,14 +123,14 @@ export const backupSummaryLines: Lines = (stay, show) => {
         lines.push({
           kind: "todo",
           id: "git.summary.stopped",
-          says: says ?? { zh: "Git 备份需要核对后才能继续。", en: "Git backup needs review before continuing." },
+          says: says ?? { zh: "Git 备份需要核对后才能继续。", en: "Git backup needs checking before continuing." },
           act: openAct,
         });
       } else if (phase === "not-set-up") {
         lines.push({
           kind: "says",
           id: "git.summary.off",
-          says: { zh: "当前未启用 Git 实时备份。开启后会在核对目标位置后开始备份。", en: "Git live backup is off. Turn it on to review the destination before saving." },
+          says: { zh: "当前未启用 Git 实时备份。启用后会在核对目标位置后开始备份。", en: "Git live backup is off. Enable it to check the destination before saving." },
           places: {},
         });
         lines.push({ kind: "act", id: "git.summary.open", act: openAct });
@@ -209,7 +209,7 @@ export const page: Draw = (screen, stay) => {
 
     const doBackupNow = runAction(async () => {
       await stay.call(backUpNow, {});
-      notice.value = ["已完成本机备份检查。", "Backup check finished."];
+      notice.value = ["已完成这台设备的备份检查。", "Backup check finished."];
     });
 
     const doReview = runAction(async () => {
@@ -229,7 +229,7 @@ export const page: Draw = (screen, stay) => {
       review.value = null;
       notice.value = out.accepted
         ? ["已确认并应用设置。", "Confirmed and applied."]
-        : ["状态已变化，请重新核对。", "Setup changed before confirmation. Review again."];
+        : ["设置已修改，请重新核对。", "Setup changed before confirmation. Check again."];
     });
 
     const openSyncSettings = runAction(async () => {
@@ -251,8 +251,8 @@ export const page: Draw = (screen, stay) => {
             title,
             news: sentence(
               receipt
-                ? ["手机和平板无法运行 Git。下方为电脑最近签发的仓库备份回执，不代表本机最新修改已备份。", "Phones and tablets cannot run Git. Below is the last signed backup receipt from a computer; it does not claim newer edits on this device are backed up."]
-                : ["手机和平板无法运行 Git。在电脑上开启 Git 备份后，这里会显示核实后的备份时间。", "Phones and tablets cannot run Git. Enable Git backup on a computer to view verified backup receipts here."],
+                ? ["手机和平板无法运行 Git。下方为电脑最近签发的仓库备份回执，不代表这台设备的最新修改已备份。", "Phones and tablets cannot run Git. Below is the last signed backup receipt from a computer; it does not claim newer edits on this device are backed up."]
+                : ["手机和平板无法运行 Git。在电脑上启用 Git 备份后，这里会显示核实后的备份时间。", "Phones and tablets cannot run Git. Enable Git backup on a computer to view verified backup receipts here."],
               {},
             ),
             act: { icon: "settings", label: ["同步设置", "Sync settings"], onPress: openSyncSettings },
@@ -294,7 +294,7 @@ export const page: Draw = (screen, stay) => {
           id: row => row.commit,
           name: row => row.title,
           more: row => fill(
-            row.confirmed ? ["{branch} · 已确认 · {commit} · {at}", "{branch} · Confirmed · {commit} · {at}"] : ["{branch} · 仅本机 · {commit} · {at}", "{branch} · Local only · {commit} · {at}"],
+            row.confirmed ? ["{branch} · 已确认 · {commit} · {at}", "{branch} · Confirmed · {commit} · {at}"] : ["{branch} · 仅在这台设备 · {commit} · {at}", "{branch} · Local only · {commit} · {at}"],
             { branch: row.branch, commit: row.commit.slice(0, 8), at: row.at },
           ),
         }),
@@ -345,10 +345,10 @@ export const page: Draw = (screen, stay) => {
                   : ["这台电脑向分支 {branch} 备份修改，不写回远端文件。", "This computer backs up changes to {branch} without fetching edits back."],
                 { branch: asWritten(local.branch) },
               )
-            : sentence(["只从本机保存修改到 Git 仓库，不写回别处的修改。", "Saves changes from this computer to Git without writing remote edits back."], {}),
+            : sentence(["只从这台设备保存修改到 Git 仓库，不写回其他设备的修改。", "Saves changes from this device to Git without writing remote edits back."], {}),
           act: { label: ["立即备份", "Back up now"], icon: "upload", onPress: doBackupNow },
           tools: [
-            { id: "review", label: ["核对 Git 设置", "Review Git setup"], icon: "shield-check", onPress: doReview },
+            { id: "review", label: ["核对 Git 设置", "Check Git setup"], icon: "shield-check", onPress: doReview },
             { id: "settings", label: ["同步设置", "Sync settings"], icon: "settings", onPress: openSyncSettings },
           ],
         },

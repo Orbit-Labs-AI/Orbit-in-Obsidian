@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Orbit, offer, settingsParts, type Host, type Item, type Line, type Lines, type PageData } from "../../../src/kernel/index.ts";
 import {
-  enableObsidianSyncOtherTypes,
+  enableConflictCopies, enableObsidianSyncOtherTypes,
   obsidianSync,
   obsidianSyncModule,
   openObsidianSyncSettings,
@@ -87,7 +87,19 @@ test("obsidian-sync module renders truthful settings line and updates live when 
       assert.match(statusPlace && "words" in statusPlace ? statusPlace.words.zh : "", /本机.*已连接/);
     }
 
-    fake.instance.filter.ignoreFolders = ["Orbit/log"];
+    let saves = 0;
+    fake.instance.conflictAction = "merge";
+    fake.instance.forceSaveData = () => { saves++; };
+    fake.emit("status-change");
+    assert.equal(partLines.at(-1)?.id, "obsidian-sync.conflict-copies");
+    await assert.rejects(async () => { await orbit.me.call(enableConflictCopies, {}); }, { code: "person-only" });
+    assert.equal(fake.instance.conflictAction, "merge");
+    assert.equal(saves, 0);
+    await orbit.me.call(enableConflictCopies, {}, { press: orbit.press() });
+    assert.equal(fake.instance.conflictAction, "conflict");
+    assert.equal(saves, 1);
+    assert.equal(partLines.some(line => line.id === "obsidian-sync.conflict-copies"), false);
+    fake.instance.filter.ignoreFolders = ["Orbit-Ob/log"];
     fake.instance.filter.allowTypes.clear();
     fake.emit("status-change");
     await orbit.me.call(enableObsidianSyncOtherTypes, {}, { press: orbit.press() });

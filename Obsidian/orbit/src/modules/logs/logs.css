@@ -1,0 +1,69 @@
+@layer orbit.parts {
+  .orbit-logs-beside-list,
+  .orbit-logs-beside-opened {
+    min-inline-size: 0;
+  }
+
+  .orbit-logs-opened {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .orbit-logs-opened-head {
+    display: flex;
+    align-items: first baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .orbit-logs-opened-title {
+    margin: 0;
+    color: var(--orbit-ink);
+    font-size: var(--orbit-part);
+    font-weight: 600;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-logs-opened-title:focus {
+    outline: none;
+  }
+
+  .orbit-logs-excerpt {
+    max-block-size: 320px;
+    margin: 0;
+    padding: 12px 14px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--orbit-round);
+    background: var(--orbit-near);
+    color: var(--orbit-ink);
+    font-family: var(--font-monospace);
+    font-size: var(--orbit-small);
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+
+  @container orbit (inline-size >= 900px) {
+    .orbit-logs-beside[data-open] {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 380px);
+      column-gap: 40px;
+    }
+
+    .orbit-logs-beside-opened {
+      position: sticky;
+      inset-block-start: 0;
+      align-self: start;
+    }
+  }
+
+  @container orbit (inline-size < 900px) {
+    .orbit-logs-beside[data-open] > .orbit-logs-beside-list {
+      display: none;
+    }
+  }
+}

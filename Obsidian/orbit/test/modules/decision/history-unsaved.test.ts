@@ -111,7 +111,7 @@ test("decision.history puts changes, agent edits, votes, withdrawals, comments, 
   // Verify comments + replies on a decision appear on decision.history with author & agent attribution.
   const cw = new Clock(88);
   const agentTool2 = hands();
-  const cAll = [...modules.filter(m => m.of.id !== "comment"), decisionCommentModule, agentTool2.module];
+  const cAll = [...modules.filter(m => m.of.id !== "comment" && m.of.id !== agentTool2.module.of.id), decisionCommentModule, agentTool2.module];
   class CommentTeam extends Device {
     override setup() { return { ...super.setup(), workspace: { kind: "team" as const, name: "Press" } }; }
   }

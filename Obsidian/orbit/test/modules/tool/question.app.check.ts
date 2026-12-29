@@ -1,0 +1,505 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { openOrbitApp } from "../../e2e/app.ts";
+import { Hand, shows, walk } from "../../e2e/hand.ts";
+
+const HARBOUR_NOTE = [
+  "# Harbour study",
+  "",
+  "Twelve boats lie in the harbour, and nine of them pay their seasonal berthing fee before May.",
+  "",
+  "The fee rises with the tide.",
+  "",
+  "Opening hours are Monday to Friday from eight to five.",
+].join("\n") + "\n";
+
+const LONG_LINE = Array.from({ length: 32 }, (_, i) => `Berth ${i + 1} records tide height, mooring fee, and winter watch schedule.`).join(" ");
+const LONG_NOTE = `# Long log\n\n${LONG_LINE}\n`;
+
+const shotsDir = process.argv[2] ?? process.env.ORBIT_APP_PICTURES ?? process.env.ORBIT_GATE_OUT;
+const session = await openOrbitApp({
+  name: "tool-card",
+  deadlineMs: 110_000,
+  seedFiles: {
+    "Notes/Harbour study.md": HARBOUR_NOTE,
+    "Notes/Long log.md": LONG_NOTE,
+  },
+});
+
+const send = (method: string, params?: Record<string, unknown>) => session.host.cdp!.send(method, params as never);
+const hand = new Hand(send, shotsDir && join(shotsDir, "tool-card-"));
+
+const ready = () => hand.until(
+  "kernel, tool and inbox commands",
+  () => !!(window as any).app?.plugins?.plugins?.orbit?.running
+    && !!(window as any).app.commands.commands["orbit:inbox.open"],
+);
+
+const setView = async (width: number, height: number, lang: "en" | "zh", dark: boolean) => {
+  await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: width <= 420 });
+  await hand.run((lang: "en" | "zh", dark: boolean) => {
+    const { app } = window as any;
+    app.workspace.leftSplit?.collapse();
+    app.workspace.rightSplit?.collapse();
+    document.body.classList.toggle("theme-dark", dark);
+    document.body.classList.toggle("theme-light", !dark);
+    app.plugins.plugins.orbit.shell.host.language.value = lang;
+  }, lang, dark);
+  await new Promise(done => setTimeout(done, 180));
+};
+
+const clearView = async () => {
+  await send("Emulation.clearDeviceMetricsOverride", {});
+  await hand.run(() => {
+    document.body.classList.remove("theme-dark");
+    document.body.classList.add("theme-light");
+    (window as any).app.plugins.plugins.orbit.shell.host.language.value = "en";
+  });
+};
+
+const callMe = (id: string, input: unknown, withPress = false, expect?: readonly string[]) => hand.run(
+  async (id: string, input: unknown, withPress: boolean, expect: readonly string[] | undefined) => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    const opts = (withPress || expect) ? { ...withPress && { press: orbit.press() }, ...expect && { expect } } : undefined;
+    return (await orbit.me.call(orbit.named(id), input, opts)).out;
+  },
+  id, input, withPress, expect,
+) as Promise<any>;
+
+const startRun = (slot: string, key: string, steps: readonly unknown[], why?: string) => hand.run(
+  (slot: string, key: string, steps: readonly unknown[], why: string | undefined) => {
+    const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+    const ac = new AbortController();
+    const speaker = orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent", ac.signal);
+    const pending = speaker.call(orbit.named("tool.run-steps"), { steps, ...why ? { why } : {} }, { key });
+    const box = ((window as any).__toolRuns ??= {});
+    box[slot] = { ac, done: false, out: null, err: null };
+    pending.then(
+      (res: any) => { box[slot].done = true; box[slot].out = res.out; },
+      (err: any) => { box[slot].done = true; box[slot].err = String(err?.message ?? err); },
+    );
+  },
+  slot, key, steps, why,
+);
+
+const waitRun = async (slot: string) => {
+  await hand.until(`run ${slot} finished`, (slot: string) => !!(window as any).__toolRuns?.[slot]?.done, slot);
+  const res = await hand.run((slot: string) => {
+    const entry = (window as any).__toolRuns[slot];
+    return { out: entry.out, err: entry.err };
+  }, slot);
+  assert.equal(res.err, null, `run ${slot} failed: ${res.err}`);
+  return res.out;
+};
+
+const abortRun = (slot: string) => hand.run((slot: string) => {
+  (window as any).__toolRuns?.[slot]?.ac?.abort();
+}, slot);
+
+const latestPlan = () => hand.run(() => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  const col = orbit.part("tool").of.collections.find((c: any) => c.id === "tool.plans");
+  const all = [...orbit.me.all(col)].sort((a: any, b: any) => b.$.made.n - a.$.made.n);
+  return all[0] ?? null;
+}) as Promise<any>;
+
+const listApprovals = () => hand.run(() => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+  const col = orbit.part("tool").of.collections.find((c: any) => c.id === "tool.approvals");
+  return [...orbit.me.all(col)];
+}) as Promise<any[]>;
+
+const checkDialogOverflow = async (label: string) => {
+  const over = await hand.run(() => {
+    const dialog = document.querySelector<HTMLElement>(".orbit-dialog-body");
+    if (!dialog) return ["missing .orbit-dialog-body"];
+    const bad: string[] = [];
+    if (dialog.scrollWidth > dialog.clientWidth + 2) {
+      bad.push(`dialog-body ${dialog.scrollWidth}/${dialog.clientWidth}`);
+    }
+    for (const el of dialog.querySelectorAll<HTMLElement>(".orbit-tool-card, .orbit-tool-card *")) {
+      const style = getComputedStyle(el);
+      if (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 2 && style.overflowX === "visible" && style.display !== "inline") {
+        bad.push(`${el.className || el.tagName} ${el.scrollWidth}/${el.clientWidth}`);
+      }
+    }
+    return bad;
+  });
+  assert.deepEqual(over, [], `${label}: horizontal overflow`);
+};
+
+let harbourFile = "";
+let harbourAt = "";
+let harbourVersion = "";
+let longFile = "";
+let longAt = "";
+let longVersion = "";
+let askTaskApproval = { id: "", rev: "" };
+let askPatchApproval = { id: "", rev: "" };
+
+await walk(session, hand, "tool-card in Obsidian", ready, [
+  ["inbox waiting opens planDialog, one-centre counts hold at rest across 1100/620/360, light/dark, en/zh", async () => {
+    const ensured = await callMe("document.ensure-key", { path: "Notes/Harbour study.md" });
+    harbourFile = ensured.file;
+    const doc = await callMe("docmodel.get", { file: harbourFile });
+    harbourVersion = doc.version;
+    const feeBlock = doc.blocks.find((b: any) => b.text.includes("The fee rises with the tide."));
+    assert.ok(feeBlock, "found Harbour study fee paragraph");
+    harbourAt = feeBlock.at;
+
+    const ensuredLong = await callMe("document.ensure-key", { path: "Notes/Long log.md" });
+    longFile = ensuredLong.file;
+    const longDoc = await callMe("docmodel.get", { file: longFile });
+    longVersion = longDoc.version;
+    longAt = longDoc.blocks.find((b: any) => b.text.includes("Berth 1 records")).at;
+
+    await callMe("tool.create-approval", { agent: "alphaino", rule: { kind: "ask", operation: "task.create" } }, true);
+    await callMe("tool.create-approval", { agent: "alphaino", rule: { kind: "ask", operation: "docmodel.patch" } }, true);
+    const rules = await listApprovals();
+    const taskRule = rules.find((r: any) => r.decision.rule.operation === "task.create");
+    const patchRule = rules.find((r: any) => r.decision.rule.operation === "docmodel.patch");
+    askTaskApproval = { id: taskRule?.approval ?? "", rev: taskRule?.$?.revision ?? "" };
+    askPatchApproval = { id: patchRule?.approval ?? "", rev: patchRule?.$?.revision ?? "" };
+    assert.ok(askTaskApproval.id && askPatchApproval.id, "created ask approvals");
+
+    await startRun("r1", "walk-r1", [
+      { operation: "task.create", input: { title: "Ask the harbour office about the fee" } },
+      { operation: "task.create", input: { title: "Check the tide table of 2027" } },
+      {
+        operation: "docmodel.patch",
+        input: {
+          file: harbourFile,
+          since: harbourVersion,
+          edits: [{ do: "replace", at: harbourAt, text: "The fee rises with the tide; by how much is open." }],
+        },
+      },
+    ], "Collected two open questions and updated the fee sentence.");
+
+    await hand.until("plan r1 waits", () => {
+      const box = (window as any).__toolRuns?.r1;
+      if (box?.err) throw new Error("r1 failed: " + box.err);
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const col = orbit.part("tool").of.collections.find((c: any) => c.id === "tool.plans");
+      const p = [...orbit.me.all(col)].sort((a: any, b: any) => b.$.made.n - a.$.made.n)[0];
+      return p?.state === "waits" && p.chosen.length === 3 && p.asked.length === 3;
+    });
+
+    await setView(1100, 800, "en", false);
+    await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:inbox.open"); });
+    await hand.until(
+      "waiting entry in inbox",
+      () => {
+        const view = document.querySelector<HTMLElement>(".workspace-leaf-content[data-type='orbit-inbox.main']");
+        return !!view?.innerText.includes("AlphainO");
+      },
+    );
+    await hand.run(() => {
+      const row = [...document.querySelectorAll<HTMLElement>(".workspace-leaf-content[data-type='orbit-inbox.main'] [role=row][data-id*='/']")]
+        .find(el => el.innerText.includes("AlphainO"));
+      row?.focus();
+    });
+    await hand.key("Enter", "Enter", 13);
+    await hand.until("planDialog opens", () => !!document.querySelector(".orbit-dialog .orbit-tool-headline"));
+    await hand.until("english headline rendered", () => document.querySelector(".orbit-dialog .orbit-tool-headline")?.textContent?.includes("AlphainO wants to"));
+
+    const counts = await hand.run(() => {
+      const card = document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-card")!;
+      const visibleButtons = [...card.querySelectorAll<HTMLElement>("button")].filter(el => el.getClientRects().length > 0);
+      const accentButtons = visibleButtons.filter(el => el.getAttribute("data-tone") === "main" || el.getAttribute("data-tone") === "danger");
+      const quietButtons = visibleButtons.filter(el => el.classList.contains("orbit-button") && el.getAttribute("data-tone") === "quiet");
+      const headlineColor = getComputedStyle(card.querySelector(".orbit-tool-headline")!).color;
+      const quietDetails = quietButtons.map(el => ({ text: el.innerText.trim(), color: getComputedStyle(el).color }));
+      const quietSameInk = quietButtons.length > 0 && quietDetails.every(item => item.color === headlineColor);
+      const framedInside = [...card.querySelectorAll<HTMLElement>("*")].filter(el => {
+        if (el.tagName === "BUTTON") return false;
+        const cs = getComputedStyle(el);
+        const hasBorder = parseFloat(cs.borderTopWidth) > 0 && cs.borderTopColor !== "rgba(0, 0, 0, 0)";
+        const hasShadow = cs.boxShadow !== "none";
+        return el.getClientRects().length > 0 && (hasBorder || hasShadow);
+      }).length;
+      const expanded = card.querySelector<HTMLButtonElement>(".orbit-disclosure-word[aria-expanded]")?.getAttribute("aria-expanded");
+      return {
+        visibleButtons: visibleButtons.length,
+        accentButtons: accentButtons.length,
+        quietSameInk,
+        headlineColor,
+        quietDetails,
+        framedInside,
+        expanded,
+      };
+    });
+    assert.ok(counts.visibleButtons <= 4, `visible buttons at rest <= 4, got ${counts.visibleButtons}`);
+    assert.equal(counts.accentButtons, 1, "exactly one accent button (Allow)");
+    assert.equal(counts.quietSameInk, true, `quiet buttons use text ink color (headline=${counts.headlineColor}, quiet=${JSON.stringify(counts.quietDetails)})`);
+    assert.equal(counts.framedInside, 0, "no nested framed boxes inside dialog");
+    assert.equal(counts.expanded, "false", "reversible ask-first plan starts folded");
+    await checkDialogOverflow("rest-1100-en-light");
+    await hand.picture("1-rest-1100-en-light");
+
+    await setView(1100, 800, "zh", true);
+    await hand.until("zh headline", () => document.querySelector(".orbit-dialog .orbit-tool-headline")?.textContent?.includes("AlphainO想要"));
+    await checkDialogOverflow("rest-1100-zh-dark");
+
+    await setView(620, 800, "en", false);
+    await checkDialogOverflow("rest-620-en-light");
+
+    await setView(360, 780, "zh", true);
+    await checkDialogOverflow("rest-360-zh-dark");
+    const touchHeights = await hand.run(() => {
+      const card = document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-card")!;
+      return [...card.querySelectorAll<HTMLElement>(".orbit-button, .orbit-disclosure-word")].map(el => ({
+        text: el.innerText.trim(),
+        h: Math.round(el.getBoundingClientRect().height),
+      }));
+    });
+    assert.ok(touchHeights.length >= 3 && touchHeights.every(item => item.h >= 44), `360px touch targets >= 44px: ${JSON.stringify(touchHeights)}`);
+    await hand.picture("2-rest-360-zh-dark");
+
+    await setView(360, 780, "en", false);
+    await checkDialogOverflow("rest-360-en-light");
+  }],
+
+  ["unfolding shows labeled checkboxes, declared fields, and note diff; unticking skips step 2 and Allow executes the rest after 500ms guard", async () => {
+    await setView(1100, 800, "en", false);
+    await hand.press("unfold changes", "3 changes");
+    await hand.until("3 checkboxes visible", () => document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length === 3);
+    await hand.until("diff rendered", () => !!document.querySelector(".orbit-dialog .orbit-diff"));
+
+    const details = await hand.run(() => {
+      const dialog = document.querySelector<HTMLElement>(".orbit-dialog")!;
+      const boxes = [...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+      const labels = boxes.map(b => b.closest("label")?.innerText.trim() ?? "");
+      const diffText = dialog.querySelector<HTMLElement>(".orbit-diff")?.innerText ?? "";
+      return { labels, diffText, hasDeclaredField: dialog.innerText.includes("What is to be done") };
+    });
+    assert.equal(details.labels.length, 3);
+    assert.ok(details.labels.every(l => l.length > 0), `every checkbox has a screen-reader label: ${JSON.stringify(details.labels)}`);
+    assert.equal(details.hasDeclaredField, true, "declared field label from task.create schema is shown");
+    assert.ok(details.diffText.includes("by how much is open"), `diff shows incoming words: ${details.diffText}`);
+    await checkDialogOverflow("unfolded-1100-en-light");
+    await hand.picture("3-unfolded-1100-en-light");
+
+    await hand.reach("untick step 2", () => document.querySelectorAll<HTMLElement>('.orbit-dialog .orbit-checkbox-row')[1]);
+    await hand.until("chosen synced to [1,3]", () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const col = orbit.part("tool").of.collections.find((c: any) => c.id === "tool.plans");
+      const p = [...orbit.me.all(col)].sort((a: any, b: any) => b.$.made.n - a.$.made.n)[0];
+      return p?.chosen?.join(",") === "1,3" && p?.asked?.join(",") === "1,3";
+    });
+
+    await new Promise(done => setTimeout(done, 600));
+    await hand.press("allow changes", "Allow");
+    const became = await waitRun("r1");
+    assert.equal(became.state, "done");
+    assert.deepEqual(became.steps.map((s: any) => s.state), ["done", "left-out", "done"]);
+
+    const noteAfter = await hand.run(() => {
+      const { vault } = (window as any).app;
+      return vault.read(vault.getFileByPath("Notes/Harbour study.md"));
+    });
+    assert.ok(noteAfter.includes("The fee rises with the tide; by how much is open."), "note was patched in vault");
+
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
+  }],
+
+  ["always-ask operation opens unfolded from the start and Don’t declines immediately", async () => {
+    const created = await callMe("decision.create", { question: "Move winter moorings?" });
+    const decisionKey = created?.decisions?.[0] ?? "";
+    assert.ok(decisionKey, "created synthetic decision");
+    const decisionRev = await hand.run((key: string) => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const col = orbit.part("decision").of.collections[0];
+      return orbit.me.get(col, key)?.$?.revision ?? "";
+    }, decisionKey);
+    assert.ok(decisionRev, "read decision revision before delete");
+    await startRun("r2", "walk-r2", [
+      { operation: "decision.delete", input: { decisions: [decisionKey] }, expect: [decisionRev] },
+    ]);
+    await hand.until("plan r2 waits", () => {
+      const box = (window as any).__toolRuns?.r2;
+      if (box?.err) throw new Error("r2 failed: " + box.err);
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const col = orbit.part("tool").of.collections.find((c: any) => c.id === "tool.plans");
+      const p = [...orbit.me.all(col)].sort((a: any, b: any) => b.$.made.n - a.$.made.n)[0];
+      return p?.state === "waits";
+    });
+    const planKey = (await latestPlan()).plan;
+    await callMe("tool.open-plan", { plan: planKey });
+    await hand.until("always-ask dialog open", () => !!document.querySelector(".orbit-dialog .orbit-tool-headline"));
+    const openState = await hand.run(() => ({
+      expanded: document.querySelector<HTMLButtonElement>(".orbit-dialog .orbit-disclosure-word[aria-expanded]")?.getAttribute("aria-expanded"),
+      boxes: document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length,
+      reason: document.querySelector<HTMLElement>(".orbit-dialog .orbit-tool-reason")?.innerText ?? "",
+    }));
+    assert.equal(openState.expanded, "true", "always-ask starts unfolded");
+    assert.equal(openState.boxes, 1);
+    assert.ok(openState.reason.length > 0, "reason line explains why it asks");
+    await hand.picture("4-always-ask-open");
+
+    await hand.press("decline immediately", "Don’t");
+    const became = await waitRun("r2");
+    assert.equal(became.state, "declined");
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
+  }],
+
+  ["reversible changes run at once, below-answer folds and unfolds cleanly, and a waiting question never steals typing focus", async () => {
+    await callMe("tool.delete-approval", { approval: askTaskApproval.id }, true, askTaskApproval.rev ? [askTaskApproval.rev] : undefined);
+    await callMe("tool.delete-approval", { approval: askPatchApproval.id }, true, askPatchApproval.rev ? [askPatchApproval.rev] : undefined);
+
+    const doc = await callMe("docmodel.get", { file: harbourFile });
+    const openingBlock = doc.blocks.find((b: any) => b.text.includes("Opening hours are Monday"));
+    assert.ok(openingBlock, "found opening hours block");
+
+    const ran = await hand.run(async (file: string, since: string, at: string) => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const stepsPoint = orbit.part("tool").of.points.find((p: any) => p.id === "tool.steps");
+      let entry: any = null;
+      const stop = orbit.me.items(stepsPoint, (items: any[]) => { entry = items[0]?.code ?? null; });
+      stop();
+      const speaker = orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent");
+      const out = await entry.run({
+        run: speaker,
+        key: "walk-below-done",
+        on: "request:walk-below",
+        steps: [
+          { operation: "task.create", input: { title: "Publish summer timetable" } },
+          {
+            operation: "docmodel.patch",
+            input: {
+              file,
+              since,
+              edits: [{ do: "replace", at, text: "Opening hours are Monday to Saturday from eight to six." }],
+            },
+          },
+        ],
+      }, new AbortController().signal);
+      return out;
+    }, harbourFile, doc.version, openingBlock.at);
+    assert.equal(ran.state, "done", "reversible changes ran immediately without asking");
+
+    await hand.run(() => {
+      const plugin = (window as any).app.plugins.plugins.orbit;
+      const { orbit } = plugin.running;
+      const { shell } = plugin;
+      const point = orbit.part("agent").of.points.find((p: any) => p.id === "agent.below-answer");
+      let draw: any = null;
+      const stop = orbit.me.items(point, (items: any[]) => { draw = items.find((i: any) => i.id === "tool.changes")?.code?.draw ?? null; });
+      stop();
+      const hostWrap = document.createElement("div");
+      hostWrap.id = "walk-below-host";
+      hostWrap.style.cssText = "position:fixed;inset:48px 24px auto auto;width:540px;max-height:70vh;overflow:auto;z-index:9999;padding:18px;background:var(--background-primary);border:1px solid var(--background-modifier-border);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,0.2);container:orbit / inline-size;";
+      const typing = document.createElement("input");
+      typing.id = "walk-typing-input";
+      typing.value = "Drafting harbour notes";
+      typing.style.cssText = "display:block;width:100%;margin-bottom:12px;";
+      const mountEl = document.createElement("div");
+      hostWrap.append(typing, mountEl);
+      document.body.append(hostWrap);
+      const ac = new AbortController();
+      const stay = orbit.stay(orbit.me, ac.signal);
+      draw({ el: mountEl, signal: ac.signal, host: shell.host, input: { request: "request:walk-below" }, title: () => {}, pressed: shell.pressed, close: () => ac.abort() }, stay);
+      (window as any).__walkBelowCleanup = () => { ac.abort(); hostWrap.remove(); };
+    });
+
+    await hand.until("below-answer folded line", () => {
+      const btn = document.querySelector<HTMLButtonElement>("#walk-below-host button[aria-expanded]");
+      return btn?.getAttribute("aria-expanded") === "false" && btn.innerText.includes("2 changes");
+    });
+
+    await hand.press("unfold below-answer", "2 changes");
+    await hand.until("item links shown", () => document.querySelectorAll("#walk-below-host .orbit-item-link").length >= 2);
+    await hand.press("open note diff", "See note changes");
+    await hand.until("below-answer diff visible", () => !!document.querySelector("#walk-below-host .orbit-diff"));
+    await hand.picture("5-below-answer-open");
+
+    await callMe("tool.create-approval", { agent: "alphaino", rule: { kind: "ask", operation: "task.create" } }, true);
+    await hand.run(() => { document.getElementById("walk-typing-input")!.focus(); });
+    await hand.run(() => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const stepsPoint = orbit.part("tool").of.points.find((p: any) => p.id === "tool.steps");
+      let entry: any = null;
+      const stop = orbit.me.items(stepsPoint, (items: any[]) => { entry = items[0]?.code ?? null; });
+      stop();
+      const ac = new AbortController();
+      const speaker = orbit.as({ person: orbit.me.me, agent: { id: "alphaino" } }, "agent", ac.signal);
+      const pending = entry.run({
+        run: speaker,
+        key: "walk-below-focus",
+        on: "request:walk-below",
+        steps: [{ operation: "task.create", input: { title: "Check storm buoys" } }],
+      }, ac.signal);
+      const box = ((window as any).__toolRuns ??= {});
+      box.focus = { ac, done: false, out: null, err: null };
+      pending.then(
+        (out: any) => { box.focus.done = true; box.focus.out = out; },
+        (err: any) => { box.focus.done = true; box.focus.err = String(err?.message ?? err); },
+      );
+    });
+
+    await hand.until("inline question appears without stealing focus", () => !!document.querySelector("#walk-below-host .orbit-tool-headline"));
+    const activeId = await hand.run(() => document.activeElement?.id ?? "");
+    assert.equal(activeId, "walk-typing-input", "question never interrupts typing beside it");
+    await hand.press("decline inline question", "Don’t");
+    await waitRun("focus");
+    await hand.run(() => { (window as any).__walkBelowCleanup?.(); });
+  }],
+
+  ["50 changes and a long note diff can be read to the end and closing with Escape decides nothing", async () => {
+    await callMe("tool.create-approval", { agent: "alphaino", rule: { kind: "ask", operation: "docmodel.patch" } }, true);
+    const fifty = [
+      ...Array.from({ length: 49 }, (_, i) => ({ operation: "task.create", input: { title: `Harbour item ${i + 1}` } })),
+      {
+        operation: "docmodel.patch",
+        input: {
+          file: longFile,
+          since: longVersion,
+          edits: [{ do: "replace", at: longAt, text: LONG_LINE.replace("Berth 32 records", "Berth 32 confirms FINAL-MARKER") }],
+        },
+      },
+    ];
+    await startRun("r50", "walk-r50", fifty);
+    await hand.until("plan r50 waits", () => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const col = orbit.part("tool").of.collections.find((c: any) => c.id === "tool.plans");
+      const p = [...orbit.me.all(col)].sort((a: any, b: any) => b.$.made.n - a.$.made.n)[0];
+      return p?.state === "waits" && p?.steps?.length === 50;
+    });
+    const planKey = (await latestPlan()).plan;
+    await callMe("tool.open-plan", { plan: planKey });
+    await hand.until("50 changes dialog open", () => document.querySelector(".orbit-dialog .orbit-tool-headline")?.textContent?.includes("49"));
+    await hand.press("unfold 50 changes", "50 changes");
+    await hand.until("50 checkboxes rendered", () => document.querySelectorAll('.orbit-dialog input[type="checkbox"]').length === 50);
+
+    const fiftyCheck = await hand.run(() => {
+      const body = document.querySelector<HTMLElement>(".orbit-dialog-body")!;
+      body.scrollTop = body.scrollHeight;
+      const boxes = [...body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+      const allLabeled = boxes.every(b => (b.closest("label")?.innerText.trim().length ?? 0) > 0);
+      const hasEndMarker = body.innerText.includes("FINAL-MARKER");
+      const lastRect = body.querySelector(".orbit-diff")?.getBoundingClientRect();
+      const bodyRect = body.getBoundingClientRect();
+      return {
+        count: boxes.length,
+        allLabeled,
+        hasEndMarker,
+        scrolled: body.scrollTop > 0,
+        lastVisible: !!lastRect && lastRect.bottom <= bodyRect.bottom + 4,
+      };
+    });
+    assert.equal(fiftyCheck.count, 50);
+    assert.equal(fiftyCheck.allLabeled, true, "all 50 ticks have accessible labels");
+    assert.equal(fiftyCheck.hasEndMarker, true, "long note diff is readable to its end");
+    assert.equal(fiftyCheck.scrolled, true, "dialog body scrolls");
+    await checkDialogOverflow("fifty-changes");
+    await hand.picture("6-fifty-changes");
+
+    await hand.key("Escape", "Escape", 27);
+    await hand.until("dialog closed", () => !document.querySelector(".orbit-dialog"));
+    const stillWaiting = await latestPlan();
+    assert.equal(stillWaiting?.state, "waits", "Escape closes dialog and decides nothing");
+    await abortRun("r50");
+    await clearView();
+  }],
+]);

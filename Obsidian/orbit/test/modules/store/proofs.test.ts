@@ -109,12 +109,12 @@ test("files service rejects traversal, null-byte, and empty vault paths", { tags
     );
   }
   await assert.rejects(
-    () => files.write("Orbit/README.md", null, "nope"),
+    () => files.write("Orbit-Ob/README.md", null, "nope"),
     (err: unknown) => err instanceof Refusal && err.code === "forbidden",
   );
 });
 
-test("failed derived projection write leaves authoritative Orbit/log record intact", { tags: ["store.projection-warning"] }, async () => {
+test("failed derived projection write leaves authoritative Orbit-Ob/log record intact", { tags: ["store.projection-warning"] }, async () => {
   const disk = memoryDisk("Tasks.md");
   const item = collection({
     id: "proj.items",

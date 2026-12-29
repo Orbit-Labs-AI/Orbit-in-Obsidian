@@ -4,6 +4,7 @@ import { abortError, decodeBytes, emptyList } from "./shared.ts";
 import { Refusal, type Moment } from "../../kernel/index.ts";
 import type { Local } from "../host/local.ts";
 import { readVersion } from "../host/versions.ts";
+import { historyPath } from "./path.ts";
 
 const INDEX_PREFIX = "private/versions/";
 const TOTAL_KEY = "private/version-room";
@@ -97,6 +98,7 @@ export function keptSource(storage: () => Local | undefined, now: () => number):
     ]);
     if (signal.aborted) throw abortError(signal);
 
+    if (cachedLocal !== local || disposed) return;
     const missing: string[] = [];
     for (const key of allKeys) {
       if (!known.has(key)) missing.push(key);
@@ -110,10 +112,11 @@ export function keptSource(storage: () => Local | undefined, now: () => number):
     if (missing.length) {
       const fetched = await local.read(missing);
       if (signal.aborted) throw abortError(signal);
+      if (cachedLocal !== local || disposed) return;
       for (const [key, value] of fetched) {
         if (value && typeof value === "object") {
           const info = value as Partial<Version>;
-          if (typeof info.id === "string" && typeof info.path === "string" && typeof info.at === "string" && typeof info.bytes === "number") {
+          if (typeof info.id === "string" && key === INDEX_PREFIX + info.id && typeof info.path === "string" && typeof info.at === "string" && typeof info.bytes === "number") {
             addEntry(key, info as Version);
           }
         }
@@ -129,13 +132,15 @@ export function keptSource(storage: () => Local | undefined, now: () => number):
     async list(path, ask, signal) {
       if (signal.aborted) throw abortError(signal);
       if (disposed) return emptyList("off");
-      const local = storage();
-      if (!local) return emptyList("off");
+      if (!historyPath(path)) return emptyList("empty");
       const limit = Number.isFinite(ask.most) && ask.most >= 1 ? Math.floor(ask.most) : 50;
 
       let usage: Usage | undefined;
       try {
+        const local = storage();
+        if (!local) return emptyList("off");
         usage = await syncCache(local, signal);
+        if (disposed || cachedLocal !== local || storage() !== local) return emptyList("off");
       } catch (error) {
         if (signal.aborted) throw abortError(signal);
         return emptyList("unreadable");
@@ -211,11 +216,12 @@ export function keptSource(storage: () => Local | undefined, now: () => number):
       if (signal.aborted) throw abortError(signal);
       const out = new Map<string, VersionText>();
       if (!versions.length) return out;
-      if (disposed) {
-        for (const item of versions) out.set(item.id, { is: "unreadable" });
-        return out;
+      let local: Local | undefined;
+      try {
+        if (!disposed) local = storage();
+      } catch {
+        if (signal.aborted) throw abortError(signal);
       }
-      const local = storage();
       if (!local) {
         for (const item of versions) out.set(item.id, { is: "unreadable" });
         return out;
@@ -223,15 +229,15 @@ export function keptSource(storage: () => Local | undefined, now: () => number):
       const nowMs = now();
       for (const item of versions) {
         if (signal.aborted) throw abortError(signal);
-        if (!item.id.startsWith(PREFIX)) {
+        if (!historyPath(item.path) || !item.id.startsWith(PREFIX)) {
           out.set(item.id, { is: "gone" });
           continue;
         }
         const rawId = item.id.slice(PREFIX.length);
         try {
-          const { bytes } = await readVersion(local, rawId, nowMs);
+          const { info, bytes } = await readVersion(local, rawId, nowMs);
           if (signal.aborted) throw abortError(signal);
-          out.set(item.id, decodeBytes(bytes));
+          out.set(item.id, !disposed && storage() === local && info.path === item.path ? decodeBytes(bytes) : { is: "gone" });
         } catch (error) {
           if (signal.aborted) throw abortError(signal);
           if (error instanceof Refusal && error.code === "missing") out.set(item.id, { is: "gone" });

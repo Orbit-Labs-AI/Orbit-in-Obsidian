@@ -1,5 +1,5 @@
 import { namedAuthor, type Act, type ActId, type By, type Change } from "./store/act.ts";
-import { options, pages, type Collection, type Contract, type Gesture, type Operation, type Writes } from "./declare.ts";
+import { pages, type Collection, type Contract, type Gesture, type Operation, type Writes } from "./declare.ts";
 import type { AgentEntry, Context, Reach, Speaker } from "./orbit.ts";
 import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Rec, type Revision } from "./store/record.ts";
@@ -24,7 +24,7 @@ interface AgentRun {
   omitted(id: string, title: unknown): void;
 }
 const privateContent = Symbol("private content");
-export interface Caller { readonly pressed?: { owner: string; operation: string; take(): boolean } | undefined; readonly importing?: boolean; readonly own?: Home | "view"; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly noteStep?: boolean; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string | typeof privateContent, id?: string) => false | void; readonly signal: AbortSignal }
+export interface Caller { readonly pressed?: { owner: string; operation: string; take(): boolean } | undefined; readonly importing?: boolean; readonly own?: Home | "view"; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly noteStep?: boolean; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string | typeof privateContent, id?: string, scope?: "shared") => false | void; readonly signal: AbortSignal }
 export interface Options {
   readonly key?: string;
   readonly expect?: Revision | readonly Revision[] | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -81,7 +81,8 @@ export interface Doing<I = any, O = any, P = any, S = any> {
   look?(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>;
   do(tx: Tx, input: I, seen: S): O;
 }
-export const looking = <I, O = void, P = never, S = unknown>(doing: { look(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>; do(tx: Tx, input: I, seen: S): O }): Doing<I, O, P> => doing;
+export type Looking<I, O, P> = Doing<I, O, P> & Required<Pick<Doing<I, O, P>, "look">>;
+export const looking = <I, O = void, P = never, S = unknown>(doing: { look(input: I, eye: Eye): Promise<S> | AsyncGenerator<P, S, void>; do(tx: Tx, input: I, seen: S): O }): Looking<I, O, P> => doing;
 
 export interface Asked { readonly by: By; readonly via: string; readonly operation: Operation; readonly input: unknown; readonly changes?: readonly Change[]; readonly past?: true }
 export type May = { readonly yes: true; readonly notice?: Words } | { readonly yes: false; readonly code: string; readonly says: Words; readonly decides?: string; readonly module?: string };
@@ -90,7 +91,6 @@ export interface Guard {
   may(asked: Asked): May;
   sees(by: By, of: Collection<any>, key: string, sharedAnswer?: Rec<any>): boolean;
 }
-export type Rule = (asked: Asked) => void;
 const no = (code: string, en: string, zh: string): Extract<May, { yes: false }> => ({ yes: false, code, says: { en, zh } });
 const isWords = (x: unknown): x is Words => typeof x === "object" && x !== null && typeof (x as Words).en === "string" && typeof (x as Words).zh === "string";
 function allow(answer: May): Words | undefined {
@@ -98,7 +98,7 @@ function allow(answer: May): Words | undefined {
   return answer.notice;
 }
 
-export interface Living { readonly signal: AbortSignal; readonly doing: ReadonlyMap<string, Doing>; readonly may?: Rule | undefined; readonly guard?: Guard | undefined }
+export interface Living { readonly signal: AbortSignal; readonly doing: ReadonlyMap<string, Doing>; readonly guard?: Guard | undefined }
 export interface Home {
   readonly id: string;
   readonly on: boolean;
@@ -181,6 +181,8 @@ export class Gate {
   readonly #inspections = new WeakMap<Eye, Caller>();
   inspecting(eye: Eye): Caller | undefined { return this.#inspections.get(eye); }
   readonly #presses = new WeakMap<Gesture, string | { note: string } | undefined>();
+  readonly #reachKeys = new WeakMap<Caller, { readonly req: string; readonly sum: string }>();
+  reachRequest(caller: Caller): { readonly req: string; readonly sum: string } | undefined { return this.#reachKeys.get(caller); }
   press(plan?: string): Gesture {
     const press = Object.freeze({}) as Gesture;
     this.#presses.set(press, plan);
@@ -265,18 +267,17 @@ export class Gate {
       for (const [name, times] of proposals.times) this.#sharedCreations.set(name, times);
     }
     await this.#store.load(questions);
-    if ([...this.#homes.values()].some(({ operation }) => operation.does === "reach" && !("legacy" in operation))) await this.#store.load(reaches);
+    if ([...this.#homes.values()].some(({ operation }) => operation.does === "reach")) await this.#store.load(reaches);
   }
 
   add(home: Home, contract: Contract): void {
     for (const collection of contract.collections ?? []) this.#owners.set(collection.id, home);
-    for (const [id, setting] of options(contract)) {
-      const full = "kind" in setting ? id : `${contract.id}.${id}`;
-      if ("for" in setting && setting.for === "device") {
-        this.#deviceOnly.add("values/" + full);
-        this.#deviceOnly.add("locks/" + full);
+    for (const setting of contract.settings ?? []) {
+      if (setting.for === "device") {
+        this.#deviceOnly.add("values/" + setting.id);
+        this.#deviceOnly.add("locks/" + setting.id);
       }
-      if (setting.agent === "may") this.#maySetting.add(full);
+      if (setting.agent === "may") this.#maySetting.add(setting.id);
     }
     if (PROTECTED_MODULES.has(contract.id) || contract.guards || contract.uses?.some(s => s.id === "agentEntry") || Object.values(contract.operations ?? {}).some(op => op.uses?.some(s => s.id === "agentEntry"))) this.#protectedModules.add(contract.id);
     for (const need of contract.needs ?? []) {
@@ -292,7 +293,7 @@ export class Gate {
         if (operation.does === "write") for (const rule of operation.writes) {
           if (!contract.collections?.find(of => of.id === rule.in)?.oldRights) throw new TypeError(`${rule.in} must declare oldRights`);
         }
-      } else if (operation.does === "write") for (const rule of operation.writes ?? []) {
+      } else if (operation.does === "write") for (const rule of operation.writes) {
         const rules = this.#rules.get(rule.in) ?? [];
         rules.push([operation, rule]);
         this.#rules.set(rule.in, rules);
@@ -324,7 +325,8 @@ export class Gate {
     if (missing) return { yes: false, code: "off", says: missing };
     if (via === "note" && by.agent) return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     if (via === "note" && !noteStep && (operation.does === "read" || !operation.inNotes)) return no("not-allowed", `${operation.id} cannot be started from a note`, "笔记中不可触发此操作");
-    if (personOnly(operation, caller) && (by.agent || (via !== "window" && via !== "note"))) return no("legacy" in operation ? "person" : "person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
+    if (via === "note" && operation.does !== "read" && operation.inNotes === false) return no("person-only", "Start this action directly in the window.", "请在窗口中直接执行此操作。");
+    if (personOnly(operation, caller) && (by.agent || (via !== "window" && via !== "note"))) return no("person-only", `${operation.id} is done by the person in the window, by nobody else`, "只有本人可以在窗口中操作");
     return { yes: true };
   }
 
@@ -364,7 +366,7 @@ export class Gate {
             notice ??= result.notice;
             continue;
           }
-        } else if (living.may && (living.may(asked) as unknown) === undefined) continue;
+        }
       } catch (error) {
         if (error instanceof Refusal) return no(error.reason, error.message, "没有权限");
         this.#report(home.id, error);
@@ -404,12 +406,13 @@ export class Gate {
 
   #sight(home: Home, by: By, of: Collection<any>, id: string, sharedAnswer?: Rec<any>): boolean {
     if (this.#sightDepth >= 4) return false;
+    const guard = home.living?.guard;
+    if (!guard) return false;
     this.#sightDepth++;
     const previous = this.#judging;
     this.#judging = home;
     try {
-      if (!home.living?.guard) return !!home.living?.may;
-      const result: unknown = home.living.guard.sees(by, of, id, sharedAnswer);
+      const result: unknown = guard.sees(by, of, id, sharedAnswer);
       if (result instanceof Promise) void result.catch(() => this.#report(home.id, new Error("A visibility rule must answer synchronously")));
       return result === true;
     } catch (error) { if (!(error instanceof Refusal)) this.#report(home.id, new Error("A visibility rule failed")); return false; }
@@ -436,15 +439,15 @@ export class Gate {
   }
 
   moduleReads(turns: () => Iterable<Caller>) {
-    const observe: NonNullable<Caller["observe"]> = (name, id) => {
-      if (this.#deciding) return this.#deciding.observe?.(name, id);
+    const observe: NonNullable<Caller["observe"]> = (name, id, scope) => {
+      if (this.#deciding) return this.#deciding.observe?.(name, id, scope);
       let hidden = false, external = false;
       for (const turn of turns()) {
         if (turn.own) continue;
         if (!turn.run) {
-          if (name === privateContent && (turn.by.agent || turn.by.person !== this.#store.person) || turn.observe?.(name, id) === false) hidden = true;
-        } else if (this.#private(name, id, turn.run)) {
-          if (turn.run.shared) hidden = true;
+          if (name === privateContent && (turn.by.agent || turn.by.person !== this.#store.person) || turn.observe?.(name, id, scope) === false) hidden = true;
+        } else if (this.#private(name, id, turn.run, scope)) {
+          if (scope || turn.run.shared) hidden = true;
           else external ||= !!turn.external;
         }
       }
@@ -471,10 +474,10 @@ export class Gate {
 
   look(by: By, signal: AbortSignal, observe?: Caller["observe"], owns?: (of: AnyCollection) => boolean, source?: "internal" | Home): Look & Archive {
     const { lookUp, archive } = this.#store;
-    const allowed = (of: AnyCollection, id: string) => {
+    const allowed = (of: AnyCollection, id: string, scope?: "shared") => {
       if (signal.aborted) return false;
       if (source && source === this.#judging) return this.#visible(by, of, id);
-      if (observe?.(of.id, id) === false) return false;
+      if (observe?.(of.id, id, scope) === false) return false;
       return source === "internal" ? this.#visible(by, of, id) : this.sees(by, of, id);
     };
     return {
@@ -500,7 +503,7 @@ export class Gate {
       all: function* (of, scope) {
         observe?.(of.id);
         const key = Object.keys(of.key ?? {})[0] ?? "id";
-        for (const row of lookUp.all(of, scope)) if (allowed(of, (row as Record<string, any>)[key])) yield row;
+        for (const row of lookUp.all(of, scope)) if (allowed(of, (row as Record<string, any>)[key], scope)) yield row;
       },
       fate: (of, id) => allowed(of, id) ? lookUp.fate(of, id) : "unknown",
       wrote: (of, id, field, member) => allowed(of, id) ? lookUp.wrote(of, id, field, member) : null,
@@ -526,7 +529,7 @@ export class Gate {
     return home;
   }
 
-  #private(name: string | typeof privateContent, id?: string, run?: AgentRun): boolean {
+  #private(name: string | typeof privateContent, id?: string, run?: AgentRun, scope?: "shared"): boolean {
     if (name === privateContent) {
       if (run && !run.shared) run.reads.abort();
       return true;
@@ -540,6 +543,7 @@ export class Gate {
     if (!plan && !row?.$.private && !this.#store.privateRecord(id) && !(name === "ops" && this.#store.privateAct(id))) {
       if (!owner || !run || !row || !of || this.#sight(owner, run.by, of, id, row)) return false;
     }
+    if (scope === "shared") return true;
     if (run?.shared && of?.lends && id && this.#store.visible(run.by, id)) {
       const live = table?.get(id);
       if (this.#isLent(of, live)) {
@@ -633,7 +637,7 @@ export class Gate {
       const note = allow(reversed ? this.#available(caller, op) : this.may(op === outer ? caller : stepCaller(caller), op, input, changes));
       if (note) onNotice?.(note);
       if (op.agent === "asks") asks = true;
-      if (personOnly(op, caller) && !("legacy" in op) && !pressed) throw new Refusal("person-only", "a personal confirmation is required");
+      if (personOnly(op, caller) && !pressed) throw new Refusal("person-only", "a personal confirmation is required");
     };
     const choosing = invoked.has(resolveConflict), special = !!reversing || choosing;
     const toggle = invoked.get(switchModule)?.[0] as { module: string; on: boolean } | undefined;
@@ -667,16 +671,16 @@ export class Gate {
     for (const change of changes) {
       const of = this.#find(change.in)!;
       const rules = this.#rules.get(change.in) ?? [], direct = rules.filter(([op]) => invoked.has(op));
-      const legacy = [...invoked.keys()].some(op => "legacy" in op && !("writes" in op) && op.does !== "read");
       const allowed = (ok: boolean, path: string) => {
-        if (!ok && !legacy) throw new Refusal("forbidden", `cannot write ${change.in}.${path}`);
+        if (!ok) throw new Refusal("forbidden", `cannot write ${change.in}.${path}`);
       };
       if (change.made) allowed(direct.some(([, rule]) => rule.create), "create");
       const requireOne = (options: typeof rules) => {
         const all = options.map(([op]) => op);
         const available = all.length > 1 ? all.filter(op => this.#available(caller, op).yes) : all;
         const choices = available.length ? available : all;
-        const best = choices.find(op => op.agent === "may") ?? choices.find(op => op.agent === "asks") ?? choices[0];
+        const first = choices.find(op => op.agent === "may") ?? choices.find(op => op.agent === "asks") ?? choices[0];
+        const best = choices.find(op => op.agent === first?.agent && invoked.has(op)) ?? first;
         if (best && (!invoked.has(best) || invoked.has(undo))) need(best);
       };
       for (const [path, value] of Object.entries(change.set)) {
@@ -802,7 +806,7 @@ export class Gate {
     const local = operation.does === "reach" && this.#store.has(reaches) ? this.#store.lookUp.get(reaches, key) : undefined;
     if (local && local.op === operation.id && (!local.answer || !had?.act)) return { is: "uncertain" };
     if (!had?.act || !await this.#access(caller, operation, had.act)) return { is: "never" };
-    if (operation.does === "reach" && !("legacy" in operation) && !local) throw new Refusal("not-allowed", "the answer stayed on the other device");
+    if (operation.does === "reach" && !local) throw new Refusal("not-allowed", "the answer stayed on the other device");
     return { is: "done", out: local ? JSON.parse(local.answer).out : had.out, act: had.act };
   }
 
@@ -835,7 +839,7 @@ export class Gate {
       !!caller.importing && operation.does === "write" && "imports" in operation && !!operation.imports;
     if ("imports" in operation && operation.imports && caller.by.person !== this.#store.person) throw privateRead();
     const protectedSwitch = operation === switchModule && !caller.own && this.#protectedModule((input as { module: string }).module, caller.by);
-    if (!pressed && (caller.via === "note" && !caller.noteStep || ((personOnly(operation, caller) || protectedSwitch) && !("legacy" in operation) && (!options.dry || "imports" in operation && operation.imports)))) throw new Refusal("person-only", "a personal confirmation is required");
+    if (!pressed && (caller.via === "note" && !caller.noteStep || ((personOnly(operation, caller) || protectedSwitch) && (!options.dry || "imports" in operation && operation.imports)))) throw new Refusal("person-only", "a personal confirmation is required");
     if (operation === resolveConflict && !options.expect) throw new Refusal("unseen", "review the alternatives first");
     const seal = !options.dry && operation.does !== "read" ? options.plan : undefined;
     const request = seal ? [operation.id, caller.by, caller.via, caller.cause?.act, !!caller.own, input, options.key, options.expect, pressed] : undefined;
@@ -895,9 +899,9 @@ export class Gate {
     if (this.#store.has(reaches)) {
       const local = this.#store.lookUp.get(reaches, key);
       if (local && (local.sum !== sum || local.op !== operation.id)) differs();
-      const resumes = operation.does === "reach" && !("legacy" in operation) && operation.resumes && !had;
+      const resumes = operation.does === "reach" && operation.resumes && !had;
       if (local && (!local.answer || !had) && !resumes) throw new Refusal("uncertain", "this call may have been sent; check before trying again");
-      if (had && operation.does === "reach" && !("legacy" in operation)) {
+      if (had && operation.does === "reach") {
         if (!local) throw new Refusal("not-allowed", "the answer stayed on the other device");
         return replay({ out: JSON.parse(local.answer).out as O, act: had.act });
       }
@@ -936,14 +940,14 @@ export class Gate {
       }
     };
     let readPrivate = false;
-    const observe: NonNullable<Caller["observe"]> = (of, id) => {
+    const observe: NonNullable<Caller["observe"]> = (of, id, scope) => {
       if (of === privateContent && by.agent && !caller.run) return false;
-      if (this.#private(of, id, caller.run)) {
-        if (shared) return false;
+      if (this.#private(of, id, caller.run, scope)) {
+        if (scope || shared) return false;
         readPrivate = true;
         if (caller.external) throw privateRun();
       }
-      return caller.observe?.(of, id);
+      return caller.observe?.(of, id, scope);
     };
     const resolving = operation === resolveConflict;
     if (resolving || operation === stopWaiting) {
@@ -992,7 +996,7 @@ export class Gate {
     if (source) {
       const original = this.#homes.get(source)?.operation ?? this.#aliases.get(source);
       if (undoing && by.agent && (undoing.by.person !== by.person || undoing.by.agent?.id !== by.agent.id)) {
-        throw new Refusal(original && "legacy" in original ? "person" : "person-only", { en: "An agent may only undo its own work.", zh: "Agent 只能撤销自己的修改。" });
+        throw new Refusal("person-only", { en: "An agent may only undo its own work.", zh: "Agent 只能撤销自己的修改。" });
       }
       if (original) {
         invoked.set(original, [undefined]);
@@ -1024,22 +1028,18 @@ export class Gate {
       else if (undoing) throw privateRead();
       else if (by.agent || via !== "window") throw new Refusal("person-only", "only a person may settle a change from an unknown operation");
     }
-    const reaching = operation.does === "reach" && !("legacy" in operation);
+    const reaching = operation.does === "reach";
     const now = options.plan ? Number(options.plan.split(".")[0]) : Math.floor(this.#host.clock.now());
     if (!Number.isSafeInteger(now) || Math.abs(now) > 8.64e15) throw changedPlan();
     let outer = operation;
     const salt = options.plan?.split(".")[1] ?? (options.dry || by.agent ? this.#host.random(16) : "");
     const checked = (op: Operation) => {
       if (op.does !== "write") return;
-      for (const rule of op.writes ?? []) {
+      for (const rule of op.writes) {
         const of = this.#find(rule.in);
         if (of && reviewed(rule, of).length && !hasSeen(rule.in)) throw new Refusal("unseen", "review the record before deciding");
       }
     };
-    if (operation === agree) {
-      const row = this.#store.lookUp.get(questions, (input as Of<typeof agree.input>).question);
-      if (!row || row.by.person === by.person && !this.#waits(row.plan.seal)) throw changedPlan();
-    }
     const saved: (() => void)[] = [];
     const tx = new Tx(this.#store, by, now, key ?? (salt || undefined), length => this.#host.random(length),
       of => home.owns(of) || !!undoing || resolving, (inner, used, value) => {
@@ -1102,7 +1102,7 @@ export class Gate {
         void Promise.resolve(out).catch(error => this.#report(operation.id, error));
         throw new Refusal("failed", `${operation.id} has to decide in one step, without waiting`);
       }
-      if (!reaching && !("legacy" in operation)) out = freeze(operation.output.check(out, "out")) as O;
+      if (!reaching) out = freeze(operation.output.check(out, "out")) as O;
       if (!shared && tx.retryShared(readPrivate)) {
         if (caller.run) throw privateRun();
         return this.#run(home, operation, input, caller, options, call, key, sum, pressed, true);
@@ -1188,6 +1188,7 @@ export class Gate {
       try {
         const result = await this.#work.limit(60_000, signal, async turn => {
           const active = { ...caller, pressed: press, importing: pressed && !!operation.imports, signal: turn, noteStep: via === "note", hops: (caller.hops ?? 0) + 1 };
+          if (key && sum) this.#reachKeys.set(active, { req: key, sum });
           await this.#enter(living.signal, active, true);
           admit(turn);
           if (key && !this.#store.lookUp.get(reaches, key)) {
@@ -1216,16 +1217,26 @@ export class Gate {
         throw new Refusal("uncertain", { en: "This may have happened; check before trying again.", zh: "操作可能已经完成，请在重试前检查。" });
       }
     }
+    if (operation === agree) {
+      const decided = await this.#approve(caller, out as Of<typeof agree.output>, signal);
+      out = decided as O;
+      if ("question" in (input as Of<typeof agree.input>)) {
+        const first = decided.answers[0];
+        if (!first?.act) throw changedPlan();
+        if (!key) return { out, act: first.act };
+      }
+    }
     const skips = operation === stopWaiting ? (out as { without: string[] }).without : undefined;
     if (tx.old) [key, sum] = await Promise.all([request(this.#store, { person: "" }, tx.old), this.#store.hash([operation.id, input])]);
-    if (caller.automaticKey && key && !changes.length && !reaching && out === undefined && operation !== agree) {
+    if (caller.automaticKey && key && !changes.length && !reaching && out === undefined) {
       caller.skipped?.add(key);
       return { out };
     }
+    if (operation.id === "store.erase" && key && sum && this.#store.keys.get(key)?.sum === sum) return { out, act: this.#store.keys.get(key)!.act, ...(notice && { notice }) };
     if (!changes.length && (!key || operation.does === "read") && operation !== agree && !skips?.length) return { out, ...(notice && { notice }) };
     const proposal = this.#protect(caller, operation, changes, key);
     const localSettings = (operation === updateSettings || operation === switchModule) && (input as { for: string }).for === "device";
-    const deviceOnly = changes.length ? changes.find(c => this.#find(c.in)?.place === "device")?.in : localSettings ? deviceSettings.id : tx.device;
+    const deviceOnly = operation === agree ? questions.id : changes.length ? changes.find(c => this.#find(c.in)?.place === "device")?.in : localSettings ? deviceSettings.id : tx.device;
     const isPrivate = tx.private || onPages(operation) && (readPrivate || !!caller.run?.reads.signal.aborted) || this.#store.privateEvent(cause);
     const commit = () => this.#store.commit({ by, via: caller.own ? "module" : via, op: undoing?.op ?? operation.id, do: changes, ...(undoing && { undoes: undoing.act }),
       ...(proposal && { proposal: true as const }),
@@ -1237,13 +1248,32 @@ export class Gate {
     });
     const act = proposal ? await this.#propose(proposal, caller.run!, commit) : await commit();
     this.onChange();
-    if (operation === agree) {
-      const id = (input as { question: string }).question;
-      await this.#store.commit({ by, via, op: operation.id, do: [this.#store.table(questions).change(id, { [GONE]: true })] }, signal);
-      if (!this.#waits(tx.words)) throw changedPlan();
-      this.#agreements.set(tx.words, act.act);
-    }
     return deviceOnly ? { out, ...(notice && { notice }) } : { out, act: act.act, ...(notice && { notice }) };
+  }
+
+  async #approve(caller: Caller, preview: Of<typeof agree.output>, signal: AbortSignal): Promise<Of<typeof agree.output>> {
+    const { by, via } = caller, answers = [];
+    for (const answer of preview.answers) {
+      if (answer.status !== "waiting") { answers.push(answer); continue; }
+      const id = answer.question;
+      const act = await this.#work.do(["kernel:approve:" + id], "now", async () => {
+        const row = this.#store.lookUp.get(questions, id);
+        if (!row || id !== "question:" + await this.#store.hash(row.plan.seal)) return null;
+        const { seal, records } = row.plan;
+        if (!this.sees(by, questions, id) || this.#store.busy(records)) return null;
+        for (const record of records) {
+          const of = this.#find(record.in);
+          if (!of || !this.#store.has(of) || !same(this.#store.table(of).change(record.id, {}).seen, record.seen)) return null;
+        }
+        const approval = await this.#store.commit({ by, via, op: agree.id, do: [], words: seal }, signal, undefined, row.plan.private);
+        await this.#store.commit({ by, via, op: agree.id, do: [this.#store.table(questions).change(id, { [GONE]: true })] }, signal);
+        if (!this.#waits(seal)) return null;
+        this.#agreements.set(seal, approval.act);
+        return approval.act;
+      }, signal);
+      answers.push({ question: id, status: act ? "approved" as const : "plan-changed" as const, act });
+    }
+    return freeze({ answers });
   }
 
   async #question({ by, run }: Caller, operation: Operation, plan: Plan, now: number, signal: AbortSignal): Promise<void> {

@@ -13,9 +13,16 @@
   .orbit-dependency-graph-head {
     grid-column: 1 / -1;
     display: grid;
-    justify-items: start;
     row-gap: 0.25em;
     padding-block-end: 1.5em;
+  }
+
+  .orbit-dependency-graph-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25em 1em;
   }
 
   .orbit-dependency-graph-back {
@@ -66,7 +73,23 @@
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    column-gap: 0.5em;
+    column-gap: 0.75em;
+    font-size: 0.875em;
+  }
+
+  .orbit-dependency-graph-quiet {
+    color: var(--orbit-soft);
+    white-space: nowrap;
+  }
+
+  .orbit-dependency-graph-leads[data-tone="warn"] {
+    color: var(--orbit-warn);
+  }
+
+  .orbit-dependency-graph-leads[data-active] {
+    background: var(--orbit-chosen);
+    border-radius: var(--orbit-round);
+    padding-inline: 0.375em;
   }
 
   .orbit-dependency-graph-leads {
@@ -316,7 +339,9 @@
     overflow-wrap: anywhere;
   }
 
-  .orbit-dependency-graph-fact > .orbit-time {
+  .orbit-dependency-graph-fact > .orbit-time,
+  .orbit-dependency-graph-cell .orbit-state-mark,
+  .orbit-dependency-graph-cell .orbit-state-mark[data-short] {
     white-space: normal;
   }
 
@@ -361,6 +386,24 @@
 
   .orbit-dependency-graph[data-narrow] {
     block-size: 100%;
+  }
+
+  .orbit-dependency-graph[data-narrow] :is(.orbit-dependency-graph-heading, .orbit-dependency-graph-change) {
+    display: flex;
+    align-items: flex-start;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
+  .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-goal-title {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .orbit-dependency-graph[data-narrow] .orbit-dependency-graph-day {
+    margin: 0.25em 0 0 0.5em;
   }
 
   .orbit-dependency-graph-rows {

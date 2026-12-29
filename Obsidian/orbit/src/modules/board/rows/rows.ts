@@ -1,5 +1,5 @@
 import { first, query, valueOrder } from "./fields.ts"
-export { tally } from "./tally.ts"
+export { lazyTally, tally } from "./tally.ts"
 export type { ChipSpec, TallyAsk } from "./tally.ts"
 import { reuseRows } from "./reuse.ts"
 import { forest, preorder } from "./tree.ts"

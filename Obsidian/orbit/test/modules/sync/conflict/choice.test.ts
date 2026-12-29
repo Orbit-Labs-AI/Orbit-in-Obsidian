@@ -11,7 +11,7 @@ import { contract, implement, offer, Refusal, type Module, type Of } from "../..
 import { choices } from "../../../../src/modules/sync/conflict/choice.ts";
 import { conflictRule, receiptKey, records } from "../../../../src/modules/sync/conflict/records.ts";
 import { FileText } from "../../../../src/shared/markdown/text.ts";
-import { sha256 } from "../../../../src/shared/old.ts";
+import { sha256 } from "../../../../src/kernel/index.ts";
 import { World } from "../../../kit/world/world.ts";
 import { VaultDevice } from "../../document/harness.ts";
 

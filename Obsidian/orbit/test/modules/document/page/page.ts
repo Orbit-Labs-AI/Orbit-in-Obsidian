@@ -1,7 +1,8 @@
 import { documentModule, newNoteDialog } from "../../../../src/contracts/document.ts";
 import { files, offer, Orbit, type Files } from "../../../../src/kernel/index.ts";
-import { h, Native, openDialog, screens, state } from "../../../../src/ui/index.ts";
+import { h, Native, openDialog, screens, state, type Child } from "../../../../src/ui/index.ts";
 import { pageHost } from "../../../ui/gallery/host.ts";
+import { Pages } from "../../../ui/shell/pages.ts";
 import { kernel, wear } from "../../detail/page/page.ts";
 
 export async function start() {
@@ -16,17 +17,15 @@ export async function start() {
   const orbit: Orbit = await Orbit.open(kernel(), [{ of: documentModule, load: () => import("../../../../src/modules/document/index.ts") }], {
     workspace: { kind: team ? "team" : "solo", name: "Bay" }, person: "ada",
     services: [offer(files, { for: () => vault }), offer(screens, {
-      host, here: host.home, note: state({ path, selected: false }), notes: { picked: () => null, text: unexpected, show: unexpected },
+      host, here: host.home, note: state({ path, selected: false }), notes: { picked: () => null, cursor: () => null, text: unexpected, show: unexpected },
       open: unexpected, lines: () => [], stay: signal => orbit.stay(orbit.me, signal), again() {}, pressed: () => orbit.press(),
     })],
   });
-  const stop = new AbortController();
+  const pages = new Pages(orbit, host), heading = state<(() => Child) | null>(null);
+  let leave = () => {};
   const layer = openDialog(host.home, host.life, {
-    key: newNoteDialog.id, title: ["新建笔记", "New note"], width: "small", start: {},
-    draw: () => h(Native, { mount(el: HTMLElement) {
-      void orbit.show(newNoteDialog, { el, host, signal: stop.signal, input: { path }, title() {}, close: () => layer?.close("done"), pressed: () => orbit.press() })
-        .catch(error => { el.innerText = String(error); });
-    } }),
-    onClose: () => stop.abort(),
+    key: newNoteDialog.id, title: ["新建笔记", "New note"], width: "small", start: {}, heading: () => heading.value?.(),
+    draw: () => h(Native, { mount(el: HTMLElement) { leave = pages.open(el, documentModule, newNoteDialog, { input: { path }, heading: draw => { heading.value = draw as (() => Child) | null; }, close: () => layer?.close("done") }); } }),
+    onClose: () => { leave(); pages.end(); },
   });
 }
