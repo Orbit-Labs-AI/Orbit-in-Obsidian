@@ -1,4 +1,4 @@
-import { looking, Refusal, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type TeamReview, type TeamWrite, type Tx } from "../../kernel/index.ts";
+import { looking, Refusal, settings, updateSettings, type Context, type Eye, type Of, type Speaker, type Stamp, type TeamReview, type TeamWrite, type Tx } from "../../kernel/index.ts";
 import {
   beginTeam, guardGit, handOverMaintainers, importMaintainers, maintainerRoster, maintainersChanged, teamOrigin,
   type GitMaintainerSnapshot, type GuardGit, type Maintainers, type MaintainerRoster,
@@ -7,7 +7,7 @@ import { privateFolder } from "../../contracts/guard.ts";
 import { parseLegacySyncJson } from "./old-turn.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import {
-  TEAM_ROSTER_KEY, applyHandover, isValidPersonId, normalizeLogin, normalizePerson, resolveRoster,
+  TEAM_ROSTER_KEY, applyHandover, foundingChoices, isValidPersonId, normalizeLogin, normalizePerson, resolveRoster,
   type ResolvedRoster, type RosterTerm,
 } from "./authority.ts";
 import { judgeTermRole, samePeople, type MaintainerTermChange } from "./replay.ts";
@@ -263,10 +263,27 @@ export function createMaintainersPart(
     return judgeStoreTerms(state.terms, state.maintainers, state.disputed, person, wrote.at);
   };
 
-  const authorized = ({ role, wrote, operation, local, signedBy, previous, change }: TeamWrite): boolean => {
+  const authorized = ({ role, wrote, operation, local, signedBy, previous, change, via, teamApproval }: TeamWrite): boolean => {
     const by = wrote.by;
-    if (!by || by.agent || !wrote.device) return false;
+    if (!by || !wrote.device || by.agent && !(role === "setting" && teamApproval && operation === updateSettings.id)) return false;
     if (!local && (!signedBy || !identity?.vouches?.(signedBy, wrote.device, by.person))) return false;
+    if (operation === beginTeam.id) {
+      if (!signedBy || via !== "window" || gitSnapshot?.maintainers.length || gitSnapshot?.terms.length || gitSnapshot?.diverged || gitSnapshot?.reason) return false;
+      if (role === "setting") return change.id === "guard" && Object.keys(change.set).every(key => key === "values/" + privateFolder.id)
+        && review?.accepted(maintainerRoster.id, TEAM_ROSTER_KEY, wrote.act) === true;
+      if (role !== "roster" || change.id !== TEAM_ROSTER_KEY) return false;
+      const record = previous as MaintainerRoster | undefined;
+      if (!change.made) {
+        const founders = resolveRoster(record).founders;
+        return founders?.length === 2 && founders.includes(by.person) && change.set.administrator === founders.find(person => person !== by.person);
+      }
+      const first = maintainerRoster.fields.founding.check(change.set.founding);
+      const members = Object.keys(change.set).filter(k => k.startsWith("members/"));
+      return (!record || !!record.founding) && first.ok && first.value?.person === by.person &&
+        change.set.administrator === by.person && members.length === 1 && members[0] === "members/" + by.person &&
+        Array.isArray(change.set.written) && change.set.written.length === 1 && change.set.written[0] === by.person &&
+        !Object.keys(change.set).some(field => field.startsWith("terms/") || field.startsWith("logins/"));
+    }
     if (role === "roster") {
       if (local && operation === importMaintainers.team.id && change.old) return true;
       if (operation !== handOverMaintainers.id) return false;
@@ -290,10 +307,11 @@ export function createMaintainersPart(
   const vacant = (look: Pick<Eye, "fate" | "by">) => !solo && !look.by.agent && look.by.person === context.me &&
     isValidPersonId(context.me) && !state.verified && !state.diverged && !state.genesis && !currentRecord &&
     !gitSnapshot?.maintainers.length && !gitSnapshot?.terms.length && !gitSnapshot?.diverged && !gitSnapshot?.reason &&
-    !context.newest(maintainerRoster) && look.fate(maintainerRoster, TEAM_ROSTER_KEY) === "unknown";
+    !review?.refused().some(write => write.role === "roster") && !context.newest(maintainerRoster) && look.fate(maintainerRoster, TEAM_ROSTER_KEY) === "unknown";
   async function canBegin(eye: Eye) {
     if (!vacant(eye) || !context.has(teamOrigin)) return false;
     try {
+      if (!await context.readyToFoundTeam() || !vacant(eye)) return false;
       return await context.use(teamOrigin, caller).mayBegin(raw => {
         const parsed = parseLegacySyncJson(raw);
         return parsed.ok ? !parsed.value.maintainers.length : /^\s*\{\s*\}\s*$/.test(raw);
@@ -304,12 +322,31 @@ export function createMaintainersPart(
     }
   }
   const begin = looking<Of<typeof beginTeam.input>, void, never, boolean>({
-    look: (_, eye) => canBegin(eye),
-    do(tx, { folder }, cleared) {
-      if (!cleared || !vacant(tx) || tx.via !== "window") throw new Refusal("existing", beginTeam.refuses.existing);
+    look: ({ yieldTo }, eye) => yieldTo ? context.readyToFoundTeam() : canBegin(eye),
+    do(tx, { folder, yieldTo }, cleared) {
       const person = tx.by.person;
+      if (!cleared || tx.via !== "window" || tx.by.agent || person !== context.me) throw new Refusal("existing", beginTeam.refuses.existing);
+      if (yieldTo) {
+        const row = tx.get(maintainerRoster, TEAM_ROSTER_KEY);
+        const founders = resolveRoster(row, gitSnapshot).founders;
+        const chosen = row && foundingChoices(row).get(yieldTo);
+        if (!row || founders?.length !== 2 || !founders.includes(person) || yieldTo === person || chosen === undefined) {
+          throw new Refusal("existing", beginTeam.refuses.existing);
+        }
+        const members = row.members.filter(member => member !== person);
+        tx.expect(row.$.revision);
+        tx.change(maintainerRoster, TEAM_ROSTER_KEY, {
+          administrator: yieldTo, founding: { person: yieldTo, folder: chosen },
+          members: { remove: [person], order: members }, written: members,
+        });
+        const policies = tx.get(settings, "guard");
+        if (policies) tx.expect(policies.$.revision);
+        tx.do(updateSettings, { for: "team", set: { [privateFolder.id]: chosen } });
+        return;
+      }
+      if (!vacant(tx)) throw new Refusal("existing", beginTeam.refuses.existing);
       tx.create(maintainerRoster, {
-        administrator: person, members: [person], written: [person], terms: {}, logins: {}, genesis: null, source: "store",
+        administrator: person, founding: { person, folder }, members: [person], written: [person], terms: {}, logins: {}, genesis: null, source: "store",
       }, { key: TEAM_ROSTER_KEY });
       tx.do(updateSettings, { for: "team", set: { [privateFolder.id]: folder } });
     },

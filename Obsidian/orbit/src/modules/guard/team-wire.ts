@@ -158,7 +158,7 @@ export function teamProtection(context: Context, part: MaintainersPart, remember
       const held = [...eye.all(heldConfig)], latest = [...eye.all(privateMoves)].sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""))[0];
       const signing = git && roster.verified ? await git.signerStatus(eye.signal) : null;
       return {
-        canBegin: await part.canBegin(eye),
+        canBegin: await part.canBegin(eye), founders: [...roster.founders ?? []],
         verified: roster.verified, administrator: roster.administrator, maintains: roles.maintains(context.me),
         maintainers: roles.people(), diverged: roster.diverged, fallbackActive,
         protection: { paths: rules.paths, allow: rules.allow, topLevel: rules.topLevel, gitHook: rules.gitHook, unproven: !!rules.unproven },

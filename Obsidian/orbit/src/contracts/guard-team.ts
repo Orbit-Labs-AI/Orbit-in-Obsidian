@@ -42,6 +42,7 @@ export const maintainerRoster = collection({
   key: { roster: key("roster") },
   fields: {
     administrator: maybe(personId),
+    founding: maybe(shape({ person: personId, folder: text(201) })),
     members: each(personId, MOST_MAINTAINERS, { zh: "当前维护者", en: "Current maintainers" }),
     written: list(personId, MOST_MAINTAINERS, { zh: "最近一次保存的维护者名单快照（用于发现并发分歧与防止双方互删后变空）", en: "Last saved maintainer list snapshot (detects concurrent divergence and prevents empty mutual removals)" }),
     terms: named(termEntry, 200, termId, { zh: "维护者名单历史变更记录（用于确认离任维护者在任时写下的规则）", en: "Historical maintainer list transitions (verifies rules written by former maintainers while in charge)" }),
@@ -383,15 +384,17 @@ export const beginTeam = operation({
     zh: "我将成为这支团队的首位超级管理员，可以任命多位维护者，并确认下面的额外私有文件夹。",
     en: "I will become this team's first super administrator, able to appoint maintainers, and confirm the additional private folder below.",
   },
-  input: shape({ folder: text(201, { zh: "额外的私有文件夹，留空表示没有", en: "Additional private folder, blank for none" }) }),
-  writes: [writes(maintainerRoster, { create: true })],
+  input: shape({ folder: text(201, { zh: "额外的私有文件夹，留空表示没有", en: "Additional private folder, blank for none" }), yieldTo: maybe(personId) }),
+  writes: [writes(maintainerRoster, { create: true, fields: ["administrator", "members", "written", "founding"] })],
   refuses: {
     existing: {
       zh: "已有维护者名单或无法确认名单为空。请联系团队的超级管理员或原维护者核对名单和 Git 历史。",
       en: "A maintainer list exists or could not be ruled out. Ask the team's administrator or previous maintainers to check the roster and Git history.",
     },
   },
-  says: ({ folder }, language) => language === "zh"
+  says: ({ folder, yieldTo }, language) => yieldTo
+    ? language === "zh" ? `交由 ${yieldTo} 管理团队。` : `Leave team administration to ${yieldTo}.`
+    : language === "zh"
     ? `成为首位超级管理员；额外的私有文件夹：${folder || "无"}。`
     : `Become the first super administrator. Additional private folder: ${folder || "none"}.`,
 });
@@ -408,6 +411,7 @@ export const teamGuardStatus = operation({
     verified: orNull(flag()),
     administrator: orNull(personId),
     canBegin: maybe(flag()),
+    founders: maybe(list(personId, MOST_MAINTAINERS)),
     maintains: orNull(flag()),
     maintainers: list(personId, MOST_MAINTAINERS),
     diverged: flag(),

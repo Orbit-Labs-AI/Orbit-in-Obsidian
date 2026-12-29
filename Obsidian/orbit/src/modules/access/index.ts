@@ -1,7 +1,7 @@
 import { accessModule, crossings, localRights, noteCrossings, oldPlaceWriter, places, recordRules, sightRules, type Actor, type HeldBack, type RecordRule } from "../../contracts/access.ts";
 import { beginTeam, maintainerRoster } from "../../contracts/guard-team.ts";
 import { oldMessageWriter } from "../../contracts/message.ts";
-import { files, implement, personSettings, resolveConflict, settings, undo, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState, type Words } from "../../kernel/index.ts";
+import { files, implement, personSettings, resolveConflict, settings, undo, updateSettings, type Asked, type By, type Change, type Context, type Guard, type Item, type Look, type May, type ModuleState, type Words } from "../../kernel/index.ts";
 import { askToEditHere } from "./ask.ts";
 import { accessBlock } from "./block.ts";
 import { changesOf } from "./change.ts";
@@ -65,7 +65,8 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
         if (at < 0) {
           const firstChoice = beginning && change.id === "guard" &&
             Object.keys(change.set).every(path => path === "values/guard.private-folder");
-          if (!actor.maintains && !firstChoice) return { yes: false, code: "not-allowed", says: { en: "Only a maintainer can change team settings.", zh: "只有维护者可以修改团队设置。" } };
+          const proposal = by.agent && operation === updateSettings && localRights(context, { person: by.person }).maintains;
+          if (!actor.maintains && !firstChoice && !proposal) return { yes: false, code: "not-allowed", says: { en: "Only a maintainer can change team settings.", zh: "只有维护者可以修改团队设置。" } };
         } else {
           const module = change.id.slice(0, at), own = personSettings(module, false, actor.person);
           if (!restores && !change.made && context.keptSoloSettings && by.person === context.me && change.id === module + "@me"
@@ -114,7 +115,7 @@ function guard(context: Context, touched: (asked: Asked) => May): Guard {
         const first = touched(asked);
         if (!first.yes || !changes?.length) return first;
         const beginning = operation === beginTeam && asked.via === "window" && !by.agent && by.person === context.me &&
-          changes.some(change => change.in === maintainerRoster.id && change.made);
+          changes.some(change => change.in === maintainerRoster.id && (change.made || typeof change.set.administrator === "string"));
         const answer = check(by, changes, operation, beginning, visible);
         const entry = { changes, by, answer };
         checked = entry;

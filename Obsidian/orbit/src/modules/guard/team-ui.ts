@@ -31,7 +31,12 @@ const teamLines: Lines = (stay, show) => {
       } else if (!s.verified && !s.diverged) {
         lines.push({ kind: "todo", id: "unverified", says: beginTeam.refuses.existing });
       }
-      if (s.diverged) lines.push({ kind: "todo", id: "diverged", says: { zh: "多台设备的名单不一致，请超级管理员核对。", en: "The lists differ across devices. The super administrator needs to check them." } });
+      if (s.founders?.length) {
+        const people = s.founders.join(", "), other = s.founders.length === 2 && s.founders.includes(stay.me) && s.founders.find(id => id !== stay.me);
+        lines.push({ kind: "item", id: "founders", name: { zh: `${people} 都开始了团队设置，尚未确定管理员。`, en: `${people} each started setup. Neither is in charge yet.` },
+          acts: other ? [{ by: beginTeam, input: { folder: "", yieldTo: other }, icon: "user-round-check",
+            name: { zh: `交由 ${other} 管理`, en: `Leave administration to ${other}` } }] : [] });
+      } else if (s.diverged) lines.push({ kind: "todo", id: "diverged", says: { zh: "多台设备的名单不一致，请超级管理员核对。", en: "The lists differ across devices. The super administrator needs to check them." } });
       const people = s.maintainers.join(", ");
       lines.push({ kind: "item", id: "maintainers", name: roster, ...people && { beside: { zh: people, en: people } },
         acts: admin(s, stay) ? [{ opens: handOverDialog, name: handOverDialog.name, icon: handOverDialog.icon }] : [] });
@@ -70,7 +75,7 @@ const begin: Draw = (screen, stay) => {
         screen.close();
       } catch (cause) { error.value = pair(failure(cause)); }
     };
-    return () => h(Page, { title: pair(beginTeam.name) },
+    return () => h(Page, { title: pair(privateFolder.name) },
       h(SettingIntro, { text: pair(beginTeam.what) }),
       h(PlainField, { label: pair(privateFolder.name), value: folder, kind: "path", place: "slip",
         placeholder: ["无", "None"], clearable: true, first: true }),

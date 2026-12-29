@@ -6,6 +6,7 @@ import {
 import { goingRule, type Going } from "../../contracts/access.ts";
 import { approvedBuilds, installPreflightHost, protectedRules } from "../../contracts/guard-team.ts";
 import { excludedFolders } from "../../contracts/document.ts";
+import { archiveFolder } from "../../contracts/lifecycle.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Context, type Of } from "../../kernel/index.ts";
 import { checkMaintainerRecord, checkTeamRule } from "./authority.ts";
 import { createMaintainersPart } from "./maintainers.ts";
@@ -54,18 +55,21 @@ async function preserved(context: Context, { removed, kept }: LogPieces, signal:
   return covered;
 }
 
-function policy(context: Context) {
+function policy(context: Context, founding = false) {
   const team = context.workspace.kind === "team", folders = new Set<string>(), excluded = new Set<string>();
   const base = context.get(settings, "guard");
   const choice = base?.values[privateFolder.id];
   const prot = team && choice == null ? context.get(protectedRules, GUARD_PROTECTED_KEY) : undefined;
   const normalize = (path: string) => path.replaceAll("\\", "/").normalize("NFC").toLowerCase();
-  if (context.get(settings, "document")?.values[excludedFolders.id] == null)
+  const limits = context.explain(deletionLimit), skips = context.explain(excludedFolders), archive = context.explain(archiveFolder);
+  if (!skips.locked && context.get(settings, "document")?.values[excludedFolders.id] == null)
     for (const folder of excludedFolders.normal) excluded.add(normalize(folder));
   let known = !team || choice != null || (prot?.privateFolder != null && prot.unproven === false);
-  let limit: number = deletionLimit.normal;
+  let limit = limits.value;
+  if (skips.locked) for (const folder of skips.value) excluded.add(normalize(folder));
+  if (archive.locked && archive.value) excluded.add(normalize(archive.value));
   function add(key: string, value: unknown) {
-    if (value == null) return;
+    if (value == null || key === deletionLimit.id && limits.locked || key === excludedFolders.id && skips.locked || key === archiveFolder.id && archive.locked) return;
     if (key === excludedFolders.id && Array.isArray(value)) {
       for (const folder of value) if (typeof folder === "string") excluded.add(normalize(folder));
     } else if (key === "lifecycle.archive-folder" && typeof value === "string" && value) excluded.add(normalize(value));
@@ -95,7 +99,7 @@ function policy(context: Context) {
       for (const rival of row.$.open) {
         if (rival.is === "other-value") {
           const key = rival.field.slice("values/".length);
-          if (team && row === base && key === privateFolder.id) known = false;
+          if (team && row === base && key === privateFolder.id && !founding) known = false;
           add(key, rival.value);
         } else if (module === "guard") known = false;
       }
@@ -178,12 +182,15 @@ export default implement(guardModule, (context, caller) => {
   const sorting = privateSorting(context, maintainersPart.maintainers, signing.remember);
   const reviews = new Map<Direction, Review>(), recent = { going: new Map<string, number>(), coming: new Map<string, number>() };
   const lists = new Map<Direction, { index: Map<string, HeldFile>; rows: HeldFile[]; counts: Map<GuardReason, number> }>();
-  let teamStamp = context.newest(settings), localStamp = context.newest(deviceSettings), protStamp = context.newest(protectedRules), rules = policy(context);
+  let founding = !!maintainersPart.snapshot().founders?.length;
+  let teamStamp = context.newest(settings), localStamp = context.newest(deviceSettings), protStamp = context.newest(protectedRules), rules = policy(context, founding);
   let announced = rules, next = 0, generation = 0, lookup: Parameters<Guard["ignoresChanged"]>[0];
   const current = () => {
     const team = context.newest(settings), local = context.newest(deviceSettings), prot = context.newest(protectedRules);
-    if (team !== teamStamp || local !== localStamp || prot !== protStamp) {
-      rules = policy(context);
+    const resolving = !!maintainersPart.snapshot().founders?.length;
+    if (team !== teamStamp || local !== localStamp || prot !== protStamp || founding !== resolving) {
+      founding = resolving;
+      rules = policy(context, founding);
       teamStamp = team;
       localStamp = local;
       protStamp = prot;

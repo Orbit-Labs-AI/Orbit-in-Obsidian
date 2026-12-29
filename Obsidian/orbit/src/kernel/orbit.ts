@@ -139,6 +139,7 @@ export interface Context extends Watch {
   readonly linked?: string | undefined;
   receiveLog(paths: readonly string[]): Promise<void>;
   reviewTeamWrites(judge: (write: TeamWrite) => boolean): Review;
+  readyToFoundTeam(): Promise<boolean>;
   inspectLog(name: string, raw: string): Promise<{ readonly acts: readonly Act[]; readonly warning: string }>;
   readonly own: Speaker & Pick<Look, "get" | "all">;
   readonly device: string;
@@ -1000,6 +1001,11 @@ export class Orbit {
       receiveLog: async paths => {
         await Promise.all(paths.map(path => this.store.look(path)));
         if (paths.some(path => this.store.log.unread.has(path))) throw new Refusal("uncertain", "Received records could not be verified");
+      },
+      readyToFoundTeam: async () => {
+        if (!this.host.keys || !this.store.teamRights || !part.of.collections?.some(of => of.teamRight === "roster")) return false;
+        const { unread, missing, unwritten } = await this.store.check();
+        return !unread.length && !missing.length && !unwritten;
       },
       reviewTeamWrites: judge => {
         if (!this.store.teamRights || !part.of.collections?.some(of => of.teamRight === "roster")) throw new Refusal("forbidden", "Only the roster owner can check team records");

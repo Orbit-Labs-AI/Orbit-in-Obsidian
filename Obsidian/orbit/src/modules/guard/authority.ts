@@ -38,6 +38,7 @@ export interface RosterTerm {
 
 export interface ResolvedRoster {
   readonly needsAppointment?: boolean;
+  readonly founders?: readonly string[];
   readonly administrator: string | null;
   readonly verified: boolean | null;
   readonly maintainers: readonly string[];
@@ -101,6 +102,17 @@ const emptyRoster = (genesis: string | null = null, reason?: Words): ResolvedRos
   ...(reason ? { reason } : {}),
 });
 
+export function foundingChoices(record: MaintainerRoster) {
+  const choices = new Map<string, string>();
+  if (record.founding) choices.set(record.founding.person, record.founding.folder);
+  for (const other of record.$.open) {
+    if (other.is !== "other-value" || other.field !== "founding") continue;
+    const value = maintainerRoster.fields.founding.check(other.value);
+    if (value.ok && value.value) choices.set(value.value.person, value.value.folder);
+  }
+  return choices;
+}
+
 export function resolveRoster(
   record: MaintainerRoster | undefined,
   gitSnapshot?: GitMaintainerSnapshot | null,
@@ -123,6 +135,12 @@ export function resolveRoster(
     }
 
     if (record.$.open.some(item => (item.is === "other-value" || item.is === "in-question") && item.field === "administrator")) {
+      const founders = [...foundingChoices(record).keys()].sort();
+      if (founders.length > 1) return {
+        ...emptyRoster(record.genesis ?? null), verified: true, diverged: true, founders, source: "store",
+        maintainers: uniqueSorted(record.members.filter(person => !founders.includes(person))),
+        disputed: new Set(founders), terms: extractTerms(record),
+      };
       return { ...emptyRoster(record.genesis ?? null, handOverMaintainers.refuses.unverified), diverged: true };
     }
 
@@ -270,6 +288,10 @@ export function checkMaintainerRecord(change: MaintainerRecordChange, by: Mainta
       written?.length === 1 && written[0] === by.person && !Object.keys(terms ?? {}).length && !Object.keys(logins ?? {}).length) return { yes: true };
   }
   const roster = change.is === "create" ? founding : resolveRoster(change.before);
+  if (by.beginning && !by.agent && change.is === "change" && change.key === TEAM_ROSTER_KEY &&
+      roster?.founders?.length === 2 && roster.founders.includes(by.person) && ["administrator", "members", "written", "founding"].includes(change.field)) {
+    if (change.field !== "administrator" || change.new === roster.founders.find(person => person !== by.person)) return { yes: true };
+  }
   const initial = roster && (change.is === "create"
     ? appointsFirst(roster, by.person, change.set.administrator) && samePeople(roster.maintainers, change.set.members ?? [])
       && samePeople(roster.maintainers, change.set.written ?? [])

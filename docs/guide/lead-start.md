@@ -6,7 +6,7 @@ This page covers what a maintainer sets up when sharing a vault with a team. For
 
 ## Appoint the first administrator
 
-On a computer, open **Team** settings and choose **Start team setup**. Enter the additional private folder name, or leave it blank for none. Choose **Confirm and start** to become the first super administrator. You can then appoint several maintainers.
+On a computer, open **Team** settings, choose **Advanced**, then **Start team setup**. Enter the additional private folder name, or leave it blank for none. Choose **Confirm and start** to become the first super administrator. You can then appoint several maintainers.
 
 If a list already exists or Orbit cannot verify the vault or its Git history, ask the existing administrator or previous maintainers. Do not start independently on two devices: conflicting appointments suspend both claims.
 

@@ -6,8 +6,8 @@ import {
   approvedBuilds, guardGit, maintainerRoster, maintainers, protectedRules, teamGuardStatus, updateProtectedPaths,
   type GitMaintainerSnapshot, type GuardGit, type Maintainers,
 } from "../../../src/contracts/guard-team.ts";
-import { identityChanged, identityReads, type IdentityReads } from "../../../src/contracts/identity.ts";
-import { contract, give, implement, offer, settings, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
+import { stubIdentityModule } from "./signed-identity.ts";
+import { offer, settings, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
 import { TEAM_ROSTER_KEY } from "../../../src/modules/guard/authority.ts";
 import { GUARD_PROTECTED_KEY } from "../../../src/modules/guard/old.ts";
 import { Hub } from "../../kit/world/carriers.ts";
@@ -34,44 +34,6 @@ class TeamDevice extends Device {
       services: [...(base.services ?? []), fakeGuardGit(this.snapshot)],
     };
   }
-}
-
-function stubIdentityModule(world: SigningWorld): Module {
-  const of = contract({
-    id: "identity",
-    fixed: true,
-    name: { en: "Identity", zh: "身份" },
-    what: { en: "Stub identity for risk tests", zh: "风险测试身份桩" },
-    points: [identityReads],
-    signals: [identityChanged],
-    gives: [give(identityReads, { id: "identity.reads", feature: "identity.me", data: {} })],
-  });
-  return {
-    of,
-    load: async () => ({
-      default: implement(of, context => {
-        const reads: IdentityReads = {
-          here: () => ({
-            device: context.device, key: null, code: null, person: context.me, called: context.me, name: context.me,
-            agents: [], sure: true, restoredConflict: false, stoppedBy: [], stoppedKeys: [], waiting: 0, others: [],
-          }),
-          localAgents: () => [],
-          owner: () => null,
-          byline: () => ({ name: "", person: null, agent: null, sure: "open", you: false }),
-          who: id => id,
-          author: wrote => wrote.by?.person ?? null,
-          mine: () => [context.me],
-          places: () => [],
-          verify: async () => ({ ok: false, why: "stub" } as never),
-          isHere: () => false,
-          answers: () => false,
-          mayAsk: async () => ({ ok: false, why: "stub" } as never),
-          vouches: (key, _, person) => world.vouches(key, person),
-        };
-        return { gives: { "identity.reads": reads } };
-      }),
-    }),
-  };
 }
 
 function fakeGuardGit(snapshot: GitMaintainerSnapshot): ReturnType<typeof offer> {

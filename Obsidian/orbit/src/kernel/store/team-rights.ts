@@ -11,6 +11,7 @@ export interface TeamWrite {
   readonly local: boolean;
   readonly operation: string;
   readonly via: string;
+  readonly teamApproval: boolean;
   readonly change: Change;
   readonly previous?: unknown;
 }
@@ -25,6 +26,7 @@ interface Entry {
 export interface Review {
   reconsider(): void;
   refused(): readonly TeamWrite[];
+  accepted(of: string, id: string, act: string): boolean;
 }
 
 export class TeamRights {
@@ -58,7 +60,7 @@ export class TeamRights {
     const key = change.in + "/" + change.id;
     let entries = this.#rows.get(key);
     if (!entries) this.#rows.set(key, entries = new Map());
-    const write: TeamWrite = { role, wrote: stampOf(act), ...this.#proof(act), operation: act.op, via: act.via, change };
+    const write: TeamWrite = { role, wrote: stampOf(act), ...this.#proof(act), operation: act.op, via: act.via, teamApproval: act.teamApproval === true, change };
     const accepted = this.#allowed(role === "roster" ? { ...write, previous: table.get(change.id) } : write);
     entries.set(act.act, { act, of: table.of, write, accepted });
     return accepted;
@@ -89,6 +91,7 @@ export class TeamRights {
     reconsider();
     return {
       reconsider,
+      accepted: (of, id, act) => this.#rows.get(of + "/" + id)?.get(act)?.accepted === true,
       refused: () => [...this.#rows.values()].flatMap(rows => [...rows.values()].filter(entry => !entry.accepted).map(entry => entry.write)),
     };
   }

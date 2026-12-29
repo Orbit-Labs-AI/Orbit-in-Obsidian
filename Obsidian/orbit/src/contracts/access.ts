@@ -27,7 +27,7 @@ export interface Actor extends By {
 export function localRights(here: Pick<Watch, "workspace" | "me" | "role">, by: By) {
   const local = by.person === here.me;
   const solo = local && here.workspace.kind === "solo";
-  return { solo, maintains: solo || local && here.role() === "maintainer" };
+  return { solo, maintains: !by.agent && (solo || local && here.role() === "maintainer") };
 }
 
 export { recordRule, recordRules, type Known, type MayChange, type RecordChange, type RecordRule } from "./access-records.ts";
