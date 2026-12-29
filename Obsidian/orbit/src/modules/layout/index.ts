@@ -325,7 +325,8 @@ export default implement(layoutModule, (context, caller) => {
       },
       saveTabHandoff: (tx, input) => {
         const key = handoffKey(context.me, context.device);
-        const values = { person: context.me, device: context.device, deviceName: input.deviceName, form: input.form, paths: [...input.paths], active: input.active ?? null, savedAt: tx.now };
+        const clean = sanitizeTabPaths(input.paths, input.active ?? null, path => !isShared(path), 40);
+        const values = { person: context.me, device: context.device, deviceName: input.deviceName, form: input.form, paths: [...clean.paths], active: clean.active, savedAt: tx.now };
         const current = tx.get(tabHandoff, key);
         if (current && !current.$.private) return { saved: false };
         if (current) tx.change(tabHandoff, key, values);

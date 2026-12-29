@@ -645,4 +645,33 @@ describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
     await world.finish(a.orbit.close());
     await world.finish(b.orbit.close());
   });
+
+  it("direct agent saveTabHandoff strips private paths and private active tab before persisting", async () => {
+    const world = new World(124);
+    const { orbit, dev } = await bootDevice(world, createFakeWorkspaceHost(), { workspace: { kind: "solo", name: "Mine" } });
+    const agent = orbit.as({ person: orbit.person, agent: { id: "alphaino", name: "AlphainO" } } as never, "tool");
+    await world.finish(agent.call(saveTabHandoff, {
+      deviceName: "Desk",
+      form: "computer",
+      paths: ["Notes/a.md", "Private/secret.md", "Notes/a.md"],
+      active: "Private/secret.md",
+    }));
+    const key = orbit.person + "--" + orbit.store.device;
+    const row = orbit.me.get(tabHandoff, key);
+    assert.deepEqual(row?.paths, ["Notes/a.md"]);
+    assert.equal(row?.active, "Notes/a.md");
+    assert.ok(!dev.disk.names().some(name => dev.disk.peek(name)?.includes("Private/secret.md")));
+
+    await world.finish(agent.call(saveTabHandoff, {
+      deviceName: "Desk",
+      form: "computer",
+      paths: ["Private/only.md"],
+      active: "Private/only.md",
+    }));
+    const cleared = orbit.me.get(tabHandoff, key);
+    assert.deepEqual(cleared?.paths, []);
+    assert.equal(cleared?.active, null);
+    assert.ok(!dev.disk.names().some(name => dev.disk.peek(name)?.includes("Private/only.md")));
+    await world.finish(orbit.close());
+  });
 });
