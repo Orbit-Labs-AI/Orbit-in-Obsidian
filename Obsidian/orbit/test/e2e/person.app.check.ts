@@ -168,10 +168,10 @@ const comments = async (path: string) => {
 };
 const openThread = async () => {
   await openNote(path);
-  await command("orbit:comment.open-new");
-  await hand.until("the comments of the note", (sel: string) => document.querySelector(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]") || document.querySelector(sel), COMMENT_ROW);
+  await until("the comments of the note", async () => hand.run((sel: string) => Boolean(document.querySelector(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]") || [...document.querySelectorAll<HTMLElement>(sel)].find(one => one.getClientRects().length)), COMMENT_ROW));
   if (!await hand.run(() => !!document.querySelector(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]")))
-    await hand.reach("the thread in the list", (sel: string) => document.querySelector(sel), COMMENT_ROW);
+    await hand.reach("the thread in the list", (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)].find(one => one.getClientRects().length), COMMENT_ROW);
+  await hand.until("the thread opens", () => document.querySelector(".orbit-dialog [data-entry], .orbit-margin-card[data-open] [data-entry]"));
 };
 const unsent = (words: string) => until("the unsent reply is kept", async () => (await call("editor.list-drafts", { module: "comment" })).drafts.some((one: { preview: string }) => one.preview.includes(words)));
 const setting = async () => {
@@ -188,12 +188,21 @@ const again = async (what: string, press: () => Promise<unknown>, came: () => un
   }
   throw new Error(what + " does not come");
 };
+const settingRow = (title: string) => [...document.querySelectorAll<HTMLElement>(".modal .setting-item, .modal .orbit-setting-row")].find(one => one.getClientRects().length && one.innerText.includes(title)) ?? null;
+const pdfSwitch = () => {
+  const row = [...document.querySelectorAll<HTMLElement>(".modal .setting-item, .modal .orbit-setting-row")].find(one => one.getClientRects().length && one.innerText.includes("Replace built-in PDF export"));
+  return row?.querySelector<HTMLElement>("[role=switch], input[type=checkbox], .checkbox-container") ?? null;
+};
+const cssArea = () => {
+  const row = [...document.querySelectorAll<HTMLElement>(".modal .setting-item, .modal .orbit-setting-row")].find(one => one.getClientRects().length && one.innerText.includes("Extra CSS for PDF export"));
+  return row?.querySelector<HTMLTextAreaElement>("textarea") ?? document.querySelector<HTMLTextAreaElement>(".orbit-layer textarea");
+};
 const css = async () => {
-  if (!await hand.run(() => [...document.querySelectorAll<HTMLElement>(".setting-item .orbit-editable-word")].some(one => one.getClientRects().length && one.innerText.includes("CSS")))) {
-    await hand.reach("advanced writing settings", words, ".setting-item", "Advanced");
-    await hand.until("the CSS setting", () => [...document.querySelectorAll<HTMLElement>(".setting-item .orbit-editable-word")].some(one => one.getClientRects().length && one.innerText.includes("CSS")));
+  if (!await hand.run(() => Boolean(document.querySelector(".modal textarea")))) {
+    const fold = () => [...document.querySelectorAll<HTMLElement>(".modal button")].find(one => one.getClientRects().length && one.innerText.includes("Advanced settings"));
+    await hand.reach("advanced writing settings", fold);
+    await hand.until("the CSS field", () => [...document.querySelectorAll<HTMLElement>(".modal .setting-item, .modal .orbit-setting-row")].some(one => one.getClientRects().length && one.innerText.includes("Extra CSS for PDF export") && one.querySelector("textarea")));
   }
-  await again("the field of my setting", () => hand.reach("the word of my setting", words, ".setting-item .orbit-editable-word", "CSS"), () => document.querySelector(".orbit-layer textarea"));
 };
 /** Presses Export and waits for the whole file: the dialog closes when it is written. */
 const exported = async (file: string, notice?: string) => {
@@ -287,19 +296,19 @@ try {
     await press("Resolve", COMMENT_BOX);
     await hand.until("the thread is resolved", (box: string) => !document.querySelector(box) || [...document.querySelectorAll<HTMLElement>(box)].some(one => [...one.querySelectorAll<HTMLElement>("button, [role=button]")].some(b => b.getClientRects().length && b.innerText.trim() === "Reopen")), COMMENT_BOX);
     if (!await hand.run((box: string) => !!document.querySelector(box), COMMENT_BOX)) {
-      if (!await hand.run(() => !!document.querySelector(".orbit-margin-head"))) {
-        await command("orbit:comment.open-new");
-        await hand.until("the margin header", () => document.querySelector(".orbit-margin-head"));
-      }
-      await press("More", ".orbit-margin-head");
-      await hand.reach("Show resolved threads too", button, "body", "Show resolved threads too");
-      await hand.reach("the resolved thread", (sel: string) => document.querySelector(sel), COMMENT_ROW);
-      await hand.until("the resolved thread opens", () => document.querySelector(".orbit-margin-card[data-open] [data-entry]"));
+      await command("orbit:comment.open-list");
+      const side = "[data-type='orbit-comment.side']";
+      await hand.until("the comment sidebar", (sel: string) => document.querySelector(sel), side);
+      await hand.reach("the resolved fold", (sel: string) => [...document.querySelectorAll<HTMLElement>(sel + " button, " + sel + " [role=button]")].find(one => one.getClientRects().length && /^Resolved\b/.test(one.innerText.trim())), side);
+      await hand.reach("the resolved thread", (sel: string) => [...document.querySelectorAll<HTMLElement>(sel + " .orbit-list-line[data-kind='row'], " + sel + " .orbit-item-link")].find(one => one.getClientRects().length), side);
+      await hand.until("the resolved thread opens", (sel: string) => document.querySelector(sel + " [data-entry]"), side);
+      await hand.reach("the button “Reopen”", button, side, "Reopen");
+      await hand.until("the thread is open again", button, side, "Resolve");
+      await hand.run(() => { (window as any).app.workspace.detachLeavesOfType("orbit-comment.side"); });
+    } else {
+      await hand.reach("the button “Reopen”", button, COMMENT_BOX, "Reopen");
+      await hand.until("the thread is open again", button, COMMENT_BOX, "Resolve");
     }
-    await hand.reach("the button “Reopen”", button, COMMENT_BOX, "Reopen");
-    await hand.until("the thread is open again", button, COMMENT_BOX, "Resolve");
-    if (await hand.run(() => [...document.querySelectorAll<HTMLElement>(".orbit-margin-head button")].some(b => /With resolved|含已解决/.test(b.closest("[class*=chip]")?.textContent ?? "") || /Remove|移除/.test(b.getAttribute("aria-label") ?? ""))))
-      await hand.reach("hide resolved threads again", () => [...document.querySelectorAll<HTMLElement>(".orbit-margin-head button")].find(b => /With resolved|含已解决/.test(b.closest("[class*=chip]")?.textContent ?? "") || /Remove|移除/.test(b.getAttribute("aria-label") ?? "")));
   });
   await step("an unsent reply", { needs: ["comments"] }, async () => {
     await openThread();
@@ -313,16 +322,26 @@ try {
   });
   await step("settings", { needs: ["install"] }, async () => {
     await setting();
-    await again("the choices of the setting", () => hand.reach("the word of the setting", words, ".setting-item", "Orbit's export"), () => [...document.querySelectorAll<HTMLElement>("[role=menuitem], [role=option], .orbit-layer button")].some(one => one.innerText.trim() === "Obsidian's own export"));
-    await hand.reach("the other choice", button, "body", "Obsidian's own export");
-    await hand.until("the sentence follows", shows, ".setting-item", "opens Obsidian's own export");
+    await hand.reach("Replace built-in PDF export", pdfSwitch);
+    await hand.until("built-in PDF switch is off", () => {
+      const row = [...document.querySelectorAll<HTMLElement>(".modal .setting-item, .modal .orbit-setting-row")].find(one => one.getClientRects().length && one.innerText.includes("Replace built-in PDF export"));
+      const sw = row?.querySelector<HTMLElement>("[role=switch], input[type=checkbox], .checkbox-container");
+      return sw?.getAttribute("aria-checked") === "false" || (sw as HTMLInputElement | null)?.checked === false;
+    });
     await css();
-    await again("the field can be written in", () => hand.reach("the field", () => document.querySelector(".orbit-layer textarea")), () => document.activeElement?.matches(".orbit-layer textarea"));
+    await again("the field can be written in", () => hand.reach("the field", cssArea), () => document.activeElement?.matches("textarea"));
     await hand.type(CSS);
-    await hand.until("the CSS is typed", (want: string) => document.querySelector<HTMLTextAreaElement>(".orbit-layer textarea")?.value === want, CSS);
+    await hand.until("the CSS is typed", (want: string) => {
+      const row = [...document.querySelectorAll<HTMLElement>(".modal .setting-item, .modal .orbit-setting-row")].find(one => one.getClientRects().length && one.innerText.includes("Extra CSS for PDF export"));
+      return row?.querySelector<HTMLTextAreaElement>("textarea")?.value === want;
+    }, CSS);
     await hand.key(...ENTER, MOD);
-    await hand.until("the second sentence follows", shows, ".setting-item", "add the CSS you wrote");
+    await hand.until("the CSS setting is saved", () => {
+      const row = [...document.querySelectorAll<HTMLElement>(".modal .setting-item, .modal .orbit-setting-row")].find(one => one.getClientRects().length && one.innerText.includes("Extra CSS for PDF export"));
+      return Boolean(row && /Back to/.test(row.innerText));
+    });
     await look("6-settings", ".modal");
+    await hand.run(() => { (window as any).app.setting.close(); });
   });
   await step("export to PDF", { needs: ["write a note"] }, async () => {
     await openNote(path);
@@ -354,10 +373,11 @@ try {
     const { tasks } = await call("task.create", { title: UNDO_TASK }), task = tasks[0] as string;
     await openNote(path);
     await call("detail.open", { item: task });
-    await press("Done");
+    await press("Done", ".orbit-dialog, [data-type='orbit-detail.side']");
     await until("the task is done", async () => (await call("task.get", { task })).fields.status === "done");
     kept = await holds();
     await leave();
+    await hand.run(() => { (window as any).app.workspace.detachLeavesOfType("orbit-detail.side"); });
     await hand.until("the notice with Undo", undoNotice, UNDO_TASK);
     await command("orbit:export.open");
     await exported(join(session.root, "at-once.pdf"), UNDO_TASK);
@@ -379,7 +399,7 @@ try {
     await openBoard();
     for (const title of [FIRST, CHILD, AFTER]) await hand.until("the task in the list", shows, "[data-type='orbit-board.main'] .orbit-list-line[data-kind=row]", title);
     await look("8-board-again", ".orbit-page");
-    await hand.reach("the name in the row", () => [...document.querySelectorAll<HTMLElement>("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row] .orbit-list-name")].find(one => one.innerText.includes("整理秋季观鸟记录")));
+    await hand.reach("the name in the row", () => [...document.querySelectorAll<HTMLElement>("[data-type='orbit-board.main'] .orbit-list-line[data-kind=row] .orbit-list-name")].find(one => one.getClientRects().length && one.innerText.includes("整理秋季观鸟记录")));
     await hand.until("its description", shows, ".orbit-dialog", "forty");
     await hand.until("the due day after restart", shownDue, dueLabel(due));
     await look("9-task-again", ".orbit-dialog");
@@ -398,9 +418,17 @@ try {
   });
   await step("the settings after the restart", { needs: ["settings", "close and open again"] }, async () => {
     await setting();
-    await hand.until("the choice", shows, ".setting-item", "opens Obsidian's own export");
+    await hand.until("the PDF choice stayed off", () => {
+      const row = [...document.querySelectorAll<HTMLElement>(".modal .setting-item, .modal .orbit-setting-row")].find(one => one.getClientRects().length && one.innerText.includes("Replace built-in PDF export"));
+      const sw = row?.querySelector<HTMLElement>("[role=switch], input[type=checkbox], .checkbox-container");
+      return sw?.getAttribute("aria-checked") === "false" || (sw as HTMLInputElement | null)?.checked === false;
+    });
     await css();
-    assert.equal(await hand.run(() => document.querySelector<HTMLTextAreaElement>(".orbit-layer textarea")!.value), CSS);
+    assert.equal(await hand.run(() => {
+      const row = [...document.querySelectorAll<HTMLElement>(".modal .setting-item, .modal .orbit-setting-row")].find(one => one.getClientRects().length && one.innerText.includes("Extra CSS for PDF export"));
+      return row?.querySelector<HTMLTextAreaElement>("textarea")?.value ?? "";
+    }), CSS);
+    await hand.run(() => { (window as any).app.setting.close(); });
   });
   await step("a crash in the middle of a reply", { needs: ["the unsent reply after the restart"] }, async () => {
     await openThread();

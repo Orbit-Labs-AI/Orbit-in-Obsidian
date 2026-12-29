@@ -81,16 +81,21 @@ const leave = async () => {
 
 try {
   await session.launch({ enableOrbit: true });
-  if (zh) {
-    await wait(1500);
-    await hand.run(async () => {
-      localStorage.setItem("language", "zh");
+  const resetFresh = async (setZh: boolean) => {
+    await running();
+    await hand.run(async (setZh: boolean) => {
+      if (setZh) localStorage.setItem("language", "zh");
+      const plugin = window.app.plugins.plugins.orbit;
       await window.app.plugins.disablePlugin("orbit");
+      await plugin?.close?.();
       await new Promise<void>(resolve => {
         const req = indexedDB.deleteDatabase("orbit:profile");
         req.onsuccess = req.onerror = req.onblocked = () => resolve();
       });
-    });
+    }, setZh);
+  };
+  if (zh) {
+    await resetFresh(true);
     await session.keepStored("language");
     await session.quit();
     rmSync(join(session.vault, "Orbit-Ob"), { recursive: true, force: true });
@@ -98,9 +103,12 @@ try {
   }
   await cdp().send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: phone ? 2 : 1, mobile: phone });
   if (phone) {
+    await resetFresh(false);
+    rmSync(join(session.vault, "Orbit-Ob"), { recursive: true, force: true });
+    const before = await hand.run(() => performance.timeOrigin);
     await hand.run(() => { setTimeout(() => window.app.emulateMobile(true), 0); });
-    await wait(2500);
-    ok("phone stands", await until(() => window.app?.isMobile && window.app.workspace.layoutReady));
+    ok("phone stands", await until((origin: number) => performance.timeOrigin !== origin && Boolean(window.app?.isMobile && window.app.workspace.layoutReady), before));
+    await hand.run(async () => { await window.app.plugins.enablePlugin("orbit"); });
   }
   ok("Orbit runs", await running());
   ok("the look", await hand.run((look: string) => document.body.classList.contains("theme-" + look), look));
