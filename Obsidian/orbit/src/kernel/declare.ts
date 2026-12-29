@@ -1,6 +1,6 @@
 import type { Act, ActId, By } from "./store/act.ts";
-import type { Context, Handlers, Look, Speaker, Stay } from "./orbit.ts";
-import type { AnyCollection, Collection, FieldOf, KeyOf, Patch, Rec, Values } from "./store/record.ts";
+import type { Context, Handlers, Speaker, Stay } from "./orbit.ts";
+import type { AnyCollection, Collection, FieldOf, KeyOf, Look, Patch, Rec, Values } from "./store/record.ts";
 export { collection } from "./store/record.ts";
 export type { Collection, Rec, Values } from "./store/record.ts";
 import { checked, Refusal, type Json, type Type, type Words } from "./store/schema.ts";

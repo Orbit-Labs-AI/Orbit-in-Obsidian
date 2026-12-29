@@ -15,7 +15,7 @@ import type { Reviews } from "./read.ts";
 import { canonicalFileKey, reviewsOf } from "./state.ts";
 import { offeredOf } from "./steps.ts";
 import { remarksOn, type Remark } from "./threads.ts";
-import { toldOf } from "./told.ts";
+import { shortToldOf, toldOf } from "./told.ts";
 
 const pair = ({ zh, en }: Name): Words => [zh, en];
 const why = (error: unknown): Words => error instanceof Refusal ? pair(error.says) : ["无法保存审阅状态，请重试。", "Could not save the review state. Try again."];
@@ -124,7 +124,7 @@ export function attachReviewLine(context: Context, ui: Screens, stay: Stay, read
       const out = now.value;
       if (!out?.exists || !out.review || !out.revision || !out.state || out.state === "withdrawn") return null;
       /* When another note has come into this pane, the line keeps its height until the answer for that one is there, and offers nothing for the one before. */
-      const told = toldOf(out, lookerOf(context, stay, names))!, { first, main } = offers(out), current = out.path === path.value;
+      const looker = lookerOf(context, stay, names), told = (narrow.value ? shortToldOf(out, looker) : toldOf(out, looker))!, { first, main } = offers(out), current = out.path === path.value;
       return h(ActionRow, {
         label: words.label,
         end: current && [

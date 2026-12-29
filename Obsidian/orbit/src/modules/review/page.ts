@@ -1,7 +1,7 @@
 import {
-  checkReview, reviewStates, reviews, type ReviewCheckOutput, type ReviewKey, type ReviewRequest,
+  checkReview, reviewStates, reviews, type ReviewCheckOutput, type ReviewKey,
 } from "../../contracts/review.ts";
-import type { ItemCode, Line, Mark, Row, Seen } from "../../contracts/detail.ts";
+import type { ItemCode, Line, Mark, Seen } from "../../contracts/detail.ts";
 import type { Context, Day, Name, Stay } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
 import { fill } from "../../ui/index.ts";
@@ -9,9 +9,10 @@ import { follow } from "./follow.ts";
 import type { Names } from "./names.ts";
 import { partsOf } from "./parts.ts";
 import type { Reviews } from "./read.ts";
-import { noteTitle, reviewsOf } from "./state.ts";
+import { noteTitle } from "./state.ts";
 import { offeredOf } from "./steps.ts";
-import { peopleOf, toldOf, type Looker } from "./told.ts";
+import { timelinePart } from "./timeline-view.ts";
+import { toldOf, type Looker } from "./told.ts";
 
 export const lookerOf = (context: Context, stay: Stay, names: Names): Looker => ({ me: stay.me, solo: stay.workspace.kind === "solo", today: localDay(context.now()) as Day, nameOf: person => names.of(person), agentOf: (person, agent) => names.of(person, agent) });
 
@@ -30,11 +31,6 @@ const otherOf = ({ kind, reason }: ReviewCheckOutput["others"][number]): Line =>
     : reason ? { zh: "另一台设备同时对另一版要求修改（{reason}），当前以较新版本为准。", en: "Another device also requested changes concurrently ({reason}); the newer version holds." } : { zh: "另一台设备同时对另一版要求修改，当前以较新版本为准。", en: "Another device also requested changes concurrently; the newer version holds." },
   ...reason && { with: { reason } },
 });
-
-const kinds = {
-  submit: { zh: "提交审阅", en: "Submitted" }, revise: { zh: "已修改", en: "Revised" }, reopen: { zh: "重新打开", en: "Reopened" }, withdraw: { zh: "撤回", en: "Withdrawn" }, "give-back": { zh: "交还", en: "Given back" },
-  approve: { zh: "通过", en: "Approved" }, "send-back": { zh: "要求修改", en: "Changes requested" },
-} as const satisfies Record<ReviewRequest["kind"] | "approve" | "send-back", Name>;
 
 export function page(context: Context, reads: Reviews, names: Names): ItemCode {
   return {
@@ -61,23 +57,7 @@ export function page(context: Context, reads: Reviews, names: Names): ItemCode {
     },
     parts: {
       ...partsOf(context, reads, names),
-      history: {
-        rows: (item, stay, show) => follow(stay, async () => {
-          const register = await reads.register(), file = stay.get(reviews, item as ReviewKey)?.file, records = file ? reviewsOf(stay, register, file) : [];
-          if (stay.signal.aborted) return;
-          if (!records.length) { show([]); return; }
-          const { held } = reads.standing(stay, records, null), looker = lookerOf(context, stay, names);
-          const row = (id: string, { kind, round, at, by }: { readonly kind: keyof typeof kinds; readonly round: number; readonly at: string; readonly by: string }, said: string, agent: string | null, mark: Mark): { readonly at: string; readonly row: Row } => {
-            const label = stay.say({ zh: `第 ${round} 轮 · ${kinds[kind].zh}`, en: `Round ${round} · ${kinds[kind].en}` }), day = localDay(Date.parse(at)) as Day;
-            const who: Name | null = agent ? names.of(by, agent) : looker.solo ? null : peopleOf([by], looker);
-            return { at, row: { key: id, title: said ? `${label} — ${said}` : label, mark, under: who ? { words: { zh: "{who}，{day}", en: "{who}, {day}" }, with: { who, day: { day } } } : { words: { zh: "{day}", en: "{day}" }, with: { day: { day } } } } };
-          };
-          show([
-            ...held.requests.map(one => row(`req:${one.id}`, one, one.note, one.agent, "in-review")),
-            ...held.decisions.map(one => row(`dec:${one.id}`, one, one.reason, null, one.kind === "approve" ? "done" : "waiting")),
-          ].sort((a, b) => b.at.localeCompare(a.at)).map(one => one.row));
-        }),
-      },
+      history: timelinePart(context, reads, names),
     },
     choices: () => [],
     nameOf: (_, value, stay) => stay.say(names.of(String(value))),

@@ -67,3 +67,15 @@ export function toldOf(now: Standing, looker: Looker, { reason: why = true }: { 
   const done = who("approved");
   return done.length ? wait("partly", { people: named(turn), done: named(done) }) : wait("others", { people: named(turn) });
 }
+
+export function shortToldOf(now: Standing, looker: Looker): Told | null {
+  const { state, turn } = now, { me, solo } = looker, named = (all: readonly string[]) => peopleOf(all, looker);
+  const who = (is: Standing["people"][number]["is"]) => solo ? [me] : now.people.filter(one => one.is === is).map(one => one.person);
+  if (!state || state === "withdrawn") return null;
+  if (state === "sent-back") return { words: { zh: "{who}要求修改", en: "{who} asks for changes" }, with: { who: named(who("sent-back")) } };
+  if (state === "approved") return { words: { zh: "{who}已通过", en: "Approved by {who}" }, with: { who: named(who("approved")) } };
+  if (state === "changed") return { words: { zh: "通过后有修改", en: "Changed since approval" }, with: {} };
+  if (solo || turn.includes(me)) return { words: { zh: "等你审阅", en: "Waiting for you" }, with: {} };
+  if (!turn.length) return { words: { zh: "需另请审阅人", en: "Needs a reviewer" }, with: {} };
+  return { words: { zh: "等{people}审阅", en: "Waiting for {people}" }, with: { people: named(turn) } };
+}

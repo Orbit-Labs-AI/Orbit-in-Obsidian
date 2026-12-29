@@ -232,14 +232,14 @@ export const Timeline = component({
                   createElement("span", { key: lane.id, ...ui.at("cell", { here: index === laneIdx }) },
                     index === laneIdx
                       ? createElement("span", ui.at("dot", tone ? { tone } : undefined),
-                          createElement(Icon, { name: ICONS[step.mark], size: "small" }),
+                          createElement(Icon, { name: ICONS[step.mark] }),
                         )
                       : null,
                   ),
                 ),
               )
             : createElement("span", { ...ui.at("dot", tone ? { tone } : undefined), "aria-hidden": "true" },
-                createElement(Icon, { name: ICONS[step.mark], size: "small" }),
+                createElement(Icon, { name: ICONS[step.mark] }),
               ),
           createElement("span", { id: ui.id("step-" + step.id), class: "orbit-sr" }, summary),
           createElement("div", ui.at("body"),
