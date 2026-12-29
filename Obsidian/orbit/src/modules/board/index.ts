@@ -6,6 +6,7 @@ import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } fr
 import { implement, Refusal, type Json } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
 import { linkAddress, mount, toast, type Words } from "../../ui/index.ts"
+import { tasksKindCode } from "./blocks.ts"
 import { drawKindBoard, type KindEntry } from "./kind.ts"
 import { listBoardRows } from "./list.ts"
 import { forWorkspace } from "./looks.ts"
@@ -116,6 +117,7 @@ export default implement(boardModule, context => {
       },
     },
     gives: {
+      "board.tasks-block": tasksKindCode,
       "board.main": (screen, stay) => { mount(screen, stay, surface => draw(surface, context.device, context.use(screens), cache)) },
       "board.page-of": (of: string) => (screen, stay) => { mount(screen, stay, surface => drawKindBoard(surface, of)) },
     },
