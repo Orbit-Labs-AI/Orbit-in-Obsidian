@@ -54,8 +54,8 @@ const TEXTS: Readonly<Record<RefusalCode, BilingualText>> = Object.freeze({
     en: "Orbit does not yet have a registered and approved sign-in client for this provider.",
   },
   "oauth-node-only-on-phone": {
-    zh: "此登录方式仅支持桌面端，手机端不可用。",
-    en: "This sign-in flow is only available on desktop, not on phone.",
+    zh: "通过其他程序登录需要电脑，在手机或平板上请使用 API 密钥。",
+    en: "Signing in through another program requires a computer. Use an API key on a phone or tablet."
   },
   "bedrock-unsupported-on-phone": {
     zh: "Amazon Bedrock 在手机端不可用。",

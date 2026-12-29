@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { choose, chooseAccount, consents, createConsent, deleteConsent, listAccounts, listModels, longestAnswer, modelModule, monthLimit, status, supplies, type Blocked, type Supply, type SupplyRole } from "../../../src/contracts/model.ts";
 import { workers } from "../../../src/contracts/services.ts";
 import { contract, give, implement, offer, Orbit, updateSettings, type AnyOperation, type Module, type Of } from "../../../src/kernel/index.ts";
-import { listsModels, putAccount, removeAccount, sampleAccounts, spend } from "../../kit/models.ts";
+import { modelHost, listsModels, putAccount, removeAccount, sampleAccounts, spend } from "../../kit/models.ts";
 import { createFakeWorkers, type FakeWorkerBehavior } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { googleOwn as own, googleWork as work, neon } from "./pi.ts";
@@ -15,7 +15,7 @@ async function open({ modules = [model, sampleAccounts], worker = listsModels, d
   const here = on ?? new Device(new World(7), modules), { world } = here, end = new AbortController();
   const fake = createFakeWorkers({ signal: end.signal });
   fake.register("alphaino", worker);
-  const orbit = await world.finish(Orbit.open(here.host(), modules, { ...here.setup(), environment: { device }, services: [offer(workers, fake.service)] }));
+  const orbit = await world.finish(Orbit.open(here.host(), modules, { ...here.setup(), environment: { device }, services: [offer(workers, fake.service), modelHost(end.signal, device)] }));
   here.orbit = orbit;
   const press = <I, O>(operation: AnyOperation & { readonly input: { check(value: unknown, path?: string): I }; readonly output?: { check(value: unknown, path?: string): O } }, input: NoInfer<I>) =>
     world.finish(orbit.me.call(operation, input, { press: orbit.press() }));

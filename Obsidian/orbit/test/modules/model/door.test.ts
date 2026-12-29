@@ -12,7 +12,7 @@ import { STREAM_WINDOW_BYTES, SUPPORTED_WORKER_ROUTES } from "../../../src/share
 import { createWorker } from "../../../src/workers/alphaino/owner.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { sampleKeys, StandInProviders, type StandInName } from "../../kit/accounts.ts";
-import { listsModels, passOn } from "../../kit/models.ts";
+import { modelHost, listsModels, passOn } from "../../kit/models.ts";
 import { createFakeNet } from "../../kit/services/net.ts";
 import { createFakeWorkers } from "../../kit/services/workers.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -36,8 +36,8 @@ async function open(t: TestContext, { provider = "google" as StandInName, model 
     async get(name) { await world.pause(1); const found = raw.get(name); await vault.waits; return found; },
     async set(name, value) { await world.pause(1); if (value === null) raw.delete(name); else raw.set(name, value); },
   };
-  const begin = async () => {
-    here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device }, services: [offer(net, web.service), offer(secrets, keychain), offer(workers, fake.service)] }));
+  const begin = async (withKeys = true) => {
+    here.orbit = await world.finish(Orbit.open(here.host(), real, { ...here.setup(), environment: { device }, services: [offer(net, web.service), ...withKeys ? [offer(secrets, keychain)] : [], offer(workers, fake.service), modelHost(end.signal, device)] }));
     await world.finish(here.orbit.caughtUp());
     delete got.door;
     const stops = [here.orbit.me.items(modelDoor, ([item]) => { if (item) void item.load().then(door => { got.door = door; }); }),
@@ -128,6 +128,16 @@ for (const device of ["computer", "phone"] as const) test(`on a ${device} the re
   deepStrictEqual(it.rows(), [{ written: 500, cost: 10_500, counted: true }]);
   strictEqual((await it.ask()).terms?.month.used, 10_500);
   ok(!JSON.stringify(events).includes(sampleKeys.google));
+});
+
+test("without secure storage after restart even a previously agreed phone account cannot pay or send", { tags: ["auth.ways", "model.why-not"] }, async t => {
+  const it = await open(t, { device: "phone" });
+  await it.world.finish(it.here.orbit.close());
+  await it.begin(false);
+  const state = await it.ask();
+  deepStrictEqual([state.blocked?.why, state.terms], ["no-keychain", null]);
+  await rejects(it.begun(), code("no-keychain"));
+  deepStrictEqual([it.providers.answers.length, it.rows()], [0, []]);
 });
 
 test("nothing is opened on terms that no longer hold, and a provider that the program can't speak to is refused before anything is agreed", { tags: ["model.disclosure", "model.why-not"] }, async t => {

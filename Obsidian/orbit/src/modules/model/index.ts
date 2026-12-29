@@ -1,4 +1,5 @@
 import { choices, choose, chooseAccount, consents, createConsent, listAccounts, listModels, modelModule, monthLimit, longestAnswer, payers, supplies, theChoice, type AccountFacts, type Blocked, type Supply, type SupplyRole } from "../../contracts/model.ts";
+import { surroundings } from "../../contracts/services.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Words } from "../../kernel/index.ts";
 import { readOf, termsOf, withheld } from "./consent.ts";
 import { spendingView, reader, picker } from "./dialogs.ts";
@@ -22,8 +23,9 @@ interface LoadedSupply {
 export default implement(modelModule, async context => {
   let items: readonly Item<SupplyRole, Supply>[] = [];
   await new Promise<void>(ready => { context.items(supplies, all => { items = all; ready(); }); });
+  const catalogueFacts = (catalogue: CatalogueSnapshot) => ({ catalogue, routes: SUPPORTED_WORKER_ROUTES, form: context.use(surroundings).form });
   const list = lister(context, catalogue =>
-    listModels.output.fields!.models!.check(selection({ catalogue, routes: SUPPORTED_WORKER_ROUTES, accounts: [], choice: undefined, payers: [], longest: 0 }).models()).ok);
+    listModels.output.fields!.models!.check(selection({ ...catalogueFacts(catalogue), accounts: [], choice: undefined, payers: [], longest: 0 }).models()).ok);
 
   const sources = async (): Promise<readonly LoadedSupply[]> => {
     const snapshot = items;
@@ -41,6 +43,7 @@ export default implement(modelModule, async context => {
     if (!known.length) return accountsOff;
     const raw: unknown[] = [];
     for (const one of known) {
+      if (one.value?.accountsBlocked) return one.value.accountsBlocked;
       let got: unknown;
       try { got = one.value!.accounts!(look); }
       catch { return accountsFailed; }
@@ -52,7 +55,7 @@ export default implement(modelModule, async context => {
   const factsFrom = (look: Look, accounts: readonly AccountFacts[] | Blocked, catalogue: CatalogueSnapshot) => {
     for (const row of ["model", personSettings("model", context.workspace.kind === "solo", context.me)]) if (row) look.get(settings, row);
     look.get(deviceSettings, "model");
-    return { catalogue, routes: SUPPORTED_WORKER_ROUTES, accounts, choice: look.get(choices, theChoice), payers: [...look.all(payers)], longest: context.setting(longestAnswer) };
+    return { ...catalogueFacts(catalogue), accounts, choice: look.get(choices, theChoice), payers: [...look.all(payers)], longest: context.setting(longestAnswer) };
   };
   const monthFrom = (look: Look, all: readonly LoadedSupply[]): { readonly limit: number; readonly used: number | null; readonly problem: "absent" | "failed" } => {
     const here = look.get(deviceSettings, "model")?.values[monthLimit.id], said = context.setting(monthLimit), { normal } = monthLimit;
