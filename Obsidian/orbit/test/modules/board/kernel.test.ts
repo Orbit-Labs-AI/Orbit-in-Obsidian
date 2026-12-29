@@ -235,7 +235,7 @@ test("a task whose parent was deleted stands at the top level, says so and is re
 
 test("moveCard refuses a hidden task as missing without leaking archived state and keeps using tx.do for visible moves", async () => {
   const world = new World(7), hidden = new Set<string>()
-  const of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true })
+  const of = contract({ id: "access", name: { en: "Access", zh: "权限" }, guards: true })
   const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (by, _, key) => by.person !== "bob" || !hidden.has(key), may: () => ({ yes: true }) } })) }) }
   const device = new Member(world, [project, module, ...beside, board, guard], "ada")
   const orbit = await device.open(), bob = orbit.as({ person: "bob" }, "window")
@@ -266,7 +266,7 @@ test("#4371: an imported in-review task with unknown acceptor does not credit th
 
 test("#4379 #4396 #4356: board actions match task steps and fields, offer give-back without full editing, hide actions on damaged rows, and respect stay.may", async () => {
   let denyDelete = false
-  const of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true })
+  const of = contract({ id: "access", name: { en: "Access", zh: "权限" }, guards: true })
   const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: {
     sees: () => true,
     may: ({ operation }) => denyDelete && operation === deleteTask ? { yes: false, code: "forbidden", says: { en: "Denied", zh: "禁止" } } : { yes: true },
@@ -379,7 +379,7 @@ test("a step is about what the menu showed: a task that somebody has renamed sin
 })
 
 test("what goes along with a step goes at once and is counted in its line; what this person may not read stays, unnamed and uncounted, also when it was hidden only now", async () => {
-  const world = new World(7), hidden = new Set<string>(), of = contract({ id: "access", words: { en: "Access", zh: "权限" }, guards: true })
+  const world = new World(7), hidden = new Set<string>(), of = contract({ id: "access", name: { en: "Access", zh: "权限" }, guards: true })
   const guard: Module = { of, load: async () => ({ default: implement(of, () => ({ guard: { sees: (_by, _of, key) => !hidden.has(key), may: () => ({ yes: true }) } })) }) }
   const device = new Member(world, [project, module, ...beside, board, guard], "ada"), orbit = await device.open(), hide = (...keys: string[]) => { hidden.clear(); for (const key of keys) hidden.add(key); orbit.rightsChanged() }
   await world.finish(orbit.part("board").start())

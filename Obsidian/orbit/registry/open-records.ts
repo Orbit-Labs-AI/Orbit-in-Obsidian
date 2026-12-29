@@ -12,6 +12,7 @@ export const openRecords = [
   { id: "alphaino.turns", zone: "agent", why: "Always written as private records, so nobody else receives them." },
   { id: "anchor.passages", zone: "talk", why: "Any member may correct where a passage stands; the words of a comment have a rule of their own." },
   { id: "board.views", zone: "work", why: "Any member may change a shared view; it changes no task." },
+  { id: "cite.references", zone: "content", why: "Any member may edit shared bibliography entries; private citations stay in private records." },
   { id: "config.settings", zone: "core", why: "The kernel decides itself who may change or lock a setting." },
   { id: "delivery.letters", zone: "agent", why: "Each record carries its device signature, and the issuing device writes it once." },
   { id: "document.files", zone: "core", why: "The device of any member notes where a file has gone; it changes no note." },
@@ -30,5 +31,6 @@ export const openRecords = [
   { id: "project.projects", zone: "work", why: "The project module checks the roles of the project before each change." },
   { id: "review.reviews", zone: "work", why: "The review module lets only a person give or take back a verdict." },
   { id: "review.texts", zone: "work", why: "Written together with a verdict and never changed." },
+  { id: "search.saved", zone: "agent", why: "Always written as private records, so nobody else receives them." },
   { id: "transfer.devices", zone: "core", why: "Each device writes its own running Orbit version and format readiness; it changes no note or content." },
 ] as const satisfies readonly OpenRecords[];

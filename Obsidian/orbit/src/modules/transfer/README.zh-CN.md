@@ -16,6 +16,6 @@
 
 新版运行时，`transfer.inspect` 列出已安装的旧插件并说明能否确认同步服务运行，`transfer.open` 打开切换窗口。没有切回旧版操作、自动恢复操作或共享切换记录。
 
-接管契约允许智能体停止导入并保留已导入的记录（`transfer.stop`），也允许智能体在本设备上把一条说明标记为已处理（`transfer.update-remark`）。这两项操作都不会改动旧文件。
+接管契约允许 Agent 停止导入并保留已导入的记录（`transfer.stop`），也允许 Agent 在本设备上把一条说明标记为已处理（`transfer.update-remark`）。这两项操作都不会改动旧文件。
 
 在仓库根目录运行 `node --test --test-timeout=20000 Obsidian/orbit/test/modules/transfer/*.test.ts`。[隔离的 Obsidian 测试](../../../test/modules/transfer/takeover.app.check.ts)使用模拟仓库，仅在切换测试时注入就绪结果，预览测试不注入。测试个人版时，将 `PERSONAL_PLUGINS` 设为个人版工作区的 `Obsidian` 目录。

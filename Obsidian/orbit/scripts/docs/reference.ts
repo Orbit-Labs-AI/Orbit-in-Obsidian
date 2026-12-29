@@ -293,7 +293,11 @@ function numbersOf(text: string): string {
 
 function pairProse(en: string, zh: string): Words {
   let cleanEn = escCell(en);
-  let cleanZh = escCell(zh);
+  let cleanZh = escCell(zh).replace(/(\p{Script=Han})?智能体(\p{Script=Han})?/gu, (_, before, after) =>
+    `${before ? before + " " : ""}Agent${after ? " " + after : ""}`,
+  );
+  const version = /\bv([1-9])\b/.exec(cleanEn)?.[1];
+  if (version) cleanZh = cleanZh.replace(`第${"一二三四五六七八九"[Number(version) - 1]}版`, `第 ${version} 版`);
   const legacyBuild = /\b(?:legacy|from) (dev\.\d+)\b/.exec(cleanEn)?.[1];
   if (legacyBuild && !numbersOf(cleanZh) && numbersOf(cleanEn) === numbersOf(legacyBuild)) {
     cleanZh = cleanZh.replace(/旧版(?:团队版)?/, label => `${label}（${legacyBuild}）`);
@@ -324,6 +328,25 @@ function walkTsFiles(dir: string): string[] {
   return out;
 }
 
+const kernelMeanings = new Map<string, Words>([
+  ["ask-first", { en: "Confirm the proposed action in Orbit before it runs.", zh: "请先在 Orbit 中确认要执行的操作。" }],
+  ["cancelled", { en: "The request was cancelled before it started or while it was running.", zh: "请求在开始前或执行中被取消。" }],
+  ["changed", { en: "The record or the selected version has changed since you reviewed it.", zh: "记录或所选版本在你查看后发生了变化。" }],
+  ["deleted", { en: "The record has been deleted.", zh: "这条记录已删除。" }],
+  ["erased", { en: "This record was permanently erased and cannot be restored.", zh: "这条记录已永久清除，无法恢复。" }],
+  ["mixed-scope", { en: "Only private records can be erased together in this operation.", zh: "批量清除时只能选择私密记录。" }],
+  ["not-saved", { en: "Orbit could not save the change.", zh: "Orbit 未能保存这次修改。" }],
+  ["on-its-way", { en: "The record or part of its content has not reached this device yet.", zh: "这条记录或其中的部分内容尚未同步到这台设备。" }],
+  ["person", { en: "Only you can perform this action in Orbit, not an agent.", zh: "此操作只能由本人在 Orbit 中执行，不能由 Agent 代办。" }],
+  ["read-only", { en: "The store is read-only, so Orbit cannot write the change.", zh: "存储处于只读状态，Orbit 无法写入这次修改。" }],
+  ["reused", { en: "Another request already used this key.", zh: "另一个请求已使用此键。" }],
+  ["stale", { en: "The action no longer matches the current state. Check the latest version and try again.", zh: "操作依据的状态已过期。请核对最新版本后重试。" }],
+  ["stopped", { en: "The operation stopped before it finished.", zh: "操作尚未完成就已停止。" }],
+  ["too-long", { en: "The operation exceeded its time limit.", zh: "操作超时。" }],
+  ["unknown", { en: "Orbit cannot find the requested operation, view, part or collection.", zh: "Orbit 找不到请求的操作、视图、组件或集合。" }],
+  ["unseen", { en: "Review the record or the conflicting versions before deciding.", zh: "请先查看记录或有冲突的版本，再做决定。" }],
+]);
+
 function loadKernelRefusals(orbitDir: string): Map<string, Words | null> {
   const out = new Map<string, Words | null>();
   const schemaPath = join(orbitDir, "src/kernel/store/schema.ts");
@@ -353,6 +376,9 @@ function loadKernelRefusals(orbitDir: string): Map<string, Words | null> {
         out.set(code, { en: enMatch[1]!, zh: zhMatch[1]! });
       }
     }
+  }
+  for (const [code, words] of kernelMeanings) {
+    if (out.get(code) === null) out.set(code, words);
   }
   return new Map([...out.entries()].sort((a, b) => cmp(a[0], b[0])));
 }
@@ -1206,8 +1232,8 @@ function renderPlatforms(data: LoadedData, exceptions: readonly PlatformExceptio
 
 function renderErrors(data: LoadedData): Words {
   const { en, zh } = pageHeader("Error codes", "错误码", "errors", true);
-  en.push("Refusal codes declared by the kernel and by module operations. Where a kernel code has no bilingual text in source, its meaning is left blank rather than guessed.", "");
-  zh.push("内核与各模块操作声明的错误码与拒绝码。内核中尚未声明双语说明的错误码留空，不作猜测。", "");
+  en.push("Refusal codes declared by the kernel and by module operations.", "");
+  zh.push("内核与各模块操作声明的错误码与拒绝码。", "");
 
   const opsByCode = new Map<string, { readonly module: string; readonly opId: string; readonly words: Words }[]>();
   for (const [opId, { module, op }] of [...data.allOperations.entries()].sort((a, b) => cmp(a[0], b[0]))) {
@@ -1362,11 +1388,15 @@ function renderWords(data: LoadedData): Words {
     zh.push(`## ${titleZh}`, "", "| 标识 | 英文 | 中文 | 含义 | 避免使用 | 范围 |", "| --- | --- | --- | --- | --- | --- |");
     for (const w of list) {
       const meaning = pairProse(w.means, w.zhMeans);
-      const avoid = w.not.length ? escCell(w.not.join(", ")) : "—";
+      const avoid = (lang: Lang) => w.not.length ? escCell(w.not.map(term => {
+        if (term === "智能体") return lang === "en" ? "Translating Agent into Chinese" : "将 Agent 译成中文";
+        if (term === "内置智能体") return lang === "en" ? "Calling AlphainO just the built-in Agent" : "用“内置 Agent”代替 AlphainO";
+        return term;
+      }).join(", ")) : "—";
       const scopeEn = w.teamOnly ? "Team only" : "All";
       const scopeZh = w.teamOnly ? "仅团队" : "通用";
-      en.push(`| \`${w.id}\` | ${escCell(w.en)} | ${escCell(w.zh)} | ${meaning.en} | ${avoid} | ${scopeEn} |`);
-      zh.push(`| \`${w.id}\` | ${escCell(w.en)} | ${escCell(w.zh)} | ${meaning.zh} | ${avoid} | ${scopeZh} |`);
+      en.push(`| \`${w.id}\` | ${escCell(w.en)} | ${escCell(w.zh)} | ${meaning.en} | ${avoid("en")} | ${scopeEn} |`);
+      zh.push(`| \`${w.id}\` | ${escCell(w.en)} | ${escCell(w.zh)} | ${meaning.zh} | ${avoid("zh")} | ${scopeZh} |`);
     }
     en.push("");
     zh.push("");
@@ -1380,8 +1410,8 @@ function renderWords(data: LoadedData): Words {
 
 function formatAgentRights(op: OperationLike, lang: Lang): string {
   const parts: string[] = [];
-  if (op.agent === "may") parts.push(lang === "en" ? "Person or agent" : "本人或智能体");
-  else if (op.agent === "asks") parts.push(lang === "en" ? "Person, or agent after confirmation" : "本人，或经确认后的智能体");
+  if (op.agent === "may") parts.push(lang === "en" ? "Person or agent" : "本人或 Agent");
+  else if (op.agent === "asks") parts.push(lang === "en" ? "Person, or agent after confirmation" : "本人，或经确认后的 Agent");
   else parts.push(lang === "en" ? "Person only" : "仅限本人");
   if (op.shown) parts.push(lang === "en" ? "preview required" : "需预演确认");
   if (op.inNotes) parts.push(lang === "en" ? "allowed in note buttons" : "可用于笔记按钮");

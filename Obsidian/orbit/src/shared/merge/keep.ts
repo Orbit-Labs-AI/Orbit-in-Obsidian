@@ -83,7 +83,8 @@ export function space(rows: Row[], disputes: Set<Row>, endOfNote = true) {
   for (const [i, r] of rows.entries()) {
     const next = rows[i + 1]
     if (r.literal || next?.literal || peers(r).some(p => next ? peers(next).includes(p.source[p.index + 1]!) : p.index + 1 === p.source.length)) continue
-    if (blank(r) && (next ? blank(next) : endOfNote)) {
+    if (r.definition && next && !next.definition && !blank(next)) changes.set(r, "\n")
+    else if (blank(r) && (next ? blank(next) : endOfNote)) {
       const spare = next && !disputes.has(next) ? next : r
       if (!disputes.has(spare)) changes.set(spare, "")
     } else if (!blank(r) && next && !blank(next)) {

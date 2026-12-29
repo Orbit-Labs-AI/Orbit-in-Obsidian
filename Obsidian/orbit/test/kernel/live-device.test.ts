@@ -1,7 +1,7 @@
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert";
 import { test } from "node:test";
 import {
-  collection, command, contract, deviceSettings, event, fact, give, implement, key, operation, Orbit, point, Refusal, setting,
+  collection, command, contract, deviceSettings, event, give, implement, key, operation, Orbit, point, Refusal, setting,
   shape, switchModule, text, updateSettings, way, ways, whole, writes, type Contract, type Eye, type Module, type Tx,
 } from "../../src/kernel/index.ts";
 import { Hub } from "../kit/world/carriers.ts";
@@ -217,7 +217,7 @@ test("nothing of a device record or device setting enters the common log, everyw
   const rows = collection({ id: "priv.rows", feature: "priv.f", place: "device", key: { key: key("row") }, fields: { n: whole(0, 9) } });
   const pref = setting({ id: "priv.pref", feature: "priv.f", name: words("p"), what: words("p"), type: whole(0, 9), agent: "asks", normal: 0, for: "device", level: "main" });
   const created = event({ id: "priv.created", feature: "priv.f", name: words("created"), of: rows, is: "created" });
-  const anyChange = fact(rows, () => true);
+  const changed = event({ id: "priv.changed", feature: "priv.f", name: words("changed"), of: rows, is: "changed" });
   const read = operation({ id: "priv.read", feature: "priv.f", does: "read", agent: "may", name: words("r"), what: words("r"), input: shape({}), output: whole(0, 9) });
   const put = operation({ id: "priv.put", feature: "priv.f", does: "write", silent: true, agent: "may", name: words("p"), what: words("p"), input: shape({ n: whole(0, 9) }), writes: [writes(rows, { create: true, fields: ["n"] })] });
   const of = contract({ id: "priv", collections: [rows], settings: [pref], events: [created], operations: { read, put } });
@@ -228,7 +228,7 @@ test("nothing of a device record or device setting enters the common log, everyw
     follows: {
       every: { event: created, runs: "everywhere", past: true, feature: "priv.f" },
       once: { event: created, runs: "once", feature: "priv.f" },
-      any: { fact: anyChange, from: "everywhere", past: true, feature: "priv.f" },
+      changes: { event: changed, runs: "everywhere", past: true, feature: "priv.f" },
     },
   });
   const makeModules = (label: string): Module[] => [
@@ -253,7 +253,7 @@ test("nothing of a device record or device setting enters the common log, everyw
           follows: {
             every: () => { heard.push(`${label}:every`); },
             once: () => { heard.push(`${label}:once`); },
-            any: () => { heard.push(`${label}:any`); },
+            changes: () => { heard.push(`${label}:changes`); },
           },
         })),
       }),

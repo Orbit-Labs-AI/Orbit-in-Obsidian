@@ -18,18 +18,18 @@ import { linesOf, map } from "../../server/telemetry/kit.ts";
 
 const day = 86_400_000, mark = "MARK-PRIVATE-秘密", version = "0.1.0-dev.91";
 const words = { en: "Test", zh: "测试" };
-const read = operation({ name: "trial.read", words, does: "read", input: shape({}) });
-const fail = operation({ name: "trial.fail", words, does: "read", input: shape({ title: text(200) }) });
-const trial = contract({ id: "trial", words, operations: { fail, read } });
+const read = operation({ id: "trial.read", name: words, what: words, feature: "telemetry.send", does: "read", agent: "may", input: shape({}) });
+const fail = operation({ id: "trial.fail", name: words, what: words, feature: "telemetry.send", does: "read", agent: "may", input: shape({ title: text(200) }) });
+const trial = contract({ id: "trial", name: words, operations: { fail, read } });
 const parts: Module[] = [
   ...modules,
   { of: config, load: async () => ({ default: implement(config, () => ({ operations: { beginStart: begun, finishStart: finished, open: () => {}, revertAppearance: () => {}, saveAppearanceState: () => {}, shareObsidian: () => ({ path: "", removed: [] }) }, gives: { "config.revert-appearance": () => {}, "config.shared": () => {} } })) }) },
   { of: trial, load: async () => ({ default: implement(trial, () => ({ operations: {
-    read: { do: () => {} },
-    fail: { do: (_, { title }) => {
+    read: () => {},
+    fail: ({ title }) => {
       const method = { [title]() { throw new TypeError(title); } };
       method[title]!();
-    } },
+    },
   } })) }) },
 ];
 type Pending = { request: NetOpening; signal: AbortSignal; answer(status: number): void };
