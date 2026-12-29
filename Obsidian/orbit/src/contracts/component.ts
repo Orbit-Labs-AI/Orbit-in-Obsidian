@@ -137,7 +137,7 @@ export interface Act {
   readonly does: string;
   readonly with: Values;
   readonly expect?: Revision;
-  /** It names an agent, who may begin to work: the plan is shown before anything runs. */
+  /** It names somebody else's agent, who may begin to work: that is asked first. One's own agents need no question. */
   readonly agent?: true;
 }
 export interface Asked {
@@ -260,9 +260,10 @@ export type PressOutcome =
   | { readonly done: true; readonly says: string; undo?(event: unknown): Promise<PressOutcome> }
   | { readonly done: false; readonly why: "person-only" | "stale" | "left" | "not-allowed" | "pending" | "uncertain" | "failed"; readonly says: string };
 export interface BlockDraft {
+  /** Null in a block that is no form. A form has its own before anything is typed, so two presses on one drawing are one act. */
   readonly id: string | null;
   readonly values: Readonly<Record<string, string>>;
-  /** `sending`: an attempt is under way, and the fields wait for it. `uncertain`: it may stand there already. */
+  /** `sending`: an attempt is under way, and the fields wait for it. `uncertain`: it may stand there already, and nothing is tried again before the person has said so. */
   readonly state: "typing" | "sending" | "uncertain";
   /** Typed into a form that has changed or is gone. It is offered, never put in by itself. */
   readonly lost?: { readonly id: string; readonly values: Readonly<Record<string, string>> };
@@ -284,13 +285,18 @@ export interface BlockFrame {
 }
 /** What the way from a press to its effect needs. */
 export interface PressHands {
-  readonly stay: Stay;
   /** The block still reads the same, and its note has neither been archived nor taken out since. */
   stands(on: BlockTarget): Promise<boolean>;
+  /** Asks the person, and only for what can't be taken back, leaves the vault or wakes somebody else's agent. A yes that is remembered answers by itself. */
   look(says: string, plan: Plan): Promise<boolean>;
 }
-/** `act` is whole: what was typed has joined it. `draft` is the half-filled form that it comes from. */
-export type PressAct = (act: ReadyAct, pressed: NotePress | undefined, draft: DraftKey | null, hands: PressHands) => Promise<PressOutcome>;
+/** A form as it was drawn, with its draft. */
+export interface FormDraft extends Pick<BlockFrame, "draft" | "keep" | "drop"> {
+  readonly id: DraftKey;
+  readonly spot: { readonly note: string; readonly asks: string; readonly block: string; readonly table: string | null };
+}
+/** `act` is whole: what was `typed` into the `form` has joined it. */
+export type PressAct = (act: ReadyAct, pressed: NotePress | undefined, form: { readonly at: FormDraft; readonly typed: Readonly<Record<string, string>> } | null, hands: PressHands) => Promise<PressOutcome>;
 export type RowWritten = Done<Of<typeof addRow.output>>;
 export type TableAt = Of<typeof tableAt>;
 export type DraftKey = Of<typeof draftKey>;
@@ -414,6 +420,7 @@ const attempt = shape({
   key: text(80, { zh: "这一次的编号，由草稿和提交的内容算出", en: "The key of this attempt, made from the draft and what was sent" }),
   does: text(100, { zh: "哪个操作", en: "Which operation" }),
   with: json(2_000_000, { zh: "提交的内容，一字不差", en: "What was sent, word for word" }),
+  asked: maybe(flag({ zh: "没人能确定写进去没有，已经问了本人；之后不再自动重试", en: "Nobody can tell whether it was written, and the person was asked; it isn't tried again by itself" })),
 }, { zh: "已经提交、还不知道写进去没有的一次", en: "An attempt of which it isn't known yet whether it was written" });
 export const blockDrafts = collection({
   id: "component.device", feature: "component.drafts", name: { zh: "没填完的表单", en: "Half-filled forms" }, place: "device",
