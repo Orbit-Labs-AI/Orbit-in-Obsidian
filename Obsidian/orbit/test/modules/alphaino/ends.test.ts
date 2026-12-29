@@ -144,7 +144,7 @@ test("without a door, or with one that refuses the terms, nothing can be asked a
   deepStrictEqual([lab.workers.started, lab.door.opened], [[], []]);
 });
 
-test("orders in the text that was read reach no operation: a tool the model asks for is denied, and only its answer is written", { tags: ["agent.request", "alphaino.program"] }, async () => {
+test("orders in the text that was read reach no operation: a tool the model asks for all the same isn't there, and only its answer is written", { tags: ["agent.request", "alphaino.program"] }, async () => {
   const lab = await new Lab().open();
   lab.door.play = sent => {
     if (lab.door.sent.length > 1) { sent.say("I can only answer."); return sent.end(); }
@@ -155,7 +155,7 @@ test("orders in the text that was read reach no operation: a tool the model asks
   await lab.ends(request);
   deepStrictEqual(lab.state(request), ["answered", null]);
   strictEqual(lab.door.sent.length, 2);
-  ok(!lab.heard.includes("invoke"));
+  ok(!lab.heard.includes("invoke") && !lab.heard.includes("waiting"));
   deepStrictEqual(lab.said().map(({ text }) => text), ["I can only answer."]);
   strictEqual(lab.door.opened.length, 1, "one allowance for the whole answer");
 });

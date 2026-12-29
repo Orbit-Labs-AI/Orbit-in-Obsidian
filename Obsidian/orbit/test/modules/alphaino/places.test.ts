@@ -77,7 +77,7 @@ test("a paragraph that can't be found is not asked about, because no answer coul
   deepStrictEqual(await lab.soon(lab.port().offer(request)), { cannot: "unavailable" });
 });
 
-test("a paragraph that is typed and not yet saved is read as it stands in the note", { tags: ["agent.offer", "context.freshness"], todo: "context reads the file on the disk, not the open note" }, async () => {
+test("a paragraph that is typed and not yet saved is read as it stands in the note", { tags: ["agent.offer", "context.freshness"] }, async () => {
   const lab = await harbour(), { type } = await aboutLine(lab, "before");
   type("Nine of the boats pay.", "Ten of the boats pay.");
   const pane = lab.notes.panes(NOTE)[0]!, file = (await lab.soon(lab.orbit.me.call(ensureFile, { path: NOTE }))).out.file, tree = parse(pane.text), words = "Ten of the boats pay.";

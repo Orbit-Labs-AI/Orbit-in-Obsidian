@@ -1,4 +1,4 @@
-// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | note | task]
+// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | note | task | restart]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
@@ -36,7 +36,7 @@ const small = async (name: string) => {
   await look(true, "zh");
   await new Promise(done => setTimeout(done, 400));
   await hand.picture(name + "-360-dark-zh");
-  const over = await hand.run(() => { const box = document.querySelector<HTMLElement>('[role="dialog"]'); return box ? box.scrollWidth - box.clientWidth : 0; });
+  const over = await hand.run(() => { const box = document.querySelector<HTMLElement>('[role="dialog"], .orbit-note-panel'); return box ? box.scrollWidth - box.clientWidth : 0; });
   await look(false, "en");
   await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
   await new Promise(done => setTimeout(done, 200));
@@ -164,10 +164,12 @@ const note: Steps = [
     await hand.until("the first words", shows, "Nine of");
     assert.equal(await written(), QUESTION);
     await hand.picture("3-growing");
+    await small("3-growing");
     asking.say("the twelve boats pay.");
     asking.end();
     await reads(QUESTION + "\n\nNine of the twelve boats pay.");
     await hand.picture("4-answer");
+    await small("4-answer");
   }],
   ["one press takes the answer back and leaves what was typed elsewhere since", async () => {
     await hand.run(() => { const { editor } = (window as any).app.workspace.activeEditor; editor.replaceRange("Two", { line: 2, ch: 0 }, { line: 2, ch: "Twelve".length }); });
@@ -212,7 +214,41 @@ const task: Steps = [
     await hand.picture("4-undone");
   }],
 ];
-await walk(session, hand, "one's own agent", async () => {
+const ready = async () => {
   await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
   await hand.run(routeToStandIn, server.port, Object.values(hosts));
-}, [...begin, ...{ comment, note, task }[part as "comment" | "note" | "task"]]);
+};
+const restart: Steps = [
+  comment[0]!,
+  ["Obsidian ends in the middle of an answer; after the start the thread says so, and nothing goes out again", async () => {
+    asking.say("Nine of ");
+    await hand.until("the first words", shows, "Nine of");
+    const sent = providers.answers.length;
+    await session.relaunch();
+    await ready();
+    await hand.run(async () => {
+      const { app } = window as any;
+      await app.workspace.openLinkText("Notes/Harbour.md", "", false);
+      await new Promise(done => setTimeout(done, 300));
+      app.commands.executeCommandById("orbit:comment.open-new");
+    });
+    await hand.until("the thread in the list", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].some(one => !one.children.length && one.textContent!.includes("how many boats pay?")));
+    await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].filter(one => !one.children.length && one.textContent!.includes("how many boats pay?")).at(-1)!.click(); });
+    await hand.until("the reason", shows, "no answer was written");
+    await hand.picture("1-after-restart");
+    assert.equal(await hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length), 1);
+    await new Promise(done => setTimeout(done, 1500));
+    assert.equal(providers.answers.length, sent, "something went out again by itself");
+  }],
+  ["the account, the model and the yes are still there, and the next question is answered", async () => {
+    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await mention("once more, how many?");
+    await hand.press("reply", "Reply");
+    asking = await next();
+    asking.say("Nine.");
+    asking.end();
+    await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 3 && !document.body.innerText.includes("Working"));
+    await hand.picture("2-next-answer");
+  }],
+];
+await walk(session, hand, "one's own agent", ready, [...begin, ...{ comment, note, task, restart }[part as "comment" | "note" | "task" | "restart"]]);

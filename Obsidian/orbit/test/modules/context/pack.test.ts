@@ -3,11 +3,11 @@ import { test } from "node:test";
 import { commentModule, createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
-import { hashOf, placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
+import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
 import { makeAsk, openHarness } from "./harness.ts";
 import { contextModule, type Ask, type ContextPacket } from "../../../src/contracts/context.ts";
 import { createTask, updateTask } from "../../../src/contracts/task.ts";
-import { digest, Refusal, type Key } from "../../../src/kernel/index.ts";
+import { Refusal, type Key } from "../../../src/kernel/index.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 
 function assertPacketAccounting(packet: ContextPacket): void {
@@ -54,7 +54,7 @@ test("packs Chinese and English note passage with ancestor headings and bounded 
     const tree = parse(note);
     const targetBlock = tree.roots.find(block => tree.source(block).includes("48,900"))!;
     const place = placeOf(tree, file, spotOf([targetBlock]));
-    const seen = `${digest(note)}:${hashOf(tree, spotOf([targetBlock]))}`;
+    const seen = await env.version(file);
 
     const ask = makeAsk("@AlphainO 这个数字对吗？Is 48,900 double-counted?", [
       { on: { to: "place", place }, seen, words: tree.source(targetBlock), why: "here" },
@@ -118,7 +118,7 @@ test("packs a Markdown table cell or row with its column headers intact", { tags
     const cellPlace = placeOf(tree, file, spotOf([subtotalCell]));
 
     const ask = makeAsk("@AlphainO is 9999 right for 对象存储?", [
-      { on: { to: "place", place: cellPlace }, seen: digest(note), words: "9999", why: "here" },
+      { on: { to: "place", place: cellPlace }, seen: await env.version(file), words: "9999", why: "here" },
     ]);
 
     const t0 = performance.now();
@@ -161,7 +161,7 @@ test("packs a passage from a 500 KB note within budget without mid-sentence trun
     const target = tree.roots.find(b => tree.source(b).includes("K-9042"))!;
     const place = placeOf(tree, file, spotOf([target]));
     const ask = makeAsk("@AlphainO is K-9042 right?", [
-      { on: { to: "place", place }, seen: digest(longNote), words: tree.source(target), why: "here" },
+      { on: { to: "place", place }, seen: await env.version(file), words: tree.source(target), why: "here" },
     ]);
 
     const t0 = performance.now();
@@ -206,7 +206,7 @@ test("reports deleted passages and deleted files as omitted gone, and marks chan
     const third = tree1.roots.find(b => tree1.source(b).includes("removed completely"))!;
     const secondPlace = placeOf(tree1, file, spotOf([second]));
     const thirdPlace = placeOf(tree1, file, spotOf([third]));
-    const seenV1 = digest(v1);
+    const seenV1 = await env.version(file);
 
     const v2 = [
       "# Release Notes",
@@ -217,7 +217,7 @@ test("reports deleted passages and deleted files as omitted gone, and marks chan
       "",
       "Closing footer stays untouched at the end of the document.",
     ].join("\n");
-    env.vault.edit("Docs/Release.md", v2);
+    env.edit("Docs/Release.md", v2);
 
     const ask = makeAsk("@AlphainO check these two passages", [
       { on: { to: "place", place: secondPlace }, seen: seenV1, words: tree1.source(second), why: "here" },
@@ -269,7 +269,7 @@ test("packs a comment thread with replies and the passage or note it hangs on, a
 
     const ask = makeAsk("@AlphainO summarize this discussion", [
       { on: { to: "item", item: threadKey }, seen: seenBeforeReply, words: null, why: "here" },
-      { on: { to: "place", place }, seen: digest(note), words: tree.source(para), why: "chosen" },
+      { on: { to: "place", place }, seen: await env.version(file), words: tree.source(para), why: "chosen" },
     ]);
 
     const t0 = performance.now();

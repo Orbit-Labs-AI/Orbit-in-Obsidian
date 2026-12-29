@@ -100,8 +100,8 @@ export class Session {
   async handle(message: Exclude<Command, { kind: "list" | "open" | "close" }>) {
     switch (message.kind) {
       case "submit": {
-        const { callId, revision, model, text, route } = message;
-        return this.submit({ callId, revision, model, text, ...(route !== undefined ? { route } : {}) });
+        const { callId, revision, model, text, route, answerOnly } = message;
+        return this.submit({ callId, revision, model, text, ...(route !== undefined ? { route } : {}), ...(answerOnly === true ? { answerOnly } : {}) });
       }
       case "cancel": {
         if (typeof message.callId !== "string" || !message.callId.trim()) return this.send({ kind: "refused", reason: "invalid" });
@@ -138,7 +138,7 @@ export class Session {
   }
 
   private async submit(call: Call) {
-    const { callId, revision, text, model, route: rawRoute } = call;
+    const { callId, revision, text, model, route: rawRoute, answerOnly } = call;
     if (![callId, revision, text, model].every(value => typeof value === "string" && value.trim() && !/[\0\uD800-\uDFFF]/u.test(value))) {
       return this.send({ kind: "refused", reason: "invalid" });
     }
@@ -176,7 +176,7 @@ export class Session {
     const conversation = saved?.conversationId !== undefined
       ? await this.harness.conversation(saved.conversationId, ctx)
       : await this.harness.createConversation({
-        ownership: { kind: "ownerless" }, agent: conversationAgent,
+        ownership: { kind: "ownerless" }, agent: { ...conversationAgent, ...(answerOnly && { tools: [] }) },
         init: async (tx, id) => { (await tx.doc(calls, callId, null)).conversationId = id; },
       }, ctx);
     if (!conversation) throw new Error("Missing conversation");

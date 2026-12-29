@@ -7,7 +7,7 @@ import { placeOf, spotOf } from "../../../src/shared/markdown/place.ts";
 import { makeAsk, openHarness } from "./harness.ts";
 import type { ContextPacket } from "../../../src/contracts/context.ts";
 import { createTask, taskModule } from "../../../src/contracts/task.ts";
-import { digest, switchModule, type Key } from "../../../src/kernel/index.ts";
+import { switchModule, type Key } from "../../../src/kernel/index.ts";
 
 function assertInvariants(packet: ContextPacket): void {
   assert.equal(packet.used, JSON.stringify(packet).length);
@@ -33,7 +33,7 @@ test("whole 500 KB file handle fits leading whole blocks without mid-sentence cu
     assert.ok(new TextEncoder().encode(body).byteLength >= 50_000);
     const file = await env.addNote("Docs/WholeLong.md", body);
     const ask = makeAsk("@AlphainO summarize", [
-      { on: { to: "file", file }, seen: digest(body), words: null, why: "here" },
+      { on: { to: "file", file }, seen: await env.version(file), words: null, why: "here" },
     ]);
     const packet = await env.pack(ask, 1_500);
     assertInvariants(packet);
@@ -97,10 +97,11 @@ test("ambiguous duplicated passage is omitted as changed rather than guessed", {
       "",
       "Different outro paragraph.",
     ].join("\n");
-    env.vault.edit("Docs/Dup.md", v2);
+    const seen = await env.version(file);
+    env.edit("Docs/Dup.md", v2);
 
     const ask = makeAsk("@AlphainO which one?", [
-      { on: { to: "place", place }, seen: digest(v1), words: tree1.source(mid), why: "here" },
+      { on: { to: "place", place }, seen, words: tree1.source(mid), why: "here" },
     ]);
     const packet = await env.pack(ask, 4_000);
     assertInvariants(packet);
@@ -127,7 +128,7 @@ test("huge table under tight budget preserves header and whole rows and names om
     const table = tree.roots.find(b => b.kind === "table")!;
     const place = placeOf(tree, file, spotOf([table]));
     const ask = makeAsk("@AlphainO inspect latency", [
-      { on: { to: "place", place }, seen: digest(note), words: null, why: "here" },
+      { on: { to: "place", place }, seen: await env.version(file), words: null, why: "here" },
     ]);
     const packet = await env.pack(ask, 850);
     assertInvariants(packet);
