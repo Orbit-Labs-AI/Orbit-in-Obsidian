@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { copyOf, readNote, rosterOf, settle } from "../../../../src/modules/task/old/index.ts";
-import { anyNote, busyNote, members, old, pageOf, parseYaml, path, personalNote, scanMarkdown, uuid } from "./old-build.ts";
+import { anyNote, busyNote, foreignProperties, members, old, pageOf, parseYaml, path, personalNote, scanMarkdown, uuid } from "./old-build.ts";
 
 const { notes, idOfNote }: { readonly idOfNote: string; readonly notes: readonly { readonly text: string; readonly boxes: readonly { readonly line: number }[] }[] } = JSON.parse(readFileSync(process.env.ORBIT_OLD_STORIES ?? new URL("./personal-0.0.12.json", import.meta.url), "utf8"));
 const note = "Docs/Plan.md";
@@ -43,10 +43,10 @@ test("a note that is a task as a whole keeps its ID in both editions", () => {
   assert.equal(readNote(note, text, "personal").tasks[0]!.id, idOfNote);
 });
 
-test("a property that can't be read is named and the task stays", () => {
-  const { tasks: [task], remarks } = readNote(note, "---\norbit_kind: document-task\norbit_id: " + uuid(3) + "\norbit_status: {a: b}\norbit_due: soon\norbit_project: Guide\n---\nBody\n", "personal");
-  assert.deepEqual([task!.id, task!.status, task!.due, task!.project], [uuid(3), "todo", "", "Guide"]);
-  assert.deepEqual(remarks.map(one => [one.is, one.field, one.words]), [["value", "orbit_status", "orbit_status: {a: b}"], ["value", "due", "soon"]]);
+test("a bad value in a plain property is named and the task stays", () => {
+  const { tasks: [task], remarks } = readNote(note, front("orbit_kind: document-task", "orbit_id: " + uuid(3), "orbit_due: soon", "orbit_project: Guide") + "Body\n", "personal");
+  assert.deepEqual([task!.id, task!.due, task!.project], [uuid(3), "", "Guide"]);
+  assert.deepEqual(remarks.map(one => [one.is, one.field, one.words]), [["value", "due", "soon"]]);
 });
 
 test("copies that sync programs leave are recognised, and a numbered name only beside its original", () => {
@@ -94,12 +94,11 @@ test("a note that is a task counts before the checkboxes that carry its name", (
   assert.deepEqual([open.id, done.id].map(id => tasks.find(one => one.id === id)!.status), ["todo", "done"]);
 });
 
-test("the owner is the one dev.23 reads, and a right that can't be read becomes the narrowest", () => {
+test("the owner is the one dev.23 reads", () => {
   for (const rows of [["Author: yu", "orbit_author: maya"], ["Owner: null", "orbit_author: maya"], ["Owner: agent"], ["orbit_author: maya"], ["Owner: \"@Bea\"", "orbit_owner: maya"]]) {
     const text = front("orbit_kind: document-task", "orbit_permission: owner", ...rows) + "Body\n";
     assert.equal(readNote(note, text, "team").tasks[0]!.owner, scanMarkdown(note, text, parseYaml)[0].values.owner ?? "", rows.join());
   }
-  for (const value of ["everybody", "{a: b}"]) { const { tasks: [task], remarks } = readNote(note, front("orbit_kind: document-task", `orbit_permission: ${value}`) + "Body\n", "team"); assert.deepEqual([task!.permission, remarks.length], ["owner", 1]); }
 });
 
 test("a name of two words is one person, and without a roster it is nobody and named", () => {
@@ -108,21 +107,125 @@ test("a name of two words is one person, and without a roster it is nobody and n
   assert.deepEqual([bare.tasks[0]!.assignees, bare.remarks.map(one => [one.is, one.field, one.words])], [[], [["link", "assignees", "Lin Wei"]]]);
 });
 
-test("a Git conflict around or in the properties gives both sides, and the narrower right of the two", () => {
-  const task = (title: string, status: string, right: string) => ["orbit_kind: document-task", `orbit_document_id: ${uuid(5)}`, `orbit_title: ${title}`, `orbit_status: ${status}`, "Owner: maya", `orbit_permission: ${right}`];
-  const around = `<<<<<<< HEAD\n${front(...task("Ours", "in-progress", "owner"))}=======\n${front(...task("Theirs", "done", "team"))}>>>>>>> branch\n- [ ] step\n`;
-  const within = `---\n<<<<<<< HEAD\n${task("Ours", "in-progress", "owner").join("\n")}\n=======\n${task("Theirs", "done", "team").join("\n")}\n>>>>>>> branch\n---\n- [ ] step\n`;
-  for (const text of [around, within]) {
-    const page = readNote(note, text, "team"), { tasks, remarks } = settle([page, naming(page.boxes[0]!.former)]);
-    assert.deepEqual(page.tasks.map(one => one.title), ["Ours", "Theirs"]);
-    assert.deepEqual([tasks.find(one => one.id === uuid(5))!.status, remarks.find(one => one.id === uuid(5) && one.is === "version")!.words!.includes("Theirs")], ["in-progress", true]);
-    assert.equal(tasks.find(one => one.kind === "line")!.permission, "owner");
+function withheld(text: string, edition: "team" | "personal" = "team") {
+  const page = readNote(note, text, edition, undefined, rosterOf(members));
+  assert.deepEqual([page.tasks.length, page.boxes.length, page.project], [0, 0, ""], text);
+  assert.deepEqual(page.remarks.map(r => [r.is, r.path, r.line, r.endLine, r.words]), [["damaged", note, 0, text.trimEnd().split("\n").length - 1, text]], text);
+  assert.deepEqual(settle([page, naming(uuid(8))]).tasks.map(one => one.id), [uuid(1)]);
+}
+
+test("an unsupported Orbit property or an ambiguous top-level name withholds the task and every linked checkbox with the original words", () => {
+  const task = ["orbit_kind: document-task", `orbit_document_id: ${uuid(5)}`, "orbit_project: Guide"];
+  for (const prop of [
+    "<<: *defaults", '" << ": {Owner: maya}', "unreadable line", "'no end: value", "not a name # comment: text", "extra: x\n- not a name",
+    "Owner: maya\n' owner ': bea", "orbit_permission: owner\nORBIT_PERMISSION: team", "Owner:\n  maya", "Owner: maya\n  # keep", "Owner: !!str maya", "Owner: &o maya", "Owner: *o",
+    "{Owner: maya, orbit_permission: owner}", "? orbit_permission\n: owner", "orbit_status: {a: b}", "orbit_extra: a: b", "orbit_extra:\n  nested: value",
+    "orbit_permission: owner # keep", 'orbit_title: "fix" # comment', "orbit_labels: [one, *o]", "orbit_labels: [a, {b: c}]", "orbit_labels: [unclosed",
+    "orbit_labels:\n  - !name maya", "orbit_labels:\n\t- maya", "orbit_labels:\n-\n-bad", "orbit_labels:\n  - \t!!str maya", "Owner:\t!!str maya", "Owner: \t&o maya", "\torbit_permission: owner", "orbit_labels: [a, 'b]", "Owner: 'maya' extra", "Owner: \"maya",
+    "orbit_status: todo\norbit_status: done", "orbit_description: Secret\norbit_description: Overwritten", "orbit_kind: task",
+    "orbit_title: One\n'orbit_title' : Two", "Owner: maya\n\"Owner\" : bea", "extra: a\nextra: a", "orbit_editors: [bea]\norbit_editors: [yu]",
+    "orbit_permission: owner\norbit_permission : team", 'orbit_assignees: [bea]\n"orbit_assignees": [yu]', "orbit_title: >\n  Words\n bad indentation",
+  ]) {
+    const text = front(...task, prop) + `- [ ] Draft ^orbit-${uuid(8)}\n`;
+    withheld(text);
+    withheld(text, "personal");
+  }
+  withheld(`---\nOwner: maya\norbit_permission: owner\n- [ ] Draft ^orbit-${uuid(8)}\n`);
+});
+
+test("properties of other plugins leave the same checkbox as dev.23", () => {
+  for (const prop of foreignProperties) {
+    const text = front(prop) + `# Plan\n- [ ] Draft ^orbit-${uuid(8)}\n`;
+    const [theirs] = scanMarkdown(note, text, parseYaml);
+    for (const edition of ["team", "personal"] as const) {
+      const page = readNote(note, text, edition);
+      assert.deepEqual(page.boxes.map(box => [box.id, box.line, box.title]), [[theirs.id, theirs.source.line, theirs.values.title]], prop);
+      assert.deepEqual(page.remarks, [], prop);
+    }
   }
 });
 
-test("signs in quotes, comments behind a value and numbers are read as dev.23 reads them", () => {
-  const text = front("orbit_kind: document-task", 'orbit_labels: ["bug #1", "v2"] # two', 'orbit_title: "Fix #12: done" # comment', "orbit_project: 2026") + "Body\n", [theirs] = scanMarkdown(note, text, parseYaml), { tasks: [task], project } = readNote(note, text, "team");
-  assert.deepEqual([task!.title, task!.labels, task!.project, project], ["Fix #12: done", theirs.values.labels, theirs.values.project, "2026"]);
+test("duplicate foreign names and tab indentation fail in dev.23; comments inside status still need review", () => {
+  for (const [prop, error] of [["tags: a\ntags: b", /Map keys must be unique/], ["tags: a\n' tags ': b\n'tags': c", /Map keys must be unique/], ["tags:\n\t- a", /Tabs are not allowed/], ["status: open # check", null]] as const) {
+    const text = front(prop) + `# Plan\n- [ ] Draft ^orbit-${uuid(8)}\n`;
+    if (error) assert.throws(() => scanMarkdown(note, text, parseYaml), error);
+    else assert.equal(scanMarkdown(note, text, parseYaml)[0].id, uuid(8));
+    withheld(text);
+    withheld(text, "personal");
+  }
+});
+
+test("only first-column names set rights, before or after opaque values", () => {
+  for (const prop of ["banner:\n  Owner: bea\n  orbit_permission: team", "summary: |\n  Owner: bea\n  orbit_permission: team", "'a:b': {Owner: bea, orbit_permission: team}", 'info: "Owner: bea\n  orbit_permission: team"']) {
+    for (const fields of [[prop, "Owner: maya", "orbit_permission: owner"], ["Owner: maya", "orbit_permission: owner", prop], ["Owner: maya", prop, "orbit_permission: owner"]]) {
+      const text = front(...fields) + `- [ ] Draft ^orbit-${uuid(8)}\n`;
+      const [theirs] = scanMarkdown(note, text, parseYaml), page = readNote(note, text, "team");
+      assert.deepEqual(page.boxes.map(box => [box.task.given.owner, box.task.given.permission]), [[theirs.values.owner, theirs.values.permission]], text);
+    }
+    withheld(front(prop, "orbit_permission: owner # keep") + "- [ ] Draft\n");
+  }
+  for (const name of ["Owner", "Author", "Participants", "type", "status", "excalidraw-plugin", "orbit_future"]) {
+    withheld(front("banner: x", '"' + name.toUpperCase() + '" : {a: b}') + "- [ ] Draft\n");
+  }
+});
+
+test("rights must agree across a Git conflict inside or around a note and its checkboxes", () => {
+  const task = ["orbit_kind: document-task", `orbit_document_id: ${uuid(5)}`], body = `- [ ] Draft ^orbit-${uuid(8)}\n`;
+  for (const [a, b] of [["Owner: maya", "Owner: bea"], ["orbit_permission: owner", "orbit_permission: team"], ["orbit_editors: [bea]", "orbit_editors: [yu]"], ["orbit_assignees: [bea]", "orbit_assignees: [yu]"], ["Owner: maya", "Owner: !!str maya"]] as const) {
+    withheld(front(...task, "<<<<<<< ours", a, "=======", b, ">>>>>>> theirs") + body);
+    withheld(`<<<<<<< ours\n${front(...task, a)}=======\n${front(...task, b)}>>>>>>> theirs\n${body}`);
+  }
+  for (const owner of [[], ["Owner: maya"]]) {
+    const head = front(...owner, "orbit_permission: participants");
+    withheld(head + `<<<<<<< ours\n# @bea\n=======\n# @yu\n>>>>>>> theirs\n${body}`);
+    withheld(head + `<<<<<<< ours\n# @bea\n${body}=======\n# @yu\n${body.replace("Draft", "Send")}>>>>>>> theirs\n`);
+  }
+});
+
+test("a task in a marked region is not imported from conflicting permission records", () => {
+  const ours = pageOf([{ data: old(8, { permission: "owner" }) }]);
+  const theirs = pageOf([{ data: old(8, { permission: "team" }) }]);
+  withheld(`<<<<<<< ours\n${ours}=======\n${theirs}>>>>>>> theirs\n`);
+  withheld(ours.replace("Owner: linwei", "Owner: *someone"));
+});
+
+test("a Git conflict with the same rights still offers both versions", () => {
+  const text = front("orbit_kind: document-task", `orbit_document_id: ${uuid(5)}`, "Owner: maya", "orbit_permission: owner", "<<<<<<< ours", "orbit_title: Ours", "orbit_status: in-progress", "=======", "orbit_title: Theirs", "orbit_status: done", ">>>>>>> theirs") + "- [ ] step\n";
+  const page = readNote(note, text, "team"), { tasks, remarks } = settle([page, naming(page.boxes[0]!.former)]);
+  assert.deepEqual(page.tasks.map(one => one.title), ["Ours", "Theirs"]);
+  assert.deepEqual([tasks.find(one => one.id === uuid(5))!.status, remarks.find(one => one.id === uuid(5) && one.is === "version")!.words!.includes("Theirs")], ["in-progress", true]);
+  assert.deepEqual([...page.tasks, tasks.find(one => one.kind === "line")!].map(one => one.permission), ["owner", "owner", "owner"]);
+});
+
+test("quoted and padded names preserve permission on a linked line", () => {
+  for (const prop of ['"orbit_permission": owner', '"orbit_permission":owner', "'orbit_permission': owner", "orbit_permission : owner"]) {
+    const text = front("Owner: maya", prop) + `- [ ] Draft ^orbit-${uuid(8)}\n`;
+    assert.equal(settle([readNote(note, text, "team"), naming(uuid(8))]).tasks.find(one => one.id === uuid(8))?.permission, "owner", prop);
+  }
+  for (const value of ["null", "[team]", "everybody"]) withheld(front("Owner: maya", `orbit_permission: ${value}`) + `- [ ] Draft ^orbit-${uuid(8)}\n`);
+});
+
+test("a conflicting duplicate identity leaves the good copy and the open reference alone", () => {
+  for (const edition of ["team", "personal"] as const) {
+    const key = edition === "team" ? "orbit_document_id" : "orbit_id", copy = "Docs/Plan (Conflict 2026-09-02).md";
+    const rows = ["orbit_kind: document-task", `${key}: ${uuid(5)}`], text = front(...rows, `"${key}" : ${uuid(6)}`, "orbit_status: done") + "Words\n";
+    const good = readNote(note, front(...rows, "orbit_status: todo"), edition), bad = readNote(copy, text, edition);
+    const { tasks } = settle([good, bad, naming(uuid(6))]);
+    assert.deepEqual(tasks.map(one => [one.id, one.status, one.blockedBy]), [[uuid(1), "todo", [uuid(6)]], [uuid(5), "todo", []]]);
+    assert.ok(bad.remarks.some(one => one.is === "damaged" && one.path === copy && one.words === text));
+  }
+});
+
+test("a duplicate ID withholds even a sibling checkbox on the same page", () => {
+  withheld(front("orbit_kind: task", `orbit_id: ${uuid(5)}`, `orbit_id: ${uuid(6)}`) + `- [x] Draft ^orbit-${uuid(6)}\n- [ ] Check ^orbit-${uuid(7)}\n`);
+});
+
+test("quoted words, lists, folded titles and numbers are read as dev.23 reads them", () => {
+  for (const title of [`"修复 #12: 🚀"`, "'小林''s 🚀'", ">-\n  地图\n  和指南 🚀"]) {
+    const text = front("orbit_kind: document-task", 'orbit_labels: ["bug #1", "v2, v3", 中文]', `orbit_title: ${title}`, "orbit_project: 2026", "orbit_editors:\n  - maya\n  - 'bea'") + "Body\n";
+    const [theirs] = scanMarkdown(note, text, parseYaml), { tasks: [task], project, remarks } = readNote(note, text, "team");
+    assert.deepEqual([task!.title, task!.labels, task!.project, task!.editors, project, remarks], [theirs.values.title, theirs.values.labels, theirs.values.project, theirs.values.editors, "2026", []]);
+  }
   assert.equal(readNote(note, front("orbit_kind: document-task", "orbit_title: 2026") + "Body\n", "team").tasks[0]!.title, "2026");
   assert.deepEqual(readNote(note, front("orbit_kind: document-task", 'orbit_links: ["Docs/A.md"]') + "Body\n", "team").remarks.map(one => [one.field, one.words]), [["orbit_links", '["Docs/A.md"]']]);
 });

@@ -18,6 +18,17 @@ export const old = (n: number, more: Record<string, unknown> = {}) => ({
 export const pageOf = (tasks: readonly { data: Record<string, unknown>; text?: string }[], before = "---\nOwner: linwei\norbit_kind: personal-tasks\n---\n\n# Tasks\n") =>
   tasks.reduce((raw, { data, text = "" }) => oldPages.appendTask(raw, data, text), before);
 
+export const foreignProperties = [
+  "tags: [a, b]\naliases:\n  - Plan", "banner:\n  url: a.png\n  y: 0.5", "position: {x: 1, y: 2}", "# my notes\ntags: a",
+  "authors:\n  - name: Lin\n    mail: x", "grid:\n  - [1, 2]\n  - [3, 4]", "summary: a long line\n  goes on here", 'title: "Plan: part 2"',
+  "source: https://example.org/a#b", 'created: "{{date}}"', "due:", "📅 day: 2026-01-01", "created: 2026-01-01T10:00:00", 'up: "[[Home]]"',
+  "up: [[Home]]", "banner: open # check", '"banner:settings":\n  Owner: bea\n  orbit_permission: team', "summary: |\n  orbit_permission: team",
+];
+const withForeign = (seed: number, rows: string[]) => {
+  const prop = foreignProperties[seed % foreignProperties.length]!;
+  return (seed % 4 < 2 ? [prop, ...rows] : [...rows, prop]).join("\n");
+};
+
 const texts = [
   "", "One line.", "Two\n\nparagraphs", "- [ ] a step ^orbit-" + uuid(900) + "\n  - [x] below", "```md\n<!-- orbit-task:{\"id\":\"" + uuid(901) + "\"} -->\n<!-- orbit-content:end -->\n```", "- ```\n  a\n  ```\n\n~~~\n<!-- orbit-content:end -->\n<!-- orbit-task:end " + uuid(1) + " -->\n~~~",
   "> quote\n> ```\n> code", "```js\nnever closed", "## A heading\n\ntext <!-- a comment -->", "1. one\n   ```\n   in a list\n   ```\n2. two", "~~~~\n```\n~~~\n~~~~\nafter", "中文说明 🚀\n\n| a | b |\n| - | - |\n| 1 | 2 |", "  indented\n\ttab", "```inline``` text",
@@ -38,7 +49,8 @@ export function anyPage(seed: number, count = 8) {
       }),
     };
   });
-  return { raw: pageOf(tasks) as string, tasks, random, below, pick };
+  const front = withForeign(seed, ["Owner: linwei", "orbit_kind: personal-tasks"]);
+  return { raw: pageOf(tasks, `---\n${front}\n---\n\n# Tasks\n`) as string, tasks, random, below, pick };
 }
 
 const rows = [
@@ -58,7 +70,7 @@ const busy = [
 const fronts = ["Owner: maya", "Author: linwei", "orbit_author: bea", "Owner: agent", "orbit_permission: owner", "orbit_permission: participants", "orbit_editors: [maya, bea]", "orbit_assignees: Lin Wei", "orbit_assignees: [maya, \"@bea\"]", "orbit_priority: high", "orbit_labels: [\"a #1\", b]", "orbit_project: 2026", "orbit_archived: true", "orbit_rank: 7", "orbit_kind: document-task", "orbit_title: Check the map", "orbit_document_id: " + uuid(77), "orbit_id: " + uuid(78)];
 export function busyNote(seed: number) {
   const random = seeded(seed), named = new Set<string>(), front = fronts.filter(one => random() < 0.18 && !named.has(one.split(":")[0]!) && named.add(one.split(":")[0]!));
-  return (front.length ? `---\n${front.join("\n")}\n---\n` : "") + Array.from({ length: 3 + Math.floor(random() * 9) }, () => { const from = random() < 0.7 ? busy : rows; return from[Math.floor(random() * from.length)]!; }).filter(row => !/orbit-3|orbit-id/.test(row)).join(random() < 0.5 ? "\n" : "\n\n") + "\n";
+  return (front.length ? `---\n${withForeign(seed, front)}\n---\n` : "") + Array.from({ length: 3 + Math.floor(random() * 9) }, () => { const from = random() < 0.7 ? busy : rows; return from[Math.floor(random() * from.length)]!; }).filter(row => !/orbit-3|orbit-id/.test(row)).join(random() < 0.5 ? "\n" : "\n\n") + "\n";
 }
 
 const personalId = (seed: string) => createHash("sha256").update(seed).digest("hex").slice(0, 30).replace(/^(.{8})(.{4})(.{3})(.{3})(.{12})$/, "$1-$2-4$3-8$4-$5");

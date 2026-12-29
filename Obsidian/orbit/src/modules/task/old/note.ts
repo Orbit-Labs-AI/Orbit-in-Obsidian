@@ -3,7 +3,7 @@ import { parse } from "../../../shared/markdown/parser.ts";
 import { placeOf, spotOf } from "../../../shared/markdown/place.ts";
 import type { Block, MarkdownTree } from "../../../shared/markdown/tree.ts";
 import { canonical, compare, oneLine, sha256, shorten, UUID, uuidOf, type Remark } from "../../../shared/old.ts";
-import { readFields, says as fieldSays, type Edition, type Given, type OldTask } from "./fields.ts";
+import { readField, readFields, says as fieldSays, type Edition, type Given, type OldTask } from "./fields.ts";
 import { linesOf, versionsOf, wordsOf, type Line } from "./lines.ts";
 import { boxStatus, readTaskPage, type Damaged, type Region } from "./page.ts";
 import { assigned, editorsIn, loginOf, mentioned, nobody, type People, type Roster } from "./people.ts";
@@ -23,7 +23,7 @@ export interface OldBox {
   readonly parent: number | null;
   readonly task: Front;
 }
-interface Front { readonly given: Given; readonly unclear: readonly string[] }
+interface Front { readonly given: Given & { readonly assignees: readonly string[] }; readonly unclear: readonly string[] }
 export interface OldPage {
   readonly path: string;
   readonly edition: Edition;
@@ -48,56 +48,77 @@ export function copyOf(path: string, isHere: (path: string) => boolean): string 
 
 const says = {
   unused: { zh: "旧版 Orbit 没有采用这个编号，原值附在这里。", en: "The old Orbit didn't use this ID. It stands here as it was." },
-  property: { zh: "这个属性无法识别，原文附在这里。", en: "This property can't be understood. It stands here as it was." },
+  property: { zh: "无法完整读取笔记属性，未导入这篇笔记中的任务和复选框。原文附在这里。", en: "Some note properties could not be read. No tasks or checkboxes were imported from this note. The original text is attached." },
   id: { zh: "这篇笔记里的任务编号已损坏，任务未导入；笔记保持原样。", en: "The ID of the task in this note is damaged, so the task wasn't taken over. The note stays as it is." },
   name: { zh: "这篇笔记里的任务编号已损坏，已改用旧版 Orbit 会给它的编号。原编号附在这里。", en: "The ID of the task in this note is damaged. It has the ID that the old Orbit would give it; the damaged one stands here." },
   conflict: { zh: "这一页留有未解决的 Git 冲突。两边的内容都已读取，笔记保持原样。", en: "This note holds an unsettled Git conflict. Both sides were read, and the note stays as it is." },
-  rights: { zh: "Git 冲突的两边写了不同的权限，先采用较严的一种，请重新选择。", en: "The two sides of the Git conflict give different rights. The narrower ones count for now; choose again." },
+  rights: { zh: "两个版本的任务归属或编辑权限不一致，未导入这篇笔记中的任务和复选框。两个版本的原文附在这里。", en: "The versions disagree on who asked or who may edit. No tasks or checkboxes were imported from this note. Both versions are attached." },
   people: { zh: "无法确定这里指的是谁，没有交给任何人。原文附在这里。", en: "It isn't clear who is meant here, so nobody was given the task or a right to it. The words stand here as they were." },
 } as const;
 
-function beforeComment(text: string): string {
-  let quote = "";
-  for (let at = 0; at < text.length; at++) {
-    const sign = text[at]!;
-    if (quote) { if (quote === '"' && sign === "\\") at++; else if (sign === quote) quote = ""; }
-    else if ((sign === '"' || sign === "'") && /(?:^|[\s,[])$/.test(text.slice(0, at))) quote = sign;
-    else if (sign === "#" && (at === 0 || /\s/.test(text[at - 1]!))) return text.slice(0, at);
-  }
-  return text;
-}
-function scalar(raw: string): unknown {
-  const text = beforeComment(raw).trim();
-  if (/^".*"$/s.test(text)) try { return JSON.parse(text); } catch { return undefined; }
-  if (/^'.*'$/s.test(text)) return text.slice(1, -1).replaceAll("''", "'");
-  if (text === "" || text === "~" || text === "null") return null;
+function scalar(text: string): unknown {
+  if (text.startsWith('"')) try { return JSON.parse(text); } catch { return undefined; }
+  if (/^'(?:[^']|'')*'$/.test(text)) return text.slice(1, -1).replaceAll("''", "'");
+  if (/^[\[\]{}&*!|>@\x60"'%,#]|^[-?:](?:\s|$)|:(?:\s|$)|\s#/.test(text)) return undefined;
+  if (text === "" || text === "~" || /^null$/i.test(text)) return null;
   if (/^(?:true|false)$/i.test(text)) return text.toLowerCase() === "true";
-  if (/^-?\d+(?:\.\d+)?$/.test(text)) return Number(text);
-  if (text.startsWith("[")) return text.endsWith("]") ? [...text.slice(1, -1).matchAll(/\s*("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,]*)\s*(?:,|$)/g)].map(one => scalar(one[1]!)).filter(one => one !== null) : undefined;
-  return /^[{&*!|>@`"'%]/.test(text) && !/^@[a-z0-9-]+$/i.test(text) ? undefined : text;
+  return /^-?\d+(?:\.\d+)?$/.test(text) ? Number(text) : text;
 }
-function propertiesOf(lines: readonly Line[]) {
-  const found: Record<string, unknown> = {}, unread: { readonly name: string; readonly words: string; readonly line: number }[] = [];
-  if (lines[0]?.text.trimEnd() !== "---") return { found, unread, body: 0 };
-  const end = lines.findIndex((one, at) => at > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(one.text));
-  if (end < 0) return { found, unread, body: 0 };
-  for (let at = 1; at < end; at++) {
-    const [, name, first] = /^([\w -]+?):(?:[ \t]+(.*))?$/.exec(lines[at]!.text) ?? [];
-    if (!name) continue;
-    const from = at, below: string[] = [];
-    while (at + 1 < end && /^(?:[ \t]+|-[ \t]|-$|$)/.test(lines[at + 1]!.text)) below.push(lines[++at]!.text);
-    const rows = below.filter(one => one.trim()), folded = /^([|>])[+-]?\d?$/.exec(first?.trim() ?? "");
-    let value: unknown;
-    if (folded) {
-      const indent = Math.min(...rows.map(one => /^\s*/.exec(one)![0].length));
-      value = below.map(one => one.slice(indent)).join(folded[1] === "|" ? "\n" : " ").trimEnd();
-    } else if (!rows.length) value = scalar(first ?? "");
-    else if (!first?.trim() && rows.every(one => /^\s*-(?:\s|$)/.test(one))) value = rows.map(one => scalar(one.replace(/^\s*-\s*/, ""))).filter(one => one !== null);
-    const isUnread = value === undefined || Array.isArray(value) && value.includes(undefined);
-    if (isUnread) unread.push({ name, words: wordsOf(lines.slice(from, at + 1)), line: lines[from]!.line });
-    found[name] = isUnread ? name === "orbit_permission" ? "owner" : null : value;
+function inline(text: string): unknown {
+  if (!text.startsWith("[")) return scalar(text);
+  if (!text.endsWith("]")) return;
+  const list = text.slice(1, -1).trim(), values: unknown[] = [], item = /\s*("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^"'\s,\[\]{}][^,\[\]{}]*)\s*(?:,|$)/y;
+  while (item.lastIndex < list.length) {
+    const match = item.exec(list);
+    if (!match) return;
+    values.push(scalar(match[1]!.trim()));
   }
-  return { found, unread, body: end + 1 };
+  return values;
+}
+const documentKeys = new Set(["owner", "author", "participants", "type", "status", "excalidraw-plugin"]);
+const propertyKey = /^(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')[ \t]*:|^[^\s:'"](?:[^:]|:(?!\s|$))*:(?=\s|$)/;
+function propertiesOf(lines: readonly Line[]) {
+  const found: Record<string, unknown> = Object.create(null);
+  if (lines[0]?.text.trimEnd() !== "---") return { found, body: 0 };
+  const end = lines.findIndex((one, at) => at > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(one.text));
+  if (end < 0) return;
+  const seen = new Set<string>();
+  for (let at = 1; at < end; at++) {
+    const line = lines[at]!.text;
+    if (/^(?: *$|#)/.test(line)) continue;
+    const key = propertyKey.exec(line)?.[0], name = key && scalar(key.slice(0, -1).trimEnd());
+    if (!key || typeof name !== "string") return;
+    const folded = name.trim().toLowerCase(), ours = folded.startsWith("orbit_") || documentKeys.has(folded);
+    const identity = ours ? folded : name;
+    if (!folded || folded === "<<" || seen.has(identity)) return;
+    seen.add(identity);
+    const below: string[] = [];
+    while (at + 1 < end) {
+      const row = lines[at + 1]!.text;
+      if (row.startsWith("#")) { at++; continue; }
+      if (row && !row.startsWith(" ") && !(ours && /^-(?: |$)/.test(row))) break;
+      if (ours) below.push(row);
+      at++;
+    }
+    if (!ours) continue;
+    const first = line.slice(key.length).trim(), block = /^([|>])(?:[+-]?[1-9]?|[1-9][+-])$/.exec(first);
+    const rows = below.filter(one => one.trim());
+    let value: unknown;
+    if (block) {
+      const indent = Number(first.match(/\d/)?.[0]) || rows[0]?.match(/^ +/)?.[0].length || 1;
+      const prefix = " ".repeat(indent);
+      if (rows.some(one => !one.startsWith(prefix))) return;
+      value = below.map(one => one.slice(indent)).join(block[1] === "|" ? "\n" : " ").trimEnd();
+    } else if (!rows.length) value = inline(first);
+    else if (!first) {
+      const lead = /^ *-(?= |$)/.exec(rows[0]!)?.[0];
+      if (!lead || rows.some(row => !row.startsWith(lead) || !/^(?: |$)/.test(row.slice(lead.length)))) return;
+      value = rows.map(row => scalar(row.slice(lead.length).trim()));
+    }
+    if (value === undefined || Array.isArray(value) && value.includes(undefined) || folded === "orbit_permission" && !readField("permission", value)) return;
+    found[name] = value;
+  }
+  return { found, body: end + 1 };
 }
 
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
@@ -151,7 +172,7 @@ function endOf(text: string, from: number, to: number, isQuote: boolean): number
   return to;
 }
 
-interface Page { readonly path: string; readonly edition: Edition; readonly roster: Roster; readonly front: Front; readonly people: People }
+interface Page { readonly path: string; readonly edition: Edition; readonly roster: Roster; readonly front: Given; readonly people: People }
 function boxesOf(page: Page, text: string, ids: Ids, lineOf: (line: number) => number): OldBox[] {
   if (!/\[[^\]]\]/.test(text)) return [];
   const { path, edition, roster, front } = page, isTeam = edition === "team", tree = parse(text), seen = isTeam ? visible(tree) : text, at = new Map<Block, number>(), people = new Map<Block, People>(), trail: { readonly level: number; readonly title: string; readonly people: People }[] = [];
@@ -218,7 +239,7 @@ function boxesOf(page: Page, text: string, ids: Ids, lineOf: (line: number) => n
     boxes.push({
       id, block: name1, at: placeOf(tree, "file:0", spotOf([block])).slice(6), title, mark, parent, line: lineOf(line), endLine: lineOf(endLine), headings: trail.map(one => one.title), name, nth: ids.count(name), seed: `cb:${path}:${lineOf(line)}:${first.trimEnd()}`,
       status: /x/i.test(mark) ? "done" : isTeam && inline && Object.hasOwn(statuses, inline) ? inline as Status : !isTeam && mark === "/" ? "todo" : boxStatus(mark),
-      task: { given: { ...(isTeam && front.given), title: isTeam && shown.split("\n")[0] === first ? oneLine(clean(mentioned(first, roster).rest)).replace(/^[:：,，;；、]\s*/, "") || title : title, ...(priority && { priority }), ...(due && { due }), ...(isTeam && { assignees: all.logins }) }, unclear: [...front.unclear, ...all.unclear] },
+      task: { given: { ...(isTeam && front), title: isTeam && shown.split("\n")[0] === first ? oneLine(clean(mentioned(first, roster).rest)).replace(/^[:：,，;；、]\s*/, "") || title : title, ...(priority && { priority }), ...(due && { due }), assignees: all.logins }, unclear: all.unclear },
     });
   }
   return boxes.map(({ name, nth, seed, ...box }) => { const [first, ...others] = isTeam ? box.id ? [box.id] : ids.give(name, nth) : [former(seed)]; return { ...box, former: first!, others }; });
@@ -258,67 +279,85 @@ const wordsIn = (text: string, rows: readonly Row[], isItem: boolean) => rows.ma
 
 const known = new Set(["orbit_kind", "orbit_title", "orbit_description", "orbit_status", "orbit_priority", "orbit_due", "orbit_labels", "orbit_project", "orbit_cycle", "orbit_archived", "orbit_rank", "orbit_parent_id", "orbit_blocked_by", "orbit_related", "orbit_decision", "orbit_related_note"]);
 const teamOnly = new Set(["orbit_owner", "orbit_author", "orbit_permission", "orbit_editors", "orbit_assignees"]);
-type Found = Readonly<Record<string, unknown>>;
-function ownerOf(found: Found): People {
+function ownerOf(found: Given): People {
   const key = ["Owner", "orbit_owner", "Author", "orbit_author"].find(name => Object.hasOwn(found, name)), value = key ? found[key] : null, login = loginOf(value);
   if (key === "Author" || login === "agent" || value === null || value === "") return { logins: [], unclear: [] };
   return login ? { logins: [login], unclear: [] } : { logins: [], unclear: [String(value)] };
 }
-function frontOf(found: Found, edition: Edition): Front {
-  const of = (name: string) => given(found[`orbit_${name}`]), common = { priority: of("priority"), labels: of("labels"), project: of("project"), cycle: of("cycle"), archived: of("archived"), rank: found.orbit_rank ?? undefined, blockedBy: of("blocked_by"), decisionId: of("decision") };
-  if (edition === "personal") return { given: common, unclear: [] };
-  const owner = ownerOf(found), editors = editorsIn(found.orbit_editors);
-  return { given: { ...common, owner: owner.logins[0], permission: of("permission"), editors: editors.logins }, unclear: [...owner.unclear, ...editors.unclear] };
+function rightsOf(found: Given, roster: Roster, declared: People | null) {
+  const owner = ownerOf(found), editors = editorsIn(found.orbit_editors), people = assigned(found.orbit_assignees, roster);
+  return {
+    owner: owner.logins[0], permission: found.orbit_permission ?? "team", editors: editors.logins,
+    logins: declared ? [...new Set([...people.logins, ...declared.logins])] : people.logins,
+    unclear: [...owner.unclear, ...editors.unclear, ...people.unclear, ...declared?.unclear ?? []],
+  };
 }
-function narrower([first, second]: readonly Front[]): Front {
-  const ways = ["team", "participants", "owner"], one = first!.given, other = second!.given, strict = Math.max(...[one, other].map(({ permission }) => permission === undefined ? 0 : ways.indexOf(String(permission)) < 0 ? 2 : ways.indexOf(String(permission))));
-  return { given: { ...one, owner: one.owner === other.owner ? one.owner : undefined, permission: ways[strict], editors: (one.editors as string[]).filter(login => (other.editors as string[]).includes(login)) }, unclear: first!.unclear };
-}
-
 export function readNote(path: string, text: string, edition: Edition, isHere: (path: string) => boolean = () => false, roster: Roster = nobody): OldPage {
-  const lines = linesOf(text), page = text.includes("orbit-task") || text.includes("orbit-status-section") ? readTaskPage(path, text, edition, lines) : null, region = page?.region;
-  const versions = versionsOf(lines).map(own => ({ own, ...propertiesOf(own) })), fronts = versions.map(({ found }) => frontOf(found, edition)), isTorn = edition === "team" && canonical(fronts[0]) !== canonical(fronts.at(-1)), front = isTorn ? narrower(fronts) : fronts[0]!;
+  const lines = linesOf(text), versions = versionsOf(lines), place = { path, line: 0, endLine: lines.length - 1 };
+  const note = { path, edition, copyOf: copyOf(path, isHere) }, rest = text.trim() ? [{ from: 0, to: text.length }] : [];
+  const withhold = (why: "property" | "rights"): OldPage => ({
+    ...note, tasks: [], boxes: [], project: "", rest, remarks: [{ is: "damaged", says: says[why], words: text, field: why === "rights" ? "permission" : "properties", ...place }],
+  });
+  const page = text.includes("orbit-task") || text.includes("orbit-status-section") ? readTaskPage(path, text, edition, lines) : null, region = page?.region;
   const remarks: Damaged[] = [...page?.remarks ?? []], tasks: OldTask[] = [...page?.tasks ?? []], boxes: OldBox[] = [], told = new Set<string>();
   const add = (one: Damaged) => { const sign = canonical(one); if (!told.has(sign)) { told.add(sign); remarks.push(one); } };
-  if (versions.length > 1 && !region) add({ is: "version", says: says.conflict, path });
-  if (isTorn) add({ is: "decided", says: says.rights, words: canonical(fronts.map(one => one.given)), field: "permission", path });
-  for (const { own, found, unread, body } of versions) {
-    for (const { name, words, line } of unread) if (name.startsWith("orbit_") || name === "Owner" || name === "Author") add({ is: "value", says: says.property, words, field: name, path, line, endLine: line + words.split("\n").length - 1 });
-    const kind = found.orbit_kind, isWhole = kind === "document-task", isTask = isWhole || kind === "task", people = edition === "team" ? assigned(found.orbit_assignees, roster) : { logins: [], unclear: [] };
-    const declared = edition === "team" && !region && kind !== "task" ? mentioned(own.slice(body).find(one => one.text.trim())?.text ?? "", roster) : null, isDeclared = declared !== null && declared.logins.length > 0 && !declared.rest.replace(/[\s,，;；、]/g, "");
-    const all: People = isDeclared ? { logins: [...new Set([...people.logins, ...declared.logins])], unclear: [...people.unclear, ...declared.unclear] } : people;
-    const ids = new Ids(path), title = clean(String(given(found.orbit_title) || nameOf(path))), asked = given(found[edition === "team" ? "orbit_document_id" : "orbit_id"]);
+  const rights = new Map<string, string>();
+  const agrees = (id: string, ...values: unknown[]) => {
+    const side = canonical(values), other = rights.get(id);
+    rights.set(id, side);
+    return !other || side === other;
+  };
+  if (versions.length > 1 && tasks.some(one => !agrees(one.id, one.owner, one.permission, one.editors.toSorted(), one.assignees.toSorted()))) return withhold("rights");
+  let project = "";
+  for (const own of versions) {
+    const properties = propertiesOf(own);
+    if (!properties) return withhold("property");
+    const { found, body } = properties;
+    if (own === versions[0]) project = String(given(found.orbit_project) ?? "");
+    const first = edition === "team" && !region && found.orbit_kind !== "task" ? mentioned(own.slice(body).find(one => one.text.trim())?.text ?? "", roster) : null;
+    const declared = first?.logins.length && !first.rest.replace(/[\s,，;；、]/g, "") ? first : null;
+    const { owner, permission, editors, ...all } = rightsOf(edition === "team" ? found : {}, roster, declared);
+    if (versions.length > 1 && !agrees("note", owner, permission, editors.toSorted(), all.logins.toSorted(), all.unclear.toSorted())) return withhold("rights");
+    const kind = found.orbit_kind, isWhole = kind === "document-task", isTask = isWhole || kind === "task", key = isWhole && edition === "team" ? "orbit_document_id" : "orbit_id";
+    const of = (name: string) => given(found[`orbit_${name}`]), front = {
+      priority: of("priority"), labels: of("labels"), project: of("project"), cycle: of("cycle"), archived: of("archived"), rank: found.orbit_rank ?? undefined, blockedBy: of("blocked_by"), decisionId: of("decision"),
+      ...(edition === "team" && { owner, permission, editors }),
+    };
+    const ids = new Ids(path), title = clean(String(given(found.orbit_title) || nameOf(path))), asked = given(found[key]);
     if (isWhole && edition === "team" && V4.test(String(asked))) ids.used.add(String(asked));
     const nth = edition === "team" && !region && (isWhole || kind !== "task" && all.logins.length > 0) ? ids.count(title) : [0, 0] as const;
     const isDrawn = /\.excalidraw\.md$/i.test(path) || Object.hasOwn(found, "excalidraw-plugin"), isOutside = (one: Line) => !region || one.to <= region.from || one.from >= region.to;
     const read = isDrawn ? [] : boxesOf({ path, edition, roster, front, people: all }, own === lines && !region ? text : own.map(one => isOutside(one) ? one.text : "").join("\n"), ids, line => own[line]?.line ?? line);
-    const before = boxes.map(one => canonical([one.id ?? one.former, one.title, one.status])), now: number[] = [];
+    const before = new Map(boxes.map((box, index) => [canonical([box.id ?? box.former, box.title, box.status]), index])), now: number[] = [];
     for (const box of read) {
-      const same = before.indexOf(canonical([box.id ?? box.former, box.title, box.status]));
-      now.push(same >= 0 ? same : boxes.push({ ...box, parent: box.parent === null ? null : now[box.parent]! }) - 1);
+      const key = box.id ?? box.former;
+      if (versions.length > 1 && !agrees("box:" + key, box.task.given.assignees.toSorted(), box.task.unclear.toSorted())) return withhold("rights");
+      const same = before.size ? before.get(canonical([key, box.title, box.status])) : undefined;
+      now.push(same ?? boxes.push({ ...box, parent: box.parent === null ? null : now[box.parent]! }) - 1);
     }
     if (!isTask) continue;
-    for (const [name, value] of Object.entries(found)) if (name.startsWith("orbit_") && value !== null && !known.has(name) && !(edition === "team" && teamOnly.has(name)) && name !== (kind === "task" || edition === "personal" ? "orbit_id" : "orbit_document_id"))
+    for (const [name, value] of Object.entries(found)) if (name.startsWith("orbit_") && value !== null && !known.has(name) && !(edition === "team" && teamOnly.has(name)) && name !== key)
       add({ is: "value", says: name === "orbit_id" || name === "orbit_document_id" ? says.unused : fieldSays.unknown, words: canonical(value), field: name, path });
-    const place = { path, line: 0, endLine: lines.length - 1 }, own1 = isWhole ? asked : given(found.orbit_id), isGiven = typeof own1 === "string" && (edition === "team" ? V4 : UUID).test(own1);
-    if (!isGiven && (kind === "task" || typeof own1 === "string" && own1.trim())) add({ is: isWhole ? "value" : "damaged", says: isWhole ? says.name : says.id, words: isWhole ? String(own1) : wordsOf(own), field: "id", ...place });
+    const isGiven = typeof asked === "string" && (edition === "team" ? V4 : UUID).test(asked);
+    if (!isGiven && (kind === "task" || typeof asked === "string" && asked.trim())) add({ is: isWhole ? "value" : "damaged", says: isWhole ? says.name : says.id, words: isWhole ? String(asked) : wordsOf(own), field: "id", ...place });
     if (!isGiven && !isWhole) continue;
-    const id = isGiven ? own1 as string : edition === "personal" ? former(`doc:${path}`) : ids.give(title, nth)[0]!, box = isWhole ? undefined : read.find(one => one.id === id);
-    const notes: Remark[] = [], of = (name: string) => given(found[`orbit_${name}`]), { given: common, unclear } = frontOf(found, edition);
+    const id = isGiven ? asked : edition === "personal" ? former(`doc:${path}`) : ids.give(title, nth)[0]!, box = isWhole ? undefined : read.find(one => one.id === id);
+    const notes: Remark[] = [];
     const fields = readFields({
-      ...common,
+      ...front,
       title: of("title") || (isWhole ? nameOf(path) : box?.title ?? nameOf(path)), description: of("description"), status: of("status") ?? (isWhole ? edition === "personal" ? "todo" : "backlog" : box?.status), due: of("due"), parentId: of("parent_id"), related: of("related"),
       note: isWhole ? undefined : of("related_note"), assignees: all.logins,
     }, { ...place, id }, notes, { rank: edition === "personal" ? 0 : box?.line ?? body });
-    for (const one of [...notes, ...unsure([...unclear, ...all.unclear], { ...place, id })]) add(one);
+    for (const one of [...notes, ...unsure(all.unclear, { ...place, id })]) add(one);
     const task: OldTask = { ...fields, id, edition, kind: isWhole ? "document" : "note", place, ...(isWhole && { home: { as: "note", path, at: "", words: fields.title } }) };
     if (!tasks.some(one => canonical(one) === canonical(task))) tasks.push(task);
   }
-  return { path, edition, copyOf: copyOf(path, isHere), tasks, remarks, project: String(given(versions[0]!.found.orbit_project) ?? ""), boxes: without(boxes, tasks), rest: region ? page.rest : text.trim() ? [{ from: 0, to: text.length }] : [] };
+  if (versions.length > 1 && !region) add({ is: "version", says: says.conflict, path });
+  return { ...note, tasks, remarks, project, boxes: without(boxes, new Set(tasks.filter(one => one.kind === "note").map(one => one.id))), rest: region ? page.rest : rest };
 }
 
-function without(boxes: readonly OldBox[], tasks: readonly OldTask[]): readonly OldBox[] {
-  const own = new Set(tasks.filter(one => one.kind === "note").map(one => one.id)), now = new Map<number, number>();
+function without(boxes: readonly OldBox[], own: ReadonlySet<string>): readonly OldBox[] {
+  const now = new Map<number, number>();
   if (!own.size) return boxes;
   for (const [at, box] of boxes.entries()) if (!box.id || !own.has(box.id)) now.set(at, now.size);
   return [...now.keys()].map(at => ({ ...boxes[at]!, parent: now.get(boxes[at]!.parent ?? -1) ?? null }));

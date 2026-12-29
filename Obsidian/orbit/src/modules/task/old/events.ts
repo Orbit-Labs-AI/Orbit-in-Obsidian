@@ -7,7 +7,7 @@ interface Event {
   readonly id: string; readonly op: typeof operations[number]; readonly at: number; readonly when: string; readonly rev: number; readonly values: Given; readonly changed: ReadonlySet<string> | null;
   readonly place: OldPlace; readonly raw: string; readonly sort: string; readonly writer: string;
 }
-interface Wrote { readonly rev: number; readonly given: number; readonly writer: string }
+interface Wrote { readonly rev: number; readonly given: number; readonly writer: string; readonly place: OldPlace }
 
 const says = {
   line: { zh: "这一行任务记录已损坏，未导入。原文附在这里。", en: "This line of the task log is damaged, so it wasn't taken over. It stands here word for word." },
@@ -25,13 +25,15 @@ export interface OldTasks { readonly tasks: readonly OldTask[]; readonly remarks
 
 function eventsOf({ path, text }: TaskLog, remarks: Remark[]): Event[] {
   const events: Event[] = [], lines = linesOf(text), sides = sidesOf(lines), file = path.slice(path.lastIndexOf("/") + 1);
-  if (sides.some(side => side === "mark")) remarks.push({ is: "version", says: says.conflict, path });
+  if (sides.includes("mark")) remarks.push({ is: "version", says: says.conflict, path, ...(sides.includes("base") && { words: text }) });
   for (const [n, { text: raw, line }] of lines.entries()) {
-    if (!raw.trim() || sides[n] === "mark") continue;
+    if (!raw.trim() || sides[n] === "mark" || sides[n] === "base") continue;
     let read: unknown;
     try { read = JSON.parse(raw); } catch { read = null; }
-    const op = plain(read) ? operations.find(one => one === (read as Given).op) : undefined, when = plain(read) && typeof read.at === "string" && Number.isFinite(timeOf(read.at)) ? read.at : "";
-    if (!plain(read) || read.schema !== 1 || typeof read.id !== "string" || !UUID.test(read.id) || !op || !when || (op !== "delete" && !plain(read.values))) {
+    const op = plain(read) ? operations.find(one => one === (read as Given).op) : undefined, when = plain(read) && typeof read.at === "string" ? read.at : "", at = timeOf(when);
+    const updated = plain(read) && plain(read.values) ? read.values.updatedAt : undefined;
+    if (!plain(read) || read.schema !== 1 || typeof read.id !== "string" || !UUID.test(read.id) || !op || !Number.isFinite(at) || (op !== "delete" && !plain(read.values)) ||
+        updated !== undefined && (typeof updated !== "string" || !Number.isFinite(timeOf(updated)))) {
       const isNewer = plain(read) && typeof read.schema === "number" && read.schema > 1;
       remarks.push({ is: "damaged", says: isNewer ? says.newer : says.line, words: raw, path, line, endLine: line });
       continue;
@@ -40,7 +42,7 @@ function eventsOf({ path, text }: TaskLog, remarks: Remark[]): Event[] {
     if (op !== "delete" && (changed !== undefined && !(Array.isArray(changed) && changed.every(isSound)) || rev !== undefined && !(typeof rev === "number" && Number.isFinite(rev))))
       remarks.push({ is: "damaged", says: says.part, words: raw, ...place, id: read.id });
     events.push({
-      id: read.id, op, at: timeOf(when), when, rev: typeof rev === "number" && Number.isFinite(rev) ? rev : 0, values: plain(read.values) ? read.values : {},
+      id: read.id, op, at, when, rev: typeof rev === "number" && Number.isFinite(rev) ? rev : 0, values: plain(read.values) ? read.values : {},
       changed: Array.isArray(changed) ? new Set(changed.filter(isSound) as string[]) : null, place, raw, sort: canonical(read), writer: file + (sides[n] === "both" ? "" : "\0" + sides[n]),
     });
   }
@@ -112,8 +114,8 @@ function follow(story: Story, event: Event, remarks: Remark[]): Fields {
       continue;
     }
     const isBeside = last && (last.writer === writer ? rev > 0 && last.given >= rev : last.rev >= rev || unseen.has(sign));
-    if (isBeside && !["createdAt", "updatedAt"].includes(field)) remarks.push({ is: "version", says: says.other, words: typeof before === "string" ? before : canonical(before), field, ...event.place, id: event.id });
-    wrote.set(field, { rev: now, given: rev, writer });
+    if (isBeside && !["createdAt", "updatedAt"].includes(field)) remarks.push({ is: "version", says: says.other, words: typeof before === "string" ? before : canonical(before), field, ...last.place, id: event.id });
+    wrote.set(field, { rev: now, given: rev, writer, place: event.place });
     unseen.delete(sign);
   }
   story.rev = now;
