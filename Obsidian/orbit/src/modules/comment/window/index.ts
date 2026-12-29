@@ -12,7 +12,7 @@ import {
   type Child, type From, type Host, type Life, type Live, type Surface, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
 import { authorOf, samePerson, writtenAt } from "../../../shared/author.ts";
-import { checkDeleteRight, checkDeleteThreadRight, hasDeletedUnseen, linesOf, myIdsFor, standingOf, taskBarrier } from "../rules.ts";
+import { checkDeleteRight, checkDeleteThreadRight, hasDeletedUnseen, linesOf, myIdsFor, orderByMade, standingOf, taskBarrier } from "../rules.ts";
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, type Asks, type Writes } from "./sending.ts";
 import { unaskedIn } from "./unasked.ts";
@@ -54,11 +54,7 @@ const agentsIn = ({ said }: CommentRow, me: boolean, say: (text: Words) => strin
 
 const both = ({ zh, en }: Name): Words => [zh, en];
 
-const orderMade = (a: CommentRow, b: CommentRow): number => {
-  const atA = a.$.made.at ?? "", atB = b.$.made.at ?? "";
-  if (atA !== atB) return atA < atB ? -1 : 1;
-  return (a.$.made.n - b.$.made.n) || (a.comment < b.comment ? -1 : 1);
-};
+
 
 function windowOf(
   { host, fields, about, same, trash, myIds: extraIds, agentName, asker, fileOf }: Around,
@@ -298,7 +294,7 @@ function windowOf(
         out.push(goneEntry(line.comment, line.is));
       }
     }
-    const merged = [...rows, ...gone].sort(orderMade);
+    const merged = [...rows, ...gone].sort(orderByMade);
     for (const item of merged) {
       if (placed.has(item.comment)) continue;
       placed.add(item.comment);
@@ -310,9 +306,7 @@ function windowOf(
   const opened = state(true), byThread = derived(() => Map.groupBy(said.value, row => row.thread));
   const links = (rows: readonly ThreadRow[]) => rows.flatMap(({ thread }) => {
     const own = byThread.value.get(thread) ?? [], first = own.find(row => row.after === null) ?? own[0];
-    if (first) return h(ItemLink, { key: thread, title: previewOf(first.said.text), to: "message", hang: true, onOpen: () => show(thread) });
-    const gone = deletedCommentsNow().filter(row => row.thread === thread);
-    return gone.length > 0 ? h(ItemLink, { key: thread, title: say(words.gone), to: "message", hang: true, onOpen: () => show(thread) }) : [];
+    return first ? h(ItemLink, { key: thread, title: previewOf(first.said.text), to: "message", hang: true, onOpen: () => show(thread) }) : [];
   });
   const list = (key: string, label: Words, rows: readonly ThreadRow[], open: boolean) => rows.length > 0
     && h(Disclosure, { key, title: label, summary: asWritten(String(rows.length)), place: "comment." + key, ...open ? { open: opened } : {} }, ...links(rows));
@@ -348,8 +342,7 @@ function windowOf(
   };
 
   const notePage = (aboutKey: Key): Child => {
-    const gone = new Set(deletedCommentsNow().map(row => row.thread));
-    const rows = all.value.filter(row => byThread.value.has(row.thread) || gone.has(row.thread));
+    const rows = all.value.filter(row => byThread.value.has(row.thread));
     const resolved = new Set(rows.filter(row => standingOf(row).is === "resolved"));
     return [
       problem.value && h(AlertBar, { key: "problem", tone: "crit", text: problem.value }),
