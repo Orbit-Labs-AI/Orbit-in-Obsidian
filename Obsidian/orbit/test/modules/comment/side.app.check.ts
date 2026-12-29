@@ -19,8 +19,10 @@ await walk(session, hand, "comment-side", async () => { await until("Obsidian st
     await comment(B, null, "Six or half past?", "The table says **six**");
     await command("comment.open-list");
     await shows("three threads", "Harbour", "Is 40 right?", "The sheet says so", "40 crowns", "Who checks the cargo?");
+    const inOrder = ["Who keeps this page?", "Is 40 right?", "Who checks the cargo?"];
+    await until("the threads in the order of the text", (view, expected: string[]) => [...document.querySelectorAll<HTMLElement>(view + " [role=row][data-id]")].map(one => one.innerText.split("\n")[0]).join("\n") === expected.join("\n"), VIEW, inOrder);
     const order = await hand.run(view => [...document.querySelectorAll<HTMLElement>(view + " [role=row][data-id]")].map(one => one.innerText.split("\n")[0]), VIEW);
-    same("the order", order, ["Who keeps this page?", "Is 40 right?", "Who checks the cargo?"]);
+    same("the order", order, inOrder);
     await hand.picture("1-list");
   }],
   ["it follows from note to note", async () => {

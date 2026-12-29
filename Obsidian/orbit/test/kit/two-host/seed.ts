@@ -90,6 +90,7 @@ async function embedOrbitPackage(folder: string, remote: string, packageDir: str
     await git(vault, ["config", "user.name", "maint"], home);
     await git(vault, ["config", "user.email", noreply("maint")], home);
     await git(vault, ["config", "commit.gpgsign", "false"], home);
+    await git(vault, ["config", "core.autocrlf", "false"], home);
     await git(vault, ["add", "-A"], home);
     await git(vault, ["commit", "-q", "-m", "chore: install the Orbit package beside the dev.23 plugins"], home);
     await git(vault, ["push", "-q", "origin", "collab"], home);
@@ -241,6 +242,7 @@ export async function makeOrbitSeed(
   await git(checkoutDir, ["config", "user.name", MAINTAINER], home);
   await git(checkoutDir, ["config", "user.email", noreply(MAINTAINER)], home);
   await git(checkoutDir, ["config", "commit.gpgsign", "false"], home);
+  await git(checkoutDir, ["config", "core.autocrlf", "false"], home);
   await git(checkoutDir, ["add", "-A"], home);
   await git(checkoutDir, ["commit", "-q", "-m", `chore: synthetic teamhub fixture with orbit ${checked.version}`], home);
   await git(checkoutDir, ["remote", "add", "origin", remote], home);

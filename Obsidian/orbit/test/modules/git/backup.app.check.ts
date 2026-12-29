@@ -31,13 +31,13 @@ const settled = () => hand.until("the backup settled", async () => {
 try {
   await git(tmp, "init", "-q", "--bare", "-b", "main", server);
   await git(tmp, "clone", "-q", server, other);
-  for (const [key, value] of [["user.name", "Ben"], ["user.email", "ben@example.invalid"]]) await git(other, "config", key!, value!);
+  for (const [key, value] of [["user.name", "Ben"], ["user.email", "ben@example.invalid"], ["core.autocrlf", "false"]]) await git(other, "config", key!, value!);
   await writeFile(join(other, "Plan.md"), "# Plan\n");
   await git(other, "add", "-A");
   await git(other, "commit", "-qm", "first");
   await git(other, "push", "-q", "origin", "main");
   await git(app.vault, "init", "-q", "-b", "main");
-  for (const [key, value] of [["user.name", "Ann"], ["user.email", "ann@example.invalid"], ["commit.gpgSign", "false"], ["core.hooksPath", ".git/hooks"], ["remote.origin.url", server], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]]) await git(app.vault, "config", key!, value!);
+  for (const [key, value] of [["user.name", "Ann"], ["user.email", "ann@example.invalid"], ["commit.gpgSign", "false"], ["core.autocrlf", "false"], ["core.hooksPath", ".git/hooks"], ["remote.origin.url", server], ["remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"]]) await git(app.vault, "config", key!, value!);
   await git(app.vault, "fetch", "-q", "origin");
   await git(app.vault, "checkout", "-q", "-B", "main", "--track", "origin/main");
 

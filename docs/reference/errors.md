@@ -19,7 +19,7 @@ Refusal codes declared by the kernel and by module operations.
 | `incomplete` | Part of this record is missing. Wait for it before deciding. | 0 |
 | `invalid` | Only team settings can be locked or unlocked. | 4 |
 | `loop` | This setting is held locally after repeated conflicting writes. | 0 |
-| `missing` | The record is not here. | 41 |
+| `missing` | The record is not here. | 42 |
 | `mixed-scope` | Only private records can be erased together in this operation. | 4 |
 | `not-allowed` | This setting is locked by the team. | 23 |
 | `off` | Orbit cannot check what may be shared yet. | 5 |
@@ -84,7 +84,7 @@ Refusal codes declared by the kernel and by module operations.
 | `archived` | [`decision.propose`](decision.md) | Restore this decision from the archive first. |
 | `archived` | [`decision.reopen`](decision.md) | Restore this decision from the archive first. |
 | `archived` | [`decision.update`](decision.md) | Restore this decision from the archive first. |
-| `at-once-limit` | [`agent.start-part`](agent.md) | The limit on parts running at once is reached; wait for one to finish. |
+| `at-once-limit` | [`agent.start-part`](agent.md) | The maximum number of concurrently running subtasks is reached; wait for one to finish. |
 | `at-work` | [`alphaino.delete-chat`](alphaino.md) | AlphainO is still working in this chat; stop it first |
 | `audience` | [`alphaino.create-question`](alphaino.md) | Only the member who started a team chat can send text to it. Keep private context, attachments and credentials out of team chats. |
 | `backwards` | [`memory.create`](memory.md) | It can't end before it begins |
@@ -201,7 +201,7 @@ Refusal codes declared by the kernel and by module operations.
 | `competing` | [`decision.vote`](decision.md) | There are two versions of the question or an option. Choose one first. |
 | `conflict` | [`component.add-row`](component.md) | This row may have been added already. Look at the table before you add it again. |
 | `conflict` | [`docmodel.patch`](docmodel.md) | It cannot be told whether an earlier attempt was written. |
-| `cross-person` | [`agent.start-part`](agent.md) | A request from another person cannot be split among several agents. |
+| `cross-person` | [`agent.start-part`](agent.md) | A request from another person cannot be split into multiple Swarm subtasks. |
 | `cut` | [`docmodel.patch`](docmodel.md) | only part of this block or section was shown. Read it alone with docmodel.get and a larger budget, or use words for text you have seen. |
 | `damaged` | [`search.list-excerpts`](search.md) | This file is damaged and can't be read |
 | `day-limit` | [`agent.create-request`](agent.md) | {person}'s device has taken its requests for today; try after local midnight. |
@@ -244,7 +244,7 @@ Refusal codes declared by the kernel and by module operations.
 | `denied` | [`guard.hand-over-maintainers`](guard.md) | Only the verified super administrator can appoint or remove maintainers. |
 | `denied` | [`guard.keep-erases`](guard.md) | Only a verified maintainer can sign accepted erases. |
 | `denied` | [`sync.resolve-conflict`](sync.md) | You cannot change this file. Both versions are kept. |
-| `depth-limit` | [`agent.start-part`](agent.md) | Swarm parts can go at most two levels deep. |
+| `depth-limit` | [`agent.start-part`](agent.md) | Swarm subtasks can be nested at most two levels deep and cannot be split further. |
 | `details-changed` | [`memory.merge`](memory.md) | The details have changed since they were read. Read them again |
 | `details-changed` | [`memory.update`](memory.md) | The details have changed since they were read. Read them again |
 | `drag-in-progress` | [`layout.apply-team-layout`](layout.md) | A drag is in progress; change layout when it ends. |
@@ -295,6 +295,7 @@ Refusal codes declared by the kernel and by module operations.
 | `everyone` | [`identity.join`](identity.md) | This name is for mentioning everyone. Choose another one. |
 | `everyone` | [`identity.update-group`](identity.md) | This name is for mentioning everyone. Choose another one. |
 | `everyone` | [`identity.update-member`](identity.md) | This name is for mentioning everyone. Choose another one. |
+| `existing` | [`guard.begin-team`](guard.md) | A maintainer list exists or could not be ruled out. Ask the team's administrator or previous maintainers to check the roster and Git history. |
 | `exists` | [`cite.export-references`](cite.md) | A file of that name exists. |
 | `exists` | [`template.create`](template.md) | A template of that name exists. |
 | `exists` | [`template.create-note`](template.md) | A note of that name exists. |
@@ -480,6 +481,7 @@ Refusal codes declared by the kernel and by module operations.
 | `missing` | [`message.end-waiting`](message.md) | This message can’t be found |
 | `missing` | [`message.get`](message.md) | This message can’t be found |
 | `missing` | [`message.got-it`](message.md) | This message can’t be found |
+| `missing` | [`sync.compare-held`](sync.md) | There is no held incoming change at this path. |
 | `missing` | [`sync.status`](sync.md) | There is no such file. |
 | `missing-snapshot` | [`layout.open-device-tabs`](layout.md) | No tab handoff record found for that device. |
 | `missing-target` | [`guard.pin-signers`](guard.md) | Specify the candidate commit to trust or a key fingerprint from the team's records. |
@@ -488,6 +490,7 @@ Refusal codes declared by the kernel and by module operations.
 | `mixed-scope` | [`store.erase-preview`](store.md) | Erase private and shared items in separate steps. |
 | `mixed-scope` | [`store.open-erase`](store.md) | Erase private and shared items in separate steps. |
 | `mixed-scope` | [`store.schedule-erase`](store.md) | Erase private and shared items in separate steps. |
+| `model` | [`agent.start-part`](agent.md) | This program doesn’t offer this model or thinking level now. Choose another. |
 | `month-limit` | [`model.reserve-request`](model.md) | This request could go beyond the limit for the month, so it wasn't sent. |
 | `more` | [`memory.forget`](memory.md) | Something more was made from it meanwhile. Look at it again before you forget it |
 | `moved` | [`agent.confirm-answer`](agent.md) | The passage or the answer has changed since you looked; look at what stands there now and decide again |
@@ -771,6 +774,7 @@ Refusal codes declared by the kernel and by module operations.
 | `not-before` | [`memory.replace`](memory.md) | The old entry begins on that day or later, so nothing held before it. Correct it instead |
 | `not-by-member` | [`metrics.list`](metrics.md) | This team counts sums only. A maintainer can allow statistics by member in the settings. |
 | `not-connected` | [`agent.connect-program`](agent.md) | Check this program first, then connect it. |
+| `not-connected` | [`agent.start-part`](agent.md) | Check this program first, then connect it. |
 | `not-deleted` | [`alphaino.restore-chat`](alphaino.md) | This chat is not deleted |
 | `not-found` | [`agent.apply-proposal`](agent.md) | This proposed change wasn’t found |
 | `not-found` | [`agent.undo-proposal`](agent.md) | This proposed change wasn’t found |
@@ -796,9 +800,9 @@ Refusal codes declared by the kernel and by module operations.
 | `not-prepared` | [`task.follow-move`](task.md) | No verified move is available. |
 | `not-ready` | [`transfer.check-format`](transfer.md) | Devices are not ready. Check versions and unreadable files in migration details. |
 | `not-repeating` | [`task.skip`](task.md) | Only a repeating task can skip an occurrence. |
-| `not-running` | [`agent.start-part`](agent.md) | Only an active run can start or stop a part. |
-| `not-running` | [`agent.stop-part`](agent.md) | Only an active run can start or stop a part. |
-| `not-running` | [`agent.update-part`](agent.md) | Only an active run can start or stop a part. |
+| `not-running` | [`agent.start-part`](agent.md) | Only an active run can start or stop a subtask. |
+| `not-running` | [`agent.stop-part`](agent.md) | Only an active run can start or stop a subtask. |
+| `not-running` | [`agent.update-part`](agent.md) | Only an active run can start or stop a subtask. |
 | `not-seen` | [`anchor.set-seen`](anchor.md) | This device didn't see that edit |
 | `not-seen` | [`anchor.set-step`](anchor.md) | This device didn't see that edit |
 | `not-sent-back` | [`review.revise`](review.md) | Nobody has requested changes to this note, so it can’t be marked as revised. |
@@ -822,9 +826,9 @@ Refusal codes declared by the kernel and by module operations.
 | `not-trusted` | [`agent.purge-requests`](agent.md) | This device hasn’t authorized the request |
 | `not-trusted` | [`agent.receive-request`](agent.md) | This device hasn’t authorized the request |
 | `not-trusted` | [`agent.resume-request`](agent.md) | This device hasn’t authorized the request |
-| `not-trusted` | [`agent.start-part`](agent.md) | Only the person of this device can manage external agent programs or stop swarm parts. |
+| `not-trusted` | [`agent.start-part`](agent.md) | Only the person using this device can manage external agent programs or stop Swarm subtasks. |
 | `not-trusted` | [`agent.start-request`](agent.md) | This device hasn’t authorized the request |
-| `not-trusted` | [`agent.stop-part`](agent.md) | Only the person of this device can manage external agent programs or stop swarm parts. |
+| `not-trusted` | [`agent.stop-part`](agent.md) | Only the person using this device can manage external agent programs or stop Swarm subtasks. |
 | `not-trusted` | [`agent.stop-request`](agent.md) | Only the person of this device can stop a request |
 | `not-trusted` | [`agent.undo-proposal`](agent.md) | Only the person can undo a proposed change |
 | `not-voting` | [`decision.apply`](decision.md) | It isn't open for votes |
@@ -880,7 +884,7 @@ Refusal codes declared by the kernel and by module operations.
 | `nothing-to-move` | [`split.undo-move`](split.md) | There is nothing to move. |
 | `nothing-to-undo` | [`agent.undo-proposal`](agent.md) | This proposed change has nothing to undo |
 | `nothing-to-undo` | [`split.undo-last`](split.md) | There is nothing to undo on this device. |
-| `notice-changed` | [`agent.connect-program`](agent.md) | The notice has just changed. Please read it again. |
+| `notice-changed` | [`agent.connect-program`](agent.md) | The description has just changed. Please read it again. |
 | `off` | [`cite.check-references`](cite.md) | Asking registers is switched off in the settings. |
 | `off` | [`cite.list-candidates`](cite.md) | Asking registers is switched off in the settings. |
 | `off` | [`mention.open`](mention.md) | The interface is not open |
@@ -971,7 +975,7 @@ Refusal codes declared by the kernel and by module operations.
 | `own-page` | [`memory.rename-subject`](memory.md) | Members and projects are renamed on their own pages |
 | `parent-archived` | [`task.restore`](task.md) | The parent “{parent}” is archived. Take it out of the archive first, or ask someone with access to restore this subtask. |
 | `parent-closed` | [`task.restore`](task.md) | Reopen the parent “{parent}” first, or ask someone with access to restore this subtask. |
-| `parts-limit` | [`agent.start-part`](agent.md) | One request can split into at most 12 parts in all. |
+| `parts-limit` | [`agent.start-part`](agent.md) | One request can be split into at most 12 subtasks. |
 | `passage-not-found` | [`task.edit-description`](task.md) | The passage does not stand exactly once in the description |
 | `past` | [`decision.create`](decision.md) | The deadline has passed |
 | `past` | [`decision.reopen`](decision.md) | The deadline has passed |
@@ -1098,6 +1102,7 @@ Refusal codes declared by the kernel and by module operations.
 | `save-failed` | [`layout.apply-team-layout`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
 | `save-failed` | [`layout.open-device-tabs`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
 | `save-failed` | [`layout.restore-previous-sidebars`](layout.md) | Could not save open notes, so the current window was left unchanged to avoid losing work. |
+| `secret` | [`agent.start-part`](agent.md) | This text may hold a key or sign-in credential, so it can’t be handed to a Swarm part. |
 | `secret` | [`alphaino.add-answer`](alphaino.md) | This reply may contain a key or sign-in credential. It was not added to the team chat. |
 | `secret` | [`memory.confirm`](memory.md) | This looks like a password or key. Memories go to a model with your questions, so it was not kept |
 | `secret` | [`memory.create`](memory.md) | This looks like a password or key. Memories go to a model with your questions, so it was not kept |
@@ -1109,6 +1114,11 @@ Refusal codes declared by the kernel and by module operations.
 | `self` | [`identity.remove-device`](identity.md) | This is the device you are using |
 | `self` | [`identity.trust-device`](identity.md) | This is the device you are using |
 | `self` | [`identity.unlink-records`](identity.md) | This is the device you are using |
+| `self-review` | [`review.approve`](review.md) | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
+| `self-review` | [`review.reopen`](review.md) | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
+| `self-review` | [`review.send-back`](review.md) | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
+| `self-review` | [`review.submit`](review.md) | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
+| `self-review` | [`review.update`](review.md) | In a team, the person who asked cannot review or approve their own request; choose other reviewers. |
 | `sent` | [`mention.ask`](mention.md) | This was already sent; no agent was asked again |
 | `sent` | [`mention.store-sending`](mention.md) | This was already sent; no agent was asked again |
 | `several` | [`template.create-note`](template.md) | Several templates have this name; give the path. |

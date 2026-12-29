@@ -573,7 +573,7 @@ No output.
 
 ### Remove a device (`identity.remove-device`)
 
-Stops it on this device at once; other devices that trust this one stop it after syncing. What it wrote stays. It cannot be undone.
+Stops it on this device at once; other devices that trust this one stop it after syncing. What has arrived here from it keeps its effect; what arrives later counts only if you confirm it here. It cannot be undone.
 
 | Property | Value |
 | --- | --- |
@@ -586,6 +586,7 @@ Stops it on this device at once; other devices that trust this one stop it after
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `key` | `string (<= 60)` | Yes | The key of the device |
+| `late` | `boolean` | No | Confirm that what arrived after the removal was written before it |
 
 #### Answer
 
