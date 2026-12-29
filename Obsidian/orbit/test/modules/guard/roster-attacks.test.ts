@@ -373,4 +373,3 @@ test("unreadable Git history refuses a remote beginning", async t => {
   const st = await alice.status();
   assert.equal(st.administrator, null, "unreadable Git history must block remote beginTeam founding");
 });
-
