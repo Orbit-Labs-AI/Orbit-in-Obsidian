@@ -1,3 +1,4 @@
+import { showConflicts } from "../../contracts/conflict.ts";
 import { openSettings } from "../../contracts/config.ts";
 import { decideDeletions, guardStatus } from "../../contracts/guard.ts";
 import { followAgain, gitCarries, heldActions, heldPage, keepBranch, syncChoose, syncHeld, syncNow, syncStatus, type HeldAction, type HeldBack } from "../../contracts/sync.ts";
@@ -140,7 +141,17 @@ export const page: Draw = (screen, stay) => {
       return h(Page, {
         title,
         ...status.by.length && !out && { news: sentence(carriers[status.by.length > 1 ? "both" : status.by[0]!], {}) },
-        ...sync ? {
+        ...status.conflicts ? {
+          act: {
+            icon: "git-compare",
+            label: fill(["核对 {n} 处冲突", status.conflicts === 1 ? "Review {n} conflict" : "Review {n} conflicts"], { n: status.conflicts }),
+            onPress: attempt(() => stay.call(showConflicts, {})),
+          },
+          more: [
+            ...sync ? [{ id: "sync.now", label: ["立即同步", "Sync now"] as Words, icon: "refresh-cw", onPress: button("again").onPress }] : [],
+            ...status.by.length ? [{ id: "sync.settings", ...configure }] : [],
+          ],
+        } : sync ? {
           act: { label: ["立即同步", "Sync now"], icon: "refresh-cw", onPress: button("again").onPress },
           more: [{ id: "sync.settings", ...configure }],
         } : status.by.length ? { act: configure } : {},

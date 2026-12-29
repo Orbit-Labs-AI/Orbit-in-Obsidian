@@ -2,7 +2,7 @@ import type { ContributedNoteMarks, NoteMark, NoteMarkClick, NoteSpan } from "..
 import { parse } from "../../shared/markdown/parser.ts";
 import { wordsOf, type Words } from "../../shared/markdown/shown.ts";
 import type { Life } from "../life.ts";
-import { clear, draw, marksAt, NOTHING, type Drawing, type Placed } from "./block-marks.ts";
+import { clear, draw, NOTHING, type Drawing, type Placed } from "./block-marks.ts";
 import type { EditorCalls } from "./editor-calls.ts";
 import { MarkdownRenderChild, type MarkdownPostProcessor, type MarkdownPostProcessorContext } from "./internals.ts";
 import { MarkWatchers, overWords } from "./note-marks.ts";
@@ -15,9 +15,6 @@ const MOST = 20;
 
 /** How a block was drawn last. */
 interface Block extends Drawing { turn: number; readonly source: string; readonly key: string; readonly marks: readonly Placed[]; readonly words: readonly Words[] | undefined }
-
-const taken = new WeakSet<Event>();
-let serial = 0;
 
 /** What only Obsidian's vault and workspace know of a drawn note. */
 export interface NoteViews {
@@ -34,6 +31,10 @@ export interface NoteReadingHost {
 }
 
 export function createNoteReadingHost(getContributors: () => readonly ContributedNoteMarks[], calls: EditorCalls, views?: NoteViews): NoteReadingHost {
+  const taken = new WeakSet<Event>();
+  let serial = 0;
+  const standing = new WeakMap<Element, readonly Placed[]>();
+  const marksAt = (el: Element): readonly Placed[] => standing.get(el) ?? [];
   const asked = new WeakMap<Element, { readonly context: MarkdownPostProcessorContext; readonly file: { readonly path: string } | null }>();
   const blocks = new WeakMap<Element, Block>(), panes = new Map<HTMLElement, { sync(): void; end(): void }>(), fresh: HTMLElement[] = [];
   let items: readonly ContributedNoteMarks[] = [];
@@ -76,7 +77,7 @@ export function createNoteReadingHost(getContributors: () => readonly Contribute
         }
         clear(el, before);
         const words = marks.length ? isSame && before.words || wordsOf(parse(source)) : undefined;
-        blocks.set(el, { turn, source, key, marks, words, ...words ? draw(el, source, marks, words) : NOTHING });
+        blocks.set(el, { turn, source, key, marks, words, ...words ? draw(el, source, marks, words, standing) : NOTHING });
       }
       if (!isLost) return;
       if (!tries++) life?.frame(() => { tries = 0; });

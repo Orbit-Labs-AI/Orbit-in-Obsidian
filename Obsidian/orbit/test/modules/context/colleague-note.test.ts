@@ -6,6 +6,7 @@ import { getBlocks } from "../../../src/contracts/docmodel.ts";
 import { type FileKey, getFile, registeredFiles, updateRegister } from "../../../src/contracts/document.ts";
 import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { updateSettings } from "../../../src/kernel/index.ts";
+import { unconfirmedList } from "../guard/unconfirmed.ts";
 import { makeAsk, openHarness } from "./harness.ts";
 
 const note = (file: FileKey): Handle => ({ on: { to: "file", file }, why: "here", seen: null, words: null });
@@ -100,6 +101,7 @@ for (const [scope, folder] of [["private", "Plans"], ["unknown", null]] as const
     const lab = await team(t, () => "shared");
     const packet = await lab.read();
     match(body(packet), /west jetty/);
+    if (folder === null) await unconfirmedList(lab.world, lab.orbit);
     await lab.folder(folder);
     equal(lab.isCurrent(packet), false);
     doesNotMatch(JSON.stringify(await lab.read()), /Berth|west jetty/);
