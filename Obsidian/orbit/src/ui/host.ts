@@ -85,6 +85,7 @@ export interface NotePlace { readonly span?: { readonly from: number; readonly t
 export interface Notes {
   /** What is selected at this moment; null where nothing is. */
   picked(): Picked | null;
+  selectionBox?(): Pick<DOMRect, "top" | "bottom"> | null;
   /** The open note and where the cursor stands in it; null where no Markdown note is open. */
   cursor(): Cursor | null;
   /**
