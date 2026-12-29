@@ -1,413 +1,185 @@
 import assert from "node:assert/strict";
-import { chmodSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { agentModule, requests, requestsBy } from "../../../src/contracts/agent.ts";
-import { answers } from "../../../src/contracts/answer.ts";
-import {
-  crewRefusals, listPrograms, programChoices, programPaths, scanPrograms,
-  type HarnessEvent,
-} from "../../../src/contracts/crew.ts";
-import { asks, type NewRequest } from "../../../src/contracts/mention.ts";
-import { processes, type Processes } from "../../../src/contracts/services.ts";
-import { offer, Refusal, updateSettings, type Key, type Module, type Setup } from "../../../src/kernel/index.ts";
-import { buildOnceArgs, createOnceAdapter } from "../../../src/modules/agent/once.ts";
-import { ExternalProgramDriver } from "../../../src/modules/agent/program-driver.ts";
-import { assertSafeArgs, isWindowsWrapper, parseProgramOverrides, probeProgram, safeChildEnv } from "../../../src/modules/agent/programs.ts";
-import { createDesktopProcesses } from "../../../src/platform/desktop/processes.ts";
-import { Device, World } from "../../kit/world/world.ts";
-import { TASK } from "./bench.ts";
+import { requests } from "../../../src/contracts/agent.ts";
+import { connectProgram, crewRefusals, disconnectProgram, listPrograms, scanPrograms } from "../../../src/contracts/crew.ts";
+import { ensureFile } from "../../../src/contracts/document.ts";
+import { getBlocks } from "../../../src/contracts/docmodel.ts";
+import { once } from "../../../src/modules/agent/once.ts";
+import { placesOf } from "../../../src/modules/agent/programs.ts";
+import { here, LINE, NOTE } from "../alphaino/harbour.ts";
+import { desk, ready, refusedAs, Rules, SECRET, secrets } from "./program-lab.ts";
 
-const FAKE_HARNESS = resolve(import.meta.dirname, "fixtures/fake-harness.mjs");
-chmodSync(FAKE_HARNESS, 0o755);
 
-const agentCode: Module = { of: agentModule, load: () => import("../../../src/modules/agent/index.ts") };
+test("no program starts before the person presses Check, and then each is asked for its version only", { tags: ["agent.programs"] }, async t => {
+  const at = await desk(t);
+  await at.install("claude", "codex");
+  const offered = await at.sends(await at.ask("claude", "early"));
+  await assert.rejects(at.real(at.orbit.me.call(scanPrograms, {})), refusedAs("person-only"));
+  assert.deepEqual(at.seen(), []);
+  const { says, ...early } = await at.about("claude");
+  assert.deepEqual([early.status, early.act], ["unchecked", "check"]);
+  assert.deepEqual(offered, { cannot: "unavailable", says });
+  await at.check();
+  assert.deepEqual(at.seen().map(({ checked }) => checked), [["--version"], ["--version"]]);
+  const { status, version, connected, act } = await at.about("codex");
+  assert.deepEqual({ status, version, connected, act }, { status: "ready", version: "0.180.0", connected: false, act: "choose" });
+});
 
-class DesktopDevice extends Device {
-  readonly #proc: Processes | undefined;
+test("a program is asked only after the person has read where his words go and has connected it", { tags: ["agent.programs"] }, async t => {
+  const at = await desk(t);
+  await at.install("claude");
+  await at.check();
+  const { notice, says } = await at.about("claude"), press = () => ({ press: at.orbit.press() });
+  assert.match(notice.says.en, /go to Anthropic/);
+  assert.match(notice.says.zh, /发给 Anthropic/);
+  assert.deepEqual(await at.sends(await at.ask("claude", "unread")), { cannot: "unavailable", says });
+  await assert.rejects(at.real(at.orbit.me.call(connectProgram, { kind: "claude", notice: "another" }, press())), refusedAs("notice-changed"));
+  await assert.rejects(at.real(at.orbit.me.call(connectProgram, { kind: "claude", notice: notice.id })), refusedAs("person-only"));
+  assert.equal(at.starts(), 0);
 
-  constructor(world: World, modules: readonly Module[], person: string, proc?: Processes) {
-    super(world, modules, person);
-    this.#proc = proc;
-  }
+  await at.connect("claude");
+  const request = await at.ask("claude", "agreed"), offered = await at.real(at.port().offer(request));
+  assert.equal("offer" in offered && offered.offer.destination, "anthropic");
+  assert.equal(await at.sends(request), null);
+  assert.deepEqual(await at.over(request), ["answered", null]);
+  assert.match(at.note, /Nine boats pay\./);
+  assert.equal((await at.about("claude")).signIn, "in");
 
-  override setup(): Setup {
-    const base = super.setup();
-    return this.#proc
-      ? { ...base, services: [...(base.services ?? []), offer(processes, this.#proc)] }
-      : base;
-  }
-}
+  await at.real(at.orbit.me.call(disconnectProgram, { kind: "claude" }));
+  assert.equal((await at.about("claude")).connected, false);
+  assert.ok("cannot" in (await at.real(at.port().offer(await at.ask("claude", "after")))));
+  assert.equal(at.starts(), 1);
+});
 
-async function pump<T>(world: World, work: PromiseLike<T>, ms = 8_000): Promise<T> {
-  let done = false;
-  let result: { value: T } | { error: unknown } | undefined;
-  work.then(
-    value => { result = { value }; done = true; },
-    (error: unknown) => { result = { error }; done = true; },
-  );
-  const deadline = Date.now() + ms;
-  while (!done && Date.now() < deadline) {
-    await world.run(world.now + 20);
-    if (!done) await new Promise(r => setTimeout(r, 15));
-  }
-  if (!result) throw new Error("timed out waiting for work");
-  if ("error" in result) throw result.error;
-  return result.value;
-}
-
-function makeRequest(agent: string, words: string, key = "req-1", wish: { model: string | null; thinking: string | null } | null = null): NewRequest {
-  const [ask] = asks({
-    key,
-    asker: "ada",
-    words,
-    names: [],
-    to: [{ agent: { person: "ada", agent }, wish }],
-    about: [{ on: { to: "item", item: TASK }, seen: "r1", words: "Check this task", why: "here" }],
-    answer: "reply",
-  });
-  return { ask: ask!, until: new Date(Date.UTC(2027, 0, 5)).toISOString() };
-}
-
-test("Windows .cmd and .bat wrappers are refused without spawning any process", { tags: ["agent.programs"] }, async () => {
-  let spawned = 0;
-  const spyProcesses: Processes = {
-    async run() { spawned += 1; return { code: 0, out: new Uint8Array(), err: "" }; },
-    open() { spawned += 1; throw new Error("should not open"); },
+test("the question goes in through the input, the command holds nothing of it, and the program runs in an empty folder of its own", { tags: ["agent.programs"] }, async t => {
+  const at = await ready(t);
+  const expected = {
+    claude: ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--restricted", "--strict-mcp-config", "--tools", "", "--permission-prompts", "none", "--disable-slash-commands", "--no-session-persistence", "--model", "opus", "--effort", "high"],
+    codex: ["exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--web-search", "disabled", "--no-subagents", "--no-read-memories",
+      ...["shell_tool", "view_image", "goals", "image_generation", "multi_agent", "plugins", "apps", "hooks", "tool_suggest", "browser_use", "computer_use"].flatMap(tool => ["--disable", tool]), "--effort", "high"],
   };
-  assert.equal(isWindowsWrapper("C:\\Users\\ada\\AppData\\Roaming\\npm\\claude.cmd"), true);
-  assert.equal(isWindowsWrapper("C:\\tools\\codex.BAT"), true);
-  assert.equal(isWindowsWrapper("C:\\tools\\claude.exe"), false);
-
-  const probed = await probeProgram("claude", spyProcesses, "C:\\npm\\claude.cmd", new AbortController().signal, "2026-12-29T12:00:00.000Z");
-  assert.equal(probed.status, "refused-wrapper");
-  assert.equal(probed.why, crewRefusals["wrapper-cmd"].en);
-  assert.equal(spawned, 0);
-
-  const adapter = createOnceAdapter(spyProcesses);
-  await assert.rejects(
-    () => adapter.open({
-      kind: "claude",
-      executable: "C:\\npm\\claude.cmd",
-      cwd: ".",
-      request: "request:cmd1",
-      run: "run:cmd1",
-      model: null,
-      thinking: null,
-      bounds: "read-only",
-    }, new AbortController().signal),
-    (error: unknown) => error instanceof Refusal && error.code === "wrapper-cmd",
-  );
-  assert.equal(spawned, 0);
-});
-
-test("forbidden permission-bypass flags are rejected and all four harness builders stay bounded", { tags: ["agent.programs"] }, () => {
-  for (const bad of [
-    ["--dangerously-skip-permissions"],
-    ["--allow-dangerously-skip-permissions"],
-    ["--dangerously-bypass-approvals-and-sandbox"],
-    ["--yolo"],
-    ["-y"],
-    ["--permission-mode", "bypassPermissions"],
-    ["--permission-mode=dontAsk"],
-    ["--sandbox", "danger-full-access"],
-    ["--approval-mode=never"],
-  ]) {
-    assert.throws(() => assertSafeArgs(bad), (error: unknown) => error instanceof Refusal && error.code === "forbidden-flag");
-  }
-
-  for (const kind of ["claude", "codex", "agy", "pi"] as const) {
-    const args = buildOnceArgs({
-      kind,
-      executable: FAKE_HARNESS,
-      cwd: ".",
-      request: "request:safe1",
-      run: "run:safe1",
-      model: "sonnet",
-      thinking: "high",
-      bounds: "read-only",
-    }, "hello");
-    assert.doesNotThrow(() => assertSafeArgs(args));
-  }
-
-  const claudeArgs = buildOnceArgs({
-    kind: "claude", executable: FAKE_HARNESS, cwd: ".", request: "request:c1", run: "run:c1", model: "sonnet", thinking: "high", bounds: "read-only",
-  }, "hi");
-  assert.ok(claudeArgs.includes("--restricted"));
-  assert.ok(claudeArgs.includes("--strict-mcp-config"));
-  assert.ok(claudeArgs.includes("--permission-prompts"));
-  assert.ok(claudeArgs.includes("none"));
-
-  const piArgs = buildOnceArgs({
-    kind: "pi", executable: FAKE_HARNESS, cwd: ".", request: "request:p1", run: "run:p1", model: "openai/gpt-5.4", thinking: "high", bounds: "read-only",
-  }, "hi");
-  assert.ok(piArgs.includes("--no-tools"));
-  assert.ok(piArgs.includes("--no-extensions"));
-  assert.ok(piArgs.includes("--no-skills"));
-  assert.ok(piArgs.includes("--no-session"));
-});
-
-test("safeChildEnv strips parent session secrets and parseProgramOverrides maps paths cleanly", { tags: ["agent.programs"] }, () => {
-  const clean = safeChildEnv({
-    PATH: "/usr/bin",
-    HOME: "/Users/ada",
-    PI_SESSION_ID: "secret-session",
-    PI_SESSION_FILE: "/tmp/session.jsonl",
-    MCP_POOL_HOME: "/tmp/pool",
-    CLAUDECODE: "1",
-    ANTHROPIC_API_KEY: "sk-secret",
-  }, { PI_SESSION_ID: "still-blocked", CUSTOM_FLAG: "1" });
-  assert.equal(clean.PATH, "/usr/bin");
-  assert.equal(clean.HOME, "/Users/ada");
-  assert.equal(clean.CUSTOM_FLAG, "1");
-  assert.equal("PI_SESSION_ID" in clean, false);
-  assert.equal("PI_SESSION_FILE" in clean, false);
-  assert.equal("MCP_POOL_HOME" in clean, false);
-  assert.equal("CLAUDECODE" in clean, false);
-  assert.equal("ANTHROPIC_API_KEY" in clean, false);
-
-  const overrides = parseProgramOverrides([
-    `claude=${FAKE_HARNESS}`,
-    "/opt/bin/codex.exe",
-    "pi=/usr/local/bin/pi",
-  ]);
-  assert.equal(overrides.claude, FAKE_HARNESS);
-  assert.equal(overrides.codex, "/opt/bin/codex.exe");
-  assert.equal(overrides.pi, "/usr/local/bin/pi");
-});
-
-test("mobile without processes reports desktop-only sentence and refuses scanPrograms", { tags: ["agent.programs"] }, async () => {
-  const world = new World(1);
-  const device = new DesktopDevice(world, [agentCode], "ada");
-  const orbit = await device.open();
-  try {
-    const listed = await pump(world, orbit.me.call(listPrograms, {}));
-    assert.equal(listed.out.canRunHere, false);
-    assert.deepEqual(listed.out.note, crewRefusals["desktop-only"]);
-    assert.deepEqual(listed.out.programs, []);
-    await assert.rejects(
-      () => pump(world, orbit.me.call(scanPrograms, {}, { press: orbit.press() })),
-      (error: unknown) => error instanceof Refusal && error.says.en.includes("desktop"),
-    );
-  } finally {
-    await device.close();
+  for (const kind of ["claude", "codex"] as const) {
+    const request = await at.ask(kind, kind, { wish: { model: kind === "claude" ? "opus" : null, thinking: "high" } });
+    assert.equal(await at.sends(request), null);
+    assert.deepEqual(await at.over(request), ["answered", null]);
+    const { args, cwd, beside, env } = at.seen().findLast(one => one.kind === kind && one.pid !== undefined)!, { input } = at.seen().findLast(one => one.kind === kind && one.input !== undefined)!;
+    assert.deepEqual(args, expected[kind]);
+    assert.deepEqual(beside, []);
+    assert.equal(existsSync(cwd!), false);
+    assert.ok(input!.includes(LINE) && input!.includes(request.ask.words));
+    assert.deepEqual(env!.filter(name => !["PATH", "HOME", "USERPROFILE", "SystemRoot", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "__CF_USER_TEXT_ENCODING"].includes(name)), []);
+    assert.equal(at.orbit.me.get(requests, request.ask.request)!.cost!.inputTokens, 120);
   }
 });
 
-test("desktop scanPrograms discovers fake harness offline without inheriting parent Pi session env and streams real answers for claude, pi, codex and agy", { tags: ["agent.programs", "agent.request"] }, async () => {
-  const prevPiSession = process.env.PI_SESSION_ID;
-  const prevPool = process.env.MCP_POOL_HOME;
-  process.env.PI_SESSION_ID = "parent-session-must-not-leak";
-  process.env.MCP_POOL_HOME = "/tmp/must-not-leak";
-
-  const abort = new AbortController();
-  const proc = createDesktopProcesses({ signal: abort.signal, maxConcurrent: 4, maxOutputBytes: 16 * 1024 * 1024 });
-  const world = new World(2);
-  const device = new DesktopDevice(world, [agentCode], "ada", proc.service);
-  const orbit = await device.open();
-
-  try {
-    await pump(world, orbit.me.call(updateSettings, {
-      for: "device",
-      set: {
-        [programPaths.id]: [
-          `claude=${FAKE_HARNESS}`,
-          `codex=${FAKE_HARNESS}`,
-          `agy=${FAKE_HARNESS}`,
-          `pi=${FAKE_HARNESS}`,
-        ],
-      },
-    }, { press: orbit.press() }));
-
-    const scanned = await pump(world, orbit.me.call(scanPrograms, {}, { press: orbit.press() }));
-    assert.equal(scanned.out.programs.length, 4);
-    for (const one of scanned.out.programs) {
-      assert.equal(one.status, "ready", `expected ready for ${one.kind}: ${one.why}`);
-      assert.equal(one.version, "2.1.358");
-    }
-    const piEntry = scanned.out.programs.find(one => one.kind === "pi")!;
-    assert.ok(piEntry.models.some(m => m.model === "anthropic/claude-sonnet-4-6"));
-    assert.equal(scanned.out.programs.find(one => one.kind === "agy")!.bounded, false);
-
-    const listed = await pump(world, orbit.me.call(listPrograms, {}));
-    assert.equal(listed.out.canRunHere, true);
-    assert.equal(listed.out.programs.length, 4);
-
-    let stopChoices: (() => void) | undefined;
-    const choiceItem = await pump(world, new Promise<{ load(): Promise<{ choices(agent: string): Promise<readonly { model: string }[]> }> }>(resolve => {
-      stopChoices = orbit.me.items(programChoices, items => { if (items[0]) resolve(items[0]); });
-    }));
-    const choiceSource = await pump(world, choiceItem.load());
-    const piChoices = await choiceSource.choices("pi");
-    assert.ok(piChoices.some(m => m.model === "openai/gpt-5.4"));
-    stopChoices?.();
-
-    let press = orbit.press();
-    const port = requestsBy(orbit.me, () => press);
-
-    const req = makeRequest("claude", "TRIGGER_ECHO_ARGS", "echo-1", { model: "sonnet", thinking: "high" });
-    const offered = await pump(world, port.offer(req));
-    assert.ok("offer" in offered);
-    assert.equal(offered.offer.model, "sonnet");
-    assert.equal(offered.offer.thinking, "high");
-    assert.equal(offered.offer.account, "claude-own");
-    assert.equal(offered.offer.destination, "Claude Code (local)");
-
-    press = orbit.press();
-    assert.equal(await pump(world, port.create(req, offered.seal)), null);
-
-    const deadline = Date.now() + 8_000;
-    while (Date.now() < deadline) {
-      await world.run(world.now + 20);
-      const row = orbit.me.get(requests, req.ask.request);
-      if (row && (row.state === "answered" || row.state === "failed" || row.state === "stopped")) break;
-      await new Promise(r => setTimeout(r, 20));
-    }
-
-    const finalRow = orbit.me.get(requests, req.ask.request)!;
-    const savedAnswer = orbit.me.get(answers, req.ask.request);
-    assert.ok(savedAnswer, "Answers saved the external program response");
-    assert.ok(savedAnswer!.text.includes("ARGS:"));
-    assert.ok(savedAnswer!.text.includes("--restricted"));
-    assert.ok(savedAnswer!.text.includes("--strict-mcp-config"));
-    assert.ok(savedAnswer!.text.includes("sonnet"));
-    assert.ok(savedAnswer!.text.includes("high"));
-    assert.ok(finalRow.state === "answered" || (finalRow.state === "failed" && savedAnswer!.state === "kept"));
-    assert.equal(proc.stats.active, 0);
-
-    const adapter = createOnceAdapter(proc.service);
-    for (const kind of ["claude", "codex", "agy", "pi"] as const) {
-      const session = await adapter.open({
-        kind,
-        executable: FAKE_HARNESS,
-        cwd: ".",
-        request: `request:once-${kind}` as Key<"request">,
-        run: `run:once-${kind}` as Key<"run">,
-        model: null,
-        thinking: null,
-        bounds: kind === "agy" ? "unbounded-own" : "read-only",
-      }, abort.signal);
-      assert.equal(await session.submit("say hello", abort.signal), "started");
-      const events: HarnessEvent[] = [];
-      for await (const ev of session.events) events.push(ev);
-      await session.close();
-      const answerEv = events.find(ev => ev.kind === "answer");
-      assert.ok(answerEv && answerEv.kind === "answer", `expected answer for ${kind}`);
-      assert.ok(answerEv.text.includes(`Answer from ${kind}`));
-      assert.ok(events.some(ev => ev.kind === "settled"));
-      assert.ok(events.every((ev, i) => i === 0 || ev.seq > events[i - 1]!.seq));
-    }
-    assert.equal(proc.stats.active, 0);
-
-    const hangReq = makeRequest("claude", "TRIGGER_HANG", "hang-e2e");
-    const hangOffer = await pump(world, port.offer(hangReq));
-    assert.ok("offer" in hangOffer);
-    press = orbit.press();
-    assert.equal(await pump(world, port.create(hangReq, hangOffer.seal)), null);
-    const waitStart = Date.now() + 3_000;
-    while (Date.now() < waitStart && proc.stats.active === 0) {
-      await world.run(world.now + 20);
-      await new Promise(r => setTimeout(r, 15));
-    }
-    assert.ok(proc.stats.active >= 1, "child process actually started before Stop");
-    await pump(world, port.stop(hangReq.ask.request));
-    const waitStop = Date.now() + 5_000;
-    while (Date.now() < waitStop && proc.stats.active > 0) {
-      await world.run(world.now + 20);
-      await new Promise(r => setTimeout(r, 20));
-    }
-    assert.equal(orbit.me.get(requests, hangReq.ask.request)?.state, "stopped");
-    assert.equal(proc.stats.active, 0);
-
-    const [crossAsk] = asks({
-      key: "cross-agy",
-      asker: "bob",
-      words: "Hello",
-      names: [],
-      to: [{ agent: { person: "ada", agent: "agy" }, wish: null }],
-      about: [{ on: { to: "item", item: TASK }, seen: "r1", words: "Check", why: "here" }],
-      answer: "reply",
-    });
-    const agyItem = await pump(world, new Promise<{ load(): Promise<ExternalProgramDriver> }>(resolve => {
-      const stop = orbit.me.items(programChoices, () => undefined);
-      stop();
-      resolve({ load: async () => new ExternalProgramDriver({
-        has: (svc: unknown) => svc === processes,
-        use: () => proc.service,
-        get: (of: unknown, key: unknown) => orbit.me.get(of as never, key as never),
-        setting: () => [],
-        now: () => world.now,
-        items: () => () => undefined,
-      } as never, "agy", () => { throw new Error("unused"); }) });
-    }));
-    const agyDriver = await agyItem.load();
-    await assert.rejects(
-      () => agyDriver.terms({ ask: crossAsk!, until: new Date(Date.UTC(2027, 0, 5)).toISOString() }, { signal: abort.signal } as never),
-      (error: unknown) => error instanceof Refusal && error.code === "rule",
-    );
-  } finally {
-    await device.close();
-    abort.abort();
-    await proc.dispose();
-    if (prevPiSession === undefined) delete process.env.PI_SESSION_ID;
-    else process.env.PI_SESSION_ID = prevPiSession;
-    if (prevPool === undefined) delete process.env.MCP_POOL_HOME;
-    else process.env.MCP_POOL_HOME = prevPool;
-  }
+test("a question longer than a command line may be arrives whole", { tags: ["agent.programs"] }, async t => {
+  const at = await ready(t), long = `# Long\n\n${`${"潮水表".repeat(400)}\n\n`.repeat(40)}`;
+  at.notes.files.set("Notes/Long.md", long);
+  const { ask } = await at.ask("claude", "place"), { file } = (await at.real(at.orbit.me.call(ensureFile, { path: "Notes/Long.md" }))).out;
+  const request = await at.ask("claude", "long", { about: [ask.about[0], { ...here({ to: "file", file }), why: "chosen" }] });
+  assert.equal(await at.sends(request), null);
+  assert.deepEqual(await at.over(request), ["answered", null]);
+  assert.ok(at.seen().findLast(one => one.input !== undefined)!.input!.length > 32_767);
 });
 
-test("stop kills a hanging external process tree and error, empty and oversized runs fail cleanly", { tags: ["agent.programs", "agent.stop"] }, async () => {
-  const abort = new AbortController();
-  const proc = createDesktopProcesses({ signal: abort.signal, maxConcurrent: 4, maxOutputBytes: 16 * 1024 * 1024 });
-  const adapter = createOnceAdapter(proc.service);
-  try {
-    const hangSession = await adapter.open({
-      kind: "claude",
-      executable: FAKE_HARNESS,
-      cwd: ".",
-      request: "request:hang1",
-      run: "run:hang1",
-      model: null,
-      thinking: null,
-      bounds: "read-only",
-    }, abort.signal);
-    assert.equal(await hangSession.submit("TRIGGER_HANG", abort.signal), "started");
-    let sawDraft = false;
-    for await (const ev of hangSession.events) {
-      if (ev.kind === "draft") {
-        sawDraft = true;
-        await hangSession.cancel();
-      }
-    }
-    await hangSession.close();
-    assert.equal(sawDraft, true);
-    assert.equal(proc.stats.active, 0);
+test("a private source stays out of a question that is asked where others read", { tags: ["agent.programs", "context.privacy"] }, async t => {
+  const at = await ready(t, { more: [secrets] });
+  at.notes.files.set(SECRET, "Offer: 41 boats.");
+  const { ask } = await at.ask("claude", "place"), { file } = (await at.real(at.orbit.me.call(ensureFile, { path: SECRET }))).out;
+  const request = await at.ask("claude", "private", { about: [ask.about[0], { ...here({ to: "file", file }), why: "chosen" }] });
+  assert.equal(await at.sends(request), null);
+  assert.deepEqual(await at.over(request), ["answered", null]);
+  const { input } = at.seen().findLast(one => one.input !== undefined)!;
+  assert.ok(input!.includes(LINE) && !input!.includes("41 boats"));
+  assert.match(input!, /1 part is missing here/);
+});
 
-    for (const [token, expectedWhy] of [
-      ["TRIGGER_ERROR", "model"],
-      ["TRIGGER_EMPTY", "no-answer"],
-      ["TRIGGER_BIG", "cut"],
-    ] as const) {
-      const s = await adapter.open({
-        kind: "claude",
-        executable: FAKE_HARNESS,
-        cwd: ".",
-        request: `request:${expectedWhy}` as Key<"request">,
-        run: `run:${expectedWhy}` as Key<"run">,
-        model: null,
-        thinking: null,
-        bounds: "read-only",
-      }, abort.signal);
-      assert.equal(await s.submit(token, abort.signal), "started");
-      const events: HarnessEvent[] = [];
-      for await (const ev of s.events) events.push(ev);
-      await s.close();
-      const failed = events.find(ev => ev.kind === "failed");
-      assert.ok(failed && failed.kind === "failed" && failed.why === expectedWhy, `expected ${expectedWhy} for ${token}, got ${JSON.stringify(events)}`);
-    }
-    assert.equal(proc.stats.active, 0);
-  } finally {
-    abort.abort();
-    await proc.dispose();
+test("nothing starts for what the agent may not read or do, nor for words that were taken out of the note", { tags: ["agent.programs", "agent.offer"] }, async t => {
+  const rules = new Rules(), at = await ready(t, { more: [rules.part] });
+  rules.denies = asked => asked.by.agent?.id === "claude" && asked.operation.id === getBlocks.id;
+  assert.ok("cannot" in (await at.real(at.port().offer(await at.ask("claude", "unreadable")))));
+  rules.denies = asked => asked.by.agent?.id === "claude";
+  const offered = await at.real(at.port().offer(await at.ask("claude", "forbidden")));
+  assert.equal("cannot" in offered && offered.cannot, "rule");
+  rules.denies = () => false;
+
+  const request = await at.ask("claude", "withdrawn"), shown = await at.real(at.port().offer(request));
+  assert.ok("seal" in shown);
+  at.notes.files.set(NOTE, "# Harbour\n\nThat sentence is gone.\n");
+  await at.real(at.port().create(request, shown.seal)).then(sent => sent === null ? at.over(request) : undefined, () => undefined);
+  assert.notEqual(at.orbit.me.get(requests, request.ask.request)?.state, "answered");
+  assert.equal(at.starts(), 0);
+});
+
+test("words that are taken back while the program starts do not reach it", { tags: ["agent.programs"] }, async t => {
+  const at = await ready(t), service = at.programs.service as { open: typeof at.programs.service.open }, open = service.open.bind(service);
+  service.open = (command, signal) => { at.notes.files.set(NOTE, "# Harbour\n\nThat sentence is gone.\n"); return open(command, signal); };
+  const request = await at.ask("claude", "late");
+  assert.equal(await at.sends(request), null);
+  assert.deepEqual(await at.over(request), ["failed", "changed"]);
+  assert.deepEqual(at.seen().filter(one => one.input), []);
+});
+
+test("an answer of a program that could read by itself waits for the person where others read, and only there", { tags: ["agent.programs", "agent.answer-in-note"] }, async t => {
+  const team = await ready(t, { isTeam: true }), alone = await ready(t);
+  assert.match((await team.about("codex")).notice.says.en, /waits for you first/);
+  assert.doesNotMatch((await alone.about("codex")).notice.says.en, /waits for you|others can read/);
+  for (const [at, state, why] of [[team, "kept", "private"], [alone, "placed", null]] as const) {
+    const request = await at.ask("codex", "own");
+    assert.equal(await at.sends(request), null);
+    await at.over(request);
+    assert.deepEqual([at.answer(request)!.state, at.answer(request)!.why], [state, why]);
+    assert.equal(/Nine boats pay\./.test(at.note), state === "placed");
+  }
+  const bounded = await team.ask("claude", "bounded");
+  assert.equal(await team.sends(bounded), null);
+  assert.deepEqual(await team.over(bounded), ["answered", null]);
+});
+
+test("a check holds for the place it looked at, and a file that answers like another program is not taken", { tags: ["agent.programs"] }, async t => {
+  const at = await desk(t);
+  await at.install("claude");
+  await at.places(`claude=${join(at.dir, "nothing", "claude.mjs")}`);
+  await at.check();
+  assert.equal((await at.about("claude")).status, "missing");
+  await at.places(join(at.dir, "claude.mjs"));
+  assert.equal((await at.about("claude")).status, "unchecked");
+  writeFileSync(join(at.dir, "version"), "v26.15.1");
+  await at.check();
+  assert.equal((await at.about("claude")).status, "failed");
+  writeFileSync(join(at.dir, "claude.cmd"), "@echo off");
+  await at.places(join(at.dir, "claude.cmd"));
+  await at.check();
+  const { status, says, why } = await at.about("claude");
+  assert.equal(status, "refused-wrapper");
+  assert.match(says.en, /launcher script/);
+  assert.ok(why?.zh && why.en);
+  assert.equal(at.starts(), 0);
+});
+
+test("the places in the settings are read by the name of the program or by the one written before them", { tags: ["agent.programs"] }, () => {
+  assert.deepEqual(placesOf(["/opt/bin/codex", " pi = /opt/pi/dist/cli.js ", "C:\\tools\\claude.exe", "/somewhere/else", "", "gemini=/opt/gemini"]), {
+    codex: "/opt/bin/codex", pi: "/opt/pi/dist/cli.js", claude: "C:\\tools\\claude.exe",
+  });
+});
+
+test("somebody else's request and a phone start no program and say why", { tags: ["agent.programs"] }, async t => {
+  const at = await ready(t), phone = await desk(t, { onComputer: false });
+  const foreign = await at.real(at.port().offer(await at.ask("claude", "bob", { asker: "bob" })));
+  assert.equal("cannot" in foreign && foreign.cannot, "not-trusted");
+  const { out } = await phone.real(phone.orbit.me.call(listPrograms, {}));
+  assert.deepEqual(out, { canRunHere: false, note: crewRefusals["desktop-only"], programs: [] });
+  await assert.rejects(phone.check(), refusedAs("off"));
+  const there = await phone.real(phone.port().offer(await phone.ask("claude", "phone")));
+  assert.equal("cannot" in there && there.cannot, "no-home");
+  assert.equal(at.starts() + phone.starts(), 0);
+});
+
+test("no harness puts a flag that skips a program's own questions into its command", { tags: ["agent.programs"] }, () => {
+  for (const kind of ["claude", "codex"] as const) {
+    const { args } = once.command({ kind, executable: `/bin/${kind}`, model: null, thinking: null });
+    assert.deepEqual(args.filter(arg => /dangerous|yolo|bypass|full-access|approve-for-me|^-y$|^--trust$/i.test(arg)), []);
   }
 });

@@ -8,7 +8,7 @@ import { privacy } from "../../../src/contracts/context.ts";
 import { connectProgram, listPrograms, programPaths, scanPrograms, type ProgramKind } from "../../../src/contracts/crew.ts";
 import type { NewRequest } from "../../../src/contracts/mention.ts";
 import { processes } from "../../../src/contracts/services.ts";
-import { contract, give, implement, offer, updateSettings, type Guard, type Module } from "../../../src/kernel/index.ts";
+import { contract, give, implement, offer, Refusal, updateSettings, type Guard, type Module } from "../../../src/kernel/index.ts";
 import { createDesktopProcesses } from "../../../src/platform/desktop/processes.ts";
 import { DeviceAccess } from "../../../src/platform/services/access.ts";
 import { MemoryPages } from "../docmodel/pages.ts";
@@ -56,12 +56,12 @@ export type Desk = Harbour & {
 };
 
 /** A computer with real child processes behind the real admission of the host. Nothing here reaches a network. */
-export async function desk(t: TestContext, { more = [], onComputer = true }: { readonly more?: readonly Module[]; readonly onComputer?: boolean } = {}): Promise<Desk> {
+export async function desk(t: TestContext, { more = [], onComputer = true, isTeam = false }: { readonly more?: readonly Module[]; readonly onComputer?: boolean; readonly isTeam?: boolean } = {}): Promise<Desk> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "orbit-crew-"))), life = new AbortController();
   const programs = createDesktopProcesses({ signal: life.signal, maxConcurrent: 4 }), access = new DeviceAccess(), notes = new MemoryPages();
   notes.files.set(NOTE, NOW);
   const lab = new Lab({ notes, more: [...parts, ...more] }), setup = lab.device.setup;
-  lab.device.setup = () => { const base = setup.call(lab.device); return { ...base, services: [...base.services!, ...onComputer ? [offer(processes, access.processes(programs.service))] : []] }; };
+  lab.device.setup = () => { const base = setup.call(lab.device); return { ...base, ...isTeam && { workspace: { kind: "team", name: "Harbour" } as const }, services: [...base.services!, ...onComputer ? [offer(processes, access.processes(programs.service))] : []] }; };
   await lab.open();
   access.attach(lab.orbit);
   t.after(async () => { await lab.device.close(); life.abort(); await programs.dispose(); rmSync(dir, { recursive: true, force: true }); });
@@ -108,4 +108,22 @@ export async function desk(t: TestContext, { more = [], onComputer = true }: { r
   }) as unknown as Desk;
   Object.defineProperty(it, "note", { get: () => notes.files.get(NOTE)! });
   return it;
+}
+
+export const refusedAs = (code: string) => (error: unknown): boolean => error instanceof Refusal && error.code === code;
+export async function ready(t: TestContext, options?: Parameters<typeof desk>[1]): Promise<Desk> {
+  const at = await desk(t, options);
+  await at.install("claude", "codex");
+  await at.check();
+  await at.connect("claude", "codex");
+  return at;
+}
+/** The process of the last program that has taken its question. */
+export async function begun(at: Desk): Promise<number> {
+  for (const end = Date.now() + 5_000; !at.seen().some(one => one.input !== undefined) && Date.now() < end;) await at.real(Promise.resolve());
+  return at.seen().findLast(one => one.pid !== undefined)!.pid!;
+}
+export async function gone(pid: number): Promise<boolean> {
+  for (const end = Date.now() + 3_000; isAlive(pid) && Date.now() < end;) await wait(10);
+  return !isAlive(pid);
 }

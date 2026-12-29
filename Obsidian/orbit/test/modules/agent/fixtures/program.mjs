@@ -21,7 +21,7 @@ if (args.includes("--version")) {
     begin: () => says({ type: "system", subtype: "init", session_id: "s", tools: act === "tools" ? ["Read"] : [], mcp_servers: [] }),
     grow: words => says({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: words } } }),
     end: () => says({ type: "result", subtype: "success", is_error: false, api_error_status: null, api_error: null, result: text, total_cost_usd: 0.012, usage: { ...used, cache_read_input_tokens: 10 } }),
-    refuse: status => says({ type: "result", subtype: "success", is_error: true, api_error_status: status, api_error: status ? "refused" : "no_credential", result: "Not logged in · Please run /login" }),
+    refuse: status => says({ type: "result", subtype: "success", is_error: true, api_error_status: status, api_error: status ? "refused" : "no_credential", result: status ? `API Error: ${status}` : "Not logged in · Please run /login" }),
   } : {
     begin: () => { says({ type: "thread.started", thread_id: "t" }); says({ type: "turn.started" }); },
     grow: words => says({ type: "item.completed", item: { id: "item_0", type: "agent_message", text: words } }),

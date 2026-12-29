@@ -115,7 +115,6 @@ export class Programs {
   list(seen: Seen): readonly ProgramSummary[] { return this.canRunHere ? offered.map(kind => this.about(kind, seen)) : []; }
 
   async check(kinds: readonly ProgramKind[] | null | undefined, eye: Eye): Promise<readonly Checked[]> {
-    if (!this.canRunHere) throw crewCannot("desktop-only");
     const service = this.#context.use(processes, eye), places = this.#places(), wanted = kinds?.filter(isOffered) ?? offered;
     return Promise.all(wanted.map(kind => this.#ask(kind, places[kind] ?? null, service, eye.signal)));
   }
