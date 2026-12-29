@@ -64,53 +64,39 @@ BUNDLED NPM PACKAGES
    Author: Mario Zechner
    License text: See LICENSE TEXT: MIT below.
 
-7. @google/genai@3.6.1
-   License: Apache-2.0
-   Source: https://github.com/googleapis/js-genai
-   License text: See LICENSE TEXT: Apache-2.0 below.
-
-8. @preact/signals@2.12.0
+7. @preact/signals@2.12.0
    License: MIT
    Source: https://github.com/preactjs/signals (packages/preact)
    Copyright:
      Copyright (c) 2022-present Preact Team
    License text: See LICENSE TEXT: MIT below.
 
-9. @preact/signals-core@1.15.0
+8. @preact/signals-core@1.15.0
    License: MIT
    Source: https://github.com/preactjs/signals
    Copyright:
      Copyright (c) 2022-present Preact Team
    License text: See LICENSE TEXT: MIT below.
 
-10. docx@9.21.0
+9. docx@9.21.0
+   License: MIT
+   Source: https://github.com/dolanmiu/docx
+   Copyright:
+     Copyright (c) 2016 Dolan
+   License text: See LICENSE TEXT: MIT below.
+
+10. partial-json@0.1.7
     License: MIT
-    Source: https://github.com/dolanmiu/docx
+    Source: https://github.com/promplate/partial-json-parser-js
     Copyright:
-      Copyright (c) 2016 Dolan
+      Copyright (c) 2023 Promplate Dev Team
     License text: See LICENSE TEXT: MIT below.
 
-11. p-retry@4.6.2
-    License: MIT
-    Source: https://github.com/sindresorhus/p-retry
-    Copyright:
-      Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
-    License text: See LICENSE TEXT: MIT below.
-
-12. preact@11.3.0
+11. preact@11.3.0
     License: MIT
     Source: https://github.com/preactjs/preact
     Copyright:
       Copyright (c) 2015-present Jason Miller
-    License text: See LICENSE TEXT: MIT below.
-
-13. retry@0.13.1
-    License: MIT
-    Source: https://github.com/tim-kos/node-retry
-    Copyright:
-      Copyright (c) 2011:
-      Tim Koschützki (tim@debuggable.com)
-      Felix Geisendörfer (felix@debuggable.com)
     License text: See LICENSE TEXT: MIT below.
 
 ----------------------------------------------------------------
