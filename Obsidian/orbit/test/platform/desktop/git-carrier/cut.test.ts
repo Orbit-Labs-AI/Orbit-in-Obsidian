@@ -30,6 +30,34 @@ for (const [pane, step] of [["closed", "displaced"], ["open", "installed"], ["ty
   });
 }
 
+test("after a kill between installing a comparison and writing its record the original three versions still reach review", {
+  tags: ["sync.conflict-records", "sync.merge-text"], skip: process.platform === "win32",
+}, async t => {
+  const { add, open, there } = await shared(t);
+  const [ann, ben] = await Promise.all([add("Ann"), add("Ben")]);
+  await Promise.all([ann.now(), ben.now()]);
+  await ben.stop();
+  await ann.write("Plan.md", "Ann\n");
+  await ann.now();
+  await ben.write("Plan.md", "Ben\n");
+  assert.equal(await killed(ben, "installed", 1, "comparison"), "SIGKILL");
+  assert.equal(await ben.read("Plan.md"), "Provisional\n");
+  assert.equal(await there("Plan.md"), "Ann");
+  const before: string[] = [];
+  const next = await open("Ben", {
+    async join([one], _, turn) {
+      assert.ok(one && turn);
+      for (const version of [one.base, one.ours.bytes, one.theirs.bytes]) before.push(Buffer.from(version!).toString());
+      const bytes = Buffer.from("Provisional\n");
+      assert.ok(await turn.land(one.path, bytes));
+      return [{ path: one.path, bytes, records: ["conflict:meeting"] }];
+    },
+  });
+  await next.now();
+  assert.deepEqual(before, ["one\n", "Ben\n", "Ann\n"]);
+  assert.equal(await there("Plan.md"), "Provisional");
+});
+
 test("a kill after moving a note and before receiving its changed text resumes at the new name", { tags: ["document.pulled-renames"], skip: process.platform === "win32" }, async t => {
   const old = "one\n\ntwo\n\nthree\n\nfour\n\nfive\n", next = old + "six\n";
   const s = await shared(t, { "Plan.md": old }), a = await s.add("A"), b = await s.add("B");
