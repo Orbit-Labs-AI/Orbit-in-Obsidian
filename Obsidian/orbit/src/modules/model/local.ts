@@ -37,7 +37,11 @@ export function localStatus(info: LocalInventory | undefined, active: boolean, e
 }
 
 export function localOption(info: LocalInventory, selected: boolean): Of<typeof listModels.output>["models"][number] {
-  return { ...model, levels: [], seesPictures: false, longest: 0, chosen: selected, blocked: info.sha ? null : unready };
+  return {
+    model: model.model, name: model.name, provider: model.provider, providerName: model.providerName,
+    levels: [], seesPictures: false, window: model.window, longest: 0, price: model.price, dearest: model.dearest,
+    chosen: selected, blocked: info.sha ? null : unready,
+  };
 }
 
 type LocalOperations = Pick<NonNullable<Implementation<typeof modelModule>["operations"]>, "manageLocal" | "localInfo">;
