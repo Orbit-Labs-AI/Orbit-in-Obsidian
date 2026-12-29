@@ -2,30 +2,9 @@ import { existsSync, globSync, mkdirSync, readdirSync, readFileSync, rmSync, wri
 import { builtinModules } from "node:module";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
-import { runInNewContext } from "node:vm";
-import { build, transform, type Metafile, type Plugin } from "esbuild";
+import { build, type Metafile } from "esbuild";
+import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
-
-const stripFeatureFields: Plugin = {
-  name: "strip-feature-fields",
-  setup(b) {
-    b.onLoad({ filter: /[/\\]src[/\\]modules[/\\][^/\\]+[/\\]features\.ts$/ }, async ({ path }) => {
-      const { code } = await transform(readFileSync(path, "utf8"), { loader: "ts", format: "cjs", target: "es2022" });
-      const mod: { exports: Record<string, unknown> } = { exports: {} };
-      runInNewContext(code, { exports: mod.exports, module: mod });
-      const exported = mod.exports;
-      if (!Array.isArray(exported["features"]) || Object.keys(exported).some(k => k !== "features")) {
-        throw new Error(`${path}: expected features.ts to export only a features array`);
-      }
-      const stripped = exported["features"].map(row => {
-        if (!row || typeof row !== "object" || Array.isArray(row)) return row;
-        const { what: _what, platforms: _platforms, ...rest } = row as Record<string, unknown>;
-        return rest;
-      });
-      return { contents: `export const features = ${JSON.stringify(stripped)};\n`, loader: "js" };
-    });
-  },
-};
 
 const root = resolve(import.meta.dirname, "..");
 const budgets = new Map([["main.js", 4_000_000], ["manifest.json", 2_000], ["styles.css", 250_000]]);
@@ -70,41 +49,58 @@ function checkPhoneGraph({ inputs }: Metafile) {
 
 async function workerSources(dir: string) {
   const entryPoints = workerEntries(dir);
-  if (!entryPoints.length) return {};
+  if (!entryPoints.length) return { sources: {} as Record<string, string>, metafile: undefined as Metafile | undefined };
   const outdir = join(dir, "workers");
   const result = await build({
     absWorkingDir: dir, entryPoints, bundle: true, platform: "browser", format: "esm",
-    outbase: "src/workers", outdir, target: "es2022", charset: "utf8", minify: true, write: false,
+    outbase: "src/workers", outdir, target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
   });
-  return Object.fromEntries(result.outputFiles.map(file => [
+  const sources = Object.fromEntries(result.outputFiles.map(file => [
     relative(outdir, file.path).split(sep).join("/").replace(/\.js$/, ""), file.text,
   ]));
+  return { sources, metafile: result.metafile };
 }
 
-export async function buildPlugin(dir = root) {
+export async function compileBundle(dir = root) {
   const entryPoints = [mainEntry];
   if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
   const noticeFile = join(dir, notices);
-  const banner = existsSync(noticeFile)
-    ? { js: `/*!\n${readFileSync(noticeFile, "utf8").replaceAll("*/", "* /").trimEnd()}\n*/` }
-    : undefined;
+  const bannerJs = existsSync(noticeFile) ? formatBanner(readFileSync(noticeFile, "utf8")) : "";
+  const banner = bannerJs ? { js: bannerJs } : undefined;
+  const workers = await workerSources(dir);
   const result = await build({
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
-    plugins: [stripFeatureFields],
-    define: { ORBIT_WORKERS: JSON.stringify(await workerSources(dir)) },
+    define: { ORBIT_WORKERS: JSON.stringify(workers.sources) },
     ...(banner ? { banner } : {}),
   });
   checkPhoneGraph(result.metafile);
   const files = new Map([[manifest, readFileSync(join(dir, manifest))]]);
   for (const output of result.outputFiles) files.set(basename(output.path), Buffer.from(output.contents));
+  const metafiles = workers.metafile ? [result.metafile, workers.metafile] : [result.metafile];
+  return { files, metafiles };
+}
+
+function checkBudgets(files: Map<string, Buffer>) {
   for (const [file, data] of files) {
     const budget = budgets.get(file);
     if (!budget) throw new Error(`Unbudgeted build output: ${file}`);
     checkSize(file, data.length, budget);
   }
+}
+
+export async function buildPlugin(dir = root) {
+  const { files } = await compileBundle(dir);
+  checkBudgets(files);
+  return files;
+}
+
+export async function checkPlugin(dir = root) {
+  const { files, metafiles } = await compileBundle(dir);
+  checkBudgets(files);
+  verifyNotices(dir, metafiles);
   return files;
 }
 
@@ -116,7 +112,7 @@ export function writePlugin(dir: string, files: Map<string, Buffer>) {
 
 if (import.meta.main) {
   const { values } = parseArgs({ options: { out: { type: "string" }, check: { type: "boolean" } } });
-  const files = await buildPlugin();
+  const files = values.check ? await checkPlugin() : await buildPlugin();
   if (!values.check) {
     const out = values.out ?? join(root, "dist");
     if (values.out === undefined) rmSync(out, { recursive: true, force: true });

@@ -279,7 +279,7 @@ test("a visit by a link keeps nothing: neither reading, changing nor going back 
   await lost.close()
 })
 
-test("what was changed a moment before the board is closed is there when it is opened again", async () => {
+test("what was changed a moment before the board is closed is there when it is opened again", { tags: ["board.unsaved-guard"] }, async () => {
   const from = await desk(), end = new AbortController(), shown = boardOn(from.orbit, from.me, end.signal, [])
   await from.world.run()
   shown.show("columns")
@@ -311,7 +311,7 @@ test("a saved view that has only a filter opens alike on the board and in board.
   const key = await saved(from, "High", { filters: { priority: ["high"] } }), { board, close } = await open(from, { start: key }), { out } = await world.finish(me.call(listBoard, { start: key }))
   deepStrictEqual([board.layout.value, board.shown.value!.count, out.count], ["list", 1, 1])
   strictEqual(startOf(me, { workspace: "solo", me: "ada", device: "x" }, { view: { layout: "today" } })!.start, "today")
-  await rejects(world.finish(me.call(listBoard, { start: key, after: "item:0:task:gone" })), code("no-place"))
+  await rejects(world.finish(me.call(listBoard, { start: key, after: "task:gone" })), code("no-place"))
   await close()
 })
 

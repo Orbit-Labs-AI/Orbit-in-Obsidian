@@ -1,6 +1,7 @@
 import {
   collection,
   contract,
+  each,
   either,
   files,
   flag,
@@ -39,10 +40,16 @@ const filePath = text(1_000, {
   zh: "以斜杠分隔的仓库内相对路径",
 });
 
+interface KnownFile {
+  readonly key: FileKey;
+  readonly keys: readonly FileKey[];
+  readonly private?: boolean;
+}
+
 export type FileState =
-  | { readonly is: "here"; readonly key: FileKey; readonly path: string; readonly file: FileInfo; readonly keys: readonly FileKey[] }
-  | { readonly is: "on-its-way"; readonly key: FileKey; readonly path: string | null; readonly keys: readonly FileKey[] }
-  | { readonly is: "deleted"; readonly key: FileKey; readonly path: string | null; readonly keys: readonly FileKey[] }
+  | (KnownFile & { readonly is: "here"; readonly path: string; readonly file: FileInfo })
+  | (KnownFile & { readonly is: "on-its-way"; readonly path: string | null })
+  | (KnownFile & { readonly is: "deleted"; readonly path: string | null })
   | { readonly is: "unknown"; readonly key: FileKey };
 
 export interface RegisterChange {
@@ -69,10 +76,11 @@ export const registeredFiles = collection({
     path: filePath,
     gone: flag({ en: "Whether the file was deleted from the vault", zh: "文件是否已从仓库删除" }),
     sameAs: maybe(fileKey),
+    sharedKeys: each(fileKey, 100),
     missingAt: maybe(filePath),
     replaces: maybe(fileKey),
   },
-  quiet: ["path", "gone", "missingAt", "sameAs"],
+  quiet: ["path", "gone", "missingAt", "sameAs", "sharedKeys"],
 });
 
 export const fileSnapshot = collection({
@@ -103,6 +111,7 @@ const fileAnswer = either(
   shape({
     is: one(["here"]),
     key: fileKey,
+    private: maybe(flag()),
     path: filePath,
     keys: list(fileKey, 100),
     bytes: whole(0, 1_000_000_000_000),
@@ -111,12 +120,14 @@ const fileAnswer = either(
   shape({
     is: one(["on-its-way"]),
     key: fileKey,
+    private: maybe(flag()),
     path: orNull(filePath),
     keys: list(fileKey, 100),
   }),
   shape({
     is: one(["deleted"]),
     key: fileKey,
+    private: maybe(flag()),
     path: orNull(filePath),
     keys: list(fileKey, 100),
   }),
@@ -146,7 +157,7 @@ export const ensureFile = operation({
     created: flag({ en: "True when a new key was created", zh: "新建编号时为真" }),
   }),
   refuses: { private: { en: "Orbit cannot safely register this file. Check where the file is stored and who shares it.", zh: "无法安全登记此文件，请检查文件位置和共享范围。" } },
-  writes: [writes(registeredFiles, { create: true, fields: ["path", "gone", "missingAt", "sameAs"] })],
+  writes: [writes(registeredFiles, { create: true, fields: ["path", "gone", "missingAt", "sameAs", "sharedKeys"] })],
   says: ({ path }, language) => (language === "zh" ? `登记文件“${path}”` : `Register file "${path}"`),
   example: { input: { path: "Notes/Plan.md" } },
 });
@@ -180,7 +191,7 @@ export const updateRegister = operation({
     zh: "在一次操作中记录文件改名、文件夹移动、删除、恢复或重复编号合并。",
   },
   input: shape({
-    privatePaths: maybe(list(filePath, 5_000)),
+    privateMoves: maybe(list(shape({ file: fileKey, to: orNull(filePath) }), 5_000)),
     moved: maybe(list(shape({ from: filePath, to: filePath }), 5_000)),
     deleted: maybe(list(filePath, 5_000)),
     missing: maybe(list(filePath, 5_000)),
@@ -194,9 +205,9 @@ export const updateRegister = operation({
     merged: whole(0, 5_000),
   }),
   with: [ensureFile],
-  writes: [writes(registeredFiles, { fields: ["path", "gone", "missingAt", "sameAs"] })],
-  says: ({ moved, deleted, missing, restored, merged, privatePaths }, language) => {
-    const count = (privatePaths?.length ?? 0) + (moved?.length ?? 0) + (deleted?.length ?? 0) + (missing?.length ?? 0) + (restored?.length ?? 0) + (merged?.length ?? 0);
+  writes: [writes(registeredFiles, { fields: ["path", "gone", "missingAt", "sameAs", "sharedKeys"] })],
+  says: ({ moved, deleted, missing, restored, merged, privateMoves }, language) => {
+    const count = (privateMoves?.length ?? 0) + (moved?.length ?? 0) + (deleted?.length ?? 0) + (missing?.length ?? 0) + (restored?.length ?? 0) + (merged?.length ?? 0);
     return language === "zh" ? `更新 ${count} 项文件登记` : `Update ${count} file register entries`;
   },
 });
