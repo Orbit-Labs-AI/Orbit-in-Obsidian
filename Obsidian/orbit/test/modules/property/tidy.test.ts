@@ -202,3 +202,46 @@ test("one note is tidied as it reads now, with what is being typed; a dry run wr
   assert.deepEqual([(await desk.done(tidyOne(DELTA))).run, desk.all().length], [undefined, 2], "a note that is in order leaves no run");
   await desk.close();
 });
+
+test("Orbit goes on by itself only once: if the app ends again meanwhile, the run waits, and the older runs keep nothing that belongs to it", { tags: ["property.normalize-all", "property.undo"] }, async () => {
+  const desk = await new TidyDesk().start(NOTES), { choice } = await desk.look(), cutAt = (nth: number) => { let left = nth; desk.pages.meanwhile = moment => { if (moment === "replaced" && left-- === 0) { desk.cut("power"); throw new Error("the app is gone"); } }; };
+  cutAt(0);
+  desk.orbit.me.call(tidyAll, choice).then(() => {}, () => {});
+  await desk.world.run(desk.world.now + 60_000);
+  await desk.die("power");
+  cutAt(0);
+  await desk.start();
+  await desk.world.run(desk.world.now + 60_000);
+  await desk.die("power");
+  const half = textsOf(desk);
+  assert.equal(Object.entries(half).filter(([path, text]) => text === TIDIED[path as keyof typeof TIDIED]).length, 2);
+  await desk.start();
+  await desk.world.run();
+  const [run] = desk.all();
+  assert.deepEqual([textsOf(desk), run!.state, run!.stopped], [half, "writing", true]);
+  await desk.done(desk.orbit.me.call(continueTidy, { run: run!.key }));
+  assert.deepEqual(textsOf(desk), TIDIED);
+  await desk.close();
+});
+
+test("a run that goes on keeps to the settings of now: where Orbit writes nothing any more the notes stay and are named; taking back still works there", { tags: ["property.normalize-all", "property.undo"] }, async () => {
+  const desk = await new TidyDesk().start(NOTES), { choice } = await desk.look(), call = desk.orbit.me.call(tidyAll, choice);
+  desk.pages.meanwhile = moment => { if (moment === "replaced") call.cancel(); };
+  await codeOf(desk, call);
+  desk.pages.meanwhile = () => {};
+  const [run] = desk.all(), half = textsOf(desk);
+  settings.scheme = "none";
+  const out = await desk.done(desk.orbit.me.call(continueTidy, { run: run!.key }));
+  assert.deepEqual([out.state, out.rows.map(({ why }) => why), textsOf(desk)], ["done", ["alone", "alone"], half]);
+  await desk.done(desk.orbit.me.call(undoTidy, { run: run!.key }));
+  assert.deepEqual(textsOf(desk), NOTES);
+  await desk.close();
+});
+
+test("a head with line ends of both kinds is told apart from the note that it was: taking back never writes other words", { tags: ["property.undo"] }, async () => {
+  const mixed = "---\r\ncreated: 2026-12-28\nproject: Estuary\r\n---\n# Mixed\r\nTwo\n", desk = await new TidyDesk().start({ [DELTA]: mixed }), { run } = await desk.tidy();
+  await desk.done(desk.orbit.me.call(undoTidy, { run }));
+  assert.equal(desk.text(DELTA).replaceAll("\r", ""), mixed.replaceAll("\r", ""));
+  assert.equal(desk.text(DELTA).split("# Mixed")[1], mixed.split("# Mixed")[1]);
+  await desk.close();
+});

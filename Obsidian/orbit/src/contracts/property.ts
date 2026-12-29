@@ -177,6 +177,7 @@ export const reasons = {
   unreadable: { zh: "Obsidian 读不了这些属性", en: "Obsidian can't read these properties" }, locked: { zh: "文件读不了", en: "the file can't be read" },
   changed: { zh: "之后又有修改", en: "it was changed since" }, gone: { zh: "找不到这篇笔记", en: "the note is no longer there" },
   empty: { zh: "整理后笔记会变成空白", en: "nothing would be left of the note" }, right: { zh: "没有编辑权限", en: "you may not edit it" },
+  alone: { zh: "按现在的设置，Orbit 不改这篇笔记", en: "Orbit leaves this note alone by the settings of now" },
 } as const;
 const reason = one(reasons);
 const rowFields = {
@@ -386,9 +387,9 @@ export const propertyModule = contract({
   gives: [
     give(startsWithOrbit, { id: "property.credit", feature: "property.edit-credit", data: null }),
     give(managedNotes, { id: "property.notes", feature: "property.safe-edit", data: {} }),
-    give(deviceTakers, { id: "property.take-over", feature: "property.undo", data: { name: runs.name!, take: takeOver } }),
     give(noteRegions, { id: "property.owner", feature: "property.transfer-owner", data: { use: handOver.id, sealed: true }, ...inTeam }),
     give(propertyReads, { id: "property.reads", feature: "property.model", data: {} }),
+    give(deviceTakers, { id: "property.take-over", feature: "property.undo", data: { name: runs.name!, take: takeOver } }),
     command(tidyNote, { icon: "list-checks", needs: "note", replaces: ["team/orbit-identity/command/normalize-document-properties", "personal/orbit-personal/command/normalize-document-properties"] }),
     tidyDialog,
   ],
