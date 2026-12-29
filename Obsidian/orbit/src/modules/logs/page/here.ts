@@ -11,10 +11,10 @@ const words = {
   failed: ["没有完成：{why}", "That did not work: {why}"],
   unexpected: ["请再试一次。", "Try again."],
   undone: ["已撤销：{title}", "Undone: {title}"],
-  partly: ["只撤销了一部分。其余的之后又有改动，没有动。", "Partly undone. The rest has been changed since and was left as it is."],
+  partly: ["仅撤销了一部分。其余内容之后已被修改，因此保留原样。", "Partially undone. The remaining items have changed since and were left as they are."],
 } as const satisfies Record<string, Words>;
-const changedSince = { zh: "之后又有改动，所以没有撤销。", en: "It has been changed since, so nothing was undone." };
-const notHere = { zh: "这一步现在用不了。", en: "That can't be done here now." };
+const changedSince = { zh: "之后已被修改，因此未撤销。", en: "It has been changed since, so nothing was undone." };
+const notHere = { zh: "这项操作当前无法执行。", en: "That action cannot be performed right now." };
 
 export const why = (error: unknown): Words => fill(words.failed, { why: error instanceof Refusal ? pair(error.says) : words.unexpected });
 
