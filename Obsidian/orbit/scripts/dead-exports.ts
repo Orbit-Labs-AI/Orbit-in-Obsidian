@@ -19,6 +19,14 @@ type FileInfo = {
   readonly localUses: Set<string>;
 };
 
+// Temporary until wired: suppress only these diagnostics, never treat the files as roots.
+const legacyUnimportedFiles = new Set([
+  "src/modules/metrics/here.ts",
+  "src/modules/metrics/widget.ts",
+  "src/ui/causes.ts",
+  "src/workers/metrics/protocol.ts",
+]);
+
 const legacyUnusedExports = new Set([
   "src/modules/detail/page.ts:listOf",
   "src/modules/export/word/images.ts:isImageDataEmpty",
@@ -346,7 +354,7 @@ export function deadCodeErrors(dir: string, existingApi?: API): string[] {
 
     const errors: string[] = [];
     for (const file of srcFiles) {
-      if (!reachable.has(file) && !validBarrels.has(file)) {
+      if (!reachable.has(file) && !validBarrels.has(file) && !legacyUnimportedFiles.has(file)) {
         errors.push(`${file}: unimported source file`);
       }
     }

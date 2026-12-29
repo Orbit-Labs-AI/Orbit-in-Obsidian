@@ -182,6 +182,20 @@ test("unimported non-entry source files fail before import and pass once importe
   assert.deepEqual(boundaryErrors(root), []);
 });
 
+test("a temporarily unimported file neither roots its dependencies nor exempts its exports once wired", t => {
+  const root = fixture(t, {
+    "src/main.ts": 'import "./modules/index.ts";',
+    "src/modules/index.ts": 'import "./metrics/main.ts";',
+    "src/modules/metrics/main.ts": "export {};",
+    "src/modules/metrics/here.ts": 'import "./peer.ts"; export const stale = 1;',
+    "src/modules/metrics/peer.ts": "export {};",
+  });
+  assert.deepEqual(deadCodeErrors(root), ["src/modules/metrics/peer.ts: unimported source file"]);
+
+  writeFileSync(join(root, "src/modules/metrics/main.ts"), 'import "./here.ts";');
+  assert.deepEqual(deadCodeErrors(root), ["src/modules/metrics/here.ts: stale: unused export"]);
+});
+
 test("unused value and function exports in active modules fail before use and pass once imported", t => {
   const root = fixture(t, {
     "src/main.ts": 'import "./modules/index.ts";',
