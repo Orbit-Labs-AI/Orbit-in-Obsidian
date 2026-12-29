@@ -3,12 +3,13 @@ import { surroundings } from "../../contracts/services.ts";
 import {
   gitCarries, heldPage, heldReasons, openSync, syncChanged, syncModule, syncNow, syncPage, syncStatus, transport, type CarrierState, type HeldWhy, type Transport,
 } from "../../contracts/sync.ts";
-import { implement, Refusal, type Line, type Lines, type Moment } from "../../kernel/index.ts";
+import { implement, Refusal, type Lines, type Moment } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { comparisons } from "./conflict/index.ts";
 import { questions } from "./conflict/waiting.ts";
+import { follow } from "./follow.ts";
 import { page } from "./page.ts";
-import { meant, said, together, turns, type Mark, type Status } from "./said.ts";
+import { meant, said, together, turns, type Mark } from "./said.ts";
 import { statusItem } from "./status-item.ts";
 
 const absent: CarrierState = { phase: "not-set-up", waiting: 0, since: null, says: null, cause: "off" };
@@ -38,38 +39,23 @@ export default implement(syncModule, context => {
     guard = items.find(({ module }) => module === "guard")?.code ?? null;
     if (context.has(transport)) carrier();
   });
-  const readGitStateStatus = (): Status => {
-    const now = context.has(transport) ? carrier() : null, state = now?.state ?? absent, held = [...now?.held() ?? []];
-    const decisions = held.filter(([, why]) => turns[why] === "you" && !together(why)).length;
-    return {
-      by: [...now && context.setting(gitCarries) ? ["git" as const] : [], ...context.has(surroundings) && context.use(surroundings).carrier === "obsidian-sync" ? ["obsidian-sync" as const] : []],
-      phase: state.phase, waiting: state.waiting, says: state.says, since: state.since as Moment | null, cause: state.cause ?? null,
-      file: null,
-      ownCommits: state.ownCommits ?? null,
-      held: held.filter(([, why]) => !meant(why)).length, conflicts: 0,
-      asks: decisions + Number(held.some(([, why]) => together(why))) + Number(state.ownCommits?.kept === false),
-    };
-  };
   const drawGitState: Lines = (stay, show) => {
-    const lines = (): readonly Line[] => {
-      if (!context.has(transport) || !stay.setting(gitCarries)) return [];
-      const status = readGitStateStatus(), info = said(status);
-      const open = { by: openSync, input: {}, name: openSync.name };
-      const run = { by: syncNow, input: {}, name: syncNow.name };
-      return [{
+    const stop = new AbortController();
+    follow(stay, syncStatus, () => ({}), status => {
+      if (!status.by.includes("git")) return show([]);
+      const info = said(status);
+      show([{
         kind: "state", id: "sync.git-state", tone: toneOf(info.mark),
-        name: { zh: info.short[0], en: info.short[1] },
+        name: { zh: `Git 同步：${info.short[0]}`, en: `Git sync: ${info.short[1]}` },
         says: { zh: info.long[0], en: info.long[1] },
-        act: open,
-        ...status.phase !== "not-set-up" && { or: [run] },
-      }];
-    };
-    const emit = () => { show(lines()); };
-    const stopWatch = context.has(transport) ? context.use(transport).watch(emit) : () => {};
-    const stopGit = stay.settings([gitCarries], emit);
-    try { emit(); }
-    catch (error) { stopWatch(); stopGit(); throw error; }
-    return () => { stopWatch(); stopGit(); };
+        act: { by: openSync, input: {}, name: openSync.name },
+        ...status.phase !== "not-set-up" && { or: [{ by: syncNow, input: {}, name: syncNow.name }] },
+      }]);
+    }, why => {
+      console.error(why);
+      show([{ kind: "state", id: "sync.git-state", tone: "warn", name: { zh: "无法读取 Git 同步状态", en: "Git sync status is unavailable" } }]);
+    }, AbortSignal.any([stay.signal, stop.signal]));
+    return () => { stop.abort(); };
   };
   if (context.has(transport)) {
     context.defer(context.use(transport).watch(tell));

@@ -7,19 +7,18 @@ import {
   type ObsidianSyncAdapter,
   type ObsidianSyncReport,
 } from "../../contracts/obsidian-sync.ts";
-import { gitCarries } from "../../contracts/sync.ts";
 
 type Said = { readonly tone: "good" | "warn" | "busy" | "off"; readonly name: Words; readonly says?: Words };
 /** The state in its name, and below it what follows from it. A failure has a reason of its own. */
 const STATES: Readonly<Record<ObsidianSyncReport["phase"], Said>> = {
-  "not-set-up": { tone: "off", name: { zh: "尚未设置同步", en: "Sync is not set up" }, says: { zh: "Obsidian Sync 和 Git 都没有启用，笔记和 Orbit 记录保存在这台设备的仓库文件夹中。", en: "Neither Obsidian Sync nor Git is in use. Notes and Orbit records are kept in the vault folder on this device." } },
-  settled: { tone: "good", name: { zh: "Obsidian Sync 已连接", en: "Obsidian Sync is connected" }, says: { zh: "这台设备上没有等待同步的修改。", en: "No changes are waiting on this device." } },
+  "not-set-up": { tone: "off", name: { zh: "尚未设置 Obsidian Sync", en: "Obsidian Sync is not set up" } },
+  settled: { tone: "good", name: { zh: "Obsidian Sync 已连接", en: "Obsidian Sync is connected" } },
   working: { tone: "busy", name: { zh: "Obsidian Sync 正在同步", en: "Obsidian Sync is syncing" }, says: { zh: "修改正在这台设备与 Obsidian 的同步服务之间传输。", en: "Changes are on their way between this device and Obsidian's service." } },
-  offline: { tone: "warn", name: { zh: "这台设备已离线", en: "This device is offline" }, says: { zh: "修改保存在这台设备上，恢复网络后由 Obsidian Sync 继续同步。", en: "Changes are kept on this device, and Obsidian Sync goes on once there is a connection." } },
-  paused: { tone: "warn", name: { zh: "Obsidian Sync 已暂停", en: "Obsidian Sync is paused" }, says: { zh: "在恢复同步之前，新的修改只保存在这台设备上。", en: "Until it goes on, new changes stay on this device." } },
-  stopped: { tone: "warn", name: { zh: "已停止检查同步状态", en: "Orbit no longer checks sync" } },
+  offline: { tone: "warn", name: { zh: "Obsidian Sync 已离线", en: "Obsidian Sync is offline" } },
+  paused: { tone: "warn", name: { zh: "Obsidian Sync 已暂停", en: "Obsidian Sync is paused" }, says: { zh: "恢复后，Obsidian Sync 会继续同步修改。", en: "Obsidian Sync will transfer changes when it resumes." } },
+  stopped: { tone: "warn", name: { zh: "已停止检查 Obsidian Sync 状态", en: "Orbit no longer checks Obsidian Sync" } },
   failed: { tone: "warn", name: { zh: "Obsidian Sync 需要处理", en: "Obsidian Sync needs attention" } },
-  unknown: { tone: "off", name: { zh: "无法读取同步状态", en: "The state of sync cannot be read" } },
+  unknown: { tone: "off", name: { zh: "无法读取 Obsidian Sync 状态", en: "Obsidian Sync status is unavailable" } },
 };
 export function linesFromReport(report: ObsidianSyncReport): readonly Line[] {
   const open = { by: openObsidianSyncSettings, input: {}, name: openObsidianSyncSettings.name, icon: "settings" };
@@ -29,13 +28,12 @@ export function linesFromReport(report: ObsidianSyncReport): readonly Line[] {
 }
 
 function drawSyncState(adapter: ObsidianSyncAdapter): Lines {
-  return (stay, show) => {
-    /** Where Git carries the vault, Obsidian Sync that isn't set up is no news. */
-    const draw = (report: ObsidianSyncReport) => { show((report.phase === "not-set-up" || report.phase === "unknown") && stay.setting(gitCarries) ? [] : linesFromReport(report)); };
-    const stop = adapter.watch(draw), stopGit = stay.settings([gitCarries], () => { draw(adapter.inspect()); });
+  return (_, show) => {
+    const draw = (report: ObsidianSyncReport) => { show(linesFromReport(report)); };
+    const stop = adapter.watch(draw);
     try { draw(adapter.inspect()); }
-    catch (error) { stop(); stopGit(); throw error; }
-    return () => { stop(); stopGit(); };
+    catch (error) { stop(); throw error; }
+    return stop;
   };
 }
 

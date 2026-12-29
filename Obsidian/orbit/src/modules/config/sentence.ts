@@ -259,10 +259,7 @@ function formatDay(at: number, language: Language): string {
   return language === "zh" ? `${month} 月 ${day} 日` : `${day} ${months[month - 1]}`;
 }
 
-export function canLockValue(setting: Setting, value: Json): boolean {
-  if (value === null || value === undefined || setting.for === "device") return false;
-  return setting.locks === undefined || setting.locks.some(allowed => equalValue(allowed, value));
-}
+export { settingLockAllowed as canLockValue } from "../../kernel/index.ts";
 
 export function lockWords(
   explain: SettingExplain,

@@ -17,7 +17,7 @@ export const features = [
     id: "obsidian-sync.settings-status",
     zh: "在设置中查看本机 Obsidian Sync 状态",
     en: "Show truthful Obsidian Sync status in settings",
-    what: "Show ordinary activity and no setup without an alert. Name oversized files and explain blocked records above Orbit pages and lists. Offer a button to enable other types on this device.",
+    what: "Show native Sync activity or missing setup independently of Git sync and backup. Name oversized files and explain blocked records above Orbit pages and lists. Offer a button to enable other types on this device.",
   },
   {
     id: "obsidian-sync.versions",
