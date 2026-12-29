@@ -1,3 +1,4 @@
+import { readReceipt } from "../../contracts/git-backup.ts";
 import { card as cardType, GITHUB_LOGIN, heardRoom, personOfLogin } from "../../contracts/identity.ts";
 export { personOfLogin };
 import type {
@@ -507,9 +508,15 @@ export async function verify(now: () => List, me: Me, purpose: string, signed: S
   const list = now();
   const is = standing(list, me, signed.key);
   const row = list.get(signed.key);
+  if (purpose === "git-backup") {
+    if (!readReceipt(signed.line)) return { ok: false, why: "broken" };
+    if (signed.key === me.key && row?.self && !hasLeft(row) && !row.conflict && !isGone(list, me, me.key) && !stops(list, me, me.key).length) {
+      return { ok: true, key: me.key, device: me.device, person: me.person, mine: true, agent: null };
+    }
+  }
   if (is !== "alive" || !row?.card || row.whose === null) return { ok: false, why: is === "alive" ? "waiting" : is };
-  if (said["device"] !== row.card.device || by?.person !== row.card.person) return { ok: false, why: "other-name" };
-  return { ok: true, key: signed.key, device: row.card.device, person: row.whose, mine: row.whose === me.person, agent: by.agent?.id ?? null };
+  if (purpose !== "git-backup" && (said["device"] !== row.card.device || by?.person !== row.card.person)) return { ok: false, why: "other-name" };
+  return { ok: true, key: signed.key, device: row.card.device, person: row.whose, mine: row.whose === me.person, agent: by?.agent?.id ?? null };
 }
 
 export function answers(list: List, me: Me, agent: AgentId, key: KeyText = me.key): boolean {

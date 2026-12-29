@@ -1,5 +1,6 @@
 import type { FormerDevice, KnownPerson, RenewWhy } from "../../contracts/identity.ts";
-import { type Keys } from "../../kernel/index.ts";
+import { readReceipt } from "../../contracts/git-backup.ts";
+import type { Keys } from "../../kernel/index.ts";
 import type { Local } from "./local.ts";
 import { changePerson, generateDevice, randomHex, type DeviceRecord, type Roster } from "./people.ts";
 
@@ -28,6 +29,21 @@ export interface ThisDevice {
   readonly others?: readonly KnownPerson[] | undefined;
   sign(purpose: string, line: string): Promise<{ line: string; key: string; signature: string }>;
   renew(why: HostRenewal): Promise<void>;
+}
+
+export function backupProof(remote: () => string | null, device: ThisDevice) {
+  const scope = async () => {
+    const id = remote();
+    return id ? hash("orbit/obsidian-sync-vault/1\n" + id) : null;
+  };
+  return {
+    scope,
+    async sign(line: string) {
+      const receipt = readReceipt(line);
+      if (!receipt) throw new Error("Invalid backup receipt");
+      return device.key && receipt.vault === await scope() ? device.sign("git-backup", line) : null;
+    },
+  };
 }
 
 export function logKeys(device: ThisDevice, person?: string): Keys | undefined {

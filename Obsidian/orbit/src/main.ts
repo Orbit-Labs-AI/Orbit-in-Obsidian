@@ -1,5 +1,5 @@
 import { getLanguage, Notice, Platform, Plugin, type App } from "obsidian";
-import { filesHeld } from "./contracts/guard.ts";
+import { filesHeld, guardModule } from "./contracts/guard.ts";
 import { enableObsidianSyncOtherTypes, openObsidianSyncSettings, type ObsidianSyncReport } from "./contracts/obsidian-sync.ts";
 import { settingsTab, startsWithOrbit } from "./contracts/config.ts";
 import { transferHost, type TransferSupport } from "./contracts/transfer.ts";
@@ -427,7 +427,7 @@ export default class OrbitPlugin extends Plugin {
         if (this.#closing || this.ready !== opening) return;
         const { start, modules, setup, services, pages, shell, editor, diagrams } = runtime;
         const currentWindow = start(this.app, modules, { ...setup, services: [...setup.services ?? [], shell.serviceFor()] }, tell, {
-          language,
+          language, pages,
           desktop: services.desktop,
           sync: services.obsidianSync,
           restart,
@@ -449,7 +449,14 @@ export default class OrbitPlugin extends Plugin {
         this.#window = currentWindow;
         const running = this.#home = await currentWindow.ready;
         if (this.#closing || this.ready !== opening) return;
+        if (modules.some(({ of }) => of.id === guardModule.id)) {
+          const guard = running.orbit.part(guardModule.id);
+          if (guard.on) await guard.start().catch(error => running.orbit.report(guardModule.id, error));
+        }
+        if (this.#closing || this.ready !== opening) return;
         await services.attach(running.orbit);
+        if (this.#closing || this.ready !== opening) return;
+        await pages.recover();
         if (!this.#closing && this.ready === opening) {
           shell.attach(running.orbit);
           running.orbit.me.on(filesHeld, items => {

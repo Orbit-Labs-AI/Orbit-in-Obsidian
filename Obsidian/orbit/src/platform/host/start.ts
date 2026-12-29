@@ -1,10 +1,14 @@
 import { Platform, type App, type Events, type FileSystemAdapter } from "obsidian";
+import { receiptScope } from "../../contracts/git-backup.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { offer as offerService, Orbit, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
 import { privateFiles, type PrivateFiles } from "../../contracts/services.ts";
+import { transport } from "../../contracts/sync.ts";
+import { offer as offerService, Orbit, Refusal, type Clock, type Module, type Setup } from "../../kernel/index.ts";
+import { syncVault } from "../obsidian-sync/borrowed.ts";
+import type { PagesRuntime } from "../pages/obsidian.ts";
 import { createPrivateFiles, isDefaultPrivateFiles } from "../services/private-files.ts";
 import { clock } from "./clock.ts";
-import { device, ephemeralDevice, hash, random, type HostRenewal, type ThisDevice } from "./device.ts";
+import { backupProof, device, ephemeralDevice, hash, random, type HostRenewal, type ThisDevice } from "./device.ts";
 import { phone, watched, type Disk, type Storage } from "./disk.ts";
 import { deviceServices, kernel, type Host } from "./kernel.ts";
 import type { Local } from "./local.ts";
@@ -27,27 +31,30 @@ import { beforeFirstStore, forRecords } from "./records.ts";
 import type { ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 import { guarded, offline, projection, recover } from "./storage.ts";
 
-function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void): Disk["watch"] {
+function watch(app: App, time: Clock, life: AbortSignal, arrived: (path?: string) => void, touched: (path: string, folder: boolean, deleted: boolean) => void) {
   const { vault } = app;
   let report: ((path?: string) => void) | undefined;
-  const notify = (path: string) => {
-    if (path.startsWith("Orbit/") && !path.includes("/.")) report?.(path.slice(6));
-    else arrived(path);
-  };
+  const brought = (path: string) => { if (path.startsWith("Orbit/") && !path.includes("/.")) report?.(path.slice(6)); else arrived(path); };
+  const notify = (path: string, folder = false, deleted = false) => { touched(path, folder, deleted); brought(path); };
   const refs = [
     vault.on("create", file => notify(file.path)),
     vault.on("modify", file => notify(file.path)),
-    vault.on("delete", file => notify(file.path)),
-    vault.on("rename", (file, old) => { notify(old); notify(file.path); }),
-    (vault as Events).on("raw", path => { if (typeof path === "string" && path.startsWith(vault.configDir + "/")) arrived(path); }),
+    vault.on("delete", file => notify(file.path, "children" in file, true)),
+    vault.on("rename", (file, old) => { notify(old, "children" in file); notify(file.path); }),
+    (vault as Events).on("raw", path => {
+      if (typeof path !== "string") return;
+      if (path.startsWith(vault.configDir + "/")) arrived(path);
+      else if (path.includes(".git")) touched(path, false, false);
+    }),
   ];
   life.addEventListener("abort", () => { for (const ref of refs) vault.offref(ref); }, { once: true });
-  return (changed, signal) => {
+  const observe: Disk["watch"] = (changed, signal) => {
     if (signal.aborted) return;
     report = changed;
     time.woke(() => arrived(), signal);
     signal.addEventListener("abort", () => { report = undefined; }, { once: true });
   };
+  return { observe, brought };
 }
 
 export interface PendingIdentity {
@@ -59,6 +66,7 @@ export interface PendingIdentity {
 interface Options {
   readonly language: "en" | "zh";
   readonly desktop?: boolean;
+  readonly pages?: Pick<PagesRuntime, "note">;
   readonly sync?: ObsidianSyncRuntime;
   readonly carrier?: "git" | "obsidian-sync" | null;
   restart(): void;
@@ -225,7 +233,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
   }
 
   const lifetime = new AbortController();
-  let orbit: Orbit | undefined;
+  let orbit: Orbit | undefined, carrying: Promise<void> | undefined;
   let leavingDone: Promise<void> | undefined;
   let transitioning: Promise<void> | undefined;
   let closed = false;
@@ -238,6 +246,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       finally {
         orbit = undefined;
         lifetime.abort();
+        await carrying;
       }
     })();
     return leavingDone;
@@ -252,7 +261,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     } finally {
       orbit = undefined;
       lifetime.abort();
-      await memory.close();
+      try { await carrying; } finally { await memory.close(); }
     }
   }
 
@@ -278,7 +287,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       tell({ en: "Team data detected. Orbit is restarting in team mode. Drafts stay here. Check Orbit/private/ and its history before sharing this vault.",
         zh: "检测到团队数据，Orbit 正以团队模式重新启动。草稿保留在本机。共享仓库前请检查 Orbit/private/ 及其历史。" });
     });
-    const observe = watch(app, time, lifetime.signal, status.arrived);
+    const desktop = place.mobile ? undefined : await import("../desktop/git-carrier/obsidian.ts");
+    const gitHost = desktop?.gitCarrier({ app, clock: time, pages: options.pages, obsidianSync: () => options.carrier === "obsidian-sync", signal: lifetime.signal });
+    const git = gitHost?.carrier;
+    const { observe, brought } = watch(app, time, lifetime.signal, status.arrived, (path, folder, deleted) => git?.touched(path, { folder, deleted }));
     const space = provisional && answer !== "solo" ? { kind: "team" as const, name: app.vault.getName() } : await abortable(status.open(), signal);
     signal.throwIfAborted();
 
@@ -453,7 +465,12 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
       get keeps() { return files.keeps; },
       async write(path, text) {
         await files.write(path, text);
+        git?.touched("Orbit/" + path);
         await memory.registration?.written(path, text).catch(() => tell(lost));
+      },
+      async remove(path) {
+        await files.remove(path);
+        git?.touched("Orbit/" + path, { byOrbit: true, deleted: true });
       },
       async list(folder, _, also, scan) {
         const before = cleanBefore;
@@ -465,7 +482,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     const who = { id: current.id, name: current.name ?? (options.language === "zh" ? "我" : "Me") };
     const host: Running["host"] = {
       person: who, profile: account,
-      disk, carrier: sync ? forRecords(carrier, sync) : carrier,
+      disk, carrier: sync ? forRecords(git ?? carrier, sync) : git ?? carrier,
       local, device: guardedDevice, clock: time,
       privacy: { tell },
       ...(memory.versions && { versions: account.prefix ? local : memory.versions }),
@@ -474,7 +491,9 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     signal.throwIfAborted();
     const called = current.name ?? "";
     const services = memory.writable() ? deviceServices(guardedDevice, { name: deviceName, form, called }) : [];
-    const configured = setup.services ?? [];
+    const proof = backupProof(() => syncVault(app), guardedDevice);
+    const configured = [...setup.services ?? [], offerService(receiptScope, { current: proof.scope })];
+    if (git) configured.push(offerService(transport, git));
     const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
     const supplied = hasCustomPrivateFiles
       ? configured
@@ -486,6 +505,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     });
     opened.me.items(identityReads, items => { identityReader = items[0]?.code; });
     await opened.settled;
+    carrying = git?.start({ brought: files => { for (const { path } of files) brought(path); } }, lifetime.signal);
     if (contestedOffer && contestedOffer.device !== identity.id) {
       await askContestedIdentity(contestedOffer, options, lifetime.signal, tell);
     }

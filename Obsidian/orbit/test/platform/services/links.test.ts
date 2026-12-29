@@ -338,3 +338,56 @@ test("dynamic file creation, edits, renames and deletions update extra links and
 
   ctrl.dispose();
 });
+
+test("createObsidianLinks starts lazily with zero reads or listeners before asked, and stays fail-closed when metadataCache is absent", { tags: ["lifecycle.link-marks"] }, async () => {
+  const world = new World(4);
+  const device = new Device(world, []);
+  const stop = new AbortController();
+  let getFilesCalls = 0;
+  let readCalls = 0;
+  let layoutWaiters = 0;
+  const fake = makeFakeApp();
+  fake.put("A.md", '<img src="pic.png">');
+  fake.put("pic.png", "png");
+  fake.resolvedLinks["A.md"] = {};
+  fake.fireLayoutReady();
+  const wrappedApp: LinksAppLike = {
+    vault: {
+      ...fake.app.vault,
+      getFiles: () => { getFilesCalls++; return fake.app.vault.getFiles(); },
+      cachedRead: f => { readCalls++; return fake.app.vault.cachedRead!(f); },
+    },
+    metadataCache: fake.app.metadataCache,
+    workspace: {
+      layoutReady: true,
+      onLayoutReady: cb => { layoutWaiters++; cb(); },
+    },
+  };
+
+  const ctrl = createObsidianLinks({ app: wrappedApp, clock: device.clock, signal: stop.signal });
+  assert.deepEqual(fake.listenerCounts(), { vault: 0, meta: 0 });
+  assert.equal(getFilesCalls, 0);
+  assert.equal(readCalls, 0);
+  assert.equal(layoutWaiters, 0);
+
+  await ctrl.ready();
+  assert.equal(ctrl.service.complete, true);
+  assert.equal(layoutWaiters, 1);
+  assert.ok(getFilesCalls >= 1);
+  assert.equal(readCalls, 1);
+  assert.deepEqual(ctrl.service.usedBy("pic.png"), ["A.md"]);
+  ctrl.dispose();
+  assert.deepEqual(fake.listenerCounts(), { vault: 0, meta: 0 });
+
+  const bare = createObsidianLinks({
+    app: { vault: { on() {}, offref() {} } } as unknown as LinksAppLike,
+    clock: device.clock,
+    signal: new AbortController().signal,
+  });
+  assert.equal(bare.service.complete, false);
+  assert.deepEqual(bare.service.usedBy("pic.png"), []);
+  assert.deepEqual(bare.service.uses("A.md"), []);
+  assert.equal(bare.service.leads("pic.png", "A.md"), null);
+  await bare.ready();
+  bare.dispose();
+});
