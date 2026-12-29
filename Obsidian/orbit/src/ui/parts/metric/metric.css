@@ -15,17 +15,33 @@
     line-height: 1.25;
   }
 
-  .orbit-metric-open {
-    display: inline-flex;
-    align-items: baseline;
+  .orbit-metric-open,
+  .orbit-metric[data-other] {
     min-block-size: var(--orbit-target);
     min-inline-size: var(--orbit-target);
-    padding-inline: 2px;
     border-radius: var(--radius-s);
-    color: var(--orbit-here);
-    text-decoration: underline;
-    text-underline-offset: 3px;
+    text-align: start;
     cursor: pointer;
+  }
+
+  .orbit-metric:is([data-chosen], [data-other]) {
+    display: block;
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-metric[data-other] {
+    color: var(--orbit-soft);
+  }
+
+  .orbit-metric[data-other] > .orbit-metric-value {
+    display: block;
+    color: var(--orbit-ink);
+    font-size: var(--orbit-part);
+    line-height: calc(var(--orbit-title) * 1.25);
+  }
+
+  .orbit-metric[data-chosen] .orbit-unfolding-action {
+    margin-block: calc((1lh - var(--orbit-target)) / 2);
   }
 
   .orbit-metric-value[data-none] {
