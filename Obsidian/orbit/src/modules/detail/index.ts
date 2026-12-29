@@ -1,9 +1,10 @@
-import { blanks, detailModule, showing, type BlankKey, type Values } from "../../contracts/detail.ts";
+import { blanks, detailModule, history, showing, type BlankKey, type Values } from "../../contracts/detail.ts";
 import { fields } from "../../contracts/editor.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
 import { screens } from "../../ui/host.ts";
 import { Desk } from "./desk.ts";
 import { changes } from "./changes.ts";
+import { drawHistory } from "./history.ts";
 import { sameDraft } from "./rules.ts";
 import { Screen } from "./screen.ts";
 
@@ -25,6 +26,7 @@ export default implement(detailModule, context => {
     return row !== undefined;
   };
   return {
+    gives: { [history.id]: { draw: drawHistory } },
     operations: {
       listChanges: changes(context),
       keepBlank(tx, { blank, by, values, sent }) {

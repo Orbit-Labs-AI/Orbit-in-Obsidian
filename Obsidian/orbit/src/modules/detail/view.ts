@@ -1,4 +1,4 @@
-import { placesOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
+import { history, placesOf, type Choice, type ItemNow, type Line, type Row, type Seen, type Step, type Text, type Values, type Workspace } from "../../contracts/detail.ts";
 import type { Day, Key, Name, Stamp, Type } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
@@ -17,7 +17,7 @@ export type DetailForm = Form<Empty>;
 
 export const pair = ({ zh, en }: Name): Words => [zh, en];
 const both = (make: (language: "zh" | "en") => string): Words => [make("zh"), make("en")];
-const momentOf = (at: string): Words => {
+export const momentOf = (at: string): Words => {
   const time = new Date(at);
   return both(language => `${formatDay(localDay(at) as Day, language)} ${String(time.getHours()).padStart(2, "0")}:${String(time.getMinutes()).padStart(2, "0")}`);
 };
@@ -214,6 +214,8 @@ export const hasBeside = (page: Page): boolean => arrangedOf(page).beside.length
 export class PageView extends View {
   readonly page: Page;
   readonly chosen = state<ReadonlySet<string>>(new Set());
+  readonly historyAt = state<{ act: string } | null>(null);
+  get historyOpen() { return this.#open[history.id]?.value === true; }
   readonly #open: Readonly<Record<string, State<boolean>>>;
   readonly #lists = new Map<string, Omit<Parameters<typeof list<Row>>[0], "rows">>();
   form: DetailForm | null = null;
@@ -226,7 +228,7 @@ export class PageView extends View {
       problem: name => { const found = page.troubles.peek().get(name); return found ? { says: found.says, changed: Boolean(found.wanted) } : null; }, forget: name => page.forget(name),
     }, stay.workspace.kind, life, page.parts.map(part => part.name));
     this.page = page;
-    this.#open = Object.fromEntries(page.parts.map(part => [part.name, state(true)]));
+    this.#open = Object.fromEntries(page.parts.map(part => [part.name, state(part.name !== history.id)]));
   }
 
   path(): Child {
@@ -287,7 +289,7 @@ export class PageView extends View {
     const who = by ? asWritten(by.agent ? by.agent.id : this.source.nameOf("person", by.person)) : words.unknownOrigin;
     return when ? fill(words.wroteBy, { who, when }) : who;
   }
-  version({ path, field }: Rival, { value }: Version): Words {
+  version({ path, field }: Pick<Rival, "path" | "field">, { value }: Version): Words {
     const described = this.page.code.version?.(this.page.key, path, value, this.page.stay);
     if (described !== undefined) return asWritten(described);
     const known = path === field && this.page.data.fields[field], type = this.page.typeOf(field);
@@ -324,6 +326,10 @@ export class PageView extends View {
   }
   line(line: Line, at: number): Child {
     const items = Object.values(line.with ?? {}).flatMap(one => typeof one === "object" && "item" in one ? [one] : []), said = this.lineWords(line);
+    const open = this.#open[history.id], read = line.read;
+    if (read && open) return h(AlertBar, { key: `line:${at}`, text: said, exits: [{
+      label: ["阅读全文", "Read all"], onPress: () => { this.historyAt.value = { act: read }; open.value = true; },
+    }] });
     if (!line.tone && !items.length) return h(AlertBar, { key: `line:${at}`, text: said });
     const [first] = items;
     return h(AlertBar, { key: `line:${at}`, text: said, tone: line.tone ?? "ink", ...(first && { exits: [{ label: fill(words.open, { title: first.title }), onPress: () => this.go(first.item) }] as const }) });
@@ -486,7 +492,7 @@ export class PageView extends View {
     if (data.as === "own") {
       const draw = code?.draw;
       if (!draw) return h(AlertBar, { key: name, text: words.failed });
-      return h(Disclosure, { key: name, title, open: this.#open[name]! }, h(Native, { mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, { item: page.key, at: screen.desk.at.peek() }); } }));
+      return h(Disclosure, { key: name, title, open: this.#open[name]! }, h(Native, { mount: (element: HTMLElement, life: Life) => { screen.draw(draw, element, life, page.stay, name === history.id ? this : { item: page.key, at: screen.desk.at.peek() }); } }));
     }
     const rows = page.rows[name]!.value ?? [], over = rows.filter(row => row.over).length, can = data.add && page.may(name);
     return h(Disclosure, {

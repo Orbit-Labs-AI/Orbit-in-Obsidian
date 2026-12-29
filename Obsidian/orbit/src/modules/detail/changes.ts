@@ -50,6 +50,7 @@ function entry(act: Act, change: Change, before: Map<string, Change>, home: Home
   const solo = context.workspace.kind === "solo";
   return {
     act: act.act, did: act.op, at: stamp.at ?? null,
+    what: change.made ? "created" : !("$gone" in change.set) ? "changed" : change.set.$gone ? "deleted" : "restored",
     source: old ? "import" : act.device === context.device ? "here" : "away",
     by: !by || solo && !by.agent ? null : { person: by.person, agent: by.agent?.id ?? null },
     reason: old ? "" : act.words ?? "", fields: fieldsOf(change, before, home, data, context, eye),

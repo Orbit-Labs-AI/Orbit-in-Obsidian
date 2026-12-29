@@ -1,4 +1,4 @@
-import { collection, contract, flag, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, shape, signal, text, view, whole, writes } from "../kernel/index.ts";
+import { collection, contract, flag, give, json, key, list, maybe, moment, one, operation, orNull, point, Refusal, setting, shape, signal, text, view, whole, writes } from "../kernel/index.ts";
 import { editorModule } from "./editor.ts";
 import { clipboard } from "./services.ts";
 import type { AnyOperation, Day, Done, Draw, Each, Gesture, Key, ListChange, Name, Of, Open, Operation, Options, Revision, Speaker, Stay, Stop, Type } from "../kernel/index.ts";
@@ -279,6 +279,10 @@ export const openNotes = setting({
 
 export const sideView = view({ id: "detail.side", feature: "detail.side", name: { zh: "详情", en: "Details" }, icon: "panel-right", place: "side", input: place });
 
+export const history = give(parts, {
+  id: "detail.history", feature: "task.history",
+  data: { on: "every", name: { zh: "历史", en: "History" }, place: "main", order: 10_000, as: "own" },
+});
 const by = shape({ person: text(80), agent: orNull(text(80)) }), value = json(1_200_010);
 export const listChanges = operation({
   id: "detail.list-changes", feature: "task.history", does: "read", agent: "may",
@@ -287,7 +291,7 @@ export const listChanges = operation({
   input: shape({ item, act: maybe(text(80, { zh: "只看这一次修改", en: "Only this change" })), after: maybe(text(200, { zh: "上一次回答的 more", en: "`more` of the answer before" })), limit: maybe(whole(1, 100)) }),
   output: shape({
     changes: list(shape({
-      act: text(80), source: one(["here", "away", "import"]), at: orNull(moment()), by: orNull(by, { zh: "不能查证时为 null", en: "Null where it can't be verified" }), did: text(200, { zh: "做了什么，例如 task.submit", en: "What was done, such as task.submit" }), reason: text(20_000),
+      act: text(80), source: one(["here", "away", "import"]), what: one(["created", "changed", "deleted", "restored"]), at: orNull(moment()), by: orNull(by, { zh: "不能查证时为 null", en: "Null where it can't be verified" }), did: text(200, { zh: "做了什么，例如 task.submit", en: "What was done, such as task.submit" }), reason: text(20_000),
       fields: list(shape({ field: text(60), name: text(200), from: value, to: value, known: flag({ zh: "能查证原来的值", en: "The old value can be verified" }) }), 60),
     }), 100),
     more: orNull(text(200)), partial: flag({ zh: "有一部分历史还无法读取", en: "Some history is unavailable" }),
@@ -316,6 +320,7 @@ export const detailModule = contract({
   signals: [showing],
   needs: [editorModule],
   points: [items, parts],
+  gives: [history],
   skill: {
     zh: "只有在使用者想看某一条时才用 detail.open；回答里提到条目时写链接就够了。需要他自己填写时用 detail.open-new 带上已知内容，不要替他新建。",
     en: "Use detail.open only when the person wants to see an item; in an answer a link is enough. When he should fill something in himself, use detail.open-new with what you know instead of creating it.",

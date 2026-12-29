@@ -1,10 +1,10 @@
-// The dialog of an item in the real Obsidian, with the real field and the real store, in an isolated profile and vault: node test/modules/detail/detail.app.check.ts [folder for pictures] [phone | judged]
+// The dialog of an item in the real Obsidian, with the real field and the real store, in an isolated profile and vault: node test/modules/detail/detail.app.check.ts [folder for pictures] [phone | judged | history]
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { openOrbitApp } from "../../e2e/app.ts";
 import { Hand, pastFirstPage, shows, walk } from "../../e2e/hand.ts";
 
-export const appParts = ["desk", "phone", "judged"] as const;
+export const appParts = ["desk", "phone", "judged", "history"] as const;
 const [shots, scenario = appParts[0]] = process.env.ORBIT_APP_BUILD ? [process.env.ORBIT_APP_PICTURES, process.argv[2]] : process.argv.slice(2), TEXT = "核对环志编号 with Ada", ENTER = ["Enter", "Enter", 13] as const, ESCAPE = ["Escape", "Escape", 27] as const, META = 4;
 const steps: [string, () => Promise<void>][] = [];
 const step = (name: string, work: () => Promise<void>) => steps.push([name, work]);
@@ -139,6 +139,25 @@ const apart = (task: string, versions: readonly (readonly [string, string])[]) =
   for (const [title, description] of versions) await orbit.store.commit({ op: "task.update", via: "window", by: { person: orbit.me.me }, do: [{ in: "task.tasks", id: task, set: { title, description }, seen: [made], over: { title: [made], description: [made] } }] });
 }, task, versions);
 let given = "";
+const history: typeof steps = [
+  ["Read all opens the report, and an older title can be taken without undoing the submission", async () => {
+    const [key] = (await call("task.create", { title: "Early edition", description: "Verify the names against the species index." }) as any).tasks;
+    await call("task.update", { tasks: [key], set: { title: "Captions for the waders" } });
+    await call("task.submit", { tasks: [key], report: "All 28 captions now match the index. The plumage chart is on page 83." });
+    await call("detail.open", { item: key });
+    await says("All 28 captions now match");
+    await hand.press("open the report", "Read all");
+    await says("All changes");
+    await hand.press("show the whole history", "All changes");
+    await says("Early edition");
+    await hand.run(() => [...document.querySelectorAll("button")].find(one => one.innerText === "Take this value")?.scrollIntoView({ block: "center" }));
+    await hand.picture("changes");
+    await hand.press("take the earlier title", "Take this value", "left", 0);
+    await holds("the title was taken", key, "title", "Early edition");
+    assert.equal(await field(key, "status"), "in-review");
+  }],
+];
+
 const judged: typeof steps = [
   ["a task is given to an agent on its page, and with nothing beside it the text has the width of the dialog", async () => {
     const me = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.me.me);
@@ -258,4 +277,4 @@ const phone: typeof steps = [["on a phone, in Chinese and dark, the page fills t
   await hand.until("one question is left", () => document.querySelector<HTMLElement>(".orbit-dialog")!.innerText.split("换成另一个").length === 2);
 }]];
 
-await walk(session, hand, "detail", ready, scenario === "phone" ? phone : scenario === "judged" ? judged : steps);
+await walk(session, hand, "detail", ready, scenario === "phone" ? phone : scenario === "judged" ? judged : scenario === "history" ? history : steps);

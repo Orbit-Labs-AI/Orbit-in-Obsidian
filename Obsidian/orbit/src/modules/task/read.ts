@@ -126,8 +126,8 @@ export async function report(work: Work, key: Key, stay: Stay): Promise<Line | n
   return {
     read: said.act, with: { who, when: { at: said.at }, words: signs.length > 280 ? signs.slice(0, 280).join("") + "…" : said.words },
     words: said.did === submitTask.id
-      ? { zh: "{who} 在{when}提交验收：{words}", en: "{who} submitted this at {when}: {words}" }
-      : { zh: "{who} 在{when}说明了原因：{words}", en: "{who} gave this reason at {when}: {words}" },
+      ? { zh: "{who} 在{when}提交验收：{words}", en: "{when}: {who} submitted the work. {words}" }
+      : { zh: "{who} 在{when}说明了原因：{words}", en: "{when}: {who} gave this reason. {words}" },
   };
 }
 
