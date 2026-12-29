@@ -29,7 +29,7 @@ const MODULE_PLACES: Readonly<Record<string, Words>> = {
   alphaino: ["对话", "Chat"],
   task: ["任务", "Task"],
   decision: ["决策", "Decision"],
-  message: ["留言", "Message"],
+  message: ["消息", "Message"],
   detail: ["详情", "Detail"],
   note: ["笔记", "Note"],
   editor: ["编辑框", "Text field"],

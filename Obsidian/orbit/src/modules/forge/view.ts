@@ -7,8 +7,8 @@ import { projects, repository, updateProject, type Project } from "../../contrac
 import { tasks, type Task, type TaskKey } from "../../contracts/task.ts";
 import type { Context, Draw, Key, Revision, Screen, Stay } from "../../kernel/index.ts";
 import {
-  AlertBar, Button, EmptyState, ItemLink, LoadingState, Native, Page, Picker, PlainField, Segmented, StateMark, Thread, Time, Toolbar,
-  asWritten, derived, fill, h, list, mount, screens, sentence, state, toast, type Child, type From, type Life, type Surface, type ToolbarAction, type Words,
+  AlertBar, Button, EmptyState, FilterChip, FootLine, ItemLink, LoadingState, Native, Page, Picker, PlainField, StateMark, Thread, Time,
+  asWritten, derived, fill, h, list, mount, screens, sentence, state, toast, type Child, type From, type Life, type Line, type Surface, type Words,
 } from "../../ui/index.ts";
 import { empty, lifetime, withoutItem } from "./client.ts";
 import { address, bound, foreign, itemKey, linked, select, urlOf } from "./display.ts";
@@ -22,15 +22,15 @@ const words = {
   openIdentity: ["打开身份状态", "Open identity status"],
   waitingIdentity: ["正在等待仓库身份核验就绪，完成前不会连接 GitHub。", "Waiting for verified vault identity before connecting to GitHub."],
   disconnect: ["断开连接", "Disconnect"], retry: ["重试", "Retry"], refresh: ["刷新", "Refresh"], loading: ["正在读取…", "Loading…"],
-  search: ["搜索标题、编号、作者或标签", "Search title, number, author or label"], hint: ["搜索条目", "Search items"],
+  search: ["搜索标题、编号、作者或标签", "Search title, number, author or label"], clear: ["清除筛选", "Clear filters"],
   all: ["全部", "All"], issue: ["议题", "Issues"], pull: ["拉取请求", "Pull requests"],
   kind: ["类型", "Type"], status: ["状态", "State"], open: ["未关闭", "Open"], closed: ["已关闭", "Closed"], merged: ["已合并", "Merged"],
   author: ["作者", "Author"], updates: ["更新", "Updated"], checks: ["检查", "Checks"],
   unknown: ["未知", "Unknown"], pending: ["检查中", "Pending"], success: ["检查通过", "Checks passed"], failure: ["检查失败", "Checks failed"],
   none: ["无检查", "No checks"], noItems: ["这个仓库还没有议题或拉取请求。", "No issues or pull requests in this repository."],
   noMatch: ["没有符合条件的条目。", "No matching items."], count: ["显示 {n} 条", "{n} shown"],
-  unknownAge: ["本机副本，无法确定核对时间", "Device copy, age unknown"],
-  fresh: ["刚刚核对过", "Just checked"], recent: ["本机副本，一分钟内核对过", "Device copy, checked less than a minute ago"], copy: ["本机副本，{n} 分钟前核对", "Device copy, checked {n} min ago"],
+  unknownAge: ["这台设备的副本，无法确定核对时间", "Device copy, age unknown"],
+  fresh: ["刚刚核对过", "Just checked"], recent: ["这台设备的副本，一分钟内核对过", "Device copy, checked less than a minute ago"], copy: ["这台设备的副本，{n} 分钟前核对", "Device copy, checked {n} min ago"],
   partial: ["只显示已读到的部分。", "Only part of the result is shown."], waitUntil: ["请等到 {at}。", "Wait until {at}."],
   openWeb: ["在浏览器中打开", "Open in browser"], copyLink: ["复制链接", "Copy link"], copied: ["已复制链接", "Link copied"],
   related: ["关联任务", "Related tasks"], make: ["新建任务", "Create task"], attach: ["关联已有任务", "Connect an existing task"],
@@ -140,7 +140,6 @@ function actions(ctx: Context, stay: Stay, repo: string, item: Item, host: strin
     } },
   ];
 }
-const refresh = (reader: Observer): ToolbarAction => ({ id: "refresh", icon: "refresh-cw", label: words.refresh, onPress: reader.refresh });
 function visible(life: Life, element: HTMLElement, reader: Observer) {
   const doc = element.ownerDocument;
   let inView = false;
@@ -220,28 +219,35 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
       typed.value = "";
       repo.value = name;
     };
-    const filter = (label: Words, value: typeof kind, ids: (keyof typeof words)[]) =>
-      h(Segmented, { label, value, options: ids.map(id => ({ id, label: words[id] })) });
+    const kinds = [{ id: "all", label: words.all, icon: "list" }, { id: "issue", label: words.issue, icon: "circle-dot" }, { id: "pull", label: words.pull, icon: "git-pull-request" }];
+    const scopes = (["open", "closed", "merged"] as const).map(id => {
+      const on = state(false);
+      life.effect(() => { on.value = scope.value === id; });
+      life.effect(() => { if (on.value !== (scope.peek() === id)) scope.value = on.value ? id : "all"; });
+      return { id, on };
+    });
+    /** Each repository of each project is a place under the title. */
+    const places = (): Line[] => all.value.flatMap(row => (row.repositories.length ? row.repositories : [""]).map((id, order): Line => ({
+      id: `forge.${row.key}.${id}`, label: asWritten(id || row.name), ...id && { note: asWritten(row.name) }, icon: row.key === project.value?.key && id === repo.value ? "check" : id ? "book-marked" : "folder", section: "open", order,
+      onPress: () => { selected.value = row.key; repo.value = id; },
+    })));
     return () => {
       const current = project.value, reading = read.value, name = repo.value, login = session.login;
       const rows = select(reading?.items ?? [], search.value, kind.value, scope.value);
       const listed = !!reading && reading.source !== "none";
-      const tools: ToolbarAction[] = [
-        ...(name && login ? [refresh(reader)] : []),
-        ...(current ? [{ id: "add", label: words.add, icon: "folder-plus", onPress: () => { adding.value = !adding.peek(); } }] : []),
-        ...(login ? [{ id: "disconnect", label: words.disconnect, icon: "log-out", onPress: disconnect }] : []),
+      const more: Line[] = [
+        ...(current ? [{ id: "forge.add", label: words.add, icon: "folder-plus", section: "change" as const, onPress: () => { adding.value = !adding.peek(); } }] : []),
+        ...(login ? [{ id: "forge.disconnect", label: words.disconnect, icon: "log-out", section: "danger" as const, onPress: disconnect }] : []),
       ];
+      const told = reading && status(reading, ctx.now(), reader.refresh), calm = !!reading && !reading.problem && !reading.partial && !(reading.until && reading.until > ctx.now());
       return h(Page, {
-        title: words.github, ...(login && { beside: asWritten("@" + login) }),
-        tools: h(Toolbar, { label: words.github, actions: tools }),
-        controls: [
-          current && h(Picker, { label: words.project, place: "cell", value: selected, searchable: true, options: all.value.map(row => ({ id: row.key, label: asWritten(row.name) })) }),
-          name && h(Picker, { label: words.repository, place: "cell", value: repo, options: current?.repositories.map(id => ({ id, label: asWritten(id) })) ?? [] }),
-          listed && h(PlainField, { label: words.search, placeholder: words.hint, place: "cell", value: search, kind: "words", icon: "search", clearable: true }),
-          listed && filter(words.kind, kind, ["all", "issue", "pull"]),
-          listed && filter(words.status, scope, ["all", "open", "closed", "merged"]),
-        ],
-        says: reading && status(reading, ctx.now(), reader.refresh),
+        title: name ? asWritten(name) : words.github, turns: places, ...(login && { beside: asWritten("@" + login) }), more,
+        ...name && login && { tools: [{ id: "forge.refresh", icon: "refresh-cw", label: words.refresh, onPress: reader.refresh }] },
+        ...listed && {
+          find: { label: words.search, value: search }, views: { label: words.kind, value: kind, options: kinds },
+          counts: scopes.map(({ id, on }) => h(FilterChip, { key: id, label: words[id], count: select(reading.items, search.value, kind.value, id).length, on })),
+        },
+        news: !calm && told, foot: calm && h(FootLine, {}, told),
       },
       waitingIdentity.value && h(AlertBar, {
         text: words.waitingIdentity,

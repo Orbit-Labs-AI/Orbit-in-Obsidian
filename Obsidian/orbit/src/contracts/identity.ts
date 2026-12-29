@@ -181,7 +181,7 @@ export const getIdentity = operation({
   does: "read",
   agent: "may",
   name: { zh: "我在这里是谁", en: "Who I am here" },
-  what: { zh: "这台设备、使用它的人、本机 Agent，以及有没有设备在等回答。", en: "This device, who uses it, local agents, and whether a device waits for an answer." },
+  what: { zh: "这台设备、使用它的人、这台设备上的 Agent，以及有没有设备在等回答。", en: "This device, who uses it, agents on this device, and whether any device is waiting for a reply." },
   input: shape({}),
   output: here,
   replaces: ["team/orbit-identity/operation/identity.get"],

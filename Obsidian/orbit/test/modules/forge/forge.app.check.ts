@@ -88,6 +88,17 @@ try {
   assert.equal(account.login, "alice");
   await hand.until("issue titles", () => document.querySelector(".orbit-list-line[data-kind=row]"));
   await capture("list");
+  await hand.run(() => document.querySelector<HTMLButtonElement>(".orbit-page-title button")!.click());
+  await hand.until("the title offers this repository and project", repo =>
+    document.querySelector('[data-line="forge.repository.0"]')?.textContent?.includes(repo) &&
+    document.querySelector('[data-line="forge.project.0"]')?.textContent?.includes("Reading room"), repo);
+  await hand.key("Escape", "Escape", 27);
+  await hand.run(() => document.querySelector<HTMLButtonElement>(".orbit-page-more button")!.click());
+  await hand.until("search, state, repository and account actions", () => ["page.find", "forge.state.merged", "forge.add", "forge.disconnect"].every(id => document.querySelector(`[data-line="${id}"]`)));
+  await hand.run(() => document.querySelector<HTMLElement>('[data-line="forge.state.merged"]')!.click());
+  await hand.until("filtered list", () => document.querySelector(".orbit-page-narrowed") && !document.querySelector(".orbit-menu"));
+  await hand.run(() => document.querySelector<HTMLElement>(".orbit-page-narrowed button")!.click());
+  await hand.until("clearing restores the issues", () => !document.querySelector(".orbit-page-narrowed") && document.querySelector(".orbit-list-line[data-kind=row]"));
   await hand.run(() => document.querySelector<HTMLElement>(".orbit-list-line[data-kind=row]")!.focus());
   await hand.key("Enter", "Enter", 13);
   await hand.until("conversation", () => document.body.innerText.includes("Could we cover the keyboard shortcut"));

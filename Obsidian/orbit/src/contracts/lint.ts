@@ -55,12 +55,12 @@ export const lintRules = point<{ readonly rules: readonly NoteRule[] }, NoteRule
 
 /** The rules that every note has. Others come from the modules that know their part: references, interactive blocks, mentions, properties. */
 export const noteRules = [
-  { id: "lint.conflict", level: "wrong", name: { zh: "合并冲突的标记", en: "Marks of a merge conflict" }, why: { zh: "两个版本叠在同一处。选定之前，Orbit 不读取这篇笔记里的任务，也不写入。", en: "Two versions stand in one place. Until one is chosen, Orbit reads no tasks in this note and writes nothing into it." } },
+  { id: "lint.conflict", level: "wrong", name: { zh: "合并冲突的标记", en: "Merge conflict markers" }, why: { zh: "两个版本叠在同一处。选定之前，Orbit 不读取这篇笔记里的任务，也不写入。", en: "Two versions overlap in one place. Until one is chosen, Orbit reads no tasks from this note and writes nothing to it." } },
   { id: "lint.dead-embed", level: "wrong", name: { zh: "显示不出来的图片和嵌入", en: "Pictures and embeds that show nothing" }, why: { zh: "找不到文件、小标题或块，读者只看到空框。", en: "The file, heading or block can't be found, so readers see an empty frame." } },
   { id: "lint.dead-link", level: "wrong", name: { zh: "打不开的链接", en: "Links that lead nowhere" }, why: { zh: "它们指向的文件、小标题、块或网址不存在。", en: "The file, heading, block or address they name isn't there." } },
   { id: "lint.duplicate-id", level: "wrong", name: { zh: "重复的块 ID", en: "Block IDs used twice" }, why: { zh: "链接只会打开第一处，到不了第二处。", en: "Links open the first place; the second can't be reached." } },
   { id: "lint.heading-skip", level: "hint", name: { zh: "跳级的小标题", en: "Skipped heading levels" }, why: { zh: "大纲和目录里会缺一层，读屏软件也会读错结构。", en: "The outline misses a level, and screen readers announce the wrong structure." } },
-  { id: "lint.no-note", level: "hint", name: { zh: "指向尚未新建的笔记", en: "Links to notes that don't exist yet" }, why: { zh: "点开链接会新建一篇笔记；也可能是名称写错了。", en: "Opening such a link makes a new note; or its name is misspelt." } },
+  { id: "lint.no-note", level: "hint", name: { zh: "指向尚未新建的笔记", en: "Links to notes that don't exist yet" }, why: { zh: "点开链接会新建一篇笔记；也可能是名称写错了。", en: "Opening this link creates a new note, or the note name may be misspelled." } },
   { id: "lint.open-end", level: "wrong", name: { zh: "没有结束的代码、公式或注释", en: "Code, formulas and comments that never end" }, why: { zh: "后面的正文会跟着变成代码或公式，或者不再显示。", en: "The text behind them turns into code or a formula, or disappears." } },
   { id: "lint.picture-words", level: "hint", name: { zh: "没有文字说明的图片", en: "Pictures without words" }, why: { zh: "读屏软件、搜索和导出的 Markdown 都要靠文字说明图片。", en: "Screen readers, search and exported Markdown need words for a picture." } },
   { id: "lint.table-cells", level: "wrong", name: { zh: "单元格数量不对的表格", en: "Tables with missing or extra cells" }, why: { zh: "比表头多出的单元格不会显示。", en: "Cells beyond those of the head aren't shown." } },
@@ -79,8 +79,8 @@ export const noteFinding = shape({
   words: text(500, { zh: "有问题的原文，过长时只有开头", en: "The words that are meant; if they are long, their beginning" }),
   from: position({ zh: "原文从第几个字符开始", en: "Where these words begin, in characters" }),
   to: position({ zh: "原文到第几个字符结束", en: "Where they end" }),
-  at: maybe(text(2_000, { zh: "所在的块，可交给 docmodel.get 和 docmodel.patch", en: "The block they stand in, for docmodel.get and docmodel.patch" })),
-  aside: maybe(flag({ zh: "本人已设为不再提示；不要改动", en: "The person doesn't want to be told of it; leave it as it is" })),
+  at: maybe(text(2_000, { zh: "所在的块，可交给 docmodel.get 和 docmodel.patch", en: "The block they appear in, for docmodel.get and docmodel.patch" })),
+  aside: maybe(flag({ zh: "本人已设为不再提示；不要修改", en: "The person doesn't want to be told of it; leave it as it is" })),
   repairs: maybe(list(shape({
     says: text(500, { zh: "这样改会怎样", en: "What this repair does" }),
     edits: maybe(list(noteEdit, 200, { zh: "照原样交给 docmodel.patch，since 填这次的 version", en: "Hand them to docmodel.patch as they are, with `version` as `since`" })),

@@ -1,7 +1,7 @@
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
 import * as obsidian from "obsidian";
-import { editorInfoField, getLanguage, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
+import { editorInfoField, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Clock, type Module, type Orbit, type Pages, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { vaultIgnores, type VaultIgnores } from "../../contracts/document.ts";
@@ -160,6 +160,7 @@ interface HostServicesOptions {
   readonly signal?: AbortSignal;
   readonly registerEditorExtension: (extension: Extension) => void;
   readonly app: App;
+  readonly language: () => "zh" | "en";
   readonly person?: string;
 }
 
@@ -224,7 +225,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     device,
     clock: time,
     borrowed,
-    getLanguage,
+    language: options.language,
     emit: (sig, snap) => {
       bridge.emit(sig, snap);
       refreshSyncOnline?.();
@@ -280,7 +281,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     parseYaml: typeof obsApi.parseYaml === "function" ? obsApi.parseYaml : undefined,
     getFrontMatterInfo: typeof obsApi.getFrontMatterInfo === "function" ? obsApi.getFrontMatterInfo : undefined,
     notice: (message, timeoutMs) => { new Notice(message, timeoutMs); },
-    language: () => getLanguage(),
+    language: options.language,
   };
   const uninstallLinkGuard = installLinkGuard(app, {
     host: linkGuardHost,
