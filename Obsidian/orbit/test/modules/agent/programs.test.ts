@@ -234,6 +234,10 @@ test("no harness puts a flag that skips a program's own questions into its comma
 
 test("legacy non-Pi rows migrate on check, disconnect cleanly and stay hidden from other members", { tags: ["agent.programs"] }, () => {
   const rows = new Map<string, Record<string, unknown>>();
+  const metadata = (person: string, revision: string) => {
+    const made = { device: "desk", by: { person }, n: 1 };
+    return { made, last: made, revision };
+  };
   const makeContext = (me: string) => ({
     me, device: "desk", workspace: { kind: "team" as const, name: "Harbour" },
     has: () => true, setting: () => [], items: () => () => {},
@@ -245,7 +249,7 @@ test("legacy non-Pi rows migrate on check, disconnect cleanly and stay hidden fr
     get: (_of: unknown, key: string) => rows.get(key),
     all: () => [],
     create: (_of: unknown, values: Record<string, unknown>, more: { key: string }) => {
-      rows.set(more.key, { ...values, program: more.key, $: { made: { device: "desk", by: { person: me }, n: 1 }, revision: "r1" } });
+      rows.set(more.key, { ...values, program: more.key, $: metadata(me, "r1") });
       return more.key;
     },
     change: (_of: unknown, key: string, patch: Record<string, unknown>) => {
@@ -260,7 +264,7 @@ test("legacy non-Pi rows migrate on check, disconnect cleanly and stay hidden fr
   rows.set("program:claude", {
     program: "program:claude", status: "ready", executable: "/opt/bin/claude", version: "1.0.0",
     models: [], why: null, place: null, checkedAt: "2026-12-29T11:00:00.000Z", agreed: notice,
-    $: { made: { device: "desk", by: { person: "ada" }, n: 1 }, revision: "r0" },
+    $: metadata("ada", "r0"),
   });
   assert.equal(ada.about("claude").connected, true);
   assert.equal(bob.about("claude").status, "unchecked");
