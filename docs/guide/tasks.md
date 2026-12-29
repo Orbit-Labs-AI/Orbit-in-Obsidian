@@ -43,6 +43,8 @@ Tasks for the same goal belong to one project. Press **Put it in a project or ta
 
 ## Find a task, put it away, get it back
 
-The search field looks for words. In **List** you can also narrow the tasks with **Filter**, by state, project or priority. If a task seems to be missing, read the last line of the board: it says how many are not shown and why, and offers to show them.
+Type into **Search tasks** at the top of the board, or press **Filter** to narrow it by state, project or priority. The words with a number at the right above the tasks, such as **Overdue**, narrow it with one press; a second press shows everything again. Whatever is in effect stands there and goes with a press. If a task still seems to be missing, open **More** to show finished, canceled or archived tasks.
 
-**Archive** takes a task out of sight and doesn't change its state. **Delete** asks first and then moves the task to the trash. The open task then offers **Restore**. Later you reach the trash through the number of deleted tasks in the last line of the board; if a message lies over that line, close the message first.
+On a phone, search is the magnifying glass, and the views and **Filter** are under **More**. Press a task to see everything that can be done with it.
+
+**Archive** takes a task out of sight and doesn't change its state. **Delete** asks first and then moves the task to the trash. The open task then offers **Restore**. Later you reach the trash through the number of deleted tasks under **More** on the board.

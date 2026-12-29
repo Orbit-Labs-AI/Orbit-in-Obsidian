@@ -1,5 +1,5 @@
 import {
-  conflictDialog, conflictLimits, listConflicts, readConflict, resolveFileConflict, showConflicts, type ConflictKey,
+  conflictDialog, conflictFiles, conflictLimits, listConflicts, readConflict, resolveFileConflict, showConflicts, type ConflictKey,
 } from "../../../contracts/conflict.ts";
 import { syncChanged } from "../../../contracts/sync.ts";
 import { digest, Refusal, type Context, type Draw, type Eye, type Of, type Screen } from "../../../kernel/index.ts";
@@ -80,6 +80,21 @@ export function card(context: Context) {
           if (!life.ended) screen.close();
         } catch (error) { if (!life.ended) failure.value = why(error); }
       };
+      const beside = (shown: Comparison) => async () => {
+        if (life.ended || busy.peek()) return;
+        const { first, second } = shown.issue;
+        try {
+          const { out } = await stay.call(readConflict, { conflict: shown.entry.conflict });
+          if (life.ended) return;
+          const files = context.use(conflictFiles);
+          if (!first.copy || !second.copy || !files.beside || !out.review || out.review !== shown.review) {
+            await load();
+            return;
+          }
+          await files.beside(first.copy, second.copy, stay.signal);
+          if (!life.ended) screen.close();
+        } catch (error) { if (!life.ended) failure.value = why(error); }
+      };
       const choose = (shown: Comparison) => async (take: Comparison["allowed"][number]) => {
         const { entry: { conflict }, review } = shown;
         if (!review || life.ended || busy.peek() || comparison.peek() !== shown) return;
@@ -102,11 +117,11 @@ export function card(context: Context) {
         }
       };
       stay.on(syncChanged, refresh);
-      stay.rights(() => {
+      life.own(stay.rights(() => {
         comparison.value = null;
         questions.value = null;
         refresh();
-      });
+      }));
       void load();
 
       return () => {
@@ -118,7 +133,8 @@ export function card(context: Context) {
         });
         if (item) return [
           all && all.total > 1 && h(UnfoldingAction, { label: ["所有冲突", "All conflicts"], icon: "arrow-left", onPress: back, blocked: busy.value ? ["正在保存", "Saving"] : undefined }),
-          warning, versions(item, stay.me, busy.value, choose(item), open),
+          warning, versions(item, stay.me, busy.value, choose(item), open,
+            item.issue.first.copy && item.issue.second.copy && item.review && context.has(conflictFiles) && context.use(conflictFiles).beside ? beside(item) : undefined),
         ];
         if (!all) return warning ?? h(LoadingState, {});
         if (!all.total) return h(EmptyState, { reason: ["没有待解决的冲突。", "No conflicts to resolve."], announce: true });
@@ -140,7 +156,7 @@ export function card(context: Context) {
     if (!by.agent) { await open(); return { shown: "dialog" }; }
     const offer = toast(ui.here, {
       key: showConflicts.id, lasting: true,
-      text: ["智能体请你核对两版内容。", "Your agent wants you to compare two versions."],
+      text: ["Agent 请你核对两版内容。", "Your agent wants you to compare two versions."],
       action: { label: ["核对", "Compare"], onPress: open },
     });
     context.defer(offer.close);

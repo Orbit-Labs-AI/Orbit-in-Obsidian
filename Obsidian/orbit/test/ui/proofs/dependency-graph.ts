@@ -83,7 +83,7 @@ export const dependencyGraph: readonly Proof[] = [
   { name: "the goal is the title, what can be done now has its person and day, everything else is a name, and the goal stands at the end", async run({ screen }) {
     await open(screen, 1440);
     assert.match((await title(screen))!, /^交付《长江口海岸候鸟手册》第一版给印厂 1月29日$/);
-    assert.deepEqual(await seen(screen), ["U-006", "U-002", "U-007", "U-015", "U-008", "U-009", "U-010", "U-001"]);
+    assert.deepEqual(await seen(screen), ["U-006", "U-002", "U-007", "U-015", "U-008", "U-009", "U-010", "U-011", "U-001"]);
     const facts = await screen.run(root => [...document.querySelectorAll(`${root}-facts`)].map(at => `${at.closest<HTMLElement>("[data-id]")!.dataset.id} ${at.querySelectorAll(`${root}-fact`).length}`), root);
     assert.deepEqual(facts.sort(), ["U-002 2", "U-006 2", "U-008 1"], "U-008 says its day because that contradicts another one");
     const says = await screen.run(root => document.querySelector(`${root}-says`)!.textContent, root);
@@ -285,9 +285,9 @@ export const dependencyGraph: readonly Proof[] = [
   { name: "with ties every card but the goal has a port, and a line names its relation where both of its tasks stand there", async run({ screen }) {
     await open(screen, 1440, { ties: true });
     const found = await screen.run(root => ({ ports: [...document.querySelectorAll<HTMLElement>("[data-port]")].map(at => at.dataset.port).sort(), lines: [...document.querySelectorAll<SVGElement>("[data-line]")].map(({ dataset: { line, from, to } }) => [line, from, to].join(" ")).sort(), all: document.querySelectorAll(`${root}-line`).length, hit: getComputedStyle(document.querySelector(`${root}-hit`)!).strokeWidth }), root);
-    assert.deepEqual(found.ports, ["U-002", "U-006", "U-007", "U-008", "U-009", "U-010", "U-015"]);
-    assert.deepEqual(found.lines, ["blocks U-006 U-007", "blocks U-006 U-015", "blocks U-007 U-008", "blocks U-008 U-009", "blocks U-009 U-010", "parent U-001 U-002", "parent U-001 U-015"]);
-    assert.deepEqual([found.all, found.hit], [9, "24px"], "two more lines end at a word");
+    assert.deepEqual(found.ports, ["U-002", "U-006", "U-007", "U-008", "U-009", "U-010", "U-011", "U-015"]);
+    assert.deepEqual(found.lines, ["blocks U-006 U-007", "blocks U-006 U-015", "blocks U-007 U-008", "blocks U-008 U-009", "blocks U-009 U-010", "blocks U-010 U-011", "parent U-001 U-002", "parent U-001 U-015"]);
+    assert.deepEqual([found.all, found.hit], [10, "24px"], "two more lines end at a word");
     await open(screen, 1440);
     assert.equal(await screen.run(() => document.querySelectorAll("[data-port], [data-line]").length), 0);
   } },
@@ -302,6 +302,7 @@ export const dependencyGraph: readonly Proof[] = [
     await wheel(-60);
     assert.ok((await last())[1]! < next[1]!);
     await screen.size(900, 800, true);
+    await screen.rest(150);
     const swipe = async (from: number, to: number) => { await screen.touch("touchStart", { x: from, y: 300 }); for (let at = 1; at <= 6; at += 1) await screen.touch("touchMove", { x: from + (to - from) * at / 6, y: 302 }); await screen.touch("touchEnd"); await screen.rest(120); };
     const before = await last();
     await swipe(600, 300);

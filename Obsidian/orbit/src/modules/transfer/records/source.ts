@@ -1,15 +1,17 @@
 import type { OldFile, OldKind, OldRemark, OldSource, RecordHost } from "../../../contracts/old-records.ts";
-import { canonical, plain, timeOf } from "../../../shared/old.ts";
+import { Refusal } from "../../../kernel/index.ts";
+import { canonical, plain } from "../../../shared/old.ts";
 import { oldVersions, type OldEvent } from "../../../shared/old-journal.ts";
 
 const team = /^(?:collaboration|agent\/collaboration)\//i, personal = /^Orbit\/(?:data\/|projects\.json$|任务\.md$)/;
 const journal = /^(?:log\/)?(packs\/)?events\/.+\.json$/, admin = /^(?:log\/)?admin\/[^/]+\/[^/]+\.json$/;
+const teamConfig = /^Tools\/obsidian\/(?:(?:projects|sync|protection|collaboration-plugins|team-plugins|access)\.json|allowed_signers)$/i;
 const lost = { en: "This file has not arrived yet.", zh: "这个文件尚未到达。" };
+const unreadable = { en: "This event pack could not be read.", zh: "无法读取这个事件包。" };
 const damaged = { en: "This old event is incomplete or has an unknown format.", zh: "旧事件不完整或格式未知。" };
 const unknown = { en: "No reader claims this kind of old record.", zh: "尚无模块接管此类旧记录。" };
 const conflict = { en: "Two events use this ID with different words.", zh: "两个事件共用编号，内容不同。" };
 const incomplete = { en: "Part of this decision is missing. Wait for the event pack before importing it.", zh: "这项决策的记录不完整，请等事件包到达后再导入。" };
-const noResult = { en: "Voting has ended. No result was found. The event pack may still be on its way.", zh: "投票已结束，尚未找到结果。事件包可能还在同步。" };
 type Entry = { path: string; event?: string; text?: string };
 type Scanned = { entry: OldFile; words: string; decision: OldEvent | undefined };
 type Note = (remark: OldRemark, waiting?: boolean) => void;
@@ -42,14 +44,23 @@ function *events(path: string, text: string, pack: boolean, note: Note) {
 
 async function scan(host: RecordHost, edition: OldSource["edition"], kinds: readonly OldKind[], note: Note, pause: (force?: boolean) => Promise<void>, personalNotes?: Map<string, string>) {
   const paths = new Set<string>(), files: Entry[] = [], seen = new Map<string, Scanned>();
-  const pendingResults = new Set<string>();
+  const failedPacks = new Set<string>();
+  const packProblem: Note = (remark, waiting) => {
+    if (remark.path) failedPacks.add(remark.path);
+    note(remark, waiting);
+  };
   for await (const path of host.paths()) {
     await pause();
     if (!/(^|\/)\./.test(path) && !path.startsWith("/") && !path.includes("\\") && !path.endsWith(".tmp")) paths.add(path);
   }
-  const load = async (path: string) => {
-    const text = await host.read(path);
-    if (text === undefined) note({ is: "waiting", says: lost, path }, true);
+  const load = async (path: string, pack = false) => {
+    let text: string | undefined;
+    try { text = await host.read(path); } catch (error) {
+      if (!pack || error instanceof Refusal || error instanceof Error && error.name === "AbortError") throw error;
+      packProblem({ is: "waiting", says: unreadable, path }, true);
+      return undefined;
+    }
+    if (text === undefined) (pack ? packProblem : note)({ is: "waiting", says: lost, path }, true);
     return text;
   };
   const add = async (entry: Entry, inStore: boolean) => {
@@ -61,7 +72,7 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
   for (const path of paths) {
     await pause();
     const inStore = edition === "team" ? team.test(path) : personal.test(path);
-    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && (path === "Tools/obsidian/projects.json" || path === "Tools/obsidian/sync.json")))) continue;
+    if (!inStore && (team.test(path) || path.startsWith("Orbit/") || !/\.md$/i.test(path) && !(edition === "team" && teamConfig.test(path)))) continue;
     if (personalNotes && edition === "personal" && !inStore) {
       const text = personalNotes.get(path);
       if (text !== undefined) files.push({ path, text });
@@ -84,20 +95,13 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
     }
     if (packed[1] && path.endsWith(".index.json")) {
       const body = path.replace(/\.index\.json$/, ".json");
-      if (!paths.has(body)) {
-        note({ is: "waiting", says: lost, path: body }, true);
-        const text = await load(path);
-        if (text === undefined) continue;
-        const index = parse(path, text, note);
-        if (plain(index) && index.schema === 1 && Array.isArray(index.topics)) for (const topic of index.topics) {
-          if (plain(topic) && topic.kind === "decision" && topic.status === "closed" && typeof topic.id === "string") pendingResults.add(topic.id);
-        }
-      }
+      if (!paths.has(body)) packProblem({ is: "waiting", says: lost, path: body }, true);
       continue;
     }
-    const text = await load(path);
+    const pack = !!packed[1];
+    const text = await load(path, pack);
     if (text === undefined) continue;
-    for (const { id, words, entry, decision } of events(path, text, !!packed[1], note)) {
+    for (const { id, words, entry, decision } of events(path, text, pack, pack ? packProblem : note)) {
       await pause();
       const had = seen.get(id);
       if (!had || words < had.words || words === had.words && path < had.entry.path) seen.set(id, { entry, words, decision });
@@ -107,24 +111,32 @@ async function scan(host: RecordHost, edition: OldSource["edition"], kinds: read
       }
     }
   }
+  const pendingResults = new Set<string>();
+  for (const body of failedPacks) {
+    await pause();
+    const path = body.replace(/\.json$/, ".index.json");
+    if (!paths.has(path)) continue;
+    const text = await load(path);
+    if (text === undefined) continue;
+    const index = parse(path, text, note);
+    if (plain(index) && index.schema === 1 && Array.isArray(index.topics)) for (const topic of index.topics) {
+      if (plain(topic) && topic.kind === "decision" && topic.status === "closed" && typeof topic.id === "string") pendingResults.add(topic.id);
+    }
+  }
   const histories = new Map<string, OldEvent[]>();
   for (const { decision } of seen.values()) if (decision) {
     await pause();
     if (!histories.has(decision.entityId)) histories.set(decision.entityId, []);
     histories.get(decision.entityId)!.push(decision);
   }
-  const now = host.now();
   for (const [id, history] of histories) {
     await pause();
     const state = oldVersions(history);
-    if (!state || pendingResults.has(id) && state.values.status !== "closed") {
+    if (!state || state.roots.length !== 1 || pendingResults.has(id) && state.values.status !== "closed") {
       for (const event of history) {
         seen.delete(event.id);
         note({ is: "missing-pack", says: incomplete, field: "decision", id, path: event.path, words: event.text }, true);
       }
-    } else if (state.values.status === "open" && !state.values.outcome && typeof state.values.closesAt === "string" && timeOf(state.values.closesAt) <= now) {
-      const last = state.heads[0]!;
-      note({ is: "missing-pack", says: noResult, field: "decision", id, path: last.path, words: last.text }, true);
     }
   }
   for (const { entry } of seen.values()) { await pause(); await add(entry, true); }

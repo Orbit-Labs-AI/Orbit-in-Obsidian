@@ -3,19 +3,56 @@ import { execFileSync } from "node:child_process";
 import { hash } from "node:crypto";
 import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
-import { parseArgs } from "node:util";
+import { join, relative, sep } from "node:path";
+import { parseArgs, stripVTControlCharacters } from "node:util";
 import { discoverTestFiles } from "../Obsidian/orbit/scripts/test-files.ts";
 import { checkRange, checkTitle } from "./repo-check.mjs";
-import { checkLicenses, hostedTestGroups, PACKAGE_TEST_GROUPS, partitionPackageTests, plan } from "./ci-plan.mjs";
+import { checkProvenance } from "./provenance-guard.mjs";
+import { checkLicenses, hostedTestGroups, PACKAGE_TEST_GROUPS, partitionLegacyTests, partitionPackageTests, plan } from "./ci-plan.mjs";
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", timeout: 30000 });
 const names = value => value.split("\0").filter(Boolean);
 const GROUP_MODES = ["full", "changed"];
+const LINUX_PARTS = ["1", "2", "3", "4"];
+const legacyGroup = /^legacy-([1-9]\d*)$/;
+const commandTimeout = 300_000;
+
+function checkGroup(group, push) {
+  if (push) {
+    if (!LINUX_PARTS.includes(group)) throw new Error(`Unknown Linux part: ${group}`);
+    return;
+  }
+  if (!PACKAGE_TEST_GROUPS.includes(group) && !legacyGroup.test(group)) {
+    throw new Error(`Unknown package test group: ${group || "(missing)"} (expected ${PACKAGE_TEST_GROUPS.join(", ")} or legacy-N)`);
+  }
+}
+
+export function testAnnotations(output) {
+  const annotations = new Set();
+  const lines = stripVTControlCharacters(output).replaceAll("\\", "/");
+  for (const [, path, line, col] of lines.matchAll(/^test at ((?:test|Obsidian|scripts)\/[\w./ -]+):([1-9]\d*):([1-9]\d*)\r?$/gm)) {
+    if (path.split("/").includes("..")) continue;
+    const file = path.startsWith("test/") ? "Obsidian/orbit/" + path : path;
+    annotations.add(`::error file=${file},line=${line},col=${col}::Test failed at ${file}:${line}`);
+  }
+  return [...annotations];
+}
 
 function run(program, ...args) {
   console.log(">", program, ...args);
-  execFileSync(program, args, { stdio: "inherit", timeout: 300000 });
+  const hostedTest = process.env.GITHUB_ACTIONS === "true" && args.some(arg => ["test", "test:changed", "--test"].includes(arg));
+  const options = { timeout: commandTimeout, stdio: "inherit" };
+  if (!hostedTest) return execFileSync(program, args, options);
+  try {
+    const output = execFileSync(program, args, { ...options, stdio: ["ignore", "pipe", "inherit"], maxBuffer: 32 * 1024 * 1024 });
+    process.stdout.write(output);
+  } catch (error) {
+    if (error.stdout) {
+      process.stdout.write(error.stdout);
+      for (const annotation of testAnnotations(error.stdout.toString())) console.error(annotation);
+    }
+    throw error;
+  }
 }
 
 function npm(...args) {
@@ -31,7 +68,7 @@ export function fingerprints(dir) {
     if (entry.isDirectory()) continue;
     if (!entry.isFile()) throw new Error(`Not a regular output file: ${entry.name}`);
     const path = join(entry.parentPath, entry.name);
-    result[relative(dir, path)] = hash("sha256", readFileSync(path));
+    result[relative(dir, path).split(sep).join("/")] = hash("sha256", readFileSync(path));
   }
   if (!Object.keys(result).length) throw new Error("Build produced no files");
   return result;
@@ -123,26 +160,24 @@ export function parseCli(argv, env = process.env) {
     allowPositionals: true
   });
   if (positionals.length > 1) {
-    throw new Error("Usage: node scripts/ci.mjs [--phase fast|changed|windows|daily|group:<name>|group] [--mode full|changed] [ref]");
+    throw new Error("Usage: node scripts/ci.mjs [--phase fast|changed|windows|daily|coverage|group:<name>|group] [--mode full|changed] [ref]");
   }
   const ref = positionals[0] ?? env.PR_BASE ?? "origin/next";
   const raw = values.phase ?? "all";
-  if (raw === "all" || raw === "fast" || raw === "changed" || raw === "windows" || raw === "daily") {
+  if (raw === "all" || raw === "fast" || raw === "changed" || raw === "windows" || raw === "daily" || raw === "coverage") {
     if (values.mode) throw new Error("--mode is only valid with --phase group");
     return { ref, phase: raw, group: null, mode: null };
   }
   if (raw === "group" || raw.startsWith("group:")) {
     const group = raw === "group" ? (env.CI_TEST_GROUP ?? "") : raw.slice("group:".length);
-    if (!PACKAGE_TEST_GROUPS.includes(group)) {
-      throw new Error(`Unknown package test group: ${group || "(missing)"} (expected ${PACKAGE_TEST_GROUPS.join(", ")})`);
-    }
+    checkGroup(group, env.GITHUB_EVENT_NAME === "push");
     const mode = values.mode ?? (env.CI_TEST_MODE || "full");
     if (!GROUP_MODES.includes(mode)) {
       throw new Error(`Unknown package test mode: ${mode} (expected ${GROUP_MODES.join(", ")})`);
     }
     return { ref, phase: "group", group, mode };
   }
-  throw new Error(`Unknown phase: ${raw} (expected all, fast, changed, windows, daily, or group:<name>)`);
+  throw new Error(`Unknown phase: ${raw} (expected all, fast, changed, windows, daily, coverage, or group:<name>)`);
 }
 
 function collectAffectedPackageTests(base, job, selectAffected, readPackageTests) {
@@ -171,6 +206,23 @@ export function verify(ref, io = {}) {
   const log = io.log ?? console.log;
   const execPath = io.execPath ?? process.execPath;
   const selectAffected = io.selectPackageTests ?? (base => discoverAffectedPackageTests(base, execPath));
+  const push = env.GITHUB_EVENT_NAME === "push";
+  const baseline = push && /^0{40}$/.test(ref);
+  const changes = () => {
+    const base = push ? (baseline ? "HEAD^1" : ref) : execGit("merge-base", ref, "HEAD").trim();
+    const files = names(execGit("ls-files", "-z"));
+    const changed = names(execGit("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"));
+    return { base, files, changed };
+  };
+  const runShard = (shards, index) => {
+    const files = shards[index];
+    if (!files) throw new Error(`No legacy shard ${index + 1} of ${shards.length}`);
+    const label = `Legacy shard ${index + 1}/${shards.length}`;
+    log(`${label}: ${files.length} files (timeout ${commandTimeout / 1000}s)`);
+    execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...files);
+    log(`${label} passed`);
+  };
+  const runShards = shards => shards.forEach((_, i) => runShard(shards, i));
   const phase = io.phase ?? "all";
   const group = io.group ?? null;
   const mode = io.mode ?? "full";
@@ -178,24 +230,64 @@ export function verify(ref, io = {}) {
     if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `${key}=${value}\n`);
   });
 
-  if (!["all", "fast", "changed", "windows", "daily", "group"].includes(phase)) {
+  if (!["all", "fast", "changed", "windows", "daily", "coverage", "group"].includes(phase)) {
     throw new Error(`Unknown phase: ${phase}`);
   }
 
-  if (phase === "group") {
-    if (!PACKAGE_TEST_GROUPS.includes(group)) {
-      throw new Error(`Unknown package test group: ${group} (expected ${PACKAGE_TEST_GROUPS.join(", ")})`);
+  if (push && phase === "fast" && env.GITHUB_REF === "refs/heads/ci/next") {
+    const newest = execGit("rev-parse", "--verify", "refs/remotes/origin/next").trim();
+    if (newest !== execGit("rev-parse", "HEAD").trim()) {
+      log("A newer next has superseded this marker; no checks started.");
+      writeOutput("stale", "true");
+      return;
     }
+  }
+
+  if (phase === "coverage") {
+    const dir = env.CI_ROUND_DIR;
+    if (!dir) throw new Error("Missing CI_ROUND_DIR");
+    const sha = execGit("rev-parse", "HEAD").trim();
+    const manifests = LINUX_PARTS.map(part => join(dir, `orbit-linux-${sha}-${part}`, "round.json"));
+    for (const file of manifests) {
+      let round;
+      try {
+        round = readJson(file);
+      } catch (error) {
+        throw new Error(`Incomplete coverage for ${sha}: cannot read ${file}`, { cause: error });
+      }
+      if (round.commit !== sha || round.clean !== true) throw new Error(`Incomplete coverage for ${sha}: wrong or dirty revision in ${file}`);
+      const failures = round.files.flatMap(row => (row.red ?? []).map(error => `test at ${error.at}`));
+      for (const annotation of testAnnotations(failures.join("\n"))) log(annotation);
+    }
+    if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
+    execNpm("test", "--", ...manifests.flatMap(file => ["--join", file]), "--out", join(dir, "joined"));
+    return;
+  }
+
+  if (phase === "group") {
+    checkGroup(group, push);
     if (!GROUP_MODES.includes(mode)) {
       throw new Error(`Unknown package test mode: ${mode} (expected ${GROUP_MODES.join(", ")})`);
     }
+    if (push && mode !== "full") throw new Error("Linux parts only support full rounds");
+    if (push && !env.CI_ROUND_OUT) throw new Error("Missing CI_ROUND_OUT");
     if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
+    if (push) {
+      const { files, changed } = changes();
+      const shards = partitionLegacyTests(plan(files, changed, read, { baseline }).tests);
+      execNpm("test", "--", "--share", `${group}/${LINUX_PARTS.length}`, "--out", env.CI_ROUND_OUT);
+      for (let i = LINUX_PARTS.indexOf(group); i < shards.length; i += LINUX_PARTS.length) runShard(shards, i);
+      return;
+    }
     let pool;
-    if (mode === "changed") {
-      const base = execGit("merge-base", ref, "HEAD").trim();
-      const files = names(execGit("ls-files", "-z"));
-      const changed = names(execGit("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"));
-      const job = plan(files, changed, read);
+    const legacy = legacyGroup.exec(group);
+    if (legacy || mode === "changed") {
+      const { base, files, changed } = changes();
+      const job = plan(files, changed, read, { baseline });
+      if (legacy) {
+        runShard(partitionLegacyTests(job.tests), Number(legacy[1]) - 1);
+        return;
+      }
       pool = job.scripts ? collectAffectedPackageTests(base, job, selectAffected, readPackageTests) : [];
     } else {
       pool = readPackageTests();
@@ -223,15 +315,11 @@ export function verify(ref, io = {}) {
     execNpm("run", "check:boundaries");
     execNpm("run", "check:budgets");
     const scriptTests = files.filter(file => /^scripts\/.*\.test\.[cm]?[jt]s$/.test(file)).sort();
-    for (let i = 0; i < scriptTests.length; i += 64) {
-      execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...scriptTests.slice(i, i + 64));
-    }
+    runShards(partitionLegacyTests(scriptTests));
     return;
   }
 
-  const base = execGit("merge-base", ref, "HEAD").trim();
-  const files = names(execGit("ls-files", "-z"));
-  const changed = names(execGit("diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"));
+  const { base, files, changed } = changes();
 
   if (phase === "changed") {
     const job = plan(files, changed, read);
@@ -277,19 +365,26 @@ export function verify(ref, io = {}) {
         }
       }
     }
-    for (let i = 0; i < job.tests.length; i += 64) {
-      execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...job.tests.slice(i, i + 64));
-    }
+    runShards(partitionLegacyTests(job.tests));
     return;
   }
 
-  const headRef = env.PR_HEAD || "HEAD";
-  const rangeBase = headRef === "HEAD" ? base : execGit("merge-base", ref, headRef).trim();
-  verifyTitle(env.PR_TITLE ?? execGit("log", "-1", "--no-merges", "--format=%s").trim());
-  verifyRange(rangeBase, headRef);
+  if (push) {
+    verifyRange(base, "HEAD");
+  } else {
+    const headRef = env.PR_HEAD || "HEAD";
+    const rangeBase = headRef === "HEAD" ? base : execGit("merge-base", ref, headRef).trim();
+    verifyTitle(env.PR_TITLE ?? execGit("log", "-1", "--no-merges", "--format=%s").trim());
+    verifyRange(rangeBase, headRef);
+  }
   const manifests = files.filter(file => /(?:^|\/)package\.json$/.test(file)).map(file => [file, readJson(file)]);
   verifyLicenses(manifests, files.includes("package-lock.json") ? readJson("package-lock.json") : null);
-  const job = plan(files, changed, read);
+  if (phase === "fast") {
+    const result = (io.checkProvenance ?? checkProvenance)();
+    if (!result.ok) throw new Error(`Provenance check failed:\n${result.errors.join("\n")}`);
+  }
+  const hostedRound = phase === "fast" && push;
+  const job = plan(files, changed, read, { baseline, hostedRound });
   log("Base", base, "|", changed.length, "changed paths;", job.reasons.join("; "));
   if (job.docs) log("Documentation: npm run check:docs");
   if (job.registry) log("Registry: npm run check:registry");
@@ -309,8 +404,8 @@ export function verify(ref, io = {}) {
     execRun(execPath, job.oldBuild, "--check");
     execReproduce(out => execRun(execPath, job.oldBuild, "--out", out));
   }
-  let testGroups = [];
-  let testMode = "inline";
+  let testGroups = hostedRound ? LINUX_PARTS : [];
+  let testMode = hostedRound ? "full" : "inline";
   if (job.scripts || job.docs || job.registry) {
     if (env.GITHUB_ACTIONS === "true") execNpm("ci", "--ignore-scripts", "--no-audit", "--no-fund");
     if (job.docs) execNpm("run", "check:docs");
@@ -318,9 +413,12 @@ export function verify(ref, io = {}) {
     if (job.scripts) {
       execNpm("run", "typecheck");
       execNpm("run", "check:boundaries");
+      execNpm("run", "check:craft");
       execReproduce(out => execNpm("run", "build", "--", "--out", out));
       execNpm("run", "check:budgets");
-      if (!job.fullTests) {
+      if (hostedRound) {
+        log(`Full Linux round in ${LINUX_PARTS.length} parts`);
+      } else if (!job.fullTests) {
         const affected = collectAffectedPackageTests(base, job, selectAffected, readPackageTests);
         const split = hostedTestGroups(affected, false);
         if (phase === "fast" && split.length) {
@@ -349,13 +447,18 @@ export function verify(ref, io = {}) {
       }
     }
   }
-  for (let i = 0; i < job.tests.length; i += 64) {
-    execRun(execPath, "--test", "--test-timeout=60000", "--test-concurrency=2", ...job.tests.slice(i, i + 64));
+  const shards = hostedRound ? [] : partitionLegacyTests(job.tests);
+  if (phase === "fast" && shards.length > 1) {
+    testGroups.push(...shards.map((_, i) => `legacy-${i + 1}`));
+    if (testMode === "inline") testMode = "changed";
+    log(`Legacy tests: ${job.tests.length} files in ${shards.length} parallel shards`);
+  } else {
+    runShards(shards);
   }
   if (phase === "fast") {
     writeOutput("test_groups", JSON.stringify(testGroups));
     writeOutput("test_mode", testMode);
-    writeOutput("windows_checks", job.windowsChecks ? "true" : "false");
+    writeOutput("windows_checks", !push && job.windowsChecks ? "true" : "false");
   }
 }
 

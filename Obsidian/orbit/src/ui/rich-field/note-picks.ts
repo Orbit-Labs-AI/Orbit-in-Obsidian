@@ -182,7 +182,7 @@ export function createNotePicksExtension(runtime: NotePicksRuntime): NotePicksEx
         get paragraph() { return paragraphFor(pick.from); },
         text: () => view.state.doc.toString(),
       }));
-      if (!action) continue;
+      if (!action?.label && !action?.icon) continue;
       ranges.push(
         Decoration.widget({
           side: 1,
