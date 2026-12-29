@@ -1,4 +1,5 @@
 import { walk } from "../../e2e/hand.ts";
+import { tabTo } from "./surfaces.ts";
 import { sideWalk } from "./side-walk.ts";
 
 const NOTE = "Notes/Blocks.md", LONG = "Notes/Long.md";
@@ -29,12 +30,22 @@ const framed = (label: string, selector: string, words: readonly string[] = [""]
   return Math.abs(box.top - top) < 24 && Math.abs(box.bottom - bottom) < 24 && box.width > 100;
 }, selector, words as string[]);
 /** The box is open on exactly this, and closes again without a word. */
+const draft = '.orbit-margin-card[data-open][data-card="new"]';
 const box = async (words: readonly string[], picture?: string) => {
-  await until("the box on " + words.join(", "), words => { const text = document.querySelector<HTMLElement>(".orbit-dialog")?.innerText ?? ""; return (words as string[]).every(one => text.includes(one)) && !!document.activeElement?.closest(".orbit-dialog .orbit-composer"); }, words as string[]);
+  await until("the new margin composer has the keyboard", draft => document.activeElement?.closest(draft + " .orbit-composer"), draft);
+  const expand = draft + ' .orbit-thread-passage .orbit-thread-fold-btn[aria-expanded="false"]';
+  if (await hand.run(selector => Boolean(document.querySelector(selector)), expand)) {
+    await tabTo(session, expand, true);
+    await key("Enter");
+  }
+  await until("the box on " + words.join(", "), (draft, words) => {
+    const quote = document.querySelector<HTMLElement>(draft + " .orbit-thread-passage-text")?.innerText ?? "";
+    return words.every(one => quote.includes(one));
+  }, draft, words);
   same("nobody is choosing any more", await hand.run(() => document.querySelectorAll(".orbit-note-strip, .orbit-note-frame").length), 0);
   if (picture) await hand.picture(picture);
   await key("Escape");
-  await until("the box is closed", () => !document.querySelector(".orbit-dialog"));
+  await until("the box is closed", () => !document.querySelector(".orbit-margin-card[data-open], .orbit-dialog"));
 };
 /** Obsidian saves later, so what stands in the window counts as well. */
 const unchanged = async () => { same("the note in the window", await hand.run(() => (window as any).app.workspace.getLeavesOfType("markdown")[0].view.getViewData()), BODY); same("the note", (await session.readVaultFile(NOTE)).text, BODY); };

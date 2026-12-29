@@ -19,6 +19,11 @@ See the [roadmap](ROADMAP.md) for work still planned.
 - [Switching from earlier versions](docs/guide/earlier.md) keeps reviews, card positions and task completion dates. An earlier approval does not confirm the current note.
 - The switch dialog names missing import and sync requirements. A task link can follow two earlier renames even when the task was edited later.
 - Earlier daily task counts and Personal word counts carry over without sharing private writing data. Daily mention totals accept a count for each person.
+- On touchscreens, a task’s expand button no longer overlaps its status control. Comment boxes now have a single underline, and the send button is filled only when enabled.
+
+### Fixed
+
+- With automatic authorship off, **New note** lets you [credit yourself on one shared note](docs/guide/together.md) without changing the team setting.
 - Opening a team vault no longer writes an empty day of statistics on restart. Writing counts stay private until the team’s private folder policy is settled.
 - Permanently erasing a record now counts and clears the follow-up questions, proposals and change plans stored on this device for the affected requests. Other requests are untouched.
 - The [file list](docs/guide/panes.md) now opens the assigned member folder even when the panes load late. It no longer shows a startup error while waiting for the window session.

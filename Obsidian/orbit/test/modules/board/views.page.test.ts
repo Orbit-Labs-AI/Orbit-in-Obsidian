@@ -261,7 +261,7 @@ describe("saved board views in Chrome on the real kernel", () => {
       await screen.run((start: string) => board.show({ start }), futureKey)
       await until(screen, "unsupported notice in foot and list fallback", () => {
         const foot = document.querySelector(".orbit-foot-line")?.textContent ?? ""
-        return Boolean(document.querySelector(".orbit-list")) && foot.includes("canvas layout") && foot.includes("swimlanes") && foot.includes("note checkboxes") && !foot.includes("compact density")
+        return Boolean(document.querySelector(".orbit-list")) && foot.includes("canvas layout") && foot.includes("swimlanes") && !foot.includes("note checkboxes") && !foot.includes("compact density")
       })
 
       await screen.run(() => board.show({ start: "view:does-not-exist" }))

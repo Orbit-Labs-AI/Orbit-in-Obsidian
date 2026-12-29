@@ -157,7 +157,8 @@ Makes a note in a folder and never replaces a file. In a team it can name co-aut
 | `title` | `string (<= 300)` | Yes | The title, which is also the name of the file, without .md |
 | `path` | `string (<= 1000)` | No | In which folder; a note stands for its folder, and empty means the top of the vault |
 | `text` | `string (<= 1000000)` | No | Its Markdown; left out, the note is empty |
-| `authors` | `array<string (<= 80)> (<= 50)` | No | Co-authors, in a team only; Orbit records the person and the agent by itself |
+| `authors` | `array<string (<= 80)> (<= 50)` | No | Co-authors of a team note, excluding yourself |
+| `creditMe` | `boolean` | No | Credit yourself on this shared note only, from the New note window. Does not change team settings. |
 | `key` | `string (<= 200)` | No | A name for this piece of work: asked twice, the note is made once |
 
 #### Answer

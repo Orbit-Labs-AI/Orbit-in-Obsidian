@@ -7,7 +7,6 @@ import {
   type Module,
 } from "../../../src/kernel/index.ts";
 import { choice } from "../../../src/shared/block/values.ts";
-import { source } from "../../../src/shared/block/sources.ts";
 import { words } from "../../../src/shared/block/words.ts";
 
 const readItems = operation({
@@ -79,26 +78,6 @@ const itemsKindCode: KindCode = {
   },
 };
 
-const formKindData: KindData = {
-  name: "form",
-  words: words("Form", "表单"),
-  when: words("Adds a row to a table.", "向表格添加一行。"),
-  icon: "form-input",
-  examples: [words("form: Log\ninto: table above", "form: 记录\ninto: table above")],
-};
-
-const formKindCode: KindCode = {
-  lines: {
-    into: { words: words("Into", "写到哪里"), takes: source() },
-  },
-  inputs: { usual: "component.add-row" },
-  wants: values => ({ table: (values["into"] as { table: "above" | "below" } | undefined) ?? { table: "above" } }),
-  shows(_values, { bound }, _here, title): Shown {
-    const says = bound?.says ?? "";
-    return { title, says, empty: says, parts: [] };
-  },
-};
-
 const optionalKindData: KindData = {
   name: "report",
   words: words("Report", "报告"),
@@ -114,7 +93,6 @@ const demoContract = contract({
   operations: { readItems },
   gives: [
     give(kinds, { id: "demo.items", feature: "demo.items", data: itemsKindData }),
-    give(kinds, { id: "demo.form", feature: "demo.form", data: formKindData }),
     give(nameSources, { id: "demo.projects", feature: "demo.projects", data: { space: "project" } }),
   ],
 });
@@ -141,7 +119,6 @@ export const sampleKinds: readonly Module[] = [
         },
         gives: {
           "demo.items": itemsKindCode,
-          "demo.form": formKindCode,
           "demo.projects": (_stay, show) => {
             show([{ id: "project:shorebird", words: words("Shorebird guide", "候鸟手册") }]);
             return () => {};
