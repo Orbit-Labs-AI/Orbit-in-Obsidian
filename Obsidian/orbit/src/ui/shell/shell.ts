@@ -13,9 +13,10 @@ import { menu } from "../parts/menu/menu.ts";
 import { countWaiting, inboxModule, inboxView } from "../../contracts/inbox.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { Win } from "../life.ts";
-import { fill, pair, type Language, type Words } from "../words.ts";
+import { fill, pair, type Words } from "../words.ts";
 import { caretSource } from "../note-layer/caret.ts";
 import { noteTops, openNote } from "./note.ts";
+import { renderedMarks } from "../rich-field/rendered.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
 import { absence, gone, retry, unnamed } from "./absence.ts";
@@ -31,7 +32,7 @@ const notReady = () => new Refusal("off", { zh: "Orbit 还在启动，请稍后�
 export class Shell extends Component {
   readonly host: Host;
   readonly #plugin: Plugin;
-  readonly #language: Language;
+
   readonly #ending = new AbortController();
   readonly #orbit = signal<Orbit | Words | null>(null);
   readonly #given = signal<ReadonlySet<string> | null>(null);
@@ -63,15 +64,14 @@ export class Shell extends Component {
   readonly #noteTop: ReturnType<typeof noteTops>;
   #attached: AbortController | null = null;
 
-  constructor(plugin: Plugin, modules: readonly Module[], language: Language) {
+  constructor(plugin: Plugin, modules: readonly Module[], language: Host["language"]) {
     super();
     this.#plugin = plugin;
-    this.#language = language;
     this.#declared = new Map(modules.flatMap(({ of }) => (of.gives ?? []).flatMap(what => "kind" in what && [views, dialogs, fences].includes(what.to as typeof views)
       ? [[what, { module: of.id, what: what as Declared["what"] }] as const] : [])));
     this.#contracts = new Map(modules.map(({ of }) => [of.id, of]));
     this.host = obsidianHost(plugin.app, {
-      language: signal(language), leaving: this.#ending.signal,
+      language, leaving: this.#ending.signal,
       clock: { now: () => Date.now(), after: (ms, run) => { const id = window.setTimeout(run, ms); return () => window.clearTimeout(id); } },
       report: (error, at) => {
         if (isUnsaid(error)) console.error(error);
@@ -120,22 +120,25 @@ export class Shell extends Component {
   say(text: Words) { toast(this.host.home, { key: text[1], text, tone: "warn" }); }
 
   override onload() {
-    const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.#language,
+    const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.host.language.peek(),
       () => this.#offers.value, (way, event) => { this.#told(this.#press(way, undefined, event)); });
     const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.host;
     registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
     for (const declared of this.#declared.values()) {
       const { what } = declared;
       if (what.to === views) {
-        const { type } = what.data as ViewData, View = viewOf(declared, () => this.#language, () => this.#belongs(declared), this.#around);
+        const { type } = what.data as ViewData, View = viewOf(declared, () => this.host.language.peek(), () => this.#belongs(declared), this.#around);
         const types = [typeOf(declared), ...type && !Object.hasOwn(viewRegistry.viewByType, type) ? [type] : []];
         for (const one of types) this.#plugin.registerView(one, leaf => new View(leaf));
-        if (!this.#belongs(declared)) shown.push([declared, types]);
+        shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
     this.#plugin.registerEditorExtension(caretSource(editorInfoField));
     this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
-    const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.#language, this.#belongs(declared) === true); };
+    this.#plugin.registerMarkdownPostProcessor((root, context) => {
+      if (context.getSectionInfo(root)) renderedMarks(app, root, true);
+    });
+    const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.host.language.value, this.#belongs(declared) === true); };
     life.effect(names);
     app.workspace.onLayoutReady(() => { if (!life.ended) names(); });
     this.registerEvent(app.workspace.on("layout-change", names));
@@ -144,15 +147,15 @@ export class Shell extends Component {
     this.registerEvent(app.workspace.on("active-leaf-change", moved));
     if (!Platform.isMobile) this.#entry(this.#plugin.addStatusBarItem());
     life.own(() => { commands.show([]); for (const declared of [...this.#fences.keys()]) this.#fence(declared, false); });
-    life.effect(() => { commands.show(this.#ways.value); });
+    life.effect(() => { commands.show(this.#ways.value, this.host.language.value); });
     life.on(window as Win, "unhandledrejection", event => {
       if (!(event.reason instanceof Refusal)) return;
       event.preventDefault();
       this.refused(event.reason);
     });
-    this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(this.#lines("file", { path: file.path }, [file])), this.#language, this.#choose)));
-    this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(this.#lines("files", { paths: files.map(({ path }) => path) }, files)), this.#language, this.#choose)));
-    this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.#language, this.#choose); }));
+    this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(this.#lines("file", { path: file.path }, [file])), this.host.language, this.#choose)));
+    this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(this.#lines("files", { paths: files.map(({ path }) => path) }, files)), this.host.language, this.#choose)));
+    this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.host.language, this.#choose); }));
   }
   override onunload() { this.#attached?.abort(); this.#ending.abort(); }
 

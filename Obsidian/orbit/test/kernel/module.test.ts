@@ -9,6 +9,17 @@ import { Device, World } from "../kit/world/world.ts";
 
 const reason = (wanted: string) => (error: unknown): boolean => { strictEqual((error as Refusal).reason, wanted, String(error)); return true; };
 
+test("an existing caller speaks the current language without reopening the kernel", async () => {
+  let language: "zh" | "en" = "en";
+  const world = new World(9), mac = new Device(world, modules);
+  const orbit = await world.finish(Orbit.open(mac.host(), modules, { ...mac.setup(), language: () => language }));
+  const words = { zh: "你好，{name}", en: "Hello, {name}" };
+  strictEqual(orbit.me.say(words, { name: "Lin" }), "Hello, Lin");
+  language = "zh";
+  strictEqual(orbit.me.say(words, { name: "Lin" }), "你好，Lin");
+  await world.finish(orbit.close());
+});
+
 test("a part starts on first need, and switched off it leaves nothing behind", { tags: ["runtime.local-readiness"] }, async () => {
   const world = new World(3), mac = new Device(world, modules), orbit = await mac.open();
   await world.finish(orbit.me.call(createTask, { title: "Before" }));
@@ -38,7 +49,7 @@ test("a part starts on first need, and switched off it leaves nothing behind", {
   deepStrictEqual(orbit.problems, []);
 });
 
-test("what arrives while a part is off is there when it is on again, and its switch holds on the other device", async () => {
+test("what arrives while a part is off is there when it is on again, and its switch holds on the other device", { tags: ["runtime.switch-modules"] }, async () => {
   const world = new World(4), hub = new Hub(world), [mac, mini] = [new Device(world, modules), new Device(world, modules)] as const;
   await mac.open(); await mini.open();
   const meet = async (): Promise<void> => { for (const device of [mac, mini, mac]) { await world.finish(hub.meet(device, "sync")); await world.finish(device.orbit.still()); } };
@@ -103,7 +114,7 @@ test("a part that ends the whole program while it starts stays off after the sec
   await world.finish(orbit.me.call(write, { text: "x" }));
 });
 
-test("a part that needs another one goes and comes with it", async () => {
+test("a part that needs another one goes and comes with it", { tags: ["runtime.missing-provider"] }, async () => {
   const upper = contract({ id: "upper", words: { en: "Upper", zh: "上" }, needs: [part], operations: { ring: operation({ name: "upper.ring", does: "read", words: { en: "Ring", zh: "响" }, input: shape({}) }) } });
   const world = new World(8), mac = new Device(world, [notesPart(async () => ({ default: works })), { of: upper, load: async () => ({ default: implement(upper, () => ({ operations: { ring: { do: () => undefined } } })) }) }]);
   const orbit = await mac.open();
@@ -125,7 +136,7 @@ async function placed() {
   return { mine, theirs, orbit, turn: (on: boolean) => world.finish(Promise.resolve(orbit.me.call(switchModule, { module: "place", on, for: "device" }, { press: orbit.press() }))) };
 }
 
-test("a module that is off is named by the answer about rights, a condition that does not hold is not", async () => {
+test("a module that is off is named by the answer about rights, a condition that does not hold is not", { tags: ["runtime.missing-provider"] }, async () => {
   const { mine, theirs, orbit, turn } = await placed(), named = (one: typeof mine) => { const may = orbit.me.may(one); return may.yes || [may.code, may.module]; };
   deepStrictEqual([named(mine), named(theirs)], [true, ["off", undefined]]);
   await turn(false);

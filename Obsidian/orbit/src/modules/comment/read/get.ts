@@ -1,25 +1,47 @@
 import { passages, type PassageReport } from "../../../contracts/anchor.ts";
-import { comments, getThread, readThread, threads } from "../../../contracts/comment.ts";
+import { comments, getThread, readThread, threads, type Comment, type CommentKey } from "../../../contracts/comment.ts";
 import { Refusal, type Eye, type Of } from "../../../kernel/index.ts";
 import {
-  authorToolsFor, commentStateOf, createPrivateGate, fallbackPassageReports, orderedCommentEntries,
-  participantIdsFor, reactionsOf, resolveTarget, rivalWordingsOf, scopedLook, stateOfThread, threadReadable, writerOf,
-  type ReadEnv,
+  fallbackPassageReports, orderedCommentEntries, reactionsOf, rivalWordingsOf, stateOfThread, threadReadable,
 } from "./match.ts";
+import { authorToolsFor, commentStateOf, participantIdsFor, PrivateGate, writerOf, type AuthorTools } from "./scope.ts";
+import { resolveTarget, type ReadEnv } from "./targets.ts";
 
 export type GetThreadInput = Of<typeof getThread.input>;
 export type GetThreadOutput = Of<typeof getThread.output>;
+type ThreadComment = GetThreadOutput["comments"][number];
+
+function blankEntry(
+  comment: CommentKey,
+  is: Exclude<ThreadComment["is"], "here">,
+  row?: Comment,
+  tools?: AuthorTools,
+): ThreadComment {
+  return {
+    comment,
+    after: row?.after ?? null,
+    about: row?.about ?? null,
+    is,
+    by: row && tools ? writerOf(row.$.made, tools) : null,
+    at: row?.$.made.at ?? null,
+    revision: row?.$.revision ?? null,
+    text: null,
+    names: null,
+    changed: null,
+    others: [],
+    reactions: [],
+  };
+}
 
 export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEnv): Promise<GetThreadOutput> {
-  const gate = createPrivateGate(eye, env.context.me);
+  const gate = new PrivateGate(eye, env.context.me);
   const rawRow = eye.get(threads, input.thread);
-  if (!rawRow || (rawRow.$.private && !gate.check()) || !threadReadable(rawRow)) {
+  if (!gate.canRead(rawRow) || !threadReadable(rawRow!)) {
     throw new Refusal("missing", getThread.refuses.missing);
   }
 
-  const threadGate = rawRow.$.private ? gate : createPrivateGate(eye, env.context.me, true);
-  const look = scopedLook(eye, threadGate, true);
-  const view = readThread(look, input.thread);
+  const threadGate = rawRow!.$.private ? gate : new PrivateGate(eye, env.context.me, true);
+  const view = readThread(threadGate.look(true), input.thread);
   if (!view.thread) {
     throw new Refusal("missing", getThread.refuses.missing);
   }
@@ -30,7 +52,7 @@ export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEn
     throw new Refusal("missing", getThread.refuses.missing);
   }
 
-  const ordered = orderedCommentEntries(rawRow, view.visible, view.deleted, eye, gate);
+  const ordered = orderedCommentEntries(rawRow!, view.visible, view.deleted, eye, gate);
   if (ordered.length === 0) {
     throw new Refusal("missing", getThread.refuses.missing);
   }
@@ -63,10 +85,7 @@ export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEn
   if (view.thread.anchors.length > 0) {
     const engine = target.canReadPassages ? await env.anchors() : undefined;
     if (engine) {
-      const allowedAnchors = view.thread.anchors.filter(anchor => {
-        const row = eye.get(passages, anchor);
-        return Boolean(row && (!row.$.private || gate.check()));
-      });
+      const allowedAnchors = view.thread.anchors.filter(anchor => gate.canRead(eye.get(passages, anchor)));
       if (allowedAnchors.length === view.thread.anchors.length) {
         reportList = await engine.report(view.thread.anchors, eye);
       } else {
@@ -82,58 +101,12 @@ export async function readOneThread(input: GetThreadInput, eye: Eye, env: ReadEn
     }
   }
 
-  const slice = ordered.slice(start, start + most);
-  const entries: GetThreadOutput["comments"] = slice.map(item => {
-    if (item.kind === "stub") {
-      return {
-        comment: item.comment,
-        after: null,
-        about: null,
-        is: item.is,
-        by: null,
-        at: null,
-        revision: null,
-        text: null,
-        names: null,
-        changed: null,
-        others: [],
-        reactions: [],
-      };
-    }
+  const entries: GetThreadOutput["comments"] = ordered.slice(start, start + most).map(item => {
+    if (item.kind === "stub") return blankEntry(item.comment, item.is);
     const { row } = item;
-    if (item.kind === "deleted") {
-      return {
-        comment: row.comment,
-        after: row.after,
-        about: row.about,
-        is: "deleted",
-        by: writerOf(row.$.made, tools),
-        at: row.$.made.at ?? null,
-        revision: row.$.revision,
-        text: null,
-        names: null,
-        changed: null,
-        others: [],
-        reactions: [],
-      };
-    }
+    if (item.kind === "deleted") return blankEntry(row.comment, "deleted", row, tools);
     const is = commentStateOf(row);
-    if (is !== "here") {
-      return {
-        comment: row.comment,
-        after: row.after,
-        about: row.about,
-        is,
-        by: writerOf(row.$.made, tools),
-        at: row.$.made.at ?? null,
-        revision: row.$.revision,
-        text: null,
-        names: null,
-        changed: null,
-        others: [],
-        reactions: [],
-      };
-    }
+    if (is !== "here") return blankEntry(row.comment, is, row, tools);
     const change = eye.wrote(comments, row.comment, "said");
     return {
       comment: row.comment,

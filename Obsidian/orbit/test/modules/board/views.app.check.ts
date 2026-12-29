@@ -131,9 +131,7 @@ step("relaunch preserves the saved view, and deleting it leaves all tasks intact
 
   await openMenu()
   await pressAny("delete view", "删除视图", "Delete view")
-  await hand.until("confirm dialog", () => Boolean(document.querySelector("[role=alertdialog]")))
-  await pressAny("confirm delete", "删除视图", "Delete view")
-  await hand.until("deleted back to all", () => !document.querySelector("[role=alertdialog]") && document.querySelector(".orbit-page-title")?.textContent?.trim() !== "Print final")
+  await hand.until("deleted back to all without confirm", () => !document.querySelector("[role=alertdialog]") && document.querySelector(".orbit-page-title")?.textContent?.trim() !== "Print final")
 
   const tasksAfter = await call("task.list", { in: "all" }) as { tasks: readonly unknown[] }
   assert.equal(tasksAfter.tasks.length, 3)

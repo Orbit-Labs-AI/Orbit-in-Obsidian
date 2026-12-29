@@ -57,11 +57,13 @@ function sameExceptTick(box: Box, target: string | null) {
 export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (file: FileKey) => void) {
   const { context } = work, solo = context.workspace.kind === "solo";
   const pending = new Map<TaskKey, Task>(), previous = new Map<TaskKey, Task>();
+  const submitted = new Map<TaskKey, { before: Task; title: string }>();
   const byFile = work.homes;
   context.live(tasks, {}, (rows, diff, caller) => {
     const touched = diff.all ? new Set([...previous.keys(), ...rows.filter(row => row.home && uniqueHome(row)).map(row => row.key)]) : [...diff.came, ...diff.changed, ...diff.went];
     for (const key of touched) {
-      const old = previous.get(key), row = context.get(tasks, key);
+      const old = previous.get(key), row = context.get(tasks, key), source = submitted.get(key);
+      if (source && source.before.$.revision !== row?.$.revision) submitted.delete(key);
       if (old?.home) {
         const before = byFile.get(old.home.file);
         before?.delete(key);
@@ -74,6 +76,11 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
       previous.set(key, row);
       if (row.home.as !== "line" || old?.home?.as !== "line" || old.home.file !== row.home.file || old.home.at !== row.home.at || old.home.words !== row.home.words) { pending.delete(key); continue; }
       if (old.title === row.title && ticked(old) === ticked(row) && old.due === row.due && old.priority === row.priority && sameNames(mark(old), mark(row))) continue;
+      if (source && source.before.$.revision === old.$.revision && row.status === "in-review" && source.title === row.title
+          && old.due === row.due && old.priority === row.priority && sameNames(mark(old), mark(row))) {
+        pending.delete(key);
+        continue;
+      }
       if (!pending.has(key)) pending.set(key, old);
       context.work.after(0, "line:" + key, async turn => { await turn.call(writeLine, { task: key }); }, caller);
     }
@@ -117,10 +124,13 @@ export function lines(work: Work, open: () => Promise<ManagedNotes>, forget: (fi
       if (!row?.home || !lineHome(row) || !work.register?.same(row.home.file, file, look) || ticked(row) || box.repeats || row.archived || row.status === "canceled") continue;
       if (!box.id || ids.get(idOf(row.key)) !== 1 || !box.title || !project(row, solo)) continue;
       if (!sameExceptTick(box, project({ ...row, title: box.title }, solo))) continue;
+      const source = { before: row, title: box.title };
+      submitted.set(row.key, source);
       try {
         await turn.call(submitTask, { tasks: [row.key], ...(row.title !== box.title && { title: box.title }) },
           { expect: row.$.revision, key: "tick:" + digest(row.key + row.$.revision + box.at) });
       } catch (error) {
+        if (submitted.get(row.key) === source) submitted.delete(row.key);
         if (!(error instanceof Refusal)) throw error;
         refused ??= error;
       }

@@ -9,8 +9,6 @@
 
 `orbit` 插件可在 Obsidian 1.15.0 及以上版本的桌面端和手机端加载。[宿主](src/platform/host/README.zh-CN.md)为每个仓库和应用配置文件的组合打开一个内核。你可以在[身份与设备](src/modules/identity/README.zh-CN.md)中核对设备的核对码，也可以保留草稿并重新开始。[设备服务](src/platform/services/README.zh-CN.md)说明了手机端不支持哪些功能，以及如何处理文件变动和退出。只有[模块清单](src/modules/index.ts)可以直接导入各模块。原有的十个插件仍单独构建。npm 仓库没有 1.15 版的类型声明，因此类型检查使用此前发布的 1.14.4 版，防止误用新版接口。
 
-[同步保护](src/modules/guard/README.zh-CN.md)介绍私有文件夹、团队设置、删除核对、排除的笔记和本机版本恢复。
-
 [Obsidian Sync](src/platform/obsidian-sync/README.zh-CN.md) 在“同步与备份”中显示本机状态。新设备首次下载记录时，Orbit 会等待同步。下载停滞时，你可以直接启动。
 
 [存储模块](src/kernel/store/README.zh-CN.md)单独保存私密内容。[文件登记](src/modules/document/README.zh-CN.md)会在分配编号前检查路径。
@@ -67,6 +65,10 @@ Agent 创建任务时不设置重复，设置或结束重复前先征求同意�
 
 Agent 或用户通过命令、菜单调用 `review.submit` 发起审阅后，笔记顶部会出现一行无边框细线状态条，显示待审阅、已退回、已修改、已通过或通过后有修改。审阅绑定在[文件登记契约](src/contracts/document.ts)的持久编号上，改名与互换名称各自保留记录，副本不会继承通过状态。只有本人按键才能调用[审阅契约](src/contracts/review.ts)中的 `review.approve`、`review.send-back` 和 `review.reopen`。确认通过时会保存全文快照，即使脱离 Git 或在 Obsidian 外修改笔记，也会自动提示变更并可一键查看对比后再次通过。
 
+## 界面语言
+
+打开设置，依次选择 Orbit in Obsidian 和通用。点击第一句话里带下划线的语言。Orbit 默认跟随 Obsidian，也可以选简体中文或英文。这个选择只对你生效，不影响队友。已打开的视图、菜单和弹窗会立即切换，草稿不会关闭。笔记不会被翻译，导出时使用笔记的语言。
+
 ## 在各处之间走动
 
 点 Orbit 的页面标题就能看到可以去的地方和设置，当前页面旁边有对勾。点一下，就在同一个标签页里换页；用 Obsidian 的“返回”会回到原来的页面，筛选和布局都在。已固定的标签页不会被换掉，会另开一个。按住 Cmd（Windows 和 Linux 上是 Ctrl）或用鼠标中键时，由 Obsidian 决定在哪里打开。手机和平板没有状态栏，用页面标题和命令可以到达同样的地方。列表页的“更多”里有搜索，放不下的视图切换也在这里。状态栏里的 *Orbit* 随时打开同一份位置菜单，Obsidian 隐藏功能区时也能用。命令和功能区图标会先切到当前窗口里已打开的页面，没有就切到最近用过的那个，再没有才新开标签页，绝不替换笔记。
@@ -105,6 +107,10 @@ npm run test:apps
 `node Obsidian/orbit/test/modules/ui/look.app.check.ts` 在 Obsidian 中走一遍 Orbit 的外观与自己的主题之间的选择；加上 `appParts` 中的一个名称，只运行那一部分。`npm run check:look` 说明安装包里的外观是否就是映射生成的那一个；修改方法见[模块说明](src/modules/ui/README.zh-CN.md)。
 
 `node Obsidian/orbit/test/modules/comment/passages.app.check.ts` 在 Obsidian 中走一遍对选中文字的评论：几处原文、之后补充一处、重新选择一处、阅读视图和重启。加上 `--recovery`，检查公式不会被选成单个数字、第二个窗格不会沿用第一个窗格的选区、未发送的草稿可以编辑并重新选择原文，以及私密笔记不提供更换原文的操作。设置 `ORBIT_SHOTS=<folder>` 后，会在浅色和深色下按 1100 和 360 像素截图。
+
+## 同步与备份
+
+[Git 同步](src/platform/desktop/git-carrier/README.zh-CN.md)使用私有 Git 引用。收到的文件全部落盘后，工作分支和索引在没有本地提交或暂存修改时跟进共享提交。[同步保护](src/modules/guard/README.zh-CN.md)介绍私有文件夹、团队设置、删除核对、排除的笔记和本机版本恢复。
 
 ## 任务评论
 

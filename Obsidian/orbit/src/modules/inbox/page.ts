@@ -126,9 +126,9 @@ export const page = (context: Context): Draw => (screen, stay) => {
     const focusRow = (entry: string) => { life.frame(() => { (el.querySelector<HTMLElement>(`[data-id=${CSS.escape(entry)}]`) ?? el.querySelector<HTMLElement>("[data-id][tabindex='0']"))?.focus(); }); };
     const closeReply = () => { const one = replying.peek(); replying.value = null; if (one) focusRow(one.entry); };
     const replyBox = (one: Listed) => (element: HTMLElement, own: Life) => {
-      const writes = sourceOf(one)!.reply!(one, stay), label = fill(words.answer, { title: one.title })[language.value === "zh" ? 0 : 1];
+      const writes = sourceOf(one)!.reply!(one, stay), label = () => fill(words.answer, { title: one.title })[language.peek() === "zh" ? 0 : 1];
       const { field } = context.use(fields)(own).composer(element, {
-        ...writes, shape: "short", label, hint: label, sendLabel: words.reply[language.value === "zh" ? 0 : 1], onCancel: closeReply,
+        ...writes, shape: "short", get label() { return label(); }, get hint() { return label(); }, get sendLabel() { return words.reply[language.peek() === "zh" ? 0 : 1]; }, onCancel: closeReply,
         send: async (...said) => { const done = await writes.send(...said); if ("done" in done) closeReply(); return done; },
       });
       own.frame(() => { field.focus("end"); });
@@ -202,7 +202,7 @@ export const page = (context: Context): Draw => (screen, stay) => {
           !!failed && h(AlertBar, { tone: "crit", text: why(failed), exits: [again] }),
           answer && answer.missing.length > 0 && h(AlertBar, { tone: "warn", text: fill(words.missing, { why: answer.missing.map(part => part.why).join("; ") }), exits: [again] }),
         ],
-        foot: one ? h(Native, { key: `${one.entry} ${language.value}`, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
+        foot: one ? h(Native, { key: one.entry, mount: replyBox(one) }) : answer && answer.entries.length > 0 && foot(answer),
       },
       !answer ? !failed && h(LoadingState, { shape: "rows", count: 6 }) : !answer.entries.length ? nothing()
         : list<Listed>({ label: words.title, place: `inbox.${of.value}`, rows: answer.entries, id: idOf, name, after, belongs, unread, more, facts, actions, empty: words.none, onOpen: open }));

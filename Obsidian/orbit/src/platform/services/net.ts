@@ -37,7 +37,7 @@ function parseAllowedUrl(raw: string): URL {
     throw new Refusal("invalid", { en: "Invalid web address.", zh: "无效的网址。" });
   }
   if (!ALLOWED_PROTOCOLS.has(url.protocol)) {
-    throw new Refusal("invalid", { en: "Only http and https addresses are allowed.", zh: "仅允许访问 http 和 https 地址。" });
+    throw new Refusal("invalid", { en: "Only http and https addresses are allowed.", zh: "仅允许访问 HTTP 和 HTTPS 地址。" });
   }
   return url;
 }

@@ -284,16 +284,16 @@ export const taskKind = {
 } as const satisfies { readonly of: string; readonly name: Name; readonly fields: Readonly<Record<string, ShownField>>; readonly chips: Readonly<Record<string, Chip>>; readonly views: Readonly<Record<Layout, BoardView>> }
 export type BoardField = keyof typeof taskKind.fields
 
-const openStatuses = { backlog: statuses.backlog, todo: statuses.todo, "in-progress": statuses["in-progress"], "in-review": statuses["in-review"] } as const
+const cardStatuses = { backlog: statuses.backlog, todo: statuses.todo, "in-progress": statuses["in-progress"], "in-review": statuses["in-review"], done: statuses.done } as const
 const to = shape({
-  status: maybe(one(openStatuses)), priority: maybe(one(priorities)),
+  status: maybe(one(cardStatuses)), priority: maybe(one(priorities)),
   project: maybe(orNull(key("project"))), parent: maybe(orNull(key("task", { zh: "放到哪项任务下面；写空就移到最上层", en: "Below which task; null makes it a top task" }))),
   rank: maybe(tasks.fields.rank),
   assignees: maybe(shape({ add: maybe(list(assignee, taskLimits.members)), remove: maybe(list(assignee, taskLimits.members)) })),
 })
 export type Put = Of<typeof to>
 export const moveCard = operation({
-  id: "board.move-card", feature: "board.drag-groups", does: "write", agent: "never", with: [assignTask, moveTask, reopenTask, submitTask, updateTask],
+  id: "board.move-card", feature: "board.drag-groups", does: "write", agent: "may", with: [assignTask, moveTask, reopenTask, submitTask, updateTask],
   name: { zh: "移动卡片", en: "Move a card" },
   what: { zh: "把任务放到另一列、另一行或另一项任务下，一次改完，一次撤销。", en: "Puts a task into another column or place, or below another task: one act, one step to undo." },
   input: shape({ task: key("task", { zh: "哪一项", en: "Which task" }), to }),
@@ -318,7 +318,11 @@ export const moveCard = operation({
     ].filter(Boolean)
     return language === "zh" ? `移动“${nameOf(task)}”：${parts.join("，")}` : `Move ${nameOf(task)}: ${parts.join(", ")}`
   },
-  refuses: { "no-change": { zh: "它已经在这里了", en: "It is here already" }, archived: { zh: "它已归档，请先取回", en: "It is archived; take it out of the archive first" } },
+  refuses: {
+    "no-change": { zh: "它已经在这里了", en: "It is here already" },
+    archived: { zh: "它已归档，请先取回", en: "It is archived; take it out of the archive first" },
+    "person-only": { zh: "移到已完成列属于完成或验收，只能由本人操作。", en: "Moving a card to Done finishes or accepts the task and can only be done by a person." },
+  },
 })
 const noParent = said("没有父任务", "No parent task")
 export type MoveInput = Of<typeof moveCard.input>
@@ -378,7 +382,7 @@ export const createView = operation({
   example: { input: { name: "To the printer", view: { layout: "list", filters: { project: ["project:guide"], status: ["todo", "in-progress"] }, group: "assignees" } } },
 })
 export const updateView = operation({
-  id: "board.update-view", feature: "board.shared-views", does: "write", agent: "asks",
+  id: "board.update-view", feature: "board.shared-views", does: "write", agent: "may",
   name: { zh: "修改视图", en: "Change a view" }, what: { zh: "改名，或存入现在的样子；只写要改的，用 clear 或 drop 去掉。", en: "Renames it, or keeps how it looks now. Only what changes; clear and drop take things out." },
   input: shape({
     view: whichView, name: maybe(called), set: maybe(boardView),
@@ -390,7 +394,7 @@ export const updateView = operation({
   says: saysView({ zh: "修改视图", en: "Change the view" }),
   refuses: { taken, unnamed, today: noToday, missing: noView, "not-yours": { zh: "不能修改这个视图，请另存为自己的副本", en: "You cannot change this view; save a copy of your own instead" }, private: onlyMine, "maintainers-only": { zh: "团队先看到哪个视图由维护者决定，现在还没有维护者", en: "A maintainer decides which view the team sees first, and there is none yet" } },
 })
-const deletes = { feature: "board.shared-views", does: "write", agent: "asks", input: shape({ view: whichView }), output: written, says: saysView({ zh: "删除视图", en: "Delete the view" }), refuses: { missing: noView, "not-yours": { zh: "不能删除这个视图", en: "You cannot delete this view" } } } as const
+const deletes = { feature: "board.shared-views", does: "write", agent: "may", input: shape({ view: whichView }), output: written, says: saysView({ zh: "删除视图", en: "Delete the view" }), refuses: { missing: noView, "not-yours": { zh: "不能删除这个视图", en: "You cannot delete this view" } } } as const
 export const deleteView = operation({
   ...deletes, id: "board.delete-view", writes: [writes(views, { delete: true })],
   name: { zh: "删除视图", en: "Delete a view" }, what: { zh: "只删除这种看法，里面的任务不变。", en: "Deletes this way of looking; the tasks in it stay." },
