@@ -103,16 +103,16 @@ test("a page without any setting is over too when it is closed, and agents may c
   assert.equal((await world.finish(agent.call(beginStart, { settings: [] }, { expect: expect() }))).out.show, false);
 });
 
-test("the first page says where Orbit is found from now on, and speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {
+test("the first page says where Orbit is found on a computer, a tablet and a phone, and speaks of underlined words only where there are some, also after an update that brings a choice in pictures", async () => {
   const setting = { first: 10, id: "ui.language", setting: {} as never, feature: { zh: "界面", en: "UI" } }, choice = { first: 20, id: "ui.look", part: {} as never };
-  const said = (again: boolean, form: "computer" | "phone", ...lines: Parameters<typeof introWords>[1]) => [0, 1].map(at => introWords(again, lines, form).map(words => words[at]).join(" "));
+  const said = (again: boolean, form: "computer" | "tablet" | "phone", ...lines: Parameters<typeof introWords>[1]) => [0, 1].map(at => introWords(again, lines, form).map(words => words[at]).join(" "));
   const underlined = (again: boolean, ...lines: Parameters<typeof introWords>[1]) => said(again, "computer", ...lines).map(words => /带下划线的词|underlined word/.test(words));
   for (const again of [false, true]) {
     assert.deepEqual([underlined(again, setting), underlined(again, setting, choice)], [[true, true], [true, true]]);
     assert.deepEqual([underlined(again, choice), underlined(again)], [[false, false], [false, false]]);
   }
-  const names = (again: boolean, form: "computer" | "phone") => said(again, form, choice).map(words => [/右下角的 Orbit|Orbit at the bottom right/, /命令面板|command palette/].map(place => place.test(words)));
-  assert.deepEqual([names(false, "computer"), names(false, "phone"), names(true, "computer")], [[[true, false], [true, false]], [[false, true], [false, true]], [[false, false], [false, false]]]);
+  const place = (again: boolean, form: "computer" | "tablet" | "phone") => said(again, form, choice).map(words => [/右下角的 Orbit|^Orbit at the bottom right/, /左侧边栏|left sidebar/, /右下角的菜单|menu at the bottom right/].findIndex(one => one.test(words)));
+  assert.deepEqual([place(false, "computer"), place(false, "tablet"), place(false, "phone"), place(true, "phone")], [[0, 0], [1, 1], [2, 2], [-1, -1]]);
 });
 
 test("Features names what a person can do without, in its order; what lies beneath stands there only once it was switched off by itself or has failed", () => {
