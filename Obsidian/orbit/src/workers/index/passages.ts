@@ -118,6 +118,9 @@ function grams(text: string) {
   return keys;
 }
 
+const OVERFLOW = 4_096;
+const LOW_WATER = 256;
+
 class Postings {
   readonly #all = new Set<Row>();
   readonly #embedded = new Set<Row>();
@@ -131,7 +134,7 @@ class Postings {
       if (typeof list === "number") this.#lists.set(gram, list + 1);
       else {
         list.add(row);
-        this.#lists.set(gram, list.size > 4_096 ? list.size : list);
+        this.#lists.set(gram, list.size > OVERFLOW ? list.size : list);
       }
     }
   }
@@ -156,12 +159,24 @@ class Postings {
     this.#embedded.add(row);
   }
 
+  #raise(gram: string) {
+    const rows = new Set<Row>();
+    for (const row of this.#all) if (grams(row.text).has(gram)) rows.add(row);
+    this.#lists.set(gram, rows);
+    return rows;
+  }
+
   candidates(literal: string, embedded: boolean) {
-    let smallest = embedded ? this.#embedded : this.#all;
+    let smallest = embedded ? this.#embedded : this.#all, raised = false;
     for (const gram of grams(literal)) {
       const list = this.#lists.get(gram);
       if (list === undefined) return new Set<Row>();
-      if (typeof list !== "number" && list.size < smallest.size) smallest = list;
+      if (typeof list === "number") {
+        if (raised || list > LOW_WATER) continue;
+        raised = true;
+      }
+      const rows = typeof list === "number" ? this.#raise(gram) : list;
+      if (rows.size < smallest.size) smallest = rows;
     }
     return smallest;
   }

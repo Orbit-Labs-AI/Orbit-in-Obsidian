@@ -145,7 +145,7 @@ export const PickerList = component({
   const activeId = state<string | null>(null);
   const scrollTop = state(0);
   const viewHeight = state(280);
-  const touch = ui.ground.win.peek().matchMedia("(hover: none)").matches;
+  const touch = ui.host.hands.peek().keyboard === "screen";
 
   const { draft, onClose: close } = ui.props.peek().spec;
   const finish = async (event: Event) => {
