@@ -109,8 +109,7 @@ export class Tx {
     return edit;
   }
   fresh<K extends string>(type: Type<K>): K {
-    this.#check();
-    const id = this.#seed ? this.#seed + (++this.#made > 1 ? "-" + this.#made : "") : this.#random(16);
+    this.#check(); const id = this.#seed ? this.#seed + (++this.#made > 1 ? "-" + this.#made : "") : this.#random(16);
     return type.check((type.prefix ? type.prefix + ":" : "") + id, "key");
   }
   create<C extends AnyCollection>(of: C, values: Values<C>, more: { readonly key?: KeyOf<C>; readonly private?: boolean } = {}): KeyOf<C> {
