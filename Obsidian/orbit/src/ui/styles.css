@@ -65,6 +65,8 @@
 @import "./shell/shell.css";
 @import "./note-layer/note-layer.css";
 @import "../modules/agent/compare.css";
+@import "../modules/alphaino/page/page.css";
+@import "../modules/alphaino/kept-passage.css";
 @import "../modules/export/dialog.css";
 @import "../modules/layout/styles.css";
 @import "../modules/review/styles.css";

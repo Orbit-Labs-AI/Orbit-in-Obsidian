@@ -7,7 +7,7 @@ import { below, comments, threads } from "./comment.ts";
 import { tasks } from "./task.ts";
 import type { Reader } from "./context.ts";
 import { parts } from "./detail.ts";
-import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./mention.ts";
+import { asked, isWhole, stops, type Ask, type CannotAsk, type NewRequest, type RequestKey, type Requests, type Stopped } from "./ask.ts";
 
 export const BUILT_IN = "alphaino";
 
@@ -201,9 +201,12 @@ export const desk = point<Record<never, never>, { readonly session: string }>({
   id: "agent.desk", feature: "agent.progress", name: { zh: "正在处理请求的地方", en: "Where requests are worked on" },
 });
 
-/** Draws what holds for the requests that were asked at `on`, or for the one that `on` names. `done`: also those whose answer stands elsewhere and needs nothing more. `end`: what the place itself offers in the same line. */
 export interface RequestAct { readonly name: Words; run(event: Event): void; readonly ready?: () => boolean }
-export interface RequestsShown { readonly on: Key; readonly done?: true; readonly end?: { readonly name: Words; run(): void }; readonly again?: RequestAct }
+/**
+ * Draws what holds for the requests that were asked at `on`, or for the one that `on` names. `done`: also those whose answer stands elsewhere and needs nothing more.
+ * `stops`: the place has a Stop of its own for what is at work. `end`: what the place itself offers in the same line; the press goes along, for what only a person may start.
+ */
+export interface RequestsShown { readonly on: Key; readonly done?: true; readonly stops?: true; readonly end?: RequestAct; readonly again?: RequestAct }
 export const requestsView = point<Record<never, never>, { readonly draw: Draw }>({
   id: "agent.requests-view", feature: "agent.progress", name: { zh: "请求进行到哪一步", en: "How far a request came" }, eager: true,
 });

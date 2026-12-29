@@ -104,7 +104,7 @@ const undoAt = (answering: Pick<Answering, "undoing">, request: RequestKey, stay
 const nameOf = (over: string): Words => { const name = over.replace(/^#+\s+/, ""); const short = name.length > 200 ? `${name.slice(0, 200).toWellFormed()}…` : name; return [short, short]; };
 
 function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live, ground }: Surface<any, Stay>): () => Child {
-  const { on, done, end, again } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
+  const { on, done, stops, end, again } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
   const found = watch<readonly RequestSeen[]>(show => requestsOn(stay, on, show), []);
   const became = live<KeptAnswer>(answers, () => {
     const mine = new Map(found.value.map(({ request, state }) => [request, state]));
@@ -228,14 +228,14 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
         h(StateMark, { state: mark, label: fill(words.is, { state: says }) }),
         reason && sentence(["{reason}", "{reason}"], { reason }, "side"),
         missed && sentence(missed, {}, "side"),
-        is === "working" && h(Button, { key: "stop", icon: "circle-stop", label: words.stop, onPress: act(request, () => port.stop(request)) }),
+        is === "working" && !stops && h(Button, { key: "stop", icon: "circle-stop", label: words.stop, onPress: act(request, () => port.stop(request)) }),
         undo && h(Button, { key: "undo", icon: "undo-2", label: words.undo, onPress: act(request, undoAt(answering, request, stay, () => {
           const remaining = new Set(undos.peek());
           remaining.delete(request);
           undos.value = remaining;
         })) }),
         canAgain && h(Button, { key: "again", label: both(again!.name), onPress: ({ event }: From) => { again!.run(event); } }),
-        end && h(Button, { key: "end", label: both(end.name), onPress: () => { end.run(); } })),
+        end && h(Button, { key: "end", label: both(end.name), onPress: ({ event }: From) => { end.run(event); } })),
       isActive(is) && !pending && growing(request),
       ...answer && (waits || pending) ? keptPart(answer) : [],
     ];

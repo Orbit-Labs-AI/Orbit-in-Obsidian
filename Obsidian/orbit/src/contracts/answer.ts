@@ -4,7 +4,7 @@ import {
 import type { Handoff, Why } from "./agent.ts";
 import type { ContextPacket } from "./context.ts";
 import { noteEdit } from "./docmodel.ts";
-import type { RequestKey } from "./mention.ts";
+import type { RequestKey } from "./ask.ts";
 
 export const ANSWER_LIMIT = 1_000_000;
 const item = text<Key>(400);

@@ -1,6 +1,7 @@
 import { canonical, isWhole, mentionModule, openMention, showPlace, putAway, refusals, requestKey, sendings, type Asker, type MentionReads, type RequestKey, type Sending } from "../../contracts/mention.ts";
 import type { NotePanelsCode, TriggerCode } from "../../contracts/editor.ts";
 import { implement, Refusal, type Gesture, type Of } from "../../kernel/index.ts";
+import type { FieldBox } from "./box.ts";
 import { state, type Live } from "../../ui/index.ts";
 import { buttons } from "./buttons.ts";
 import { Names } from "./names.ts";
@@ -21,6 +22,7 @@ export interface Front {
   openName(target: Of<typeof openMention.input>["target"]): Promise<boolean>;
   readonly panels: NotePanelsCode;
   by(asker: Asker): void;
+  box(asker: Asker): FieldBox;
   readonly line: Asker["line"];
   paying<T>(key: string, press: Gesture | undefined, work: () => Promise<T>): Promise<T>;
 }
@@ -28,14 +30,19 @@ export interface Front {
 export const createMentionModule = (around: Around, front?: Front, names: Live<Names> = state(new Names([], false)), places?: Places) => implement(mentionModule, context => {
   const only = new Asking(around, keptBy(work => context.work.run({ lane: "now" }, work), context));
   const paying: Front["paying"] = front?.paying ?? ((_key, _press, work) => work());
-  const asker: Asker = {
+  const asker: Asker = Object.freeze<Asker>({
+    get box() {
+      if (!box) throw new Refusal("off", { zh: "这里没有输入框", en: "There is no field here" });
+      return box;
+    },
     terms: () => only.terms(),
     line: (asks, place) => front?.line(asks, place) ?? (() => undefined),
-    send: from => paying(from.key, from.press, () => only.send(from)),
-    again: (key, terms, signal, press) => paying(key, press, () => only.again(key, terms, signal)),
-    discard: key => only.discard(key),
+    send: from => paying(from.key, from.press, () => only.send(from)).finally(() => box?.look()),
+    again: (key, terms, signal, press) => paying(key, press, () => only.again(key, terms, signal)).finally(() => box?.look()),
+    discard: key => only.discard(key).finally(() => box?.look()),
     unfinished: () => only.unfinished(),
-  };
+  });
+  const box = front?.box(asker);
   front?.by(asker);
   const reads = reader(() => names.peek(), front?.card, places?.look(context));
   return {

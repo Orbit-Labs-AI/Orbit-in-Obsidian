@@ -128,7 +128,9 @@ export interface Composer extends Component {
   discard(): Promise<void>;
   settle(): Promise<SettleResult>;
   changed(base: Base): void;
+  atWork(end: AtWork | null): void;
 }
+export interface AtWork { readonly label: string; stop(): void }
 
 export interface Tick {
   readonly line: number;

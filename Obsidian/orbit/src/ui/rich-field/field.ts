@@ -1,6 +1,6 @@
 import type { App } from "obsidian";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
-import { setLocked, type Core, type CoreOptions } from "./core.ts";
+import { onScreenKeyboard, setLocked, type Core, type CoreOptions } from "./core.ts";
 import { picksChangeReason, picksEqual, picksOf } from "./picks.ts";
 import { bindFrameControl, resolveFrame } from "./frame.ts";
 import { Component, giveUp, look, Platform } from "./internals.ts";
@@ -46,12 +46,14 @@ export class OrbitField extends Component implements Field {
     this.#triggers = inner.triggers ?? registeredTriggers(app);
     this.#onPicks = options.onPicks;
     this.el = parent.createDiv({ cls: "orbit-field", attr: { "data-shape": shape } });
+    const win = parent.ownerDocument.defaultView;
+    if (win && options.enter === "send") onScreenKeyboard(win);
     const core: CoreOptions = {
       parent,
       shape,
       text: options.text ?? "",
       hint: options.hint ?? "",
-      enterSends: shape === "line" || options.enter === "send",
+      get enterSends() { return shape === "line" || options.enter === "send" && !(win && onScreenKeyboard(win)); },
       sends: inner.sends ?? false,
       ...(inner.clock ? { clock: inner.clock } : {}),
       note: this.#note,

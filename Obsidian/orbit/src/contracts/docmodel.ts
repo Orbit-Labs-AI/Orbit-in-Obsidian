@@ -1,5 +1,5 @@
 import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, text, whole, writes } from "../kernel/index.ts";
-import type { Caller, Of, Operation, Words } from "../kernel/index.ts";
+import type { Caller, Eye, Of, Operation, Words } from "../kernel/index.ts";
 
 const PLACE = 2_000;
 const TEXT = 1_000_000;
@@ -341,6 +341,7 @@ export interface NoteMoments {
   of(path: string): unknown;
   /** The whole text as this caller may read it, with what isn't saved yet. */
   readonly read: ManagedNotes["read"];
+  readAs(request: { readonly file: string }, eye: Eye): Promise<Pick<NoteText, "path" | "version" | "text">>;
 }
 export const noteMoments = point<Record<never, never>, NoteMoments>({
   id: "docmodel.moments", feature: "docmodel.read-by-places", name: { zh: "笔记此刻的状态", en: "What a note is at this moment" },

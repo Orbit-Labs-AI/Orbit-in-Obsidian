@@ -2,7 +2,7 @@ import {
   asks, canonical, type Ask, type Asker, type Handle, type Offer, type Outcome, type RequestKey, type Requests, type Send, type Sending, type Stopped, type TermsShown, type Unasked, type Unfinished,
 } from "../../contracts/mention.ts";
 import { createMentionGate, type MentionGesture, type MentionTarget } from "./intent.ts";
-import { gone, standing, type Evidence, type Kept } from "./sendings.ts";
+import { gone, sourceOf, standing, type Evidence, type Kept } from "./sendings.ts";
 
 const DAYS = 7, NEVER = new AbortController().signal;
 
@@ -48,7 +48,7 @@ async function waiting<T>(signal: AbortSignal, start: (over: AbortSignal, stop: 
   finally { ended.onabort = null; over.abort(); }
 }
 
-export class Asking implements Omit<Asker, "line"> {
+export class Asking implements Omit<Asker, "line" | "box"> {
   readonly #around: Around;
   readonly #kept: Kept;
   readonly #leaving = new Set<string>();
@@ -85,8 +85,15 @@ export class Asking implements Omit<Asker, "line"> {
       await this.#kept.store(sending);
       const after = this.#standing(sending);
       if (typeof after === "object") return after;
-      if (signal.aborted && after === "draft") { await this.#clear(sending); return { stopped: "closed" }; }
-      await from.leave();
+      const closedBeforeLeave = signal.aborted;
+      if (!closedBeforeLeave) await from.leave();
+      if (signal.aborted) {
+        if (source === null || (closedBeforeLeave && after === "draft")) {
+          const stopped = await this.#discard(key);
+          if (stopped) return stopped;
+        }
+        return { stopped: "closed" };
+      }
       return this.#dispatch(sending, agreed);
     });
   }
@@ -101,21 +108,23 @@ export class Asking implements Omit<Asker, "line"> {
   }
 
   discard(key: string): Promise<Stopped | null> {
-    return this.#alone<null>(key, async () => {
-      const had = this.#stored(key), is = had && this.#standing(had);
-      if (!had || !is) return null;
-      if (typeof is === "object") return is;
-      if (is === "committed") {
-        for (const { request } of had.asks) {
-          if (this.#around.me() !== had.asks[0].asker) return { stopped: "other-person" };
-          if (this.#unasked(request)) await this.#around.stop(request);
-        }
-        const done = this.#standing(had);
-        if (done !== "finished") return typeof done === "object" ? done : { stopped: "unsure" };
+    return this.#alone<null>(key, () => this.#discard(key));
+  }
+
+  async #discard(key: string): Promise<Stopped | null> {
+    const had = this.#stored(key), is = had && this.#standing(had);
+    if (!had || !is) return null;
+    if (typeof is === "object") return is;
+    if (is === "committed") {
+      for (const { request } of had.asks) {
+        if (this.#around.me() !== had.asks[0].asker) return { stopped: "other-person" };
+        if (this.#unasked(request)) await this.#around.stop(request);
       }
-      await this.#settle(had);
-      return null;
-    });
+      const done = this.#standing(had);
+      if (done !== "finished") return typeof done === "object" ? done : { stopped: "unsure" };
+    }
+    await this.#settle(had);
+    return null;
   }
 
   async unfinished(): Promise<readonly Unfinished[]> {
@@ -183,7 +192,7 @@ export class Asking implements Omit<Asker, "line"> {
   }
 
   #hindered(sending: Sending, ask: Ask, terms: Terms): string | null {
-    const around = this.#around, made = sending.source === null ? "here" : around.made(sending.source), had = this.#stored(sending.key);
+    const around = this.#around, source = sourceOf(sending), made = source === null ? "here" : around.made(source), had = this.#stored(sending.key);
     if (made === "hidden") return "changed";
     if (made !== "here") return made === "never" ? "not-sent" : made;
     if (!had || canonical(had) !== canonical(sending)) return "not-stored";

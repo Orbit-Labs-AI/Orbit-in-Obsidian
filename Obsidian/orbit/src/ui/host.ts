@@ -72,9 +72,16 @@ export interface Picked {
   /** More than one with several cursors. Empty: words are selected, but nobody can say for certain where they stand in the note. */
   readonly spans: readonly { readonly from: number; readonly to: number }[];
 }
+export interface Cursor {
+  readonly path: string;
+  readonly text: string;
+  readonly offset: number | null;
+}
 export interface Notes {
   /** What is selected at this moment; null where nothing is. */
   picked(): Picked | null;
+  /** The open note and where the cursor stands in it; null where no Markdown note is open. */
+  cursor(): Cursor | null;
   /**
    * The last place of the cursor in this note, counted as in `Picked`: in whichever pane or window it was used last, carried along through later edits, and kept while a dialog, the palette or a menu has the focus.
    * Null in Reading view, when the note is closed, and where nobody has set a cursor. It is never guessed.
