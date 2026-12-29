@@ -12,7 +12,7 @@ import { noneOf } from "./words.ts"
 
 const MANY = 200, SEVEN = 7
 const words = {
-  openProject: ["打开项目", "Open project"], children: ["子任务完成 {done}/{all}", "{done} of {all}"],
+  openProject: ["打开项目", "Open project"], children: ["子任务完成 {done}/{all}", "{done} of {all}"], comments: ["评论", "Comments"],
   tasks: ["任务", "Tasks"], move: ["移到…", "Move to…"], canceled: ["已取消 {count} 项", "{count} canceled"],
   progress: ["{all} 项中完成 {done} 项", "{done} of {all} done"], progressLate: ["{all} 项中完成 {done} 项，逾期 {late} 项", "{done} of {all} done, {late} overdue"],
   all: ["在列表中查看全部 {n} 项", "See all {n} in the list"],
@@ -62,9 +62,16 @@ export class Rows {
   after = ({ item }: Row) => {
     const { repeat, due } = item.row
     const progress = item.subtasks.all ? fill(words.children, item.subtasks) : null
-    if (!repeat) return progress
-    const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
-    return [progress && sentence(progress, {}), h(Tooltip, { says: label }, h(Chip, { icon: "repeat", label, words: "hidden" }))]
+    const comments = this.board.commentCounts.value.get(item.key) ?? 0
+    if (!repeat && !comments) return progress
+    const parts: Child[] = []
+    if (progress) parts.push(sentence(progress, {}))
+    if (comments > 0) parts.push(h(Chip, { key: "comments", icon: "message-square", label: words.comments, count: comments, words: "hidden" }))
+    if (repeat) {
+      const label: Words = [repeatWords(repeat, "zh", due), repeatWords(repeat, "en", due)]
+      parts.push(h(Tooltip, { key: "repeat", says: label }, h(Chip, { icon: "repeat", label, words: "hidden" })))
+    }
+    return parts
   }
   done = (row: Row) => row.item.status === "canceled" ? words.canceled : row.item.status === "done"
   open = (row: Row) => this.board.open(row.item)
