@@ -251,8 +251,8 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const maintains: Maintains = person => chain?.maintains(person) ?? null;
     const selfIsAdmin = (admin: PersonId): boolean => {
       if (me.person === admin) return true;
-      const self = roster.list().find(member => member.me);
-      return self?.stands === "confirmed" && !self.left && self.key === admin;
+      const ownMember = roster.list().find(member => member.me);
+      return ownMember?.stands === "confirmed" && !ownMember.left && ownMember.key === admin;
     };
     const adminOf = (): rules.AdminCheck => {
       if (!team || !chain) return null;
