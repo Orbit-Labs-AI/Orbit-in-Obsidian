@@ -15,8 +15,10 @@ const places: Readonly<Record<AnswerPlace, string>> = {
 export const versionOf = ({ sources }: ContextPacket): string => digest(JSON.stringify(sources.flatMap(({ kind, why, address, revision, text }) =>
   kind !== "thread" && (why === "here" || why === "chosen") ? [[address, kind === "passage" || kind === "table" ? text : revision]] : [])));
 
-export function questionFor({ answer }: Pick<Ask, "answer">, { words, sources, omitted }: ContextPacket): string {
-  const isPrivate = !!sources.find(({ why }) => why === "here")?.private, read = sources.filter(one => isPrivate || !one.private);
+export const placeOf = ({ sources }: ContextPacket): ContextPacket["sources"][number] | undefined => sources.find(({ why }) => why === "here");
+
+export function questionFor({ answer }: Pick<Ask, "answer">, packet: ContextPacket): string {
+  const { words, sources, omitted } = packet, isPrivate = !!placeOf(packet)?.private, read = sources.filter(one => isPrivate || !one.private);
   const left = omitted.length + sources.length - read.length, mark = `source-${digest(JSON.stringify([words, read])).slice(0, 10)}`;
   return [
     "You are AlphainO, the agent that lives in Orbit, inside the person's own notes. Answer the question below.",
