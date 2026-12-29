@@ -216,3 +216,15 @@ test("origin is honest: unknown or carrier edits are never marked as typed", () 
   ]);
   assert.equal(collapsed, null);
 });
+
+test("a note is made only by the document model, and only where none is; nobody writes over one", async () => {
+  const world = new World(5), stop = new AbortController(), mem = new MemoryFiles({ clock: new Device(world, []).clock, emit: () => {}, signal: stop.signal });
+  const as = (module: string) => mem.provider.for({ by: { person: "ada" }, module, signal: stop.signal });
+  for (const module of ["task", "host"]) await assert.rejects(as(module).write("Orbit/Tasks.md", null, "x"), { code: "forbidden" });
+  assert.equal(await as("docmodel").write("Orbit/Tasks.md", null, "first"), true);
+  assert.equal(await as("docmodel").write("Orbit/Tasks.md", null, "second"), false);
+  await assert.rejects(as("docmodel").write("Orbit/Tasks.md", "first", "second"), { code: "forbidden" });
+  await assert.rejects(as("docmodel").write("../Tasks.md", null, "x"), { code: "invalid" });
+  assert.equal(await mem.service.read("Orbit/Tasks.md"), "first");
+  stop.abort();
+});
