@@ -32,8 +32,7 @@ const termEntry = shape({
   at: moment(),
   before: list(personId, MOST_MAINTAINERS),
   after: list(personId, MOST_MAINTAINERS),
-  pinned: maybe(list(text(32, { zh: "交接时已接受的团队记录摘要", en: "Digest of a team record accepted before the handover" }), 1_000)),
-  acts: maybe(named(whole(1, 1e9), 5_000, text(64), { zh: "交接时名单中变动的人的各台设备已到达这里的最后一次操作", en: "The last act that had arrived from each device run of the people who came or left" })),
+  pinned: maybe(list(text(32, { zh: "交接时已接受的团队记录摘要", en: "Digest of a team record accepted before the handover" }), 5_000)),
   erased: maybe(list(acceptedErase, 10_000)),
 });
 
@@ -84,7 +83,7 @@ export type ProtectedRules = Rec<typeof protectedRules>;
 
 /** Maintainer SSH public keys (replaces Tools/obsidian/allowed_signers for inspection and takeover). */
 export const teamSigners = collection({
-  id: "guard.signers", feature: "guard.maintainer-signatures",
+  id: "guard.signers", teamRight: "maintainer", feature: "guard.maintainer-signatures",
   name: { zh: "维护者签名密钥", en: "Maintainer signing keys" },
   oldRights: guardTeamOldRights["guard.signers"],
   key: { signer: key("signer") },

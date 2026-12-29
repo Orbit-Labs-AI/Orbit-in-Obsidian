@@ -59,7 +59,7 @@ export const guideCommand = command(openGuide, {
 export const readerPart = settingsPart({
   id: "system.guide",
   feature: guideFeature,
-  at: "general/basics",
+  at: "general/help",
   name: { zh: "指南", en: "Guide" },
   icon: "book-open",
 });

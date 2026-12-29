@@ -3,9 +3,10 @@ import { chats, inChat, turns, type TurnKey } from "../../contracts/alphaino.ts"
 import { comments, threads } from "../../contracts/comment.ts";
 import type { ComposerOptions } from "../../contracts/editor.ts";
 import {
-  aboutOf, asks, canonical, namesOf, noWish, recipients, sendings, type Ask, type Asker, type AskingBox, type AskingField,
+  aboutOf, addressKey, asks, canonical, namesOf, noWish, recipients, sendings, type Ask, type Asker, type AskingBox, type AskingField,
   type Handle, type Known, type Recipient, type TermsShown, type Unfinished,
 } from "../../contracts/mention.ts";
+import { messages, type MessageKey } from "../../contracts/message-records.ts";
 import { Refusal, type Gesture, type Key, type Look, type Name, type Stay } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { sendingOf, sourceOf } from "./sendings.ts";
@@ -17,6 +18,8 @@ const words = {
   checking: ["正在确认 Agent 有没有收到请求。", "Checking whether the agent has the request."],
   unasked: ["评论已发表，还没有请求 {agents}。", "Your comment is posted. {agents}: not asked yet."],
   unaskedWhy: ["评论已发表，还没有请求 {agents}：{reason}。", "Your comment is posted. {agents}: not asked yet. {reason}."],
+  messageUnasked: ["消息已发布，还没有请求 {agents}。", "Your message is posted. {agents}: not asked yet."],
+  messageUnaskedWhy: ["消息已发布，还没有请求 {agents}：{reason}。", "Your message is posted. {agents}: not asked yet. {reason}."],
   saved: ["问题已保存，还没有请求 {agents}。", "Your question is saved. {agents}: not asked yet."],
   savedWhy: ["问题已保存，还没有请求 {agents}：{reason}。", "Your question is saved. {agents}: not asked yet. {reason}."],
   askNow: ["现在请求", "Ask now"],
@@ -69,11 +72,19 @@ export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOp
     const at = new Date(via.now()).toISOString(), source = field.source(key);
     const otherwise = norm(field.otherwise());
     const explicit = recipients(picks, parse(text), null, lapsed);
-    const usedOtherwise = !explicit.to.length && !explicit.dropped.length && otherwise !== null;
+    const extra = (field.also?.() ?? []).map(one => norm(one)!);
+    const merged = (() => {
+      if (!extra.length) return explicit.to;
+      const byKey = new Map<string, Recipient>();
+      for (const one of extra) byKey.set(addressKey({ to: "agent", ...one.agent }), one);
+      for (const one of explicit.to) byKey.set(addressKey({ to: "agent", ...one.agent }), one);
+      return [...byKey.values()];
+    })();
+    const usedOtherwise = !merged.length && !explicit.dropped.length && otherwise !== null;
     if (usedOtherwise && ((choice !== undefined && choice !== canonical(otherwise)) || (shownOwn !== undefined && shownOwn !== canonical(otherwise)))) {
       return { failed: stay.say(whyNot("terms")) };
     }
-    const { to, dropped } = usedOtherwise ? { to: [otherwise], dropped: [] } : explicit;
+    const { to, dropped } = usedOtherwise ? { to: [otherwise], dropped: [] } : { to: merged, dropped: explicit.dropped };
     if (source.startsWith("turn:")) {
       if (!press) return { failed: stay.say(whyNot("ask-first")) };
       if (!to.every(who => local(who, stay.me))) return { failed: stay.say(whyNot("not-shared")) };
@@ -86,6 +97,7 @@ export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOp
       return written ??= field.write({ words: text, names, source, about: about.slice(1) }, key);
     };
     if (source.startsWith("comment:") && stay.get(comments, source as Key<"comment">)) await leave();
+    if (source.startsWith("message:") && stay.get(messages, source as MessageKey)) await leave();
     const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about, answer: "reply", source, at, signal, press, terms, leave });
     if ("stopped" in out && out.stopped !== "sent") return { failed: stay.say(whyNot(out.stopped, out)) };
     await leave();
@@ -97,6 +109,7 @@ export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOp
 interface Around {
   readonly host: Host;
   readonly line: AskingBox["line"];
+  readonly lines: NonNullable<AskingBox["lines"]>;
   readonly scope: TermsScope;
   fileOf(path: string): Promise<Key<"file">>;
   pressed(event: Event): Gesture | undefined;
@@ -110,7 +123,7 @@ const nameIn = ({ words: text, names, to }: Ask): string => {
   return at ? text.slice(at.from, at.to).replace(/^\[?@\{?|\}$|\]\(.*$/g, "") : to.agent;
 };
 
-export function createBox(stay: Stay, asker: Asker, { host, line, scope, fileOf, pressed, now }: Around): FieldBox {
+export function createBox(stay: Stay, asker: Asker, { host, line, lines, scope, fileOf, pressed, now }: Around): FieldBox {
   const left = state<readonly Unfinished[]>([]), trouble = state<{ readonly key: string; readonly why: Name } | null>(null);
   const activeFields = new Set<HTMLElement>(), retrying = new Set<TurnKey>();
   let turn = 0, watching = 0;
@@ -124,8 +137,9 @@ export function createBox(stay: Stay, asker: Asker, { host, line, scope, fileOf,
   let end: (() => void) | undefined;
   function watch(): () => void {
     let stopComments: (() => void) | undefined, stopThreads: (() => void) | undefined;
+    let stopMessages: (() => void) | undefined;
     let stopTurns: (() => void) | undefined, stopChats: (() => void) | undefined;
-    const clear = () => { stopComments?.(); stopThreads?.(); stopTurns?.(); stopChats?.(); };
+    const clear = () => { stopComments?.(); stopThreads?.(); stopMessages?.(); stopTurns?.(); stopChats?.(); };
     const stop = stay.live(sendings, {}, rows => {
       clear();
       const sources = new Set(rows.map(sourceOf));
@@ -136,6 +150,9 @@ export function createBox(stay: Stay, asker: Asker, { host, line, scope, fileOf,
           stopThreads = ids.size ? stay.live(threads, { where: row => ids.has(row.thread) }, look) : undefined;
           look();
         });
+      }
+      if ([...sources].some(key => key?.startsWith("message:"))) {
+        stopMessages = stay.live(messages, { where: row => sources.has(row.message) }, look);
       }
       if ([...sources].some(key => key?.startsWith("turn:"))) {
         stopTurns = stay.live(turns, { where: row => sources.has(row.turn) }, rows => {
@@ -156,7 +173,7 @@ export function createBox(stay: Stay, asker: Asker, { host, line, scope, fileOf,
     catch (error) { trouble.value = { key, why: reason(error) }; }
   };
   return {
-    look, line,
+    look, line, lines,
     send(element, life, field) {
       const close = new AbortController();
       activeFields.add(element);
@@ -238,10 +255,12 @@ export function createBox(stay: Stay, asker: Asker, { host, line, scope, fileOf,
         const { sending: { key }, open, why } = one;
         const said = trouble.value && (trouble.value.key === key || trouble.value.key === "") ? trouble.value.why : why && whyNot("stopped" in why ? why.stopped : why.why, why);
         if (!open.length) return h(ActionRow, { key, label: words.request }, sentence(words.checking, {}, "side"));
-        const agents = asWritten(open.map(nameIn).join(", ")), comment = source.startsWith("comment:");
+        const agents = asWritten(open.map(nameIn).join(", ")), comment = source.startsWith("comment:"), message = source.startsWith("message:");
+        const plain = comment ? words.unasked : message ? words.messageUnasked : words.saved;
+        const withWhy = comment ? words.unaskedWhy : message ? words.messageUnaskedWhy : words.savedWhy;
         return [h(ActionRow, { key, label: words.request },
-          said ? sentence(comment ? words.unaskedWhy : words.savedWhy, { agents, reason: [said.zh.replace(/。$/, ""), said.en.replace(/\.$/, "")] }, "side")
-            : sentence(comment ? words.unasked : words.saved, { agents }, "side"),
+          said ? sentence(withWhy, { agents, reason: [said.zh.replace(/。$/, ""), said.en.replace(/\.$/, "")] }, "side")
+            : sentence(plain, { agents }, "side"),
           h(Button, { label: words.askNow, onPress: ({ event }) => act(key, () => asker.again(key, scope.termsUnder(place), stay.signal, pressed(event))) }),
           h(Button, { label: words.discard, onPress: () => act(key, () => asker.discard(key)) })),
         h(Native, { key: open.map(({ request }) => request).join(" "), mount: (place: HTMLElement, own: Life) => {

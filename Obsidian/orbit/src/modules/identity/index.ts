@@ -33,7 +33,7 @@ import type {
   Source,
 } from "../../contracts/identity.ts";
 import { maintainers, type Maintainers } from "../../contracts/maintainers.ts";
-import { implement, Refusal } from "../../kernel/index.ts";
+import { implement, Refusal, Seen } from "../../kernel/index.ts";
 import type { Draw, Eye, Of, Rec, Revision, Speaker, Tx } from "../../kernel/index.ts";
 import { isOpaqueId } from "../../shared/author.ts";
 import { fill, toast } from "../../ui/index.ts";
@@ -213,11 +213,10 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
     const arrived = async (keys: readonly KeyText[], eye: Eye, late = false) => {
       if (!keys.length) return new Map<KeyText, SeenActs>();
       const signed = await context.teamActs(), found = foundIn(eye), list = listOf(eye);
-      if (late) for (const key of keys) if (list.has(key)) list.set(key, { ...list.get(key)!, until: null });
-      return new Map(keys.map(key => {
+      return new Map(await Promise.all(keys.map(async key => {
         const device = key === me.key ? me.device : (list.get(key)?.card ?? found.get(key)?.card)?.device;
-        return [key, rules.arrived(list, me, found, key, device ? context.heldFrom(device) : {}, signed)];
-      }));
+        return [key, rules.arrived(list, me, found, key, device ? await context.signedRuns(device, key) : new Seen(), signed, late)] as const;
+      })));
     };
     const byHand = <I>(change: (list: List, input: I, found: Found, tx: Tx, seen: ReadonlyMap<KeyText, SeenActs>) => Row | Row[] | No, leaving: (input: I) => { readonly key: KeyText; readonly late?: boolean } | undefined = () => undefined) => ({
       async look(input: I, eye: Eye) { await read(input, eye); const gone = leaving(input); return arrived(gone ? [gone.key] : [], eye, gone?.late); },
@@ -520,10 +519,9 @@ export const createIdentityModule = (options: IdentityOptions = {}) =>
           };
         }),
         updateKnown: {
-          async look(_, eye) { await read(_, eye); return arrived(rules.unnamed(listOf(eye)), eye); },
-          do(tx, _, seen: ReadonlyMap<KeyText, SeenActs>) {
+          look: read,
+          do(tx) {
             const found = foundIn(tx), list = open(tx, found);
-            for (const [key, until] of seen) if (list?.get(key)?.gone && !list.get(key)!.until) list.set(key, { ...list.get(key)!, until });
             claims = found;
             claimsFingerprint = JSON.stringify([...found.values()].map(one => one.signatures));
             if (list) keep(tx, list, found);

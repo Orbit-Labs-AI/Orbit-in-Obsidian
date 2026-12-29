@@ -151,8 +151,6 @@ export const W = {
   confirmedToast: ["已确认这台设备。", "Device confirmed."],
   removedToast: ["已移除“{name}”。", "Removed {name}."],
   openPage: ["打开身份与设备", "Open Identity and devices"],
-  manageDevices: ["管理身份与设备", "Manage identity and devices"],
-  manageAgents: ["设置 Agent", "Manage agents"],
   review: ["查看与处理", "Check"],
   loading: ["正在读取设备记录…", "Loading device records…"],
   failed: ["身份与设备页暂时无法显示。", "Identity and devices could not be shown right now."],

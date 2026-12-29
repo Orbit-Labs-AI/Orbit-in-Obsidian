@@ -90,9 +90,12 @@ function reverse(row: Entry, all: readonly Entry[], files: Files) {
 type ProgressRow = { doing: "checking" | "moving" | "links"; done: number; of: number; path?: string };
 type Task<T> = (tell: Progress) => Promise<T>;
 
+const inTurn = <T>(engine: SplitEngine, from: Speaker, task: () => Promise<T>, lane: "now" | "soon" = "soon") =>
+  engine.context.work.run({ keys: ["split-disk"], from, signal: from.signal, lane }, task);
+
 async function* serial<T>(engine: SplitEngine, from: Speaker, task: Task<T>): AsyncGenerator<ProgressRow, T, void> {
   let next = Promise.withResolvers<ProgressRow | undefined>(), pending: ProgressRow | undefined;
-  const job = engine.context.work.run({ keys: ["split-disk"], from, signal: from.signal }, () =>
+  const job = inTurn(engine, from, () =>
     task((doing, done, of, path) => {
       pending = { doing, done, of, ...(path && { path }) };
       next.resolve(pending);
@@ -109,7 +112,7 @@ async function* serial<T>(engine: SplitEngine, from: Speaker, task: Task<T>): As
   return await job;
 }
 
-export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Speaker; report(error: unknown): void }) {
+export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Speaker; report(error: unknown): void }, askSection?: (caller: Speaker, steps: readonly { from: string; to: string; folder: boolean; section: FileSection }[]) => void) {
   const ctx = engine.context;
   const board = ctx.has(moveHost) ? ctx.use(moveHost) : undefined;
   if (ui && board?.clipboard) ctx.defer(board.clipboard({
@@ -138,11 +141,15 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
   }));
 
   const log = () => [...ctx.all(moves)].sort((a, b) => a.$.made.n - b.$.made.n);
+  const begun = new Set<MoveId>();
   const save = async (row: Draft, move?: MoveId) => {
     const { what, state, into, steps, rest, links, lost, remembered, leave, section, undoes } = row;
     const value = { what, state, into, steps, rest, links, lost, ...(remembered && { remembered }), ...(leave && { leave }), ...(section && { section }), ...(undoes && { undoes }) };
-    try { return (await ctx.own.call(keepMove, { ...(move && { move }), value })).out.move; }
-    catch (error) {
+    try {
+      const id = (await ctx.own.call(keepMove, { ...(move && { move }), value })).out.move;
+      if (!move) begun.add(id);
+      return id;
+    } catch (error) {
       if (error instanceof Refusal) throw error;
       const reason = new Refusal("failed", move
         ? { zh: "移动记录未能更新。下次启动时会核对文件的位置。", en: "The move record could not be updated. Orbit will check the file locations at startup." }
@@ -213,23 +220,41 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
     const previous = draft.undoes ? ctx.get(moves, draft.undoes) : undefined;
     const undo = previous?.links ?? [];
     let result: { changed: readonly ChangedLinks[]; lost: Draft["lost"] } = { changed: [], lost: [] };
-    if (moved.length) {
-      tell("links", 0, moved.length);
-      result = await links.settle(draft.remembered ?? [], completed.filter(isRename), undo, ctx.signal);
-      await follow(caller, moved, moved);
-      const sections = new Map<FileSection, string[]>();
-      if (draft.section) for (const step of completed.filter(isRename)) {
-        const target = previous ? step.restore : draft.section.to;
-        if (!target) continue;
-        engine.syncClassifier(ctx);
-        if (engine.classifier.sectionOf(step.to, step.folder) === target) continue;
-        if (!sections.has(target)) sections.set(target, []);
-        sections.get(target)!.push(step.to);
+    const stayed: { note: string; raw: string; leads: string }[] = [];
+    let failure: unknown;
+    try {
+      if (moved.length) {
+        tell("links", 0, moved.length);
+        result = await links.settle(draft.remembered ?? [], completed.filter(isRename), undo, ctx.signal);
+        await follow(caller, moved, moved);
+        const sections = new Map<FileSection, string[]>();
+        if (draft.section) for (const step of completed.filter(isRename)) {
+          const target = previous ? step.restore : draft.section.to;
+          if (!target) continue;
+          engine.syncClassifier(ctx);
+          if (engine.classifier.sectionOf(step.to, step.folder) === target) continue;
+          if (!sections.has(target)) sections.set(target, []);
+          sections.get(target)!.push(step.to);
+        }
+        for (const [section, paths] of sections) {
+          try { await caller.call(switchSection, { paths, section }); }
+          catch (error) {
+            if (!(error instanceof Refusal)) throw error;
+            stayed.push(...paths.map(path => ({ note: path, raw: ctx.say({ en: `Its section stayed: ${error.says.en}`, zh: `它的分区没有变：${error.says.zh}` }), leads: "" })));
+          }
+        }
       }
-      for (const [section, paths] of sections) await caller.call(switchSection, { paths, section });
-    }
+    } catch (error) { failure = error; }
     const allChanged = [...already, ...result.changed];
-    const rewritten = new Set(allChanged.map(entry => entry.note));
+    const total = allChanged.reduce((sum, entry) => sum + entry.links.length, 0);
+    await record(move, draft, completed, rest, allChanged, [...result.lost, ...stayed], failure !== undefined);
+    if (failure !== undefined) throw failure;
+    return { ...blank(move), moved, lost: [...result.lost, ...stayed], repaired: total };
+  };
+
+  const record = async (move: MoveId, draft: Draft, completed: readonly MoveStep[], rest: readonly MoveStep[], changed: readonly ChangedLinks[], lost: Draft["lost"], halted = false) => {
+    const { files } = services();
+    const rewritten = new Set(changed.map(entry => entry.note));
     const nextRest: MoveStep[] = [];
     for (const entry of rest) {
       if (entry.does === "move" && entry.from && rewritten.has(entry.from)) {
@@ -248,11 +273,8 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
       const info = entry.to && files.get(entry.to);
       steps.push(info && entry.does === "move" ? { ...entry, proof: await proof(files, info) } : entry);
     }
-    const total = allChanged.reduce((sum, entry) => sum + entry.links.length, 0);
-    const mergedLinks = mergeChangedLinks(draft.links, allChanged, completed.filter(isRename));
-    await save({ ...draft, state: nextRest.length ? "stopped" : "done", steps, rest: nextRest,
-      links: mergedLinks, lost: [...draft.lost, ...result.lost], remembered: [] }, move);
-    return { ...blank(move), moved, lost: result.lost, repaired: total };
+    await save({ ...draft, state: halted || nextRest.length ? "stopped" : "done", steps, rest: nextRest,
+      links: mergeChangedLinks(draft.links, changed, completed.filter(isRename)), lost: [...draft.lost, ...lost], remembered: [] }, move);
   };
 
   async function runSteps(caller: Speaker, draft: Draft, tell: Progress, options: { id?: MoveId; copy?: boolean; leave?: boolean; settleStopped?: boolean } = {}) {
@@ -272,6 +294,13 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
       if (step.proof && step.proof !== stamp) return blank(options.id ?? null, [{ path: step.from, why: "replaced" }]);
       rest.push({ ...step, proof: stamp, ...(draft.section && !step.previous && { previous: engine.classifier.sectionOf(step.from, step.folder) }) });
       if (rest.length % 64 === 0) await ctx.work.breathe(caller);
+    }
+    if (draft.section && !options.copy) {
+      const previous = draft.undoes ? ctx.get(moves, draft.undoes) : undefined, wanted = draft.section.to;
+      askSection?.(caller, rest.filter(isRename).flatMap(step => {
+        const section = previous ? step.restore : wanted;
+        return section ? [{ from: step.from, to: step.to, folder: step.folder, section }] : [];
+      }));
     }
     if (options.settleStopped) {
       for (const prev of log()) {
@@ -293,7 +322,7 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
     }
     const completed = rest.slice(0, done), remaining = rest.slice(done);
     const answer = move ? await close(caller, move, value, completed, remaining, tell) : { ...blank(null), moved: changes(completed) };
-    return { ...answer, left: pending(remaining, why ?? "stopped") };
+    return { ...answer, left: [...answer.left, ...pending(remaining, why ?? "stopped")] };
   }
   const act = async (input: Of<typeof moveFiles.input>, caller: Speaker, tell: Progress, copy = false) => {
     services();
@@ -321,28 +350,48 @@ export function fileMoves(engine: SplitEngine, follow: Follow, ui?: { actor: Spe
   };
 
   async function resume(caller: Speaker) {
-    if (engine.gate.team || !engine.files) return;
+    const files = engine.files;
+    if (!files) return;
+    if (engine.gate.waitingForRights) throw refused("rights-unknown");
     const links = ctx.has(linkHost) ? ctx.use(linkHost) : undefined;
-    for (const row of log()) {
-      if (row.state !== "running") continue;
-      const completed: MoveStep[] = [], rest: MoveStep[] = [], already: ChangedLinks[] = [];
-      const candidates = row.rest.filter(isRename).map(({ from, to, folder }) => ({ from, to, folder }));
-      for (const step of row.rest) {
-        const from = step.from && engine.files.get(step.from), to = step.to && engine.files.get(step.to);
-        if (step.does === "clear" ? !from : step.does === "make" ? !!to && to.folder
-          : !from && to && to.folder === step.folder && await proof(engine.files, to) === step.proof) {
-          completed.push(step);
-        } else if (isRename(step) && !from && to && !to.folder && !step.folder && note(step.to) && row.remembered?.length && links?.repaired) {
-          const text = await engine.files.read(step.to);
-          const reverted = links.repaired(row.remembered, candidates, step.from, text);
-          if (reverted && digest(reverted.text) === step.proof) {
+    await inTurn(engine, caller, async () => {
+      for (const row of log()) {
+        if (row.state !== "running" || begun.has(row.move)) continue;
+        const completed: MoveStep[] = [], rest: MoveStep[] = [], already: ChangedLinks[] = [];
+        const candidates = row.rest.filter(isRename).map(({ from, to, folder }) => ({ from, to, folder }));
+        for (const step of row.rest) {
+          const from = step.from && files.get(step.from), to = step.to && files.get(step.to);
+          if (step.does === "clear" ? !from : step.does === "make" ? !!to && to.folder
+            : !from && to && to.folder === step.folder && await proof(files, to) === step.proof) {
             completed.push(step);
-            if (reverted.links.length) already.push({ note: step.to, links: reverted.links });
+          } else if (isRename(step) && !from && to && !to.folder && !step.folder && note(step.to) && row.remembered?.length && links?.repaired) {
+            const text = await files.read(step.to);
+            const reverted = links.repaired(row.remembered, candidates, step.from, text);
+            if (reverted && digest(reverted.text) === step.proof) {
+              completed.push(step);
+              if (reverted.links.length) already.push({ note: step.to, links: reverted.links });
+            } else rest.push(step);
           } else rest.push(step);
-        } else rest.push(step);
+        }
+        try {
+          const moved = completed.filter(isRename);
+          for (const step of completed) allowed(engine, caller, step.to!, parentOf(step.to!));
+          let seen = 0;
+          for (const info of files.all()) {
+            if (++seen % 128 === 0) await ctx.work.breathe(caller);
+            if (moved.some(step => inside(info.path, step.to))) allowed(engine, caller, info.path, parentOf(info.path));
+          }
+          for (const entry of row.remembered ?? []) {
+            const path = moved.reduce((at, step) => retarget(at, step.from, step.to), entry.path);
+            allowed(engine, caller, path, parentOf(path));
+          }
+          await close(caller, row.move, row, completed, rest, () => {}, already);
+        } catch (error) {
+          if (!(error instanceof Refusal) || error.code === "rights-unknown" || error.code === "not-ready") throw error;
+          await record(row.move, row, completed, rest, already, [], true);
+        }
       }
-      await close(caller, row.move, row, completed, rest, () => {}, already);
-    }
+    }, "now");
   }
 
   async function observed(changes: FileChange["moved"]) {

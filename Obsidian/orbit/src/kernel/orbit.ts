@@ -11,7 +11,7 @@ import { Points } from "./points.ts";
 import { slot } from "./slot.ts";
 import { denied, Voices } from "./voices.ts";
 import { Refusal, type Key, type Moment, type Json, type JsonSchema, type Words } from "./store/schema.ts";
-import { created } from "./store/seen.ts";
+import { created, type Seen } from "./store/seen.ts";
 import type { LiveIndex, Query } from "./store/live.ts";
 import { memory, Store, Unopened, type Head } from "./store/store.ts";
 import { Work, type Jobs } from "./work.ts";
@@ -147,8 +147,9 @@ export interface Context extends Watch {
   receiveLog(paths: readonly string[]): Promise<void>;
   /** `known` says whether an act stands for its author at all, `judge` whether it also may. */
   reviewTeamWrites(judge: JudgeWrite, known?: JudgeWrite): Review;
-  /** What of another device is here: the highest shared act of each of its runs. */
-  heldFrom(device: string): Readonly<Record<string, number>>;
+  /** The runs of shared acts that a device has truly signed with this key, as far as they are here. */
+  signedRuns(device: string, key: string): Promise<Seen>;
+  /** Every act on a record of the team that is here, also of tables that nobody has open. */
   teamActs(): Promise<readonly TeamAct[]>;
   isPrivateAct(act: ActId): boolean;
   readyToFoundTeam(): Promise<boolean>;
@@ -1030,7 +1031,7 @@ export class Orbit {
         const { unread, missing, unwritten } = await this.store.check();
         return !unread.length && !missing.length && !unwritten;
       },
-      heldFrom: device => this.store.heldFrom(device),
+      signedRuns: (device, key) => this.store.log.signedBy(device, key),
       teamActs: () => this.store.teamActs(),
       isPrivateAct: act => this.store.privateAct(act),
       reviewTeamWrites: (judge, known) => {

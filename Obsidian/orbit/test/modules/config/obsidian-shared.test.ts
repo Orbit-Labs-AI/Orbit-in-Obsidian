@@ -22,7 +22,7 @@ import {
   withObsidianGitignoreBlock,
 } from "../../../src/modules/config/policy.ts";
 import { maintainers as maintainersPoint, type Maintainers } from "../../../src/contracts/maintainers.ts";
-import { drawRevertAppearancePart, drawSharedPart, ObsidianConfigSync, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler } from "../../../src/modules/config/obsidian-shared.ts";
+import { drawSharedPart, ObsidianConfigSync, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler } from "../../../src/modules/config/obsidian-shared.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -234,7 +234,6 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
             draw() { throw new Error("Unexpected settings view"); },
           },
           "config.shared": () => {},
-          "config.revert-appearance": () => {},
         },
       })),
     }),
@@ -343,14 +342,11 @@ test("ObsidianConfigSync shares scrubbed team files, reverts unauthorized member
   assert.equal(memberFiles.data.get(".obsidian/snippets/team.css"), "/* fighting plugin */");
   assert.equal(member.orbit.problems.filter(p => p.where === "config.loop-stop").length, 1);
 
-  let sharedLines: readonly unknown[] = [], revertLines: readonly unknown[] = [];
+  let sharedLines: readonly unknown[] = [];
   const stopPartA = drawSharedPart(member.orbit.me)(member.orbit.me, lines => { sharedLines = lines; });
-  const stopPartB = drawRevertAppearancePart(member.orbit.me)(member.orbit.me, lines => { revertLines = lines; });
   await world.run();
   assert.equal(sharedLines.length, 1);
-  assert.equal(revertLines.length, 1);
   stopPartA?.();
-  stopPartB?.();
 
   await world.finish(member.orbit.me.call(revertAppearance, {}));
   await world.finish(memberSync.reconcile());
@@ -408,7 +404,7 @@ test("replayed team Obsidian settings without verified maintainer authority are 
           saveAppearanceState: saveAppearanceStateHandler,
           revertAppearance: revertAppearanceHandler,
         },
-        gives: { "config.setting-rows": { explain() { throw new Error("Unexpected setting explanation"); }, draw() { throw new Error("Unexpected settings view"); } }, "config.shared": () => {}, "config.revert-appearance": () => {} },
+        gives: { "config.setting-rows": { explain() { throw new Error("Unexpected setting explanation"); }, draw() { throw new Error("Unexpected settings view"); } }, "config.shared": () => {} },
       })),
     }),
   };

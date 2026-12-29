@@ -8,8 +8,8 @@ import { localDay } from "../../shared/day.ts";
 import { privateWords } from "../../shared/private.ts";
 import { rankIn } from "../../shared/rank.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Chip, claimKeys, Contribution, dayWords, derived, Disclosure, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, notes, popover, sentence, state, StateMark, toast, UnfoldingAction,
-  type Child, type Fold, type From, type Life, type Line as MenuLine, type Moves, type Opened as Unfolded, type Property, type Spot, type State, type ToolbarAction, type Verdict, type Words,
+  ActionRow, AlertBar, asWritten, Button, Chip, claimKeys, Contribution, dayWords, derived, Disclosure, fill, formatDay, h, ItemLink, KeptAfterDelete, lastPress, list, menu, Native, notes, Pair, popover, sentence, state, StateMark, toast, UnfoldingAction,
+  type Child, type Fold, type From, type Half, type Life, type Line as MenuLine, type Moves, type Opened as Unfolded, type Property, type Spot, type State, type ToolbarAction, type Verdict, type Words,
 } from "../../ui/index.ts";
 import type { DraftTarget, SavedDraft } from "./drafts.ts";
 import { Page, shownOf, type Part, type Rival, type Version } from "./page.ts";
@@ -68,6 +68,8 @@ export class PageView extends View {
   #stepComposer: ComposerHandle | null = null;
   readonly #identity = state<IdentityReads | undefined>(undefined);
   readonly #identityTick = state(0);
+  /** The competing versions whose text stands whole, by conflict and side. */
+  readonly #whole = state<ReadonlySet<string>>(new Set());
 
   constructor(screen: Screen, page: Page, life: Life) {
     const { stay } = page;
@@ -256,17 +258,36 @@ export class PageView extends View {
     }
     return value === true ? words.yes : asWritten(text(value));
   }
+  /** A text that the box would show past six lines, so that the way to the whole stands under it. */
+  #folded(text: string): boolean { return text.split("\n").length > 6 || [...text].length > 360; }
   rivals(): Child {
     const { page, screen } = this, now = page.now.value, settles = now?.fate === "here" ? now.settles : undefined;
     return page.rivals.value.map(rival => {
-      const { path, field, long, here, other } = rival, name = pair(rival.name), stamps = { name, mine: this.wrote(here.wrote), theirs: this.wrote(other.wrote) }, ready = !long || other.text !== undefined, key = `rival:${path}:${other.wrote.act}`;
+      const { path, field, long, here, other } = rival, name = pair(rival.name), title = fill(words.versionsTitle, { name: inside(name) ?? name }), ready = !long || here.text !== undefined && other.text !== undefined, key = `rival:${path}:${other.wrote.act}`;
       const first = this.version(rival, here), second = this.version(rival, other);
       const free = ready && (long || first !== words.unreadable && second !== words.unreadable) && (settles ?? (!page.data.fields[field]?.write || page.may(field))), settle = (take: "this" | "other") => ({ event }: From) => page.settle(rival, take, event);
-      return [
-        h(AlertBar, { key, tone: "warn", text: long ? fill(words.versionsLong, stamps) : fill(words.versions, { ...stamps, here: first, other: second }),
-          ...(free && { exits: [{ label: words.keep, onPress: settle("this") }, { label: words.takeOther, onPress: settle("other") }] as const }) }),
-        long && ready && h(Disclosure, { key: `${key}:text`, label: words.versionsLabel, place: "detail.version", folds: [{ id: "other", waits: true, says: fill(words.otherVersion, { name }), draw: () => h(Native, { mount: (element: HTMLElement, life: Life) => { screen.writing(life).show(element, { text: other.text!, shape: "long" }); } }) }] }),
-      ];
+      const half = (side: "here" | "other", said: Words, stamp: Words): Half => {
+        const slot = `${key}:${side}`, text = long ? (side === "here" ? here.text : other.text) : undefined, open = this.#whole.value.has(slot), cut = Boolean(text !== undefined && this.#folded(text));
+        const body: Child = long
+          ? [
+              text !== undefined ? h(Native, { key: `${slot}:${open ? "whole" : "cut"}`, mount: (element: HTMLElement, life: Life) => {
+                if (cut && !open) element.dataset["cut"] = "";
+                screen.writing(life).show(element, { text, shape: "short" });
+              } }) : sentence(words.loading, {}, "side"),
+              cut && h(Button, { key: "more", label: open ? words.showLess : words.showAll, onPress: () => {
+                const next = new Set(this.#whole.peek());
+                if (open) next.delete(slot); else next.add(slot);
+                this.#whole.value = next;
+              } }),
+            ]
+          : sentence(said, {});
+        return {
+          head: sentence(fill(side === "here" ? words.shownHere : words.otherOne, { when: stamp }), {}, "side"), body,
+          act: free && h(Button, { key: "keep", label: words.keep, onPress: settle(side === "here" ? "this" : "other") }),
+        };
+      };
+      return h(AlertBar, { key, tone: "warn", text: title,
+        body: h(Pair, { label: title, first: half("here", first, this.wrote(here.wrote)), second: half("other", second, this.wrote(other.wrote)) }) });
     });
   }
 

@@ -16,6 +16,7 @@ import type {
   TabRow,
 } from "../../contracts/config.ts";
 import { derived, modOf, state, type Host, type Language, type Line, type State } from "../../ui/index.ts";
+import { levelOf } from "./finder.ts";
 import { PAGES } from "./pages.ts";
 import { drawFoldRow, drawHeadRow, drawPartRow, drawSettingRow, drawWhenOpen, isRestartPending } from "./rows.ts";
 import { featureRows, listed, switchable, switchOn } from "./switches.ts";
@@ -401,7 +402,10 @@ export interface ConnectSettingsTabOptions {
   readonly finds?: { readonly now: Search; commands(): readonly Line[] } | undefined;
 }
 
-export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
+/** Ends the connection. `leadTo`: somebody is about to be shown this setting, so the part of its page in which it stands is open. */
+export type Connected = Stop & { leadTo(setting: string): void };
+
+export function connectSettingsTab(options: ConnectSettingsTabOptions): Connected {
   let latestModules: readonly ModuleState[] = [];
   let latestParts: readonly SettingsPartItem[] = [];
   let active = true;
@@ -530,10 +534,9 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
       const listen = (lines: Lines) => {
         if (!connected) return;
         const stop = lines(stay, rows => {
-          const item = rows.find(row => row.kind === "item" && row.waits);
-          const next = item?.kind === "item" ? item.name : undefined;
-          if (warning?.zh === next?.zh && warning?.en === next?.en) return;
-          warning = next;
+          const next = rows.find(row => row.kind === "state" && row.tone === "warn" || row.kind === "item" && row.waits) as { readonly name: Name } | undefined;
+          if (warning?.zh === next?.name.zh && warning?.en === next?.name.en) return;
+          warning = next?.name;
           onChanged();
         });
         if (stop) stops.push(stop);
@@ -549,7 +552,7 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
   });
   const stopEnvironment = derived(() => [host.language.value, stay.carrier]).subscribe(rebuild);
 
-  return () => {
+  return Object.assign(() => {
     active = false;
     stopResume?.();
     stopTells?.();
@@ -558,5 +561,12 @@ export function connectSettingsTab(options: ConnectSettingsTabOptions): Stop {
     stopParts();
     disconnectParts?.();
     stopModules();
-  };
+  }, {
+    leadTo(id: string) {
+      const setting = latestModules.flatMap(({ settings = [] }) => settings).find(one => one.id === id && one.at);
+      if (!setting) return;
+      const { page, advanced } = levelOf(setting);
+      if (advanced) foldOf(folds, page.id).value = true;
+    },
+  });
 }
