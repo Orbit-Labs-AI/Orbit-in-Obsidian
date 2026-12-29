@@ -107,6 +107,7 @@ async function firstOf<T>(watch: (show: (value: T) => void) => Stop): Promise<T>
 
 /** Everything runs already; the page only tells, and waits for nobody. It stands in the first window: the one in which Orbit was switched on may be the settings, which close. */
 export async function firstStart(ui: Screens, me: Stay, stay: SettingsStay) {
+  if (me.me === "unclaimed") return;
   const lines = firstLines(stay, await firstOf(stay.modules), await firstOf(stay.parts));
   const { show, again, settings } = (await me.call(beginStart, { settings: lines.map(({ id }) => id) })).out;
   if (!show || stay.signal.aborted) return;

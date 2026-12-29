@@ -36,8 +36,9 @@ test("unified Orbit tags use orbit-v<version>: development tags target next, sta
     if (command === "show") {
       if (ref === "head") return "base topic";
       if (ref === "head:Obsidian/orbit/manifest.json") return JSON.stringify({ id: "orbit", name: "Orbit in Obsidian", version });
-      if (tag === stableTag) return `## ${version} — 2026-10-09\n\n- Release.`;
-      return ref.endsWith(".zh-CN.md") ? `### 开发版 ${version}（2026-10-09）\n- 更新。` : `### Development build ${version} (2026-10-09)\n- Release.`;
+      if (ref === "head:CHANGELOG.md") return `## [${version}] — 2026-10-09\n\n### Added\n\n- Release.`;
+      if (ref === "head:CHANGELOG.zh-CN.md") return `## [${version}] — 2026-10-09\n\n### 新增\n\n- 发布。`;
+      throw new Error(`Unexpected show ref: ${ref}`);
     }
     return "head";
   };

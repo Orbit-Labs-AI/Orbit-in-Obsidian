@@ -3,8 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { createElement } from "preact";
 import { assertSteps, countSteps } from "../../kit/count-steps.ts";
-import type { ModuleState, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
+import type { ModuleState, Setting, SettingsPartItem, SettingsTab, TabGroup, TabPage, TabRow } from "../../../src/contracts/config.ts";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { PAGES } from "../../../src/modules/config/pages.ts";
 import { keepOwnAppearance } from "../../../src/contracts/config.ts";
@@ -30,10 +31,12 @@ import {
   teamSuggestionWords,
   writeSentence,
 } from "../../../src/modules/config/sentence.ts";
+import { SettingRowView } from "../../../src/modules/config/rows.ts";
 import { buildTabGroups, connectSettingsTab } from "../../../src/modules/config/tab.ts";
 import { mayBeEmpty, problemOf, rangeOf, readTyped } from "../../../src/modules/config/value.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { fakeFrame } from "../../ui/fakes.ts";
-import { state, type Host } from "../../../src/ui/index.ts";
+import { mount, state, type Host } from "../../../src/ui/index.ts";
 import { createStandinStay, loadRegisterSettings } from "./standin.ts";
 
 function fakeHost(lang: "zh" | "en" = "zh"): Host {
@@ -465,6 +468,87 @@ test("General tells which kind of workspace the vault is, and says it below the 
     const general = buildTabGroups({ host: fakeHost("zh"), stay, modules, parts })[0]!.rows.filter(isPage).find(({ id }) => id === "general")!;
     assert.equal(general.value(), words);
     assert.deepEqual(general.groups.find(({ id }) => id === "general/basics")!.rows.map(({ id }) => id), ["ui.language", "part:ui.look", "part:identity.workspace"]);
+  }
+});
+
+test("blank or invalid preference inputs keep their previous value before commit and after reopening", { tags: ["config.unified-settings"] }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orbit-config-input-"));
+  const file = path.join(dir, "settings.json");
+  const env = domHost();
+  t.after(() => { env.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const [width, folder] = loadRegisterSettings(["layout.text-width-default", "lifecycle.archive-folder"]);
+  assert.ok(width && folder);
+  const seed = createStandinStay({ persistFile: file });
+  await seed.stay.update(width.id, 900, "person");
+  await seed.stay.update(folder.id, "Records", "person");
+  const previous = { [width.id]: 900, [folder.id]: "Records" };
+
+  const settle = async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    env.flushFrames();
+  };
+  const openRow = async (stay: ReturnType<typeof createStandinStay>["stay"], setting: Setting) => {
+    const box = env.dom.document.createElement("div");
+    env.dom.document.body.append(box);
+    const mounted = mount(env.host, box, () => createElement(SettingRowView, {
+      setting, as: "sentences", stay, feature: { zh: "测试功能", en: "Test feature" },
+    }));
+    env.flushFrames();
+    const word = box.querySelector<HTMLElement>(".orbit-editable-word");
+    assert.ok(word, `${setting.id} row rendered`);
+    word.click();
+    await settle();
+    const input = env.dom.document.querySelector<HTMLInputElement>(".orbit-layer .orbit-plain-field-input");
+    assert.ok(input, `${setting.id} field opened`);
+    return { box, mounted, word, input };
+  };
+  const closeRow = async (row: Awaited<ReturnType<typeof openRow>>) => {
+    row.word.click();
+    await settle();
+    row.mounted.end();
+    await settle();
+    row.box.remove();
+  };
+  const wordOf = (box: HTMLElement) => box.querySelector(".orbit-editable-word")?.textContent ?? "";
+  const problemOnScreen = () => env.dom.document.querySelector(".orbit-field-frame-problem")?.textContent ?? "";
+
+  const cases = [
+    { setting: width, typed: "", problem: "This can't be empty" },
+    { setting: width, typed: "12.5", problem: "Enter a whole number from 700 to 1700" },
+    { setting: width, typed: "9999", problem: "Enter a whole number from 700 to 1700" },
+    { setting: folder, typed: "   ", problem: "This can't be empty, so it wasn't saved" },
+    { setting: folder, typed: "x".repeat(201), problem: "At most 200 characters" },
+  ];
+  for (const one of cases) {
+    const stay = createStandinStay({ persistFile: file });
+    const row = await openRow(stay.stay, one.setting);
+    assert.equal(row.input.value, String(previous[one.setting.id]), "the field opens with the previous value");
+    row.input.focus();
+    row.input.value = one.typed;
+    row.input.dispatchEvent(new env.win.Event("input", { bubbles: true }));
+    await settle();
+    assert.deepEqual(stay.values()[one.setting.id], previous[one.setting.id], "typing a blank or invalid value stores nothing");
+    assert.deepEqual(stay.stats.updateCalls, [], "no write is sent before commit");
+    assert.ok(wordOf(row.box).includes(String(previous[one.setting.id])), "the row keeps showing the previous value before commit");
+    assert.ok(problemOnScreen().includes(one.problem), `${one.setting.id} says why the value can't be saved`);
+    row.input.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle();
+    assert.deepEqual(stay.stats.updateCalls, [], "a commit attempt with a blank or invalid value sends no write");
+    assert.deepEqual(stay.values()[one.setting.id], previous[one.setting.id], "the stored value is still the previous one");
+    assert.ok(problemOnScreen().includes(one.problem), "the field still says why it can't be saved");
+    await closeRow(row);
+
+    const again = await openRow(stay.stay, one.setting);
+    assert.ok(wordOf(again.box).includes(String(previous[one.setting.id])), "reopening the page shows the previous value");
+    assert.deepEqual(stay.values()[one.setting.id], previous[one.setting.id]);
+    await closeRow(again);
+
+    const reopened = createStandinStay({ persistFile: file });
+    assert.deepEqual(reopened.values(), previous, "reopening the device keeps both previous preferences");
+    const afterReopen = await openRow(reopened.stay, one.setting);
+    assert.equal(afterReopen.input.value, String(previous[one.setting.id]), "after reopening the field shows the previous value");
+    assert.equal(afterReopen.word.getAttribute("data-state"), null, "no unsaved draft survives reopening the device");
+    await closeRow(afterReopen);
   }
 });
 
