@@ -741,9 +741,10 @@ test("duplicating an AlphainO chat tab preserves All chats list view and header 
   const stay1 = orbitStay(env, t);
   await page.draw({ el: firstEl, signal: stay1.signal, input: undefined, look: null, keep(next) { kept = next; }, title() {}, close() {}, pressed: ui.pressed }, stay1);
   await wait(40);
-  const allChatsTab = [...firstEl.querySelectorAll<HTMLElement>("[role=radio], [role=tab]")].find(el => el.textContent?.trim() === "All chats");
-  assert.ok(allChatsTab, `All chats option exists: ${firstEl.textContent}`);
-  allChatsTab.click();
+  assert.equal(firstEl.querySelector(".orbit-page-second"), null, "a chat has one line above it");
+  const toList = [...firstEl.querySelectorAll<HTMLElement>(".orbit-page-bar button")].find(el => el.textContent?.trim() === "All chats");
+  assert.ok(toList, `one press leads to all chats: ${firstEl.textContent}`);
+  toList.click();
   await wait(40);
   assert.equal(firstEl.querySelectorAll(".orbit-page-top input").length, 1, "original tab shows list search input");
   assert.ok(kept && typeof kept === "object" && (kept as Record<string, unknown>).view === "list", `screen.keep must save view:"list", got ${JSON.stringify(kept)}`);
@@ -754,6 +755,6 @@ test("duplicating an AlphainO chat tab preserves All chats list view and header 
   await page.draw({ el: secondEl, signal: stay2.signal, input: undefined, look: kept as never, keep() {}, title() {}, close() {}, pressed: ui.pressed }, stay2);
   await wait(40);
   assert.equal(secondEl.querySelectorAll(".orbit-page-top input").length, 1, "duplicated tab preserves list search input");
-  const activeTab = secondEl.querySelector<HTMLElement>('[role="radio"][aria-checked="true"], [role="tab"][aria-selected="true"]');
-  assert.equal(activeTab?.textContent?.trim(), "All chats");
+  assert.equal(secondEl.querySelector(".orbit-page-title")?.textContent?.trim(), "All chats");
+  assert.equal([...secondEl.querySelectorAll(".orbit-page-bar button")].some(el => el.textContent?.trim() === "All chats"), false, "the list is the first level and names itself once");
 });

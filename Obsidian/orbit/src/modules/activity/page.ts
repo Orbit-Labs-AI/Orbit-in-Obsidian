@@ -17,7 +17,7 @@ interface Row { readonly id: string; readonly whole: string | null; readonly lin
 /** So long he has to have looked before the marks go by themselves. */
 const LOOKED = 5_000, REST = 1_000, STEP = 100, FULL = 30, FILLS = 4, NEAR = 900;
 const words = {
-  title: ["动态", "Activity"], search: ["搜索动态", "Search activity"], seen: ["全部标为已看", "Mark everything as seen"], again: ["重新读取", "Read again"], retry: ["重试", "Try again"],
+  title: ["动态", "Activity"], search: ["搜索动态", "Search activity"], seen: ["全部标为已看", "Mark everything as seen"], filter: ["筛选", "Filter"], again: ["重新读取", "Read again"], retry: ["重试", "Try again"],
   when: ["时间", "Time"], who: ["谁做的", "Who did it"], what: ["哪种事", "What happened"], where: ["在哪里", "Where"], group: ["分组", "Group"], shut: ["全部收起", "Collapse all"], unfold: ["全部展开", "Expand all"], everybody: ["不限", "Anybody"], anything: ["不限", "Anything"], anywhere: ["不限", "Anywhere"],
   concerns: ["只看与我有关的", "Only what concerns me"], own: ["也列出我自己做的", "Include what I did"], noOthers: ["其他人和 Agent 还没有新动态", "Nobody else has done anything yet"], onlyWho: ["只看{who}", "Only by {who}"], onlyMine: ["只看我自己做的", "Only what I did"], onlyWhat: ["只看“{what}”", "Only “{what}”"], onlyWhere: ["只看“{where}”里的", "Only in “{where}”"], onlyItem: ["打开", "Open"],
   me: ["我", "Me"], mine: ["我的其他设备", "My other devices"], agents: ["所有 Agent", "All agents"], others: ["其他人", "Other people"], outside: ["Orbit 之外", "Outside Orbit"],
@@ -157,7 +157,7 @@ export const page = (context: Context, things: Things, onMount?: () => void): Dr
       id: `activity.${id}`, label, note: now.length ? listed(now.map(one => labelOf(all, one))) : none, section: "change",
       onPress: menu(() => [choice(`${id}.any`, none, !now.length, set(null)), ...all.map(one => choice(`${id}.${one.id}`, one.label, now.includes(one.id), set(now.includes(one.id) ? null : one.id)))]),
     });
-    const more = (): readonly Line[] => {
+    const narrowing = (): readonly Line[] => {
       const { period = "all", who: by = [], what = [], where, concerns, own } = filters.peek();
       return [
         { id: "activity.when", label: words.when, note: pair(periods[period]), section: "change", onPress: menu(() => (Object.keys(periods) as Period[]).map(id => choice(`when.${id}`, pair(periods[id]), id === period, { period: id }))) },
@@ -165,6 +165,13 @@ export const page = (context: Context, things: Things, onMount?: () => void): Dr
         sub("where", words.where, words.anywhere, where ? [where] : [], places(), id => ({ where: id })),
         { id: "activity.concerns", label: words.concerns, checked: Boolean(concerns), section: "change", onPress: () => change({ concerns: !concerns }) },
         ...team ? [{ id: "activity.own", label: words.own, checked: Boolean(own), section: "change" as const, onPress: () => change({ own: !own }) }] : [],
+      ];
+    };
+    /** Under a finger the page has one menu, so what narrows it stands there at once and not a menu deeper. */
+    const byFinger = () => ground.host.hands.value.form === "phone";
+    const more = (): readonly Line[] => {
+      return [
+        ...byFinger() ? narrowing() : [],
         { id: "activity.group", label: words.group, note: pair(groupings[group.peek()]), section: "change", onPress: menu(() => (Object.keys(groupings) as Grouping[]).map((id): Line => ({ id: `activity.group.${id}`, label: pair(groupings[id]), current: id === group.peek(), onPress: () => { group.value = id; } }))) },
         ...heads.length > 1 ? [folds()] : [],
         { id: "activity.again", label: words.again, section: "other", onPress: () => { problem.value = null; askAgain(); } },
@@ -224,7 +231,10 @@ export const page = (context: Context, things: Things, onMount?: () => void): Dr
         : h(EmptyState, { reason: words.none, detail: words.first, icon: "activity" });
       return h(Page, {
         title: words.title,
-        ...fresh && { act: { label: words.seen, icon: "check-check", onPress: markAll } },
+        tools: [
+          ...fresh ? [{ id: "activity.seen", label: words.seen, icon: "check-check", onPress: markAll }] : [],
+          ...!byFinger() && (rows.length || narrow) ? [{ id: "activity.filter", label: words.filter, icon: "list-filter", onPress: menu(narrowing) }] : [],
+        ],
         find: { label: words.search, value: search }, more,
         ...narrow && { counts: h(FilterChip, { label: narrow, onRemove: clear }) },
         news: [

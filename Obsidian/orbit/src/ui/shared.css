@@ -741,8 +741,7 @@
     margin-inline-start: 8px;
   }
 
-  .orbit-field-frame,
-  .orbit-block-long {
+  .orbit-field-frame {
     display: grid;
     gap: 3px;
     min-inline-size: 0;
@@ -875,6 +874,7 @@
     padding-block: 16px;
   }
 
+  .orbit-columns-fact .orbit-editable-word:not(:hover, :focus-visible, [aria-expanded="true"], [data-state="wrong"]),
   :is(.orbit-step-rows-fact, .orbit-dependency-graph-fact) > .orbit-editable-word:not(:hover, :focus-visible, [aria-expanded="true"], [data-state="wrong"]) {
     background-image: none;
   }

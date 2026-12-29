@@ -8,8 +8,8 @@ import { parse } from "../../shared/markdown/parser.ts";
 import { shorten } from "../../shared/old.ts";
 import { find, placeOf, read as readPlace, spanOf, spotOf, type FileKey as PlaceFile, type Place } from "../../shared/markdown/place.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, h, mount, pair, Picker, screens, Segmented, sentence, state, TextField, toast,
-  type Child, type Live, type PickerOption, type Screens, type Words,
+  ActionRow, AlertBar, asWritten, Button, h, mount, pair, Picker, screens, Segmented, sentence, state, toast,
+  WritingField, type Child, type Live, type PickerOption, type Screens, type Words,
 } from "../../ui/index.ts";
 import { nameOf, type AgentRow } from "./list.ts";
 import type { Going } from "./strip.ts";
@@ -196,7 +196,7 @@ export const drawAskBox = (around: NoteBoxAround): Draw => (screen, stay) => {
         : undefined;
       return [
         selected.value ? sentence(words.passage, { passage: asWritten(shortPassage(selected.value.passage)) }, "side") : null,
-        h(TextField, { label: ["问题", "Question"], value: question, first: true }),
+        h(WritingField, { label: ["问题", "Question"], value: question, first: true }),
         list.length && (!current || list.length > 1) ? h(Picker, { label: ["Agent", "Agent"], options, value: chosenId }) : null,
         h(Segmented, { label: ["回答位置", "Answer place"], options: placeOptions, value: answer }),
         going.length ? around.lines(going, null, words.asked) : null,
