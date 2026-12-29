@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Refusal } from "../../src/kernel/index.ts";
+import { choices } from "../../src/ui/parts/people/people.ts";
 import { PickerDraft } from "../../src/ui/parts/picker/draft.ts";
 import { CN_HOLIDAYS, formatDay, formatRepeat, parseNaturalDate, parseRepeat, quickDateChoices } from "../../src/ui/parts/date-field/calendar.ts";
 import { DateSlip, type DateSlipSpec } from "../../src/ui/parts/date-field/date-field.ts";
@@ -148,6 +149,27 @@ test("a refusal preserves the ticks and its reason, prevents overlapping writes 
   assert.deepEqual([...draft.ids.peek()], ["c", "b", "a"]);
   assert.ok(await draft.finish(event));
   assert.deepEqual(calls, Array(2).fill({ add: ["c", "b", "a"], remove: [] }));
+});
+
+test("solo shows only my agents, never names or clears hidden values, and shows nothing without agents", { tags: ["ui.solo-copy-guard", "ui.member-picker"] }, async () => {
+  const me = { value: "me", name: "Me", face: { kind: "me" } } as const;
+  const calls: unknown[] = [];
+  const list = choices({
+    label: { zh: "给 Agent", en: "Give to an agent" }, takes: "one",
+    people: () => [me,
+      { value: "mei", name: "Mei", face: { kind: "person" } },
+      { value: "other", name: "Private", face: { kind: "agent", of: "Mei" } },
+      { value: "mine", name: "Mine", face: { kind: "agent" } },
+    ],
+    chosen: () => ["old", "other", "me"], nameOf: () => { throw new Error("A hidden name was read"); },
+    onApply: change => calls.push(change),
+  }, "solo")!;
+  assert.deepEqual(list.options.map(one => one.label[1]), ["Mine"]);
+  list.draft.pick(list.options[0]!.id);
+  assert.ok(await list.draft.finish(new Event("click")));
+  assert.deepEqual(calls, [{ add: ["mine"], remove: [] }]);
+  assert.ok(!choices({ label: { zh: "给 Agent", en: "Give to an agent" }, takes: "one", people: () => [me],
+    chosen: () => [], nameOf: String, onApply: () => assert.fail() }, "solo"));
 });
 
 test("a single choice replaces, clears only through Unassigned and keeps the slip on false", { tags: ["ui.member-picker"] }, async () => {

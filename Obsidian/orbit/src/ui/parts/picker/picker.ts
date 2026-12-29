@@ -381,7 +381,7 @@ export const PickerList = component({
 
     let lastGroup: string | null = virtual && startIdx > 0 && rows[startIdx - 1]?.group ? ui.say(rows[startIdx - 1]!.group!) : null;
 
-    return createElement("div", { ...ui.at(undefined, { inline }), onKeyDown },
+    return createElement("div", { ...ui.at(undefined, { inline, staged: Boolean(draft) }), onKeyDown },
       createElement("span", { class: "orbit", id: ui.id("list-label"), "data-unseen": "" }, ui.say(label)),
       spec.about && createElement("p", ui.at("more"), ui.say(spec.about)),
       showBox && createElement("div", ui.at("search-wrap"),

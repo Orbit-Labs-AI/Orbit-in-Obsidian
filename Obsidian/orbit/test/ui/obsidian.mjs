@@ -19,6 +19,7 @@ import { layers } from "./proofs/layers.ts";
 import { list } from "./proofs/list.ts";
 import { parts } from "./proofs/parts.ts";
 import { patterns } from "./proofs/patterns.ts";
+import { people } from "./proofs/people.ts";
 import { table } from "./proofs/table.ts";
 import { treeTable } from "./proofs/tree-table.ts";
 import { words } from "./proofs/words.ts";
@@ -72,7 +73,7 @@ try {
     throw new Error("Obsidian opened no window");
   };
   const wanted = process.argv[2] ? new RegExp(process.argv[2]) : null;
-  for (const proof of [...inside, ...dialog, ...diff, ...layers, ...fields, ...parts, ...patterns, ...facts, ...list, ...columns, ...table, ...treeTable, ...actions, ...words]) {
+  for (const proof of [...inside, ...dialog, ...diff, ...layers, ...fields, ...parts, ...patterns, ...people, ...facts, ...list, ...columns, ...table, ...treeTable, ...actions, ...words]) {
     if (PAGE_ONLY.test(proof.name) || wanted && !wanted.test(proof.name)) continue;
     const began = Date.now();
     ran += 1;
