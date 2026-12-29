@@ -31,13 +31,20 @@ export const clearLines: Lines = (_, show) => show([{ kind: "act", id: "forge.ca
 export const connectDialog = (ctx: Context, session: Session): Draw => (screen, stay) => {
   const base = session.base, host = session.host;
   const token = state(""), shown = state(session.pending), error = state<Words | null>(null);
+  const discard = () => {
+    const pending = shown.peek();
+    shown.value = undefined;
+    error.value = null;
+    if (pending) session.discard(pending.ticket);
+  };
   const send = (value: () => Parameters<Entry["change"]>[0]) => async ({ event }: From) => {
     const input = value();
     token.value = "";
     if (!base || base !== session.base) { screen.close(); return; }
     const reply = await session.change(input, stay, screen.pressed(event), base);
-    if ("login" in reply) { screen.close(); return; }
+    if ("login" in reply) { shown.value = undefined; screen.close(); return; }
     if ("ticket" in reply) { shown.value = reply; error.value = null; return; }
+    shown.value = session.pending;
     error.value = reply.problem === "rejected" ? ["GitHub 拒绝了令牌，请换一个。", "GitHub rejected this token. Use another."]
       : reply.problem === "storage" ? ["无法访问本机钥匙串。", "Cannot use the device keychain."]
       : reply.problem === "offline" || reply.problem === "failed" || reply.problem === "limited"
@@ -45,7 +52,11 @@ export const connectDialog = (ctx: Context, session: Session): Draw => (screen, 
         : ["没有找到可用的登录信息。", "No usable sign-in found."];
   };
   mount(screen, stay, surface => {
-    surface.life.own(() => { token.value = ""; });
+    surface.life.own(() => {
+      token.value = "";
+      const pending = shown.peek();
+      if (pending) session.discard(pending.ticket);
+    });
     stay.on(changed, () => { if (base !== session.base || session.login) screen.close(); });
     return () => {
       const pending = shown.value;
@@ -55,6 +66,7 @@ export const connectDialog = (ctx: Context, session: Session): Draw => (screen, 
         pending ? [
           sentence(fill(["GitHub 确认了 {host} 上的账号 @{login}。", "GitHub verified @{login} on {host}."], { host, login: pending.name }), {}, "side"),
           h(Button, { label: fill(["使用 @{login} 连接", "Connect as @{login}"], { login: pending.name }), tone: "main", onPress: send(() => ({ accept: pending.ticket })) }),
+          h(Button, { label: ["换一个账号", "Use another account"], onPress: discard }),
         ] : [
           sentence(fill(["令牌只会发送到 {base}。", "This token will go only to {base}."], { base }), {}, "side"),
           phone(ctx) && sentence([mobile.zh, mobile.en], {}, "side"),

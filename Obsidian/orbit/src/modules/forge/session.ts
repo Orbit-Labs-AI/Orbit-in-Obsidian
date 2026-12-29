@@ -59,6 +59,13 @@ export class Session implements Entry {
   get method() { return this.#profile?.method; }
   get oldAvailable() { return this.#ctx.has(oldSecret) && validLogin(this.#ctx.me) && !this.#ctx.get(connection, this.key)?.old; }
   get pending() { return this.#pending && { name: this.#pending.profile.login, ticket: this.#pending.ticket }; }
+  discard(ticket?: number) {
+    if (!this.#pending || (ticket !== undefined && this.#pending.ticket !== ticket)) return;
+    this.#pending = undefined;
+    this.#blocked = true;
+    this.#problem = "signed-out";
+    if (!this.#ctx.signal.aborted) this.#ctx.emit(changed, { reset: true, problem: "signed-out" });
+  }
   get account(): Identity | undefined {
     const connection = this.#sync();
     return this.login ? { host: this.host, login: this.login, connection } : undefined;

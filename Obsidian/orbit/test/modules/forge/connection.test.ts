@@ -4,7 +4,8 @@ import { Work } from "../../../src/kernel/work.ts";
 import { updateSettings } from "../../../src/kernel/index.ts";
 import { diagnostic } from "../../../src/contracts/system.ts";
 import { clearCopies, getAccount } from "../../../src/contracts/forge-act.ts";
-import { readGitHub } from "../../../src/contracts/forge.ts";
+import { connectGitHub, readGitHub } from "../../../src/contracts/forge.ts";
+import { domHost } from "../../ui/dom-host.ts";
 import { repo, response } from "./fake-github.ts";
 import { start } from "./fixture.ts";
 
@@ -64,6 +65,37 @@ test("a team member approves a different verified GitHub name; solo never has th
   await change({ accept: shown.ticket });
   assert.equal((await account())?.login, "alice");
   assert.equal(fake.requests.length, 1);
+});
+
+test("declining a different verified account discards its ticket and returns to token entry", async t => {
+  const { device, world, change, account } = await setup({ team: true });
+  t.after(() => device.close());
+  const dom = domHost();
+  t.after(() => dom.dispose());
+  const show = async () => {
+    const el = dom.win.document.createElement("div"), end = new AbortController();
+    await world.finish(device.orbit.show(connectGitHub, {
+      el, host: dom.host, signal: end.signal, input: {}, title() {}, close: () => end.abort(), pressed: () => device.orbit.press(),
+    }));
+    dom.flushFrames();
+    assert.equal(dom.errors.length, 0);
+    return { el, close: () => end.abort() };
+  };
+  const shown = await change(token);
+  assert.ok("ticket" in shown);
+  const dialog = await show();
+  const another = [...dialog.el.querySelectorAll("button")].find(button => button.textContent?.includes("Use another account"));
+  assert.ok(another);
+  another.click();
+  await world.run();
+  dom.flushFrames();
+  assert.ok(dialog.el.querySelector("input"));
+  assert.ok(!dialog.el.textContent?.includes("@alice"));
+  assert.equal(await account(), null);
+  const stale = await change({ accept: shown.ticket });
+  assert.equal("problem" in stale && stale.problem, "denied");
+  assert.equal(await account(), null);
+  dialog.close();
 });
 
 test("the previous secret is only read by name on a press, then adopted once after the login is shown", async t => {
