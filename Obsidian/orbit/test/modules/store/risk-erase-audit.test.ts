@@ -209,7 +209,7 @@ test("store.erase scrubs pending ops.questions plans on disk so erased private p
   };
 
   const disk = new Disk(), local = new Disk(), clock = new Time(), pick = random(77);
-  const orbit = await Orbit.open({
+  const open = () => Orbit.open({
     disk, local, clock,
     privacy: { tell() {} },
     hash: async data => hash(data),
@@ -219,6 +219,7 @@ test("store.erase scrubs pending ops.questions plans on disk so erased private p
     workspace: { kind: "solo", name: "Solo" },
     services: [offer(storeInspection, stubInspection)],
   });
+  let orbit = await open();
   t.after(() => orbit.close());
   await orbit.caughtUp();
   await orbit.part("agent").start();
@@ -234,15 +235,15 @@ test("store.erase scrubs pending ops.questions plans on disk so erased private p
     signal: new AbortController().signal,
     bounds: () => ({ yes: true }),
   });
-  await assert.rejects(
-    async () => { await ownRun.call(updateMemo, { id, title: secretPhrase }, { key: "ask-key-1", expect: beforeRev }); },
-    (error: { code?: string }) => error?.code === "ask-first",
-  );
+  await assert.rejects(ownRun.call(updateMemo, { id, title: secretPhrase }, {
+    key: "ask-key-1", expect: beforeRev,
+  }), { code: "ask-first" });
   const { out: { id: other } } = await orbit.me.call(createMemo, { title: "Keep" });
   await assert.rejects(ownRun.call(updateMemo, { id: other, title: "Keep this question" }, {
     key: "ask-key-2", expect: orbit.me.get(memos, other)!.$.revision,
   }), { code: "ask-first" });
-  const questionsFile = local.data.get("kernel/device." + questions.id) ?? "";
+  const path = "kernel/device." + questions.id;
+  const questionsFile = local.data.get(path) ?? "";
   assert.ok(questionsFile.includes(secretPhrase), "precondition: ask-first plan was saved to device ops.questions");
 
   const revision = orbit.me.get(memos, id)!.$.revision;
@@ -251,8 +252,14 @@ test("store.erase scrubs pending ops.questions plans on disk so erased private p
     targets: [{ of: memos.id, key: id, revision }],
   }, { press: orbit.press() });
 
-  const afterErase = local.data.get("kernel/device." + questions.id) ?? "";
+  const afterErase = local.data.get(path) ?? "";
   assert.ok(afterErase.includes("Keep this question"));
   assert.deepEqual([...orbit.me.all(questions)].map(row => row.plan.records[0]?.id), [other]);
-  assert.equal(afterErase.includes(secretPhrase), false, "store.erase must scrub erased private record plaintext from kernel/device.ops.questions");
+  assert.equal(afterErase.includes(secretPhrase), false);
+
+  await orbit.close();
+  local.data.set(path, questionsFile);
+  orbit = await open();
+  await orbit.caughtUp();
+  assert.equal(local.data.get(path), afterErase, "opening a stale device image must scrub the same approval");
 });
