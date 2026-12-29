@@ -38,9 +38,10 @@ import {
   type Module,
   type Setup,
 } from "../../../src/kernel/index.ts";
-import { choiceHistoryOf, digestOld, spotAt, versionOf } from "../../../src/modules/anchor/rules.ts";
+import { createNoteManager } from "../../../src/modules/anchor/notes.ts";
+import { choiceHistoryOf, digest, digestOld, pick, projectNow, shownOf, spotAt, spotSpan, stepOf, versionOf, type EngineStep } from "../../../src/modules/anchor/rules.ts";
 import { parse } from "../../../src/shared/markdown/parser.ts";
-import { placeOf } from "../../../src/shared/markdown/place.ts";
+import { follow, Moves, placeOf } from "../../../src/shared/markdown/place.ts";
 import { createTestServices, type TestServicesKit } from "../../kit/services/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
@@ -438,8 +439,8 @@ test("anchor.move moves within same note, goes back to original, refuses invalid
     await meet();
     assert.equal(ann.get(anchor)!.chosen?.words, "northern gate");
     assert.deepEqual({ ...ann.get(anchor)!.read }, read1.read);
-    assert.equal(ann.get(anchor)!.$.made.by.person, "gh-ann");
-    assert.equal(ann.get(anchor)!.$.last.by.person, "gh-bo");
+    assert.equal(ann.get(anchor)!.$.made.by?.person, "gh-ann");
+    assert.equal(ann.get(anchor)!.$.last.by?.person, "gh-bo");
 
     // Ann goes back to the original
     await ann.call(moveAnchor, { anchor });
@@ -1012,19 +1013,17 @@ for (const watch of [false, true]) {
       const nd = await now();
       assert.equal(nd.is, "here");
       assert.equal(nd.text, "40 crowns");
+      assert.equal(nd.version, ann.anchors.versionOf(d));
+      assert.ok(nd.target);
+      const expectedFrom = d.indexOf("40 crowns");
       if (watch) {
-        assert.equal(nd.version, ann.anchors.versionOf(d));
-        assert.ok(nd.target);
-        const expectedFrom = d.indexOf("40 crowns");
         assert.deepEqual(lastShown?.span, { from: expectedFrom, to: expectedFrom + "40 crowns".length });
-        await ann.call(setStep, { anchor });
-        assert.deepEqual(ann.get(anchor)!.step?.span, {
-          from: expectedFrom,
-          to: expectedFrom + "40 crowns".length,
-        });
-      } else {
-        assert.equal(nd.target, null);
       }
+      await ann.call(setStep, { anchor });
+      assert.deepEqual(ann.get(anchor)!.step?.span, {
+        from: expectedFrom,
+        to: expectedFrom + "40 crowns".length,
+      });
     } finally {
       await ann.close();
     }
@@ -1404,7 +1403,7 @@ test("anchor.create, anchor.move, and anchor.set-step refuse with private before
   }
 });
 
-test("incremental reparse and passage carryover match fresh shownOf bit-for-bit across heading, duplicate, substring, landmark, rival, ^id, live edit, and save transitions", { tags: ["anchor.find", "anchor.follow-typing"] }, async () => {
+test("incremental reparse and same-tree cache match fresh shownOf bit-for-bit across heading, duplicate, substring, landmark, rival, ^id, live edit, and save transitions", { tags: ["anchor.find", "anchor.follow-typing"] }, async () => {
   const baseText = [
     "# Harbour",
     "",
@@ -1442,28 +1441,28 @@ test("incremental reparse and passage carryover match fresh shownOf bit-for-bit 
     const stop = ann.anchors.watch(file, map => { latestWatch = map; });
     await world.run();
 
+    const freshSteps = new Map<AnchorKey, EngineStep | null>();
     const checkParity = async (label: string, expectedText: string) => {
       const freshTree = parse(expectedText);
       const freshVersion = versionOf(freshTree);
       const report = (await ann.call<any, any>(getPassage, { anchors: anchorKeys })).out.passages;
       for (let i = 0; i < anchorKeys.length; i += 1) {
         const key = anchorKeys[i]!;
+        const row = ann.get(key)!;
+        const fresh = shownOf({ file, version: freshVersion, tree: freshTree }, row, freshSteps.get(key) ?? null, (a, b) => a === b);
+        const freshSpan = spotSpan(freshTree, fresh.standing).span;
+        const freshNow = projectNow({ file, version: freshVersion, tree: freshTree }, fresh.standing, fresh.target, undefined, fresh.standing.is === "gone" ? "no-source" : null);
         const watched = latestWatch.get(key);
         const reported = report[i];
         assert.ok(watched, `${label}: watch missing ${key}`);
         assert.equal(watched.version, freshVersion, `${label}: watch version mismatch`);
-        assert.deepEqual(watched.now, reported.now, `${label}: watch vs getPassage mismatch for ${targets[i]}`);
+        assert.deepEqual(watched.now, freshNow, `${label}: watch vs fresh shownOf mismatch for ${targets[i]}`);
+        assert.deepEqual(reported.now, freshNow, `${label}: getPassage vs fresh shownOf mismatch for ${targets[i]}`);
+        assert.deepEqual(watched.span, freshSpan, `${label}: watch span vs fresh mismatch for ${targets[i]}`);
         if (watched.target) {
           assert.equal(watched.target.since, freshVersion);
           const verified = await ann.anchors.read(watched.target.at, freshVersion);
-          assert.ok(verified.read.place, `${label}: target.at must verify under pick for ${targets[i]}`);
-        }
-        if (watched.now.is === "here" && watched.span) {
-          assert.equal(
-            expectedText.slice(watched.span.from, watched.span.to),
-            watched.now.text,
-            `${label}: span text mismatch for ${targets[i]}`,
-          );
+          assert.deepEqual(verified.read.span, freshSpan, `${label}: target.at span must match exact span for ${targets[i]}`);
         }
       }
     };
@@ -1494,11 +1493,22 @@ test("incremental reparse and passage carryover match fresh shownOf bit-for-bit 
           ann.anchors.see(file, cur);
           syncedSee = true;
         }
-        if (next.startsWith("# Notice\n\n") && next.endsWith(cur)) {
-          ann.anchors.see(file, next, [insertStep(0, "# Notice\n\n".length)]);
-        } else {
-          ann.anchors.see(file, next, [insertStep(cur.length, next.length - cur.length)]);
+        const editStep = next.startsWith("# Notice\n\n") && next.endsWith(cur)
+          ? insertStep(0, "# Notice\n\n".length)
+          : insertStep(cur.length, next.length - cur.length);
+        const prevTree = parse(cur), nextTree = parse(next), prevVer = versionOf(prevTree), nextVer = versionOf(nextTree);
+        for (const key of anchorKeys) {
+          const row = ann.get(key)!;
+          const basis = row.chosen ?? row.read;
+          if (!basis) continue;
+          const before = shownOf({ file, version: prevVer, tree: prevTree }, row, freshSteps.get(key) ?? null, (a, b) => a === b).standing;
+          if (before.is !== "here" || !before.at) continue;
+          const moved = follow(prevTree, nextTree, before.at, new Moves([editStep]));
+          if (!("at" in moved)) continue;
+          const sure = before.proven && (moved.by === "edits" || moved.state === "same" || moved.state === "changed");
+          freshSteps.set(key, stepOf(nextTree, file, nextVer, { ...basis, around: basis.around ?? null, span: basis.span ?? null }, moved.at, sure));
         }
+        ann.anchors.see(file, next, [editStep]);
       } else {
         syncedSee = false;
         ann.services.files.put(NOTE_PATH, next);
@@ -1522,5 +1532,350 @@ test("incremental reparse and passage carryover match fresh shownOf bit-for-bit 
     stop();
   } finally {
     await ann.close();
+  }
+});
+
+test("warm and cold judgements agree on equal paragraphs, legacy quotes, and live edits, and every returned target verifies", { tags: ["anchor.find", "anchor.agent-read"] }, async () => {
+  const fee = "The fee is 40 crowns for a boat.";
+  const before = "Skippers report cargo at the northern gate before sunrise.";
+  const after = "The southern wharf is closed for repairs all winter.";
+  const end = "Look east before sunset on the second day of spring.";
+  const base = ["# Dock", before, fee, after, end, fee, "# End"].join("\n\n") + "\n";
+  const single = [fee, after, end, "# End"].join("\n\n") + "\n";
+  const marked = fee + " ^cost";
+  const live = ["# Dock", "40 crowns", before, marked, after, "> " + fee, end, marked, "## End"].join("\n\n") + "\n";
+
+  const runCase = async (text: string, changed: string, warm: boolean, legacy = false, observed = false) => {
+    const world = new World(107);
+    const h = await startNode(world, "gh-ann", { notes: { [NOTE_PATH]: text } });
+    try {
+      const { out: { file } } = await h.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+      const v = h.anchors.versionOf(text), from = text.indexOf("40 crowns", text.indexOf(fee));
+      const read = await h.anchors.read(file, v, { from, to: from + 9 });
+      let anchor: AnchorKey;
+      if (!legacy) {
+        anchor = (await h.call<any, { anchor: AnchorKey }>(createAnchor, read)).out.anchor;
+      } else {
+        anchor = "anchor:oldrepeated01" as AnchorKey;
+        const by = { person: "gh-old" }, at = "2026-11-10T08:00:00.000Z";
+        await world.finish(h.orbit.store.commit({
+          by, via: "migration", op: "transfer.take-over", do: [{
+            in: passages.id, id: anchor, made: true, seen: [],
+            old: { from: "team/orbit-comments", place: "state/anchors/legacy.json", by, at, made: { by, at }, sum: "0123456789abcdef0123" },
+            set: { file, read: null, old: { first: { text: digestOld(text), from, length: 9, quote: "40 crowns", before: "The fee is ", after: " for a boat.", headings: [] }, last: null }, chosen: null, step: null },
+          }],
+        }, h.orbit.me.signal));
+      }
+      const get = async () => (await h.call<any, any>(getPassage, { anchors: [anchor] })).out.passages[0].now;
+      if (observed) h.anchors.see(file, text);
+      if (warm) await get();
+      if (observed) {
+        const p = text.indexOf("> " + fee), a = fee.length + 2, b = "No more news today.".length;
+        const map = (n: number, k: number) => (at: number, side = -1) => at <= p ? at : at >= p + n ? at + k - n : side > 0 ? p + k : p;
+        h.anchors.see(file, changed, [{ mapPos: map(a, b), invertedDesc: { mapPos: map(b, a) } }]);
+      } else {
+        h.services.files.put(NOTE_PATH, changed);
+      }
+      await world.run();
+      const now = await get();
+      assert.equal(now.version, h.anchors.versionOf(changed));
+      if (now.target) {
+        const checked = await h.anchors.read(now.target.at, now.target.since);
+        assert.ok(checked.read.span);
+      }
+      return now;
+    } finally {
+      await h.close();
+    }
+  };
+
+  for (const [label, text, changed, legacy, observed] of [
+    ["duplicate", base, base.replace("# End", "# Closing"), false, false],
+    ["old anchor", single, single.replace("# End", "# Closing"), true, false],
+    ["stale place", live, live.replace("> " + fee, "No more news today."), false, true],
+    ["old and twin", base, base.replace("# End", "# Closing"), true, false],
+  ] as const) {
+    const warm = await runCase(text, changed, true, legacy, observed);
+    const cold = await runCase(text, changed, false, legacy, observed);
+    assert.deepEqual(warm, cold, `${label}: warm must equal cold`);
+  }
+});
+
+test("warm cache matches cold shownOf across 1,600+ randomized seen and unseen edits with twins, swaps, marks, headings, and legacy anchors", { tags: ["anchor.find", "anchor.follow-typing"] }, async () => {
+  const file = "file:harbour1234" as FileKey;
+  const same = (a: FileKey, b: FileKey) => a === b;
+  const map = (p: number, n: number, k: number) => (at: number, side = -1) =>
+    at < p ? at : at > p + n ? at + k - n : (at === p && n > 0 ? at : at === p + n && n > 0 ? at + k : side > 0 ? p + k : p);
+  const minimalDiff = (before: string, after: string) => {
+    if (before === after) return null;
+    let prefix = 0;
+    const maxPrefix = Math.min(before.length, after.length);
+    while (prefix < maxPrefix && before.charCodeAt(prefix) === after.charCodeAt(prefix)) prefix += 1;
+    let bEnd = before.length, aEnd = after.length;
+    while (bEnd > prefix && aEnd > prefix && before.charCodeAt(bEnd - 1) === after.charCodeAt(aEnd - 1)) { bEnd -= 1; aEnd -= 1; }
+    return { from: prefix, to: bEnd, insert: after.slice(prefix, aEnd) };
+  };
+  const here = (text: string) => { const tree = parse(text); return { tree, file, version: versionOf(tree) }; };
+  const project = (s: ReturnType<typeof here>, res: ReturnType<typeof shownOf>) =>
+    ({ span: spotSpan(s.tree, res.standing).span, now: projectNow(s, res.standing, res.target, undefined) });
+
+  let totalEdits = 0;
+  const runSeq = async (base: string, spans: readonly { from: number; to: number }[], updates: readonly { text: string; live: boolean }[], old = false) => {
+    let prev = here(base);
+    const rows = spans.map((span, i) => {
+      const read = pick(prev.tree, { at: file, since: prev.version, span });
+      assert.ok(read);
+      return {
+        key: `anchor:rnd${i}` as AnchorKey, file, read: old ? null : read,
+        old: old ? { first: { text: digestOld(base), from: span.from, length: read.length, quote: read.words, before: "", after: "", headings: [] }, last: null } : null,
+        chosen: null, step: null, $: { revision: "r1", open: [] },
+      } as any;
+    });
+    const m = createNoteManager({
+      signal: new AbortController().signal,
+      items: (_p: any, cb: any) => { cb([]); return () => {}; },
+      hear: () => {}, now: () => 0,
+      get: (p: any, k: any) => (p === passages ? rows.find(r => r.key === k) : undefined),
+      all: (p: any) => (p === passages ? rows : []),
+    } as any);
+    const steps: (EngineStep | null)[] = rows.map(() => null);
+    try {
+      const initial = m.see(file, base);
+      const cached = (await m.snapshotAt(file, initial.version))!;
+      for (const row of rows) m.resolvePassage(cached, row, undefined);
+      for (const { text, live } of updates) {
+        const diff = minimalDiff(prev.tree.text, text);
+        if (!diff) continue;
+        totalEdits += 1;
+        const p = diff.from, n = diff.to - p, k = diff.insert.length;
+        const edits = live ? [{ mapPos: map(p, n, k), invertedDesc: { mapPos: map(p, k, n) } }] : undefined;
+        const next = here(text);
+        const { version } = m.see(file, text, edits);
+        const snap = (await m.snapshotAt(file, version))!;
+        assert.equal(version, next.version);
+        for (const [j, row] of rows.entries()) {
+          if (live && row.read) {
+            const before = shownOf(prev, row, steps[j]!, same).standing;
+            if (before.is === "here" && before.at) {
+              const moved = follow(prev.tree, next.tree, before.at, new Moves(edits!));
+              if ("at" in moved) {
+                const sure = before.proven && (moved.by === "edits" || moved.state === "same" || moved.state === "changed");
+                steps[j] = stepOf(next.tree, file, next.version, { ...row.read, around: row.read.around ?? null, span: row.read.span ?? null }, moved.at, sure);
+              }
+            }
+          }
+          const full = project(next, shownOf(next, row, steps[j]!, same));
+          const fast = project(snap, m.resolvePassage(snap, row, undefined));
+          assert.deepEqual(fast, full);
+          if (fast.now.is === "here" && fast.now.target) {
+            const verified = pick(next.tree, fast.now.target);
+            assert.ok(verified?.span);
+            assert.deepEqual(verified.span, fast.span);
+          }
+        }
+        prev = next;
+      }
+    } finally {
+      m.dispose();
+    }
+  };
+
+  const word = "40 crowns", main = "The fee is 40 crowns for a boat.";
+  const north = "Skippers report cargo at the northern gate before sunrise.";
+  const south = "The southern wharf is closed for repairs all winter.";
+  const pad = "Look east before sunset on the second day of spring.";
+  const list = "1. Light a lamp\n2. Pay 40 crowns\n3. Sign the register";
+  const pool = [main, north, south, pad, "# Dock", "## Revenue", "Fee: 40 crowns", list, "- Call the crew\n- Open the door", "A log said: " + main + " Really?", main + " ^cost", main.replace("40", "41"), "The fee is 40 crowns, 40 crowns for a boat.", "> " + main, "# Harbour", "No more news today.", "今天的票价是 40 crowns。", "40 crowns"];
+  let seed = 827118;
+  const rand = (n: number) => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) % n);
+  const choose = <T>(a: readonly T[]): T => a[rand(a.length)]!;
+  const join = (parts: readonly string[]) => parts.join("\n\n") + "\n";
+
+  for (const live of [false, true]) {
+    for (let it = 0; it < 220; it += 1) {
+      const rep = () => choose(pool);
+      let a = ["# Dock", rep(), north, choose([main, list, main + " ^cost", main, main, "40 crowns", "The fee is 40 crowns, 40 crowns for a boat."]), south, rep(), pad, rep(), "## End"];
+      const base = join(a);
+      const start = join(a.slice(0, 3)).length + 1 + a[3]!.lastIndexOf(word);
+      const ng = base.indexOf("northern gate");
+      const spans = [{ from: start, to: start + word.length }, { from: ng, to: ng + 13 }];
+      const updates: { text: string; live: boolean }[] = [];
+      for (let q = 0; q < 4; q += 1) {
+        const slot = rand(a.length);
+        switch (choose(["rename", "duplicate", "swap", "remove", "renumber", "suffix", "prefix", "change", "replace", "substring", "mark", "twin"])) {
+          case "rename": a[0] += " East"; break;
+          case "duplicate": a.splice(slot, 0, choose(a)); break;
+          case "swap": { const other = rand(a.length); [a[slot], a[other]] = [a[other]!, a[slot]!]; break; }
+          case "remove": if (a.length > 1) a.splice(slot, 1); break;
+          case "renumber": a = a.map(t => t.replace(/^(\d+)\./gm, (_, n) => String(Number(n) + 1) + ".")); break;
+          case "suffix": a.push(rep()); break;
+          case "prefix": a.unshift(rep()); break;
+          case "change": a[slot] += " now"; break;
+          case "replace": a[slot] = rep(); break;
+          case "substring": a[slot] = "They said " + choose(a) + " at dawn"; break;
+          case "mark": a[slot] += " ^cost"; break;
+          case "twin": a.push(main); break;
+        }
+        updates.push({ text: join(a), live });
+      }
+      await runSeq(base, spans, updates, !live && it % 11 === 0);
+    }
+  }
+  assert.ok(totalEdits >= 1500, `expected >= 1500 edits, got ${totalEdits}`);
+});
+
+test("agent cannot create a passage from invented raw words or altered tail/headings, while nested read creation and delayed human drafts keep working", { tags: ["anchor.agent-read", "anchor.long-range"] }, async () => {
+  const world = new World(99);
+  const body = "# Secret\n\nConfidential revenue 999M.\n\nSecond secret line.\n";
+  const long = "A".repeat(4020) + " End.";
+  const notesCol = collection({
+    id: "test.agent-notes",
+    feature: "anchor.find",
+    name: { zh: "测试条目", en: "Test notes" },
+    key: { key: key("item") },
+    fields: { anchor: maybe(key("anchor")) },
+  });
+  const createFromSelection = operation({
+    id: "test.create-from-selection",
+    feature: "anchor.find",
+    does: "write",
+    agent: "may",
+    name: { zh: "嵌套创建", en: "Nested create" },
+    what: { zh: "由 anchors.read 读取并嵌套创建锚点。", en: "Reads via anchors.read and creates anchor via with." },
+    input: shape({ at: text(400), since: text(80), from: shape({ start: text(20), end: text(20) }) }),
+    output: shape({ anchor: key("anchor") }),
+    writes: [writes(notesCol, { create: true })],
+    with: [createAnchor],
+    says: () => "nested",
+  });
+  let svc: Anchors | undefined;
+  const hostContract = contract({
+    id: "test-agent-host",
+    name: { zh: "测试宿主", en: "Test host" },
+    what: { zh: "测试嵌套创建锚点。", en: "Tests nested anchor creation." },
+    collections: [notesCol],
+    operations: { createFromSelection },
+    needs: [anchorModule],
+  });
+  const hostMod: Module = {
+    of: hostContract,
+    load: async () => ({
+      default: implement(hostContract, () => ({
+        operations: {
+          createFromSelection: {
+            async look({ at, since, from }: { at: string; since: string; from: { start: string; end: string } }) {
+              return svc!.read(at, since, { from: Number(from.start), to: Number(from.end) });
+            },
+            do(tx, _input, read: { file: FileKey; read: Evidence }) {
+              const { anchor } = tx.do(createAnchor, read);
+              tx.create(notesCol, { anchor });
+              return { anchor };
+            },
+          },
+        },
+      })),
+    }),
+  };
+
+  const h = await startNode(world, "gh-ann", { notes: { [NOTE_PATH]: body, [OTHER_PATH]: long }, extraModules: [hostMod] });
+  svc = h.anchors;
+  try {
+    const { out: { file } } = await h.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+    const { out: { file: other } } = await h.call<{ path: string }, { file: FileKey }>(ensureFile, { path: OTHER_PATH });
+    const { version } = h.anchors.see(file, body);
+    const from = body.indexOf("Confidential");
+    const read = await h.anchors.read(file, version, { from, to: from + 12 });
+    const large = await h.anchors.read(other, h.anchors.versionOf(long), { from: 0, to: long.length });
+    const agent = h.as({ person: "gh-ann", agent: { id: "alphaino" } });
+
+    for (const [label, source, overrides] of [
+      ["short, original sum", read, { words: "Fabrications" }],
+      ["short, new sum", read, { words: "Fabrications", sum: digest("Fabrications") }],
+      ["short, other text from real note", read, { words: "revenue 999M", sum: digest("revenue 999M") }],
+      ["long, missing tail", large, { end: "" }],
+      ["long, made-up tail", large, { end: large.read.end.slice(0, -5) + " Lost" }],
+      ["invented heading", read, { headings: ["Wrong note"] }],
+    ] as const) {
+      await assert.rejects(
+        agent(createAnchor, { file: source.file, read: { ...source.read, ...overrides } }),
+        refused("invalid"),
+        `${label} must be refused for agent`,
+      );
+    }
+    assert.equal([...h.orbit.me.all(passages)].length, 0);
+
+    const { out: { anchor: agentAnchor } } = await agent(createFromSelection, {
+      at: file, since: version, from: { start: String(from), end: String(from + 12) },
+    });
+    assert.ok(h.get(agentAnchor));
+
+    const savedDraft = structuredClone(read);
+    await h.device.close();
+    await h.device.open();
+    await world.finish(h.services.attach(h.device.orbit));
+    for (const mod of [documentModule, anchorModule]) await world.finish(h.device.orbit.part(mod.id).start());
+    await world.run();
+    const { out: { anchor: humanAnchor } } = await h.call<any, { anchor: AnchorKey }>(createAnchor, savedDraft);
+    assert.ok(h.get(humanAnchor));
+    await assert.rejects(
+      h.as({ person: "gh-ann", agent: { id: "alphaino" } })(createAnchor, savedDraft),
+      refused("invalid"),
+    );
+  } finally {
+    await h.close();
+  }
+});
+
+test("acknowledgement of our own older autosave keeps newer live editor text, while an unrelated external change replaces it", { tags: ["anchor.follow-typing"] }, async () => {
+  const put = (t: string, p: number, s: string) => t.slice(0, p) + s + t.slice(p);
+  for (const withEdits of [false, true]) {
+    for (const how of ["autosave", "outside"] as const) {
+      const world = new World(5);
+      const ann = await startNode(world, "gh-ann", { notes: { [NOTE_PATH]: INITIAL_TEXT, [OTHER_PATH]: OTHER_TEXT } });
+      try {
+        const { out: { file } } = await ann.call<{ path: string }, { file: FileKey }>(ensureFile, { path: NOTE_PATH });
+        const from = INITIAL_TEXT.indexOf("40 crowns");
+        const r = await ann.anchors.read(file, ann.anchors.versionOf(INITIAL_TEXT), { from, to: from + 9 });
+        const { out: { anchor } } = await ann.call<any, { anchor: AnchorKey }>(createAnchor, r);
+
+        let last: Shown | undefined;
+        const stop = ann.anchors.watch(file, m => { last = m.get(anchor); });
+        await world.run();
+
+        const q = INITIAL_TEXT.indexOf("Harbour") + 7;
+        const B = put(INITIAL_TEXT, q, " fees");
+        ann.anchors.see(file, B, withEdits ? [insertStep(q, 5)] : undefined);
+        await world.run();
+
+        const externalText = INITIAL_TEXT + "\nA line from another device.\n";
+        if (how === "autosave") ann.services.files.put(NOTE_PATH, B);
+        else ann.services.files.put(NOTE_PATH, externalText);
+
+        const C = put(B, q + 5, " and moor");
+        ann.anchors.see(file, C, withEdits ? [insertStep(q + 5, 9)] : undefined);
+        await world.run();
+
+        const atC = (await ann.call<any, any>(getPassage, { anchors: [anchor] })).out.passages[0].now;
+        if (how === "autosave") {
+          assert.equal(last?.version, ann.anchors.versionOf(C), `autosave (edits=${withEdits}) must keep newer live C`);
+          assert.equal(atC.version, ann.anchors.versionOf(C));
+          assert.ok(last?.span);
+          assert.equal(C.slice(last.span.from, last.span.to), "40 crowns");
+          ann.services.files.put(NOTE_PATH, C);
+          await world.run();
+          ann.services.files.put(NOTE_PATH, B);
+          await world.run();
+          assert.equal(last?.version, ann.anchors.versionOf(B));
+        } else {
+          assert.equal(last?.version, ann.anchors.versionOf(externalText), `outside (edits=${withEdits}) must show external version`);
+          assert.equal(atC.version, ann.anchors.versionOf(externalText));
+          assert.ok(last?.span);
+          assert.equal(externalText.slice(last.span.from, last.span.to), "40 crowns");
+        }
+        stop();
+      } finally {
+        await ann.close();
+      }
+    }
   }
 });

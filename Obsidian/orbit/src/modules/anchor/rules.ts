@@ -126,7 +126,7 @@ export const keptOf = (row: PassageRow, seenStep: EngineStep | null): EngineKept
 export function choicesOf(row: PassageRow, wrote: Stamp | null): readonly Choice[] {
   const first = row.read?.words ?? (row.old?.last ?? row.old?.first)?.quote ?? "";
   const format = (take: string, value: StoredEvidence | null, stamp: Stamp): Choice => ({
-    take, original: !value, by: stamp.by.person, at: stamp.at, text: sliceSafe(value?.words ?? first, 0, 400),
+    take, original: !value, by: stamp.by?.person ?? "", at: stamp.at ?? "", text: sliceSafe(value?.words ?? first, 0, 400),
   });
   return [
     ...(wrote ? [format("shown", row.chosen ?? null, wrote)] : []),
@@ -188,14 +188,14 @@ export function projectWas(row: PassageRow): PassageWas | null {
   if (row.read) {
     return {
       version: row.read.version, text: row.read.words, end: row.read.end, length: row.read.length,
-      headings: [...row.read.headings], pointedBy: row.$.made.by.person, at: row.$.made.at,
+      headings: [...row.read.headings], pointedBy: row.$.made.by?.person ?? "", at: row.$.made.at ?? "",
     };
   }
   const old = row.old?.last ?? row.old?.first;
   if (!old) return null;
   return {
     version: old.text.slice(0, 80), text: old.quote, end: "", length: old.length,
-    headings: [...old.headings], pointedBy: row.$.made.by.person, at: row.$.made.at,
+    headings: [...old.headings], pointedBy: row.$.made.by?.person ?? "", at: row.$.made.at ?? "",
   };
 }
 
