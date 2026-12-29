@@ -210,8 +210,8 @@ export const page = (context: Context): Draw => (screen, stay) => {
       const { field } = context.use(fields)(own).composer(element, {
         ...writes, shape: "short", get label() { return label(); }, get hint() { return label(); }, get sendLabel() { return words.reply[language.peek() === "zh" ? 0 : 1]; }, onCancel: closeReply,
         send: async (...said) => {
-          if (sendingReply) return { failed: language.value === "zh" ? "正在发送，请稍候" : "Already sending" };
-          if (!sourceOf(one)?.reply) return { failed: language.value === "zh" ? "回复目标暂不可用" : "Target unavailable" };
+          if (sendingReply) return { failed: language.peek() === "zh" ? "正在发送，请稍候" : "Already sending" };
+          if (!sourceOf(one)?.reply) return { failed: language.peek() === "zh" ? "回复目标暂不可用" : "Target unavailable" };
           sendingReply = true;
           try {
             const done = await writes.send(...said);
@@ -292,7 +292,6 @@ export const page = (context: Context): Draw => (screen, stay) => {
       const answer = fresh ?? cached ?? undefined, renewing = !fresh && !!cached && !failed;
       const some = !!answer && (answer.counts.waiting + answer.counts.away > 0 || answer.entries.length > 0 || search.value !== "");
       const hasUnread = !!answer && of.value !== "away" && answer.entries.some(entry => !entry.read);
-      const showControls = some || progressSources.value.length > 0 || of.value !== "waiting";
       const missingSig = answer?.missing.map(part => `${part.source}:${part.why}`).join("|") ?? "";
       const showMissing = Boolean(missingSig) && dismissedMissing.value !== missingSig;
       const settledList = of.value === "away" ? answer?.settled ?? [] : [];
@@ -304,8 +303,7 @@ export const page = (context: Context): Draw => (screen, stay) => {
         title: words.title,
         ...some && hasUnread && { act: { label: words.all, icon: "check-check", onPress: readAll } },
         ...some && { find: { label: words.search, value: search } },
-        ...showControls && { views: { label: words.which, options: options.value, value: of } },
-        ...search.value && { narrowed: { text: asWritten(search.value), clear: { label: words.clear, onPress: () => { search.value = ""; } } } },
+        ...(of.value !== "waiting" || !!answer?.counts.away || options.value.length > 2) && { views: { label: words.which, options: options.value, value: of } },
         news: [
           renewing && sentence(words.renewing, {}),
           problem.value && h(AlertBar, { tone: "crit", text: problem.value, onDismiss: () => { problem.value = null; } }),

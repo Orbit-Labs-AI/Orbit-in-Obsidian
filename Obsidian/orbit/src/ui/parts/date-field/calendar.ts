@@ -1,4 +1,4 @@
-import { addDays, addMonths, daysBetween, isDay, localDay, weekday, type Day } from "../../../shared/day.ts";
+import { addDays, addMonths, daysBetween, isDay, localDay, saysYear, weekday, type Day } from "../../../shared/day.ts";
 import { CN_HOLIDAY_TABLES, CN_WORK_CALENDAR, describeRecurrence, parseDayParts, type RecurrenceRule } from "../../../shared/days/index.ts";
 import type { Language, Words } from "../../words.ts";
 
@@ -114,9 +114,9 @@ const EN_WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const EN_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const EN_MONTHS_LONG = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-const NEAR = 7, FAR = 180;
+const NEAR = 7;
 export function dayWords(day: string, today: string): Words {
-  const away = daysBetween(today, day), at = new Date(`${day}T12:00:00`), year = Math.abs(away) > FAR && day.slice(0, 4) !== today.slice(0, 4);
+  const away = daysBetween(today, day), at = new Date(`${day}T12:00:00`), year = saysYear(day, today);
   if (Math.abs(away) < 2) return [formatDay(day, "zh", { base: today }), formatDay(day, "en", { base: today })];
   const say = (locale: string) => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", ...away > 0 && away < NEAR && { weekday: "short" }, ...year && { year: "numeric" } }).format(at);
   return [say("zh-CN"), say("en-GB")];
@@ -130,10 +130,9 @@ export function formatDay(day: Day, lang: Language, { relative = true, base = lo
     const labels: readonly Words[] = [["昨天", "Yesterday"], ["今天", "Today"], ["明天", "Tomorrow"]];
     return labels[diff + 1]![lang === "zh" ? 0 : 1];
   }
-  const bp = parseDayParts(base);
-  const wd = mondayIndex(day);
-  if (lang === "zh") return `${p.year !== bp.year ? `${p.year}年` : ""}${p.month}月${p.day}日 ${ZH_WEEKDAYS[wd]}`;
-  return `${EN_WEEKDAYS[wd]}, ${EN_MONTHS[p.month - 1]} ${p.day}${p.year !== bp.year ? `, ${p.year}` : ""}`;
+  const wd = mondayIndex(day), year = saysYear(day, base);
+  if (lang === "zh") return `${year ? `${p.year}年` : ""}${p.month}月${p.day}日 ${ZH_WEEKDAYS[wd]}`;
+  return `${EN_WEEKDAYS[wd]}, ${EN_MONTHS[p.month - 1]} ${p.day}${year ? `, ${p.year}` : ""}`;
 }
 
 export function formatSpokenDay(day: Day, lang: Language): string {
