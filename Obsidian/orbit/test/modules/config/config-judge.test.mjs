@@ -81,7 +81,7 @@ test("B: an out-of-range value from a previous build has the same last-good fall
   assert.equal(second.orbit.me.setting(current), current.normal);
 });
 
-const { config, keepOwnAppearance, sharedObsidian } = await import("../../../src/contracts/config.ts");
+const { appearanceState, config, keepOwnAppearance, sharedObsidian } = await import("../../../src/contracts/config.ts");
 const { ObsidianConfigSync, shareObsidianHandler, saveAppearanceStateHandler, revertAppearanceHandler } =
   await import("../../../src/modules/config/obsidian-shared.ts");
 const configModule = { of: config, load: async () => ({ default: implement(config, () => ({
@@ -133,12 +133,24 @@ test("D: keep my appearance preserves my font size when it previously matched th
   assert.deepEqual(JSON.parse(data.get(appearance)), { cssTheme: "Local", baseFontSize: 18 });
 });
 test("E: an incomplete local hotkeys file is not overwritten with only the team's keys", { tags: ["config.obsidian-shared"] }, async t => {
-  const { data, share, apply } = await pair(t);
+  const { d, data, share, apply } = await pair(t);
   const path = ".obsidian/hotkeys.json", partial = '{"mine:open":[{"modifiers":["Alt"],"key":"f"}],';
   data.set(path, partial);
   await share("hotkeys.json", { "team:open": [{ modifiers: ["Mod"], key: "k" }] });
   await apply();
   assert.equal([...data.values()].some(value => value.includes("mine:open")), true);
+  assert.equal(data.get(path), partial);
+  assert.equal(d.orbit.me.get(appearanceState, "here")?.hotkeysBase ?? null, null);
+  assert.ok(d.orbit.problems.some(problem => problem.where === path));
+  data.set(path, partial.slice(0, -1) + "}");
+  await apply();
+  assert.deepEqual(Object.keys(JSON.parse(data.get(path))).sort(), ["mine:open", "team:open"]);
+  data.set(appearance, '{"cssTheme":"Local",');
+  await share("appearance.json", { cssTheme: "Blue" });
+  await apply();
+  assert.equal(data.get(appearance), '{"cssTheme":"Local",');
+  assert.equal(d.orbit.me.get(appearanceState, "here")?.base ?? null, null);
+  assert.ok(d.orbit.problems.some(problem => problem.where === appearance));
 });
 test("F: a member chooses the current team theme manually and does not get their former choice back", { tags: ["config.own-appearance"] }, async t => {
   const { d, data, share, apply } = await pair(t);

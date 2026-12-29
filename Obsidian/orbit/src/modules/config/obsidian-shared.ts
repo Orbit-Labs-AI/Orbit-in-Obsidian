@@ -6,6 +6,7 @@ import {
   saveAppearanceState,
   sharedObsidian,
   shareObsidianFile,
+  type ObsidianFilesPort,
 } from "../../contracts/config.ts";
 import {
   applyAppearance,
@@ -15,14 +16,6 @@ import {
   normalizeAppearanceOverrides,
   normalizeObsidianRelative,
 } from "./policy.ts";
-
-export interface ObsidianFilesPort {
-  readonly configDir: string;
-  read(path: string): Promise<string | undefined>;
-  write(path: string, content: string): Promise<void>;
-  remove(path: string): Promise<void>;
-  list(folder: string): Promise<readonly string[]>;
-}
 
 const formatJson = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
 
@@ -215,7 +208,7 @@ export class ObsidianConfigSync {
       }
       return false;
     }
-    await this.#files.write(this.#fullPath(rel), next);
+    await this.#files.write(this.#fullPath(rel), next, current);
     this.#loop.commit(rel, { before: current ?? null, value: next }, now);
     return true;
   }

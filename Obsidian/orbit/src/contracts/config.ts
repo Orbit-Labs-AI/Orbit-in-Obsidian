@@ -442,6 +442,17 @@ export interface TabGroup {
   readonly rows: readonly (TabRow | TabPage)[];
 }
 
+export interface ObsidianFilesPort {
+  readonly configDir: string;
+  read(path: string): Promise<string | undefined>;
+  write(path: string, content: string, expected: string | undefined): Promise<void>;
+  list(folder: string): Promise<readonly string[]>;
+}
+
+export const obsidianSettings = service<ObsidianFilesPort>("config.obsidian-files", {
+  zh: "无法访问此仓库的 Obsidian 设置文件。", en: "The Obsidian settings files of this vault are unavailable.",
+}, ["config"]);
+
 export interface SettingsTab {
   readonly device: { readonly form: "computer" | "phone"; readonly carrier: "git" | "obsidian-sync" | null };
   fill(groups: readonly TabGroup[]): void;

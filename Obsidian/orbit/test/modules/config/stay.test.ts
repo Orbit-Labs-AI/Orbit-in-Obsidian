@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { contract, flag, implement, offer, one, operation, Orbit, orNull, shape, switchModule, text, updateSettings, type Module, type Setting } from "../../../src/kernel/index.ts";
-import { beginStart, finishStart, start, settingsTab, startsWithOrbit, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
+import { beginStart, finishStart, start, settingsTab, startsWithOrbit, obsidianSettings, shareObsidianFile, type ObsidianFilesPort, type SettingsTab, type TabGroup } from "../../../src/contracts/config.ts";
 import { modules as own } from "../../../src/modules/index.ts";
 import { firstLines, introWords, paletteWords } from "../../../src/modules/config/start.ts";
 import { switchOffNotice } from "../../../src/modules/config/switches.ts";
@@ -14,19 +14,33 @@ import { cards, holds, teamModules } from "./registered.ts";
 const register = readFileSync(new URL("../../../scripts/settings/register.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line) as unknown);
 const modules = [...own.filter(({ of }) => of.id !== "ui" && of.id !== "access"), ...cards(register), holds(register, "ui", "UI"), holds(register, "telemetry", "Usage")];
 
-async function open(person?: string, kind: "team" | "solo" = "solo") {
+async function open(person?: string, kind: "team" | "solo" = "solo", files?: ObsidianFilesPort) {
   const all = [...modules, ...teamModules];
   const world = new World(5), mac = new Device(world, all, person), opened: unknown[] = [];
   let groups: readonly TabGroup[] = [], fills = 0;
   const tab: SettingsTab = { device: { form: "computer", carrier: null }, fill(next) { groups = next; fills += 1; }, refresh() {}, settle() {}, close() {}, async open(path, row) { opened.push([path, row]); } };
   let orbit!: Orbit;
   const ui = { host: { report() {}, language: { peek: () => "en", subscribe: () => () => {} } }, stay: (signal: AbortSignal) => orbit.stay(orbit.me, signal), pressed: () => orbit.press(), note: { peek: () => null }, lines: () => [] } as unknown as Screens;
-  orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind, name: "" }, services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab })] }));
+  orbit = await world.finish(Orbit.open(mac.host(), all, { ...mac.setup(), workspace: { kind, name: "" }, ...(files && { environment: { role: "maintainer" as const } }), services: [offer(screens, { for: () => ui }), offer(settingsTab, { for: () => tab }), ...(files ? [offer(obsidianSettings, files)] : [])] }));
   orbit.me.items(startsWithOrbit, () => {});
   await world.finish(orbit.still());
   return { world, orbit, opened, pages: () => groups.flatMap(({ rows }) => rows.map(({ id }) => id)), fills: () => fills,
     rows: (page: string) => groups.flatMap(({ rows }) => rows).flatMap(row => row.id === page && "groups" in row ? row.groups.flatMap(({ rows }) => rows.map(({ id }) => id)) : []) };
 }
+
+test("the real config module applies delivered app settings through the host port without a manual sync", { tags: ["config.obsidian-shared"] }, async t => {
+  const data = new Map([[".custom/app.json", '{"strictLineBreaks":false}']]);
+  const { world, orbit } = await open("ada", "team", {
+    configDir: ".custom", async list() { return [...data.keys()]; },
+    async read(path) { return data.get(path); },
+    async write(path, next, expected) { assert.equal(data.get(path), expected); data.set(path, next); },
+  });
+  t.after(() => world.finish(orbit.close()));
+  await world.finish(orbit.me.call(shareObsidianFile, { path: "app.json", content: '{"strictLineBreaks":true}' }));
+  await world.finish(orbit.still());
+  await world.run();
+  assert.equal(JSON.parse(data.get(".custom/app.json")!).strictLineBreaks, true);
+});
 
 test("Features leaves out team-only modules and what depends on them, but not in a team", async () => {
   for (const kind of ["solo", "team"] as const) {

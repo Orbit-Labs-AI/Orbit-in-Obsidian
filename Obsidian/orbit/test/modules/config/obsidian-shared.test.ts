@@ -8,6 +8,7 @@ import {
   revertAppearance,
   sharedObsidian,
   shareObsidianFile,
+  type ObsidianFilesPort,
 } from "../../../src/contracts/config.ts";
 import {
   applyAppearance,
@@ -20,7 +21,7 @@ import {
   scrubSharedObject,
   withObsidianGitignoreBlock,
 } from "../../../src/modules/config/policy.ts";
-import { drawRevertAppearancePart, drawSharedPart, ObsidianConfigSync, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler, type ObsidianFilesPort } from "../../../src/modules/config/obsidian-shared.ts";
+import { drawRevertAppearancePart, drawSharedPart, ObsidianConfigSync, revertAppearanceHandler, saveAppearanceStateHandler, shareObsidianHandler } from "../../../src/modules/config/obsidian-shared.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -89,7 +90,6 @@ function memoryObsidianFiles(initial: Record<string, string> = {}, configDir = "
     data,
     async read(path: string) { return data.get(path); },
     async write(path: string, content: string) { data.set(path, content); },
-    async remove(path: string) { data.delete(path); },
     async list(folder: string) {
       const prefix = folder.endsWith("/") ? folder : folder + "/";
       return [...data.keys()].filter(path => path.startsWith(prefix)).sort();
