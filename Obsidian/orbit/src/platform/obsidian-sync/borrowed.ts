@@ -61,16 +61,18 @@ function vault(sync: Native) {
   return undefined;
 }
 
-function matches(sync: Native, { path, bytes, sum }: Piece) {
-  if (!Object.hasOwn(sync.serverFiles, path)) return false;
+function serverHash(sync: Native, path: string, bytes: number): string | undefined {
+  if (!Object.hasOwn(sync.serverFiles, path)) return;
   const entry = sync.serverFiles[path], local = sync.localFiles[path];
   if (!entry || entry.path !== path || entry.deleted !== false || entry.folder !== false ||
-    !Number.isSafeInteger(entry.uid) || entry.uid < 1 || entry.uid > sync.version ||
-    !validNumber(bytes) || !validNumber(entry.size) || (entry.size !== bytes && entry.size !== bytes + encryptedOverhead) ||
-    typeof sum !== "string" || !/^(?:[a-f0-9]{20}|[a-f0-9]{64})$/.test(sum)) return false;
+      !Number.isSafeInteger(entry.uid) || entry.uid < 1 || entry.uid > sync.version ||
+      !validNumber(bytes) || !validNumber(entry.size) || (entry.size !== bytes && entry.size !== bytes + encryptedOverhead)) return;
   const hash = entry.hash;
-  return typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash) && hash.startsWith(sum) &&
-    (!local || local.size === bytes && local.hash === hash);
+  if (typeof hash === "string" && /^[a-f0-9]{64}$/.test(hash) && (!local || local.size === bytes && local.hash === hash)) return hash;
+}
+
+function matches(sync: Native, { path, bytes, sum }: Piece) {
+  return typeof sum === "string" && /^(?:[a-f0-9]{20}|[a-f0-9]{64})$/.test(sum) && serverHash(sync, path, bytes)?.startsWith(sum) === true;
 }
 
 function observe(plugin: Plugin, online: boolean, original: string | null | undefined, path = sample, bytes = 1, piece?: Piece): Reason | ReturnType<typeof tooLarge> {
@@ -152,6 +154,15 @@ export function syncVault(app: unknown): string | null {
 }
 
 export function usesSync(app: unknown): boolean { return syncVault(app) !== null; }
+
+export function syncedNoteHash(app: unknown, path: string, bytes: number): string | undefined {
+  if (!/\.md$/i.test(path) || !usesSync(app)) return;
+  return read(() => {
+    const sync = pluginOf(app).instance;
+    if (!validNumber(sync.version) || !dictionary(sync.serverFiles) || !dictionary(sync.localFiles)) return;
+    return serverHash(sync, path, bytes);
+  });
+}
 
 export function borrow(app: unknown, online: () => boolean) {
   const plugin = () => pluginOf(app);

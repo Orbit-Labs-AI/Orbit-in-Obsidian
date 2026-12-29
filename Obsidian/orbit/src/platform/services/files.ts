@@ -1,7 +1,8 @@
 import { normalizeVaultPath } from "../../shared/path.ts";
 import type { Protection } from "../host/protection.ts";
 import type { App, EventRef, TAbstractFile, TFile } from "obsidian";
-import { digest, Refusal, type By, type Clock, type Provider, filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "../../kernel/index.ts";
+import { syncedNoteHash } from "../obsidian-sync/borrowed.ts";
+import { digest, Refusal, sha256, type By, type Clock, type Provider, filesChanged, type FileChange, type FileInfo, type Files, type Origin } from "../../kernel/index.ts";
 import { assertVaultPath, isProtectedVaultPath, nameKey, physicalVaultCheck } from "../host/names.ts";
 
 export { normalizeVaultPath };
@@ -435,6 +436,16 @@ export function createObsidianFiles(options: {
   const edits = new WeakMap<TAbstractFile, { toString(): string } | null>();
   const refs: EventRef[] = [];
   let disposed = false;
+  const identify = (file: TAbstractFile, info: FileInfo, change: { origin: Origin }, edit?: { toString(): string } | null) => {
+    if (change.origin.is !== "other" || info.folder || !isVaultFile(file)) return;
+    const expected = syncedNoteHash(app, info.path, info.bytes);
+    if (!edit && !expected) return;
+    void app.vault.read(file).then(saved => {
+      if (disposed || index.get(info.path) !== info) return;
+      if (edit && saved === edit.toString()) change.origin = { is: "typed" };
+      else if (expected && expected === syncedNoteHash(app, info.path, info.bytes) && sha256(saved) === expected) change.origin = { is: "carrier" };
+    }, () => { change.origin = { is: "other" }; });
+  };
   const dispose = () => {
     if (disposed) return;
     disposed = true;
@@ -455,7 +466,9 @@ export function createObsidianFiles(options: {
       if (!info) return;
       index.set(info.path, info);
       const origin = origins.consume(info.path, "created");
-      batcher.push({ kind: "created", path: info.path, folder: info.folder, bytes: info.bytes, changed: info.changed, origin });
+      const change = { kind: "created" as const, path: info.path, folder: info.folder, bytes: info.bytes, changed: info.changed, origin };
+      identify(file, info, change);
+      batcher.push(change);
     }));
     refs.push(app.vault.on("modify", file => {
       const info = toFileInfo(file);
@@ -465,11 +478,7 @@ export function createObsidianFiles(options: {
       const change = { kind: "changed" as const, path: info.path, bytes: info.bytes, changed: info.changed, origin };
       const edit = edits.get(file);
       edits.delete(file);
-      if (edit && origin.is === "other" && isVaultFile(file)) {
-        void app.vault.read(file).then(saved => {
-          if (saved === edit.toString()) change.origin = { is: "typed" };
-        }, () => { change.origin = { is: "other" }; });
-      }
+      identify(file, info, change, edit);
       batcher.push(change);
     }));
     refs.push(app.vault.on("delete", file => {
