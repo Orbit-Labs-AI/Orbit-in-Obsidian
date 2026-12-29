@@ -19,7 +19,7 @@ export const emptyChoice: Choice = { tags: new Set(), properties: new Set() };
 const hasOwn = (record: Readonly<Record<string, unknown>>, key: string): boolean =>
   Object.hasOwn(record, key) && record[key] !== undefined;
 
-function headOf(text: string): {
+export function headOf(text: string): {
   readonly bom: string;
   readonly hasHead: boolean;
   readonly before: string;
@@ -49,7 +49,7 @@ function mapYamlError(code: YamlErrorCode): keyof typeof reasons {
   return "unreadable";
 }
 
-function sameValue(a: unknown, b: unknown): boolean {
+export function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
   return a.every((item, i) => Object.is(item, b[i]));
