@@ -171,7 +171,7 @@ export async function createHarness(options: HarnessOptions = {}) {
     await world.finish(servicesKit.attach(device.orbit));
   };
   const bootEarly = async () => {
-    const opening = Orbit.open(device.host(), modules, device.setup());
+    const opening = Orbit.open(device.host(), device.modules, device.setup());
     await world.run(world.now + 50);
     device.orbit = await opening;
     const catching = device.orbit.caughtUp();

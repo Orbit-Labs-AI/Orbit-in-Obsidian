@@ -661,8 +661,8 @@ test("a person and an agent discuss shared tasks alone and in a team, but not af
     const together = device.orbit.me;
     const parts = [...draftOf(together.me, { on: item })], draft = JSON.stringify(parts);
     await world.finish(together.call(setDraft, { draft, module: "comment", parts, preview: send.text, text: send.text, sending: "pending" }));
-    assert.equal(device.orbit.part("task").state, "idle");
     const shared = await world.finish(together.call(createComment, send));
+    assert.equal(device.orbit.part("task").state, "running");
     assert.equal(together.get(threads, shared.out.thread)?.$.private, false);
     const helper = device.orbit.as({ person: together.me, agent: { id: "alphaino" } }, "agent");
     const written = await world.finish(helper.call(replyTo, { ...reply, thread: shared.out.thread, after: shared.out.comment }));
