@@ -3,6 +3,7 @@ import type { ItemCode } from "../../contracts/detail.ts"
 import { projects as projectRecords, type Project } from "../../contracts/project.ts"
 import { tasks as taskRecords, type Assignee, type DeletedPlace, type Task, type TieSources } from "../../contracts/task.ts"
 import type { By, Stop, Watch } from "../../kernel/index.ts"
+import { Notes, type NoteFiles } from "./notes.ts"
 import { boardRows, tally, type BoardRows, type TallyAsk } from "./rows/rows.ts"
 import { knownIn, sourceOf, Tasks, type Asking, type Item, type Naming } from "./tasks.ts"
 
@@ -70,7 +71,7 @@ interface SourceEntry {
   readonly code: ItemCode | undefined
   readonly knownLabels: readonly string[]
   readonly personLabels: readonly (readonly [string, string])[]
-  readonly fileLabels: readonly (readonly [string, string])[]
+  readonly notes: NoteFiles | undefined
   readonly value: RowSource<Item>
 }
 
@@ -91,6 +92,7 @@ interface CountsEntry {
 export class BoardCache {
   readonly me: string
   readonly ties: TieSources
+  readonly notes: Notes
   readonly #watch: Watch
   readonly #stops: Stop[] = []
   readonly #tieListeners = new Set<() => void>()
@@ -113,6 +115,7 @@ export class BoardCache {
   constructor(watch: Watch, ties: TieSources, me: string) {
     this.#watch = watch
     this.ties = ties
+    this.notes = new Notes(watch)
     this.me = me
   }
 
@@ -241,7 +244,6 @@ export class BoardCache {
   ): RowSource<Item> {
     const entry = this.#sourceEntry
     const personOf = naming.personOf ?? ((id: string) => id)
-    const fileOf = naming.fileOf ?? ((key: string) => key)
     if (
       entry &&
       entry.tasks === tasks &&
@@ -255,11 +257,10 @@ export class BoardCache {
       entry.knownLabels.length === known.length &&
       entry.knownLabels.every((label, i) => naming.person(known[i]!) === label) &&
       entry.personLabels.every(([id, label]) => personOf(id) === label) &&
-      entry.fileLabels.every(([key, label]) => fileOf(key) === label)
+      entry.notes === naming.notes
     ) return entry.value
     const knownLabels = known.map(one => naming.person(one))
     const seenPersons = new Map<string, string>()
-    const seenFiles = new Map<string, string>()
     const value = sourceOf({
       ...naming,
       personOf: id => {
@@ -267,16 +268,11 @@ export class BoardCache {
         seenPersons.set(id, label)
         return label
       },
-      fileOf: key => {
-        const label = fileOf(key)
-        seenFiles.set(key, label)
-        return label
-      },
     }, ask)
     if (!this.#disposed) {
       this.#sourceEntry = {
         tasks, projects, known, language, me: ask.me, today: ask.today, workspace: ask.workspace, code,
-        knownLabels, personLabels: [...seenPersons], fileLabels: [...seenFiles], value,
+        knownLabels, personLabels: [...seenPersons], notes: naming.notes, value,
       }
       this.#shownEntry = null
       this.#countsEntry = null

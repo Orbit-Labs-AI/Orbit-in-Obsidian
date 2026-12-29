@@ -132,7 +132,7 @@ export const Menu = component({
     const line = (one: Line) => {
       const opens = opensOf(one.onPress) === "menu", more = one.blocked ?? one.note, id = idOf(one);
       return createElement("div", {
-        ...ui.at("line", { line: one.id, on: current === one && (keyed.value ? "keys" : "pointer"), blocked: Boolean(one.blocked), danger: one.section === "danger" }),
+        ...ui.at("line", { line: one.id, on: current === one && (keyed.value ? "keys" : "pointer"), blocked: Boolean(one.blocked), danger: one.section === "danger", level: one.level }),
         key: one.id, id, role: searched ? "option" : one.checked === undefined ? "menuitem" : "menuitemcheckbox",
         "aria-labelledby": `${id}-name`, "aria-describedby": more ? `${id}-more` : undefined, "aria-disabled": one.blocked ? true : undefined, "aria-checked": one.checked, "aria-selected": searched ? current === one : undefined,
         "aria-haspopup": opens ? "menu" : undefined, "aria-expanded": opens ? beside.value === one.id : undefined,

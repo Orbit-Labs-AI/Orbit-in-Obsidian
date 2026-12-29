@@ -2,7 +2,7 @@ import type { From } from "../../press.ts";
 import type { Words } from "../../words.ts";
 
 /** The sections of every menu, in the order in which they always stand. What destroys comes last and by itself. */
-export const SECTIONS = ["open", "change", "talk", "share", "other", "danger"] as const;
+export const SECTIONS = ["open", "change", "talk", "belongs", "share", "other", "danger"] as const;
 export type Section = typeof SECTIONS[number];
 
 export type Line = {
@@ -20,6 +20,8 @@ export type Line = {
   readonly order?: number | undefined;
   /** For a line that switches something on and off. */
   readonly checked?: boolean | undefined;
+  /** One step in, as a note below its project. */
+  readonly level?: 1 | undefined;
   /** Why it cannot be used now: it stands below the label. */
   readonly blocked?: Words | undefined;
   /** What it does, or `menu(…)`, which makes it the head of a menu of its own. */

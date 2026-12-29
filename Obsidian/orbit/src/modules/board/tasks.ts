@@ -5,7 +5,9 @@ import { nameOfAssignee, priorities, statuses, tasks as taskRecords, type Assign
 import type { Look } from "../../kernel/index.ts"
 import { addDays, localDay } from "../../shared/day.ts"
 import { accepted, acceptorOf, concerns, heldOf, identities, type Acceptance } from "../../shared/held.ts"
-import { closed, taskReading, type TaskIndex } from "../../shared/tasks.ts"
+import { closed, notesOf, taskReading, type TaskIndex } from "../../shared/tasks.ts"
+import { foldersOf } from "./belongs.ts"
+import type { NoteFiles } from "./notes.ts"
 import { partsOfToday } from "./today.ts"
 
 export interface Item {
@@ -104,7 +106,9 @@ export interface Naming {
   readonly say: (name: Name) => string
   readonly person: (one: Assignee) => string
   readonly personOf?: (id: string) => string
+  /** What a note is called, by its key. */
   readonly fileOf?: (key: string) => string
+  readonly notes?: NoteFiles
   readonly items?: readonly Item[]
   readonly projects: readonly Project[]
   readonly known: readonly Assignee[]
@@ -112,7 +116,7 @@ export interface Naming {
 
 const fold = (words: string) => words.normalize("NFKC").toLowerCase()
 
-export function sourceOf({ say, person, personOf = id => id, fileOf = key => key, items = [], projects, known }: Naming, { me, today, workspace }: Pick<Asking, "me" | "today" | "workspace">): RowSource<Item> {
+export function sourceOf({ say, person, personOf = id => id, fileOf = key => key, notes, items = [], projects, known }: Naming, { me, today, workspace }: Pick<Asking, "me" | "today" | "workspace">): RowSource<Item> {
   const names = new Map<string, string>(projects.map(one => [one.key, one.name])), hay = new WeakMap<Item, string>()
   const words = (options: Readonly<Record<string, Name>>) => Object.entries(options).map(([value, name]) => ({ value, label: say(name) }))
   const plain = (read: (item: Item) => Value | readonly Value[], more: Partial<Field<Item>> = {}): Field<Item> => ({ read, ...more })
@@ -120,13 +124,18 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
   const none = (field: "status" | "due" | "project" | "files" | "tags" | "acceptor" | "parents" | "start" | "askedBy") => say(taskKind.fields[field].none)
   const context: FilterContext = { me, today, myAgents: known.filter(one => one.to === "agent" && one.person === me).map(valueOf), weekStartsOn: 1 }
   const people = new Map<string, string>(known.filter(one => one.to === "person").map(one => [one.person, person(one)]))
+  const about = new WeakMap<Item, readonly string[]>(), notesIn = (item: Item) => {
+    let found = about.get(item)
+    if (!found) about.set(item, found = [...new Set(notesOf(item.row).map(key => notes?.keyOf(key) ?? key))])
+    return found
+  }
   const parentValues = new Map<string, string>(), tagSet = new Set<string>(), fileMap = new Map<string, string>()
   for (const item of items) {
     if (item.acceptor && !people.has(item.acceptor)) people.set(item.acceptor, personOf(item.acceptor))
     if (item.askedBy && !people.has(item.askedBy)) people.set(item.askedBy, personOf(item.askedBy))
     if (item.subtasks.all > 0) parentValues.set(item.key, item.title)
     for (const tag of item.row.tags) tagSet.add(tag)
-    for (const file of item.row.files) if (!fileMap.has(file)) fileMap.set(file, fileOf(file))
+    for (const note of notesIn(item)) if (!fileMap.has(note)) fileMap.set(note, fileOf(note))
   }
   const personList = [...people.entries()].map(([value, label]) => ({ value, label }))
   const fields: Record<BoardField, Field<Item>> = {
@@ -137,7 +146,8 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
     project: plain(item => item.project, { writable: true, none: none("project"), values: projects.map(one => ({ value: one.key, label: one.name })) }),
     priority: plain(item => item.row.priority, { writable: true, values: words(priorities).reverse() }),
     waits: plain(item => item.waits),
-    files: plain(item => item.row.files, { multiple: true, none: none("files"), values: [...fileMap.entries()].map(([value, label]) => ({ value, label })) }),
+    folder: plain(item => [...new Set(notesIn(item).flatMap(note => foldersOf(notes?.pathOf(note) ?? "")))], { multiple: true }),
+    files: plain(notesIn, { multiple: true, none: none("files"), values: [...fileMap.entries()].map(([value, label]) => ({ value, label })) }),
     tags: plain(item => item.row.tags, { multiple: true, none: none("tags"), values: [...tagSet].sort().map(value => ({ value, label: value })) }),
     subtasks: plain(item => item.subtasks.all),
     acceptor: plain(item => item.acceptor, { none: none("acceptor"), values: personList }),

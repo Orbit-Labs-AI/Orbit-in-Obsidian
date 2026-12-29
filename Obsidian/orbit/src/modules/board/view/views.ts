@@ -5,6 +5,7 @@ import {
   ActionRow, AlertBar, asWritten, Button, Checkbox, component, confirm, fill, h, menu, openDialog, PlainField, s, sentence, state, toast, type Exit, type From, type Line, type Opens, type Words,
 } from "../../../ui/index.ts"
 import { builtins, unsupportedIn, type Saved } from "../views.ts"
+import { belongsLines } from "./belongs.ts"
 import { pair, type Board } from "./board.ts"
 import { filterWords } from "./find.ts"
 import type { Back } from "./opened.ts"
@@ -113,7 +114,7 @@ const viewsMenu = (board: Board): Opens => menu(() => {
     add("rename", words.rename, "other", { icon: "pencil", onPress: naming(board, board.view.peek(), row) })
     add("delete", words.delete, "danger", { icon: "trash-2", onPress: confirm({ title: fill(words.deleteTitle, { name: row.name }), says: words.deleteSays, act: { label: words.deleteAct, onPress: ({ event }: From) => change(board, row.name, words.deleted, () => opened.delete(row, event)) } }) })
   }
-  return lines
+  return [...lines, ...belongsLines(board)]
 }, { label: words.views })
 
 export const ViewHeading = component({

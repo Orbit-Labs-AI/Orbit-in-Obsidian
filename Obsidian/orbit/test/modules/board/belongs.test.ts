@@ -1,0 +1,168 @@
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict"
+import { test } from "node:test"
+import { boardModule, listBoard, openBoard, type BoardView } from "../../../src/contracts/board.ts"
+import { detailModule } from "../../../src/contracts/detail.ts"
+import { ensureFile } from "../../../src/contracts/document.ts"
+import { editorModule } from "../../../src/contracts/editor.ts"
+import { archiveProject, createProject, projects } from "../../../src/contracts/project.ts"
+import { createTask, finishSeen, finishTask, tasks, type TaskKey } from "../../../src/contracts/task.ts"
+import { offer, type Json, type Module, type Refusal } from "../../../src/kernel/index.ts"
+import { foldersOf, loadsOf, placed, placeOf, pressed } from "../../../src/modules/board/belongs.ts"
+import { belongsLines } from "../../../src/modules/board/view/belongs.ts"
+import { notesOf } from "../../../src/shared/tasks.ts"
+import { screens } from "../../../src/ui/host.ts"
+import { World } from "../../kit/world/world.ts"
+import { VaultDevice } from "../document/harness.ts"
+import { module, project } from "../task/fixture.ts"
+import { boardOn } from "./stand.ts"
+import { data, reading } from "./world.ts"
+
+const board: Module = { of: boardModule, load: () => import("../../../src/modules/board/index.ts") }
+const beside: readonly Module[] = [{ of: detailModule, load: () => import("../../../src/modules/detail/index.ts") }, { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") }]
+const code = (wanted: string) => (error: Refusal) => { strictEqual(error.code, wanted); return true }
+
+class Desk extends VaultDevice {
+  readonly opened: { readonly view?: BoardView }[] = []
+  constructor(world: World) { super(world, [project, module, ...beside, board], "ada") }
+  override setup() {
+    const base = super.setup(), here = { here: {}, open: async (_: unknown, input: Json) => { this.opened.push(input as object) } }
+    return { ...base, services: [...base.services ?? [], offer(screens, here as never)] }
+  }
+}
+
+async function desk() {
+  const world = new World(11), device = new Desk(world)
+  for (const path of ["Guide", "Guide/Parts", "Empty"]) device.vault.seedFolder(path)
+  for (const path of ["Guide/Rings.md", "Guide/Parts/Seeds.md", "Plan.md", "Quiet.md"]) device.vault.seed(path, "words")
+  const orbit = await device.open(), { me } = orbit, call = async (operation: object, input: object, options: object = {}) => (await world.finish(me.call(operation as never, input as never, options as never))) as { out: any }
+  await world.finish(orbit.part("board").start())
+  const file = async (path: string) => (await call(ensureFile, { path })).out.file as string
+  const make = async (title: string, more: object = {}) => (await call(createTask, { title, ...more })).out.tasks[0] as TaskKey
+  const show = async (path: string) => { await call(openBoard, { path }); return device.opened.at(-1)! }
+  const window = async (input?: object) => {
+    const stops: (() => void)[] = [], shown = boardOn(orbit, me, new AbortController().signal, stops, input)
+    await world.finish(orbit.still())
+    const titles = () => shown.shown.value!.rows.flatMap(row => row.kind === "item" && !row.context ? [row.item.title] : []).sort()
+    return { shown, titles, title: () => shown.name.value[1], lines: () => belongsLines(shown).map(line => `${line.level ? "  " : ""}${line.label[1]}: ${line.note?.[1] ?? ""}${line.icon === "check" ? " *" : ""}`), close: () => { for (const stop of stops) stop() } }
+  }
+  return { world, device, orbit, me, call, file, make, show, window }
+}
+
+test("a task has to do with the note it lives in, with those it is about and with those that its words point to, each once", () => {
+  const files = ["file:b", "file:a"], names = { one: { to: "file", file: "file:c" }, two: { to: "place", place: "file:d/p/k3f9x2ab" }, three: { to: "place", place: "file:a/p/zz" }, four: { to: "person", person: "ada" } }
+  deepStrictEqual(notesOf({ home: { file: "file:a", as: "line", at: "", words: "" }, files, names } as never), ["file:a", "file:b", "file:c", "file:d"])
+  deepStrictEqual(notesOf({ home: null, files: [], names: {} } as never), [])
+})
+
+test("the numbers of a project count what is open and overdue, and leave out what was canceled or archived", () => {
+  const { items } = reading(data("solo")), loads = loadsOf(items, item => [item.project])
+  for (const [key, load] of loads) {
+    const own = items.filter(item => item.project === key && item.status !== "canceled" && item.status !== "archived")
+    deepStrictEqual(load, { all: own.length, done: own.filter(item => item.status === "done").length, overdue: own.filter(item => item.overdue).length })
+  }
+  ok(loads.size > 1)
+})
+
+test("a press narrows the board, a second one leads back, a note stays within its project, and other filters are left alone", () => {
+  const view: BoardView = { layout: "list", filters: { priority: ["high"], project: ["project:a", "project:b"] } }
+  deepStrictEqual(placeOf(view), {}, "two projects at once are a filter, not a place")
+  deepStrictEqual(placed(view, { project: "project:a" }), { layout: "list", filters: { priority: ["high"], project: ["project:a"] } })
+  deepStrictEqual(pressed({ project: "project:a" }, { note: "file:x" }), { project: "project:a", note: "file:x" })
+  deepStrictEqual(pressed({ project: "project:a", note: "file:x" }, { note: "file:x" }), { project: "project:a" })
+  deepStrictEqual(pressed({ project: "project:a", note: "file:x" }, { project: "project:a" }), { project: "project:a" }, "from a note back to its whole project")
+  deepStrictEqual(pressed({ project: "project:a" }, { project: "project:a" }), {})
+  deepStrictEqual(pressed({ project: "project:a", note: "file:x" }, { project: null }), { project: null }, "the note of another project doesn't come along")
+  deepStrictEqual(placed({ layout: "table", filters: { project: [null] } }, {}), { layout: "table" })
+  deepStrictEqual(foldersOf("Guide/Parts/Seeds.md"), ["Guide", "Guide/Parts"])
+})
+
+test("tasks about this note: those that are about it, live in it or point into it; it keeps them when it is renamed, and says when it was deleted", async () => {
+  const { world, device, orbit, file, make, show, window } = await desk(), rings = await file("Guide/Rings.md"), seeds = await file("Guide/Parts/Seeds.md")
+  await make("Draw the rings", { files: [rings] })
+  await make("Tick it here", { home: { file: rings, as: "line", at: "", words: "Tick it here" } })
+  await make("Ask about the ring", { names: { "@Rings": { to: "place", place: `${rings}/p/k3f9x2ab` } } })
+  await make("Sow the seeds", { files: [seeds] })
+  await make("Nothing to do with notes")
+  const { shown, titles, title, close } = await window(await show("Guide/Rings.md"))
+  deepStrictEqual(titles(), ["Ask about the ring", "Draw the rings", "Tick it here"])
+  strictEqual(title(), "About Rings.md")
+  device.vault.rename("Guide/Rings.md", "Archive/Growth rings.md")
+  await world.finish(orbit.still())
+  deepStrictEqual([title(), titles().length], ["About Growth rings.md", 3])
+  device.vault.remove("Archive/Growth rings.md")
+  await world.finish(orbit.still())
+  deepStrictEqual([title(), titles().length], ["About Growth rings.md (deleted)", 3])
+  shown.narrow({})
+  deepStrictEqual([title(), titles().length], ["All tasks", 5])
+  close()
+})
+
+test("a folder shows the tasks about all notes in it, and what isn't there is refused", async () => {
+  const { file, make, show, window, call } = await desk()
+  await make("Draw the rings", { files: [await file("Guide/Rings.md")] })
+  await make("Sow the seeds", { files: [await file("Guide/Parts/Seeds.md")] })
+  await make("Plan the year", { files: [await file("Plan.md")] })
+  const { titles, title, close } = await window(await show("Guide"))
+  deepStrictEqual([title(), titles()], ["Notes in Guide", ["Draw the rings", "Sow the seeds"]])
+  close()
+  const empty = await window(await show("Empty"))
+  deepStrictEqual([empty.title(), empty.titles()], ["Notes in Empty", []])
+  empty.close()
+  await rejects(call(openBoard, { path: "Guide/Nowhere.md" }), code("no-note"))
+})
+
+test("a note to which no task refers is shown empty without being registered, and the first task that is begun there is about it", async () => {
+  const { world, orbit, file, make, show, window, device } = await desk(), acts = await device.countActs()
+  const input = await show("Quiet.md"), { shown, titles, title, close } = await window(input)
+  deepStrictEqual([title(), titles(), await device.countActs()], ["About Quiet.md", [], acts])
+  const known = await world.finish(shown.here())
+  deepStrictEqual(known, { files: [await file("Quiet.md")] })
+  await make("Be quiet", known)
+  await world.finish(orbit.still())
+  deepStrictEqual([title(), titles()], ["About Quiet.md", ["Be quiet"]])
+  close()
+})
+
+test("the list at the title: each project with what is open and overdue, the notes of the chosen one below it, what has no project last, archived ones apart", async () => {
+  const { world, orbit, me, call, file, make, window } = await desk(), rings = await file("Guide/Rings.md")
+  const guide = (await call(createProject, { name: "Field guide" })).out.project, atlas = (await call(createProject, { name: "Atlas" })).out.project, old = (await call(createProject, { name: "Old book" })).out.project
+  await make("Draw the rings", { project: guide, files: [rings], due: "2020-01-01" })
+  await make("Sow the seeds", { project: guide })
+  await make("Lost", { due: null })
+  await make("Forgotten", { project: old })
+  const done = finishSeen([me.get(tasks, await make("Done long ago", { project: guide }))!])
+  await call(finishTask, done.input, { ...done.options, press: orbit.press() })
+  await call(archiveProject, { project: old }, { expect: [me.get(projects, old)!.$.revision], press: orbit.press() })
+  await world.finish(orbit.still())
+  const { shown, lines, titles, title, close } = await window({ start: "all" })
+  deepStrictEqual(lines(), ["Atlas: Nothing open", "Field guide: 2 open, 1 overdue", "No project: 1 open", "Archived projects: "])
+  shown.narrow({ project: guide })
+  deepStrictEqual([title(), titles()], ["Field guide", ["Draw the rings", "Sow the seeds"]])
+  deepStrictEqual(lines(), ["Atlas: Nothing open", "Field guide: 2 open, 1 overdue *", "  Rings.md: 1 open, 1 overdue", "No project: 1 open", "Archived projects: "])
+  shown.narrow({ project: guide, note: rings })
+  deepStrictEqual([title(), titles()], ["About Rings.md", ["Draw the rings"]])
+  shown.narrow({ project: null })
+  deepStrictEqual([title(), titles()], ["No project", ["Lost"]])
+  shown.narrow({ project: atlas })
+  deepStrictEqual([title(), titles()], ["Atlas", []])
+  close()
+})
+
+test("an agent reads the same tasks about a note as the screen shows, also by a path that had no key when the view was kept", async () => {
+  const { orbit, world, file, make } = await desk(), agent = orbit.as({ person: "ada", agent: { id: "alphaino" } } as never, "agent")
+  const read = async (filters: object) => (await world.finish(agent.call(listBoard, { view: { layout: "list", group: null, filters } } as never)) as { out: { count: number } }).out.count
+  strictEqual(await read({ files: ["Plan.md"] }), 0)
+  const plan = await file("Plan.md")
+  await make("Plan the year", { files: [plan] })
+  deepStrictEqual([await read({ files: [plan] }), await read({ files: ["Plan.md"] }), await read({ folder: ["Guide"] })], [1, 1, 0])
+})
+
+test("opening the board in a vault of 2,000 notes reads none of them", async () => {
+  const { device, file, make, show, window } = await desk()
+  for (let n = 0; n < 2_000; n++) device.vault.seed(`Vault/${n % 40}/Note ${n}.md`, "- [ ] a box")
+  await make("One of many", { files: [await file("Vault/7/Note 7.md")] })
+  const before = device.vault.counts.reads, { titles, lines, close } = await window(await show("Vault/7/Note 7.md"))
+  lines()
+  deepStrictEqual([titles(), device.vault.counts.reads - before], [["One of many"], 0])
+  close()
+})

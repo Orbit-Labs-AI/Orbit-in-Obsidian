@@ -54,6 +54,10 @@
     user-select: none;
   }
 
+  .orbit-menu-line[data-level] {
+    padding-inline-start: 32px;
+  }
+
   .orbit-menu-line[data-on] {
     background: var(--orbit-near);
   }

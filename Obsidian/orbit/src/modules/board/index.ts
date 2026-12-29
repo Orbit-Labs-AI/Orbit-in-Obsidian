@@ -1,13 +1,15 @@
 import { boardMain, boardModule, looks, ownViews, refusals, views } from "../../contracts/board.ts"
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts"
 import { deletedPlaces, tasks as taskRecords, TieSources, type DeletedPlace } from "../../contracts/task.ts"
-import { implement, Refusal, type Json } from "../../kernel/index.ts"
+import { files, implement, Refusal, type Json } from "../../kernel/index.ts"
 import { screens } from "../../ui/host.ts"
 import { mount, toast, type Words } from "../../ui/index.ts"
+import { placed } from "./belongs.ts"
 import { listBoardRows } from "./list.ts"
 import { forWorkspace } from "./looks.ts"
 import { callsOf } from "./moves.ts"
 import { BoardCache } from "./cache.ts"
+import { placeAt } from "./notes.ts"
 import { createSavedView, deleteSavedView, listViewsOf, ofTasks, updateSavedView } from "./views.ts"
 import { draw } from "./view/screen.ts"
 
@@ -33,11 +35,12 @@ export default implement(boardModule, context => {
   }
   return {
     operations: {
-      async openBoard(input, { by }) {
+      async openBoard({ path, ...input }, eye) {
         ofTasks(input.of)
-        const shown = input.view ? { ...input, view: forWorkspace(input.view, context.workspace.kind) } : input
+        const view = path === undefined ? input.view : placed(input.view ?? {}, placeAt(path, await cache.notes.for(eye), eye, context.has(files) ? context.use(files) : undefined))
+        const shown = view ? { ...input, view: forWorkspace(view, context.workspace.kind) } : input
         const ui = context.use(screens), open = () => ui.open(boardMain, shown as unknown as Json)
-        if (!by.agent) { await open(); return { shown: "here" } }
+        if (!eye.by.agent) { await open(); return { shown: "here" } }
         toast(ui.here, { key: "board.open", text: words.offered, action: { label: words.show, onPress: open }, lasting: true })
         return { shown: "offered" }
       },
@@ -73,7 +76,7 @@ export default implement(boardModule, context => {
       },
       async listBoard(input, eye) {
         const places = await deleted()
-        return listBoardRows(eye, { ...info(), now: context.now(), ties, places }, input)
+        return listBoardRows(eye, { ...info(), now: context.now(), ties, places, notes: await cache.notes.for(eye) }, input)
       },
     },
     gives: {

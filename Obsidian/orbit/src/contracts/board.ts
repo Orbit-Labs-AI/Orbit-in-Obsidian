@@ -247,6 +247,7 @@ export const taskKind = {
     priority: { name: said("优先级", "Priority"), none: priorities.none, can: ["column", "group", "order", "filter"], width: 84 },
     waits: { name: said("在等什么", "Waits for"), can: ["column", "order", "filter"], width: 230 },
     files: { name: said("笔记", "Notes"), none: said("没有笔记", "No note"), can: ["column", "group", "order", "filter"], width: 176 },
+    folder: { name: said("笔记所在的文件夹", "Folder of its notes"), can: ["filter"] },
     tags: { name: said("标签", "Tags"), none: said("没有标签", "No tag"), can: ["column", "group", "order", "filter"], width: 140 },
     subtasks: { name: said("子任务", "Subtasks"), can: ["column", "order"], width: 84 },
     acceptor: { name: said("验收人", "Acceptor"), for: "team", none: said("没有验收人", "No acceptor"), can: ["column", "group", "order", "filter"], width: 124 },
@@ -426,9 +427,12 @@ export const openBoard = operation({
   id: "board.open", feature: "board.open", does: "read", agent: "may",
   name: { zh: "打开看板", en: "Open the board" },
   what: { zh: "打开看板，可以指定视图或筛选；只影响这一次打开。", en: "Opens the board, with a view or filters if you like, for this visit only." },
-  input: shape({ of: kindOf, start, view: maybe(boardView, { zh: "这一次怎么显示", en: "How it looks this time" }) }),
+  input: shape({
+    of: kindOf, start, view: maybe(boardView, { zh: "这一次怎么显示", en: "How it looks this time" }),
+    path: maybe(text(1_100, { zh: "只看与这篇笔记或这个文件夹有关的任务，写它在仓库中的路径", en: "Only the tasks about this note, or about the notes of this folder, by its path in the vault" })),
+  }),
   output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
-  refuses: { "no-view": noView, "no-kind": noKind },
+  refuses: { "no-view": noView, "no-kind": noKind, "no-note": said("这里没有这篇笔记或这个文件夹", "There is no such note or folder here") },
   example: { input: { view: { layout: "list", filters: { overdue: [true] } } }, output: { shown: "here" } },
 })
 
@@ -478,10 +482,10 @@ export const boardMain = view({ id: "board.main", feature: "board.open", name: {
 
 export const toBuild = {
   "board-links": { operations: { copyViewLink }, takes: { "board.open": { person: maybe(text(80, { zh: "只看这个人的任务", en: "Only the tasks of this person" })) } } },
-  "board-notes": { takes: { "board.open": { path: maybe(text(1_100, { zh: "只看与这篇笔记或这个文件夹有关的任务，写它在仓库中的路径", en: "Only the tasks about this note, or the notes of this folder, by its path in the vault" })) } } },
   "board-kinds": { points: [kinds, boardPage], gives: [give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} })] },
 } as const
 
+const aboutNote = said("这篇笔记的任务", "Tasks about this note")
 const oldBoardKeys = new Set(["task", "decision", "choice", "review", "member", "panel", "tab"])
 const oldUnsafe = /[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}\u00AD\u180E\u200B\u2060-\u2064\u206A-\u206F\uFEFF\uFFF9-\uFFFB\uFFFD<>\\]/u
 export const boardLink = way("link", openBoard, {
@@ -510,9 +514,12 @@ export const boardModule = contract({
   points: [boardLayouts],
   operations: { createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, updateLook, updateView },
   gives: [
+    way("menu", openBoard, { id: "board.about-folder", at: "file", only: ["folder"], group: "open", name: said("这个文件夹中笔记的任务", "Tasks about notes in this folder"), icon: "square-kanban" }),
+    way("menu", openBoard, { id: "board.about-note", at: "file", only: ["note"], group: "open", name: aboutNote, icon: "square-kanban" }),
     boardLink,
     boardMain,
     command(openBoard, { icon: "square-kanban", replaces: ["personal/orbit-board/command/open-board", "team/orbit-board/command/open-board"] }),
+    command(openBoard, { id: "board.open-about-note", needs: "note", input: {}, name: aboutNote, icon: "square-kanban" }),
     way("ribbon", openBoard, { id: "board.ribbon", icon: "square-kanban" }),
   ],
   labels: refusals,
