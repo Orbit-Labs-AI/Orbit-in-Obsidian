@@ -22,19 +22,40 @@ test("what takes the place of a passage is written sign by sign as it was shown,
   }
 });
 
-test("an answer that ends inside an open code block is never written: the note stays, and all of the text is kept and offered, also after a press", { tags: ["agent.answer-in-note"] }, async () => {
-  for (const how of ["below", "instead"] as const) for (const isWhole of [false, true]) {
+const unfinished: readonly [string, string, string][] = [
+  ["code", OPEN, "\n```"],
+  ["indented tilde fence", "First:\n\n  ~~~~~ts\n  const fee = 3;\n", "  ~~~~~"],
+  ["formula", "Total:\n\n$$\nx + y", "\n$$"],
+  ["comment", "First.\n\n%%\nHidden.", "\n%%"],
+];
+for (const [name, raw, end] of unfinished) test(`the ${name} closing line is previewed and inserted once without changing the model text`, { tags: ["agent.answer-in-note"] }, async () => {
+  for (const how of ["below", "instead"] as const) for (const whole of [false, true]) {
     const desk = await new NoteDesk().open();
-    desk.words = OPEN;
-    if (!isWhole) desk.program.work = async handoff => { desk.begin(handoff).say(OPEN); return "cut"; };
+    desk.words = raw;
+    if (!whole) desk.program.work = async handoff => { desk.begin(handoff).say(raw); return "cut"; };
     const sent = await desk.askNote(how);
     await desk.go();
-    for (let press = 0; press < 2; press++) {
-      const { seen, text } = await desk.look(sent);
-      assert.equal(text, OPEN);
-      await assert.rejects(desk.place(sent, seen!), refused("unplaced"));
-      const kept = desk.kept(sent);
-      assert.deepEqual([desk.text, kept?.state, kept?.text, kept?.whole, kept?.says?.en], [NOW, "kept", OPEN, isWhole, "The text would break the note."]);
-    }
+    const { seen, text } = await desk.look(sent);
+    assert.deepEqual([text, desk.kept(sent)?.text, desk.kept(sent)?.whole, desk.text], [raw + end, raw, whole, NOW]);
+    assert.ok(seen);
+    await desk.place(sent, seen);
+    assert.equal(desk.text, NOW.replace("The limit is 30 days.", (how === "below" ? "The limit is 30 days.\n\n" : "") + text));
+    await assert.rejects(desk.place(sent, seen), refused("no-answer"));
+    const undo = await desk.soon(desk.answering.undoing(sent.ask.request, desk.orbit.me));
+    assert.ok(undo);
+    await desk.soon(undo(desk.orbit.press()));
+    assert.equal(desk.text, NOW);
   }
+});
+
+test("a repeated block ID cannot be repaired by closing a fence; no Insert is offered", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new NoteDesk().open();
+  desk.words = "First. ^same\n\nSecond. ^same\n\n```js\nfoo";
+  const sent = await desk.askNote();
+  await desk.go();
+  const view = await desk.look(sent);
+  assert.equal(view.seen, null);
+  assert.match(view.says?.en ?? "", /copy/i);
+  assert.equal(desk.kept(sent)?.text, desk.words);
+  assert.equal(desk.text, NOW);
 });
