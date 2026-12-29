@@ -15,4 +15,8 @@ The page shows a person alone his agents and this device, each with its name. Th
 
 ## What a restored backup can hide
 
-Each device keeps its own list of trusted and removed devices outside the vault, and publishes a signed card in it. If only one of the two is restored from an older backup, the other still tells of later removals. If the list and the vault are both restored to an older state while the device is offline, no rule can notice what was removed or switched off since then. This lasts until newer records arrive from another device. After such a restore, check the list of devices before you let an agent answer other devices.
+Each device keeps its list of trusted and removed devices outside the vault and publishes a signed card in the vault. A restore can leave several versions of that card side by side. If any version removes a device, the removal stands. An agent can answer only if every version allows it. Confirming the restored device publishes a new card that names the versions it settles. A switch that was off stays off until you turn it on.
+
+If Orbit makes a new key automatically, confirm your devices again. Only starting anew as yourself can keep your list. If Orbit cannot check the earlier removals, it warns you and starts with an empty list.
+
+If you restore both the list and the vault while offline, Orbit cannot see later changes until another device sends them. Check the list before you let agents answer requests.

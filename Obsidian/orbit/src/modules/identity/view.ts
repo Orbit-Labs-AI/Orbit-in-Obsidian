@@ -77,6 +77,7 @@ const elsewhereWords = (entry: ElsewhereEntry): Words =>
 interface ViewDeps {
   readonly surface: Surface<Screen, Stay>;
   readonly claimPerson: (key: string) => string | null;
+  readonly oldAnswer: (source: string) => string | null;
 }
 
 const IdentityPage = component(
@@ -94,7 +95,7 @@ const IdentityPage = component(
     states: { rest: ["平时", "At rest"] },
   },
   ui => {
-    const { surface, claimPerson } = ui.props.peek().deps;
+    const { surface, claimPerson, oldAnswer } = ui.props.peek().deps;
     const { screen, stay, ground, life } = surface;
     const focusSource =
       typeof screen.input === "object" && screen.input !== null && "source" in screen.input && typeof (screen.input as { source?: unknown }).source === "string"
@@ -141,8 +142,7 @@ const IdentityPage = component(
     };
 
     const syncOldLink = () => {
-      const row = stay.get(known, OLD_ME);
-      const answer = row?.$.last.by?.person === stay.by.person ? row.answer : null;
+      const answer = oldAnswer(OLD_ME);
       oldMe.value = answer === "words" || answer === "yes" ? "mine" : answer || focusSource === OLD_ME ? "open" : null;
     };
 
@@ -567,8 +567,8 @@ const IdentityPage = component(
   },
 );
 
-export function drawIdentityPage(claimPerson: (key: string) => string | null) {
+export function drawIdentityPage(claimPerson: ViewDeps["claimPerson"], oldAnswer: ViewDeps["oldAnswer"]) {
   return (screen: Screen, stay: Stay) => {
-    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson } }));
+    mount(screen, stay, surface => () => h(IdentityPage, { deps: { surface, claimPerson, oldAnswer } }));
   };
 }

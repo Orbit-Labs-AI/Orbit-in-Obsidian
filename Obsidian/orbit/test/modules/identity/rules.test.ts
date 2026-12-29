@@ -6,6 +6,7 @@ import { device as thisDeviceOf } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import * as rules from "../../../src/modules/identity/rules.ts";
 import type { List, Me, Row } from "../../../src/modules/identity/rules.ts";
+import { random } from "../../kernel/store/disk.ts";
 
 const host = () => thisDeviceOf(projection());
 const cardOf = (device: ThisDevice, person: string, more: Partial<Card> = {}): Card => ({
@@ -160,5 +161,70 @@ test("old by-lines keep every letter, never leak internal IDs, and no old label 
   assert.equal(rules.loginFromEmail("alice@users.noreply.github.com"), "alice");
   for (const bad of ["alice@example.com", "Alice <alice@users.noreply.github.com>", "-a@users.noreply.github.com", "a--b@users.noreply.github.com", "", null]) {
     assert.equal(rules.loginFromEmail(bad), null);
+  }
+});
+
+test("4,096 orders of three devices, restored midway: any removal wins, answering needs every head, only a verified hand transfer keeps approvals", { tags: ["identity.trust", "identity.agents", "identity.remove-device"] }, async () => {
+  const pick = random(24);
+  const shuffle = <T>(values: readonly T[]) => {
+    const result = [...values];
+    for (let i = result.length - 1; i > 0; i--) {
+      const at = pick(i + 1);
+      [result[i], result[at]] = [result[at]!, result[i]!];
+    }
+    return result;
+  };
+  const hosts = await Promise.all([host(), host(), host()]);
+  const fresh = meOf(await host());
+  const keys = hosts.map(one => one.key!);
+  const variants = await Promise.all(hosts.map(async (device, i) => {
+    const peers = keys.filter(key => key !== device.key);
+    return Promise.all([0, 1, 2, 3, 4, 5].map(change => proven(device, cardOf(device, fresh.person, {
+      name: "device " + i + " edit " + change,
+      n: [1, 3, 3, 4, 5, 9][change]!,
+      agents: change === 3 ? [] : [{ id: "agent", name: "Agent", answers: change !== 1 }],
+      knows: peers, gone: change === 2 ? peers.slice(0, 1) : change === 4 ? peers.slice(1) : [],
+    }))));
+  }));
+  for (let round = 0; round < 4096; round++) {
+    const order = shuffle([0, 1, 2]);
+    const me = meOf(hosts[order[0]!]!);
+    const branches = variants.map(cards => shuffle(cards).slice(0, 1 + pick(cards.length)));
+    const backup = new Map(keys.map((key, i) => [key, {
+      ...rules.blank(key, variants[i]![0]!.card), self: key === me.key,
+      answer: key === me.key ? null : "yes" as const, whose: key === me.key ? null : me.person,
+    }]));
+    let list: List = backup;
+    const schedule = shuffle(branches.flat());
+    const seen = new Map<string, rules.Proven[]>();
+    const cut = 1 + pick(schedule.length - 1);
+    for (const [step, head] of schedule.entries()) {
+      if (step === cut) list = new Map(backup);
+      const at = seen.get(head.card.key) ?? [];
+      at.push(head);
+      seen.set(head.card.key, at);
+      if (step === cut) {
+        for (const group of shuffle([...seen.values()])) list = put(list, rules.hear(list, me, rules.Proven.together(group)!));
+      } else list = put(list, rules.hear(list, me, rules.Proven.together(at)!));
+    }
+    const removed = (i: number, key: string) => branches[i]!.some(head => head.card.gone.includes(key));
+    const own = order[0]!;
+    for (const i of order.slice(1)) {
+      const other = order.find(index => index !== own && index !== i)!;
+      const gone = removed(own, keys[i]!);
+      const stopped = !removed(own, keys[other]!) && removed(other, keys[i]!);
+      const on = branches[i]!.every(head => head.card.agents.some(agent => agent.id === "agent" && agent.answers));
+      assert.equal(rules.standing(list, me, keys[i]!), gone ? "gone" : stopped ? "stopped" : "alive", "order " + round);
+      assert.equal(rules.answers(list, me, "agent", keys[i]!), !gone && !stopped && on, "order " + round);
+    }
+    const heads = rules.Proven.together(branches[own]!)!;
+    const hand = pick(2) === 1, readable = pick(4) !== 0;
+    const prior = hand ? put(list, rules.renew(list, me, "me", heads)) : list;
+    const next = rules.transfer(prior, fresh, hand ? me.key : undefined, readable ? heads : undefined);
+    assert.equal(rules.answers(next, fresh, "agent"), false);
+    for (const key of keys.filter(key => key !== me.key)) {
+      assert.equal(next.has(key), hand && readable);
+      assert.equal(rules.isGone(next, fresh, key), hand && readable && removed(own, key));
+    }
   }
 });
