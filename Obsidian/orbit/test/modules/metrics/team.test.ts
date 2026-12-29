@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { withdraw } from "../../../src/contracts/decision.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { byMember, listMetrics, metricsModule, shareWriting, updateDays, type Asked } from "../../../src/contracts/metrics.ts";
 import { updateSettings } from "../../../src/kernel/index.ts";
 import { localDay } from "../../../src/shared/day.ts";
@@ -16,10 +17,15 @@ const query: Asked = { days: 7, to: day, metrics: ["metrics.words"], also: ["peo
 async function two() {
   const world = new World(4), hub = new Hub(world);
   const module = { of: metricsModule, load: () => import("../../../src/modules/metrics/index.ts") };
-  const a = new Device(world, [module], "ann", { privacy: { tell() {} } }), b = new Device(world, [module], "bob", { privacy: { tell() {} } });
+  const guard = { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") };
+  const a = new Device(world, [module, guard], "ann", { privacy: { tell() {} } }), b = new Device(world, [module, guard], "bob", { privacy: { tell() {} } });
   const ann = await a.open(), bob = await b.open();
   ann.setRole("maintainer");
   const meet = async () => { for (const one of [a, b, a, b]) await world.finish(hub.meet(one, "git")); };
+  await world.finish(ann.part(guardModule.id).start());
+  await world.finish(bob.part(guardModule.id).start());
+  await world.finish(ann.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "" } }, { press: ann.press() }));
+  await meet();
   const allow = (allowed: boolean) => world.finish(ann.me.call(updateSettings, { for: "team", set: { [byMember.id]: allowed } }, { press: ann.press() }));
   const close = async () => { await a.close(); await b.close(); };
   return { world, ann, bob, meet, allow, close };

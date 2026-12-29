@@ -1,4 +1,5 @@
 import { compareDecisions, evaluateReview, freeProperties, reviews, type Enough, type Review, type ReviewAction, type ReviewEvaluation, type ReviewFileState, type ReviewKey, type ReviewRow } from "../../contracts/review.ts";
+import { localRights } from "../../contracts/access.ts";
 import { registeredFiles, type FileKey, type FileRegister } from "../../contracts/document.ts";
 import { files, type Context, type Day, type Eye, type Files, type Look, type Revision } from "../../kernel/index.ts";
 import { identities } from "../../shared/held.ts";
@@ -114,7 +115,8 @@ export class Reviews {
     const { held, team, evaluation } = this.standing(look, rows, version, holds), request = askerOf(held), path = about?.path ?? null;
     const owned = !solo && rows.length > 1 && this.recordFor(look, rows, "asker");
     const asker = owned && owned.requests.some(step => step.round === evaluation.round && step.kind !== "give-back" && step.by === look.by.person) ? look.by.person : team?.asker ?? null;
-    const can = mayDo({ person: look.by.person, solo, maintains: solo || this.reviewers.maintains(look.by.person), writes: true, ...look.by.agent && { agent: look.by.agent } }, evaluation, asker);
+    const local = localRights(this.#context, look.by);
+    const can = mayDo({ person: look.by.person, solo: local.solo, maintains: local.maintains, writes: !solo || local.solo, ...look.by.agent && { agent: look.by.agent } }, evaluation, asker);
     const own = solo ? evaluation.holding : evaluation.people.find(one => one.person === look.by.person)?.decision;
     const answer = own ?? held.decisions.filter(one => solo || one.by === look.by.person).toSorted((a, b) => compareDecisions(a, b))[0];
     return {
