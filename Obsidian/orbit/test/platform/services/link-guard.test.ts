@@ -4,6 +4,7 @@ import type { App, TFile } from "obsidian";
 import {
   applyLinkUpdates,
   installLinkGuard,
+  rememberLinks,
   updateLinks,
   type LinkGuardHost,
   type LinkMove,
@@ -18,10 +19,12 @@ const yamlHelperUrl = new URL("../../../../orbit-testkit/obsidian/yaml.mjs", imp
 const { frontMatterInfo } = await import(notesHelperUrl) as {
   frontMatterInfo(text: string): { exists: boolean; frontmatter: string; from: number; to: number; contentStart: number };
 };
-const { parseYaml, stringifyYaml } = await import(yamlHelperUrl) as {
+const { parseYaml } = await import(yamlHelperUrl) as {
   parseYaml(yaml: string): unknown;
-  stringifyYaml(value: unknown): string;
 };
+
+const { createMetadataCache } = await import(new URL("../../../../orbit-testkit/obsidian/metadata.mjs", import.meta.url).href);
+const { parseNote } = await import(notesHelperUrl);
 
 const PLAN = "[Plan](Docs/Plan.md)";
 const MOVED = "[Plan](../Docs/2026/Plan.md)";
@@ -118,18 +121,23 @@ function createHarness(options: FakeVaultOptions) {
   };
   const metadataCache = Object.create(nativeProto) as Record<string, unknown>;
   metadataCache.linkUpdaters = {};
+  const index = createMetadataCache({ ...vault, classes: { Events: class {}, TFile: Object } });
+  metadataCache.getFileCache = (file: TFile) => parseNote(bare(files.get(file.path)!));
+  metadataCache.getFirstLinkpathDest = index.getFirstLinkpathDest.bind(index);
+  metadataCache.getLinkpathDest = index.getLinkpathDest.bind(index);
+  metadataCache.computeMetadataAsync = async (buffer: ArrayBuffer) => parseNote(new TextDecoder().decode(buffer));
 
   const app = { vault, metadataCache } as unknown as App;
 
   const host: LinkGuardHost = {
     parseYaml,
-    stringifyYaml,
     getFrontMatterInfo: frontMatterInfo,
     notice: (message, timeoutMs) => { notices.push(timeoutMs === undefined ? { message } : { message, timeoutMs }); },
     language: () => language,
   };
 
-  function moveOnDisk(moves: readonly LinkMove[]) {
+  async function moveOnDisk(moves: readonly LinkMove[]) {
+    const remembered = await rememberLinks(app);
     for (const move of moves) {
       if (move.folder) {
         const prefix = move.from + "/";
@@ -145,6 +153,7 @@ function createHarness(options: FakeVaultOptions) {
         files.set(move.to, content!);
       }
     }
+    return remembered;
   }
 
   return {
@@ -505,13 +514,13 @@ describe("open notes through Pages", { tags: ["document.links-follow"] }, () => 
       "B/two.md": "# Two\n",
     });
     const moves: LinkMove[] = [{ from: "A/one.md", to: "T/A/one.md" }];
-    h.moveOnDisk(moves);
+    const movesSnapshot = await h.moveOnDisk(moves);
     memPages.seed("T/A/one.md", one);
     const pane = memPages.openPane("T/A/one.md");
     pane.type("刚刚输入的中文段落\n", 0, 0);
     pane.setComposing(true);
 
-    const pending = updateLinks(h.app, moves, { notes: ["T/A/one.md"], pages: memPages.service, host: h.host });
+    const pending = updateLinks(h.app, moves, { remembered: movesSnapshot, notes: ["T/A/one.md"], pages: memPages.service, host: h.host });
     await world.run(world.now + 30);
     assert.ok(pane.text.includes("../B/two.md"), "waits while composing");
     pane.type("完成", pane.text.length, pane.text.length);
@@ -529,7 +538,8 @@ describe("open notes through Pages", { tags: ["document.links-follow"] }, () => 
 
   test("when Pages refuses a turn due to a clash, updateLinks leaves the open editor untouched and reports unrepaired links", async () => {
     const one = "See [Two](../B/two.md)\n";
-    const h = createHarness({ files: { "T/A/one.md": one, "B/two.md": "# Two\n" } });
+    const h = createHarness({ files: { "A/one.md": one, "B/two.md": "# Two\n" } });
+    const remembered = await h.moveOnDisk([{ from: "A/one.md", to: "T/A/one.md" }]);
     const fakePane = {
       state: { doc: { toString: () => one + "unsaved" } },
       composing: false,
@@ -542,7 +552,7 @@ describe("open notes through Pages", { tags: ["document.links-follow"] }, () => 
     const result = await updateLinks(
       h.app,
       [{ from: "A/one.md", to: "T/A/one.md" }],
-      { notes: ["T/A/one.md"], pages: clashingPages, host: h.host },
+      { remembered, notes: ["T/A/one.md"], pages: clashingPages, host: h.host },
     );
     assert.equal(h.at("T/A/one.md"), one);
     assert.equal(result.skipped.includes("T/A/one.md"), true);
@@ -583,9 +593,9 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
     };
     const h = createHarness({ files: initial });
     const forwardMoves: LinkMove[] = [{ from: "s1/A", to: "s1/T/A", folder: true }];
-    h.moveOnDisk(forwardMoves);
+    const forwardMovesSnapshot = await h.moveOnDisk(forwardMoves);
 
-    const res = await updateLinks(h.app, forwardMoves, { host: h.host });
+    const res = await updateLinks(h.app, forwardMoves, { remembered: forwardMovesSnapshot, host: h.host });
     assert.deepEqual(res.unrepaired, []);
     assert.deepEqual(res.failed, []);
 
@@ -614,8 +624,8 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
     assert.equal(canvasAfter.nodes[1]!.text, "Card [one](T/A/one.md) and [[./T/A/one]]");
 
     const backMoves: LinkMove[] = [{ from: "s1/T/A", to: "s1/A", folder: true }];
-    h.moveOnDisk(backMoves);
-    const backRes = await updateLinks(h.app, backMoves, { host: h.host });
+    const backMovesSnapshot = await h.moveOnDisk(backMoves);
+    const backRes = await updateLinks(h.app, backMoves, { remembered: backMovesSnapshot, host: h.host });
     assert.deepEqual(backRes.unrepaired, []);
     for (const [path, text] of Object.entries(initial)) {
       assert.equal(h.at(path), text, `round-trip restores ${path} identically`);
@@ -636,8 +646,9 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
       },
     });
     const archiveMove: LinkMove[] = [{ from: "Work/Plan", to: "Archive/Work/Plan", folder: true }];
-    h.moveOnDisk(archiveMove);
+    const archiveMoveSnapshot = await h.moveOnDisk(archiveMove);
     const r1 = await updateLinks(h.app, archiveMove, {
+      remembered: archiveMoveSnapshot,
       notes: ["Archive/Work/Plan/note.md", "Archive/Work/Plan/n.md"],
       host: h.host,
     });
@@ -649,8 +660,9 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
     assert.equal(h.at("Work/Notes/other.md"), otherBefore, "other notes must not be rewritten on archive");
 
     const restoreMove: LinkMove[] = [{ from: "Archive/Work/Plan", to: "Work/Plan", folder: true }];
-    h.moveOnDisk(restoreMove);
+    const restoreMoveSnapshot = await h.moveOnDisk(restoreMove);
     const r2 = await updateLinks(h.app, restoreMove, {
+      remembered: restoreMoveSnapshot,
       notes: ["Work/Plan/note.md", "Work/Plan/n.md"],
       host: h.host,
     });
@@ -671,8 +683,8 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
       { from: "Projects/X/n.md", to: "Archive/Projects/X/n.md" },
       { from: "Projects/X/img.png", to: "Archive/Projects/X/img (archived 2026-11-22).png" },
     ];
-    h1.moveOnDisk(clashMoves);
-    await updateLinks(h1.app, clashMoves, { notes: ["Archive/Projects/X/n.md"], host: h1.host });
+    const clashMovesSnapshot = await h1.moveOnDisk(clashMoves);
+    await updateLinks(h1.app, clashMoves, { remembered: clashMovesSnapshot, notes: ["Archive/Projects/X/n.md"], host: h1.host });
     assert.equal(h1.at("Archive/Projects/X/n.md"), "Plan\n\n![](<img (archived 2026-11-22).png>)\n");
 
     const h2 = createHarness({
@@ -684,8 +696,8 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
       },
     });
     const m2: LinkMove[] = [{ from: "A/n.md", to: "B/n.md" }];
-    h2.moveOnDisk(m2);
-    await updateLinks(h2.app, m2, { notes: ["B/n.md"], host: h2.host });
+    const m2Snapshot = await h2.moveOnDisk(m2);
+    await updateLinks(h2.app, m2, { remembered: m2Snapshot, notes: ["B/n.md"], host: h2.host });
     assert.equal(
       h2.at("B/n.md"),
       "[see](../A/other.md) ![dead](../logo.png) [[./n.md#^abc\\|N]] [link [with] brackets](../A/other.md)\n",
@@ -720,10 +732,10 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
         },
       });
       const m3: LinkMove[] = [{ from: "Work/Plan/note.md", to: "Brand/Assets/note.md" }];
-      h3.moveOnDisk(m3);
-      await updateLinks(h3.app, m3, { notes: ["Brand/Assets/note.md"], host: h3.host });
+      const m3Snapshot = await h3.moveOnDisk(m3);
+      await updateLinks(h3.app, m3, { remembered: m3Snapshot, notes: ["Brand/Assets/note.md"], host: h3.host });
       const expected = fencedLines.map((line, i) => {
-        if (i === 5 || i === 8) return line.replace("n.md", "../../Work/Plan/n.md");
+        if (i === 5) return line.replace("n.md", "../../Work/Plan/n.md");
         if (i === 17) return "[![pic](../../Work/Plan/p.png)](../../Work/Plan/n.md)";
         return line;
       }).join(eol);
@@ -749,10 +761,10 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
       { from: "A/plan.md", to: "A/Plan.md" },
       { from: "C/unique.md", to: "C/renamed.md" },
     ];
-    h.moveOnDisk(moves);
+    const movesSnapshot = await h.moveOnDisk(moves);
     h.failWrite("D/broken.md", "EBUSY");
 
-    const res = await updateLinks(h.app, moves, { host: h.host });
+    const res = await updateLinks(h.app, moves, { remembered: movesSnapshot, host: h.host });
     assert.equal(res.failed.length, 1);
     assert.equal(res.failed[0]!.path, "D/broken.md");
     assert.ok(res.unrepaired.some(item => item.path === "D/broken.md" && item.reason === "failed"));
@@ -780,14 +792,14 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
       "B/two.md": "# Two\n",
     });
     const moves: LinkMove[] = [{ from: "A/one.md", to: "T/A/one.md" }];
-    h.moveOnDisk(moves);
+    const movesSnapshot = await h.moveOnDisk(moves);
     memPages.seed("T/A/one.md", initial);
     const pane = memPages.openPane("T/A/one.md");
     pane.setCursor(initial.length);
     pane.type("hello world", initial.length, initial.length);
     const cursorBefore = pane.cursor;
 
-    const res = await world.finish(updateLinks(h.app, moves, { notes: ["T/A/one.md"], pages: memPages.service, host: h.host }));
+    const res = await world.finish(updateLinks(h.app, moves, { remembered: movesSnapshot, notes: ["T/A/one.md"], pages: memPages.service, host: h.host }));
     assert.deepEqual(res.unrepaired, []);
     assert.equal(res.changed.length, 1);
     assert.equal(pane.text, "# Note\n\nSee [Two](../../B/two.md).\n\nDraft: hello world");
@@ -829,9 +841,10 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
       language: "zh",
     });
     const moves: LinkMove[] = [{ from: "B/two.md", to: "C/two.md" }];
-    h.moveOnDisk(moves);
+    const movesSnapshot = await h.moveOnDisk(moves);
 
     const rExcluded = await updateLinks(h.app, moves, {
+      remembered: movesSnapshot,
       excluded: p => p.startsWith("Secret/"),
       notify: true,
       host: h.host,
@@ -848,19 +861,21 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
 
     const stop = new AbortController();
     stop.abort();
-    const h2 = createHarness({ files: { "Public/b.md": "See [Two](../B/two.md)\n", "C/two.md": "# Two\n" } });
-    const rAborted = await updateLinks(h2.app, moves, { signal: stop.signal, host: h2.host });
+    const h2 = createHarness({ files: { "Public/b.md": "See [Two](../B/two.md)\n", "B/two.md": "# Two\n" } });
+    const snapshot2 = await h2.moveOnDisk(moves);
+    const rAborted = await updateLinks(h2.app, moves, { remembered: snapshot2, signal: stop.signal, host: h2.host });
     assert.equal(h2.at("Public/b.md"), "See [Two](../B/two.md)\n");
     assert.equal(rAborted.unrepaired.length, 1);
     assert.equal(rAborted.unrepaired[0]!.reason, "aborted");
 
-    const h3 = createHarness({ files: { "Secret/a.md": "See [Two](../B/two.md)\n", "C/two.md": "# Two\n" } });
+    const h3 = createHarness({ files: { "Secret/a.md": "See [Two](../B/two.md)\n", "B/two.md": "# Two\n" } });
+    const snapshot3 = await h3.moveOnDisk(moves);
     const fakePane = { state: { doc: { toString: () => "See [Two](../B/two.md)\n" } }, composing: false, dispatch() {} };
     const forbiddenPages = {
       panes: (p: string) => (p === "Secret/a.md" ? [fakePane] : []),
       turn: async () => { throw Object.assign(new Error("forbidden"), { code: "forbidden" }); },
     };
-    const rForbidden = await updateLinks(h3.app, moves, { pages: forbiddenPages, host: h3.host });
+    const rForbidden = await updateLinks(h3.app, moves, { remembered: snapshot3, pages: forbiddenPages, host: h3.host });
     assert.deepEqual(rForbidden.failed, []);
     assert.equal(rForbidden.unrepaired.length, 1);
     assert.equal(rForbidden.unrepaired[0]!.reason, "excluded");
@@ -879,8 +894,8 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
       { from: "B.md", to: "A.md" },
       { from: "tmp.md", to: "B.md" },
     ];
-    hSwap.moveOnDisk(swapMoves);
-    const swapRes = await updateLinks(hSwap.app, swapMoves, { host: hSwap.host });
+    const swapMovesSnapshot = await hSwap.moveOnDisk(swapMoves);
+    const swapRes = await updateLinks(hSwap.app, swapMoves, { remembered: swapMovesSnapshot, host: hSwap.host });
     assert.deepEqual(swapRes.unrepaired, []);
     assert.equal(hSwap.at("Index.md"), "Go [A](B.md) and [B](A.md)\n");
 
@@ -899,8 +914,8 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
       { from: "Docs/a.md", to: "Docs/alpha.md" },
       { from: "other/sub/x.md", to: "other/sub/dup.md" },
     ];
-    hChain.moveOnDisk(chainMoves);
-    const chainRes = await updateLinks(hChain.app, chainMoves, { host: hChain.host });
+    const chainMovesSnapshot = await hChain.moveOnDisk(chainMoves);
+    const chainRes = await updateLinks(hChain.app, chainMoves, { remembered: chainMovesSnapshot, host: hChain.host });
     assert.deepEqual(chainRes.unrepaired, []);
     assert.equal(
       hChain.at("Ref.md"),
@@ -937,12 +952,12 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
     assert.notEqual(cache.updateInternalLinks, nativeFn);
 
     const moves: LinkMove[] = [{ from: "A/one.md", to: "T/A/one.md" }];
-    h.moveOnDisk(moves);
+    const movesSnapshot = await h.moveOnDisk(moves);
     memPages.seed("T/A/one.md", doc);
     const pane = memPages.openPane("T/A/one.md");
     pane.type("\nMore.", doc.length, doc.length);
 
-    const res = await world.finish(updateLinks(h.app, moves, { notes: ["T/A/one.md"] }));
+    const res = await world.finish(updateLinks(h.app, moves, { remembered: movesSnapshot, notes: ["T/A/one.md"] }));
     assert.deepEqual(res.unrepaired, []);
     assert.equal(pane.text, "---\nup: \"[[../../B/two]]\"\n---\nBody [Two](../../B/two.md)\n\nMore.");
 
@@ -951,3 +966,184 @@ describe("updateLinks for split, archive and register", { tags: ["document.links
   });
 });
 
+describe("links recorded before the first move", { tags: ["document.links-follow"] }, () => {
+  for (const [name, line] of [
+    ["short Markdown", "[n](Note.md)"],
+    ["partial Markdown", "[n](Deep/Note.md)"],
+    ["loose list", "- a\n\n\t- b [[Note]]"],
+    ["second paragraph", "1. a\n\n    more [[Note]]"],
+    ["inline math", "$$x$$ math [[Note]]"],
+    ["outside a task block", "<!-- orbit-tasks:begin -->\n<!-- orbit-tasks:end -->\n\nMine [[Note]]"],
+  ] as const) test(name + " uses the indexed reference", async () => {
+    const h = createHarness({ files: { "Projects/Deep/Note.md": "# Note", "Daily/Log.md": line } });
+    const original = line.slice(line.indexOf("["));
+    const reference = { ...recorded(line, original, "").reference, link: original.startsWith("[[") ? "Note" : original.slice(4, -1) };
+    h.app.metadataCache.getFileCache = file => file.path === "Daily/Log.md" ? { links: [reference] } as ReturnType<App["metadataCache"]["getFileCache"]> : {};
+    const moves = [{ from: "Projects/Deep/Note.md", to: "Projects/Deep/Plan.md" }];
+    const remembered = await h.moveOnDisk(moves);
+    const answer = await updateLinks(h.app, moves, { remembered });
+    assert.deepEqual(answer.unrepaired, []);
+    assert.equal(h.at("Daily/Log.md"), line.replace("Note", "Plan"));
+  });
+
+  test("an unindexed lookalike in a list code block is not a link", async () => {
+    const code = "- a\n\t```\n\t[[Note]]\n\t```\n";
+    const h = createHarness({ files: { "Note.md": "n", "Log.md": code } });
+    h.app.metadataCache.getFileCache = () => ({});
+    const moves = [{ from: "Note.md", to: "Plan.md" }];
+    const remembered = await h.moveOnDisk(moves);
+    await updateLinks(h.app, moves, { remembered });
+    assert.equal(h.at("Log.md"), code);
+  });
+
+  test("the chosen neighbour survives a rename and a move to another Meeting", async () => {
+    for (const move of [{ from: "A/Meeting.md", to: "A/Minutes.md" }, { from: "A/Log.md", to: "B/Log.md" }]) {
+      const h = createHarness({ files: { "A/Log.md": "[[Meeting]] [m](Meeting.md)", "A/Meeting.md": "a", "B/Meeting.md": "b" } });
+      const remembered = await h.moveOnDisk([move]);
+      const result = await updateLinks(h.app, [move], { remembered });
+      const after = h.at(move.from.endsWith("Log.md") ? "B/Log.md" : "A/Log.md");
+      assert.deepEqual(result.unrepaired, []);
+      assert.equal(after, move.from.endsWith("Log.md") ? "[[A/Meeting]] [m](../A/Meeting.md)" : "[[Minutes]] [m](Minutes.md)");
+    }
+  });
+
+  test("two simultaneous pairs exchange names once, even after a restart", async () => {
+    const h = createHarness({ files: { "A.md": "a", "B.md": "b", "Log.md": "[[A]] [[B]]" } });
+    const remembered = await h.moveOnDisk([{ from: "A.md", to: "tmp.md" }, { from: "B.md", to: "A.md" }, { from: "tmp.md", to: "B.md" }]);
+    const pairs = [{ from: "A.md", to: "B.md" }, { from: "B.md", to: "A.md" }];
+    for (const attempt of [1, 2]) {
+      const result = await updateLinks(h.app, pairs, { remembered: JSON.parse(JSON.stringify(remembered)) });
+      assert.equal(h.at("Log.md"), "[[B]] [[A]]");
+      assert.deepEqual(result.unrepaired, []);
+      assert.equal(result.changed.length, attempt === 1 ? 1 : 0);
+    }
+  });
+
+  test("replaying a moved note cannot retarget a repaired relative link", async () => {
+    const h = createHarness({ files: { "T/A/one.md": "[b](../../B/two.md)", "B/two.md": "target", "T/B/two.md": "other" } });
+    const moves = [{ from: "T/A/one.md", to: "A/one.md" }];
+    const remembered = await h.moveOnDisk(moves);
+    for (const attempt of [1, 2]) {
+      const answer = await updateLinks(h.app, moves, { remembered });
+      assert.equal(h.at("A/one.md"), "[b](../B/two.md)", "attempt " + attempt);
+      assert.deepEqual(answer.unrepaired, []);
+    }
+  });
+
+  for (const name of ["C# plan", "a|b plan", "[Draft] plan", "50% off"]) test("repair or name each unsupported link to " + name, async () => {
+    const h = createHarness({ files: { "Note.md": "n", "Log.md": "[[Note]]\n[n](Note.md)" } });
+    const moves = [{ from: "Note.md", to: name + ".md" }];
+    const remembered = await h.moveOnDisk(moves);
+    const answer = await updateLinks(h.app, moves, { remembered });
+    const [wiki, md] = h.at("Log.md")!.split("\n");
+    const named = answer.unrepaired.map(one => one.original);
+    if (/[#|\[\]]/.test(name)) {
+      assert.ok(named.includes("[[Note]]"));
+      assert.equal(wiki, "[[Note]]");
+    } else assert.equal(wiki, "[[" + name + "]]");
+    if (name.includes("#")) assert.ok(named.includes("[n](Note.md)"));
+    else assert.equal(decodeURI(md!.slice(4, -1).replace(/^<|>$/g, "")), name + ".md");
+  });
+
+  test("new links above an indexed reference do not displace its only occurrence", async () => {
+    const h = createHarness({ files: { "N.md": "n", "Ref.md": "old [[N]]", "First.md": "first" } });
+    const moves = [{ from: "N.md", to: "M.md" }];
+    const remembered = await h.moveOnDisk(moves);
+    h.set("Ref.md", "[[First]]\nold [[N]]");
+    const result = await updateLinks(h.app, moves, { remembered });
+    assert.deepEqual(result.unrepaired, []);
+    assert.equal(h.at("Ref.md"), "[[First]]\nold [[M]]");
+  });
+
+  test("the original spelling of unrelated links and the rest of a property section survive", async () => {
+    const props = '---\n# my remark\nzip: 01234\nup: "[[N]]"\n---\n[n](汉字.md)\n';
+    const h = createHarness({ files: { "N.md": "n", "汉字.md": "C", "Log.md": props } });
+    const moves = [{ from: "N.md", to: "M.md" }];
+    const remembered = await h.moveOnDisk(moves);
+    await updateLinks(h.app, moves, { remembered, host: h.host });
+    assert.equal(h.at("Log.md"), props.replace("[[N]]", "[[M]]"));
+  });
+
+  test("a file card flushes the board's pending save before Obsidian's rename starts", async () => {
+    const h = createHarness({ files: { "Board.canvas": canvasDoc({ id: "a", type: "file", file: "N.md" }), "N.md": "# n" } });
+    let saved = false;
+    const view = {
+      file: makeFile("Board.canvas"),
+      getViewData: () => h.at("Board.canvas"),
+      canvas: { nodes: new Map() },
+      async save() { saved = true; },
+    };
+    Object.assign(h.app, { workspace: { getLeavesOfType: () => [{ view }] } });
+    const readings: boolean[] = [];
+    h.app.vault.rename = async () => { readings.push(saved); };
+    const original = h.app.vault.rename;
+    const remove = h.install();
+    await h.app.vault.rename(makeFile("X.md"), "Y.md");
+    await h.app.vault.rename(makeFile("N.md"), "M.md");
+    remove();
+    assert.deepEqual(readings, [false, true]);
+    assert.ok(h.app.vault.rename === original);
+  });
+
+  test("native updates finish their admitted round when the plugin stops", async () => {
+    const h = createHarness({ files: { "a.md": "[[N]]", "b.md": "[[N]]", "c.md": "[[N]]" } });
+    const off = new AbortController();
+    h.install({ signal: off.signal });
+    const round = h.callNative(new Map([...h.files.keys()].map(path => [path, [recorded("[[N]]", "[[N]]", "[[M]]")]])));
+    off.abort();
+    await round;
+    assert.deepEqual([...h.files.values()], ["[[M]]", "[[M]]", "[[M]]"]);
+  });
+
+  test("a moved note is repaired even inside an excluded folder; only other notes are named", async () => {
+    const h = createHarness({ files: { "A/F.md": "[n](../N.md)", "N.md": "# n", "Guides/G.md": "[[A/F]]" } });
+    const moves = [{ from: "A/F.md", to: "Archive/A/F.md" }];
+    const remembered = await h.moveOnDisk(moves);
+    const answer = await updateLinks(h.app, moves, { remembered, excluded: () => true });
+    assert.equal(h.at("Archive/A/F.md"), "[n](../../N.md)");
+    assert.equal(h.at("Guides/G.md"), "[[A/F]]");
+    assert.deepEqual(answer.unrepaired.map(one => [one.path, one.reason]), [["Guides/G.md", "excluded"]]);
+  });
+
+  test("the native guard updates links even where Orbit would not edit", async () => {
+    const h = createHarness({ files: { "Guides/G.md": "[[N]]" } });
+    const remove = installLinkGuard(h.app, { host: h.host, excluded: () => true });
+    const updates = updatesOf({ "Guides/G.md": [recorded("[[N]]", "[[N]]", "[[M]]")] });
+    const direct = await applyLinkUpdates(h.app, updates, { excluded: () => false });
+    assert.deepEqual(direct.unrepaired.map(link => link.reason), ["excluded"]);
+    assert.equal(h.at("Guides/G.md"), "[[N]]");
+    await h.callNative(updates);
+    remove();
+    assert.equal(h.at("Guides/G.md"), "[[M]]");
+    assert.deepEqual(h.notices, []);
+  });
+
+  for (const native of [false, true]) test((native ? "native guard" : "move") + " saves unsaved words on a live canvas", async () => {
+    const text = "[[Note]]";
+    const initial = canvasDoc(card("b", text), card("c", "old"));
+    const h = createHarness({ files: { "Board.canvas": initial, "Note.md": "# Note" } });
+    const live = JSON.parse(initial);
+    live.nodes[1].text = "just typed";
+    const view = {
+      file: makeFile("Board.canvas"),
+      getViewData: () => JSON.stringify(live),
+      canvas: { nodes: new Map(live.nodes.map((node: { id: string; text: string }) => [node.id, { setText(value: string) { node.text = value; } }])) },
+      async save() { h.set("Board.canvas", JSON.stringify(live)); },
+    };
+    Object.assign(h.app, { workspace: { getLeavesOfType: () => [{ view }] } });
+    const update = recorded(text, text, "[[Plan]]");
+    const refNodeIds = new WeakMap([[update.reference, "b"]]);
+    Object.assign(h.app.metadataCache, { linkUpdaters: { canvas: { canvas: { index: { refNodeIds } } } } });
+    if (native) {
+      const remove = h.install();
+      await h.callNative(updatesOf({ "Board.canvas": [update] }));
+      remove();
+    } else {
+      const moves = [{ from: "Note.md", to: "Plan.md" }];
+      const remembered = await h.moveOnDisk(moves);
+      await updateLinks(h.app, moves, { remembered });
+    }
+    assert.deepEqual(cardTexts(h.at("Board.canvas")!), ["[[Plan]]", "just typed"]);
+    assert.deepEqual(cardTexts(view.getViewData()), ["[[Plan]]", "just typed"]);
+  });
+});

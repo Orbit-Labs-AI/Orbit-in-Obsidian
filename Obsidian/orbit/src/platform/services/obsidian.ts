@@ -240,7 +240,6 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const obsApi = obsidian as Partial<typeof obsidian>;
   const linkGuardHost: LinkGuardHost = {
     parseYaml: typeof obsApi.parseYaml === "function" ? obsApi.parseYaml : undefined,
-    stringifyYaml: typeof obsApi.stringifyYaml === "function" ? obsApi.stringifyYaml : undefined,
     getFrontMatterInfo: typeof obsApi.getFrontMatterInfo === "function" ? obsApi.getFrontMatterInfo : undefined,
     notice: (message, timeoutMs) => { new Notice(message, timeoutMs); },
     language: () => getLanguage(),
@@ -248,6 +247,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
   const uninstallLinkGuard = installLinkGuard(app, {
     host: linkGuardHost,
     pages: options.pages,
+    excluded: protectedFiles.excluded,
     signal,
     onWarn: (event, data) => { attachedOrbit?.report(event, data); },
   });

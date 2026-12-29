@@ -14,7 +14,9 @@ export { createObsidianPrinting, type PrintingController } from "./printing.ts";
 export {
   applyLinkUpdates,
   installLinkGuard,
+  rememberLinks,
   updateLinks,
+  type RememberedNote,
   type ApplyLinkUpdatesOptions,
   type LinkGuardOptions,
   type LinkMove,
