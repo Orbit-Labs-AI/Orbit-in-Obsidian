@@ -87,7 +87,7 @@
     block-size: 0;
     min-block-size: 100%;
     align-content: start;
-    gap: 24px;
+    gap: 12px;
     overflow: auto;
     overscroll-behavior: contain;
     margin-inline-end: -24px;
@@ -106,12 +106,8 @@
   }
 
   .orbit-export-window .orbit-setting-line-label {
-    font-size: var(--orbit-body);
+    font-size: inherit;
     color: var(--orbit-ink);
-  }
-
-  .orbit-export-window .orbit-disclosure-body {
-    gap: 12px;
   }
 
   .orbit-export-window .orbit-dialog[data-page] .orbit-dialog-foot > .orbit-button:not([data-tone="main"]) {
