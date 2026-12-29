@@ -23,7 +23,21 @@ const call = (name: string, input: object, press = false, shown = false): Promis
 }, name, input, press, shown);
 const done = (out: any): any => { assert.ok(!out?.refused, JSON.stringify(out)); return out; };
 
-const next = () => Promise.race([providers.next(), new Promise<never>((_, reject) => setTimeout(async () => reject(new Error("nothing reached the provider: " + (await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "")).slice(0, 600))), 8000))]);
+const next = async () => {
+  let timer: ReturnType<typeof setTimeout> | undefined, done = false;
+  const wait = providers.next().finally(() => { done = true; });
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      if (done) return;
+      void Promise.resolve()
+        .then(() => hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? ""))
+        .then(text => { if (!done) reject(new Error("nothing reached the provider: " + text.slice(0, 600))); },
+          error => { if (!done) reject(error); });
+    }, 8000);
+  });
+  try { return await Promise.race([wait, late]); }
+  finally { done = true; if (timer !== undefined) clearTimeout(timer); }
+};
 const mention = async (words: string) => {
   for (const one of "@al") await hand.type(one);
   await hand.until("the list", () => !!document.querySelector<HTMLElement>(".suggestion-container .suggestion-item")?.innerText.includes("AlphainO"));
