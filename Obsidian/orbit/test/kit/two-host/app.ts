@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer, type AddressInfo } from "node:net";
 import { dirname, join } from "node:path";
@@ -7,9 +8,10 @@ import { Host, listProcesses, ownsProcess } from "../../../../orbit-collab-core/
 import {
   actor, openAndPlaceCursor, pauseSync, pluginRequest, pollUntil, readNote, resumeSync, runCommand, syncNow, syncStatus, waitSynced
 } from "../../../../orbit-collab-core/e2e/lib.mjs";
+import { DAY_OPEN_NOTE } from "./day-of-work.ts";
 import { hasMarkers, renderedBodyLines } from "./journeys.ts";
 import type {
-  AdapterName, BlameLine, Comment, Look, PullGoal, SyncSnapshot, UnprovenGap, VisibleComment, WordingPlace
+  AdapterName, BlameLine, Comment, Look, PullGoal, RecordSummary, SyncSnapshot, UnprovenGap, VaultFileEntry, VisibleComment, WordingPlace
 } from "./types.ts";
 
 interface Thread {
@@ -68,9 +70,17 @@ export interface PeerAdapter {
   waitAutoSync(options?: { tries?: number; waitMs?: number }): Promise<SyncSnapshot>;
   pull(options: { note: string; goal: PullGoal; rememberedRevision?: string; tries?: number; waitMs?: number }): Promise<void>;
   editNote(note: string, anchor: string, replacement: string): Promise<void>;
+  appendNote(path: string, text: string): Promise<void>;
+  createNote(path: string, content: string): Promise<void>;
+  renameNote(from: string, to: string): Promise<void>;
+  moveFolder(from: string, to: string): Promise<void>;
+  deleteNote(path: string): Promise<void>;
+  createTask(title: string): Promise<void>;
+  createDecision(question: string, options: string[]): Promise<void>;
   postComment(note: string, quote: string, text: string): Promise<void>;
   replyComment(text: string): Promise<void>;
   look(note: string): Promise<Look>;
+  lookVault(readPaths: string[]): Promise<Look>;
   revision(): Promise<string>;
   remoteTip(): Promise<string>;
   cutOff(): Promise<boolean>;
@@ -89,6 +99,96 @@ const agent = { harness: "E2E Harness", model: "Model X" };
 const LAZY_PATH = /^(?:collaboration\/(?:state\/(?:accounts|devices|anchors|index|boards)|log\/(?:history|diagnostics|explorer))|agent\/collaboration\/(?:accounts|devices|anchors|index|history|boards|explorer-history))\//i;
 const BACKGROUND_PATH = /^(?:\.obsidian\/workspace|tools\/obsidian\/layout\.json$)/i;
 const OFFLINE_SSH = "sh -c 'echo \"ssh: connect to host cut-off.invalid port 22: Network is unreachable\" >&2; exit 255'";
+
+const SKIP_TOP_DIRS = new Set([".git", ".obsidian", ".trash", "私有", ".DS_Store", "Thumbs.db"]);
+const SKIP_ORBIT_SUBDIRS = new Set(["private", "device", "cache", "local"]);
+
+export async function scanSharedVault(vault: string): Promise<Array<VaultFileEntry & { gitBlobOid: string }>> {
+  const results: Array<VaultFileEntry & { gitBlobOid: string }> = [];
+  const walk = async (relDir: string): Promise<void> => {
+    const absDir = relDir ? join(vault, relDir) : vault;
+    const entries = await readdir(absDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const name = entry.name;
+      if (name === ".DS_Store" || name === "Thumbs.db" || name.startsWith(".orbit-")) continue;
+      if (!relDir && SKIP_TOP_DIRS.has(name)) continue;
+      if (relDir === "Orbit" && SKIP_ORBIT_SUBDIRS.has(name)) continue;
+      const rel = relDir ? `${relDir}/${name}` : name;
+      if (entry.isDirectory()) {
+        await walk(rel);
+      } else if (entry.isFile()) {
+        const buf = await readFile(join(vault, rel));
+        const sha256 = createHash("sha256").update(buf).digest("hex");
+        const gitBlobOid = createHash("sha1").update(`blob ${buf.length}\0`).update(buf).digest("hex");
+        results.push({ path: rel, sha256, size: buf.length, gitBlobOid });
+      }
+    }
+  };
+  await walk("");
+  results.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return results;
+}
+
+async function waitUiSettle(host: Host): Promise<void> {
+  await host.eval(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 150)))));
+}
+
+async function appendNoteInHost(host: Host, rel: string, line: string): Promise<void> {
+  await host.eval(async (path: string, extra: string) => {
+    const vault = (window as unknown as { app: { vault: { getAbstractFileByPath: (p: string) => unknown; process: (f: unknown, fn: (t: string) => string) => Promise<string> } } }).app.vault;
+    const file = vault.getAbstractFileByPath(path);
+    if (!file) throw new Error(`note not found for append: ${path}`);
+    await vault.process(file, text => `${text.endsWith("\n") ? text : text + "\n"}${extra}\n`);
+  }, rel, line);
+  await waitUiSettle(host);
+}
+
+async function createNoteInHost(host: Host, rel: string, content: string): Promise<void> {
+  await host.eval(async (path: string, body: string) => {
+    const vault = (window as unknown as {
+      app: { vault: { getAbstractFileByPath: (p: string) => unknown; createFolder: (p: string) => Promise<void>; create: (p: string, c: string) => Promise<unknown> } };
+    }).app.vault;
+    const parts = path.split("/").slice(0, -1);
+    let cur = "";
+    for (const part of parts) {
+      cur = cur ? `${cur}/${part}` : part;
+      if (!vault.getAbstractFileByPath(cur)) await vault.createFolder(cur).catch(() => {});
+    }
+    await vault.create(path, body);
+  }, rel, content);
+  await waitUiSettle(host);
+}
+
+async function renameAbstractInHost(host: Host, from: string, to: string): Promise<void> {
+  await host.eval(async (src: string, dst: string) => {
+    const app = (window as unknown as {
+      app: {
+        vault: { getAbstractFileByPath: (p: string) => unknown; createFolder: (p: string) => Promise<void> };
+        fileManager: { renameFile: (f: unknown, newPath: string) => Promise<void> };
+      };
+    }).app;
+    const item = app.vault.getAbstractFileByPath(src);
+    if (!item) throw new Error(`path not found for rename/move: ${src}`);
+    const parts = dst.split("/").slice(0, -1);
+    let cur = "";
+    for (const part of parts) {
+      cur = cur ? `${cur}/${part}` : part;
+      if (!app.vault.getAbstractFileByPath(cur)) await app.vault.createFolder(cur).catch(() => {});
+    }
+    await app.fileManager.renameFile(item, dst);
+  }, from, to);
+  await waitUiSettle(host);
+}
+
+async function deleteNoteInHost(host: Host, rel: string): Promise<void> {
+  await host.eval(async (path: string) => {
+    const vault = (window as unknown as { app: { vault: { getAbstractFileByPath: (p: string) => unknown; delete: (f: unknown) => Promise<void> } } }).app.vault;
+    const file = vault.getAbstractFileByPath(path);
+    if (!file) throw new Error(`note not found for delete: ${path}`);
+    await vault.delete(file);
+  }, rel);
+  await waitUiSettle(host);
+}
 
 async function freePort(): Promise<number> {
   const server = createServer();
@@ -430,6 +530,34 @@ class Dev23Adapter implements PeerAdapter {
     await this.activeHost().eval(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   }
 
+  async appendNote(path: string, text: string): Promise<void> {
+    await appendNoteInHost(this.activeHost(), path, text);
+  }
+
+  async createNote(path: string, content: string): Promise<void> {
+    await createNoteInHost(this.activeHost(), path, content);
+  }
+
+  async renameNote(from: string, to: string): Promise<void> {
+    await renameAbstractInHost(this.activeHost(), from, to);
+  }
+
+  async moveFolder(from: string, to: string): Promise<void> {
+    await renameAbstractInHost(this.activeHost(), from, to);
+  }
+
+  async deleteNote(path: string): Promise<void> {
+    await deleteNoteInHost(this.activeHost(), path);
+  }
+
+  async createTask(_title: string): Promise<void> {
+    throw new Error("createTask is only supported on the orbit adapter");
+  }
+
+  async createDecision(_question: string, _options: string[]): Promise<void> {
+    throw new Error("createDecision is only supported on the orbit adapter");
+  }
+
   async postComment(note: string, quote: string, text: string): Promise<void> {
     await this.request({ operation: "comment.post", path: note, selector: { quote }, text, agent });
   }
@@ -727,6 +855,22 @@ class Dev23Adapter implements PeerAdapter {
       sync,
     };
   }
+
+  async lookVault(readPaths: string[]): Promise<Look> {
+    const base = await this.look(DAY_OPEN_NOTE);
+    const scanned = await scanSharedVault(this.ctx.vault);
+    const notes: Record<string, string> = {};
+    for (const rel of readPaths) {
+      try {
+        notes[rel] = await readFile(join(this.ctx.vault, rel), "utf8");
+      } catch {}
+    }
+    return {
+      ...base,
+      vaultFiles: scanned.map(({ path, sha256, size }) => ({ path, sha256, size })),
+      notes,
+    };
+  }
 }
 
 export class OrbitAdapter implements PeerAdapter {
@@ -736,7 +880,6 @@ export class OrbitAdapter implements PeerAdapter {
   private host: Host | null = null;
   private savedSshCommand: string | null = null;
   private savedHomeGitconfig: string | null = null;
-  private lastThreadId = "";
   private lastNote = "";
 
   constructor(ctx: AdapterContext) {
@@ -928,24 +1071,69 @@ export class OrbitAdapter implements PeerAdapter {
     if (options.goal.revisionChanged && !options.rememberedRevision) {
       this.recordGap({ capability: "revision", step: "pull", reason: ORBIT_CARRIER_GAPS.revision });
     }
-    const tries = options.tries ?? 10;
+    const tries = options.tries ?? (options.goal.vaultWide ? 14 : 10);
     const waitMs = options.waitMs ?? 1000;
     let stuckHeld = 0;
     await pollUntil(async () => {
       await this.orbitRequest("sync.now", {});
       const snap = await this.syncSnapshot(options.note);
       if (snap.state.startsWith("stopped") || snap.state.startsWith("failed")) return true;
-      if (snap.state.includes("held:later") || snap.state.includes("held:open") || snap.state.includes("held:type-off") || snap.state.includes("held:clash")) {
+      if (snap.state.includes("held:later") || snap.state.includes("held:type-off") || snap.state.includes("held:clash")) {
         stuckHeld += 1;
         if (stuckHeld >= 2) return true;
+      } else if (snap.state.includes("held:")) {
+        stuckHeld += 1;
+        if (stuckHeld >= 4) return true;
       }
       if (snap.onlyLocal || !snap.saysSynced) return null;
+      if (options.goal.vaultWide) {
+        const remote = await this.remoteTip().catch(() => "");
+        const shared = await this.orbitRef("shared");
+        if (remote && shared && remote !== shared) return null;
+      }
       if (options.goal.comments !== undefined && !this.gaps.some(g => g.capability === "comments")) {
-        const read = await this.readOrbitComments(options.note);
+        const read = await this.readOrbitComments(options.note || DAY_OPEN_NOTE);
         if (read.available && read.comments.length < options.goal.comments) return null;
       }
       return true;
     }, { tries, waitMs });
+  }
+
+  async appendNote(path: string, text: string): Promise<void> {
+    await appendNoteInHost(this.activeHost(), path, text);
+  }
+
+  async createNote(path: string, content: string): Promise<void> {
+    await createNoteInHost(this.activeHost(), path, content);
+  }
+
+  async renameNote(from: string, to: string): Promise<void> {
+    await renameAbstractInHost(this.activeHost(), from, to);
+  }
+
+  async moveFolder(from: string, to: string): Promise<void> {
+    await renameAbstractInHost(this.activeHost(), from, to);
+  }
+
+  async deleteNote(path: string): Promise<void> {
+    await deleteNoteInHost(this.activeHost(), path);
+  }
+
+  async createTask(title: string): Promise<void> {
+    const res = await this.orbitRequest<{ task?: string }>("task.create", { title });
+    if (!res.ok) {
+      this.recordGap({ capability: "tasks", step: "createTask", reason: `task.create refused: ${res.error}` });
+    }
+  }
+
+  async createDecision(question: string, options: string[]): Promise<void> {
+    const res = await this.orbitRequest<{ decision?: string }>("decision.create", {
+      question,
+      options: options.map(words => ({ words })),
+    });
+    if (!res.ok) {
+      this.recordGap({ capability: "decisions", step: "createDecision", reason: `decision.create refused: ${res.error}` });
+    }
   }
 
   async editNote(note: string, anchor: string, replacement: string): Promise<void> {
@@ -981,18 +1169,18 @@ export class OrbitAdapter implements PeerAdapter {
       this.recordGap({ capability: "comments", step: "comment", reason: created.ok ? "comment.create returned no thread" : `comment.create refused: ${created.error}` });
       return;
     }
-    this.lastThreadId = created.value.thread;
     await this.orbitRequest("comment.open", { thread: created.value.thread, ...(created.value.comment ? { comment: created.value.comment } : {}) });
   }
 
   async replyComment(text: string): Promise<void> {
     const read = await this.readOrbitComments(this.lastNote);
-    const thread = read.available && read.threadIds.length ? read.threadIds[0]! : this.lastThreadId;
-    if (!thread) {
-      this.recordGap({ capability: "comments", step: "reply", reason: read.available ? "no thread available for comment.reply" : read.error });
+    const thread = read.available && read.threadIds.length === 1 ? read.threadIds[0] : undefined;
+    const question = read.available && read.comments.length === 1 ? read.comments[0] : undefined;
+    if (!thread || !question || question.parent !== null) {
+      this.recordGap({ capability: "comments", step: "reply", reason: read.available ? "no unique question available for comment.reply" : read.error });
       return;
     }
-    const replied = await this.orbitRequest<{ comment?: string }>("comment.reply", { thread, text });
+    const replied = await this.orbitRequest<{ comment?: string }>("comment.reply", { thread, after: question.id, text });
     if (!replied.ok) {
       this.recordGap({ capability: "comments", step: "reply", reason: `comment.reply refused: ${replied.error}` });
       return;
@@ -1079,11 +1267,47 @@ export class OrbitAdapter implements PeerAdapter {
     }
   }
 
+  private async treeOids(commit: string): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    if (!commit) return map;
+    try {
+      const raw = await git(this.ctx.vault, ["ls-tree", "-r", "-z", commit], this.ctx.home);
+      for (const entry of raw.split("\0")) {
+        if (!entry) continue;
+        const tab = entry.indexOf("\t");
+        if (tab < 0) continue;
+        const meta = entry.slice(0, tab).split(" ");
+        const oid = meta[2] ?? "";
+        const path = entry.slice(tab + 1);
+        if (!path || path.startsWith(".obsidian/") || path.startsWith(".agents/") || path.startsWith("私有/")) continue;
+        if (oid) map.set(path, oid);
+      }
+    } catch {}
+    return map;
+  }
+
   private async localUnsentFiles(note: string): Promise<string[]> {
     const shared = await this.orbitRef("shared");
     const common = await this.orbitRef("common");
-    const candidates = new Set<string>();
-    if (note) candidates.add(note);
+    if (!note) {
+      const [scanned, sharedMap, commonMap] = await Promise.all([
+        scanSharedVault(this.ctx.vault),
+        this.treeOids(shared),
+        this.treeOids(common),
+      ]);
+      const localMap = new Map(scanned.map(entry => [entry.path, entry.gitBlobOid]));
+      const allPaths = new Set([...localMap.keys(), ...sharedMap.keys(), ...commonMap.keys()]);
+      const unsent: string[] = [];
+      for (const rel of allPaths) {
+        if (rel.startsWith(".agents/") || rel.startsWith(".obsidian/")) continue;
+        const localOid = localMap.get(rel) ?? null;
+        const sharedOid = sharedMap.get(rel) ?? null;
+        const commonOid = commonMap.get(rel) ?? null;
+        if (localOid !== sharedOid && localOid !== commonOid) unsent.push(rel);
+      }
+      return unsent.sort();
+    }
+    const candidates = new Set<string>([note]);
     try {
       const entries = await readdir(join(this.ctx.vault, "Orbit/log"), { recursive: true });
       for (const entry of entries) {
@@ -1125,19 +1349,12 @@ export class OrbitAdapter implements PeerAdapter {
       files?: Array<{ path: string; why: string; says?: { en?: string; zh?: string } }>;
     }>("sync.held", {});
     const heldFiles = heldRes.ok && Array.isArray(heldRes.value?.files) ? heldRes.value.files : [];
-    const noteHeld = note ? heldFiles.find(entry => entry.path === note) : undefined;
-    if (noteHeld && (noteHeld.why === "later" || noteHeld.why === "open")) {
+    const noteHeld = note ? heldFiles.find(entry => entry.path === note) : heldFiles[0];
+    if (noteHeld && noteHeld.why === "later") {
       this.recordGap({
         capability: "incoming-notes",
         step: "look",
-        reason: `incoming note changes wait for carrier-notes-2 (held why=${noteHeld.why}: ${noteHeld.says?.en ?? ""})`,
-      });
-    }
-    if (noteHeld && noteHeld.why === "clash") {
-      this.recordGap({
-        capability: "conflict-ui",
-        step: "look",
-        reason: "orbit sync page holds clash with send/take choices but does not display the remote wording text yet",
+        reason: `incoming note changes wait for carrier-notes-2 (held why=later: ${noteHeld.says?.en ?? ""})`,
       });
     }
 
@@ -1149,7 +1366,9 @@ export class OrbitAdapter implements PeerAdapter {
     const cause = typeof status.cause === "string" && status.cause ? status.cause : "";
     const fileAt = status.file?.at ?? "";
     const bar = await this.activeHost().eval(() => {
-      const node = document.querySelector<HTMLElement>(".status-bar .orbit-status-item");
+      const node =
+        document.querySelector<HTMLElement>('.status-bar .orbit-status-item[data-status-id="sync.status-item"]')
+        ?? document.querySelector<HTMLElement>(".status-bar .orbit-status-item:not(.orbit-text-width):not(.orbit-status-more)");
       if (!node || getComputedStyle(node).display === "none" || !node.getClientRects().length) {
         return { text: "", label: "", tone: "" };
       }
@@ -1160,7 +1379,7 @@ export class OrbitAdapter implements PeerAdapter {
     const barSaysSynced = isOrbitStatusSynced(bar.text);
     const saysSynced = bar.text
       ? barSaysSynced
-      : (phase === "settled" && waiting === 0 && asks === 0 && (!fileAt || fileAt === "elsewhere"));
+      : (phase === "settled" && waiting === 0 && heldCount === 0 && asks === 0 && (!fileAt || fileAt === "elsewhere"));
     const dirtyFiles = await this.localUnsentFiles(note);
     const dirty = dirtyFiles.length > 0;
     const onlyLocal = dirty || waiting > 0 || fileAt === "here" || fileAt === "on-its-way";
@@ -1291,6 +1510,22 @@ export class OrbitAdapter implements PeerAdapter {
     };
   }
 
+  private async readHeldNote(note: string): Promise<string | null> {
+    const opened = await this.orbitRequest("sync.open");
+    if (!opened.ok) {
+      this.recordGap({ capability: "conflict-ui", step: "look", reason: opened.error });
+      return null;
+    }
+    const visible = await pollUntil(() => this.activeHost().eval((path: string) => {
+      for (const page of document.querySelectorAll<HTMLElement>(".orbit-page")) {
+        if (page.getClientRects().length && page.innerText.includes(path)) return page.innerText;
+      }
+      return null;
+    }, note), { tries: 20, waitMs: 120 });
+    if (!visible) this.recordGap({ capability: "conflict-ui", step: "look", reason: `sync page did not show ${note}` });
+    return visible;
+  }
+
   async look(note: string): Promise<Look> {
     this.lastNote = note;
     const sync = await this.syncSnapshot(note);
@@ -1313,6 +1548,8 @@ export class OrbitAdapter implements PeerAdapter {
     const places: WordingPlace[] = noteShown
       ? [{ place: `note:${note}`, words: noteShown, author: "", uiShown: true }]
       : [];
+    const clash = sync.state.includes("held:clash") ? await this.readHeldNote(note) : null;
+    if (clash) places.push({ place: `conflict:${note} (Sync page)`, words: clash, author: "", uiShown: true, press: "sync.open" });
     const comments = read.available ? read.comments : [];
     const shownComments = read.available ? read.shownComments : [];
     return {
@@ -1324,8 +1561,107 @@ export class OrbitAdapter implements PeerAdapter {
       noteShown,
       blame: [],
       places,
+      conflictCards: clash ? [clash] : [],
+      sync,
+    };
+  }
+
+  private async readOrbitRecords(
+    moduleId: "task" | "decision",
+    collectionId: string,
+    textField: "title" | "question"
+  ): Promise<{ available: true; records: RecordSummary[] } | { available: false; error: string }> {
+    return this.activeHost().eval(async (mod: string, colId: string, field: string, viewer: string) => {
+      type Row = {
+        key?: string;
+        title?: string;
+        question?: string;
+        $?: { made?: { by?: { person?: string }; at?: string } };
+      };
+      type Running = {
+        host?: { person?: { id?: string; name?: string } };
+        orbit?: {
+          part: (id: string) => { of?: { collections?: Array<{ id: string }> } };
+          store?: { load?: (col: unknown) => Promise<void>; lookUp?: { all: (col: unknown) => Iterable<unknown> } };
+          nameOf?: (person: string) => string;
+        };
+      };
+      const w = window as unknown as { app: { plugins: { plugins: { orbit?: { running?: Running } } } } };
+      const running = w.app.plugins.plugins.orbit?.running;
+      const orbit = running?.orbit;
+      if (!orbit?.store?.lookUp || typeof orbit.part !== "function") {
+        return { available: false as const, error: `orbit store unavailable for ${mod}` };
+      }
+      let cols: Array<{ id: string }> = [];
+      try {
+        cols = orbit.part(mod)?.of?.collections ?? [];
+      } catch {
+        return { available: false as const, error: `orbit ${mod} module unavailable` };
+      }
+      const col = cols.find(c => c.id === colId);
+      if (!col) return { available: false as const, error: `${colId} collection unavailable` };
+      try {
+        await orbit.store.load?.(col);
+        const rows = [...orbit.store.lookUp.all(col)] as Row[];
+        const myId = running?.host?.person?.id ?? "";
+        const myName = running?.host?.person?.name || viewer;
+        const authorOf = (personId?: string): string => {
+          if (!personId) return "";
+          if (personId === myId) return myName;
+          return orbit.nameOf?.(personId) || personId;
+        };
+        const records = rows
+          .map(row => ({
+            id: String(row.key ?? ""),
+            text: String((field === "title" ? row.title : row.question) ?? ""),
+            author: authorOf(row.$?.made?.by?.person),
+          }))
+          .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+        return { available: true as const, records };
+      } catch (error) {
+        return { available: false as const, error: error instanceof Error ? error.message : String(error) };
+      }
+    }, moduleId, collectionId, textField, this.ctx.login);
+  }
+
+  async lookVault(readPaths: string[]): Promise<Look> {
+    this.lastNote = "";
+    const sync = await this.syncSnapshot("");
+    const scanned = await scanSharedVault(this.ctx.vault);
+    const notes: Record<string, string> = {};
+    for (const rel of readPaths) {
+      try {
+        notes[rel] = await readFile(join(this.ctx.vault, rel), "utf8");
+      } catch {}
+    }
+    const text = notes[DAY_OPEN_NOTE] ?? (await readNote(this.activeHost(), DAY_OPEN_NOTE)) ?? "";
+    const noteShown = await readVisibleNoteFromHost(this.activeHost(), DAY_OPEN_NOTE);
+    const [commentsRead, tasksRead, decisionsRead] = await Promise.all([
+      this.readOrbitComments(DAY_OPEN_NOTE),
+      this.readOrbitRecords("task", "task.tasks", "title"),
+      this.readOrbitRecords("decision", "decision.decisions", "question"),
+    ]);
+    if (!commentsRead.available) this.recordGap({ capability: "comments", step: "lookVault", reason: commentsRead.error });
+    if (!tasksRead.available) this.recordGap({ capability: "tasks", step: "lookVault", reason: tasksRead.error });
+    if (!decisionsRead.available) this.recordGap({ capability: "decisions", step: "lookVault", reason: decisionsRead.error });
+    this.recordGap({ capability: "note-authorship", step: "lookVault", reason: ORBIT_CARRIER_GAPS.noteAuthorship });
+    const comments = commentsRead.available ? commentsRead.comments : [];
+    const shownComments = commentsRead.available ? commentsRead.shownComments : [];
+    return {
+      threads: commentsRead.available ? commentsRead.threads : 0,
+      comments,
+      shown: shownComments.map(entry => entry.words),
+      shownComments,
+      note: text,
+      noteShown,
+      blame: [],
+      places: noteShown ? [{ place: `note:${DAY_OPEN_NOTE}`, words: noteShown, author: "", uiShown: true }] : [],
       conflictCards: [],
       sync,
+      vaultFiles: scanned.map(({ path, sha256, size }) => ({ path, sha256, size })),
+      notes,
+      tasks: tasksRead.available ? tasksRead.records : [],
+      decisions: decisionsRead.available ? decisionsRead.records : [],
     };
   }
 }
