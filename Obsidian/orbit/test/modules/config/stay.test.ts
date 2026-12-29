@@ -30,7 +30,7 @@ async function open(person?: string, kind: "team" | "solo" = "solo") {
 test("Features leaves out team-only modules and what depends on them, but not in a team", async () => {
   for (const kind of ["solo", "team"] as const) {
     const { rows } = await open("me", kind);
-    assert.deepEqual(rows("features").filter(id => /access|roster/.test(id)), kind === "team" ? ["feature:access", "feature:roster"] : []);
+    assert.deepEqual(rows("features").filter(id => /crew|roster/.test(id)), kind === "team" ? ["feature:crew", "feature:roster"] : []);
   }
 });
 
