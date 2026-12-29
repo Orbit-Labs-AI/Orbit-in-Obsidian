@@ -8,11 +8,11 @@
 
 ## 笔记会被锁定在私有格式里吗？
 
-不会。笔记始终是仓库里的普通 Markdown 文件。Orbit 把任务、评论、决策、审阅和设置等结构化记录存放在仓库内的 `Orbit/` 文件夹中，与笔记正文分开。
+不会。笔记始终是仓库里的普通 Markdown 文件。Orbit 把任务、评论、决策、审阅和设置等结构化记录存放在仓库内的 `Orbit-Ob/` 文件夹中，与笔记正文分开。
 
 ## 现在能把当前测试包装进主力仓库吗？
 
-不能。当前测试包（`b845c33c1`，版本见 `Obsidian/orbit/manifest.json`）尚未完成，也暂不会导入旧版插件记录，只能装进新建的空测试仓库。详见[安装 Orbit in Obsidian](install.zh-CN.md)。
+不能。请只在新建的空测试仓库中安装测试包。目前还不能从旧版 Orbit 插件导入记录。详见[安装 Orbit in Obsidian](install.zh-CN.md)。
 
 ## Orbit 是否开源、如何收费？
 
@@ -28,7 +28,7 @@ Orbit in Obsidian 使用 [MIT 许可证](../LICENSE)，插件本身不收费。�
 
 ## 应该选 Obsidian Sync 还是 Git？
 
-团队空间要求在桌面端使用 Git；Obsidian Sync 仅适用于个人仓库。个人使用时，你可以选择 Obsidian Sync（在每台设备上开启“同步其他所有类型”即可跨电脑和手机同步）、在桌面端使用 Git 同步与备份、两者并用（以 Git 做历史与备份），或完全不同步。注意：测试包 `b845c33c1` 暂不包含 Git 同步与 GitHub 页面。
+团队空间要求在桌面端使用 Git；Obsidian Sync 仅适用于个人仓库。个人使用时，你可以选择 Obsidian Sync（在每台设备上开启“同步其他所有类型”即可跨电脑和手机同步）、在桌面端使用 Git 同步与备份、两者并用（以 Git 做历史与备份），或完全不同步。当前测试包暂不包含 Git 同步与 GitHub 页面。
 
 ## 目前支持哪些平台？
 

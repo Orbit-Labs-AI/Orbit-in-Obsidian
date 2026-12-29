@@ -1,30 +1,18 @@
 @layer orbit.parts {
-  .orbit-disclosure {
-    display: grid;
-  }
-
   .orbit-disclosure-line {
-    display: flex;
     flex-wrap: wrap;
-    align-items: center;
     gap: 0 20px;
     min-block-size: var(--orbit-target);
   }
 
   .orbit-disclosure-word {
-    display: inline-flex;
-    align-items: center;
     gap: 2px;
     max-inline-size: calc(100% + 16px);
-    min-block-size: var(--orbit-target);
     margin-inline: -8px;
     padding: 3px 4px 3px 8px;
     border-radius: var(--orbit-round);
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
     line-height: 1.5;
     text-align: start;
-    cursor: pointer;
   }
 
   .orbit-disclosure-word > .orbit-icon {
@@ -36,5 +24,41 @@
     display: grid;
     padding-block: 6px 4px;
     animation: orbit-come var(--orbit-quick);
+  }
+
+  /* What one ticks in an open part stands apart, so that a finger meets one at a time. */
+  .orbit-disclosure-body > .orbit-checkbox {
+    padding-block: calc((var(--orbit-target) - 1.6em) / 2);
+  }
+
+  .orbit-disclosure[data-as="tabs"] .orbit-disclosure-line {
+    flex-wrap: nowrap;
+    gap: 20px;
+    min-block-size: 28px;
+  }
+
+  .orbit-disclosure-tab {
+    flex: none;
+    gap: 5px;
+    min-block-size: 28px;
+    padding: 0;
+    line-height: 1.5;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .orbit-disclosure-tab[data-open] {
+    font-weight: 600;
+    background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 calc(100% - 1px) / 100% 2px no-repeat;
+  }
+
+  @media (hover: none) {
+    .orbit-disclosure[data-as="tabs"] :is(.orbit-disclosure-line, .orbit-disclosure-tab) {
+      min-block-size: var(--orbit-target);
+    }
+
+    .orbit-disclosure-tab[data-open] {
+      background-position: 0 calc(100% - 7px);
+    }
   }
 }

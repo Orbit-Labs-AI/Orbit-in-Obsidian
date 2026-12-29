@@ -44,6 +44,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 | [Comment on a note](guide/comment.md) | How do I write something beside a text without changing it? |
 | [Put live parts into a note](guide/live-parts.md) | How do I add a row to a table from a form in my note? |
 | [Draw diagrams and maps](guide/diagrams.md) | How do I draw a diagram, a heatmap or a map of my folders? |
+| [Cite sources](guide/cite.md) | How do I cite a work correctly, and how do I know that it exists? |
 | [Begin notes from a template](guide/templates.md) | How do I stop writing the same kind of note from nothing? |
 | [Check a note](guide/check-note.md) | Is anything broken in this note, and how do I mend it? |
 | [Make a PDF or Word document](guide/export.md) | How do I turn a note into a good-looking file? |
@@ -73,6 +74,7 @@ Orbit in Obsidian brings tasks, comments beside text, review and decisions, sync
 
 | Page | Question |
 | --- | --- |
+| [Find something again](guide/find.md) | Where did I write that? |
 | [See what waits for you](guide/waiting.md) | What do I have to look at? |
 | [Be told without being disturbed](guide/notices.md) | When does Orbit show a banner, and how do I stop it? |
 

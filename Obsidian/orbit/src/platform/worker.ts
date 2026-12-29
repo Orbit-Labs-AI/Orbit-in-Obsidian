@@ -1,11 +1,10 @@
 import { gunzipSync } from "fflate";
+import { compressedBytes } from "../shared/compressed-bytes.ts";
 
-declare const ORBIT_WORKERS: Record<string, string>;
+declare const ORBIT_WORKERS: Record<string, string | readonly string[]>;
 
 export function unpack(packed: string) {
-  const raw = atob(packed), bytes = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-  return gunzipSync(bytes);
+  return gunzipSync(compressedBytes(packed, atob));
 }
 
 class WorkerSources {
@@ -15,8 +14,9 @@ class WorkerSources {
     const cached = this.#sources.get(id);
     if (cached) return cached;
     const packed = ORBIT_WORKERS[id];
-    if (typeof packed !== "string") throw new Error(`Unknown worker: ${id}`);
-    const source = new Blob([unpack(packed)], { type: "text/javascript" });
+    if (typeof packed !== "string" && !Array.isArray(packed)) throw new Error(`Unknown worker: ${id}`);
+    const parts = typeof packed === "string" ? [unpack(packed)] : packed.map((part, index) => index % 2 ? part : unpack(part));
+    const source = new Blob(parts, { type: "text/javascript" });
     this.#sources.set(id, source);
     return source;
   }

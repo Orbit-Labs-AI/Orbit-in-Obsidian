@@ -2,12 +2,12 @@
 
 [English](editor.md) | 简体中文 | [参考索引](README.zh-CN.md)
 
-为笔记、弹窗、评论、任务和对话提供统一富文本编辑框与本机草稿。
+为笔记、弹窗、评论、任务和对话提供统一富文本编辑框与设备本地草稿。
 
 | 属性 | 值 |
 | --- | --- |
 | 模块 | `editor` |
-| 依赖 | `component`、[`docmodel`](docmodel.zh-CN.md) |
+| 依赖 | [`component`](component.zh-CN.md)、[`docmodel`](docmodel.zh-CN.md) |
 | 适用范围 | 始终启用 |
 | 平台 | 8 全平台，2 有差异（[详情](platforms.zh-CN.md)） |
 
@@ -16,7 +16,7 @@
 | 标识 | 名称 | 快捷键 | 对应操作 | 条件 |
 | --- | --- | --- | --- | --- |
 | `editor.focus-panel` | 聚焦笔记面板 | — | `editor.focus-panel` | 打开笔记时 |
-| `editor.list-drafts` | 列出未发送草稿 | — | — | — |
+| `editor.open-drafts` | 打开未发送草稿 | — | `editor.open-drafts` | — |
 
 ## 操作
 
@@ -55,7 +55,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 静默本机写入 |
-| 权限 | 本人，或经确认后的智能体 |
+| 权限 | 本人，或经确认后的 Agent |
 | 所属功能 | `editor.find-drafts` |
 
 #### 输入
@@ -119,7 +119,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体 |
+| 权限 | 本人或 Agent |
 | 所属功能 | `editor.find-drafts` |
 
 #### 输入
@@ -145,6 +145,36 @@
 }
 ```
 
+### 打开未发送草稿 (`editor.open-drafts`)
+
+打开这台设备的未发送草稿弹窗，查看草稿内容、回到原处继续写，或直接删除并支持撤销。
+
+| 属性 | 值 |
+| --- | --- |
+| 类型 | 读取 |
+| 权限 | 本人或 Agent |
+| 所属功能 | `editor.find-drafts` |
+
+#### 输入
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `module` | `string (<= 60)` | 否 | 按所属模块筛选 |
+
+#### 返回
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `shown` | `enum: here \| offered \| headless` | 是 | — |
+
+#### 示例
+
+```json
+{
+  "input": {}
+}
+```
+
 ### 保存草稿 (`editor.set-draft`)
 
 把撰写框中的未发送文字、主动选取和基准状态保存到这台设备。
@@ -152,7 +182,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 静默本机写入 |
-| 权限 | 本人或智能体 |
+| 权限 | 本人或 Agent |
 | 所属功能 | `editor.composer` |
 
 #### 输入
@@ -202,7 +232,7 @@
 | 属性 | 值 |
 | --- | --- |
 | 类型 | 读取 |
-| 权限 | 本人或智能体 |
+| 权限 | 本人或 Agent |
 | 所属功能 | `editor.live-field-fallback` |
 
 #### 输入
@@ -216,7 +246,7 @@
 | `mode` | `enum: native \| plain` | 是 | 当前编辑框模式 |
 | `missing` | `array<string (<= 120)> (<= 40)` | 是 | — |
 | `openFields` | `integer (0..500)` | 是 | 当前打开的编辑框数量 |
-| `drafts` | `integer (0..200)` | 是 | 本机未发送草稿数 |
+| `drafts` | `integer (0..200)` | 是 | 这台设备的未发送草稿数 |
 | `triggers` | `array<string (<= 80)> (<= 100)` | 是 | — |
 
 #### 示例
@@ -231,5 +261,5 @@
 
 | 功能 | 名称 | 声明项 | 说明 |
 | --- | --- | --- | --- |
-| `editor.find-drafts` | 找回未发送的草稿 | `editor.delete-draft`、`editor.list-drafts` | 删除保存在这台设备上的指定未发送草稿。 列出这台设备上尚未发送的草稿摘要，可按模块筛选。 |
+| `editor.find-drafts` | 找回未发送的草稿 | `editor.delete-draft`、`editor.list-drafts`、`editor.open-drafts` | 删除保存在这台设备上的指定未发送草稿。 列出这台设备上尚未发送的草稿摘要，可按模块筛选。 打开这台设备的未发送草稿弹窗，查看草稿内容、回到原处继续写，或直接删除并支持撤销。 |
 | `editor.live-field-fallback` | 输入框的退回方案 | `editor.status` | 说明当前使用的是实时预览编辑框还是退回的纯文本编辑框，以及缺失的内部能力。 |

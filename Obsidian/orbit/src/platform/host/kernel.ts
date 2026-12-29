@@ -49,7 +49,7 @@ export function deviceServices(device: ThisDevice, first: FirstCard) {
           if (module !== "identity" || !validRenewWhy(why)) throw new Refusal("forbidden", thisDevice.missing);
           await device.renew(why).catch(error => {
             if (error instanceof Refusal) throw error;
-            throw new Refusal("failed", { en: "Orbit could not restart this device.", zh: "Orbit 无法让这台设备重新开始。" });
+            throw new Refusal("failed", { en: "Orbit could not start this device anew.", zh: "Orbit 无法重新开始这台设备。" });
           });
         },
       };

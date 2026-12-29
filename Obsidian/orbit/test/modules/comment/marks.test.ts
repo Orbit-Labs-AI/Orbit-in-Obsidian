@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { ChangeSet, Text } from "@codemirror/state";
 import { anchorModule, anchors, type Anchors, type EditStep } from "../../../src/contracts/anchor.ts";
-import { commentModule, createComment, deleteThread, openThread, reopenThread, replyTo, resolveThread, showResolved, threads, threadStates, type ThreadKey } from "../../../src/contracts/comment.ts";
+import { commentModule, createComment, deleteThread, openThread, reopenThread, replyTo, resolveThread, showResolved, threads, threadStates, type SelectionKey, type ThreadKey } from "../../../src/contracts/comment.ts";
 import { documentModule, ensureFile, type FileKey } from "../../../src/contracts/document.ts";
 import { editorModule, fields, noteMarks, type FieldsService, type NoteEditStep, type NoteMark, type NoteMarkHost, type NoteMarksCode } from "../../../src/contracts/editor.ts";
 import { offer, switchModule, updateSettings, type Module, type Setup } from "../../../src/kernel/index.ts";
@@ -11,6 +11,7 @@ import { state } from "../../../src/ui/component.ts";
 import { screens, type OpenNote, type Screens } from "../../../src/ui/host.ts";
 import { createTestServices } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { domHost } from "../../ui/dom-host.ts";
 
 const NOTE = "Notes/Harbour.md";
 const { labels } = commentModule, passage = anchorModule.labels;
@@ -61,7 +62,7 @@ class Pane implements NoteMarkHost {
   get seen() { return this.marks.map(({ from, to, tone }) => `${tone}: ${this.slice(from, to)}`); }
 }
 
-async function start(t: TestContext, body = BODY) {
+async function start(t: TestContext, body = BODY, touch?: Pick<Screens, "host" | "note"> & { notes: Pick<Screens["notes"], "picked" | "selectionBox"> }) {
   const world = new World(41), open: { now: Pane[] } = { now: [] }, opened: unknown[] = [];
   const kit = createTestServices({ person: "me", clock: {
     now: () => world.now, woke: () => {}, frame: () => world.pause(1), idle: () => world.pause(1),
@@ -75,10 +76,10 @@ async function start(t: TestContext, body = BODY) {
     { of: commentModule, load: async () => ({ default: wireCommentModule }) },
   ];
   const ui = (): Screens => ({
-    host: {} as Screens["host"], here: {} as Screens["here"], note: state<OpenNote | null>(null), lines: () => [], pressed: () => undefined,
+    host: touch?.host ?? {} as Screens["host"], here: {} as Screens["here"], note: touch?.note ?? state<OpenNote | null>(null), lines: () => [], pressed: () => undefined,
     again() {},
     stay: signal => device.orbit.stay(device.orbit.me, signal),
-    notes: { picked: () => null, show: async () => {}, text: async path => open.now.find(pane => pane.note === path)?.text ?? kit.files.service.read(path) },
+    notes: { picked: () => null, ...touch?.notes, cursor: () => null, show: async () => "shown" as const, text: async path => open.now.find(pane => pane.note === path)?.text ?? kit.files.service.read(path) },
     open: async (_, input) => { opened.push(input); },
   });
   class Wired extends Device {
@@ -142,6 +143,70 @@ async function start(t: TestContext, body = BODY) {
     async restart() { for (const stop of stops) stop(); stops.clear(); open.now = []; },
     async turn(module: string, on: boolean) { await world.finish(me.call(switchModule, { module, on, for: "device" }, { press: orbit.press() })); await world.run(); },
   };
+}
+
+for (const [form, width, height] of [["phone", 390, 844], ["tablet", 1180, 820]] as const) {
+  test(`a finger on ${form} comments on the chosen occurrence even when tapping collapses the selection`, { tags: ["comment.write", "comment.exact-selection", "comment.marks"] }, async t => {
+    const { dom, win, host, errors, dispose } = domHost();
+    t.after(dispose);
+    assert.ok("resize" in dom && typeof dom.resize === "function");
+    dom.resize({ width, height });
+    const doc = win.document, note = state<OpenNote | null>({ path: NOTE, selected: false });
+    const hands = state(host.hands.peek()), from = BODY.lastIndexOf("40"), to = from + 2;
+    let top = 160;
+    const h = await start(t, BODY, {
+      host: { ...host, hands }, note,
+      notes: {
+        selectionBox: () => note.peek()?.selected ? { top, bottom: top + 22 } : null,
+        picked: () => note.peek()?.selected ? { path: NOTE, text: BODY, spans: [{ from, to }] } : null,
+      },
+    });
+    const pane = await h.pane();
+    const select = (selected: boolean) => {
+      note.value = { path: NOTE, selected };
+      doc.dispatchEvent(new win.Event("selectionchange"));
+    };
+    select(true);
+    assert.ok(!doc.querySelector("button"), "no extra desktop button");
+    hands.value = { form, keyboard: "screen" };
+    const down = () => new win.PointerEvent("pointerdown", { pointerType: "touch", bubbles: true, cancelable: true });
+    const first = doc.querySelector("button");
+    assert.deepEqual(errors.map(String), []);
+    assert.ok(first, "long-press selection offers Comment without contextmenu");
+    first.dispatchEvent(down());
+    select(false);
+    first.dispatchEvent(new win.PointerEvent("pointercancel", { bubbles: true }));
+    assert.ok(!first.isConnected && !h.opened.length, "a cancelled tap releases the selection");
+    select(true);
+    const button = doc.querySelector("button")!;
+    button.dispatchEvent(down());
+    note.value = { path: "Other.md", selected: false };
+    assert.ok(!button.isConnected, "a pending tap cannot move to another note");
+    select(true);
+    const action = doc.querySelector("button")!;
+    assert.equal(action.textContent?.trim(), "Comment");
+    const box = action.closest<HTMLElement>(".orbit-selection-action")!;
+    assert.ok(parseFloat(box.style.top) >= height - 100, "a thumb reaches the lower corner");
+    top = height - 100;
+    doc.dispatchEvent(new win.Event("selectionchange"));
+    const moved = parseFloat(box.style.top);
+    assert.ok(moved >= height / 2 && moved + 44 <= top - 80, "dragging the handle leaves room for the native menu above the words");
+    action.dispatchEvent(down());
+    select(false);
+    assert.ok(action.isConnected, "selection collapse before click does not remove the target");
+    action.click();
+    await h.rests();
+    assert.deepEqual(errors.map(String), []);
+    assert.equal(h.opened.length, 1);
+    const { selection } = h.opened[0] as { selection?: SelectionKey };
+    assert.ok(selection, "a whole-note composer is not a passage");
+    await h.world.finish(h.me.call(createComment, { on: { selection }, text: "Is the second instalment due?" }));
+    pane.close();
+    const reopened = await h.pane();
+    assert.deepEqual(reopened.seen, ["accent: 40"]);
+    assert.equal(reopened.marks[0]?.from, from);
+    assert.ok(!doc.querySelector("button"));
+  });
 }
 
 test("words and a block that are discussed are marked as soon as the comment is sent, and a press opens the thread", { tags: ["comment.marks"] }, async t => {

@@ -44,6 +44,7 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 | [给笔记写评论](guide/comment.zh-CN.md) | 怎样在文字旁边写下想法，而不修改正文？ |
 | [在笔记里放交互块](guide/live-parts.zh-CN.md) | 怎样用笔记里的表单给表格加一行？ |
 | [绘制示意图、热力图和文件夹图](guide/diagrams.zh-CN.md) | 怎样画示意图、热力图或文件夹图？ |
+| [引用文献](guide/cite.zh-CN.md) | 怎样正确引用一篇文献，并确认它确实存在？ |
 | [从模板开始写笔记](guide/templates.zh-CN.md) | 怎样不用每次都从头写同一类笔记？ |
 | [检查笔记](guide/check-note.zh-CN.md) | 这篇笔记有没有问题，怎样修好？ |
 | [导出 PDF 和 Word](guide/export.zh-CN.md) | 怎样把一篇笔记变成好看的文件？ |
@@ -73,6 +74,7 @@ Orbit in Obsidian 将任务、正文旁评论、审阅与决策、同步与历�
 
 | 页面 | 回答的问题 |
 | --- | --- |
+| [找回以前写的内容](guide/find.zh-CN.md) | 我把它写在哪里了？ |
 | [查看等你处理的事](guide/waiting.zh-CN.md) | 有哪些事等我处理？ |
 | [收到通知，又不被打扰](guide/notices.zh-CN.md) | Orbit 什么时候弹出横幅，怎样关掉？ |
 

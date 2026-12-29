@@ -14,7 +14,7 @@ import type { Edit, Patched } from "./types.ts"
 import { refuse } from "./words.ts"
 
 /** Asked at every turn that hands out a text or writes one. What was allowed a moment ago is no permission. */
-export function mustBeAllowed(may: May, { signal }: Caller) {
+export function mustBeAllowed(may: May, { signal }: Pick<Caller, "signal">) {
   if (!may.yes) throw new Refusal(may.code, may.says)
   if (signal.aborted) throw refuse([{ edit: 0, why: "stopped" }], null, "write")
 }

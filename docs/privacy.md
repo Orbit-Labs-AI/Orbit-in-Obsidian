@@ -9,13 +9,15 @@ Orbit keeps your notes as ordinary Markdown files inside your vault and disables
 | Data | Location | Synced with vault? |
 | --- | --- | --- |
 | Notes and attachments | Ordinary Markdown and asset files in your vault | Only if you use a sync service |
-| Shared Orbit records (tasks, comments, decisions, reviews, settings) | `Orbit/log/` inside your vault (`Orbit/README.md` explains the folder) | Yes, via Git (required for team spaces) or personal Obsidian Sync when `Sync all other types` is enabled |
-| Private Orbit records | `Orbit/private/log/` inside your vault (folder separation is not encryption) | Excluded from team Git sync; synced across your own devices in a personal vault with Obsidian Sync |
+| Shared Orbit records (tasks, comments, decisions, reviews, settings) | `Orbit-Ob/log/` inside your vault (you can generate `Orbit-Ob/README.md` to explain the folder) | Yes, via Git (required for team spaces) or personal Obsidian Sync when `Sync all other types` is enabled |
+| Private Orbit records | `Orbit-Ob/private/log/` inside your vault (folder separation is not encryption) | Excluded from team Git sync; can sync across your own devices in a personal vault with Obsidian Sync |
 | Plugin files | `<vault>/.obsidian/plugins/orbit/` (`main.js`, `manifest.json`, `styles.css`) | Only if plugin sync is turned on |
 | Device-local state (device ID, sync choice, recovery records) | Obsidian WebView `localStorage` and `IndexedDB` (including `private/pages-recovery/<id>.json` before rewriting a note) | No |
 | Model API keys | Obsidian `secretStorage` / operating system keychain | No |
 
-Removing a vault folder deletes its notes and `Orbit/` records; Obsidian may keep a small amount of device-local WebView data for that vault. Remove connected model accounts first so their keys leave the keychain.
+Before sharing the vault or its history, exclude both `Orbit-Ob/private/` and the older `Orbit/private/`. Check the history for copies of private files.
+
+Removing a vault folder deletes its notes and `Orbit-Ob/` records; Obsidian may keep a small amount of device-local WebView data for that vault. Remove connected model accounts first so their keys leave the keychain.
 
 ## Usage data
 
@@ -26,7 +28,7 @@ Orbit separates community builds from optional direct usage-data builds:
 
 ### Exact fields in a usage-data message
 
-When a direct `--usage` build has a live receiver, every daily summary posted to `/v1/days` follows `Obsidian/orbit/src/shared/usage.ts` (schema `v: 1`, maximum 65,536 bytes; devices retry unsent days for up to 14 days, and the server accepts days up to 15 days old):
+When the receiver is live, a `--usage` build sends daily summaries to `/v1/days` using the `v: 1` format defined in `Obsidian/orbit/src/shared/usage.ts`. Devices retry unsent summaries for up to 14 days. The server accepts summaries up to 15 days old.
 
 | Field | What it holds |
 | --- | --- |
@@ -68,11 +70,11 @@ Other plugins in the same vault can also read Obsidian's keychain (`secretStorag
 - Monthly estimated cost limit: defaults to 20 USD per device (`model.month-limit`, range `0` to `10,000`, where `0` removes the limit). Orbit estimates cost from published prices; stopped requests or answers without complete usage counts remain charged at their highest estimate. Actual provider bills can differ. If Orbit has no price for a model, the monthly limit cannot enforce spending on it.
 - Removing an account: open Settings → Orbit in Obsidian → Agent and remove the account. Orbit deletes the key from this device's keychain immediately; the key stays valid at the provider until you revoke it there.
 
-> Preview caveat (package `b845c33c1`, version in `Obsidian/orbit/manifest.json`): AlphainO has not yet been tested against live provider APIs in the preview notes; test with non-sensitive text first.
+> The preview notes report no tests of AlphainO with live provider APIs. Use non-sensitive text for your first test.
 
 ## Other optional network features
 
-- Public link cards (`web` service): only accepts HTTPS on port 443 and sends no caller headers, cookies, or credentials. Limits: 512 KiB for HTML head reads, 2 MiB for pages, 8 MiB for images, up to 6 concurrent requests (2 per host), 15 seconds total (8 seconds per connect, up to 5 redirects). On mobile devices, every fetch requires an explicit tap and uses Obsidian's `requestUrl`, which does not expose DNS results or automatic redirect hops.
+- Public link cards: the `web` service accepts only HTTPS on port 443. It sends no caller headers, cookies, or credentials. On mobile, each request requires a tap and uses Obsidian's `requestUrl`, which does not expose DNS results or automatic redirects.
 - Obsidian Sync (personal vaults only): traffic is handled directly by Obsidian's own Sync service under your Obsidian account. Team spaces require Git rather than Obsidian Sync.
 - Git sync/backup and GitHub (desktop only): required for team spaces and optional for personal vaults; disabled unless configured. Phones and tablets do not run Git.
 

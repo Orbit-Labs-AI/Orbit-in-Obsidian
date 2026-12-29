@@ -1,14 +1,12 @@
 import { createElement } from "preact";
 import { ChartCursor } from "../../chart-cursor.ts";
-import { chartFrame } from "../../chart-frame.ts";
+import { chartFrame, chartRow, chartTable, numberCell, numberHeading, plotAxis } from "../../chart-frame.ts";
 import {
   clamp,
-  formatTicks,
-  formatValue,
+  valueFormatter,
   limitSeries,
   markerPath,
   niceScale,
-  pickXTicks,
   round1,
   stackLabels,
   toneVar,
@@ -113,8 +111,7 @@ export const TrendChart = component({
       start: () => selectedIdx >= 0 ? selectedIdx : n - 1,
       pick: (point, index) => onPick?.(index, point),
     });
-    const fmtOpts = format ? { format } : {};
-    const fmtVal = (v: number | null | undefined, compactNum = false) => formatValue(v, lang, { compact: compactNum, ...fmtOpts });
+    const fmtVal = valueFormatter(lang, format);
 
     if (variant === "sparkline") {
       const sparkVals = items[0]?.values.slice(0, n) ?? [];
@@ -162,12 +159,10 @@ export const TrendChart = component({
           `${inLanguage(activePoint.short ?? activePoint.label, lang)} ${fmtVal(activeVal)}${unit ? ` ${ui.say(unit)}` : ""}`));
     }
 
-    const { boxW, compact, fontPx, measure } = frame.metrics();
+    const metrics = frame.metrics(), { boxW, compact, fontPx, measure } = metrics;
     const scale = hasData ? niceScale(Math.min(...flat), Math.max(...flat), { count: 4, fromZero }) : { min: 0, max: 1, step: 1, ticks: [0, 1] };
-    const yTickTexts = formatTicks(scale.ticks, scale.step, lang, { compact: true, ...fmtOpts });
-    const maxYW = Math.max(0, ...yTickTexts.map(text => measure(text, fontPx, 400)));
-    const padLeft = Math.ceil(maxYW) + 12;
-    const padTop = Math.ceil(fontPx * 0.85) + 4;
+    const axis = plotAxis(scale, metrics, lang, format, "trend");
+    const { padLeft, padTop, plotH, yOf } = axis;
     const padBottom = Math.ceil(fontPx * 1.55) + 8;
 
     const endMeta = items.map((sItem, sIdx) => {
@@ -187,11 +182,9 @@ export const TrendChart = component({
     const placeEndLabels = !compact && hasData && endMeta.length > 0 && (padLeft + minPlotForEnd + Math.ceil(maxEndW) + 16 <= boxW);
     const endRoom = placeEndLabels ? Math.ceil(maxEndW) + 16 : 12;
     const plotW = Math.max(96, boxW - padLeft - endRoom);
-    const plotH = compact ? 156 : 188;
     const svgH = padTop + plotH + padBottom;
 
     const xOf = (i: number) => n <= 1 ? padLeft + plotW / 2 : padLeft + (i * plotW) / (n - 1);
-    const yOf = (v: number) => padTop + plotH - ((v - scale.min) / (scale.max - scale.min || 1)) * plotH;
 
     const seriesCoords = items.map(sItem => Array.from({ length: n }, (_, i) => {
       const v = sItem.values[i];
@@ -208,7 +201,6 @@ export const TrendChart = component({
     const endMap = new Map(placedEnds.map(p => [p.id, p.y]));
 
     const rawXLabels = points.map(pt => inLanguage(compact ? (pt.short ?? pt.label) : pt.label, lang));
-    const placedXTicks = pickXTicks(rawXLabels, xOf, { minX: 2, maxX: boxW - 2, minGap: 10, edgeAnchors: true }, measure, fontPx);
     const xTickY = round1(padTop + plotH + Math.ceil(fontPx * 1.15) + 4);
 
     const showLegendAbove = hasData && !placeEndLabels && !compact && endMeta.length > 0;
@@ -224,161 +216,127 @@ export const TrendChart = component({
       return n <= 1 ? 0 : Math.round(ratio * (n - 1));
     };
 
-    return createElement("section", {
-      ...ui.at(undefined, { loading, empty: !loading && !hasData, frozen, table: frame.table }),
-      ref: frame.root,
-      role: "group",
-      "aria-labelledby": ui.id("title"),
-    },
-      frame.header(title, unit && createElement("p", ui.at("unit"), ui.say(unit)), !frozen && !loading && hasData),
-      loading
-        ? createElement("div", { ...ui.at("loading"), role: "status" }, ui.say("loading"))
-        : !hasData
-          ? createElement("p", ui.at("empty"), ui.say(empty ?? WORDS.empty))
-          : frame.table && !frozen
-            ? createElement("div", ui.at("table-wrap"),
-                createElement("table", ui.at("table"),
-                  createElement("thead", null,
-                    createElement("tr", null,
-                      createElement("th", { scope: "col" }, ui.say("date")),
-                      ...items.map(sItem => createElement("th", { key: sItem.id, scope: "col", "data-num": "" },
-                        inLanguage(sItem.name, lang), unit ? ` (${ui.say(unit)})` : "")))),
-                  createElement("tbody", null,
-                    ...points.map((pt, pIdx) => createElement("tr", {
-                      key: pt.key,
-                      "data-selected": pIdx === selectedIdx ? "" : undefined,
-                      "aria-current": pIdx === selectedIdx ? "true" : undefined,
-                    },
-                      createElement("th", { scope: "row" }, inLanguage(pt.label, lang)),
-                      ...items.map(sItem => createElement("td", { key: sItem.id, "data-num": "" },
-                        fmtVal(sItem.values[pIdx]))))))))
-            : [
-                showLegendAbove && createElement("div", ui.at("legend"),
-                  ...endMeta.map(m => {
-                    const sItem = items[m.sIdx]!;
-                    const dimmed = highlight.value !== null && highlight.value !== sItem.id;
-                    return createElement("span", {
-                      key: sItem.id,
-                      ...ui.at("legend-item", { dim: dimmed }),
-                      onPointerEnter: frozen ? undefined : () => { highlight.value = sItem.id; },
-                      onPointerLeave: frozen ? undefined : () => { highlight.value = null; },
-                    },
-                      createElement("i", { ...ui.at("swatch", { tone: sItem.tone, shape: sItem.shape }), "aria-hidden": "true" }),
-                      createElement("span", ui.at("legend-name"), inLanguage(sItem.name, lang)),
-                      createElement("strong", ui.at("legend-val"), fmtVal(m.value, true)));
-                  })),
-                !frozen && createElement("div", { ...ui.at("readout", { active: idx !== null }), "aria-live": "polite" },
-                  focusPoint && createElement("span", ui.at("readout-date"),
-                    idx === null ? `${ui.say("latest")} · ${inLanguage(focusPoint.label, lang)}` : inLanguage(focusPoint.label, lang)),
-                  ...(focusPoint ? items.map(sItem => {
-                    const val = focusIdx !== null ? sItem.values[focusIdx] : null;
-                    const dimmed = highlight.value !== null && highlight.value !== sItem.id;
-                    return createElement("span", {
-                      key: sItem.id,
-                      ...ui.at("readout-item", { tone: sItem.tone, dim: dimmed }),
-                      onPointerEnter: () => { highlight.value = sItem.id; },
-                      onPointerLeave: () => { highlight.value = null; },
-                    },
-                      createElement("i", { ...ui.at("swatch", { tone: sItem.tone, shape: sItem.shape }), "aria-hidden": "true" }),
-                      createElement("span", ui.at("readout-name"), inLanguage(sItem.name, lang)),
-                      createElement("strong", ui.at("readout-val"), fmtVal(val), unit ? ` ${ui.say(unit)}` : ""));
-                  }) : [])),
-                createElement("div", {
-                  ...ui.at("plot"),
-                  role: "img",
-                  "aria-labelledby": ui.id("title"),
-                  ...controls(hitIndex),
-                },
-                createElement("svg", {
-                  ...ui.at("svg"),
-                  viewBox: `0 0 ${boxW} ${svgH}`,
-                  "aria-hidden": "true",
-                },
-                  ...scale.ticks.map((tick, tIdx) => {
-                    const y = round1(yOf(tick));
-                    return createElement("g", { key: `y-${tick}` },
-                      createElement("line", { x1: padLeft, x2: padLeft + plotW, y1: y, y2: y, stroke: tick === 0 ? "var(--orbit-edge)" : "var(--orbit-line)", "stroke-width": 1 }),
-                      createElement("text", { x: padLeft - 8, y, "text-anchor": "end", "dominant-baseline": "central", fill: "var(--orbit-soft)", class: "orbit-trend-chart-tick", "data-axis": "y" },
-                        yTickTexts[tIdx]));
-                  }),
-                  ...placedXTicks.map(tick => createElement("text", {
-                    key: `x-${points[tick.index]!.key}`,
-                    x: tick.x,
-                    y: xTickY,
-                    "text-anchor": tick.anchor,
-                    fill: "var(--orbit-soft)",
-                    class: "orbit-trend-chart-tick",
-                    "data-axis": "x",
-                  }, tick.text)),
-                  selectedIdx >= 0 && createElement("line", {
-                    x1: round1(xOf(selectedIdx)),
-                    x2: round1(xOf(selectedIdx)),
-                    y1: padTop,
-                    y2: padTop + plotH,
-                    stroke: "var(--orbit-here)",
-                    "stroke-width": 1.5,
-                    "stroke-dasharray": "4 3",
-                    class: "orbit-trend-chart-selected-line",
-                  }),
-                  idx !== null && createElement("line", {
-                    x1: round1(xOf(idx)),
-                    x2: round1(xOf(idx)),
-                    y1: padTop,
-                    y2: padTop + plotH,
-                    stroke: "var(--orbit-edge)",
-                    "stroke-width": 1,
-                  }),
-                  ...items.map((sItem, sIdx) => {
-                    const coords = seriesCoords[sIdx]!;
-                    const color = toneVar(sItem.tone);
-                    const dimmed = highlight.value !== null && highlight.value !== sItem.id;
-                    const opacity = dimmed ? 0.3 : 1;
-                    const showDots = n <= 8;
-                    return createElement("g", { key: sItem.id, opacity },
-                      n > 1 && createElement("path", {
-                        d: buildPath(coords),
-                        fill: "none",
-                        stroke: color,
-                        "stroke-width": 2,
-                        "stroke-dasharray": sItem.dash || undefined,
-                        "stroke-linecap": "round",
-                        "stroke-linejoin": "round",
-                      }),
-                      ...coords.map((pt, pIdx) => {
-                        if (!pt) return null;
-                        const isolated = (!coords[pIdx - 1] && !coords[pIdx + 1]);
-                        const isFocus = idx === pIdx;
-                        const isSel = selectedIdx === pIdx;
-                        if (!showDots && !isolated && !isFocus && !isSel) return null;
-                        return createElement("path", {
-                          key: `p-${pIdx}`,
-                          d: markerPath(sItem.shape, pt[0], pt[1], isFocus || isSel ? 4.4 : isolated ? 4 : 2.8),
-                          fill: color,
-                          stroke: isSel ? "var(--orbit-ground)" : undefined,
-                          "stroke-width": isSel ? 1.5 : undefined,
-                        });
-                      }));
-                  }),
-                  placeEndLabels && endTargets.map(target => {
-                    const sItem = items[target.sIdx]!;
-                    const labelY = round1(endMap.get(target.id) ?? target.y);
-                    const color = toneVar(sItem.tone);
-                    const dimmed = highlight.value !== null && highlight.value !== sItem.id;
-                    return createElement("g", {
-                      key: `end-${sItem.id}`,
-                      opacity: dimmed ? 0.35 : 1,
-                      onPointerEnter: frozen ? undefined : () => { highlight.value = sItem.id; },
-                      onPointerLeave: frozen ? undefined : () => { highlight.value = null; },
-                    },
-                      createElement("text", {
-                        x: round1(padLeft + plotW + 8),
-                        y: labelY,
-                        "dominant-baseline": "central",
-                        fill: color,
-                        "font-weight": 600,
-                        class: "orbit-trend-chart-end",
-                      }, target.text));
-                  }))),
-              ]);
+    const renderTable = () => chartTable(ui.at, ui.say("date"),
+      items.map(item => numberHeading(inLanguage(item.name, lang) + (unit ? ` (${ui.say(unit)})` : ""), item.id)),
+      points.map((pt, i) => chartRow(pt.key, inLanguage(pt.label, lang), i === selectedIdx,
+        ...items.map(item => numberCell(fmtVal(item.values[i]), item.id)))));
+
+    return frame.section({
+      title, loading, hasData, frozen, empty, states: { table: frame.table },
+      caption: unit && !ui.say(title).trimEnd().endsWith(ui.say(unit)) && createElement("p", ui.at("unit"), ui.say(unit)),
+    }, renderTable, () => [
+      showLegendAbove && createElement("div", ui.at("legend"),
+        ...endMeta.map(m => {
+          const sItem = items[m.sIdx]!;
+          const dimmed = highlight.value !== null && highlight.value !== sItem.id;
+          return createElement("span", {
+            key: sItem.id,
+            ...ui.at("legend-item", { dim: dimmed }),
+            onPointerEnter: frozen ? undefined : () => { highlight.value = sItem.id; },
+            onPointerLeave: frozen ? undefined : () => { highlight.value = null; },
+          },
+            createElement("i", { ...ui.at("swatch", { tone: sItem.tone, shape: sItem.shape }), "aria-hidden": "true" }),
+            createElement("span", ui.at("legend-name"), inLanguage(sItem.name, lang)),
+            createElement("strong", ui.at("legend-val"), fmtVal(m.value, true)));
+        })),
+      !frozen && createElement("div", { ...ui.at("readout", { active: idx !== null }), "aria-live": "polite" },
+        focusPoint && createElement("span", ui.at("readout-date"),
+          idx === null ? `${ui.say("latest")} · ${inLanguage(focusPoint.label, lang)}` : inLanguage(focusPoint.label, lang)),
+        ...(focusPoint ? items.map(sItem => {
+          const val = focusIdx !== null ? sItem.values[focusIdx] : null;
+          const dimmed = highlight.value !== null && highlight.value !== sItem.id;
+          return createElement("span", {
+            key: sItem.id,
+            ...ui.at("readout-item", { tone: sItem.tone, dim: dimmed }),
+            onPointerEnter: () => { highlight.value = sItem.id; },
+            onPointerLeave: () => { highlight.value = null; },
+          },
+            createElement("i", { ...ui.at("swatch", { tone: sItem.tone, shape: sItem.shape }), "aria-hidden": "true" }),
+            createElement("span", ui.at("readout-name"), inLanguage(sItem.name, lang)),
+            createElement("strong", ui.at("readout-val"), fmtVal(val), unit ? ` ${ui.say(unit)}` : ""));
+        }) : [])),
+      createElement("div", {
+        ...ui.at("plot"),
+        role: "img",
+        "aria-labelledby": ui.id("title"),
+        ...controls(hitIndex),
+      },
+        createElement("svg", {
+          ...ui.at("svg"),
+          viewBox: `0 0 ${boxW} ${svgH}`,
+          "aria-hidden": "true",
+        },
+          ...axis.grid(plotW),
+          ...axis.ticks(rawXLabels, xOf, boxW, xTickY, i => points[i]!.key),
+          selectedIdx >= 0 && createElement("line", {
+            x1: round1(xOf(selectedIdx)),
+            x2: round1(xOf(selectedIdx)),
+            y1: padTop,
+            y2: padTop + plotH,
+            stroke: "var(--orbit-here)",
+            "stroke-width": 1.5,
+            "stroke-dasharray": "4 3",
+            class: "orbit-trend-chart-selected-line",
+          }),
+          idx !== null && createElement("line", {
+            x1: round1(xOf(idx)),
+            x2: round1(xOf(idx)),
+            y1: padTop,
+            y2: padTop + plotH,
+            stroke: "var(--orbit-edge)",
+            "stroke-width": 1,
+          }),
+          ...items.map((sItem, sIdx) => {
+            const coords = seriesCoords[sIdx]!;
+            const color = toneVar(sItem.tone);
+            const dimmed = highlight.value !== null && highlight.value !== sItem.id;
+            const opacity = dimmed ? 0.3 : 1;
+            const showDots = n <= 8;
+            return createElement("g", { key: sItem.id, opacity },
+              n > 1 && createElement("path", {
+                d: buildPath(coords),
+                fill: "none",
+                stroke: color,
+                "stroke-width": 2,
+                "stroke-dasharray": sItem.dash || undefined,
+                "stroke-linecap": "round",
+                "stroke-linejoin": "round",
+              }),
+              ...coords.map((pt, pIdx) => {
+                if (!pt) return null;
+                const isolated = (!coords[pIdx - 1] && !coords[pIdx + 1]);
+                const isFocus = idx === pIdx;
+                const isSel = selectedIdx === pIdx;
+                if (!showDots && !isolated && !isFocus && !isSel) return null;
+                return createElement("path", {
+                  key: `p-${pIdx}`,
+                  d: markerPath(sItem.shape, pt[0], pt[1], isFocus || isSel ? 4.4 : isolated ? 4 : 2.8),
+                  fill: color,
+                  stroke: isSel ? "var(--orbit-ground)" : undefined,
+                  "stroke-width": isSel ? 1.5 : undefined,
+                });
+              }));
+          }),
+          placeEndLabels && endTargets.map(target => {
+            const sItem = items[target.sIdx]!;
+            const labelY = round1(endMap.get(target.id) ?? target.y);
+            const color = toneVar(sItem.tone);
+            const dimmed = highlight.value !== null && highlight.value !== sItem.id;
+            return createElement("g", {
+              key: `end-${sItem.id}`,
+              opacity: dimmed ? 0.35 : 1,
+              onPointerEnter: frozen ? undefined : () => { highlight.value = sItem.id; },
+              onPointerLeave: frozen ? undefined : () => { highlight.value = null; },
+            },
+              createElement("text", {
+                x: round1(padLeft + plotW + 8),
+                y: labelY,
+                "dominant-baseline": "central",
+                fill: color,
+                "font-weight": 600,
+                class: "orbit-trend-chart-end",
+              }, target.text));
+          }))),
+    ]);
   };
 });

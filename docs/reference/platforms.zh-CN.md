@@ -9,60 +9,75 @@
 | 模块 | 功能总数 | 全平台 | 有差异 | 未声明 |
 | --- | ---: | ---: | ---: | ---: |
 | [`access`](access.zh-CN.md) | 32 | 0 | 0 | 32 |
+| [`activity`](activity.zh-CN.md) | 12 | 11 | 1 | 0 |
 | [`agent`](agent.zh-CN.md) | 17 | 15 | 2 | 0 |
 | [`alphaino`](alphaino.zh-CN.md) | 14 | 12 | 2 | 0 |
 | [`anchor`](anchor.zh-CN.md) | 12 | 11 | 1 | 0 |
-| [`auth`](auth.zh-CN.md) | 4 | 4 | 0 | 0 |
+| [`auth`](auth.zh-CN.md) | 13 | 11 | 2 | 0 |
 | [`board`](board.zh-CN.md) | 41 | 0 | 0 | 41 |
 | [`calendar`](calendar.zh-CN.md) | 13 | 11 | 2 | 0 |
+| [`cite`](cite.zh-CN.md) | 17 | 16 | 1 | 0 |
 | [`comment`](comment.zh-CN.md) | 26 | 24 | 2 | 0 |
-| `component` | 10 | 0 | 0 | 10 |
+| [`component`](component.zh-CN.md) | 10 | 10 | 0 | 0 |
 | [`compose`](compose.zh-CN.md) | 13 | 10 | 3 | 0 |
-| [`config`](config.zh-CN.md) | 16 | 0 | 0 | 16 |
-| [`context`](context.zh-CN.md) | 4 | 0 | 0 | 4 |
+| [`config`](config.zh-CN.md) | 16 | 14 | 2 | 0 |
+| [`context`](context.zh-CN.md) | 4 | 4 | 0 | 0 |
 | [`decision`](decision.zh-CN.md) | 37 | 0 | 0 | 37 |
-| `delivery` | 7 | 0 | 0 | 7 |
-| [`detail`](detail.zh-CN.md) | 13 | 0 | 0 | 13 |
+| [`delivery`](delivery.zh-CN.md) | 7 | 7 | 0 | 0 |
+| [`detail`](detail.zh-CN.md) | 13 | 11 | 2 | 0 |
 | [`diagram`](diagram.zh-CN.md) | 19 | 15 | 4 | 0 |
 | [`docmodel`](docmodel.zh-CN.md) | 13 | 13 | 0 | 0 |
 | [`document`](document.zh-CN.md) | 10 | 0 | 0 | 10 |
 | [`editor`](editor.zh-CN.md) | 10 | 8 | 2 | 0 |
 | [`embed`](embed.zh-CN.md) | 11 | 9 | 2 | 0 |
 | `events` | 2 | 2 | 0 | 0 |
-| [`export`](export.zh-CN.md) | 20 | 7 | 13 | 0 |
-| `genui` | 9 | 0 | 0 | 9 |
+| [`export`](export.zh-CN.md) | 17 | 3 | 14 | 0 |
+| [`forge`](forge.zh-CN.md) | 38 | 34 | 4 | 0 |
+| [`genui`](genui.zh-CN.md) | 9 | 9 | 0 | 0 |
 | [`git`](git.zh-CN.md) | 27 | 0 | 27 | 0 |
 | [`graph`](graph.zh-CN.md) | 15 | 13 | 2 | 0 |
-| [`guard`](guard.zh-CN.md) | 17 | 0 | 0 | 17 |
-| [`history`](history.zh-CN.md) | 7 | 0 | 0 | 7 |
-| `host` | 7 | 4 | 3 | 0 |
+| [`guard`](guard.zh-CN.md) | 17 | 9 | 8 | 0 |
+| [`history`](history.zh-CN.md) | 8 | 7 | 1 | 0 |
+| `host` | 7 | 3 | 4 | 0 |
 | [`identity`](identity.zh-CN.md) | 20 | 0 | 0 | 20 |
 | [`inbox`](inbox.zh-CN.md) | 33 | 0 | 0 | 33 |
 | `jobs` | 4 | 3 | 1 | 0 |
 | [`layout`](layout.zh-CN.md) | 8 | 0 | 0 | 8 |
 | [`lifecycle`](lifecycle.zh-CN.md) | 11 | 10 | 1 | 0 |
-| [`logs`](logs.zh-CN.md) | 6 | 0 | 0 | 6 |
+| [`lint`](lint.zh-CN.md) | 10 | 10 | 0 | 0 |
+| [`logs`](logs.zh-CN.md) | 6 | 5 | 1 | 0 |
+| [`memory`](memory.zh-CN.md) | 15 | 15 | 0 | 0 |
 | [`mention`](mention.zh-CN.md) | 17 | 16 | 1 | 0 |
 | [`message`](message.zh-CN.md) | 20 | 0 | 0 | 20 |
 | [`metrics`](metrics.zh-CN.md) | 40 | 37 | 3 | 0 |
 | [`model`](model.zh-CN.md) | 10 | 8 | 2 | 0 |
+| [`notify`](notify.zh-CN.md) | 20 | 14 | 6 | 0 |
 | [`obsidian-sync`](obsidian-sync.zh-CN.md) | 4 | 0 | 0 | 4 |
-| [`ops`](ops.zh-CN.md) | 9 | 9 | 0 | 0 |
+| [`ops`](ops.zh-CN.md) | 9 | 0 | 0 | 9 |
 | [`project`](project.zh-CN.md) | 12 | 11 | 1 | 0 |
 | [`property`](property.zh-CN.md) | 12 | 0 | 0 | 12 |
 | [`review`](review.zh-CN.md) | 28 | 26 | 2 | 0 |
 | [`runtime`](runtime.zh-CN.md) | 9 | 9 | 0 | 0 |
+| [`search`](search.zh-CN.md) | 21 | 15 | 6 | 0 |
 | [`split`](split.zh-CN.md) | 26 | 0 | 0 | 26 |
-| [`store`](store.zh-CN.md) | 30 | 30 | 0 | 0 |
-| [`sync`](sync.zh-CN.md) | 32 | 0 | 0 | 32 |
+| [`store`](store.zh-CN.md) | 35 | 35 | 0 | 0 |
+| [`sync`](sync.zh-CN.md) | 32 | 21 | 11 | 0 |
 | [`system`](system.zh-CN.md) | 29 | 0 | 0 | 29 |
 | [`task`](task.zh-CN.md) | 52 | 0 | 0 | 52 |
 | [`telemetry`](telemetry.zh-CN.md) | 3 | 0 | 0 | 3 |
+| [`template`](template.zh-CN.md) | 13 | 13 | 0 | 0 |
+| [`tool`](tool.zh-CN.md) | 6 | 5 | 1 | 0 |
 | [`transfer`](transfer.zh-CN.md) | 13 | 4 | 9 | 0 |
 | [`ui`](ui.zh-CN.md) | 17 | 16 | 1 | 0 |
-| 合计 | 871 | 337 | 86 | 448 |
+| 合计 | 1035 | 565 | 134 | 336 |
 
 ## 各模块平台差异
+
+### 动态 (`activity`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `activity.history-catchup` | 从 Git 只读恢复近期动态并在新设备静默追平 | 平板、手机 | 换一种方式 | — |
 
 ### Agent (`agent`)
 
@@ -84,12 +99,25 @@
 | --- | --- | --- | --- | --- |
 | `anchor.follow-versions` | 沿修改记录找到原文 | 平板、手机 | 换一种方式 | — |
 
+### 账号 (`auth`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `auth.github-auto` | 打开 GitHub 视图时自动尝试连接 | 平板、手机 | 换一种方式 | — |
+| `auth.github-connect` | 选择方式连接 GitHub 账号 | 平板、手机 | 换一种方式 | — |
+
 ### 日历与提醒 (`calendar`)
 
 | 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
 | --- | --- | --- | --- | --- |
 | `calendar.dialog` | 我的提醒：状态栏数量和弹窗 | 平板、手机 | 换一种方式 | — |
 | `calendar.file` | 把日程存为 .ics 文件 | 平板、手机 | 换一种方式 | — |
+
+### 文献引用 (`cite`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `cite.zotero` | 查找这台电脑上的 Zotero | 平板、手机 | 换一种方式 | — |
 
 ### 评论 (`comment`)
 
@@ -107,11 +135,26 @@
 | `compose.drag` | 在两栏之间拖动块 | 平板 | 换一种方式 | — |
 | `compose.move` | 把块移到另一篇笔记 | 平板、手机 | 换一种方式 | — |
 
+### 设置 (`config`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `config.device-sync-choice` | 本机同步选择持久化 | 平板、手机 | 换一种方式 | — |
+| `config.obsidian-shared` | 团队共享 Obsidian 应用设置与主题 | 平板、手机 | 换一种方式 | — |
+
+### 详情 (`detail`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `detail.beside` | 并排打开两条 | 手机 | 换一种方式 | — |
+| `detail.beside` | 并排打开两条 | 平板 | 换一种方式 | — |
+| `detail.side` | 把详情固定在侧边 | 手机 | 换一种方式 | — |
+
 ### 示意图 (`diagram`)
 
 | 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
 | --- | --- | --- | --- | --- |
-| `diagram.buttons` | 示意图悬停按钮、重绘命令与图片复制菜单 | 平板、手机 | 换一种方式 | — |
+| `diagram.buttons` | 按一下放大示意图，悬停时可复制 | 平板、手机 | 换一种方式 | — |
 | `diagram.copy-any-image` | 将其他格式图片转为 PNG 后复制 | 平板、手机 | 换一种方式 | — |
 | `diagram.copy-image` | 一键复制示意图为 PNG 图片 | 平板、手机 | 换一种方式 | — |
 | `diagram.full-view` | 全尺寸缩放查看示意图 | 平板、手机 | 换一种方式 | — |
@@ -134,6 +177,7 @@
 
 | 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
 | --- | --- | --- | --- | --- |
+| `export.markdown` | 导出为 Markdown | 平板、手机 | 换一种方式 | — |
 | `export.pdf-batch` | 批量导出多篇笔记为 PDF | 平板、手机 | 不可用 | — |
 | `export.pdf-css` | 导出文件的附加 CSS 样式 | 平板、手机 | 不可用 | — |
 | `export.pdf-dialog` | 带实时预览的 PDF 导出弹窗 | 平板、手机 | 不可用 | — |
@@ -147,6 +191,15 @@
 | `export.pdf-replace` | 替换自带 PDF 导出并记住上次选项 | 平板、手机 | 不可用 | — |
 | `export.pdf-standalone` | 其他模块都关闭时仍可导出 | 平板、手机 | 换一种方式 | — |
 | `export.word` | 导出为 Word 文档 | 平板、手机 | 换一种方式 | — |
+
+### GitHub (`forge`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `forge.keyboard` | GitHub 视图键盘快捷键导航 | 平板、手机 | 换一种方式 | — |
+| `forge.publish-pr` | 将笔记发布为 GitHub 拉取请求 | 平板、手机 | 换一种方式 | — |
+| `forge.remote-head` | 为同步模块提供远端分支头探测提示 | 平板、手机 | 不可用 | — |
+| `forge.settings` | GitHub 连接、自托管地址与文件夹绑定设置 | 平板、手机 | 换一种方式 | — |
 
 ### Git (`git`)
 
@@ -187,6 +240,25 @@
 | `graph.connect-by-line` | 拖线建立关联 | 手机 | 换一种方式 | — |
 | `graph.map` | 依赖图 | 手机 | 换一种方式 | — |
 
+### 保护 (`guard`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `guard.git-attributes` | 保护 Git 属性文件与二进制文件 | 平板、手机 | 不可用 | — |
+| `guard.git-hook` | 受保护路径的 Git 提交前钩子 | 平板、手机 | 不可用 | — |
+| `guard.hold-unverified-config` | 暂不采用未经核实的设置与构建 | 平板、手机 | 换一种方式 | — |
+| `guard.install-personal-preflight` | 安装前校验已有个人仓库结构 | 平板、手机 | 不可用 | — |
+| `guard.install-team-vault` | 防止安装程序误改受管团队仓库 | 平板、手机 | 不可用 | — |
+| `guard.maintainer-signatures` | 校验维护者签名与固定密钥指纹 | 平板、手机 | 不可用 | — |
+| `guard.private-sort` | 自动将忽略文件移入私有文件夹 | 平板、手机 | 不可用 | — |
+| `guard.unapproved-plugins` | 阻止未经维护者同意的插件运行 | 平板、手机 | 不可用 | — |
+
+### 历史 (`history`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `history.git-source` | 读取 Git 历史来源 | 平板、手机 | 不可用 | — |
+
 ### 宿主适配 (`host`)
 
 | 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
@@ -195,6 +267,7 @@
 | `host.atomic-write` | 串行且原子替换文件 | Windows | 换一种方式 | — |
 | `host.cli-request` | 命令行发起操作请求 | 平板、手机 | 不可用 | — |
 | `host.safe-fetch` | 检查公开网页的访问地址 | 平板、手机 | 换一种方式 | — |
+| `host.unknown-outcome` | 写入结果未知时阻止盲目重试 | 平板、手机 | 不可用 | — |
 
 ### 调度 (`jobs`)
 
@@ -207,6 +280,12 @@
 | 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
 | --- | --- | --- | --- | --- |
 | `lifecycle.restore` | 恢复笔记及关联内容 | 平板、手机 | 换一种方式 | — |
+
+### 日志与状态 (`logs`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `logs.report` | 复制问题报告 | 平板、手机 | 换一种方式 | — |
 
 ### 提及 (`mention`)
 
@@ -229,6 +308,18 @@
 | `model.own-server` | 使用自己的模型服务 | 平板、手机 | 不可用 | — |
 | `model.search-models` | 选择搜索用的模型 | 平板、手机 | 不可用 | — |
 
+### 通知 (`notify`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `notify.banner-preview` | 默认隐藏系统提示条正文预览以保护隐私 | 平板、手机 | 换一种方式 | — |
+| `notify.banner-test` | 发送测试系统通知并确认可见性与系统设置 | Linux | 换一种方式 | — |
+| `notify.banner-test` | 发送测试系统通知并确认可见性与系统设置 | 平板、手机 | 不可用 | — |
+| `notify.enable-native` | 在收件箱与设置中请求系统通知权限 | 平板、手机 | 不可用 | — |
+| `notify.native-open-focus` | 点击系统通知后聚焦窗口并核验当前身份再跳转 | 平板、手机 | 换一种方式 | — |
+| `notify.retry-native` | 解释系统通知失败原因并支持权限恢复后重试 | 平板、手机 | 不可用 | — |
+| `notify.system-banners` | 将待处理更新合并为系统原生通知并保留收件箱条目 | 平板、手机 | 换一种方式 | — |
+
 ### 项目 (`project`)
 
 | 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
@@ -242,11 +333,44 @@
 | `review.explorer-list` | 在分栏视图切换待核对笔记列表 | 手机 | 换一种方式 | — |
 | `review.trajectory` | 在统一时间线查看修改、评论与结论 | 平板、手机 | 换一种方式 | — |
 
+### 搜索 (`search`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `search.files` | 搜索附件里的文字 | 平板、手机 | 换一种方式 | — |
+| `search.keep-up` | 搜索随修改更新 | 平板、手机 | 换一种方式 | — |
+| `search.magnifier` | 放大镜打开 Orbit 的搜索 | 手机 | 换一种方式 | — |
+| `search.meaning` | 按意思查找 | 平板、手机 | 不可用 | — |
+| `search.open-place` | 在原处打开 | 平板、手机 | 换一种方式 | — |
+| `search.rerank` | 让模型重新排列结果 | 平板、手机 | 不可用 | — |
+
+### 同步与备份 (`sync`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `sync.control-commands` | 立即同步、暂停与继续同步控制 | 平板、手机 | 换一种方式 | — |
+| `sync.damaged-device-choice` | 本机同步设置损坏时保持停用并询问 | 平板、手机 | 换一种方式 | — |
+| `sync.emptied-files` | 拦截崩溃后变空的笔记等待决定 | 平板、手机 | 换一种方式 | — |
+| `sync.exact-commit` | 严格提交已核查的字节内容 | 平板、手机 | 换一种方式 | — |
+| `sync.holds` | 大操作期间整批暂缓同步 | 平板、手机 | 换一种方式 | — |
+| `sync.long-pause-reminder` | 同步暂停超过一天时提醒 | 平板、手机 | 换一种方式 | — |
+| `sync.offline-retry` | 离线保留修改并退避重试 | 平板、手机 | 换一种方式 | — |
+| `sync.second-window-lock` | 同一仓库只由一个窗口同步 | 平板、手机 | 换一种方式 | — |
+| `sync.settled-check` | 重大操作前确认同步已对齐 | 平板、手机 | 换一种方式 | — |
+| `sync.skipped-files` | 列出未同步的文件及原因 | 平板、手机 | 换一种方式 | — |
+| `sync.wake` | 窗口回到前台或联网时立即同步 | 平板、手机 | 换一种方式 | — |
+
+### 工具 (`tool`)
+
+| 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
+| --- | --- | --- | --- | --- |
+| `tool.programs` | 让其他程序在这个仓库工作 | 平板、手机 | 不可用 | — |
+
 ### 迁移 (`transfer`)
 
 | 功能 | 名称 | 平台 | 支持方式 | 方式或原因 |
 | --- | --- | --- | --- | --- |
-| `transfer.handoff-journal` | 切换时保留原插件列表 | 平板、手机 | 换一种方式 | — |
+| `transfer.handoff-journal` | 切换时安全替换并备份原插件列表 | 平板、手机 | 换一种方式 | — |
 | `transfer.import-records` | 接管旧版记录并核对数量 | 平板、手机 | 换一种方式 | — |
 | `transfer.import-task-list` | 导入旧版任务清单 | 平板、手机 | 换一种方式 | — |
 | `transfer.keep-both-tasks` | 旧版重复转换冲突时保留两个任务 | 平板、手机 | 换一种方式 | — |

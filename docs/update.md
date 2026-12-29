@@ -4,21 +4,25 @@ English | [简体中文](update.zh-CN.md)
 
 This page covers two tasks: updating an existing preview test vault to a newer preview build, and what to expect when moving from the former multi-plugin Team (`orbit-collab`) or Personal (`orbit-personal`) setups.
 
-> Do not downgrade after writing: once a newer build writes records into `Orbit/`, do not revert to an older preview package to keep writing. Older builds may not read records written by newer builds.
+> Do not downgrade after writing: once a newer build writes records into `Orbit-Ob/`, do not revert to an older preview package to keep writing. Older builds may not read records written by newer builds.
 
 ## Update between preview packages
 
-Replacing the three plugin files leaves your Markdown notes and the `Orbit/` record folder untouched. Make a copy of the test vault folder first if you want a full backup.
+Replacing the three plugin files leaves your Markdown notes and the `Orbit-Ob/` record folder untouched. Make a copy of the test vault folder first if you want a full backup.
 
 1. Quit Obsidian completely.
 2. Unpack the new zip archive to obtain the `orbit` folder (`main.js`, `manifest.json`, and `styles.css`).
 3. Replace those three files inside `<vault>/.obsidian/plugins/orbit/`. On macOS Finder press <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>.</kbd> to show `.obsidian`; on Windows enable Hidden items in File Explorer; on Linux press <kbd>Ctrl</kbd>+<kbd>H</kbd>.
 4. Reopen Obsidian. If a small Orbit was updated (“Orbit 更新了”) dialog appears, press Start (“开始使用”) to apply the new appearance option or press <kbd>Esc</kbd> to keep your current appearance.
 
+When you reopen the vault, Orbit runs a one-time migration on this device. It copies only files it recognizes as Orbit records from `Orbit/` to `Orbit-Ob/`, keeping the originals in place as backups. It never renames the `Orbit/` folder or changes unrelated files. If the same path holds different files in the two folders, Orbit keeps both versions and asks you to compare them.
+
+If Orbit reports that private files remain in `Orbit/private/`, check that Git and shared sync exclude both private folders, then reload Orbit on a computer to retry.
+
 ### What stays intact (verified scope)
 
-- Updating from preview `c129edc97` to `b845c33c1` was walked in isolated Obsidian: tasks, comments, decisions, reviews, inbox items, saved views, unsent drafts, and disabled feature switches all stayed intact.
-- Upgrading from `b845c33c1` to the next preview build has not yet been walked end to end in real Obsidian; check the release notes accompanying each zip for the exact verified upgrade path before updating.
+- In an isolated Obsidian test, upgrading from the fourth preview to the fifth preserved tasks, comments, decisions, reviews, inbox items, saved views, unsent drafts, and the choice of which features to disable.
+- The upgrade from the fifth preview to the next one has not been verified end to end in Obsidian. Before updating, check the release notes for your archive to see which upgrades were tested.
 
 ## Moving from earlier multi-plugin setups
 
@@ -34,7 +38,7 @@ The unified plugin recognizes these former plugin IDs (`Obsidian/orbit/src/modul
 | Former Personal setup (`orbit-personal`) | `orbit-personal`, `orbit-board`, `orbit-notify`, `orbit-split-explorer`, `orbit-diagrams`, `orbit-pdf`, plus optional `orbit-projects` and `orbit-tweet-card` |
 | Retired earlier IDs | `orbit-service`, `orbit-core-service` |
 
-### Current status in preview `b845c33c1`
+### Migration in the current preview
 
 Automatic migration is not ready for daily use in this preview build. If any recognized legacy plugin is enabled in `.obsidian/community-plugins.json`, the new `orbit` plugin deliberately stays asleep at startup without starting its kernel, views, commands, or writers (`Obsidian/orbit/src/modules/transfer/README.md`). It never enables or disables another plugin silently in a running window.
 

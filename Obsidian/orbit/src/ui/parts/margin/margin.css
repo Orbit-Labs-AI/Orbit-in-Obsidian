@@ -1,7 +1,5 @@
 @layer orbit.parts {
   .orbit-margin {
-    position: absolute;
-    inset-block-start: 0;
     min-block-size: 100%;
     z-index: 1;
     user-select: none;
@@ -12,26 +10,19 @@
 
   .orbit-margin-head {
     position: sticky;
-    inset-block-start: 0;
     z-index: 1;
     padding-block: 6px;
-    background: var(--orbit-ground);
   }
-
-  .orbit-margin-card { border-radius: var(--orbit-round); }
 
   .orbit-margin-card[data-open] {
     z-index: 2;
     padding: 12px;
-    background: var(--orbit-ground);
-    box-shadow: 0 0 0 1px var(--orbit-line), var(--shadow-s);
+    box-shadow: inset 1px 0 var(--orbit-here);
     user-select: text;
     outline: none;
   }
 
   .orbit-margin-brief {
-    display: flex;
-    flex-direction: column;
     gap: 2px;
     inline-size: 100%;
     block-size: auto;
@@ -40,32 +31,18 @@
     border-radius: inherit;
     background: none;
     box-shadow: none;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
     font-weight: inherit;
     line-height: 1.5;
     text-align: start;
     white-space: normal;
     cursor: pointer;
   }
-
-  .orbit-margin-by { display: flex; align-items: baseline; gap: 8px; min-inline-size: 0; }
-  .orbit-margin-name { overflow: hidden; color: var(--orbit-ink); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
-
-  .orbit-margin-text {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow-wrap: anywhere;
+  .orbit-margin-name {
+    color: var(--orbit-ink);
+    font-weight: 500;
   }
 
-  .orbit-margin-card[data-tone="warn"] .orbit-margin-facts { color: var(--orbit-warn); }
-
   .orbit-margin-mark {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
     inline-size: 100%;
     block-size: 24px;
     min-block-size: 0;
@@ -80,18 +57,13 @@
     min-inline-size: 20px;
     padding-inline: 5px;
     border-radius: 10px;
-    background: var(--orbit-near);
-    color: var(--orbit-soft);
     font-size: var(--font-ui-smaller);
-    font-variant-numeric: tabular-nums;
     line-height: 20px;
     text-align: center;
   }
 
   .orbit-margin-mark:hover .orbit-margin-pill { background: var(--orbit-line); color: var(--orbit-ink); }
   .orbit-margin-grip {
-    position: absolute;
-    inset-block: 0;
     inset-inline-start: -10px;
     inline-size: 8px;
     cursor: col-resize;

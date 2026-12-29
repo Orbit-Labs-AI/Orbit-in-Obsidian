@@ -9,13 +9,14 @@ import type { FileKey } from "../../../contracts/document.ts";
 import { drafts, type FieldsService } from "../../../contracts/editor.ts";
 import { localRights } from "../../../contracts/access.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts";
-import type { Asker, TermsShown } from "../../../contracts/mention.ts";
+import type { Asker } from "../../../contracts/mention.ts";
 import { tasks, type Task, type TaskKey } from "../../../contracts/task.ts";
 import { Refusal, undo, type ActId, type Draw, type Gesture, type Item, type Key, type Look, type Name, type Rec, type Stamp, type Stay } from "../../../kernel/index.ts";
 import {
   ActionRow, AlertBar, asWritten, Button, derived, Disclosure, EmptyState, fill, h, inlay, ItemLink, KeptAfterDelete, menu, mount, Native, state, Thread, toast, UnfoldingAction,
   type Child, type From, type Host, type Life, type Live, type Surface, type ThreadAuthor, type ThreadEntry, type ThreadEntryAction, type Words,
 } from "../../../ui/index.ts";
+import type { Picked } from "../../../ui/host.ts";
 import { authorLabel, nameAuthor, type AuthorIdentity } from "../../../shared/author.ts";
 import { modelTitle } from "../../../shared/model/levels.ts";
 import { matchesScope, type CurrentPrivacy, type DiscussionChange } from "../privacy.ts";
@@ -26,7 +27,6 @@ import {
 import { firstWords } from "./preview.ts";
 import { draftedOn, replyIn, startOn, startOnPassages, unsentOn, type Asks, type Writes } from "./sending.ts";
 import { drawnQuote, foldCommentText, foldQuote, passageView } from "./standing.ts";
-import { unaskedIn } from "./unasked.ts";
 import { onDevice, reasonOf, words } from "./words.ts";
 
 export interface WindowInput {
@@ -273,14 +273,20 @@ function windowOf(
 
   const path = () => note.peek()?.path ?? "";
   const previewOf = (text: string) => firstWords(text, { picture: say(words.picture), formula: say(words.formula) });
-  const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined, unasked = unaskedIn(stay, life, asker, byPerson);
+  const byPerson = (event: unknown) => screen.pressed(event) as Gesture | undefined;
   const writer = (writesOf: (asks: Asks) => Writes, hint: Words, send: Words, focusedFrom: number) => (element: HTMLElement, own: Life) => {
-    let last: { readonly event: Event; readonly terms: TermsShown } | null = null;
-    const keep = (event: Event): void => { if (box.state !== "sending" && box.state !== "asking") last = { event, terms: asker.peek()?.terms() ?? new Map() }; };
-    own.on(element, "click", keep, { capture: true });
-    own.on(element, "keydown", event => { if (event.key === "Enter") keep(event); }, { capture: true });
-    const writes = writesOf({ get asker() { return asker.peek(); }, fileOf, now: () => host.clock.now(), press: () => { const { event, terms } = last ?? { event: null, terms: new Map() }; last = null; return { press: byPerson(event), terms }; } });
-    const box = fields(own).composer(element, { ...writes, asksAgents: true, send: async (text, sending) => { try { return await writes.send(text, sending); } finally { unasked.look(); } }, shape: "short", get label() { return say(hint); }, get hint() { return say(hint); }, get sendLabel() { return say(send); }, note: path }), focus = () => box.field.focus("end");
+    const writes = writesOf({ fileOf, bind(field, plain) {
+      let submit = plain;
+      own.effect(() => {
+        const current = asker.value;
+        if (!current) { submit = plain; return; }
+        const scope = own.child();
+        submit = current.box.send(element, scope, { ...field, busy: () => box.state === "sending" || box.state === "asking" });
+        return () => scope.end();
+      });
+      return (text, sending) => submit(text, sending);
+    } });
+    const box = fields(own).composer(element, { ...writes, asksAgents: true, shape: "short", get label() { return say(hint); }, get hint() { return say(hint); }, get sendLabel() { return say(send); }, note: path }), focus = () => box.field.focus("end");
     const [, , kind, id] = writes.draft;
     if (kind === "new") own.own(() => { if (box.state === "empty") release(id as SelectionKey); });
     if (!input.embedded && !pressed && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
@@ -294,10 +300,11 @@ function windowOf(
     return () => { for (const stop of stops) stop(); };
   });
   const actsOn = (on: CommentKey): ThreadEntryAction[] => [...acts.value.values()].flatMap(found => found.get(on) ?? []).map(({ id, icon, name, run }) => ({
-    id, icon, label: both(name), onPress: async ({ event }) => { problem.value = null; try { await run(byPerson(event)); } catch (error) { fail(error); } },
+    id, icon, label: both(name), stays: true, onPress: async ({ event }) => { problem.value = null; try { await run(byPerson(event)); } catch (error) { fail(error); } },
   }));
   const beneath = (on: CommentKey): Child => [
-    unasked.under(on),
+    asker.value && h(Native, { key: "unasked:" + on, mount: (element: HTMLElement, own: Life) =>
+      own.effect(() => asker.value?.box.under(on, element)) }),
     ...others.value.flatMap(({ id, code }) => code ? h(Native, { key: id, mount: (element: HTMLElement, own: Life) => inlay(code.draw, element, own, stay, { host, input: { on } satisfies BelowComment, pressed: byPerson }) }) : []),
   ];
   const quotes = derived(() => new Map<string, string>(pointed.value.flatMap(row => {
@@ -343,7 +350,7 @@ function windowOf(
     id, at: "",
     body: { key: kind + ":" + host.language.value, draw: element => { element.textContent = say(kind === "deleted" ? words.gone : words.onItsWay); } },
     ...goneRow && canRestore(goneRow)
-      ? { actions: [{ id: "restore", icon: "rotate-ccw", label: words.restore, onPress: () => doRestore("comment", goneRow) }] } : {},
+      ? { actions: [{ id: "restore", icon: "rotate-ccw", label: words.restore, stays: true, onPress: () => doRestore("comment", goneRow) }] } : {},
   });
 
   const entriesOf = (threadRow: ThreadRow, visible: readonly CommentRow[], gone: readonly CommentRow[]): readonly ThreadEntry[] => {
@@ -539,23 +546,26 @@ export const drawWindow = (around: Around): Draw => (screen, stay) => {
   mount(around.host, screen, stay, surface => windowOf(around, surface, screen.input as WindowInput));
 };
 
+type NoteSelection = { readonly path: string; readonly picked: Picked | null };
+
 export interface Shell {
   readonly about: Around["about"];
   readonly signal?: AbortSignal;
   ready?(eye?: Look): Promise<unknown>;
-  here(eye: Look, still?: () => boolean): Promise<WindowInput | null>;
+  capture(eye: Look): NoteSelection | null;
+  here(note: NoteSelection, eye: Look, still?: () => boolean): Promise<WindowInput | null>;
   open(input: WindowInput): Promise<unknown>;
 }
 
-export const commentWindow = ({ here, open, about: locate, ready, signal }: Shell) => {
+export const commentWindow = ({ capture, here, open, about: locate, ready, signal }: Shell) => {
   let opening = 0;
   const still = (turn: number) => turn === opening && !signal?.aborted;
   return {
     async openNew({ on }: { readonly on?: Key | null }, eye: Look) {
-      const turn = ++opening;
+      const turn = ++opening, note = on ? null : capture(eye);
       await ready?.(eye);
       if (!still(turn)) return { shown: "here" } as const;
-      const about = on ? { on: writeKey(locate, on, eye) } : await here(eye, () => still(turn));
+      const about = on ? { on: writeKey(locate, on, eye) } : note && await here(note, eye, () => still(turn));
       if (!still(turn)) return { shown: "here" } as const;
       if (!about) throw new Refusal("no-note", openNew.refuses["no-note"]);
       await open(about);

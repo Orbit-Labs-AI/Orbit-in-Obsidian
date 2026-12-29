@@ -44,7 +44,8 @@ export type Steps = { step: (() => void) | null };
 
 /** How a layer stands. It decides that itself, by kind and form: no component and no module asks. */
 export type Stands = "beside" | "window" | "sheet";
-export function standsAs({ kind, form, beside, works }: {
+export function standsAs({ kind, form, beside, works, width = Infinity }: {
+  readonly width?: number;
   readonly kind: Kind;
   readonly form: Hands["form"];
   /** The focus stays in the field that it belongs to, as with suggestions. */
@@ -53,7 +54,9 @@ export function standsAs({ kind, form, beside, works }: {
   readonly works: boolean;
 }): Stands {
   if (kind === "dialog") return form === "phone" ? "sheet" : "window";
-  return form === "phone" && works && !beside && (kind === "menu" || kind === "popover") ? "sheet" : "beside";
+  if (beside || !works) return "beside";
+  if (kind === "popover" && width < 510) return "sheet";
+  return form === "phone" && (kind === "menu" || kind === "popover") ? "sheet" : "beside";
 }
 
 /** So much of the page stays in sight above a menu or a slip: one sees where one is, and a press there closes it. */

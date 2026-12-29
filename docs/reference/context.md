@@ -2,16 +2,53 @@
 
 English | [简体中文](context.zh-CN.md) | [Reference index](README.md)
 
-Builds a citable, revision-checked context packet for a local request from a note, passage, comment or task.
+Builds a citable, revision-checked packet for a request from a note, passage, comment or task. Rechecks each file’s location and sharing scope and keeps private passages out of colleagues’ requests.
 
 | Property | Value |
 | --- | --- |
 | Module | `context` |
 | Needs | [`docmodel`](docmodel.md), `index`, [`ops`](ops.md) |
 | Availability | Can be switched off |
-| Platforms | 4 not stated |
+| Platforms | 4 all |
 
 ## Operations
+
+### Check how sources stand now (`context.check-sources`)
+
+Checks each source as the caller and returns its current title and state; a source that the caller may not see comes without a title.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `context.freshness` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sources` | `array<object> (<= 1000)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `sources` | `array<object> (<= 1000)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {
+    "sources": [
+      {
+        "address": "file:k7m2q9xd4p",
+        "revision": "a1b2c3d4e5"
+      }
+    ]
+  }
+}
+```
 
 ### Read a thread for a request (`context.discussion`)
 

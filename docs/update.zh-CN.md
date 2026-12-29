@@ -4,21 +4,25 @@
 
 本页说明两件事：把现有的测试仓库更新到更新的测试包，以及从旧版多插件组合（原协作版 `orbit-collab` 或原个人版 `orbit-personal`）迁移时的预期与回退方式。
 
-> 写入后不要降级：新版本向 `Orbit/` 写入记录后，不要再换回旧测试包继续写入。旧版本可能无法读取新版本写入的记录。
+> 写入后不要降级：新版本向 `Orbit-Ob/` 写入记录后，不要再换回旧测试包继续写入。旧版本可能无法读取新版本写入的记录。
 
 ## 在测试包之间更新
 
-替换三个插件文件不会改动 Markdown 笔记，也不会清除 `Orbit/` 文件夹中的记录。如需完整备份，请先复制一份测试仓库文件夹。
+替换三个插件文件不会改动 Markdown 笔记，也不会清除 `Orbit-Ob/` 文件夹中的记录。如需完整备份，请先复制一份测试仓库文件夹。
 
 1. 完全退出 Obsidian。
 2. 解压新压缩包，得到包含 `main.js`、`manifest.json` 和 `styles.css` 的 `orbit` 文件夹。
 3. 用新文件替换 `<vault>/.obsidian/plugins/orbit/` 中的同名文件。macOS 访达按 <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>.</kbd> 显示 `.obsidian`；Windows 在文件资源管理器开启隐藏的项目；Linux 按 <kbd>Ctrl</kbd>+<kbd>H</kbd>。
 4. 重新打开 Obsidian。如果弹出小窗口 Orbit 更新了（“Orbit was updated”），点开始使用（“Start”）应用新的外观选项，或按 <kbd>Esc</kbd> 保留当前外观。
 
+重新打开仓库后，Orbit 会在这台设备上执行一次迁移，只把能识别的 Orbit 记录从 `Orbit/` 复制到 `Orbit-Ob/`。原件留在原处作为备份。Orbit 不会重命名 `Orbit/` 文件夹，也不会改动无关文件。如果新旧位置的同名文件内容不同，Orbit 会保留两个版本，并提示你对比。
+
+如果 Orbit 提示私密文件仍在 `Orbit/private/`，请确认 Git 和共享同步都排除了新旧两个私密文件夹，然后在电脑上重新加载 Orbit 重试。
+
 ### 已验证的保留范围
 
-- 从测试包 `c129edc97` 更新到 `b845c33c1` 已在隔离的 Obsidian 中走查：任务、评论、决策、审阅、收件箱、保存的视图、未发出的草稿以及停用的功能开关全部保留。
-- 从 `b845c33c1` 更新到下一个测试包的完整升级检查尚未在真实 Obsidian 中走完；每次更新前请以随压缩包附带的说明为准。
+- 在隔离的 Obsidian 环境中，从第四个测试包升级到第五个后，任务、评论、决策、审阅、收件箱条目、已保存的视图、未发送的草稿和已停用的功能设置都保留了下来。
+- 从第五个测试包升级到下一版的全过程尚未在 Obsidian 中验证。更新前，请查看压缩包随附的发布说明，确认哪些升级路径已经过测试。
 
 ## 从旧版多插件迁移
 
@@ -34,7 +38,7 @@ Orbit in Obsidian 用单个插件（`orbit`）取代了原有的十插件协作�
 | 原个人版组合（`orbit-personal`） | `orbit-personal`、`orbit-board`、`orbit-notify`、`orbit-split-explorer`、`orbit-diagrams`、`orbit-pdf`，以及可选的 `orbit-projects` 和 `orbit-tweet-card` |
 | 已停用的更早 ID | `orbit-service`、`orbit-core-service` |
 
-### 测试包 `b845c33c1` 当前状态
+### 当前测试版的迁移限制
 
 当前测试版的自动迁移尚未达到日常使用条件。只要 `.obsidian/community-plugins.json` 中启用了任意旧版 Orbit 插件，新版 `orbit` 就会在启动时主动保持休眠，不启动内核、视图、命令或写入器（见 `Obsidian/orbit/src/modules/transfer/README.md`），也不会在运行期间自行启停其他插件。
 

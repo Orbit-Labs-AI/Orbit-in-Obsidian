@@ -3,7 +3,6 @@
     --orbit-kb: 0px;
     container-type: inline-size;
     margin-block: 0 1.25rem;
-    overflow-wrap: anywhere;
   }
 
   .orbit-block[data-orbit-form],
@@ -27,19 +26,6 @@
     min-inline-size: 0;
   }
 
-  .orbit-block-says {
-    font-size: var(--orbit-side);
-    line-height: 1.5;
-    color: var(--orbit-soft);
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  .orbit-action-row[data-orbit-button],
-  .orbit-action-row[data-orbit-form-submit] {
-    align-items: center;
-  }
-
   .orbit-block[data-orbit-form] > .orbit-root > *,
   .orbit-root[data-orbit-form] > *,
   .orbit-block[data-orbit-form] .orbit-plain-field-input,
@@ -60,17 +46,6 @@
   .orbit-action-row[data-orbit-off] {
     align-items: baseline;
     gap: 4px 10px;
-  }
-
-  .orbit-action-row[data-orbit-off] > .orbit-button[data-tone="quiet"],
-  .orbit-block-line.is-wrong > code {
-    color: var(--orbit-ink);
-  }
-
-  .orbit-block-long {
-    display: grid;
-    gap: 3px;
-    min-inline-size: 0;
   }
 
   .orbit-block-long-control {
@@ -96,20 +71,14 @@
 
   .orbit-block-title {
     margin-block: 0 0.3em;
-    font-weight: 600;
-    color: var(--orbit-ink);
   }
 
   .orbit-block-below {
     margin-block: 0.4em 0;
-    font-size: var(--orbit-side);
-    color: var(--orbit-soft);
   }
 
   .orbit-block-summary {
     margin-block: 0 0.5em;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
   }
 
   .orbit-block-lines {
@@ -131,10 +100,7 @@
     inset-inline-start: 0;
     inline-size: 1.4em;
     text-align: end;
-    color: var(--orbit-soft);
-    font-size: var(--orbit-small);
     line-height: 1.85em;
-    font-variant-numeric: tabular-nums;
   }
 
   .orbit-block-line > code {
@@ -153,46 +119,19 @@
   }
 
   .orbit-block-why {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
     gap: 0.25em 0.9em;
     padding-block: 0.1em 0.5em;
-  }
-
-  .orbit-block-why-text {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
   }
 
   .orbit-block-fix {
     min-block-size: 28px;
     padding: 0.1em 0.65em;
     border-radius: var(--radius-s);
-    background: var(--orbit-near);
-    color: var(--orbit-ink);
-    font-size: var(--orbit-side);
     cursor: pointer;
-  }
-
-  .orbit-block-fix:hover {
-    background: var(--background-modifier-hover);
   }
 
   .orbit-block-skipped {
     padding-block-start: 0.25em;
-  }
-
-  .orbit-component-context {
-    color: var(--orbit-soft);
-  }
-
-  .orbit-component-fact[data-tone="late"] {
-    color: var(--orbit-crit);
-  }
-
-  .orbit-component-fact[data-tone="blocked"] {
-    color: var(--orbit-warn);
   }
 
   .orbit-component-tick {
@@ -221,8 +160,8 @@
   }
 
   .orbit-component-tick[data-done] {
-    background: var(--orbit-here);
     border-color: var(--orbit-here);
+    background: var(--orbit-here);
     color: var(--orbit-ground);
   }
 
@@ -241,10 +180,6 @@
     box-shadow: none !important;
   }
 
-  .callout[data-callout="multi-column"] > .callout-title {
-    display: none !important;
-  }
-
   .callout[data-callout="multi-column"] > .callout-content {
     display: grid !important;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)) !important;
@@ -261,8 +196,8 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 0.75rem;
     padding-block: 0.75rem;
-    padding-inline-start: 0.875rem;
-    border-inline-start: 2px solid var(--orbit-line);
+    padding-inline-start: calc(0.875rem + 1px);
+    border-inline-start: 1px solid var(--orbit-line);
     min-inline-size: 0;
   }
 
@@ -280,9 +215,6 @@
   }
 
   .orbit-block-vote-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
     justify-content: space-between;
     gap: 0.25rem 0.75rem;
     min-inline-size: 0;
@@ -291,16 +223,12 @@
   .orbit-block-vote-question {
     margin: 0;
     font-size: calc(var(--orbit-text) * 1.06);
-    font-weight: 600;
     line-height: 1.4;
-    color: var(--orbit-ink);
     overflow-wrap: anywhere;
   }
 
   .orbit-block-vote-state {
-    font-size: var(--orbit-side);
     line-height: 1.4;
-    color: var(--orbit-soft);
     white-space: nowrap;
   }
 
@@ -309,18 +237,10 @@
     font-weight: 500;
   }
 
-  .orbit-block-vote-facts {
-    margin: 0;
-    font-size: var(--orbit-side);
-    line-height: 1.5;
-    color: var(--orbit-soft);
-    overflow-wrap: anywhere;
-  }
-
   @container (max-width: 480px) {
     .orbit-block-vote {
       --orbit-target: max(44px, calc(var(--orbit-text) * 2));
-      padding-inline-start: 0.75rem;
+      padding-inline-start: calc(0.75rem + 1px);
     }
 
     .orbit-block-vote-state {

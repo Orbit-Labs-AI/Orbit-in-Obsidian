@@ -1,94 +1,100 @@
 import { readConflict, type ConflictChoice, type ConflictIssue } from "../../../contracts/conflict.ts";
 import type { Of } from "../../../kernel/index.ts";
 import {
-  ActionRow, asWritten, Button, Diff, Disclosure, fill, h, PersonMark, sentence, Time, UnfoldingAction,
-  type Child, type Fold, type Words,
+  ActionRow, asWritten, Button, Diff, Disclosure, fill, h, Pair, PersonMark, sentence, Time, UnfoldingAction,
+  type Child, type Fold, type Half, type Words,
 } from "../../../ui/index.ts";
 
 export type Comparison = Of<typeof readConflict.output>;
 type Take = ConflictChoice["take"];
 type Side = ConflictIssue["first"];
-const version = { first: ["第一版", "First version"], second: ["第二版", "Second version"] } as const;
-const labels: Record<Take, Words> = {
-  first: ["保留第一版", "Keep first"], second: ["保留第二版", "Keep second"],
+const words = {
+  mine: ["采用我的版本", "Use my version"], theirs: ["采用{who}的版本", "Use {who}'s version"], this: ["采用这一版", "Use this version"],
   both: ["两版都保留", "Keep both"], current: ["保留笔记现在的内容", "Keep what is in the note now"],
-};
-const file: Words = ["保留文件", "Keep file"];
-const remove: Words = ["移到回收站", "Move to trash"];
+  file: ["保留文件", "Keep file"], remove: ["移到回收站", "Move to trash"],
+  deleted: ["已删除这个文件。", "Deleted this file."], empty: ["这里是空的。", "Nothing here."], unknown: ["未知设备", "Unknown device"],
+  open: ["打开这一版", "Open this version"], place: ["位置：{place}", "Place: {place}"],
+  offline: ["{who}：{choice}", "{who}: {choice}"],
+  kept: ["{what}被替换的内容会在这台设备上保留 30 天。", "{what} What it replaces stays on this device for 30 days."],
+  passage: ["两边都修改了同一处，请选择要保留的版本。", "Both sides changed the same passage. Choose the version to keep."],
+  whole: ["两边都修改了这个文件，请选择要保留的版本。", "Both sides changed this file. Choose the version to keep."],
+  gone: ["一边修改了这个文件，另一边删除了它。请选择要保留的结果。", "One side changed this file, the other deleted it. Choose which result to keep."],
+  moved: ["两边移动或重命名了这个文件，请选择要保留的结果。", "Both sides moved or renamed this file. Choose which result to keep."],
+  since: ["这一处后来又有修改。可以保留现在的内容，也可以打开笔记继续编辑。", "This passage has changed since. Keep what is there now, or open the note to edit it."],
+} as const satisfies Record<string, Words>;
 const deleted = (item: Side) => item.sum === null && item.words === null && !item.copy;
-const lf = (words: string) => words.replace(/\r\n?/g, "\n");
+const lf = (text: string) => text.replace(/\r\n?/g, "\n");
+/** The name of a note as people know it, without its folders and its ending. */
+export const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 
 function author({ person, device, at }: Side["by"], me: string): Child {
-  const who = person ? h(PersonMark, { name: person, kind: person === me ? "me" : "person" }) : device;
-  return [who, who && at ? " · " : null, at && h(Time, { at })];
+  const known = { ...person && { person: h(PersonMark, { name: person, kind: person === me ? "me" : "person" }) }, ...device && { device: asWritten(device) }, ...at && { at: h(Time, { at }) } };
+  const pattern = Object.keys(known).map(name => "{" + name + "}").join(" · ");
+  return pattern ? sentence(asWritten(pattern), known, "side") : sentence(words.unknown, {}, "side");
 }
 
-function label(issue: ConflictIssue, take: Take) {
-  if (issue.kind === "deleted" && (take === "first" || take === "second")) return deleted(issue[take]) ? remove : file;
-  return labels[take];
+/** A button says whose version it takes: the person's, or the device's where one person has changed both. */
+function useLabel(own: Side["by"], other: Side["by"], me: string): Words {
+  if (own.person && own.person !== other.person) return own.person === me ? words.mine : fill(words.theirs, { who: own.person });
+  return own.device && own.device !== other.device ? fill(words.theirs, { who: own.device }) : words.this;
 }
 
-function wording(item: Side, side: "first" | "second"): Words {
-  if (deleted(item)) return fill(["{version}已删除文件", "{version}: file deleted"], { version: version[side] });
-  if (item.words === "") return fill(["{version}为空", "{version}: empty"], { version: version[side] });
-  return version[side];
+function explained({ kind, first, second }: ConflictIssue): Words {
+  if (kind === "deleted") return words.gone;
+  return kind === "moved" ? words.moved : first.copy || second.copy ? words.whole : words.passage;
 }
 
+/** Two versions of equal rank: whose and when above each, its words with what differs, and its own button below. */
 export function versions(
   shown: Comparison, me: string, saving: boolean,
   choose: (take: Take) => Promise<void>, open: (path: string) => Promise<void>, beside?: () => Promise<void>,
 ) {
-  const { issue, entry, allowed, current, picks, review } = shown;
-  const { first, second, anchor } = issue;
-  const source = (item: Side) => item.by.person || item.by.device || item.by.at;
+  const { issue, entry, allowed, current, picks, review } = shown, { first, second, anchor } = issue;
   const before = first.words === null ? null : lf(first.words), after = second.words === null ? null : lf(second.words);
-  const same = before !== null && before === after;
-  const plain = before !== null && after !== null && !same;
   const blocked: Words | undefined = saving ? ["正在保存选择。", "Saving your choice."] : undefined;
-  const action = (take: Take) => h(Button, {
-    key: take, label: label(issue, take), blocked, onPress: () => choose(take),
-    tone: label(issue, take) === remove ? "danger" : take === allowed[0] ? "main" : "quiet",
+  const label = (take: Take): Words => {
+    if (take === "both" || take === "current") return words[take];
+    if (issue.kind === "deleted") return deleted(issue[take]) ? words.remove : words.file;
+    return useLabel(issue[take].by, issue[take === "first" ? "second" : "first"].by, me);
+  };
+  const may = (take: Take) => !!review && allowed.includes(take), settled = allowed.length === 1 && allowed[0] === "current";
+  const action = (take: Take, tone: "quiet" | "main" = "quiet") => h(Button, { key: take, label: label(take), tone, blocked, onPress: () => choose(take) });
+  const body = (item: Side, side: "before" | "after"): Child => {
+    const diff = before !== null && after !== null && before !== after && h(Diff, { key: entry.conflict, before, after, alone: side });
+    const content = diff || (item.words ? sentence(asWritten("{text}"), { text: asWritten(lf(item.words)) }) : null);
+    if (item.copy) {
+      const { path } = item.copy;
+      const file = beside ? sentence(asWritten("{path}"), { path: asWritten(path) })
+        : h(Button, { label: words.open, icon: "file-text", blocked, onPress: () => open(path) });
+      return [file, content];
+    }
+    return content || sentence(deleted(item) ? words.deleted : words.empty, {}, "side");
+  };
+  const version = (take: "first" | "second"): Half => ({
+    head: author(issue[take].by, me), body: body(issue[take], take === "first" ? "before" : "after"), act: may(take) && h(ActionRow, { label: label(take) }, action(take)),
   });
-  const onlyCurrent = allowed.length === 1 && allowed[0] === "current";
+
+  const folder = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))), field = anchor?.pointer?.map(part => typeof part === "string" ? part : part.title || part.id).join(" · ");
+  const place = [folder, field].filter(Boolean).join(" · ");
   const folds: Fold[] = [];
-  if (anchor?.pointer?.length) {
-    const field = anchor.pointer.map(part => typeof part === "string" ? part : part.title || part.id).join(" · ");
-    if (field) folds.push({ id: "field", says: ["冲突位置", "Field"], draw: () => sentence(["{field}", "{field}"], { field: asWritten(field) }) });
-  }
-  if (!onlyCurrent && review && allowed.includes("current") && current !== before && current !== after) {
-    folds.push({ id: "current", says: ["笔记现在的内容", "Now in the note"], draw: () => [
-      !!current && sentence(["{now}", "{now}"], { now: asWritten(current) }), action("current"),
-    ] });
+  if (!settled && may("current") && current !== before && current !== after) {
+    folds.push({ id: "current", says: ["笔记现在的内容", "Now in the note"], draw: () => [!!current && sentence(asWritten("{now}"), { now: asWritten(current) }), action("current")] });
   }
   if (picks.length) folds.push({
     id: "choices", waits: true, says: ["离线时的选择不同", "Different choices were made offline"],
-    draw: () => picks.map(({ choice, by }) => sentence(["{who}：{choice}", "{who}: {choice}"], {
-      who: by.person || by.device || by.at ? author(by, me) : ["未知设备", "Unknown device"], choice: label(issue, choice.take),
-    }, "side")),
+    draw: () => picks.map(({ choice, by }) => sentence(words.offline, { who: author(by, me), choice: label(choice.take) }, "side")),
   });
-  const names = { before: wording(first, "first"), after: wording(second, "second") };
-  const details = (side: Side, name: Words) => {
-    if (side.copy) {
-      const copy = side.copy.path;
-      if (beside) return sentence(["{version}：{path}", "{version}: {path}"], { version: name, path: asWritten(copy) });
-      return h(Button, { label: fill(["打开{version}：{path}", "Open {version}: {path}"], { version: name, path: copy }), blocked, onPress: () => open(copy) });
-    }
-    return sentence(["{version}：{words}", "{version}: {words}"], {
-      version: name, words: side.words ? asWritten(side.words) : deleted(side) ? ["已删除", "Deleted"] : ["空", "Empty"],
-    });
-  };
+  const says = explained(issue);
   return [
-    !!(source(first) || source(second)) && sentence(["第一版：{first}　第二版：{second}", "First: {first} · Second: {second}"], {
-      first: source(first) ? author(first.by, me) : ["未知", "Unknown"],
-      second: source(second) ? author(second.by, me) : ["未知", "Unknown"],
-    }, "side"),
-    plain ? h(Diff, { key: entry.conflict, before, after, names }) : [details(first, version.first), details(second, version.second)],
-    onlyCurrent && !!current && sentence(["笔记现在的内容：{now}", "Now in the note: {now}"], { now: asWritten(current) }),
+    sentence(settled ? words.since : review ? fill(words.kept, { what: says }) : says, {}),
+    !!place && sentence(words.place, { place: asWritten(place) }, "side"),
+    settled && !!current && sentence(asWritten("{now}"), { now: asWritten(current) }),
+    h(Pair, { label: ["两个版本", "Two versions"], first: version("first"), second: version("second") }),
     folds.length > 0 && h(Disclosure, { label: ["核对详情", "Check details"], place: "sync.conflict", folds }),
     h(ActionRow, {
-      label: ["保留哪个版本", "Which version to keep"],
+      label: ["其他选择", "Other choices"],
       end: beside ? h(Button, { label: ["并排打开两版", "Open side by side"], blocked, onPress: beside })
         : h(UnfoldingAction, { label: ["打开笔记", "Open note"], icon: "file-text", toward: "start", blocked, onPress: () => open(entry.path) }),
-    }, !!review && allowed.filter(take => take !== "current" || onlyCurrent).map(action)),
+    }, settled && review ? action("current", "main") : may("both") && action("both")),
   ];
 }

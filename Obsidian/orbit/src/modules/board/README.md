@@ -59,4 +59,4 @@ node Obsidian/orbit/test/modules/board/links.app.check.ts <folder for pictures>
 node Obsidian/orbit/test/modules/board/trash.app.check.ts <folder for pictures> [zh]
 ```
 
-The second line needs Chrome, the last four Obsidian Desktop.
+The page tests (`page.test.ts`, `begun.page.test.ts` and `views.page.test.ts`) need Chrome. The `*.app.check.ts` scripts need Obsidian Desktop.

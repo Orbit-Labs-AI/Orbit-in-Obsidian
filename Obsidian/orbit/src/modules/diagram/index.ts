@@ -173,7 +173,7 @@ export default implement(diagramModule, context => {
       redrawDiagrams: {
         async run({ all }) {
           const host = optionalHost(context);
-          if (!host) throw new Refusal("off", { en: "Diagram host is not available on this device.", zh: "当前设备不支持重绘示意图。" });
+          if (!host) throw new Refusal("off", { en: "Diagram redrawing is not available on this device.", zh: "这台设备不支持重绘示意图。" });
           host.redrawAll(Boolean(all));
           return { ok: true };
         },

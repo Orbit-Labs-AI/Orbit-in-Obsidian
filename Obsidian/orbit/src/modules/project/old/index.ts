@@ -1,6 +1,7 @@
 import { projects as collection, type ProjectKey } from "../../../contracts/project.ts";
 import type { Values } from "../../../kernel/index.ts";
-import { canonical, compare, fit, fold, oneLine, plain, uninterrupted, uuidOf, type Remark } from "../../../shared/old.ts";
+import { canonical, compare, fit, fold, oneLine, plain, uninterrupted, type Remark } from "../../../shared/old.ts";
+import { uuidOf } from "../../../kernel/index.ts";
 
 export interface Connection {
   readonly folders: readonly string[];

@@ -169,3 +169,13 @@ for (const desktop of [true, false]) {
     assert.equal(net.stats.active, 0);
   });
 }
+
+test("a character that a program writes in two pieces beside its answer stays whole", async () => {
+  const life = new AbortController(), proc = createDesktopProcesses({ signal: life.signal }), command = { program: process.execPath, args: [programFile, "split"] };
+  try {
+    assert.equal((await proc.service.run(command, life.signal)).err, "错误：没有登录");
+    const handle = proc.service.open(command, life.signal);
+    assert.equal(await handle.ended, 0);
+    assert.equal(await handle.err, "错误：没有登录");
+  } finally { life.abort(); await proc.dispose(); }
+});

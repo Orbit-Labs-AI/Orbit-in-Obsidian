@@ -41,7 +41,7 @@ Only for votes in which one option can be chosen.
 
 ### Carry it out (`decision.apply`)
 
-Makes the changes that follow in one step: starts, cancels or gives out tasks and makes new ones. Uses the decision revision you saw and offers Undo. Notes stay as they are; their card shows the outcome.
+Makes the changes that follow in one step: starts, cancels, or assigns tasks and creates new ones. Uses the decision revision you saw and offers Undo. Notes stay as they are; their card shows the outcome.
 
 | Property | Value |
 | --- | --- |
@@ -71,11 +71,11 @@ Makes the changes that follow in one step: starts, cancels or gives out tasks an
 
 | Code | Meaning |
 | --- | --- |
-| `changed` | The record changed. Review it before confirming. |
+| `changed` | The record changed. Check it before confirming. |
 | `decided` | This decision has been made. Reopen it before making changes. |
 | `not-owner` | Only the owner can do that. |
 | `not-voting` | It isn't open for votes |
-| `task-changed` | A related task changed or is no longer available. Review the updated effects before deciding. |
+| `task-changed` | A related task changed or is no longer available. Check the updated effects before deciding. |
 | `unrelated` | Choose a task related to this decision or waiting for it. |
 
 ### Archive a decision (`decision.archive`)
@@ -102,12 +102,12 @@ Puts decisions out of sight. They stay readable, remind nobody and hold up no ta
 
 ### Decide (`decision.conclude`)
 
-Settles on one option, on several or on words of one's own, with the reason. Tasks that waited for it can begin. What follows from it goes along in apply and is written in the same act; one undo takes both back. Only a person does this.
+Settles on one option, on several, or on words of one's own, with the reason. Tasks that waited for it can begin. What follows from it goes along in apply and is written in the same act; one undo takes both back. Only a person does this.
 
 | Property | Value |
 | --- | --- |
 | Kind | Write |
-| Rights | Person only |
+| Rights | Person only; allowed in note buttons |
 | Feature | `decision.outcome` |
 
 #### Input
@@ -142,7 +142,7 @@ Settles on one option, on several or on words of one's own, with the reason. Tas
 | `nothing-chosen` | Choose an option or write what you decided |
 | `replaced` | This decision has been replaced. Open its successor instead. |
 | `reworded` | The question or an option has changed. Read it before you choose. |
-| `task-changed` | A related task changed or is no longer available. Review the updated effects before deciding. |
+| `task-changed` | A related task changed or is no longer available. Check the updated effects before deciding. |
 | `unrelated` | Choose a task related to this decision or waiting for it. |
 
 ### Correct the wording (`decision.correct`)
@@ -201,7 +201,7 @@ Writes down a question with its options, what speaks for and against them, backg
 | `majority` | `boolean` | No | Require more than half of the ballots for a single winner |
 | `quorum` | `integer (1..1000)` | No | How many people have to vote for it to count |
 | `voters` | `array<string (<= 80)> (<= 100)` | No | Who may vote; without one every member |
-| `tieBreaker` | `string (<= 80)` | No | Who breaks a tie; the owner if left empty |
+| `tieBreaker` | `string (<= 80)` | No | Tie-breaker; defaults to the owner if left empty |
 | `question` | `string (<= 300)` | Yes | What has to be decided |
 | `options` | `array<object> (<= 20)` | No | What can be chosen |
 | `background` | `string (<= 10000)` | No | What one should know before deciding |
@@ -270,6 +270,45 @@ Moves decisions to the trash, from where they can be restored. Tasks no longer w
 | --- | --- | --- | --- |
 | `decisions` | `array<key(decision)> (<= 1000)` | Yes | The decisions that were written |
 
+### Discard an unsaved decision draft (`decision.discard-draft`)
+
+Discards an unsaved decision draft; it can be restored within 10 seconds and is purged afterwards.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person, or agent after confirmation |
+| Feature | `decision.unsaved` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `draft` | `key(decision-draft)` | Yes | Key of an unsaved decision draft |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `draft` | `key(decision-draft)` | Yes | Key of an unsaved decision draft |
+| `restorableUntil` | `date-time` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `missing` | This draft cannot be found. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "draft": "decision-draft:example"
+  }
+}
+```
+
 ### Read a decision (`decision.get`)
 
 The question, its options with their points, background, outcome and reason, and what waits for it.
@@ -320,6 +359,101 @@ The question, its options with their points, background, outcome and reason, and
 | --- | --- |
 | `missing` | Decision not found |
 
+### Read decision history (`decision.history`)
+
+Lists every change, vote, objection, comment and rule-derived step (vote start, extensions, deadline, tie, outcome and carry-out) for a decision in chronological order, with author and agent attribution.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `decision.history` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `decision` | `key(decision)` | Yes | — |
+| `question` | `string (<= 300)` | Yes | — |
+| `state` | `enum (9)` | Yes | — |
+| `archived` | `boolean` | Yes | — |
+| `entries` | `array<object> (<= 500)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `missing` | This decision cannot be found. |
+
+#### Example
+
+```json
+{
+  "input": {
+    "decision": "decision:7d4e2a90-4c1b-4e8f-9a21-5f8b3c10d2e4"
+  }
+}
+```
+
+### Import legacy decision drafts (`decision.import-drafts`)
+
+Imports unsaved decision drafts left on this device by earlier Team and Personal versions without duplicates.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `decision.unsaved` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `entries` | `array<object> (<= 50)` | Yes | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `imported` | `array<key(decision-draft)> (<= 50)` | Yes | — |
+| `skipped` | `integer (0..50)` | Yes | — |
+
+### Keep an unsaved decision draft (`decision.keep-draft`)
+
+Saves half-written decision words on this device scoped by account and workspace so they survive language, window or account switches and restarts.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `decision.unsaved` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `draft` | `key(decision-draft)` | No | Key of an unsaved decision draft |
+| `target` | `string \| null` | No | — |
+| `question` | `string (<= 300)` | No | — |
+| `options` | `array<string (<= 200)> (<= 20)` | No | — |
+| `background` | `string (<= 10000)` | No | — |
+| `reason` | `string (<= 10000)` | No | — |
+| `ownWords` | `string (<= 200)` | No | — |
+| `closes` | `date-time \| null` | No | — |
+| `priority` | `enum: none \| low \| medium \| high \| urgent` | No | — |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `draft` | `key(decision-draft)` | Yes | Key of an unsaved decision draft |
+
 ### List decisions (`decision.list`)
 
 Finds decisions by words, state and relation. Without a state: those to decide first, then those to look at again, then the decided ones.
@@ -363,6 +497,36 @@ Finds decisions by words, state and relation. Without a state: those to decide f
 }
 ```
 
+### List unsaved decision drafts (`decision.list-drafts`)
+
+Lists unsaved decision drafts kept on this device for the current account and workspace, including drafts imported from earlier Team or Personal versions.
+
+| Property | Value |
+| --- | --- |
+| Kind | Read |
+| Rights | Person or agent |
+| Feature | `decision.unsaved` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `includeDiscarded` | `boolean` | No | Whether to include drafts discarded within the 10-second Undo window |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `drafts` | `array<object> (<= 100)` | Yes | — |
+
+#### Example
+
+```json
+{
+  "input": {}
+}
+```
+
 ### Raise an objection (`decision.object`)
 
 Record your objection to this outcome. Leave it empty to withdraw it.
@@ -392,7 +556,7 @@ Record your objection to this outcome. Leave it empty to withdraw it.
 
 | Code | Meaning |
 | --- | --- |
-| `changed` | The record changed. Review it before confirming. |
+| `changed` | The record changed. Check it before confirming. |
 | `not-voting` | It isn't open for votes |
 | `reworded` | The question or an option has changed. Read it before you choose. |
 
@@ -418,7 +582,7 @@ No input.
 
 ### Prepare a decision (`decision.propose`)
 
-Privately prepares an answer, reason and task changes, shown only when it is your turn to decide. Does not vote, decide or change a task. The suggestion expires when the question or counted ballots change.
+Privately prepares an answer, reason, and task changes, shown only when it is your turn to decide. Does not vote, decide, or change a task. The suggestion expires when the question or counted ballots change.
 
 | Property | Value |
 | --- | --- |
@@ -449,15 +613,35 @@ Privately prepares an answer, reason and task changes, shown only when it is you
 | Code | Meaning |
 | --- | --- |
 | `archived` | Restore this decision from the archive first. |
-| `changed` | The record changed. Review it before confirming. |
+| `changed` | The record changed. Check it before confirming. |
 | `competing` | There are two versions of the question or an option. Choose one first. |
 | `decided` | This decision has been made. Reopen it before making changes. |
 | `no-option` | There is no such option |
 | `nothing-chosen` | Choose an option or write what you decided |
 | `replaced` | This decision has been replaced. Open its successor instead. |
 | `reworded` | The question or an option has changed. Read it before you choose. |
-| `task-changed` | A related task changed or is no longer available. Review the updated effects before deciding. |
+| `task-changed` | A related task changed or is no longer available. Check the updated effects before deciding. |
 | `unrelated` | Choose a task related to this decision or waiting for it. |
+
+### Purge an expired decision draft (`decision.purge-draft`)
+
+By the module itself: permanently removes a discarded decision draft once its 10-second Undo window has expired.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `decision.unsaved` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `draft` | `key(decision-draft)` | Yes | Key of an unsaved decision draft |
+
+#### Answer
+
+No output.
 
 ### Decide again (`decision.reopen`)
 
@@ -515,6 +699,37 @@ Brings decisions back out of the trash, or out of the archive when they aren't i
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `decisions` | `array<key(decision)> (<= 1000)` | Yes | The decisions that were written |
+
+### Restore a discarded decision draft (`decision.restore-draft`)
+
+Restores a recently discarded decision draft within the 10-second Undo window for the account that wrote it.
+
+| Property | Value |
+| --- | --- |
+| Kind | Silent device write |
+| Rights | Person only |
+| Feature | `decision.unsaved` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `draft` | `key(decision-draft)` | Yes | Key of an unsaved decision draft |
+
+#### Answer
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `draft` | `key(decision-draft)` | Yes | Key of an unsaved decision draft |
+| `question` | `string (<= 300)` | Yes | — |
+
+#### Refusals
+
+| Code | Meaning |
+| --- | --- |
+| `expired` | The 10-second Undo window for this draft has passed. |
+| `missing` | This draft cannot be found. |
+| `wrong-account` | Switch back to the account that wrote this draft to restore it. |
 
 ### Ask anew (`decision.reword`)
 
@@ -705,3 +920,4 @@ Takes one's own ballot back while the vote runs.
 | Feature | Name | Declarations | Description |
 | --- | --- | --- | --- |
 | `decision.discussion` | Discuss a decision | `decision.object` | Record your objection to this outcome. Leave it empty to withdraw it. |
+| `decision.history` | History of a decision | `decision.history` | Lists every change, vote, objection, comment and rule-derived step (vote start, extensions, deadline, tie, outcome and carry-out) for a decision in chronological order, with author and agent attribution. |

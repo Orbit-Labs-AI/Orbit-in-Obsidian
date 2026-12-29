@@ -3,7 +3,7 @@ import type { Context, ModuleState, Moment, Name } from "../../kernel/index.ts";
 
 const NAMED = 4;
 const again: Name = { zh: "再试一次", en: "Try again" };
-const nameOf = ({ of }: ModuleState): Name => of.name ?? of.words ?? { zh: of.id, en: of.id };
+const nameOf = ({ of }: ModuleState): Name => of.name ?? { zh: of.id, en: of.id };
 
 function stillWith(names: readonly Name[]): Name {
   if (!names.length) return { zh: "", en: "" };
@@ -17,14 +17,14 @@ function stillWith(names: readonly Name[]): Name {
 export function failedModules(context: Context, changed: () => void): () => readonly StateEntry[] {
   const since = new Map<string, Moment>();
   let parts: readonly ModuleState[] = [];
-  context.modules(all => {
+  context.defer(context.modules(all => {
     parts = all;
     const failed = new Set(all.filter(({ state }) => state === "failed").map(({ of }) => of.id));
     const gone = [...since.keys()].filter(id => !failed.has(id)), came = [...failed].filter(id => !since.has(id));
     for (const id of gone) since.delete(id);
     for (const id of came) since.set(id, new Date(context.now()).toISOString() as Moment);
     if (gone.length || came.length) changed();
-  });
+  }));
   return () => {
     const failed = new Map(parts.filter(({ of }) => since.has(of.id)).map(part => [part.of.id, part]));
     const below = (part: ModuleState): ModuleState[] => part.takes.flatMap(id => failed.has(id) ? [failed.get(id)!, ...below(failed.get(id)!)] : []);

@@ -1,3 +1,4 @@
+import { logFolder, orbitFolder } from "../../../shared/orbit-root.ts";
 import { isUtf8 } from "node:buffer";
 import { moveGroups, type MoveJournal } from "../../pages/carried-moves.ts";
 import type { Guard, Moving } from "../../../contracts/guard.ts";
@@ -30,6 +31,7 @@ interface Parts {
   readonly team: DesktopGuard;
   readonly signing: Pick<Settings, "signs" | "sshKey">;
   readonly guard: Guard;
+  ignoresChanged(): void;
   readonly receive: ((paths: readonly string[]) => Promise<void>) | undefined;
   readonly port: CarrierPort;
   readonly now: () => number;
@@ -91,6 +93,7 @@ export class Exchange {
   readonly #renames = new Map<string, string>();
   #moves: readonly Rename[] = [];
   readonly #occupied = new Set<string>();
+  readonly #reviewed = new Map<string, string>();
   #aside = new Set<string>();
   get copies() { return this.#is.folder.copies; }
   readonly #apart = new Map<string, string | null>();
@@ -113,7 +116,7 @@ export class Exchange {
   invalidateRules() {
     this.#coverage.clear();
     this.#refresh = true;
-    this.#is.guard.ignoresChanged(this.ignored);
+    this.#is.ignoresChanged();
   }
 
   #authorized() {
@@ -336,6 +339,7 @@ export class Exchange {
         pick.applied = true;
       }
       this.#open.delete(path);
+      this.#reviewed.delete(path);
       this.#is.folder.resolved(path);
       this.held.delete(path);
       if (this.#apart.delete(path)) this.#dirty = true;
@@ -387,8 +391,10 @@ export class Exchange {
       const notes = this.#is.carriedMoves ? noteRenames(this.#apart, this.#there, this.#renames) : [];
       this.#moves = notes.concat(caseRenames(this.#apart, this.#there, notes));
       this.#occupied.clear();
+      const departing = new Map(this.#moves.map(({ from, seen }) => [from, seen]));
       for (const { from, to, seen } of this.#moves) {
-        if (folder.files.has(from) && folder.files.get(to)?.oid === this.#there.get(to)) this.#occupied.add(to);
+        const occupant = folder.files.get(to);
+        if (folder.files.has(from) && occupant && departing.get(to) !== occupant.oid) this.#occupied.add(to);
         if (!folder.files.has(from) && folder.files.get(to)?.oid === seen && !this.#there.has(from)) {
           this.#apart.set(to, seen);
           this.#dirty = true;
@@ -423,7 +429,7 @@ export class Exchange {
       if (why) this.held.set(path, why); else this.held.delete(path);
     }
     await this.#checkouts(signal);
-    const collisions = this.#list("clash").filter(path => this.#apart.get(path) === null && !path.startsWith("Orbit/"));
+    const collisions = this.#list("clash").filter(path => this.#apart.get(path) === null && !path.startsWith(orbitFolder));
     this.#aside = await untracked(this.#is.repo, this.#is.copy.head, collisions, signal);
     for (const path of collisions) if (!this.#aside.has(path)) this.held.set(path, "busy");
     await this.#inspect(signal);
@@ -458,7 +464,7 @@ export class Exchange {
   }
 
   #pendingLog(path: string) {
-    return !!this.#is.receive && path.startsWith("Orbit/log/") && this.#there.has(path) && this.#apart.has(path);
+    return !!this.#is.receive && path.startsWith(logFolder) && this.#there.has(path) && this.#apart.has(path);
   }
 
   async #readLog(signal: AbortSignal) {
@@ -473,7 +479,7 @@ export class Exchange {
     for (const path of pending) if (!this.held.has(path) && !this.#touched.has(path) && this.#way(path) === "settled" && await folder.unchanged(path)) ready.push(path);
     if (ready.length) {
       try {
-        await receive(ready.map(path => path.slice(6)));
+        await receive(ready.map(path => path.slice(orbitFolder.length)));
         for (const path of ready) if (!this.#touched.has(path) && await folder.unchanged(path)) {
           this.#apart.delete(path);
           this.#dirty = true;
@@ -490,6 +496,7 @@ export class Exchange {
 
   async #inspect(signal: AbortSignal, extra?: readonly string[]) {
     const { folder, guard } = this.#is;
+    if (guard !== this.#guard || guard.generation !== this.#generation) this.#reviewed.clear();
     this.#guard = guard;
     this.#generation = guard.generation;
     const candidates = extra ?? (this.#refresh ? new Set([...folder.files.keys(), ...this.#there.keys(), ...this.#open]) : this.#open);
@@ -560,12 +567,12 @@ export class Exchange {
 
   async #logs(files: Moving[], signal: AbortSignal) {
     const { repo, folder } = this.#is;
-    const missing = new Map(files.flatMap(file => file.gone && file.version && /^Orbit\/log\/[^/]+\/[^/]+\.jsonl$/.test(file.path)
+    const missing = new Map(files.flatMap(file => file.gone && file.version && file.path.startsWith(logFolder) && /^[^/]+\/[^/]+\.jsonl$/.test(file.path.slice(logFolder.length))
       ? [[file.path, file.version] as const] : []));
     if (!missing.size) return;
     const devices = new Set([...missing.keys()].map(path => path.split("/")[2]));
     const versions = new Map(missing);
-    for (const [path, oid] of this.#there) if (path.startsWith("Orbit/log/") && devices.has(path.split("/")[2])
+    for (const [path, oid] of this.#there) if (path.startsWith(logFolder) && devices.has(path.split("/")[2])
       && folder.files.get(path)?.oid === oid && !this.#open.has(path)) versions.set(path, oid);
     const removed = new Map<string, string>(), kept = new Map<string, string>();
     const names = [...versions.keys()], specs = [...versions.values()].map(oid => ({ oid }));
@@ -715,7 +722,7 @@ export class Exchange {
         }
         const pick = this.#picks.get(path);
         if (pick?.version === this.#version(path) && pick.action === "send") pick.applied = true;
-        this.#newLog ||= path.startsWith("Orbit/log/") && folder.files.has(path);
+        this.#newLog ||= path.startsWith(logFolder) && folder.files.has(path);
         this.#set(path, "100644", folder.files.get(path)?.oid ?? null);
         this.#apart.delete(path);
       }
@@ -836,7 +843,7 @@ export class Exchange {
         }
         if (chosen) { pick.applied = true; folder.resolved(path); }
         await passed("landed");
-        this.#newLog ||= path.startsWith("Orbit/log/") && !!bytes;
+        this.#newLog ||= path.startsWith(logFolder) && !!bytes;
         brought.push(bytes ? { path } : { path, gone: true });
       } catch (error) {
         this.held.set(path, fileIssue(error));
@@ -888,6 +895,9 @@ export class Exchange {
       if (!port.join) { this.held.set(path, "clash"); continue; }
       const base = this.#apart.get(path) ?? null, peer = this.#there.get(path) ?? null;
       const pending = folder.joining.get(path);
+      const version = (base ?? "-") + ":" + this.#version(path);
+      if (!pending && this.#reviewed.get(path) === version) { this.held.set(path, "clash"); continue; }
+      this.#reviewed.delete(path);
       const oid = () => folder.files.get(path)?.oid ?? null;
       const seen = oid();
       if (pending && (pending.base !== base || pending.peer !== peer || pending.result !== seen)) {
@@ -938,6 +948,9 @@ export class Exchange {
         const [result] = await port.join([entry], signal, { land, current, copy: allowCopy });
         if (!result || result.path !== path || "hold" in result || !installed || !current() ||
             (result.bytes && blobId(repo.objectFormat, result.bytes)) !== oid() || !await this.#approved([path], signal)) {
+          if (result?.path === path && "hold" in result && result.hold === "clash" && !result.retry && !installed && !pending && current()) {
+            this.#reviewed.set(path, version);
+          }
           if (!this.held.has(path)) this.held.set(path, result && "hold" in result ? result.hold : "clash");
           continue;
         }
