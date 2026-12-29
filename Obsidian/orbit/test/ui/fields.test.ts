@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fakeFrame } from "./fakes.ts";
 import { Refusal } from "../../src/kernel/index.ts";
 import { NoteList } from "../../src/ui/parts/notes/notes.ts";
 import { choices } from "../../src/ui/parts/people/people.ts";
@@ -42,7 +43,7 @@ test("Only unpublished months with Chinese holidays enabled warn by the month ti
       };
       const win = Object.assign(new EventTarget(), { document: Object.assign(new EventTarget(), { querySelector: () => null, body: { classList: { contains: () => false } } }), matchMedia: () => ({ matches: false }) });
       const slip = new DateSlip({ spec }, {
-        win: { value: win, peek: () => win }, host: { language: { value: language }, keys: () => () => {} },
+        win: { value: win, peek: () => win }, host: { ...fakeFrame(), language: { value: language }, keys: () => () => {} },
         report(error: unknown) { throw error; },
       });
       const words: string[] = [];
