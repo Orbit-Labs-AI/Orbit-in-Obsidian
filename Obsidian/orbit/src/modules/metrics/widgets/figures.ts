@@ -37,7 +37,7 @@ function widget(id: string, { of, title, less, beside, shared, advanced, offered
     const metrics = of.flatMap(metric => define(metric) ?? []), unit = metrics[0]!.unit;
     const value = together(metrics.map(one => valueOf(shown, one.id))), before = day ? null : together(metrics.map(one => beforeOf(shown, one.id))), more: Words[] = [];
     if (value !== null) {
-      if (before !== null) more.push(changeOf(value, before));
+      if (before !== null) more.push(changeOf(value, before, shown));
       const cut = less ? valueOf(shown, less) : null, second = beside && define(beside[0]), n = second ? valueOf(shown, second.id) : null, agents = shared ? metrics.reduce((sum, one) => sum + byAgents(shown, one.id), 0) : 0;
       if (cut) more.push(fill(value >= cut ? ["净增 {some}", "net {some}"] : ["净减 {some}", "{some} fewer in all"], { some: amountOf(Math.abs(value - cut), unit) }));
       if (second && n && !(day && second.id === "metrics.active-days")) more.push(fill(beside[1], { n: numberOf(n), some: amountOf(n, second.unit) }));

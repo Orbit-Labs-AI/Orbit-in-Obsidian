@@ -16,7 +16,7 @@ export function members(label: (person: string) => Words, show: (person: string)
         const parts = scores.team.map(part => ({ id: part.id, name: name(part), value: one.parts.find(p => p.id === part.id)?.points ?? 0 }));
         const who = label(one.person);
         return [{
-          id: one.person, label: one.before === null ? who : fill(["{who}，{change}", "{who}, {change}"], { who, change: changeOf(one.score, one.before) }),
+          id: one.person, label: one.before === null ? who : fill(["{who}，{change}", "{who}, {change}"], { who, change: changeOf(one.score, one.before, shown) }),
           value: one.score, parts,
         }];
       });

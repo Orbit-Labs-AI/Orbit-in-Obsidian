@@ -3,7 +3,7 @@ import { identityChanged, identityReads, type IdentityReads } from "../../contra
 import { Refusal, settings, type Day, type Draw, type Of } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
 import { addDays, daysBetween, isDay } from "../../shared/day.ts";
-import { AlertBar, Button, ChartGrid, copyChartRows, toast, uncopiedRows, DateSlip, derived, EditableWord, fill, h, LoadingState, mount, Page, sentence, state, today, type ChartTile, type Line, type State, type Tool, type Words } from "../../ui/index.ts";
+import { AlertBar, Button, ChartGrid, copyChartRows, DateSlip, derived, EditableWord, FilterChip, h, LoadingState, menu, mount, Page, popover, sentence, state, toast, today, uncopiedRows, type ChartTile, type Child, type Line, type State, type Tool, type Words } from "../../ui/index.ts";
 import { alone } from "./alone.ts";
 import { byMemberAllowed } from "./population.ts";
 import { team } from "./team.ts";
@@ -15,9 +15,9 @@ import { dayOf, spanOf } from "./words.ts";
 
 const YEAR = 371, advanced: Words = ["高级", "Advanced"];
 const words = {
-  more: ["更多", "More"], grid: ["全部数字", "All numbers"], return: ["返回", "Back"], copy: ["复制为 CSV", "Copy as CSV"],
-  title: ["统计", "Statistics"], days: ["时段", "Period"], day: ["日期", "Day"], metric: ["指标", "Metric"], arrange: ["自定义", "Customize"], done: ["完成", "Done"], again: ["重试", "Try again"],
-  failed: ["暂时读不到统计数字。", "The numbers can’t be read right now."], back: ["最近 {days}", "the last {days}"],
+  grid: ["全部数字", "All numbers"], return: ["返回", "Back"], copy: ["复制为 CSV", "Copy as CSV"],
+  title: ["统计", "Statistics"], days: ["时段", "Period"], day: ["日期", "Day"], choose: ["查看某一天…", "Look at one day…"], whose: ["统计范围", "Whose figures"], metric: ["指标", "Metric"], arrange: ["自定义", "Customize"], done: ["完成", "Done"], again: ["重试", "Try again"],
+  failed: ["暂时读不到统计数字。", "The numbers can’t be read right now."],
 } as const satisfies Record<string, Words>;
 
 export interface Subject {
@@ -135,43 +135,48 @@ export const page = ({ version, openFolder }: Subject): Draw => (screen, stay) =
       };
     };
 
+    /** A day that the period no longer holds goes with it. */
+    life.effect(() => { const span = Number(days.value), at = day.peek(); if (at && daysBetween(at, now.peek()) >= span) day.value = null; });
+    const spans = [...new Set<number>([...periods, look.days])].sort((a, b) => a - b).map(one => { const [zh, en] = spanOf(one); return { id: String(one), label: [zh, en.charAt(0).toUpperCase() + en.slice(1)] as Words }; });
+    const scopeChoices = () => {
+      const people = allowed.value ? roster.value.value?.people ?? [] : [];
+      return [...new Set(["everyone", "me", ...people.map(row => row.person).filter(person => person !== stay.me)])];
+    };
     const more = (): readonly Line[] => {
-      const daily = standing.peek().find(one => one.id === "daily");
-      const rows = daily && tileOf(daily).rows;
+      const daily = standing.peek().find(one => one.id === "daily"), rows = daily && tileOf(daily).rows;
       return [
-        { id: "metrics.grid", label: words.grid, onPress: () => { grid.value = true; } },
+        ...grid.peek() ? [] : [{ id: "metrics.grid", label: words.grid, icon: "layout-dashboard", onPress: () => { grid.value = true; } }],
+        ...together ? [{ id: "metrics.who", label: words.whose, icon: "users", onPress: menu(() => scopeChoices().map(id => ({ id: `metrics.who.${id}`, label: label(id), checked: who.value === id, onPress: () => { who.value = id; } }))) }] : [],
+        { id: "metrics.day", label: words.choose, icon: "calendar", onPress: popover({ title: words.day, head: "heard", draw: close => h(DateSlip, { spec: {
+          label: words.day, savedDate: day.peek() ?? "", savedTime: "", savedRepeat: "", today: now.value, withTime: false, withRepeat: false, clearable: false, chineseHolidays: false, cues: [],
+          onCommit: to => { if (to && to !== day.peek()) choose(to as Day); close(); }, onClear: () => {}, onClose: () => close(),
+        } }) }) },
         ...rows ? [{ id: "metrics.copy", label: words.copy, icon: "copy", onPress: async () => { uncopied.value = await copyChartRows(ground, place.peek(), rows()); } }] : [],
       ];
     };
-    const tools = (): readonly Tool[] => grid.value ? [
-      ...(!arranging.value ? [{ id: "metrics.return", label: words.return, icon: "arrow-left", onPress: () => { grid.value = false; } }] : []),
-      { id: "metrics.arrange", label: arranging.value ? words.done : words.arrange, icon: arranging.value ? "check" : "settings-2", onPress: () => { arranging.value = !arranging.peek(); } },
-    ] : [];
-    const say = () => {
-      const { day } = focus.value, span = Number(days.value), answer = current(period.value.value);
-      const people = allowed.value ? roster.value.value?.people ?? [] : [];
-      const choices = [...new Set(["everyone", "me", ...people.map(row => row.person).filter(person => person !== stay.me)])];
-      const subject = together && h(EditableWord, { name: ["统计范围", "Whose figures"], value: label(who.value), change: { options: choices.map(id => ({ id, label: label(id) })), value: who } });
-      const options = [...new Set<number>([...periods, look.days])].sort((a, b) => a - b).map(one => ({ id: String(one), label: spanOf(one) })), word = h(EditableWord, { name: words.days, change: { options, value: days } });
-      if (day) return sentence(together ? ["{who}在{day}这一天。重新看{period}。", "{who} on {day}. Show {period} again."] : ["{day}这一天。重新看{period}。", "On {day}. Show {period} again."], {
-        who: subject,
-        day: h(EditableWord, { name: words.day, value: dayOf(day), change: { slip: close => h(DateSlip, { spec: {
-          label: words.day, savedDate: day, savedTime: "", savedRepeat: "", today: now.value, withTime: false, withRepeat: false, clearable: false, chineseHolidays: false, cues: [], onCommit: to => { if (to !== day) choose(to as Day); close(); }, onClear: () => {}, onClose: () => close(),
-        } }) } }),
-        period: h(EditableWord, { name: words.days, value: fill(words.back, { days: spanOf(span) }), change: { turn: () => choose(null) } }),
-      });
-      if (together) return sentence(answer?.before ? ["{who}最近{days}的情况，与之前的{before}对比。", "{who} over the last {days}, compared with the {before} before."] : ["{who}最近{days}的情况。", "{who} over the last {days}."], { who: subject, days: word, before: spanOf(span) });
-      return answer?.before ? sentence(["最近{days}，与之前的{before}对比。", "The last {days}, compared with the {before} before."], { days: word, before: spanOf(span) }) : sentence(["最近{days}。", "The last {days}."], { days: word });
+    const tools = (): readonly Tool[] => !grid.value ? [] : [
+      ...arranging.value ? [] : [{ id: "metrics.back", icon: "arrow-left", label: words.return, onPress: () => { grid.value = false; } }],
+      { id: "metrics.arrange", icon: arranging.value ? "check" : "settings-2", label: arranging.value ? words.done : words.arrange, onPress: () => { arranging.value = !arranging.peek(); } },
+    ];
+    /** Whose numbers these are, and the one day that somebody looks at. */
+    const narrowing = (): Child => {
+      const { day } = focus.value, choices = scopeChoices();
+      return [
+        day && h(FilterChip, { key: "day", label: dayOf(day), onRemove: () => { choose(null); } }),
+        together && h(EditableWord, { key: "who", name: words.whose, value: label(who.value), change: { options: choices.map(id => ({ id, label: label(id) })), value: who } }),
+      ];
     };
     return () => {
       const { coverage } = focus.value.answer ?? {}, error = period.error.value ?? single.error.value ?? year.error.value, tiles = standing.value.filter(({ offered }) => !offered || (period.value.value && offered(period.value.value)));
       const retry = () => { again.value += 1; };
       return h(Page, {
-        title: words.title,
-        ...(grid.value ? { tools: tools() } : { more }),
-        news: [say(), !!coverage?.says.length && sentence([coverage.says.map(one => one.zh).join(""), coverage.says.map(one => one.en).join(" ")], {}, "side"), coverage?.history === "failed" && h(Button, { label: words.again, icon: "refresh-cw", onPress: retry })],
+        title: words.title, tools: tools(), more, wide: grid.value, views: { label: words.days, value: days, options: spans }, counts: narrowing(),
+        news: [
+          !!error && h(AlertBar, { tone: "crit", text: error instanceof Refusal ? [error.says.zh, error.says.en] : words.failed, exits: [{ label: words.again, onPress: retry }] }),
+          !!coverage?.says.length && sentence([coverage.says.map(one => one.zh).join(""), coverage.says.map(one => one.en).join(" ")], {}, "side"),
+          coverage?.history === "failed" && h(Button, { label: words.again, icon: "refresh-cw", onPress: retry }),
+        ],
       },
-        !!error && h(AlertBar, { tone: "crit", text: error instanceof Refusal ? [error.says.zh, error.says.en] : words.failed, exits: [{ label: words.again, onPress: retry }] }),
         uncopied.value && uncopiedRows(uncopied.value),
         sources.value && (grid.value
           ? h(ChartGrid, { key: place.value, label: words.title, place: place.value, tiles: tiles.map(tileOf), arranging, onShown: ids => { shown.value = ids; } })
