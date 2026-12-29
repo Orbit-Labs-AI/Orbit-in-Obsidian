@@ -268,3 +268,5 @@ node Obsidian/orbit/server/telemetry/pulse.ts serve
 
 - `src/shared/match/pinyin-data.ts`：收录自 Unicode 18.0.0 Unihan（<https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip>）的通用规范汉字（kTGH）及普通话读音（kTGHZ2013 与 kXHC1983），采用 `Unicode-3.0` 许可证。
 - `src/shared/match/t2s-data.ts`：收录自 `opencc-js` 1.4.2 TSCharacters（源自 `opencc-data`，<https://github.com/nk2028/opencc-data>）的繁简对照，采用 `Apache-2.0` 许可证。
+
+`skills/obsidian-skills/` 中内置的 Obsidian 格式技能（Obsidian Markdown、Bases 和 JSON Canvas）来自 `obsidianmd/obsidian-skills`，采用 `MIT` 许可证，版权归 Steph Ango（@kepano）所有；许可证原文见 `skills/obsidian-skills/LICENSE`，声明见 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)。

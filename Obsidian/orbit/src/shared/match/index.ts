@@ -31,7 +31,9 @@ interface IndexedRecord<T> {
   readonly nameFold: string;
   readonly altFold: string;
   readonly oldFolds: readonly string[] | null;
+  readonly oldInitMasks: readonly number[] | null;
   readonly sympFolds: readonly string[] | null;
+  readonly sympInitMasks: readonly number[] | null;
   readonly charMask: number;
   readonly directAsciiMask: number;
   readonly nameWordInitMask: number;
@@ -66,9 +68,8 @@ function buildRecord<T>(entry: MatchEntry<T>, order: number): IndexedRecord<T> {
   buildSylScratch.fill(0);
   buildInitPairScratch.fill(0);
   let charMask = 0, directAsciiMask = 0, hanMaskLo = 0, hanMaskHi = 0, flags = 0;
-  let nameWordInitMask = 0, altWordInitMask = 0;
 
-  function addField(raw: string, han = 0, ascii = 0): string {
+  function addField(raw: string, han = 0, ascii = 0): { readonly folded: string; readonly initMask: number } {
     const folded = foldText(raw);
     const masks = computeTextMasks(folded, raw, buildSylScratch, buildInitPairScratch);
     charMask |= masks.charMask;
@@ -78,23 +79,29 @@ function buildRecord<T>(entry: MatchEntry<T>, order: number): IndexedRecord<T> {
     if (masks.hasHan) flags |= FLAG_HAS_HAN | han;
     if (masks.directAsciiMask) flags |= ascii;
     flags |= masks.isoIuvMask << FLAG_ISO_IUV_SHIFT;
-    if (han === FLAG_NAME_HAN) nameWordInitMask = masks.wordInitMask;
-    if (han === FLAG_ALT_HAN) altWordInitMask = masks.wordInitMask;
-    return folded;
+    return { folded, initMask: masks.wordInitMask };
   }
 
-  function foldAliases(names?: readonly string[]): string[] | null {
+  function foldAliases(names?: readonly string[]): { readonly folds: readonly string[]; readonly initMasks: readonly number[] } | null {
     if (!names?.length) return null;
-    const folded: string[] = [];
-    for (const name of names) folded.push(addField(name));
-    return folded;
+    const folds: string[] = [], initMasks: number[] = [];
+    for (const name of names) {
+      const field = addField(name);
+      folds.push(field.folded);
+      initMasks.push(field.initMask);
+    }
+    return { folds, initMasks };
   }
 
-  const nameFold = addField(entry.name, FLAG_NAME_HAN, FLAG_NAME_ASCII);
-  const altFold = entry.altName ? addField(entry.altName, FLAG_ALT_HAN, FLAG_ALT_ASCII) : "";
+  const nameField = addField(entry.name, FLAG_NAME_HAN, FLAG_NAME_ASCII);
+  const altField = entry.altName ? addField(entry.altName, FLAG_ALT_HAN, FLAG_ALT_ASCII) : null;
+  const nameFold = nameField.folded, altFold = altField?.folded ?? "";
+  const nameWordInitMask = nameField.initMask, altWordInitMask = altField?.initMask ?? 0;
 
-  const oldFolds = foldAliases(entry.oldNames);
-  const sympFolds = foldAliases(entry.symptoms);
+  const oldFields = foldAliases(entry.oldNames);
+  const sympFields = foldAliases(entry.symptoms);
+  const oldFolds = oldFields?.folds ?? null, oldInitMasks = oldFields?.initMasks ?? null;
+  const sympFolds = sympFields?.folds ?? null, sympInitMasks = sympFields?.initMasks ?? null;
   if (sympFolds) flags |= FLAG_HAS_SYMPTOMS;
   const hasHan = (flags & FLAG_HAS_HAN) !== 0;
   const sylBloom = hasHan ? buildSylScratch.slice() : null;
@@ -107,7 +114,9 @@ function buildRecord<T>(entry: MatchEntry<T>, order: number): IndexedRecord<T> {
     nameFold,
     altFold,
     oldFolds,
+    oldInitMasks,
     sympFolds,
+    sympInitMasks,
     charMask,
     directAsciiMask,
     nameWordInitMask,
@@ -141,6 +150,7 @@ function scoreIndexed<T>(rec: IndexedRecord<T>, plan: QueryPlan, field: MatchFie
     initials = rec.altWordInitMask;
   } else {
     folded = (field === "oldName" ? rec.oldFolds : rec.sympFolds)![index]!;
+    initials = (field === "oldName" ? rec.oldInitMasks : rec.sympInitMasks)![index]!;
   }
   return scoreField(folded, raw, field, !!(flags & han), ascii, (flags >>> FLAG_ISO_IUV_SHIFT) & 7,
     initials, rec.sylBloom, rec.initPairBloom, plan, detailed);

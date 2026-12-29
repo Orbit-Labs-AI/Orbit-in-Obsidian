@@ -69,6 +69,11 @@ describe("every wait for Chrome ends", { concurrency: 2 }, () => {
     const chrome = await openChrome();
     try {
       const page = await chrome.page("data:text/html,<input autofocus>");
+      for (let turn = 0; ; turn += 1) {
+        if (await page.run(() => Boolean(document.querySelector("input"))).catch(() => false)) break;
+        if (turn >= 250) throw new Error("the page never showed its input");
+        await pause(20);
+      }
       await page.run(() => { const seen: string[] = []; Object.assign(window, { seen }); for (const kind of ["compositionend", "blur"]) addEventListener(kind, () => { seen.push(kind); }, true); document.querySelector("input")!.focus(); });
       await page.compose("zhong");
       const other = await chrome.page("about:blank");

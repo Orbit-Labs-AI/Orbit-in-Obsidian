@@ -10,7 +10,7 @@ import { updateSettings } from "../../../src/kernel/index.ts";
 import { receiveRequest, requests, stopRequest } from "../../../src/contracts/agent.ts";
 import { below, commentOf, comments, createComment, replyTo } from "../../../src/contracts/comment.ts";
 import { allow, evidence, letters, publish, remember, send, stop } from "../../../src/contracts/delivery.ts";
-import { triggers, type TriggerCode } from "../../../src/contracts/editor.ts";
+import { triggers, type TriggerCode, type TriggerFound } from "../../../src/contracts/editor.ts";
 import { removeDevice, updateAgent } from "../../../src/contracts/identity.ts";
 import { asking, digestOf, sendings, TRIGGER, type Asker } from "../../../src/contracts/mention.ts";
 import { createTask, tasks } from "../../../src/contracts/task.ts";
@@ -23,6 +23,15 @@ import { domHost } from "../../ui/dom-host.ts";
 import { about } from "../alphaino/harbour.ts";
 import { Lab } from "../alphaino/lab.ts";
 import { agent, Mac, note, pair, text } from "./pair.ts";
+
+async function foundRows<T>(found: TriggerFound<T>): Promise<readonly T[]> {
+  const value = await found;
+  if (!("items" in value)) return value;
+  if (!(Symbol.asyncIterator in value.more)) return [...value.items, ...await value.more];
+  const out = [...value.items];
+  for await (const batch of value.more) out.push(...batch);
+  return out;
+}
 
 test("Bob hears only signed progress; one reply is Alice’s agent’s, in Bob’s shared thread", { tags: ["delivery.send", "delivery.reach", "delivery.proof", "agent.request", "agent.answer-in-note"] }, async t => {
   const { alice, bob } = await pair(t);
@@ -350,7 +359,7 @@ test("the comment picker offers Alice’s named Mac and the press covers the dis
   const asker = await ready!, list = await menu!;
   await bob.rest();
   const query = { query: "Alice", note: "", where: "short" as const, sends: true, asksAgents: true, inside: [], signal: stay.signal };
-  const choices = await list.find(query) as readonly Row[];
+  const choices = await foundRows(list.find(query));
   const row = choices.find(item => item.is === "agent" && item.agent.person === alice.person);
   assert.ok(row, "Alice is missing from Bob’s list");
   const name = list.text(row, query)!.trim(), words = name + " please check this table";
@@ -392,7 +401,7 @@ test("the comment picker offers Alice’s named Mac and the press covers the dis
   assert.ok("done" in await again);
   await bob.rest(); await alice.copy(bob);
   assert.equal(alice.program.runs.length, 2);
-  const reasons = await list.find({ ...query, asksAgents: false }) as readonly Row[];
+  const reasons = await foundRows(list.find({ ...query, asksAgents: false }));
   assert.equal(reasons.some(item => item.is === "agent" && item.place), false, "a reason field has Send but cannot ask an agent");
   const conflict = { ...pick, id: "second", from: name.length + 1, to: name.length * 2 + 1,
     value: JSON.stringify({ ...JSON.parse(pick.value), wish: { model: null, thinking: null, at: bob.address } }) };

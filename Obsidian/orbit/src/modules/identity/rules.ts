@@ -531,6 +531,12 @@ export function vouches(list: List, me: Me, key: KeyText, device: DeviceId, pers
     && (key === me.key ? !hasLeft(row) : standing(list, me, key) === "alive");
 }
 
+export function wasVouched(list: List, me: Me, key: KeyText, device: DeviceId, person: PersonId): boolean {
+  const row = list.get(key);
+  return row?.card?.device === device && row.card.person === person
+    && (key === me.key || row.answer === "yes");
+}
+
 export function waitingCount(list: List, me: Me, claimKeys: Iterable<KeyText>): number {
   const all = new Set<KeyText>();
   for (const key of claimKeys) if (!isOld(key) && !isUnsigned(key)) all.add(key);
