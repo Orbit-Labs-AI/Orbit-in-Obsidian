@@ -1,27 +1,42 @@
-import { commentOf, createComment, draftOf, replyTo, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
-import { drafts, type ComposerOptions, type PickedItem } from "../../../contracts/editor.ts";
-import type { Json, Key, Stay } from "../../../kernel/index.ts";
+import { whyNot } from "../../../contracts/agent.ts";
+import { commentOf, createComment, draftOf, replyTo, threads, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
+import { drafts, type ComposerOptions } from "../../../contracts/editor.ts";
+import { aboutOf, namesOf, recipients, type Asker, type Handle } from "../../../contracts/mention.ts";
+import type { Gesture, Json, Key, Name as Words, Stay } from "../../../kernel/index.ts";
+import { parse } from "../../../shared/markdown/parser.ts";
 import { reasonOf } from "./words.ts";
 
 type Said = { readonly text: string; readonly names: readonly { readonly from: number; readonly to: number; readonly target: Json }[]; readonly comment: CommentKey };
 export type Writes = Pick<ComposerOptions, "draft" | "send">;
 
-function targetOf(value: string): Json | null {
-  try {
-    const { target } = JSON.parse(value) as { readonly target?: { readonly to?: Json } };
-    return target && typeof target.to === "string" ? target as Json : null;
-  } catch {
-    return null;
-  }
+export interface Asks {
+  readonly asker: Asker | null;
+  fileOf(path: string): Promise<Key<"file">>;
+  press(): Gesture | undefined;
+  now(): number;
 }
-const namesOf = (picks: readonly PickedItem[]) => picks.flatMap(({ from, to, value }) => {
-  const target = targetOf(value);
-  return target ? [{ from, to, target }] : [];
-});
+const NOBODY: Asks = { asker: null, fileOf: async () => { throw new Error("no notes here"); }, press: () => undefined, now: () => 0 };
 
-const carry = (stay: Stay, write: (said: Said, key: string) => Promise<unknown>): Writes["send"] => async (text, { key, picks }) => {
-  const comment = commentOf(key), writing = write({ text, names: namesOf(picks), comment }, key).then(() => null, reasonOf);
-  stay.leaving(async () => { await writing; });
+const thingOf = (key: Key): Handle["on"] => key.startsWith("file:") ? { to: "file", file: key as Key<"file"> } : { to: "item", item: key };
+const handle = (on: Handle["on"]): Handle => ({ on, seen: null, words: null, why: "here" });
+const hereOf = (comment: CommentKey, on: readonly (Key | null)[]): readonly [Handle, ...Handle[]] =>
+  [handle({ to: "item", item: comment }), ...on.flatMap(key => key === null ? [] : [handle(thingOf(key))])];
+
+const carry = (stay: Stay, on: () => readonly (Key | null)[], asks: Asks, write: (said: Said, key: string) => Promise<unknown>): Writes["send"] => async (text, { key, picks, lapsed }) => {
+  const { asker, fileOf } = asks, comment = commentOf(key), press = asks.press(), at = new Date(asks.now()).toISOString();
+  let left = false;
+  const go = async (): Promise<Words | null> => {
+    const names = await namesOf(picks, fileOf), leave = async (): Promise<void> => { left = true; await write({ text, names: names as unknown as Said["names"], comment }, key); };
+    if (asker) {
+      const { to, dropped } = recipients(picks, parse(text), null, lapsed);
+      const out = await asker.send({ key, asker: stay.me, words: text, names, to, dropped, about: aboutOf(hereOf(comment, on()), names), answer: "reply", source: comment, at, signal: stay.signal, press, leave });
+      if ("stopped" in out && out.stopped !== "sent") return whyNot(out.stopped, out);
+    }
+    if (!left) await leave();
+    return null;
+  };
+  const writing = go().catch(reasonOf);
+  stay.leaving(async () => { if (left) await writing; });
   const refused = await writing;
   return refused ? { failed: stay.say(refused) } : { done: true, made: comment };
 };
@@ -32,12 +47,12 @@ export function draftedOn(stay: Pick<Stay, "all" | "me">, on: Key, same: (one: K
   return keys.includes(on) ? on : keys[0] ?? on;
 }
 
-export const startOn = (stay: Stay, on: Key, started: (thread: ThreadKey) => void): Writes => ({
+export const startOn = (stay: Stay, on: Key, started: (thread: ThreadKey) => void, asks: Asks = NOBODY): Writes => ({
   draft: draftOf(stay.me, { on }),
-  send: carry(stay, async (said, key) => { started((await stay.call(createComment, { on: { item: on }, ...said }, { key })).out.thread); }),
+  send: carry(stay, () => [on], asks, async (said, key) => { started((await stay.call(createComment, { on: { item: on }, ...said }, { key })).out.thread); }),
 });
 
-export const replyIn = (stay: Stay, thread: ThreadKey): Writes => ({
+export const replyIn = (stay: Stay, thread: ThreadKey, asks: Asks = NOBODY): Writes => ({
   draft: draftOf(stay.me, { reply: thread }),
-  send: carry(stay, async (said, key) => { await stay.call(replyTo, { thread, ...said }, { key }); }),
+  send: carry(stay, () => [thread, stay.get(threads, thread)?.on ?? null], asks, async (said, key) => { await stay.call(replyTo, { thread, ...said }, { key }); }),
 });

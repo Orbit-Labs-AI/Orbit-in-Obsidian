@@ -348,6 +348,7 @@ export const Thread = component({
   let prevStatus = ui.props.peek().status;
   let holding = true;
   let holdTarget: Hold | null = null;
+  let revealed = false;
   let expectedScroll: number | null = null;
   let lastScrollTop = 0;
   let lastMaxScroll = 0;
@@ -363,6 +364,7 @@ export const Thread = component({
     holding = true;
     holdTarget = null;
     expectedScroll = null;
+    revealed = false;
   };
 
   const releaseHold = () => {
@@ -392,11 +394,17 @@ export const Thread = component({
         ? { kind: "end" }
         : { kind: target.kind, id: target.id, focused: null };
     }
+    const revealSection = () => {
+      if (revealed) return;
+      revealed = true;
+      rootRef.current?.scrollIntoView({ block: "nearest" });
+    };
     const held = holdTarget;
     if (held.kind === "end") {
       followBottom.value = true;
       showLatest.value = false;
       setScroll(el, el.scrollHeight);
+      revealSection();
       return;
     }
     const index = entries.findIndex(entry => entry.id === held.id);
@@ -419,8 +427,10 @@ export const Thread = component({
           article.focus({ preventScroll: true });
         }
       }
+      revealSection();
     } else {
       setScroll(el, heights.top(index));
+      revealSection();
     }
   };
 
@@ -695,32 +705,35 @@ export const Thread = component({
     if (!actions || actions.length === 0) return null;
     const first = actions[0]!;
     const rest = actions.slice(1);
+    const quietFirst = first.id === "copy";
     return createElement("div", ui.at("entry-actions"),
-      createElement(UnfoldingAction, {
-        key: first.id,
-        icon: first.icon,
-        label: first.label,
-        words: "unfold",
-        toward: "start",
-        blocked: first.blocked,
-        tone: first.danger ? "danger" : undefined,
-        onPress: first.onPress,
-      }),
-      rest.length > 0 && createElement(UnfoldingAction, {
-        key: "more",
-        icon: "ellipsis",
-        label: ui.words("moreActions"),
-        words: "unfold",
-        toward: "start",
-        onPress: menu(rest.map(action => ({
-          id: action.id,
-          label: action.label,
-          icon: action.icon,
-          section: action.section ?? (action.danger ? "danger" : "other"),
-          blocked: action.blocked,
-          onPress: action.onPress,
-        })), { label: ui.words("entryActions") }),
-      }));
+      createElement("span", ui.at("entry-action", { quiet: quietFirst }),
+        createElement(UnfoldingAction, {
+          key: first.id,
+          icon: first.icon,
+          label: first.label,
+          words: "unfold",
+          toward: "start",
+          blocked: first.blocked,
+          tone: first.danger ? "danger" : undefined,
+          onPress: first.onPress,
+        })),
+      rest.length > 0 && createElement("span", ui.at("entry-action", { quiet: true }),
+        createElement(UnfoldingAction, {
+          key: "more",
+          icon: "ellipsis",
+          label: ui.words("moreActions"),
+          words: "unfold",
+          toward: "start",
+          onPress: menu(rest.map(action => ({
+            id: action.id,
+            label: action.label,
+            icon: action.icon,
+            section: action.section ?? (action.danger ? "danger" : "other"),
+            blocked: action.blocked,
+            onPress: action.onPress,
+          })), { label: ui.words("entryActions") }),
+        })));
   };
 
   const drawEntry = (entry: ThreadEntry, lang: "zh" | "en", isUnreadStart: boolean) => {

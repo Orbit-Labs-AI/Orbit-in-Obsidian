@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  commentModule, commentOf, comments, commentWindowDialog, createComment, openNew, openThread,
-  reopenThread, replyTo, resolveThread, threadOf, threads,
+  commentModule, commentOf, comments, commentWindowDialog, createComment, deleteComment, deleteThread,
+  deleted as commentDeletedEvent, openNew, openThread, reopenThread, replyTo, resolveThread, restoreComment,
+  restoreThread, restored as commentRestoredEvent, threadOf, threads,
   type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import { createCommentModule, default as defaultCommentModule, type CommentOptions, type CommentWindow } from "../../../src/modules/comment/index.ts";
-import { standingOf } from "../../../src/modules/comment/rules.ts";
-import { contract, implement, resolveConflict, undo, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
+import { hasDeletedUnseen, linesOf, standingOf } from "../../../src/modules/comment/rules.ts";
+import { agree, contract, implement, questions, resolveConflict, undo, type By, type Key, type Module, type Operation, type Options } from "../../../src/kernel/index.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Device as BaseDevice, World } from "../../kit/world/world.ts";
 
@@ -816,4 +817,389 @@ test("no comment operation requests external services and live views inspect onl
   stop();
   assert.equal(shown, 15);
   assert.ok(looked <= 5 && drawn <= 5);
+});
+
+test("delete and restore comment and thread keep replies under a deleted placeholder and emit deleted and restored events", { tags: ["comment.delete", "comment.agent-write"] }, async () => {
+  const seenEvents: string[] = [];
+  const watcher = contract({
+    id: "comment-delete-watch",
+    name: { zh: "观察", en: "Watch" },
+    follows: {
+      onDeleted: { event: commentDeletedEvent, runs: "once", feature: "comment.delete" },
+      onRestored: { event: commentRestoredEvent, runs: "once", feature: "comment.delete" },
+    },
+  });
+  const watchMod: Module = {
+    of: watcher,
+    load: async () => ({
+      default: implement(watcher, () => ({
+        follows: {
+          onDeleted: happened => { seenEvents.push("deleted:" + happened.record); },
+          onRestored: happened => { seenEvents.push("restored:" + happened.record); },
+        },
+      })),
+    }),
+  };
+
+  const { one, two, meet, world } = await start(["gh-ann", "gh-bo"], {
+    extraModules: [watchMod],
+    moduleOptions: index => index === 0 ? { myIds: by => [by.person, "legacy-ann"] } : {},
+  });
+
+  const first = await one.call(createComment, { on: { item: NOTE_A }, text: "First comment" });
+  const thread = first.out.thread;
+  const reply = await one.as(AGENT)(
+    replyTo,
+    { thread, after: first.out.comment, text: "Agent answer" },
+    { expect: one.thread(thread)!.$.revision },
+  );
+  await meet();
+
+  await one.call(
+    deleteComment,
+    { comment: first.out.comment },
+    { expect: [one.comment(first.out.comment)!.$.revision, one.thread(thread)!.$.revision] },
+  );
+  await world.run();
+  await meet();
+
+  for (const who of [one, two]) {
+    assert.equal(who.comment(first.out.comment), undefined);
+    assert.equal(who.device.orbit.me.fate(comments, first.out.comment), "deleted");
+    assert.equal(who.comment(reply.out.comment)?.said.text, "Agent answer");
+    const lines = linesOf(
+      who.allComments().filter(row => row.thread === thread),
+      key => who.device.orbit.me.fate(comments, key),
+    );
+    assert.deepEqual(lines, [
+      { comment: first.out.comment, is: "deleted", to: null },
+      { comment: reply.out.comment, is: "here", to: null },
+    ]);
+  }
+  assert.ok(seenEvents.includes("deleted:" + first.out.comment));
+  const trashed = one.device.orbit.store.lookUp.deleted(comments, first.out.comment)!;
+  assert.equal(trashed.said.text, "First comment");
+  assert.deepEqual([...one.device.orbit.store.lookUp.deletedOf(comments)].map(row => row.comment), [first.out.comment]);
+
+  await one.call(restoreComment, { comment: first.out.comment }, { expect: trashed.$.revision });
+  await world.run();
+  await meet();
+
+  for (const who of [one, two]) {
+    assert.equal(who.comment(first.out.comment)?.said.text, "First comment");
+    assert.equal(who.allComments().length, 2);
+  }
+  assert.ok(seenEvents.includes("restored:" + first.out.comment));
+
+  await one.call(
+    deleteComment,
+    { comment: reply.out.comment },
+    { expect: [one.comment(reply.out.comment)!.$.revision, one.thread(thread)!.$.revision] },
+  );
+  assert.equal(one.comment(reply.out.comment), undefined);
+  assert.equal(one.thread(thread)!.last, first.out.comment);
+  const trashedAgentReply = one.device.orbit.store.lookUp.deleted(comments, reply.out.comment)!;
+  await one.call(restoreComment, { comment: reply.out.comment }, { expect: trashedAgentReply.$.revision });
+  assert.equal(one.comment(reply.out.comment)?.said.text, "Agent answer");
+  assert.equal(one.thread(thread)!.last, reply.out.comment);
+
+  await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
+  await meet();
+  for (const who of [one, two]) {
+    assert.equal(who.thread(thread), undefined);
+    assert.equal(who.device.orbit.me.fate(threads, thread), "deleted");
+  }
+  const trashedThread = one.device.orbit.store.lookUp.deleted(threads, thread)!;
+  await one.call(restoreThread, { thread }, { expect: trashedThread.$.revision });
+  await meet();
+  for (const who of [one, two]) {
+    assert.equal(who.thread(thread)?.on, NOTE_A);
+    assert.equal(who.allComments().length, 2);
+  }
+});
+
+test("delete and restore enforce author, agent ask-first, unknown authors, private notes and stale revisions", { tags: ["comment.delete", "comment.agent-write", "comment.authorship"] }, async () => {
+  let visibility: "shared" | "private" | "unknown" = "shared";
+  const { one, two, meet, world } = await start(["gh-ann", "gh-bo"], {
+    moduleOptions: () => ({ privacy: () => visibility }),
+  });
+
+  const first = await one.call(createComment, { on: { item: NOTE_A }, text: "Ann words" });
+  const thread = first.out.thread;
+  const agentReply = await one.as(AGENT)(
+    replyTo,
+    { thread, text: "AlphainO words" },
+    { expect: one.thread(thread)!.$.revision },
+  );
+  await meet();
+
+  await assert.rejects(one.call(deleteComment, { comment: first.out.comment }), refused("unseen"));
+  await assert.rejects(one.call(deleteThread, { thread }), refused("unseen"));
+
+  const before = committedActs(two.device).length;
+  await assert.rejects(
+    two.call(deleteComment, { comment: first.out.comment }, { expect: two.comment(first.out.comment)!.$.revision }),
+    refused("not-yours"),
+  );
+  await assert.rejects(
+    two.call(deleteComment, { comment: agentReply.out.comment }, { expect: two.comment(agentReply.out.comment)!.$.revision }),
+    refused("not-yours"),
+  );
+  await assert.rejects(
+    two.call(deleteThread, { thread }, { expect: two.thread(thread)!.$.revision }),
+    refused("not-yours"),
+  );
+  assert.equal(committedActs(two.device).length, before);
+
+  await assert.rejects(
+    one.as(AGENT)(deleteComment, { comment: first.out.comment }, { expect: one.comment(first.out.comment)!.$.revision }),
+    refused("not-yours"),
+  );
+  await assert.rejects(
+    one.as({ person: "gh-ann", agent: { id: "codex" } })(
+      deleteComment,
+      { comment: agentReply.out.comment },
+      { expect: one.comment(agentReply.out.comment)!.$.revision },
+    ),
+    refused("not-yours"),
+  );
+  await assert.rejects(
+    one.as(AGENT)(deleteComment, { comment: agentReply.out.comment }, { expect: one.comment(agentReply.out.comment)!.$.revision }),
+    refused("ask-first"),
+  );
+
+  const agentDeleteInput = { comment: agentReply.out.comment };
+  const agentExpect = [one.comment(agentReply.out.comment)!.$.revision, one.thread(thread)!.$.revision];
+  const dry = await one.as(AGENT)(deleteComment, agentDeleteInput, { dry: true, key: "agent-del-1", expect: agentExpect });
+  assert.ok(dry.plan?.seal);
+  await assert.rejects(
+    one.as(AGENT)(deleteComment, agentDeleteInput, { key: "agent-del-1", plan: dry.plan!.seal, expect: agentExpect }),
+    refused("ask-first"),
+  );
+  const question = [...one.device.orbit.me.all(questions)].find(q => q.plan.seal === dry.plan!.seal)!;
+  assert.ok(question);
+  await one.call(agree, { question: question.key }, { press: one.device.orbit.press() });
+  await one.as(AGENT)(deleteComment, agentDeleteInput, { key: "agent-del-1", plan: dry.plan!.seal, expect: agentExpect });
+  assert.equal(one.comment(agentReply.out.comment), undefined);
+
+  await meet();
+  const deletedAgentRow = one.device.orbit.store.lookUp.deleted(comments, agentReply.out.comment)!;
+  await assert.rejects(
+    two.call(restoreComment, { comment: agentReply.out.comment }, { expect: deletedAgentRow.$.revision }),
+    refused("not-yours"),
+  );
+  await one.call(restoreComment, { comment: agentReply.out.comment }, { expect: deletedAgentRow.$.revision });
+  assert.equal(one.comment(agentReply.out.comment)?.said.text, "AlphainO words");
+
+  const staleCommentRev = one.comment(first.out.comment)!.$.revision;
+  const staleThreadRev = one.thread(thread)!.$.revision;
+  const agentFollowUp = await one.as(AGENT)(replyTo, { thread, after: first.out.comment, text: "Wait, read this first!" });
+
+  await assert.rejects(
+    one.call(deleteComment, { comment: first.out.comment }, { expect: [staleCommentRev, staleThreadRev] }),
+    (error: unknown) => {
+      assert.ok(error instanceof Error && "code" in error && (error as { code: string }).code === "changed");
+      const detail = (error as { detail?: { fields?: { field: string; now: unknown }[] } }).detail;
+      assert.ok(detail?.fields?.some(f => f.field === "last" && f.now === agentFollowUp.out.comment));
+      return true;
+    },
+  );
+  await assert.rejects(
+    one.call(deleteThread, { thread }, { expect: staleThreadRev }),
+    (error: unknown) => {
+      assert.ok(error instanceof Error && "code" in error && (error as { code: string }).code === "changed");
+      const detail = (error as { detail?: { in?: string; id?: string } }).detail;
+      assert.equal(detail?.in, threads.id);
+      assert.equal(detail?.id, thread);
+      return true;
+    },
+  );
+  assert.ok(one.comment(first.out.comment));
+  assert.ok(one.thread(thread));
+
+  const beforeBoThreadRev = one.thread(thread)!.$.revision;
+  const boReply = await two.call(replyTo, { thread, after: first.out.comment, text: "Colleague reply" });
+  await meet();
+  await assert.rejects(
+    one.call(deleteComment, { comment: first.out.comment }, { expect: [one.comment(first.out.comment)!.$.revision, beforeBoThreadRev] }),
+    (error: unknown) => {
+      assert.ok(error instanceof Error && "code" in error && (error as { code: string }).code === "changed");
+      const detail = (error as { detail?: { fields?: { field: string; now: unknown }[] } }).detail;
+      assert.ok(detail?.fields?.some(f => f.field === "last" && f.now === boReply.out.comment));
+      return true;
+    },
+  );
+  await assert.rejects(
+    one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision }),
+    refused("not-yours"),
+  );
+
+  const revBeforeEdit = one.comment(first.out.comment)!.$.revision;
+  const currentFirst = one.comment(first.out.comment)!;
+  await world.finish(one.device.orbit.store.commit({
+    by: { person: "gh-ann" },
+    via: "window",
+    op: "comment.update",
+    do: [{
+      in: comments.id,
+      id: first.out.comment,
+      seen: [currentFirst.$.last.act],
+      over: { said: [currentFirst.$.made.act] },
+      set: { said: { text: "Updated wording", names: [] } },
+    }],
+  }));
+  await assert.rejects(
+    one.call(deleteComment, { comment: first.out.comment }, { expect: revBeforeEdit }),
+    refused("changed"),
+  );
+
+  const mysteryId = commentOf("mystery-author");
+  await world.finish(one.device.orbit.store.commit({
+    by: { person: "unknown" },
+    via: "window",
+    op: createComment.id,
+    do: [{
+      in: comments.id,
+      id: mysteryId,
+      made: true,
+      seen: [],
+      set: { thread, after: null, said: { text: "No known author", names: [] }, reactions: {} },
+    }],
+  }));
+  await assert.rejects(
+    one.call(deleteComment, { comment: mysteryId }, { expect: one.comment(mysteryId)!.$.revision }),
+    refused("unknown-author"),
+  );
+
+  for (visibility of ["private", "unknown"] as const) {
+    const actsBefore = committedActs(one.device).length;
+    await assert.rejects(
+      one.call(deleteComment, { comment: first.out.comment }, { expect: one.comment(first.out.comment)!.$.revision }),
+      refused("private"),
+    );
+    await assert.rejects(
+      one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision }),
+      refused("private"),
+    );
+    assert.equal(committedActs(one.device).length, actsBefore);
+  }
+  visibility = "shared";
+  await one.call(deleteComment, { comment: first.out.comment }, { expect: one.comment(first.out.comment)!.$.revision });
+  const deletedFirst = one.device.orbit.store.lookUp.deleted(comments, first.out.comment)!;
+  visibility = "private";
+  await assert.rejects(
+    one.call(restoreComment, { comment: first.out.comment }, { expect: deletedFirst.$.revision }),
+    refused("private"),
+  );
+});
+
+test("two devices apart: deleted here and answered there stays marked, then keeps or deletes again", { tags: ["comment.delete"] }, async () => {
+  const { one, two, meet } = await start(["me", "me"]);
+  const first = await one.call(createComment, { on: { item: NOTE_A }, text: "Check harbour depth" });
+  const thread = first.out.thread;
+  await meet();
+
+  await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
+  const reply = await two.call(replyTo, { thread, text: "New soundings arrived!" }, { expect: two.thread(thread)!.$.revision });
+  await meet();
+
+  for (const who of [one, two]) {
+    const live = who.thread(thread);
+    assert.ok(live, "thread deleted here and answered there must remain visible");
+    assert.equal(hasDeletedUnseen(live!), true);
+    assert.equal(who.comment(reply.out.comment)?.said.text, "New soundings arrived!");
+  }
+
+  await one.call(restoreThread, { thread }, { expect: one.thread(thread)!.$.revision });
+  await meet();
+  for (const who of [one, two]) {
+    assert.equal(hasDeletedUnseen(who.thread(thread)!), false);
+    assert.equal(who.allComments().length, 2);
+  }
+
+  await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
+  const secondReply = await two.call(replyTo, { thread, text: "Second unseen answer" }, { expect: two.thread(thread)!.$.revision });
+  await meet();
+  assert.equal(hasDeletedUnseen(one.thread(thread)!), true);
+
+  await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
+  await meet();
+  for (const who of [one, two]) {
+    assert.equal(who.thread(thread), undefined);
+    assert.equal(who.device.orbit.me.fate(threads, thread), "deleted");
+    assert.equal(who.comment(secondReply.out.comment)?.said.text, "Second unseen answer");
+  }
+});
+
+test("ops.undo on comment.create, comment.reply (person and agent), delete and delete-thread works across restarts", { tags: ["comment.delete", "comment.agent-write"] }, async () => {
+  const { one } = await start(["gh-ann"]);
+  const press = () => one.device.orbit.press();
+
+  const created = await one.call(createComment, { on: { item: NOTE_A }, text: "Solo create to undo" });
+  const undoneCreate = await one.call(
+    undo,
+    { act: created.act! },
+    { press: press(), expect: [one.comment(created.out.comment)!.$.revision, one.thread(created.out.thread)!.$.revision] },
+  );
+  assert.equal(undoneCreate.out.undone, 2);
+  assert.equal(one.comment(created.out.comment), undefined);
+  assert.equal(one.thread(created.out.thread), undefined);
+
+  const kept = await one.call(createComment, { on: { item: NOTE_A }, text: "Keep this thread" });
+  const thread = kept.out.thread;
+  const personReply = await one.call(replyTo, { thread, text: "My own reply" }, { expect: one.thread(thread)!.$.revision });
+  const undonePersonReply = await one.call(
+    undo,
+    { act: personReply.act! },
+    { press: press(), expect: [one.comment(personReply.out.comment)!.$.revision, one.thread(thread)!.$.revision] },
+  );
+  assert.ok(undonePersonReply.out.undone >= 2);
+  assert.equal(one.comment(personReply.out.comment), undefined);
+  assert.equal(one.thread(thread)!.last, kept.out.comment);
+
+  const agentReply = await one.as(AGENT)(replyTo, { thread, text: "Agent reply to undo after restart" }, { expect: one.thread(thread)!.$.revision });
+  await one.device.close();
+  await one.open();
+
+  const undoneAgentReply = await one.call(
+    undo,
+    { act: agentReply.act! },
+    { press: press(), expect: [one.comment(agentReply.out.comment)!.$.revision, one.thread(thread)!.$.revision] },
+  );
+  assert.ok(undoneAgentReply.out.undone >= 2);
+  assert.equal(one.comment(agentReply.out.comment), undefined);
+  assert.equal(one.thread(thread)!.last, kept.out.comment);
+
+  const delComment = await one.call(
+    deleteComment,
+    { comment: kept.out.comment },
+    { expect: [one.comment(kept.out.comment)!.$.revision, one.thread(thread)!.$.revision] },
+  );
+  await one.device.close();
+  await one.open();
+  assert.equal(one.comment(kept.out.comment), undefined);
+
+  const trashedAfterRestart = one.device.orbit.store.lookUp.deleted(comments, kept.out.comment)!;
+  const undoneDelete = await one.call(
+    undo,
+    { act: delComment.act! },
+    { press: press(), expect: [trashedAfterRestart.$.revision, one.thread(thread)!.$.revision] },
+  );
+  assert.ok(undoneDelete.out.undone >= 1);
+  assert.equal(one.comment(kept.out.comment)?.said.text, "Keep this thread");
+  assert.equal(one.thread(thread)!.last, kept.out.comment);
+
+  const delThread = await one.call(deleteThread, { thread }, { expect: one.thread(thread)!.$.revision });
+  await one.device.close();
+  await one.open();
+  assert.equal(one.thread(thread), undefined);
+
+  const trashedThread = one.device.orbit.store.lookUp.deleted(threads, thread)!;
+  const undoneDeleteThread = await one.call(
+    undo,
+    { act: delThread.act! },
+    { press: press(), expect: trashedThread.$.revision },
+  );
+  assert.equal(undoneDeleteThread.out.undone, 1);
+  assert.equal(one.thread(thread)?.on, NOTE_A);
 });

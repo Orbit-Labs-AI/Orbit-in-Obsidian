@@ -9,7 +9,7 @@ import {
   renderSafeMarkdown,
   SAFE_BREAK,
 } from "./safe-markdown.ts";
-import type { Base, FieldHost, Shape, ShowOptions, Tick, Ticked } from "./types.ts";
+import type { Base, FieldHost, Shape, ShownName, ShowOptions, Tick, Ticked } from "./types.ts";
 import { detectLanguage, FIELD_WORDS, say } from "./words.ts";
 
 const LINE_BLOCK_LEADER =
@@ -194,6 +194,37 @@ export async function draw(
   el.replaceChildren(...next.childNodes);
 }
 
+export function markNames(el: HTMLElement, source: string, names: readonly ShownName[]): void {
+  const doc = el.ownerDocument;
+  const texts = (): Text[] => {
+    const found: Text[] = [];
+    const walker = doc.createTreeWalker(el, 4);
+    while (walker.nextNode()) found.push(walker.currentNode as Text);
+    return found;
+  };
+  for (const { from, to, title } of names) {
+    const words = source.slice(from, to);
+    if (!words) continue;
+    let left = source.slice(0, from).split(words).length - 1;
+    for (const node of texts()) {
+      let at = node.data.indexOf(words);
+      while (at >= 0 && left > 0) {
+        left--;
+        at = node.data.indexOf(words, at + words.length);
+      }
+      if (at < 0) continue;
+      const name = node.splitText(at);
+      name.splitText(words.length);
+      const chip = doc.createElement("span");
+      chip.className = "orbit-pick-chip";
+      chip.title = title;
+      name.replaceWith(chip);
+      chip.append(name);
+      break;
+    }
+  }
+}
+
 export function sourceAt(
   el: HTMLElement,
   source: string,
@@ -352,6 +383,7 @@ export class Shown extends Component {
   readonly #shape: Shape;
   readonly #note: () => string;
   readonly #onTick: ((tick: Tick) => Promise<Ticked>) | undefined;
+  #names: readonly ShownName[];
   #text: string;
   #drawn: Component | undefined;
   #errorBar: HTMLElement | undefined;
@@ -365,6 +397,7 @@ export class Shown extends Component {
       readonly text: string;
       readonly shape?: Shape;
       readonly note: () => string;
+      readonly names?: readonly ShownName[];
       readonly onTick?: (tick: Tick) => Promise<Ticked>;
     },
   ) {
@@ -374,6 +407,7 @@ export class Shown extends Component {
     this.#note = options.note;
     this.#onTick = options.onTick;
     this.#text = options.text;
+    this.#names = options.names ?? [];
     const doc = parent.ownerDocument;
     this.el = doc.createElement("div");
     this.el.className = "orbit-shown markdown-rendered";
@@ -403,6 +437,7 @@ export class Shown extends Component {
   }
 
   async update(text: string): Promise<void> {
+    if (text !== this.#text) this.#names = [];
     this.#text = text;
     this.#showError("");
     await this.#render();
@@ -416,6 +451,7 @@ export class Shown extends Component {
     await draw(this.#app, next, this.#text, this.#shape, this.#note(), owner, {
       interactiveCheckboxes: Boolean(this.#onTick),
     });
+    markNames(next, this.#text, this.#names);
     if (old) this.removeChild(old);
     if (this.#drawn === owner && !this.#gone) {
       this.el.replaceChildren(...next.childNodes);
@@ -457,6 +493,7 @@ export function createShow(host: FieldHost, parent: HTMLElement, options: ShowOp
     text: options.text,
     ...(options.shape ? { shape: options.shape } : {}),
     note: noteOf(host.app, options.note),
+    ...(options.names ? { names: options.names } : {}),
     ...(options.onTick ? { onTick: options.onTick } : {}),
   });
   return host.owner.addChild(shown);

@@ -1,0 +1,47 @@
+import { whyNot } from "../../../contracts/agent.ts";
+import type { CommentKey } from "../../../contracts/comment.ts";
+import { sendings, type Ask, type Asker, type Unfinished } from "../../../contracts/mention.ts";
+import type { Gesture, Name, Stay } from "../../../kernel/index.ts";
+import { ActionRow, Button, asWritten, fill, h, sentence, state, type Child, type Life, type Live } from "../../../ui/index.ts";
+import { reasonOf, words } from "./words.ts";
+
+const nameIn = ({ words: text, names, to }: Ask): string => {
+  const at = names.find(({ target }) => target.to === "agent" && target.person === to.person && target.agent === to.agent);
+  return at ? text.slice(at.from, at.to).replace(/^\[?@\{?|\}$|\]\(.*$/g, "") : to.agent;
+};
+
+export interface Unasked { look(): void; under(comment: CommentKey): Child }
+
+export function unaskedIn(stay: Stay, life: Life, asker: Live<Asker | null>, pressed: (event: unknown) => Gesture | undefined): Unasked {
+  const left = state<readonly Unfinished[]>([]), trouble = state<{ readonly key: string; readonly why: Name } | null>(null);
+  let turn = 0;
+  const look = (): void => {
+    const now = ++turn, from = asker.peek();
+    if (!from) { left.value = []; return; }
+    void from.unfinished().then(found => { if (now === turn && !life.ended) left.value = found; }, () => undefined);
+  };
+  life.effect(() => { void asker.value; look(); });
+  if (!life.ended) life.own(stay.live(sendings, {}, look));
+  const act = (key: string, work: (from: Asker) => Promise<unknown>) => async (): Promise<void> => {
+    const from = asker.peek();
+    if (!from) return;
+    trouble.value = null;
+    try { await work(from); } catch (error) { trouble.value = { key, why: reasonOf(error) }; }
+    look();
+  };
+  return {
+    look,
+    under(comment) {
+      const one = left.value.find(({ sending }) => sending.source === comment);
+      if (!one) return null;
+      const { sending: { key }, open, why } = one;
+      const said = trouble.value?.key === key ? trouble.value.why : why && whyNot("stopped" in why ? why.stopped : why.why, why);
+      if (!open.length) return h(ActionRow, { key: "unasked", label: words.request }, sentence(words.checking, {}, "side"));
+      const agents = asWritten(open.map(nameIn).join(", "));
+      return h(ActionRow, { key: "unasked", label: words.request },
+        said ? sentence(words.unaskedWhy, { agents, reason: [said.zh.replace(/。$/, ""), said.en.replace(/\.$/, "")] }, "side") : sentence(words.unasked, { agents }, "side"),
+        h(Button, { label: words.askNow, onPress: ({ event }) => act(key, from => from.again(key, stay.signal, pressed(event)))() }),
+        h(Button, { label: words.discard, onPress: act(key, from => from.discard(key)) }));
+    },
+  };
+}

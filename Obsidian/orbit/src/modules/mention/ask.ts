@@ -50,6 +50,7 @@ export class Asking implements Asker {
   readonly #around: Around;
   readonly #kept: Kept;
   readonly #leaving = new Set<string>();
+  readonly #hindrance = new Map<string, Unasked | Stopped>();
   constructor(around: Around, kept: Kept) { this.#around = around; this.#kept = kept; }
 
   send(from: Send): Promise<Outcome | Stopped> {
@@ -118,7 +119,7 @@ export class Asking implements Asker {
       const live = () => { const one = this.#leaving.has(key) ? undefined : this.#stored(key); return one && one.asks[0].asker === this.#around.me() ? { one, is: standing(one, this.#around) } : null; };
       let at = live();
       if (at && (at.is === "draft" || at.is === "finished")) at = await this.#clear(key) ? null : live();
-      if (at && at.is !== "draft" && at.is !== "finished") found.push({ sending: at.one, open: at.is === "committed" ? this.#open(at.one) : [] });
+      if (at && at.is !== "draft" && at.is !== "finished") found.push({ sending: at.one, open: at.is === "committed" ? this.#open(at.one) : [], why: this.#hindrance.get(key) ?? null });
     }
     return found;
   }
@@ -126,7 +127,11 @@ export class Asking implements Asker {
   async #alone<T>(key: string, work: () => Promise<T | Stopped>): Promise<T | Stopped> {
     if (this.#leaving.has(key)) return { stopped: "leaving" };
     this.#leaving.add(key);
-    try { return await work(); } finally { this.#leaving.delete(key); }
+    try {
+      const out = await work(), result = out as Outcome | Stopped | null, why = result && ("open" in result ? result.open[0] : result);
+      if (why && this.#stored(key)) this.#hindrance.set(key, why); else this.#hindrance.delete(key);
+      return out;
+    } finally { this.#leaving.delete(key); }
   }
 
   async #clear(key: string): Promise<boolean> { try { await this.#kept.settle(key); return true; } catch { return false; } }
@@ -154,7 +159,8 @@ export class Asking implements Asker {
       if (why) { open.push({ ask, why }); continue; }
       try {
         const refused = await this.#around.create({ ask, until: sending.until }, seals[i]!);
-        if (refused === null) asked.push(ask.request); else open.push({ ask, why: refused === "plan-changed" ? "changed" : refused });
+        if (refused === null) asked.push(ask.request);
+        else open.push(typeof refused === "object" ? { ask, why: refused.cannot, says: refused.says } : { ask, why: refused === "plan-changed" ? "changed" : refused });
       } catch (cause) { open.push({ ask, why: "unsure", cause }); }
     }
     if (this.#stored(sending.key) && standing(sending, this.#around) === "finished") await this.#clear(sending.key);
@@ -181,7 +187,13 @@ export class Asking implements Asker {
     let stop: Stopped | null = null;
     for (const [i, ask] of open.entries()) {
       const offered = offers[i]!, why = "cannot" in offered ? offered.cannot : around.shares(ask) ? null : "not-shared" as const;
-      if (why || "cannot" in offered) { stop ??= { stopped: why!, to: ask.to }; if (first) return stop; skipped.push({ ask, why: why! }); continue; }
+      if (why || "cannot" in offered) {
+        const says = "cannot" in offered && offered.says ? { says: offered.says } : {};
+        stop ??= { stopped: why!, to: ask.to, ...says };
+        if (first) return stop;
+        skipped.push({ ask, why: why!, ...says });
+        continue;
+      }
       const { person, agent } = ask.to, { device, pays, stays, starts, change } = offered.offer, tools = toolsOf(ask, around);
       can.push(ask); seals.push(offered.seal); terms.push({ person, agent, device, pays, stays, starts, change, tools });
       targets.push({ kind: "agent", ownerId: person, agentId: agent }, ...tools.map(({ tool }) => ({ kind: "external-tool", toolId: tool }) as const));

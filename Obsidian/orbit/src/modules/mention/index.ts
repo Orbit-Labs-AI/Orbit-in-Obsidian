@@ -1,0 +1,139 @@
+import { agentModule, drivers, requestsBy, requestsView, type RequestsShown } from "../../contracts/agent.ts";
+import { comments } from "../../contracts/comment.ts";
+import { getBlocks } from "../../contracts/docmodel.ts";
+import { ensureFile, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
+import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
+import { requestKey, type Known, type Requests } from "../../contracts/mention.ts";
+import { listModels, modelModule } from "../../contracts/model.ts";
+import { files, filesChanged, Refusal, type Context, type Gesture, type Key, type Point, type Speaker, type Draw } from "../../kernel/index.ts";
+import { derived, screens, state, type Screens } from "../../ui/index.ts";
+import { inlay } from "../../ui/inlay.ts";
+import type { Around } from "./ask.ts";
+import { listOf, nameOf, type AgentRow } from "./list.ts";
+import { createMentionModule, type Window } from "./module.ts";
+import { Names } from "./names.ts";
+import { Notes } from "./notes.ts";
+import { askPerson } from "./question.ts";
+import { stripOf, type Model } from "./strip.ts";
+import { Waiting } from "./waiting.ts";
+import { refusals, words } from "./words.ts";
+
+const WHOLE = 200_000;
+
+const NOBODY: Requests = {
+  offer: async () => ({ cannot: "unavailable" }),
+  create: async () => "unavailable",
+  known: () => "unsure",
+  stop: async () => { throw new Refusal("off", { zh: "Agent 模块没有开启", en: "The agent module is off" }); },
+};
+
+function only<T>(context: Context, point: Point<any, T>, told: (code: T | undefined) => void): void {
+  let turn = 0;
+  context.items(point, ([item]) => {
+    const now = ++turn;
+    if (!item || item.code) return told(item?.code);
+    void item.load().then(code => { if (now === turn && !context.signal.aborted) told(code); });
+  });
+}
+
+export function wireMention(context: Context): { readonly around: Around; readonly window?: Window } {
+  const identity = state<IdentityReads | undefined>(undefined), told = state(0), register = state<FileRegister | undefined>(undefined), driven = state<readonly string[]>([]);
+  only(context, identityReads, code => { identity.value = code; });
+  only(context, fileRegister, code => { register.value = code; });
+  context.hear(identityChanged, () => { told.value += 1; });
+  context.items(drivers, items => { driven.value = items.map(({ data }) => data.agent); });
+  const agents = derived((): readonly AgentRow[] => {
+    void told.value;
+    return (identity.value?.localAgents() ?? []).map(({ id, name }) => ({ is: "agent", agent: { to: "agent", person: context.me, agent: id }, name, can: driven.value.filter(one => one === id).length === 1 }));
+  });
+  const names = derived(() => new Names(agents.value.map(({ agent, name }) => ({ address: agent, names: [name, agent.agent] })), context.workspace.kind === "team"));
+
+  const ui: Screens | null = context.has(screens) ? context.use(screens) : null, stay = ui?.stay(context.signal) ?? null;
+  const paying = new Map<string, Gesture>();
+  let port: Requests | undefined, press: Gesture | undefined;
+  if (stay) context.modules(() => { if (context.isOn(agentModule)) port ??= requestsBy(stay, () => press); });
+  const requests = (): Requests => port && context.isOn(agentModule) ? port : NOBODY;
+  const madeIn = (source: Key): Known => {
+    if (!source.startsWith("comment:")) return "unsure";
+    try { return context.get(comments, source as Key<"comment">) || context.fate(comments, source as Key<"comment">) === "deleted" ? "here" : "never"; } catch (error) {
+      if (error instanceof Refusal) return "unsure";
+      throw error;
+    }
+  };
+  const around: Around = {
+    offer: request => requests().offer(request),
+    create(request, seal) {
+      press = [...paying].find(([key]) => requestKey(key, request.ask.to) === request.ask.request)?.[1];
+      try { return requests().create(request, seal); } finally { press = undefined; }
+    },
+    known: request => requests().known(request),
+    stop: request => requests().stop(request),
+    made: madeIn,
+    me: () => context.me,
+    shares: ask => ask.asker === context.me && ask.to.person === context.me,
+    outside: () => null,
+    stands: ({ on }) => on.to !== "file" || register.peek()?.about(on.file).is !== "deleted",
+    watch(_about, changed, signal) {
+      const stop = register.peek()?.watch(changed);
+      if (stop) signal.addEventListener("abort", stop, { once: true });
+    },
+    question: async (shown, signal) => ui !== null && askPerson(ui, shown, signal, agent => nameOf(agents.peek(), agent)),
+  };
+  if (!ui || !stay) return { around };
+
+  const notes = context.has(files) ? new Notes(context.use(files)) : null, models = state<readonly Model[]>([]);
+  if (notes) {
+    context.hear(filesChanged, change => { notes.change(change); });
+    context.work.once("note-names", "idle", () => notes.fill(() => context.work.breathe()));
+  }
+  if (context.isOn(modelModule)) stay.answer(listModels, {}, answer => {
+    models.value = answer.models.map(({ model, name, levels, blocked }) => ({ model, name, levels, blocked: blocked && [blocked.says.zh, blocked.says.en] }));
+  }, () => { models.value = []; });
+  const { going, strip, lines, end } = stripOf({ host: ui.host, agents, models, names: () => names.peek() });
+  context.defer(end);
+  const list = listOf({
+    host: ui.host, notes, agents: () => agents.peek(), names: () => names.peek(),
+    fileOf: path => { const file: FileKey | undefined = register.peek()?.keyOf(path); return file ? { to: "file", file } : { to: "file", path }; },
+  });
+  const seen = state<{ readonly draw: Draw } | undefined>(undefined);
+  only(context, requestsView, code => { seen.value = code; });
+  const waiting = new Waiting({
+    host: ui.host, me: context.me, signal: context.signal, lines,
+    now: () => context.now(),
+    after: (ms, key, run) => context.work.after(ms, key, run),
+    report(error) { context.work.once("note-ask", "now", () => { throw error; }); },
+    press: event => ui.pressed(event),
+    nameOf: agent => nameOf(agents.peek(), agent),
+    draw(request, el, life, hide) {
+      const { draw } = seen.peek() ?? {};
+      if (draw) inlay(draw, el, life, stay, { host: ui.host, input: { on: request, done: true, end: { name: { zh: words.hide[0], en: words.hide[1] }, run: hide } } satisfies RequestsShown, pressed: event => ui.pressed(event) });
+    },
+    hasChoice: () => models.peek().length > 0,
+    async fileOf(path) {
+      const known = register.peek()?.keyOf(path);
+      if (known) return known;
+      if (context.workspace.kind !== "solo") throw new Refusal("private", refusals.private);
+      return (await stay.call(ensureFile, { path })).out.file;
+    },
+    async read(file, at) {
+      const { version, blocks } = (await stay.call(getBlocks, { file, at, budget: WHOLE })).out;
+      return { version, text: blocks.map(({ text }) => text).join("\n\n") };
+    },
+  });
+  context.defer(ui.host.language.subscribe(() => waiting.again()));
+  return { around, window: {
+    list: { ...list, going, strip, ...waiting.code },
+    panels: waiting.panels,
+    by: asker => waiting.by(asker),
+    async paying(key, gesture, work) {
+      if (!gesture || paying.has(key)) return await work();
+      paying.set(key, gesture);
+      try { return await work(); } finally { paying.delete(key); }
+    },
+  } };
+}
+
+export default (context: Context, caller: Speaker) => {
+  const { around, window } = wireMention(context);
+  return createMentionModule(around, window)(context, caller);
+};

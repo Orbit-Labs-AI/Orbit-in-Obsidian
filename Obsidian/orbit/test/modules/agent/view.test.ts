@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { stopRequest } from "../../../src/contracts/agent.ts";
+import { answers } from "../../../src/contracts/answer.ts";
+import { commentOf, type CommentAct } from "../../../src/contracts/comment.ts";
+import type { Key } from "../../../src/kernel/index.ts";
+import { lineOf, pressOf, undoBeside, unreadSays } from "../../../src/modules/agent/view.ts";
+import { Desk, no, refused, TEXT } from "./desk.ts";
+
+const kept = { how: "instead", whole: true, was: "Nine pay.", now: "Nine pay.", over: null, seen: "1" } as const;
+const changed = { ...kept, now: "Ten pay.", seen: "2" } as const;
+
+test("a passage that has changed is replaced only by a press on just the text that the person has looked at", { tags: ["agent.answer-in-note"] }, () => {
+  assert.equal(pressOf(kept)?.does, "place");
+  assert.equal(pressOf(changed)?.does, "review", "a view that opens gives no permission");
+  assert.equal(pressOf(changed, "1")?.does, "review", "nor does a look at an older text");
+  assert.deepEqual([pressOf(changed, "2")?.does, pressOf(changed, "2")?.seen], ["place", "2"]);
+  assert.equal(pressOf({ ...changed, was: null }, undefined)?.does, "review", "a passage that could not be read when the question was asked counts as changed");
+  assert.equal(pressOf({ ...kept, over: "# Fees" })?.does, "review", "so does the same passage in a place that is not certain");
+  assert.equal(pressOf({ ...kept, seen: null }), null);
+});
+
+test("the button names what will happen, also for an answer that is not finished", { tags: ["agent.answer-in-note"] }, () => {
+  const says = (more: object) => pressOf({ ...kept, ...more })?.label;
+  assert.deepEqual(says({ how: "reply", whole: false, was: null, now: null }), ["发送未完成的回复", "Post partial reply"]);
+  assert.deepEqual(says({ how: "below" }), ["插入段落下方", "Insert below the paragraph"]);
+  assert.deepEqual(says({ how: "below", was: null, now: "" }), ["加到笔记末尾", "Add at the end of the note"]);
+  assert.deepEqual(says({ how: "below", was: null, now: "Nine pay." }), ["插入段落下方", "Insert below the paragraph"]);
+});
+
+test("the line at a request says what became of the answer, apart from how the run ended", { tags: ["agent.progress"] }, () => {
+  for (const state of ["writing", "undoing"] as const) {
+    const pending = lineOf("answered", { state });
+    assert.equal(pending.mark, "waiting");
+    assert.match(pending.says[1], state === "writing" ? /saved/ : /taken back/);
+  }
+  const says = (state: "answered" | "stopped", became: "placed" | "dropped" | "undone" | null) => lineOf(state, became ? { state: became } : undefined).says[1];
+  assert.deepEqual([says("answered", "placed"), says("answered", "dropped"), says("answered", "undone")], ["Answered", "The answer was thrown away", "The answer was taken back"]);
+  assert.deepEqual([says("stopped", null), says("stopped", "placed"), says("stopped", "dropped")], ["Stopped", "Stopped; the unfinished answer was added", "The answer was thrown away"]);
+});
+
+test("the line of an answer says in both languages how many newer replies it doesn't know", { tags: ["agent.progress"] }, () => {
+  assert.deepEqual([0, 1, 2].map(unreadSays), [null, ["有 1 条更新的回复没有读到", "1 newer reply wasn’t read"], ["有 2 条更新的回复没有读到", "2 newer replies weren’t read"]]);
+});
+
+/** What a window with these comments offers beside them, and for which requests it has asked. */
+function window(desk: Desk, on: () => readonly Key[]) {
+  const asked: string[] = [], seen: { acts: ReadonlyMap<Key, readonly CommentAct[]> } = { acts: new Map() };
+  const open = () => undoBeside({ undoing(request, caller) { asked.push(request); return desk.answering.undoing(request, caller); } })(desk.orbit.stay(desk.orbit.me, new AbortController().signal), on() as never, acts => { seen.acts = acts; });
+  return { asked, seen, open, names: () => [...seen.acts.keys()] };
+}
+
+test("a window asks for Undo only for the answers it shows", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new Desk().open(), first = await desk.ask(await desk.question("One?", "one")), about = [{ on: { to: "item", item: await desk.question("Two?", "two") }, seen: null, words: null, why: "here" }] as const;
+  const second = await desk.send(desk.request({ key: "comment-2", about }));
+  await desk.pass();
+  const [one, two] = [first, second].map(({ ask }) => commentOf(`${ask.request}/reply`));
+  const shows = window(desk, () => [one!]);
+  shows.open();
+  await desk.pass();
+  assert.deepEqual([shows.asked, shows.names()], [[first.ask.request], [one]]);
+  assert.ok(two && two !== one);
+});
+
+test("an answer that was kept and then placed by a press can be taken back in every open window, and goes from all of them with one press", { tags: ["agent.answer-in-note", "agent.stop"] }, async () => {
+  const desk = await new Desk().open(), question = await desk.question();
+  desk.gate.may = no;
+  const sent = await desk.ask(question), answer = commentOf(`${sent.ask.request}/reply`), windows = [window(desk, () => [question, answer]), window(desk, () => [question, answer])];
+  desk.gate.may = () => ({ yes: true });
+  for (const { open } of windows) open();
+  await desk.pass();
+  assert.deepEqual(windows.map(({ names }) => names()), [[], []]);
+  await desk.place(sent, (await desk.look(sent)).seen!);
+  await desk.pass();
+  assert.deepEqual(windows.map(({ names }) => names()), [[answer], [answer]]);
+  await desk.soon(windows[0]!.seen.acts.get(answer)![0]!.run(desk.orbit.press()));
+  await desk.pass();
+  assert.deepEqual([windows.map(({ names }) => names()), desk.by(TEXT).length, desk.orbit.me.get(answers, sent.ask.request)?.state], [[[], []], 0, "undone"]);
+});
+
+test("what Undo keeps in memory goes with the details of an old request", { tags: ["agent.answer-in-note"] }, async () => {
+  const desk = await new Desk().open(), sent = await desk.ask(await desk.question()), { request } = sent.ask, by = desk.orbit.me;
+  const old = await desk.soon(desk.answering.undoing(request, by));
+  assert.ok(old);
+  const answer = commentOf(`${request}/reply`), shows = window(desk, () => [answer]);
+  shows.open();
+  await desk.pass();
+  const { run } = shows.seen.acts.get(answer)![0]!;
+  assert.ok(await desk.soon(desk.answering.undoing(request, by)));
+  for (let i = 0; i < 500; i++) await desk.soon(by.call(stopRequest, { request: `request:later-${i}` as never }));
+  assert.equal(desk.row(request)?.answer, null);
+  await assert.rejects(desk.soon(old(desk.orbit.press())));
+  assert.equal(await desk.soon(desk.answering.undoing(request, by)), null);
+  await assert.rejects(desk.soon(run(desk.orbit.press())), refused("no-undo"), "nor does the button of a window that was open all the time");
+  assert.equal(desk.by(TEXT).length, 1);
+});

@@ -1,6 +1,8 @@
 import {
   collection, contract, either, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Key, type Of, type Words,
+  type Gesture,
 } from "../kernel/index.ts";
+import { notePanels, triggers } from "./editor.ts";
 
 export interface AgentRef { readonly person: string; readonly agent: string }
 
@@ -67,13 +69,15 @@ export interface Offer {
   readonly starts: "at-once" | "after-his-yes" | { readonly at: string };
   readonly change: string;
 }
-export type Offered = { readonly offer: Offer; readonly seal: string } | { readonly cannot: CannotAsk };
+export type Offered = { readonly offer: Offer; readonly seal: string } | { readonly cannot: CannotAsk; readonly says?: Words };
+
+export interface Refused { readonly cannot: CannotAsk; readonly says: Words }
 
 export type Known = "here" | "never" | "unsure";
 
 export interface Requests {
   offer(request: NewRequest): Promise<Offered>;
-  create(request: NewRequest, seal: string): Promise<null | "plan-changed" | CannotAsk>;
+  create(request: NewRequest, seal: string): Promise<null | "plan-changed" | CannotAsk | Refused>;
   known(request: RequestKey): Known;
   stop(request: RequestKey): Promise<void>;
 }
@@ -151,7 +155,9 @@ export function asks({ key, asker, words, names, to, about, answer }: Instructio
 
 export const TRIGGER = "mention.at";
 export interface Picked extends Span { readonly trigger: string; readonly value: string; readonly text: string }
-export interface Choice { readonly target: Target; readonly wish: Wish; readonly ask: boolean }
+export type Taken = Target | { readonly to: "file"; readonly path: string };
+export interface Choice { readonly target: Taken; readonly wish: Wish; readonly ask: boolean }
+export const noWish: Wish = { model: null, thinking: null };
 
 export interface Part extends Span { readonly kind: string; readonly embed?: boolean; readonly address?: string }
 export interface Syntax<Block extends { readonly kind: string }> {
@@ -171,7 +177,7 @@ const GOES_ON = new RegExp(String.raw`^(?!${CJK})(?:${MORE_OF_NAME}|\p{M})`, "u"
 const overlap = (a: Span, b: Span): boolean => a.from < b.to && b.from < a.to;
 const within = (inner: Span, outer: Span): boolean => outer.from <= inner.from && inner.to <= outer.to;
 
-function choiceOf(value: string): Choice | null {
+export function choiceOf(value: string): Choice | null {
   try {
     const { target, wish, ask } = JSON.parse(value) as Partial<Choice>;
     if (!target || typeof target.to !== "string") return null;
@@ -220,6 +226,27 @@ export function recipients<Block extends { readonly kind: string }>(picks: reado
   return { to: to.size || dropped.length || !otherwise ? [...to.values()] : [otherwise], dropped };
 }
 
+export async function namesOf(picks: readonly Picked[], fileOf: (path: string) => Promise<Key<"file">>): Promise<readonly Name[]> {
+  const found: Name[] = [];
+  for (const { from, to, value } of picks) {
+    const target = choiceOf(value)?.target;
+    if (target) found.push({ from, to, target: "path" in target ? { to: "file", file: await fileOf(target.path) } : target });
+  }
+  return found;
+}
+
+const isThing = (target: Target): target is Handle["on"] => target.to === "file" || target.to === "place" || target.to === "item" || target.to === "tool";
+export function aboutOf(here: readonly [Handle, ...Handle[]], names: readonly Name[]): readonly [Handle, ...Handle[]] {
+  const known = new Set(here.map(({ on }) => JSON.stringify(on)));
+  const chosen = names.flatMap(({ target }): Handle[] => {
+    const key = JSON.stringify(target);
+    if (!isThing(target) || known.has(key)) return [];
+    known.add(key);
+    return [{ on: target, seen: null, words: null, why: "chosen" }];
+  });
+  return [...here, ...chosen];
+}
+
 export interface Sending {
   readonly key: string;
   readonly asks: readonly [Ask, ...Ask[]];
@@ -233,6 +260,7 @@ export interface Send extends Instruction {
   readonly source: Key | null;
   readonly at: string;
   readonly signal?: AbortSignal;
+  readonly press?: Gesture | undefined;
   leave(): Promise<unknown>;
 }
 
@@ -240,14 +268,16 @@ export interface Stopped {
   readonly stopped: "leaving" | "sent" | "unsure" | "not-sent" | "dropped" | "no" | "closed" | "changed" | "other-person" | "not-shared" | "unusable" | CannotAsk;
   readonly to?: Ask["to"];
   readonly dropped?: Chosen["dropped"];
+  readonly says?: Words | undefined;
 }
-export interface Unasked { readonly ask: Ask; readonly why: string; readonly cause?: unknown }
+export interface Unasked { readonly ask: Ask; readonly why: string; readonly says?: Words | undefined; readonly cause?: unknown }
 export interface Outcome { readonly asked: readonly RequestKey[]; readonly open: readonly Unasked[] }
-export interface Unfinished { readonly sending: Sending; readonly open: readonly Ask[] }
+/** `why`: what kept the last attempt back, as long as Orbit runs. */
+export interface Unfinished { readonly sending: Sending; readonly open: readonly Ask[]; readonly why: Unasked | Stopped | null }
 
 export interface Asker {
   send(from: Send): Promise<Outcome | Stopped>;
-  again(key: string, signal?: AbortSignal): Promise<Outcome | Stopped>;
+  again(key: string, signal?: AbortSignal, press?: Gesture): Promise<Outcome | Stopped>;
   discard(key: string): Promise<Stopped | null>;
   unfinished(): Promise<readonly Unfinished[]>;
 }
@@ -262,10 +292,10 @@ export const stops = {
   unsure: { zh: "还在确认之前的发送结果，请稍后再试", en: "Orbit is still checking what was sent before; try again in a moment" },
   "not-sent": { zh: "文字还没有发出，没有请求 Agent", en: "The words haven’t been sent, so no agent was asked" },
   dropped: { zh: "没有发送：{names} 不会收到请求，因为名字在代码、引用或 HTML 里，或已被改动。请重新选择，或删去这个名字", en: "Not sent: {names} wouldn’t be asked, because the name stands in code, a quotation or HTML, or was changed. Pick it again or take it out" },
-  changed: { zh: "原文已有变化，没有发送", en: "The passage changed; nothing was sent" },
-  "other-person": { zh: "这属于另一个人，没有发送", en: "This belongs to another person; nothing was sent" },
-  "not-shared": { zh: "这个 Agent 不能读取这段内容，没有发送", en: "This agent may not read the passage; nothing was sent" },
-  unusable: { zh: "无法请求这个 Agent，没有发送", en: "This agent can’t be asked; nothing was sent" },
+  changed: { zh: "原文或讨论已有变化，没有发给 Agent", en: "The passage or its discussion changed; nothing was sent to the agent" },
+  "other-person": { zh: "这属于另一个人，没有发给 Agent", en: "This belongs to another person; nothing was sent to the agent" },
+  "not-shared": { zh: "这个 Agent 不能读取这段内容，没有发给它", en: "This agent may not read the passage; nothing was sent to it" },
+  unusable: { zh: "无法请求这个 Agent，没有发给它", en: "This agent can’t be asked; nothing was sent to it" },
 } as const satisfies Record<Exclude<Stopped["stopped"], CannotAsk | "no" | "closed">, Words>;
 
 const words = text(1_000_000), offset = whole(0, 10_000_000), id = text(200);
@@ -348,5 +378,9 @@ export const mentionModule = contract({
   collections: [sendings],
   operations: { settleSending, storeSending },
   points: [asking],
-  gives: [give(asking, { id: "mention.asker", feature: "mention.ask", data: {} })],
+  gives: [
+    give(asking, { id: "mention.asker", feature: "mention.ask", data: {} }),
+    give(triggers, { id: TRIGGER, feature: "mention.choose", data: { opens: "@", blanks: true, order: -10 } }),
+    give(notePanels, { id: "mention.waiting", feature: "mention.ask-here", data: {} }),
+  ],
 });

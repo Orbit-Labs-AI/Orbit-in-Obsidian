@@ -1,7 +1,7 @@
 import {
   collection, contract, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Gesture, type Of, type Speaker,
 } from "../kernel/index.ts";
-import { supplies } from "./model.ts";
+import { supplies } from "./door.ts";
 import { net, secrets } from "./services.ts";
 
 const account = key("account", { zh: "哪个账号", en: "Which account" });

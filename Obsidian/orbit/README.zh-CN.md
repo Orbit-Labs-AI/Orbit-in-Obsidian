@@ -42,6 +42,12 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 
 最后两条命令需要 Obsidian 桌面端。第二条接受 `ways`、`states`、`offered`、`lost`、`team`、`restart`、`note` 或 `phone` 之一，在隔离的仓库中检查样例模块。改用 `detail` 可检查 `detail.open` 返回后任务页是否仍能接收更新并启动任务。第一条使用的[隔离测试环境](../orbit-collab-core/docs/testing.zh-CN.md)会检查桌面端的导入，并在单独加载、模拟手机以及与原有插件同时加载时，检查反复重载后是否残留节点、监听器或全局变量。
 
+## 任务评论
+
+在个人工作区打开已保存的任务，在**评论**下方写下内容，点击**评论**就能发起讨论。要请 AlphainO 回答，请先在 `@` 列表中选中它再发送。它的回复会出现在同一段讨论里。点击**全部讨论**可查看其他讨论或发起新讨论。未发送的草稿保存在当前设备上。已删除的任务和从旧版导入的任务只能查看已有讨论。团队工作区暂不支持发表任务评论。
+
+[评论模块](src/contracts/comment.ts)通过[条目弹窗](src/modules/detail/README.zh-CN.md)的扩展点提供 `comments`。要直接打开某条回复，调用 `detail.open`，将任务编号传给 `item`，将 `comments/comment:…` 传给 `at`。其他任务的评论不会在这里打开。
+
 ## 代码放在哪里
 
 `src/main.ts` 负责组装插件。各目录可以导入自身文件。[导入规则](scripts/policy.ts)列出了 Obsidian 提供的 CodeMirror 和 Lezer 包。这些包的导入规则与 `obsidian` 相同，构建时不打入插件。禁止重新导出外部包。各目录还可导入以下依赖：
@@ -62,7 +68,7 @@ node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 - 模块： 新建 `src/modules/<id>/`，在对应的 `test/modules/<id>/` 中添加 `*.test.ts` 文件。在 `src/modules/index.ts` 中为该模块登记一项 `{ of, load }`。使用 ES 模块，显式写出导入路径的 `.ts` 后缀，只用 Node 可直接剥离类型的语法。
 - 界面： 在模块的契约中声明视图、弹窗、命令、功能区图标、菜单项和代码块。[界面外壳](src/ui/shell/shell.ts)负责把它们放进 Obsidian，并随模块一起移除。操作通过 [`ui.host`](src/ui/host.ts) 的 `context.use(screens).open(view, input)` 打开已声明的视图或弹窗；该服务还提供当前打开的笔记，以及自行打开弹窗时所需的窗口。只有当操作此时此地能由这个人用这份输入执行时，才会提供对应的功能区图标、命令或菜单项；按下时会再问一次，如果答案变了，会说明原因。缺少输入时，会打开以该操作为 `main` 的弹窗，前提是弹窗接受已有的输入。视图必须有输入而保存的输入已不适用时，不会调用该视图：界面会说明找不到之前的内容，如果模块恰好有一个只读操作的功能区图标，就以它作为返回的入口。不属于当前工作区的内容从不提及名称：沿着 `when`、`when.module` 和 `needs`，由 [`belongs`](src/ui/belongs.ts) 给出唯一的答案。这类代码块保持纯文本，命令、图标和菜单项不注册，已保存的视图只显示 Orbit 的标志和一句中性的话，在内核得知工作区之前也是如此；视图的输入仍保留在布局中。菜单打开期间被撤下的菜单项会被拒绝，且不提及名称。带有 `needs: "note"` 的命令只在打开笔记时提供；它始终留在 Obsidian 的快捷键列表中，没有打开笔记时按下快捷键会说明缺少什么。`hotkey` 是命令最初的快捷键，除非用户已把这组按键分配给其他命令。组件和 `screens` 只从 [`src/ui/index.ts`](src/ui/index.ts) 导入。标为 `at: "file"` 或 `at: "editor"` 的菜单项出现在 Obsidian 的菜单中，并收到 `{ path }`。需要就地说明的拒绝请用 `await` 接住，其余拒绝由界面外壳用短提示说明。[样例](test/ui/shell/sample.ts)包含以上每一种用法。
 - 设置： 在模块的契约中声明设置，为每个值写一句话（`says`），并注明位置（`at`）。文字来自[设置登记表](scripts/settings/register.jsonl)，问题、以前的设置和命令登记在同一目录，都由 `npm run check:settings` 检查。带 `first` 的设置还会出现在新设备只显示一次的首页上，之后它的 ID 记在 [`config.start`](src/contracts/config.ts) 的 `told` 中；必须等用户看过说明才能开始的事可以据此判断。命令使用其操作的名称；`needs: "note"` 表示只在打开笔记时提供，`hotkey` 是初始快捷键。
-- 工作线程： 新建 `src/workers/<id>.ts`。辅助文件放在子目录中，只有直接放在 `src/workers/` 下的文件才会成为工作线程入口。平台代码将线程 ID 传给[工作线程创建函数](src/platform/worker.ts)，释放资源时终止线程。线程代码内嵌于 `main.js`，通过 Blob 运行。
+- 工作线程： 新建 `src/workers/<id>.ts`。辅助文件放在子目录中，只有直接放在 `src/workers/` 下的文件才会成为工作线程入口。平台代码将线程 ID 传给[工作线程创建函数](src/platform/worker.ts)，释放资源时终止线程。线程代码内嵌于 `main.js`，通过 Blob 运行。[构建脚本](scripts/build.ts)在工作线程打包时将 `@earendil-works/pi-ai` 的环境辅助模块及三家模型 SDK 传输层替换为精简浏览器垫片，确保工作线程绝不导入 `node:*`、不读取 `process.env`、不绕过宿主重试且不打包未使用的 SDK 接口，一旦锁定版本、导出项或导入方发生变化即中止构建。
 - 依赖： 检查许可证、手机端兼容性和打包体积。在根目录运行 `npm install --save-exact --ignore-scripts <name>@<version>`。开发工具加上 `--save-dev`。每个运行时导入只在所属层通过 `npm:<specifier>` 放行，为该边界添加测试，并一同提交根目录的包清单和锁文件。
 
 ## 使用数据服务器
@@ -79,6 +85,12 @@ node Obsidian/orbit/server/telemetry/pulse.ts serve
 前两个命令只需运行一次：建立存储，并为维护者页面生成口令，口令只显示这一次。`build` 在版本发布之前登记它，`serve` 开始接收。不带命令运行时，程序会列出全部命令。
 
 `npm test -- telemetry` 运行它的测试。另有三项较重的检查，用 `node --test` 按文件名运行：[`disk.load.check.ts`](test/server/telemetry/disk.load.check.ts) 会拔出、调换并写满一个磁盘映像，[`flood.load.check.ts`](test/server/telemetry/flood.load.check.ts) 用大量请求冲击服务器，[`day.load.check.ts`](test/server/telemetry/day.load.check.ts) 汇总数据最多的日子。
+
+## 在笔记中选取名字
+
+从 @ 菜单中选取名字只会插入名字，不会发出提问。如果列表还没跟上输入，按回车只会选取当前文字能立即匹配到的第一项；否则保留输入的原文。点击时始终选取点中的那一项。要提问，请点击等待中的名字旁的操作，或将光标放在该段正文中，按下 Command+Enter（Mac）或 Ctrl+Enter（其他平台）。在其他段落、标题、属性和面板输入框中，这个快捷键仍由 Obsidian 处理。粘贴的名字不会进入等待状态。在同一次会话中移动或重新打开文件时，只要名字还在原处，所在 Markdown 块里的问题也没有变化，名字就会继续等待。如果重新打开时名字已经不在，之后再粘贴它也不会恢复等待状态。画布卡片和表格单元格中不提供这类名字。笔记开头的属性区不显示斜杠菜单。
+
+模块可以通过[编辑器契约](src/contracts/editor.ts)在段落下方显示面板。编辑笔记时，面板按 `id` 保留输入内容；如需重新绘制，请更改 `key`。绘制失败时，原处会显示一句简短提示，笔记内容不变。在编辑器更新期间调用的 `set()` 会在本次更新后生效。
 
 ## 第三方数据许可声明
 

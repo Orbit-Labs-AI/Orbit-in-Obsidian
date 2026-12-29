@@ -1,0 +1,193 @@
+import { isActive, reasons, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
+import { answers, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
+import type { BelowCode, CommentAct } from "../../contracts/comment.ts";
+import type { FieldsService } from "../../contracts/editor.ts";
+import type { RequestKey } from "../../contracts/mention.ts";
+import { Refusal, type Draw, type Gesture, type Key, type Name, type Of, type Stay } from "../../kernel/index.ts";
+import {
+  ActionRow, Button, Disclosure, Native, StateMark, derived, fill, h, mount, sentence, state, type Child, type From, type Host, type Life, type Surface, type Words,
+} from "../../ui/index.ts";
+import { compare, drawPieces, type Compared } from "./compare.ts";
+
+type Looked = Of<typeof viewAnswer.output> & { readonly compared?: Compared | undefined };
+export interface Around { readonly host: Host; readonly fields: FieldsService }
+
+const both = ({ zh, en }: Name): Words => [zh, en];
+const words = {
+  is: ["AlphainO · {state}", "AlphainO · {state}"],
+  about: ["AlphainO 的请求", "Request to AlphainO"],
+  stop: ["停止", "Stop"],
+  undo: ["撤销回答", "Undo the answer"],
+  writing: ["还不能确认回答是否已写入", "It is not yet clear whether the answer was saved"],
+  undoing: ["还不能确认回答是否已撤销", "It is not yet clear whether the answer was taken back"],
+  undone: ["回答已撤销", "The answer was taken back"],
+  dropped: ["回答已丢弃", "The answer was thrown away"],
+  asks: ["等你决定", "Waits for your decision"],
+  unreadOne: ["有 1 条更新的回复没有读到", "1 newer reply wasn’t read"],
+  unread: ["有 {n} 条更新的回复没有读到", "{n} newer replies weren’t read"],
+  partial: ["已停止，未完成的回答已写入", "Stopped; the unfinished answer was added"],
+  drop: ["丢弃", "Throw it away"],
+  part: ["已写出的部分", "What was written so far"],
+  late: ["这个回答已不能撤销：它或前后的文字后来有过修改，或者请求已经太早。现有内容保持不变", "This answer can’t be taken back any more: it or the text around it was changed since, or the request is too old. Everything stays as it is"],
+  over: ["位置在“{over}”下方；这部分不会改动", "The place is below “{over}”, which stays as it is"],
+  beside: ["回答会放在这段文字下方；这段文字不会改动", "The answer goes below this passage, which stays as it is"],
+  goes: ["将删去的文字", "This will be removed"],
+  comes: ["将写入的文字", "This will stand there instead"],
+  same: ["两段文字相同", "Both texts are the same"],
+  partly: ["划掉的文字会消失，带下划线的文字是新写入的", "Crossed-out words go away; underlined words are new"],
+  hardly: ["整段文字都会被换掉", "The whole passage is replaced"],
+  looks: ["回答显示时的样子", "How the answer will look"],
+  changed: ["提问之后这段原文已有修改，请先核对两段文字再替换", "The passage has changed since the question; compare both texts before you replace it"],
+} as const satisfies Record<string, Words>;
+const presses = {
+  replace: ["替换原文", "Replace the passage"],
+  review: ["核对后替换", "Review replacement"],
+  reviewed: ["替换现在的文字", "Replace what stands there now"],
+  below: [["插入段落下方", "Insert below the paragraph"], ["把未完成的回答插入段落下方", "Insert partial answer below the paragraph"]],
+  end: [["加到笔记末尾", "Add at the end of the note"], ["把未完成的回答加到笔记末尾", "Add partial answer at the end of the note"]],
+  reply: [["发送回复", "Post reply"], ["发送未完成的回复", "Post partial reply"]],
+  comment: [["发表为评论", "Post as a comment"], ["把未完成的回答发表为评论", "Post partial answer as a comment"]],
+} as const satisfies Record<string, Words | readonly [whole: Words, partial: Words]>;
+const MARKS = { working: "running", publishing: "running", answered: "done", failed: "failed", stopped: "canceled" } as const;
+
+/** The press that a kept answer offers. A passage that is no longer the one of the question is replaced only after the person has looked at just that text. */
+export function pressOf({ how, whole, was, now, over, seen }: Pick<Looked, "how" | "whole" | "was" | "now" | "over" | "seen">, reviewed?: string): { readonly does: "place" | "review"; readonly seen: string; readonly label: Words } | null {
+  if (!seen || !how) return null;
+  if (how !== "instead") return { does: "place", seen, label: presses[how === "below" && !now ? "end" : how][whole ? 0 : 1] };
+  if (now === was && over === null) return { does: "place", seen, label: presses.replace };
+  return reviewed === seen ? { does: "place", seen, label: presses.reviewed } : { does: "review", seen, label: presses.review };
+}
+export const unreadSays = (replies: number): Words | null => replies === 0 ? null : replies === 1 ? words.unreadOne : fill(words.unread, { n: replies });
+/** What the line at a request says: what became of the answer, and only without that how the run ended. */
+export const lineOf = (is: RequestSeen["state"], answer: { readonly state: KeptAnswer["state"]; readonly why?: KeptAnswer["why"] } | undefined): { readonly mark: "waiting" | typeof MARKS[keyof typeof MARKS]; readonly says: Words } =>
+  answer?.state === "writing" || answer?.state === "undoing" ? { mark: "waiting", says: words[answer.state] }
+  : answer?.state === "kept" && answer.why === "asks" ? { mark: "waiting", says: words.asks }
+  : answer?.state === "dropped" || answer?.state === "undone" ? { mark: "canceled", says: words[answer.state] }
+  : { mark: MARKS[is], says: answer?.state === "placed" && is === "stopped" ? words.partial : both(states[is]) };
+/** Undo keeps nothing of the answer: what can be taken back is asked for at the press. */
+const undoAt = (answering: Pick<Answering, "undoing">, request: RequestKey, stay: Stay): TakeBack => async press => {
+  const undo = await answering.undoing(request, stay);
+  if (!undo) throw new Refusal("no-undo", { zh: words.late[0], en: words.late[1] });
+  await undo(press);
+};
+const nameOf = (over: string): Words => { const name = over.replace(/^#+\s+/, ""); const short = name.length > 200 ? `${name.slice(0, 200).toWellFormed()}…` : name; return [short, short]; };
+
+function requestsView({ fields }: Around, answering: Answering, { screen, stay, life, watch, live }: Surface<any, Stay>): () => Child {
+  const { on, done, end } = screen.input as RequestsShown, port = requestsBy(stay, () => undefined);
+  const found = watch<readonly RequestSeen[]>(show => requestsOn(stay, on, show), []);
+  const ids = derived(() => found.value.map(({ request }) => request).join(" "));
+  const became = live<KeptAnswer>(answers, () => { const mine = new Set(ids.value.split(" ")); return { where: (row: KeptAnswer) => mine.has(row.request) }; });
+  const kept = derived(() => became.value.filter(({ state }) => state === "kept"));
+  const undos = state<ReadonlySet<RequestKey>>(new Set()), looks = state<ReadonlyMap<RequestKey, Looked>>(new Map()), reviewed = new Map<RequestKey, string>();
+  const trouble = state<{ readonly request: RequestKey; readonly says: Words } | null>(null);
+
+  const el: HTMLElement = screen.el, keepFocus = (): void => {
+    const { activeElement, body } = el.ownerDocument;
+    if (activeElement && activeElement !== body) return;
+    const next = el.querySelector<HTMLElement>("[aria-expanded]") ?? el;
+    if (next === el) el.tabIndex = -1;
+    next.focus();
+  };
+  const look = async (request: RequestKey): Promise<void> => {
+    try {
+      const { out } = await stay.call(viewAnswer, { request });
+      looks.value = new Map(looks.peek()).set(request, { ...out, compared: out.how === "instead" && out.now ? compare(out.now, out.text) : undefined });
+    } catch (error) { if (!(error instanceof Refusal)) throw error; }
+  };
+  const afterDrawing = (work: () => unknown): void => { void Promise.resolve().then(() => life.ended ? undefined : work()); };
+  life.effect(() => {
+    const stops = kept.value.map(({ request }) => answering.follow(request, whole => { if (whole === null) afterDrawing(() => look(request)); }));
+    return () => { for (const stop of stops) stop(); };
+  });
+  life.effect(() => {
+    if (done) for (const { request, state: is } of became.value) if (is === "placed" && !undos.peek().has(request)) {
+      afterDrawing(async () => {
+        if (await answering.undoing(request, stay) && !life.ended) undos.value = new Set(undos.peek()).add(request);
+      });
+    }
+  });
+  const act = (request: RequestKey, work: (press: Gesture | undefined) => PromiseLike<unknown>) => async ({ event }: From): Promise<void> => {
+    if ((event as UIEvent).detail > 1) return;
+    trouble.value = null;
+    try { await work(screen.pressed(event) as Gesture | undefined); } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      trouble.value = { request, says: [error.says.zh, error.says.en] };
+      if (looks.peek().has(request)) await look(request);
+    }
+    if (!life.ended) life.frame(keepFocus);
+  };
+  const markdown = (key: string, text: string): Child => h(Native, { key, mount: (element: HTMLElement, own: Life) => { fields(own).show(element, { text, shape: "short" }); } });
+  const growing = (request: RequestKey): Child => h(Native, { key: `growing ${request}`, mount: (element: HTMLElement, own: Life) => {
+    const shown = fields(own).show(element, { text: "", shape: "short" });
+    let latest = "", drawn = "", drawing = false;
+    const draw = async (): Promise<void> => {
+      if (drawing) return;
+      drawing = true;
+      try { while (drawn !== latest && !own.ended) await shown.update(drawn = latest); } finally { drawing = false; }
+    };
+    own.own(answering.follow(request, whole => { latest = whole ?? latest; void draw(); }));
+  } });
+
+  const keptPart = ({ request, text, whole, $: { revision } }: KeptAnswer): Child[] => {
+    const seen = looks.value.get(request), press = seen && pressOf(seen, reviewed.get(request)), compared = seen?.compared, isOther = !!seen?.now && (seen.over !== null || seen.now !== seen.was), body = markdown(`text ${revision}`, text);
+    return [
+      compared && isOther && trouble.value?.request !== request && sentence(words.changed, {}, "side"),
+      !!seen?.over && sentence(words.over, { over: nameOf(seen.over) }, "side"),
+      ...compared ? [
+        sentence(words[compared.alike], {}, "side"),
+        sentence(words.goes, {}), h(Native, { key: `goes ${seen!.now}\n${seen!.text}`, mount: drawPieces(compared.goes, "del") }),
+        sentence(words.comes, {}), h(Native, { key: `comes ${seen!.now}\n${seen!.text}`, mount: drawPieces(compared.comes, "ins") }),
+      ] : seen?.now && isOther ? [sentence(words.beside, {}, "side"), markdown(`now ${seen.now}`, seen.now)] : [],
+      whole && !compared ? body : h(Disclosure, { key: `part ${request}`, title: compared ? words.looks : words.part, place: `agent.${request}` }, body),
+      h(ActionRow, { key: `decide ${request}`, label: words.about },
+        press && h(Button, { key: press.does, label: press.label, onPress: act(request, async by => {
+          if (press.does === "place") return stay.call(placeAnswer, { request, seen: press.seen }, { press: by });
+          reviewed.set(request, press.seen);
+          return look(request);
+        }) }),
+        h(Button, { key: "drop", label: words.drop, onPress: act(request, () => stay.call(dropAnswer, { request }, { expect: revision })) })),
+    ];
+  };
+  const one = (row: RequestSeen): Child[] => {
+    const { request, state: is, why, unread } = row, answer = became.value.find(row => row.request === request), waits = answer?.state === "kept" && answer, now = waits && (looks.value.get(request) ?? waits);
+    const missed = unreadSays(unread), { mark, says } = lineOf(is, answer), undo = answer?.state === "placed" && undos.value.has(request), said = trouble.value?.request === request && trouble.value.says;
+    if (!done && !missed && is === "answered" && (answer?.state ?? "placed") === "placed") return [];
+    const pending = answer?.state === "writing" || answer?.state === "undoing";
+    const reason = !pending && (said || (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why])));
+    return [
+      h(ActionRow, { key: request, label: words.about },
+        h(StateMark, { state: mark, label: fill(words.is, { state: says }) }),
+        reason && sentence(["{reason}", "{reason}"], { reason }, "side"),
+        missed && sentence(missed, {}, "side"),
+        is === "working" && h(Button, { key: "stop", icon: "circle-stop", label: words.stop, onPress: act(request, () => port.stop(request)) }),
+        undo && h(Button, { key: "undo", icon: "undo-2", label: words.undo, onPress: act(request, undoAt(answering, request, stay)) }),
+        end && h(Button, { key: "end", label: both(end.name), onPress: () => { end.run(); } })),
+      isActive(is) && growing(request),
+      ...waits ? keptPart(waits) : [],
+    ];
+  };
+  return () => found.value.toSorted((a, b) => a.at < b.at ? -1 : 1).flatMap(one);
+}
+
+/** In a thread the answer has a name of its own, and Undo stands beside it. */
+export const undoBeside = (answering: Pick<Answering, "undoing">): NonNullable<BelowCode["acts"]> => (stay, on, show) => {
+  const here = new Set<Key>(on), undos = new Set<RequestKey>();
+  let placed: readonly KeptAnswer[] = [], over = false;
+  const tell = (): void => {
+    if (!over) show(new Map(placed.flatMap(({ request, answer }) => undos.has(request)
+      ? [[answer!, [{ id: "undo-answer", icon: "undo-2", name: { zh: words.undo[0], en: words.undo[1] }, run: undoAt(answering, request, stay) }]] as const] : [])));
+  };
+  const stop = stay.live(answers, { where: ({ state: is, answer }) => is === "placed" && !!answer && here.has(answer) }, rows => {
+    placed = rows;
+    tell();
+    for (const { request } of rows) if (!undos.has(request)) void Promise.resolve().then(async () => {
+      if (!over && await answering.undoing(request, stay)) { undos.add(request); tell(); }
+    });
+  });
+  return () => { over = true; stop(); };
+};
+
+export const drawRequests = (answering: Answering, around: () => Around): Draw => (screen, stay) => {
+  const at = around();
+  mount(at.host, screen, stay, surface => requestsView(at, answering, surface));
+};

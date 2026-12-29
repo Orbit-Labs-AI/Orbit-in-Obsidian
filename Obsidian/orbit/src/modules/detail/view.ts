@@ -147,7 +147,7 @@ abstract class View {
 }
 
 function arrangedOf(page: Page) {
-  const values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => part.data.as === "own" || (page.rows[part.name]?.value?.length ?? 0) > 0).map(part => part.name));
+  const values = shownOf(page.now.value)?.values ?? {}, filled = new Set(page.parts.filter(part => page.rows[part.name] ? (page.rows[part.name]!.value?.length ?? 0) > 0 : part.data.as === "own").map(part => part.name));
   return arrange(page.data, Object.fromEntries(page.parts.map(part => [part.name, part.data])), values, filled, name => page.may(name), page.stay.workspace.kind);
 }
 export const hasBeside = (page: Page): boolean => arrangedOf(page).beside.length > 0;

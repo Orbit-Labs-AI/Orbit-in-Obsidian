@@ -1,0 +1,258 @@
+// The person's own agent in the real Obsidian with the build that people get; only the provider stands on this machine: node test/modules/agent/own-agent.app.check.ts [folder for pictures] [comment | note | task | restart]
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { hosts, routeToStandIn, sampleKeys, StandInProviders } from "../../kit/accounts.ts";
+import { openOrbitApp } from "../../e2e/app.ts";
+import { Hand, shows, walk } from "../../e2e/hand.ts";
+
+const [shots, part = "comment"] = process.argv.slice(2), providers = new StandInProviders(), server = await providers.serve();
+const NOTE = "# Harbour fees\n\nTwelve boats lie in the harbour, and nine of them pay.\n";
+const session = await openOrbitApp({ name: "own-agent-" + part, deadlineMs: 150_000, seedFiles: { "Notes/Harbour.md": NOTE } });
+const hand = new Hand((method, params) => session.host.cdp!.send(method, params), shots && join(shots, part === "comment" ? "own-" : part + "-"));
+
+const call = (name: string, input: object, press = false, shown = false): Promise<any> => hand.run(async (name: string, input: object, press: boolean, shown: boolean) => {
+  const { orbit } = (window as any).app.plugins.plugins.orbit.running, op = orbit.named(name);
+  try {
+    const plan = shown ? (await orbit.me.call(op, input, { dry: true })).plan.seal : undefined;
+    return (await orbit.me.call(op, input, press ? { press: orbit.press(), ...plan ? { plan } : {} } : {})).out ?? null;
+  }
+  catch (error: any) { return { refused: error.code, says: error.says?.en ?? String(error) }; }
+}, name, input, press, shown);
+const done = (out: any): any => { assert.ok(!out?.refused, JSON.stringify(out)); return out; };
+
+const next = () => Promise.race([providers.next(), new Promise<never>((_, reject) => setTimeout(async () => reject(new Error("nothing reached the provider: " + (await hand.run(() => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText ?? "")).slice(0, 600))), 8000))]);
+const mention = async (words: string) => {
+  for (const one of "@al") await hand.type(one);
+  await hand.until("the list", () => !!document.querySelector<HTMLElement>(".suggestion-container .suggestion-item")?.innerText.includes("AlphainO"));
+  await hand.key("Enter", "Enter", 13);
+  for (const one of words) await hand.type(one);
+};
+
+/** The same moment on a dark phone screen in Chinese: a picture, and nothing may stick out sideways. */
+const small = async (name: string) => {
+  const look = (night: boolean, language: string) => hand.run((night: boolean, language: string) => {
+    document.body.classList.toggle("theme-dark", night);
+    document.body.classList.toggle("theme-light", !night);
+    (window as any).app.plugins.plugins.orbit.shell.host.language.value = language;
+  }, night, language);
+  await hand.run(() => { const { leftSplit, rightSplit } = (window as any).app.workspace; leftSplit.collapse(); rightSplit.collapse(); });
+  await session.host.cdp!.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 740, deviceScaleFactor: 2, mobile: true });
+  await look(true, "zh");
+  await new Promise(done => setTimeout(done, 400));
+  await hand.picture(name + "-360-dark-zh");
+  const over = await hand.run(() => { const box = document.querySelector<HTMLElement>('[role="dialog"], .orbit-note-panel'); return box ? box.scrollWidth - box.clientWidth : 0; });
+  await look(false, "en");
+  await session.host.cdp!.send("Emulation.clearDeviceMetricsOverride");
+  await new Promise(done => setTimeout(done, 200));
+  assert.equal(over, 0, name + " sticks out sideways by " + over);
+};
+
+let account = "", model = "", asking: Awaited<ReturnType<typeof providers.next>>;
+type Steps = readonly (readonly [string, () => Promise<void>])[];
+const begin: Steps = [
+  ["without an account the status names what is missing", async () => {
+    const { blocked } = done(await call("model.status", {}));
+    assert.ok(blocked, "nothing is chosen, and yet nothing is in the way");
+    console.log("    " + JSON.stringify(blocked));
+  }],
+  ["a key of the person makes an account that is ready", async () => {
+    const made = await hand.run(async (key: string) => {
+      const { orbit } = (window as any).app.plugins.plugins.orbit.running;
+      const item = await new Promise<any>(found => { const stop = orbit.me.items(orbit.part("auth").of.points.find((one: any) => one.id === "auth.key-entry"), (items: any[]) => { if (items[0]) { found(items[0]); setTimeout(() => stop()); } }); });
+      return await (await item.load()).connect({ provider: "google", label: "My key", key }, { caller: orbit.me, press: orbit.press() });
+    }, sampleKeys.google);
+    assert.equal(made.state, "ready", JSON.stringify(made));
+    account = made.account;
+  }],
+  ["the worker lists the models, and one of this provider is chosen", async () => {
+    const { models, blocked } = done(await call("model.list", { find: "gemini" })), mine = models.filter((one: any) => one.provider === "google");
+    console.log(`    ${models.length} models, ${mine.length} of Google; blocked: ${JSON.stringify(blocked)}`);
+    assert.ok(mine.length, "no model of Google");
+    const chosen = mine.find((one: any) => /flash/i.test(one.model)) ?? mine[0], [level] = chosen.levels;
+    model = chosen.model;
+    done(await call("model.choose", { model, ...level && { level } }, true));
+  }],
+  ["the account that pays is chosen, the terms are shown, and with the yes of the person nothing stands in the way", async () => {
+    done(await call("model.choose-account", { account }, true));
+    const before = done(await call("model.status", {}));
+    console.log("    " + JSON.stringify(before).slice(0, 900));
+    assert.equal(before.blocked?.why, "consent");
+    done(await call("model.create-consent", { account, model, notice: before.terms.notice }, true, true));
+    assert.equal(done(await call("model.status", {})).blocked, null);
+  }],
+];
+const comment: Steps = [
+  ["one press on Comment sends the question to the provider, over the worker and the door", async () => {
+    await hand.run(async () => {
+      const { app } = window as any;
+      await app.workspace.openLinkText("Notes/Harbour.md", "", false);
+      await new Promise(done => setTimeout(done, 300));
+      app.commands.executeCommandById("orbit:comment.open-new");
+    });
+    await hand.until("the box", () => !!document.querySelector('[role="dialog"] .orbit-composer .cm-content') && document.activeElement?.classList.contains("cm-content"));
+    await mention("how many boats pay?");
+    await hand.until("the line", shows, "Asks AlphainO");
+    await hand.press("send", "Comment");
+    asking = await next();
+    assert.ok(asking.body.includes("how many boats pay?"), "the question isn't in what was sent: " + asking.body.slice(0, 600));
+    assert.ok(asking.body.includes("nine of them pay"), "the note isn't in what was sent: " + asking.body.slice(0, 600));
+    await hand.until("at work", shows, "AlphainO · Working");
+    await hand.picture("1-at-work");
+  }],
+  ["the words of the model grow below the question", async () => {
+    asking.say("Nine of ");
+    await hand.until("the first words", shows, "Nine of");
+    await hand.picture("2-growing");
+    asking.say("the twelve boats pay.");
+    await hand.until("more words", shows, "Nine of the twelve boats pay.");
+  }],
+  ["at its end the answer stands in the thread as a comment of the agent", async () => {
+    asking.end();
+    await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 2 && document.body.innerText.includes("Nine of the twelve boats pay.") && !document.body.innerText.includes("Working"));
+    await hand.picture("3-answer");
+    await small("3-answer");
+  }],
+  ["Stop ends the call at the provider and writes nothing", async () => {
+    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await mention("and at night?");
+    await hand.press("reply", "Reply");
+    asking = await next();
+    asking.say("Twice as");
+    await hand.until("the first words", shows, "Twice as");
+    await hand.press("stop", "Stop");
+    await hand.until("stopped", shows, "AlphainO · Stopped");
+    for (const end = Date.now() + 3000; !asking.left && Date.now() < end; await new Promise(done => setTimeout(done, 50)));
+    assert.ok(asking.left, "the call goes on at the provider");
+    assert.equal(await hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length), 3);
+    await hand.picture("4-stopped");
+  }],
+  ["one press takes the answer back, and the question stays", async () => {
+    await hand.press("undo", "Undo the answer");
+    await hand.until("the answer is gone", () => !document.body.innerText.includes("Nine of the twelve boats pay."));
+    assert.ok(await hand.run(shows, "how many boats pay?"));
+    await hand.picture("5-undone");
+  }],
+];
+const written = () => hand.run(() => (window as any).app.workspace.activeEditor.editor.getValue() as string);
+const reads = async (wanted: string) => {
+  let is = "";
+  for (const end = Date.now() + 6000; Date.now() < end; await new Promise(done => setTimeout(done, 60))) if ((is = await written()) === wanted) return;
+  assert.equal(is, wanted);
+};
+const QUESTION = NOTE + "\n@AlphainO how many boats pay?";
+const note: Steps = [
+  ["a press on Ask beside the name in the text sends the question with its note", async () => {
+    await hand.run(async () => {
+      const { workspace } = (window as any).app;
+      await workspace.openLinkText("Notes/Harbour.md", "", false);
+      await new Promise(done => setTimeout(done, 300));
+      const { editor } = workspace.activeEditor;
+      editor.setValue(editor.getValue() + "\n");
+      editor.setCursor({ line: editor.lastLine(), ch: 0 });
+      editor.focus();
+    });
+    await mention("how many boats pay?");
+    await reads(QUESTION);
+    await hand.until("Ask", () => [...document.querySelectorAll<HTMLElement>(".orbit-note-pick-action")].some(one => one.getClientRects().length));
+    await hand.picture("1-waits");
+    assert.equal(providers.answers.length, 0, "a picked name asks by itself");
+    await hand.clickOn(".orbit-note-pick-action");
+    asking = await next();
+    await hand.until("at work", shows, "Working");
+    await hand.picture("2-at-work");
+    assert.ok(asking.body.includes("how many boats pay?"), "the question isn't in what was sent: " + asking.body.slice(0, 600));
+    assert.ok(asking.body.includes("nine of them pay"), "the note isn't in what was sent: " + asking.body.slice(asking.body.indexOf("If the material"), asking.body.indexOf("If the material") + 1000));
+  }],
+  ["the words grow beside the question, and the note itself keeps its text until the end", async () => {
+    asking.say("Nine of ");
+    await hand.until("the first words", shows, "Nine of");
+    assert.equal(await written(), QUESTION);
+    await hand.picture("3-growing");
+    await small("3-growing");
+    asking.say("the twelve boats pay.");
+    asking.end();
+    await reads(QUESTION + "\n\nNine of the twelve boats pay.");
+    await hand.picture("4-answer");
+    await small("4-answer");
+  }],
+  ["one press takes the answer back and leaves what was typed elsewhere since", async () => {
+    await hand.run(() => { const { editor } = (window as any).app.workspace.activeEditor; editor.replaceRange("Two", { line: 2, ch: 0 }, { line: 2, ch: "Twelve".length }); });
+    await hand.press("undo", "Undo the answer");
+    await reads(QUESTION.replace("Twelve", "Two"));
+    await hand.picture("5-undone");
+  }],
+];
+const BOX = ".orbit-dialog .orbit-composer .cm-content";
+const task: Steps = [
+  ["a question in the thread of a task reaches the provider with the task", async () => {
+    const [item] = done(await call("task.create", { title: "Count the boats in the harbour", description: "Nine of the twelve pay." })).tasks;
+    done(await call("detail.open", { item }));
+    await hand.until("the field of the thread", selector => !!document.querySelector(selector), BOX);
+    await hand.run(selector => { document.querySelector(selector)!.scrollIntoView({ block: "center" }); }, BOX);
+    await hand.clickOn(BOX);
+    await hand.until("the caret", selector => !!document.activeElement?.closest(selector), BOX);
+    await mention("how many boats pay?");
+    await hand.until("the line", shows, "Asks AlphainO");
+    await hand.picture("1-before-send");
+    await hand.press("send", "Comment");
+    asking = await next();
+    await hand.until("at work", shows, "Working");
+    asking.say("Nine of ");
+    await hand.until("the first words", shows, "Nine of");
+    await hand.picture("2-growing");
+    assert.ok(asking.body.includes("how many boats pay?"), "the question isn't in what was sent: " + asking.body.slice(0, 600));
+    assert.ok(asking.body.includes("Count the boats in the harbour") && asking.body.includes("Nine of the twelve pay."), "the task isn't in what was sent: " + asking.body.slice(asking.body.indexOf("If the material"), asking.body.indexOf("If the material") + 1500));
+  }],
+  ["its answer stands in the same thread on the page of the task", async () => {
+    asking.say("twelve, says the task.");
+    asking.end();
+    await hand.until("the answer", () => [...document.querySelectorAll<HTMLElement>(".orbit-dialog [data-entry]")].filter(one => one.innerText.includes("Nine of twelve, says the task.")).length === 1 && !document.body.innerText.includes("Working"));
+    assert.equal(await hand.run(() => document.querySelectorAll(".orbit-dialog").length), 1);
+    await hand.picture("3-answer");
+    await small("3-answer");
+  }],
+  ["one press takes the answer back, and the question stays", async () => {
+    await hand.press("undo", "Undo the answer");
+    await hand.until("the answer is gone", () => !document.body.innerText.includes("Nine of twelve, says the task."));
+    assert.ok(await hand.run(shows, "how many boats pay?"));
+    await hand.picture("4-undone");
+  }],
+];
+const ready = async () => {
+  await hand.until("the kernel runs", () => !!(window as any).app?.plugins?.plugins?.orbit?.running);
+  await hand.run(routeToStandIn, server.port, Object.values(hosts));
+};
+const restart: Steps = [
+  comment[0]!,
+  ["Obsidian ends in the middle of an answer; after the start the thread says so, and nothing goes out again", async () => {
+    asking.say("Nine of ");
+    await hand.until("the first words", shows, "Nine of");
+    const sent = providers.answers.length;
+    await session.relaunch();
+    await ready();
+    await hand.run(async () => {
+      const { app } = window as any;
+      await app.workspace.openLinkText("Notes/Harbour.md", "", false);
+      await new Promise(done => setTimeout(done, 300));
+      app.commands.executeCommandById("orbit:comment.open-new");
+    });
+    await hand.until("the thread in the list", () => [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].some(one => !one.children.length && one.textContent!.includes("how many boats pay?")));
+    await hand.run(() => { [...document.querySelectorAll<HTMLElement>('[role="dialog"] *')].filter(one => !one.children.length && one.textContent!.includes("how many boats pay?")).at(-1)!.click(); });
+    await hand.until("the reason", shows, "no answer was written");
+    await hand.picture("1-after-restart");
+    assert.equal(await hand.run(() => document.querySelectorAll('[role="dialog"] [data-entry]').length), 1);
+    await new Promise(done => setTimeout(done, 1500));
+    assert.equal(providers.answers.length, sent, "something went out again by itself");
+  }],
+  ["the account, the model and the yes are still there, and the next question is answered", async () => {
+    await hand.clickOn('[role="dialog"] .orbit-composer .cm-content');
+    await mention("once more, how many?");
+    await hand.press("reply", "Reply");
+    asking = await next();
+    asking.say("Nine.");
+    asking.end();
+    await hand.until("the answer", () => document.querySelectorAll('[role="dialog"] [data-entry]').length === 3 && !document.body.innerText.includes("Working"));
+    await hand.picture("2-next-answer");
+  }],
+];
+await walk(session, hand, "one's own agent", ready, [...begin, ...{ comment, note, task, restart }[part as "comment" | "note" | "task" | "restart"]]);
