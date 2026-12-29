@@ -54,8 +54,11 @@ const begin = async () => {
   await session.relaunch();
   await ready();
 };
-const into = async (selector: string, words: string) => {
-  await pane.until("the field " + selector, selector => !!document.querySelector(selector), selector);
+const into = async (selector: string, words: string, replace?: string) => {
+  await pane.until("the field " + selector, (selector, replace) => {
+    const all = document.querySelectorAll<HTMLInputElement>(selector), field = all[all.length - 1];
+    return !!field && (replace === undefined || field.value === replace);
+  }, selector, replace);
   await pane.run(selector => { const all = document.querySelectorAll<HTMLInputElement>(selector), field = all[all.length - 1]!; field.focus(); field.select(); }, selector);
   await pane.type(words);
 };
@@ -182,7 +185,7 @@ const flow: [string, () => Promise<void>][] = [
     await press("save", t("连接", "Connect"));
     await closed();
     await act("Google 2", t("重命名", "Rename"));
-    await into(text, "Home");
+    await into(text, "Home", "Google 2");
     await press("save", t("保存", "Save"));
     await closed();
     await act("Google", t("移除", "Remove"));
@@ -388,7 +391,7 @@ const phone: [string, () => Promise<void>][] = [
   flow[0]!,
   ["the actions of an account stand behind one sign, and another name for the one that pays is read once more", async () => {
     await act("Google", t("重命名", "Rename"));
-    await into(text, "Work");
+    await into(text, "Work", "Google");
     await press("save", t("保存", "Save"));
     await closed();
     await readAndAgree();
