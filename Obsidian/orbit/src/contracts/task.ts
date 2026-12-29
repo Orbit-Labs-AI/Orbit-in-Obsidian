@@ -79,7 +79,7 @@ export const tasks = collection({
     home: maybe(home),
 
     start: maybe(day({ zh: "从哪天起可以做", en: "The day from which it can be done" })),
-    due: maybe(day({ zh: "最晚哪天完成；程序从不代填", en: "The day by which it should be done; never set by the program" })),
+    due: maybe(day({ zh: "最晚哪天完成", en: "The day by which it should be done" })),
     estimate: maybe(number(0, 1_000, { zh: "预计几个工作日", en: "Working days that it will take" })),
 
     repeat: maybe(storedRepeat),
@@ -214,14 +214,14 @@ const other: Record<string, Name> = {
 };
 const label = (name: string): Name => (taskFields as Record<string, Name>)[name] ?? other[name] ?? { zh: name, en: name };
 
-const { title, status: _status, description: _description, names, priority, tags, project, prerequisites, related, files, start, due, estimate, editing, editors } = tasks.fields;
+const { title, status: _status, description: _description, names, priority, tags, project, prerequisites, related, files, start, estimate, editing, editors } = tasks.fields;
 const assignees = list(assignee, limits.members, tasks.fields.assignees.says);
 const draft = {
   title, description: maybe(text(limits.description, _description.says)), names: maybe(names),
   private: maybe(flag({ zh: "仅自己可见，之后不能改", en: "Only for me, for good" })),
   status: maybe(one(["todo", "backlog", "in-progress", "done"], { zh: "不写就是待处理；直接写已完成的只能是人", en: "Without one it is Todo; only a person makes one that is done" })),
   priority: maybe(priority), tags: maybe(tags), project, prerequisites: maybe(prerequisites), related: maybe(related), files: maybe(files),
-  start, due, estimate, repeat: maybe(repeat), assignees: maybe(assignees),
+  start, due: maybe(orNull(day({ zh: "最晚哪天完成；留空按默认天数设置，null 表示不设截止日期", en: "The day by which it should be done; omitted uses the default, null sets none" }))), estimate, repeat: maybe(repeat), assignees: maybe(assignees),
   editing: maybe(one(["team", "participants", "asker"], editing.says)), editors: maybe(editors),
 };
 export const newTask = shape(draft);
@@ -237,6 +237,7 @@ const stillWaits: Name = { zh: "任务还在等待", en: "The task still waits" 
 const untitled: Name = { zh: "请写标题", en: "It needs a title" };
 const hidden: Name = { zh: "仅自己可见的任务不能成为团队任务的一部分或前置", en: "A task that only you can see can't be part or prerequisite of one that the team sees" };
 
+const createdOutput = shape({ ...written.fields, due: orNull(day({ zh: "新任务的截止日期；没有就是 null", en: "Due date of the new task, or null when none" })) });
 export const createTask = operation({
   ...authority("create"), feature: "task.create", does: "write",
 
@@ -247,7 +248,7 @@ export const createTask = operation({
 
     subtasks: maybe(list(newTask, limits.members, { zh: "权限不写就同这个任务", en: "Without a permission of their own they have that of this task" })),
   }),
-  output: written,
+  output: createdOutput,
   writes: [writes(tasks, { create: true })],
   refuses: { untitled, circle, "too-deep": deep, hidden, closed, off: unavailable, waiting: stillWaits, "unknown-person": noPerson },
   says: ({ title: name, ...more }, language, nameOf) => says({ zh: "新建任务", en: "Make a task" })({ tasks: [name], ...more }, language, nameOf),
@@ -343,12 +344,23 @@ export const finishTask = operation({
 export const cancelTask = operation({
   ...authority("cancel"), feature: "task.status", does: "write",
   name: { zh: "取消任务", en: "Cancel a task" },
-  what: { zh: "取消会结束重复。只跳过本次则生成下一项。", en: "Canceling ends a repeat. Skip just this occurrence to make the next one." },
-  input: shape({ tasks: which, reason, skip: maybe(flag({ zh: "只跳过这一次", en: "Skip just this occurrence" })) }),
+  what: { zh: "取消会结束重复。只跳过一次用 task.skip。", en: "Canceling ends a repeat. To skip just one occurrence, use task.skip." },
+  input: shape({ tasks: which, reason }),
   output: written,
-  writes: [writes(tasks, { only: { status: ["canceled"], accepted: [null], repeat: [null] } }), writes(tasks, { create: true })],
+  writes: [writes(tasks, { only: { status: ["canceled"], accepted: [null], repeat: [null] } })],
+  refuses: { closed },
+  says: says({ zh: "取消任务并结束重复", en: "Cancel and stop repeating" }),
+});
+
+export const skipTask = operation({
+  ...authority("cancel"), id: "task.skip", feature: "task.repeat", does: "write",
+  name: { zh: "跳过本次", en: "Skip this occurrence" },
+  what: { zh: "取消这一次，生成下一项，重复继续。", en: "Cancels this occurrence and makes the next one. The repeat goes on." },
+  input: shape({ tasks: which, reason }),
+  output: written,
+  writes: [writes(tasks, { only: { status: ["canceled"], accepted: [null] } }), writes(tasks, { create: true })],
   refuses: { closed, "not-repeating": { zh: "只有重复任务可以跳过一次。", en: "Only a repeating task can skip an occurrence." } },
-  says: ({ skip, ...input }, language, names) => says(skip ? { zh: "跳过本次", en: "Skip this occurrence" } : { zh: "取消任务并结束重复", en: "Cancel and stop repeating" })(input, language, names),
+  says: says({ zh: "跳过本次", en: "Skip this occurrence" }),
 });
 
 export const repeatTask = operation({
@@ -613,9 +625,9 @@ export function stepBetween(from: Status, to: Status): TaskStep | null {
 }
 
 export const defaultDue = setting({
-  id: "task.default-due", feature: "task.default-due", type: whole(0, 365), normal: 0, for: "person", level: "advanced", at: "general/work", order: 10,
+  id: "task.default-due", feature: "task.default-due", type: whole(0, 365), normal: 7, for: "person", level: "main", at: "general/basics", order: 50,
   name: { zh: "新任务的截止日期", en: "Due date of a new task" }, short: { zh: "新任务几天后截止", en: "New tasks are due after" },
-  what: { zh: "只填在新建任务的页面上，新建前可以改掉或清空；Agent 和其他入口新建的任务不会带上。", en: "It is only filled in on the page of a new task, where it can be changed or cleared before you create it; tasks made by agents or anywhere else don't get it." },
+  what: { zh: "新建任务未填写截止日期时默认设为几天后，创建时可改或清空；设为 0 则不默认设置，子任务不会自动带上。", en: "Days ahead used as the default due date when creating a task without one, editable or clearable before creating; 0 sets none, and subtasks get none by themselves." },
   words: [
     { zh: "默认 截止 日期 到期 一周后", en: "default due date deadline in a week" },
     { zh: "新建任务时自动带上日期", en: "give every new task a date" },
@@ -705,19 +717,15 @@ const metrics: readonly Metric[] = [
   { id: "task.overdue", name: { zh: "逾期的任务", en: "Overdue tasks" }, unit: units.tasks, now: true, how: { zh: "截止日期早于今天而仍未完成的任务。", en: "Open tasks whose due date is before today." } },
 ];
 
-// A declaration without its handler does not compile, so what is still to build stands apart. The piece moves it into the module and removes this.
-
-export const toBuild = { "detail-parts": { settings: [defaultDue] } } as const;
-
 export const oldTaskWriter = oldWriter(tasks, "task.legacy-records");
 export const taskModule = contract({
   id: "task", name: { zh: "任务", en: "Tasks" }, what: { zh: "任务，以及它们的状态、日期、子任务和要等的事。", en: "Tasks with state, day, subtasks and what they wait for." },
 
-  needs: [detailModule], collections: [tasks], reads: [projects],
+  needs: [detailModule], collections: [tasks], reads: [projects], settings: [defaultDue],
   operations: {
     archiveTask, assignTask, cancelTask, createTask, deleteTask, deletedPlaces, finishTask, getTask, getDescription,
     importTeamTasks: oldTaskWriter.team, importSoloTasks: oldTaskWriter.solo,
-    listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, repeatTask, splitTask, submitTask, updateTask,
+    listTasks, listDeleted, moveTask, reopenTask, restoreTask, setAcceptor, setPermission, repeatTask, skipTask, splitTask, submitTask, updateTask,
   },
   events: [created, deleted, finished, moved, restored, submitted, updated],
   points: [

@@ -1,0 +1,88 @@
+@layer orbit.parts {
+  .orbit-window-sketch {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(0, 1fr);
+    min-block-size: 14em;
+    overflow: hidden;
+    border: 1px solid var(--orbit-edge);
+    border-radius: var(--orbit-round);
+  }
+
+  .orbit-window-sketch[data-alone] {
+    grid-template-columns: minmax(0, 1fr);
+    min-block-size: 0;
+  }
+
+  .orbit-window-sketch-part {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 14px;
+  }
+
+  .orbit-window-sketch-part:not([data-place="middle"]) {
+    background: var(--orbit-near);
+  }
+
+  .orbit-window-sketch-group {
+    display: grid;
+    gap: 6px;
+    list-style: none;
+  }
+
+  .orbit-window-sketch-group + .orbit-window-sketch-group {
+    padding-block-start: 12px;
+    border-block-start: 1px solid var(--orbit-line);
+  }
+
+  .orbit-window-sketch-panel {
+    display: flex;
+    gap: 8px;
+  }
+
+  .orbit-window-sketch-panel > .orbit-icon {
+    margin-block-start: 0.24em;
+    color: var(--orbit-soft);
+  }
+
+  .orbit-window-sketch-words {
+    overflow-wrap: anywhere;
+  }
+
+  .orbit-window-sketch-panel[data-is="new"] .orbit-window-sketch-name {
+    font-weight: 600;
+  }
+
+  .orbit-window-sketch-panel[data-is="new"] .orbit-window-sketch-mark {
+    color: var(--orbit-good);
+  }
+
+  .orbit-window-sketch-panel:is([data-is="gone"], [data-is="missing"]) {
+    color: var(--orbit-soft);
+  }
+
+  .orbit-window-sketch-panel[data-is="gone"] .orbit-window-sketch-name {
+    text-decoration: line-through;
+  }
+
+  .orbit-window-sketch-mark,
+  .orbit-window-sketch-note {
+    color: var(--orbit-soft);
+    font-size: var(--orbit-side);
+  }
+
+  @container orbit (inline-size < 420px) {
+    .orbit-window-sketch {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      font-size: var(--orbit-side);
+    }
+
+    .orbit-window-sketch-part {
+      padding: 10px;
+    }
+
+    .orbit-window-sketch:not([data-alone]) .orbit-window-sketch-panel > .orbit-icon {
+      display: none;
+    }
+  }
+}
