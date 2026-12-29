@@ -227,7 +227,10 @@ describe("the page in a real window", { concurrency: 3 }, () => {
   test("over words that this device can't keep the dialog asks before it closes, stays when one says no, and tells nothing afterwards", t => use(t, async ({ screen, make, open, press, until }) => {
     const [a] = await make({ title: "First" }), [b] = await make({ title: "Second" }), asked = () => document.querySelector('[role="alertdialog"]') !== null, stands = () => document.querySelector('[role="alertdialog"]') === null && document.querySelector(".orbit-dialog .standin-field") !== null;
     await open(a!, [a!, b!]);
-    await screen.run(() => { detail.room.full = true; });
+    await screen.run(() => {
+      detail.room.full = true;
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text: string) => { document.body.dataset.copied = text; } } });
+    });
     await screen.click(await screen.at(".orbit-dialog-title .standin-text"));
     await screen.type(" half");
     for (const leave of [() => screen.click({ x: 5, y: 890 }), async () => { await press("All actions"); await press("Next"); }, () => press("Close")]) {
@@ -238,9 +241,12 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     }
     await press("Close");
     await until(asked);
+    await press("Copy text");
+    await until(() => document.body.dataset.copied?.includes("half") === true);
+    await until(asked);
     await press("Close anyway");
     await until(none);
-    strictEqual(await screen.run(() => document.querySelector(".orbit-toast")), null);
+    strictEqual(await screen.run(() => document.querySelector(".orbit-toast")?.textContent?.includes("Copied unsaved text")), true);
   }));
 
   test("on a phone nothing is cut off at the side, and what one can do is told in words", t => use(t, async ({ screen, make, open }) => {
