@@ -211,7 +211,8 @@ const revealing = new WeakMap<App, Map<string, Promise<void>>>();
 async function revealNow(app: App, declared: Declared, input: unknown, win: Window): Promise<void> {
   const { workspace } = app, side = dataOf(declared).place, open = workspace.getLeavesOfType(typeOf(declared)) as Inside[];
   if (declared.what.id === "system.guide-view" && workspace.containerEl?.ownerDocument?.querySelector(".modal.mod-settings")) {
-    (app as unknown as { setting?: { close?(): void } }).setting?.close?.();
+    const host: App & { setting?: { close?(): void } } = app;
+    host.setting?.close?.();
   }
   const here = (leaf: WorkspaceLeaf) => Number(leaf.getContainer().win === win);
   const resume = dataOf(declared).localInput && same(input, {});

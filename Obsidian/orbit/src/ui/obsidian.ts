@@ -22,7 +22,7 @@ const PRESSES = ".clickable-icon, .modal-close-button, .vertical-tab-nav-item, .
  * which it would get every key before us. Not taken: Modal, which closes on the Escape of an input method and cannot be
  * moved, and Menu for our own lists; a menu that other plugins add to stays Obsidian's.
  */
-interface CommandInternals {
+interface CommandInternals extends App {
   readonly commands?: { readonly commands?: Readonly<Record<string, { readonly id: string; readonly name?: string; readonly hotkeys?: readonly Hotkey[] }>> };
   readonly hotkeyManager?: {
     readonly customKeys?: Readonly<Record<string, readonly Hotkey[] | undefined>>;
@@ -41,7 +41,7 @@ function detectPlatform(): GuidePlatform {
 }
 
 function deviceHotkeys(app: App): GuideDeviceHotkeys {
-  const inside = app as unknown as CommandInternals;
+  const inside: CommandInternals = app;
   const commands = inside.commands?.commands ?? {};
   const manager = inside.hotkeyManager;
   const mac = Platform.isMacOS;

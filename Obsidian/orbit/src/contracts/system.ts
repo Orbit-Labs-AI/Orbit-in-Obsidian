@@ -77,7 +77,7 @@ export const copyReport = operation({
 
 export const problems = dialog({ id: "system.problems", name, icon: "activity", feature: health, size: "small" });
 export const logDialog = dialog({ id: "system.device-report", name: deviceLog.name!, icon: "scroll-text", feature: log, size: "medium" });
-const { gives: [care, rebuild] } = careContract;
+const { operations: { cleanDevice, cleanShared, inspectShared }, gives: [care, rebuild] } = careContract;
 const { operations: { checkBuild, copyUpdate, releaseNotes, restartBuild, updateGuide }, gives: [build, version] } = buildContract;
 
 const [guideView, guideCommand, readerPart] = readerContract.gives, { noteSeen, startTour } = guideContract.operations;
@@ -85,7 +85,7 @@ const [guideView, guideCommand, readerPart] = readerContract.gives, { noteSeen, 
 export const systemModule = contract({
   id: "system", name, what: { zh: "有事需要你处理时，告诉你原因和下一步。", en: "Explains what needs attention and what you can do." },
   collections: [deviceLog, ...guideContract.collections], signals: [diagnostic],
-  operations: { checkBuild, ...careContract.operations, copyReport, copyUpdate, flush, noteSeen, ...readerContract.operations, recent, releaseNotes, restartBuild, startTour, stats, updateGuide },
+  operations: { checkBuild, cleanDevice, cleanShared, copyReport, copyUpdate, flush, inspectShared, noteSeen, ...readerContract.operations, recent, releaseNotes, restartBuild, startTour, stats, updateGuide },
   gives: [
     build, care, rebuild, logDialog, firstSteps, readerPart, guideView,
     give(startsWithOrbit, { id: "system.listen", feature: log, data: null }),
