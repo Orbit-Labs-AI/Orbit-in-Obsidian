@@ -11,7 +11,7 @@ const no = (code: DeleteRefusal | "private"): May => ({ yes: false, code, says: 
 export function commentRules(context: Context, creditOf: (by: By) => AuthorCredit, items: Discussions, current?: CurrentPrivacy) {
   const permission = (row: Thread, visible: Look | undefined, change: DiscussionChange = "content"): May => {
     if (!row.on || unsettled(row, ["on"])) return no("private");
-    if (!isItem(row.on)) return current && matchesScope(current(row.on, change, context), row, change) ? yes : no("private");
+    if (!isItem(row.on)) return current && matchesScope(current(row.on, change, visible ?? context), row, change) ? yes : no("private");
     if (!visible) return { yes: false, code: "missing", says: itemRefusals.missing };
     const talk = items.current(row.on, visible);
     if (talk.is !== "open") return { yes: false, code: talk.is, says: barrierOf(talk)! };

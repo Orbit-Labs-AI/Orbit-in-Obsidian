@@ -89,6 +89,7 @@ test("a named shared passage is pinned with its task in one write and the source
   device.vault.seed(path, text);
   const orbit = await device.open(), { me } = orbit;
   try {
+    orbit.setRole("maintainer");
     await device.register();
     await world.finish(me.call(updateSettings, { for: "team", set: { [privateFolder.id]: "Diary" } }));
     await world.finish(orbit.still());
