@@ -54,7 +54,7 @@ export function attachReviewLine(ui: Screens, stay: Stay): () => void {
 
     return (): Child => {
       const row = info.value;
-      if (!row || !row.exists || !row.review || !row.state) return null;
+      if (!row || !row.exists || !row.review || !row.state || row.state === "withdrawn") return null;
       const reviewKey = row.review;
       const openDetail = ({ event }: From) => run(() => send({ by: openItem, input: { item: reviewKey } }, event));
       const approve = ({ event }: From) => run(
