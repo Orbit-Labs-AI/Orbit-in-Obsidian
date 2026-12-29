@@ -1,5 +1,6 @@
-import { activityMain, activityModule, happened, here, limits, markSeen, thisDevice, type Happened, type Listed, type Period } from "../../contracts/activity.ts";
-import { implement, Refusal, type Eye, type Name } from "../../kernel/index.ts";
+import { activityMain, activityModule, happened, here, limits, listActivity, markSeen, openOnStart, thisDevice, type Happened, type Listed, type Period } from "../../contracts/activity.ts";
+import { syncChanged, syncModule, syncStatus } from "../../contracts/sync.ts";
+import { implement, Refusal, type Eye, type Name, type Operation, type Stop } from "../../kernel/index.ts";
 import { addDays, localDay } from "../../shared/day.ts";
 import { foldText } from "../../shared/match/fold.ts";
 import { screens, toast } from "../../ui/index.ts";
@@ -7,7 +8,7 @@ import { actsSource } from "./acts.ts";
 import { Commits } from "./commits.ts";
 import { gathered, read, spotOf, weigh, whoOf, type Source } from "./merge.ts";
 import { noteDown, NoteLog, notesSource } from "./notes.ts";
-import { page } from "./page.ts";
+import { asksFor, page } from "./page.ts";
 import { recordsSource } from "./records.ts";
 import { Things } from "./things.ts";
 
@@ -17,6 +18,7 @@ const words = {
 } as const;
 /** A person sees at once what is there; an agent rather waits for all of it. */
 const PATIENCE = { soon: 300, whole: 10_000 }, READING = { soon: 150, whole: 2_000 };
+const STARTUP_WAIT = 120_000, STARTUP_ALARM = "activity.startup", STARTUP_CHECK = "activity.startup-check";
 /** That a note was moved says little beside its new name, so it is told only to somebody who asks for it. */
 const MOVED = "document.moved";
 const DAYS: Partial<Record<Period, number>> = { today: 0, week: 6, month: 29 };
@@ -25,7 +27,83 @@ const morning = (now: number, days: number): string => new Date(`${addDays(local
 export default implement(activityModule, context => {
   const things = new Things(context);
   let sources: readonly Source[] = [], turns = 0, log: NoteLog | undefined;
+  let startupDone = false, startupReady = false, startupForced = false, startupChecking = false, startupRetry = false, opened = false;
+  let syncState: string = "off";
   context.items(happened, all => { sources = all; });
+  context.defer(() => {
+    context.work.forget("activity.closed");
+    context.work.forget(STARTUP_ALARM);
+    context.work.forget(STARTUP_CHECK);
+  });
+
+  const finishStartup = () => {
+    startupDone = true;
+    context.work.forget(STARTUP_ALARM);
+    context.work.forget(STARTUP_CHECK);
+  };
+  const readOnce = <I, O>(operation: Operation<I, O>, input: I): Promise<O | undefined> => new Promise((resolve, reject) => {
+    if (context.signal.aborted) { resolve(undefined); return; }
+    let done = false, stop: Stop | undefined;
+    const finish = (run: () => void) => {
+      if (done) return;
+      done = true;
+      context.signal.removeEventListener("abort", onAbort);
+      stop?.();
+      run();
+    };
+    const onAbort = () => finish(() => resolve(undefined));
+    context.signal.addEventListener("abort", onAbort, { once: true });
+    stop = context.answer(operation, input, out => finish(() => resolve(out)), error => finish(() => reject(error)));
+    if (done) stop();
+  });
+  const syncSettled = async (): Promise<boolean> => {
+    if (startupForced || syncState === "off" || syncState === "failed") return true;
+    if (syncState === "starting") return false;
+    try {
+      const out = await readOnce(syncStatus, {});
+      return !out || out.phase !== "working";
+    } catch (error) {
+      if (context.signal.aborted) return false;
+      return error instanceof Refusal && (error.reason === "off" || error.reason === "failed" || error.reason === "unknown");
+    }
+  };
+  const tryStartup = async (): Promise<void> => {
+    if (startupDone || context.signal.aborted) return;
+    if (startupChecking) { startupRetry = true; return; }
+    if (!context.setting(openOnStart) || !context.has(screens)) { finishStartup(); return; }
+    const ui = context.use(screens);
+    if (opened || ui.visible?.(activityMain)) { finishStartup(); return; }
+    startupChecking = true;
+    try {
+      if (!(await syncSettled())) return;
+      if (context.signal.aborted || startupDone || !context.setting(openOnStart)) { finishStartup(); return; }
+      if (opened || ui.visible?.(activityMain)) { finishStartup(); return; }
+      const out = await readOnce(listActivity, { ...asksFor({ period: "fresh" }, context.workspace.kind === "team"), git: false, limit: 1 });
+      if (!out) return;
+      finishStartup();
+      if (!context.signal.aborted && !opened && !ui.visible?.(activityMain) && context.setting(openOnStart) && out.lines.length > 0) {
+        opened = true;
+        await ui.open(activityMain, { period: "fresh" });
+      }
+    } catch {
+      if (context.signal.aborted) finishStartup();
+    } finally {
+      startupChecking = false;
+      if (startupRetry && !startupDone && !context.signal.aborted) {
+        startupRetry = false;
+        context.work.once(STARTUP_CHECK, "soon", () => tryStartup());
+      }
+    }
+  };
+  const scheduleStartupCheck = () => {
+    if (startupReady && !startupDone) context.work.once(STARTUP_CHECK, "soon", () => tryStartup());
+  };
+  context.modules(all => {
+    const found = all.find(one => one.of.id === syncModule.id);
+    syncState = found ? found.state : "off";
+    if (syncState !== "starting") scheduleStartupCheck();
+  });
+  context.hear(syncChanged, scheduleStartupCheck);
 
   const fitting = (eye: Eye, { period, who, what, where, search, concerns, own }: { readonly [K in "period" | "who" | "what" | "where" | "search" | "concerns" | "own"]?: unknown }) => {
     const people = who as readonly string[] | undefined, kinds = what as readonly string[] | undefined, place = where as string | undefined, asked = foldText(search as string ?? "").trim();
@@ -42,7 +120,15 @@ export default implement(activityModule, context => {
     alarms: () => {
       if (log) return;
       const mine = log = new NoteLog(context, things);
-      context.work.once("activity.closed", "idle", () => mine.catchUp());
+      context.work.once("activity.closed", "idle", async () => {
+        await mine.catchUp();
+        startupReady = true;
+        if (!context.setting(openOnStart)) { finishStartup(); return; }
+        await tryStartup();
+        if (!startupDone && !context.signal.aborted) {
+          context.work.after(STARTUP_WAIT, STARTUP_ALARM, async () => { startupForced = true; await tryStartup(); });
+        }
+      });
     },
     operations: {
       noteChanged(tx, input) { noteDown(tx, input, tx.now); },
@@ -78,12 +164,12 @@ export default implement(activityModule, context => {
         else tx.create(here, seen, { key: thisDevice });
       },
       async openActivity(filters, { by }) {
-        const ui = context.use(screens), open = () => ui.open(activityMain, filters);
+        const ui = context.use(screens), open = () => { opened = true; return ui.open(activityMain, filters); };
         if (!by.agent) { await open(); return { shown: "here" }; }
         toast(ui.here, { key: "activity.open", text: words.offered, action: { label: words.open, onPress: open }, lasting: true });
         return { shown: "offered" };
       },
     },
-    gives: { "activity.acts": actsSource(things, context.device), "activity.commits": new Commits(context, things), "activity.notes": notesSource(context, things), "activity.records": recordsSource(context, things), "activity.main": page(context, things) },
+    gives: { "activity.acts": actsSource(things, context.device), "activity.commits": new Commits(context, things), "activity.notes": notesSource(context, things), "activity.records": recordsSource(context, things), "activity.main": page(context, things, () => { opened = true; }) },
   };
 });

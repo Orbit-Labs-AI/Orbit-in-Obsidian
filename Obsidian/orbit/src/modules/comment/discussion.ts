@@ -5,7 +5,7 @@ import {
 } from "../../contracts/comment.ts";
 import { drafts } from "../../contracts/editor.ts";
 import type { Key, Rec, Stay } from "../../kernel/index.ts";
-import { derived, state, together, type Child, type Live, type State, type Surface, type Words } from "../../ui/index.ts";
+import { derived, state, together, type Child, type KernelScreen, type Live, type State, type Surface, type Words } from "../../ui/index.ts";
 import { createNoteDrawer, type NoteDrawer } from "./note/index.ts";
 import { createCommentEnv, type Around, type CommentEnv } from "./thread/ground.ts";
 import { createPassages, type PassageSet } from "./thread/passages.ts";
@@ -48,7 +48,7 @@ export interface DiscussionOptions {
   onBack?(): void;
 }
 
-export function discussionOf(around: Around, surface: Surface<any, Stay>, input: WindowInput, options: DiscussionOptions): Discussion {
+export function discussionOf(around: Around, surface: Surface<KernelScreen, Stay>, input: WindowInput, options: DiscussionOptions): Discussion {
   const { about, same, release, trash } = around;
   const { stay, life, live } = surface;
   const asked = state<WindowInput>(input), wanted = input.thread ?? null;

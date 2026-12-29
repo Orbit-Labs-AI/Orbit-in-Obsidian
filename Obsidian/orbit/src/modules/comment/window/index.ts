@@ -1,6 +1,6 @@
 import { openNew, toggleMargin, type CommentKey, type ThreadKey } from "../../../contracts/comment.ts";
 import { Refusal, type Draw, type Key, type Look, type Stay } from "../../../kernel/index.ts";
-import { AlertBar, asWritten, derived, h, mount, type Child, type Surface } from "../../../ui/index.ts";
+import { AlertBar, asWritten, derived, h, mount, type Child, type KernelScreen, type Surface } from "../../../ui/index.ts";
 import { discussionOf, type WindowInput } from "../discussion.ts";
 import { both, writeKey, type Around, type Meant } from "../thread/ground.ts";
 import type { TrashReads } from "../thread/part.ts";
@@ -8,7 +8,7 @@ import { words } from "./words.ts";
 
 export type { Around, Meant, TrashReads, WindowInput };
 
-function windowOf(around: Around, surface: Surface<any, Stay>, input: WindowInput): () => Child {
+function windowOf(around: Around, surface: Surface<KernelScreen, Stay>, input: WindowInput): () => Child {
   const { env, on, shown, note, page } = discussionOf(around, surface, input, { backLabel: () => on.value && words.back });
   surface.title(derived(() => env.name.value ? asWritten(env.name.value) : words.bare));
   return () => [
