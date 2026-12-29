@@ -1,3 +1,4 @@
+import { describeAuthor, peerOf, peersOf, samePeerAuthor } from "./identity.ts";
 import type {
   Capability, DayAction, JourneyOrder, Look, NamedCheck, Plan, Report, Side, Step, UnprovenGap, VaultFileEntry
 } from "./types.ts";
@@ -392,17 +393,19 @@ export function evaluateDayOfWork(plan: Plan, reports: Record<Side, Report>): { 
 
   let authDiff: string | null = null;
   let authUnproven: string | null = null;
+  const peers = peersOf(plan, reports);
   for (const side of sides) {
     const report = reports[side];
     const after = report.looks.after!;
     for (const action of actions) {
       const expectedAuthor = plan.people[action.side];
+      const expectedPeer = peerOf(plan, reports, action.side);
       if (action.kind === "task") {
         if (tasksGap) authUnproven ||= tasksGap.reason;
         else {
           const found = (after.tasks ?? []).find(t => t.text === action.words);
-          if (found && found.author && found.author !== expectedAuthor) {
-            authDiff = `at the end of the day, ${report.person} (${side}) attributed task ${action.id} to ${found.author} instead of ${expectedAuthor}`;
+          if (found && found.author && !samePeerAuthor(found.author, expectedPeer)) {
+            authDiff = `at the end of the day, ${report.person} (${side}) attributed task ${action.id} to ${describeAuthor(found.author, peers)} instead of ${expectedAuthor}`;
             break;
           }
         }
@@ -410,8 +413,8 @@ export function evaluateDayOfWork(plan: Plan, reports: Record<Side, Report>): { 
         if (decisionsGap) authUnproven ||= decisionsGap.reason;
         else {
           const found = (after.decisions ?? []).find(d => d.text === action.words);
-          if (found && found.author && found.author !== expectedAuthor) {
-            authDiff = `at the end of the day, ${report.person} (${side}) attributed decision ${action.id} to ${found.author} instead of ${expectedAuthor}`;
+          if (found && found.author && !samePeerAuthor(found.author, expectedPeer)) {
+            authDiff = `at the end of the day, ${report.person} (${side}) attributed decision ${action.id} to ${describeAuthor(found.author, peers)} instead of ${expectedAuthor}`;
             break;
           }
         }
@@ -419,8 +422,8 @@ export function evaluateDayOfWork(plan: Plan, reports: Record<Side, Report>): { 
         if (commentsGap) authUnproven ||= commentsGap.reason;
         else {
           const found = after.comments.find(c => c.words === action.words);
-          if (found && found.author !== expectedAuthor) {
-            authDiff = `at the end of the day, ${report.person} (${side}) attributed comment ${action.id} to ${found.author} instead of ${expectedAuthor}`;
+          if (found && !samePeerAuthor(found.author, expectedPeer)) {
+            authDiff = `at the end of the day, ${report.person} (${side}) attributed comment ${action.id} to ${describeAuthor(found.author, peers)} instead of ${expectedAuthor}`;
             break;
           }
         }

@@ -44,10 +44,10 @@
 
 ## 持续集成
 
-发布流程每半小时最多将 `ci/next` 分支推进一次，指向最新发布的 `next`。推送 `ci/next` 会以只读 Linux 检查（`Verify`）运行 `.github/workflows/verify.yml`，并取消 `ci/next` 上尚未结束的旧运行；若检出时该提交已与 `next` 不符，则跳过这次过期的运行。每次运行将插件包测试分为四组；`Verify` 核对四份 `round.json` 报告是否对应同一提交，如有文件遗漏或重复则检查失败。首次运行还会覆盖现有旧版插件套件的完整基线，此后根据自上次 `ci/next` 提交以来的全部改动选择旧版测试。
+发布流程每半小时最多将 `ci/next` 分支推进一次，指向最新发布的 `next`。推送 `ci/next` 会以只读 Linux 检查（`Verify`）运行 `.github/workflows/verify.yml`，并取消 `ci/next` 上尚未结束的旧运行；若检出时该提交已与 `next` 不符，则跳过这次过期的运行。`Verify` 核对各测试组的 `round.json` 报告是否对应同一提交，如有文件遗漏或重复则检查失败。首次运行还会覆盖现有旧版插件套件的完整基线，此后根据自上次 `ci/next` 提交以来的全部改动选择旧版测试。
 
 - `Fast checks` 在 `ubuntu-latest`（Node.js 26、超时 6 分钟）上运行 `node scripts/ci.mjs --phase fast`，检查提交范围、文档、注册表、边界、代码健康、体积预算与可复现构建，并写入 `test_groups`、`test_mode` 和 `windows_checks` 输出。
-- 当 `test_mode` 为 `full` 时，`Tests (<group>)` 依据 `test_groups` 并行运行四个 Linux 测试部分（`1`、`2`、`3`、`4`）。
+- `Tests (<group>)` 并行运行 `test_groups` 指定的 Linux 测试组。
 - `Verify` 汇总所有必选任务结果。
 
 每个检查通过的安装包只会推进一次 `ci/package` 分支，用于构建并暂存安装包产物（保留 7 天），并调用 `.github/workflows/windows-app.yml` 运行 Windows 版 Obsidian 应用检查。
@@ -56,7 +56,7 @@
 
 在拉取最新 `next` 后的干净主题分支上，可用 `node scripts/ci.mjs origin/next` 在本地预览相同检查。设置环境变量 `PR_TITLE` 可校验拟用标题。
 
-截至 2026-12-29，免费组织在 [GitHub Actions 共享额度](https://docs.github.com/en/billing/concepts/product-billing/github-actions) 下每月有 12 美元。标准 Linux、Windows 和 macOS 运行器每分钟分别消耗 0.006、0.010 和 0.062 美元。按单任务 6 分钟上限计算，200 次 Linux 任务消耗 7.20 美元，5 对额外的 Windows 与 macOS 任务消耗 2.16 美元，剩余 2.64 美元。请将付费 Actions 预算保持为 0 并禁止超额支出，仅在涉及跨平台行为时添加 `ci: cross-platform` 标签。
+请将付费 Actions 预算保持为 0 并禁止超额支出。仅在改动需要 Windows 和 macOS 验证时使用 `ci: cross-platform`。最新额度和费率见 [GitHub Actions 共享额度](https://docs.github.com/en/billing/concepts/product-billing/github-actions)。
 
 ## 语言与文档规范
 

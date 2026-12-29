@@ -231,6 +231,7 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       await execute(step);
     }
     const gaps = adapter.unproven();
+    const personId = await adapter.personId();
     const report: Report = {
       run: order.run,
       pair: pair ?? "",
@@ -238,6 +239,7 @@ async function runJourney(entry: JourneyOrder): Promise<{ gone: boolean; portClo
       side: order.side,
       seed: tree,
       person: await adapter.person(),
+      ...(personId ? { personId } : {}),
       machine: machineTag(order.run),
       ownApp: await adapter.ownsApp(),
       adapter: order.adapter,
