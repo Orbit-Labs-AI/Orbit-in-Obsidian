@@ -1,29 +1,29 @@
 import type { AssistantMessage, Context, ThinkingLevel } from "@earendil-works/pi-ai";
 import { normalizeContext } from "@earendil-works/pi-ai/utils/transcript";
-import type { ExchangeEvidence, ExchangeUsage, ModelRoute, WorkerStreamReply } from "../../contracts/door.ts";
+import type { ExchangeEvidence, ExchangeUsage, WorkerStreamReply } from "../../contracts/door.ts";
 import { STREAM_WINDOW_BYTES, type RouteFailureReason } from "../../shared/model/exchange.ts";
 import { outgoing } from "../../shared/model/routes.ts";
 import type { Route, Send } from "./protocol.ts";
 import { drivers } from "./providers.ts";
 import { validateSubmitRoute } from "./route.ts";
+import { noUsage } from "./usage.ts";
 
 const utf8 = new TextEncoder();
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Whether a reply fitted: "stale" is for something that is over, "invalid" for what makes no sense now. */
+export type Received = "ok" | "stale" | "invalid";
 export interface ActiveStreamBridge {
-  readonly exchangeId: string;
-  readonly callId: string;
-  receive(reply: WorkerStreamReply): "ok" | "stale" | "invalid";
+  receive(reply: WorkerStreamReply): Received;
   fail(reason: RouteFailureReason): void;
-  abort(): void;
 }
 
 export interface RoutedStreamCallbacks {
   readonly send: Send;
   readonly attach: (bridge: ActiveStreamBridge) => void;
-  readonly detach: (exchangeId: string) => void;
+  readonly detach: () => void;
   readonly onFailureReason: (reason: RouteFailureReason) => void;
-  readonly isCancelling?: () => boolean;
+  readonly isCancelling: () => boolean;
 }
 
 /** The bytes of an answer on their way from the host to Pi. At most one window waits here, and the host hears of each piece that Pi takes. */
@@ -81,7 +81,7 @@ class HostBody {
 }
 
 export function createRoutedStream(
-  call: Route & { readonly route: ModelRoute },
+  call: Route,
   exchangeId: string,
   context: Context,
   signal: AbortSignal | undefined,
@@ -121,7 +121,7 @@ export function createRoutedStream(
     const wasActive = streamState === "awaiting-status" || streamState === "streaming";
     streamState = "closed";
     if (hostInitiated) closedByHost = true;
-    callbacks.detach(exchangeId);
+    callbacks.detach();
     if (statusReject) {
       const reject = statusReject;
       statusResolve = undefined;
@@ -134,8 +134,6 @@ export function createRoutedStream(
   };
 
   const bridge: ActiveStreamBridge = {
-    exchangeId,
-    callId: call.callId,
     receive(reply) {
       if (streamState === "closed" || streamState === "idle") return "stale";
       switch (reply.kind) {
@@ -176,7 +174,7 @@ export function createRoutedStream(
           if (streamState !== "streaming") return "invalid";
           streamState = "closed";
           closedByHost = true;
-          callbacks.detach(exchangeId);
+          callbacks.detach();
           answer?.end();
           return "ok";
         }
@@ -185,9 +183,6 @@ export function createRoutedStream(
     fail(reason) {
       callbacks.onFailureReason(reason);
       terminateBridge(new Error("Invalid host reply"), false);
-    },
-    abort() {
-      terminateBridge(new Error("Request aborted"), false);
     },
   };
 
@@ -240,7 +235,7 @@ export function createRoutedStream(
       if (value !== null) headers[name] = value;
     }
 
-    if (controller.signal.aborted || request.signal.aborted || callbacks.isCancelling?.()) throw new Error("Request aborted");
+    if (controller.signal.aborted || request.signal.aborted || callbacks.isCancelling()) throw new Error("Request aborted");
 
     return new Promise<Response>((resolve, reject) => {
       statusResolve = resolve;
@@ -283,7 +278,7 @@ export function createRoutedStream(
 
   const cleanup = () => {
     signal?.removeEventListener("abort", onOuterAbort);
-    callbacks.detach(exchangeId);
+    callbacks.detach();
   };
 
   return {
@@ -292,14 +287,7 @@ export function createRoutedStream(
       const evaluated = observer.evaluate(model, message);
       emitUsedOnce(evaluated.usage, evaluated.evidence);
       if (evaluated.usage.status === "unknown") {
-        message.usage = {
-          input: 0,
-          output: 0,
-          cacheRead: 0,
-          cacheWrite: 0,
-          totalTokens: 0,
-          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-        };
+        message.usage = noUsage();
       }
       if (message.stopReason === "error" || message.stopReason === "aborted") {
         message.errorMessage = "Model request interrupted";

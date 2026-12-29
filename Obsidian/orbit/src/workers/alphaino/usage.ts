@@ -5,6 +5,8 @@ type Part = Record<string, unknown>;
 const isRecord = (value: unknown): value is Part => typeof value === "object" && value !== null && !Array.isArray(value);
 const isNonNegativeSafeInt = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const hasText = (value: unknown): boolean => typeof value === "string" && value.length > 0;
+export const noUsage = (): AssistantMessage["usage"] =>
+  ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
 const optCount = (value: unknown): unknown => value === null ? undefined : value;
 
 function isModelPriced(model: Model<Api>): boolean {
