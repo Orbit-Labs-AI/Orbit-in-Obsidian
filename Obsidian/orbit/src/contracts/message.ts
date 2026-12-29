@@ -386,14 +386,18 @@ export const messageModule = contract({
     messageBoard,
     command(createMessage, { icon: "pen-line" }),
     give(items, { id: "message.item", feature: "message.board", data: messageItem }),
-    sightRule(messages, ({ before }, by) => {
+    sightRule(messages, ({ before, other }, by) => {
       const origin = before.$.made.old;
-      if (!origin) return true;
-      if (by.agent) return false;
-      if (origin.edition === "personal") return by.solo && before.$.private;
-      return origin.edition === "team" && !by.solo && !before.$.private && before.asWritten?.sure === true &&
-        before.to.some(one => one.to === "everyone" || one.to === "person" && one.person === by.person);
-    }, [], { solo: true }),
+      if (origin) {
+        if (by.agent) return false;
+        if (origin.edition === "personal") return by.solo && before.$.private;
+        return origin.edition === "team" && !by.solo && !before.$.private && before.asWritten?.sure === true &&
+          before.to.some(one => one.to === "everyone" || one.to === "person" && one.person === by.person);
+      }
+      const mine: Mine = by.solo ? () => true : person => person === by.person;
+      if (concernOf(before, by, mine) !== null) return true;
+      return !by.agent && !by.solo && other(replyWaits, waitOf(before.message, by.person)) !== null;
+    }, [replyWaits], { solo: true }),
     newMessage,
     give(oldKinds, { id: "message.old", feature: oldMessageWriter.team.feature, data: { feature: oldMessageWriter.team.feature } }),
     command(openMessages, { icon: "messages-square" }),
