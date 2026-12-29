@@ -12,7 +12,6 @@ const account = key("account", { zh: "哪个账号", en: "Which account" });
 const provider = text(80, { zh: "哪家模型服务商", en: "Which model provider" });
 const words = shape({ zh: text(1_000), en: text(1_000) });
 
-
 export const choices = collection({
   id: "model.choices", feature: "model.choose", name: { zh: "选定的模型", en: "Chosen model" }, key: { key: key("choice") }, place: "device", shownAs: "name",
   fields: { model: modelName, name: text(120), level: maybe(level) },
@@ -212,7 +211,7 @@ export const modelModule = contract({
   gives: [
     give(modelDoor, { id: "model.here", feature: "model.disclosure", data: {} }),
     give(keyUsers, { id: "model.sends", feature: "model.disclosure", data: {} }),
-    give(supplies, { id: "model.used", feature: "model.cost-limit", data: {} }),
+    give(supplies, { id: "model.used", feature: "model.cost-limit", data: { used: true } }),
   ],
   skill: {
     zh: "想知道能用哪些模型、为什么用不了，用 model.list、model.status。不要替人换模型或换账号。",
