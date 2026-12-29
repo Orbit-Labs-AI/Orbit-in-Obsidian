@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import { MemoryStorage } from "@earendil-works/pi-durable";
 import { authModule, deleteAccount, keyEntry, updateAccount, type KeyEntry } from "../../../src/contracts/auth.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor, type WorkerModelSend, type WorkerModelUsed, type WorkerStreamReply } from "../../../src/contracts/door.ts";
-import { choose, chooseAccount, consents, createConsent, deleteConsent, exchanges, listModels, modelModule, monthLimit, reserveRequest, status } from "../../../src/contracts/model.ts";
+import { choose, chooseAccount, consents, createConsent, deleteConsent, exchanges, listAccounts, listModels, listUsage, modelModule, monthLimit, reserveRequest, status } from "../../../src/contracts/model.ts";
 import { net, secrets, workers, type Secrets } from "../../../src/contracts/services.ts";
 import { offer, Orbit, Refusal, updateSettings, type AnyOperation } from "../../../src/kernel/index.ts";
 import { modules as own } from "../../../src/modules/index.ts";
@@ -866,4 +866,19 @@ test("Anthropic and OpenAI door formats block disallowed payloads, clamp budget 
     strictEqual(it.rows()[0]?.written, 20);
     strictEqual(it.rows()[0]?.counted, true);
   }
+});
+
+test("a question that was turned away for want of credit marks its account until another one is answered", { tags: ["model.usage", "model.why-not"] }, async t => {
+  const it = await open(t), one = await it.begun(), usedUp = async () => (await it.world.finish(it.here.orbit.me.call(listAccounts, {}))).out.accounts.map(({ usedUp }) => usedUp);
+  const usage = async () => (await it.world.finish(it.here.orbit.me.call(listUsage, {}))).out;
+  it.providers.refuse(402);
+  one.send();
+  await it.until(() => one.no().length === 1, "the refusal");
+  await it.settle();
+  deepStrictEqual([one.no(), await usedUp(), (await usage()).lines], [["used-up"], [true], []]);
+  await answered(it, one, id => known(id, { written: 100, cost: 1_500 }));
+  await answered(it, one, unknown);
+  const { cost, lines: [line, ...more] } = await usage();
+  deepStrictEqual([await usedUp(), more, line!.label, line!.requests, line!.atMost, line!.cost], [[false], [], "Own key", 2, 1, cost]);
+  strictEqual(line!.name === line!.model, false);
 });

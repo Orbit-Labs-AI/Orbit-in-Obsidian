@@ -1,8 +1,10 @@
 import { choices, choose, chooseAccount, consents, createConsent, listAccounts, listModels, modelModule, monthLimit, longestAnswer, payers, supplies, theChoice, type AccountFacts, type Blocked, type Supply, type SupplyRole } from "../../contracts/model.ts";
 import { deviceSettings, digest, implement, personSettings, Refusal, settings, type Item, type Look, type Words } from "../../kernel/index.ts";
-import { termsOf, withheld } from "./consent.ts";
-import { doorOf, type Standing } from "./door.ts";
+import { readOf, termsOf, withheld } from "./consent.ts";
+import { spendingView, reader, picker } from "./dialogs.ts";
+import { doorOf, isUsedUp, type Standing } from "./door.ts";
 import { lister } from "./listing.ts";
+import { drawAccounts } from "./page.ts";
 import type { CatalogueSnapshot } from "../../shared/model/catalogue.ts";
 import { SUPPORTED_WORKER_ROUTES } from "../../shared/model/exchange.ts";
 import { accountsFailed, accountsOf, accountsOff, accountsUnreadable, blockedBy, readAccounts, selection, type Choice, type Wanted } from "./selection.ts";
@@ -94,7 +96,7 @@ export default implement(modelModule, async context => {
     const terms = termsOf(plan, month);
     return { terms, plan, blocked: withheld(terms, [...look.all(consents)], seal, problem) };
   };
-  const { door, keyed, reserve, settle, used } = doorOf(context, { known: need, stands });
+  const { door, keyed, reserve, settle, spent, used } = doorOf(context, { known: need, stands });
 
   return {
     operations: {
@@ -114,7 +116,17 @@ export default implement(modelModule, async context => {
       async listAccounts({ provider }, eye) {
         const accounts = accountsFrom(await sources(), eye);
         if ("why" in accounts) return { accounts: [], blocked: accounts };
-        return { accounts: accountsOf(accounts, [...eye.all(payers)]).filter(one => provider === undefined || one.provider === provider), blocked: null };
+        const all = accountsOf(accounts, [...eye.all(payers)]).filter(one => provider === undefined || one.provider === provider);
+        return { accounts: all.map(one => ({ ...one, usedUp: isUsedUp(eye, one.account) })), blocked: null };
+      },
+      async listUsage(_, eye) {
+        const [all, catalogue] = await Promise.all([sources(), catalogueOr()]), accounts = accountsFrom(all, eye), { month, lines } = spent(eye);
+        const names = new Map<string, string>("why" in catalogue ? [] : catalogue.providers.flatMap(({ id, models }) => models.map(one => [`${id}/${one.id}`, one.name] as const)));
+        const labels = new Map("why" in accounts ? [] : accounts.map(one => [one.account, one.label] as const));
+        return {
+          month, limit: monthFrom(eye, all).limit, cost: lines.reduce((sum, { cost }) => sum + cost, 0),
+          lines: lines.slice(0, 500).map(one => ({ ...one, name: names.get(one.model) ?? one.model, label: one.account && labels.get(one.account) || null })),
+        };
       },
       choose: {
         look: need,
@@ -145,10 +157,11 @@ export default implement(modelModule, async context => {
           const plan = chosen.plan({ model, level });
           if ("why" in plan) return refuse(plan.why, plan.says);
           const { problem: _, ...month } = monthFrom(tx, all);
-          if (plan.payer.account !== account || termsOf(plan, month).notice !== notice) return refuse("changed", createConsent.refuses.changed);
+          const terms = termsOf(plan, month), read = readOf(terms);
+          if (plan.payer.account !== account || terms.notice !== notice) return refuse("changed", createConsent.refuses.changed);
           const key = `consent:${digest(JSON.stringify([account, model]))}` as const;
-          if (tx.get(consents, key)) tx.change(consents, key, { notice });
-          else tx.create(consents, { account, model, notice }, { key });
+          if (tx.get(consents, key)) tx.change(consents, key, { notice, read });
+          else tx.create(consents, { account, model, notice, read }, { key });
         },
       },
       reserveRequest: reserve,
@@ -157,6 +170,6 @@ export default implement(modelModule, async context => {
         for (const row of [...tx.all(consents)]) if (row.account === account && row.notice) tx.change(consents, row.key, { notice: "" });
       },
     },
-    gives: { "model.here": door, "model.sends": keyed, "model.used": { used } },
+    gives: { "model.accounts": drawAccounts, "model.pick": picker, "model.terms": reader, "model.month": spendingView, "model.here": door, "model.sends": keyed, "model.used": { used } },
   };
 });

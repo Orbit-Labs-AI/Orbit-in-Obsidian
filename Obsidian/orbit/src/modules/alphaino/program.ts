@@ -1,5 +1,5 @@
 import { BUILT_IN, cannot, requests, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
-import { sendQuestion } from "../../contracts/alphaino.ts";
+import { answerLength, instructions, sendQuestion } from "../../contracts/alphaino.ts";
 import { answering, type Answering, type Draft } from "../../contracts/answer.ts";
 import { packer, type Packer, type Reader } from "../../contracts/context.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor } from "../../contracts/door.ts";
@@ -82,7 +82,7 @@ export class Program implements Driver {
       if (!this.#may(me, handoff)) return { why: "rule" };
       const { packet } = reading;
       return {
-        text: questionFor(ask, packet),
+        text: questionFor(ask, packet, { length: this.#context.setting(answerLength), instructions: this.#context.setting(instructions) }),
         leaves: () => {
           if (!this.#may(me, handoff) || !reading.isCurrent()) return false;
           if (draft) draft.read(sentOf(packet)); else draft = answers.begin(handoff, sentOf(packet));

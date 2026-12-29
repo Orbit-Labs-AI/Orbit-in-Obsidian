@@ -19,6 +19,8 @@ export function assertWords(words: Words, where: string): Words {
 
 export const inLanguage = (words: Words, language: Language): string => words[language === "zh" ? 0 : 1];
 
+/** The words of the kernel as those of the interface. */
+export const pair = ({ zh, en }: { readonly zh: string; readonly en: string }): Words => [zh, en];
 /** Data that reads the same in every language: a title, a name, a path. */
 export const asWritten = (text: string): Words => [text, text];
 
