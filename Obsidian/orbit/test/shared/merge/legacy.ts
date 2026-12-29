@@ -12,20 +12,9 @@ const require = createRequire(import.meta.url)
 const { mergeTaskNotes } = require("../../../../orbit-core/collab/task-note-merge.js")
 export const { rejoinMovedTasks } = require("../../../../orbit-sync/src/moved-tasks.js")
 
+// M1 audit: kept only for legacy assertions whose original form is filed as core-170..core-175; see legacy-cases.ts.
 export function available(r: { published?: string; text: string; conflicts: Clash[] }) {
   return [r.published ?? r.text, ...r.conflicts.flatMap(c => [c.ours, c.theirs])].join("\n")
-}
-
-type ListResult = { rows: string[]; conflicts: Clash[] }
-export function lists(base: string[] | null, ours: string[], theirs: string[], once: ListResult, again: ListResult) {
-  const original = base?.join("\n") ?? ""
-  for (const [r, left] of [[once, ours], [again, once.rows]] as const) {
-    const choices = available({ text: r.rows.join("\n"), conflicts: r.conflicts })
-    for (const id of [...left, ...theirs].join("\n").match(/[a-z]{3}/g) ?? []) {
-      if (!original.includes(id)) assert.ok(choices.includes(id), id)
-    }
-  }
-  return [once, again]
 }
 
 function publish(kind: Kind, input: Versions, path?: string) {
