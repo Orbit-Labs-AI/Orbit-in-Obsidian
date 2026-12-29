@@ -3,7 +3,8 @@ import test from "node:test";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { docmodelModule, getOutline } from "../../../src/contracts/docmodel.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
-import { documentModule } from "../../../src/contracts/document.ts";
+import { documentModule, ensureFile } from "../../../src/contracts/document.ts";
+import { guardModule, privateFolder } from "../../../src/contracts/guard.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
 import { anchorModule } from "../../../src/contracts/anchor.ts";
 import { taskModule, tasks } from "../../../src/contracts/task.ts";
@@ -38,6 +39,7 @@ class TemplateDevice extends Device {
 
   constructor(world: World, workspace: { readonly kind: "solo" | "team"; readonly name: string } = { kind: "team", name: "Harbour" }) {
     super(world, [
+      { of: guardModule, load: () => import("../../../src/modules/guard/index.ts") },
       { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
       { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
       { of: editorModule, load: () => import("../../../src/modules/editor/index.ts") },
@@ -49,6 +51,9 @@ class TemplateDevice extends Device {
     this.ws = workspace;
   }
 
+  override host() {
+    return { ...super.host(), privacy: { sharedSync: true, tell: () => {} } };
+  }
   override setup(): Setup {
     const info = (path: string): FileInfo => ({ path, bytes: this.pages.files.get(path)!.length, changed: 1, folder: false });
     const store: Files = {
@@ -73,6 +78,7 @@ class TemplateDevice extends Device {
     return {
       ...base,
       workspace: this.ws,
+      environment: { role: "maintainer" },
       services: [
         ...base.services!,
         offer(files, { for: () => store }),
@@ -87,10 +93,18 @@ class TemplateDevice extends Device {
 async function openTemplatesEnv(notes: Readonly<Record<string, string>>, workspace?: { readonly kind: "solo" | "team"; readonly name: string }) {
   const dev = new TemplateDevice(new World(), workspace);
   for (const [p, text] of Object.entries(notes)) dev.pages.files.set(p, text);
+  await startTemplates(dev);
+  return dev;
+}
+
+async function startTemplates(dev: TemplateDevice) {
   await dev.open();
+  await dev.world.finish(dev.orbit.part("guard").start());
+  if (dev.ws.kind === "team") await dev.world.finish(dev.orbit.me.call(updateSettings, {
+    for: "team", set: { [privateFolder.id]: "Private" },
+  }, { press: dev.orbit.press() }));
   await dev.world.finish(dev.orbit.part("template").start());
   await dev.world.finish(dev.orbit.part("task").start());
-  return dev;
 }
 
 test("dates, YAML escaping, orbit form blocks, Templater static reading and Windows filenames work safely", {
@@ -184,6 +198,34 @@ test("template.list, template.get, template.create and template.folder discover,
   await dev.close();
 });
 
+test("an undecided template cannot create a note, task or run", { tags: ["template.note"] }, async t => {
+  const dev = new TemplateDevice(new World(9203));
+  dev.pages.files.set("Templates/Undecided.md", "# {{title}}\n- [ ] Secret task");
+  await dev.open();
+  t.after(() => dev.close());
+  for (const id of ["guard", "document", "docmodel", "task", "template"]) await dev.world.finish(dev.orbit.part(id).start());
+  await dev.world.finish(dev.orbit.still());
+  await assert.rejects(dev.world.finish(dev.orbit.me.call(createNote, {
+    template: "Templates/Undecided.md", title: "Out", folder: "Notes", answers: { title: "Leaked" },
+  })), { code: "private" });
+  assert.ok(!dev.pages.files.has("Notes/Out.md"));
+  assert.equal([...dev.orbit.me.all(tasks)].length, 0);
+  assert.equal([...dev.orbit.me.all(templateRuns)].length, 0);
+});
+
+test("a private note can only be saved as a template in a private folder", { tags: ["template.save"] }, async t => {
+  const path = "Private/SecretBrief.md", text = "# Secret Brief\nTOP_SECRET_MERGE";
+  const dev = await openTemplatesEnv({ [path]: text });
+  t.after(() => dev.close());
+  const { out: { file } } = await dev.world.finish(dev.orbit.me.call(ensureFile, { path }));
+  const save = () => dev.world.finish(dev.orbit.me.call(createTemplate, { from: { file }, name: "SharedCopy" }));
+  await assert.rejects(save(), { code: "private" });
+  assert.ok(!dev.pages.files.has("Templates/SharedCopy.md"));
+  await dev.world.finish(dev.orbit.me.call(updateSettings, { for: "team", set: { [folderSetting.id]: "Private/Templates" } }));
+  await save();
+  assert.equal(dev.pages.files.get("Private/Templates/SharedCopy.md"), text);
+});
+
 test("private template includes never enter shared notes or tasks, including through a nested include", {
   tags: ["template.note", "template.insert", "template.tasks"],
 }, async t => {
@@ -265,7 +307,8 @@ test("template.create-note creates note + tasks idempotently and template.undo r
 
   assert.equal(first.out.path, "Meetings/Standup Harbour.md");
   assert.equal(first.out.tasks.length, 2);
-  assert.equal([...dev.orbit.me.all(tasks)].length, 2);
+  const { out: { file } } = await dev.world.finish(dev.orbit.me.call(ensureFile, { path: first.out.path }));
+  assert.deepEqual([...dev.orbit.me.all(tasks)].map(row => row.files), [[file], [file]]);
   assert.ok(!dev.pages.files.get(first.out.path)!.includes("{{task}}"));
 
   const replay = await dev.world.finish(dev.orbit.me.call(createNote, {
@@ -382,9 +425,7 @@ async function templateWindow(t: import("node:test").TestContext, template?: str
     open: async () => {}, lines: () => [], again() {}, pressed: (event: unknown) => { presses.push(event); return dev.orbit.press(); },
     stay: (signal: AbortSignal) => dev.orbit.stay(dev.orbit.me, signal),
   } as unknown as Screens;
-  await dev.open();
-  await dev.world.finish(dev.orbit.part("template").start());
-  await dev.world.finish(dev.orbit.part("task").start());
+  await startTemplates(dev);
   const pages = new Pages(dev.orbit, ui.host);
   const settle = async () => { for (let i = 0; i < 8; i++) { await dev.world.run(); ui.flushFrames(); } };
   t.after(async () => {

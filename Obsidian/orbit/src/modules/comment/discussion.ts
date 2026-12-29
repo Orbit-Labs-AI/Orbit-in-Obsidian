@@ -47,6 +47,7 @@ export interface Discussion {
 }
 
 export interface DiscussionOptions {
+  readonly place: CommentEnv["place"];
   /** The way back from a thread, in words; null where there is none. */
   backLabel(env: CommentEnv): Words | null;
   onBack?(): void;
@@ -82,7 +83,7 @@ export function discussionOf(around: Around, surface: Surface<KernelScreen, Stay
   });
   life.effect(() => { on.value ??= all.value.find(row => row.thread === shown.value)?.on ?? null; });
 
-  const env = createCommentEnv(around, surface, on, Boolean(input.embedded));
+  const env = createCommentEnv(around, surface, on, options.place);
 
   const show = (next: WindowInput) => {
     const thread = next.thread ?? null, selection = next.selection ?? null;

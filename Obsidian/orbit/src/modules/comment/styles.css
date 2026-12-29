@@ -1,0 +1,38 @@
+@layer orbit.parts {
+  .orbit-margin-head .orbit-action-row,
+  .orbit-note-strip .orbit-action-row:has(> [aria-haspopup="menu"]) {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .orbit-margin-head .orbit-action-row > .orbit-unfolding-action,
+  .orbit-note-strip .orbit-action-row > [aria-haspopup="menu"] {
+    flex-direction: row-reverse;
+    min-inline-size: 0;
+    padding-inline: 0;
+    margin-inline: 0;
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-margin-head .orbit-action-row > .orbit-unfolding-action {
+    color: var(--orbit-warn);
+  }
+
+  .orbit-margin-head .orbit-filter-chip {
+    flex: none;
+    font-size: var(--orbit-side);
+  }
+
+  .orbit-margin-head :is(.orbit-unfolding-action-words, .orbit-sentence-pattern),
+  .orbit-note-strip [aria-haspopup="menu"] .orbit-unfolding-action-words {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .orbit-note-strip .orbit-action-row-end > [data-words="icon"] {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    justify-content: center;
+  }
+}

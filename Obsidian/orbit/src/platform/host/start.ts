@@ -4,7 +4,7 @@ import type { HostDevice } from "../../contracts/platform.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
 import { gitDesk, receiptScope } from "../../contracts/git-backup.ts";
 import { recordHealth } from "../../contracts/system.ts";
-import { deviceCare } from "../services/system-care.ts";
+import { deviceCare, sharedCare } from "../services/system-care.ts";
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { privateFiles, vaultHistory, type PrivateFiles } from "../../contracts/services.ts";
 import { guardGit, installPreflightHost } from "../../contracts/guard-team.ts";
@@ -551,7 +551,10 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
         configured.push(offerService(gitDesk, backup));
       }
     }
-    if (git && method === "git" && space.kind === "team") configured.push(offerService(guardGit, git.team));
+    if (git && method === "git" && space.kind === "team") {
+      configured.push(offerService(guardGit, git.team));
+      if (writable && memory.writable()) configured.push(sharedCare(git.cleanup));
+    }
     const hasCustomPrivateFiles = configured.some(([service, provider]) => service === privateFiles && !isDefaultPrivateFiles(provider));
     const supplied = hasCustomPrivateFiles
       ? configured

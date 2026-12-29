@@ -54,9 +54,8 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
       yield "checking";
       const { account } = input;
       const { signal } = turn;
-      const line = await session.lineOf(account);
       const planNow = () => makePlan(ctx, session, input, turn, { confirmedAccount: account });
-      const { plan: confirmed, files, treeSum: confirmedTree, contentSum: confirmedContent } = await planNow();
+      const { plan: confirmed, verify, files, treeSum: confirmedTree, contentSum: confirmedContent } = await planNow();
 
       if (confirmed.stops.length > 0) {
         const first = confirmed.stops[0]!;
@@ -66,6 +65,8 @@ export function publishNoteReach(ctx: Context, session: Session, afterAct?: Afte
         throw refuse("changed", { now: { sum: confirmed.sum, into: confirmed.into, stops: confirmed.stops } });
       }
 
+      verify();
+      const line = await session.lineOf(account, verify);
       const repo = confirmed.repository!;
       const refPath = (encoded: string) => `/repos/${repo}/git/ref/heads/${encoded}`;
       const base = confirmed.base ?? "main";

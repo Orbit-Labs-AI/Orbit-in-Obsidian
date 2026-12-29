@@ -30,6 +30,7 @@ The board's waiting count leaves out entries that are due soon because they alre
 Use the **Inbox** actions to settle straightforward items without leaving the list. For full workflows, see [tasks](tasks.md#see-what-comes-next), [agent notes](agent-notes.md#approve-it-or-send-it-back), and [comments](comment.md#answer-change-and-react).
 
 - Select a row (or press Enter) to open the item or jump straight to the comment thread. Opening it marks the entry as read.
+- Choose **Expand excerpt** on a row to read the original text in place. **Collapse excerpt** hides it again.
 - Open the row's **More** menu for one-press actions when no extra note or subtask check is needed: **Accept**, **Accept again**, or **Done** on a task, and **Approve** on a review (for **Approved, changed since**, open the note first to check what changed).
 - If you can edit a task, choose **Set due date** or **Change due date** from **More** (or press D on the focused row) to pick or clear a date.
 - On a comment entry, choose **Reply** from **More** (or press R on the focused row) to open the reply box at the bottom of the **Inbox**. It shares the same draft as the comment window. Once sent, the entry leaves **Waiting** and focus returns to the list.
@@ -47,6 +48,8 @@ When you cannot handle an entry yet, move it out of the way without changing the
 Use **Search the inbox** (or press /) to filter by title, excerpt, location, or sender name, and press **Clear the search** to reset. When more than 100 entries match, **Show more** loads 500 more at a time.
 
 ## When an entry can't be shown
+
+The Inbox shows one notice at a time, with errors first. Dismiss a notice to see the next. The number beside **Put away** counts entries in that view. If the summary of recently settled entries runs past two lines, point at it to read the rest.
 
 If one source fails to load, a warning banner above the list tells you some content could not be read and why, with **Try again**. Every other source stays listed.
 

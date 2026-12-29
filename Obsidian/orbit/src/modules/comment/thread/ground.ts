@@ -75,7 +75,7 @@ export interface CommentEnv {
   readonly host: Host;
   readonly ground: Ground;
   readonly fields: FieldsService;
-  readonly embedded: boolean;
+  readonly place: "window" | "item" | "side" | "margin";
   readonly on: { value: Key | null; peek(): Key | null };
   readonly item: Live<ItemTalk | null>;
   readonly itemTitle: Live<string>;
@@ -114,7 +114,7 @@ export function createCommentEnv(
   around: Around,
   surface: Surface<KernelScreen, Stay>,
   on: { value: Key | null; peek(): Key | null },
-  embedded: boolean,
+  place: CommentEnv["place"],
 ): CommentEnv {
   const { host, fields, about, device, privacy: filePrivacy, identity, release, asker, fileOf, trash } = around;
   const { stay, life, ground, screen } = surface;
@@ -253,6 +253,7 @@ export function createCommentEnv(
     const box = fields(own).composer(element, {
       ...writes,
       asksAgents: true,
+      sendTone: place === "item" ? "quiet" : "main",
       shape: "short",
       get label() { return say(hint); },
       get hint() { return say(hint); },
@@ -267,7 +268,7 @@ export function createCommentEnv(
     own.on(element, "focusout", () => { typing.value = false; });
     const [, , kind, id] = writes.draft;
     if (kind === "new") own.own(() => { if (box.state === "empty") release(id as SelectionKey); });
-    if (!embedded && !pressedFlag && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
+    if (place === "window" && !pressedFlag && element.ownerDocument.defaultView!.innerWidth >= focusedFrom) own.frame(focus);
     pressedFlag = false;
     return focus;
   };
@@ -296,7 +297,7 @@ export function createCommentEnv(
   });
 
   return {
-    around: { ...around, privacy }, stay, life, host, ground, fields, embedded, on, item, itemTitle, barrier, credit, name, problem, trashTick,
+    around: { ...around, privacy }, stay, life, host, ground, fields, place, on, item, itemTitle, barrier, credit, name, problem, trashTick,
     say, path, previewOf, readOnly, canWrite, canRestore, closedReason, whoOf,
     unknown: () => both(discussionPrivacy(note.value?.path)),
     pressed: byPerson,

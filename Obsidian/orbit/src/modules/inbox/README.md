@@ -11,7 +11,7 @@ The inbox lists in the right sidebar what waits for a person and goes away when 
 | `mentions.ts` | Filter by note and decision in **More**, optionally omit broadcasts in a team, and keep each conversion error with the affected round until dismissed. Opening a mention does not mark it read |
 | `marks.ts` | Applies read and put-away marks for the visible round in the source's log |
 | `old.ts` | Matches old snapshots and delivery rows to live reminders for the confirmed `inbox.take-over` operation |
-| `page.ts` | The single-list view with one-word kinds in each row, inline deadline picker, cached-view startup and leaving flush |
+| `page.ts` | The single-list view with one-word kinds in each row, expandable excerpts, a count beside Put away, an inline deadline picker and cached-view startup. It shows the most urgent notice first, indicates refresh beside the title and saves pending changes on leaving. |
 | [`task/waiting.ts`](../task/waiting.ts), [`comment/waiting.ts`](../comment/waiting.ts) | What waits in tasks (including `deadline` and edit-sensitive rounds) and in threads |
 
 Progress updates come from `inbox.progress`. Putting one away moves it to **Put away** and increases that tab’s count. Restoring it returns it to **Progress** without changing the waiting or unread counts.

@@ -171,7 +171,11 @@
 | `personal/orbit-split-explorer/setting/splitOff` | 设置 | [`split.layout`](split.zh-CN.md) | — |
 | `personal/orbit-tweet-card/command/refresh-cards` | 命令 | [`card.refresh`](card.zh-CN.md) | — |
 | `personal/orbit-tweet-card/command/switch-card-link` | 命令 | [`card.toggle`](card.zh-CN.md) | — |
-| `personal/orbit-tweet-card/command/toggle-offline` | 命令 | 已停用 | 设置，写作与导出，这台设备会联网加载链接卡片。 |
+| `personal/orbit-tweet-card/command/toggle-offline` | 命令 | [`card.set-online`](card.zh-CN.md) | — |
+| `personal/orbit-tweet-card/operation/cards.refresh` | 操作 | [`card.refresh`](card.zh-CN.md) | — |
+| `personal/orbit-tweet-card/operation/cards.resize` | 操作 | [`card.update`](card.zh-CN.md) | — |
+| `personal/orbit-tweet-card/operation/cards.switch` | 操作 | [`card.update`](card.zh-CN.md) | — |
+| `personal/orbit-tweet-card/record/<config>/plugins/orbit-tweet-card/cache.json` | 记录 | [`card.cache`](card.zh-CN.md) | — |
 | `personal/orbit-tweet-card/setting/offline` | 设置 | [`card.fetch-online`](card.zh-CN.md) | — |
 | `team/orbit-board/command/new-task` | 命令 | [`task.new`](task.zh-CN.md) | — |
 | `team/orbit-board/command/open-board` | 命令 | [`board.open`](board.zh-CN.md) | — |
@@ -413,10 +417,15 @@
 | `team/orbit-sync/setting/letObsidianGit` | 设置 | [`git.runner`](git.zh-CN.md) | — |
 | `team/orbit-sync/setting/protection.privateFolder` | 设置 | [`guard.private-folder`](guard.zh-CN.md) | — |
 | `team/orbit-sync/setting/remoteHeadProbe` | 设置 | [`git.ask-github-first`](git.zh-CN.md) | — |
-| `team/orbit-tweet-card/command/line-card-menu` | 命令 | 已停用 | 在卡片上按右键或菜单键。 |
+| `team/orbit-tweet-card/command/line-card-menu` | 命令 | [`card.open-menu`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/command/refresh-cards` | 命令 | [`card.refresh`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/command/toggle-line-card` | 命令 | [`card.toggle`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/operation/cards.refresh` | 操作 | [`card.refresh`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/operation/cards.resize` | 操作 | [`card.update`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/operation/cards.switch` | 操作 | [`card.update`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/record/<config>/plugins/orbit-tweet-card/cache.json` | 记录 | [`card.cache`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/align` | 设置 | [`card.align`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/blurSensitive` | 设置 | [`card.x-cover-sensitive`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/cacheSize` | 设置 | [`card.cache-limit`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/dateStyle` | 设置 | [`card.date-format`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/density` | 设置 | [`card.density`](card.zh-CN.md) | — |
@@ -426,18 +435,19 @@
 | `team/orbit-tweet-card/setting/namedLinks` | 设置 | [`card.named-links`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/offline` | 设置 | [`card.fetch-online`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/pasteLinks` | 设置 | [`card.paste-as-card`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/playInline` | 设置 | [`card.x-show-media`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/playInline` | 设置 | [`card.x-play-here`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/readingView` | 设置 | [`card.show-in`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/refreshHours` | 设置 | [`card.refresh-hours`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/scheme` | 设置 | [`card.color-scheme`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/showMedia` | 设置 | [`card.x-show-media`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/showMetrics` | 设置 | [`card.x-show-details`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/showNotes` | 设置 | [`card.x-show-details`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/showPreviews` | 设置 | [`card.x-show-media`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/showQuotes` | 设置 | [`card.x-show-media`](card.zh-CN.md) | — |
-| `team/orbit-tweet-card/setting/showReplyTo` | 设置 | [`card.x-show-details`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/showMedia` | 设置 | [`card.x-media`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/showMetrics` | 设置 | [`card.x-counts`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/showNotes` | 设置 | [`card.x-community-notes`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/showPreviews` | 设置 | [`card.x-previews`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/showQuotes` | 设置 | [`card.x-quotes`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/setting/showReplyTo` | 设置 | [`card.x-reply-to`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/skipArchive` | 设置 | [`card.show-in-archive`](card.zh-CN.md) | — |
 | `team/orbit-tweet-card/setting/width` | 设置 | [`card.width`](card.zh-CN.md) | — |
+| `team/orbit-tweet-card/view/settings:orbit-tweet-card` | settings | [`card.kept`](card.zh-CN.md) | — |
 
 ## 已停用的旧设置
 
@@ -531,12 +541,35 @@
 | 团队版 | `orbit-sync` | `sync.json:plugins.*.policy` | 合并入 `config.team-policy` |
 | 团队版 | `orbit-sync` | `sync.json:startup` | 改为数据记录 |
 | 团队版 | `orbit-sync` | `upstream` | 改为状态记录 |
-| 团队版 | `orbit-tweet-card` | `blurSensitive` | 由程序自动决定 |
 
 ## 功能对应关系
 
 | 旧功能来源 | 现在 |
 | --- | --- |
+| `content/card.agent` | [`card.agent`](card.zh-CN.md) |
+| `content/card.cache` | [`card.cache`](card.zh-CN.md) |
+| `content/card.diagnostics` | [`card.diagnostics`](card.zh-CN.md) |
+| `content/card.github` | [`card.github`](card.zh-CN.md) |
+| `content/card.github-private` | [`card.github-private`](card.zh-CN.md) |
+| `content/card.language` | [`card.language`](card.zh-CN.md) |
+| `content/card.link-rule` | [`card.link-rule`](card.zh-CN.md) |
+| `content/card.load-policy` | [`card.load-policy`](card.zh-CN.md) |
+| `content/card.look` | [`card.look`](card.zh-CN.md) |
+| `content/card.menu` | [`card.menu`](card.zh-CN.md) |
+| `content/card.offline` | [`card.offline`](card.zh-CN.md) |
+| `content/card.paste` | [`card.paste`](card.zh-CN.md) |
+| `content/card.refresh` | [`card.refresh`](card.zh-CN.md) |
+| `content/card.refused-reason` | [`card.refused-reason`](card.zh-CN.md) |
+| `content/card.respect-rules` | [`card.respect-rules`](card.zh-CN.md) |
+| `content/card.safe-fetch` | [`card.safe-fetch`](card.zh-CN.md) |
+| `content/card.show` | [`card.show`](card.zh-CN.md) |
+| `content/card.skip-archive` | [`card.skip-archive`](card.zh-CN.md) |
+| `content/card.team-settings` | [`card.team-settings`](card.zh-CN.md) |
+| `content/card.web` | [`card.web`](card.zh-CN.md) |
+| `content/card.width` | [`card.width`](card.zh-CN.md) |
+| `content/card.x-article` | [`card.x-article`](card.zh-CN.md) |
+| `content/card.x-fetch` | [`card.x-fetch`](card.zh-CN.md) |
+| `content/card.x-post` | [`card.x-post`](card.zh-CN.md) |
 | `content/component.choice-block` | [`component.decision-block`](component.zh-CN.md) |
 | `content/component.vote-block` | [`component.decision-block`](component.zh-CN.md) |
 | `content/diagram.buttons` | [`diagram.buttons`](diagram.zh-CN.md) |
@@ -1049,6 +1082,7 @@
 | `kernel/board.bridge-layout` | [`graph.positions`](graph.zh-CN.md) |
 | `kernel/calendar.bridge-ack` | [`calendar.acknowledge`](calendar.zh-CN.md) |
 | `kernel/calendar.bridge-reminders` | [`calendar.reminders`](calendar.zh-CN.md) |
+| `kernel/card.bridge-control` | [`card.agent`](card.zh-CN.md) |
 | `kernel/comment.bridge-attributed` | [`comment.agent-write`](comment.zh-CN.md) |
 | `kernel/comment.bridge-reactions` | [`comment.react`](comment.zh-CN.md) |
 | `kernel/comment.bridge-receipt` | [`comment.send-once`](comment.zh-CN.md) |
@@ -1200,11 +1234,13 @@
 | `kernel/ui.owner-overlays` | [`ui.owner-overlays`](ui.zh-CN.md) |
 | `kernel/ui.window-styles` | [`ui.window-styles`](ui.zh-CN.md) |
 | `settings/board.commands-and-menus` | [`board.open`](board.zh-CN.md) |
+| `settings/card.commands-and-menus` | [`card.menu`](card.zh-CN.md) |
 | `settings/comment.commands-hotkeys-menus` | [`comment.write`](comment.zh-CN.md) |
 | `settings/config.appearance-keep` | [`config.own-appearance`](config.zh-CN.md) |
 | `settings/config.board-project-root` | [`config.project-root`](config.zh-CN.md) |
 | `settings/config.board-scan-scope` | [`document.scan-scope`](document.zh-CN.md) |
 | `settings/config.board-team-defaults` | [`board.shared-views`](board.zh-CN.md) |
+| `settings/config.cards-settings` | [`card.look`](card.zh-CN.md) |
 | `settings/config.comments-settings` | [`comment.margin`](comment.zh-CN.md) |
 | `settings/config.corrupt-settings-guard` | [`config.corrupt-guard`](config.zh-CN.md) |
 | `settings/config.diagrams-settings` | [`diagram.settings`](diagram.zh-CN.md) |
