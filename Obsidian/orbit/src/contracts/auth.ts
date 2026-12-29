@@ -1,5 +1,5 @@
 import {
-  collection, contract, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Gesture, type Of, type Speaker,
+  collection, contract, dialog, flag, give, key, list, maybe, moment, one, operation, orNull, point, shape, text, whole, writes, type Gesture, type Of, type Speaker,
 } from "../kernel/index.ts";
 import { supplies } from "./door.ts";
 import { net, secrets } from "./services.ts";
@@ -104,6 +104,21 @@ export const finishRemoval = operation({
   refuses: { gone },
 });
 
+const forAccount = shape({ account });
+export const connecting = dialog({
+  id: "auth.connect", feature: "auth.api-key", name: { zh: "连接账号", en: "Connect an account" }, icon: "key-round", size: "small", when: computer,
+  input: shape({ provider: maybe(provider) }),
+});
+export const newKey = dialog({
+  id: "auth.new-key", feature: "auth.api-key", name: { zh: "换一个密钥", en: "Enter another key" }, icon: "key-round", size: "small", when: computer, input: forAccount,
+});
+export const renaming = dialog({
+  id: "auth.rename", feature: "auth.api-key", name: { zh: "给账号改名", en: "Rename the account" }, icon: "pencil", size: "small", when: computer, input: forAccount,
+});
+export const removing = dialog({
+  id: "auth.remove", feature: "auth.remove-account", name: { zh: "移除账号", en: "Remove the account" }, icon: "trash-2", size: "small", when: computer, input: forAccount,
+});
+
 export interface Pressed { readonly caller: Speaker; readonly press: Gesture | undefined }
 export interface Connected extends Standing { readonly account: AccountKey }
 export interface KeyEntry {
@@ -128,8 +143,10 @@ export const authModule = contract({
   operations: { checkAccount, createAccount, deleteAccount, finishRemoval, listAccounts, listWays, updateAccount },
   points: [keyEntry, keyUsers],
   gives: [
+    connecting,
     give(keyEntry, { id: "auth.keychain", feature: "auth.api-key", data: {} }),
     give(supplies, { id: "auth.model-accounts", feature: "auth.api-key", data: {} }),
+    newKey, removing, renaming,
   ],
   skill: {
     zh: "账号和 API 密钥只由本人在 Orbit 的设置里填写。不要在对话里索要密钥；用 auth.list-accounts 说明哪里不能用。",

@@ -1,5 +1,5 @@
 import { BUILT_IN, cannot, type Driver, type Handoff, type RunKey, type Terms, type Why } from "../../contracts/agent.ts";
-import { sendQuestion } from "../../contracts/alphaino.ts";
+import { answerLength, instructions, sendQuestion } from "../../contracts/alphaino.ts";
 import { answering, type Answering, type Draft } from "../../contracts/answer.ts";
 import { packer, type Packer } from "../../contracts/context.ts";
 import { modelDoor, type ModelAnswer, type ModelDoor } from "../../contracts/door.ts";
@@ -79,7 +79,7 @@ export class Program implements Driver {
       if (!isConfirmed(ask, reading)) return { why: "changed" };
       if (!mayBoth(me, handoff)) return { why: "rule" };
       if (draft) draft.read(reading.packet); else draft = answers.begin(handoff, reading.packet);
-      return { text: questionFor(ask, reading.packet) };
+      return { text: questionFor(ask, reading.packet, { length: this.#context.setting(answerLength), instructions: this.#context.setting(instructions) }) };
     }, whole => draft?.say(whole));
     if ("why" in ended) return ended.why;
     if (!draft) return "no-answer";

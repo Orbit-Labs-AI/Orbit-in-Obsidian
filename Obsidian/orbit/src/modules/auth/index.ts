@@ -3,6 +3,7 @@ import {
 } from "../../contracts/auth.ts";
 import { net, secrets } from "../../contracts/services.ts";
 import { implement, Refusal, type Look } from "../../kernel/index.ts";
+import { drawKeyEntry, drawRemove, drawRename } from "./dialogs.ts";
 import { keyEntryFor } from "./entry.ts";
 import { keychain } from "./keychain.ts";
 import { ask, looksLikeKey, providerAt, waysOf, type Answer, type Provider } from "./providers.ts";
@@ -61,6 +62,7 @@ export default implement(authModule, context => {
     if (row) await caller.call(finishRemoval, { account }, { expect: row.$.revision });
     if (!context.get(accounts, account)) latest.delete(account);
   });
+  const entry = keyEntryFor(context, chain), drawEntry = drawKeyEntry(entry);
   let begun = false;
   context.live(accounts, { where: ({ state }) => state === "leaving" }, rows => {
     for (const { key, trouble } of rows) if (!begun || !trouble) leave(key);
@@ -126,7 +128,7 @@ export default implement(authModule, context => {
       "auth.model-accounts": {
         accounts: look => staying(look).map(({ key: account, provider, label, method, state, revision }) => ({ account, provider, label, method, state: state as Exclude<typeof state, "leaving">, revision })),
       },
-      "auth.keychain": keyEntryFor(context, chain),
+      "auth.keychain": entry, "auth.connect": drawEntry, "auth.new-key": drawEntry, "auth.rename": drawRename, "auth.remove": drawRemove,
     },
   };
 });

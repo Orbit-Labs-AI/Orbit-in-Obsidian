@@ -1,6 +1,6 @@
 import { checkAccount, type Keys } from "../../contracts/auth.ts";
 import type { HostRefusalReason, ModelAnswer, ModelDoor, ModelWanted, WorkerModelSend, WorkerStreamReply } from "../../contracts/door.ts";
-import { consents, exchanges, reserveRequest, settleRequest, type Blocked, type Terms } from "../../contracts/model.ts";
+import { consents, exchanges, reserveRequest, settleRequest, type Blocked, type Spent, type Terms } from "../../contracts/model.ts";
 import { net } from "../../contracts/services.ts";
 import { digest, leaving, Refusal, type Context, type Look, type Of, type Rec, type Tx } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
@@ -47,11 +47,27 @@ const keyOf = (request: string, exchange: string) => `exchange:${digest(JSON.str
 const unsentOfAnother = (row: Pick<Rec<typeof exchanges>, "counted" | "pending">, session?: string) =>
   session !== undefined && !row.counted && !!row.pending && row.pending !== session;
 
-export function usedIn(look: Look, now: number, session?: string): number {
-  const month = localDay(now).slice(0, 7);
-  let used = 0;
-  for (const row of look.all(exchanges)) if (row.day.startsWith(month) && !unsentOfAnother(row, session)) used += row.cost;
-  return used;
+export const monthOf = (now: number): string => localDay(now).slice(0, 7);
+const sentIn = (look: Look, now: number, session?: string) => [...look.all(exchanges)].filter(row => row.day.startsWith(monthOf(now)) && !unsentOfAnother(row, session));
+export const usedIn = (look: Look, now: number, session?: string): number => sentIn(look, now, session).reduce((sum, { cost }) => sum + cost, 0);
+
+type Use = Omit<Spent, "name" | "label">;
+/** The dearest first. A request that never left has used nothing and isn't among them. */
+export function spentIn(look: Look, now: number, session?: string): readonly Use[] {
+  const all = new Map<string, Use>();
+  for (const { account, model, counted, cost, written, ...row } of sentIn(look, now, session)) {
+    const read = row.read + row.reread + row.cacheWrite, key = JSON.stringify([model, account]);
+    if (counted && !read && !written) continue;
+    const had = all.get(key) ?? { model, account, requests: 0, read: 0, written: 0, cost: 0, atMost: 0 };
+    all.set(key, { model, account, requests: had.requests + 1, read: had.read + read, written: had.written + written, cost: had.cost + cost, atMost: had.atMost + (counted ? 0 : 1) });
+  }
+  return [...all.values()].sort((a, b) => b.cost - a.cost || a.model.localeCompare(b.model));
+}
+/** Whether the provider turned the newest question of an account away for want of credit or allowance. */
+export function isUsedUp(look: Look, account: string): boolean {
+  let last: Rec<typeof exchanges> | undefined;
+  for (const row of look.all(exchanges)) if (row.account === account && (row.$?.made.n ?? 0) >= (last?.$?.made.n ?? 0)) last = row;
+  return last?.refused === "used-up";
 }
 function leftOf(look: Look, request: string, { answer }: Terms, session?: string): number {
   if (answer === null) return Infinity;
@@ -116,8 +132,8 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
       const flows = new Map<string, Flow>(), open = new Set<Promise<void>>(), counts = new Set<Promise<void>>();
       let closed = false, closing: Promise<void> | undefined;
 
-      const count = (exchange: string, used: Count) => {
-        const done = context.work.run({ keys: ["reserve"], lane: "now" }, async caller => { await caller.call(settleRequest, { request, exchange, used }); }).catch(() => undefined);
+      const count = (exchange: string, used: Count, refused?: "used-up") => {
+        const done = context.work.run({ keys: ["reserve"], lane: "now" }, async caller => { await caller.call(settleRequest, { request, exchange, used, ...(refused && { refused }) }); }).catch(() => undefined);
         counts.add(done);
         void done.finally(() => counts.delete(done));
         return done;
@@ -181,8 +197,8 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
             }
           }, scope);
         } catch (error) {
-          if (reserved && !left) await count(exchangeId, null);
           const said = error instanceof Refusal ? error.code : "broken";
+          if (reserved && !left) await count(exchangeId, null, said === "used-up" ? "used-up" : undefined);
           const reason = until.aborted ? "stopped" : asksKey ? keyReasons[said] ?? "not-checked" : reasonOf(said);
           say({ kind: "no", exchangeId, reason });
         } finally {
@@ -235,6 +251,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
   return {
     door,
     used: (look: Look) => usedIn(look, context.now(), session),
+    spent: (look: Look) => ({ month: monthOf(context.now()), lines: spentIn(look, context.now(), session) }),
     keyed: (given: Keys) => { keys = given; },
     reserve: {
       look: known,
@@ -252,7 +269,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
         return { longest };
       },
     },
-    settle(tx: Tx, { request, exchange, row: target, sending, used }: Of<typeof settleRequest.input>): void {
+    settle(tx: Tx, { request, exchange, row: target, sending, used, refused }: Of<typeof settleRequest.input>): void {
       notFor(tx, settleRequest.refuses);
       if (sending) {
         const key = request && exchange ? keyOf(request, exchange) : undefined, found = key ? tx.get(exchanges, key) : undefined;
@@ -271,7 +288,7 @@ export function doorOf<Known>(context: Context, { known, stands }: Rules<Known>)
       }
       if (used && (used.written < 1 || used.read + used.reread + used.cacheWrite < 1 || (found.cost > 0 && used.cost === null))) return;
       const { cost, ...tokens } = used ?? { read: 0, reread: 0, cacheWrite: 0, written: 0, cost: 0 };
-      tx.change(exchanges, key, { ...tokens, cost: cost ?? found.cost, counted: true, pending: null });
+      tx.change(exchanges, key, { ...tokens, cost: cost ?? found.cost, counted: true, pending: null, ...(refused && { refused }) });
     },
   };
 }
