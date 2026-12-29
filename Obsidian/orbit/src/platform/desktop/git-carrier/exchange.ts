@@ -89,7 +89,7 @@ export class Exchange {
         const touched = [...this.#touched];
         this.#touched.clear();
         try {
-          for (const path of await folder.look(all ? "all" : touched, signal, path => this.touch(path))) {
+          for (const path of await folder.look(all ? "all" : touched, signal, path => this.touch(path), this.#there)) {
             this.#open.add(path);
             this.held.delete(path);
           }
@@ -159,7 +159,7 @@ export class Exchange {
     if (tip !== shared || this.#open.size) await copy.verify(signal);
     const accepted = local !== shared && await repo.mergeBase(local, tip, signal) === local;
     if (accepted) await this.#advance(local, true, signal);
-    if (!accepted) for (const path of this.#open) {
+    if (!accepted && (first || this.#tip !== copy.head)) for (const path of this.#open) {
       const here = folder.files.get(path)?.oid;
       if (first && copy.fresh && !here && this.#there.has(path)) { this.#apart.set(path, null); this.#dirty = true; }
       if (here === this.#checkout.get(path) && here !== this.#there.get(path) && !this.#apart.has(path)) this.held.set(path, "restored");
@@ -172,8 +172,15 @@ export class Exchange {
         }
       }
     }
-    await this.#advance(tip, false, signal);
-    await this.#save(signal);
+    if (tip !== this.#tip && !this.#dirty) {
+      await this.#advance(tip, false, signal);
+      await copy.advance({ shared: tip, local: tip }, signal);
+      this.#dirty = false;
+      await passed("saved");
+    } else {
+      await this.#advance(tip, false, signal);
+      await this.#save(signal);
+    }
   }
 
   async #advance(tip: string, sent: boolean, signal: AbortSignal) {
@@ -302,7 +309,12 @@ export class Exchange {
         throw error;
       } finally { this.#sending.clear(); }
       await passed("pushed");
-      await this.#advance(commit, true, signal);
+      for (const path of names) {
+        this.#set(path, "100644", folder.files.get(path)?.oid ?? null);
+        this.#apart.delete(path);
+      }
+      this.#tip = commit;
+      this.#dirty = true;
       this.#settle();
       await this.#save(signal);
       port.proven();

@@ -35,7 +35,7 @@ export class Folder {
 
   get pending() { return this.#staged; }
 
-  async look(paths: Iterable<string> | "all", signal: AbortSignal, failed?: (path: string) => void): Promise<string[]> {
+  async look(paths: Iterable<string> | "all", signal: AbortSignal, failed?: (path: string) => void, shared?: ReadonlyMap<string, string>): Promise<string[]> {
     const all = paths === "all", found = all ? await this.#walk(signal) : new Set(paths);
     const pending = new Map<string, Seen | null>(), queue = found.values();
     this.#frozen.clear();
@@ -47,7 +47,7 @@ export class Folder {
         let read;
         try { read = all || await this.eligible(path) ? await this.#read(join(this.#root, path), path, old) : null; }
         catch (error) { failed?.(path); throw error; }
-        if (read?.bytes && read.seen.oid !== old?.oid && read.bytes.length <= room) {
+        if (read?.bytes && read.seen.oid !== shared?.get(path) && read.bytes.length <= room) {
           room -= read.bytes.length;
           this.#frozen.set(path, read.bytes);
         }
