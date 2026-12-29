@@ -1,9 +1,56 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dropAnswer } from "../../../src/contracts/answer.ts";
+import { confirmAnswer, dropAnswer } from "../../../src/contracts/answer.ts";
+import { checkNote } from "../../../src/modules/agent/note.ts";
 import { Refusal } from "../../../src/kernel/index.ts";
 import { refused, TEXT } from "./desk.ts";
 import { DONE, LINE, NOTE, NOW, NoteDesk } from "./note-desk.ts";
+
+async function uncertain(undo = false) {
+  const desk = await new NoteDesk().open();
+  desk.notes.open(NOTE);
+  const sent = await desk.askNote(), request = sent.ask.request;
+  if (undo) await desk.go();
+  const take = undo && await desk.soon(desk.answering.undoing(request, desk.orbit.me));
+  syncDuringSave(desk, true);
+  if (take) await assert.rejects(desk.soon(take(desk.orbit.press())), refused("undo-uncertain"));
+  else await desk.go();
+  assert.equal(desk.became(sent)?.why, "unclear");
+  const check = () => desk.soon(checkNote(desk.orbit.me, desk.became(sent)!));
+  const confirm = (seen: string, present: boolean) => desk.soon(desk.orbit.me.call(confirmAnswer, { request, seen, present }, { press: desk.orbit.press() }));
+  return { desk, sent, request, check, confirm };
+}
+
+for (const undo of [false, true]) for (const present of [false, true]) test(`only the person may resolve an unclear ${undo ? "Undo" : "write"} as ${present ? "present" : "absent"}; it never changes the file`, { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
+  const { desk, sent, request, check, confirm } = await uncertain(undo);
+  const { seen } = await check(), before = desk.text;
+  await assert.rejects(desk.soon(desk.orbit.me.call(confirmAnswer, { request, seen, present })), refused("person-only"));
+  await confirm(seen, present);
+  const expected = present ? "placed" : undo ? "undone" : "kept";
+  for (const restart of [false, true]) {
+    if (restart) { desk.device.cut("power"); await desk.open(); }
+    assert.equal(desk.text, before);
+    const row = desk.became(sent);
+    assert.equal(row?.state, expected);
+    assert.equal(row?.text, expected === "kept" ? TEXT : "");
+    await assert.rejects(confirm(seen, !present));
+  }
+  if (expected === "kept") {
+    await desk.place(sent, (await desk.look(sent)).seen!);
+    assert.equal(desk.count(), 1);
+  }
+});
+
+test("a press cannot confirm the result of an earlier look once the note changes", { tags: ["agent.once", "agent.answer-in-note"] }, async () => {
+  const { desk, sent, check, confirm } = await uncertain();
+  const { seen } = await check();
+  desk.notes.outside(NOTE, desk.text.replace("Nobody", "Somebody"));
+  await desk.pass();
+  await assert.rejects(confirm(seen, false), refused("moved"));
+  assert.equal(desk.became(sent)?.why, "unclear");
+  await confirm((await check()).seen, false);
+  assert.equal(desk.became(sent)?.state, "kept");
+});
 
 const LIST = "# Delta\n\n- " + LINE + "\n\nNobody has paid yet.\n";
 const BULLETS = "- Bullet one.\n- Bullet two.";

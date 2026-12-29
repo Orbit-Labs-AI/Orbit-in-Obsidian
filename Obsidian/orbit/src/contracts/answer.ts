@@ -34,6 +34,7 @@ export const keptWhys = {
   refused: { zh: "这里没有接受回答，回答没有写入", en: "The answer was not accepted there and was not written" },
   stopped: { zh: "写入之前已经停止", en: "It was stopped before the answer was written" },
   broken: { zh: "回答写到一半就中断了", en: "It broke off before the answer was finished" },
+  checked: { zh: "你已确认原处没有这份回答，回答保留在这里。", en: "You confirmed the answer is not there. It is kept here." },
   interrupted: { zh: "写入之前 Orbit 已关闭，回答没有写入", en: "Orbit closed before the answer was written" },
   unclear: { zh: "写入时中断，请先查看原处是否已有回答", en: "It broke off while it was being written; look whether the answer already stands there" },
 } as const satisfies Record<string, Words>;
@@ -117,6 +118,18 @@ export const placeAnswer = operation({
   input: shape({ request, seen: text(80, { zh: "agent.view-answer 给出的 seen", en: "`seen` of agent.view-answer" }) }),
   output: shape({ answer: orNull(item) }),
   says: (_, language) => language === "zh" ? "把保留的回答写到原处" : "Put the kept answer in its place",
+  refuses: answerRefusals,
+});
+
+export const confirmAnswer = operation({
+  id: "agent.confirm-answer",
+  feature: "agent.answer-in-note",
+  does: "reach",
+  agent: "never",
+  name: { zh: "确认回答是否在笔记里", en: "Confirm whether the answer is in the note" },
+  what: { zh: "只有本人查看笔记后才能确认写入或撤销的结果。不会改动笔记。", en: "Only the person who checked the note can settle an uncertain write or removal. This does not edit the note." },
+  input: shape({ request, seen: text(80, { zh: "查看时的回答和笔记版本", en: "The answer and note versions that were checked" }), present: flag({ zh: "回答是否在笔记里", en: "Is the answer in the note?" }) }),
+  says: ({ present }, language) => language === "zh" ? present ? "确认回答已在笔记里" : "确认笔记里没有回答" : present ? "Confirm the answer is there" : "Confirm the answer is absent",
   refuses: answerRefusals,
 });
 

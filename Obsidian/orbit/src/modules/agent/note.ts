@@ -1,4 +1,4 @@
-import type { Inverse, NotePlacement, Placement } from "../../contracts/answer.ts";
+import type { Inverse, KeptAnswer, NotePlacement, Placement } from "../../contracts/answer.ts";
 import { getBlocks, keepIntent, patchNote, type NoteEdit, type NoteRefused, type NoteWritten } from "../../contracts/docmodel.ts";
 import { digest, Refusal, type Key, type Speaker, type Words } from "../../kernel/index.ts";
 import type { Fate, Undo, Way } from "./ways.ts";
@@ -117,6 +117,20 @@ function editsOf({ how, parts }: NotePlacement, text: string): NoteEdit[] {
   const last = parts.at(-1);
   if (how === "instead") return parts.map(({ at }, i) => i ? { do: "remove", at } : { do: "replace", at, text });
   return [...parts.map(({ at, text }): NoteEdit => ({ do: "replace", at, text })), { do: "insert", ...(last && { at: last.at, where: "after" }), text }];
+}
+
+export async function checkNote(caller: Speaker, row: KeptAnswer) {
+  const to = row.to;
+  if (!isNote(to) || row.why !== "unclear") throw new Refusal("moved", stays);
+  const file = fileOf(to.place), { out } = await caller.call(getBlocks, { file, budget: MOST });
+  const { blocks, path, version } = out, target = to.parts.at(-1)?.at;
+  const at = target ? blocks.findIndex(block => block.at === target) : isWhole(to) ? blocks.length - 1 : -1;
+  const start = Math.max(0, at - 1), end = start + 8;
+  return {
+    path, seen: digest(JSON.stringify([row.$.revision, file, path, version])),
+    text: blocks.slice(start, end).map(block => block.text).join("\n\n"),
+    partial: at < 0 || start > 0 || end < blocks.length || out.next !== null || blocks.some(block => block.cut),
+  };
 }
 
 export function noteWay(to: NotePlacement | Extract<Inverse, { file: string }>, text: string, key: string): Way | null {

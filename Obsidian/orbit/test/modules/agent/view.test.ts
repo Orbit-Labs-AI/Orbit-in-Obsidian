@@ -63,7 +63,7 @@ test("the line at a request says what became of the answer, apart from how the r
   assert.deepEqual([says("stopped", null), says("stopped", "placed"), says("stopped", "dropped")], ["Stopped", "Stopped; the unfinished answer was added", "The answer was thrown away"]);
 });
 
-test("an unconfirmed answer can be read and copied, but no press can alter it", { tags: ["agent.answer-in-note", "agent.progress"] }, async () => {
+test("the person reads the current note before confirming; copying never places the answer", { tags: ["agent.answer-in-note", "agent.progress"] }, async () => {
   const desk = await new NoteDesk().open(), pane = desk.notes.open(NOTE), sent = await desk.askNote();
   desk.notes.turn = async (_path, _origin, work) => { const { write, then } = work({ raw: pane.text, panes: [pane] }); return then(write === null); };
   await desk.go();
@@ -80,12 +80,22 @@ test("an unconfirmed answer can be read and copied, but no press can alter it", 
     assert.ok(el.textContent?.includes(TEXT), el.textContent ?? "empty");
     assert.match(el.textContent!, /Check the original place/);
     const buttons = [...el.querySelectorAll("button")];
-    assert.deepEqual(buttons.map(button => button.textContent?.trim()), ["Copy the answer"]);
-    buttons[0]!.click();
+    assert.deepEqual(buttons.map(button => button.textContent?.trim()), ["Check the note", "Copy the answer"]);
+    buttons[1]!.click();
     await desk.pass();
     flushFrames();
     assert.equal(copied, TEXT);
     assert.equal(desk.became(sent)?.state, "writing");
+    buttons[0]!.click();
+    await desk.pass();
+    flushFrames();
+    assert.match(el.textContent!, /Nobody has paid yet/);
+    const confirm = [...el.querySelectorAll("button")].find(button => button.textContent?.trim() === "It is there");
+    assert.ok(confirm);
+    confirm.click();
+    await desk.pass();
+    flushFrames();
+    assert.equal(desk.became(sent)?.state, "placed");
     assert.equal(errors.length, 0, String(errors[0]));
   } finally { dispose(); }
 });

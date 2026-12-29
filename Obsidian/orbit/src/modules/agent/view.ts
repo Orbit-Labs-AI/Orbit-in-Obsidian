@@ -1,5 +1,5 @@
 import { isActive, reasons, requestsBy, requestsOn, states, type RequestSeen, type RequestsShown } from "../../contracts/agent.ts";
-import { answerRefusals, answers, answerStates, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
+import { answerRefusals, answers, answerStates, confirmAnswer, dropAnswer, keptWhys, placeAnswer, viewAnswer, type Answering, type KeptAnswer, type TakeBack } from "../../contracts/answer.ts";
 import type { BelowCode, CommentAct } from "../../contracts/comment.ts";
 import type { FieldsService } from "../../contracts/editor.ts";
 import type { RequestKey } from "../../contracts/mention.ts";
@@ -7,6 +7,7 @@ import { Refusal, type Draw, type Gesture, type Key, type Name, type Of, type St
 import {
   ActionRow, Button, Disclosure, Native, StateMark, derived, fill, h, mount, sentence, state, toast, type Child, type From, type Host, type Life, type Surface, type Words,
 } from "../../ui/index.ts";
+import { checkNote, isNote } from "./note.ts";
 import { compare, drawPieces, type Compared, type Piece } from "./compare.ts";
 
 type Shown = Compared | { readonly alike: "empty"; readonly goes: null; readonly comes: readonly [Piece] };
@@ -21,6 +22,13 @@ const words = {
   undo: ["撤销回答", "Undo the answer"],
   copy: ["复制回答", "Copy the answer"],
   copied: ["回答已复制", "Answer copied"],
+  cannotCopy: ["无法访问剪贴板。请选中回答手动复制。", "The clipboard is unavailable. Select the answer and copy it manually."],
+  check: ["查看笔记", "Check the note"],
+  checking: ["笔记“{path}”中的现有文字", "Current text in {path}"],
+  excerpt: ["这里只显示部分内容。请先在笔记中核对原处。", "Only part of the note is shown. Check the original place in the note before deciding."],
+  found: ["回答在这里", "It is there"],
+  absent: ["回答不在这里", "It isn’t there"],
+  confirm: ["确认只会更新这里的记录，不会改动笔记。", "Confirming changes this record only, not the note."],
   undone: ["回答已撤销", "The answer was taken back"],
   dropped: ["回答已丢弃", "The answer was thrown away"],
   asks: ["等你决定", "Waits for your decision"],
@@ -89,6 +97,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
   const became = live<KeptAnswer>(answers, () => { const mine = new Set(ids.value.split(" ")); return { where: (row: KeptAnswer) => mine.has(row.request) }; });
   const kept = derived(() => became.value.filter(({ state }) => state === "kept"));
   const undos = state<ReadonlySet<RequestKey>>(new Set()), looks = state<ReadonlyMap<RequestKey, Looked>>(new Map()), reviewed = new Map<RequestKey, string>();
+  const inspection = state<{ readonly request: RequestKey; readonly revision: string; readonly note: Awaited<ReturnType<typeof checkNote>> } | null>(null);
   const trouble = state<{ readonly request: RequestKey; readonly says: Words } | null>(null);
 
   const el: HTMLElement = screen.el, keepFocus = (): void => {
@@ -138,8 +147,15 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
     own.own(answering.follow(request, whole => { latest = whole ?? latest; void draw(); }));
   } });
 
-  const keptPart = ({ request, text, whole, state, why, $: { revision } }: KeptAnswer): Child[] => {
+  const keptPart = (row: KeptAnswer): Child[] => {
+    const { request, text, whole, state, why, $: { revision } } = row;
     const settled = state === "kept" && why !== "unclear";
+    const check = why === "unclear" && isNote(row.to), inspected = inspection.value;
+    const note = check && inspected?.request === request && inspected.revision === revision ? inspected.note : null;
+    const confirm = (present: boolean) => act(request, by => {
+      inspection.value = null;
+      return stay.call(confirmAnswer, { request, present, seen: note!.seen }, { press: by });
+    });
     const seen = settled ? looks.value.get(request) : undefined, press = seen && pressOf(seen, reviewed.get(request)), compared = seen?.compared, isOther = seen !== undefined && seen.now !== null && (seen.over !== null || seen.now !== seen.was), body = markdown(`text ${revision}`, text);
     return [
       compared && isOther && trouble.value?.request !== request && sentence(words.changed, {}, "side"),
@@ -150,14 +166,30 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
         sentence(compared.goes ? words.comes : words.writes, {}), h(Native, { key: `comes ${seen!.now}\n${seen!.text}`, mount: drawPieces(compared.comes, "ins") }),
       ] : seen?.now && isOther ? [sentence(words.beside, {}, "side"), markdown(`now ${seen.now}`, seen.now)] : [],
       whole && !compared ? body : h(Disclosure, { key: `part ${request}`, title: compared ? words.looks : words.part, place: `agent.${request}` }, body),
+      ...note ? [
+        sentence(words.checking, { path: [note.path, note.path] }),
+        h(Native, { key: note.seen, mount: drawPieces([{ text: note.text, differs: false }], "ins") }),
+        note.partial && sentence(words.excerpt, {}, "side"),
+        sentence(words.confirm, {}, "side"),
+      ] : [],
       h(ActionRow, { key: `decide ${request}`, label: words.about },
+        check && !note && h(Button, { key: "check", label: words.check, onPress: act(request, async () => {
+          const current = await checkNote(stay, row);
+          if (!life.ended) inspection.value = { request, revision, note: current };
+        }) }),
+        note && h(Button, { key: "there", label: words.found, onPress: confirm(true) }),
+        note && h(Button, { key: "absent", label: words.absent, onPress: confirm(false) }),
         press && h(Button, { key: press.does, label: press.label, onPress: act(request, async by => {
           if (press.does === "place") return stay.call(placeAnswer, { request, seen: press.seen }, { press: by });
           reviewed.set(request, press.seen);
           return look(request);
         }) }),
         h(Button, { key: "copy", icon: "copy", label: words.copy, onPress: act(request, async () => {
-          await ground.host.home.win.peek().navigator.clipboard.writeText(text);
+          try {
+            const clipboard = ground.win.peek().navigator?.clipboard;
+            if (!clipboard?.writeText) throw new Error("clipboard unavailable");
+            await clipboard.writeText(text);
+          } catch { throw new Refusal("no-clipboard", { zh: words.cannotCopy[0], en: words.cannotCopy[1] }); }
           toast(ground, { key: `copy ${request}`, text: words.copied });
         }) }),
         settled && h(Button, { key: "drop", label: words.drop, onPress: act(request, () => stay.call(dropAnswer, { request }, { expect: revision })) })),
@@ -168,7 +200,7 @@ function requestsView({ fields }: Around, answering: Answering, { screen, stay, 
     const missed = unreadSays(unread), { mark, says } = lineOf(is, answer), undo = answer?.state === "placed" && undos.value.has(request), said = trouble.value?.request === request && trouble.value.says;
     if (!done && !missed && is === "answered" && (answer?.state ?? "placed") === "placed") return [];
     const pending = answer?.state === "writing" || answer?.state === "undoing" || answer?.why === "unclear";
-    const reason = !pending && (said || (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why])));
+    const reason = said || (!pending && (now && now.says ? both(now.says) : now && now.why && now.why !== "broken" ? both(keptWhys[now.why]) : why && both(reasons[why])));
     return [
       h(ActionRow, { key: request, label: words.about },
         h(StateMark, { state: mark, label: fill(words.is, { state: says }) }),
