@@ -135,6 +135,7 @@ export const stays = [
   { kind: "operation", id: "identity.renew-device", gate: "never", zone: "talk", rule: "irreversible", why: "Replaces this device signing key and resets device trust." },
   { kind: "operation", id: "identity.trust-device", gate: "never", zone: "talk", rule: "rights", why: "Grants another device trust to wake local agents and sign authorship." },
   { kind: "operation", id: "identity.update-agent", gate: "never", zone: "talk", rule: "rights", why: "Enables remote waking of an agent on this device." },
+  { kind: "operation", id: "inbox.take-over", gate: "never", zone: "talk", rule: "rights", why: "One-time device takeover importing dev.23 inbox marks for the person; only a person may run the takeover writer." },
   { kind: "operation", id: "lifecycle.archive", gate: "asks", zone: "core", rule: "only-person-knows", why: "Archives vault files with linked tasks, decisions, comments, and exclusive attachments; an agent asks the person to confirm what goes along." },
   { kind: "operation", id: "lifecycle.delete", gate: "asks", zone: "core", rule: "irreversible", why: "Deletes vault files (to trash or permanently under Obsidian’s trash setting) together with linked records and exclusive attachments." },
   { kind: "operation", id: "lifecycle.restore", gate: "asks", zone: "core", rule: "only-person-knows", why: "Restores archived or deleted vault files and their former linked records; an agent asks the person which items should come back." },
