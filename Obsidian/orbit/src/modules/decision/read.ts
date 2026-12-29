@@ -56,6 +56,7 @@ export function source(context: Context, notes: DecisionNotes): TieSource {
       return () => { stop(); end(); listeners.delete(refresh); };
     },
     read: (key, look) => forIndex(look, context, notes)(key),
+    related: (key, look) => notes.related.from(key, look),
     forIndex: look => forIndex(look, context, notes),
   };
 }
@@ -80,8 +81,7 @@ export function reads(context: Context, receipts: ProposalReads, notes: Decision
       const author = authorOf(stamp), by = { person: author?.person ?? null, agent: author?.agent?.id ?? null, at: writtenAt(stamp) };
       const [background, reason] = await Promise.all([eye.text(decisions, decision, "background"), eye.text(decisions, decision, "reason")]);
       const proposal = !replacedBy.length && receipts.suggestion(row, current, eye);
-      const related = new Set(row.related);
-      for (const other of eye.all(decisions)) if (other.related.includes(decision)) related.add(other.key);
+      const related = new Set([...row.related, ...notes.related.from(decision, eye)]);
       for (const { file } of notes.places(decision, eye)) related.add(file);
       for (const task of eye.all(tasks)) if (task.related.includes(decision)) related.add(task.key);
       return {

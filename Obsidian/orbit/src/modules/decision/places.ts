@@ -10,7 +10,45 @@ type Capture = Of<typeof keepPlacements.input>;
 const keyOf = (file: FileKey) => `placement:${digest(file)}` as const;
 const off = () => new Refusal("off", { zh: "这里无法读写笔记。", en: "Notes are unavailable here." });
 
+class RelatedDecisions {
+  readonly #from = new Map<DecisionKey, Decision["related"]>();
+  readonly #to = new Map<string, Set<DecisionKey>>();
+
+  rebuild(rows: Iterable<Decision>) {
+    this.#from.clear();
+    this.#to.clear();
+    for (const row of rows) this.#add(row);
+  }
+
+  apply(rows: readonly Decision[], removed: readonly DecisionKey[]) {
+    for (const id of [...removed, ...rows.map(row => row.key)]) {
+      for (const target of this.#from.get(id) ?? []) {
+        const keys = this.#to.get(target)!;
+        keys.delete(id);
+        if (!keys.size) this.#to.delete(target);
+      }
+      this.#from.delete(id);
+    }
+    for (const row of rows) this.#add(row);
+  }
+
+  #add({ key, related }: Decision) {
+    if (!related.length) return;
+    this.#from.set(key, related);
+    for (const target of related) {
+      const keys = this.#to.get(target) ?? new Set<DecisionKey>();
+      keys.add(key);
+      this.#to.set(target, keys);
+    }
+  }
+
+  from(target: string, look: Look): DecisionKey[] {
+    return [...this.#to.get(target) ?? []].filter(key => !!look.get(decisions, key));
+  }
+}
+
 export class DecisionNotes {
+  readonly related: RelatedDecisions;
   readonly #context: Context;
   readonly #pending = new Set<string>();
   readonly #ready = Promise.withResolvers<ManagedNotes>();
@@ -25,6 +63,7 @@ export class DecisionNotes {
 
   constructor(context: Context) {
     this.#context = context;
+    this.related = context.index(decisions, () => new RelatedDecisions(), () => this.#tell());
     context.defer(context.items(noteMoments, all => {
       this.#moments = all[0];
       this.#listed.resolve();

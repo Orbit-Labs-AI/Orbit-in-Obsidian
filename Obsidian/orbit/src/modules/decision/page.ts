@@ -186,9 +186,9 @@ export function page(context: Context, receipts: ProposalReads, notes: DecisionN
         key: task.key, title: task.title, item: seen(task), mark: task.status,
         ...manages(row, stay) && { remove: { name: remove, act: act(updateTask, { tasks: [task.key], set: { prerequisites: { remove: [row.key] } } }, [task.$.revision]) } },
       }))),
-      ...Object.fromEntries((["related", "follows", "replaces"] as const).map(field => [field, rows((row, stay) => row[field].map(key => ({
+      ...Object.fromEntries((["related", "follows", "replaces"] as const).map(field => [field, rows((row, stay) => [...new Set([...row[field], ...field === "related" ? notes.related.from(row.key, stay) : []])].map(key => ({
         key, title: stay.nameOf(key),
-        ...manages(row, stay) && { remove: { name: remove, act: act(updateDecision, { decision: row.key, set: { [field]: { remove: [key] } } }, [row.$.revision]) } },
+        ...manages(row, stay) && (field !== "related" || row.related.includes(key)) && { remove: { name: remove, act: act(updateDecision, { decision: row.key, set: { [field]: { remove: [key] } } }, [row.$.revision]) } },
       })))])),
     },
     choices(name, item, stay) {

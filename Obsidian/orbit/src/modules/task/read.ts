@@ -151,7 +151,7 @@ async function profile(work: Work, input: Request, eye: Eye): Promise<TaskProfil
         return { row, place: JSON.stringify([...origin, String(occurrence).padStart(8, "0")]) };
       }).sort(ordered);
     }, true),
-    related: page(input, "related", () => [...index.related.get(key) ?? []].flatMap(at => {
+    related: page(input, "related", () => work.sources.related(key, eye, index.related.get(key)).flatMap(at => {
       const task = index.rows.get(at as TaskKey);
       const other = task ? { title: task.title, state: task.status === "done" ? "finished" as const : task.status === "canceled" ? "canceled" as const : "open" as const } : work.other(at, eye);
       return other ? [{ place: at, row: { key: at, ...other } }] : [];
@@ -238,7 +238,7 @@ export function reads(work: Work): Reads {
           const finished = status === "done" ? eye.wrote(tasks, key, "status") : null;
           const fields: Record<string, FieldValue> = {
             title, status, priority, tags: row.tags, parent: path.at(-1) ?? null, parents: path, project: project?.key ?? null,
-            prerequisites: row.prerequisites.filter(visible), related: [...index.related.get(key) ?? []].filter(visible), files,
+            prerequisites: row.prerequisites.filter(visible), related: work.sources.related(key, eye, index.related.get(key)).filter(visible), files,
             file: row.home && eye.nameOf(row.home.file) !== row.home.file ? [row.home.file, ...files] : files, start: row.start, due, estimate: row.estimate, repeat: !!row.repeat,
             assignees: held.assignees.map(one => one.to === "agent" ? one.agent : one.person),
             askedBy: held.askedBy, acceptor: acceptorOf(held), archived: row.archived,

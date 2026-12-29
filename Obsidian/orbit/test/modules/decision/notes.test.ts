@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createDecision, decisionModule, decisions, getDecision, decisionPlaces, placeDecision, quickDecision, undoPlacement } from "../../../src/contracts/decision.ts";
 import { detailModule } from "../../../src/contracts/detail.ts";
 import { editorModule } from "../../../src/contracts/editor.ts";
-import { taskModule } from "../../../src/contracts/task.ts";
+import { createTask, getTask, taskModule } from "../../../src/contracts/task.ts";
 import { desk, DELTA, Desk } from "../docmodel/desk.ts";
 import { Hub } from "../../kit/world/carriers.ts";
 import { Clock } from "./fixture.ts";
@@ -29,6 +29,20 @@ async function setup(raw = before) {
   const make = async () => (await one.finish(one.orbit.me.call(createDecision, { question: "Which paper?" }))).decisions[0]!;
   return { one, read, make, me: one.orbit.me, text: () => one.pages.files.get(DELTA)! };
 }
+
+test("related tasks and decisions name one another without changing the other record, with all five priorities and rich background", { tags: ["decision.relations", "decision.priority", "decision.background"] }, async () => {
+  const { one, me, make } = await setup();
+  const other = await make(), task = (await one.finish(me.call(createTask, { title: "Paper" }))).tasks[0]!;
+  const background = "**Why**\n\n" + "稿".repeat(10_000 - "**Why**\n\n".length);
+  for (const priority of ["none", "low", "medium", "high", "urgent"] as const) {
+    const key = (await one.finish(me.call(createDecision, { question: "Which paper?", related: [other, task], priority, background }))).decisions[0]!;
+    const row = await one.finish(me.call(getDecision, { decision: key }));
+    assert.equal(row.priority, priority);
+    assert.equal(row.background, background);
+    assert.ok((await one.finish(me.call(getDecision, { decision: other }))).related.some(link => link.key === key));
+    assert.ok((await one.finish(me.call(getTask, { task }))).related.rows.some(link => link.key === key));
+  }
+});
 
 test("a decision placed in a note follows its file key through a rename and restoration", { tags: ["decision.place", "decision.places"] }, async () => {
   const { one, read, make, me, text } = await setup();
