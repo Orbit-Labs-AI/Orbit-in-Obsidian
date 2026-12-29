@@ -1,8 +1,45 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { getExcerpt } from "../../../src/contracts/docmodel.ts"
+import { parse } from "../../../src/shared/markdown/parser.ts"
 import { closing } from "../../../src/shared/markdown/close.ts"
 import { DELTA, desk } from "./desk.ts"
+
+test("a block ID names exactly the task, quotation, table, heading, code or passage requested, and its undo is exact", { tags: ["docmodel.block-id"] }, async () => {
+  for (const [kind, source] of [["paragraph", "River  "], ["item", "- [ ] River"], ["quote", "> River"], ["table", "| Bank |\n| --- |\n| River |"], ["heading", "## River"], ["code", "~~~js\nRiver\n~~~"]] as const) {
+    const raw = "\uFEFF" + source.replaceAll("\n", "\r\n") + "\r\n\r\nKeep\n"
+    for (const open of [false, true]) {
+      const one = await desk({ [DELTA]: raw })
+      try {
+        if (open) one.pages.open(DELTA)
+        const { blocks, version: since } = await one.read({ file: DELTA })
+        const input = { file: DELTA, since, edits: [{ do: "pin" as const, at: blocks[0]!.at, text: "orbit-river" }] }
+        await one.patch({ ...input, dryRun: true })
+        assert.equal(one.pages.files.get(DELTA), raw)
+        const done = await one.patch(input), saved = one.pages.files.get(DELTA)!
+        assert.equal(parse(saved.slice(1).replaceAll("\r\n", "\n")).named("orbit-river")[0]?.kind, kind)
+        assert.equal(saved.replace(/(?: |\r\n\r\n)\^orbit-river/, ""), raw, kind)
+        assert.equal((await one.read({ file: DELTA, at: "/^orbit-river" })).blocks[0]!.text.includes("River"), true)
+        await one.patch({ file: DELTA, since: done.version, edits: done.back })
+        assert.equal(one.pages.files.get(DELTA), raw, kind)
+      } finally { await one.close() }
+    }
+  }
+})
+
+test("an ID cannot conceal an existing name, name an unread block, or add syntax", { tags: ["docmodel.block-id"] }, async t => {
+  const raw = "A ^same\n\nB ^same\n\nC\n\n" + "Long".repeat(80)
+  const one = await desk({ [DELTA]: raw })
+  t.after(() => one.close())
+  const { blocks, version: since } = await one.read({ file: DELTA })
+  const pin = async (at: string, text: string) => one.refused({ file: DELTA, since, edits: [{ do: "pin", at, text }] })
+  assert.equal((await pin(blocks[2]!.at, "same")).code, "duplicate-id")
+  assert.equal((await pin(blocks[0]!.at, "other")).code, "duplicate-id")
+  assert.equal((await pin(blocks[2]!.at, "x\n\nOutside")).code, "bad-id")
+  const short = await one.read({ file: DELTA, budget: 200, words: "Long" })
+  assert.equal((await pin(short.blocks[0]!.at, "long")).code, "cut")
+  assert.equal(one.pages.files.get(DELTA), raw)
+})
 
 test("quote the whole blocks across a selection, without Orbit markers, from the unsaved note", { tags: ["docmodel.excerpt"] }, async t => {
   const note = "Title\n\nLine one\nline two ^orbit-id\n\nNext <!-- orbit-id:name -->\n\nLast\n"

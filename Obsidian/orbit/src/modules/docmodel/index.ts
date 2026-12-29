@@ -104,7 +104,7 @@ export default implement(docmodelModule, context => {
       if (wrong) throw wrong
       const { text = "", find = "", where = "after" } = edit, at = isWhole(edit.at) ? HERE as string as Place : placeIn(note, edit.at!, i)
       switch (edit.do) {
-        case "replace": return { do: edit.do, at, text }
+        case "pin": case "unpin": case "replace": return { do: edit.do, at, text }
         case "remove": return { do: edit.do, at }
         case "words": return { do: edit.do, at, find, text }
         case "insert": return { do: edit.do, at, where: isWhole(edit.at) && where === "after" ? "end" : where, text }

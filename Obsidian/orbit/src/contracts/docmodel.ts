@@ -14,6 +14,8 @@ const version = (says: Words = { en: "Which text of the note this answer was mad
 
 export const noteEdit = shape({
   do: one({
+    pin: { en: "Only when requested: give this block the unique ID in text, without the caret", zh: "仅按要求为这个块写入唯一 ID，text 填 ID，不带脱字符" },
+    unpin: { en: "Remove only the matching block ID in text", zh: "只移除和 text 一致的块 ID" },
     replace: { en: "Put `text` in place of the whole block", zh: "用 text 换掉整个块" },
     remove: { en: "Take the block out", zh: "删去这个块" },
     words: { en: "Change only the words `find` inside the block into `text`; an empty `text` deletes them", zh: "只把块中的 find 改成 text；text 为空就是删去这些字" },
@@ -151,6 +153,12 @@ export const incompleteRead = {
   zh: "只显示了这个块或章节的一部分。请用 docmodel.get 单独读取并调大 budget，或用 words 只修改已读到的文字。",
 };
 
+export const idRefusals = {
+  "bad-id": { en: "use 1 to 128 English letters, digits or hyphens for a block ID, without ^.", zh: "块 ID 请用 1 到 128 个英文字母、数字或连字符，不带 ^。" },
+  "duplicate-id": { en: "this ID occurs more than once, already belongs to another block, or the block already has a different ID. Check the existing IDs before choosing a new one.", zh: "这个 ID 重复、已属于另一个块，或该块已有其他 ID。请先核对现有 ID 再选择。" },
+  "no-id-place": { en: "the ID cannot be added or removed here without changing the Markdown. Read one complete block and check its existing ID.", zh: "在这里增删 ID 会改变 Markdown 结构。请读取单个完整块并核对已有的 ID。" },
+};
+
 export const patchNote = operation({
   id: "docmodel.patch",
   feature: "docmodel.patch",
@@ -185,6 +193,7 @@ export const patchNote = operation({
   refuses: {
     invalid: { en: "An edit lacks something or says too much.", zh: "有一处修改缺少内容或写错。" },
     cut: incompleteRead,
+    ...idRefusals,
     changed: { en: "The block was changed after it was read.", zh: "读取之后这个块已有修改。" },
     unsure: { en: "It is not certain which block is meant.", zh: "无法确定是哪个块。" },
     gone: { en: "The block is no longer in the note.", zh: "笔记中已没有这个块。" },
@@ -255,7 +264,7 @@ export const dropIntent = operation({
 });
 
 export type NoteWhy =
-  | "cut" | "changed" | "unsure" | "gone" | "words" | "overlap" | "spills" | "broken" | "managed"
+  | keyof typeof idRefusals | "cut" | "changed" | "unsure" | "gone" | "words" | "overlap" | "spills" | "broken" | "managed"
   | "conflict" | "reused" | "busy" | "stopped" | "no-note" | "exists" | "homeless" | "closed";
 export interface NoteCandidate { readonly at: string; readonly text: string }
 export interface NoteRefusal {

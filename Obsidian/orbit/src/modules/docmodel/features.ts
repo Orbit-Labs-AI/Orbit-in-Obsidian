@@ -1,7 +1,7 @@
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"docmodel.block-id","zh":"给块写入 ID","en":"Give a block an ID","what":"A line that a person makes a task, or a block that its author names, gets an ID at a place where Markdown keeps its form, or the change is refused with a reason.","platforms":"all"},
+  {"id":"docmodel.block-id","zh":"给块写入 ID","en":"Give a block an ID","what":"An explicit pin edit gives a whole block its unique ID in a verified place. The matching unpin reverses it; duplicate names and unstable targets are refused.","platforms":"all"},
   {"id":"docmodel.block-parse","zh":"按 Obsidian 的显示效果读取笔记","en":"Read a note as Obsidian shows it","what":"Tasks, mentions, anchors, comments and search use the same ordered blocks as Obsidian. Skip code, formulas, hidden comments and Excalidraw drawings. Read properties, byte order marks and Windows line ends without changing them.","platforms":"all"},
   {"id":"docmodel.drafts","zh":"回答先在原处显示","en":"An answer grows in its place before it enters","what":"Preview the text below the chosen block while it grows, outside the saved note. Check the caller’s access before starting and before committing the answer in one undo step. Remove the preview if access is lost. Once finished, the answer is written even if its run ends.","platforms":"all"},
   {"id":"docmodel.excerpt","zh":"引文与摘录","en":"Excerpt of a note","what":"Read a quotation by line from the current note, including unsaved words. Whole blocks are shortened without breaking code or formulas or exposing private notes.","platforms":"all"},

@@ -13,6 +13,8 @@ export type Proven =
 export type Where = "before" | "after" | "end"
 /** Text is written as if the block stood alone: `> `, indents and item numbers are added here. */
 export type Edit =
+  | { readonly do: "pin"; readonly at: Place; readonly text: string }
+  | { readonly do: "unpin"; readonly at: Place; readonly text: string }
   | { readonly do: "replace"; readonly at: Place; readonly text: string }
   | { readonly do: "remove"; readonly at: Place }
   | { readonly do: "words"; readonly at: Place; readonly find: string; readonly text: string }
