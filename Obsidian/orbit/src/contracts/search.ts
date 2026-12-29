@@ -407,23 +407,23 @@ export interface Ranker {
 /** Who can put the best finds in order, such as a decision model at a service. */
 export const rankers = point<{ readonly where: "device" | "service" }, Ranker>({ id: "search.rankers", feature: "search.rerank", name: { zh: "重新排列结果的方式", en: "Ways to put finds in a better order" } });
 
-export const searchView = view({ id: "search.main", feature: "search.find", name: { zh: "搜索", en: "Search" }, icon: "search", place: "left", type: "orbit-search", input: openSearch.input, instead: { type: "search", when: replaceMagnifier } });
+export const searchView = view({ id: "search.main", feature: "search.find", name: { zh: "搜索", en: "Search" }, icon: "search", place: "left", type: "orbit-search", input: openSearch.input, localInput: true, instead: { type: "search", when: replaceMagnifier } });
 
 export const searchModule = contract({
   id: "search", name: { zh: "搜索", en: "Search" },
   what: { zh: "在笔记、附件、任务和评论里查找，你和 Agent 用的是同一个搜索。", en: "Finds things in notes, attachments, tasks and comments. You and your agents use the same search." },
   collections: [recentSearches, savedSearches],
-  operations: { copyFound, deleteSearch, find, forgetSearches, openPlace, openSearch, rebuildIndex, rememberSearch, saveSearch, searchStatus },
+  operations: { copyFound, deleteSearch, find, forgetSearches, openSearch, openPlace, rebuildIndex, rememberSearch, saveSearch, searchStatus },
   signals: [searchMoved],
   settings: [closedFolders, keepRecent, replaceMagnifier],
   points: [fileReaders, itemSources, rankers, vectorMakers],
   gives: [
-    searchView,
-    settingsPart({ id: "search.index", feature: "search.status", name: { zh: "搜索索引", en: "Search index" }, icon: "search", at: "files/search-more", order: 40 }),
-    command(openSearch, { icon: "search" }),
-    command(openSearch, { id: "search.obsidian", name: { zh: "用 Obsidian 搜索", en: "Search in Obsidian" }, icon: "search", input: { with: "obsidian" } }),
-    way("link", openSearch, { id: "search.link" }),
     way("menu", openSearch, { id: "search.folder", at: "file", only: ["folder"], group: "open", icon: "search", name: { zh: "在文件夹中搜索", en: "Search in this folder" } }),
+    settingsPart({ id: "search.index", feature: "search.status", name: { zh: "搜索索引", en: "Search index" }, icon: "search", at: "files/search-more", order: 40 }),
+    way("link", openSearch, { id: "search.link" }),
+    searchView,
+    command(openSearch, { id: "search.obsidian", name: { zh: "用 Obsidian 搜索", en: "Search in Obsidian" }, icon: "search", input: { with: "obsidian" } }),
+    command(openSearch, { icon: "search" }),
     way("menu", openSearch, { id: "search.selection", at: "editor", group: "open", icon: "search", name: { zh: "搜索选中的文字", en: "Search selected text" } }),
   ],
   skill: {
