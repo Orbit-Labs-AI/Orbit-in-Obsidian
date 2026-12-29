@@ -76,6 +76,8 @@ export const Page = component({
     wide: s.preset(s.flag(), false),
     find: s.optional(s.own<Find>()),
     more: s.optional(s.own<Lines>()),
+    /** What one does with what is open, such as renaming or deleting it. These lines stand in More as they were when it opened: what one does is done to what one saw. */
+    acts: s.optional(s.own<() => readonly Line[]>()),
     news: s.optional(s.slot()),
     /** A list beside the one thing that somebody opened from it. */
     margin: s.optional(s.slot()),
@@ -267,6 +269,7 @@ export const Page = component({
     if (typeof turns === "function") seen = turns();
     return offered(from);
   }, offered);
+  let acted: readonly Line[] = [];
   const choices = menu(() => {
     const { views, more = [] } = ui.props.value;
     const lines: Line[] = [];
@@ -279,10 +282,14 @@ export const Page = component({
     const { find } = ui.props.value;
     if (find && step() >= FOLDS.seek) lines.push({ id: "page.find", label: find.label, icon: "search", keys: "/", section: "change", order: -40, onPress: seek });
     if (step() >= FOLDS.tools) lines.push(...tools().map(({ id, label, icon, note, keys, blocked, onPress }, order): Line => ({ id, label, icon, note, keys, blocked, section: "change", order: order - 20, onPress })));
-    return [...lines, ...(typeof more === "function" ? more() : more)];
+    return [...lines, ...acted, ...(typeof more === "function" ? more() : more)];
   });
-  return ({ title: name, back, beside, turns, views, counts, act, find, more, wide, news, margin, foot, children }) => {
-    const warning = ui.host.pageWarning?.value, places = ui.ground.places?.value, offered = typeof more === "function" || Boolean(more?.length), all = tools(), searched = find?.value.value.trim();
+  const others = Object.assign((from: From) => {
+    acted = ui.props.peek().acts?.() ?? [];
+    return choices(from);
+  }, choices);
+  return ({ title: name, back, beside, turns, views, counts, act, find, more, acts, wide, news, margin, foot, children }) => {
+    const warning = ui.host.pageWarning?.value, places = ui.ground.places?.value, offered = typeof more === "function" || Boolean(more?.length || acts), all = tools(), searched = find?.value.value.trim();
     return createElement("section", { ...ui.at(undefined, { wide, margin: Boolean(margin) }), ref: root, "aria-labelledby": ui.id("title") },
       warning && createElement(AlertBar, { tone: "warn", text: warning.text, exits: warning.action ? [warning.action] : [] }),
       createElement("header", { ...ui.at("top"), ref: top },
@@ -299,7 +306,7 @@ export const Page = component({
           all.map(({ id, label, icon, count, blocked, onPress }) => createElement("div", { ...ui.at("tool", { counted: Boolean(count) }), key: id, "data-tool": id, ...count ? { style: { "--orbit-digits": String(count).length } } : {} },
             createElement(UnfoldingAction, { label, icon, toward: "start", blocked, onPress }), count ? createElement("span", ui.at("count"), count) : null)),
           Boolean(offered || views || all.length) && createElement("div", ui.at("more", { folded: !offered }),
-            createElement(UnfoldingAction, { label: ui.words("more"), icon: "ellipsis", words: "icon", onPress: choices })),
+            createElement(UnfoldingAction, { label: ui.words("more"), icon: "ellipsis", words: "icon", onPress: others })),
           act && createElement(Button, act))),
         (views || counts || searched) && createElement("div", { ...ui.at("second", { bare: !views && !counts }), ref: second },
           views && createElement("div", { ...ui.at("views"), ref: namesOf }, createElement(Segmented, views)),

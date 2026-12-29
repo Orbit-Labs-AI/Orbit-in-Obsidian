@@ -440,7 +440,7 @@ test("switching off Tasks clears screen search fallback, tears down task/project
     await h.switchTo("Reviews")
     strictEqual(activeTaskWatches, 0, "tasks watch must stay down on Reviews (cycle " + cycle + ")")
     strictEqual(activeProjectWatches, 0, "projects watch must stay down on Reviews (cycle " + cycle + ")")
-    strictEqual(h.titles.at(-1), "Reviews", "tab title must update to Reviews (cycle " + cycle + ")")
+    strictEqual(h.titles.at(-1), "Reviews board", "tab title must update to Reviews (cycle " + cycle + ")")
     ok((h.el.textContent ?? "").includes("Plan"), "Reviews must show its row without leaked task search")
     strictEqual((h.el.textContent ?? "").includes("OnlyTasks"), false, "Reviews must not inherit OnlyTasks search")
 

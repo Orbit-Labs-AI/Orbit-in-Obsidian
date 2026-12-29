@@ -126,7 +126,7 @@ const BoardPage = component({
     const today = board.layout.value === "today", some = (board.tasks.value?.items.length ?? 0) > 0
     const { all } = board.deleted.value, filter = { id: "board.filter", label: wordsOfFilter, icon: "list-filter", keys: "f", onPress: filters(board) }
     const more = () => {
-      const more = viewActs(board)
+      const more: Line[] = []
       if (some) {
         more.push(...today ? [{ ...filter, section: "change" as const }] : closedLines(board))
         const extra = (board.phone.value || board.layout.value === "table") && additionally(board)
@@ -148,7 +148,7 @@ const BoardPage = component({
       wide: !today && (board.layout.value === "columns" || board.guest.value != null),
       ...some && { tools: today ? [] : [filter, ...display ? [display] : []], find: { label: words.search, value: typed }, views: { label: words.layout, value: layout, options: options.value } },
       ...!board.loadFailed.value && !timedOut.value && { act: { label: words.create, icon: "plus", tone: "main", onPress: () => board.create() } },
-      ...some && !today && { counts: counts() }, more,
+      ...some && !today && { counts: counts() }, more, acts: () => viewActs(board),
       foot: board.chosen.value.size > 0 ? h(ChosenBar, { board, rows }) : h(Foot, { board }),
     }, h(Faults, { board }), h(Shown, { board, rows, timedOut }), h(BoxFold, { reading: boxes }))
   }
