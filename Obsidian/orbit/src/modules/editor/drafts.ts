@@ -2,6 +2,8 @@ import { writtenAt } from "../../shared/author.ts";
 import {
   ageDrafts,
   DRAFTS_KEPT,
+  draftKeyToId,
+  draftPreview,
   deleteDraft,
   draftChanged,
   drafts,
@@ -11,24 +13,10 @@ import {
   type DraftRecord,
   type EditorDraftPort,
 } from "../../contracts/editor.ts";
-import { digest, Refusal, type Context, type Day, type Look, type Rec, type Speaker } from "../../kernel/index.ts";
+import { Refusal, type Context, type Day, type Look, type Rec, type Speaker } from "../../kernel/index.ts";
 
 const DAYS_KEPT = 90;
 const DAY_MS = 86_400_000;
-const MAX_KEY_LENGTH = 200;
-const MAX_PREVIEW_LENGTH = 240;
-
-export function draftKeyToId(key: DraftKey): string {
-  const raw = JSON.stringify(key);
-  if (raw.length <= MAX_KEY_LENGTH) return raw;
-  const prefix = key[0].slice(0, 40);
-  return `${prefix}:${digest(raw)}`;
-}
-
-export function draftPreview(text: string): string {
-  return text.replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_LENGTH);
-}
-
 export function draftPartsOf(row: Rec<typeof drafts>): DraftKey {
   if (row.parts.length > 0) return row.parts as unknown as DraftKey;
   try {

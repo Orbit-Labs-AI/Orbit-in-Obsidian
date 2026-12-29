@@ -193,6 +193,52 @@ Deletes this way of looking; the tasks in it stay.
 | `missing` | This view can't be found |
 | `not-yours` | You cannot delete this view |
 
+### Import from an older store: Views (`board.import-views`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Team space; Maintainer |
+| Feature | `board.shared-views` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
+### Import into this personal vault: Views (`board.import-views-solo`)
+
+Keep the old source, author and date without editing the original.
+
+| Property | Value |
+| --- | --- |
+| Kind | Write |
+| Rights | Person only; Personal space |
+| Feature | `board.shared-views` |
+
+#### Input
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string (<= 200)` | Yes | — |
+| `private` | `boolean` | No | — |
+| `sum` | `string (<= 20)` | No | — |
+| `record` | `object` | Yes | — |
+
+#### Answer
+
+`enum (9) | object`
+
 ### Read the board (`board.list`)
 
 The groups, items and counts of a view, exactly as a person sees them.
@@ -210,6 +256,7 @@ The groups, items and counts of a view, exactly as a person sees them.
 | `of` | `string (<= 40)` | No | What is shown: task, decision or review; tasks without it |
 | `start` | `string (<= 200)` | No | The key of a saved view, or one that is always there: today, all, mine, agents |
 | `view` | `object` | No | — |
+| `shared` | `boolean` | No | Shared records only, excluding private tasks and projects |
 | `limit` | `integer (1..500)` | No | At most so many items; heads and counts are always whole |
 | `after` | `string (<= 2600)` | No | — |
 

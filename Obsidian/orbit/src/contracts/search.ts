@@ -2,7 +2,7 @@ import {
   collection, command, contract, day, either, files, flag, key, list, maybe, moment, one, operation, orNull, point, setting, settingsPart, shape, signal, text, view, way, whole, writes,
 } from "../kernel/index.ts";
 import type { About, AnyCollection, Context, Eye, Key, Moment, Name, Of, Stop } from "../kernel/index.ts";
-import { clipboard, workers } from "./services.ts";
+import { clipboard, pdf, workers } from "./services.ts";
 
 export const limits = {
   words: 2_000, kinds: 20, found: 200, usualFound: 20, places: 200, usualPlaces: 3, excerpt: 400, marks: 40, title: 300, path: 1_100, place: 2_000, folders: 200, recent: 50, name: 100,
@@ -77,8 +77,8 @@ const place = shape({
 export type Place = Of<typeof place>;
 
 const found = shape({
-  kind: text(60, { zh: "类型：note、file，或其他模块的 `task`、`comment` 等", en: "Its kind: note, file, or one of another module such as `task` or `comment`" }),
-  file: orNull(path({ zh: "笔记或附件的路径，供 docmodel.get 使用", en: "The path of a note or attachment, for docmodel.get" })),
+  kind: text(60, { zh: "类型：`note`、`file`，或其他模块的 `task`、`comment` 等", en: "Its kind: `note`, `file`, or one of another module such as `task` or `comment`" }),
+  file: orNull(path({ zh: "笔记或附件的路径，供 docmodel.get 或 search.list-excerpts 使用", en: "The path of a note or attachment, for docmodel.get or search.list-excerpts" })),
   item: orNull(text<Key>(400, { zh: "条目的编号，供 detail.open 使用", en: "The key of an item, for detail.open" })),
   title: text(limits.title, { zh: "名称", en: "Its name" }),
   where: orNull(text(limits.path, { zh: "所在的文件夹、笔记或条目", en: "The folder, note or item in which it is" })),
@@ -431,8 +431,9 @@ export const searchView = view({ id: "search.main", feature: "search.find", name
 export const searchModule = contract({
   id: "search", name: { zh: "搜索", en: "Search" },
   what: { zh: "在笔记、附件、任务和评论里查找，你和 Agent 用的是同一个搜索。", en: "Finds things in notes, attachments, tasks and comments. You and your agents use the same search." },
+  uses: [pdf],
   collections: [recentSearches, savedSearches],
-  operations: { copyFound, deleteSearch, find, forgetSearches, openSearch, openPlace, rebuildIndex, rememberSearch, saveSearch, searchStatus },
+  operations: { copyFound, deleteSearch, find, forgetSearches, listExcerpts, openSearch, openPlace, rebuildIndex, rememberSearch, saveSearch, searchStatus },
   signals: [searchMoved],
   settings: [closedFolders, keepRecent, replaceMagnifier],
   points: [fileReaders, itemSources, rankers, vectorMakers],
@@ -446,7 +447,7 @@ export const searchModule = contract({
     way("menu", openSearch, { id: "search.selection", at: "editor", group: "open", icon: "search", name: { zh: "搜索选中的文字", en: "Search selected text" } }),
   ],
   skill: {
-    zh: "找资料先用 search.find：words 按 Obsidian 的写法，能确定文件夹、类型或时间时一并给出。结果只是线索：引用或修改之前，用 docmodel.get 传入 file、at 和 since（即 version）读原文。被拒绝为 unsure 说明笔记已被修改，重新搜索即可。complete 为 false 或 left 不为空时，不要说“没有”，要说明哪些没有查。没找到就换个说法或去掉一个条件再查，不要重复同一次搜索。",
-    en: "Begin with search.find: write words as in Obsidian, and add folder, kind or time where you know them. A result is a lead: before you quote or change it, read the note with docmodel.get, passing file, at, and version as since. If that is refused as `unsure`, the note has changed `since`: search again. While complete is false or left isn't empty, don't say that there is nothing; say what was not searched. If nothing is found, use other words or drop a condition instead of asking the same again.",
+    zh: "找资料先用 search.find：`words` 按 Obsidian 的写法，能确定文件夹、类型或时间时一并给出。结果只是线索：引用或修改之前，用 docmodel.get 传入 `file`、`at` 和 `since`（即 `version`）读原文，附件用 search.list-excerpts。被拒绝为 `unsure` 说明笔记已被修改，重新搜索即可。`complete` 为 false 或 `left` 不为空时，不要说“没有”，要说明哪些没有查。没找到就换个说法或去掉一个条件再查，不要重复同一次搜索。",
+    en: "Begin with search.find: write `words` as in Obsidian, and add folder, kind or time where you know them. A result is a lead: before you quote or change it, read the note with docmodel.get, passing `file`, `at`, and `version` as `since`; read attachments with search.list-excerpts. If that is refused as `unsure`, the note has changed since: search again. While `complete` is false or `left` isn't empty, don't say that there is nothing; say what was not searched. If nothing is found, use other words or drop a condition instead of asking the same again.",
   },
 });

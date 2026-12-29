@@ -7,7 +7,7 @@ import type { Context, Of, Stay } from "../../../kernel/index.ts";
 import { taken, type Taken } from "../../../shared/outgoing.ts";
 import {
   ActionRow, AlertBar, Button, Checkbox, Disclosure, LoadingState, Native, Picker, PlainField, Segmented, SettingSheet, TextField,
-  asWritten, counted, fill, h, openDialog, pair, screens, sentence, state, toast, type Child, type Exit, type Fold, type From, type Opened, type Words,
+  asWritten, counted, fill, h, openDialog, pair, screens, sentence, state, toast, type Child, type Exit, type Fold, type From, type Opened, type State, type Words,
 } from "../../../ui/index.ts";
 import { destination } from "../display.ts";
 import { keyOf } from "../once.ts";
@@ -55,6 +55,7 @@ const fileState = {
 } as const;
 const banner = (text: Words, tone: "ink" | "warn" = "warn", exits: [] | [Exit] | [Exit, Exit] = []) => h(AlertBar, { text, tone, exits });
 const replacing = (plan: PublishPlan) => plan.files.some(f => f.there === "something else");
+const fieldOf = (plan: PublishPlan, kind: string) => kind === "property" ? "keep" : kind === "attachment" && plan.as === "pull" ? "along" : kind === "embed" ? "notes" : null;
 
 export function openPublishWindow(ctx: Context, _session: Session, input: OpenInput): boolean {
   const ui = ctx.use(screens);
@@ -77,6 +78,19 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
   const viewMode = state("preview"), raw = state(false), openTaken = state<Opened>(undefined);
   const replaceOk = state<boolean>(false);
   const tickedState = state<Ticked>(input.ticked ?? { keep: [], along: [], notes: [] });
+  const ticks = new Map<string, State<boolean>>();
+  const tickOf = (field: keyof Ticked, name: string) => ticks.get(`${field}:${name}`)!;
+  const syncTicks = (plan: PublishPlan) => {
+    for (const { kind, what } of plan.taken) {
+      const field = fieldOf(plan, kind);
+      if (!field) continue;
+      for (const name of what) {
+        const key = `${field}:${name}`, tick = ticks.get(key) ?? state(false);
+        ticks.set(key, tick);
+        tick.value = tickedState.peek()[field].includes(name);
+      }
+    }
+  };
   const planState = state<PublishPlan | null>(null);
   const loading = state<boolean>(true);
   const stepText = state<Words | null>(null);
@@ -103,8 +117,9 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
       }, { signal: end.signal });
       if (ticket !== serial || end.signal.aborted) return;
       const next = result.out;
-      planState.value = next;
       if (!hasTicked) tickedState.value = next.ticked;
+      syncTicks(next);
+      planState.value = next;
       if (!repoState.peek() && next.repository) repoState.value = next.repository;
       if (!toState.peek() && next.files[0]?.to && next.as === "pull") toState.value = next.files[0].to;
       if (!titleState.peek() && next.title) titleState.value = next.title;
@@ -216,14 +231,14 @@ export function openPublishWindow(ctx: Context, _session: Session, input: OpenIn
 
       const folds: Fold[] = plan.taken.map(({ kind, what }) => {
         const label = taken[kind as Taken];
-        const field = kind === "property" ? "keep" : kind === "attachment" && pull ? "along" : kind === "embed" ? "notes" : null;
+        const field = fieldOf(plan, kind);
         return {
           id: kind, says: fill(["{label}（{n}）", "{label} ({n})"], { label: label ?? kind, n: what.length }),
           draw: () => what.map(name => {
             if (!field) return sentence(asWritten(name), {}, "side");
             return h(Checkbox, {
               label: fill(field === "keep" ? words.keepProp : field === "along" ? words.keepFile : words.keepNote, { name }),
-              checked: state(tickedState.value[field].includes(name)),
+              checked: tickOf(field, name),
               onChange: next => {
                 hasTicked = true;
                 const cur = tickedState.peek(), list = cur[field].filter(n => n !== name);
