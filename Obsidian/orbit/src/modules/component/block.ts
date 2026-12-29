@@ -20,6 +20,7 @@ import { confirm, h, mount, state, toast, type Child, type Life, type Words } fr
 import { askKey, type Ask, type AskResult, type Questions } from "./ask.ts";
 import { createFormSession } from "./draw/form.ts";
 import { drawBlock } from "./draw/index.ts";
+import { readOldBlock, type BlockFence } from "./old.ts";
 import type { Presses } from "./press.ts";
 import {
   blockBody, calledTable, headingsOf, locateBlockInTree, placeFor, tableAt, tableBlock, type BlockRegistry, type CodeBlock,
@@ -66,6 +67,7 @@ function defaultWatchNear(element: HTMLElement, life: Life, tell: (near: boolean
 
 export interface BlockMountOptions {
   readonly text: string;
+  readonly fence?: BlockFence;
   readonly screen: Screen & { readonly host?: Host };
   readonly stay: Stay;
   readonly context: Context;
@@ -94,13 +96,14 @@ function buildSnap(
   around: { readonly from: number; readonly to: number } | null,
   archived: boolean,
   text: string,
+  fence: BlockFence,
 ): NoteSnap {
   if (raw === null) {
     return { path, raw: null, from: null, to: null, archived, tree: null, block: null, since: null };
   }
   const normalized = new FileText(raw).text;
   const tree = parse(normalized);
-  const block = locateBlockInTree(tree, text, around);
+  const block = locateBlockInTree(tree, text, around, fence);
   return {
     path,
     raw: normalized,
@@ -150,16 +153,18 @@ function lineSpan(text: string, line: number): { readonly from: number; readonly
 const emptyDraft: BlockDraft = { id: null, values: {}, state: "typing" };
 
 export function mountBlock(options: BlockMountOptions): void {
-  const { text, screen, stay, context, registry, questions, presses, watchNear = defaultWatchNear, onDraw, onMount } = options;
+  const { text, fence = "orbit", screen, stay, context, registry, questions, presses, watchNear = defaultWatchNear, onDraw, onMount } = options;
   const uiScreens: Screens | null = context.has(screens) ? context.use(screens) : null;
   const fieldsService: FieldsService | null = context.has(fields) ? context.use(fields) : null;
   const host = screen.host ?? uiScreens?.host;
   if (!host) return;
 
-  const body = text.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+  const rawBody = text.replace(/\r\n?/g, "\n").replace(/\n$/, "");
+  const translated = fence === "orbit" ? { block: rawBody } : readOldBlock(fence, rawBody);
+  const body = translated ? translated.block : "";
   const stands = screen.stands;
   const initialPath = stands?.path ?? uiScreens?.note.peek()?.path ?? null;
-  const heightKey = `${initialPath ?? ""}\n${body}`;
+  const heightKey = `${initialPath ?? ""}\n${fence}\n${rawBody}`;
 
   mount(host, screen, stay, surface => {
     const { life, ground } = surface;
@@ -229,8 +234,8 @@ export function mountBlock(options: BlockMountOptions): void {
       if (stands) {
         const around = await wholeNote();
         if (life.ended) return;
-        const next = buildSnap(path, around?.text ?? null, around ? { from: around.from, to: around.to } : null, archived, body);
-        const sig = relevantSignature(next, body, lastWantTable, lastWantHeadings);
+        const next = buildSnap(path, around?.text ?? null, around ? { from: around.from, to: around.to } : null, archived, rawBody, fence);
+        const sig = relevantSignature(next, rawBody, lastWantTable, lastWantHeadings);
         if (initial || sig !== lastSig) {
           lastSig = sig;
           snap.value = next;
@@ -239,8 +244,8 @@ export function mountBlock(options: BlockMountOptions): void {
       }
       const raw = path && uiScreens ? await uiScreens.notes.text(path).catch(() => null) : null;
       if (life.ended) return;
-      const next = buildSnap(path, raw, null, archived, body);
-      const sig = relevantSignature(next, body, lastWantTable, lastWantHeadings);
+      const next = buildSnap(path, raw, null, archived, rawBody, fence);
+      const sig = relevantSignature(next, rawBody, lastWantTable, lastWantHeadings);
       if (initial || sig !== lastSig) {
         lastSig = sig;
         snap.value = next;
@@ -401,6 +406,21 @@ export function mountBlock(options: BlockMountOptions): void {
         extraNameOf: key => extraNames.get(key),
       });
 
+      if (!translated) {
+        syncAsk(undefined);
+        hasDrawnContent = true;
+        applyHeldHeight(false);
+        onDraw?.();
+        return drawWrong({
+          source: rawBody,
+          findings: [{
+            line: 1, from: 0, to: rawBody.length, code: "value", level: "wrong",
+            says: { zh: "这个旧决策块里的编号格式不对，请检查 id。", en: "This old decision block has an invalid ID. Check its id." },
+          }],
+          here,
+        });
+      }
+
       const reading: Reading = read(body, registry.knows(workspace), false);
       if (!reading.kind) {
         syncAsk(undefined);
@@ -411,10 +431,10 @@ export function mountBlock(options: BlockMountOptions): void {
         onDraw?.();
         if (off) return drawOffModule(off, stay, screen);
         return drawWrong({
-          source: body,
+          source: rawBody,
           findings: reading.findings,
           here,
-          ...(currentSnap.path && !archivedNow ? { onRepair } : {}),
+          ...(fence === "orbit" && currentSnap.path && !archivedNow ? { onRepair } : {}),
         });
       }
 
@@ -446,10 +466,10 @@ export function mountBlock(options: BlockMountOptions): void {
         applyHeldHeight(false);
         onDraw?.();
         return drawWrong({
-          source: body,
+          source: rawBody,
           findings: placed.findings,
           here,
-          ...(currentSnap.path && !archivedNow ? { onRepair } : {}),
+          ...(fence === "orbit" && currentSnap.path && !archivedNow ? { onRepair } : {}),
         });
       }
 
@@ -517,16 +537,15 @@ export function mountBlock(options: BlockMountOptions): void {
         file: currentSnap.path ?? "",
         since: currentSnap.since ?? "",
         at: blockPlace,
-        text: body,
+        text: rawBody,
       };
 
-      /** What was drawn, in the note as it stands at this moment, so that a press aims at the table where it is now. Null once the block, its table or anything between them says something else. */
       const placedNow = async (): Promise<Placed | null> => {
         const around = await wholeNote();
         if (checkArchivedNow() !== archivedNow) return null;
         if (!around) return placed;
-        const now = buildSnap(livePath(), around.text, { from: around.from, to: around.to }, archivedNow, body);
-        if (!now.tree || !now.block || blockBody(now.tree, now.block) !== body) return null;
+        const now = buildSnap(livePath(), around.text, { from: around.from, to: around.to }, archivedNow, rawBody, fence);
+        if (!now.tree || !now.block || blockBody(now.tree, now.block) !== rawBody) return null;
         const again = place(reading, here, registry.worldFor({ tree: now.tree, file: now.path, since: now.since, blockOffset: now.tree.locate(now.block).from, here }));
         return again.target?.called === placed.target?.called && stretch(now, again.target) === stretch(currentSnap, placed.target) ? again : null;
       };
@@ -570,6 +589,7 @@ export function mountBlock(options: BlockMountOptions): void {
         async run(readyAct: ReadyAct, event: Event, typed?: Readonly<Record<string, string>>): Promise<PressOutcome> {
           const archivedAtPress = checkArchivedNow();
           if (archivedAtPress !== archivedNow) {
+            void refreshSnap(true);
             return {
               done: false,
               why: "stale",
@@ -620,7 +640,7 @@ export function mountBlock(options: BlockMountOptions): void {
         frame,
         findings: placed.findings,
         placeKey: heightKey,
-        ...(currentSnap.path && !archivedNow ? { onRepair } : {}),
+        ...(fence === "orbit" && currentSnap.path && !archivedNow ? { onRepair } : {}),
         onOutcome: sayToast,
         fieldsService,
         formSession,

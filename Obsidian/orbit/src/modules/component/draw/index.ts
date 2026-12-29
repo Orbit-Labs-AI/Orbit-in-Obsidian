@@ -7,6 +7,7 @@ import { drawEmpty, drawSkipped } from "../wrong.ts";
 import { drawButton, type OutcomeHandler } from "./button.ts";
 import { drawForm, type FormSession } from "./form.ts";
 import { drawList } from "./list.ts";
+import { drawVote } from "./vote.ts";
 
 export interface DrawOptions {
   readonly placeKey: string;
@@ -18,6 +19,7 @@ export interface DrawOptions {
 export function drawPart(part: BlockPart, shown: Shown, frame: BlockFrame, options: DrawOptions): Child {
   switch (part.part) {
     case "list": return drawList(part, frame, options.placeKey, options.onOutcome);
+    case "vote": return drawVote(part, frame, options.placeKey, options.onOutcome);
     case "button": return drawButton(part, frame, options.placeKey, options.onOutcome);
     case "form": return drawForm(part, frame, options.placeKey, {
       ...(options.onOutcome ? { onOutcome: options.onOutcome } : {}),

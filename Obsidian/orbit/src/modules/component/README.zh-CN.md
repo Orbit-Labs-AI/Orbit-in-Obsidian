@@ -20,6 +20,7 @@
   - `keepDraft` 与 `dropDraft`（`component.keep-draft`、`component.drop-draft`）：在这台设备上保留或清掉没填完的表单。只有模块自己会调用，Agent 和工具列表里都没有。
 - 界面入口：
   - `orbitFence`（`component.orbit`）：在阅读视图、实时预览、悬停预览和白板卡片中挂载 `orbit` 交互块。
+  - `decisionFence` 与 `choiceFence`（`component.old-decision`、`component.old-choice`）：就地渲染旧版 `orbit-decision` 与 `orbit-choice` 代码块，不修改笔记文件。
 
 ## 行为
 

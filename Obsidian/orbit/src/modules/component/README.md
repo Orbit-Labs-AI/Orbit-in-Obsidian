@@ -20,6 +20,7 @@ Declared in `Obsidian/orbit/src/contracts/component.ts`:
   - `keepDraft` and `dropDraft` (`component.keep-draft`, `component.drop-draft`): keep and drop a half-filled form on this device. Only the module itself calls them; no agent and no tool list has them.
 - Surface:
   - `orbitFence` (`component.orbit`): mounts interactive `orbit` blocks in Reading view, Live Preview, hover popovers and Canvas cards.
+  - `decisionFence` and `choiceFence` (`component.old-decision`, `component.old-choice`): render legacy `orbit-decision` and `orbit-choice` blocks in place without modifying notes.
 
 ## Behaviour
 
