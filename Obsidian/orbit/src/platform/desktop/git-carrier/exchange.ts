@@ -4,13 +4,14 @@ import type { CarrierPort, FilePlace, HeldAction, HeldWhy, Piece } from "../../.
 import { GitError, type GitRepository, type Page, type Settings } from "../git/index.ts";
 import { fileIssue, type Folder } from "./folder.ts";
 import { isNote, isOld, isPrivate, most, neverMoves } from "./left-out.ts";
+import { differences, noteRenames, type Rename } from "./renames.ts";
 import { Trouble } from "./trouble.ts";
 import type { WorkingCopy } from "./working-copy.ts";
 
 export type Step = "fetched" | "written" | "landed" | "brought" | "built" | "pushed" | "saved";
 export interface NoteHost {
   readonly note?: (path: string, seen: string | null, bytes: Uint8Array | null, install: (ready?: () => boolean) => Promise<void>, guard: Guard) => Promise<boolean>;
-  readonly carriedMoves?: (pairs: readonly { from: string; to: string; seen: string }[], verify: () => Promise<void>) => Promise<ReadonlyMap<string, HeldWhy | null>>;
+  readonly carriedMoves?: (pairs: readonly Rename[], verify: () => Promise<void>) => Promise<ReadonlyMap<string, HeldWhy | null>>;
 }
 
 interface Parts {
@@ -57,6 +58,7 @@ export class Exchange {
   readonly #picks = new Map<string, { version: string; action: HeldAction; applied: boolean }>();
   readonly #sending = new Set<string>();
   readonly #renames = new Map<string, string>();
+  #moves: readonly Rename[] = [];
   readonly #apart = new Map<string, string | null>();
   readonly #decisions = new Map<"going" | "coming", string[]>();
   #newLog = false;
@@ -157,10 +159,7 @@ export class Exchange {
     this.#apart.clear();
     for await (const { path, oid, mode } of repo.tree(shared, signal)) this.#set(path, mode, oid);
     if (common !== shared) {
-      for await (const { path, oldPath, status, before } of repo.diff(common, shared, signal)) {
-        if (status === "R") { this.#apart.set(oldPath, before); this.#renames.set(oldPath, path); }
-        this.#apart.set(path, status === "R" || status === "C" ? null : before);
-      }
+      for (const [path, { before }] of await differences(repo, common, shared, this.#renames, signal)) this.#apart.set(path, before);
     }
     this.#tip = shared;
     await this.#resume(signal);
@@ -215,20 +214,14 @@ export class Exchange {
 
   async #advance(tip: string, sent: boolean, signal: AbortSignal) {
     if (tip === this.#tip) return;
-    const changed = (path: string, mode: string, before: string | null, after: string | null) => {
+    const changes = await differences(this.#is.repo, this.#tip, tip, sent ? undefined : this.#renames, signal);
+    for (const [path, { mode, before, after }] of changes) {
       this.#set(path, mode, after);
-      if (neverMoves(path) === "hidden") return;
+      if (neverMoves(path) === "hidden") continue;
       if (sent) this.#apart.delete(path);
       else if (!this.#apart.has(path)) this.#apart.set(path, before);
       this.held.delete(path);
       this.#open.add(path);
-    };
-    for await (const { path, oldPath, status, mode, before, after } of this.#is.repo.diff(this.#tip, tip, signal)) {
-      if (status === "R") {
-        changed(oldPath, mode, before, null);
-        if (!sent) this.#renames.set(oldPath, path);
-      }
-      changed(path, mode, status === "R" || status === "C" ? null : before, after);
     }
     this.#tip = tip;
     this.#dirty = true;
@@ -276,10 +269,22 @@ export class Exchange {
   async #plan(signal: AbortSignal) {
     this.#localEnds.clear();
     this.#remoteEnds.clear();
-    this.#settle();
     const { folder } = this.#is;
+    const folding = new Set<string>();
+    if (this.#is.carriedMoves) {
+      this.#moves = noteRenames(this.#apart, this.#there, this.#renames);
+      for (const { from, to, seen } of this.#moves) {
+        if (!folder.files.has(from) && folder.files.get(to)?.oid === seen && !this.#there.has(from)) {
+          this.#apart.set(to, seen);
+          this.#dirty = true;
+        }
+        if (from.toLowerCase() === to.toLowerCase() && !folder.files.has(to) && !this.#there.has(from) && folder.files.get(from)?.oid === seen) folding.add(from);
+      }
+    }
+    this.#settle();
     const names = new Map<string, string | null>();
     if (this.#open.size) for (const paths of [folder.files.keys(), this.#there.keys()]) for (const path of paths) {
+      if (folding.has(path)) continue;
       for (let end = path.length; end > 0; end = path.lastIndexOf("/", end - 1)) {
         const key = path.slice(0, end).normalize("NFC").toLowerCase(), spelling = path.slice(0, end + 1);
         const other = names.get(key);
@@ -581,15 +586,18 @@ export class Exchange {
       }
     };
     if (list.length) await copy.verify(signal);
-    if (this.#is.carriedMoves && this.#renames.size) {
-      const pending = new Set(list), pairs = [];
-      for (const [from, to] of this.#renames) {
-        const seen = folder.files.get(from)?.oid;
-        if (seen && pending.has(from) && pending.has(to) && isNote(from) && isNote(to)) pairs.push({ from, to, seen });
-      }
+    if (this.#is.carriedMoves && this.#moves.length && list.some(isNote)) {
+      const pending = new Set(list);
+      const pairs = this.#moves.filter(({ from, to, seen }) => {
+        if (folder.files.get(from)?.oid !== seen) return false;
+        if (pending.has(from) && pending.has(to)) return true;
+        if (pending.has(from)) this.held.set(from, this.held.get(to) === "open" ? "open" : "name");
+        if (pending.has(to)) this.held.set(to, this.held.get(from) === "open" ? "open" : "name");
+        return false;
+      });
       if (pairs.length) {
         const moved = await this.#is.carriedMoves(pairs, verify);
-        await folder.look(pairs.flatMap(({ from, to }) => [from, to]), signal, path => this.held.set(path, "busy"));
+        const paths = new Set<string>();
         for (const { from, to, seen } of pairs) {
           const why = moved.get(from);
           if (why !== null) {
@@ -598,13 +606,20 @@ export class Exchange {
             continue;
           }
           this.#renames.delete(from);
-          brought.push({ path: from, gone: true });
           this.#apart.set(to, seen);
           this.#dirty = true;
+          if (from.toLowerCase() === to.toLowerCase()) folder.files.delete(from);
+          else paths.add(from);
+          paths.add(to);
+        }
+        await folder.look(paths, signal, path => this.held.set(path, "busy"));
+        for (const { from, to } of pairs) if (moved.get(from) === null) {
+          if (!this.#there.has(from)) brought.push({ path: from, gone: true });
           if (this.#way(to) === "settled") brought.push({ path: to });
         }
-        list = list.filter(path => !this.held.has(path) && this.#way(path) === "in");
+        await this.#save(signal);
       }
+      list = list.filter(path => !this.held.has(path) && this.#way(path) === "in");
     }
     const batch: Page[] = [];
     const flush = async () => {
@@ -635,7 +650,7 @@ export class Exchange {
     for (const { path } of confirmed) if (!this.#pendingLog(path) && this.#apart.delete(path)) this.#dirty = true;
     this.#settle();
     await this.#save(signal);
-    if (list.length) port.brought(confirmed.sort((a, b) => Number(!!b.gone) - Number(!!a.gone)), true);
+    if (list.length || confirmed.length) port.brought(confirmed.sort((a, b) => Number(!!b.gone) - Number(!!a.gone)), true);
     await passed("brought");
     await folder.finish();
     this.#delivered();
