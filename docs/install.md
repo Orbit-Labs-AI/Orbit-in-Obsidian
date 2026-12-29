@@ -40,7 +40,7 @@ bash ./install.sh --vault "/path/to/Orbit Test" --dry-run
 .\install.ps1 -Vault "C:\Vaults\Orbit Test" -DryRun
 ```
 
-With standalone scripts, `--offline` and `-Offline` select the folder containing the plugin ZIP, checksums and release metadata. The bundled scripts always use their own folder and version. `--yes` and `-Yes` turn off prompts; if several vaults are listed, you must still supply `--vault` or `-Vault`. These flags do not bypass the [legacy plugin or team vault checks](update.md#moving-from-earlier-multi-plugin-setups).
+The bundled scripts default to the extracted folder. To specify the folder containing the plugin ZIP, checksums and release metadata, use `--offline` or `-Offline`. Keep all files from the same release. `--yes` and `-Yes` turn off prompts; if several vaults are listed, you must still supply `--vault` or `-Vault`. These flags do not bypass the [legacy plugin or team vault checks](update.md#moving-from-earlier-multi-plugin-setups).
 
 ## Manual installation
 

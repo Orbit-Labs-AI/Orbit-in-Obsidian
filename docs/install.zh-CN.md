@@ -40,7 +40,7 @@ bash ./install.sh --vault "/path/to/Orbit Test" --dry-run
 .\install.ps1 -Vault "C:\Vaults\Orbit Test" -DryRun
 ```
 
-单独使用脚本时，`--offline` 和 `-Offline` 用来指定存放插件压缩包、校验文件和发布信息的目录。一键安装包内的脚本始终使用自身所在目录和随附版本。`--yes` 和 `-Yes` 会关闭交互提示；有多个仓库时，仍须用 `--vault` 或 `-Vault` 指定仓库。这些参数不会跳过[旧版插件和团队仓库检查](update.zh-CN.md#从旧版多插件迁移)。
+安装包内的脚本默认使用解压后的目录。要指定存放插件压缩包、校验文件和发布信息的目录，请使用 `--offline` 或 `-Offline`。所有文件都要来自同一版本。`--yes` 和 `-Yes` 会关闭交互提示；有多个仓库时，仍须用 `--vault` 或 `-Vault` 指定仓库。这些参数不会跳过[旧版插件和团队仓库检查](update.zh-CN.md#从旧版多插件迁移)。
 
 ## 手动安装
 
