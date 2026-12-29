@@ -1,5 +1,5 @@
 import { whyNot } from "../../../contracts/agent.ts";
-import type { CommentKey } from "../../../contracts/comment.ts";
+import { comments, threads, type CommentKey } from "../../../contracts/comment.ts";
 import { sendings, type Ask, type Asker, type Unfinished } from "../../../contracts/mention.ts";
 import type { Gesture, Name, Stay } from "../../../kernel/index.ts";
 import { ActionRow, Button, Native, asWritten, fill, h, sentence, state, type Child, type Life, type Live } from "../../../ui/index.ts";
@@ -21,7 +21,23 @@ export function unaskedIn(stay: Stay, life: Life, asker: Live<Asker | null>, pre
     void from.unfinished().then(found => { if (now === turn && !life.ended) left.value = found; }, () => undefined);
   };
   life.effect(() => { void asker.value; look(); });
-  if (!life.ended) life.own(stay.live(sendings, {}, look));
+  const pending = state<ReadonlySet<string>>(new Set());
+  if (!life.ended) life.own(stay.live(sendings, {}, rows => {
+    pending.value = new Set(rows.flatMap(row => row.source?.startsWith("comment:") ? [row.source] : []));
+    look();
+  }));
+  life.effect(() => {
+    const sources = pending.value;
+    if (!sources.size) return;
+    let stopThreads: (() => void) | undefined;
+    const stopComments = stay.live(comments, { where: row => sources.has(row.comment) }, rows => {
+      stopThreads?.();
+      const ids = new Set(rows.map(row => row.thread));
+      stopThreads = ids.size ? stay.live(threads, { where: row => ids.has(row.thread) }, look) : undefined;
+      look();
+    });
+    return () => { stopComments(); stopThreads?.(); };
+  });
   const act = (key: string, work: (from: Asker) => Promise<unknown>) => async (): Promise<void> => {
     const from = asker.peek();
     if (!from) return;

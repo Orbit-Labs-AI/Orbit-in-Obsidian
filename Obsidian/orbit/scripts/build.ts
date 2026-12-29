@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 import { build, type Metafile, type Plugin } from "esbuild";
 import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
+import { formatBanner, verifyNotices } from "./notices.ts";
 import { desktopPackage, hostPackages, layer } from "./policy.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -340,33 +341,46 @@ export function createWorkerBundlePlugin(dir = root) {
   return workerShimPlugin(dir, new Set());
 }
 
-async function workerSources(dir: string) {
-  return (await buildWorkers(dir)).sources;
-}
-
-export async function buildPlugin(dir = root) {
+export async function compileBundle(dir = root) {
   const entryPoints = [mainEntry];
   if (existsSync(join(dir, styleEntry))) entryPoints.push(styleEntry);
   const noticeFile = join(dir, notices);
-  const banner = existsSync(noticeFile)
-    ? { js: `/*!\n${readFileSync(noticeFile, "utf8").replaceAll("*/", "* /").trimEnd()}\n*/` }
-    : undefined;
+  const bannerJs = existsSync(noticeFile) ? formatBanner(readFileSync(noticeFile, "utf8")) : "";
+  const banner = bannerJs ? { js: bannerJs } : undefined;
+  const workers = await buildWorkers(dir);
   const result = await build({
     absWorkingDir: dir, entryPoints, entryNames: "[name]", outdir: "dist", bundle: true, platform: "browser",
     format: "cjs", target: "es2022", charset: "utf8", minify: true, write: false, metafile: true,
     supported: { "dynamic-import": false },
     external: [...hostPackages, "electron", "node:*", ...builtinModules],
-    define: { ORBIT_WORKERS: JSON.stringify(await workerSources(dir)) },
+    define: { ORBIT_WORKERS: JSON.stringify(workers.sources) },
     ...(banner ? { banner } : {}),
   });
   checkPhoneGraph(result.metafile);
   const files = new Map([[manifest, readFileSync(join(dir, manifest))]]);
   for (const output of result.outputFiles) files.set(basename(output.path), Buffer.from(output.contents));
+  const metafiles = workers.metafile ? [result.metafile, workers.metafile] : [result.metafile];
+  return { files, metafiles };
+}
+
+function checkBudgets(files: Map<string, Buffer>) {
   for (const [file, data] of files) {
     const budget = budgets.get(file);
     if (!budget) throw new Error(`Unbudgeted build output: ${file}`);
     checkSize(file, data.length, budget);
   }
+}
+
+export async function buildPlugin(dir = root) {
+  const { files } = await compileBundle(dir);
+  checkBudgets(files);
+  return files;
+}
+
+export async function checkPlugin(dir = root) {
+  const { files, metafiles } = await compileBundle(dir);
+  checkBudgets(files);
+  verifyNotices(dir, metafiles);
   return files;
 }
 
@@ -378,7 +392,7 @@ export function writePlugin(dir: string, files: Map<string, Buffer>) {
 
 if (import.meta.main) {
   const { values } = parseArgs({ options: { out: { type: "string" }, check: { type: "boolean" } } });
-  const files = await buildPlugin();
+  const files = values.check ? await checkPlugin() : await buildPlugin();
   if (!values.check) {
     const out = values.out ?? join(root, "dist");
     if (values.out === undefined) rmSync(out, { recursive: true, force: true });

@@ -1,3 +1,4 @@
+import { quoteOf, saysOf, type Evidence, type PassageNow, type PassageWas } from "../../contracts/anchor.ts";
 import { commentModule, comments, projectThread, threads, visibleComment, type Comment, type Thread, type ThreadKey } from "../../contracts/comment.ts";
 import type { Discussion } from "../../contracts/context.ts";
 import { registeredFiles } from "../../contracts/document.ts";
@@ -6,13 +7,13 @@ import { tasks, type TaskProfile } from "../../contracts/task.ts";
 import { digest, Refusal, type Context, type Eye, type Key, type Look } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
 
-function line(row: Comment): Discussion["lines"][number] {
+function line(row: Comment, anchors: Discussion["anchors"], visible?: ReadonlySet<string>): Discussion["lines"][number] {
   const stamp = row.$.made, by = authorOf(stamp);
   const author = by?.agent ? `${by.person}/${by.agent.id}` : by?.person ?? "unknown author";
-  const reply = row.after ? ` reply to ${row.after}` : "";
+  const reply = row.after && visible?.has(row.after) ? ` reply to ${row.after}` : "", on = row.about ? anchors.indexOf(row.about) + 1 : 0;
   return {
     key: row.comment, private: row.$.private,
-    text: `[${row.comment}] ${author} (${writtenAt(stamp) ?? "unknown time"}${reply}):\n${row.said.text}`,
+    text: `[${row.comment}] ${author} (${writtenAt(stamp) ?? "unknown time"}${reply}${on ? ", on passage " + on : ""}):\n${row.said.text}`,
   };
 }
 
@@ -37,7 +38,7 @@ export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {
       if (!row) return [];
       if (!row.thread) return [{
         key: row.comment, on: null, revision: digest(row.$.revision), current: [digest(row.$.revision)], private: row.$.private,
-        anchored: false, resolved: false, lines: [line(row)],
+        anchors: [], resolved: false, lines: [line(row, [])],
       }];
       on = row.thread;
     }
@@ -49,6 +50,7 @@ export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {
   return [...groups.values()].sort((a, b) => b.thread.$.last.n - a.thread.$.last.n).flatMap(group => {
     const { thread, visible: rows } = projectThread(eye, group.thread, group.rows);
     if (!thread || !rows.length) return [];
+    const visible = new Set(rows.map(row => row.comment));
     const current: string[] = [];
     if (!rows.some(row => row.$.last.n > thread.$.last.n)) {
       current.push(digest(thread.$.revision));
@@ -56,11 +58,24 @@ export function discussions(context: Context, eye: Eye, on: Key): Discussion[] {
       if (last) current.push(digest(last.$.revision));
     }
     return {
-      current, key: thread.thread, on: thread.on, anchored: thread.anchors.length > 0, resolved: !!thread.resolved,
-      private: thread.$.private, lines: rows.map(line),
+      current, key: thread.thread, on: thread.on, anchors: [...thread.anchors], resolved: !!thread.resolved,
+      private: thread.$.private, lines: rows.map(row => line(row, thread.anchors, visible)),
       revision: revised(thread, rows),
     };
   });
+}
+
+/** A passage as an agent reads it: what is known of it comes first, the words of the note stand below and can't be taken for that. */
+export function passageText(was: Evidence | PassageWas, now: PassageNow, nth: number, of: number): string {
+  const under = ({ headings }: { readonly headings: readonly string[] }) => headings.length ? `, under "${headings.join(" › ")}"` : "";
+  const about = of === 1 ? "The discussion above is about this passage." : `The discussion above is about ${of} passages. This is passage ${nth}.`;
+  const isSame = now.is === "here" && now.words === "same", left = now.is === "here" && now.length > now.text.length ? ` … (${now.length} characters)` : "";
+  return [
+    `${about}\nIn the note today: ${saysOf(now)?.en ?? "unchanged"}`,
+    isSame ? `As it was chosen and as it stands now${under(now)}:\n${quoteOf(was)}` : `As it was chosen${under(was)}:\n${quoteOf(was)}`,
+    !isSame && (now.is === "here" || now.is === "rewritten") && `What stands there now${under(now)}:\n${now.text}${left}`,
+    ...now.is === "unsure" ? now.among.map(one => `It may be the place that begins like this${under(one)}:\n${one.text}`) : [],
+  ].filter(Boolean).join("\n\n");
 }
 
 export function taskHeader(profile: TaskProfile): string {

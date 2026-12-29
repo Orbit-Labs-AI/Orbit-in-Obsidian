@@ -2,6 +2,7 @@ import { reviewModule } from "../../contracts/review.ts";
 import { fileRegister, type FileRegister } from "../../contracts/document.ts";
 import { implement, type Item } from "../../kernel/index.ts";
 import { screens } from "../../ui/index.ts";
+import { countedReviews } from "./counted.ts";
 import { attachReviewLine } from "./line.ts";
 import { operations } from "./ops.ts";
 import { page } from "./page.ts";
@@ -28,6 +29,7 @@ export default implement(reviewModule, context => {
   return {
     operations: operations(context, getRegister),
     gives: {
+      "review.counted": countedReviews,
       "review.item": page(context, getRegister),
       "review.waiting": waitingReviews(context, getRegister),
     },
