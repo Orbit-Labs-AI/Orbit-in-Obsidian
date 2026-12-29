@@ -19,6 +19,27 @@ const nest = () => {
 };
 
 export const layers: readonly Proof[] = [
+  { name: "an outside press applies the ticks with that gesture, a refusal keeps the slip and Escape cancels", async run({ screen }) {
+    await screen.run(nest);
+    await screen.run(() => {
+      const anchor = document.querySelector<HTMLElement>("#first")!;
+      orbit.openLayer(orbit.grounds.get("nest")!, orbit.lives.get("nest")!, {
+        kind: "popover", anchor, draw: () => orbit.createElement("p", { id: "ticks" }, "three ticks"),
+        holds: (_go, reason, event) => {
+          if (reason !== "outside") return false;
+          anchor.dataset.applied = event?.type;
+          document.querySelector("#ticks")!.textContent = "Locked";
+          return true;
+        },
+      });
+    });
+    await screen.click(await screen.at("#aside-button"));
+    assert.deepEqual(await screen.run(() => [document.querySelector<HTMLElement>("#first")!.dataset.applied, document.querySelector("#ticks")?.textContent]), ["pointerdown", "Locked"]);
+    await screen.run(() => { delete document.querySelector<HTMLElement>("#first")!.dataset.applied; });
+    await screen.key("Escape");
+    assert.equal(await screen.run(open, "#ticks"), false);
+    assert.equal(await screen.run(open, "#first[data-applied]"), false);
+  } },
   { name: "a replacement popover still listens for outside presses", async run({ screen }) {
     await screen.run(nest);
     await screen.click(await screen.at("#first"));
@@ -265,9 +286,12 @@ export const layers: readonly Proof[] = [
     const seen = new Set<string>();
     for (let step = 0; step < 14; step += 1) { await screen.key(step < 7 ? "Tab" : "Shift+Tab"); assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-dialog") !== null), true); seen.add(await screen.run(() => document.activeElement!.textContent || document.activeElement!.id) ?? ""); }
     assert.equal(seen.size, 7, "three fields and four buttons");
-    await screen.run(() => document.querySelector<HTMLElement>("#aside-button")!.focus());
-    await screen.rest(30);
-    assert.equal(await screen.run(() => document.activeElement!.closest(".orbit-dialog") !== null), true);
+    for (const _ of [1, 2, 3]) await screen.key("Tab");
+    assert.equal(await screen.run(() => {
+      const had = document.activeElement!;
+      document.querySelector<HTMLElement>("#aside-button")!.focus();
+      return had.closest(".orbit-dialog") !== null && document.activeElement === had;
+    }), true, "the focus goes back to where it was in the dialog");
     await screen.key("Escape");
   } },
   { name: "Tab continues past a scrollable formula inside a dialog in both directions and still wraps at the ends", async run({ screen }) {

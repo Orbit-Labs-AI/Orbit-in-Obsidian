@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { PdfJsLib } from "../../../src/platform/export-adapter.ts";
+import { Life, state } from "../../../src/ui/index.ts";
 import { PREVIEW_CANVASES_MAX, PREVIEW_CANVAS_MAX_PIXELS, PdfPreview } from "../../../src/modules/export/pdf/preview.ts";
 
 const PAGES = 100;
@@ -46,11 +47,12 @@ class FakeElement {
     for (const part of val.split(" ").filter(Boolean)) this.classes.add(part);
   }
   get scrollHeight() { return 1000; }
-  appendChild(child: FakeElement) {
-    child.remove();
-    child.parent = this;
-    this.children.push(child);
-    return child;
+  append(...children: FakeElement[]) {
+    for (const child of children) {
+      child.remove();
+      child.parent = this;
+      this.children.push(child);
+    }
   }
   remove() {
     if (!this.parent) return;
@@ -59,7 +61,9 @@ class FakeElement {
     this.parent = null;
   }
   setAttribute(name: string, value: string) { this.attributes.set(name, String(value)); }
+  toggleAttribute(name: string, on: boolean) { if (on) this.attributes.set(name, ""); else this.attributes.delete(name); }
   addEventListener() {}
+  removeEventListener() {}
   getContext() { return {}; }
   descendants(): FakeElement[] {
     return this.children.flatMap(child => [child, ...child.descendants()]);
@@ -129,7 +133,11 @@ function previewEnvironment(opts: { slotWidth?: number; points?: { width: number
     getDocument: () => ({ promise: Promise.resolve(pdf) }),
   });
   const container = new FakeElement("div", doc);
-  return { container, observers, loadPdfJs, createdTags, doc };
+  const life = new Life({ win: state(doc.defaultView as never), clock: { now: () => 0, after: () => () => {} }, report: error => { throw error; } });
+  const preview = new PdfPreview(container as unknown as HTMLElement, life, loadPdfJs, () => {});
+  /** The view has come to these pages, or has left them. */
+  const see = (pages: readonly number[], isIntersecting = true) => { for (const page of pages) observers[page]!.callback([{ target: observers[page]!.targets[0]!, isIntersecting }]); };
+  return { container, observers, preview, life, see, createdTags };
 }
 
 const heldPixels = (container: FakeElement) =>
@@ -137,60 +145,48 @@ const heldPixels = (container: FakeElement) =>
 
 describe("the PDF preview", () => {
   it("holds canvases only for the pages near the view while scrolling through a long PDF", { tags: ["export.pdf-dialog"] }, async () => {
-    const { container, observers, loadPdfJs } = previewEnvironment();
-    const preview = new PdfPreview(container as unknown as HTMLElement, { loadPdfJs });
+    const { container, preview, life, see } = previewEnvironment();
     await preview.show(new Uint8Array(1));
-    const observer = observers.at(-1)!;
-    const slots = observer.targets;
     let mostPixels = 0;
     for (let index = 0; index < PAGES; index++) {
-      const entries = [{ target: slots[index]!, isIntersecting: true }];
-      if (index >= 3) entries.push({ target: slots[index - 3]!, isIntersecting: false });
-      observer.callback(entries);
+      see([index]);
+      if (index >= 3) see([index - 3], false);
       await settle();
       mostPixels = Math.max(mostPixels, heldPixels(container));
     }
     assert.ok(container.querySelectorAll("canvas").length <= PREVIEW_CANVASES_MAX);
     assert.ok(mostPixels <= PREVIEW_CANVASES_MAX * PREVIEW_CANVAS_MAX_PIXELS);
-    preview.destroy();
+    life.end();
     assert.equal(container.querySelectorAll("canvas").length, 0);
   });
 
   it("keeps at most a fixed number of canvases when many wide pages come into view at once", async () => {
-    const { container, observers, loadPdfJs } = previewEnvironment({ slotWidth: WIDE_SLOT_PX });
-    const preview = new PdfPreview(container as unknown as HTMLElement, { loadPdfJs });
+    const { container, preview, observers, see } = previewEnvironment({ slotWidth: WIDE_SLOT_PX });
     await preview.show(new Uint8Array(1));
-    const observer = observers.at(-1)!;
-    observer.callback(observer.targets.map(target => ({ target, isIntersecting: true })));
+    see([...observers.keys()]);
     for (let turn = 0; turn < 5; turn++) await settle();
     const canvases = container.querySelectorAll("canvas");
-    assert.ok(canvases.length <= PREVIEW_CANVASES_MAX);
+    assert.ok(canvases.length > 0 && canvases.length <= PREVIEW_CANVASES_MAX);
     assert.ok(canvases.every(canvas => canvas.width * canvas.height <= PREVIEW_CANVAS_MAX_PIXELS));
-    preview.destroy();
   });
 
   it("draws every page in view when pages are as small as cards", async () => {
-    const { container, observers, loadPdfJs } = previewEnvironment({ slotWidth: CARD_SLOT_PX, points: CARD_POINTS });
-    const preview = new PdfPreview(container as unknown as HTMLElement, { loadPdfJs });
+    const { preview, observers, see } = previewEnvironment({ slotWidth: CARD_SLOT_PX, points: CARD_POINTS });
     await preview.show(new Uint8Array(1));
-    const observer = observers.at(-1)!;
-    const inView = observer.targets.slice(0, CARDS_IN_VIEW);
-    observer.callback(inView.map(target => ({ target, isIntersecting: true })));
+    see(Array.from({ length: CARDS_IN_VIEW }, (_, index) => index));
     for (let turn = 0; turn < 5; turn++) await settle();
-    assert.equal(inView.filter(slot => slot.querySelector("canvas")).length, CARDS_IN_VIEW);
-    preview.destroy();
+    assert.equal(observers.slice(0, CARDS_IN_VIEW).filter(({ targets }) => targets[0]!.querySelector("canvas")).length, CARDS_IN_VIEW);
   });
 
-  it("renders into a pop-out window using container.ownerDocument and disconnects its observer on destroy", async () => {
-    const { container, observers, loadPdfJs, createdTags } = previewEnvironment({ slotWidth: 600 });
-    const preview = new PdfPreview(container as unknown as HTMLElement, { loadPdfJs });
-    const info = await preview.show(new Uint8Array(1));
-    assert.ok(info);
-    assert.equal(info.pages, PAGES);
+  it("draws with the window it stands in, numbers every page, and leaves no observer and no page behind", async () => {
+    const { container, preview, life, observers, createdTags } = previewEnvironment({ slotWidth: 600 });
+    assert.equal((await preview.show(new Uint8Array(1)))?.pages, PAGES);
     assert.ok(createdTags.includes("canvas"));
-    assert.equal(observers.length, 1);
-    assert.equal(container.querySelectorAll(".pnum").length, PAGES);
-    preview.destroy();
-    assert.equal(observers[0]!.disconnected, true);
+    assert.equal(container.querySelectorAll(".orbit-export-number").length, PAGES);
+    await preview.show(new Uint8Array(1));
+    assert.equal(container.querySelectorAll(".orbit-export-pages").length, 1);
+    life.end();
+    assert.ok(observers.every(({ disconnected }) => disconnected));
+    assert.equal(container.children.length, 0);
   });
 });

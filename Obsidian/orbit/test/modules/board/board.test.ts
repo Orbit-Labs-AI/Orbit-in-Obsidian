@@ -85,20 +85,22 @@ test("a look that this version can't read whole keeps what it can read, and a la
   for (const kept of [undefined, null, "list", 3, []]) deepEqual(lookOf(kept), {})
 })
 
-test("what judges stays with task: moveCard holds no Done, and no agent moves cards", () => {
+test("what judges stays with task: moveCard holds no Done and agents may move open cards only", () => {
   equal(finishTask.agent, "never")
-  equal(moveCard.agent, "never")
+  equal(moveCard.agent, "may")
   deepEqual(moveCard.writes, [])
   equal(moveCard.with.some(one => one.id === finishTask.id), false)
 })
 
 for (const name of ["ugly", "solo", "broken"] as const) for (const me of name === "solo" ? ["linche"] : ["linche", "muyuan", "yining", "nobody"]) test(`Today of ${me} in ${name}: every open task once or by name above a subtask, and "See all" shows what was counted`, () => {
   const { items, tasks, source } = reading(data(name), me), counted: Record<string, number> = {}
-  const mine = items.filter(one => one.concerns.includes(me) && one.status !== "done" && one.status !== "canceled"), above = new Set<string>()
+  const waitsForMe = (one: typeof items[number]) => (one.acceptance === "asked" || one.acceptance === "again") && one.acceptor === me
+  const mine = items.filter(one => one.concerns.includes(me) && one.status !== "done" && one.status !== "canceled" && !waitsForMe(one)), above = new Set<string>()
   for (const one of items) if (one.today) {
     counted[one.today] = (counted[one.today] ?? 0) + 1
     for (const up of tasks.index.parents(one.key)) above.add(up)
   }
+  for (const one of items) if (waitsForMe(one)) equal(one.today, null, `${one.key} waits for me in Inbox, not Today`)
   for (const one of mine) ok(one.today || above.has(one.key), `${one.key} ${one.status} stands nowhere`)
   equal(items.filter(one => one.today && !one.concerns.includes(me)).length, 0)
   for (const part of Object.keys(todayParts)) equal(boardRows(items, source, { filters: { today: [part] }, levels: true, done: "all" }).count, counted[part] ?? 0, part)
@@ -108,18 +110,18 @@ for (const name of ["ugly", "solo", "broken"] as const) for (const me of name ==
 const one = (key: string, more: Partial<ForToday> = {}): ForToday => ({ key, parent: null, status: "todo", archived: false, concerns: ["ada"], acceptor: "bob", acceptance: null, overdue: false, waits: false, ...more })
 const parts = (...tasks: ForToday[]) => Object.fromEntries(partsOfToday(tasks, "ada"))
 
-test("which part a task stands in", { tags: ["board.today"] }, () => {
+test("which part a task stands in (items waiting for me stand in Inbox alone)", { tags: ["board.today", "board.waiting"] }, () => {
   deepEqual(parts(
     one("mine-to-accept", { status: "in-review", acceptance: "asked", acceptor: "ada", overdue: true }), one("changed-since", { status: "done", acceptance: "again", acceptor: "ada" }),
     one("submitted", { status: "in-review", acceptance: "asked", overdue: true }), one("late", { overdue: true, waits: true }), one("begun", { status: "in-progress", waits: true }), one("free"), one("held", { waits: true }), one("someday", { status: "backlog" }),
     one("over", { status: "done", acceptance: "accepted" }), one("away", { archived: true }), one("off", { status: "canceled" }), one("theirs", { concerns: ["bob"], overdue: true }),
-  ), { "mine-to-accept": "for-me", "changed-since": "for-me", submitted: "waiting", late: "overdue", begun: "going", free: "ready", held: "waiting", someday: "later" })
+  ), { submitted: "waiting", late: "overdue", begun: "going", free: "ready", held: "waiting", someday: "later" })
 })
 
-test("a parent steps back for its open subtask, however deep, but never when it is late or waits for me", { tags: ["board.today"] }, () => {
+test("a parent steps back for its open subtask, however deep, except when overdue; waiting-for-me parents stand in Inbox", { tags: ["board.today"] }, () => {
   deepEqual(parts(one("book"), one("chapter", { parent: "book", concerns: ["bob"] }), one("page", { parent: "chapter" })), { page: "ready" })
   deepEqual(parts(one("book", { overdue: true }), one("page", { parent: "book" })), { book: "overdue", page: "ready" })
-  deepEqual(parts(one("book", { status: "in-review", acceptance: "asked", acceptor: "ada" }), one("page", { parent: "book" })), { book: "for-me", page: "ready" })
+  deepEqual(parts(one("book", { status: "in-review", acceptance: "asked", acceptor: "ada" }), one("page", { parent: "book" })), { page: "ready" })
   deepEqual(parts(one("book"), one("page", { parent: "book", concerns: ["bob"] })), { book: "ready" })
   deepEqual(parts(one("book"), one("page", { parent: "book", status: "backlog" })), { book: "ready", page: "later" })
   deepEqual(parts(one("a", { parent: "b", overdue: true }), one("b", { parent: "a", overdue: true })), { a: "overdue", b: "overdue" })
@@ -183,7 +185,8 @@ test("what a new task has when it is begun in a group, a column or a band, and w
   const begun = (...places: [string, Value][]) => begunIn(places.map(([field, value]) => ({ field, value })), [ada, helper])
   deepEqual(begun(["status", "in-progress"], ["project", "project:guide"]), { status: "in-progress", project: "project:guide" })
   deepEqual([begun(["assignees", "ada/alphaino"]), begun(["parents", "task:book"], ["priority", "high"]), begun(["tags", "print"]), begun(["project", null])], [{ assignees: [helper] }, { parent: "task:book", priority: "high" }, { tags: ["print"] }, {}])
-  deepEqual([begun(["status", "done"]), begun(["status", "in-review"]), begun(["assignees", "gone"]), begun(["askedBy", "ada"]), begun(["acceptor", "ada"]), begun(["files", "file:a"])], [null, null, null, null, null, null])
+  deepEqual([begun(["due", null]), begun(["when", "none"]), begun(["due", "2027-01-05"])], [{ due: null }, { due: null }, { due: "2027-01-05" }])
+  deepEqual([begun(["due", "bad"]), begun(["when", "overdue"]), begun(["status", "done"]), begun(["status", "in-review"]), begun(["assignees", "gone"]), begun(["askedBy", "ada"]), begun(["acceptor", "ada"]), begun(["files", "file:a"])], [null, null, null, null, null, null, null, null])
   const takes = taskItem.creates!.by.input as { check(value: unknown): { readonly ok: boolean } }
   for (const places of [["status", "todo"], ["project", "project:guide"], ["priority", "low"], ["parents", "task:book"], ["assignees", "ada"], ["tags", "print"]] as [string, Value][]) ok(takes.check({ title: "One", ...begun(places) }).ok, places[0])
 })

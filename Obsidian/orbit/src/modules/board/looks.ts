@@ -1,4 +1,4 @@
-import { boardView, layouts, taskKind, todayParts, type BoardField, type BoardView, type Layout, type LayoutData, type Order, type ShownField } from "../../contracts/board.ts"
+import { boardView, layouts, taskKind, todayParts, type BoardField, type BoardView, type Filter, type Layout, type LayoutData, type Order, type ShownField } from "../../contracts/board.ts"
 
 export type Guests = readonly LayoutData[]
 
@@ -10,6 +10,12 @@ const TODAY: BoardView = {
 export function lookOf(kept: unknown): BoardView {
   if (typeof kept !== "object" || kept === null || Array.isArray(kept)) return {}
   return Object.fromEntries(Object.entries(kept).filter(([name, value]) => value !== undefined && boardView.check({ [name]: value }).ok))
+}
+
+export function stripSearch(view: BoardView | null | undefined): BoardView | null {
+  if (!view) return null
+  const { search: _, ...rest } = view
+  return Object.keys(rest).length ? rest : null
 }
 
 const parts = { group: ["group"], order: ["order"], levels: ["levels"], closed: ["done", "showCanceled", "showArchived"], fields: ["fields"] } as const satisfies Record<LayoutData["takes"][number], readonly (keyof BoardView)[]>
@@ -31,11 +37,45 @@ export const layoutOf = (view: BoardView, guests: Guests = []): string => {
 export const askedOf = (view: BoardView, guests: Guests = []): BoardView => {
   const layout = layoutOf(view, guests)
   if (layout === "today") return TODAY
-  const { swimlane: _, ...rest } = view, guest = isOwn(layout) ? undefined : guests.find(one => one.layout === layout), merged = { ...beginsOf(layout, guests), ...guest ? takenBy(guest, rest) : rest, layout }
+  const { swimlane: _, ...rest } = view, guest = isOwn(layout) ? undefined : guests.find(one => one.layout === layout), merged = { ...beginsOf(layout, guests), ...guest ? takenBy(guest, rest) : layout === "columns" ? view : rest, layout }
   return layout === "columns" && merged.group === null ? { ...merged, group: "status" } : merged
 }
 
 export const orderBy = (field: string, down: boolean): readonly Order[] => field === "rank" ? [{ field }] : [{ field, direction: down ? "desc" : "asc" }, { field: "rank" }]
+
+const teamOnly = (field: string) => field in taskKind.fields && (taskKind.fields[field as BoardField] as ShownField).for === "team"
+const soloAssignee = (value: unknown) => value === null || typeof value === "string" && value.includes("/") || typeof value === "object" && value !== null && "ref" in value && value.ref === "my-agents"
+
+export function forWorkspace(view: BoardView, workspace: "solo" | "team"): BoardView {
+  if (workspace === "team") return view
+  const out: Record<string, unknown> = { ...view }
+  if (typeof view.group === "string" && teamOnly(view.group)) delete out.group
+  if (typeof view.swimlane === "string" && teamOnly(view.swimlane)) delete out.swimlane
+  if (view.order) {
+    const order = view.order.filter(one => !teamOnly(one.field))
+    if (order.length) out.order = order; else delete out.order
+  }
+  if (view.fields) out.fields = view.fields.filter(field => !teamOnly(field))
+  if (view.filters) {
+    const filters: Record<string, Filter> = {}
+    for (const [field, condition] of Object.entries(view.filters)) {
+      if (teamOnly(field)) continue
+      if (field === "assignees") {
+        if (Array.isArray(condition)) {
+          const kept = condition.filter(soloAssignee)
+          if (kept.length) filters[field] = kept
+        } else if ("not" in condition) {
+          const kept = condition.not.filter(soloAssignee)
+          if (kept.length) filters[field] = { not: kept }
+        }
+        continue
+      }
+      filters[field] = condition
+    }
+    if (Object.keys(filters).length) out.filters = filters; else delete out.filters
+  }
+  return out as BoardView
+}
 
 export function canUse(field: BoardField, kind: "column" | "group" | "order" | "filter", workspace: "solo" | "team", people: boolean): boolean {
   const meta: ShownField = taskKind.fields[field]

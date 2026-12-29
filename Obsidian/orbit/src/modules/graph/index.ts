@@ -6,6 +6,7 @@ import { localDay } from "../../shared/day.ts";
 import { heldOf, identities } from "../../shared/held.ts";
 import { taskReading } from "../../shared/tasks.ts";
 import { check, explain, nextTasks, stepsTo } from "./answers.ts";
+import { mountMap } from "./map/view.ts";
 
 export default implement(graphModule, context => {
   const ties = new TieSources(context);
@@ -57,6 +58,9 @@ export default implement(graphModule, context => {
         const { index, projectOf } = await reading(eye);
         return check(index, { project, projectOf });
       },
+    },
+    gives: {
+      "graph.map": mountMap,
     },
   };
 });

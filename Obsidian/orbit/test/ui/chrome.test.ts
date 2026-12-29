@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -127,6 +127,19 @@ describe("every wait for Chrome ends", { concurrency: 2 }, () => {
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) test(`${signal} in the middle leaves nothing`, { skip: process.platform === "win32" }, async () => {
     const { processes, files } = await program(["--test"], async (child, folder) => { await started(child, folder); child.kill(signal); });
+    assert.deepEqual([processes, files], [[], []]);
+  });
+
+  test("temp directories created in Chrome's own TMPDIR stay inside its owned folder and are removed on close", async () => {
+    const seen: string[][] = [];
+    const { processes, files } = await program(["--test", "--test-name-pattern=sound beside them"], async (child, folder) => {
+      await started(child, folder);
+      const top = readdirSync(folder);
+      seen.push(top);
+      if (top[0]) mkdirSync(join(folder, top[0], "t", "com.google.Chrome.probe"), { recursive: true });
+    });
+    assert.equal(seen[0]?.length, 1);
+    assert.match(seen[0]![0]!, /^ou-/);
     assert.deepEqual([processes, files], [[], []]);
   });
 });

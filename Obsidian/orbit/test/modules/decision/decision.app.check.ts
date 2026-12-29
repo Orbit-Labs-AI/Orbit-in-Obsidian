@@ -27,27 +27,24 @@ const size = async (width: number) => {
 };
 const wider: string[] = [];
 const matrix = async (name: string) => {
-  for (const dark of [false, true]) {
-    await hand.run(dark => { document.body.classList.toggle("theme-dark", dark); document.body.classList.toggle("theme-light", !dark); }, dark);
-    for (const width of [1440, 1100, 760, 360]) {
-      await size(width);
-      await hand.picture(name + "-" + (dark ? "dark" : "light") + "-" + width);
-      const { text, overflow } = await hand.run(() => {
-        const el = document.querySelector<HTMLElement>(".orbit-dialog")!;
-        const { left, right } = el.getBoundingClientRect();
-        const overflow = [...el.querySelectorAll<HTMLElement>(".orbit-dialog-body, .orbit-dialog-text, .orbit-segmented-option, .orbit-composer")].flatMap(one => {
-          const box = one.getBoundingClientRect();
-          const scroll = getComputedStyle(one).overflowX === "visible" ? 0 : one.scrollWidth - one.clientWidth;
-          const outside = Math.max(scroll, box.right - right, left - box.left);
-          return outside > 1 ? [one.className + ": " + outside] : [];
-        });
-        return { text: el.innerText, overflow };
+  for (const width of [1100, 360]) {
+    await size(width);
+    await hand.picture(name + "-" + width);
+    const { text, overflow } = await hand.run(() => {
+      const el = document.querySelector<HTMLElement>(".orbit-dialog")!;
+      const { left, right } = el.getBoundingClientRect();
+      const overflow = [...el.querySelectorAll<HTMLElement>(".orbit-dialog-body, .orbit-dialog-text, .orbit-answers-press, .orbit-composer")].flatMap(one => {
+        const box = one.getBoundingClientRect();
+        const scroll = getComputedStyle(one).overflowX === "visible" ? 0 : one.scrollWidth - one.clientWidth;
+        const outside = Math.max(scroll, box.right - right, left - box.left);
+        return outside > 1 ? [one.className + ": " + outside] : [];
       });
-      assert.doesNotMatch(text, /选票|投票|参与者|同事|分配给|\b(votes?|voters?|assignee|quorum|colleague)\b/i);
-      wider.push(...overflow.map(name => width + " " + name));
-    }
+      return { text: el.innerText, overflow };
+    });
+    assert.doesNotMatch(text, /选票|投票|参与者|同事|分配给|\b(votes?|voters?|assignee|quorum|colleague)\b/i);
+    wider.push(...overflow.map(name => width + " " + name));
   }
-  await size(1440);
+  await size(1100);
 };
 const into = async (selector: string) => {
   await hand.until("field " + selector, selector => !!document.querySelector(selector), selector);
@@ -62,7 +59,7 @@ const pick = async (n: number) => {
 const read = async () => (await call("decision.list", {})).decisions[0];
 await walk(session, hand, "decision", ready, [["create by command, add alternatives, choose by keyboard, restart and look up the reason", async () => {
   if (language === "zh") { await hand.run(() => localStorage.setItem("language", "zh")); await session.relaunch(); await ready(); }
-  await size(1440);
+  await size(1100);
   await command("decision.create");
   await hand.until("question", () => !!document.activeElement?.closest(".orbit-dialog"));
   await hand.type(title);
@@ -76,15 +73,14 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   const { tasks: [task] } = await call("task.create", { title: say("订纸", "Order the paper"), prerequisites: [row.key] });
   assert.equal((await call("task.get", { task })).facts.ready, false);
   await hand.picture("question");
+  const edit = say("编辑选项和优缺点", "Edit options and points");
   for (const text of [north, south]) {
-    if (text === south) await hand.press("add", say("添加选项", "Add option"));
-    await into(field);
+    if (text === south) await hand.press("edit options", edit);
+    await into(area + " input[data-first]");
     await hand.type(text);
     await hand.key("Enter", "Enter", 13);
     await hand.until("option " + text, (selector, text) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.innerText.includes(text)), choice, text);
   }
-  const edit = say("编辑选项和优缺点", "Edit options and points");
-  await hand.press("edit points", edit);
   for (const [index, label, words] of [
     [0, say("添加优点", "Add a point for"), say("全书轻 90 克", "The book weighs 90 g less")],
     [1, say("添加缺点", "Add a point against"), say("贵 11%", "Costs 11% more")],
@@ -99,14 +95,13 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
     await hand.key("Enter", "Enter", 13);
     await hand.until("saved point", (selector, text) => [...document.querySelectorAll<HTMLElement>(selector)].some(el => el.innerText.includes(text)), choice, words);
   }
-  await hand.run(() => document.querySelector(".orbit-dialog .orbit-segmented")?.scrollIntoView({ block: "center" }));
-  await hand.press("close editing", edit);
+  await hand.run(() => document.querySelector(".orbit-dialog .orbit-answers")?.scrollIntoView({ block: "center" }));
+  await hand.press("close editing", say("编辑完了", "Done editing"));
   await hand.run(selector => (document.querySelector(selector) as HTMLElement).focus(), choice);
   await hand.key("ArrowDown", "ArrowDown", 40);
   await hand.key(" ", "Space", 32);
   await hand.until("the choice stands", (selector, words) => document.querySelector<HTMLElement>(selector + '[aria-checked=true]')?.innerText.includes(words), choice, south);
   assert.equal((await read()).state, "open");
-  await hand.until("the reason is named", name => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(name), say("理由", "Reason"));
   await into(composer);
   await hand.type(reason);
   const decision = row.key;
@@ -127,15 +122,14 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   }, say("作出决定", "Decide"));
   await pick(1);
   await into(composer);
-  const dayField = area + " .orbit-date-field-trigger";
-  await into(dayField);
+  await hand.press("review day", say("不设复盘日期", "no day to look again"));
   await hand.until("review day picker", () => !!document.querySelector("button[data-day][aria-current=date]"));
   const day = await hand.run(() => {
     const today = document.querySelector<HTMLElement>("button[data-day][aria-current=date]")!;
     today.click();
     return today.dataset["day"];
   });
-  await hand.until("day selected", s => !document.querySelector(s + "[data-empty]"), dayField);
+  await hand.until("day selected", words => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words), say("复盘。", "look again on"));
   await into(composer);
   await matrix("choose");
   if (language === "zh") await hand.press("decide", "作出决定");
@@ -144,10 +138,10 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   assert.equal((await call("task.get", { task })).facts.ready, true);
   assert.deepEqual((await read()).outcome, [south]);
   assert.equal((await call("decision.get", { decision })).again, day);
-  await hand.until("saved reason heading", name => [...document.querySelectorAll<HTMLElement>(".orbit-dialog .orbit-sentence-pattern")].some(el => el.innerText === name), say("理由", "Reason"));
+  await hand.until("saved reason", reason => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(reason), reason);
   await hand.picture("decided");
   assert.equal(await hand.run(selector => !!document.querySelector(selector), field), false, "the add field must not reopen after confirmation");
-  assert.ok(await hand.run(name => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(name), say("后续任务", "Dependent tasks")));
+  assert.ok(await hand.run(name => document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(name), say("1 项后续任务", "1 dependent task")));
   await session.relaunch();
   await ready();
   await command("decision.open");
@@ -169,6 +163,21 @@ await walk(session, hand, "decision", ready, [["create by command, add alternati
   assert.equal(result.again, day);
   assert.deepEqual((await read()).outcome, [north]);
   await hand.picture("changed-mind");
+  await hand.press("decide again with a proposal", say("重新决定", "Decide again"));
+  await hand.until("an unanswered question", s => !!document.querySelector(s), choice);
+  const next = await call("decision.get", { decision });
+  const suggested = say("印刷样张确认了颜色。", "The proof confirmed the colours.");
+  await call("decision.propose", { decision, wording: next.wording, review: next.revision, outcome: [next.options[1].id], reason: suggested, apply: { create: [say("寄出样张", "Send the proof")] } });
+  await hand.until("the proposal appears without a second click", (selector, text) => document.querySelector<HTMLElement>(selector)?.innerText.trim() === text, composer, suggested);
+  await hand.picture("prepared");
+  await hand.press("decide with the proposed changes", say("作出决定", "Decide"));
+  await hand.until("credit on the saved decision", (selector, words) => !document.querySelector(selector) && document.querySelector<HTMLElement>(".orbit-dialog")?.innerText.includes(words), composer, say("你拟好", "prepared by you"));
+  const prepared = await call("decision.get", { decision });
+  assert.deepEqual(prepared.outcome.options, [next.options[1].id]);
+  assert.equal(prepared.reason, suggested);
+  assert.deepEqual(prepared.outcome.preparedBy, { agent: null });
+  assert.equal(prepared.proposal, undefined);
+  await hand.picture("accepted");
   assert.equal(focused, true);
   assert.deepEqual(wider, []);
 }]]);

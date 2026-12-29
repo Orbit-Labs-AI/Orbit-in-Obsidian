@@ -4,7 +4,8 @@ import { GOOGLE_MODELS } from "@earendil-works/pi-ai/providers/google.models";
 import { getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/model-data-generated-at";
 import { OPENAI_CLASSIFIER_MODELS, OPENAI_MODELS } from "@earendil-works/pi-ai/providers/openai.models";
 import type { AnyModel } from "@earendil-works/pi-ai";
-import { projectCatalogue, type CatalogueSnapshot, type ProviderSnapshot } from "../../shared/model/catalogue.ts";
+import { projectCatalogue, type ProviderSnapshot } from "../../shared/model/catalogue.ts";
+import type { Listing } from "../../shared/model/session.ts";
 
 type Offer = Omit<ProviderSnapshot, "models"> & { models: readonly AnyModel[] };
 
@@ -28,8 +29,6 @@ const offers: readonly Offer[] = [
     },
   },
 ];
-
-export type Listing = { snapshot: CatalogueSnapshot; missing: readonly string[] };
 
 export function list(wanted: readonly string[] = offers.map(({ id }) => id)): Listing {
   const revision = getBuiltinModelDataGeneratedAt();

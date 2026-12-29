@@ -7,7 +7,8 @@ import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { getBuiltinModelDataGeneratedAt } from "@earendil-works/pi-ai/providers/model-data-generated-at";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
-import { createModelCapabilityAdapter, type AccountInput } from "../../../src/modules/model/index.ts";
+import { createModelCapabilityAdapter } from "../../../src/modules/model/adapter.ts";
+import type { AccountInput } from "../../../src/modules/model/types.ts";
 import type { CatalogueSnapshot } from "../../../src/shared/model/catalogue.ts";
 import type { Command, WorkerEvent } from "../../../src/workers/alphaino/protocol.ts";
 import { workerBundle } from "./probe.ts";
@@ -144,11 +145,13 @@ test("the existing adapter enforces the listed levels, pictures and answer limit
   assert.equal(refused({ answerLimit: { maxOutputTokens: model.maxTokens! + 1 } }), "output-token-limit-exceeded");
 });
 
-test("the worker carries only the supported provider API and none of the sign-in or unsupported provider clients", () => {
+test("the worker carries all three supported provider APIs via shims and none of the vendor SDKs or sign-in clients", () => {
   assert.deepEqual(bundle.imports, []);
   assert.deepEqual(bundle.shipped.filter(file =>
     /\/pi-ai\/dist\/auth\//.test(file) ||
     (/\/pi-ai\/dist\/providers\//.test(file) && !/\/providers\/(data\/|[\w-]+\.models\.js|model-data-)/.test(file)) ||
-    /node_modules\/(@anthropic-ai|@aws-sdk|openai)\//.test(file)), []);
-  assert.ok(bundle.shipped.some(file => /\/pi-ai\/dist\/api\/google-generative-ai\.js$/.test(file)));
+    /node_modules\/(@google|@anthropic-ai|@aws-sdk|openai)\//.test(file)), []);
+  for (const apiFile of ["google-generative-ai.js", "anthropic-messages.js", "openai-responses.js"]) {
+    assert.ok(bundle.shipped.some(file => file.endsWith(`/pi-ai/dist/api/${apiFile}`)), apiFile);
+  }
 });

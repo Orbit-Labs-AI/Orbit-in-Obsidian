@@ -122,13 +122,13 @@
 
   @media (hover: none) {
     .orbit-toast[data-place="corner"] {
-      inset-block-end: calc(72px + env(safe-area-inset-bottom, 0px));
+      inset-block-end: 72px;
       inset-inline: 12px;
       inline-size: auto;
     }
 
     .orbit-toast[data-place="corner"][data-corner^="above"] {
-      inset-block: calc(12px + env(safe-area-inset-top, 0px)) auto;
+      inset-block: 12px auto;
     }
 
     .orbit-toast-card {

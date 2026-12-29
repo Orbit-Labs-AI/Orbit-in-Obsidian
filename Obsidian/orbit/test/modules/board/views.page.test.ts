@@ -84,7 +84,7 @@ async function stand({ data = "solo", view, start, team, lang, theme, size = [12
 }
 
 describe("saved board views in Chrome on the real kernel", () => {
-  test("solo: save by Enter (with real press), switch, dirty strip reset & keep with Undo, rename by Enter, delete with confirm, zero team words", { timeout: 60_000 }, () =>
+  test("solo: save by Enter (with real press), switch, dirty strip reset & keep with Undo, rename by Enter, delete at once with Undo, zero team words", { timeout: 60_000 }, () =>
     stand({ data: "solo", lang: "en", view: { layout: "list" } }, async screen => {
       const taskCountBefore = await screen.run(() => board.all().length)
       const heading = () => screen.run(() => document.querySelector(".orbit-page-title")?.textContent?.trim() ?? "")
@@ -125,7 +125,11 @@ describe("saved board views in Chrome on the real kernel", () => {
 
       await openMenu()
       await press(screen, "Urgent solo", ".orbit-menu")
-      await until(screen, "saved view restored", () => !document.querySelector(".orbit-menu") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Urgent solo" && document.querySelector(".orbit-foot-line")!.textContent!.includes("left out by filters"))
+      await until(screen, "saved view restored", () => {
+        const close = [...document.querySelectorAll<HTMLElement>(".orbit-foot-line button")].find(one => one.innerText.startsWith("Close"))
+        close?.click()
+        return !close && !document.querySelector(".orbit-menu") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "Urgent solo" && document.querySelector(".orbit-foot-line")!.textContent!.includes("left out by filters")
+      })
 
       await press(screen, "Columns", ".orbit-page-controls")
       await until(screen, "changed strip", () => document.querySelector(".orbit-page-says")?.textContent?.includes("Changed"))
@@ -136,8 +140,8 @@ describe("saved board views in Chrome on the real kernel", () => {
       await until(screen, "changed strip again", () => document.querySelector(".orbit-page-says")?.textContent?.includes("Keep"))
       await press(screen, "Keep", ".orbit-page-says")
       await until(screen, "changes kept", () => !document.querySelector(".orbit-page-says")?.textContent?.includes("Changed") && Boolean(document.querySelector(".orbit-columns")))
-      await press(screen, "Undo", ".orbit-foot-line")
-      await until(screen, "undone back to list, and the message offers no second Undo", () => Boolean(document.querySelector(".orbit-list")) && document.querySelector(".orbit-foot-line")!.textContent!.includes("Undone") && !/Undo(?!ne)/.test(document.body.innerText))
+      await press(screen, "Undo")
+      await until(screen, "undone back to list, and the message offers no second Undo", () => Boolean(document.querySelector(".orbit-list")) && document.body.innerText.includes("Undone") && !/Undo(?!ne)/.test(document.body.innerText))
 
       const pressesBeforeRename = await screen.run(() => board.pressCount())
       await openMenu()
@@ -151,10 +155,10 @@ describe("saved board views in Chrome on the real kernel", () => {
 
       await openMenu()
       await press(screen, "Delete view", ".orbit-menu")
-      await until(screen, "confirm delete", () => document.querySelector("[role=alertdialog]")?.textContent?.includes("Urgent renamed"))
-      await press(screen, "Delete view", "[role=alertdialog]")
-      await until(screen, "back to All tasks", () => !document.querySelector("[role=alertdialog]") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "All tasks")
+      await until(screen, "deleted at once with Undo toast and no confirm", () => !document.querySelector("[role=alertdialog]") && document.querySelector(".orbit-page-title")?.textContent?.trim() === "All tasks" && document.body.innerText.includes("Deleted view"))
       strictEqual(await heading(), "All tasks")
+      await press(screen, "Undo")
+      await until(screen, "Undo restores the deleted view", () => document.querySelector(".orbit-page-title")?.textContent?.trim() === "Urgent renamed")
       strictEqual(await screen.run(() => board.all().length), taskCountBefore)
     }))
 
@@ -213,7 +217,7 @@ describe("saved board views in Chrome on the real kernel", () => {
       ok(stripText.includes("Go back"))
     }))
 
-  test("somebody else changes the open view: what I haven't touched comes in, what both have changed is asked, and Delete is about what its question showed", { timeout: 55_000 }, () =>
+  test("somebody else changes the open view: what I haven't touched comes in, what both have changed is asked, and Delete is limited to the revision seen when opening the menu", { timeout: 55_000 }, () =>
     stand({ data: "ugly", team: true, lang: "en", view: { layout: "list" } }, async screen => {
       const key = await screen.run(() => board.seedView({ name: "Sprint", view: { layout: "list", filters: { priority: ["high"] } }, shared: true })), says = (words: string, within = ".orbit-page-says") => until(screen, words, (words: string, within: string) => document.querySelector(within)?.textContent?.includes(words), words, within)
       await screen.run((start: string) => board.show({ start }), key)
@@ -226,11 +230,10 @@ describe("saved board views in Chrome on the real kernel", () => {
       await press(screen, "Keep", ".orbit-page-says")
       await until(screen, "mine is kept", async (view: string) => (await board.listViews()).find(one => one.start === view)?.view.layout === "columns" && !document.querySelector(".orbit-page-says")?.textContent?.includes("Changed"), key)
       await screen.click(await screen.at(".orbit-page-title button"))
-      await press(screen, "Delete view", ".orbit-menu")
-      await until(screen, "the question", () => document.querySelector("[role=alertdialog]")?.textContent?.includes("Sprint"))
+      await until(screen, "view menu open", () => document.querySelector(".orbit-menu")?.textContent?.includes("Delete view"))
       await screen.run((view: string) => board.changeView({ view, name: "Do not delete me" }), key)
-      await press(screen, "Delete view", "[role=alertdialog]")
-      await until(screen, "nothing deleted, and why", () => document.body.innerText.includes("has just been changed, so nothing was done") && document.querySelector("h2")?.innerText === "Do not delete me")
+      await press(screen, "Delete view", ".orbit-menu")
+      await until(screen, "nothing deleted, and why", () => !document.querySelector("[role=alertdialog]") && document.body.innerText.includes("has just been changed, so nothing was done") && document.querySelector("h2")?.innerText === "Do not delete me")
       await press(screen, "Table", ".orbit-page-controls")
       await says("Changed")
       await screen.run((view: string) => board.deleteView(view), key)
@@ -252,11 +255,11 @@ describe("saved board views in Chrome on the real kernel", () => {
       await screen.run((start: string) => board.show({ start }), futureKey)
       await until(screen, "unsupported notice in foot and list fallback", () => {
         const foot = document.querySelector(".orbit-foot-line")?.textContent ?? ""
-        return Boolean(document.querySelector(".orbit-list")) && foot.includes("canvas layout") && foot.includes("swimlanes") && foot.includes("note checkboxes") && foot.includes("compact density")
+        return Boolean(document.querySelector(".orbit-list")) && foot.includes("canvas layout") && foot.includes("swimlanes") && foot.includes("note checkboxes") && !foot.includes("compact density")
       })
 
       await screen.run(() => board.show({ start: "view:does-not-exist" }))
-      await until(screen, "missing view bar", () => document.querySelector(".orbit-page-says")?.textContent?.includes("This view isn’t here any more; All tasks is shown."))
+      await until(screen, "missing view bar", () => document.querySelector(".orbit-page-says")?.textContent?.includes("This view can’t be found. It may have been deleted, or you may not be able to see it. All tasks is shown."))
       strictEqual(await screen.run(() => document.querySelector(".orbit-page-title")?.textContent?.trim()), "All tasks")
       await press(screen, "Dismiss", ".orbit-page-says")
       await until(screen, "missing view bar dismissed", () => !document.querySelector(".orbit-page-says")?.textContent)

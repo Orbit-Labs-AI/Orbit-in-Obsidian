@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import fs, { cp, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
+import { memoryProfile } from "./profile.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -15,25 +16,6 @@ import { Time } from "../../kernel/store/disk.ts";
 import { changeTask, createTask, tasks } from "../../kit/world/contracts/tasks.ts";
 import { modules } from "../../kit/world/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
-
-function memoryProfile() {
-  const db = new Map<string, unknown>();
-  return (prefix: string) => ({
-    async read(keys: readonly string[]) {
-      const result = new Map<string, unknown>();
-      for (const key of keys) if (db.has(prefix + "/" + key)) result.set(key, structuredClone(db.get(prefix + "/" + key)));
-      return result;
-    },
-    async write(put: ReadonlyMap<string, unknown>, remove: readonly string[] = []) {
-      for (const key of remove) db.delete(prefix + "/" + key);
-      for (const [key, value] of put) db.set(prefix + "/" + key, structuredClone(value));
-    },
-    async keys(start: string) {
-      const full = prefix + "/" + start;
-      return [...db.keys()].filter(key => key.startsWith(full)).map(key => key.slice(prefix.length + 1));
-    },
-  });
-}
 
 async function runRestoreScenario(t: TestContext, options: { inPlace: boolean; reuseInode?: boolean }) {
   const { inPlace, reuseInode = false } = options;

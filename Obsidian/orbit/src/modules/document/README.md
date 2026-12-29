@@ -8,20 +8,29 @@ When a file’s sharing scope is known, the register gives the file a lasting ke
 
 Declared in `Obsidian/orbit/src/contracts/document.ts`:
 
+- `document.check-name` previews a title in an existing folder or beside a note. `document.create` applies the same checks and never overwrites a file, including names that differ only by case or Unicode form. Retry with the same `key` and input. Use the returned `version` with `docmodel.patch`; in a team, `missed` lists co-authors who could not be added.
 - `FileKey`: `Key<"file">` (assignable to `docmodel` and `task` without casts).
 - `fileRegister`: eager contribution point exposing the synchronous in-memory `FileRegister` (`keyOf`, `about`, `canonical`, `keysOf`, `same`, `watch`).
 - `ensureFile` (`document.ensure-key`): synchronous write operation composable via `with` (`tx.do(ensureFile, { path })`) so a comment, task, or anchor and the key of its note commit in one act.
-- `getFile` (`document.get-key`): read operation for CLI, MCP, and agents returning one of `here`, `on-its-way`, `deleted`, or `unknown`.
+- `getFile` (`document.get-key`): read operation for CLI, MCP, and agents returning `here` (including `archived` via `lifecycle.archive-folder`), `on-its-way`, `deleted` (including `at` and `by` from the register or `lifecycle.moves`/`lifecycle.outcomes`), or `unknown`.
+- `noteScope` (`document.scope`): eager contribution point exposing `NoteScope` (`why`, `watch`) as the single answer to whether Orbit reads a note, covering hidden folders, the configured archive folder, Orbit's excluded and watched folders, the `Orbit/` store folder, and Obsidian's own excluded files (`vaultIgnores`).
+- `checkNote` (`document.check`): read operation explaining whether Orbit reads a note and, if not, why and which setting decides it.
+- `watchedFolders` (`document.watched-folders`) and `excludedFolders` (`document.excluded-folders`): advanced folder scope settings under Files; unusable values are refused at write time and never block the workspace.
 - `updateRegister` (`document.update-register`): batches renames, folder moves, deletions, returns and duplicate-key merges separately for each log.
 - `registeredFiles` (`document.files`, `shownAs: "path"`): store collection so `nameOf(fileKey)` automatically shows the current path.
 - `registerChanged` (`document.changed`): signal emitted when mappings change.
 
+## New note
+
+Run **New note** or choose it from a file or folder menu. The preview shows the destination as you type. Choose an existing folder, add co-authors if you work in a team, and press Enter to create and open the note. Escape keeps the draft on this device, even after restarting Obsidian.
+
 ## Behaviour
 
-- Use `pagePrivacy(workspace, path)` before attaching records. Hidden paths and the vault’s `Orbit/` folder are unknown. A folder named `Private` (any case), `私有` or `私人` at any depth is private. Other files, including archives, are shared in a solo workspace. In a team they are unknown until classified. Unknown paths get no new key. Until both paths have a known sharing scope, a move stays in this device’s snapshot. The register does not move the key or mark the file missing.
-- A file can have both private and shared keys. Use `ensureFile` before writing and read all the keys in `keysOf(path)` or `about(key).keys`. For the owner the current write key comes first. Even an old key resolves to the current path, and `about(key).private` reports whether the path is private. Existing comments keep their original keys and stay in their original logs.
+- Inside an operation, pass its `eye` to the register, for example `register.about(key, eye)`, `register.keyOf(path, eye)` and `register.keysOf(path, eye)`. Every lookup requires a caller. For the owner’s own window or watcher, pass the owner’s view explicitly. A lookup never changes the index.
+- Ask `register.privacy(path, eye)` before attaching records. The register uses the [sync guard](../guard/README.md), including Git exclusions and the team’s choice of an additional private folder. In a team, choosing none allows ordinary pages to get shared keys. Leaving the choice undecided does not. Hidden paths and the vault’s `Orbit/` folder cannot get keys. If either end of a move is unknown, the register remembers it on the device and checks again when the rules change.
+- A file can have both private and shared keys. Use `ensureFile` before writing and read all the keys in `keysOf(path, eye)` or `about(key, eye).keys`. For the owner the current write key comes first. Even an old key resolves to the current path, and `about(key, eye).private` reports whether the path is private. Existing comments keep their original keys and stay in their original logs.
 - Only private records link the keys. When a file moves into a private folder, the shared log records only that the file is gone. A folder move registers the new private paths in one batch. At startup or when a folder becomes private, Orbit adds private keys in batches for previously shared files present on this device. It does not rewrite the shared log or create private keys for absent files, such as a colleague’s copy that never reached this device. A shared reader cannot follow the private link.
-- If the first lookup starts the register, `document.get-key` can already show the person on this device that a private file is present. Until the private key is ready, agents and colleagues get no path for that old key and `about` returns `unknown` rather than guessing who is asking. Always use `ensureFile` for the write key.
+- If the first lookup starts the register, `document.get-key` can already show the person on this device that a private file is present. Until the private key is ready, a private run has the same access as its owner. Shared answers and colleagues get no path for that old key. `about` returns `unknown` during registration. A private path is checked before any file lookup, including in a preview. Always use `ensureFile` for the write key.
 - Moving out does not publish a private key or copy private text. A file returning to its old shared path regains its shared key immediately. At a new shared path, create a shared key only when needed. The private record then remembers that key, so the owner’s private comments follow later renames by colleagues too.
 
 - Keys are allocated on first need without writing to vault files. When the vault is available, a missing path or folder cannot get a key.

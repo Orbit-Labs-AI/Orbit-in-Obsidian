@@ -1,10 +1,12 @@
 import {
-  collection, command, contract, flag, give, list, maybe, one, operation, orNull, point, service, settingsPart, shape, signal, statusItems, text, view, whole, writes,
+  collection, command, contract, flag, give, list, maybe, one, operation, orNull, named, point, service, settingsPart, shape, signal, statusItems, text, view, whole, writes,
 } from "../kernel/index.ts";
 import type { By, Of, Stamp } from "../kernel/index.ts";
 
 export type { By, Stamp };
 export type PersonId = By["person"];
+export const GITHUB_LOGIN = /^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$/;
+export const personOfLogin = (login: string): PersonId => `gh-${login.trim().replace(/^@/, "").toLowerCase()}`;
 export type AgentId = NonNullable<By["agent"]>["id"];
 export type SessionId = NonNullable<NonNullable<By["agent"]>["session"]>;
 export type DeviceId = NonNullable<Stamp["device"]>;
@@ -21,6 +23,7 @@ export interface Signed {
 
 export interface ThisDevice {
   readonly id: DeviceId;
+  readonly previous?: KeyText | undefined;
   readonly key: KeyText | null;
   readonly name?: string;
   readonly form?: "computer" | "phone" | "tablet";
@@ -30,6 +33,9 @@ export interface ThisDevice {
 }
 
 const person = text(80), deviceId = text(64), keyText = text(60), agentId = text(40);
+
+export const heardRoom = { keys: 500, by: 100 } as const;
+const heard = named(list(keyText, heardRoom.by), heardRoom.keys);
 
 export const localAgent = shape({ id: agentId, name: text(80), answers: flag() });
 export type LocalAgent = Of<typeof localAgent>;
@@ -45,6 +51,8 @@ export const card = shape({
   agents: list(localAgent, 20),
   knows: list(keyText, 500),
   gone: list(keyText, 500),
+  heard: maybe(heard),
+  settles: maybe(list(text(100), 100)),
 });
 export type Card = Of<typeof card>;
 
@@ -54,7 +62,6 @@ export const devices = collection({
   name: { zh: "设备记录", en: "Device records" },
   key: { key: keyText },
   fields: { line: text(60_000), signature: text(100) },
-  quiet: ["line", "signature"],
   replaces: ["team/orbit-identity/record/Collaboration/state/devices/<login>--<device>.json"],
 });
 
@@ -68,12 +75,14 @@ export const known = collection({
   place: "device",
   key: { source: text<Source>(200) },
   fields: {
+    home: maybe(keyText),
     self: flag(),
     answer: maybe(one(["yes", "words", "no"])),
     whose: maybe(person),
     gone: flag(),
     card: maybe(card),
-    said: list(keyText, 500),
+    agents: maybe(list(localAgent, 20)),
+    heard,
     kept: list(keyText, 500),
     conflict: flag(),
   },
@@ -85,11 +94,14 @@ const source = text<Source>(200, {
 });
 const key = text(60, { zh: "设备的签名密钥", en: "The key of the device" });
 
+export const personChangeUnavailable = { en: "You can’t switch people on this device yet.", zh: "这台设备暂时不能换人使用。" };
+
 export const identityRefusals = {
   unknown: { zh: "这台设备的记录还没有到，或者签名对不上", en: "The record of this device hasn’t arrived, or its signature doesn’t fit" },
   gone: { zh: "这台设备已经移除，不能恢复；请在那台设备上重新开始，它会得到新的核对码", en: "This device was removed for good. Start it anew over there; it gets a new comparison code" },
   self: { zh: "这就是你正在使用的设备", en: "This is the device you are using" },
   taken: { zh: "另一台设备已经使用这个编号，请不要确认", en: "Another device already goes by this ID. Don’t say yes to it" },
+  over: { zh: "Orbit 正要在这台设备上重新开始，请稍后再试", en: "Orbit is about to start anew on this device. Try again in a moment" },
   "look-again": { zh: "你的另一台设备说它已经不是你的了，请先看一看", en: "Another device of yours says that it isn’t yours any more. Look at that first" },
 } as const;
 
@@ -125,6 +137,10 @@ export const deviceRow = shape({
   whose: orNull(person),
   stoppedBy: list(keyText, 100),
   knowsMe: flag(),
+  removedMe: flag(),
+  removedBefore: flag(),
+  former: flag(),
+  person: orNull(person),
   elsewhere: list(elsewhereEntry, 100),
   lastSeen: orNull(text(40)),
 });
@@ -141,6 +157,8 @@ export const place = shape({
 });
 export type Place = Of<typeof place>;
 
+const editList = writes(known, { create: true, fields: ["home", "self", "answer", "whose", "gone", "card", "agents", "heard", "kept", "conflict"] });
+
 export const confirmDevice = operation({
   id: "identity.confirm-device",
   feature: "identity.trust",
@@ -149,8 +167,8 @@ export const confirmDevice = operation({
   name: { zh: "确认这台设备", en: "Confirm this device" },
   what: { zh: "确认这台设备仍然属于你，解除已被移除设备的停用或恢复备份后的暂停。", en: "Confirms this device is still yours, clearing stops from removed devices or a pause after restoring a backup." },
   input: shape({ seen: maybe(list(keyText, 100)) }),
-  writes: [writes(known, { create: true, fields: ["self", "card", "kept", "conflict"] })],
-  refuses: { "look-again": identityRefusals["look-again"] },
+  writes: [editList],
+  refuses: { "look-again": identityRefusals["look-again"], over: identityRefusals.over },
   says: (_, language) => language === "zh" ? "确认这台设备仍属于我" : "Confirm this device is still mine",
 });
 
@@ -174,7 +192,7 @@ export const linkRecords = operation({
   name: { zh: "是我写的", en: "I wrote that" },
   what: { zh: "那里写的内容显示为我写的。只改变名字，不给任何权限。", en: "What was written there shows my name. It changes the name only and gives no right." },
   input: shape({ source }),
-  writes: [writes(known, { create: true, fields: ["self", "answer", "whose", "gone", "card", "said", "kept", "conflict"] })],
+  writes: [editList],
   refuses: identityRefusals,
   says: (_, language) => language === "zh" ? "把那里写的显示为我写的" : "Show what was written there under my name",
 });
@@ -220,7 +238,7 @@ export const removeDevice = operation({
   name: { zh: "移除设备", en: "Remove a device" },
   what: { zh: "在这台设备上立即停止它；已信任这台设备的其他设备在同步后也会停止它。它写过的内容保留，移除后不能恢复。", en: "Stops it on this device at once; other devices that trust this one stop it after syncing. What it wrote stays. It cannot be undone." },
   input: shape({ key }),
-  writes: [writes(known, { create: true, fields: ["self", "answer", "whose", "gone", "card", "said", "kept", "conflict"] })],
+  writes: [editList],
   refuses: identityRefusals,
   says: (_, language) => language === "zh" ? "移除这台设备" : "Remove this device",
 });
@@ -231,14 +249,15 @@ export const renewDevice = operation({
   does: "write",
   agent: "never",
   name: { zh: "这台设备重新开始", en: "Start this device anew" },
-  what: { zh: "得到新的签名密钥和核对码，其他设备要重新确认。用于被移除之后，或这台设备换人使用时。", en: "It gets a new signing key and comparison code, and other devices have to say yes again. For after a removal, or when somebody else uses this device from now on." },
+  what: { zh: "为同一个人换一把签名密钥和核对码，其他设备需要重新确认。", en: "Get a new signing key and comparison code for the same person. Other devices must confirm again." },
   input: shape({
     before: one({
       me: { zh: "以前在这里写的是我", en: "I wrote here until now" },
       other: { zh: "以前在这里写的是别人", en: "Somebody else wrote here until now" },
     }),
   }),
-  writes: [writes(known, { create: true, fields: ["self", "answer", "gone", "whose", "said", "kept", "conflict"] })],
+  writes: [editList],
+  refuses: { over: identityRefusals.over, forbidden: personChangeUnavailable },
   says: (_, language) => language === "zh" ? "让这台设备重新开始" : "Start this device anew",
 });
 
@@ -262,7 +281,7 @@ export const trustDevice = operation({
   name: { zh: "信任这台设备", en: "Trust this device" },
   what: { zh: "确认这台设备的归属：它可以请这里的 Agent 做事，在它上面写的按该身份标明作者。", en: "Confirms whose device this is: it may ask the agents here, and what is written on it is credited accordingly." },
   input: shape({ key, seen: maybe(list(keyText, 100)), person: maybe(person) }),
-  writes: [writes(known, { create: true, fields: ["self", "answer", "whose", "gone", "card", "said", "kept", "conflict"] })],
+  writes: [editList],
   refuses: identityRefusals,
   says: (_, language) => language === "zh" ? "信任这台设备" : "Trust this device",
 });
@@ -275,7 +294,7 @@ export const unlinkRecords = operation({
   name: { zh: "不是我写的", en: "I didn’t write that" },
   what: { zh: "那里写的内容不再显示为我写的；如果是一台设备，它也不再受信任。", en: "What was written there no longer shows my name; if it is a device, it isn’t trusted any more either." },
   input: shape({ source }),
-  writes: [writes(known, { create: true, fields: ["self", "answer", "whose", "gone", "card", "said", "kept", "conflict"] })],
+  writes: [editList],
   refuses: identityRefusals,
   says: (_, language) => language === "zh" ? "那里写的不算我写的" : "What was written there isn’t mine",
 });
@@ -288,7 +307,8 @@ export const update = operation({
   name: { zh: "修改名字", en: "Change a name" },
   what: { zh: "修改我的名字，或这台设备的名字。", en: "Changes my name, or the name of this device." },
   input: shape({ called: maybe(text(80)), device: maybe(text(40)) }),
-  writes: [writes(known, { create: true, fields: ["self", "card"] })],
+  writes: [editList],
+  refuses: { over: identityRefusals.over },
   says: ({ called, device }, language) => language === "zh" ? `改名为“${called ?? device ?? ""}”` : `Change the name to "${called ?? device ?? ""}"`,
 });
 
@@ -300,8 +320,8 @@ export const updateAgent = operation({
   name: { zh: "设置这台设备上的 Agent", en: "Set an agent on this device" },
   what: { zh: "它的名字，以及它在这里是否接受其他设备的请求。只影响这台设备。", en: "Its name, and whether it answers other devices here. Concerns this device only." },
   input: shape({ agent: agentId, name: maybe(text(80)), answers: maybe(flag()) }),
-  writes: [writes(known, { create: true, fields: ["self", "card"] })],
-  refuses: { unknown: { zh: "请先给它一个名字", en: "Give it a name first" } },
+  writes: [editList],
+  refuses: { unknown: { zh: "请先给它一个名字", en: "Give it a name first" }, over: identityRefusals.over },
   says: ({ agent, name, answers }, language) => {
     const who = name?.trim() || (agent.toLowerCase() === "alphaino" ? "AlphainO" : "Agent");
     return answers === undefined || answers === null
@@ -319,7 +339,7 @@ export const updateKnown = operation({
   name: { zh: "读取设备记录", en: "Read the device records" },
   what: { zh: "由 Orbit 自己调用。", en: "Called by Orbit itself." },
   input: shape({}),
-  writes: [writes(known, { create: true, fields: ["self", "card", "said", "conflict"] })],
+  writes: [writes(known, { create: true, fields: ["home", "self", "card", "agents", "heard", "conflict"] })],
 });
 
 export type Verdict =
@@ -406,6 +426,7 @@ export const identityChanged = signal<null>({
 
 export interface IdentityHost {
   readonly id: DeviceId;
+  readonly previous?: KeyText | undefined;
   readonly key: KeyText | null;
   sign(purpose: "identity", line: string): Promise<Signed>;
   renew(why: "removed" | "person"): Promise<void>;

@@ -82,7 +82,8 @@ export function openSwitch(host: Host, gate: Switch, sleeping: boolean, back: ()
       "切换时将保存这台设备的插件列表并重新加载。旧插件和快捷键会保留。若收到 dev.23 的插件列表，下次启动将运行旧版。",
       "Switching will save this device’s plugin list and reload Obsidian. Old plugins and shortcuts will stay. A list from dev.23 will start the old plugins on the next launch.",
     ] }),
-    h(Disclosure, { title: ["详细信息", "Details"], summary: [installed.length + " 个旧插件", installed.length + " legacy plugins"] },
-      h(PropertyList, { label: ["接管详情", "Takeover details"], properties: info.value }))),
+    h(Disclosure, { label: ["详细信息", "Details"], place: "transfer.details", folds: [{
+      id: "plugins", says: [installed.length + " 个旧插件", installed.length + " legacy plugins"], draw: () => h(PropertyList, { label: ["接管详情", "Takeover details"], properties: info.value }),
+    }] })),
   });
 }

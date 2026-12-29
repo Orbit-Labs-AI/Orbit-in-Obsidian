@@ -1,7 +1,7 @@
 import type { Clipboard } from "../../contracts/services.ts";
 import { SVG_NS, normalizeSvgMarkup, parseViewBox } from "../../shared/diagram/svg.ts";
 
-export const CONVERTIBLE_IMAGE_MIME: Readonly<Record<string, string>> = Object.freeze({
+const CONVERTIBLE_IMAGE_MIME: Readonly<Record<string, string>> = Object.freeze({
   svg: "image/svg+xml",
   webp: "image/webp",
   gif: "image/gif",
@@ -67,12 +67,12 @@ function positiveNum(v: unknown): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-export function isConvertibleImageFile(file: ImageFileLike | null | undefined): boolean {
+function isConvertibleImageFile(file: ImageFileLike | null | undefined): boolean {
   const ext = typeof file?.extension === "string" ? file.extension.toLowerCase() : "";
   return Boolean(ext) && Object.hasOwn(CONVERTIBLE_IMAGE_MIME, ext);
 }
 
-export function svgElementDimensions(svg: SVGSVGElement): { readonly x: number; readonly y: number; readonly w: number; readonly h: number } {
+function svgElementDimensions(svg: SVGSVGElement): { readonly x: number; readonly y: number; readonly w: number; readonly h: number } {
   const vb = parseViewBox(svg.getAttribute("viewBox"));
   if (vb) return vb;
   const bv = svg.viewBox?.baseVal;
@@ -94,7 +94,7 @@ function isOpaqueColor(color: string | null | undefined): boolean {
   return !(parts.length >= 4 && Number.parseFloat(parts[3]!) === 0);
 }
 
-export function resolveDiagramBackground(svg: SVGSVGElement, win: Window): string {
+function resolveDiagramBackground(svg: SVGSVGElement, win: Window): string {
   if (typeof win.getComputedStyle === "function") {
     for (let el: Element | null = svg; el; el = el.parentElement) {
       const bg = win.getComputedStyle(el)?.backgroundColor;
@@ -129,7 +129,7 @@ function copyComputedStyles(orig: Element, clone: Element, win: Window, insideHt
   }
 }
 
-export function serializeSvgElement(svg: SVGSVGElement, win: Window & typeof globalThis): { readonly markup: string; readonly width: number; readonly height: number } {
+function serializeSvgElement(svg: SVGSVGElement, win: Window & typeof globalThis): { readonly markup: string; readonly width: number; readonly height: number } {
   const dims = svgElementDimensions(svg);
   const clone = svg.cloneNode(true) as SVGSVGElement;
   copyComputedStyles(svg, clone, win, false);
@@ -143,7 +143,7 @@ export function serializeSvgElement(svg: SVGSVGElement, win: Window & typeof glo
   return { markup, width: dims.w, height: dims.h };
 }
 
-export function fitRasterScale(width: number, height: number, desired = 2): number {
+function fitRasterScale(width: number, height: number, desired = 2): number {
   const w = Math.max(1, width);
   const h = Math.max(1, height);
   const scale = Math.min(Math.max(1, desired), MAX_CANVAS_DIM / Math.max(w, h), Math.sqrt(MAX_CANVAS_PIXELS / (w * h)));
@@ -185,7 +185,7 @@ async function loadImage(blob: Blob, win: Window & typeof globalThis): Promise<H
   }
 }
 
-export async function rasterizeBlobToPng(
+async function rasterizeBlobToPng(
   blob: Blob,
   opts: { readonly doc?: Document; readonly win?: Window & typeof globalThis; readonly width?: number; readonly height?: number; readonly padding?: number; readonly background?: string | null; readonly scale?: number } = {},
 ): Promise<Uint8Array> {
@@ -213,7 +213,7 @@ export async function rasterizeBlobToPng(
   return canvasToPngBytes(canvas);
 }
 
-export async function writePngBytes(png: Uint8Array, opts: Pick<CopyImageOptions, "clipboard" | "win"> = {}): Promise<boolean> {
+async function writePngBytes(png: Uint8Array, opts: Pick<CopyImageOptions, "clipboard" | "win"> = {}): Promise<boolean> {
   if (!png.length) throw new Error("Empty PNG buffer.");
   if (opts.clipboard) {
     await opts.clipboard.write({ text: "", picture: png });
@@ -230,7 +230,7 @@ export async function writePngBytes(png: Uint8Array, opts: Pick<CopyImageOptions
   throw new Error("Clipboard image writing is unavailable.");
 }
 
-export async function copyImageFileAsPng(file: ImageFileLike, opts: CopyImageOptions = {}): Promise<boolean> {
+async function copyImageFileAsPng(file: ImageFileLike, opts: CopyImageOptions = {}): Promise<boolean> {
   try {
     if (!isConvertibleImageFile(file) || !file.vault) throw new Error("Unsupported image format.");
     const ext = file.extension!.toLowerCase();
@@ -256,15 +256,21 @@ export async function copyImageFileAsPng(file: ImageFileLike, opts: CopyImageOpt
   }
 }
 
+export async function svgElementToPngBytes(svg: SVGSVGElement, opts: CopyImageOptions = {}): Promise<Uint8Array> {
+  const doc = opts.doc ?? svg.ownerDocument ?? globalThis.document;
+  const win = opts.win ?? (doc?.defaultView as (Window & typeof globalThis) | null) ?? (globalThis as unknown as Window & typeof globalThis);
+  const { markup, width, height } = serializeSvgElement(svg, win);
+  const background = opts.background === undefined ? resolveDiagramBackground(svg, win) : opts.background;
+  const padding = opts.padding ?? 16;
+  const blob = new Blob([markup], { type: "image/svg+xml;charset=utf-8" });
+  return rasterizeBlobToPng(blob, { ...opts, doc, win, width, height, padding, background });
+}
+
 export async function copySvgElementAsPng(svg: SVGSVGElement, opts: CopyImageOptions = {}): Promise<boolean> {
   try {
     const doc = opts.doc ?? svg.ownerDocument ?? globalThis.document;
     const win = opts.win ?? (doc?.defaultView as (Window & typeof globalThis) | null) ?? (globalThis as unknown as Window & typeof globalThis);
-    const { markup, width, height } = serializeSvgElement(svg, win);
-    const background = opts.background === undefined ? resolveDiagramBackground(svg, win) : opts.background;
-    const padding = opts.padding ?? 16;
-    const blob = new Blob([markup], { type: "image/svg+xml;charset=utf-8" });
-    const png = await rasterizeBlobToPng(blob, { ...opts, doc, win, width, height, padding, background });
+    const png = await svgElementToPngBytes(svg, { ...opts, doc, win });
     await writePngBytes(png, { ...opts, win });
     opts.onCopied?.();
     return true;

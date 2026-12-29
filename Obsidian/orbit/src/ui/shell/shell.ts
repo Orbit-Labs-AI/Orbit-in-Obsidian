@@ -1,10 +1,11 @@
 import { computed, signal } from "@preact/signals";
-import { Component, MarkdownRenderChild, Platform, type Plugin, type WorkspaceLeaf } from "obsidian";
+import { Component, editorInfoField, MarkdownRenderChild, Platform, TFile, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";
 import { screens, type Host } from "../host.ts";
 import { Native } from "../native.ts";
+import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
@@ -13,11 +14,13 @@ import { Places, type Place } from "../parts/places/places.ts";
 import { mount } from "../mount.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { Win } from "../life.ts";
-import type { Language, Words } from "../words.ts";
+import { pair, type Language, type Words } from "../words.ts";
+import { caretSource } from "../note-layer/caret.ts";
 import { noteTops, openNote } from "./note.ts";
+import { renderedMarks } from "../rich-field/rendered.ts";
 import { Sections } from "./reading.ts";
 import { presses } from "./press.ts";
-import { absence, gone, pair, retry, unnamed } from "./absence.ts";
+import { absence, gone, retry, unnamed } from "./absence.ts";
 import { Looks } from "./looks.ts";
 import { isUnsaid, refusals } from "./refusal.ts";
 import { giftKey, NEUTRAL, stage, taken, type Declared, type Seat } from "./stage.ts";
@@ -121,6 +124,7 @@ export class Shell extends Component {
     const { app } = this.#plugin, { viewRegistry } = app as unknown as { viewRegistry: { viewByType: object } }, commands = new Ways(this.#plugin, this.#language,
       () => this.#offers.value, (way, event) => { this.#told(this.#press(way, undefined, event)); });
     const shown: (readonly [Declared, readonly string[]])[] = [], { life } = this.host;
+    registerLinks(this.#plugin, this.#contracts.values(), () => life.ended ? null : this.#running, words => { if (!life.ended) this.say(words); });
     for (const declared of this.#declared.values()) {
       const { what } = declared;
       if (what.to === views) {
@@ -130,7 +134,11 @@ export class Shell extends Component {
         if (!this.#belongs(declared)) shown.push([declared, types]);
       } else if (what.to === fences) life.effect(() => { this.#fence(declared, this.#belongs(declared) === true); });
     }
+    this.#plugin.registerEditorExtension(caretSource(editorInfoField));
     this.#plugin.registerMarkdownPostProcessor(this.#sections.hear);
+    this.#plugin.registerMarkdownPostProcessor((root, context) => {
+      if (context.getSectionInfo(root)) renderedMarks(app, root, true);
+    });
     const names = () => { for (const [declared, types] of shown) rename(app, types, declared, this.#language, this.#belongs(declared) === true); };
     life.effect(names);
     app.workspace.onLayoutReady(() => { if (!life.ended) names(); });
@@ -146,7 +154,8 @@ export class Shell extends Component {
       event.preventDefault();
       this.refused(event.reason);
     });
-    this.registerEvent(app.workspace.on("file-menu", (menu, { path }) => intoMenu(menu, arrange(this.#lines("file", { path })), this.#language, this.#choose)));
+    this.registerEvent(app.workspace.on("file-menu", (menu, file) => intoMenu(menu, arrange(this.#lines("file", { path: file.path }, [file])), this.#language, this.#choose)));
+    this.registerEvent(app.workspace.on("files-menu", (menu, files) => intoMenu(menu, arrange(this.#lines("files", { paths: files.map(({ path }) => path) }, files)), this.#language, this.#choose)));
     this.registerEvent(app.workspace.on("editor-menu", (menu, _, { file }) => { if (file) intoMenu(menu, arrange(this.#lines("editor", { path: file.path })), this.#language, this.#choose); }));
   }
   override onunload() { this.#attached?.abort(); this.#ending.abort(); }
@@ -252,8 +261,9 @@ export class Shell extends Component {
     });
   }
 
-  #lines(at: string, about?: Json) {
-    const all = this.#ways.value, offers = this.#offers.value;
+  #lines(at: string, about?: Json, files?: readonly TAbstractFile[]) {
+    const kinds = files?.map(file => file instanceof TFile ? file.extension === "md" ? "note" : "other" : "folder");
+    const all = this.#ways.value.filter(({ data: { only } }) => !only || !kinds || kinds.some(kind => only.includes(kind))), offers = this.#offers.value;
     return offers ? linesOf(offers, all, at, about, this.#press) : [];
   }
   readonly #press: Press = async (way, about, event) => {

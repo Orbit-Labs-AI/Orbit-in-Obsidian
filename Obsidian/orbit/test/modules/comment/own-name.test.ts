@@ -15,24 +15,28 @@ import {
   identitySeed,
   thisDevice,
   trustDevice,
+  updateAgent,
   type Card,
   type IdentityReads,
   type ThisDevice,
 } from "../../../src/contracts/identity.ts";
-import { offer, Orbit, type Key } from "../../../src/kernel/index.ts";
+import { dialogs, give, offer, Orbit, type Draw, type Key } from "../../../src/kernel/index.ts";
 import { boardModule, listBoard } from "../../../src/contracts/board.ts";
 import { detailModule, items as detailItems, type ItemCode } from "../../../src/contracts/detail.ts";
-import { editorModule } from "../../../src/contracts/editor.ts";
+import { fileRegister, type FileRegister } from "../../../src/contracts/document.ts";
+import { editorModule, fields, triggers, type FieldsService } from "../../../src/contracts/editor.ts";
 import { projectModule } from "../../../src/contracts/project.ts";
 import { createTask, deleteTask, taskModule, tasks, updateTask } from "../../../src/contracts/task.ts";
 import { contract, flag, implement, setting, updateSettings } from "../../../src/kernel/index.ts";
 import { foreignEditWords, lockWords } from "../../../src/modules/config/sentence.ts";
 import { explained } from "../../../src/modules/config/stay.ts";
 import { rows as identityRows } from "../../../src/modules/identity/rules.ts";
-import { nameAuthor } from "../../../src/shared/author.ts";
+import { authorLabel, nameAuthor } from "../../../src/shared/author.ts";
 import { createCommentModule } from "../../../src/modules/comment/index.ts";
 import { checkDeleteRight, creditFor } from "../../../src/modules/comment/rules.ts";
+import * as wireModule from "../../../src/modules/comment/wire.ts";
 import { drawWindow, type Around } from "../../../src/modules/comment/window/index.ts";
+import { screens, type Screens } from "../../../src/ui/host.ts";
 import { device as thisDeviceOf, person as personOf, random as hexRandom } from "../../../src/platform/host/device.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import type { Ground } from "../../../src/ui/component.ts";
@@ -238,8 +242,10 @@ function mountThreadWindow(peer: KernelPeer, thread: ThreadKey, lang: "zh" | "en
         parent.appendChild(box);
       },
     }) as never,
-    about: on => ({ name: "Harbour", path: "Harbour.md", key: on, keys: [on] }),
+    about: on => ({ name: "Harbour", path: "Harbour.md", key: on, keys: [on], scope: "shared" }),
     same: (a, b) => a === b,
+    asker: signal(null),
+    fileOf: async path => path as Key<"file">,
   };
   drawWindow(around)(
     {
@@ -505,4 +511,224 @@ test("non-comment surfaces (tasks, version stamps, board, settings, identity row
     [],
   );
   assert.equal(builtRows.some(r => r.name.includes(cardlessKey)), false, JSON.stringify(builtRows));
+});
+
+test("talk-32: wired comment window names a colleague's agent from identity.byline() alone, never reader's @ trigger or raw person ID", async t => {
+  const dom = createDom({ language: "en" });
+  const win = dom.window as unknown as Win;
+  const mutable = win as unknown as Record<string, unknown>;
+  if (!mutable["customElements"]) {
+    const registry = new Map<string, unknown>();
+    mutable["customElements"] = { get: (n: string) => registry.get(n), define: (n: string, c: unknown) => { registry.set(n, c); } };
+  }
+  const frames = new Map<number, (ts: number) => void>();
+  let frameSeq = 0;
+  mutable["requestAnimationFrame"] = (fn: (ts: number) => void) => {
+    const id = ++frameSeq;
+    frames.set(id, fn);
+    queueMicrotask(() => { const cb = frames.get(id); if (cb) { frames.delete(id); cb(0); } });
+    return id;
+  };
+  mutable["cancelAnimationFrame"] = (id: number) => { frames.delete(id); };
+  if (!mutable["matchMedia"]) {
+    mutable["matchMedia"] = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  }
+  const clock = fakeClock();
+  const keep = fakeKeep();
+  const language = signal<"zh" | "en">("en");
+  const errors: unknown[] = [];
+  const aroundLife = { win: signal(win), clock, report: (error: unknown) => { errors.push(error); } };
+  const life = new Life(aroundLife);
+  const host: Host = {
+    get home() { return ground; },
+    life,
+    language,
+    clock,
+    keep,
+    icon: () => null,
+    keys: () => () => {},
+    front: () => ({ elements: [], presses: "", bars: [] }),
+    above: () => false,
+    report: error => { errors.push(error); },
+  };
+  const ground: Ground = { ...aroundLife, host, view: life };
+  const fakeFields: FieldsService = (() => ({
+    composer: (parent: HTMLElement) => {
+      const box = parent.ownerDocument.createElement("div");
+      parent.appendChild(box);
+      return { field: { focus: () => {} }, state: "empty", unload: () => box.remove() };
+    },
+    show: (parent: HTMLElement, opts: { readonly text: string }) => {
+      const box = parent.ownerDocument.createElement("div");
+      box.textContent = opts.text;
+      parent.appendChild(box);
+      return { unload: () => box.remove(), async update() {} };
+    },
+  })) as never;
+
+  const regContract = contract({ id: "fake-reg", gives: [give(fileRegister, { id: "fake.reg", feature: "document.files", data: {} })] });
+  const fakeReg: FileRegister = {
+    privacy: () => "shared",
+    keyOf: path => path === "Harbour.md" ? NOTE : undefined,
+    about: key => key === NOTE
+      ? { is: "here", path: "Harbour.md", key: NOTE, keys: [NOTE], file: { path: "Harbour.md", size: 0, mtime: 0 } as never }
+      : { is: "unknown", key },
+    canonical: key => key as Key<"file">,
+    keysOf: key => [key as Key<"file">],
+    same: (a, b) => a === b,
+    watch: () => () => {},
+  };
+  const triggerContract = contract({
+    id: "fake-mention",
+    gives: [give(triggers, { id: "fake.at", feature: "mention.at", data: { opens: "@", title: { zh: "@", en: "@" } } })],
+  });
+  const localTrigger = {
+    find: () => [
+      { name: "Bob’s helper", id: "alphaino" },
+      { name: "Bob’s scout", id: "scout-x" },
+    ],
+    text: (row: { name: string }) => "@" + row.name,
+    value: (row: { id: string }) => JSON.stringify({ target: { to: "agent", agent: row.id } }),
+  };
+
+  const bobDisk = new Disk(), bobLocal = new Disk(), bobSecrets = projection();
+  const bobHost = await thisDeviceOf(bobSecrets);
+  const bobPerson = (await personOf(bobSecrets, "Bob", "en")).id;
+  const rng = random(++seq * 7919);
+  let bobOrbitRef: Orbit | undefined;
+  const front: Screens = {
+    host,
+    here: ground,
+    note: signal(null),
+    lines: () => [],
+    stay: (sig: AbortSignal) => bobOrbitRef!.stay(bobOrbitRef!.me, sig),
+    pressed: () => bobOrbitRef!.press(),
+    open: async () => {},
+    notes: {
+      text: async () => "",
+      picked: () => null,
+      show: async () => {},
+    },
+  } as never;
+  const bobOrbit = await Orbit.open(
+    {
+      disk: bobDisk,
+      local: bobLocal,
+      clock: new Time(),
+      device: { id: bobHost.id },
+      hash: async text => hash(text),
+      random: n => Array.from({ length: n }, () => "0123456789abcdefghijklmnopqrstuvwxyz"[rng(36)]).join(""),
+    },
+    [
+      { of: identityModule, load: () => import("../../../src/modules/identity/index.ts") },
+      { of: regContract, load: async () => ({ default: implement(regContract, () => ({ gives: { "fake.reg": fakeReg } })) }) },
+      { of: triggerContract, load: async () => ({ default: implement(triggerContract, () => ({ gives: { "fake.at": localTrigger as never } })) }) },
+      { of: commentModule, load: async () => ({ default: wireModule.wireCommentModule }) },
+    ],
+    {
+      workspace: { kind: "team", name: "Harbour" },
+      language: "en",
+      person: bobPerson,
+      services: [
+        offer(thisDevice, bobHost),
+        offer(identitySeed, { name: "Bob Mac", form: "computer", called: "Bob" }),
+        offer(screens, front),
+        offer(fields, fakeFields),
+      ],
+    },
+  );
+  bobOrbitRef = bobOrbit;
+  t.after(async () => { assert.deepEqual(bobOrbit.problems, []); await bobOrbit.close(); });
+  await bobOrbit.caughtUp();
+  let stopBobIdentity: (() => void) | undefined;
+  const bobIdentity = await new Promise<IdentityReads>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("identity did not start")), 2000);
+    timer.unref();
+    stopBobIdentity = bobOrbit.me.items(identityReads, ([item]) => { if (item?.code) { clearTimeout(timer); resolve(item.code); } });
+  });
+  stopBobIdentity?.();
+  const bobRest = async () => { for (let n = 0; n < 4; n += 1) { await bobOrbit.still(); await new Promise(r => setTimeout(r, 2)); } };
+  await bobRest();
+  const bob: KernelPeer = { name: "Bob Mac", disk: bobDisk, local: bobLocal, host: bobHost, orbit: bobOrbit, identity: bobIdentity, person: bobPerson, rest: bobRest };
+
+  const alice = await openPeer(t, { name: "Alice Mac", called: "Alice", workspace: "team" });
+  await bob.orbit.me.call(updateAgent, { agent: "alphaino", name: "Bob’s helper" }, { press: bob.orbit.press() });
+  await bob.orbit.me.call(updateAgent, { agent: "scout-x", name: "Bob’s scout" }, { press: bob.orbit.press() });
+  await alice.orbit.me.call(updateAgent, { agent: "alphaino", name: "Alice’s helper", answers: true }, { press: alice.orbit.press() });
+  await syncPeers(bob, alice);
+  await bob.orbit.me.call(trustDevice, { key: alice.host.key!, person: alice.person }, { press: bob.orbit.press() });
+  await bob.rest();
+
+  const { thread, comment: humanId } = (await alice.orbit.me.call(createComment, { on: { item: NOTE }, text: "Alice human question" })).out;
+  const { comment: namedAgentId } = (await alice.orbit.as({ person: alice.person, agent: { id: "alphaino" } }, "agent").call(replyTo, { thread, text: "Alice named agent answer" })).out;
+  const { comment: unlistedAgentId } = (await alice.orbit.as({ person: alice.person, agent: { id: "scout-x" } }, "agent").call(replyTo, { thread, text: "Alice unlisted agent answer" })).out;
+  await syncPeers(bob, alice);
+
+  await bob.orbit.part("comment").start();
+  let windowDraw: Draw | undefined;
+  let loadDraw: Promise<Draw> | undefined;
+  const stopDialogs = bob.orbit.me.items(dialogs, items => {
+    const found = items.find(one => one.id === "comment.window");
+    if (found?.code) windowDraw = found.code;
+    else if (found) loadDraw ??= found.load();
+  });
+  await bob.rest();
+  stopDialogs();
+  windowDraw ??= loadDraw ? await loadDraw : undefined;
+  assert.ok(windowDraw, "wired comment.window dialog should be registered");
+
+  const el = dom.document.createElement("div") as unknown as HTMLElement;
+  dom.document.body.appendChild(el as unknown as Node);
+  const stop = new AbortController();
+  t.after(() => { stop.abort(); life.end(); el.remove(); dom.dispose?.(); });
+  const stay = bob.orbit.stay(bob.orbit.me, stop.signal);
+  windowDraw!(
+    { el, signal: stop.signal, input: { thread }, title: () => {}, close: () => {}, pressed: () => undefined, host } as never,
+    stay,
+  );
+  await new Promise(r => setTimeout(r, 20));
+  assert.deepEqual(errors, []);
+
+  const readAuthors = () =>
+    [...el.querySelectorAll("[data-entry]")].map(entry => ({
+      id: entry.getAttribute("data-entry") ?? "",
+      who: entry.querySelector(".orbit-thread-who")?.textContent?.trim() ?? "",
+      kind: entry.getAttribute("data-author") ?? "",
+      text: entry.textContent ?? "",
+    }));
+
+  const enRows = readAuthors();
+  const humanEn = enRows.find(r => r.id === humanId)!;
+  const namedAgentEn = enRows.find(r => r.id === namedAgentId)!;
+  const unlistedAgentEn = enRows.find(r => r.id === unlistedAgentId)!;
+  assert.ok(humanEn.who.includes("Alice") && !humanEn.text.includes(alice.person), JSON.stringify(humanEn));
+  assert.ok(namedAgentEn.who.includes("Alice’s helper") && !namedAgentEn.who.includes("Alice’s Alice"), JSON.stringify(namedAgentEn));
+  assert.equal(namedAgentEn.who.includes("Bob’s helper"), false, JSON.stringify(namedAgentEn));
+  assert.equal(namedAgentEn.text.includes(alice.person), false, JSON.stringify(namedAgentEn));
+  assert.ok(unlistedAgentEn.who.includes("Alice") && unlistedAgentEn.who.includes("Agent"), JSON.stringify(unlistedAgentEn));
+  assert.equal(unlistedAgentEn.who.includes("Bob’s scout"), false, JSON.stringify(unlistedAgentEn));
+  assert.equal(unlistedAgentEn.text.includes("scout-x"), false, JSON.stringify(unlistedAgentEn));
+
+  language.value = "zh";
+  await new Promise(r => setTimeout(r, 20));
+  const zhRows = readAuthors();
+  const namedAgentZh = zhRows.find(r => r.id === namedAgentId)!;
+  assert.ok(namedAgentZh.who.includes("Alice’s helper") && !namedAgentZh.who.includes("Alice的 Alice"), JSON.stringify(namedAgentZh));
+  assert.equal(zhRows.find(r => r.id === unlistedAgentId)!.who.includes("Bob’s scout"), false, JSON.stringify(zhRows));
+
+  const sameIdAsName = nameAuthor(
+    { by: { person: "Alice", agent: { id: "alphaino" } }, device: alice.host.id },
+    {
+      me: "Bob",
+      workspace: "team",
+      device: bob.host.id,
+      identity: {
+        byline: () => ({ you: false, name: "Alice", person: "Alice", agent: { name: "Alice’s helper", model: null, mine: false }, sure: "known" }),
+      },
+    },
+  );
+  assert.deepEqual(sameIdAsName.name, ["Alice’s helper", "Alice’s helper"]);
+  assert.deepEqual(sameIdAsName.behalf, ["Alice", "Alice"]);
+  assert.deepEqual(authorLabel(sameIdAsName), ["Alice’s helper", "Alice’s helper"]);
+  assert.equal("agentNameFrom" in wireModule, false, "agentNameFrom must be removed from comment/wire.ts");
 });

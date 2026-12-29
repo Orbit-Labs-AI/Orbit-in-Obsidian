@@ -1,4 +1,5 @@
 import {
+  ageDrafts,
   deleteDraft,
   drafts,
   editorHost,
@@ -23,7 +24,7 @@ import {
 import { identityReads, type IdentityReads } from "../../contracts/identity.ts";
 import { implement, leaving, Refusal, type Item } from "../../kernel/index.ts";
 import { authorLabel, nameAuthor } from "../../shared/author.ts";
-import { createKernelDraftPort, draftAt, oldestClosed } from "./drafts.ts";
+import { createKernelDraftPort, draftAt, idleAfter, oldestClosed, sweepDrafts, uncounted } from "./drafts.ts";
 
 function sortByOrder<T extends { readonly id: string; readonly data: { readonly order?: number } }>(
   entries: Iterable<T>,
@@ -149,9 +150,7 @@ export default implement(editorModule, context => {
 
   return {
     alarms() {
-      context.work.once("tidy-drafts", "idle", async () => {
-        await mounted?.tidy(context.now());
-      });
+      context.work.once("tidy-drafts", "idle", () => sweepDrafts(context, isOpen));
     },
     operations: {
       setDraft(tx, input) {
@@ -170,6 +169,7 @@ export default implement(editorModule, context => {
           sending: input.sending === undefined ? existing?.sending ?? null : input.sending,
           question: input.question === undefined ? existing?.question ?? null : input.question,
           at: input.at ?? (existing && !existing.at ? null : new Date(context.now()).toISOString()),
+          idle: null,
         };
         if (existing) tx.change(drafts, input.draft, values);
         else tx.create(drafts, values, { key: input.draft });
@@ -179,6 +179,18 @@ export default implement(editorModule, context => {
         const existing = tx.get(drafts, draft);
         if (!existing) throw new Refusal("missing", deleteDraft.refuses.missing);
         tx.delete(drafts, draft);
+      },
+      ageDrafts(tx) {
+        const now = context.now(), removed: { draft: string; module: string }[] = [];
+        for (const row of uncounted(tx, isOpen, now)) {
+          const idle = idleAfter(tx, row, now);
+          if (idle) tx.change(drafts, row.key, { idle });
+          else {
+            tx.delete(drafts, row.key);
+            removed.push({ draft: row.key, module: row.module });
+          }
+        }
+        return { removed };
       },
       listDrafts(input, eye) {
         const limit = input.limit ?? 200;
@@ -208,6 +220,11 @@ export default implement(editorModule, context => {
           drafts: draftCount,
           triggers: [...liveTriggers.keys()].sort(),
         };
+      },
+      focusPanel: {
+        async run() {
+          return { focused: mounted?.focusPanel?.() ?? false };
+        },
       },
     },
   };

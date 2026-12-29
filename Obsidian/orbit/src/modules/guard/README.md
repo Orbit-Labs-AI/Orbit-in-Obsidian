@@ -1,0 +1,50 @@
+# Sync protection
+
+English | [简体中文](README.zh-CN.md)
+
+> [!CAUTION]
+> This guide was written by an agent and awaits human review.
+
+## What stays here
+
+Git sync and backup check files in both directions. Folders named `private` (any case), `私有` or `私人` at any depth stay private, including `Orbit/private/`. A trailing space or dot does not make a private name public. A filename such as `Why?.md` is not private just because Windows cannot store it. You can edit it where it is valid; Git leaves it on this device and reports the filename. Git exclusions apply even to tracked files. If a file was shared before, remove the remote copy and check its history. Stopping transfers does not remove old copies.
+
+In “Sync and backup”, a maintainer can choose “No additional private folders” or enter one name in “Additional private folder”. Matching folders stay private at every depth. “Use default” returns to “not decided” and pauses uploads. A new member can receive changes while waiting. Git automatically checks again when the team’s choice arrives.
+
+To set the team value with `config.update`, pass `{"for":"team","set":{"guard.private-folder":""}}`. An empty string confirms none. Use a name to add a folder or `null` to reset. A trailing slash from the previous Team edition is accepted. Leave an unreadable import unset. Personal and device settings can add names but cannot remove protection from another layer. All names in a conflict stay private until it is resolved.
+
+Obsidian Sync does not ask Orbit. Exclude private folders in Obsidian Sync itself, even if Git also backs up the vault.
+
+## Review deletions
+
+More than 100 missing files in ten minutes, even in smaller batches, pauses deletions in that direction. One unexplained loss of a shared record also pauses deletions. Other edits continue. Set “Deletion limit” (`guard.deletion-limit`) between 0 and 100. The lowest applicable limit wins. Moving a file unchanged to a new shared path does not count as deleting it. If you move a shared note into a private or Git-ignored folder, the old shared copy counts as a deletion. The new copy stays here. If a colleague moves a note somewhere you cannot receive it, your old copy stays put. When sharing is uncertain, Orbit holds both paths. A batch of earlier versions going out is counted separately against the same limit.
+
+Orbit lists ordinary private and ignored files quietly. Only new holds that need action prompt you. Read `guard.status` for `setup`, the list of `held` files and the `waiting` deletion reviews. Each hold gives the path, direction, first detection time, reason, who can act and what to do. A deletion names its source device only when known. Each page lists up to 100 files per direction. Increase `offset` by 100 for the next page. For agents, `counts` gives the total across all pages for each reason. Both `held` and `waiting` are empty, so no paths are returned.
+
+Only a person in the window can call `guard.deletions` with the reviewed `batch` and `action` set to `confirm` or `restore`. Restore asks Git to copy the surviving version back. For earlier versions, Restore takes the current state on the server, even if the server deleted the file. The review gives their count in `earlier` and marks each such file. A decision covers exact retries until delivery. It expires if the paths, versions, source devices, direction or policy change, or the session ends. An agent cannot approve a batch.
+
+## Notes Orbit leaves alone
+
+In “Files”, add vault-relative paths to “Excluded folders” (`document.excluded-folders`). For example, `Work/Drafts` covers its subfolders but not `Work/Drafts 2`. The initial folders are `Templates`, `Attachments`, `Tools`, `Memory`, `Guides` and `Collaboration`. Hidden folders, private folders, the archive, folders named `Archive`, `Archives`, `Archived` or `归档`, and notes Obsidian ignores are also protected. Orbit does not create or edit notes there. You can still read, type and comment. This rule does not stop incoming changes from another device.
+
+## Get a file back
+
+Orbit keeps the whole file on this device for 30 days before replacing it or merging other changes into your save. Saving only your own typing needs no copy, even when this space is full. No carrier takes these copies. If the device is full or the copies would exceed 512 MiB or 20,000 versions, the file stays as it is. Free space on the device or wait for older versions to expire. Expired versions are removed on the next listing or successful save. If the clock jumps by more than 30 days, nothing expires on that check. Copies dated in the future or implausibly far in the past get a fresh date.
+
+Only a person can use these operations, each with a fresh confirmation:
+
+1. `guard.list-versions` lists the path, time, size, reason and `id`, newest first. Increase `offset` by 100 for the next page.
+2. `guard.show-version` takes the `id` and an optional byte `offset`. It shows up to 49,152 bytes as Base64 with a text preview when possible.
+3. Close the note and pass the same `id` to `guard.restore-version`. Orbit first keeps the present file. If Orbit cannot write to this folder, the copy remains available to read.
+
+[Pages](../../platform/pages/README.md) keeps the location and wording of each disputed passage separately for as long as it needs them to resolve the clash. Those records are not whole-file versions.
+
+## Carrier contract
+
+Before replacing or removing an existing file, await `guard.beforeWrite(path, previous, "carrier")` with the exact previous bytes, then check that those bytes are still current. If saving fails, leave that file alone and show the refusal. Pages handles notes handed to its `note` method. Before the host opens, takeover calls `keepVersion` with the same device storage and the reason `takeover`. New files have no previous version.
+
+Use the [guard](../../contracts/guard.ts) module’s `transferGuard` contribution. No guard means no transfer. Ask `privacy(path)` before exposing a path or its contents in a shared record, message or clash. Only `shared` is permission. This query does not change a review.
+
+Call `going` and `coming` with the entire proposed change in each direction, even if empty. Pass the blob ID as `version` for both arrivals and removals. Mark a new destination with `created` and an outgoing return to an earlier version with `earlier`. Check Git ignores without consulting the index. Pass `ignored: null` on a refused check, a warning on stderr or unreadable rules, including nested `.gitignore` files and `.git/info/exclude`. Install the current lookup with `ignoresChanged`; replace it when rules change and detach it when Git stops. Check again on `policyChanged` and `deletionDecided`. Discard a transfer plan if `generation` changes.
+
+Supply the surviving version for each deletion and the source device when known. For `Orbit/log/`, pass `LogPieces` with the exact removed blobs and the surviving blobs already on the destination, keyed by full path. The store checks each act against intact pieces from that device. A `byOrbit` flag is not proof of compaction. Leave held paths alone; `restore` reverses their transfer. Call `delivered(direction)` only after all approved changes arrive.

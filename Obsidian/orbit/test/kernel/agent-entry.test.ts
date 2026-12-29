@@ -23,23 +23,151 @@ function client(id = "agent", declared = true) {
   };
 }
 
-async function setup(more: kernel.Module[] = [], bounds: Bounds = allow) {
+const ownChat = { at: "own-chat" } as const;
+async function setup(more: kernel.Module[] = [], bounds: Bounds = allow, answer?: typeof ownChat) {
   const host = client();
   const desk = await start([host.module, ...more]);
   const context = await host.load(desk.orbit, desk.world);
   const entry = context.use(agentEntry), stop = new AbortController();
-  const run = entry.open({ from: desk.me, agent, bounds, signal: stop.signal });
+  const run = entry.open({ from: desk.me, agent, bounds, signal: stop.signal, ...(answer && { answer }) });
   return { ...desk, context, entry, run, stop, host };
 }
 
-function receipts() {
+test("only the owning module can attach an unfiltered index, and only at startup", { tags: ["ops.check-access"] }, async () => {
+  const rows = kernel.collection({ id: "local.rows", feature: "local.read", key: { id }, fields: { title: kernel.text(200) } });
+  const local = contract({ id: "local", name: words("local"), collections: [rows], reads: [notes] });
+  let loaded!: kernel.Context;
+  const reject = () => assert.fail("the caller obtained the unfiltered index");
+  const module = drive(local, context => {
+    assert.throws(() => context.index(notes, reject, reject), { code: "not-allowed" });
+    loaded = context;
+    return {};
+  });
+  const { world, orbit } = await setup([module]);
+  await world.finish(orbit.part("local").start());
+  assert.throws(() => loaded.index(rows, reject, reject), { code: "not-allowed" });
+});
+
+test("a live entry reads a row now, never a deleted row or an expired or unknown run", { tags: ["ops.check-access"] }, async () => {
+  const { make, run, entry, stop, me, world } = await setup();
+  const kept = await make(), gone = await make("gone");
+  assert.equal(entry.get(run, notes, kept)?.title, "first");
+  assert.equal(entry.get(run, notes, gone)?.title, "gone");
+  await world.finish(me.call(erase, { id: gone }, { expect: me.get(notes, gone)!.$.revision }));
+  assert.equal(entry.get(run, notes, gone), undefined);
+  assert.equal(entry.get(me, notes, kept), undefined);
+  assert.equal(entry.get({ ...run }, notes, kept), undefined);
+  stop.abort();
+  assert.equal(entry.get(run, notes, kept), undefined);
+  assert.equal(me.get(notes, kept)?.title, "first");
+});
+
+test("every run consults the collection's own guard; before start and after switch-off it reports unavailable", { tags: ["ops.check-access"] }, async () => {
+  const rows = kernel.collection({ id: "local.rows", feature: "local.read", key: { id }, fields: { title: kernel.text(200) } });
+  const save = operation({ ...base("save"), id: "local.save", does: "write", agent: "may", says: () => "save", input: given, writes: [kernel.writes(rows, { create: true })] });
+  const book = contract({ id: "local", name: words("local"), guards: "shared", collections: [rows], operations: { save } });
+  let calls = 0;
+  const local = drive(book, () => ({
+    guard: { may: allow, sees: (_by: kernel.By, _of: kernel.AnyCollection, _id: string, row: kernel.Rec<typeof rows>) => {
+      calls++;
+      return row.title !== "mine";
+    } },
+    operations: { save: (tx: kernel.Tx, { id }: { id: string }) => { tx.create(rows, { title: id }, { key: id }); } },
+  }));
+  const { orbit, world, me, run, entry } = await setup([local]);
+  const unavailable = { code: "off", message: "Orbit cannot check what may be shared yet." };
+  assert.throws(() => entry.get(run, rows, "mine"), unavailable);
+  await world.finish(me.call(save, { id: "mine" }));
+  await world.finish(me.call(save, { id: "ours" }));
+  const own = entry.open({ from: me, agent, answer: ownChat, bounds: allow, signal: new AbortController().signal });
+  assert.equal(me.get(rows, "mine")?.title, "mine");
+  assert.equal(entry.get(own, rows, "mine")?.title, "mine");
+  assert.equal(entry.drew(own), true);
+  await assert.rejects(world.finish(own.call(save, { id: "copy" })), { code: "private" });
+  assert.equal(calls, 1);
+  assert.equal(entry.get(run, rows, "mine"), undefined);
+  assert.equal(entry.get(run, rows, "ours")?.title, "ours");
+  assert.equal(calls, 3);
+  await world.finish(me.call(switchModule, { module: "local", on: false, for: "person" }, { press: orbit.press() }));
+  assert.throws(() => entry.get(run, rows, "ours"), unavailable);
+  assert.throws(() => [...orbit.stay(run, run.signal).all(rows)], unavailable);
+});
+
+test("an immediate private read counts against the whole run", { tags: ["ops.check-access"] }, async () => {
+  const { make, run, entry, orbit, me, world } = await setup([], allow, ownChat);
+  const shared = entry.open({ from: me, agent, bounds: allow, signal: new AbortController().signal });
+  const id = await make("mine"), row = me.get(notes, id)!;
+  orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
+  assert.equal(entry.get(shared, notes, id), undefined);
+  assert.equal(entry.drew(shared), false);
+  assert.equal(entry.get(run, notes, id)?.title, "mine");
+  assert.equal(entry.drew(run), true);
+  await assert.rejects(world.finish(run.call(add, { title: "copy" })), { code: "private" });
+});
+
+test("a module sees records in the speaker's view, never through a borrowed or expired voice", { tags: ["ops.check-access"] }, async () => {
+  const { make, run, entry, orbit, me, context, stop } = await setup();
+  const mine = await make("mine"), ours = await make("ours"), row = me.get(notes, mine)!;
+  orbit.store.table(notes).rows.get(mine)!.shown = { ...row, $: { ...row.$, private: true } };
+  const own = entry.open({ from: me, agent, answer: ownChat, bounds: allow, signal: new AbortController().signal });
+  assert.equal(context.look(me).get(notes, mine)?.title, "mine");
+  assert.equal(context.look(own).get(notes, mine)?.title, "mine");
+  assert.equal(entry.drew(own), true);
+  const shared = context.look(run);
+  assert.equal(shared.get(notes, mine), undefined);
+  assert.deepEqual([...shared.all(notes)].map(one => one.title), ["ours"]);
+  assert.equal(entry.drew(run), false);
+  assert.deepEqual([...shared.all({ ...notes })], []);
+  assert.throws(() => context.look({ ...run }), over);
+  assert.throws(() => context.look(context.own), { code: "not-allowed" });
+  stop.abort();
+  assert.throws(() => context.look(run), over);
+  assert.equal(shared.get(notes, ours), undefined);
+  assert.deepEqual([...shared.all(notes)], []);
+});
+
+for (const at of ["own-chat", "comment:shared"] as const) for (const does of ["read", "reach"] as const) test(`whoever is named is answered in his own name while a ${does} for ${at} is at work in the module`, { tags: ["ops.check-access"] }, async () => {
+  const what = { ...base("wait"), id: "agent.wait", agent: "may", input: given } as const;
+  const wait = does === "read" ? operation({ ...what, does }) : operation({ ...what, does, says: () => "wait" });
+  const host = contract({ id: "agent", name: words("agent"), uses: [agentEntry], operations: { wait } });
+  const hold = Promise.withResolvers<void>();
+  let context!: kernel.Context, isWaiting = false, hasOmitted = false;
+  const run = async () => { isWaiting = true; await hold.promise; };
+  const { world, me, make, orbit } = await start([drive(host, ctx => {
+    context = ctx;
+    return { operations: { wait: does === "reach" ? { run } : run } };
+  })]);
+  await world.finish(orbit.part("agent").start());
+  const id = await make("secret"), row = me.get(notes, id)!;
+  orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
+  const entry = context.use(agentEntry), options = { from: me, agent, signal: new AbortController().signal, bounds: allow };
+  const own = entry.open({ ...options, answer: ownChat }), team = entry.open({ ...options, answer: { at: "comment:shared" } });
+  const other = entry.open({ ...options, answer: { at, asked: [id], omitted: () => { hasOmitted = true; } } });
+  const pending = Promise.resolve(other.call(wait, { id: "waiting" })).then(() => "done", error => error.code);
+  await world.run(world.now + 25);
+  try {
+    assert.equal(isWaiting, true);
+    for (const [speaker, titles] of [[me, ["secret"]], [own, ["secret"]], [team, []]] as const) {
+      const eye = context.look(speaker);
+      assert.deepEqual([[...eye.all(notes)].map(one => one.title), eye.get(notes, id)?.title], [titles, titles[0]]);
+    }
+    assert.equal(entry.get(own, notes, id)?.title, "secret");
+    assert.deepEqual([entry.drew(own), entry.drew(team), entry.drew(other), hasOmitted], [true, false, false, false]);
+  } finally { hold.resolve(); await world.run(world.now + 25); }
+  assert.equal(await world.finish(pending), "done");
+});
+
+function receipts(wait?: Promise<void>) {
   const rows = kernel.collection({ id: "mail.receipts", feature: "mail.receipts", place: "device", key: { id }, fields: { note: id } });
   const shared = kernel.collection({ id: "mail.letters", feature: "mail.letters", key: { id }, fields: { note: id } });
   const save = operation({ ...base("save"), id: "mail.save", does: "write", silent: true, agent: "may", input: given, writes: [kernel.writes(rows, { create: true })] });
   const publish = operation({ ...base("publish"), id: "mail.publish", does: "write", agent: "may", input: given, says: () => "publish", writes: [kernel.writes(shared, { create: true })] });
   const deliver = operation({ ...base("deliver"), id: "mail.deliver", does: "reach", agent: "may", input: given, says: () => "deliver" });
+  const states = kernel.collection({ id: "mail.states", feature: "mail.receipts", place: "device", key: { id }, fields: { note: id } });
+  const keep = operation({ ...base("keep"), id: "mail.keep", does: "write", silent: true, agent: "never", input: given, writes: [kernel.writes(states, { create: true, fields: ["note"] })] });
   const saved = kernel.signal<string>("mail.saved");
-  const of = contract({ id: "mail", collections: [rows, shared], reads: [notes], operations: { save, publish, deliver } });
+  const peek = operation({ ...base("peek"), id: "mail.peek", does: "read", agent: "may", input: given, output: kernel.text(300) });
+  const of = contract({ id: "mail", collections: [rows, shared, states], reads: [notes], operations: { save, publish, deliver, peek, keep } });
   let context: kernel.Context;
   const module: kernel.Module = { of, load: async () => ({ default: kernel.implement(of, ctx => {
     context = ctx;
@@ -48,16 +176,26 @@ function receipts() {
         const note = id === "copy" ? [...tx.all(notes)][0]!.title : id;
         tx.create(rows, { note }, { key: id });
       },
+      keep(tx, { id }) {
+        if (tx.get(states, "state")) tx.change(states, "state", { note: id });
+        else tx.create(states, { note: id }, { key: "state" });
+      },
+      peek: ({ id }) => id === "all" ? [...ctx.own.all(rows)].map(row => row.note).sort().join(",") : ctx.own.get(rows, id)?.note ?? "",
       publish(tx, { id }) { tx.create(shared, { note: id }); },
-      deliver: { async run({ id }) {
+      deliver: { async run({ id }, sender) {
         await ctx.work.run({ lane: "now", from: ctx.own }, async turn => {
           await turn.call(id === "publish" ? publish : save, { id });
-          if (id === "notify") ctx.emit(saved, id);
+          if (id === "notify") {
+            ctx.emit(saved, "explicit", sender);
+            ctx.emit(saved, "before");
+            await wait;
+            ctx.emit(saved, "after");
+          }
         });
       } },
     } };
   }) }) };
-  return { module, rows, shared, save, publish, deliver, saved, get context() { return context; } };
+  return { module, rows, states, shared, save, publish, deliver, saved, peek, keep, get context() { return context; } };
 }
 
 test("an agent can cause a device receipt, not a shared write, a reach or another module's operation in the module's name", { tags: ["ops.operator-attribution"] }, async () => {
@@ -89,6 +227,60 @@ test("an agent can cause a device receipt, not a shared write, a reach or anothe
   assert.equal(own.get(mail.rows, "first"), undefined);
 });
 
+test("a module can create and update its own hidden receipt without a person's press", { tags: ["ops.operator-attribution"] }, async () => {
+  const mail = receipts(), { world, orbit } = await setup([mail.module]);
+  await world.finish(orbit.part("mail").start());
+  const { own, work } = mail.context;
+  assert.equal(own.may(mail.keep).yes, true);
+  await world.finish(own.call(mail.keep, { id: "pending" }));
+  await world.finish(work.run({ from: own }, by => by.call(mail.keep, { id: "done" })));
+  assert.equal(own.get(mail.states, "state")?.note, "done");
+});
+
+test("hidden receipts are not tools and neither an agent nor another module can write them", { tags: ["ops.check-access"] }, async () => {
+  const mail = receipts(), { world, orbit, run, context, me } = await setup([mail.module]);
+  await world.finish(orbit.part("mail").start());
+  const tools = orbit.offered(run.by, run.via).map(op => op.id);
+  assert.ok(tools.includes(mail.save.id) && !tools.includes(mail.keep.id));
+  assert.equal(run.may(mail.keep).yes, false);
+  await assert.rejects(world.finish(run.call(mail.keep, { id: "agent" })), { code: "person-only" });
+  await assert.rejects(world.finish(context.own.call(mail.keep, { id: "other" })), { code: "not-allowed" });
+  assert.equal(me.get(mail.states, "state"), undefined);
+});
+
+test("a module can compose its silent writes, not a look or a write with a wider scope", { tags: ["ops.check-access"] }, async () => {
+  const rows = kernel.collection({ id: "receipts.local", feature: "receipts.keep", place: "device", key: { id }, fields: { note: id } });
+  const local = (verb: string, ...steps: kernel.Operation[]) => operation({ ...base(verb), id: "receipts." + verb, does: "write", silent: true, agent: "may", input: given, with: steps, writes: [kernel.writes(rows, { create: true })] });
+  const save = local("save"), pair = local("pair", save), inspect = local("inspect"), withLook = local("with-look", inspect);
+  const mixed = local("mixed", save, add), nested = local("nested", mixed);
+  const peek = operation({ ...base("peek"), id: "receipts.peek", does: "read", agent: "may", input: given });
+  const of = contract({ id: "receipts", collections: [rows], operations: { save, pair, inspect, withLook, mixed, nested, peek } });
+  let context!: kernel.Context, looked = false;
+  const module: kernel.Module = { of, load: async () => ({ default: kernel.implement(of, ctx => {
+    context = ctx;
+    return { operations: {
+      save(tx, { id }) { tx.create(rows, { note: id }, { key: id }); },
+      pair(tx, input) { tx.do(save, input); tx.do(save, { id: input.id + "-second" }); },
+      inspect: { async look() { looked = true; }, do() {} },
+      withLook() {}, mixed() {}, nested() {},
+      async peek(input) { await ctx.work.run({ from: ctx.own, lane: "now" }, turn => turn.call(inspect, input)); },
+    } };
+  }) }) };
+  const { world, orbit, run, me } = await setup([module]);
+  await world.finish(orbit.part(of.id).start());
+  const { own } = context;
+  assert.equal(await settle(world, run.call(peek, { id: "look" }), 100), "not-allowed");
+  assert.equal(looked, false);
+  for (const op of [inspect, withLook, mixed, nested]) {
+    assert.equal(own.may(op).yes, false, op.id);
+    await assert.rejects(world.finish(own.call(op, { id: "denied" })), { code: "not-allowed" });
+  }
+  assert.equal(own.may(pair).yes, true);
+  const result = await world.finish(own.call(pair, { id: "one" }));
+  assert.equal(result.act, undefined);
+  assert.deepEqual([...me.all(rows)].map(row => row.note).sort(), ["one", "one-second"]);
+});
+
 test("the module's voice cannot pass a private record on through a silent transaction or a job", { tags: ["ops.check-access"] }, async () => {
   const mail = receipts(), { world, orbit, run, me } = await setup([mail.module]);
   await world.finish(orbit.part("mail").start());
@@ -101,6 +293,22 @@ test("the module's voice cannot pass a private record on through a silent transa
   await assert.rejects(world.finish(work.run({ from: own }, turn => turn.call(mail.save, { id: "copy" }))), denied);
   await assert.rejects(world.finish(run.call(mail.deliver, { id: "copy" })), denied);
   assert.equal([...me.all(mail.rows)].length, 0);
+});
+
+test("watched reads through the module voice follow one device record or the whole collection", { tags: ["ops.dispatch"] }, async () => {
+  const mail = receipts(), { me, world } = await setup([mail.module]);
+  const row: string[] = [], all: string[] = [];
+  me.answer(mail.peek, { id: "a" }, answer => row.push(answer));
+  await world.run();
+  await world.finish(mail.context.own.call(mail.save, { id: "b" }));
+  await world.run();
+  assert.deepEqual(row, [""]);
+  me.answer(mail.peek, { id: "all" }, answer => all.push(answer));
+  await world.run();
+  await world.finish(mail.context.own.call(mail.save, { id: "a" }));
+  await world.run();
+  assert.deepEqual(row, ["", "a"]);
+  assert.deepEqual(all, ["b", "a,b"]);
 });
 
 test("a pending module receipt does not change the caller of a separate save or bind its services", { tags: ["ops.operator-attribution"] }, async () => {
@@ -120,37 +328,118 @@ test("a pending module receipt does not change the caller of a separate save or 
   }
 });
 
-test("an implicit notification during a receipt belongs to the active agent, not the module", { tags: ["ops.operator-attribution"] }, async () => {
-  const mail = receipts(), { world, orbit, run } = await setup([mail.module]);
+test("a receipt job notifies in the module voice even after the run stops, unless it names a caller", { tags: ["ops.operator-attribution"] }, async () => {
+  const hold = Promise.withResolvers<void>(), mail = receipts(hold.promise);
+  const { world, orbit, run, stop, me } = await setup([mail.module]);
   await world.finish(orbit.part("mail").start());
   const heard: string[] = [];
-  mail.context.hear(mail.saved, (_, by) => { heard.push(by.by.agent?.id ?? "person"); });
-  await world.finish(run.call(mail.deliver, { id: "notify" }));
-  assert.deepEqual(heard, [agent.id]);
+  mail.context.hear(mail.saved, async (id, by) => {
+    heard.push([id, by.via, by.by.agent?.id, by.may(mail.save).yes, by.may(mail.publish).yes].join(":"));
+    if (id !== "explicit") {
+      await by.call(mail.save, { id: "heard-" + id });
+      await by.call(mail.publish, { id }).then(() => heard.push("published"), error => heard.push((error as kernel.Refusal).code));
+    }
+  });
+  const views: boolean[] = [];
+  me.on(mail.saved, (_, by) => views.push(by.may(mail.publish).yes));
+  const pending = run.call(mail.deliver, { id: "notify" });
+  await world.run(world.now + 100);
+  stop.abort();
+  hold.resolve();
+  await settle(world, pending);
+  assert.deepEqual(heard, [
+    "explicit:automatic:assistant:true:true", "before:module::true:false", "not-allowed",
+    "after:module::true:false", "not-allowed",
+  ]);
+  assert.deepEqual(views, [true, false, false]);
+  assert.ok(me.get(mail.rows, "heard-after"));
+  assert.equal([...me.all(mail.shared)].length, 0);
   assert.throws(() => mail.context.emit(mail.saved, "wrong", mail.context.own), { code: "not-allowed" });
 });
 
-test("a live entry reads a row now, never a deleted row or an expired or unknown run", { tags: ["ops.check-access"] }, async () => {
-  const { make, run, entry, stop, me, world } = await setup();
-  const kept = await make(), gone = await make("gone");
-  assert.equal(entry.get(run, notes, kept)?.title, "first");
-  assert.equal(entry.get(run, notes, gone)?.title, "gone");
-  await world.finish(me.call(erase, { id: gone }, { expect: me.get(notes, gone)!.$.revision }));
-  assert.equal(entry.get(run, notes, gone), undefined);
-  assert.equal(entry.get(me, notes, kept), undefined);
-  assert.equal(entry.get({ ...run }, notes, kept), undefined);
+test("the receiving module can keep a device receipt, not borrow the writer's authority", { tags: ["ops.operator-attribution"] }, async () => {
+  const mail = receipts(), local = kernel.collection({ id: "seen.local", feature: "seen.receipts", place: "device", key: { id }, fields: { note: id } });
+  const mark = operation({ ...base("mark"), id: "seen.mark", does: "write", silent: true, agent: "may", input: given, writes: [kernel.writes(local, { create: true })] });
+  const of = contract({ id: "seen", collections: [local], reads: [mail.rows], operations: { mark } });
+  const heard: string[] = [];
+  const observer: kernel.Module = { of, load: async () => ({ default: kernel.implement(of, ctx => {
+    const remember = (id: string, caller: kernel.Speaker) => {
+      heard.push([id, caller.via, caller.may(mark).yes, caller.may(mail.save).yes, caller.may(add).yes].join(":"));
+      void ctx.work.run({ lane: "now", from: caller }, async turn => {
+        await turn.call(mark, { id });
+        await turn.call(add, { title: id }).then(() => heard.push("published"), error => heard.push(id + ":" + (error as kernel.Refusal).code));
+      });
+    };
+    ctx.live(mail.rows, {}, (rows, _, by) => { if (rows.length) remember("watch", by); });
+    ctx.hear(mail.saved, (id, by) => remember(id, by));
+    return { operations: { mark(tx, { id }) { tx.create(local, { note: id }, { key: id }); } } };
+  }) }) };
+  const { world, orbit, run, me, stop } = await setup([mail.module, observer]);
+  await world.finish(orbit.part("seen").start());
+  await world.run();
+  await world.finish(run.call(mail.deliver, { id: "row" }));
   stop.abort();
-  assert.equal(entry.get(run, notes, kept), undefined);
-  assert.equal(me.get(notes, kept)?.title, "first");
+  await world.finish(mail.context.work.run({ from: mail.context.own }, () => mail.context.emit(mail.saved, "event")));
+  await world.run();
+  assert.deepEqual(heard.sort(), ["event:module:true:false:false", "event:not-allowed", "watch:module:true:false:false", "watch:not-allowed"]);
+  assert.deepEqual([...me.all(local)].map(row => row.note).sort(), ["event", "watch"]);
+  assert.equal(me.get(mail.rows, "row")?.$.made.by, undefined);
+  assert.equal([...me.all(notes)].length, 0);
 });
 
-test("an immediate private read counts against the whole run", { tags: ["ops.check-access"] }, async () => {
-  const { make, run, entry, orbit, me, world } = await setup();
-  const id = await make("mine"), row = me.get(notes, id)!;
-  orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
-  assert.equal(entry.get(run, notes, id)?.title, "mine");
-  assert.equal(entry.drew(run), true);
-  await assert.rejects(world.finish(run.call(add, { title: "copy" })), { code: "private" });
+test("a receipt watcher can send a device write during its turn but cannot keep the caller", { tags: ["ops.operator-attribution"] }, async () => {
+  const mail = receipts(), { world, orbit, me } = await setup([mail.module]);
+  await world.finish(orbit.part("mail").start());
+  let sent: PromiseLike<unknown> | undefined, saved: kernel.Speaker | undefined;
+  mail.context.live(mail.rows, {}, (rows, _, by) => {
+    if (rows.length !== 1) return;
+    saved = by;
+    sent = by.call(mail.save, { id: "heard" });
+  });
+  await world.finish(mail.context.own.call(mail.save, { id: "first" }));
+  await world.run();
+  assert.ok(sent && saved);
+  await sent;
+  assert.ok(me.get(mail.rows, "heard"));
+  await assert.rejects(world.finish(saved.call(mail.save, { id: "late" })), over);
+});
+
+test("a person's save in the same frame cannot widen a receipt watcher or a watched answer", { tags: ["ops.operator-attribution"] }, async () => {
+  const mail = receipts(), { world, orbit, me } = await setup([mail.module]);
+  await world.finish(orbit.part("mail").start());
+  const drawn: string[] = [], ctx = mail.context;
+  ctx.live(mail.rows, {}, (rows, _, by) => { if (rows.length) drawn.push("live:" + rows.length + ":" + by.may(mail.publish).yes); });
+  ctx.answer(mail.peek, { id: "all" }, (text, by) => { if (text) drawn.push("answer:" + text + ":" + by.may(mail.publish).yes); });
+  await world.run();
+  const frame = Promise.withResolvers<void>(), resume = orbit.host.clock.frame;
+  orbit.host.clock.frame = () => frame.promise;
+  try {
+    await world.finish(ctx.own.call(mail.save, { id: "a" }));
+    await world.finish(me.call(mail.save, { id: "b" }));
+  } finally {
+    orbit.host.clock.frame = resume;
+    frame.resolve();
+  }
+  await world.run();
+  assert.deepEqual(drawn.sort(), ["answer:a,b:false", "live:2:false"]);
+});
+
+test("a watcher writing through the module counts the same automatic steps as an ordinary watcher", { tags: ["ops.dispatch"] }, async () => {
+  const writes = async (voice: boolean) => {
+    const mail = receipts(), { world, orbit, me } = await setup([mail.module]);
+    await world.finish(orbit.part("mail").start());
+    let n = 0;
+    const errors: string[] = [], ctx = mail.context;
+    ctx.live(mail.rows, {}, () => {
+      if (++n > 20) return;
+      void ctx.work.run({ lane: "now", ...(voice && { from: ctx.own }) }, turn => turn.call(mail.save, { id: "r" + n }))
+        .catch(error => errors.push(error.code));
+    });
+    await world.run();
+    assert.deepEqual(errors, ["loop"]);
+    return [...me.all(mail.rows)].length;
+  };
+  assert.equal(await writes(true), await writes(false));
 });
 
 test("only agent and tool can obtain the declared entry, and only a live caller of this Orbit can launch it", { tags: ["ops.operator-attribution"] }, async () => {
@@ -234,7 +523,7 @@ test("bounds run after access, before reading, and with the actual proposal; err
   await assert.rejects(world.finish(child.call(add, input)), no);
 });
 
-test("the record, event and log name the agent; the owner takes it back, never the other way round", { tags: ["ops.operator-attribution", "ops.undo"] }, async () => {
+test("the record, event and log name the agent; the owner takes it back, never the other way round", { tags: ["ops.operator-attribution", "ops.undo", "ops.audit-writes"] }, async () => {
   const witness = contract({ id: "witness", name: words("witness"), follows: { added: { event: added, runs: "once", feature: "witness.added" } } });
   const events: kernel.By[] = [];
   const { run, world, me, orbit } = await setup([drive(witness, () => ({ follows: {
@@ -346,8 +635,8 @@ test("private reads restrict the whole run, including children, receipts, direct
       if (id === "delayed") await pending.promise;
       return id === "delayed" ? [...eye.all(notes)][0]!.title : eye.get(notes, id)?.title;
     },
-  } }))]);
-  const open = (from: kernel.Caller) => entry.open({ agent, from, bounds: allow, signal: new AbortController().signal });
+  } }))], allow, ownChat);
+  const open = (from: kernel.Caller) => entry.open({ answer: ownChat, agent, from, bounds: allow, signal: new AbortController().signal });
   const { out: { id } } = await world.finish(run.call(add, { title: "private" }, { key: "mine" }));
   const row = me.get(notes, id)!;
   orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
@@ -411,6 +700,44 @@ test("bounds allow a composed operation but access checks every nested input and
   blocked = false;
   await world.finish(onlyBoth.call(both, { left, right }));
   assert.deepEqual([title(orbit, left), title(orbit, right)], ["blocked", "allowed"]);
+});
+
+test("a note names the entry, not its internal calls, and only that press gets the person's rights", { tags: ["ops.check-access"] }, async () => {
+  const button = operation({ ...base("press"), id: "button.press", does: "reach", agent: "may", inNotes: true, input: given, says: () => "press" });
+  const change = operation({ ...base("change"), id: "button.change", does: "write", agent: "may", input: given, writes: [], with: [rename], says: () => "change" });
+  const of = contract({ id: "button", operations: { button, change }, reads: [notes] });
+  const later: string[] = [];
+  let blocked = true, act: string | undefined;
+  const follow = (who: string, caller: kernel.Speaker) => { later.push([who, caller.via, caller.may(accept).yes].join(":")); };
+  const press = drive(of, context => ({ operations: {
+    button: { async run(input: { id: string }, turn: kernel.Speaker) {
+      assert.equal(turn.may(trash).yes, true);
+      assert.equal(turn.may(accept).yes, true);
+      await turn.call(trash, {});
+      act = (await turn.call(change, input)).act;
+      context.work.after(1, "later", timer => follow("timer", timer), turn);
+      context.live(notes, {}, (_, _d, caller) => follow("watch", caller));
+    } },
+    change(tx: kernel.Tx, { id }: { id: string }) { tx.do(rename, { id, title: "changed" }); },
+  } }));
+  const guard = drive(contract({ id: "access", guards: true }), () => ({ guard: {
+    sees: () => true,
+    may: (asked: kernel.Asked) => blocked && asked.operation === rename && asked.changes?.length
+      ? { yes: false, code: "forbidden", says: words("no change") } : allow(),
+  } }));
+  const { world, orbit, make } = await start([press, guard]);
+  const note = orbit.as({ person: "ada" }, "note"), input = { id: await make() };
+  const click = () => world.finish(note.call(button, input, { press: orbit.press() }));
+  assert.equal(note.may(change).yes, false);
+  await assert.rejects(click(), { code: "forbidden" });
+  assert.equal(title(orbit, input.id), "first");
+  blocked = false;
+  await click();
+  assert.equal(title(orbit, input.id), "changed");
+  assert.equal((await world.finish(orbit.store.log.find(act!)))?.via, "note");
+  await world.run(world.now + 100);
+  assert.deepEqual(later.sort(), ["timer:automatic:false", "watch:automatic:false"]);
+  assert.equal(note.may(change).yes, false);
 });
 
 test("a signal emitted from a read keeps the run after an await and cannot turn into a person's automatic action", { tags: ["ops.check-access"] }, async () => {
@@ -688,10 +1015,10 @@ test("a module context reading a private record marks all overlapping reaches be
       if (id === "waiting") await wait.promise;
       else ctx.get(notes, id);
     } },
-  } }))]);
+  } }))], allow, ownChat);
   const id = await make(), row = me.get(notes, id)!;
   orbit.store.table(notes).rows.get(id)!.shown = { ...row, $: { ...row.$, private: true } };
-  const other = entry.open({ from: me, agent, bounds: allow, signal: new AbortController().signal });
+  const other = entry.open({ answer: ownChat, from: me, agent, bounds: allow, signal: new AbortController().signal });
   const first = run.call(share, { id: "waiting" });
   await world.run(world.now + 25);
   const pending = Promise.allSettled([first, other.call(share, { id })]);
@@ -712,7 +1039,7 @@ test("a private context read ends an overlapping reach before its result can be 
   const { world, me, make, orbit, run } = await setup([
     drive(readModule, ctx => ({ operations: { read: ({ id }: { id: string }) => ctx.get(notes, id)?.title } })),
     drive(sender, () => ({ operations: { transmit: { async run(_: unknown, turn: kernel.Caller) { active = turn.signal; await hold.promise; } } } })),
-  ]);
+  ], allow, ownChat);
   const key = await make("secret"), row = me.get(notes, key)!;
   orbit.store.table(notes).rows.get(key)!.shown = { ...row, $: { ...row.$, private: true } };
   const pending = Promise.resolve(run.call(transmit, { id: "message" })).then(() => "sent", error => error.code);

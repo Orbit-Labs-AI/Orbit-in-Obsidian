@@ -25,7 +25,7 @@ test("a region that a module writes: refused for everybody else with the operati
   const opens = await notes.patch({ path: PATH, since: version, edits: [{ do: "insert", at: at("Why we"), where: "after", text: "```js\nnever closed" }], by: AGENT, key: "open" })
   assert.ok(!opens.ok && opens.refused[0]!.why === "broken", "a fence above it that would swallow it")
   assert.equal(pane.text, TEXT)
-  const change = { path: PATH, by: AGENT, undo: "none" as const, make: (now: { text: string }) => [{ from: now.text.indexOf("7"), to: now.text.indexOf("7") + 1, insert: "8" }] }
+  const free = { work: "upkeep", ask() {}, askFor() {} }, change = { ...free, path: PATH, by: AGENT, undo: "none" as const, make: (now: { text: string }) => [{ from: now.text.indexOf("7"), to: now.text.indexOf("7") + 1, insert: "8" }] }
   const other = await notes.write({ ...change, key: "a", module: "task" })
   assert.ok(!other.ok && other.refused[0]!.why === "managed")
   assert.ok((await notes.write({ ...change, key: "b", module: "decision" })).ok)
@@ -49,7 +49,7 @@ test("Astra structure.mjs: unified verify blocks raw module writes and patch bou
     ["balanced", [{ from: 0, to: 0, insert: "~~~\n" }, { from: raw.length, to: raw.length, insert: "~~~\n" }], "managed"],
   ] as const) {
     const { host, notes } = desk(raw)
-    const r = await notes.write({ path: PATH, by: AGENT, key: name, module: "task", undo: "own step", make: () => changes })
+    const r = await notes.write({ path: PATH, by: AGENT, key: name, module: "task", undo: "own step", work: name, ask() {}, askFor() {}, make: () => changes })
     assert.ok(!r.ok && r.refused[0]!.why === why, `${name}: ${JSON.stringify(r)}`)
     assert.equal(host.files.get(PATH)!, raw)
     assert.equal([...guard.regions(parse(host.files.get(PATH)!))].length, 1)

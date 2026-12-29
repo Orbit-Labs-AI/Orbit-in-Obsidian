@@ -1,4 +1,5 @@
-import type { Keys } from "../../kernel/index.ts";
+import { readReceipt } from "../../contracts/git-backup.ts";
+import { profilePrefix, type Keys } from "../../kernel/index.ts";
 import type { Local } from "./local.ts";
 
 const utf8 = new TextEncoder();
@@ -20,13 +21,30 @@ interface Identity {
   readonly id: string;
   readonly key: string | null;
   readonly privateKey?: CryptoKey;
+  readonly previous?: string;
 }
 
 export interface ThisDevice {
   readonly id: string;
   readonly key: string | null;
+  readonly previous?: string | undefined;
   sign(purpose: string, line: string): Promise<{ line: string; key: string; signature: string }>;
   renew(why: "team" | "removed" | "copied" | "person"): Promise<void>;
+}
+
+export function backupProof(remote: () => string | null, device: ThisDevice) {
+  const scope = async () => {
+    const id = remote();
+    return id ? hash("orbit/obsidian-sync-vault/1\n" + id) : null;
+  };
+  return {
+    scope,
+    async sign(line: string) {
+      const receipt = readReceipt(line);
+      if (!receipt) throw new Error("Invalid backup receipt");
+      return device.key && receipt.vault === await scope() ? device.sign("git-backup", line) : null;
+    },
+  };
 }
 
 export function logKeys(device: ThisDevice, person?: string): Keys | undefined {
@@ -47,34 +65,58 @@ export function logKeys(device: ThisDevice, person?: string): Keys | undefined {
   };
 }
 
-export async function device(local: Local, renewed?: (id: string, why: Parameters<ThisDevice["renew"]>[0]) => Promise<void>): Promise<ThisDevice> {
-  async function create(): Promise<Identity> {
-    const id = random(32);
+type Renewal = Parameters<ThisDevice["renew"]>[0];
+
+interface Area { readonly root: Local; readonly account: { readonly prefix: string } }
+
+export async function device(local: Local, renewed?: (id: string, why: Renewal) => Promise<void>, area?: Area): Promise<ThisDevice> {
+  async function create(why?: Renewal, old?: Identity): Promise<Identity> {
+    const id = random(32), put = new Map<string, unknown>();
+    const previous = why === "removed" ? old?.key : undefined;
+    const next = why === "person" ? random(32) : undefined;
+    if (next) put.set("person", next);
+    async function keep(identity: Identity) {
+      if (area && next) {
+        put.set(area.account.prefix + "device", null);
+        await area.root.write(put.set(profilePrefix(next) + "device", identity));
+      } else await local.write(put.set("device", identity));
+      return identity;
+    }
     try {
       const pair = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
       const key = base64(await crypto.subtle.exportKey("raw", pair.publicKey));
-      const identity = { id, key, privateKey: pair.privateKey };
-      await local.write(new Map([["device", identity]]));
-      return identity;
+      return await keep({ id, key, privateKey: pair.privateKey, ...(previous && { previous }) });
     } catch (error) {
-      if (!(error instanceof DOMException && ["NotSupportedError", "DataCloneError"].includes(error.name))) throw error;
-      const identity = { id, key: null };
-      await local.write(new Map([["device", identity]]));
-      return identity;
+      if (old?.key || !(error instanceof DOMException && ["NotSupportedError", "DataCloneError"].includes(error.name))) throw error;
+      return keep({ id, key: null });
     }
   }
 
   let current = (await local.read(["device"])).get("device") as Identity | undefined ?? await create();
+  let state: "ready" | "changing" | "blocked" = "ready";
   return {
     get id() { return current.id; },
     get key() { return current.key; },
+    get previous() { return current.previous; },
     async sign(purpose, line) {
       if (!purpose || /[\r\n]/.test(purpose)) throw new Error("Invalid signing purpose");
       const { key, privateKey } = current;
-      if (!key || !privateKey) throw new Error("This device cannot sign");
+      if (state !== "ready" || !key || !privateKey) throw new Error("This device cannot sign");
       const signature = await crypto.subtle.sign("Ed25519", privateKey, utf8.encode("orbit/" + purpose + "/1\n" + line));
+      if (state !== "ready" || current.key !== key) throw new Error("This device has changed");
       return { key, line, signature: base64(signature) };
     },
-    async renew(why) { current = await create(); await renewed?.(current.id, why); },
+    async renew(why) {
+      if (state === "changing") throw new Error("This device is already changing");
+      state = "changing";
+      try {
+        current = await create(why, current);
+        await renewed?.(current.id, why);
+        state = "ready";
+      } catch (error) {
+        state = "blocked";
+        throw error;
+      }
+    },
   };
 }

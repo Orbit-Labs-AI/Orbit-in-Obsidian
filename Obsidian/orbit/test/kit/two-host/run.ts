@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
+import { DEFAULT_ORDER_SEED, makeDayActions } from "./day-of-work.ts";
 import { ALL_JOURNEYS, APART_JOURNEYS, journeys } from "./journeys.ts";
 import { judge, judgeAll, readReport } from "./judge.ts";
 import { machineTag } from "./machine.ts";
@@ -13,8 +14,6 @@ import { makeOrbitSeed, makeSeed, validateOrbitPackage } from "./seed.ts";
 import type { AdapterName, JourneyId, Order, Plan, Side } from "./types.ts";
 
 const checkout = resolve(import.meta.dirname, "../../../../..");
-const gate = execFileSync("/usr/bin/which", ["gate"], { encoding: "utf8" }).trim();
-const pairs = resolve(gate, "../../../state/pairs");
 const marker = "ORBIT_REPORT ";
 const relayPrefix = "ORBIT_PAIR ";
 
@@ -26,11 +25,12 @@ function resolveSelection(positionals: string[], set?: string, all?: boolean): J
   if (all) picked.push(...ALL_JOURNEYS);
   else if (set === "apart") picked.push(...APART_JOURNEYS);
   else if (set === "all") picked.push(...ALL_JOURNEYS);
+  else if (set === "full") picked.push(...ALL_JOURNEYS, "day-of-work");
   else if (set) throw new Error(`unknown journey set: ${set}`);
   if (positionals.length) picked.push(...positionals);
   const chosen = picked.length ? [...new Set(picked)] : ["comment-reply"];
   for (const id of chosen) {
-    if (!Object.hasOwn(journeys, id)) throw new Error(`unknown journey: ${id} (known: ${ALL_JOURNEYS.join(", ")})`);
+    if (!Object.hasOwn(journeys, id)) throw new Error(`unknown journey: ${id} (known: ${Object.keys(journeys).join(", ")})`);
   }
   return chosen as JourneyId[];
 }
@@ -43,7 +43,12 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
       run: first.run,
       login: first.people.here,
       adapter,
-      journeys: plans.map(plan => ({ journey: plan.journey, words: plan.words.here })),
+      journeys: plans.map(plan => ({
+        journey: plan.journey,
+        words: plan.words.here,
+        ...(plan.orderSeed ? { orderSeed: plan.orderSeed } : {}),
+        ...(plan.dayActions ? { dayActions: plan.dayActions } : {}),
+      })),
       seed: { repository, host },
     },
     mini: {
@@ -51,16 +56,24 @@ function makeOrders(plans: readonly Plan[], repository: string, host: string, ad
       run: first.run,
       login: first.people.mini,
       adapter,
-      journeys: plans.map(plan => ({ journey: plan.journey, words: plan.words.mini })),
+      journeys: plans.map(plan => ({
+        journey: plan.journey,
+        words: plan.words.mini,
+        ...(plan.orderSeed ? { orderSeed: plan.orderSeed } : {}),
+        ...(plan.dayActions ? { dayActions: plan.dayActions } : {}),
+      })),
     },
   };
 }
 
 async function playPair(plans: readonly Plan[], repository: string, adapter: AdapterName) {
+  const gate = execFileSync("/usr/bin/which", ["gate"], { encoding: "utf8" }).trim();
+  const pairs = resolve(gate, "../../../state/pairs");
   const orders = makeOrders(plans, repository, "peer-host:", adapter);
   const here = JSON.stringify(peerArgv(orders.here));
   const mini = JSON.stringify(peerArgv(orders.mini));
-  const timeoutSeconds = Math.min(900, Math.max(300, plans.length * 180));
+  const hasDay = plans.some(plan => plan.journey === "day-of-work");
+  const timeoutSeconds = Math.min(900, Math.max(hasDay ? 600 : 300, plans.length * 180 + (hasDay ? 240 : 0)));
   const args = [
     "pair", "-w", "2", "-m", "3072", "-t", String(timeoutSeconds), "-q", "900", "-l", "two-host",
     "--here", here, "--mini", mini,
@@ -169,6 +182,7 @@ const { values, positionals } = parseArgs({
     "out-dir": { type: "string" },
     adapter: { type: "string", default: "dev23" },
     package: { type: "string" },
+    "order-seed": { type: "string" },
   },
   allowPositionals: true,
 });
@@ -198,6 +212,7 @@ try {
   const run = randomUUID();
   const machine = machineTag(run);
   const people = { here: "maint", mini: "bob" } as const;
+  const orderSeed = values["order-seed"]?.trim() || DEFAULT_ORDER_SEED;
   const plans: Plan[] = selected.map(id => ({
     run,
     journey: id,
@@ -205,6 +220,7 @@ try {
     machine,
     people,
     words: journeys[id].makeWords(number),
+    ...(id === "day-of-work" ? { orderSeed, dayActions: makeDayActions(orderSeed, number) } : {}),
   }));
 
   const { reports, pair } = values.rehearse

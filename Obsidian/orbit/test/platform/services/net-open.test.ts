@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { contract, implement, operation, Orbit, Refusal, shape, text } from "../../../src/kernel/index.ts";
 import { createObsidianNet } from "../../../src/platform/services/index.ts";
-import { net as netService, type NetRequest } from "../../../src/contracts/services.ts";
+import { net as netService, type NetOpening } from "../../../src/contracts/services.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { createTestServices } from "../../kit/services/index.ts";
 
@@ -31,7 +31,7 @@ async function service(desktop: boolean, maxConcurrent = 6) {
 
 async function controller(desktop: boolean, signal: AbortSignal, maxConcurrent: number) {
   const made = await createObsidianNet({ desktop, isOnline: () => true, maxConcurrent, signal });
-  return { made, open: (url: string, stop = never, more: Partial<NetRequest> = {}) => made.service.open({ url, most: 1 << 20, why: "test", ...more }, stop) };
+  return { made, open: (url: string, stop = never, more: Partial<NetOpening> = {}) => made.service.open({ url, most: 1 << 20, why: "test", ...more }, stop) };
 }
 
 const refused = async (work: Promise<unknown>) => {
@@ -42,34 +42,24 @@ const refused = async (work: Promise<unknown>) => {
 const rest = async (from: AsyncIterable<Uint8Array>) => { let all = ""; for await (const piece of from) all += words(piece); return all; };
 const until = async (true_: () => boolean, what: string) => { for (let i = 0; !true_(); i++) { assert.ok(i < 400, what); await delay(5); } };
 
-test("on desktop every word of an answer arrives while the server is still writing", async t => {
-  let go = () => {};
-  const url = await serve(t, async (req, res) => {
-    assert.equal(req.method, "POST");
-    for (const word of ["one", "two", "three"]) { res.write(word); await new Promise<void>(next => { go = next; }); }
-    res.end();
-  });
-  const { made, open } = await service(true);
-  assert.equal(made.service.streams, true);
-  const answer = await open(url, never, { method: "POST", body: "{}" }), heard: string[] = [];
-  assert.equal(answer.status, 200);
-  for await (const piece of answer.out) { heard.push(words(piece)); go(); }
-  assert.deepEqual(heard, ["one", "two", "three"]);
-  assert.equal(made.stats.active, 0);
-});
-
-test("on a phone the same call gives the finished answer in one piece and says so beforehand", async t => {
-  const url = await serve(t, async (_, res) => { for (const word of ["one", "two", "three"]) { res.write(word); await delay(10); } res.end(); });
-  const { made, open } = await service(false);
-  assert.equal(made.service.streams, false);
-  const answer = await open(url), heard: string[] = [];
-  assert.equal(made.stats.active, 0);
-  for await (const piece of answer.out) heard.push(words(piece));
-  assert.deepEqual(heard, ["onetwothree"]);
-});
-
 for (const desktop of [true, false]) {
   const where = desktop ? "on desktop" : "on a phone";
+
+  test(`every word of an answer arrives while the server is still writing ${where}`, async t => {
+    let go = () => {};
+    const url = await serve(t, async (req, res) => {
+      assert.equal(req.method, "POST");
+      for (const word of ["one", "two", "three"]) { res.write(word); await new Promise<void>(next => { go = next; }); }
+      res.end();
+    });
+    const { made, open } = await service(desktop);
+    assert.equal(made.service.streams, true);
+    const answer = await open(url, never, { method: "POST", body: "{}" }), heard: string[] = [];
+    assert.equal(answer.status, 200);
+    for await (const piece of answer.out) { heard.push(words(piece)); go(); }
+    assert.deepEqual(heard, ["one", "two", "three"]);
+    assert.equal(made.stats.active, 0);
+  });
 
   test(`an open answer keeps the switch, the size and the number of requests of fetch ${where}`, async t => {
     let arrived = 0;
@@ -110,7 +100,7 @@ for (const desktop of [true, false]) {
     assert.equal(reached, 0);
   });
 
-  test(`an answer that breaks off is never taken for a whole one and counts as sent ${where}`, async t => {
+  test(`an answer that breaks off is never taken for a whole one and counts as sent ${where}`, { tags: ["host.unknown-outcome"] }, async t => {
     const url = await serve(t, (req, res) => { if (req.url === "/mute") return void req.socket.destroy(); res.write("half"); setTimeout(() => res.destroy(), 20); });
     const { made, open } = await service(desktop);
     assert.partialDeepStrictEqual(await refused(open(url + "mute")), { code: "failed", sent: undefined });
@@ -196,10 +186,10 @@ for (const desktop of [true, false]) {
   });
 }
 
-test("a growing answer that nobody begins to read is left after the time for silence", async t => {
+for (const desktop of [true, false]) test(`a growing answer that nobody begins to read is left after the time for silence ${desktop ? "on desktop" : "on a phone"}`, async t => {
   let closed = false;
   const url = await serve(t, (_, res) => { res.on("close", () => { closed = true; }); res.write("x"); });
-  const { made, open } = await service(true);
+  const { made, open } = await service(desktop);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { out } = await open(url);
   t.mock.timers.tick(5 * MINUTE - 1);
@@ -211,15 +201,16 @@ test("a growing answer that nobody begins to read is left after the time for sil
   await until(() => closed, "the connection outlived its time");
 });
 
-test("a reader who takes his time between two pieces is not taken for silence", async t => {
+for (const desktop of [true, false]) test(`a reader who takes his time between two pieces is not taken for silence ${desktop ? "on desktop" : "on a phone"}`, async t => {
   const url = await serve(t, (_, res) => { res.write("one"); setTimeout(() => res.end("two"), 20); });
-  const { open } = await service(true);
+  const { open } = await service(desktop);
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const reader = (await open(url)).out[Symbol.asyncIterator]();
   assert.equal(words((await reader.next()).value!), "one");
   t.mock.timers.tick(20 * MINUTE);
   t.mock.timers.reset();
   assert.equal(words((await reader.next()).value!), "two");
+  assert.equal((await reader.next()).done, true);
 });
 
 test("a call that is stopped just as a redirect arrives still ends", async t => {
@@ -232,7 +223,34 @@ test("a call that is stopped just as a redirect arrives still ends", async t => 
   assert.equal(made.stats.active, 0);
 });
 
-test("only a request that found no connection says that nothing was sent", async t => {
+for (const desktop of [true, false]) test(`a body that is a function is asked once, when a place is free and nothing is left to wait for ${desktop ? "on desktop" : "on a phone"}`, async t => {
+  const arrived: string[] = [], url = await serve(t, async (req, res) => { arrived.push(await rest(req)); res.end("ok"); }), { made, open } = await service(desktop, 1);
+  const held = Promise.withResolvers<void>(), slow = await serve(t, async (_, res) => { res.write("first"); await held.promise; res.end(); });
+  const first = open(slow).then(({ out }) => rest(out));
+  await until(() => made.stats.starts === 1, "the first request");
+  let words = "written while it waits", asked = 0;
+  const second = open(url, never, { method: "POST", body: () => { asked++; return words; } });
+  const refusedLater = refused(open(url, never, { method: "POST", body: () => { throw new Refusal("withdrawn", "Withdrawn meanwhile"); } }));
+  await delay(20);
+  assert.equal(asked, 0, "nobody asks before a place is free");
+  words = "as it is at the end";
+  held.resolve();
+  assert.equal(await first, "first");
+  assert.equal(await rest((await second).out), "ok");
+  assert.partialDeepStrictEqual(await refusedLater, { code: "withdrawn", sent: false });
+  assert.deepEqual([asked, arrived, made.stats.active], [1, ["as it is at the end"], 0], "what was refused has left nothing behind, not even its place");
+  assert.equal(await rest((await open(url, never, { method: "POST", body: () => { asked++; return words = "asked again"; } })).out), "ok");
+  assert.deepEqual([asked, arrived.at(-1)], [2, "asked again"], "the same request made again asks again");
+});
+
+test("a function is asked neither for an address that is refused nor after a stop", async () => {
+  const { open } = await service(true), stop = new AbortController(), body = (): string => assert.fail("it was asked");
+  assert.partialDeepStrictEqual(await refused(open("file:///etc/hosts", never, { method: "POST", body })), { code: "invalid", sent: false });
+  stop.abort();
+  assert.partialDeepStrictEqual(await refused(open(NOWHERE, stop.signal, { method: "POST", body })), { code: "stopped", sent: false });
+});
+
+test("only a request that found no connection says that nothing was sent", { tags: ["host.unknown-outcome"] }, async t => {
   const { made, open } = await service(true);
   const closed = tcp.createServer().listen(0, "127.0.0.1");
   await once(closed, "listening");
@@ -250,7 +268,7 @@ test("only a request that found no connection says that nothing was sent", async
   assert.equal(made.stats.active, 0);
 });
 
-test("a second request on a connection that is already open counts as sent when it breaks", async t => {
+test("a second request on a connection that is already open counts as sent when it breaks", { tags: ["host.unknown-outcome"] }, async t => {
   let asked = 0;
   const url = await serve(t, (req, res) => { if (++asked === 1) res.end("first"); else req.socket.destroy(); });
   const { open } = await service(true);
@@ -259,7 +277,7 @@ test("a second request on a connection that is already open counts as sent when 
   assert.equal(asked, 2);
 });
 
-test("on a phone, where nobody learns whether a connection came about, a failure counts as sent", async () => {
+test("on a phone, where nobody learns whether a connection came about, a failure counts as sent", { tags: ["host.unknown-outcome"] }, async () => {
   const { open } = await service(false);
   assert.partialDeepStrictEqual(await refused(open(NOWHERE)), { code: "failed", sent: undefined });
 });

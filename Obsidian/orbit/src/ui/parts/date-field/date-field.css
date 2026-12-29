@@ -104,6 +104,7 @@
 
   .orbit-date-field-slip-quick-btn,
   .orbit-date-field-slip-rep-btn {
+    min-inline-size: 24px;
     min-block-size: var(--orbit-target);
     padding: 2px 8px;
     border-radius: var(--radius-s);
@@ -302,6 +303,10 @@
     gap: 4px;
   }
 
+  .orbit-layer:has(> .orbit-date-field-slip) {
+    scroll-padding-block-end: calc(var(--orbit-target) + 24px);
+  }
+
   .orbit-date-field-slip-foot {
     position: sticky;
     inset-block-end: 0;
@@ -311,5 +316,12 @@
     padding-block: 6px 2px;
     border-block-start: 1px solid var(--orbit-line);
     background: var(--orbit-ground);
+  }
+
+  @media (hover: none) {
+    .orbit-date-field-slip-quick-btn,
+    .orbit-date-field-slip-rep-btn {
+      min-inline-size: var(--orbit-target);
+    }
   }
 }

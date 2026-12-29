@@ -4,7 +4,8 @@ import {
   type FileState,
 } from "../../contracts/document.ts";
 import type { Files, Look, Rec, Stamp } from "../../kernel/index.ts";
-import { findFileInfo, isUnderFolder, normalizePath, samePath } from "./paths.ts";
+import type { moves, outcomes } from "../../contracts/lifecycle.ts";
+import { findFileInfo, isUnderFolder, normalizePath, rebasePath, samePath } from "./paths.ts";
 
 export type FileRecord = Rec<typeof registeredFiles>;
 export type Departures = Map<FileKey, { readonly from: string; readonly to: string | null }>;
@@ -112,8 +113,12 @@ export class RegisterIndex {
     return this.#byKey.get(key);
   }
 
-  cloneRows(): Map<FileKey, FileRecord> {
-    return new Map(this.#byKey);
+  rows(): Iterable<FileRecord> {
+    return this.#byKey.values();
+  }
+
+  get hasLinkedPaths(): boolean {
+    return this.#privateLinks.size > 0 || this.#collidingPaths.size > 0;
   }
 
   rebuild(rows: Iterable<FileRecord>): void {
@@ -460,4 +465,198 @@ export class RegisterIndex {
     const root = this.canonical(key);
     return this.#groupOf.get(root) ?? [root];
   }
+}
+
+export type LifecycleMoveRow = Rec<typeof moves>;
+export type LifecycleOutcomeRow = Rec<typeof outcomes>;
+
+export interface DeletionMeta {
+  readonly at?: string;
+  readonly by?: string;
+}
+
+export type LifecycleResolution =
+  | { readonly is: "deleted"; readonly path: string; readonly file: FileKey | null; readonly at?: string; readonly by?: string }
+  | { readonly is: "moved"; readonly from: string; readonly to: string; readonly file: FileKey | null };
+
+const ISO_MOMENT = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/;
+const MAX_HOPS = 32;
+
+function isValidMoment(value: unknown): value is string {
+  if (typeof value !== "string" || !ISO_MOMENT.test(value)) return false;
+  const day = value.slice(0, 10);
+  return Number.isFinite(Date.parse(value)) && new Date(day).toISOString().startsWith(day);
+}
+
+export function extractDeletionMeta(stamp: Stamp | null | undefined): DeletionMeta {
+  if (!stamp) return {};
+  const at = isValidMoment(stamp.at) ? stamp.at : undefined;
+  const person = typeof stamp.by?.person === "string" ? stamp.by.person.trim().slice(0, 200) : "";
+  const by = person || undefined;
+  return {
+    ...(at !== undefined ? { at } : {}),
+    ...(by !== undefined ? { by } : {}),
+  };
+}
+
+interface AppliedMove {
+  readonly move: LifecycleMoveRow;
+  readonly outcome: LifecycleOutcomeRow;
+  readonly dest: string;
+}
+
+function collectAppliedMoves(
+  moveRows: Iterable<LifecycleMoveRow>,
+  outcomeOf: (ticket: LifecycleMoveRow["ticket"]) => LifecycleOutcomeRow | undefined,
+): AppliedMove[] {
+  const out: AppliedMove[] = [];
+  for (const move of moveRows) {
+    const outcome = outcomeOf(move.ticket);
+    if (!outcome) continue;
+    if (outcome.state !== "applied" && outcome.state !== "not-returned") continue;
+    const dest = normalizePath(outcome.destination || move.destination);
+    out.push({ move, outcome, dest });
+  }
+  out.sort((a, b) => compareStamps(a.move.$.made, b.move.$.made));
+  return out;
+}
+
+function moveTargetForPath(entry: AppliedMove, cleanPath: string): { readonly to: string | null; readonly file: FileKey | null } | undefined {
+  const { move, outcome, dest } = entry;
+  if (outcome.left.some(p => samePath(normalizePath(p), cleanPath))) return undefined;
+  if (outcome.back.some(p => samePath(normalizePath(p), cleanPath))) return undefined;
+
+  const movePath = normalizePath(move.path);
+  if (!move.folder && samePath(movePath, cleanPath)) {
+    return { to: move.action === "delete" ? null : dest || null, file: move.file };
+  }
+  if (move.folder && isUnderFolder(cleanPath, movePath)) {
+    const rebased = move.action === "delete" || !dest ? null : rebasePath(cleanPath, movePath, dest);
+    return { to: rebased, file: null };
+  }
+  for (const along of move.along) {
+    if (samePath(normalizePath(along.path), cleanPath)) {
+      const alongTo = normalizePath(along.to);
+      return { to: move.action === "delete" ? null : alongTo || null, file: null };
+    }
+  }
+  return undefined;
+}
+
+export function resolveLifecycleByPath(
+  moveRows: Iterable<LifecycleMoveRow>,
+  outcomeOf: (ticket: LifecycleMoveRow["ticket"]) => LifecycleOutcomeRow | undefined,
+  startPath: string,
+): LifecycleResolution | undefined {
+  const applied = collectAppliedMoves(moveRows, outcomeOf);
+  if (!applied.length) return undefined;
+
+  let currentPath = normalizePath(startPath);
+  if (!currentPath) return undefined;
+  let afterStamp: Stamp | undefined;
+  let lastFile: FileKey | null = null;
+  let lastDeleted: { readonly path: string; readonly file: FileKey | null; readonly stamp: Stamp } | undefined;
+  let moved = false;
+  const visited = new Set<string>([pathKey(currentPath)]);
+
+  for (let hop = 0; hop < MAX_HOPS; hop++) {
+    let best: { readonly entry: AppliedMove; readonly target: { readonly to: string | null; readonly file: FileKey | null } } | undefined;
+    for (const entry of applied) {
+      if (afterStamp && compareStamps(entry.move.$.made, afterStamp) <= 0) continue;
+      const target = moveTargetForPath(entry, currentPath);
+      if (target) best = { entry, target };
+    }
+    if (!best) break;
+    afterStamp = best.entry.move.$.made;
+    if (best.target.file) lastFile = best.target.file;
+    if (best.entry.move.action === "delete") {
+      lastDeleted = { path: currentPath, file: lastFile, stamp: best.entry.move.$.made };
+      break;
+    }
+    const nextPath = best.target.to;
+    if (!nextPath || samePath(nextPath, currentPath)) break;
+    const nextKey = pathKey(nextPath);
+    if (visited.has(nextKey)) break;
+    visited.add(nextKey);
+    currentPath = nextPath;
+    moved = true;
+  }
+
+  if (lastDeleted) {
+    const meta = extractDeletionMeta(lastDeleted.stamp);
+    return { is: "deleted", path: lastDeleted.path, file: lastDeleted.file, ...meta };
+  }
+  if (moved) {
+    return { is: "moved", from: normalizePath(startPath), to: currentPath, file: lastFile };
+  }
+  return undefined;
+}
+
+export function resolveLifecycleByKey(
+  moveRows: Iterable<LifecycleMoveRow>,
+  outcomeOf: (ticket: LifecycleMoveRow["ticket"]) => LifecycleOutcomeRow | undefined,
+  keys: readonly FileKey[],
+): LifecycleResolution | undefined {
+  const keySet = new Set(keys);
+  if (!keySet.size) return undefined;
+  const applied = collectAppliedMoves(moveRows, outcomeOf);
+  let latest: AppliedMove | undefined;
+  for (const entry of applied) {
+    if (entry.move.file && keySet.has(entry.move.file)) {
+      const movePath = normalizePath(entry.move.path);
+      if (entry.outcome.left.some(p => samePath(normalizePath(p), movePath))) continue;
+      if (entry.outcome.back.some(p => samePath(normalizePath(p), movePath))) continue;
+      latest = entry;
+    }
+  }
+  if (!latest) return undefined;
+  const movePath = normalizePath(latest.move.path);
+  if (latest.move.action === "delete") {
+    const meta = extractDeletionMeta(latest.move.$.made);
+    return { is: "deleted", path: movePath, file: latest.move.file, ...meta };
+  }
+  if (latest.dest && !samePath(latest.dest, movePath)) {
+    const chained = resolveLifecycleByPath(moveRows, outcomeOf, latest.dest);
+    if (chained) return { ...chained, file: chained.file ?? latest.move.file };
+    return { is: "moved", from: movePath, to: latest.dest, file: latest.move.file };
+  }
+  return undefined;
+}
+
+export function findLifecycleDeletionMeta(
+  moveRows: Iterable<LifecycleMoveRow>,
+  outcomeOf: (ticket: LifecycleMoveRow["ticket"]) => LifecycleOutcomeRow | undefined,
+  keys: readonly FileKey[],
+  deletedPath: string | null,
+  goneStamp: Stamp | null | undefined,
+): DeletionMeta {
+  const keySet = new Set(keys);
+  const clean = deletedPath ? normalizePath(deletedPath) : "";
+  const applied = collectAppliedMoves(moveRows, outcomeOf);
+  let matched: AppliedMove | undefined;
+  for (const entry of applied) {
+    if (entry.move.action !== "delete") continue;
+    const byKey = entry.move.file !== null && keySet.has(entry.move.file);
+    const byPath = clean ? moveTargetForPath(entry, clean) !== undefined : false;
+    if (byKey || byPath) matched = entry;
+  }
+  if (matched) {
+    const moveStamp = matched.move.$.made;
+    const moveMeta = extractDeletionMeta(moveStamp);
+    const goneMeta = extractDeletionMeta(goneStamp);
+    const moveMs = moveMeta.at ? Date.parse(moveMeta.at) : NaN;
+    const goneMs = goneMeta.at ? Date.parse(goneMeta.at) : NaN;
+    const preferMove = !goneMeta.at
+      || !goneMeta.by
+      || Boolean(moveStamp.old)
+      || (Number.isFinite(moveMs) && Number.isFinite(goneMs) && goneMs - moveMs >= 0 && goneMs - moveMs < 60_000)
+      || (goneStamp ? compareStamps(moveStamp, goneStamp) >= 0 : true);
+    if (preferMove && (moveMeta.at || moveMeta.by)) {
+      return {
+        ...(moveMeta.at ? { at: moveMeta.at } : goneMeta.at ? { at: goneMeta.at } : {}),
+        ...(moveMeta.by ? { by: moveMeta.by } : goneMeta.by ? { by: goneMeta.by } : {}),
+      };
+    }
+  }
+  return extractDeletionMeta(goneStamp);
 }

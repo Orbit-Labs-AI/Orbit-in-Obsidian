@@ -1,0 +1,49 @@
+{
+  "$description": "Orbit Labs motion as design tokens ($type, $value, $description). brand: the click reveal of the mark in the finalized kit. app: the Orbit app's UI motion. web: the homepage motion as Orbit Labs Page 0.14.0 ships it. Every motion honors the system's reduced-motion setting.",
+  "motion": {
+    "brand": {
+      "$description": "Source: identity/kits/2026-10-28/source/orbit-spec.json (motion) and README.md. The mark tilts from the view pitch (45 degrees) to the wordmark pitch (75 degrees) while it spins once about its own axis and moves into the O; then the letters rise one by one. A second click reverses it.",
+      "reveal-turn": {
+        "$type": "duration",
+        "$value": "1500ms",
+        "$description": "The tilt, spin and move of the mark into the O (121 frames)."
+      },
+      "reveal-spin": {
+        "$type": "number",
+        "$value": 360,
+        "$description": "Degrees the mark spins about its own axis during the turn."
+      },
+      "letter-delay": {
+        "$type": "duration",
+        "$value": "110ms",
+        "$description": "Delay between two letters rising after the O lands."
+      },
+      "letter-rise": {
+        "$type": "duration",
+        "$value": "420ms",
+        "$description": "Duration of one letter's rise."
+      }
+    },
+    "app": {
+      "$description": "Source: the Orbit·知音 Advance prototype (Orbit-Labs-AI/Orbit-Zhiyin e2f69f71, prototypes/advance/src/styles/00-base.css). The Orbit app's one core UI/UX design, products/orbit/app-ui/orbit-app-ui-2026-10-28/, uses the same easing.",
+      "ease": {
+        "$type": "cubicBezier",
+        "$value": [0.2, 0.8, 0.2, 1],
+        "$description": "The app's default easing (--ease)."
+      }
+    },
+    "web": {
+      "$description": "Source: Orbit-Labs-AI/Orbit-Labs-Page 6ceb099, apps/web/src/styles/01-foundation/tokens-and-base.css (--ease) and docs/en-US/motion.md. One O travels the page: the mark opens it, becomes the O of Orbit, unwinds into the feature axis and closes as the app icon.",
+      "ease": {
+        "$type": "cubicBezier",
+        "$value": [0.22, 0.61, 0.36, 1],
+        "$description": "The page's default easing (--ease)."
+      },
+      "intro-letters": {
+        "$type": "duration",
+        "$value": "1100ms",
+        "$description": "Time in the intro when rbit starts to rise beside the landed O, one letter every motion.brand.letter-delay."
+      }
+    }
+  }
+}

@@ -3,10 +3,6 @@ import { forcedOf, lapsedOf, picksOf } from "./picks.ts";
 import type { DraftStore, FieldClock } from "./ports.ts";
 import type { Base, Draft, DraftKey, Picked, SendingQuestion } from "./types.ts";
 
-const PAUSE_MS = 250;
-const RETENTION_DAYS = 90;
-const DAY_MS = 86_400_000;
-
 export type Kept = "nothing" | "kept" | "only here";
 
 export interface Question {
@@ -60,16 +56,16 @@ export class Writing {
   settled = 0;
 
   #due = false;
-  #pendingEdits = 0;
+  #edit = 0;
+  #saved = 0;
   #editedAt: number | string | undefined;
   #confirmed: Draft | undefined;
   #writingLoop: Promise<void> | undefined;
-  #pauseCancel: (() => void) | undefined;
-  #pauseWake: (() => void) | undefined;
   #queue: Promise<void> = Promise.resolve();
   #forgetGen = 0;
   #loadVersion = 0;
   #loaded: Promise<void> | undefined;
+  #reading: Promise<void> | undefined;
   #isLoaded = false;
   #unread = false;
   #join: ((found: Draft) => void) | undefined;
@@ -137,48 +133,37 @@ export class Writing {
     if (this.#loaded && (!this.#unread || this.onItsWay)) return this.#loaded;
     if (this.#forgetGen > 0 && !this.#unread) {
       this.#isLoaded = true;
-      this.#unread = false;
       this.#loaded = Promise.resolve();
-      return this.#loaded;
+    } else {
+      this.#loaded = this.#look();
     }
-    const gen = this.#forgetGen;
-    this.#loaded = this.#store.get(this.key).then(
+    return this.#loaded;
+  }
+
+  #look(): Promise<void> {
+    const gen = this.#forgetGen, again = this.#unread;
+    return this.#reading ??= this.#store.get(this.key).then(
       found => {
+        this.#reading = undefined;
         this.#isLoaded = true;
-        this.#unread = Boolean(found) && this.onItsWay;
-        if (this.#unread) return;
-        if (found && gen === this.#forgetGen) {
-          this.#loadVersion++;
-          this.#join?.(found);
-        }
+        const forgotten = gen !== this.#forgetGen;
+        this.#unread = Boolean(found) && (this.onItsWay || (again && forgotten));
+        if (!found || this.#unread || forgotten) return;
+        this.#loadVersion++;
+        this.#join?.(found);
       },
       () => {
+        this.#reading = undefined;
         this.#isLoaded = true;
         this.#unread = true;
       },
     );
-    return this.#loaded;
-  }
-
-  async #retryRead(targetForgetGen: number): Promise<void> {
-    if (!this.#unread || this.onItsWay) return;
-    try {
-      const found = await this.#store.get(this.key);
-      if (found && (this.onItsWay || targetForgetGen !== this.#forgetGen)) return;
-      this.#unread = false;
-      if (found) {
-        this.#loadVersion++;
-        this.#join?.(found);
-      }
-    } catch {
-      this.#unread = true;
-    }
   }
 
   adopt(draft: Draft): void {
     const { text, picks = [], lapsed = [], base, sending, question, at } = draft;
     this.#confirmed = draft;
-    this.#pendingEdits = 0;
+    this.#saved = ++this.#edit;
     this.#editedAt = at;
     this.text = text;
     this.picks = [...picks];
@@ -194,7 +179,7 @@ export class Writing {
   }
 
   touch(): void {
-    this.#pendingEdits++;
+    this.#edit++;
     this.#editedAt = this.#clock.now();
     this.#confirmed = undefined;
     if (this.kept === "kept") this.kept = "nothing";
@@ -205,22 +190,13 @@ export class Writing {
     }
     this.mergedNotice = false;
     this.mine = true;
+    this.save();
+  }
+
+  save(): void {
+    if (this.#edit === this.#saved && this.kept !== "only here") return;
     this.#due = true;
     this.#writingLoop ??= this.#writeLoop();
-  }
-
-  #cancelPause(): void {
-    const cancel = this.#pauseCancel;
-    this.#pauseCancel = undefined;
-    cancel?.();
-    const wake = this.#pauseWake;
-    this.#pauseWake = undefined;
-    wake?.();
-  }
-
-  stopPendingTimer(): void {
-    this.#due = false;
-    this.#cancelPause();
   }
 
   async #writeLoop(): Promise<void> {
@@ -229,14 +205,6 @@ export class Writing {
         this.#due = false;
         await this.#enqueueSave(this.#forgetGen, false);
         if (!this.mine && !this.#due) break;
-        await new Promise<void>(resolve => {
-          this.#pauseWake = resolve;
-          this.#pauseCancel = this.#clock.after(PAUSE_MS, () => {
-            this.#pauseCancel = undefined;
-            this.#pauseWake = undefined;
-            resolve();
-          });
-        });
       }
     } finally {
       this.#writingLoop = undefined;
@@ -250,8 +218,8 @@ export class Writing {
         await this.#loaded;
         if (targetForgetGen !== this.#forgetGen) return;
       }
-      if (!isForget && this.#unread) {
-        await this.#retryRead(targetForgetGen);
+      if (!isForget && this.#unread && !this.onItsWay) {
+        await this.#look();
         if (targetForgetGen !== this.#forgetGen) return;
       }
       if (!isForget && this.mine) this.read();
@@ -260,7 +228,7 @@ export class Writing {
       const previous = this.#confirmed;
       if (!isForget && previous && previous.text === text && previous.base === base
         && previous.sending === sending && previous.question === sendingQuestion) return;
-      const pending = this.#pendingEdits;
+      const edit = this.#edit;
       const draft: Draft | undefined = own ? {
         key: [...key] as DraftKey,
         text,
@@ -281,9 +249,9 @@ export class Writing {
       } catch {
         kept = "only here";
       }
-      if (targetForgetGen !== this.#forgetGen || pending !== this.#pendingEdits) return;
+      if (targetForgetGen !== this.#forgetGen || edit !== this.#edit) return;
       this.#confirmed = kept === "kept" ? draft : undefined;
-      if (kept !== "only here") this.#pendingEdits = 0;
+      if (kept !== "only here") this.#saved = edit;
       if (kept !== this.kept) {
         this.kept = kept;
         this.tell();
@@ -298,10 +266,10 @@ export class Writing {
     await this.#loaded;
     if (!this.mine) await this.#queue;
     if (this.mine || this.kept === "only here") {
-      this.stopPendingTimer();
+      this.#due = false;
       await this.#enqueueSave(this.#forgetGen, !this.mine);
     }
-    return this.#pendingEdits ? "only here" : this.kept;
+    return this.#edit === this.#saved ? this.kept : "only here";
   }
 
   async confirmSent(sentText: string, base?: Base, clearViews?: () => void): Promise<boolean> {
@@ -322,7 +290,6 @@ export class Writing {
     this.mergedNotice = false;
     this.mine = true;
     this.#due = false;
-    this.#cancelPause();
     await this.#enqueueSave(this.#forgetGen, false);
     return false;
   }
@@ -332,7 +299,7 @@ export class Writing {
     this.#forgetGen++;
     this.settled++;
     this.#editedAt = undefined;
-    this.#pendingEdits = 0;
+    this.#saved = ++this.#edit;
     this.#confirmed = undefined;
     this.kept = "nothing";
     this.text = "";
@@ -350,7 +317,6 @@ export class Writing {
     this.restoredSending = undefined;
     this.mergedNotice = false;
     this.#due = false;
-    this.#cancelPause();
     await this.#enqueueSave(this.#forgetGen, true);
   }
 }
@@ -387,7 +353,6 @@ export class Writings {
       left = true;
       while (known.writing.away) await known.writing.away;
       const kept = await known.writing.flush();
-      if (known.users === 1) known.writing.stopPendingTimer();
       if (!--known.users && kept !== "only here") this.#open.delete(name);
     };
     return { writing: known.writing, first, leave };
@@ -395,14 +360,5 @@ export class Writings {
 
   isOpen(key: DraftKey): boolean {
     return this.#open.has(JSON.stringify(key));
-  }
-
-  async tidy(now = this.clock.now()): Promise<void> {
-    const cutoff = now - RETENTION_DAYS * DAY_MS;
-    for (const { key, at } of await this.store.list()) {
-      if (this.isOpen(key)) continue;
-      const edited = Date.parse(at);
-      if (edited && edited < cutoff) await this.store.delete(key);
-    }
   }
 }

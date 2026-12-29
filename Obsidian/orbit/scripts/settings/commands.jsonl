@@ -13,9 +13,11 @@
 {"id":"config.open","name":{"zh":"在设置中查找","en":"Find in settings"}}
 {"id":"decision.create","name":{"zh":"新建决策","en":"New decision"},"replaces":["team/orbit-decisions/command/insert-decision","team/orbit-decisions/command/start-vote","personal/orbit-board/command/new-choice","personal/orbit-personal/command/insert-choice"]}
 {"id":"decision.open","name":{"zh":"打开决策","en":"Open decisions"},"replaces":["team/orbit-decisions/command/open-decision"]}
+{"id":"editor.focus-panel","name":{"zh":"聚焦笔记面板","en":"Focus note panel"},"when":"a note is open"}
 {"id":"editor.list-drafts","name":{"zh":"列出未发送草稿","en":"List unsent drafts"}}
 {"id":"export.open","name":{"zh":"导出这篇笔记","en":"Export this note"},"when":"a note is open","replaces":["personal/orbit-pdf/command/export"]}
-{"id":"export.run","name":{"zh":"按上次的选项导出这篇笔记","en":"Export this note as last time"},"when":"a note is open and something was exported before; computer","replaces":["personal/orbit-pdf/command/quick-export"]}
+{"id":"export.run","name":{"zh":"按上次的选项导出这篇笔记","en":"Export this note as last time"},"when":"a note is open; computer","replaces":["personal/orbit-pdf/command/quick-export"]}
+{"id":"export.run-word","name":{"zh":"将这篇笔记导出为 Word","en":"Export this note to Word"},"when":"a note is open"}
 {"id":"forge.publish-note","name":{"zh":"把这篇笔记发布到 GitHub","en":"Publish this note to GitHub"},"when":"a note is open and its project has a repository","replaces":["team/orbit-projects/command/publish","personal/orbit-projects/command/publish-note"]}
 {"id":"graph.open","name":{"zh":"打开依赖图","en":"Open the dependency graph"}}
 {"id":"history.open","name":{"zh":"打开这篇笔记的修改记录","en":"Open the edit history of this note"},"when":"a note is open","replaces":["personal/orbit-personal/command/show-history"]}
@@ -47,6 +49,8 @@
 {"id":"system.open-guide","name":{"zh":"打开指南","en":"Open the guide"},"replaces":["team/orbit-identity/command/open-guide","team/orbit-identity/command/start-tour","personal/orbit-personal/command/open-guide"]}
 {"id":"task.new","name":{"zh":"新建任务","en":"New task"},"replaces":["team/orbit-board/command/new-task","personal/orbit-board/command/new-task"]}
 {"id":"transfer.open","name":{"zh":"查看旧版插件","en":"Review legacy plugins"}}
+{"id":"ui.use-orbit-look","name":{"zh":"使用 Orbit 的外观","en":"Use Orbit's own look"}}
+{"id":"ui.use-own-theme","name":{"zh":"换回我自己的主题","en":"Go back to my own theme"}}
 {"old":"team/orbit-split-explorer/command/move-to-folder","fate":"menu","says":{"zh":"Obsidian 自带同样的命令：将文件移动到…","en":"Obsidian has the same command: Move current file to…"}}
 {"old":"personal/orbit-split-explorer/command/move-to-folder","fate":"menu","says":{"zh":"Obsidian 自带同样的命令：将文件移动到…","en":"Obsidian has the same command: Move current file to…"}}
 {"old":"team/orbit-split-explorer/command/show-history","fate":"place","says":{"zh":"在分栏视图的菜单里。","en":"In the menu of split view."}}

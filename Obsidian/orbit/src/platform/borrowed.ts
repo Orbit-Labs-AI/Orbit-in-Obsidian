@@ -5,6 +5,8 @@ export interface CustomCssApi {
   readonly loadedTheme?: string;
   setTheme(name: string): void;
   readThemes(): Promise<void> | void;
+  /** Ends when the window wears the theme that was named, or when Obsidian has held it back. */
+  loadTheme(): Promise<void>;
 }
 
 export interface VaultConfigApi {
@@ -13,6 +15,7 @@ export interface VaultConfigApi {
 
 export interface SyncPluginApi {
   readonly enabled: boolean;
+  readonly instance?: { readonly dataLoaded?: boolean; readonly vaultId?: string | null };
 }
 
 export interface SecretDeleteApi {
@@ -52,16 +55,16 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 export const BORROWED: readonly BorrowedEntry[] = [
   {
     id: "customCss",
-    path: "app.customCss.{theme,setTheme,readThemes}",
+    path: "app.customCss.{theme,setTheme,readThemes,loadTheme}",
     feature: "ui.look",
     desktopOnly: false,
     missing: {
-      en: "Orbit cannot switch themes automatically in this version of Obsidian. Open Settings -> Appearance to choose the theme yourself.",
-      zh: "Orbit 无法在此版本的 Obsidian 中自动切换主题。请打开设置 → 外观手动选择主题。",
+      en: "This version of Obsidian doesn't let Orbit change the theme. Open Settings -> Appearance and choose it there; Orbit's own look is the theme called Orbit.",
+      zh: "这个版本的 Obsidian 不让 Orbit 更换主题。请打开设置 → 外观，在那里选择；Orbit 的外观就是名为 Orbit 的主题。",
     },
     read(app) {
       const css = asRecord(asRecord(app)?.["customCss"]);
-      if (!css || typeof css["theme"] !== "string" || typeof css["setTheme"] !== "function" || typeof css["readThemes"] !== "function") return;
+      if (!css || typeof css["theme"] !== "string" || ["setTheme", "readThemes", "loadTheme"].some(name => typeof css[name] !== "function")) return;
       return css as unknown as CustomCssApi;
     },
   },
@@ -204,7 +207,8 @@ export function probeBorrowed(app: unknown, options: { readonly desktop: boolean
   };
 }
 
-export async function switchTheme(report: BorrowedReport, name: string): Promise<void> {
+/** Answers whether the window wears the theme now, however long this device takes to read it. */
+export async function switchTheme(report: BorrowedReport, name: string): Promise<boolean> {
   const api = report.get("customCss");
   if (!api) throw new Refusal("off", report.explain("customCss"));
   try {
@@ -214,4 +218,5 @@ export async function switchTheme(report: BorrowedReport, name: string): Promise
     report.disable("customCss");
     throw new Refusal("off", report.explain("customCss"));
   }
+  return api.loadTheme().then(() => api.loadedTheme === undefined || api.loadedTheme === name, () => false);
 }

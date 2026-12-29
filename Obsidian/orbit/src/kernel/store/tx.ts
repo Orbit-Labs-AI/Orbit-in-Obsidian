@@ -52,9 +52,11 @@ export class Tx {
   #private: boolean | undefined;
   get private(): boolean { return this.#private ?? false; }
   readonly #shared: boolean;
+  readonly #saved: (() => void)[];
 
-  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false) {
+  constructor(store: Store, by: By, now: number, seed: string | undefined, random: (length: number) => string, owned: (of: AnyCollection) => boolean, within: Within, visible?: () => Look, read: Omit<Look, "by"> = store.lookUp, shared = false, saved: (() => void)[] = []) {
     this.#shared = shared;
+    this.#saved = saved;
     this.#store = store;
     this.by = by;
     this.now = new Date(Math.min(8.64e15, Math.max(-8.64e15, Number.isFinite(now) ? now : 0))).toISOString();
@@ -66,6 +68,8 @@ export class Tx {
     this.#read = read;
   }
 
+  onSaved(fn: () => void): void { this.#check(); this.#saved.push(fn); }
+  readPrivate(): boolean { this.#check(); return this.#read.readPrivate(); }
   get visible(): Look {
     this.#check();
     if (!this.#visible) throw new Refusal("failed", "a caller is required");
@@ -126,7 +130,7 @@ export class Tx {
     const type = Object.values(of.key)[0]!, next = () => this.#seed ? this.#seed + (++this.#made > 1 ? "-" + this.#made : "") : this.#random(16);
     const id = type.check(more.key ?? (type.prefix ? type.prefix + ":" : "") + next(), "key");
     if (this.#store.table(of).rows.has(id) || this.#edits.has(of.id + "/" + id)) throw new Refusal("conflict", "the record already exists or was deleted");
-    if (this.#store.privateRecord(id) && !more.private) separate();
+    if (of.place !== "device" && this.#store.privateRecord(id) && !more.private) separate();
     const edit = this.#edit(of, id, more.private ?? false);
     edit.made = true;
     this.#write(edit, values, true);
@@ -181,7 +185,7 @@ export class Tx {
       } else {
         if (given === null && !type.maybe && !type.apart) throw new Refusal("invalid", "this field cannot be empty", { path: name });
         if (input !== undefined) put(name, given === null ? null : type.check(given, name));
-        after[name] = type.apart ? { long: true, length: String(given ?? "").length } : given;
+        after[name] = type.apart ? { long: true, length: String(given ?? "").length, digest: digest(String(given ?? "")) } : given;
       }
     }
     edit.shown = freeze(after) as Rec<any>;

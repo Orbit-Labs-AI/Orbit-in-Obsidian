@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+"use strict";
+
+import { lstat, readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { BUILD_FILES, enabledConflict } from "../installer/editions.mjs";
+import { applyInstallPlan, planInstallPlugins } from "../orbit-core/build/install-lib.mjs";
+
+const orbitDir = path.dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ID = "orbit";
+const USAGE = "Usage: node install.mjs <vault> [--from <dir>] [--config <name>] [--replace] [--enable] [--dry-run]";
+const LEGACY_REFUSAL = {
+  match: id => Boolean(enabledConflict("orbit", [id])),
+  message: id => `This vault has legacy Orbit plugin ${id} enabled: this version is for a new vault and the old plugins keep working. Nothing was installed.`,
+};
+
+function fail(message) {
+  console.error(`Orbit in Obsidian installer: ${message}`);
+  process.exit(1);
+}
+
+async function statOrNull(target) {
+  try { return await lstat(target); }
+  catch (error) { if (error.code === "ENOENT" || error.code === "ENOTDIR") return null; throw error; }
+}
+
+const args = process.argv.slice(2);
+if (args.includes("--help") || args.includes("-h")) {
+  console.log(USAGE);
+  process.exit(0);
+}
+
+let vaultPath = null;
+let fromDir = "";
+let configDirName = ".obsidian";
+let replace = false;
+let enable = false;
+let dryRun = false;
+
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === "--replace") { replace = true; continue; }
+  if (arg === "--enable") { enable = true; continue; }
+  if (arg === "--dry-run") { dryRun = true; continue; }
+  if (arg === "--from" || arg === "--config") {
+    const val = args[++i];
+    if (!val) fail(USAGE);
+    if (arg === "--from") fromDir = val;
+    else configDirName = val;
+    continue;
+  }
+  if (arg.startsWith("--") || vaultPath !== null) fail(USAGE);
+  vaultPath = arg;
+}
+
+if (!vaultPath) fail(USAGE);
+
+async function resolveSource() {
+  const candidates = fromDir
+    ? [path.resolve(fromDir), path.join(path.resolve(fromDir), PLUGIN_ID), path.join(path.resolve(fromDir), "orbit", "dist")]
+    : [path.join(orbitDir, "dist")];
+  for (const dir of candidates) {
+    const st = await statOrNull(path.join(dir, "manifest.json"));
+    if (st?.isFile() && !st.isSymbolicLink()) return dir;
+  }
+  return null;
+}
+
+const cancellation = new AbortController();
+const cancel = () => cancellation.abort(new Error("Installation interrupted."));
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, cancel);
+
+try {
+  const sourceDir = await resolveSource();
+  if (!sourceDir) fail(`No build of ${PLUGIN_ID} in ${fromDir ? path.resolve(fromDir) : path.join(orbitDir, "dist")}. Build with npm run build first.`);
+  const manifest = JSON.parse(await readFile(path.join(sourceDir, "manifest.json"), "utf8"));
+  if (manifest.id !== PLUGIN_ID) fail(`${sourceDir} holds ${manifest.id}, not ${PLUGIN_ID}.`);
+  if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(manifest.version || "")) fail(`${sourceDir}/manifest.json has an invalid version (${manifest.version || ""}).`);
+
+  const plan = await planInstallPlugins({
+    sources: [{ sourceDir, id: PLUGIN_ID }],
+    vaultPath,
+    configDirName,
+    replace,
+    files: BUILD_FILES,
+    enable,
+    refuseEnabled: LEGACY_REFUSAL,
+  });
+
+  if (dryRun) {
+    const [result] = plan.results;
+    console.log(`Orbit in Obsidian (${result.version}) into ${path.resolve(vaultPath)}:`);
+    for (const name of result.files) console.log(`  file    ${result.id}/${name}`);
+    console.log(`  community-plugins.json: ${plan.enableAdded.length ? `enable ${plan.enableAdded.join(" ")}` : "no change"}`);
+    console.log("Dry run: nothing was changed.");
+    process.exit(0);
+  }
+
+  const installed = await applyInstallPlan(plan, { signal: cancellation.signal });
+  for (const result of installed) console.log(`Installed ${result.id}${result.version ? ` (${result.version})` : ""} in ${result.target}`);
+} catch (error) {
+  fail(error instanceof Error ? error.message : String(error));
+}

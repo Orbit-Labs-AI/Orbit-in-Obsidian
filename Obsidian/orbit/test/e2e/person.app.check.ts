@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { addDays, localDay } from "../../src/shared/day.ts";
 import { formatDay } from "../../src/ui/parts/date-field/calendar.ts";
 import { collectText, validateDocxPackage } from "../modules/export/word/ooxml-validator.ts";
 import { openOrbitApp } from "./app.ts";
@@ -22,7 +23,7 @@ const call = (name: string, input: unknown): Promise<any> => hand.run(async (nam
 const command = (id: string) => hand.run(id => { if (!(window as any).app.commands.executeCommandById(id)) throw new Error("no command " + id); }, id);
 const until = async <T>(label: string, test: () => Promise<T | false | null | undefined | "">): Promise<T> => { for (const end = Date.now() + 20_000; Date.now() < end; await new Promise(done => setTimeout(done, 100))) { const found = await test(); if (found) return found; } throw new Error("never came: " + label); };
 
-const OPEN = ".orbit-dialog, .orbit-pdf-dialog, .modal-container .modal, [role=grid]";
+const OPEN = ".orbit-dialog, .modal-container .modal, [role=grid]";
 const shows = (within: string, words: string) => [...document.querySelectorAll<HTMLElement>(within)].some(one => one.innerText.replace(/\s+/g, " ").includes(words));
 /** The innermost thing in view with these words. */
 const words = (within: string, words: string) => [...document.querySelectorAll<HTMLElement>(within + " *")].filter(one => one.getClientRects().length && one.innerText?.includes(words)).at(-1);
@@ -174,10 +175,10 @@ const css = () => again("the field of my setting", () => hand.reach("the word of
 const exported = async (file: string, notice?: string) => {
   await hand.run(file => {
     (window as any).require("@electron/remote").require("vm").runInThisContext(`process.mainModule.require("electron").dialog.showSaveDialog = async () => ({ canceled: false, filePath: ${JSON.stringify(file)} }); 0`);
-    for (const one of (window as any).app.plugins.plugins.orbit.exportModule.dialogs) one.s.openAfterExport = false;
+    document.querySelector<HTMLElement>(".orbit-dialog [role=switch][aria-checked=true]")?.click();
   }, file);
-  const { waited: over, seen } = notice ? await hand.reachBeside(`the button “Export”`, button, [".orbit-pdf-dialog", "Export"], undoNotice, notice) : { waited: await press("Export", ".orbit-pdf-dialog"), seen: true };
-  await hand.until("the export ends and its dialog closes", () => !document.querySelector(".orbit-pdf-dialog"));
+  const { waited: over, seen } = notice ? await hand.reachBeside(`the button “Export”`, button, [".orbit-dialog", "Export"], undoNotice, notice) : { waited: await press("Export", ".orbit-dialog"), seen: true };
+  await hand.until("the export ends and its dialog closes", () => !document.querySelector(".orbit-dialog"));
   assert.ok(existsSync(file) && (await stat(file)).size > 0, "no file was written");
   if (over) wrong.push("Export could not be pressed at first: " + over);
   if (!seen) wrong.push("the notice with Undo was not shown when Export stood ready");
@@ -207,6 +208,7 @@ try {
     await openBoard();
     await into("the field of the empty board", ".orbit-page-body input");
     await hand.type(FIRST);
+    const defaultDue = addDays(localDay(Date.now()), 7);
     await hand.key(...ENTER);
     await until("the first task", async () => (await holds()).tasks.length === 1);
     await press("List", ".orbit-page");
@@ -224,7 +226,10 @@ try {
     await hand.type(TEXT);
     await hand.key(...ESCAPE);
     await until("the description", async () => (await holds()).tasks[0]!["description"] === TEXT);
-    await press("no due date");
+    assert.equal(await field("due"), defaultDue);
+    const shown = formatDay(defaultDue, "en");
+    await hand.until("the new task is due in seven days", shownDue, shown);
+    await press(shown);
     await hand.reach("the 15th", () => [...document.querySelectorAll("[role=grid] [data-day$='-15']")].at(-1));
     due = await until("the due day", async () => { const day = await field("due"); return typeof day === "string" && /-15$/.test(day) ? day : ""; });
     await hand.until("the due day on screen", shownDue, formatDay(due, "en"));
@@ -284,9 +289,9 @@ try {
   });
   await step("export to PDF", { needs: ["write a note"] }, async () => {
     await openNote(path);
-    await command("orbit:export.run");
-    await hand.until("the preview", () => document.querySelector(".orbit-pdf-dialog .sc canvas"));
-    await look("7-export", ".orbit-pdf-dialog");
+    await command("orbit:export.open");
+    await hand.until("the preview", () => document.querySelector(".orbit-dialog .orbit-export-page canvas"));
+    await look("7-export", ".orbit-dialog");
     const file = join(session.root, "note.pdf");
     await exported(file);
     complete(await hand.run(async file => {
@@ -299,10 +304,10 @@ try {
   });
   await step("export to Word", { needs: ["write a note"] }, async () => {
     await openNote(path);
-    await command("orbit:export.run");
-    await hand.reach("Word", () => document.querySelector(".orbit-pdf-dialog .orbit-export-format button[data-id=docx]"));
+    await command("orbit:export.open");
+    await hand.reach("Word", () => [...document.querySelectorAll(".orbit-dialog [role=radio]")].find(one => one.textContent!.trim() === "Word"));
     const file = join(session.root, "note.docx");
-    await hand.until("what the file will hold", () => { const pane = document.querySelector<HTMLElement>(".orbit-pdf-dialog .orbit-word-pane"); return pane && !pane.hidden && !document.querySelector(".orbit-word-loading"); });
+    await hand.until("what the file will hold", () => document.querySelector(".orbit-dialog .orbit-export-sheet"));
     await exported(file);
     const { errors, xml } = validateDocxPackage(new Uint8Array(await readFile(file)));
     assert.deepEqual(errors, []);
@@ -317,7 +322,7 @@ try {
     kept = await holds();
     await leave();
     await hand.until("the notice with Undo", undoNotice, UNDO_TASK);
-    await command("orbit:export.run");
+    await command("orbit:export.open");
     await exported(join(session.root, "at-once.pdf"), UNDO_TASK);
   });
 

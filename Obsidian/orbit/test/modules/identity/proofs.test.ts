@@ -112,7 +112,7 @@ function mountIdentityDom(
     close() {},
     pressed: () => seat.orbit.press(),
   };
-  drawIdentityPage(() => null)(screen, stay);
+  drawIdentityPage(() => null, () => null)(screen, stay);
   return { win, doc, container, errors };
 }
 

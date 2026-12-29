@@ -1,5 +1,6 @@
 import { signal } from "@preact/signals";
-import { Scope, getIcon, type App } from "obsidian";
+import { Platform, Scope, TFile, TFolder, getIcon, parseFrontMatterAliases, type App } from "obsidian";
+import { canRegisterPath } from "../contracts/document.ts";
 import type { Ground } from "./component.ts";
 import type { Clock } from "./draft.ts";
 import type { Host } from "./host.ts";
@@ -24,7 +25,25 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
     get home() { return { ...first, host, view: life }; },
     life,
     language: around.language,
+    mod: Platform.isMacOS || Platform.isIosApp ? "⌘" : "Ctrl",
     pageWarning: signal(null),
+    *notes() {
+      const pending = [app.vault.getRoot().children.values()];
+      while (pending.length) {
+        const next = pending.at(-1)!.next();
+        if (next.done) { pending.pop(); continue; }
+        const file = next.value;
+        if (file instanceof TFolder) {
+          if (canRegisterPath(file.path)) pending.push(file.children.values());
+        } else if (file instanceof TFile && file.extension.toLowerCase() === "md" && canRegisterPath(file.path)) {
+          const also = parseFrontMatterAliases(app.metadataCache.getFileCache(file)?.frontmatter);
+          yield {
+            get path() { return app.vault.getFileByPath(file.path) === file ? file.path : ""; },
+            changed: file.stat.mtime, ...(also?.length && { also }),
+          };
+        }
+      }
+    },
     clock: around.clock,
     report: (error, pressed) => around.report(error, pressed),
     keep: {
@@ -49,6 +68,13 @@ export function obsidianHost(app: App, around: { readonly language: Host["langua
       return whenActive(app, around.clock, win, () => { app.keymap.pushScope(scope); return () => app.keymap.popScope(scope); }, take);
     },
     front: win => ({ elements: [...win.document.querySelectorAll(FRONT)], presses: PRESSES, bars: [...win.document.querySelectorAll(BARS)], dialog: win.document.querySelector(DIALOG) !== null }),
+    clearDrawers(win) {
+      if (win.document.body.classList.contains("is-sidebar-web-view")) return;
+      if (!Platform.isPhone && !win.document.body.classList.contains("is-phone")) return;
+      for (const split of [app.workspace.leftSplit, app.workspace.rightSplit]) {
+        if (split && !split.collapsed) split.collapse();
+      }
+    },
     above(target, layer) {
       if (target.closest(HIGHER)) return true;
       const dialog = target.closest(".modal-container");

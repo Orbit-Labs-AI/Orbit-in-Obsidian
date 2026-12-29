@@ -101,47 +101,94 @@ body.orbit-diagrams-pele .mermaid > :is(.pele-zoom, .orbit-diagrams-tools) {
 .is-mobile .orbit-diagrams-tools { opacity: 1; }
 .cm-embed-block .orbit-diagrams-tools { right: 38px; }
 
-.modal.orbit-diagrams-modal {
-  width: min(96vw, 1680px);
-  height: min(92vh, 1100px);
-  max-width: none;
-  max-height: none;
-  padding: 0;
-  overflow: hidden;
-}
+@layer orbit.parts {
+  .orbit-dialog-body:has(> .orbit-dialog-text > .orbit-diagram-fullview) {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+  }
 
-.modal.orbit-diagrams-modal .modal-content {
-  position: relative;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-}
+  .orbit-dialog-text:has(> .orbit-diagram-fullview) {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
 
-.orbit-diagrams-stage {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  cursor: grab;
-  touch-action: none;
-  background: var(--orbit-diagram-bg);
-}
+  .orbit-diagram-fullview {
+    position: relative;
+    flex: 1 1 min(68vh, 580px);
+    min-block-size: 240px;
+    inline-size: 100%;
+    overflow: hidden;
+    background: var(--orbit-diagram-bg, var(--orbit-ground));
+  }
 
-.orbit-diagrams-stage.is-dragging { cursor: grabbing; }
-.orbit-diagrams-stage > svg { position: absolute; top: 0; left: 0; max-width: none; transform-origin: 0 0; }
+  .orbit-dialog[data-page] .orbit-diagram-fullview {
+    flex: 1 1 auto;
+    min-block-size: 0;
+  }
 
-.orbit-diagrams-zoombar {
-  position: absolute;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  left: 50%;
-  transform: translateX(-50%);
-  display: flex;
-  gap: 2px;
-  padding: 4px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 10px;
-  background: var(--background-secondary);
-  box-shadow: var(--shadow-s);
+  .orbit-diagrams-stage {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    cursor: grab;
+    touch-action: none;
+    background: var(--orbit-diagram-bg, var(--orbit-ground));
+  }
+
+  .orbit-diagrams-stage:focus { outline: none; }
+  .orbit-diagrams-stage.is-dragging { cursor: grabbing; }
+  .orbit-diagrams-stage > svg { position: absolute; top: 0; left: 0; max-width: none; transform-origin: 0 0; }
+
+  .orbit-diagrams-zoombar {
+    position: absolute;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    padding: 4px;
+    border-radius: var(--orbit-round, 10px);
+    background: color-mix(in srgb, var(--orbit-ground, var(--background-primary)) 86%, transparent);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 2px 12px rgb(0 0 0 / 0.12);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+  }
+
+  .orbit-diagrams-zoombar > .orbit-root {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    inline-size: auto;
+    block-size: auto;
+    container-type: normal;
+  }
+
+  .orbit-diagrams-zoombar .orbit-unfolding-action:nth-of-type(5) {
+    margin-inline-start: 6px;
+  }
+
+  .orbit-diagram-fullview:hover > .orbit-diagrams-zoombar,
+  .orbit-diagrams-zoombar:focus-within,
+  .orbit-dialog[data-page] .orbit-diagrams-zoombar {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  @media (hover: none) {
+    .orbit-diagrams-zoombar { opacity: 1; pointer-events: auto; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .orbit-diagrams-zoombar { transition: none; }
+  }
 }
 
 .orbit-diagrams-probe { position: absolute; visibility: hidden; pointer-events: none; }
@@ -304,6 +351,18 @@ body.orbit-diagrams-pele.orbit-diagrams-full .markdown-source-view.mod-cm6 .cm-e
   body.orbit-diagrams-pele .mermaid > .pele-zoom { display: none; }
   body.orbit-diagrams-theme .markdown-rendered .mermaid,
   body.orbit-diagrams-theme .orbit-diagrams-frame { border-color: #d9d9d9; break-inside: avoid; }
+}
+
+.orbit-diagram-fullview .orbit-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {

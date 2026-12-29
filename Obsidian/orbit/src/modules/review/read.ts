@@ -3,7 +3,7 @@ import { registeredFiles, type FileKey, type FileRegister } from "../../contract
 import { files, type Context, type Day, type Eye, type Files, type Look, type Revision } from "../../kernel/index.ts";
 import { identities } from "../../shared/held.ts";
 import { askerOf, heldOf, mayDo, teamOf, type Held } from "./rights.ts";
-import { canonicalFileKey, inOrder, noteTitle } from "./state.ts";
+import { canonicalFileKey, inOrder, notePrivacy, noteTitle } from "./state.ts";
 import { Versions } from "./versions.ts";
 
 export interface ReviewNow extends ReviewEvaluation {
@@ -36,7 +36,7 @@ export class Reviews {
   }
   /** One review from its records and the version that the note has now. */
   of(look: Look, register: FileRegister | undefined, rows: readonly Review[], version: string | null): ReviewNow {
-    const { solo } = this, first = rows[0]!, file = canonicalFileKey(register, first.file!), about = register?.about(file);
+    const { solo } = this, first = rows[0]!, file = canonicalFileKey(register, first.file!, look), about = register?.about(file, look);
     const { held, team, evaluation } = this.standing(look, rows, version), request = askerOf(held), path = about && about.is !== "unknown" ? about.path : null;
     const can = mayDo({ person: look.by.person, solo, maintains: solo, writes: true, ...look.by.agent && { agent: look.by.agent } }, evaluation, team?.asker ?? null);
     const own = solo ? evaluation.holding : evaluation.people.find(one => one.person === look.by.person)?.decision;
@@ -48,27 +48,27 @@ export class Reviews {
     };
   }
 
-  #groups(look: Pick<Look, "all">, register: FileRegister | undefined): readonly (readonly Review[])[] {
+  #groups(look: Look, register: FileRegister | undefined): readonly (readonly Review[])[] {
     for (const _ of look.all(registeredFiles)) break; // so that a reader who follows reviews also hears of a note that got another name
     const groups = new Map<FileKey, Review[]>();
     for (const row of look.all(reviews)) if (row.file) {
-      const file = canonicalFileKey(register, row.file), group = groups.get(file);
+      const file = canonicalFileKey(register, row.file, look), group = groups.get(file);
       if (group) group.push(row); else groups.set(file, [row]);
     }
     return [...groups].map(([file, rows]) => inOrder(rows, file));
   }
-  #pathOf(register: FileRegister | undefined, rows: readonly Review[]): string | null {
-    const about = register?.about(canonicalFileKey(register, rows[0]!.file!));
-    return about?.is === "here" ? about.path : null;
+  #pathOf(look: Look, register: FileRegister | undefined, rows: readonly Review[]): string | null {
+    const about = register?.about(canonicalFileKey(register, rows[0]!.file!, look), look);
+    return about?.is === "here" && notePrivacy(about.path, look, register) !== "unknown" ? about.path : null;
   }
 
   /** At once, with the versions that are known; `versions.read` or `all` gets the rest. */
   known(look: Look, register: FileRegister | undefined): readonly ReviewNow[] {
-    return this.#groups(look, register).map(rows => { const path = this.#pathOf(register, rows); return this.of(look, register, rows, path && this.versions.peek(path) || null); });
+    return this.#groups(look, register).map(rows => { const path = this.#pathOf(look, register, rows); return this.of(look, register, rows, path && this.versions.peek(path, look, register) || null); });
   }
   async all(look: Eye): Promise<readonly ReviewNow[]> {
     const register = await this.register();
-    await this.versions.read(this.#groups(look, register).flatMap(rows => this.#pathOf(register, rows) ?? []));
+    await this.versions.read(this.#groups(look, register).flatMap(rows => this.#pathOf(look, register, rows) ?? []), look, register);
     return this.known(look, register);
   }
 }

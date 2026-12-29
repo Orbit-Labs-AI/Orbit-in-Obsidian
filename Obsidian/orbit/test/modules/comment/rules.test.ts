@@ -6,8 +6,8 @@ import {
   type CommentKey, type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import {
-  authorPerson, checkDeleteRight, checkDeleteThreadRight, isDurableKey, linesOf, mayChange, myIdsFor,
-  namesFit, readable, sameAgain, sameSending, standingOf, unsettled,
+  authorPerson, checkDeleteRight, checkDeleteThreadRight, isDurableKey, linesOf, myIdsFor,
+  namesFit, readable, sameSending, standingOf, unsettled,
 } from "../../../src/modules/comment/rules.ts";
 import type { By, Key, Open } from "../../../src/kernel/index.ts";
 
@@ -74,73 +74,7 @@ test("durable target keys accept record keys and reject file paths", { tags: ["c
   assert.equal(isDurableKey(""), false);
 });
 
-test("sameAgain detects matching retries and rejects divergent wording, actor, parent, disputes or old records", () => {
-  const base = {
-    thread: "thread:t1",
-    after: "comment:p1",
-    said: { text: "Check totals", names: [{ from: 0, to: 5, target: { b: 2, a: 1 } }] },
-    ...stamped(ann),
-  };
-  assert.equal(sameAgain(base, {
-    thread: "thread:t1",
-    after: "comment:p1",
-    said: { text: "Check totals", names: [{ from: 0, to: 5, target: { a: 1, b: 2 } }] },
-    by: ann,
-  }), true);
-  assert.equal(sameAgain(base, {
-    thread: "thread:t1",
-    after: "comment:p2",
-    said: base.said,
-    by: ann,
-  }), false);
-  assert.equal(sameAgain(base, {
-    thread: "thread:t1",
-    after: null,
-    said: base.said,
-    by: ann,
-  }), false);
-  assert.equal(sameAgain(base, {
-    thread: "thread:t1",
-    after: "comment:p1",
-    said: { text: "Different", names: [] },
-    by: ann,
-  }), false);
-  assert.equal(sameAgain(base, {
-    thread: "thread:t1",
-    after: "comment:p1",
-    said: base.said,
-    by: bo,
-  }), false);
-  assert.equal(sameAgain(base, {
-    thread: "thread:t1",
-    after: "comment:p1",
-    said: base.said,
-    by: hers,
-  }), false);
-  assert.equal(sameAgain(base, {
-    thread: "thread:t2",
-    after: "comment:p1",
-    said: base.said,
-    by: ann,
-  }), false);
-  assert.equal(sameAgain({ ...base, ...stamped(ann, true) }, {
-    thread: "thread:t1",
-    after: "comment:p1",
-    said: base.said,
-    by: ann,
-  }), false);
-  assert.equal(sameAgain({
-    ...base,
-    ...stamped(ann, false, "w.1", [{ is: "other-value", field: "said", value: { text: "Other", names: [] }, wrote: stamped(ann).$.made }]),
-  }, {
-    thread: "thread:t1",
-    after: "comment:p1",
-    said: base.said,
-    by: ann,
-  }), false);
-});
-
-test("sameSending requires live thread, exact kind, and settled non-old records for roots and replies", { tags: ["comment.reply"] }, () => {
+test("sameSending requires live thread, exact kind, and settled non-old records for roots and replies", { tags: ["comment.send-once", "comment.write", "comment.reply"] }, () => {
   const on: Key<"file"> = "file:note1";
   const otherOn: Key<"file"> = "file:note2";
   const threadId: ThreadKey = "thread:t1";
@@ -189,6 +123,11 @@ test("sameSending requires live thread, exact kind, and settled non-old records 
   assert.equal(sameSending({ comment: makeComment({ act: "w.1" }), thread: makeThread({ act: "w.1" }), reads: [] }, replyNow), false);
   assert.equal(sameSending({ comment: makeComment({ act: "w.2" }), thread: undefined, reads: [] }, replyNow), false);
   assert.equal(sameSending({ comment: makeComment({ act: "w.2", after: "comment:p1" }), thread: makeThread({ act: "w.1" }), reads: [] }, { ...replyNow, after: "comment:p2" }), false);
+  assert.equal(sameSending({ comment: makeComment({ act: "w.2", after: "comment:p1" }), thread: makeThread({ act: "w.1" }), reads: [] }, { ...replyNow, after: null }), false);
+  assert.equal(sameSending({ comment: makeComment({ act: "w.2" }), thread: makeThread({ act: "w.1" }), reads: [] }, { ...replyNow, said: { text: "Different", names: [] } }), false);
+  assert.equal(sameSending({ comment: makeComment({ act: "w.2" }), thread: makeThread({ act: "w.1" }), reads: [] }, { ...replyNow, by: bo }), false);
+  assert.equal(sameSending({ comment: makeComment({ act: "w.2" }), thread: makeThread({ act: "w.1" }), reads: [] }, { ...replyNow, by: hers }), false);
+  assert.equal(sameSending({ comment: makeComment({ act: "w.2" }), thread: makeThread({ act: "w.1" }), reads: [] }, { ...replyNow, thread: "thread:t2" }), false);
   assert.equal(sameSending({ comment: makeComment({ act: "w.2", old: true }), thread: makeThread({ act: "w.1" }), reads: [] }, replyNow), false);
 
   const wrote = stamped(ann).$.made;
@@ -260,32 +199,7 @@ test("mention offsets must fit whole UTF-16 characters without splitting surroga
   assert.equal(says("🐋 @Bo", 3, 6), true);
 });
 
-test("authorship edit rules keep personal words out of agent reach", { tags: ["comment.authorship"] }, () => {
-  assert.equal(mayChange(stamped(ann), ann), true);
-  assert.equal(mayChange(stamped(hers), ann), true);
-  assert.equal(mayChange(stamped(hers), hers), true);
-  assert.equal(mayChange(stamped(ann), hers), false);
-  assert.equal(mayChange(stamped(hers), other), false);
-  assert.equal(mayChange(stamped(ann), bo), false);
-  const nobody = { $: { ...stamped(ann).$, made: { ...stamped(ann).$.made, by: undefined } } } as unknown as Parameters<typeof mayChange>[0];
-  assert.equal(mayChange(nobody, ann, () => true), false, "an author that nobody knows gives nobody a right");
-  assert.equal(mayChange(stamped(ann, true), ann), false);
-  assert.equal(mayChange(stamped(ann, true), ann, () => true), true);
-  assert.equal(mayChange(stamped(hers, true), hers, () => true), false);
-  const me: By = { person: "me" };
-  const myAgent: By = { person: "me", agent: { id: "alphaino" } };
-  assert.equal(mayChange(stamped(me), me), false);
-  assert.equal(mayChange(stamped(me), me, () => false, "dev-other"), false);
-  assert.equal(mayChange(stamped(me), me, () => false, "dev-1"), true);
-  assert.equal(mayChange(stamped(me), me, () => true, "dev-other"), true);
-  assert.equal(mayChange(stamped(myAgent), myAgent, () => true, "dev-other"), false);
-  const missingAuthor = { $: { made: { act: "w.2", n: 2, at: "2026-12-29T00:00:00.000Z", device: "dev-1" } } };
-  const nullDevice = { $: { made: { act: "w.3", n: 3, at: "2026-12-29T00:00:00.000Z", by: ann, device: null } } };
-  assert.equal(mayChange(missingAuthor as any, ann, () => true, "dev-1"), false);
-  assert.equal(mayChange(nullDevice as any, ann, () => true, "dev-1"), false);
-});
-
-test("standingOf distinguishes open, resolved and resolved before an unseen reply", () => {
+test("standingOf distinguishes open, resolved and resolved before an unseen reply", { tags: ["comment.resolve"] }, () => {
   assert.deepEqual(standingOf({ resolved: true, $: { open: [] } }), { is: "resolved" });
   assert.deepEqual(standingOf({ resolved: null, $: { open: [] } }), { is: "open" });
   assert.deepEqual(standingOf({
@@ -328,12 +242,12 @@ test("readable task projection hides private comments and closes unclosed code f
   assert.equal(readable([{ ...base, text: "```\na\n```\nb" }]).match(/```/g)?.length, 2);
 });
 
-test("delete and restore declarations are separate from replyTo and declare agent asks and events", { tags: ["comment.delete"] }, () => {
+test("delete and restore declarations are separate from replyTo and allow agents and declare events", { tags: ["comment.delete"] }, () => {
   assert.equal(replyTo.writes.some(rule => rule.delete), false);
   for (const op of [deleteComment, restoreComment, deleteThread, restoreThread]) {
     assert.equal(op.feature, "comment.delete");
     assert.equal(op.does, "write");
-    assert.equal(op.agent, "asks");
+    assert.equal(op.agent, "may");
     assert.ok(op.refuses && "private" in op.refuses);
     if (op !== restoreThread) assert.ok("not-yours" in op.refuses && "old-record" in op.refuses && "unknown-author" in op.refuses, op.id);
     assert.equal(op.writes.some(rule => rule.delete), op !== restoreThread, op.id);

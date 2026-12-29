@@ -1,4 +1,4 @@
-import { service, signal, type Gesture, type Json, type Language, type Moment, type Service, type Signal } from "../kernel/index.ts";
+import { service, signal, type Gesture, type Json, type Language, type Moment, type Origin, type Service, type Signal } from "../kernel/index.ts";
 
 export interface NetRequest {
   readonly url: string;
@@ -7,6 +7,11 @@ export interface NetRequest {
   readonly body?: string | Uint8Array;
   readonly most: number;
   readonly why: string;
+}
+
+/** `body` may be a function: it is asked once a place is free, and nothing is awaited between its answer and the request. If it throws, nothing was sent. */
+export interface NetOpening extends Omit<NetRequest, "body"> {
+  readonly body?: string | Uint8Array | (() => string);
 }
 
 export interface NetResponse {
@@ -23,7 +28,7 @@ export interface NetAnswer {
 
 export interface Net {
   fetch(request: NetRequest, signal: AbortSignal): Promise<NetResponse>;
-  open(request: NetRequest, signal: AbortSignal): Promise<NetAnswer>;
+  open(request: NetOpening, signal: AbortSignal): Promise<NetAnswer>;
   readonly streams: boolean;
   readonly online: boolean;
 }
@@ -122,6 +127,7 @@ export const workers: Service<Workers> = service<Workers>("workers", {
 }, "named", ["start"]);
 
 export interface Surroundings {
+  readonly form: "computer" | "tablet" | "phone";
   readonly language: Language;
   readonly dark: boolean;
   readonly fontSize: number;
@@ -137,6 +143,43 @@ export const surroundings: Service<Surroundings> = service<Surroundings>("surrou
 }, "named");
 
 export const surroundingsChanged: Signal<Surroundings> = signal<Surroundings>("host.surroundingsChanged");
+
+/** The text of a note once it rests, and who changed it. `before` is null where the text before isn't known. */
+export interface PageChange {
+  readonly path: string;
+  readonly origin: Origin;
+  readonly before: string | null;
+  readonly after: string;
+  readonly saved: boolean;
+}
+
+export const pageChanged: Signal<PageChange> = signal<PageChange>("host.pageChanged");
+export const themeFiles = ["theme.css", "manifest.json"] as const;
+export type ThemeFile = typeof themeFiles[number];
+
+/** The themes of Obsidian: which one its window wears, and the folder in which they lie. */
+export interface Themes {
+  /** As Obsidian names it, "" for its own look. Null where this version of Obsidian doesn't say it. */
+  readonly worn: string | null;
+  /** A theme, an accent color or a snippet has been chosen here, or this version of Obsidian doesn't say. */
+  readonly chosen: boolean;
+  /** The accent color that has been chosen; it counts in every theme. */
+  readonly accent: string | null;
+  has(theme: string): Promise<boolean>;
+  /** Null where there is no such file, or only the beginning of what was being written when Obsidian ended. */
+  read(theme: string): Promise<Readonly<Record<ThemeFile, string | null>>>;
+  /** All of them or none. What it answers with puts back what was there before. */
+  write(theme: string, files: Readonly<Partial<Record<ThemeFile, string>>>): Promise<() => Promise<void>>;
+  /** Ends when the window wears it. If it doesn't, the one before is back and this is refused. */
+  wear(theme: string): Promise<void>;
+}
+
+export const themes: Service<Themes> = service<Themes>("themes", {
+  en: "The themes of Obsidian can't be reached here.",
+  zh: "这里无法读取 Obsidian 的主题。",
+}, "named");
+
+export const themeChanged: Signal<string | null> = signal<string | null>("host.themeChanged");
 
 export interface Leaving {
   readonly until: Moment;
@@ -205,4 +248,19 @@ export interface VaultHistory {
 export const vaultHistory: Service<VaultHistory> = service<VaultHistory>("vaultHistory", {
   en: "Git’s history can only be read on a computer, in a vault that is a Git repository.",
   zh: "只有在电脑上、且仓库由 Git 管理时，才能读取 Git 历史。",
+}, "named");
+
+/** Files that belong to private records, such as a picture in a chat. They lie where private records lie, by the same decision in the same place. */
+export interface PrivateFiles {
+  /** How far private records go from here. */
+  readonly reach: "this-device" | "my-devices";
+  /** Gives a name made from the bytes: the same bytes twice are one file. */
+  put(bytes: Uint8Array): Promise<string>;
+  /** Nothing for a file that is not on this device, or not yet. */
+  get(name: string): Promise<Uint8Array | undefined>;
+}
+
+export const privateFiles: Service<PrivateFiles> = service<PrivateFiles>("privateFiles", {
+  en: "This device can’t keep private files yet.",
+  zh: "这台设备暂时不能保存私密文件。",
 }, "named");

@@ -78,6 +78,7 @@ export interface Health {
 export type Fate = "here" | "deleted" | "on-its-way" | "unknown";
 export interface Look {
   readonly by: By;
+  readPrivate(): boolean;
   nameOf(key: string): string;
   get<C extends AnyCollection>(of: C, key: KeyOf<C>): Rec<C> | undefined;
   deleted<C extends AnyCollection>(of: C, key: KeyOf<C>): Rec<C> | undefined;

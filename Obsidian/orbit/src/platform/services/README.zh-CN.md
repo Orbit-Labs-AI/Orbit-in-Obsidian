@@ -5,14 +5,14 @@
 > [!CAUTION]
 > 本开发指南由智能体编写，尚待人工审阅。
 
-服务令牌及其类型在 [`src/contracts/services.ts`](../../contracts/services.ts) 中声明；`files`、`filesChanged` 和 `leaving` 来自内核。模块在操作的 `uses` 中列出所需的每项服务，然后通过 `context.use(service)` 获取；`context.has(service)` 说明该服务是否可用。除 `files` 外，未在任何 `uses` 中列出的服务会以 `off` 拒绝。服务句柄与请求者同时失效：请求者是模块本身，或 `context.use(service, turn)` 中的那一次操作。关闭模块会结束它发起的请求、进程、工作线程和打印；此后保留的句柄会回答 `off`，在其他模块持有的贡献内容中也是如此。内核对真实服务和测试替代品一视同仁。模块通过 `context.hear(signal, handler)` 或 `stay.on(signal, handler)` 订阅宿主信号（`filesChanged`、`surroundingsChanged`、`leaving`）。所有依赖 Node 或 Electron 的代码都位于 [`src/platform/desktop/`](../desktop/)，且仅在桌面端通过字面量动态 `import()` 加载。
+服务令牌及其类型在 [`src/contracts/services.ts`](../../contracts/services.ts) 中声明；`files`、`filesChanged` 和 `leaving` 来自内核。模块在契约或操作的 `uses` 中列出所需的每项服务，然后通过 `context.use(service)` 获取；`context.has(service)` 说明该服务是否可用。除 `files` 外，未在任何 `uses` 中列出的服务会以 `off` 拒绝。服务句柄与请求者同时失效：请求者是模块本身，或 `context.use(service, turn)` 中的那一次操作。关闭模块会结束它发起的请求、进程、工作线程和打印；此后保留的句柄会回答 `off`，在其他模块持有的贡献内容中也是如此。内核对真实服务和测试替代品一视同仁。模块通过 `context.hear(signal, handler)` 或 `stay.on(signal, handler)` 订阅宿主信号（`filesChanged`、`surroundingsChanged`、`leaving`）。所有依赖 Node 或 Electron 的代码都位于 [`src/platform/desktop/`](../desktop/)，且仅在桌面端通过字面量动态 `import()` 加载。
 
 ## 服务可用性与缺失提示
 
 | 服务 | 桌面端 | 手机端 | 缺失时向用户展示的提示（English / 简体中文） |
 | --- | --- | --- | --- |
 | `files` | 支持（Obsidian 笔记库与内存索引） | 支持（Obsidian 笔记库与内存索引） | Vault files are not available on this device. / 当前设备无法访问笔记库文件。 |
-| `surroundings` | 支持（所有窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | 支持（窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
+| `surroundings` | 支持（电脑、所有窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | 支持（手机或平板、窗口、主题、字号、时区、减弱动态效果、网络、同步方式） | Window surroundings are not available on this device. / 当前设备无法读取窗口环境信息。 |
 | `net` | 支持（Node HTTP/HTTPS 流式读取、全局限流、总开关） | 仅支持 WebView 和服务器跨域策略允许的、可取消的 `fetch` 流式请求 | Network access is not available on this device. / 此设备当前无法访问网络。 |
 | `web` | 逐跳核实地址的公网 HTTPS 请求 | 使用 Obsidian 的 `requestUrl`，检查范围见下文 | Public web pages are unavailable on this device. / 此设备无法访问公开网页。 |
 | `secrets` | 支持（Obsidian `secretStorage` / 系统钥匙串） | 支持（Obsidian `secretStorage` / 设备钥匙串） | Secure key storage is not available on this device. / 此设备不支持安全密钥存储。 |
@@ -21,6 +21,7 @@
 | `clipboard` | 支持（Electron 剪贴板并回退至 Web Clipboard） | 支持（WebView 支持时使用 Web Clipboard） | Clipboard access is not available on this device. / 此设备不支持写入剪贴板。 |
 | `saveAs` | 支持（通过 `borrowed` 调用 Electron 保存对话框并原子写入） | 仅在 WebView 提供保存文件选择器时支持，否则缺失 | Saving a file to another folder is not available on this device. / 此设备不支持将文件另存到其他位置。 |
 | `printing` | 支持（隐藏 Electron 窗口渲染 PDF，仅桌面端） | 不支持 | PDF printing is only available on desktop. / 仅桌面端支持 PDF 打印。 |
+| `privateFiles` | 支持（与私密日志同位，原子写入 `.bin`，读取校验 SHA-256） | 支持（经 Obsidian `DataAdapter` 二进制写入或按用户隔离的本机存储） | This device can’t keep private files yet. / 这台设备暂时不能保存私密文件。 |
 
 ## 信号与保证
 
@@ -32,11 +33,12 @@
 - `files.all()` 和 `get()` 查询内存索引。`write(path, seen, text)` 用 `Vault.create` 创建不存在的文件，用 `Vault.process` 在同一步骤中比对和替换内容。其他人先保存了修改时返回 `false`。不会直接调用适配器无条件覆盖未索引的文件。请通过 docmodel 编辑 Markdown。操作中使用 `context.use(files, turn)`，让写入记录模块和执行者，并确保取消后不能开始写入。
 - 手机上，`net` 边读取边检查字节数，超过上限就取消响应，直至取消完成才释放并发名额。如果 WebView 不支持可中止的流式传输，请求会被拒绝，并提示“此手机不支持在下载过程中停止传输或检查响应大小。”不会改用不受限的下载方式重试。
 - 响应跳转到另一个源时，桌面端的 `net` 只带上 `accept`、`accept-language` 和 `content-type`，其他标头只发给调用者指定的主机。手机的 WebView 不会透露跳转目标，因此只要请求带有其他标头，遇到第一次跳转就会被拒绝，即使目标仍在同一主机。只带这三种标头的请求在两端都会跟随跳转。
-- `net.open(request, signal)` 接受与 `fetch` 相同的请求，收到响应标头后立即返回 `{ status, headers, out }`。桌面端的 `out` 逐段增长，服务器会等待读取方；手机上则一次给出完整响应，并预先以 `net.streams` 为 `false` 说明。状态码为 400 及以上的响应也一次给出，没有正文的响应立即结束。如果 `content-length` 超过 `most`，收到标头时就会拒绝。总开关、大小上限（`most`，最多 20 MB）和六个并发名额与 `fetch` 共用；打开的响应会占用名额，直到响应结束、读取方退出循环或 `signal` 中止。
+- `net.open(request, signal)` 接受与 `fetch` 相同的请求，收到响应标头后立即返回 `{ status, headers, out }`。电脑、平板和手机上的 `out` 都在收到每段内容时给出这一段，不等整个回答结束。如果服务商一次发完，就一次读完。状态码为 400 及以上的响应总是一次给出，没有正文的响应立即结束。如果 `content-length` 超过 `most`，收到标头时就会拒绝。总开关、大小上限（`most`，最多 20 MB）和六个并发名额与 `fetch` 共用；打开的响应会占用名额，直到响应结束、读取方退出循环或 `signal` 中止。
+- `net.open` 的正文可以是一个函数。有空余名额并核对过 `signal` 之后，才会调用它一次；从得到正文到发出请求，其间不再等待。必须在最后一刻作出决定的一方，就在这里决定。如果函数抛出拒绝，调用会以这条拒绝结束并带有 `sent: false`，名额随即释放。
 - `net.open` 不跟随跳转。只有未能建立连接时，拒绝结果才带有 `sent: false`；没有此标记，就表示服务器可能已经收到请求。手机在请求开始后无法判断，因此其失败结果不带此标记。
 - 等待服务器数据时，如果 5 分钟没有收到任何字节，或总时长达到 30 分钟，`fetch` 和 `open` 都会以 `too-long` 结束。始终无人开始读取的响应，也会在这 5 分钟后关闭。
 - `surroundingsChanged`：通过 `css-change`、body 类名与样式监听、`prefers-reduced-motion`、`online`/`offline`、`languagechange`、`clock.woke` 以及所有弹出窗口（`window-open`/`window-close`）响应变化，不使用轮询。
-- `leaving`：在 Obsidian `quit`、`window-close`、`pagehide`、`freeze` 以及隐藏态 `visibilitychange` 时触发。直接监听者、内核订阅者和进行中的写入共用 2 秒期限。即使某个监听者挂起，其他保存操作仍会立即启动。
+- `leaving`：在 Obsidian `quit`、`window-close`、`pagehide`、`freeze` 以及隐藏态 `visibilitychange` 时触发。直接监听者、内核订阅者和进行中的写入共用 3 秒期限。即使某个监听者挂起，其他保存操作仍会立即启动。
 - `secrets`：通过 SHA-256 将每个密钥名映射为 `orbit-` 加 56 位十六进制字符的标识，绝不在错误或日志中暴露密钥内容或底层原始报错。
 - 借用的 Obsidian 未公开内部接口统一登记在 [`src/platform/borrowed.ts`](../borrowed.ts)，仅在启动时检查一次（包括用于切换主题的 `app.customCss`）。接口缺失或调用时抛错都只影响对应功能。如果读取字号偏好失败，就从窗口样式获取字号。
 

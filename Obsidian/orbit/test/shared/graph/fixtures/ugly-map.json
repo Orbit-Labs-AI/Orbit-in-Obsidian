@@ -1,1 +1,557 @@
-{"projects":{"steps":9,"projects":[{"project":"coast-map","groups":[{"key":"project:coast-map","goals":[{"task":"U-109","row":0,"parts":{"done":5,"all":9},"chain":["U-111","U-112","U-114"],"days":null}],"flow":{"rows":1,"items":[{"is":"marks","key":"project:coast-map:1","from":1,"to":1,"row":0,"rows":1,"tasks":["U-111"]},{"is":"marks","key":"project:coast-map:2","from":2,"to":2,"row":0,"rows":1,"tasks":["U-112","U-113"]},{"is":"marks","key":"project:coast-map:3","from":3,"to":3,"row":0,"rows":1,"tasks":["U-114"]}],"anyTime":[]}}],"anyTime":[],"closed":[]},{"project":"guide","groups":[{"key":"project:guide","goals":[{"task":"U-001","row":0,"parts":{"done":12,"all":38},"chain":["U-006","U-007","U-008","U-009","U-010","U-011","U-012","U-013","U-014"],"days":18}],"flow":{"rows":1,"items":[{"is":"marks","key":"project:guide:1","from":1,"to":1,"row":0,"rows":1,"tasks":["U-006","U-005"]},{"is":"marks","key":"project:guide:2","from":2,"to":2,"row":0,"rows":1,"tasks":["U-007","U-017","U-018","U-019","U-020","U-021","U-022","U-023","U-024","U-025","U-026","U-027","U-028","U-029","U-030","U-031","U-032","U-033","U-034","U-035"]},{"is":"marks","key":"project:guide:3","from":3,"to":3,"row":0,"rows":1,"tasks":["U-008"]},{"is":"marks","key":"project:guide:4","from":4,"to":4,"row":0,"rows":1,"tasks":["U-009"]},{"is":"marks","key":"project:guide:5","from":5,"to":5,"row":0,"rows":1,"tasks":["U-010"]},{"is":"marks","key":"project:guide:6","from":6,"to":6,"row":0,"rows":1,"tasks":["U-011"]},{"is":"marks","key":"project:guide:7","from":7,"to":7,"row":0,"rows":1,"tasks":["U-012"]},{"is":"marks","key":"project:guide:8","from":8,"to":8,"row":0,"rows":1,"tasks":["U-013"]},{"is":"marks","key":"project:guide:9","from":9,"to":9,"row":0,"rows":1,"tasks":["U-014"]}],"anyTime":[]}}],"anyTime":[{"task":"U-123","collapsed":false,"parts":[],"closed":[]},{"task":"U-121","collapsed":false,"parts":[],"closed":[]}],"closed":["U-136","U-154","U-155","U-156","U-157","U-158","U-159","U-160","U-161","U-162","U-163","U-164","U-165","U-166","U-167","U-168","U-169","U-170","U-171","U-172","U-173","U-174","U-175"]},{"project":"water-lab","groups":[{"key":"project:water-lab","goals":[{"task":"U-085","row":0,"parts":{"done":13,"all":17},"chain":["U-090","U-092","U-093"],"days":null}],"flow":{"rows":1,"items":[{"is":"marks","key":"project:water-lab:1","from":1,"to":1,"row":0,"rows":1,"tasks":["U-090"]},{"is":"marks","key":"project:water-lab:2","from":2,"to":2,"row":0,"rows":1,"tasks":["U-092","U-091"]},{"is":"marks","key":"project:water-lab:3","from":3,"to":3,"row":0,"rows":1,"tasks":["U-093"]}],"anyTime":[]}}],"anyTime":[],"closed":["U-122","U-127","U-128","U-132","U-134","U-190","U-191","U-192","U-193","U-194"]},{"project":"tidelog","groups":[{"key":"project:tidelog","goals":[{"task":"U-051","row":0,"parts":{"done":14,"all":23},"chain":["U-056","U-057"],"days":6}],"flow":{"rows":1,"items":[{"is":"marks","key":"project:tidelog:1","from":1,"to":1,"row":0,"rows":1,"tasks":["U-056"]},{"is":"marks","key":"project:tidelog:2","from":2,"to":2,"row":0,"rows":1,"tasks":["U-057","U-058","U-059","U-060","U-061","U-063","U-065","U-066"]}],"anyTime":[]}}],"anyTime":[{"task":"U-131","collapsed":false,"parts":[],"closed":[]}],"closed":["U-124","U-126","U-130","U-137","U-176","U-177","U-178","U-179","U-180","U-181","U-182","U-183","U-184","U-185","U-186","U-187","U-188","U-189"]},{"project":"rings","groups":[],"anyTime":[],"closed":["U-133","U-195","U-196","U-197","U-198"]},{"project":"dna-assay","groups":[],"anyTime":[],"closed":["U-135","U-199","U-200"]},{"project":null,"groups":[],"anyTime":[{"task":"U-125","collapsed":false,"parts":[],"closed":[]}],"closed":["U-129","U-138","U-139","U-140","U-141","U-142","U-143","U-144","U-145","U-146","U-147","U-148","U-149","U-150","U-151","U-152","U-153"]}],"lines":[],"faults":[]},"goals":{"steps":9,"projects":[{"project":"coast-map","groups":[{"key":"group:U-109","goals":[{"task":"U-109","row":0,"parts":{"done":5,"all":9},"chain":["U-111","U-112","U-114"],"days":null}],"flow":{"rows":1,"items":[{"is":"frame","key":"U-109","from":1,"to":9,"row":0,"rows":1,"task":"U-109","collapsed":true,"flow":{"rows":1,"items":[{"is":"marks","key":"U-109:1","from":1,"to":1,"row":0,"rows":1,"tasks":["U-111"]},{"is":"marks","key":"U-109:2","from":2,"to":2,"row":0,"rows":1,"tasks":["U-112","U-113"]},{"is":"marks","key":"U-109:3","from":3,"to":3,"row":0,"rows":1,"tasks":["U-114"]}],"anyTime":[]},"closed":["U-110","U-115","U-117","U-118","U-119","U-120"]}],"anyTime":[]}}],"anyTime":[],"closed":[]},{"project":"guide","groups":[{"key":"group:U-001","goals":[{"task":"U-001","row":1,"parts":{"done":12,"all":38},"chain":["U-006","U-007","U-008","U-009","U-010","U-011","U-012","U-013","U-014"],"days":18}],"flow":{"rows":2,"items":[{"is":"marks","key":"marks:U-006:1","from":1,"to":1,"row":0,"rows":1,"tasks":["U-006"]},{"is":"marks","key":"marks:U-006:2","from":2,"to":2,"row":0,"rows":1,"tasks":["U-007"]},{"is":"marks","key":"marks:U-006:3","from":3,"to":3,"row":0,"rows":1,"tasks":["U-008"]},{"is":"frame","key":"U-001","from":1,"to":9,"row":1,"rows":1,"task":"U-001","collapsed":true,"flow":{"rows":1,"items":[{"is":"marks","key":"U-001:1","from":1,"to":1,"row":0,"rows":1,"tasks":["U-005"]},{"is":"marks","key":"U-001:2","from":2,"to":2,"row":0,"rows":1,"tasks":["U-017","U-018","U-019","U-020","U-021","U-022","U-023","U-024","U-025","U-026","U-027","U-028","U-029","U-030","U-031","U-032","U-033","U-034","U-035"]},{"is":"marks","key":"U-001:4","from":4,"to":4,"row":0,"rows":1,"tasks":["U-009"]},{"is":"marks","key":"U-001:5","from":5,"to":5,"row":0,"rows":1,"tasks":["U-010"]},{"is":"marks","key":"U-001:6","from":6,"to":6,"row":0,"rows":1,"tasks":["U-011"]},{"is":"marks","key":"U-001:7","from":7,"to":7,"row":0,"rows":1,"tasks":["U-012"]},{"is":"marks","key":"U-001:8","from":8,"to":8,"row":0,"rows":1,"tasks":["U-013"]},{"is":"marks","key":"U-001:9","from":9,"to":9,"row":0,"rows":1,"tasks":["U-014"]}],"anyTime":[]},"closed":["U-047","U-049","U-050"]}],"anyTime":[]}}],"anyTime":[{"task":"U-123","collapsed":false,"parts":[],"closed":[]},{"task":"U-121","collapsed":false,"parts":[],"closed":[]}],"closed":["U-136","U-154","U-155","U-156","U-157","U-158","U-159","U-160","U-161","U-162","U-163","U-164","U-165","U-166","U-167","U-168","U-169","U-170","U-171","U-172","U-173","U-174","U-175"]},{"project":"water-lab","groups":[{"key":"group:U-085","goals":[{"task":"U-085","row":0,"parts":{"done":13,"all":17},"chain":["U-090","U-092","U-093"],"days":null}],"flow":{"rows":1,"items":[{"is":"frame","key":"U-085","from":1,"to":9,"row":0,"rows":1,"task":"U-085","collapsed":true,"flow":{"rows":1,"items":[{"is":"marks","key":"U-085:1","from":1,"to":1,"row":0,"rows":1,"tasks":["U-090"]},{"is":"marks","key":"U-085:2","from":2,"to":2,"row":0,"rows":1,"tasks":["U-092","U-091"]},{"is":"marks","key":"U-085:3","from":3,"to":3,"row":0,"rows":1,"tasks":["U-093"]}],"anyTime":[]},"closed":["U-086","U-094","U-096","U-097","U-098","U-099","U-100","U-101","U-102","U-103","U-104","U-105","U-106","U-107","U-108"]}],"anyTime":[]}}],"anyTime":[],"closed":["U-122","U-127","U-128","U-132","U-134","U-190","U-191","U-192","U-193","U-194"]},{"project":"tidelog","groups":[{"key":"group:U-051","goals":[{"task":"U-051","row":0,"parts":{"done":14,"all":23},"chain":["U-056","U-057"],"days":6}],"flow":{"rows":1,"items":[{"is":"frame","key":"U-051","from":1,"to":9,"row":0,"rows":1,"task":"U-051","collapsed":true,"flow":{"rows":1,"items":[{"is":"marks","key":"U-051:1","from":1,"to":1,"row":0,"rows":1,"tasks":["U-056"]},{"is":"marks","key":"U-051:2","from":2,"to":2,"row":0,"rows":1,"tasks":["U-057","U-058","U-059","U-060","U-061","U-063","U-065","U-066"]}],"anyTime":[]},"closed":["U-052","U-062","U-064","U-067","U-068","U-070","U-071","U-072","U-073","U-074","U-075","U-076","U-077","U-078","U-079","U-080","U-081","U-082","U-083","U-084"]}],"anyTime":[]}}],"anyTime":[{"task":"U-131","collapsed":false,"parts":[],"closed":[]}],"closed":["U-124","U-126","U-130","U-137","U-176","U-177","U-178","U-179","U-180","U-181","U-182","U-183","U-184","U-185","U-186","U-187","U-188","U-189"]},{"project":"rings","groups":[],"anyTime":[],"closed":["U-133","U-195","U-196","U-197","U-198"]},{"project":"dna-assay","groups":[],"anyTime":[],"closed":["U-135","U-199","U-200"]},{"project":null,"groups":[],"anyTime":[{"task":"U-125","collapsed":false,"parts":[],"closed":[]}],"closed":["U-129","U-138","U-139","U-140","U-141","U-142","U-143","U-144","U-145","U-146","U-147","U-148","U-149","U-150","U-151","U-152","U-153"]}],"lines":[{"from":"U-006","to":"U-007","source":"marks:U-006:1","target":"marks:U-006:2","deciding":true,"late":false},{"from":"U-007","to":"U-008","source":"marks:U-006:2","target":"marks:U-006:3","deciding":true,"late":true},{"from":"U-008","to":"U-009","source":"marks:U-006:3","target":"U-001","deciding":true,"late":false},{"from":"U-006","to":"U-015","source":"marks:U-006:1","target":"U-001","deciding":false,"late":false}],"faults":[]},"parts":{"steps":9,"projects":[{"project":"coast-map","groups":[{"key":"group:U-109","goals":[{"task":"U-109","row":0,"parts":{"done":5,"all":9},"chain":["U-111","U-112","U-114"],"days":null}],"flow":{"rows":3,"items":[{"is":"frame","key":"U-109","from":1,"to":9,"row":0,"rows":3,"task":"U-109","collapsed":false,"flow":{"rows":2,"items":[{"is":"task","key":"U-111","from":1,"to":1,"row":0,"rows":1,"task":"U-111"},{"is":"task","key":"U-112","from":2,"to":2,"row":0,"rows":1,"task":"U-112"},{"is":"task","key":"U-114","from":3,"to":3,"row":0,"rows":1,"task":"U-114"},{"is":"task","key":"U-113","from":2,"to":2,"row":1,"rows":1,"task":"U-113"}],"anyTime":[]},"closed":["U-110","U-115","U-117","U-118","U-119","U-120"]}],"anyTime":[]}}],"anyTime":[],"closed":[]},{"project":"guide","groups":[{"key":"group:U-001","goals":[{"task":"U-001","row":1,"parts":{"done":12,"all":38},"chain":["U-006","U-007","U-008","U-009","U-010","U-011","U-012","U-013","U-014"],"days":18}],"flow":{"rows":5,"items":[{"is":"task","key":"U-006","from":1,"to":1,"row":0,"rows":1,"task":"U-006"},{"is":"task","key":"U-007","from":2,"to":2,"row":0,"rows":1,"task":"U-007"},{"is":"task","key":"U-008","from":3,"to":3,"row":0,"rows":1,"task":"U-008"},{"is":"frame","key":"U-001","from":1,"to":9,"row":1,"rows":4,"task":"U-001","collapsed":false,"flow":{"rows":2,"items":[{"is":"frame","key":"U-015","from":2,"to":2,"row":0,"rows":2,"task":"U-015","collapsed":true,"flow":{"rows":1,"items":[{"is":"marks","key":"U-015:2","from":2,"to":2,"row":0,"rows":1,"tasks":["U-017","U-018","U-019","U-020","U-021","U-022","U-023","U-024","U-025","U-026","U-027","U-028","U-029","U-030","U-031","U-032","U-033","U-034","U-035"]}],"anyTime":[]},"closed":["U-016","U-036","U-037","U-038","U-039","U-040","U-041","U-042","U-043","U-044","U-045","U-046"]},{"is":"task","key":"U-009","from":4,"to":4,"row":0,"rows":1,"task":"U-009"},{"is":"task","key":"U-010","from":5,"to":5,"row":0,"rows":1,"task":"U-010"},{"is":"task","key":"U-011","from":6,"to":6,"row":0,"rows":1,"task":"U-011"},{"is":"task","key":"U-012","from":7,"to":7,"row":0,"rows":1,"task":"U-012"},{"is":"task","key":"U-013","from":8,"to":8,"row":0,"rows":1,"task":"U-013"},{"is":"task","key":"U-014","from":9,"to":9,"row":0,"rows":1,"task":"U-014"}],"anyTime":[{"task":"U-002","collapsed":true,"parts":[{"task":"U-003","collapsed":true,"parts":[{"task":"U-004","collapsed":true,"parts":[{"task":"U-005","collapsed":false,"parts":[],"closed":[]}],"closed":[]}],"closed":[]}],"closed":[]}]},"closed":["U-047","U-049","U-050"]}],"anyTime":[]}}],"anyTime":[{"task":"U-123","collapsed":false,"parts":[],"closed":[]},{"task":"U-121","collapsed":false,"parts":[],"closed":[]}],"closed":["U-136","U-154","U-155","U-156","U-157","U-158","U-159","U-160","U-161","U-162","U-163","U-164","U-165","U-166","U-167","U-168","U-169","U-170","U-171","U-172","U-173","U-174","U-175"]},{"project":"water-lab","groups":[{"key":"group:U-085","goals":[{"task":"U-085","row":0,"parts":{"done":13,"all":17},"chain":["U-090","U-092","U-093"],"days":null}],"flow":{"rows":3,"items":[{"is":"frame","key":"U-085","from":1,"to":9,"row":0,"rows":3,"task":"U-085","collapsed":false,"flow":{"rows":2,"items":[{"is":"task","key":"U-090","from":1,"to":1,"row":0,"rows":1,"task":"U-090"},{"is":"task","key":"U-092","from":2,"to":2,"row":0,"rows":1,"task":"U-092"},{"is":"task","key":"U-093","from":3,"to":3,"row":0,"rows":1,"task":"U-093"},{"is":"task","key":"U-091","from":2,"to":2,"row":1,"rows":1,"task":"U-091"}],"anyTime":[]},"closed":["U-086","U-094","U-096","U-097","U-098","U-099","U-100","U-101","U-102","U-103","U-104","U-105","U-106","U-107","U-108"]}],"anyTime":[]}}],"anyTime":[],"closed":["U-122","U-127","U-128","U-132","U-134","U-190","U-191","U-192","U-193","U-194"]},{"project":"tidelog","groups":[{"key":"group:U-051","goals":[{"task":"U-051","row":0,"parts":{"done":14,"all":23},"chain":["U-056","U-057"],"days":6}],"flow":{"rows":4,"items":[{"is":"frame","key":"U-051","from":1,"to":9,"row":0,"rows":4,"task":"U-051","collapsed":false,"flow":{"rows":3,"items":[{"is":"task","key":"U-056","from":1,"to":1,"row":0,"rows":1,"task":"U-056"},{"is":"bundle","key":"bundle:U-057","from":2,"to":9,"row":0,"rows":3,"tasks":["U-057","U-058","U-059","U-060","U-061","U-063","U-065","U-066"]}],"anyTime":[]},"closed":["U-052","U-062","U-064","U-067","U-068","U-070","U-071","U-072","U-073","U-074","U-075","U-076","U-077","U-078","U-079","U-080","U-081","U-082","U-083","U-084"]}],"anyTime":[]}}],"anyTime":[{"task":"U-131","collapsed":false,"parts":[],"closed":[]}],"closed":["U-124","U-126","U-130","U-137","U-176","U-177","U-178","U-179","U-180","U-181","U-182","U-183","U-184","U-185","U-186","U-187","U-188","U-189"]},{"project":"rings","groups":[],"anyTime":[],"closed":["U-133","U-195","U-196","U-197","U-198"]},{"project":"dna-assay","groups":[],"anyTime":[],"closed":["U-135","U-199","U-200"]},{"project":null,"groups":[],"anyTime":[{"task":"U-125","collapsed":false,"parts":[],"closed":[]}],"closed":["U-129","U-138","U-139","U-140","U-141","U-142","U-143","U-144","U-145","U-146","U-147","U-148","U-149","U-150","U-151","U-152","U-153"]}],"lines":[{"from":"U-006","to":"U-007","source":"U-006","target":"U-007","deciding":true,"late":false},{"from":"U-007","to":"U-008","source":"U-007","target":"U-008","deciding":true,"late":true},{"from":"U-008","to":"U-009","source":"U-008","target":"U-009","deciding":true,"late":false},{"from":"U-009","to":"U-010","source":"U-009","target":"U-010","deciding":true,"late":false},{"from":"U-010","to":"U-011","source":"U-010","target":"U-011","deciding":true,"late":false},{"from":"U-011","to":"U-012","source":"U-011","target":"U-012","deciding":true,"late":false},{"from":"U-012","to":"U-013","source":"U-012","target":"U-013","deciding":true,"late":false},{"from":"U-013","to":"U-014","source":"U-013","target":"U-014","deciding":true,"late":false},{"from":"U-006","to":"U-015","source":"U-006","target":"U-015","deciding":false,"late":false},{"from":"U-056","to":"U-057","source":"U-056","target":"bundle:U-057","deciding":true,"late":false},{"from":"U-056","to":"U-058","source":"U-056","target":"bundle:U-057","deciding":false,"late":true},{"from":"U-056","to":"U-059","source":"U-056","target":"bundle:U-057","deciding":false,"late":false},{"from":"U-056","to":"U-060","source":"U-056","target":"bundle:U-057","deciding":false,"late":false},{"from":"U-056","to":"U-061","source":"U-056","target":"bundle:U-057","deciding":false,"late":false},{"from":"U-056","to":"U-063","source":"U-056","target":"bundle:U-057","deciding":false,"late":false},{"from":"U-056","to":"U-065","source":"U-056","target":"bundle:U-057","deciding":false,"late":false},{"from":"U-056","to":"U-066","source":"U-056","target":"bundle:U-057","deciding":false,"late":false},{"from":"U-090","to":"U-091","source":"U-090","target":"U-091","deciding":false,"late":false},{"from":"U-090","to":"U-092","source":"U-090","target":"U-092","deciding":true,"late":false},{"from":"U-091","to":"U-093","source":"U-091","target":"U-093","deciding":false,"late":true},{"from":"U-092","to":"U-093","source":"U-092","target":"U-093","deciding":true,"late":true},{"from":"U-111","to":"U-112","source":"U-111","target":"U-112","deciding":true,"late":false},{"from":"U-111","to":"U-113","source":"U-111","target":"U-113","deciding":false,"late":false},{"from":"U-112","to":"U-114","source":"U-112","target":"U-114","deciding":true,"late":false},{"from":"U-113","to":"U-114","source":"U-113","target":"U-114","deciding":false,"late":false}],"faults":[]},"tasks":{"steps":9,"projects":[{"project":"coast-map","groups":[{"key":"group:U-109","goals":[{"task":"U-109","row":0,"parts":{"done":5,"all":9},"chain":["U-111","U-112","U-114"],"days":null}],"flow":{"rows":3,"items":[{"is":"frame","key":"U-109","from":1,"to":9,"row":0,"rows":3,"task":"U-109","collapsed":false,"flow":{"rows":2,"items":[{"is":"task","key":"U-111","from":1,"to":1,"row":0,"rows":1,"task":"U-111"},{"is":"task","key":"U-112","from":2,"to":2,"row":0,"rows":1,"task":"U-112"},{"is":"task","key":"U-114","from":3,"to":3,"row":0,"rows":1,"task":"U-114"},{"is":"task","key":"U-113","from":2,"to":2,"row":1,"rows":1,"task":"U-113"}],"anyTime":[]},"closed":["U-110","U-115","U-117","U-118","U-119","U-120"]}],"anyTime":[]}}],"anyTime":[],"closed":[]},{"project":"guide","groups":[{"key":"group:U-001","goals":[{"task":"U-001","row":1,"parts":{"done":12,"all":38},"chain":["U-006","U-007","U-008","U-009","U-010","U-011","U-012","U-013","U-014"],"days":18}],"flow":{"rows":6,"items":[{"is":"task","key":"U-006","from":1,"to":1,"row":0,"rows":1,"task":"U-006"},{"is":"task","key":"U-007","from":2,"to":2,"row":0,"rows":1,"task":"U-007"},{"is":"task","key":"U-008","from":3,"to":3,"row":0,"rows":1,"task":"U-008"},{"is":"frame","key":"U-001","from":1,"to":9,"row":1,"rows":5,"task":"U-001","collapsed":false,"flow":{"rows":3,"items":[{"is":"task","key":"U-009","from":4,"to":4,"row":0,"rows":1,"task":"U-009"},{"is":"task","key":"U-010","from":5,"to":5,"row":0,"rows":1,"task":"U-010"},{"is":"task","key":"U-011","from":6,"to":6,"row":0,"rows":1,"task":"U-011"},{"is":"task","key":"U-012","from":7,"to":7,"row":0,"rows":1,"task":"U-012"},{"is":"task","key":"U-013","from":8,"to":8,"row":0,"rows":1,"task":"U-013"},{"is":"task","key":"U-014","from":9,"to":9,"row":0,"rows":1,"task":"U-014"},{"is":"frame","key":"U-015","from":2,"to":9,"row":1,"rows":2,"task":"U-015","collapsed":false,"flow":{"rows":0,"items":[],"anyTime":[{"task":"U-017","collapsed":false,"parts":[],"closed":[]},{"task":"U-018","collapsed":false,"parts":[],"closed":[]},{"task":"U-019","collapsed":false,"parts":[],"closed":[]},{"task":"U-020","collapsed":false,"parts":[],"closed":[]},{"task":"U-021","collapsed":false,"parts":[],"closed":[]},{"task":"U-022","collapsed":false,"parts":[],"closed":[]},{"task":"U-023","collapsed":false,"parts":[],"closed":[]},{"task":"U-024","collapsed":false,"parts":[],"closed":[]},{"task":"U-025","collapsed":false,"parts":[],"closed":[]},{"task":"U-026","collapsed":false,"parts":[],"closed":[]},{"task":"U-027","collapsed":false,"parts":[],"closed":[]},{"task":"U-028","collapsed":false,"parts":[],"closed":[]},{"task":"U-029","collapsed":false,"parts":[],"closed":[]},{"task":"U-030","collapsed":false,"parts":[],"closed":[]},{"task":"U-031","collapsed":false,"parts":[],"closed":[]},{"task":"U-032","collapsed":false,"parts":[],"closed":[]},{"task":"U-033","collapsed":false,"parts":[],"closed":[]},{"task":"U-034","collapsed":false,"parts":[],"closed":[]},{"task":"U-035","collapsed":false,"parts":[],"closed":[]}]},"closed":["U-016","U-036","U-037","U-038","U-039","U-040","U-041","U-042","U-043","U-044","U-045","U-046"]}],"anyTime":[{"task":"U-002","collapsed":false,"parts":[{"task":"U-003","collapsed":false,"parts":[{"task":"U-004","collapsed":false,"parts":[{"task":"U-005","collapsed":false,"parts":[],"closed":[]}],"closed":[]}],"closed":[]}],"closed":[]}]},"closed":["U-047","U-049","U-050"]}],"anyTime":[]}}],"anyTime":[{"task":"U-123","collapsed":false,"parts":[],"closed":[]},{"task":"U-121","collapsed":false,"parts":[],"closed":[]}],"closed":["U-136","U-154","U-155","U-156","U-157","U-158","U-159","U-160","U-161","U-162","U-163","U-164","U-165","U-166","U-167","U-168","U-169","U-170","U-171","U-172","U-173","U-174","U-175"]},{"project":"water-lab","groups":[{"key":"group:U-085","goals":[{"task":"U-085","row":0,"parts":{"done":13,"all":17},"chain":["U-090","U-092","U-093"],"days":null}],"flow":{"rows":3,"items":[{"is":"frame","key":"U-085","from":1,"to":9,"row":0,"rows":3,"task":"U-085","collapsed":false,"flow":{"rows":2,"items":[{"is":"task","key":"U-090","from":1,"to":1,"row":0,"rows":1,"task":"U-090"},{"is":"task","key":"U-092","from":2,"to":2,"row":0,"rows":1,"task":"U-092"},{"is":"task","key":"U-093","from":3,"to":3,"row":0,"rows":1,"task":"U-093"},{"is":"task","key":"U-091","from":2,"to":2,"row":1,"rows":1,"task":"U-091"}],"anyTime":[]},"closed":["U-086","U-094","U-096","U-097","U-098","U-099","U-100","U-101","U-102","U-103","U-104","U-105","U-106","U-107","U-108"]}],"anyTime":[]}}],"anyTime":[],"closed":["U-122","U-127","U-128","U-132","U-134","U-190","U-191","U-192","U-193","U-194"]},{"project":"tidelog","groups":[{"key":"group:U-051","goals":[{"task":"U-051","row":0,"parts":{"done":14,"all":23},"chain":["U-056","U-057"],"days":6}],"flow":{"rows":4,"items":[{"is":"frame","key":"U-051","from":1,"to":9,"row":0,"rows":4,"task":"U-051","collapsed":false,"flow":{"rows":3,"items":[{"is":"task","key":"U-056","from":1,"to":1,"row":0,"rows":1,"task":"U-056"},{"is":"bundle","key":"bundle:U-057","from":2,"to":9,"row":0,"rows":3,"tasks":["U-057","U-058","U-059","U-060","U-061","U-063","U-065","U-066"]}],"anyTime":[]},"closed":["U-052","U-062","U-064","U-067","U-068","U-070","U-071","U-072","U-073","U-074","U-075","U-076","U-077","U-078","U-079","U-080","U-081","U-082","U-083","U-084"]}],"anyTime":[]}}],"anyTime":[{"task":"U-131","collapsed":false,"parts":[],"closed":[]}],"closed":["U-124","U-126","U-130","U-137","U-176","U-177","U-178","U-179","U-180","U-181","U-182","U-183","U-184","U-185","U-186","U-187","U-188","U-189"]},{"project":"rings","groups":[],"anyTime":[],"closed":["U-133","U-195","U-196","U-197","U-198"]},{"project":"dna-assay","groups":[],"anyTime":[],"closed":["U-135","U-199","U-200"]},{"project":null,"groups":[],"anyTime":[{"task":"U-125","collapsed":false,"parts":[],"closed":[]}],"closed":["U-129","U-138","U-139","U-140","U-141","U-142","U-143","U-144","U-145","U-146","U-147","U-148","U-149","U-150","U-151","U-152","U-153"]}],"lines":[{"from":"U-006","to":"U-007","source":"U-006","target":"U-007","deciding":true,"late":false},{"from":"U-007","to":"U-008","source":"U-007","target":"U-008","deciding":true,"late":true},{"from":"U-008","to":"U-009","source":"U-008","target":"U-009","deciding":true,"late":false},{"from":"U-009","to":"U-010","source":"U-009","target":"U-010","deciding":true,"late":false},{"from":"U-010","to":"U-011","source":"U-010","target":"U-011","deciding":true,"late":false},{"from":"U-011","to":"U-012","source":"U-011","target":"U-012","deciding":true,"late":false},{"from":"U-012","to":"U-013","source":"U-012","target":"U-013","deciding":true,"late":false},{"from":"U-013","to":"U-014","source":"U-013","target":"U-014","deciding":true,"late":false},{"from":"U-006","to":"U-015","source":"U-006","target":"U-015","deciding":false,"late":false},{"from":"U-056","to":"U-057","source":"U-056","target":"bundle:U-057","deciding":true,"late":false},{"from":"U-056","to":"U-058","source":"U-056","target":"bundle:U-057","deciding":false,"late":true},{"from":"U-056","to":"U-059","source":"U-056","target":"bundle:U-057","deciding":false,"late":false},{"from":"U-056","to":"U-060","source":"U-056","target":"bundle:U-057","deciding":false,"late":false},{"from":"U-056","to":"U-061","source":"U-056","target":"bundle:U-057","deciding":false,"late":false},{"from":"U-056","to":"U-063","source":"U-056","target":"bundle:U-057","deciding":false,"late":false},{"from":"U-056","to":"U-065","source":"U-056","target":"bundle:U-057","deciding":false,"late":false},{"from":"U-056","to":"U-066","source":"U-056","target":"bundle:U-057","deciding":false,"late":false},{"from":"U-090","to":"U-091","source":"U-090","target":"U-091","deciding":false,"late":false},{"from":"U-090","to":"U-092","source":"U-090","target":"U-092","deciding":true,"late":false},{"from":"U-091","to":"U-093","source":"U-091","target":"U-093","deciding":false,"late":true},{"from":"U-092","to":"U-093","source":"U-092","target":"U-093","deciding":true,"late":true},{"from":"U-111","to":"U-112","source":"U-111","target":"U-112","deciding":true,"late":false},{"from":"U-111","to":"U-113","source":"U-111","target":"U-113","deciding":false,"late":false},{"from":"U-112","to":"U-114","source":"U-112","target":"U-114","deciding":true,"late":false},{"from":"U-113","to":"U-114","source":"U-113","target":"U-114","deciding":false,"late":false}],"faults":[]}}
+{
+  "goals": [
+    {
+      "task": "U-109",
+      "project": "coast-map",
+      "due": "2027-01-15",
+      "steps": 3,
+      "now": 1,
+      "parts": {
+        "done": 5,
+        "all": 9
+      },
+      "days": null,
+      "late": true
+    },
+    {
+      "task": "U-001",
+      "project": "guide",
+      "due": "2027-01-29",
+      "steps": 9,
+      "now": 2,
+      "parts": {
+        "done": 12,
+        "all": 38
+      },
+      "days": 18,
+      "late": true
+    },
+    {
+      "task": "U-085",
+      "project": "water-lab",
+      "due": "2027-02-05",
+      "steps": 3,
+      "now": 1,
+      "parts": {
+        "done": 13,
+        "all": 17
+      },
+      "days": null,
+      "late": true
+    },
+    {
+      "task": "U-051",
+      "project": "tidelog",
+      "due": "2027-02-12",
+      "steps": 2,
+      "now": 1,
+      "parts": {
+        "done": 14,
+        "all": 23
+      },
+      "days": 6,
+      "late": true
+    }
+  ],
+  "maps": {
+    "U-001": {
+      "goal": {
+        "task": "U-001",
+        "project": "guide",
+        "due": "2027-01-29",
+        "steps": 9,
+        "now": 2,
+        "parts": {
+          "done": 12,
+          "all": 38
+        },
+        "days": 18,
+        "late": true
+      },
+      "items": [
+        {
+          "is": "task",
+          "key": "U-006",
+          "task": "U-006",
+          "step": 1,
+          "column": 0,
+          "row": 0,
+          "outside": false,
+          "late": false
+        },
+        {
+          "is": "task",
+          "key": "U-007",
+          "task": "U-007",
+          "step": 2,
+          "column": 1,
+          "row": 0,
+          "outside": false,
+          "late": false
+        },
+        {
+          "is": "task",
+          "key": "U-008",
+          "task": "U-008",
+          "step": 3,
+          "column": 2,
+          "row": 0,
+          "outside": false,
+          "late": true
+        },
+        {
+          "is": "task",
+          "key": "U-009",
+          "task": "U-009",
+          "step": 4,
+          "column": 3,
+          "row": 0,
+          "outside": false,
+          "late": false
+        },
+        {
+          "is": "task",
+          "key": "U-010",
+          "task": "U-010",
+          "step": 5,
+          "column": 4,
+          "row": 0,
+          "outside": false,
+          "late": false
+        },
+        {
+          "is": "task",
+          "key": "U-011",
+          "task": "U-011",
+          "step": 6,
+          "column": 5,
+          "row": 0,
+          "outside": false,
+          "late": false
+        },
+        {
+          "is": "task",
+          "key": "U-012",
+          "task": "U-012",
+          "step": 7,
+          "column": 6,
+          "row": 0,
+          "outside": false,
+          "late": false
+        },
+        {
+          "is": "task",
+          "key": "U-013",
+          "task": "U-013",
+          "step": 8,
+          "column": 7,
+          "row": 0,
+          "outside": false,
+          "late": false
+        },
+        {
+          "is": "task",
+          "key": "U-014",
+          "task": "U-014",
+          "step": 9,
+          "column": 8,
+          "row": 0,
+          "outside": false,
+          "late": false
+        },
+        {
+          "is": "goal",
+          "key": "U-001",
+          "task": "U-001",
+          "step": 10,
+          "column": 9,
+          "row": 0,
+          "outside": false,
+          "late": true
+        },
+        {
+          "is": "parent",
+          "key": "U-015",
+          "task": "U-015",
+          "parts": {
+            "done": 9,
+            "all": 28
+          },
+          "step": 2,
+          "column": 1,
+          "row": 1,
+          "outside": false,
+          "late": false
+        },
+        {
+          "is": "parent",
+          "key": "U-002",
+          "task": "U-002",
+          "parts": {
+            "done": 0,
+            "all": 1
+          },
+          "step": 1,
+          "column": 0,
+          "row": 2,
+          "outside": false,
+          "late": true
+        }
+      ],
+      "lines": [
+        {
+          "from": "U-002",
+          "to": "U-001",
+          "source": "U-002",
+          "target": "U-001",
+          "deciding": false,
+          "late": false
+        },
+        {
+          "from": "U-006",
+          "to": "U-007",
+          "source": "U-006",
+          "target": "U-007",
+          "deciding": true,
+          "late": false
+        },
+        {
+          "from": "U-006",
+          "to": "U-015",
+          "source": "U-006",
+          "target": "U-015",
+          "deciding": false,
+          "late": false
+        },
+        {
+          "from": "U-007",
+          "to": "U-008",
+          "source": "U-007",
+          "target": "U-008",
+          "deciding": true,
+          "late": true
+        },
+        {
+          "from": "U-008",
+          "to": "U-009",
+          "source": "U-008",
+          "target": "U-009",
+          "deciding": true,
+          "late": false
+        },
+        {
+          "from": "U-009",
+          "to": "U-010",
+          "source": "U-009",
+          "target": "U-010",
+          "deciding": true,
+          "late": false
+        },
+        {
+          "from": "U-010",
+          "to": "U-011",
+          "source": "U-010",
+          "target": "U-011",
+          "deciding": true,
+          "late": false
+        },
+        {
+          "from": "U-011",
+          "to": "U-012",
+          "source": "U-011",
+          "target": "U-012",
+          "deciding": true,
+          "late": false
+        },
+        {
+          "from": "U-012",
+          "to": "U-013",
+          "source": "U-012",
+          "target": "U-013",
+          "deciding": true,
+          "late": false
+        },
+        {
+          "from": "U-013",
+          "to": "U-014",
+          "source": "U-013",
+          "target": "U-014",
+          "deciding": true,
+          "late": false
+        },
+        {
+          "from": "U-014",
+          "to": "U-001",
+          "source": "U-014",
+          "target": "U-001",
+          "deciding": true,
+          "late": true
+        },
+        {
+          "from": "U-015",
+          "to": "U-001",
+          "source": "U-015",
+          "target": "U-001",
+          "deciding": false,
+          "late": false
+        }
+      ],
+      "chain": [
+        "U-006",
+        "U-007",
+        "U-008",
+        "U-009",
+        "U-010",
+        "U-011",
+        "U-012",
+        "U-013",
+        "U-014"
+      ],
+      "closed": [
+        "U-016",
+        "U-036",
+        "U-037",
+        "U-038",
+        "U-039",
+        "U-040",
+        "U-041",
+        "U-042",
+        "U-043",
+        "U-044",
+        "U-045",
+        "U-046",
+        "U-047",
+        "U-049",
+        "U-050"
+      ],
+      "faults": []
+    },
+    "U-109": {
+      "goal": {
+        "task": "U-109",
+        "project": "coast-map",
+        "due": "2027-01-15",
+        "steps": 3,
+        "now": 1,
+        "parts": {
+          "done": 5,
+          "all": 9
+        },
+        "days": null,
+        "late": true
+      },
+      "items": [
+        {
+          "is": "task",
+          "key": "U-111",
+          "task": "U-111",
+          "step": 1,
+          "column": 0,
+          "row": 0,
+          "outside": false,
+          "late": false
+        },
+        {
+          "is": "task",
+          "key": "U-112",
+          "task": "U-112",
+          "step": 2,
+          "column": 1,
+          "row": 0,
+          "outside": false,
+          "late": false
+        },
+        {
+          "is": "task",
+          "key": "U-114",
+          "task": "U-114",
+          "step": 3,
+          "column": 2,
+          "row": 0,
+          "outside": false,
+          "late": false
+        },
+        {
+          "is": "goal",
+          "key": "U-109",
+          "task": "U-109",
+          "step": 4,
+          "column": 3,
+          "row": 0,
+          "outside": false,
+          "late": true
+        },
+        {
+          "is": "task",
+          "key": "U-113",
+          "task": "U-113",
+          "step": 2,
+          "column": 1,
+          "row": 1,
+          "outside": false,
+          "late": false
+        }
+      ],
+      "lines": [
+        {
+          "from": "U-111",
+          "to": "U-112",
+          "source": "U-111",
+          "target": "U-112",
+          "deciding": true,
+          "late": false
+        },
+        {
+          "from": "U-111",
+          "to": "U-113",
+          "source": "U-111",
+          "target": "U-113",
+          "deciding": false,
+          "late": false
+        },
+        {
+          "from": "U-112",
+          "to": "U-114",
+          "source": "U-112",
+          "target": "U-114",
+          "deciding": true,
+          "late": false
+        },
+        {
+          "from": "U-113",
+          "to": "U-114",
+          "source": "U-113",
+          "target": "U-114",
+          "deciding": false,
+          "late": false
+        },
+        {
+          "from": "U-114",
+          "to": "U-109",
+          "source": "U-114",
+          "target": "U-109",
+          "deciding": true,
+          "late": true
+        }
+      ],
+      "chain": [
+        "U-111",
+        "U-112",
+        "U-114"
+      ],
+      "closed": [
+        "U-110",
+        "U-115",
+        "U-117",
+        "U-118",
+        "U-119",
+        "U-120"
+      ],
+      "faults": []
+    },
+    "U-015": {
+      "goal": {
+        "task": "U-015",
+        "project": "guide",
+        "due": "2027-01-11",
+        "steps": 2,
+        "now": 1,
+        "parts": {
+          "done": 9,
+          "all": 28
+        },
+        "days": 4,
+        "late": false
+      },
+      "items": [
+        {
+          "is": "task",
+          "key": "U-006",
+          "task": "U-006",
+          "step": 1,
+          "column": 0,
+          "row": 0,
+          "outside": false,
+          "late": false
+        },
+        {
+          "is": "more",
+          "key": "more:U-017",
+          "step": 2,
+          "column": 1,
+          "row": 0,
+          "outside": false,
+          "late": false,
+          "tasks": [
+            "U-017",
+            "U-018",
+            "U-019",
+            "U-020",
+            "U-021",
+            "U-022",
+            "U-023",
+            "U-024",
+            "U-025",
+            "U-026",
+            "U-027",
+            "U-028",
+            "U-029",
+            "U-030",
+            "U-031",
+            "U-032",
+            "U-033",
+            "U-034",
+            "U-035"
+          ]
+        },
+        {
+          "is": "goal",
+          "key": "U-015",
+          "task": "U-015",
+          "step": 3,
+          "column": 2,
+          "row": 0,
+          "outside": false,
+          "late": false
+        }
+      ],
+      "lines": [
+        {
+          "from": "U-006",
+          "to": "U-017",
+          "source": "U-006",
+          "target": "more:U-017",
+          "deciding": true,
+          "late": false
+        },
+        {
+          "from": "U-017",
+          "to": "U-015",
+          "source": "more:U-017",
+          "target": "U-015",
+          "deciding": true,
+          "late": false
+        }
+      ],
+      "chain": [
+        "U-006",
+        "U-017"
+      ],
+      "closed": [
+        "U-016",
+        "U-036",
+        "U-037",
+        "U-038",
+        "U-039",
+        "U-040",
+        "U-041",
+        "U-042",
+        "U-043",
+        "U-044",
+        "U-045",
+        "U-046"
+      ],
+      "faults": []
+    }
+  }
+}

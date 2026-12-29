@@ -27,7 +27,6 @@ export const MARGINS: Readonly<Record<Exclude<PdfMarginPreset, "custom">, readon
 });
 
 export const MAX_PAGE_MM = 5000;
-export const PLUGIN_KEYS: readonly (keyof PdfSettings)[] = Object.freeze(["replaceBuiltin", "customCss", "lastDir"]);
 
 export const DEFAULT_SETTINGS: Readonly<PdfSettings> = Object.freeze({
   replaceBuiltin: true,
@@ -80,10 +79,6 @@ const MULTI_MODES = new Set<string>(["merge", "separate"]);
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
-}
-
-export function cleanName(value: unknown): string {
-  return String(value ?? "").replace(/[\\/:*?"<>|]/g, " ").trim() || "export";
 }
 
 export function settingsFrom(data: Record<string, unknown> | null | undefined): PdfSettings {

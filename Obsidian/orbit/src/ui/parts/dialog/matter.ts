@@ -31,20 +31,19 @@ export type DialogSpec<V extends Values> = {
   /** What is stored. As a live value it also brings what others write while the dialog is open. */
   readonly start: V | Live<V>;
   readonly draw: (form: Form<V>) => Child;
-  /** The facts and the talk: beside the text where there is room, else below it. */
-  readonly aside?: (form: Form<V>) => Child;
   /** Drawn in the place of the title, for one that can be changed there. */
   readonly heading?: (form: Form<V>) => Child;
-  /** Where it belongs: a path, above the title. */
-  readonly path?: (form: Form<V>) => Child;
   readonly tools?: (form: Form<V>) => readonly ToolbarAction[];
   readonly save?: {
     readonly label: Words;
     /**
      * `changes` holds only what the member has typed: writing that alone never undoes the work of others. It runs only when he
-     * has decided about every field that others have changed too. If it rejects, nothing may have been stored.
+     * has decided about every field that others have changed too. If it rejects, nothing may have been stored. With `false` the
+     * member has thought better of it, such as in the file dialog of the system, and the window stays.
      */
     readonly run: (values: V, changes: Partial<V>) => Promise<unknown>;
+    /** Cancel can be pressed while it runs: whoever wrote `run` ends the work in `onClose`. */
+    readonly stops?: true;
     readonly refuse?: (values: V) => Words | null;
   };
   /** Fields that the device never keeps and that are never quoted, such as the key of an account. */
@@ -202,8 +201,9 @@ class Matter<V extends Values> {
     if (!save) return;
     if (save.refuse?.(draft.values.peek())) { this.#held.value = true; return; }
     if (!draft.busy.peek()) this.#newer.value = false;
+    let stays = false;
     const began = this.pane, outcome = await draft.save(async (values, changes) => {
-      try { await save.run(values, changes); } catch (error) { throw secret.length ? new Withheld(error) : error; }
+      try { stays = await save.run(values, changes) === false; } catch (error) { throw secret.length ? new Withheld(error) : error; }
     });
     if (outcome === "busy") return;
     this.#held.value = outcome === "overtaken";
@@ -212,7 +212,7 @@ class Matter<V extends Values> {
     this.#newer.value = outcome === "stored, but newer input waits";
     const now = this.pane, failure = draft.failure.peek();
     if (failure) this.#ground.host.report(failure.error);
-    if (outcome === "stored" && now === began) now?.leave(this, "done");
+    if (outcome === "stored" && now === began && !stays) now?.leave(this, "done");
     if (outcome !== "stored" && !now) this.#tell(failure ? notSaved(failure.error, this.#where()) : words.newer);
     this.#release();
   }
@@ -234,7 +234,7 @@ class Matter<V extends Values> {
     const { draft, spec: { save } } = this, lines: News[] = [], failure = draft.failure.value, refused = this.#held.value ? save?.refuse?.(draft.values.value) : null, both = draft.overtaken.value;
     if (refused) lines.push({ key: "refused", tone: "danger", answers: true, text: refused });
     if (this.#held.value && both.length) lines.push({ key: "choose", tone: "danger", answers: true, text: words.choose });
-    if (failure) lines.push({ key: "failed", tone: "danger", answers: true, text: notSaved(failure.error, draft.unkept.value ? ["", ""] : words.kept) });
+    if (failure) lines.push({ key: "failed", tone: "danger", answers: true, text: notSaved(failure.error, draft.unkept.value || !Object.keys(draft.fields).length ? ["", ""] : words.kept) });
     lines.push(...both.map(name => this.#conflict(name)));
     if (draft.unkept.value) lines.push({ key: "unkept", tone: "danger", text: words.unkept });
     if (this.#newer.value && draft.changed.value) lines.push({ key: "newer", text: words.newer });
@@ -259,7 +259,7 @@ class Matter<V extends Values> {
   foot(): Child {
     const { save } = this.spec;
     return save && [
-      h(Button, { key: "cancel", label: words.cancel, blocked: this.draft.busy.value ? words.saving : undefined, onPress: () => this.cancel() }),
+      h(Button, { key: "cancel", label: words.cancel, blocked: this.draft.busy.value && !save.stops ? words.saving : undefined, onPress: () => this.cancel() }),
       h(Button, { key: "save", label: save.label, tone: "main", onPress: () => this.save() }),
     ];
   }
@@ -308,11 +308,11 @@ class DialogWindow {
       draw: layer => {
         if (!this.#pages.peek().length) enter(layer);
         const pages = this.#pages.value, top = pages.at(-1)!, below = pages.at(-2);
-        const { title, heading, path, tools } = top.spec;
+        const { title, heading, tools } = top.spec;
         return createElement(Dialog, {
-          title, layer, place, width, news: top.news(), foot: top.foot(), heading: heading?.(top.form), path: path?.(top.form), tools: tools?.(top.form),
+          title, layer, place, width, news: top.news(), foot: top.foot(), heading: heading?.(top.form), tools: tools?.(top.form),
           back: below && { title: below.spec.title, onPress: () => { this.back(); } },
-          pages: pages.map(({ spec, form, returns }) => ({ key: spec.key, returns, body: spec.draw(form), ...spec.aside ? { aside: spec.aside(form) } : {} })),
+          pages: pages.map(({ spec, form, returns }) => ({ key: spec.key, returns, body: spec.draw(form) })),
         });
       },
       holds: go => this.#pages.peek().some(({ spec }) => spec.holds?.(go) === true),

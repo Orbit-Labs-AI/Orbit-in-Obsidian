@@ -25,6 +25,7 @@ $Editions = [ordered]@{
     Plugins = @('orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync', 'orbit-projects', 'orbit-tweet-card', 'orbit-split-explorer', 'orbit-diagrams')
     Refuses = @('orbit-personal', 'orbit-pdf')
     Other = 'personal'
+    RefusesEnabled = @('orbit')
   }
   personal = [ordered]@{
     Repo = 'Orbit-Labs-AI/Orbit-in-Obsidian'
@@ -34,6 +35,15 @@ $Editions = [ordered]@{
     DefaultPlugins = @('orbit-personal', 'orbit-board', 'orbit-notify', 'orbit-split-explorer', 'orbit-diagrams', 'orbit-pdf')
     Refuses = @('orbit-identity', 'orbit-sync', 'orbit-decisions', 'orbit-comments')
     Other = 'team'
+    RefusesEnabled = @('orbit')
+  }
+  orbit = [ordered]@{
+    Repo = 'Orbit-Labs-AI/Orbit-in-Obsidian'
+    Product = 'Orbit in Obsidian'
+    TagPrefix = 'orbit-v'
+    Plugins = @('orbit')
+    Refuses = @('orbit-identity', 'orbit-board', 'orbit-decisions', 'orbit-comments', 'orbit-notify', 'orbit-sync', 'orbit-projects', 'orbit-tweet-card', 'orbit-split-explorer', 'orbit-diagrams', 'orbit-personal', 'orbit-pdf')
+    Other = ''
   }
 }
 $PinnedRelease = ''
@@ -155,13 +165,13 @@ function Cmp-Ver($a, $b) {
   return 0
 }
 
-function Read-Plugins([string]$p) {
+function Read-Plugins([string]$p, [string]$Label = $p) {
   if (-not (Has $p)) { return ,@() }
   try { $txt = [System.IO.File]::ReadAllText($p, $Utf8).Trim() }
-  catch { Stop-FileError $p $_.Exception }
-  if (-not $txt.StartsWith('[')) { Stop-U "$p is not a list of plugin IDs; fix or remove it." }
+  catch { Stop-FileError $Label $_.Exception }
+  if (-not $txt.StartsWith('[')) { Stop-U "$Label is not a list of plugin IDs; fix or remove it." }
   $it = (ConvertFrom-Json -InputObject ('{"items":' + $txt + '}')).items
-  foreach ($x in $it) { if ($x -isnot [string]) { Stop-U "$p is not a list of plugin IDs; fix or remove it." } }
+  foreach ($x in $it) { if ($x -isnot [string]) { Stop-U "$Label is not a list of plugin IDs; fix or remove it." } }
   return ,$it
 }
 
@@ -215,15 +225,40 @@ function Team-Reason([string]$v) {
   return ''
 }
 
-function Assert-Vault {
+function Assert-OrbitNoEnabledLegacy([string[]]$enabled) {
+  foreach ($id in $enabled) {
+    if ($Refuses -ccontains $id -or $id.StartsWith('orbit-collab-')) {
+      Stop-Install "This vault has legacy Orbit plugin $id enabled: this version is for a new vault and the old plugins keep working. Nothing was changed."
+    }
+  }
+}
+
+function Assert-Vault([string]$ListFile = $enabledFile) {
   Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path $enabledFile $false
-  $enabled = Read-Plugins $enabledFile
+  $enabled = Read-Plugins $ListFile $enabledFile
+  if ($Edition -eq 'orbit') {
+    if (-not $Uninstall) { Assert-OrbitNoEnabledLegacy $enabled }
+    foreach ($id in $Plugins) {
+      $dir = P $pluginsDir $id
+      Assert-Path $dir $true
+      foreach ($n in ($BuildFiles + 'data.json')) { Assert-Path (P $dir $n) $false }
+    }
+    return
+  }
+  if (-not $Uninstall) {
+    foreach ($id in $RefusesEnabled) {
+      if ($enabled -ccontains $id) {
+        $orbitProduct = $Editions['orbit'].Product
+        Stop-Install "This vault has $orbitProduct ($id) enabled. $Product is never installed alongside it. Nothing was changed. Keep $orbitProduct in this vault, or remove it first with -Edition orbit -Uninstall and run this installer again."
+      }
+    }
+  }
   $installed = $false
   foreach ($id in $Plugins) {
     $dir = P $pluginsDir $id
     Assert-Path $dir $true
     foreach ($n in ($BuildFiles + 'data.json')) { Assert-Path (P $dir $n) $false }
-    if ($Editions[$OtherEdition].Refuses -ccontains $id -and (Has (P $dir 'main.js') Leaf)) { $installed = $true }
+    if ($OtherEdition -and $Editions[$OtherEdition].Refuses -ccontains $id -and (Has (P $dir 'main.js') Leaf)) { $installed = $true }
   }
   foreach ($id in $Refuses) {
     $dir = P $pluginsDir $id
@@ -253,6 +288,7 @@ function Assert-SameFile([string]$Dest, [string]$Source) {
 }
 
 function Save-Original([string]$Source, [string]$Old) {
+  Assert-Path $Source $false
   if (Has $Source Leaf) {
     try {
       [System.IO.File]::Copy($Source, $Old, $false)
@@ -262,20 +298,45 @@ function Save-Original([string]$Source, [string]$Old) {
   }
 }
 
+function Assert-EnabledUnchanged([string]$Expected) {
+  Assert-Path $configDir $true
+  $changed = if ($Expected) { -not (Same-File $enabledFile $Expected) } else { Assert-Path $enabledFile $false; Has $enabledFile }
+  if ($changed) {
+    if ($script:Installing) { Stop-Install "$enabledFile changed during installation." }
+    Stop-U "$enabledFile changed during installation."
+  }
+}
+
 function Set-ReadOnly([string]$Path, [bool]$Value) {
   $item = Get-Item -LiteralPath $Path -Force
   if ($item.IsReadOnly -ne $Value) { $item.IsReadOnly = $Value }
 }
 
-function Put-File([string]$Source, [string]$Target) {
+function Stage-File([string]$Source, [string]$Target) {
   $dir = Split-Path -Parent $Target
   Assert-Path $dir $true; Assert-Path $Target $false
-  if (Has $Target Leaf) { Set-ReadOnly $Target $false }
-  if (-not $Source) { [System.IO.File]::Delete($Target); return }
   $staged = Staged-Name $dir
   try {
     [System.IO.File]::Copy($Source, $staged, $false)
     Assert-SameFile $staged $Source
+    return $staged
+  } catch {
+    if (Has $staged) { Remove-Item -LiteralPath $staged -Force -ErrorAction Continue }
+    throw
+  }
+}
+
+function Put-File([string]$Source, [string]$Target) {
+  $dir = Split-Path -Parent $Target
+  Assert-Path $dir $true; Assert-Path $Target $false
+  if (-not $Source) {
+    if (Has $Target Leaf) { Set-ReadOnly $Target $false }
+    [System.IO.File]::Delete($Target)
+    return
+  }
+  $staged = Stage-File $Source $Target
+  try {
+    if (Has $Target Leaf) { Set-ReadOnly $Target $false }
     [OrbitInstallFiles]::Replace($staged, $Target)
   } finally {
     if (Has $staged) { Remove-Item -LiteralPath $staged -Force -ErrorAction Stop }
@@ -288,14 +349,29 @@ function Ensure-Folder([string]$Path) {
 
 function Change-File([string]$Dest, [string]$Old, [string]$Next) {
   if (-not (Has $Old Leaf)) { $Old = '' }
+  $staged = ''
   try {
-    Assert-SameFile $Dest $Old
-    if (-not $Old -and -not $Next) { return }
-    $readOnly = $Old -and (Get-Item -LiteralPath $Dest -Force).IsReadOnly
-    $script:Touched += [pscustomobject]@{ Dest = $Dest; Old = $Old; Next = $Next; ReadOnly = $readOnly }
-    Put-File $Next $Dest
+    if (-not $Old -and -not $Next) { Assert-SameFile $Dest $Old; return }
+    if ($Next) {
+      $staged = Stage-File $Next $Dest
+      if (-not (Same-File $Dest $Old)) { Stop-Install "$Dest changed during installation." }
+      $readOnly = $Old -and (Get-Item -LiteralPath $Dest -Force).IsReadOnly
+      $script:Touched += [pscustomobject]@{ Dest = $Dest; Old = $Old; Next = $Next; ReadOnly = $readOnly }
+      if ($readOnly) { Set-ReadOnly $Dest $false }
+      [OrbitInstallFiles]::Replace($staged, $Dest)
+      $staged = ''
+    } else {
+      if (-not (Same-File $Dest $Old)) { Stop-Install "$Dest changed during installation." }
+      $readOnly = $Old -and (Get-Item -LiteralPath $Dest -Force).IsReadOnly
+      $script:Touched += [pscustomobject]@{ Dest = $Dest; Old = $Old; Next = $Next; ReadOnly = $readOnly }
+      if (Has $Dest Leaf) { Set-ReadOnly $Dest $false }
+      [System.IO.File]::Delete($Dest)
+    }
   } catch [InstallStop] { throw }
   catch { Stop-FileError $Dest $_.Exception }
+  finally {
+    if ($staged -and (Has $staged)) { Remove-Item -LiteralPath $staged -Force -ErrorAction Continue }
+  }
 }
 
 function Restore-Changes {
@@ -304,14 +380,51 @@ function Restore-Changes {
     $change = $script:Touched[$i]
     try {
       Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path (Split-Path -Parent $change.Dest) $true
-      if (-not (Same-File $change.Dest $change.Old)) {
-        Put-File $change.Old $change.Dest
-        Assert-SameFile $change.Dest $change.Old
+      if (Same-File $change.Dest $change.Old) {
+        if ($change.Old) { Set-ReadOnly $change.Dest $change.ReadOnly }
+        continue
       }
+      if ($change.Dest -ceq $enabledFile) {
+        if (-not (Same-File $change.Dest $change.Next)) {
+          $script:PreservedList = $true
+          [Console]::Error.WriteLine("Orbit installer: keeping $enabledFile because it changed after the installer wrote it.")
+          continue
+        }
+        if ($change.Old) {
+          $staged = Stage-File $change.Old $change.Dest
+          try {
+            if (-not (Same-File $change.Dest $change.Next)) {
+              $script:PreservedList = $true
+              [Console]::Error.WriteLine("Orbit installer: keeping $enabledFile because it changed after the installer wrote it.")
+              continue
+            }
+            if (Has $change.Dest Leaf) { Set-ReadOnly $change.Dest $false }
+            [OrbitInstallFiles]::Replace($staged, $change.Dest)
+            $staged = ''
+          } finally {
+            if ($staged -and (Has $staged)) { Remove-Item -LiteralPath $staged -Force -ErrorAction Continue }
+          }
+          Assert-SameFile $change.Dest $change.Old
+          Set-ReadOnly $change.Dest $change.ReadOnly
+        } else {
+          if (-not (Same-File $change.Dest $change.Next)) {
+            $script:PreservedList = $true
+            [Console]::Error.WriteLine("Orbit installer: keeping $enabledFile because it changed after the installer wrote it.")
+            continue
+          }
+          if (Has $change.Dest Leaf) { Set-ReadOnly $change.Dest $false }
+          [System.IO.File]::Delete($change.Dest)
+          Assert-SameFile $change.Dest ''
+        }
+        continue
+      }
+      Put-File $change.Old $change.Dest
+      Assert-SameFile $change.Dest $change.Old
       if ($change.Old) { Set-ReadOnly $change.Dest $change.ReadOnly }
     } catch { $restored = $false; [Console]::Error.WriteLine("Cannot restore $($change.Dest): $($_.Exception.Message)") }
   }
   for ($i = $script:Created.Count - 1; $i -ge 0; $i--) {
+    if ($script:PreservedList -and $script:Created[$i] -ceq $configDir) { continue }
     try { if (Has $script:Created[$i]) { [System.IO.Directory]::Delete($script:Created[$i]) } }
     catch { $restored = $false; [Console]::Error.WriteLine($_.Exception.Message) }
   }
@@ -319,19 +432,27 @@ function Restore-Changes {
 }
 
 function Invoke-Changes {
-  Wait-Obsidian $target; Assert-Vault
+  Wait-Obsidian $target
+  Assert-Path $configDir $true; Assert-Path $pluginsDir $true; Assert-Path $enabledFile $false
   Mkdir $backup
   $savedList = P $backup 'community-plugins.json'
   Save-Original $enabledFile $savedList
-  $items = Read-Plugins $savedList
+  $oldList = if (Has $savedList Leaf) { $savedList } else { '' }
+  Assert-Vault $savedList
+  $items = Read-Plugins $savedList $enabledFile
+  $listChanged = $false
   if ($Uninstall) {
     $next = @($items | Where-Object { $Plugins -cnotcontains $_ })
+    $count = $items.Count - $next.Count
+    $listChanged = ($count -gt 0)
   } else {
-    $next = @($items) + @($Plugins | Where-Object { $items -cnotcontains $_ })
+    $added = @($Plugins | Where-Object { $items -cnotcontains $_ })
+    $next = @($items) + @($added)
+    $count = $added.Count
+    $listChanged = ($count -gt 0 -or -not $oldList)
   }
-  $count = [Math]::Abs($next.Count - $items.Count)
   $nextList = P $work 'next-list'
-  if ($count) { Write-Plugins $nextList $next }
+  if ($listChanged) { Write-Plugins $nextList $next }
   foreach ($id in $Plugins) {
     $dir = P $pluginsDir $id
     if (Has $dir) {
@@ -339,6 +460,7 @@ function Invoke-Changes {
       foreach ($n in $BuildFiles) { Save-Original (P $dir $n) (P $sv $n) }
     }
   }
+  Assert-EnabledUnchanged $oldList
   $script:Installing = $true
   if (-not $Uninstall) { Ensure-Folder $configDir; Ensure-Folder $pluginsDir }
   foreach ($id in $Plugins) {
@@ -349,14 +471,16 @@ function Invoke-Changes {
       Change-File (P $dir $n) (P $backup $id $n) $source
     }
   }
-  if ($count) { Change-File $enabledFile $savedList $nextList }
+  if ($listChanged) { Change-File $enabledFile $savedList $nextList }
+  else { Assert-EnabledUnchanged $oldList }
   foreach ($change in $script:Touched) { Assert-SameFile $change.Dest $change.Next }
+  if (-not $listChanged) { Assert-EnabledUnchanged $oldList }
   $script:Installing = $false
   return $count
 }
 
 function Select-Vault {
-  $cfg = P $env:APPDATA 'obsidian\obsidian.json'; $known = @(); $byPath = @{}
+  $cfg = P $env:APPDATA 'obsidian' 'obsidian.json'; $known = @(); $byPath = @{}
   if (Has $cfg) {
     $reg = Read-Json $cfg
     if ($null -ne $reg -and $reg.PSObject.Properties['vaults']) {
@@ -379,7 +503,8 @@ function Select-Vault {
     if (-not (Has $Vault Container)) { Stop-Install "The vault folder $Vault does not exist." }
     $r = Real-Dir $Vault
     if ($byPath.ContainsKey($r)) { return $byPath[$r] }
-    return [pscustomobject]@{ Path = $r; Open = $false }
+    $open = if ($known.Count) { $false } else { $null }
+    return [pscustomobject]@{ Path = $r; Open = $open }
   }
   if (-not (Has $cfg)) { Stop-Install 'Obsidian has no vault on this computer yet. Open or create a vault in Obsidian once, or pass -Vault <folder>.' }
   if ($known.Count -eq 0) { Stop-Install 'None of the vaults that Obsidian lists exists on this computer. Pass -Vault <folder>.' }
@@ -396,11 +521,17 @@ function Select-Vault {
   return $known[$n - 1]
 }
 
+function Test-ObsidianRunning {
+  if ($env:ORBIT_INSTALL_PROCESS_LIST -match '(?im)^[ \t]*(?:Obsidian[ \t]*\r?$|"?(?:[^\r\n"]*[\\/])?Obsidian\.exe(?=["\s]|$))') { return $true }
+  return [bool](Get-Process -Name 'Obsidian','Obsidian.exe' -ErrorAction SilentlyContinue)
+}
+
 function Wait-Obsidian($t) {
-  if (-not $t.Open) { return }
-  while ([bool](Get-Process -Name 'Obsidian' -ErrorAction SilentlyContinue)) {
-    if (-not (Is-Interactive)) { Stop-Install 'Obsidian is running with this vault open. Quit Obsidian and run the installer again; nothing was changed.' 3 }
-    if ((Read-Host -Prompt 'Obsidian is running with this vault open. Quit Obsidian, then press Enter (q stops)') -eq 'q') { Stop-Install 'Nothing was changed.' 3 }
+  if ($t.Open -eq $false) { return }
+  $status = if ($t.Open) { 'Obsidian is running with this vault open' } else { 'Obsidian is running' }
+  while (Test-ObsidianRunning) {
+    if (-not (Is-Interactive)) { Stop-Install "$status. Quit Obsidian and run the installer again; nothing was changed." 3 }
+    if ((Read-Host -Prompt "$status. Quit Obsidian, then press Enter (q stops)") -eq 'q') { Stop-Install 'Nothing was changed.' 3 }
   }
 }
 
@@ -420,6 +551,7 @@ function Expand-Plugin([string]$arc, [string]$id, [string]$st) {
 
 $work = $null
 $installing = $false
+$script:PreservedList = $false
 $backup = $null
 $created = @()
 $script:Touched = @()
@@ -435,11 +567,12 @@ try {
   $Repo = $info.Repo
   $Product = $info.Product
   $TagPrefix = $info.TagPrefix
-  $personalHint = if ($Edition -eq 'personal') { ' For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead.' } else { '' }
+  $personalHint = if ($Edition -eq 'personal') { ' For a trusted single-archive Personal release, unpack it separately and follow its README for install.mjs instead.' } elseif ($Edition -eq 'orbit') { ' For a legacy single-archive release without per-plugin SHA256SUMS, unpack it manually or use a verified release with SHA256SUMS.' } else { '' }
   $Plugins = if (-not $WithNetwork -and $info.Contains('DefaultPlugins')) { $info.DefaultPlugins } else { $info.Plugins }
   $Refuses = @($info.Refuses)
+  $RefusesEnabled = if ($info.Contains('RefusesEnabled')) { @($info.RefusesEnabled) } else { @() }
   $OtherEdition = $info.Other
-  $OtherProduct = $Editions[$OtherEdition].Product
+  $OtherProduct = if ($OtherEdition) { $Editions[$OtherEdition].Product } else { '' }
   if (-not $Pre -and -not $PSBoundParameters.ContainsKey('Version') -and $PinnedRelease.StartsWith($TagPrefix)) { $Version = $PinnedRelease.Substring($TagPrefix.Length) }
   if ($Version -ne 'latest' -and $Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Stop-Install 'The version must look like 0.1.0 or 0.1.0-dev.18, or be latest.' }
   if (-not $ApiBase.StartsWith('https://') -or -not $WebBase.StartsWith('https://')) { Stop-Install 'Only HTTPS addresses are allowed.' }
@@ -452,7 +585,7 @@ try {
   $pluginsDir = P $configDir 'plugins'
   $enabledFile = P $configDir 'community-plugins.json'
   $teamReason = Team-Reason $vaultPath
-  if ($teamReason -and $Edition -ne 'team') { Stop-Install "This is a team vault ($teamReason): $Product is for one person's vault and is never mixed with Orbit in Obsidian Team. Nothing was changed." }
+  if ($teamReason -and $Edition -eq 'personal') { Stop-Install "This is a team vault ($teamReason): $Product is for one person's vault and is never mixed with Orbit in Obsidian Team. Nothing was changed." }
   Assert-Vault
   if ($teamReason) {
     if ($Uninstall) {
@@ -475,7 +608,12 @@ try {
     Say "${Product}: removing the program files of its plugins from $vaultPath"
     $removed = 0
     foreach ($id in $Plugins) { foreach ($n in $BuildFiles) { if (Has (P $pluginsDir $id $n) Leaf) { Say "  remove $id/$n"; $removed++ } } }
-    if ($DryRun) { Say 'Dry run: nothing was changed.' }
+    if ($DryRun) {
+      $cur = Read-Plugins $enabledFile
+      $toDisable = @($Plugins | Where-Object { $cur -ccontains $_ })
+      if ($toDisable.Count -gt 0) { Say ('  community-plugins.json: disable ' + ($toDisable -join ' ')) } else { Say '  community-plugins.json: no change' }
+      Say 'Dry run: nothing was changed.'
+    }
     else {
       $null = Invoke-Changes
       foreach ($id in $Plugins) { Rm-Empty (P $pluginsDir $id) }
@@ -532,8 +670,8 @@ try {
     }
     $stage = P $work 'stage'; Mkdir $stage; $plan = @()
     foreach ($id in $Plugins) {
-      $names = @($sums.Keys | Where-Object { $_.StartsWith("$id-") -and $_.Substring($id.Length + 1) -match '^\d' })
-      if ($names.Count -eq 0) { Stop-U "$Checksums names no archive of $id." 5 }
+      $names = @($sums.Keys | Where-Object { ($Edition -eq 'orbit' -and $_ -ceq "$id.zip") -or ($_.StartsWith("$id-") -and $_.Substring($id.Length + 1) -match '^\d') })
+      if ($names.Count -eq 0) { Stop-U "$Checksums names no archive of $id.$personalHint" 5 }
       if ($names.Count -gt 1) { Stop-U "$Checksums names more than one archive of $id." 5 }
       $arc = $names[0]; $file = P $sourceDir $arc
       if (-not $Offline) {
@@ -547,7 +685,15 @@ try {
       foreach ($n in $BuildFiles) { if (-not (Has (P $stage $id $n) Leaf)) { Stop-U "$arc lacks $n." 5 } }
       $man = Read-Json (P $stage $id 'manifest.json')
       if ([string]$man.id -ne $id) { Stop-U "$arc carries the manifest of $($man.id), not $id." 5 }
-      $plan += [pscustomobject]@{ Id = $id; Version = [string]$man.version }
+      $pv = [string]$man.version
+      if ($Edition -eq 'orbit') {
+        if ($pv -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { Stop-U "$arc carries an invalid manifest version ($pv)." 5 }
+        $expectedVer = ''
+        if ($tag.StartsWith($TagPrefix)) { $expectedVer = $tag.Substring($TagPrefix.Length) }
+        elseif ($arc.StartsWith("$id-") -and $arc.EndsWith('.zip')) { $expectedVer = $arc.Substring($id.Length + 1, $arc.Length - $id.Length - 5) }
+        if ($expectedVer -and $pv -ne $expectedVer) { Stop-U "$arc carries manifest version $pv, expected $expectedVer." 5 }
+      }
+      $plan += [pscustomobject]@{ Id = $id; Version = $pv }
     }
     Say "$Product ($tag) into ${vaultPath}:"
     $older = @()
@@ -559,6 +705,13 @@ try {
         if ($null -ne $nk -and $null -ne $ok -and (Cmp-Ver $nk $ok) -lt 0) { Say "  downgrade $($it.Id) $old -> $($it.Version)"; $older += "$($it.Id) $old -> $($it.Version)" }
         else { Say "  update  $($it.Id) $old -> $($it.Version)" }
       } else { Say "  install $($it.Id) $($it.Version)" }
+    }
+    if ($DryRun) {
+      foreach ($id in $Plugins) { foreach ($n in $BuildFiles) { Say "  file    $id/$n" } }
+      $cur = Read-Plugins $enabledFile
+      $toEnable = @($Plugins | Where-Object { $cur -cnotcontains $_ })
+      if ($toEnable.Count -gt 0) { Say ('  community-plugins.json: enable ' + ($toEnable -join ' ')) }
+      else { Say '  community-plugins.json: no change' }
     }
     Say "Every archive matches $Checksums. The checksums come from the same release as the archives: they show that the downloads are complete and undamaged, not who published them."
     if ($older.Count -gt 0 -and -not $Downgrade) { Stop-U ("The release is older than what the vault has (" + ($older -join ', ') + '). Pass -Downgrade to install it anyway.') }
@@ -578,6 +731,7 @@ try {
   if ($installing) {
     $restored = Restore-Changes
     if (-not $restored) { [Console]::Error.WriteLine("Orbit installer: could not restore every file; recover the originals from $backup") }
+    elseif ($script:PreservedList) { [Console]::Error.WriteLine("Orbit installer: the operation failed; the previous plugins were restored, keeping the concurrent changes in $enabledFile.") }
     else { [Console]::Error.WriteLine('Orbit installer: the operation failed; the previous installation was restored.') }
     if ($exitCode -eq 0) { $exitCode = 1 }
   }
