@@ -7,6 +7,7 @@ import { createAnchor, evidence, notSelected, passageReport, passages, seen, sel
 import { registeredFiles, type FileKey } from "./document.ts";
 import { noteMarks } from "./editor.ts";
 import { waiting } from "./inbox.ts";
+import { reference } from "./reference.ts";
 import { parts } from "./detail.ts";
 import { counted, units, type Metric } from "./metrics.ts";
 import { tasks } from "./task.ts";
@@ -926,6 +927,7 @@ export const commentModule = contract({
       ],
     }),
     give(commentPassages, { id: "comment.passages", feature: "comment.marks", data: {} }),
+    give(reference, { id: "comment.reference", feature: "lifecycle.reference-registry", data: {} }),
     give(waiting, { id: "comment.waiting", feature: "inbox.comment-relevance", data: {} }),
     commentWindowDialog,
     give(parts, { id: "comments", feature: "comment.in-item", data: { on: ["task"], name: { zh: "评论", en: "Comments" }, place: "folded", order: 150, as: "own" } }),

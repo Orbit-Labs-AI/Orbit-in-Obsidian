@@ -1,10 +1,6 @@
 import type { Block, MarkdownTree } from "./tree.ts"
 
 export interface Table { readonly columns: readonly string[]; readonly rows: readonly (readonly string[])[] }
-export interface Tables {
-  tableOf(tree: MarkdownTree, table: Block): Table | null
-  rowFor(table: Table, values: Readonly<Record<string, string>>): string
-}
 
 /** What a table says, cell by cell as people read it. */
 export function tableOf(tree: MarkdownTree, table: Block): Table | null {

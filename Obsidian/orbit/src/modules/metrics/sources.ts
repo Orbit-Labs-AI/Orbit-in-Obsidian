@@ -1,3 +1,4 @@
+import { watchItems } from "../../shared/points.ts";
 import { counted, written, type Counted, type CountedSource, type Metric, type Standing } from "../../contracts/metrics.ts";
 import { Refusal, type Context, type Day, type Eye, type Item } from "../../kernel/index.ts";
 import { localDay } from "../../shared/day.ts";
@@ -13,19 +14,17 @@ export const metricsOf = (sources: readonly Pick<Source, "data">[], workspace: "
 /** What the modules of this workspace can count. A module that is switched off takes its metrics along. */
 export class Sources {
   readonly #context: Context;
-  readonly #known = Promise.withResolvers<void>();
-  #sources: readonly Source[] = [];
+  readonly #sources;
 
   constructor(context: Context) {
     this.#context = context;
-    context.defer(() => { this.#known.resolve(); });
-    context.items(counted, sources => { this.#sources = sources; this.#known.resolve(); });
+    this.#sources = watchItems<Source>(context.signal, tell => context.items(counted, tell));
   }
 
   /** In the words of this workspace: alone nothing speaks of members. */
   async metrics(): Promise<readonly Metric[]> {
-    await this.#known.promise;
-    return metricsOf(this.#sources, this.#context.workspace.kind);
+    await this.#sources.ready;
+    return metricsOf(this.#sources.now, this.#context.workspace.kind);
   }
 
   async definitions() {
@@ -34,10 +33,10 @@ export class Sources {
 
   /** All that was done, and how things stand. A source that can't be read is named, and the others stay. */
   async read(look: Eye): Promise<Told> {
-    await this.#known.promise;
+    await this.#sources.ready;
     const unavailable: string[] = [];
     const today = localDay(this.#context.now()) as Day, missing: Told["missing"][number][] = [];
-    const told = await Promise.all(this.#sources.map(async source => {
+    const told = await Promise.all(this.#sources.now.map(async source => {
       try {
         const code = source.code ?? await source.load();
         return { counted: await code.read(look), now: code.now?.(look, today) ?? [] };
