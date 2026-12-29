@@ -268,6 +268,10 @@ test("safeUrl allows https/http/mailto links and local/vault images while blocki
   assert.equal(safeUrl("capacitor://localhost/_capacitor_file_/pic.png", "src", "IMG", { vaultMedia: true }), true);
   assert.equal(safeUrl("app://local/pic.png", "src", "IMG", { vaultMedia: false }), false);
   assert.equal(safeUrl("obsidian://open?vault=x", "href", "A"), false);
+  assert.equal(safeUrl("obsidian://orbit?person=p", "href", "A"), true);
+  assert.equal(safeUrl("obsidian://orbit?person=p", "src", "IMG"), false);
+  assert.equal(safeUrl("obsidian://orbit?person=p", "href", "AREA"), false);
+  assert.equal(safeUrl("obsidian://orbit.evil?person=p", "href", "A"), false);
   assert.equal(safeUrl("//evil.test/steal", "href", "A"), false);
   assert.equal(safeUrl("https://evil.test/beacon.png", "src", "IMG"), false);
   assert.equal(safeUrl("https://evil.test/poster.jpg", "poster", "VIDEO"), false);
