@@ -26,7 +26,7 @@ const words = {
   unknown: ["未知", "Unknown"], pending: ["检查中", "Pending"], success: ["检查通过", "Checks passed"], failure: ["检查失败", "Checks failed"],
   none: ["无检查", "No checks"], noItems: ["这个仓库还没有议题或拉取请求。", "No issues or pull requests in this repository."],
   noMatch: ["没有符合条件的条目。", "No matching items."], count: ["显示 {n} 条", "{n} shown"],
-  fresh: ["刚刚核对过", "Just checked"], copy: ["本机副本，{n} 分钟前核对", "Device copy, checked {n} min ago"],
+  fresh: ["刚刚核对过", "Just checked"], recent: ["本机副本，一分钟内核对过", "Device copy, checked less than a minute ago"], copy: ["本机副本，{n} 分钟前核对", "Device copy, checked {n} min ago"],
   partial: ["只显示已读到的部分。", "Only part of the result is shown."], waitUntil: ["请等到 {at}。", "Wait until {at}."],
   openWeb: ["在浏览器中打开", "Open in browser"], copyLink: ["复制链接", "Copy link"], copied: ["已复制链接", "Link copied"],
   related: ["关联任务", "Related tasks"], make: ["新建任务", "Create task"], attach: ["关联已有任务", "Connect an existing task"],
@@ -91,8 +91,8 @@ type Observer = ReturnType<typeof observe>;
 
 function status(reading: Reading, now: number, refresh: () => Promise<void>): Child {
   const { problem, source, partial, checked, until } = reading, parts: Words[] = [];
-  if (source === "copy") parts.push(fill(words.copy, { n: Math.max(0, Math.floor((now - checked) / lifetime)) }));
-  else if (source === "live") parts.push(words.fresh);
+  if (source === "copy") parts.push(now - checked < lifetime ? words.recent : fill(words.copy, { n: Math.floor((now - checked) / lifetime) }));
+  else if (source === "live" && !problem) parts.push(words.fresh);
   if (partial) parts.push(words.partial, fill(words.count, { n: reading.items[0]?.body !== undefined ? reading.conversation.length : reading.items.length }));
   if (problem) parts.push(reasons[problem]);
   if (until && until > now) parts.push(fill(words.waitUntil, { at: new Date(until).toLocaleString() }));
@@ -121,6 +121,8 @@ function visible(life: Life, element: HTMLElement, reader: Observer) {
   life.own(() => reader.seen(false));
 }
 
+const lastProject = (ctx: Context) => "forge:" + ctx.device + ":" + ctx.me;
+
 export const view = (ctx: Context, session: Session): Draw => (screen, stay) => {
   mount(screen, stay, surface => {
     const { life, ground } = surface;
@@ -133,7 +135,7 @@ export const view = (ctx: Context, session: Session): Draw => (screen, stay) => 
     const project = derived(() => all.value.find(row => row.key === selected.value) ?? all.value[0]);
     const reader = observe(ctx, stay, life.signal, value => { read.value = value; });
     visible(life, screen.el, reader);
-    const place = "forge:" + ctx.device + ":" + stay.me;
+    const place = lastProject(ctx);
     const last = ground.host.keep.read(place);
     if (!selected.peek() && typeof last === "string") selected.value = last;
     life.effect(() => {
@@ -255,11 +257,11 @@ function conversation(surface: SurfaceHere, repo: string, reader: Observer, read
   ];
 }
 
-function related(surface: SurfaceHere, key: Key<"github">, point: Point & { number: number }) {
+function related(ctx: Context, surface: SurfaceHere, key: Key<"github">, point: Point & { number: number }) {
   const { stay } = surface, selected = state("");
   const all = surface.live<Task>(tasks, { where: (row: Task) => !row.archived });
   const connect = (mode: "make" | "attach" | "wait") => async () => {
-    const project = bound(stay, point.repository);
+    const project = bound(stay, point.repository, surface.ground.host.keep.read(lastProject(ctx)));
     if (!project) return;
     const { out } = await stay.call(linkItem, { ...point, project: project.key,
       ...(mode !== "make" && { task: selected.peek() as TaskKey, wait: mode === "wait" }) });
@@ -314,7 +316,7 @@ export function detail(ctx: Context, session: Session): ItemCode {
         const key = (screen.input as { item: Key<"github"> }).item, point = address(key), here = current.get(stay);
         if (!point || !here) return;
         mount(screen, stay, surface => {
-          const draw = related(surface, key, point);
+          const draw = related(ctx, surface, key, point);
           return () => here.answer.value?.items.length && session.login ? draw() : null;
         });
       } },

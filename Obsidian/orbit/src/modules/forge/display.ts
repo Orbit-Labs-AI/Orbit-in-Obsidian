@@ -11,7 +11,11 @@ export function address(key: string) {
 }
 export const linked = (row: Task, key: Key<"github">) => row.related.includes(key) || row.prerequisites.includes(key);
 export const allows = (names: readonly string[], repo: string) => names.some(name => name.toLowerCase() === repo.toLowerCase());
-export const bound = (look: Look, repo: string) => {
+export const bound = (look: Look, repo: string, preferred?: unknown) => {
+  if (typeof preferred === "string" && preferred.startsWith("project:")) {
+    const selected = look.get(projects, preferred as Key<"project">);
+    if (selected && !selected.archived && allows(selected.repositories, repo)) return selected;
+  }
   for (const project of look.all(projects)) if (!project.archived && allows(project.repositories, repo)) return project;
 };
 

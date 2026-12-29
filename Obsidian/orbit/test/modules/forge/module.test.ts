@@ -8,6 +8,7 @@ import { items, type ItemCode, type Row } from "../../../src/contracts/detail.ts
 import { createProject, projects } from "../../../src/contracts/project.ts";
 import { createTask, getTask, tasks } from "../../../src/contracts/task.ts";
 import { forgeModule, gitHubEntry, linkItem, readGitHub, type Entry } from "../../../src/contracts/forge.ts";
+import { bound } from "../../../src/modules/forge/display.ts";
 import { observe } from "../../../src/modules/forge/view.ts";
 import { FakeGitHub, issue, repo, response } from "./fake-github.ts";
 
@@ -83,6 +84,28 @@ test("switching account aborts a held private answer, rejects an obsolete observ
   await world.finish(change(null));
   assert.equal(raw.size, 0);
   assert.equal((await read()).problem, "signed-out");
+  await device.close();
+});
+
+test("the project selected in the view wins when two projects share a repository", async () => {
+  const { me, project, world, device } = await start();
+  const { out: other } = await world.finish(me().call(createProject, { name: "Docs", repositories: [repo.toLowerCase()] }));
+  assert.equal(bound(me(), repo, project)?.key, project);
+  assert.equal(bound(me(), repo, other.project)?.key, other.project);
+  assert.equal(bound(me(), "another/project", project), undefined);
+  await device.close();
+});
+
+test("a temporary keychain read failure offers a real retry without asking for a new token", async () => {
+  const { world, vault, change, read, begin, device } = await start();
+  await world.finish(change("synthetic-first-entry"));
+  await device.close();
+  const get = vault.get;
+  vault.get = async () => { throw new Error("opaque marker"); };
+  await begin();
+  assert.equal((await read()).problem, "storage");
+  vault.get = get;
+  assert.equal((await read()).source, "live");
   await device.close();
 });
 

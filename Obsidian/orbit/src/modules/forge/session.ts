@@ -12,6 +12,7 @@ export class Session implements Entry {
   #problem: Problem = "signed-out";
   #login = "";
   #loading: Promise<void> | undefined;
+  #retryRead = false;
 
   constructor(context: Context) {
     this.#ctx = context;
@@ -25,6 +26,7 @@ export class Session implements Entry {
     if (revision !== this.#revision) {
       this.#revision = revision;
       this.#loading = undefined;
+      this.#retryRead = false;
       this.#stop("signed-out");
     }
     return revision;
@@ -73,20 +75,27 @@ export class Session implements Entry {
   };
   async #restore(revision: number) {
     try {
+      this.#retryRead = false;
       const raw = await this.#ctx.use(secrets).get(this.#name);
-      if (this.#sync() !== revision || !raw || this.#client) return;
+      if (this.#sync() !== revision || this.#client) return;
+      this.#problem = "signed-out";
+      if (!raw) return;
       const saved: unknown = JSON.parse(raw);
       if (!Array.isArray(saved) || saved[0] !== revision || typeof saved[1] !== "string" || typeof saved[2] !== "string") return;
       this.#start(saved[2], revision);
       this.#login = saved[1];
     } catch {
-      if (this.#revision === revision && !this.#ctx.signal.aborted) this.#stop("storage");
+      if (this.#revision === revision && !this.#ctx.signal.aborted) {
+        this.#loading = undefined;
+        this.#retryRead = true;
+        this.#stop("storage");
+      }
     }
   }
   find(repo: string, number: number) { return this.#login ? this.#client?.find(repo, number) : undefined; }
   async read(repo: string, number?: number, mode?: Mode) {
     const revision = this.#sync();
-    if (revision && !this.#client && this.#problem === "signed-out") await (this.#loading ??= this.#restore(revision));
+    if (revision && !this.#client && (this.#problem === "signed-out" || (mode === "refresh" && this.#retryRead))) await (this.#loading ??= this.#restore(revision));
     const client = this.#client;
     if (revision !== this.#sync() || !client || !this.#login) return empty(this.#problem);
     const answer = await client.read(repo, number, mode);
