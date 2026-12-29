@@ -13,11 +13,19 @@ Starting with `0.1.0-dev.24`, Orbit in Obsidian ships as one plugin (`orbit`). C
 
 ## [Unreleased]
 
+### Fixed
+
+- **Link cards behind a proxy and fake-IP TUN networks**: card fetches now verify the site's addresses as public with a trusted resolver (through a proxy by resolver name, then by number), connect through a proxy by the site's name, dial a TUN fake address only with explicit permission from the system lookup, refuse any private or reserved answer from any source, keep IPv4 answers when IPv6 fails, and check the site's TLS certificate on every path.
+
 ### Changed
 
-- **Installer takeover**: The unified installer now installs and enables `orbit` beside enabled old Team or Personal plugins, leaving every old plugin folder, `data.json` and `community-plugins.json` entry byte for byte, and tells the person to choose **Switch** in Obsidian's status bar. In a team vault that shares its plugin list through Orbit Sync, it leaves the shared list unchanged and says how to proceed. Unsupported Personal 0.0.1 stores stay refused, and `main.js` is written last so an interruption leaves a whole old or a whole new program.
+- **Installer takeover**: The unified installer now installs and enables `orbit` beside enabled old Team or Personal plugins, leaving every old plugin folder, `data.json` and `community-plugins.json` entry byte for byte, and tells the person to choose **Orbit is asleep. Check the switch** in Obsidian's status bar. In a team vault that shares its plugin list through Orbit Sync or Git, it leaves the shared list unchanged and says how to proceed. Unsupported Personal 0.0.1 stores, including its `Orbit Personal` manifest and `Collaboration/store.json`, stay refused; `main.js` is written last among program files and `community-plugins.json` after it.
 
 See the [roadmap](ROADMAP.md) for work still planned.
+
+### Added
+
+- **Erase for good from the item menu**: Every record that can be erased now offers **Erase for good…** as the last entry apart from Delete in its More menu; a conversation offers it beside its Delete. The dialog says how it differs from Delete (which moves to the trash and can be undone), lists what goes and the places Orbit cannot reach, and one person's press erases it. The entry is absent where the person may not erase, agents are refused, and the store page names any device that has not followed the erasure, for which log and since when.
 
 ## [0.1.0-dev.24] — 2026-12-30
 
@@ -46,12 +54,14 @@ Internal development build for isolated tests. [Read the limitations](docs/relea
 
 ### Changed
 
-- Board, calendar, dependency graph and statistics are set on one grid. Cards in Columns keep project and parent on one line; subtasks show as a sign with 4/8; the calendar puts its views at the left and the period at the right, with weeks of even height; the dependency graph names what is ready now and the goal; the statistics page says a Git problem once.
+
+- Board, calendar, dependency graph and statistics are set on one grid. Cards in Columns keep project and parent on one line; subtasks show as a sign with 4/8; the calendar puts its views at the left and the period at the right, with weeks of even height; the dependency graph names what is ready now and the goal; the statistics page says a Git problem once. Beside the views stand the counts that press (overdue, mine to accept, waiting, with my agents); ready, repeats and no project are in the filter.
 - **Minimum Obsidian version**: Requires Obsidian `1.15.0` or later (`minAppVersion: "1.15.0"`), removing the Obsidian `1.14` fallback.
 - **Unified data root (`Orbit-Ob/`)**: Orbit now stores records in `Orbit-Ob/`. On upgrade, it copies verified records from `Orbit/` once, leaves the originals and unrelated notes in place, and reports conflicts without overwriting files. Team Git excludes both `Orbit-Ob/private/` and `Orbit/private/`.
 - **Single language setting**: All features share Orbit's single global language setting (English or Simplified Chinese).
 - **Legacy switchover and record import**: While earlier Orbit plugins are enabled, Orbit stays asleep so old and new versions never write together. Once awake on a computer (after disabling earlier Orbit plugins in Settings → Community plugins), Orbit translates `hotkeys.json` once without overwriting existing or unrelated shortcuts, reads saved PDF layout and format options from `orbit-pdf/data.json`, keeps legacy `orbit-decision` and `orbit-choice` blocks rendering in place, and provides **Review legacy plugins** → **Check only** → **Import records** and **Import old drafts on this device** ([details](docs/guide/earlier.md)).
-- **Board toolbar and mobile input**: Board search opens from the magnifying glass, Tab, or `/`, stays highlighted while active, and gives long view names more room before **Filter** and **Display** lose their labels. On touchscreens, a task's expand button no longer overlaps its status control, comment boxes have a single underline, and the send button is filled only when enabled.
+- **Menus and the ribbon**: Every line of a menu keeps its icon, and a check at the end marks what is chosen. The menu at the title of the board lists views, projects and, in two columns, the other pages; **More** now has the acts on the open view (copy link, save, rename, delete). Decisions have one entry, and their page leads to the table and the columns. The ribbon shows the board, AlphainO and the inbox with the number of waiting items; where the ribbon is hidden, that number stands on the pages instead. GitHub and export stay in the command palette and the menus.
+- **Board toolbar and mobile input**: Board search opens from the magnifying glass, Tab, or `/`, stays highlighted while active, and leaves the room to long view names. Tools rest as icons and say their names when you point at them, reach them by keyboard or hold them. On touchscreens, a task's expand button no longer overlaps its status control, comment boxes have a single underline, and the send button is filled only when enabled.
 - [Projects](docs/guide/projects.md) check folder privacy before lookup and stop publishing to disputed destinations. Only team maintainers can change team repositories. Agents ask before changing bindings, including the whole vault at project creation, and opening a shared project no longer counts as reading private content.
 - PDF export keeps the Personal edition’s extra CSS and choice of export window until you change or reset each setting. Changing the paper size keeps your place in the preview.
 - Conflict review now shows which version is in the file without guessing who wrote it. If only one unnamed version matches, choose **Keep what is in the file** or **Use the other version**.

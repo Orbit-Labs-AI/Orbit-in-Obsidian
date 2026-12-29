@@ -69,8 +69,21 @@
     min-inline-size: 4em;
   }
 
+  .orbit-list-name > .orbit-list-after:has(.orbit-state-mark[data-state="waiting"]) {
+    min-inline-size: 10.5em;
+  }
+
   .orbit-list-after > * + * {
     margin-inline-start: 8px;
+  }
+
+  .orbit-list-name > .orbit-list-belongs {
+    min-inline-size: 5em;
+  }
+
+  .orbit-list-name > .orbit-list-belongs .orbit-path-item:first-child:not(:last-child) {
+    flex: none;
+    max-inline-size: 45%;
   }
 
   .orbit-list-belongs {
@@ -109,26 +122,30 @@
     background: var(--orbit-here);
   }
 
-  /* What one can do stands at the end of the name, before the facts: no fact moves or is covered when it comes. */
+  /* What one can do has a column of its own at the end of the row, kept free all the time: nothing moves when it comes, and it never lies where one presses to open the row. */
   .orbit-list-actions {
-    grid-area: 1 / 1;
-    justify-self: end;
-    padding-inline-start: 8px;
-    background: var(--orbit-bed);
+    --orbit-act: var(--orbit-target);
+    grid-row: 1;
+    grid-column: -2 / -1;
+    justify-content: flex-end;
+    min-inline-size: calc(var(--orbit-acts) * var(--orbit-act));
+  }
+
+  .orbit-list {
+    --orbit-act: var(--orbit-target);
   }
 
   @media (hover: hover) {
+    .orbit-list {
+      --orbit-act: var(--orbit-bar);
+    }
+
     .orbit-list-actions {
       --orbit-target: var(--orbit-bar);
     }
 
     .orbit-list-line:not(:hover, :focus-within, [data-chosen]) > .orbit-list-actions:not([data-asked]) {
       visibility: hidden;
-    }
-
-    /* A long name gives way to the signs, so that nothing is covered. */
-    .orbit-list-line:is(:has(> .orbit-list-actions[data-asked]), :hover, :focus-within, [data-chosen]) > .orbit-list-name {
-      padding-inline-end: calc(var(--orbit-acts, 0) * var(--orbit-bar) + 8px);
     }
   }
 
@@ -188,7 +205,7 @@
 
   @media (hover: hover) {
     .orbit-list[data-slim] .orbit-list-actions {
-      grid-area: 1 / 1;
+      align-self: start;
       margin-block: calc((var(--orbit-lead) - var(--orbit-bar)) / 2);
     }
   }
@@ -196,6 +213,11 @@
   @media (hover: none) {
     .orbit-list[data-slim] .orbit-list-line[data-kind="row"] {
       padding-block: 10px;
+    }
+
+    /* The last sign of a row ends at the edge of the page, as those above and below the list do. */
+    :is(.orbit-dialog-body, .orbit-page-body) .orbit-list-actions > .orbit-unfolding-action:last-child {
+      margin-inline-end: var(--orbit-hang);
     }
 
     .orbit-list-under > .orbit-stem-fold {

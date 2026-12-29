@@ -1,6 +1,5 @@
 import { computed, signal, untracked } from "@preact/signals";
 import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, TFolder, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
-import { openNotes } from "../../contracts/detail.ts";
 import type { GuideSurface } from "../../contracts/system-guide.ts";
 import type { LastPictures } from "../../contracts/ui.ts";
 import { dialogs, fences, offer, Refusal, updateSettings, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
@@ -12,6 +11,7 @@ import { screens, type Host, type Screens } from "../host.ts";
 import { Native } from "../native.ts";
 import { registerLinks } from "./links.ts";
 import { obsidianHost } from "../obsidian.ts";
+import { sessionHost } from "./session-host.ts";
 import { closeDialogs, focusDialog } from "../layers.ts";
 import { openDialog } from "../parts/dialog/matter.ts";
 import { arrange, type Line } from "../parts/menu/lines.ts";
@@ -20,7 +20,7 @@ import { countWaiting, inboxModule, inboxView } from "../../contracts/inbox.ts";
 import { toast } from "../parts/toast/toast.ts";
 import type { ToastSpec } from "../parts/toast/shelf.ts";
 import type { Life, Win } from "../life.ts";
-import { fill, pair, type Words } from "../words.ts";
+import { fill, inLanguage, pair, type Words } from "../words.ts";
 import { insideBlock, parseLinkLine } from "../../shared/markdown/link-line.ts";
 import { caretSource } from "../note-layer/caret.ts";
 import { Margins } from "./margin.ts";
@@ -68,6 +68,8 @@ export class Shell extends Component {
   /** Another value whenever tabs, windows or sidebars of Obsidian have changed. */
   readonly #layout = signal(0);
   readonly #waiting = signal(0);
+  /** Whether the ribbon can be seen with the inbox in it: then the number stands there, for every page and note, and no page repeats it. */
+  readonly #inboxInRibbon = signal(false);
   readonly #surfaceHears = new Set<(change: GuideSurface) => void>();
   #surface: { readonly kind: GuideSurface["kind"]; readonly id: string; readonly module: string } | null = null;
   /** The places that are there for this person; null until the kernel has said it. */
@@ -134,7 +136,7 @@ export class Shell extends Component {
       },
     });
     this.#session = this.#makeSession();
-    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.#pluginHost.life, clock: this.#pluginHost.clock, tab: () => this.#running?.me.setting(openNotes) ?? openNotes.normal }, this.#sections, () => this.host));
+    ({ now: this.#note, notes: this.#notes } = openNote(plugin.app, { life: this.#pluginHost.life }, this.#sections, () => this.host));
     this.#margins = new Margins(plugin.app, this.#pluginHost, this.#sections);
     this.#standIns = new StandInRegistry(error => this.#pluginHost.report(error));
     this.#pasting = new PastingRegistry(error => this.#pluginHost.report(error));
@@ -176,22 +178,7 @@ export class Shell extends Component {
       person: null,
       used: false,
     };
-    const scope = (key: string) => {
-      if (!session.person) return key;
-      if (key.startsWith("draft:")) return `draft:${encodeURIComponent(session.person)}:${key.slice(6)}`;
-      if (key.startsWith("recent:")) return `recent:${encodeURIComponent(session.person)}:${key.slice(7)}`;
-      return key;
-    };
-    const host: Host = {
-      ...base,
-      life,
-      keep: {
-        read: key => base.keep.read(scope(key)),
-        write: (key, value) => base.keep.write(scope(key), value),
-      },
-      get home(): Ground { return { ...base.home, host, view: life }; },
-    };
-    session.host = host;
+    session.host = sessionHost(base, life, () => session.person);
     return session;
   }
 
@@ -335,6 +322,14 @@ export class Shell extends Component {
     if (!Platform.isMobile) this.#entry(this.#plugin.addStatusBarItem());
     life.own(() => { commands.show([]); for (const declared of [...this.#fences.keys()]) this.#fence(declared, false); });
     life.effect(() => { commands.show(this.#ways.value, this.host.language.value); });
+    life.effect(() => {
+      void [this.#ways.value, this.#offers.value, this.#layout.value, this.host.language.value];
+      const count = this.#waiting.value, says = this.#waitingFor(inboxView.id), sign = app.workspace.containerEl.ownerDocument.querySelector<HTMLElement>('.side-dock-ribbon-action[data-orbit-way="inbox.ribbon"]');
+      this.#inboxInRibbon.value = Boolean(sign?.isShown());
+      if (!sign) return;
+      if (says) { sign.dataset.orbitCount = count > 99 ? "99+" : String(count); sign.setAttribute("aria-description", inLanguage(says, this.host.language.value)); }
+      else { delete sign.dataset.orbitCount; sign.removeAttribute("aria-description"); }
+    });
     life.on(window as Win, "unhandledrejection", event => {
       if (!(event.reason instanceof Refusal)) return;
       event.preventDefault();
@@ -480,7 +475,7 @@ export class Shell extends Component {
       const lines = all.map((one, order): Line => {
         const { what } = one, side = isSide(one), current = side ? Boolean(besideNow(app, one)) : what.id === id;
         return {
-          id: `places.${what.id}`, label: pair(what.name), icon: current && what.id !== inboxView.id ? "check" : what.icon, current, note: this.#waitingFor(what.id), ...what.id === inboxView.id && { count: this.#waiting.value ?? 0 },
+          id: `places.${what.id}`, label: pair(what.name), icon: what.icon, current, note: this.#waitingFor(what.id), ...what.id === inboxView.id && !this.#inboxInRibbon.value && { count: this.#waiting.value },
           section: side ? "change" : "open", order,
           onPress: ({ event }) => this.#told(side ? toggle(app, one, event, activeWindow) : change(app, leaf, one, event)),
         };

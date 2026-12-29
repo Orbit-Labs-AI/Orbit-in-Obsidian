@@ -470,6 +470,7 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
         const more = (): readonly Line[] => [
           ...!isNarrow ? [choice("layout", WORDS.layoutLabel, layoutOptions.map(({ id, label }) => [id, label]), () => layoutTab.value, id => { persistLayout(id as DiffLayout); })] : [],
           { id: "history.props", label: WORDS.hideProps, section: "change", checked: hideProperties.value, onPress: () => { persistHideProperties(!hideProperties.peek()); } },
+          ...isNarrow && mobileView.value === "detail" && activeText !== undefined ? [{ id: "history.open-as-new", icon: "file-plus-2", label: WORDS.openAsNew, section: "open" as const, onPress: () => void runOpenAsNew() }] : [],
           { id: "history.refresh", icon: "refresh-cw", label: WORDS.refresh, section: "open", onPress: () => void loadList(false) },
           choice("range", WORDS.timeCol, (Object.keys(rangeWords) as TimeRange[]).map(id => [id, rangeWords[id]]), () => range.value, id => { range.value = id as TimeRange; }),
           ...isTeam && people.value.length ? [choice("person", WORDS.authorCol, [[null, WORDS.allPeople], ...people.value.map(({ key }) => [key, personOf(key)] as const)], () => person.value, id => { person.value = id; })] : [],
@@ -483,6 +484,7 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
           hideProperties.value && h(FilterChip, { key: "props", label: WORDS.hideProps, onRemove: () => { persistHideProperties(false); } }),
         ];
 
+        /** A side pane has room for the way back and the one act; the rest stands in the menu of the page. */
         const asNew = { label: WORDS.openAsNew, icon: "file-plus-2", blocked: copying.value ? WORDS.openAsNew : undefined, onPress: () => void runOpenAsNew() };
         const primaryActions = (before: string, after: string) => h(ActionRow, {
           key: "acts",
@@ -501,7 +503,7 @@ export function createHistoryView(deps: HistoryViewDeps): Draw {
             icon: "locate",
             onPress: () => void highlightFirstChange(before, after),
           }),
-          isNarrow ? h(UnfoldingAction, asNew) : h(Button, asNew));
+          !isNarrow && h(Button, asNew));
 
         const renderDetail = () => {
           if (!active) return [h(EmptyState, { key: "empty", reason: WORDS.emptyList, density: "inline" })];
