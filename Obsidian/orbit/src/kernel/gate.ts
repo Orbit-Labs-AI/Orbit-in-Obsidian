@@ -3,7 +3,7 @@ import { options, type Collection, type Contract, type Gesture, type Operation, 
 import type { AgentEntry, Reach, Speaker } from "./orbit.ts";
 import type { Host } from "./store/host.ts";
 import { collection, type AnyCollection, type Archive, type Look, type Revision } from "./store/record.ts";
-import { privateRead, Refusal, text, type Of, type Words } from "./store/schema.ts";
+import { privateRead, reasons, Refusal, text, type Of, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { agree, deviceSettings, expired, questions, resolveConflict, settings, stopWaiting, switchModule, undo, updateSettings, type UndoPlan } from "./own.ts";
 import { freeze, GONE, ORDER, same, type DeviceAnswer } from "./store/table.ts";
@@ -14,6 +14,12 @@ import type { Work } from "./work.ts";
 type Bound = Parameters<AgentEntry["open"]>[0]["bounds"];
 interface AgentRun { readonly id: string; readonly signal: AbortSignal; readonly bounds: readonly Bound[]; readonly reads: AbortController }
 export interface Caller { readonly own?: Home; readonly run?: AgentRun; readonly external?: boolean; readonly by: By; readonly via: string; readonly cause?: Act; readonly hops?: number; readonly automaticKey?: true; readonly skipped?: Set<string>; readonly observe?: (of: string, id?: string) => void; readonly signal: AbortSignal }
+export type OperationEnd = {
+  readonly op: string;
+  readonly who: "person" | "agent" | "module" | "automatic";
+  readonly ms: number;
+} & ({ readonly result: "done" | "failed" } | { readonly result: "refused"; readonly code: string });
+
 export interface Options {
   readonly key?: string;
   readonly expect?: Revision | readonly Revision[] | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -497,12 +503,27 @@ export class Gate {
     return { is: "done", out: local ? JSON.parse(local.answer).out : had.out, act: had.act };
   }
 
+  ended: ((value: OperationEnd) => void) | undefined;
+
   call<I, O, P>(operation: Operation<I, O, P>, input: I, caller: Caller, options: Options = {}): Call<O, P> {
     const run = caller.run, until = caller.own ? caller.signal : run?.signal;
     if (run) caller = { ...caller, external: caller.external || operation.does === "reach",
       observe: (name, id) => { if (id) this.#private(name, id, caller); } };
     const call = new Call<O, P>(until && options.signal ? AbortSignal.any([until, options.signal]) : until ?? options.signal, String(++this.#next));
-    return call.run(this.#once(operation, input, caller, { ...options }, call), error => this.#report(operation.id, error, caller));
+    const ended = this.ended, start = ended ? this.#host.clock.now() : 0;
+    const work = this.#once<O>(operation, input, caller, { ...options }, call);
+    if (ended && this.#homes.get(operation.id)?.operation === operation) {
+      const who = caller.own ? "module" : caller.by.agent || ["agent", "mcp", "another-device"].includes(caller.via) ? "agent" : caller.via === "automatic" ? "automatic" : "person";
+      const finish = (result: "done" | "failed", error?: unknown) => {
+        const row = { op: operation.id, who, ms: Math.max(0, this.#host.clock.now() - start) } as const;
+        if (error instanceof Refusal && error.code !== "failed") {
+          const known = (reasons as readonly string[]).includes(error.code) || Object.hasOwn(operation.refuses ?? {}, error.code);
+          ended({ ...row, result: "refused", code: known ? error.code : "unknown" });
+        } else ended({ ...row, result });
+      };
+      void work.then(() => finish("done"), error => finish("failed", error));
+    }
+    return call.run(work, error => this.#report(operation.id, error, caller));
   }
 
   async #once<O>(operation: Operation, given: unknown, caller: Caller, options: Options, call: Call<O, any>): Promise<Done<O>> {

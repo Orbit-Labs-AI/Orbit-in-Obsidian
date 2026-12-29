@@ -37,6 +37,8 @@ The person layer of a solo workspace uses `module@me` on every device. The act s
 
 ## What happens later
 
+After a call returns, `operationEnded` reports its declared operation ID, caller kind, duration in milliseconds and result. A refusal includes a code, never the input, record, request key or message. `thrown` carries the original error and where Orbit caught it. Keep both on this device. The kernel schedules neither signal without a listener. A listener that fails adds a local problem without triggering another signal.
+
 Use a signal for current listeners and a follower for work that must survive a restart. `asOf()` reads the record after the event; `now()` reads it today. A follower can run again. Use its caller for writes, and pass that caller to `emit`, `give`, `show`, jobs and services across asynchronous steps. The chain ends after eight automatic steps.
 
 Schedule work with `context.work`. Keys belong to one module. Yield with `breathe()`; work without a sign of life times out after 60 seconds. A module with `alarms: true` sets alarms from its records at startup and after wake. An alarm scheduled by an agent rings in its name. An unfinished `one-of-mine` alarm is cancelled when the run ends or reads private data. With `one-of-mine` another device can ring after ten minutes if the most recently used one has not reported ringing.
