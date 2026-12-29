@@ -203,12 +203,11 @@ describe("people and agents in the properties of a note", { concurrency: 3 }, ()
     await until("the note says so", () => property.app.notes[0]!.data.includes("Author: [ada, ben, marta, agent]"));
   }));
 
-  test("for a finger every value is 44 px high", { tags: ["property.people-fields"] }, t => on(t, "team&lang=zh", async page => {
+  for (const [name, width, height] of [["phone", 390, 844], ["tablet", 820, 1180], ["tablet on its side", 1180, 820]] as const) test(`for a finger every value is 44 px high, and the list stands in the window: ${name}`, { tags: ["property.people-fields"] }, t => on(t, "team&lang=zh", async page => {
     await open(page, DELTA, TEAM);
-    await picture(page, "phone-rest");
     ok((await page.screen.run(() => [...document.querySelectorAll(".metadata-container button")].map(one => one.getBoundingClientRect().height))).every(height => height >= 44));
-    await page.press("Ada Okafor");
-    await picture(page, "phone-list");
-    ok(await page.screen.run(() => document.documentElement.scrollWidth <= innerWidth));
-  }, [390, 844, true]));
+    await page.press("Gus Nan");
+    await picture(page, `touch-${width}`);
+    deepStrictEqual(await page.screen.run(() => { const { left, right, bottom } = document.querySelector(".orbit-layer")!.getBoundingClientRect(); return [document.documentElement.scrollWidth <= innerWidth, left >= 0 && right <= innerWidth && bottom <= innerHeight]; }), [true, true]);
+  }, [width, height, true]));
 });
