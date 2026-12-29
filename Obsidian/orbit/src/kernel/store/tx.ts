@@ -50,6 +50,7 @@ export class Tx {
   #open = true;
   #settling = false;
   #private: boolean | undefined;
+  #sharedCreated = false;
   get private(): boolean { return this.#private ?? false; }
   readonly #shared: boolean;
   readonly #saved: (() => void)[];
@@ -100,7 +101,7 @@ export class Tx {
   get<C extends AnyCollection>(of: C, id: KeyOf<C>): Rec<C> | undefined {
     this.#check();
     const edit = this.#edits.get(of.id + "/" + id);
-    return edit ? edit.shown as Rec<C> | undefined : this.#read.get(of, id);
+    return edit ? (this.#sharedCreated ? undefined : edit.shown as Rec<C> | undefined) : this.#read.get(of, id);
   }
   need<C extends AnyCollection>(of: C, id: KeyOf<C>): Rec<C> {
     const found = this.get(of, id);
@@ -111,10 +112,10 @@ export class Tx {
     this.#check();
     const table = this.#store.table(of);
     for (const row of this.#read.all(of, scope)) if (!this.#edits.has(of.id + "/" + table.key(row))) yield row as Rec<C>;
-    if (scope && this.private) return;
+    if ((scope && this.private) || this.#sharedCreated) return;
     for (const edit of this.#edits.values()) if (edit.table === table && edit.shown) yield edit.shown as Rec<C>;
   }
-  #edit(of: AnyCollection, id: string, mine = this.#store.privateRecord(id)): Edit {
+  #edit(of: AnyCollection, id: string, mine = this.#store.privateRecord(id), creating = false): Edit {
     this.#check();
     if (!this.#owned(of)) throw new Refusal("failed", `only the module that owns "${of.id}" writes it`);
     if (typeof id !== "string" || !id || id.length > 200) throw new Refusal("invalid", "an ID has 1 to 200 characters");
@@ -122,7 +123,10 @@ export class Tx {
     let edit = this.#edits.get(key);
     if (edit?.old) throw new Refusal("forbidden", "an old record must stand as it was");
     if (!edit && of.place !== "device") {
-      if (mine && (this.#shared || this.by.person !== this.#store.person)) separate();
+      const sharedCreate = mine && this.#shared && creating && of.fromShared !== undefined
+        && this.by.person === this.#store.person && this.#edits.size === 0 && !this.#sharedCreated;
+      if (this.#sharedCreated || (mine && (this.by.person !== this.#store.person || (this.#shared && !sharedCreate)))) separate();
+      if (sharedCreate) this.#sharedCreated = true;
       if ((this.#private ??= mine) !== mine) separate();
     }
     if (!edit) this.#edits.set(key, edit = { table, id, set: Object.create(null), original: Object.create(null), shown: this.#read.get(of, id), force: new Set() });
@@ -130,11 +134,22 @@ export class Tx {
   }
   create<C extends AnyCollection>(of: C, values: Values<C>, more: { readonly key?: KeyOf<C>; readonly private?: boolean } = {}): KeyOf<C> {
     if (more.private && of.place === "device") separate();
-    const type = Object.values(of.key)[0]!, next = () => this.#seed ? this.#seed + (++this.#made > 1 ? "-" + this.#made : "") : this.#random(16);
+    const fromShared = !!more.private && this.#shared;
+    if (fromShared) {
+      if (more.key !== undefined || !of.fromShared) separate();
+      if (of.lends && (values as Record<string, unknown>)[of.lends] === true) {
+        throw new Refusal("person-only", {
+          en: "Only the owner pressing in the window can lend a private record.",
+          zh: "只有本人在窗口中亲自确认，才能出借私密记录。",
+        });
+      }
+    }
+    const type = Object.values(of.key)[0]!;
+    const next = () => fromShared ? this.#random(16) : (this.#seed ? this.#seed + (++this.#made > 1 ? "-" + this.#made : "") : this.#random(16));
     const id = type.check(more.key ?? (type.prefix ? type.prefix + ":" : "") + next(), "key");
     if (this.#store.table(of).rows.has(id) || this.#edits.has(of.id + "/" + id)) throw new Refusal("conflict", "the record already exists or was deleted");
     if (of.place !== "device" && this.#store.privateRecord(id) && !more.private) separate();
-    const edit = this.#edit(of, id, more.private ?? false);
+    const edit = this.#edit(of, id, more.private ?? false, true);
     edit.made = true;
     this.#write(edit, values, true);
     return id as KeyOf<C>;

@@ -112,4 +112,18 @@ test("a shared answer can create one private entry but cannot read, lend or mult
   await assert.rejects(Promise.resolve(run.call(create, value("Loan", true))));
   await assert.rejects(Promise.resolve(run.call(create, value("Two", false, true))));
   assert.equal([...me.all(entries)].length, 1);
+  await run.call(create, value("Second"));
+  await assert.rejects(Promise.resolve(run.call(create, value("Third in same run"))), { code: "too-many" });
+  const nextRun = open();
+  await nextRun.call(create, value("Third today"));
+  await assert.rejects(Promise.resolve(nextRun.call(create, value("Fourth today"))), { code: "too-many" });
+});
+
+test("records which lent entries a shared run read and hides lent rows from another person", async t => {
+  const { orbit, me, open, entry } = await start(t);
+  const id = (await me.call(create, value("Concise"))).out;
+  await me.call(lend, { id, lent: true }, { press: orbit.press() });
+  const run = open();
+  assert.equal(entry.get(run, entries, id)?.title, "Concise");
+  assert.deepEqual(entry.lent(run), [{ in: entries.id, id }]);
 });
