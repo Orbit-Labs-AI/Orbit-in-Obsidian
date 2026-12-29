@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { deviceAccess, net, processes, web, type Net, type Processes, type Web } from "../../../src/contracts/services.ts";
+import { deviceAccess, gitHubSignIn, net, processes, web, type Net, type Processes, type Web } from "../../../src/contracts/services.ts";
 import { contract, flag, implement, Orbit, Refusal, setting, updateSettings, type Module, type ServiceCall } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 import { modules } from "../../../src/modules/index.ts";
@@ -147,6 +147,25 @@ test("usage has one receiver and method, and loses its one route the moment repo
   assert.ok(sent[0]?.aborted);
   await assert.rejects(sender.open(report, signal), denied);
   assert.equal(sent.length, 1);
+});
+
+test("a Forge sign-in press allows only the two fixed probes once, without borrowing agent permissions", { tags: ["host.offline-default", "auth.github-auto"] }, async () => {
+  const { access, sent, programs } = device();
+  const gh = gitHubSignIn("gh", "me"), git = gitHubSignIn("git", "me");
+  access.preference("program:gh", true);
+  for (const who of [call("forge"), call("forge", "agent.scan-programs"), call("forge", "forge.auto-connect")])
+    await assert.rejects(programs.for(who).run(gh, signal), denied);
+  const press = call("forge", "forge.change-account"), checked = programs.for(press);
+  for (const command of [{ ...gh, args: ["--version"] }, { ...gh, cwd: "/other" }, { ...gh, env: {} }, gitHubSignIn("gh", "somebody"), { ...git, input: "" }])
+    await assert.rejects(checked.run(command, signal), denied);
+  assert.throws(() => checked.open(gh, signal), denied);
+  assert.equal(sent.length, 0);
+  await checked.run(gh, signal);
+  await assert.rejects(checked.run(gh, signal), denied);
+  await checked.run(git, signal);
+  await assert.rejects(checked.run(git, signal), denied);
+  await assert.rejects(programs.for(press).run(gh, signal), denied);
+  assert.equal(sent.length, 2);
 });
 
 test("the chosen program check can probe versions but cannot start an agent", { tags: ["host.offline-default", "agent.programs"] }, async () => {

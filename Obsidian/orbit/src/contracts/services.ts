@@ -4,7 +4,7 @@ import { service, signal, type Gesture, type Json, type Language, type Moment, t
 export const deviceAccess = {
   auth: { net: "key" },
   model: { net: "key" },
-  forge: { net: "connection" },
+  forge: { net: "connection", processes: "forge.change-account" },
   card: { web: "card.fetch-online" },
   cite: { net: "cite.ask-registers", web: "cite.ask-registers" },
   export: { net: "never" },
@@ -89,6 +89,19 @@ export interface ProcessCommand {
   readonly cwd?: string;
   readonly input?: string | Uint8Array;
   readonly env?: Readonly<Record<string, string>>;
+}
+
+export const validGitHubLogin = (login: string) => /^[a-z0-9][a-z0-9-]{0,38}$/i.test(login);
+export function gitHubSignIn(source: "gh" | "git", login: string, windows = false): ProcessCommand {
+  const program = source + (windows ? ".exe" : ""), user = validGitHubLogin(login) ? login : "";
+  return source === "gh" ? {
+    program, args: ["auth", "token", "--hostname", "github.com", ...user ? ["--user", user] : []],
+    env: { GH_PROMPT_DISABLED: "1", NO_COLOR: "1" },
+  } : {
+    program, args: ["credential", "fill"],
+    env: { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_ASKPASS: "", SSH_ASKPASS: "" },
+    input: "protocol=https\nhost=github.com\n" + (user ? "username=" + user + "\n" : "") + "\n",
+  };
 }
 
 export interface ProcessResult {

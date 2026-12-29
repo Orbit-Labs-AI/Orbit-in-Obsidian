@@ -112,13 +112,16 @@ export default implement(forgeModule, ctx => {
         if (!item) throw new Refusal("missing", { zh: "请先查看条目。", en: "Read the item first." });
         await ctx.use(clipboard).write({ text: urlOf(repo, item, of, session.host) });
       },
-      rotate(tx, { old }) {
-        if (tx.by.person !== ctx.me) throw new Refusal("person-only", "Only the current person can change accounts.");
-        const row = tx.get(connection, session.key), revision = (row?.revision ?? 1) + 1;
-        const fields = { revision, copies: [], blocked: true, active: null, old: !!(old || row?.old) };
-        if (row) tx.change(connection, session.key, fields);
-        else tx.create(connection, { ...fields, cleared: 0 }, { key: session.key });
-        return { revision };
+      rotate: {
+        look: ({ discover }, eye) => session.prepareSignIn(discover, eye),
+        do(tx, { old }) {
+          if (tx.by.person !== ctx.me) throw new Refusal("person-only", "Only the current person can change accounts.");
+          const row = tx.get(connection, session.key), revision = (row?.revision ?? 1) + 1;
+          const fields = { revision, copies: [], blocked: true, active: null, old: !!(old || row?.old) };
+          if (row) tx.change(connection, session.key, fields);
+          else tx.create(connection, { ...fields, cleared: 0 }, { key: session.key });
+          return { revision };
+        },
       },
       keepCopies(tx, { revision }) {
         const row = tx.get(connection, session.key);

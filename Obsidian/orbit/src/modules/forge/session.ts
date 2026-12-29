@@ -1,15 +1,15 @@
 import { changed, connection, disconnectGitHub, keepCopies, rotate, type Account, type ConnectedAccount, type Entry, type GitHubConsumers, type Mode, type Problem } from "../../contracts/forge.ts";
 import { active, copiesCleared, hostAddress, signInWith, type Account as Identity } from "../../contracts/forge-act.ts";
 import { identityChanged, identityReads, type IdentityReads } from "../../contracts/identity.ts";
-import { net, processes, secrets, surroundings, surroundingsChanged } from "../../contracts/services.ts";
+import { net, processes, secrets, surroundings, surroundingsChanged, validGitHubLogin } from "../../contracts/services.ts";
 import { diagnostic } from "../../contracts/system.ts";
 import { oldSecret } from "../../contracts/transfer.ts";
-import { digest, Refusal, type Context, type Gesture, type Key, type Moment, type Of, type Speaker } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Eye, type Gesture, type Key, type Moment, type Of, type Speaker } from "../../kernel/index.ts";
 import { watchPoint } from "../../shared/points.ts";
 import { empty, GitHub } from "./client.ts";
 import { refuse, type Line } from "./once.ts";
 import { defaultBase, hostOf, normalizeBase } from "./connection/host.ts";
-import { previous, probe, toolsFor, validLogin, validToken, type Method } from "./connection/sources.ts";
+import { previous, probe, toolsFor, validToken, type Method } from "./connection/sources.ts";
 import { gateOf, guidanceFor, retryStatusOf, type IdentityGateState } from "./connection/wait.ts";
 
 type Profile = Of<typeof active>;
@@ -30,6 +30,8 @@ export class Session implements Entry {
   #blocked = false;
   #loading: Promise<void> | undefined;
   #opening: Promise<Account> | undefined;
+  #attempt = 0;
+  readonly #signIns = new Map<number, { found?: Candidate }>();
   #pending: Pending | undefined;
   #retry: Candidate | undefined;
   #retryAt: number | null = null;
@@ -89,7 +91,7 @@ export class Session implements Entry {
   get base() { this.#sync(); return this.#base; }
   get login() { return this.#profile?.login ?? ""; }
   get method() { return this.#profile?.method; }
-  get oldAvailable() { return this.#ctx.has(oldSecret) && validLogin(this.#ctx.me) && !this.#ctx.get(connection, this.key)?.old; }
+  get oldAvailable() { return this.#ctx.has(oldSecret) && validGitHubLogin(this.#ctx.me) && !this.#ctx.get(connection, this.key)?.old; }
   get pending() { return this.#pending && { name: this.#pending.profile.login, ticket: this.#pending.ticket }; }
   discard(ticket?: number) {
     if (!this.#pending || (ticket !== undefined && this.#pending.ticket !== ticket)) return;
@@ -250,6 +252,13 @@ export class Session implements Entry {
     return out;
   };
 
+  async prepareSignIn(id: number | undefined, eye: Eye) {
+    const request = id && this.#signIns.get(id);
+    if (!request || eye.by.agent || eye.by.person !== this.#ctx.me || this.identityGate().waiting) return;
+    const found = await this.#lookup(this.#sync(), eye);
+    if (found) request.found = found;
+  }
+
   change: Entry["change"] = async (value, caller, press, base = defaultBase) => {
     if (!this.#ctx.me || caller.by.agent || caller.by.person !== this.#ctx.me)
       throw new Refusal("person-only", "Only the current person can change accounts.");
@@ -261,7 +270,16 @@ export class Session implements Entry {
     if (old && !this.oldAvailable) return { problem: "missing" };
     if (value && typeof value === "object" && "accept" in value && (!pending || value.accept !== pending.ticket))
       return { problem: "denied" };
-    const { out: { revision } } = await caller.call(rotate, { ...(old && { old: true }) }, { press });
+    const discover = value && typeof value === "object" && "discover" in value ? ++this.#attempt : undefined;
+    const request: { found?: Candidate } = {};
+    if (discover) this.#signIns.set(discover, request);
+    let revision: number;
+    try {
+      const { out } = await caller.call(rotate, { ...old && { old: true }, ...discover && { discover } }, { press });
+      revision = out.revision;
+    } finally {
+      if (discover) this.#signIns.delete(discover);
+    }
     if (this.#sync() !== revision || this.#base !== scope) return { problem: "signed-out" };
     try {
       if (!await this.#clearing || !value || this.#base !== scope) return { problem: this.#problem };
@@ -273,7 +291,7 @@ export class Session implements Entry {
         const token = previous(raw, scope);
         return token ? await this.#verify({ token, old: true, method: "token" }, revision) : { problem: "missing" };
       }
-      return await this.#discover(revision);
+      return request.found ? await this.#verify(request.found, revision) : { problem: "signed-out" };
     } catch {
       if (revision === this.#revision && !this.#ctx.signal.aborted) this.#stop("storage");
       return { problem: "storage" };
@@ -292,16 +310,20 @@ export class Session implements Entry {
   };
 
   async #discover(revision: number): Promise<Account> {
+    const found = await this.#lookup(revision);
+    return found ? this.#verify(found, revision) : { problem: "signed-out" };
+  }
+
+  async #lookup(revision: number, eye?: Eye): Promise<Candidate | undefined> {
     const signal = this.#life.signal;
-    if (!this.#ctx.has(processes) || (this.#ctx.has(surroundings) && this.#ctx.use(surroundings).form !== "computer"))
-      return { problem: "signed-out" };
+    if (!this.#ctx.has(processes) || (this.#ctx.has(surroundings) && this.#ctx.use(surroundings).form !== "computer")) return;
     const user = this.#ctx.workspace.kind === "team" ? this.#ctx.me : "";
+    const programs = this.#ctx.use(processes, eye);
     for (const method of toolsFor(this.#source, this.#base)) {
-      const token = await probe(this.#ctx.use(processes), this.#ctx.work, method, user, signal);
-      if (this.#sync() !== revision || signal.aborted) return { problem: "signed-out" };
-      if (token) return this.#verify({ method, token }, revision);
+      const token = await probe(programs, this.#ctx.work, method, user, signal);
+      if (this.#sync() !== revision || signal.aborted) return;
+      if (token) return { method, token };
     }
-    return { problem: "signed-out" };
   }
   async #again() {
     const candidate = this.#retry;

@@ -10,6 +10,7 @@ import { getAccount, hostAddress } from "../../../src/contracts/forge-act.ts";
 import { confirmDevice, getIdentity, identityModule, removeDevice, trustDevice } from "../../../src/contracts/identity.ts";
 import { device as thisDeviceOf } from "../../../src/platform/host/device.ts";
 import { deviceServices } from "../../../src/platform/host/kernel.ts";
+import { DeviceAccess } from "../../../src/platform/services/access.ts";
 import { projection } from "../../../src/platform/host/storage.ts";
 import { createProject } from "../../../src/contracts/project.ts";
 import { net, processes, secrets, type Processes, type Secrets } from "../../../src/contracts/services.ts";
@@ -22,6 +23,29 @@ import { start } from "./fixture.ts";
 
 const tokenA = "synthetic-first-entry";
 const tokenB = "synthetic-second-entry";
+
+test("the packaged host runs sign-in tools only for a deliberate device sign-in, not opening or disconnecting", { tags: ["auth.github-auto", "host.offline-default"] }, async t => {
+  const access = new DeviceAccess(), calls: string[] = [];
+  const { device, world, entry, me } = await start({
+    processes: access.processes({
+      windows: true,
+      run: async command => {
+        calls.push(command.program);
+        return { code: 0, out: new TextEncoder().encode(command.program === "git.exe" ? "password=" + tokenA + "\n" : ""), err: "" };
+      },
+      open: () => assert.fail(),
+    }),
+  });
+  t.after(() => device.close());
+  await world.finish(entry.opened());
+  assert.deepEqual(calls, []);
+  const result = await world.finish(entry.change({ discover: true }, me(), device.orbit.press()));
+  assert.deepEqual(result, { login: "alice" });
+  assert.deepEqual(calls, ["gh.exe", "git.exe"]);
+  await world.finish(me().call(disconnectGitHub, {}, { press: device.orbit.press() }));
+  await world.finish(entry.opened());
+  assert.equal(calls.length, 2);
+});
 
 test("auto-connect tries saved token, GitHub CLI and Git credential once and skips after disconnect", { tags: ["auth.github-auto"] }, async t => {
   const calls: string[] = [];

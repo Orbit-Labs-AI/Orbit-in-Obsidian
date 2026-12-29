@@ -1,4 +1,4 @@
-import { deviceAccess, type Net, type NetOpening, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
+import { deviceAccess, gitHubSignIn, type Net, type NetOpening, type Processes, type SaveAs, type Secrets, type Web } from "../../contracts/services.ts";
 import { start } from "../../contracts/config.ts";
 import { deviceSettings, Refusal, type Orbit, type ServiceCall, type Setting, type Stop } from "../../kernel/index.ts";
 
@@ -161,13 +161,26 @@ export class DeviceAccess {
 
   processes(service: Processes): Bound<Processes> {
     return { for: who => {
+      const permission = rule(who).processes;
+      let last: "gh" | "git" | undefined;
       const scope = (path: string, stop: AbortSignal, scan: boolean) => {
-        if (!rule(who).processes) throw closed();
+        if (permission !== deviceAccess.agent.processes) throw closed();
         if (scan && who.pressed && who.operation === "agent.scan-programs") return this.#scope(who, stop);
         return this.#scope(who, stop, "program:" + path);
       };
       return {
+        windows: !!service.windows,
         run: async (command, stop) => {
+          if (permission === deviceAccess.forge.processes) {
+            if (!who.pressed || who.operation !== permission || who.by.agent || last === "git") throw closed();
+            const signal = this.#scope(who, stop);
+            const tool = command.program === (service.windows ? "gh.exe" : "gh") ? "gh" : "git";
+            const allowed = [who.by.person, ""].map(user => gitHubSignIn(tool, user, service.windows))
+              .find(one => JSON.stringify(one) === JSON.stringify(command));
+            if (!allowed || last === tool || !last && !who.takePress()) throw closed();
+            last = tool;
+            return service.run(allowed, signal);
+          }
           const probe = command.args.length === 1 && (command.args[0] === "--version" || command.args[0] === "--list-models")
             && !command.env && !command.input && !command.cwd;
           return service.run(command, scope(command.program, stop, probe));

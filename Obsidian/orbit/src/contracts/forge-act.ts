@@ -299,7 +299,7 @@ export const openConnect = operation({
 export const autoConnect = operation({
   id: "forge.auto-connect", feature: "auth.github-auto", does: "read", agent: "may", uses: [net, secrets, processes],
   name: { zh: "自动连接 GitHub", en: "Auto-connect to GitHub" },
-  what: { zh: "按已保存令牌、GitHub 命令行工具和 Git 凭证顺序自动尝试连接 GitHub；主动断开或等待身份核验时不自动连接。", en: "Automatically try the saved token, GitHub CLI and Git credential; skipped after explicit disconnect or while waiting for vault identity." },
+  what: { zh: "使用已保存的令牌；使用本机登录工具须本人点按确认。主动断开或等待身份核验时不自动连接。", en: "Try the saved token. Desktop sign-in tools require a personal confirmation. Skip after disconnect or while waiting for vault identity." },
   input: shape({}),
   output: shape({ connected: flag(), login: maybe(login), problem: maybe(problem), waitingIdentity: flag() }),
 });
