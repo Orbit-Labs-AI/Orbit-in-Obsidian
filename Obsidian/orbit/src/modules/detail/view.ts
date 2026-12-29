@@ -4,8 +4,8 @@ import { authorOf, writtenAt } from "../../shared/author.ts";
 import { localDay } from "../../shared/day.ts";
 import { newsOf, questionWords } from "../../shared/question.ts";
 import {
-  ActionRow, Advanced, AlertBar, asWritten, Button, component, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
-  type Child, type Form, type From, type Life, type Line as MenuLine, type PickerOption, type Property, type State, type ToolbarAction, type Words,
+  ActionRow, Advanced, AlertBar, asWritten, Button, component, confirm, dateSlip, derived, Disclosure, EditableWord, fill, formatDay, h, list, menu, Native, Path, PickerList, PlainField, popover, PropertyList, s, Segmented, sentence, state, StateMark, UnfoldingAction,
+  type Child, type Form, type From, type Life, type Line as MenuLine, type Opens, type PickerOption, type Property, type State, type ToolbarAction, type Words,
 } from "../../ui/index.ts";
 import { Blank } from "./blank.ts";
 import { Page, shownOf, type Part, type Rival, type Saved, type Version } from "./page.ts";
@@ -35,15 +35,24 @@ const words = {
   versions: ["{name}有两个版本：“{here}”（{mine}）和“{other}”（{theirs}）。", "{name} has two versions: {here} ({mine}) and {other} ({theirs})."], versionsLong: ["{name}有两个版本：这里显示的（{mine}）和下面的另一个（{theirs}）。", "{name} has two versions: the one shown here ({mine}) and the other one below ({theirs})."],
   keep: ["保留这里的", "Keep the one here"], takeOther: ["换成另一个", "Take the other one"], otherVersion: ["{name}的另一个版本", "The other version of {name}"], wroteBy: ["{who}，{when}", "{who}, {when}"], unknownOrigin: ["未知", "unknown"], yes: ["是", "Yes"],
   notNumber: ["请输入有效数字。", "Enter a valid number."], range: ["请输入 {min} 到 {max} 之间的数字。", "Enter a number from {min} to {max}."], wholeRange: ["请输入 {min} 到 {max} 之间的整数。", "Enter a whole number from {min} to {max}."], tooSmall: ["不能小于 {min}。", "Must be at least {min}."], tooLarge: ["不能大于 {max}。", "Must be at most {max}."], notSaved: ["没有保存，请检查后再试。", "Not saved. Check the value and try again."],
+  deleteTitle: ["删除“{title}”？", "Delete {title}?"],
 } satisfies Record<string, Words>;
 
 interface Held { readonly value: unknown; readonly typed: State<string>; readonly seen: Seen | null; readonly problem: State<Words | null> }
 const Opened = component({
   id: "detail-opened", name: ["打开时的样子", "What stood there when it opened"], purpose: ["记住小窗打开时显示的值和版本，选择据此提交。", "Remembers the value and the version that a slip showed when it opened, for the choice that is made on it."],
-  props: { hold: s.own<() => Held>(), draw: s.own<(held: Held) => Child>() }, words: {}, role: "none", keys: [], states: { rest: ["平时", "At rest"] },
+  props: { hold: s.own<() => Held>(), draw: s.own<(held: Held) => Child>(), onLeave: s.optional(s.own<(held: Held) => void>()) }, words: {}, role: "none", keys: [], states: { rest: ["平时", "At rest"] },
 }, ui => {
   const held = ui.props.peek().hold();
+  ui.life.own(() => ui.props.peek().onLeave?.(held));
   return ({ draw }) => draw(held);
+});
+const DeleteNews = component({
+  id: "detail-delete-news", name: ["删除前的变化", "Changes before deleting"], purpose: ["确认删除时，条目或子任务又变了，就写出来，看过才能删除。", "Names what changed while the delete confirmation stands, and clears the question when it closes."],
+  props: { draw: s.own<() => Child>(), onLeave: s.own<() => void>() }, words: {}, role: "none", keys: [], states: { rest: ["确认中", "Confirming"] },
+}, ui => {
+  ui.life.own(() => ui.props.peek().onLeave());
+  return ({ draw }) => draw();
 });
 
 interface Source {
@@ -66,6 +75,7 @@ abstract class View {
   readonly source: Source;
   readonly workspace: Workspace;
   readonly asked: Readonly<Record<string, State<string>>>;
+  readonly openSlips = state<ReadonlySet<string>>(new Set());
   readonly life: Life;
 
   constructor(screen: Screen, source: Source, workspace: Workspace, life: Life, parts: readonly string[]) {
@@ -81,7 +91,7 @@ abstract class View {
   said(name: string, value: unknown): Words | undefined {
     if (!hasValue(value)) return undefined;
     const field = this.source.data.fields[name]!, { type, unit } = field, control = controlOf(type);
-    if (control === "day") return both(language => formatDay(value as Day, language, { relative: Boolean(field.write) }));
+    if (control === "day") return both(language => formatDay(value as Day, language, { relative: !this.source.values()["closed"] && Boolean(field.write) }));
     if (control === "choice") return pair(this.options(type)[String(value)] ?? { zh: String(value), en: String(value) });
     if (control === "many") { const all = (value as readonly unknown[]).map(one => this.source.nameOf(name, one)); return [all.join("、"), all.join(", ")]; }
     if (control === "words") return [(value as readonly string[]).join("、"), (value as readonly string[]).join(", ")];
@@ -126,7 +136,11 @@ abstract class View {
   hold(name: string): Held { const value = this.source.values()[name]; return { value, typed: state(text(value)), seen: this.source.seen(), problem: state<Words | null>(null) }; }
   opened(name: string, close: () => void): Child {
     const control = controlOf(this.source.data.fields[name]!.type);
-    return h(Opened, { hold: () => this.hold(name), draw: held => [this.control(name, close, held), control !== "number" && held.problem.value && h(AlertBar, { key: "problem", tone: "crit", text: held.problem.value })] });
+    return h(Opened, {
+      hold: () => { const next = new Set(this.openSlips.peek()); next.add(name); this.openSlips.value = next; return this.hold(name); },
+      onLeave: held => { const next = new Set(this.openSlips.peek()); next.delete(name); this.openSlips.value = next; if (held.problem.peek()) this.source.forget(name); },
+      draw: held => [this.control(name, close, held), control !== "number" && held.problem.value && h(AlertBar, { key: "problem", tone: "crit", text: held.problem.value })],
+    });
   }
   control(name: string, close: () => void, held = this.hold(name)): Child {
     const field = this.source.data.fields[name]!, { type, unit } = field, label = this.nameOf(name), control = controlOf(type), value = () => this.source.values()[name];
@@ -148,7 +162,7 @@ abstract class View {
       return undefined;
     };
     return h(PlainField, {
-      label, value: held.typed, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many) }), ...(held.problem.value && { problem: held.problem.value }), validate, first: true,
+      label, value: held.typed, kind: "number", place: "slip", min, ...(max !== undefined && { max }), ...(unit && { unit: pair(unit.many) }), validate, first: true,
       onCommit: async (entered: string) => {
         const ok = await this.apply(name, () => this.commit(name, entered.trim() ? Number(entered) : null, undefined, held.seen), held, close);
         const err = held.problem.peek();
@@ -314,9 +328,10 @@ export class PageView extends View {
     return h(AlertBar, { key: `line:${at}`, text: said, tone: line.tone ?? "ink", ...(first && { exits: [{ label: fill(words.open, { title: first.title }), onPress: () => this.go(first.item) }] as const }) });
   }
 
+  readonly #confirming = state<string | null>(null);
   troubles(): Child {
-    const { page } = this, item = shownOf(page.now.value)?.item;
-    return [...page.troubles.value].map(([spot, { says, wanted }]) => {
+    const { page } = this, item = shownOf(page.now.value)?.item, open = this.openSlips.value, active = this.#confirming.value;
+    return [...page.troubles.value].filter(([spot, { wanted }]) => Boolean(wanted) || (!open.has(spot) && active !== spot)).map(([spot, { says, wanted }]) => {
       const name = page.data.fields[spot] ? this.nameOf(spot) : undefined, value = wanted && this.said(spot, wanted.value);
       const exits = wanted && item && page.may(spot) ? { exits: [{ label: value ? fill(words.anyway, { value }) : words.clearAnyway, onPress: ({ event }: From) => page.change(spot, wanted.value, event, item) }] as const } : {};
       return h(AlertBar, { key: `trouble:${spot}`, tone: "crit", text: name ? fill(words.refused, { field: name, reason: pair(says) }) : fill(words.stepRefused, { reason: pair(says) }), ...exits, onDismiss: () => { page.forget(spot); } });
@@ -324,10 +339,48 @@ export class PageView extends View {
   }
 
   take(step: Step, from: From): Promise<unknown> { this.chosen.value = new Set(); return this.page.take(step, from.event); }
+  destroying(step: Step): Opens {
+    return Object.assign((from: From) => {
+      this.chosen.value = new Set();
+      void this.page.take(step, from.event);
+      let last = this.page.question.peek();
+      if (!last) return null;
+      this.#confirming.value = step.id;
+      const drawNews = () => {
+        const current = this.page.question.value ?? last!;
+        if (this.page.question.value) last = current;
+        const { step: now, again, gone, fields } = current, trouble = this.page.troubles.value.get(now.id);
+        return [
+          gone ? h(AlertBar, { key: "gone", tone: "warn", text: pair(questionWords.gone) })
+            : again ? h(AlertBar, { key: "again", tone: "warn", text: pair(newsOf(current)), exits: [{ label: pair(questionWords.seen), onPress: () => { this.page.look(); } }] })
+              : fields.length > 0 && h(AlertBar, { key: "since", tone: "warn", text: fill(this.workspace === "solo" ? words.sinceAlone : words.since, { names: this.fieldNames(fields) }) }),
+          !gone && !again && trouble && h(AlertBar, { key: "trouble", tone: "crit", text: fill(words.stepRefused, { reason: pair(trouble.says) }) }),
+        ];
+      };
+      return confirm(() => {
+        const current = this.page.question.value ?? last!;
+        if (this.page.question.value) last = current;
+        const { step: now, again, gone } = current, along = now.along?.items ?? [];
+        const said = [...(now.says ?? []).map(one => fill(pair(one.words), one.with ?? {})), ...along.length ? [pair(now.along!.name)] : []];
+        return {
+          title: fill(words.deleteTitle, { title: now.item.title }),
+          says: [said.map(one => one[0]).join(""), said.map(one => one[1]).join(" ")],
+          items: along.map(one => one.title),
+          also: h(DeleteNews, { draw: drawNews, onLeave: () => { if (this.#confirming.peek() === step.id) this.#confirming.value = null; if (this.page.question.peek()?.step.id === step.id) this.page.drop(); this.page.forget(step.id); } }),
+          tone: "danger",
+          act: {
+            label: this.yes(pair(now.name), now),
+            blocked: gone ? pair(questionWords.gone) : again ? pair(questionWords.unsure) : undefined,
+            onPress: ({ event }: From) => this.page.confirm("", this.chosen.peek(), event),
+          },
+        };
+      })(from);
+    }, { opens: "dialog" } as const);
+  }
   steps(add: Child): Child {
     const now = this.page.now.value;
     if (now?.fate !== "here") return undefined;
-    const press = (step: Step) => (from: From) => this.take(step, from);
+    const press = (step: Step) => step.destroys && !step.words ? this.destroying(step) : (from: From) => this.take(step, from);
     return h(ActionRow, { label: words.doable },
       ...now.steps.filter(step => !step.rare).map(step => h(Button, { key: step.id, icon: step.icon, label: pair(step.name), tone: step.id === now.next ? "main" : "quiet", onPress: press(step) })),
       add,
@@ -339,7 +392,7 @@ export class PageView extends View {
   }
   rare(): readonly MenuLine[] {
     const { page, screen: { ui } } = this, now = page.now.value;
-    return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key })];
+    return now?.fate !== "here" ? [] : [...now.steps.filter(step => step.rare).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: step.destroys && !step.words ? this.destroying(step) : (from: From) => this.take(step, from) })), ...ui.lines(page.data.kind, { id: page.key })];
   }
 
   fieldNames(names: readonly string[]): Words { const all = names.map(name => name === "state" ? words.state : this.nameOf(name)); return [all.map(one => one[0]).join("、"), all.map(one => one[1]).join(", ")]; }
@@ -361,6 +414,7 @@ export class PageView extends View {
     ];
   }
   answer(event: unknown): boolean {
+    if (this.#confirming.peek()) return true;
     const question = this.page.question.peek();
     if (question && !question.step.words) void this.page.confirm("", this.chosen.peek(), event);
     return question !== null;
@@ -453,7 +507,7 @@ export class PageView extends View {
       now.fate === "deleted" ? this.gone(now) : shown.lines.slice(0, 3).map((line, at) => this.line(line, at)),
       this.rivals(),
       this.troubles(),
-      page.question.value ? this.question() : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close))),
+      page.question.value && !this.#confirming.value ? this.question() : this.steps(this.adds(add, page.parts, (part, close) => this.add(part, close))),
       this.facts(facts),
       ...parts(main),
       advanced.length > 0 && h(Advanced, { key: "advanced", holds: words.advanced, place: `detail.${page.data.kind}` }, this.facts(advanced, words.advanced)),

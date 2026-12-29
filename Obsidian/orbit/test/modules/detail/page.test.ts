@@ -254,4 +254,101 @@ describe("the page in a real window", { concurrency: 3 }, () => {
     ok(elements <= 1500, `${elements} elements`);
     await until(() => true);
   }));
+
+  test("work-17 & work-18: a rejected estimate stays editable with its allowed range, Escape restores the old value, and estimates name working days", t => use(t, async ({ screen, make, open, press, until }) => {
+    const [key] = await make({ title: "Sized", estimate: 90 }), [oneDay] = await make({ title: "Quick", estimate: 1 });
+    await open(oneDay!);
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("1 working day") && !document.querySelector(".orbit-dialog")!.textContent!.includes("1 working days"));
+    await screen.key("Escape");
+    await until(none);
+
+    await open(key!);
+    await until(() => document.querySelector(".orbit-dialog")!.textContent!.includes("Estimate (working days)") && document.querySelector(".orbit-dialog")!.textContent!.includes("90 working days"));
+    await press("90 working days");
+    await until(() => document.querySelector<HTMLInputElement>('.orbit-plain-field[data-kind="number"] input') !== null);
+    await screen.run(() => { const input = document.querySelector<HTMLInputElement>('.orbit-plain-field[data-kind="number"] input')!; input.focus(); input.select(); });
+    await screen.type("99999");
+    await screen.key("Enter");
+    await until(() => document.querySelector<HTMLInputElement>('.orbit-plain-field[data-kind="number"] input')?.value === "99999" && /0 to 1000/.test(document.querySelector(".orbit-popover")?.textContent ?? ""));
+    strictEqual(await screen.run(() => /permission/i.test(document.querySelector(".orbit-popover")?.textContent ?? "")), false);
+    strictEqual(await screen.run((key: TaskKey) => detail.get(key)!.estimate, key!), 90);
+    await screen.key("Escape");
+    await until(() => document.querySelector<HTMLInputElement>('.orbit-plain-field[data-kind="number"] input')?.value === "90");
+    await screen.key("Escape");
+    await until(() => document.querySelector(".orbit-popover") === null);
+    strictEqual(await screen.run((key: TaskKey) => detail.get(key)!.estimate, key!), 90);
+
+    await screen.click(await screen.at(".orbit-dialog-title .standin-text"));
+    await screen.run(() => { const area = document.querySelector<HTMLTextAreaElement>(".orbit-dialog-title .standin-field")!; area.select(); });
+    await screen.key("Backspace");
+    await screen.key("Enter");
+    await until(() => document.querySelector(".orbit-dialog-title .standin-error") !== null);
+    strictEqual(await screen.run(() => document.querySelector(".orbit-dialog-title .standin-field") !== null), true);
+    strictEqual(/permission/i.test(await screen.run(() => document.querySelector(".orbit-dialog-title .standin-error")!.textContent ?? "")), false);
+    await screen.key("Escape");
+    await until(() => document.querySelector(".orbit-dialog-title .standin-text")?.textContent === "Sized");
+  }));
+
+  test("an existing task opens without a focus ring on its title, and Tab moves keyboard focus to the title", t => use(t, async ({ screen, make, open, until }) => {
+    const [key] = await make({ title: "Quiet open" });
+    await open(key!);
+    const onOpen = await screen.run(() => {
+      const active = document.activeElement as HTMLElement | null;
+      return {
+        isTitleText: Boolean(active?.classList.contains("standin-text")),
+        insideTitle: Boolean(active?.closest(".orbit-dialog-title")),
+        outline: active ? getComputedStyle(active).outlineStyle : "",
+      };
+    });
+    deepStrictEqual(onOpen, { isTitleText: false, insideTitle: true, outline: "none" });
+    await screen.key("Tab");
+    await until(() => document.activeElement?.classList.contains("standin-text") === true);
+  }));
+
+  test("a finished task says when it was finished and never reads as overdue or due", t => use(t, async ({ screen, make, open, press, until }) => {
+    const [key] = await make({ title: "Past due", due: "2026-01-01" });
+    await open(key!);
+    await until(() => /overdue/i.test(document.querySelector(".orbit-dialog")!.textContent!));
+    await press("Done", 0);
+    await until(() => {
+      const sentenceText = document.querySelector(".orbit-dialog-body .orbit-sentence-pattern")?.textContent ?? "";
+      return sentenceText.includes("Done on ") && !/due |overdue/i.test(sentenceText);
+    });
+    strictEqual(await screen.run(() => /overdue/i.test(document.querySelector(".orbit-dialog")!.textContent!)), false);
+  }));
+
+  test("work-24: Delete opens a confirm dialog focused on Cancel so Enter cancels, shows subtasks and live changes, and deletes only when confirmed", t => use(t, async ({ screen, make, open, press, until }) => {
+    const [book, chapter] = await make({ title: "Book", subtasks: [{ title: "Chapter" }] });
+    await open(book!);
+    await press("All actions");
+    await press("Delete");
+    await until(() => document.querySelector('[role="alertdialog"]') !== null);
+    const firstFocus = await screen.run(() => ({
+      text: (document.activeElement as HTMLElement | null)?.innerText?.trim(),
+      body: document.querySelector('[role="alertdialog"]')!.textContent!,
+    }));
+    strictEqual(firstFocus.text, "Cancel");
+    ok(firstFocus.body.includes("Chapter") && firstFocus.body.includes("Delete, with this one"));
+    await screen.key("Enter");
+    await until(() => document.querySelector('[role="alertdialog"]') === null);
+    strictEqual(await screen.run((key: TaskKey) => detail.get(key)?.title, book!), "Book");
+
+    await press("All actions");
+    await press("Delete");
+    await until(() => document.querySelector('[role="alertdialog"]') !== null);
+    await screen.run((chapter: TaskKey) => detail.change(chapter, { title: "Chapter revised" }), chapter!);
+    await until(() => document.querySelector('[role="alertdialog"]')!.textContent!.includes("Chapter revised"));
+    strictEqual(await screen.run(() => {
+      const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] .orbit-confirm-foot button')];
+      return buttons[1]?.getAttribute("aria-disabled");
+    }), "true");
+    await press("I have seen it");
+    await until(() => {
+      const buttons = [...document.querySelectorAll<HTMLButtonElement>('[role="alertdialog"] .orbit-confirm-foot button')];
+      return buttons[1]?.getAttribute("aria-disabled") === null;
+    });
+    await press("Delete, with this one");
+    await until(() => document.querySelector('[role="alertdialog"]') === null);
+    await until((book: TaskKey, chapter: TaskKey) => detail.get(book) === undefined && detail.get(chapter) === undefined, book!, chapter!);
+  }));
 });
