@@ -387,6 +387,7 @@ export const Thread = component({
   const onKeyDown = (event: KeyboardEvent) => {
     releaseHold();
     if (composing(event)) return;
+    if (event.defaultPrevented) return;
     const target = event.target as HTMLElement | null;
     if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable)) return;
     if (event.key === "r" && !event.metaKey && !event.ctrlKey && !event.altKey) {
