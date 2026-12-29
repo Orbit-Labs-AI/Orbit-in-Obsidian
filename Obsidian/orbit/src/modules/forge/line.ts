@@ -134,9 +134,10 @@ export class Wire {
     return { status, tag: h.etag ?? "", link: h.link, data: status === 204 || status === 304 ? null : JSON.parse(text) as unknown };
   }
 
-  line(account: Account, life: AbortSignal, current: () => boolean, reject: () => void | Promise<void>): Line {
+  line(account: Account, life: AbortSignal, current: () => boolean, reject: () => void | Promise<void>, verify?: () => void): Line {
     const ask = async (method: Method, path: string, signal: AbortSignal, data?: Json, background = false): Promise<Reply> => {
       if (!current() || life.aborted) return no("account");
+      verify?.();
       if (!/^\/(?!\/)/.test(path) || /[\\#\s]/.test(path) || /(?:^|\/)\.{1,2}(?:\/|$)/.test(path)) return no("refused");
       const url = path === "/graphql" ? this.graph : this.base + path;
       const clock = new AbortController(), key = "forge-send-" + ++this.#serial;
@@ -146,6 +147,7 @@ export class Wire {
         const answer = await this.#ctx.work.run({ signal: scope, lane: "now" }, caller =>
           this.request(url, caller.signal, method, data === undefined ? undefined : JSON.stringify(data), "", () => {
             if (!current() || scope.aborted) throw new Failure("signed-out", true);
+            verify?.();
             this.#ctx.work.after(20_000, key, async () => { clock.abort(); });
             sent = true;
           }, background));
@@ -169,6 +171,7 @@ export class Wire {
         }
         return answer.link ? { is: "done", data: answer.data, link: answer.link } : { is: "done", data: answer.data };
       } catch (error) {
+        if (error instanceof Refusal && error.code === "stays-here") throw error;
         if (error instanceof Failure && error.definite) {
           const why = error.problem;
           if (why === "rejected") await reject();

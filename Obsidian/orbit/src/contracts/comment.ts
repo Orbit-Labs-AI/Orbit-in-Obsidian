@@ -815,7 +815,8 @@ export const collapseMargin = setting({
   },
 });
 export const marginWidth = setting({
-  id: "comment.margin-width",
+  id: "comment.margin-width", at: "writing/comments", order: 20,
+  words: [{ zh: "页边 宽度 评论 拖动 像素", en: "margin width comments column drag pixels" }, { zh: "评论太窄 评论太宽", en: "comments too narrow too wide" }],
   feature: "comment.margin",
   type: whole(220, 400),
   normal: 280,
@@ -831,7 +832,7 @@ export const marginWidth = setting({
 /** Marks, margin and sidebar follow it alike. */
 export const showResolved = setting({
   id: "comment.show-resolved", at: "writing/comments", order: 30,
-  words: [{ zh: "显示已解决的讨论 评论 隐藏", en: "show resolved threads comments hide" }],
+  words: [{ zh: "显示已解决的讨论 评论 隐藏", en: "show resolved threads comments hide" }, { zh: "看不到已解决的讨论", en: "resolved comments missing hidden" }],
   feature: "comment.margin",
   type: flag(),
   normal: false,

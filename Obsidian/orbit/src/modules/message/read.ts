@@ -10,7 +10,6 @@ import {
 import { tasks, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Eye, type Key, type Of } from "../../kernel/index.ts";
 import { authorOf, writtenAt } from "../../shared/author.ts";
-import { classifyTarget } from "../../shared/privacy.ts";
 import { clip, messageConcern, mineOf, noteTitle } from "./words.ts";
 
 export interface ReadDeps {
@@ -49,28 +48,16 @@ function resolveAboutEntry(
   if (item.startsWith("file:")) {
     const fileKey = item as FileKey;
     const row = eye.get(registeredFiles, fileKey);
-    if (row?.$.private) return { item, title: null, path: null, is: "unknown" };
+    const hidden = { item, title: null, path: null, is: "unknown" } as const;
+    const shared = (path: string) => (reg?.privacy(path, eye) ?? pagePrivacy(context.workspace, path)) === "shared";
+    if (row && (row.$.private || !shared(row.path))) return hidden;
     const info = reg?.about(fileKey, eye);
-    if (info?.is === "here") {
-      if (info.private || classifyTarget(context.workspace, reg, fileKey, undefined, eye) !== "shared") {
-        return { item, title: null, path: null, is: "unknown" };
-      }
-      return { item, title: noteTitle(info.path), path: info.path, is: "here" };
+    if (info) {
+      if (info.is === "unknown" || info.private || !row || info.path && !shared(info.path)) return hidden;
+      if (info.is === "on-its-way") return { item, title: null, path: null, is: info.is };
+      return { item, title: info.path ? noteTitle(info.path) : null, path: info.path, is: info.is };
     }
-    if (info?.is === "on-its-way") {
-      if (info.private) return { item, title: null, path: null, is: "unknown" };
-      return { item, title: null, path: null, is: "on-its-way" };
-    }
-    if (info?.is === "deleted") {
-      return { item, title: info.path ? noteTitle(info.path) : null, path: info.path ?? null, is: "deleted" };
-    }
-    if (row) {
-      if (pagePrivacy(context.workspace, row.path) !== "shared") {
-        return { item, title: null, path: null, is: "unknown" };
-      }
-      if (row.gone) return { item, title: noteTitle(row.path), path: row.path, is: "deleted" };
-      return { item, title: noteTitle(row.path), path: row.path, is: "here" };
-    }
+    if (row) return { item, title: noteTitle(row.path), path: row.path, is: row.gone ? "deleted" : "here" };
     const fate = eye.fate(registeredFiles, fileKey);
     if (fate === "deleted") return { item, title: null, path: null, is: "deleted" };
     if (fate === "on-its-way") return { item, title: null, path: null, is: "on-its-way" };
@@ -119,24 +106,30 @@ export function readOps({ context, register, identity }: ReadDeps) {
       const hasSince = !Number.isNaN(sinceMs);
       const hasMarks = eye.all(marks)[Symbol.iterator]().next().done !== true;
       let noteKeys: ReadonlySet<Key> | null = null;
-      if (input.note) {
-        const raw = input.note.trim();
+      if (input.about?.startsWith("file:") && !resolveAboutEntry(input.about, eye, context, register(), mine).path) {
+        noteKeys = new Set();
+      } else if (input.note) {
+        const raw = input.note.trim(), reg = register();
         const keys = new Set<Key>();
+        const add = (file: FileKey) => {
+          if (resolveAboutEntry(file, eye, context, reg, mine).path) keys.add(file);
+        };
         if (raw.startsWith("file:")) {
-          keys.add(raw as Key);
+          add(raw as FileKey);
         } else if (raw) {
-          const reg = register();
-          const found = reg?.keyOf(raw, eye);
-          if (found) keys.add(found);
-          for (const extra of reg?.keysOf(raw, eye) ?? []) keys.add(extra);
+          if (reg?.privacy(raw, eye) === "shared") {
+            const found = reg.keyOf(raw, eye);
+            if (found) add(found);
+            for (const extra of reg.keysOf(raw, eye)) add(extra);
+          }
           const folded = raw.toLowerCase();
           const stripped = folded.replace(/\.md$/i, "");
-          for (const fileRow of eye.all(registeredFiles)) {
+          for (const fileRow of eye.all(registeredFiles, "shared")) {
             if (fileRow.$.private) continue;
             const p = fileRow.path.toLowerCase();
             const base = p.split("/").at(-1)?.replace(/\.md$/i, "") ?? "";
             if (p === folded || p.replace(/\.md$/i, "") === stripped || base === stripped) {
-              keys.add(fileRow.file);
+              add(fileRow.file);
             }
           }
         }
