@@ -1,6 +1,6 @@
 import { EditorView, type ViewUpdate } from "@codemirror/view";
 import type { Extension, StateField, Text } from "@codemirror/state";
-import { editorInfoField, getLanguage, MarkdownView, Platform, type App, type FileSystemAdapter } from "obsidian";
+import { editorInfoField, getLanguage, MarkdownView, Notice, Platform, type App, type FileSystemAdapter } from "obsidian";
 import { offer, type Module, type Orbit, type Service, type Setup, files, type Files } from "../../kernel/index.ts";
 import { probeBorrowed, type BorrowedReport } from "../borrowed.ts";
 import { keptVersions, transferGuard, type Guard } from "../../contracts/guard.ts";
@@ -9,6 +9,7 @@ import type { Local } from "../host/local.ts";
 import { clock as createClock } from "../host/clock.ts";
 import { createSignalBridge, type SignalBridge } from "./bridge.ts";
 import { createObsidianClipboard } from "./clipboard.ts";
+import { patchImageCopyMenu, type ImageFileLike, type MenuLike } from "./image-copy.ts";
 import {
   clipboard,
   net,
@@ -39,6 +40,8 @@ import { createObsidianSaveAs } from "./save-as.ts";
 import { createObsidianSecrets } from "./secrets.ts";
 import { createObsidianSurroundings, type SurroundingsController } from "./surroundings.ts";
 import { createObsidianWorkers, type WorkersController } from "./workers.ts";
+import { obsidianSync, type ObsidianSyncAdapter } from "../../contracts/obsidian-sync.ts";
+import { createObsidianSyncAdapter, type ObsidianSyncRuntime } from "../obsidian-sync/adapter.ts";
 
 export interface HostServicesRuntime {
   readonly desktop: boolean;
@@ -57,6 +60,7 @@ export interface HostServicesRuntime {
   readonly saveAs: SaveAs | undefined;
   readonly printing: PrintingController | undefined;
   readonly leaving: LeavingController;
+  readonly obsidianSync: ObsidianSyncRuntime;
   attach(orbit: Orbit): Promise<void>;
   dispose(): Promise<void>;
 }
@@ -179,15 +183,26 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     signal,
   });
 
+  let refreshSyncOnline: (() => void) | undefined;
   const surroundingsCtrl = createObsidianSurroundings({
     app,
     clock: time,
     borrowed,
     getLanguage,
-    emit: (sig, snap) => { bridge.emit(sig, snap); },
+    emit: (sig, snap) => {
+      bridge.emit(sig, snap);
+      refreshSyncOnline?.();
+    },
     signal,
     ...(detectGit ? { detectGit } : {}),
   });
+  const obsidianSyncCtrl = createObsidianSyncAdapter({
+    app,
+    clock: time,
+    signal,
+    isOnline: () => surroundingsCtrl.service.online,
+  });
+  refreshSyncOnline = () => { obsidianSyncCtrl.refreshOnline(); };
 
   const netCtrl = await createObsidianNet({
     desktop,
@@ -216,12 +231,26 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     signal,
   });
   const unbindLeaving = bindObsidianLeaving(app, leavingCtrl, signal);
+  const fileMenuRef = app.workspace.on("file-menu", (menu, file) => {
+    const ext = typeof (file as ImageFileLike | null)?.extension === "string" ? (file as ImageFileLike).extension!.toLowerCase() : "";
+    if (!ext || ext === "png" || ext === "jpg" || ext === "jpeg" || ext === "md") return;
+    const doc = (menu as unknown as MenuLike)?.dom?.ownerDocument ?? document;
+    const zh = surroundingsCtrl.service.language === "zh";
+    patchImageCopyMenu(menu as unknown as MenuLike, file as unknown as ImageFileLike, {
+      doc,
+      win: (doc.defaultView ?? window) as Window & typeof globalThis,
+      clipboard: clipboardSvc,
+      onCopied: () => { new Notice(zh ? "已复制图片到剪贴板" : "Image copied to clipboard"); },
+      onFailed: () => { new Notice(zh ? "无法复制图片到剪贴板" : "Unable to copy image to clipboard"); },
+    });
+  });
 
   const entries: (readonly [Service, unknown])[] = [
     offer<Files>(files, filesCtrl.provider),
     offer(keptVersions, protectedFiles),
     offer<Surroundings>(surroundings, surroundingsCtrl.service),
     offer<Net>(net, netCtrl.service),
+    offer<ObsidianSyncAdapter>(obsidianSync, obsidianSyncCtrl),
     offer<Web>(web, createObsidianWeb(desktop, time, signal, netCtrl)),
   ];
   if (secretsSvc) entries.push(offer<Secrets>(secrets, secretsSvc));
@@ -236,6 +265,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     if (disposed) return;
     disposed = true;
     attachedOrbit = undefined;
+    app.workspace.offref(fileMenuRef);
     unbindLeaving();
     lifetime.abort();
     filesCtrl.dispose();
@@ -243,6 +273,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     netCtrl.dispose();
     workersCtrl?.dispose();
     leavingCtrl.dispose();
+    obsidianSyncCtrl.dispose();
     await Promise.all([
       processesCtrl?.dispose() ?? Promise.resolve(),
       printingCtrl?.dispose() ?? Promise.resolve(),
@@ -274,6 +305,7 @@ async function prepareServices(options: HostServicesOptions, lifetime: AbortCont
     saveAs: saveAsSvc,
     printing: printingCtrl,
     leaving: leavingCtrl,
+    obsidianSync: obsidianSyncCtrl,
     attach,
     dispose,
   };

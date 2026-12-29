@@ -1,7 +1,7 @@
 import { createElement, createRef } from "preact";
 import { component, derived, state, together, type Child, type Live, type State, type Ui } from "../../component.ts";
 import { drag } from "../../drag.ts";
-import { drawCell, entryProps, isNothing, type Cell, type Entries, type Group, type Row } from "../../entries.ts";
+import { drawCell, entryProps, isNothing, type Cell, type Entries, type Group, type Row, type Verdict } from "../../entries.ts";
 import { filling } from "../../filling.ts";
 import { folding } from "../../folds.ts";
 import { isCut } from "../../hint.ts";
@@ -29,11 +29,11 @@ export type Lane = {
   readonly more?: Cell;
   /** A strip until somebody opens it: for what is finished. */
   readonly folded?: boolean;
+  /** As in `Group`. */
+  readonly adds?: false;
 };
 /** What a person has made of the columns: their widths in letters, by the ID of the column. The others share the room. */
 export type Widths = Readonly<Record<string, number>>;
-/** What a move means, said before it is made; or why it cannot be. */
-export type Verdict = Words | { readonly refused: Words };
 
 const TEXT_PX = 16, LEAST_HIGH_EM = 24, HEADED = 8, PAGE = 0.85, TAB_EDGE_PX = 36, TAB_ROLL_PX = 8, STEP = 1;
 const CONTROL = 'button, a, input, select, textarea, [role="button"], [role="link"], [contenteditable="true"]';
@@ -156,8 +156,6 @@ export const Columns = component({
     lane: s.own<(row: Row) => string>(),
     /** The fact by which the columns are divided: it is not said again on the cards. */
     by: s.optional(s.text()),
-    /** Names, people and dates only. */
-    dense: s.preset(s.flag(), false),
     /** Headings within a column, such as overdue and later. They stand from eight cards on. */
     part: s.optional(s.own<(row: Row) => string>()),
     parts: s.optional(s.own<readonly Group[]>()),
@@ -165,7 +163,6 @@ export const Columns = component({
     means: s.optional(s.own<(row: Row, lane: string) => Verdict>()),
     /** With the event of the person who let go or chose: some moves, such as accepting, may be made by a person only. */
     onMove: s.optional(s.act<[row: Row, lane: string, event: Event]>()),
-    onAdd: s.optional(s.act<[lane: string]>()),
     /** With it a person can size the columns: by the line after a column, or by key. Whoever gives it keeps it. */
     widths: s.optional(s.bound(s.own<Widths>())),
   },
@@ -560,7 +557,7 @@ export const Columns = component({
       const target = now !== null && now.to === lane.id && now.from !== lane.id && now.verdict !== null ? isRefused(now.verdict) ? "no" : "yes" : null;
       return createElement("section", { ...ui.at("lane", { target }), key: lane.id, "data-lane": lane.id, role: "treegrid", "aria-labelledby": ui.id(`name-${lane.id}`), style: one ? { flexGrow: 1 } : hand !== undefined ? { flex: `0 1 ${hand}em` } : { flexGrow: own.count, maxInlineSize: `${widestOf(own.count)}em` } },
         createElement("span", { class: "orbit", id: ui.id(`name-${lane.id}`), hidden: true }, ui.say(lane.name), " ", own.rows),
-        !one && createElement("div", ui.at("top"), head(lane, own.rows, true), onAdd && createElement(UnfoldingAction, { icon: "plus", label: WORDS.add, toward: "start", onPress: () => onAdd(lane.id) })),
+        !one && createElement("div", ui.at("top"), head(lane, own.rows, true), onAdd && lane.adds !== false && createElement(UnfoldingAction, { icon: "plus", label: WORDS.add, toward: "start", onPress: () => onAdd(lane.id) })),
         createElement("div", ui.at("body"), own.rows === 0 && createElement("p", ui.at("none"), ui.say("none")), own.sections.map(({ head, tracks }) => createElement("div", { ...ui.at("section"), key: head?.id ?? "\n" },
           head && createElement("div", ui.at("heading"), ui.say(head.name)),
           createElement("div", { ...ui.at("tracks"), style: { gridTemplateColumns: `repeat(${own.count}, minmax(0, 1fr))` } }, tracks.map((list, track) => createElement(Track, { key: `${track} ${one}`, lane: lane.id, column: `${laneKey(lane.id)}\n${track}`, cards: list, all: all.value, kept: kept !== undefined && list.some(card => card.id === kept) ? kept : undefined, how: how.value, doing })))))),
@@ -586,9 +583,9 @@ export const Columns = component({
 });
 
 export type ColumnsProps<T> = Entries<T> & {
-  readonly lanes: readonly Lane[]; readonly lane: (row: T) => string; readonly by?: string | undefined; readonly dense?: boolean | undefined;
+  readonly lanes: readonly Lane[]; readonly lane: (row: T) => string; readonly by?: string | undefined;
   readonly part?: ((row: T) => string) | undefined; readonly parts?: readonly Group[] | undefined;
-  readonly widths?: State<Widths> | undefined; readonly means?: ((row: T, lane: string) => Verdict) | undefined; readonly onMove?: ((row: T, lane: string, event: Event) => unknown) | undefined; readonly onAdd?: ((lane: string) => unknown) | undefined;
+  readonly widths?: State<Widths> | undefined; readonly means?: ((row: T, lane: string) => Verdict) | undefined; readonly onMove?: ((row: T, lane: string, event: Event) => unknown) | undefined;
 };
 /** The columns with the type of their rows. */
 export const columns = <T>(props: ColumnsProps<T>): Child => createElement(Columns, props as unknown as ColumnsProps<Row>);

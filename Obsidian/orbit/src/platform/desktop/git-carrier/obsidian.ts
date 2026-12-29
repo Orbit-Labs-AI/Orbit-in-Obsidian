@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { App, FileSystemAdapter } from "obsidian";
-import type { Clock, Host } from "../../../kernel/index.ts";
+import type { Clock } from "../../../kernel/index.ts";
 import type { PagesRuntime } from "../../pages/obsidian.ts";
 import { blobId } from "../git/index.ts";
 import { GitCarrier, type GitCarrierOptions } from "./index.ts";
@@ -60,11 +60,3 @@ export function gitCarrier({ app, clock, obsidianSync, signal, pages }: Place): 
   signal.addEventListener("abort", () => { for (const ref of refs) workspace.offref(ref); }, { once: true });
   return carrier;
 }
-
-export const forRecords = (carrier: GitCarrier): NonNullable<Host["carrier"]> => ({
-  get kind() { return carrier.kind; },
-  most: carrier.most,
-  carries: (path, bytes) => carrier.carries("Orbit/" + path, bytes),
-  arrived: ({ path, ...piece }) => carrier.arrived({ ...piece, path: "Orbit/" + path }),
-  nudge: () => carrier.nudge(),
-});

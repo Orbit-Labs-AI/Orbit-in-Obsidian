@@ -1,6 +1,7 @@
 import { decisionList, decisionModule } from "../../contracts/decision.ts";
 import { implement } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
+import { countedDecisions } from "./counted.ts";
 import { datedDecisions } from "./dated.ts";
 import { listView } from "./list.ts";
 import { page } from "./page.ts";
@@ -17,5 +18,5 @@ export default implement(decisionModule, context => ({
       return { shown: "offered" };
     },
   },
-  gives: { "decision.dated": datedDecisions(context), "decision.item": page(context), "decision.list": listView, "decision.ties": source },
+  gives: { "decision.counted": countedDecisions, "decision.dated": datedDecisions(context), "decision.item": page(context), "decision.list": listView, "decision.ties": source },
 }));
