@@ -48,7 +48,7 @@ test("cite.bibliography: leave code, ordinary footnotes, continuations and hand 
   assert.deepEqual(bibliography(read(start+"my words"),index,"apa","").left,[work.label]);
 });
 
-test("cite.order: a managed entry above the bibliography heading moves below it and clears the order finding", { tags: ["cite.order"] }, () => {
+test("cite.order: a managed entry above the bibliography heading moves below it and clears the order finding", { tags: ["cite.rules", "cite.bibliography"] }, () => {
   const line = "[^tyack2024deep]: "+entry(work,"plain");
   const s = "# Intro\n\nBody[^tyack2024deep].\n\n"+line+"\n\n## References\n";
   const finding = problems(read(s),index,"plain","References").find(x=>x.rule==="cite.order");
