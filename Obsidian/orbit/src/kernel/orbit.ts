@@ -172,7 +172,7 @@ export class Orbit {
     this.person = person;
     this.#services = new Map(services);
     this.work = new Work(host.clock, (where, error) => this.report(where, error));
-    const rights = new Set(modules.filter(m => m.of.guards).flatMap(m => [...m.of.collections ?? [], ...m.of.reads ?? []].map(c => c.id)));
+    const rights = new Set(modules.filter(m => m.of.guards === true).flatMap(m => [...m.of.collections ?? [], ...m.of.reads ?? []].map(c => c.id)));
     this.store = new Store(host, this.work, device, this.#stop.signal, (act, past, local) => {
       if (!local) this.#follows.news(act, past);
       if (act.do.some(c => c.in === settings.id || c.in === deviceSettings.id)) {
@@ -296,7 +296,7 @@ export class Orbit {
     await this.store.load(settings);
     await this.store.load(deviceSettings);
     this.#apply();
-    await Promise.allSettled([...this.#parts.values()].filter(part => part.on && part.of.guards).map(part => part.start()));
+    await Promise.allSettled([...this.#parts.values()].filter(part => part.on && part.of.guards === true).map(part => part.start()));
     let ready = false;
     this.store.live(settings, {}, (_rows, act) => {
       if (!ready) { ready = true; return; }
@@ -465,7 +465,7 @@ export class Orbit {
     for (const part of turnedOn) {
       this.#follows.catchUp(part);
       if (part.of.alarms && this.store.ready) void this.#arm(part);
-      if (part.of.guards) void part.start().then(() => this.rightsChanged(), () => this.rightsChanged());
+      if (part.of.guards === true) void part.start().then(() => this.rightsChanged(), () => this.rightsChanged());
     }
     for (const part of this.#parts.values()) for (const gift of part.of.gives ?? []) {
       const visible = part.on && (!("kind" in gift) || this.#when(gift.when));
@@ -594,7 +594,7 @@ export class Orbit {
       return () => end.abort();
     };
     return {
-      ...this.#gate.look(by, signal, observe, of => !!part && (part.owns(of) || !!part.of.guards)),
+      ...this.#gate.look(by, signal, observe, of => !!part && (part.owns(of) || part.of.guards === true)),
       me: by.person, workspace: this.#workspace, signal,
       say: (words, values = {}) => words[this.#language].replace(/\{([^{}]+)\}/g, (token, key) => Object.hasOwn(values, key) ? String(values[key]) : token),
       answer: (operation, input, show, failed) => watch(scope => this.#answer(owner, scope, operation, input, (answer, act, local, error) => {
@@ -615,6 +615,7 @@ export class Orbit {
       },
       isOn: of => this.#parts.get(of.id)?.on ?? false,
       live: (of, query, show) => watch(scope => {
+        if (owner.run?.shared) observe?.(of.id);
         this.#hold(of, { defer: end => scope.addEventListener("abort", end, { once: true }) });
         const key = Object.keys(of.key ?? {})[0] ?? "id";
         this.store.live(of, { ...query, where: row => {
@@ -704,8 +705,13 @@ export class Orbit {
             const caller = this.#callers.get(speaker);
             if (signal.aborted || !caller?.run || caller.signal.aborted || caller.run.signal.aborted) return undefined;
             this.#gate.outside();
-            if (!this.store.has(of) || this.store.table(of).of !== of) return undefined;
-            return this.#gate.look(caller.by, caller.signal, this.#gate.moduleReads(() => [caller]).observe).get(of, key);
+            const { observe } = this.#gate.moduleReads(() => [caller]);
+            if (!this.store.has(of)) {
+              observe(of.id);
+              return undefined;
+            }
+            if (this.store.table(of).of !== of) return undefined;
+            return this.#gate.look(caller.by, caller.signal, observe).get(of, key);
           },
           drew: speaker => {
             const caller = this.#callers.get(speaker);
@@ -719,7 +725,7 @@ export class Orbit {
             if (!namedAuthor(by)) throw new Refusal("invalid", "a named agent is required");
             const lifetime = AbortSignal.any([signal, until, ...(parent.run ? [parent.run.signal] : [])]);
             const scope = parent.run ?? this.#gate.answer(parent.by.person === this.person && !parent.by.agent ? answer : undefined);
-            const run = { ...scope, id: this.host.random(16), signal: lifetime, bounds: [...parent.run?.bounds ?? [], bounds] };
+            const run = { ...scope, by, id: this.host.random(16), signal: lifetime, bounds: [...parent.run?.bounds ?? [], bounds] };
             return this.#speaker({ by, via: "agent", signal: lifetime, run, hops: (parent.hops ?? 0) + 1, ...(parent.cause && { cause: parent.cause }) });
           },
         })) as T;

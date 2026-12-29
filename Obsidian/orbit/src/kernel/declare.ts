@@ -301,7 +301,7 @@ export interface Contract {
   readonly what?: Words;
   readonly when?: When;
   readonly fixed?: true;
-  readonly guards?: true;
+  readonly guards?: true | "shared";
   readonly alarms?: true;
   readonly needs?: readonly Contract[];
   readonly uses?: readonly Service[];

@@ -571,6 +571,10 @@ export default implement(documentModule, context => {
   };
 
   return {
+    guard: {
+      may: () => ({ yes: true }),
+      sees: (_by, of, _id, row) => of === registeredFiles && typeof row?.path === "string" && privacy(row.path) === "shared",
+    },
     operations: {
       ensureFile(tx, { path }) {
         syncIndexFromStore();

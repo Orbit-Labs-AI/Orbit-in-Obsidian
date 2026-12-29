@@ -2,7 +2,7 @@ import { namedAuthor, type Act, type ActId, type By, type Change } from "./store
 import { options, type Collection, type Contract, type Gesture, type Operation, type Writes } from "./declare.ts";
 import type { AgentEntry, Context, Reach, Speaker } from "./orbit.ts";
 import type { Host } from "./store/host.ts";
-import { collection, type AnyCollection, type Archive, type Look, type Revision } from "./store/record.ts";
+import { collection, type AnyCollection, type Archive, type Look, type Rec, type Revision } from "./store/record.ts";
 import { privateRead, Refusal, text, type Of, type Words } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { agree, deviceSettings, expired, questions, resolveConflict, settings, stopWaiting, switchModule, undo, updateSettings, type UndoPlan } from "./own.ts";
@@ -13,6 +13,7 @@ import type { Work } from "./work.ts";
 
 type Opening = Parameters<AgentEntry["open"]>[0];
 interface AgentRun {
+  readonly by: By;
   readonly id: string;
   readonly signal: AbortSignal;
   readonly bounds: readonly Opening["bounds"][];
@@ -74,7 +75,7 @@ export type May = { readonly yes: true } | { readonly yes: false; readonly code:
 export interface Guard {
   reads?(of: AnyCollection): readonly AnyCollection[];
   may(asked: Asked): May;
-  sees(by: By, of: Collection<any>, key: string): boolean;
+  sees(by: By, of: Collection<any>, key: string, sharedAnswer?: Rec<any>): boolean;
 }
 export type Rule = (asked: Asked) => void;
 const no = (code: string, en: string, zh: string): May => ({ yes: false, code, says: { en, zh } });
@@ -170,6 +171,7 @@ export class Gate {
   readonly #aliases = new Map<string, Operation>();
   readonly #homes = new Map<string, { readonly operation: Operation; readonly home: Home }>();
   readonly #guards: Home[] = [];
+  readonly #sharedGuards = new Map<string, Home>();
   readonly #running = new Map<string, { readonly operation: Operation; readonly sum: string; readonly done: Promise<Done<any>>; readonly run: AgentRun | undefined }>();
   readonly #report: (where: string, error: unknown, unheard?: Caller) => void;
 
@@ -205,7 +207,8 @@ export class Gate {
         this.#aliases.set(id, operation);
       }
     }
-    if (contract.guards) this.#guards.push(home);
+    if (contract.guards === true) this.#guards.push(home);
+    if (contract.guards === "shared") for (const of of contract.collections ?? []) this.#sharedGuards.set(of.id, home);
   }
 
   named(name: string): Operation {
@@ -270,20 +273,19 @@ export class Gate {
       const row = key.ok && this.#store.lookUp.get(questions, key.value);
       if (!row || row.by.person !== by.person || (by.agent && by.agent.id !== row.by.agent?.id) || !this.#waits(row.plan.seal)) return false;
     }
-    return this.#guards.every(home => {
-      if (!home.on || (!home.living && home.id === disabling)) return true;
-      if (this.#sightDepth >= 4) return false;
-      this.#sightDepth++;
-      try {
-        if (home.living?.guard) {
-          const result: unknown = home.living.guard.sees(by, of, id);
-          if (result instanceof Promise) void result.catch(error => this.#report(home.id, error));
-          return result === true;
-        }
-        return !!home.living?.may;
-      } catch (error) { if (!(error instanceof Refusal)) this.#report(home.id, error); return false; }
-      finally { this.#sightDepth--; }
-    });
+    return this.#guards.every(home => !home.on || (!home.living && home.id === disabling) || this.#sight(home, by, of, id));
+  }
+
+  #sight(home: Home, by: By, of: Collection<any>, id: string, sharedAnswer?: Rec<any>): boolean {
+    if (this.#sightDepth >= 4) return false;
+    this.#sightDepth++;
+    try {
+      if (!home.living?.guard) return !!home.living?.may;
+      const result: unknown = home.living.guard.sees(by, of, id, sharedAnswer);
+      if (result instanceof Promise) void result.catch(error => this.#report(home.id, error));
+      return result === true;
+    } catch (error) { if (!(error instanceof Refusal)) this.#report(home.id, error); return false; }
+    finally { this.#sightDepth--; }
   }
 
   answer(place: Opening["answer"]): Pick<AgentRun, "shared" | "reads" | "omitted"> {
@@ -310,7 +312,7 @@ export class Gate {
       for (const turn of turns()) {
         if (!turn.run) {
           if (turn.observe?.(name, id) === false) hidden = true;
-        } else if (id && this.#private(name, id, turn.run)) {
+        } else if (this.#private(name, id, turn.run)) {
           if (turn.run.shared) hidden = true;
           else external ||= !!turn.external;
         }
@@ -319,10 +321,12 @@ export class Gate {
       if (hidden) return false;
     };
     const newest: Context["newest"] = (of, scope) => {
-      const table = this.#store.table(of);
-      const last = table.newest(scope);
-      if (!scope && last) for (const turn of this.#deciding ? [this.#deciding] : turns()) {
-        if (turn.run?.shared) return table.newest("shared");
+      const active = this.#deciding ? [this.#deciding] : turns();
+      for (const turn of active) if (turn.run?.shared) {
+        return this.#sharedGuard(of.id) ? undefined : this.#store.table(of).newest("shared");
+      }
+      const last = this.#store.table(of).newest(scope);
+      if (!scope && last) for (const turn of active) {
         if (turn.run && this.#private("ops", last.act, turn.run) && turn.external) throw privateRun();
       }
       return last;
@@ -333,8 +337,8 @@ export class Gate {
   look(by: By, signal: AbortSignal, observe?: Caller["observe"], owns?: (of: AnyCollection) => boolean, source?: "internal"): Look & Archive {
     const { lookUp, archive } = this.#store;
     const allowed = (of: AnyCollection, id: string) => {
-      if (observe?.(of.id, id) === false) return false;
-      return !signal.aborted && (source === "internal" ? this.#store.visible(by, id) : this.sees(by, of, id));
+      if (signal.aborted || observe?.(of.id, id) === false) return false;
+      return source === "internal" ? this.#store.visible(by, id) : this.sees(by, of, id);
     };
     return {
       by,
@@ -375,12 +379,25 @@ export class Gate {
     };
   }
 
-  #private(name: string, id: string, run?: AgentRun): boolean {
+  #sharedGuard(name: string): Home | undefined {
+    const home = this.#sharedGuards.get(name);
+    if (home && (!home.on || !home.living?.guard || home.living.signal.aborted)) throw new Refusal("off", {
+      en: "Orbit cannot check what may be shared yet.",
+      zh: "Orbit 暂时无法核实哪些内容可以共享。",
+    }, { module: home.id });
+    return home;
+  }
+
+  #private(name: string, id?: string, run?: AgentRun): boolean {
+    const owner = run?.shared ? this.#sharedGuard(name) : undefined;
+    if (!id) return false;
     const of = run || name === questions.id ? this.#find(name) : undefined;
     const table = of && this.#store.has(of) ? this.#store.table(of) : undefined;
     const row = table?.get(id) ?? table?.deleted(id);
     const plan = of === questions && (row?.plan as Plan | undefined)?.private;
-    if (!plan && !row?.$.private && !this.#store.privateRecord(id) && !(name === "ops" && this.#store.privateAct(id))) return false;
+    if (!plan && !row?.$.private && !this.#store.privateRecord(id) && !(name === "ops" && this.#store.privateAct(id))) {
+      if (!owner || !run || !row || !of || this.#sight(owner, run.by, of, id, row)) return false;
+    }
     if (run?.shared) {
       if (row) run.omitted(id, of?.shownAs && row[of.shownAs]);
     } else run?.reads.abort();
@@ -638,7 +655,7 @@ export class Gate {
     };
     let readPrivate = false;
     const observe: NonNullable<Caller["observe"]> = (of, id) => {
-      if (id && this.#private(of, id, caller.run)) {
+      if (this.#private(of, id, caller.run)) {
         if (shared) return false;
         readPrivate = true;
         if (caller.external) throw privateRun();

@@ -47,6 +47,35 @@ test("a live entry reads a row now, never a deleted row or an expired or unknown
   assert.equal(me.get(notes, kept)?.title, "first");
 });
 
+test("only a shared answer consults the collection's own guard; before start and after switch-off it reports unavailable", { tags: ["ops.check-access"] }, async () => {
+  const rows = kernel.collection({ id: "local.rows", feature: "local.read", key: { id }, fields: { title: kernel.text(200) } });
+  const save = operation({ ...base("save"), id: "local.save", does: "write", agent: "may", says: () => "save", input: given, writes: [kernel.writes(rows, { create: true })] });
+  const book = contract({ id: "local", name: words("local"), guards: "shared", collections: [rows], operations: { save } });
+  let calls = 0;
+  const local = drive(book, () => ({
+    guard: { may: allow, sees: (_by: kernel.By, _of: kernel.AnyCollection, _id: string, row: kernel.Rec<typeof rows>) => {
+      calls++;
+      return row.title !== "mine";
+    } },
+    operations: { save: (tx: kernel.Tx, { id }: { id: string }) => { tx.create(rows, { title: id }, { key: id }); } },
+  }));
+  const { orbit, world, me, run, entry } = await setup([local]);
+  const unavailable = { code: "off", message: "Orbit cannot check what may be shared yet." };
+  assert.throws(() => entry.get(run, rows, "mine"), unavailable);
+  await world.finish(me.call(save, { id: "mine" }));
+  await world.finish(me.call(save, { id: "ours" }));
+  const own = entry.open({ from: me, agent, answer: ownChat, bounds: allow, signal: new AbortController().signal });
+  assert.equal(me.get(rows, "mine")?.title, "mine");
+  assert.equal(entry.get(own, rows, "mine")?.title, "mine");
+  assert.equal(calls, 0);
+  assert.equal(entry.get(run, rows, "mine"), undefined);
+  assert.equal(entry.get(run, rows, "ours")?.title, "ours");
+  assert.equal(calls, 2);
+  await world.finish(me.call(switchModule, { module: "local", on: false, for: "person" }, { press: orbit.press() }));
+  assert.throws(() => entry.get(run, rows, "ours"), unavailable);
+  assert.throws(() => [...orbit.stay(run, run.signal).all(rows)], unavailable);
+});
+
 test("an immediate private read counts against the whole run", { tags: ["ops.check-access"] }, async () => {
   const { make, run, entry, orbit, me, world } = await setup([], allow, ownChat);
   const shared = entry.open({ from: me, agent, bounds: allow, signal: new AbortController().signal });

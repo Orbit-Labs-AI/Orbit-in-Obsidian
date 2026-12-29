@@ -1,4 +1,4 @@
-import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import {
   documentModule,
@@ -32,7 +32,7 @@ import {
 } from "../../../src/kernel/index.ts";
 import { privateFolder, transferGuard, type Guard } from "../../../src/contracts/guard.ts";
 import { modules as appModules } from "../../../src/modules/index.ts";
-import { World } from "../../kit/world/world.ts";
+import { Device, World } from "../../kit/world/world.ts";
 import { expectState, VaultDevice } from "./harness.ts";
 
 type DocmodelFileKey = `file:${string}`;
@@ -288,12 +288,24 @@ function client() {
     entry = context.use(agentEntry);
     return {};
   }) }) };
-  return { module, async start(device: VaultDevice) {
+  return { module, async start(device: Device) {
     await device.world.finish(device.orbit.part("agent").start());
     const open = (at: FileKey) => entry.open({ answer: { at }, from: device.orbit.me, signal: new AbortController().signal, bounds: () => ({ yes: true }), agent: { id: "assistant" } });
     return { entry, open };
   } };
 }
+
+test("when the file register fails to start, a shared lookup explains why the file cannot be checked", { tags: ["document.move-tracking", "ops.check-access"] }, async t => {
+  const world = new World(90), agent = client();
+  const unavailable = { of: documentModule, load: async () => { throw new Error("register unavailable"); } };
+  const device = new Device(world, [unavailable, agent.module]);
+  const orbit = await device.open();
+  t.after(() => device.close());
+  await rejects(world.finish(orbit.part("document").start()));
+  const { open, entry } = await agent.start(device);
+  const key = "file:k7m2q9xd4p" as FileKey;
+  throws(() => entry.get(open(key), registeredFiles, key), { code: "off", message: "Orbit cannot check what may be shared yet." });
+});
 
 test("the file key fixes the run's destination without hiding private files from their owner", { tags: ["document.move-tracking", "ops.check-access"] }, async t => {
   const world = new World(87), agent = client();
@@ -374,11 +386,22 @@ test("a team registers only what the live guard has classified: undecided, one p
   const { entry, open } = await agent.start(device);
   const nowShared = (await world.finish(me.call(ensureFile, { path: diary }))).out.file;
   deepStrictEqual(register.keysOf(diary), [nowShared, mine]);
-  const run = open(nowShared);
-  await choose("Diary");
+  const run = open(nowShared), view = orbit.stay(run, new AbortController().signal);
+  strictEqual(entry.get(run, registeredFiles, nowShared)?.path, diary);
+  strictEqual(view.nameOf(nowShared), diary);
+  for (const folder of [null, "Diary"]) {
+    await choose(folder);
+    strictEqual(entry.get(run, registeredFiles, nowShared), undefined);
+    strictEqual(view.nameOf(nowShared), nowShared);
+    strictEqual(view.fate(registeredFiles, nowShared), "unknown");
+    ok(![...view.all(registeredFiles)].some(row => row.path === diary));
+    strictEqual(me.get(registeredFiles, nowShared)?.path, diary);
+    strictEqual(entry.drew(run), false);
+  }
   strictEqual((await world.finish(me.call(ensureFile, { path: diary }))).out.file, mine);
   deepStrictEqual(register.keysOf(diary), [mine, nowShared]);
   strictEqual(entry.get(run, registeredFiles, mine), undefined);
+  strictEqual(entry.get(run, fileSnapshot, "latest"), undefined);
   const answer = (await world.finish(run.call(getFile, { file: nowShared }))).out;
   ok(!JSON.stringify(answer).includes(mine));
   ok(!JSON.stringify(answer).includes(diary));

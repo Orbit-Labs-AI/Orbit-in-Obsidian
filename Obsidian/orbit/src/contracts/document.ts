@@ -256,6 +256,7 @@ export const excludedFolders = setting({
 export const documentModule = contract({
   id: "document",
   fixed: true,
+  guards: "shared",
   name: { en: "File register", zh: "文件登记" },
   what: {
     en: "Gives a file a lasting key when its sharing scope is known. A private path never goes into a shared key.",
