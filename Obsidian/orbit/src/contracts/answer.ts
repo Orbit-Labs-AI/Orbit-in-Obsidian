@@ -169,7 +169,7 @@ export interface Draft {
   readonly text: string;
   read(packet: ContextPacket): void;
   say(whole: string): void;
-  finish(): Promise<Why | null>;
+  finish(stillShared?: () => boolean): Promise<Why | null>;
 }
 const temporary = new Set(["busy", "no-note", "off", "not-saved", "not-allowed", "stale", "failed", "cancelled", "being-undone"]);
 export const canRetryUndo = (code: string): boolean => temporary.has(code);

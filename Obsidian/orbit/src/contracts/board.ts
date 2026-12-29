@@ -478,7 +478,7 @@ export const copyViewLink = operation({
   says: (_, language) => language === "zh" ? "复制视图的链接" : "Copy a link to the view",
 })
 
-export const boardMain = view({ id: "board.main", feature: "board.open", name: { zh: "看板", en: "Board" }, icon: "square-kanban", place: "main", rank: 10, input: openBoard.input, type: "orbit-board", replaces: ["personal/orbit-board/view/orbit-board", "team/orbit-board/view/orbit-board"] })
+export const boardMain = view({ id: "board.main", feature: "board.open", name: { zh: "看板", en: "Board" }, icon: "square-kanban", place: "main", rank: 10, picture: true, input: openBoard.input, type: "orbit-board", replaces: ["personal/orbit-board/view/orbit-board", "team/orbit-board/view/orbit-board"] })
 
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into the module; the last one removes this. `takes` are inputs of an operation that is there already.
 
@@ -494,9 +494,9 @@ export const boardLink = way("link", openBoard, {
   readOld(p: Readonly<Record<string, string>>, workspace: "solo" | "team"): Readonly<Record<string, string>> | null {
     const keys = Object.keys(p)
     if (keys.some(key => !oldBoardKeys.has(key) || !p[key] || oldUnsafe.test(p[key]!))) return null
-    if (p.task) return { open: "item", item: `task:${p.task}` }
-    if (p.decision) return { open: "item", item: `decision:${p.decision}` }
-    if (p.choice) return { open: "item", item: `decision:${p.choice}` }
+    if (p.task) return { open: "item", item: p.task.startsWith("task:") ? p.task : `task:${p.task}` }
+    if (p.decision) return { open: "item", item: p.decision.startsWith("decision:") ? p.decision : `decision:${p.decision}` }
+    if (p.choice) return { open: "item", item: p.choice.startsWith("decision:") ? p.choice : `decision:${p.choice}` }
     if (p.review) return { open: "review", path: p.review }
     if (p.member !== undefined && !GITHUB_LOGIN.test(p.member.trim().replace(/^@/, "").toLowerCase())) return null
     const panel = p.panel ?? p.tab ?? "tasks"

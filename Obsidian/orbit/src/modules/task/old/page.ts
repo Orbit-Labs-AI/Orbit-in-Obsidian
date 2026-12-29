@@ -132,7 +132,7 @@ const says = {
 
 export const readTaskPage = uninterrupted(pageSteps);
 export function *pageSteps(path: string, text: string, edition: Edition, all: readonly Line[] = linesOf(text)): Generator<void, TaskPage> {
-  const versions = versionsOf(all), tasks: OldTask[] = [], remarks: Damaged[] = [], used = new Set<number>();
+  const versions = versionsOf(text, all), tasks: OldTask[] = [], remarks: Damaged[] = [], used = new Set<number>();
   let first = Infinity, last = -1;
   const seen = new Set<string>();
   for (const lines of versions) {
