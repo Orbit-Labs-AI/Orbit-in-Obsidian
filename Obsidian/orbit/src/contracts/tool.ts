@@ -86,10 +86,10 @@ const kept = {
   state: one(planStates), agent: shape({ id: text(40), model: orNull(text(400)), session: orNull(text(200)) }),
   why: maybe(text(500)), steps: list(step, limits.steps), session: text(80), until: text(40),
 };
-/** What an agent wanted to change with one call, and what became of it. `on`: the request at whose place it is shown; without one it came from a program outside. */
+/** What an agent wanted to change with one call, and what became of it. `on`: the request at whose place it is shown; without one it came from a program outside. `chosen`: the numbers that are ticked. `asked`: those that `question` covers; *Allow* works only while the two are the same. */
 export const plans = collection({
   id: "tool.plans", feature: "tool.changes", name: { zh: "Agent 的修改", en: "Changes by agents" }, place: "device", key: { plan: key("plan") },
-  fields: { ...kept, on: maybe(key("request")) },
+  fields: { ...kept, on: maybe(key("request")), chosen: list(whole(1, limits.steps), limits.steps), asked: list(whole(1, limits.steps), limits.steps), question: maybe(key("question")) },
 });
 export type Plan = Rec<typeof plans>;
 
@@ -145,16 +145,23 @@ export const getSteps = operation({
   input: shape({ plan }), output: became, refuses: { "no-plan": refusals["no-plan"] },
   example: { input: { plan: "plan:k7m2q9xd4p" } },
 });
-export const approveSteps = operation({
-  id: "tool.approve-steps", feature: "agent.approval", does: "write", silent: true, agent: "never",
+/** The question to the person: called by the run that makes the changes, so the gate asks first. His press on *Allow* is `ops.agree` with this question and those of the changes that always ask, all at once. `of`: digest of what was shown. */
+export const allowSteps = operation({
+  id: "tool.allow-steps", feature: "agent.approval", does: "write", silent: true, agent: "asks",
   name: { zh: "允许修改", en: "Allow the changes" },
-  what: { zh: "只允许本人看到并选中的几项，其余不做；也可以让其中某类修改以后不再询问。每次都要问的操作，还要对它单独同意（ops.agree）。", en: "Allows the changes that the person has seen and ticked, and nothing else; a kind of them may go ahead by itself from now on. An operation that always asks needs a yes of its own as well (ops.agree)." },
-  input: shape({
-    plan, steps: list(whole(1, limits.steps), limits.steps, { zh: "选中的是第几项", en: "The numbers of those that are ticked" }),
-    always: maybe(list(text(200), limits.steps, { zh: "以后不再询问的操作", en: "Operations that need no yes from now on" })),
-  }),
-  writes: [writes(plans, { fields: ["state", "steps"] }), writes(approvals, { create: true })],
-  refuses: { over: refusals.over, changed: refusals.changed, empty: refusals.empty },
+  what: { zh: "只由 Orbit 自己调用：请本人允许选中的几项修改。", en: "Called only by Orbit itself, to ask the person for the changes that are ticked." },
+  input: shape({ plan, steps: list(whole(1, limits.steps), limits.steps), of: text(100) }),
+  writes: [writes(plans, { fields: ["state"] })],
+  refuses: { over: refusals.over, changed: refusals.changed, empty: refusals.empty, "not-allowed": onlyOrbit },
+  says: ({ steps }, language) => language === "zh" ? `允许 ${steps.length} 项修改` : `Allow ${steps.length} ${steps.length === 1 ? "change" : "changes"}`,
+});
+export const chooseSteps = operation({
+  id: "tool.choose-steps", feature: "agent.approval", does: "write", silent: true, agent: "never",
+  name: { zh: "选择要做的修改", en: "Choose the changes" },
+  what: { zh: "没有选中的修改不会做，后面依赖它的也不会做。", en: "A change that isn’t ticked isn’t made, nor is one that needs it." },
+  input: shape({ plan, steps: list(whole(1, limits.steps), limits.steps, { zh: "选中的是第几项", en: "The numbers of those that are ticked" }) }),
+  writes: [writes(plans, { fields: ["chosen"] })],
+  refuses: { over: refusals.over },
 });
 export const declineSteps = operation({
   id: "tool.decline-steps", feature: "agent.approval", does: "write", silent: true, agent: "never",
@@ -168,8 +175,8 @@ export const keepPlan = operation({
   id: "tool.keep-plan", feature: "tool.changes", does: "write", silent: true, agent: "asks",
   name: { zh: "记录 Agent 的修改", en: "Record the changes of an agent" },
   what: { zh: "只由 Orbit 自己记录：每一步开始之前和结束之后各记一次，旧的记录到期清理。", en: "Recorded only by Orbit itself, before each change begins and after it ends; old ones are cleared away." },
-  input: shape({ plan, as: orNull(shape({ ...kept, on: orNull(key("request")) })) }),
-  writes: [writes(plans, { create: true, delete: true, fields: ["state", "steps", "until"] })],
+  input: shape({ plan, as: orNull(shape({ ...kept, on: orNull(key("request")), asked: plans.fields.asked, question: orNull(key("question")) })) }),
+  writes: [writes(plans, { create: true, delete: true, fields: ["state", "steps", "until", "asked", "question"] })],
   refuses: { "not-allowed": onlyOrbit },
 });
 
@@ -316,7 +323,7 @@ export const toolModule = contract({
 /** What is still to build, by piece (library/agent/design/tool.md): each piece moves its own from here into `toolModule` and adds its handlers to modules/tool/index.ts; the last one removes this. */
 export const toBuild = {
   steps: {
-    uses: [agentEntry], collections: [approvals, plans], points: [steps], operations: { approveSteps, createApproval, declineSteps, deleteApproval, getSteps, keepPlan, runSteps },
+    uses: [agentEntry], collections: [approvals, plans], points: [steps], operations: { allowSteps, chooseSteps, createApproval, declineSteps, deleteApproval, getSteps, keepPlan, runSteps },
     gives: [give(steps, { id: "tool.steps-here", feature: "agent.approval", data: {} }), give(waiting, { id: "tool.waiting", feature: "agent.approval", data: {} })],
   },
   card: { gives: [planDialog, give(belowAnswer, { id: "tool.changes", feature: "tool.changes", data: { order: 5 } })] },
