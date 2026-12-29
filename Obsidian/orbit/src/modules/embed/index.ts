@@ -16,7 +16,7 @@ export default implement(embedModule, context => {
   const reader = createReader(context, known, getManaged);
   const forms = createFormOps(context, known, getManaged);
   const titles = createTitleTools(context, known, getManaged);
-  const places = createPlaces(context);
+  const places = createPlaces(context, known);
   const inserter = createInserter(context, known, getManaged);
 
   return {
