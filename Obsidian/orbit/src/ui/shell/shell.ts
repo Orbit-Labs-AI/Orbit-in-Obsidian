@@ -1,5 +1,6 @@
 import { computed, signal } from "@preact/signals";
 import { Component, editorInfoField, editorLivePreviewField, MarkdownRenderChild, MarkdownView, Platform, TFile, type Editor, type Plugin, type TAbstractFile, type WorkspaceLeaf } from "obsidian";
+import type { LastPictures } from "../../contracts/ui.ts";
 import { dialogs, fences, offer, Refusal, views, ways, type Contract, type DialogData, type FenceData, type Given, type Json, type Module, type Orbit, type Point, type ViewData } from "../../kernel/index.ts";
 import { belongs } from "../belongs.ts";
 import { h, state, type Ground } from "../component.ts";
@@ -74,6 +75,11 @@ export class Shell extends Component {
   readonly #pastingExtension: ReturnType<typeof createPastingExtension>;
   readonly #margins: Margins;
   #attached: AbortController | null = null;
+  #pictures: LastPictures | null = null;
+  #picturesWait = Promise.withResolvers<LastPictures | null>();
+  readonly #openPictures = new Set<string>();
+  #unloading = false;
+  #restart: (() => void) | undefined;
 
   constructor(plugin: Plugin, modules: readonly Module[], language: Language) {
     super();
@@ -103,7 +109,24 @@ export class Shell extends Component {
       openStrip: (_view, place, session, onClosed) => openPasteStrip(this.host, place, session, onClosed),
     });
     this.#margins = new Margins(plugin.app, this.host, this.#sections);
-    this.#around = { host: this.host, looks: new Looks(this.host.keep), stage: this.#stage, line: (place, declared, leaf) => this.#line(place, declared, leaf) };
+    const storage: LastPictures = {
+      read: async of => (await (this.#pictures ?? this.#picturesWait.promise))?.read(of) ?? null,
+      write: async picture => { await this.#pictures?.write(picture); },
+      forget: async of => { await this.#pictures?.forget(of); },
+      keepOnly: async of => { await this.#pictures?.keepOnly(of); },
+    };
+    this.#around = {
+      host: this.host,
+      looks: new Looks(this.host.keep),
+      pictures: {
+        under: () => ({ build: this.#plugin.manifest.version, workspace: this.#plugin.app.vault.getName(), language: this.host.language.peek() }),
+        storage,
+        ending: () => this.#unloading,
+        track: of => { this.#openPictures.add(of); return () => { this.#openPictures.delete(of); }; },
+      },
+      stage: this.#stage,
+      line: (place, declared, leaf) => this.#line(place, declared, leaf),
+    };
   }
 
   get #views() { return [...this.#declared.values()].filter(({ what }) => what.to === views); }
@@ -226,11 +249,30 @@ export class Shell extends Component {
       intoMenu(menu, arrange(this.#lines("editor", line ? { path: file.path, line } : { path: file.path })), this.#language, this.#choose);
     }));
   }
-  override onunload() { this.#attached?.abort(); this.#ending.abort(); }
+  override onunload() {
+    this.#unloading = true;
+    this.#picturesWait.resolve(null);
+    this.#attached?.abort();
+    this.#ending.abort();
+  }
 
-  /** The kernel runs, or runs again. */
+  setPictures(pictures: LastPictures | null) {
+    this.#pictures = pictures;
+    if (pictures) {
+      this.#picturesWait.resolve(pictures);
+    } else {
+      this.#picturesWait.resolve(null);
+      this.#picturesWait = Promise.withResolvers<LastPictures | null>();
+    }
+  }
+
+  setRestart(restart: () => void) {
+    this.#restart = restart;
+  }
+
   attach(orbit: Orbit) {
     this.detach();
+    void this.#pictures?.keepOnly([...this.#openPictures]).catch(() => {});
     const attached = this.#attached = new AbortController(), stay = orbit.stay(orbit.me, attached.signal), kinds = signal<Partial<Record<string, readonly string[]>>>({});
     this.#orbit.value = orbit;
     for (const point of [views, dialogs, fences] as Point[]) stay.items(point, items => {
@@ -265,6 +307,7 @@ export class Shell extends Component {
   readonly #stage = (place: HTMLElement, declared: Declared, seat: Seat) => stage(this.host, {
     belongs: this.#belongs, orbit: this.#orbit, given: this.#given, broken: this.#broken, turn: this.#turn, go: (way, event) => this.#press(way, undefined, event),
     front: module => { const offers = this.#offers.value; return offers ? frontOf(offers, this.#ways.value, module) : undefined; },
+    restart: () => this.#restart?.(),
   }, this.pressed, place, declared, seat);
 
   #place({ what }: Declared, open: (event: Event | undefined) => Promise<unknown>): Place {
