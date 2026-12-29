@@ -2,17 +2,26 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   commentModule,
+  commentPassages,
+  setSelection,
   commentOf,
   commentRefusals,
   comments,
   commentWindowDialog,
   createComment,
+  deleteComment,
+  deleteThread,
   openNew,
   openThread,
   reopenThread,
   replyTo,
+  draftOf,
   resolveThread,
+  restoreComment,
+  restoreThread,
+  selections,
   threads,
+  type SelectionKey,
   type ThreadKey,
 } from "../../../src/contracts/comment.ts";
 import {
@@ -22,26 +31,30 @@ import {
   registeredFiles,
   type FileKey,
   type FileRegister,
-  type FileState,
 } from "../../../src/contracts/document.ts";
 import {
+  drafts,
   editorModule,
   fields,
+  setDraft,
   type FieldsService,
 } from "../../../src/contracts/editor.ts";
 import {
   offer,
   Refusal,
   switchModule,
+  undo,
   type Json,
   type Key,
   type Module,
   type Setup,
 } from "../../../src/kernel/index.ts";
-import { classifyTarget, wireCommentModule } from "../../../src/modules/comment/wire.ts";
+import { readThread } from "../../../src/modules/comment/rules.ts";
+import { agentNameFrom, wireCommentModule } from "../../../src/modules/comment/wire.ts";
 import { modules as registeredModules } from "../../../src/modules/index.ts";
 import { state } from "../../../src/ui/component.ts";
-import { screens, type OpenNote, type Screens } from "../../../src/ui/host.ts";
+import { screens, type OpenNote, type Picked, type Screens } from "../../../src/ui/host.ts";
+import { anchorStand, read, watched } from "./anchor-stand.ts";
 import { createTestServices, type TestServicesKit } from "../../kit/services/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
 
@@ -49,65 +62,94 @@ const NOTE_A = "Notes/Harbour.md";
 const NOTE_B = "Notes/Tide.md";
 const NOTE_BODY = "# Harbour\n\nOriginal synthetic note.\n";
 
-function fakeRegister(states: Record<string, FileState>): FileRegister {
-  return {
-    keyOf: path => {
-      for (const entry of Object.values(states)) {
-        if (entry.is === "here" && entry.path === path) return entry.key;
-      }
-      return undefined;
-    },
-    about: key => states[key] ?? { is: "unknown", key },
-    canonical: key => key,
-    keysOf: target => (target.startsWith("file:") ? [target as FileKey] : []),
-    same: (a, b) => a === b,
-    watch: () => () => {},
-  };
-}
+test("selected words become a selection that is fixed as the command runs, several cursors several passages, and the same words again find what was begun", async () => {
+  const h = await createHarness({ seed: 31, initialNote: { path: NOTE_A, selected: true }, withAnchors: true, onOpen: () => { h.picked.now = []; } });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  try {
+    await h.open();
+    const { me } = h.device.orbit, spans = [{ from: 2, to: 9 }, { from: 11, to: 19 }];
+    const press = async (now: Picked["spans"]) => {
+      h.picked.now = now;
+      const { shown } = (await h.world.finish(me.call(openNew, {}))).out;
+      assert.equal(shown, "here");
+      return h.openedDialogs.at(-1)!.input as { readonly on: Key<"file">; readonly selection?: SelectionKey; readonly selected?: boolean };
+    };
+    const first = await press(spans);
+    assert.deepEqual(me.get(selections, first.selection!)!.reads.map(({ span }) => span), spans.map(({ from }) => ({ from, to: from + `words ${from}`.length })));
+    assert.notEqual((await press(spans)).selection, first.selection, "nothing was written there, so nothing is taken up");
+    await h.world.finish(me.call(setDraft, { draft: JSON.stringify(draftOf(me.me, { new: first.selection! })), module: "comment", parts: [...draftOf(me.me, { new: first.selection! })], preview: "Half", text: "Half", sending: "k1" }));
+    assert.equal((await press(spans)).selection, first.selection);
+    assert.notEqual((await press(spans.slice(0, 1))).selection, first.selection, "other words are another comment");
+    assert.deepEqual(await press([]), { on: first.on, selected: true }, "words whose place is not certain are not kept");
+    const { thread } = (await h.world.finish(me.call(createComment, { on: { selection: first.selection! }, text: "Half of it" }, { key: "k1" }))).out;
+    assert.equal(me.get(threads, thread)!.anchors.length, 2);
+    const kept = (await press(spans.slice(1))).selection!;
+    await h.world.finish(me.call(switchModule, { module: "anchor", on: false, for: "device" }, { press: h.device.orbit.press() }));
+    assert.deepEqual(await press(spans), { on: first.on, selected: true }, "without anchor the words are not kept, and nothing is widened silently");
+    await assert.rejects(h.world.finish(me.call(createComment, { on: { selection: kept }, text: "Now" })), (error: unknown) => error instanceof Refusal && error.reason === "off");
+    assert.equal(me.get(selections, kept)!.reads.length, 1, "what was chosen waits for anchor");
+    await h.world.finish(me.call(createComment, { on: { item: first.on }, text: "On the whole note" }));
+    await h.world.finish(me.call(switchModule, { module: "anchor", on: true, for: "device" }, { press: h.device.orbit.press() }));
+    assert.equal(me.get(threads, (await h.world.finish(me.call(createComment, { on: { selection: kept }, text: "Now" }))).out.thread)!.anchors.length, 1);
+    assert.equal(await h.services.files.service.read(NOTE_A), NOTE_BODY);
+  } finally {
+    await h.dispose();
+  }
+});
 
-test("classifyTarget allows shared only with confirmed solo workspace and registered here file", () => {
-  const hereKey = "file:harbour001" as FileKey;
-  const deletedKey = "file:deleted001" as FileKey;
-  const pendingKey = "file:pending001" as FileKey;
-  const unknownKey = "file:unknown001" as FileKey;
-  const taskKey = "task:work000001" as Key;
-  const reg = fakeRegister({
-    [hereKey]: {
-      is: "here",
-      key: hereKey,
-      path: NOTE_A,
-      file: { path: NOTE_A, bytes: 32, changed: 1000, folder: false },
-      keys: [hereKey],
-    },
-    [deletedKey]: {
-      is: "deleted",
-      key: deletedKey,
-      path: "Notes/Gone.md",
-      keys: [deletedKey],
-    },
-    [pendingKey]: {
-      is: "on-its-way",
-      key: pendingKey,
-      path: "Notes/Pending.md",
-      keys: [pendingKey],
-    },
-  });
+test("a live draft keeps its passage through other selections and a missing passage can be chosen again only for one's own draft", async () => {
+  const h = await createHarness({ seed: 32, withAnchors: true });
+  try {
+    await h.open();
+    const { me } = h.device.orbit;
+    h.services.files.put(NOTE_A, NOTE_BODY);
+    h.services.files.flush();
+    const { out: { file } } = await h.world.finish(me.call(ensureFile, { path: NOTE_A }));
+    const input = { file, reads: [{ ...read("fee"), place: `${file}/p/abc` }] };
+    const first = (await h.world.finish(me.call(setSelection, input))).out.selection;
+    const missing = "selection:lost123456";
+    for (const selection of [first, missing] as const) {
+      const parts = [...draftOf(me.me, { new: selection })];
+      await h.world.finish(me.call(setDraft, { draft: JSON.stringify(parts), module: "comment", parts, preview: "Half", text: "Half" }));
+    }
+    for (let i = 0; i < 200; i++) await h.world.finish(me.call(setSelection, input));
+    await h.world.run();
+    assert.equal(me.get(selections, first)?.reads[0]?.words, "fee");
+    assert.ok([...me.all(selections)].length <= 200);
+    const other = h.device.orbit.as({ person: "someone-else" }, "window");
+    await assert.rejects(h.world.finish(other.call(setSelection, { ...input, selection: missing })), { code: "no-passage" });
+    assert.equal((await h.world.finish(me.call(setSelection, { ...input, selection: missing }))).out.selection, missing);
+  } finally { await h.dispose(); }
+});
 
-  const solo = { kind: "solo" as const, name: "" };
-  const team = { kind: "team" as const, name: "Harbour" };
-
-  assert.equal(classifyTarget(solo, reg, hereKey), "shared");
-  assert.equal(classifyTarget(team, reg, hereKey), "unknown");
-  assert.equal(classifyTarget(undefined, reg, hereKey), "unknown");
-  assert.equal(classifyTarget(solo, undefined, hereKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, taskKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, unknownKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, deletedKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, pendingKey), "unknown");
-  assert.equal(classifyTarget(solo, reg, null), "shared", "an open note without a key, in the workspace of one person");
-  assert.equal(classifyTarget(team, reg, null), "unknown");
-  assert.equal(classifyTarget(undefined, reg, null), "unknown");
-  assert.equal(classifyTarget(solo, undefined, null), "unknown");
+test("a marks reader stops immediately and follows anchor across a restart", { tags: ["comment.marks"] }, async () => {
+  const h = await createHarness({ seed: 33, withAnchors: true });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  try {
+    await h.open();
+    const orbit = h.device.orbit, { me } = orbit, stay = orbit.stay(me, new AbortController().signal);
+    const { file } = (await h.world.finish(me.call(ensureFile, { path: NOTE_A }))).out;
+    await h.world.finish(me.call(createComment, { on: { passages: [{ at: file, since: "v1", span: { from: 2, to: 5 } }] }, text: "First" }));
+    const api = await h.world.finish(new Promise<import("../../../src/contracts/comment.ts").CommentPassages>(resolve => {
+      stay.items(commentPassages, items => { if (items[0]?.code) resolve(items[0].code); });
+    }));
+    let late = 0;
+    api.watch(file, () => { late++; })();
+    await h.world.run();
+    assert.equal(late, 0);
+    const stop = api.watch(file, () => {});
+    await h.world.run();
+    assert.equal(watched.get(file)?.size, 1);
+    for (const on of [false, true]) {
+      await h.world.finish(me.call(switchModule, { module: "anchor", on, for: "device" }, { press: orbit.press() }));
+      await h.world.run();
+      assert.equal(watched.get(file)?.size, Number(on));
+    }
+    stop();
+    assert.equal(watched.get(file)?.size, 0);
+  } finally { await h.dispose(); }
 });
 
 test("commentModule is registered in src/modules/index.ts", () => {
@@ -120,6 +162,7 @@ interface HarnessOptions {
   readonly workspace?: { readonly kind: "solo" | "team"; readonly name: string };
   readonly withUi?: boolean;
   readonly initialNote?: OpenNote | null;
+  readonly withAnchors?: boolean;
   readonly onOpen?: (input: Json | undefined) => void;
 }
 
@@ -146,6 +189,7 @@ async function createHarness(options: HarnessOptions = {}) {
   const world = new World(options.seed ?? 21);
   let workspace = options.workspace ?? { kind: "solo" as const, name: "" };
   const activeNote = state<OpenNote | null>(options.initialNote ?? null);
+  const picked: { now: Picked["spans"] } = { now: [] };
   const openedDialogs: { readonly id: string; readonly input: Json | undefined }[] = [];
   let device!: WiredDevice;
 
@@ -209,6 +253,11 @@ async function createHarness(options: HarnessOptions = {}) {
     get note() {
       return activeNote;
     },
+    notes: {
+      picked: () => activeNote.value?.selected ? { path: activeNote.value.path, text: NOTE_BODY, spans: picked.now } : null,
+      text: async () => NOTE_BODY,
+      show: async () => {},
+    },
     stay: signal => device.orbit.stay(device.orbit.me, signal),
     pressed: () => undefined,
     async open(what, input) {
@@ -218,7 +267,7 @@ async function createHarness(options: HarnessOptions = {}) {
     lines: () => [],
   });
 
-  const modules: Module[] = [...servicesKit.modules, docMod, edMod, commentMod];
+  const modules: Module[] = [...servicesKit.modules, docMod, edMod, ...options.withAnchors ? [anchorStand] : [], commentMod];
   device = new WiredDevice(world, modules, "me", () => {
     const extraServices = options.withUi === false
       ? []
@@ -254,6 +303,7 @@ async function createHarness(options: HarnessOptions = {}) {
     device,
     services: servicesKit,
     activeNote,
+    picked,
     openedDialogs,
     open,
     getRegister,
@@ -325,6 +375,58 @@ test("open-new reads screens.note before opening dialog, ensures durable key via
   }
 });
 
+test("opening an unregistered private note puts the file, discussion, answers and undo only in the private log", { tags: ["comment.write", "comment.reply", "comment.resolve"] }, async t => {
+  const path = "Notes/私有/Island.md";
+  const h = await createHarness({ initialNote: { path, selected: false } });
+  h.services.files.put(path, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  t.after(() => h.dispose());
+  const { me } = h.device.orbit, register = await h.getRegister();
+  await h.world.finish(me.call(openNew, {}));
+  const item = register.keyOf(path);
+  assert.ok(item);
+  assert.equal(me.get(registeredFiles, item)?.$.private, true);
+  const { out: { thread, comment } } = await h.world.finish(me.call(createComment, { on: { item }, text: "Private words" }));
+  const reply = await h.world.finish(me.call(replyTo, { thread, after: comment, text: "Private answer" }));
+  assert.equal(me.get(comments, reply.out.comment)?.$.private, true);
+  await h.world.finish(me.call(undo, { act: reply.act! }));
+  assert.equal(me.get(comments, reply.out.comment), undefined);
+  await h.world.finish(me.call(resolveThread, { thread }, { expect: me.get(threads, thread)!.$.revision }));
+  assert.equal(me.get(threads, thread)?.resolved, true);
+  await h.world.finish(me.call(reopenThread, { thread }));
+  const parts = [...draftOf(me.me, { reply: thread })], draft = JSON.stringify(parts);
+  await h.world.finish(me.call(setDraft, { draft, module: "comment", parts, preview: "Unsent", text: "Unsent private reply" }));
+  await h.reopenIn({ kind: "solo", name: "" });
+  const reopened = h.device.orbit.me;
+  assert.equal((await h.world.finish(reopened.text(drafts, draft, "text")))?.text, "Unsent private reply");
+  assert.equal(reopened.get(threads, thread)?.$.private, true);
+  assert.equal(reopened.get(threads, thread)?.resolved, null);
+  assert.equal(reopened.get(comments, comment)?.said.text, "Private words");
+  const disk = h.device.disk, common = disk.names("log/").map(name => disk.peek(name)).join("");
+  for (const token of [path, item, thread, comment, reply.out.comment, "Private words", "Private answer", "Unsent private reply"]) assert.ok(!common.includes(token));
+});
+
+test("opening all discussions from a former key uses today's write key, not the old discussion's key", { tags: ["comment.follow-note", "comment.write"] }, async t => {
+  const h = await createHarness(), path = "Private/Back.md";
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+  await h.open();
+  t.after(() => h.dispose());
+  const { me } = h.device.orbit;
+  const old = (await h.world.finish(me.call(ensureFile, { path: NOTE_A }))).out.file;
+  const { thread } = (await h.world.finish(me.call(createComment, { on: { item: old }, text: "Before" }))).out;
+  h.services.files.rename(NOTE_A, path, { is: "other" });
+  h.services.files.flush();
+  await h.world.run();
+  const current = (await h.world.finish(me.call(ensureFile, { path }))).out.file;
+  assert.notEqual(old, current);
+  const original = me.get(threads, thread)!.on;
+  await h.world.finish(me.call(openNew, { on: original }));
+  assert.equal((h.openedDialogs.at(-1)?.input as { on: string }).on, current);
+  assert.equal(me.get(threads, thread)?.on, old);
+});
+
 test("solo registered note supports rapid double-send, reply, resolve, reopen, restart, @ text isolation, and leaves note untouched", async () => {
   const h = await createHarness({ seed: 23, initialNote: { path: NOTE_A, selected: false } });
   h.services.files.put(NOTE_A, NOTE_BODY);
@@ -376,11 +478,11 @@ test("solo registered note supports rapid double-send, reply, resolve, reopen, r
 
     await assert.rejects(
       () => h.world.finish(h.device.orbit.me.call(createComment, { on: { selection: "selection:abc123" }, text: "Selected passage" })),
-      (err: unknown) => err instanceof Refusal && err.reason === "no-passage",
+      (err: unknown) => err instanceof Refusal && err.reason === "off",
     );
     await assert.rejects(
-      () => h.world.finish(h.device.orbit.me.call(createComment, { on: { at: "p:1", since: "rev:1" }, text: "Passage range" })),
-      (err: unknown) => err instanceof Refusal && err.reason === "no-passage",
+      () => h.world.finish(h.device.orbit.me.call(createComment, { on: { passages: [{ at: "p:1", since: "rev:1" }] }, text: "Passage range" })),
+      (err: unknown) => err instanceof Refusal && err.reason === "off",
     );
     assert.equal([...h.device.orbit.me.all(threads)].length, 1);
   } finally {
@@ -398,8 +500,9 @@ test("team workspace, unknown key, deleted file, and nonlocal file refuse privat
 
   try {
     await teamHarness.open();
-    const ensured = await teamHarness.world.finish(teamHarness.device.orbit.me.call(ensureFile, { path: NOTE_A }));
-    const keyA = ensured.out.file;
+    await assert.rejects(() => teamHarness.world.finish(teamHarness.device.orbit.me.call(ensureFile, { path: NOTE_A })), { reason: "private" });
+    assert.equal((await teamHarness.getRegister()).keyOf(NOTE_A), undefined);
+    const keyA = "file:unreg00001" as FileKey;
     const sendKey = "team-refuse-1";
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -502,7 +605,7 @@ test("a workspace that is not confirmed as one person's refuses a note without a
   }
 });
 
-test("a note and a thread from before the team still open there, and every refused act leaves the common log as it was", async () => {
+test("a pre-team thread still opens by key, but an unclassified note cannot open a new discussion", async () => {
   const h = await createHarness({ seed: 29, initialNote: { path: NOTE_A, selected: false } });
   h.services.files.put(NOTE_A, NOTE_BODY);
   h.services.files.flush();
@@ -515,9 +618,9 @@ test("a note and a thread from before the team still open there, and every refus
     const me = h.device.orbit.me;
     const before = await h.commonLog();
 
-    await h.world.finish(me.call(openNew, {}));
+    await assert.rejects(() => h.world.finish(me.call(openNew, {})), isPrivate);
     await h.world.finish(me.call(openThread, { thread }));
-    assert.deepEqual(h.openedDialogs.map(({ input }) => input), [{ on: file, selected: false }, { thread }]);
+    assert.deepEqual(h.openedDialogs.map(({ input }) => input), [{ thread }]);
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await assert.rejects(() => h.world.finish(me.call(createComment, { on: { item: file }, text: "Later", comment: commentOf("late") }, { key: "late" })), isPrivate);
       await assert.rejects(() => h.world.finish(me.call(replyTo, { thread, text: "Later", comment: commentOf("late-reply") }, { key: "late-reply" })), isPrivate);
@@ -621,6 +724,96 @@ test("renamed solo file keeps its durable key on retry and headless operations r
     await h.world.finish(h.device.orbit.me.call(switchModule, { module: commentModule.id, on: true, for: "device" }, { press: h.device.orbit.press() }));
     await h.world.finish(h.device.orbit.part(commentModule.id).start());
     assert.equal([...h.device.orbit.me.all(threads)].length, 1);
+  } finally {
+    await h.dispose();
+  }
+});
+
+test("agentNameFrom reads picker display name from @ trigger and never falls back to raw agent.id", () => {
+  const signal = new AbortController().signal;
+  const trigger = {
+    find: () => [
+      { name: "AlphainO", id: "alphaino-internal", owner: "me" },
+      { name: "Bo's AlphainO", id: "alphaino-internal", owner: "gh-bo" },
+      { id: "scout-internal" },
+    ],
+    text: (row: unknown) => (row as { id?: string }).id === "scout-internal" ? "@Scout" : "@AlphainO",
+    value: (row: unknown) => JSON.stringify({ target: { to: "agent", agent: (row as { id?: string }).id, ...((row as { owner?: string }).owner ? { owner: (row as { owner?: string }).owner } : {}) } }),
+  } as any;
+  const stampFor = (agentId?: string, person = "me") => ({
+    act: "w.1",
+    n: 1,
+    at: "2026-12-29T00:00:00.000Z",
+    device: "dev-1",
+    by: agentId ? { person, agent: { id: agentId } } : { person },
+  });
+
+  assert.equal(agentNameFrom(trigger, stampFor("alphaino-internal", "me"), signal), "AlphainO");
+  assert.equal(agentNameFrom(trigger, stampFor("alphaino-internal", "gh-bo"), signal), "Bo's AlphainO");
+  assert.equal(agentNameFrom(trigger, stampFor("scout-internal"), signal), "Scout");
+  assert.equal(agentNameFrom(trigger, stampFor("unknown-secret-agent-id"), signal), null);
+  assert.equal(agentNameFrom(trigger, stampFor(undefined), signal), null);
+  assert.equal(agentNameFrom(undefined, stampFor("alphaino-internal"), signal), null);
+});
+
+test("wired comment delete and restore respect solo trash, restart, team privacy and deleted notes", async () => {
+  const h = await createHarness({ seed: 31, initialNote: { path: NOTE_A, selected: false } });
+  h.services.files.put(NOTE_A, NOTE_BODY);
+  h.services.files.flush();
+
+  try {
+    await h.open();
+    const { file } = (await h.world.finish(h.device.orbit.me.call(ensureFile, { path: NOTE_A }))).out;
+    const made = await h.world.finish(h.device.orbit.me.call(createComment, { on: { item: file }, text: "First wired remark" }));
+    const threadId = made.out.thread as ThreadKey;
+    const reply = await h.world.finish(
+      h.device.orbit.me.call(replyTo, { thread: threadId, after: made.out.comment, text: "Wired reply" }),
+    );
+
+    const rootRev = h.device.orbit.me.get(comments, made.out.comment)!.$.revision;
+    const threadRev = h.device.orbit.me.get(threads, threadId)!.$.revision;
+    await h.world.finish(
+      h.device.orbit.me.call(deleteComment, { comment: made.out.comment }, { expect: [rootRev, threadRev] }),
+    );
+    assert.equal(h.device.orbit.me.get(comments, made.out.comment), undefined);
+    assert.equal(h.device.orbit.me.fate(comments, made.out.comment), "deleted");
+    assert.equal(h.device.orbit.me.get(comments, reply.out.comment)?.said.text, "Wired reply");
+
+    const trashed = h.device.orbit.store.lookUp.deleted(comments, made.out.comment)!;
+    assert.equal(trashed.said.text, "First wired remark");
+    await h.world.finish(h.device.orbit.me.call(restoreComment, { comment: made.out.comment }, { expect: trashed.$.revision }));
+    assert.equal(h.device.orbit.me.get(comments, made.out.comment)?.said.text, "First wired remark");
+
+    const beforeDelThread = h.device.orbit.me.get(threads, threadId)!.$.revision;
+    await h.world.finish(h.device.orbit.me.call(deleteThread, { thread: threadId }, { expect: beforeDelThread }));
+    await h.device.close();
+    await h.open();
+    const hidden = readThread(h.device.orbit.store.lookUp, threadId);
+    assert.equal(hidden.thread, undefined);
+    const trashedThread = hidden.deletedThread!;
+    assert.ok(trashedThread);
+    await h.world.finish(h.device.orbit.me.call(restoreThread, { thread: threadId }, { expect: trashedThread.$.revision }));
+    assert.equal(h.device.orbit.me.get(threads, threadId)?.on, file);
+
+    await h.reopenIn(team);
+    const beforeTeamLog = await h.commonLog();
+    await assert.rejects(
+      () => h.world.finish(h.device.orbit.me.call(
+        deleteComment,
+        { comment: made.out.comment },
+        { expect: [h.device.orbit.me.get(comments, made.out.comment)!.$.revision, h.device.orbit.me.get(threads, threadId)!.$.revision] },
+      )),
+      isPrivate,
+    );
+    await assert.rejects(
+      () => h.world.finish(h.device.orbit.me.call(
+        deleteThread,
+        { thread: threadId },
+        { expect: h.device.orbit.me.get(threads, threadId)!.$.revision },
+      )),
+      isPrivate,
+    );
+    assert.deepEqual(await h.commonLog(), beforeTeamLog);
   } finally {
     await h.dispose();
   }

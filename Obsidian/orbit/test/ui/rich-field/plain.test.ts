@@ -9,10 +9,16 @@ import { installObsidianStub } from "./obsidian-stub.ts";
 installObsidianStub();
 
 const CM_VIEW_STUB_SOURCE = `
+export const Decoration = {
+  none: {},
+  mark() { return { range() { return {}; } }; },
+  set() { return {}; },
+};
 export const keymap = { of() { return []; } };
 export function placeholder() { return []; }
 export class EditorView {
   static lineWrapping = [];
+  static decorations = { compute() { return []; }, from() { return []; } };
   static contentAttributes = { of() { return []; } };
   static domEventHandlers() { return []; }
   static updateListener = { of() { return []; } };
@@ -180,7 +186,7 @@ test("isInsideCodeFence tracks backtick and tilde fences including unclosed fenc
   assert.equal(isInsideCodeFence(longer, 6), false);
 });
 
-test("plainContinuesEnter continues Enter in lists, tables, code fences, and multi-line selections, and submits on prose", () => {
+test("plainContinuesEnter continues Enter in lists, tables, code fences, and multi-line selections, and submits on prose", { tags: ["editor.live-field-fallback", "editor.submit-keys"] }, () => {
   const atEnd = (doc: string) => EditorState.create({ doc, selection: { anchor: doc.length } });
 
   assert.equal(plainContinuesEnter(atEnd("plain chat message")), false);
