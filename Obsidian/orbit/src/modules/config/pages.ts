@@ -183,10 +183,12 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle."
+          "lifecycle.archive-folder",
+          "lifecycle.archive-days",
+          "lifecycle.attachment-lists"
         ],
-        "zh": "归档位置和保留期限",
-        "en": "where and how long to keep archived files"
+        "zh": "归档和附件清单",
+        "en": "archives and attachment lists"
       },
       {
         "of": [
@@ -259,10 +261,12 @@ export const PAGES: readonly Page[] = [
       },
       {
         "of": [
-          "lifecycle."
+          "lifecycle.archive-folder",
+          "lifecycle.archive-days",
+          "lifecycle.attachment-lists"
         ],
-        "zh": "归档位置和保留期限",
-        "en": "where and how long to keep archived files"
+        "zh": "归档和附件清单",
+        "en": "archives and attachment lists"
       },
       {
         "of": [

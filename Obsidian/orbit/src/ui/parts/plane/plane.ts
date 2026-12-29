@@ -392,4 +392,4 @@ export const Plane = component({
   };
 });
 
-export const plane = <T>(props: PlaneProps<T>): Child => createElement(Plane, props as unknown as PlaneProps<Row>);
+export const plane = <T>(props: PlaneProps<T>): Child => createElement(Plane, props as PlaneProps<T> & PlaneProps<Row>);

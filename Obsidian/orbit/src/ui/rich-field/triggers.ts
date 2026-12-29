@@ -645,12 +645,6 @@ export class Triggers extends EditorSuggest<Row> {
 
 const MAX_RECENT_SLASH = 8;
 const WORD_BREAK = /[\s:/\-([{"'（【「]/;
-const recentSlashCommands = new WeakMap<App, string[]>();
-
-function recordRecentSlash(app: App, id: string): void {
-  const prev = recentSlashCommands.get(app) ?? [];
-  recentSlashCommands.set(app, [id, ...prev.filter(entry => entry !== id)].slice(0, MAX_RECENT_SLASH));
-}
 
 function slashQueryTier(name: string, query: string): number {
   const lowerName = name.toLowerCase();
@@ -669,6 +663,7 @@ function slashQueryTier(name: string, query: string): number {
 
 export function textCommands(app: App): Trigger<EditorCommand> {
   const commands = (app as InternalApp).commands;
+  let recentIds: readonly string[] = [];
   const usable = (command: EditorCommand | undefined, where: Shape): command is EditorCommand =>
     isSafeSlashCommand(command, where, app) && canRunCommand(command);
 
@@ -680,7 +675,7 @@ export function textCommands(app: App): Trigger<EditorCommand> {
       const shape: Shape = where === "note" ? "short" : where;
       const all = commands?.editorCommands ?? {};
       const base = shape === "line" ? INLINE_TEXT_COMMANDS : FIRST_TEXT_COMMANDS;
-      const recent = recentSlashCommands.get(app) ?? [];
+      const recent = recentIds;
       if (!query) {
         const seen = new Set<string>();
         const ordered: EditorCommand[] = [];
@@ -729,7 +724,7 @@ export function textCommands(app: App): Trigger<EditorCommand> {
     },
     text: () => undefined,
     chosen: command => {
-      recordRecentSlash(app, command.id);
+      recentIds = [command.id, ...recentIds.filter(entry => entry !== command.id)].slice(0, MAX_RECENT_SLASH);
       commands?.executeCommandById?.(command.id);
     },
   };

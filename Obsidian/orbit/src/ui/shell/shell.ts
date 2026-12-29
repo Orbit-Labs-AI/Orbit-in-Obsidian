@@ -318,7 +318,7 @@ export class Shell extends Component {
     this.#fences.set(declared, () => { for (const end of ends) end(); });
     owner.registerMarkdownCodeBlockProcessor(fence, guardBlock((text, place, context) => {
       const ending = new AbortController(), child = new MarkdownRenderChild(place);
-      const { app } = this.#plugin, ignored = app.metadataCache as unknown as { isUserIgnored?(path: string): boolean };
+      const { app } = this.#plugin, ignored = app.metadataCache as { isUserIgnored?(path: string): boolean };
       let path = context.sourcePath;
       child.register(() => ending.abort());
       child.registerEvent(app.vault.on("rename", (file, old) => { if (old === path) path = file.path; }));

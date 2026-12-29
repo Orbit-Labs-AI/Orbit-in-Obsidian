@@ -16,9 +16,6 @@ const MOST = 20;
 /** How a block was drawn last. */
 interface Block extends Drawing { turn: number; readonly source: string; readonly key: string; readonly marks: readonly Placed[]; readonly words: readonly Words[] | undefined }
 
-const taken = new WeakSet<Event>();
-let serial = 0;
-
 /** What only Obsidian's vault and workspace know of a drawn note. */
 export interface NoteViews {
   /** The path of this file follows when the note is renamed; what a drawn section says of its note stays as it was. */
@@ -36,7 +33,8 @@ export interface NoteReadingHost {
 export function createNoteReadingHost(getContributors: () => readonly ContributedNoteMarks[], calls: EditorCalls, views?: NoteViews): NoteReadingHost {
   const asked = new WeakMap<Element, { readonly context: MarkdownPostProcessorContext; readonly file: { readonly path: string } | null }>();
   const blocks = new WeakMap<Element, Block>(), panes = new Map<HTMLElement, { sync(): void; end(): void }>(), fresh: HTMLElement[] = [];
-  let items: readonly ContributedNoteMarks[] = [];
+  const standing = new WeakMap<Element, readonly Placed[]>(), taken = new WeakSet<Event>();
+  let items: readonly ContributedNoteMarks[] = [], serial = 0;
   const fault = (error: unknown) => calls.fault("editor.note-marks", "reading", error);
 
   /** One drawn note. Only its sections that are on the page are ever looked at, and those only once something is marked. */
@@ -76,7 +74,7 @@ export function createNoteReadingHost(getContributors: () => readonly Contribute
         }
         clear(el, before);
         const words = marks.length ? isSame && before.words || wordsOf(parse(source)) : undefined;
-        blocks.set(el, { turn, source, key, marks, words, ...words ? draw(el, source, marks, words) : NOTHING });
+        blocks.set(el, { turn, source, key, marks, words, ...words ? draw(standing, el, source, marks, words) : NOTHING });
       }
       if (!isLost) return;
       if (!tries++) life?.frame(() => { tries = 0; });
@@ -93,7 +91,7 @@ export function createNoteReadingHost(getContributors: () => readonly Contribute
     const find = (event: MouseEvent, method: "onClick" | "onHover") => {
       const target = event.target as Element;
       for (let el: Element | null = taken.has(event) ? null : target; el && el !== root; el = el.parentElement) {
-        for (const { owner, mark: { id } } of [...marksAt(el)].reverse()) {
+        for (const { owner, mark: { id } } of [...marksAt(standing, el)].reverse()) {
           const found = owners.get(owner), mark = found?.marks.find(one => one.id === id);
           if (!mark || !found!.contributor.code[method]) continue;
           if (method === "onClick" && event.detail && !target.closest(WORDLESS) && !overWords(el as HTMLElement, event)) continue;
@@ -131,7 +129,7 @@ export function createNoteReadingHost(getContributors: () => readonly Contribute
         slice: (from: number, to: number) => text.slice(Math.max(0, from), Math.max(0, to)),
         visible: () => spans().map(({ from, to }) => ({ from, to })),
         rectOf: (mark: string) => [...root.children].flatMap(el => blocks.get(el)?.stands ?? [])
-          .find(el => marksAt(el).some(one => one.owner === id && one.mark.id === mark))?.getBoundingClientRect() ?? null,
+          .find(el => marksAt(standing, el).some(one => one.owner === id && one.mark.id === mark))?.getBoundingClientRect() ?? null,
         scrollTo: (at: number) => {
           if (!views?.showLine(root, lines().findLastIndex(start => start <= at))) spans().find(({ from, to }) => at >= from && at <= to)?.el.scrollIntoView({ block: "center" });
         },

@@ -768,6 +768,22 @@
     "limit": 2
   },
   {
+    "page": "gallery/margin#1",
+    "size": "1100x800",
+    "owner": "ui",
+    "metric": "bars",
+    "count": 2,
+    "limit": 1
+  },
+  {
+    "page": "gallery/margin#2",
+    "size": "1100x800",
+    "owner": "ui",
+    "metric": "actions",
+    "count": 10,
+    "limit": 5
+  },
+  {
     "page": "gallery/menu#0",
     "size": "1100x800",
     "owner": "ui",
