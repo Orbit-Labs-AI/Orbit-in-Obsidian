@@ -11,7 +11,7 @@ type Take = ConflictChoice["take"];
 type Side = ConflictIssue["first"];
 const words = {
   mine: ["采用我的版本", "Use my version"], theirs: ["采用{who}的版本", "Use {who}'s version"], this: ["采用这一版", "Use this version"],
-  here: ["这台设备上的版本", "On this device"], other: ["另一个版本", "Other version"], local: ["采用我的版本", "Use mine"],
+  here: ["文件当前内容", "In the file now"], other: ["另一个版本", "Other version"], keep: ["保留文件当前内容", "Keep what is in the file"],
   both: ["两版都保留", "Keep both"], current: ["保留笔记现在的内容", "Keep what is in the note now"],
   file: ["保留文件", "Keep file"], remove: ["移到回收站", "Move to trash"],
   deleted: ["已删除这个文件。", "Deleted this file."], empty: ["这里是空的。", "Nothing here."], unknown: ["未知设备", "Unknown device"],
@@ -74,13 +74,15 @@ export function versions(
     return content || sentence(deleted(item) ? words.deleted : words.empty, {}, "side");
   };
   const anonymous = [first, second].every(({ by }) => !by.person && !by.device && !by.at);
-  const match = current === before ? "first" : current === after ? "second" : null;
-  const local = anonymous && different && may("first") && may("second") ? match : null;
+  const firstText = anchor ? before : first.words, secondText = anchor ? after : second.words;
+  const match = current === firstText ? "first" : current === secondText ? "second" : null;
+  const distinct = firstText !== null && secondText !== null && firstText !== secondText;
+  const inFile = anonymous && distinct && may("first") && may("second") ? match : null;
   const version = (take: "first" | "second"): Half => {
-    const here = local === take;
-    const use = local ? here ? words.local : pair(heldActions.take) : label(take);
+    const here = inFile === take;
+    const use = inFile ? here ? words.keep : pair(heldActions.take) : label(take);
     return {
-      head: local ? sentence(here ? words.here : words.other, {}, "side") : author(issue[take].by, me),
+      head: inFile ? sentence(here ? words.here : words.other, {}, "side") : author(issue[take].by, me),
       body: body(issue[take], take === "first" ? "before" : "after"),
       act: may(take) && h(ActionRow, { label: use }, action(take, "quiet", use)),
     };
@@ -89,7 +91,7 @@ export function versions(
   const folder = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))), field = anchor?.pointer?.map(part => typeof part === "string" ? part : part.title || part.id).join(" · ");
   const place = [folder, field].filter(Boolean).join(" · ");
   const folds: Fold[] = [];
-  if (!settled && may("current") && current !== before && current !== after) {
+  if (!settled && may("current") && !match) {
     folds.push({ id: "current", says: ["笔记现在的内容", "Now in the note"], draw: () => [!!current && sentence(asWritten("{now}"), { now: asWritten(current) }), action("current")] });
   }
   if (picks.length) folds.push({
@@ -101,7 +103,10 @@ export function versions(
     sentence(settled ? words.since : review ? fill(words.kept, { what: says }) : says, {}),
     !!place && sentence(words.place, { place: asWritten(place) }, "side"),
     settled && !!current && sentence(asWritten("{now}"), { now: asWritten(current) }),
-    h(Pair, { label: ["两个版本", "Two versions"], first: version("first"), second: version("second") }),
+    h(Pair, {
+      label: ["两个版本", "Two versions"],
+      first: version(inFile ?? "first"), second: version(inFile === "second" ? "first" : "second"),
+    }),
     folds.length > 0 && h(Disclosure, { label: ["核对详情", "Check details"], place: "sync.conflict", folds }),
     h(ActionRow, {
       label: ["其他选择", "Other choices"],

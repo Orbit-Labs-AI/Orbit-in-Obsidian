@@ -17,7 +17,7 @@ For conflicts from Git or Obsidian Sync, run **Review sync conflicts** from the 
 
 When a note, its properties or a canvas has a common base (up to 100 conflicts per file and 20 KiB per passage), Orbit joins the non-conflicting passages automatically, keeps the replaced file on this device for 30 days, and lets you decide each conflicting passage separately—pick one version or **Keep both**.
 
-When the versions have no names and only one matches the text on this device, Orbit marks it **On this device**. Choose **Use mine** to keep that text or **Use the other version** to replace it.
+If neither version has an author or device name and only one matches the file, it appears first as **In the file now**. It may have come from either device. Read both versions, then choose **Keep what is in the file** or **Use the other version**.
 
 When Orbit cannot join by passage (for example, no common base, too many or too large conflicts, or a binary file), it keeps separate copies of both versions so you can **Open side by side** and choose which version to keep, or **Keep both** for binary copies. If the file changes while you decide, look again before choosing.
 

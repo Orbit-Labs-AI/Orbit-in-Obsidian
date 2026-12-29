@@ -34,7 +34,7 @@ Work in progress on `next` toward finishing the `0.1.0-dev.24` consolidation:
 
 ### Fixed
 
-- When Git supplies no author or device names, conflict review now distinguishes **Use mine** from **Use the other version** if only one version matches the text on this device.
+- Conflict review now shows which version is in the file without guessing who wrote it. If only one unnamed version matches, choose **Keep what is in the file** or **Use the other version**.
 - A local model server that needs no key now works without a cloud account. Only you can check its model list. Sending content still requires separate consent.
 - Only the author can remove or merge shared memories. After joining a team, your agent can still merge private entries and forget them with your approval. Sharing or taking back a changed entry requires another review. Shared answers can use relevant lent sentences without exposing private sources, details or state errors.
 - A colleague’s request now omits private quotes from shared notes. Orbit also rejects stale context when a file moves, disappears, or changes sharing scope.

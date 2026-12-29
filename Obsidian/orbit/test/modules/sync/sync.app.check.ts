@@ -63,12 +63,12 @@ async function shared() {
   await pageSays(say("这里的修改都已发出", "Your changes are out"));
   await call("config.update", { set: { "sync.git": false }, for: "device" });
   await git(other, "pull", "-q", "--rebase", "origin", "main");
-  await writeFile(join(other, "table.csv"), "a,b\n1,4\n");
+  await writeFile(join(other, "table.csv"), "a,b\n1,3\n");
   await git(other, "commit", "-qam", "theirs");
   await git(other, "push", "-q", "origin", "main");
   await mkdir(join(session.vault, "Private"));
   await writeFile(join(session.vault, "Private", "Diary.md"), "mine\n");
-  await writeFile(join(session.vault, "table.csv"), "a,b\n1,3\n");
+  await writeFile(join(session.vault, "table.csv"), "a,b\n1,4\n");
   await call("config.update", { set: { "sync.git": true }, for: "device" });
   await pageSays(say("立即同步", "Sync now"));
   await hand.press("sync now", say("立即同步", "Sync now"));
@@ -81,9 +81,10 @@ async function shared() {
   await pictures("held");
   await hand.press("review the conflict", review);
   const reason = say("两边都修改了同一处，请选择要保留的版本。", "Both sides changed the same passage. Choose the version to keep.");
-  const mine = say("采用我的版本", "Use mine"), otherVersion = say("采用另一个版本", "Use the other version");
+  const keep = say("保留文件当前内容", "Keep what is in the file"), otherVersion = say("采用另一个版本", "Use the other version");
   await hand.until("compare table.csv", reason => document.querySelector<HTMLElement>('[role="dialog"]')?.innerText.includes(reason), reason);
   await hand.picture("compare");
+  assert.equal(await readFile(join(session.vault, "table.csv"), "utf8"), "a,b\n1,3\n", "the join put the remote edit in the file");
   const choices = await hand.run(reason => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     const text = dialog.innerText;
@@ -100,7 +101,7 @@ async function shared() {
     };
   }, reason);
   assert.deepEqual(choices, { file: true, versions: [
-    { explanationFirst: true, heading: say("这台设备上的版本", "On this device"), edit: "1,3", buttons: [mine] },
+    { explanationFirst: true, heading: say("文件当前内容", "In the file now"), edit: "1,3", buttons: [keep] },
     { explanationFirst: true, heading: say("另一个版本", "Other version"), edit: "1,4", buttons: [otherVersion] },
   ] });
   await hand.press("take the other one", otherVersion);

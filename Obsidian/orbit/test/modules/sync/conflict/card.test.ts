@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
-  listConflicts, readConflict, resolveFileConflict, type ConflictKey,
+  checksum, listConflicts, readConflict, resolveFileConflict, type ConflictKey,
 } from "../../../../src/contracts/conflict.ts";
 import { syncChanged } from "../../../../src/contracts/sync.ts";
 import { Refusal, type Context, type Of, type Screen, type Stay } from "../../../../src/kernel/index.ts";
 import { card } from "../../../../src/modules/sync/conflict/card.ts";
+import { alternatives } from "../../../../src/modules/sync/conflict/review.ts";
 import { domHost } from "../../../ui/dom-host.ts";
 
 const conflict = "conflict:meeting", path = "Notes/Plan.md";
@@ -73,22 +74,47 @@ async function stand(t: TestContext, scope: { path?: string; conflict?: Conflict
   return { el, draw, model, actions, press, settle, opened, part, refresh: () => change.get(syncChanged)?.() };
 }
 
-test("without authors, only a unique match to the reviewed text identifies this device's version", { tags: ["sync.conflict-card"] }, async t => {
-  const s = await stand(t), one = question(), anonymous = { person: null, device: null, at: null };
+const anonymous = { person: null, device: null, at: null };
+
+for (const [name, first, second, inFile] of [
+  ["the remote edit sorts before the local edit", "a,b\n1,3\n", "a,b\n1,4\n", "first"],
+  ["only the second copy has a BOM", "hello\n", "\uFEFFhello\n", "second"],
+  ["both copies have a BOM", "\uFEFFfirst\n", "\uFEFFsecond\n", "second"],
+  ["only the first copy has CRLF line ends", "hello\r\n", "hello\n", "first"],
+] as const) {
+  test(`the file comes first without claiming authorship and the other button takes its exact bytes: ${name}`, { tags: ["sync.conflict-card"] }, async t => {
+    const s = await stand(t), one = question(), encode = (words: string) => new TextEncoder().encode(words);
+    const side = async (words: string) => ({ by: anonymous, words, sum: await checksum(encode(words)), copy: null });
+    const issue = { ...one.issue, first: await side(first), second: await side(second) };
+    const here = issue[inFile], other = inFile === "first" ? "second" : "first";
+    const { current, options } = await alternatives(issue, { by: anonymous, bytes: encode(here.words), sum: here.sum }, new Map());
+    s.model.rows = [{ ...one, issue, current, allowed: [...options.keys()] }];
+    await s.draw();
+    const halves = [...s.el.querySelectorAll(".orbit-pair-half")];
+    assert.deepEqual(halves.map(half => [half.querySelector(".orbit-pair-head")?.textContent, half.querySelector("button")?.textContent]), [
+      ["In the file now", "Keep what is in the file"], ["Other version", "Use the other version"],
+    ]);
+    for (const [index, version] of [here, issue[other]].entries()) {
+      const lastLine = version.words.trim().split("\n").at(-1)!;
+      assert.ok(halves[index]!.querySelector(".orbit-pair-body")!.textContent?.includes(lastLine), "the text stays with its button");
+    }
+    assert.deepEqual(options.get(inFile)?.bytes, encode(here.words));
+    s.press("Use the other version");
+    await s.settle();
+    assert.deepEqual(s.actions, [{ conflict, review: "shown", take: other }]);
+    assert.deepEqual(options.get(other)?.bytes, encode(issue[other].words));
+  });
+}
+
+test("neither version is called current or mine when the file matches neither", { tags: ["sync.conflict-card"] }, async t => {
+  const s = await stand(t), one = question();
   const issue = {
     ...one.issue, first: { ...one.issue.first, by: anonymous }, second: { ...one.issue.second, by: anonymous },
   };
-  const buttons = () => [...s.el.querySelectorAll(".orbit-pair-half button")].map(button => button.textContent);
   s.model.rows = [{ ...one, issue, current: "Edited again" }];
   await s.draw();
-  assert.deepEqual(buttons(), ["Use this version", "Use this version"]);
-  s.model.rows = [{ ...one, issue, current: issue.second.words }];
-  s.refresh();
-  await s.settle();
-  assert.deepEqual(buttons(), ["Use the other version", "Use mine"]);
-  s.press("Use the other version");
-  await s.settle();
-  assert.deepEqual(s.actions, [{ conflict, review: "shown", take: "first" }]);
+  assert.deepEqual([...s.el.querySelectorAll(".orbit-pair-half button")].map(button => button.textContent), ["Use this version", "Use this version"]);
+  assert.doesNotMatch(s.el.textContent!, /In the file now|Use mine/);
 });
 
 test("equal copy contents remain visible alongside both file names", { tags: ["sync.conflict-card"] }, async t => {
