@@ -45,7 +45,10 @@ async function prepare(page) {
     const raw = await (await fetch("/scripts/settings/register.jsonl")).text();
     const { modules } = harness.buildSettingsFromRows(raw.trim().split("\n").map(line => JSON.parse(line)));
     const parts = harness.createSampleParts();
-    const standin = harness.createBrowserStandin({ form: "phone", modules, parts });
+    const standin = harness.createBrowserStandin({
+      workspace: { kind: "team", name: "Coastal birds", role: "maintainer" },
+      form: "phone", modules, parts,
+    });
     const groups = harness.buildTabGroups({ host: orbit.host, stay: standin.stay, modules, parts });
     const box = document.createElement("div");
     box.style.cssText = "max-width:680px;margin:0 auto;padding:16px";
