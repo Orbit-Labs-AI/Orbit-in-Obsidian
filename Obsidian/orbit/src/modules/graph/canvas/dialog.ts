@@ -21,7 +21,7 @@ const WORDS = {
   done: ["已导出到 {path}", "Exported to {path}"],
   leftOut: ["已跳过 {n} 条仅自己可见的内容。", "Skipped {n} private item(s)."],
   openCanvas: ["打开白板", "Open canvas"],
-  capped: ["单次最多导出 200 项，已截断其余条目。", "At most 200 items can be exported at once."],
+  capped: ["单次最多导出 200 项，其余条目已省略。", "At most 200 items can be exported at once; remaining items were omitted."],
   emptyChoice: ["请至少选择一项", "Choose at least one item"],
 } as const satisfies Record<string, Words>;
 

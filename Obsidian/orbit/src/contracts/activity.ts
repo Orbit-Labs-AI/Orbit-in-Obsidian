@@ -136,8 +136,8 @@ export type Grouping = keyof typeof groupings;
 
 const filters = {
   period: maybe(one(periods, { zh: "哪段时间；不写就是全部", en: "Which time; everything without it" })),
-  who: maybe(list(text(170), limits.sources, { zh: "谁做的：me、agents、others、outside，或答案中 who 给出的 id", en: "Who did it: me, agents, others, outside, or an id from `who` in the answer" })),
-  what: maybe(list(text(100), limits.sources, { zh: "哪些模块或哪种事，如 task、task.finished、document", en: "Which modules or kinds, such as task, task.finished or document" })),
+  who: maybe(list(text(170), limits.sources, { zh: "谁做的：me、agents、others、outside，或答案中 who 给出的 id", en: "Who did it: `me`, `agents`, `others`, `outside`, or an `id` from `who` in the answer" })),
+  what: maybe(list(text(100), limits.sources, { zh: "哪些模块或哪种事，如 task、task.finished、document", en: "Which modules or kinds, such as `task`, `task.finished` or `document`" })),
   where: maybe(text(limits.path, { zh: "哪个文件夹，或哪个项目的编号", en: "A folder, or the key of a project" })),
   search: maybe(text(200, { zh: "标题、位置或名字里的文字", en: "Words in the title, the place or the name" })),
   concerns: maybe(flag({ zh: "只看与使用者有关的", en: "Only what concerns the person" })),
@@ -148,7 +148,7 @@ export type Listed = Of<typeof listed>;
 export const listActivity = operation({
   id: "activity.list", feature: "activity.timeline", does: "read", agent: "may",
   name: { zh: "查看动态", en: "List what has happened" },
-  what: { zh: "从新到旧列出笔记、任务、评论和决策上发生过的事：谁、什么时候、做了什么。想知道某一处怎么改的，用 history 读取那篇笔记的版本。", en: "Lists what has happened to notes, tasks, comments and decisions, newest first: who, when and what. To see how a text was changed, read the versions of that note with history." },
+  what: { zh: "从新到旧列出笔记、任务、评论和决策上发生过的事：谁、什么时候、做了什么。想知道某一处怎么改的，用 history 读取那篇笔记的版本。", en: "Lists what has happened to notes, tasks, comments and decisions, newest first: who, when and what. To see how a text was changed, read the versions of that note with `history`." },
   input: shape({
     ...filters, record: maybe(text<Key>(400, { zh: "只看这个条目", en: "Only this item" })), since: maybe(moment({ zh: "只看这之后的", en: "Only what came after this" })),
     before: maybe(text(400, { zh: "上一次答案的 next，接着往前读", en: "`next` of the last answer, to read on from there" })), limit: maybe(whole(1, limits.most, { zh: "最多几条，不写是 50", en: "How many at most, 50 without it" })),

@@ -102,11 +102,11 @@ export function card(context: Context) {
         }
       };
       stay.on(syncChanged, refresh);
-      stay.rights(() => {
+      life.own(stay.rights(() => {
         comparison.value = null;
         questions.value = null;
         refresh();
-      });
+      }));
       void load();
 
       return () => {

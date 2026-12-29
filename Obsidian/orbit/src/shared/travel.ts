@@ -151,7 +151,7 @@ export const travel: Travel = (text, ways) => {
       const location = ways.drawn?.(diagram) ?? null;
       if (typeof location === "string" && location) {
         const loc = tree.locate(block);
-        add(loc.from, loc.to, "![" + (ways.language === "zh" ? "图表" : "Diagram") + "](" + location + ")");
+        add(loc.from, loc.to, "![" + (ways.language === "zh" ? "示意图" : "Diagram") + "](" + location + ")");
         guarded.push({ from: loc.from, to: loc.to });
       } else diagrams.push(diagram);
     }

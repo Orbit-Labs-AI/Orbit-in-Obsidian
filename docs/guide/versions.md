@@ -1,0 +1,30 @@
+# Get an earlier version back
+
+English | [简体中文](versions.zh-CN.md)
+
+> [!CAUTION]
+> An agent drafted this page. A person has not checked it yet.
+
+If a paragraph disappeared yesterday, you can take it from yesterday's version and leave today's work in place.
+
+## Open the edit history
+
+Open the note and run **Show the history of this note** from the command palette, or choose it from the file menu. Pick a version by time. If you see only recent changes, press **Load more versions**. **Clear filters** brings back versions hidden by a filter.
+
+If a version has comments, expand the comments and choose **Open thread** to read the discussion beside the words it was about.
+
+## Compare, and take something back
+
+Choose **With previous** to see what changed in the version you picked. **Highlight in the note** looks for the first change in the note as it stands now.
+
+To recover the paragraph, choose **With note now**. Find the passage in the comparison and choose the earlier wording there. Check the changes in one column with **Inline** or side by side with **Split**.
+
+Use **Restore this version** only if you want the whole note back as it was. Orbit keeps a copy of the note you are replacing on this device for 30 days. If you changed the note while comparing, press **Refresh** and compare again before restoring.
+
+## Where versions come from
+
+The list draws on File recovery, Obsidian Sync and copies kept on this device. On a computer it can also read Git commits. Each row names its source. How far back you can go depends on what each source still has. If a source couldn't be read, expand its status below the list.
+
+## See what changed since you last looked
+
+Turn on **Since last look** to show new versions. Orbit remembers the latest version it showed you from each source on this device. If the history is open but out of sight, it doesn't count as read.
