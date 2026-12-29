@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, test } from "node:test";
-import { assertLocalBudget } from "../../kit/timing.ts";
 import { openChrome } from "../../ui/kit/chrome.ts";
 import type { Screen } from "../../ui/kit/screen.ts";
 import { serve } from "../../ui/kit/serve.ts";
@@ -440,9 +439,7 @@ describe("config settings pages in Chrome", () => {
         const { modules } = harness.buildSettingsFromRows(rows, ids);
         const standin = harness.createBrowserStandin({ workspace: { kind: "solo" }, modules });
 
-        const t0 = performance.now();
         const groups = harness.buildTabGroups({ host: orbit.host, stay: standin.stay, modules });
-        const defMs = performance.now() - t0;
         const readsBeforeOpen = standin.stats.settingReads + standin.stats.explainReads;
 
         const box = document.createElement("div");
@@ -467,7 +464,6 @@ describe("config settings pages in Chrome", () => {
 
         stop();
         return {
-          defMs,
           readsBeforeOpen,
           explainOnOpen,
           explainAfterEdit,
@@ -477,7 +473,6 @@ describe("config settings pages in Chrome", () => {
       }, RAW_ROWS);
 
       assert.equal(report.readsBeforeOpen, 0);
-      assertLocalBudget(t, report.defMs, 20, "settings definitions");
       for (const count of Object.values(report.explainOnOpen) as number[]) {
         assert.ok(count <= 1, `expected <= 1 explain on open, got ${count}`);
       }

@@ -7,6 +7,7 @@ import { archiveFolder, archiveNote, deleteNote, impact, lifecycleModule, noteLi
 import { offer, updateSettings, type Setup } from "../../../src/kernel/index.ts";
 import { createFakeSurroundings } from "../../kit/services/surroundings.ts";
 import { surroundings } from "../../../src/contracts/services.ts";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import { World } from "../../kit/world/world.ts";
 import { VaultDevice } from "../document/harness.ts";
 
@@ -277,7 +278,7 @@ test("marks clear within a second after archived or deleted notes return, and fo
   await device.close();
 });
 
-test("5,000 links in a note stay under 16 ms per frame on open, scroll, edit and return", { tags: ["lifecycle.link-marks"] }, async () => {
+test("5,000 links in a note cost no more than the part in view on open, scroll, edit and return", { tags: ["lifecycle.link-marks"] }, async t => {
   const world = new World(13);
   const device = new MarksDevice(world, { language: "en" });
   const { vault } = device;
@@ -299,34 +300,30 @@ test("5,000 links in a note stay under 16 ms per frame on open, scroll, edit and
   const code = await linkMarksCode(device);
   const pane = new FakePane(big, { note: "Huge.md", mode: "live", visible: [{ from: 0, to: 2500 }] });
 
-  const t0 = performance.now();
-  const stop = code.watch(pane);
-  const openMs = performance.now() - t0;
+  const steps = countSteps(), stop = code.watch(pane);
+  assertSteps(t, steps(), 80_000, "opening a note with 5,000 links");
   assert.ok(pane.marks.length > 0, "visible links in the first viewport must be marked");
-  assert.ok(openMs < 16, `open took ${openMs.toFixed(2)}ms (budget 16ms)`);
 
   let worstScroll = 0;
   for (let step = 0; step < 20; step++) {
     const start = Math.floor((step / 20) * (big.length - 2500));
-    const s0 = performance.now();
+    steps();
     pane.scroll(start, start + 2500);
-    const dt = performance.now() - s0;
-    if (dt > worstScroll) worstScroll = dt;
+    worstScroll = Math.max(worstScroll, steps());
     assert.ok(pane.marks.length > 0);
   }
-  assert.ok(worstScroll < 16, `worst scroll frame took ${worstScroll.toFixed(2)}ms (budget 16ms)`);
+  assertSteps(t, worstScroll, 50_000, "the dearest of twenty scrolls");
 
-  const e0 = performance.now();
+  steps();
   pane.edit({ from: 10, to: 10, insert: "x" });
-  const editSyncMs = performance.now() - e0;
-  assert.ok(editSyncMs < 16, `edit sync took ${editSyncMs.toFixed(2)}ms (budget 16ms)`);
+  assertSteps(t, steps(), 100, "one letter typed");
 
   await world.run();
   stop();
   await device.close();
 });
 
-test("large note with a fenced code block spanning lines 10..4900 suppresses marks inside the fence while marking outside under 16 ms", { tags: ["lifecycle.link-marks"] }, async () => {
+test("large note with a fenced code block spanning lines 10..4900 suppresses marks inside the fence while marking outside, at the cost of the part in view", { tags: ["lifecycle.link-marks"] }, async t => {
   const world = new World(14);
   const device = new MarksDevice(world, { language: "en" });
   const { vault } = device;
@@ -347,23 +344,19 @@ test("large note with a fenced code block spanning lines 10..4900 suppresses mar
   const endOffset = big.indexOf("- Line 4905:");
   const pane = new FakePane(big, { note: "HugeFence.md", mode: "live", visible: [{ from: 0, to: 180 }] });
 
-  const t0 = performance.now();
-  const stop = code.watch(pane);
-  const openMs = performance.now() - t0;
+  const steps = countSteps(), stop = code.watch(pane);
+  assertSteps(t, steps(), 45_000, "opening a note with a long fence");
   assert.ok(pane.marks.length > 0, "links before line 10 must be marked");
-  assert.ok(openMs < 16, `open took ${openMs.toFixed(2)}ms (budget 16ms)`);
 
-  const s0 = performance.now();
+  steps();
   pane.scroll(midOffset, midOffset + 1200);
-  const midMs = performance.now() - s0;
+  assertSteps(t, steps(), 500, "scrolling into the fence");
   assert.equal(pane.marks.length, 0, "links inside fenced code block spanning lines 10..4900 must stay unmarked");
-  assert.ok(midMs < 16, `mid scroll took ${midMs.toFixed(2)}ms (budget 16ms)`);
 
-  const s1 = performance.now();
+  steps();
   pane.scroll(endOffset, Math.min(big.length, endOffset + 1200));
-  const endMs = performance.now() - s1;
+  assertSteps(t, steps(), 25_000, "scrolling behind the fence");
   assert.ok(pane.marks.length > 0, "links after closing fence at line 4900 must be marked");
-  assert.ok(endMs < 16, `end scroll took ${endMs.toFixed(2)}ms (budget 16ms)`);
 
   stop();
   await device.close();

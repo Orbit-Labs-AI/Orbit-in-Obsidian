@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import test from "node:test";
 import { parse } from "../../../src/shared/markdown/parser.ts";
 import { drawnFrom, FORMULA, lettersIn, wordsOf } from "../../../src/shared/markdown/shown.ts";
@@ -55,11 +56,10 @@ test("the words of each block are told letter by letter with their places, a for
   assert.deepEqual([lettersIn(first!, { from: fee, to: fee + 5 }), lettersIn(first!, { from: formula, to: formula + 1 })], [{ from: 3, to: 6 }, { from: 8, to: 9 }]);
 });
 
-test("a section of 60 kB that differs in every paragraph is mapped within a frame or two", { tags: ["comment.exact-selection"] }, () => {
+test("a section of 60 kB that differs in every paragraph is mapped in one walk", { tags: ["comment.exact-selection"] }, t => {
   const line = "The **fee** is `40` crowns and $x^2$ more, see [[Tide|the table]].\n", text = line.repeat(900), drawing = "The fee is 40 crowns and  more, see the table.\n".repeat(900), tree = parse(text);
-  const before = process.cpuUsage();
+  const steps = countSteps();
   const found = drawnFrom(tree, { from: 0, to: text.length }, drawing);
-  const spent = process.cpuUsage(before).user / 1000;
+  assertSteps(t, steps() / 900, 2_500, "mapping 900 paragraphs, for each paragraph");
   assert.equal(text.slice(...Object.values(found.toSource(drawing.length - 11, drawing.length - 2)!) as [number, number]), "the table");
-  assert.ok(spent < 200, `${spent} ms`);
 });

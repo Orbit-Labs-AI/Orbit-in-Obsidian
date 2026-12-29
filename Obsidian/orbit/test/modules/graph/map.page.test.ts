@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { BoardView } from "../../../src/contracts/board.ts";
-import { assertLocalBudget } from "../../kit/timing.ts";
+import { assertSteps } from "../../kit/steps.ts";
 import { openChrome } from "../../ui/kit/chrome.ts";
 import type { Screen } from "../../ui/kit/screen.ts";
 import { serve } from "../../ui/kit/serve.ts";
@@ -476,10 +476,10 @@ describe("graph-view scale measured alone in Chrome", () => {
     t => openGraphPage({ data: "2000", lang: "en", size: [1440, 900], view: { layout: "list" } }, async screen => {
       await untilTurns(screen, 400, "list ready on 2,000 tasks", () => document.querySelectorAll(".orbit-list-line").length > 5);
 
-      const elapsed = await screen.run(async () => {
+      const steps = await screen.countSteps();
+      const drawn = await screen.run(async () => {
         const button = [...document.querySelectorAll<HTMLElement>(".orbit-page-controls button, .orbit-page-controls [role=radio], .orbit-page-controls [role=tab]")]
           .find(el => el.innerText.includes("Dependency graph"));
-        const t0 = performance.now();
         if (button) {
           button.click();
         } else {
@@ -488,17 +488,15 @@ describe("graph-view scale measured alone in Chrome", () => {
         for (let i = 0; i < 200; i += 1) {
           if (document.querySelectorAll("[data-map] [data-id]").length > 0
             && document.querySelectorAll(".orbit-dependency-graph svg path").length > 0) {
-            await new Promise<void>(done => { requestAnimationFrame(() => done()); });
-            return performance.now() - t0;
+            return true;
           }
           await new Promise<void>(done => { requestAnimationFrame(() => done()); });
         }
-        return -1;
+        return false;
       });
-      assert.ok(elapsed >= 0, "graph rendered on 2,000 tasks");
+      assertSteps(t, await steps(), 1_200_000, "drawing the graph of 2,000 tasks");
+      assert.ok(drawn, "graph rendered on 2,000 tasks");
       const elements = await screen.run(() => document.querySelectorAll("#place *").length);
-      console.log(`2,000-task graph DOM open: ${elapsed.toFixed(1)} ms · ${elements} elements`);
-      assertLocalBudget(t, elapsed, 500, "opening 2,000 tasks in dependency graph DOM");
       assert.ok(elements <= 4000, `DOM elements ${elements} > 4000`);
 
       const redrawn = await screen.run(async () => {

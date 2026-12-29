@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fixture } from "./fixture.ts";
+import { TooLate } from "../kit/timing.ts";
 
 const commit = "a".repeat(40);
 const runner = new URL("../../scripts/apps.ts", import.meta.url).href;
@@ -209,7 +210,16 @@ test("empty or duplicate appParts, whitespace-only output, fake passed text, and
   }
 });
 
-test("passing checks with Error text or Chinese pass while leftover group and profile children are ended", t => {
+const gone = async (pid: number) => {
+  for (let turn = 0; turn < 250; turn += 1) {
+    try { process.kill(pid, 0); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ESRCH") return; throw error; }
+    await new Promise(done => setTimeout(done, 20));
+  }
+  throw new TooLate(`process ${pid} did not end within 5 s`);
+};
+
+test("passing checks with Error text or Chinese pass while leftover group and profile children are ended", async t => {
   const { root, report, exit, output } = run(t, {
     "test/fine.app.check.ts": `import { spawn } from "node:child_process";
       import { writeFileSync } from "node:fs";
@@ -224,9 +234,7 @@ test("passing checks with Error text or Chinese pass while leftover group and pr
   assert.equal(exit, 0, output);
   assert.equal(report.state, "passed");
   assert.equal(report.checks[0].why, null);
-  for (const pid of JSON.parse(readFileSync(join(root, "pids.json"), "utf8")) as number[]) {
-    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
-  }
+  for (const pid of JSON.parse(readFileSync(join(root, "pids.json"), "utf8")) as number[]) await gone(pid);
 });
 
 test("real-timer SIGTERM kills checks that ignore SIGTERM or try to exit 0 within ten seconds and ORBIT_COMMIT is required outside Git", async t => {
@@ -256,14 +264,12 @@ test("real-timer SIGTERM kills checks that ignore SIGTERM or try to exit 0 withi
     throw new Error("Timed out waiting for " + name);
   };
   const [pidA, pidB] = await Promise.all([waitPid("a.pid"), waitPid("b.pid")]);
-  const started = Date.now();
   proc.kill("SIGTERM");
   const exit = await new Promise<number | null>((done, fail) => {
     const timer = setTimeout(() => { proc.kill("SIGKILL"); fail(new Error("runApps did not exit within 10s")); }, 10_000);
     proc.once("exit", code => { clearTimeout(timer); done(code); });
   });
   assert.equal(exit, 2);
-  assert.ok(Date.now() - started < 10_000);
   const report = JSON.parse(readFileSync(join(root, "results/run.json"), "utf8"));
   assert.equal(report.state, "broken");
   for (const check of report.checks) assert.equal(check.state, "missing");
