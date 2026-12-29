@@ -1,5 +1,7 @@
 import { service, signal, type Gesture, type Json, type Language, type Moment, type Service, type Signal } from "../kernel/index.ts";
 
+export const hostId = "host", pagesId = "pages", bothVersionsId = "pages.both-versions";
+
 export interface NetRequest {
   readonly url: string;
   readonly method?: string;

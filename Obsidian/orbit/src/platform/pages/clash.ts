@@ -1,3 +1,4 @@
+import { bothVersionsId, pagesId } from "../../contracts/services.ts";
 import { contract, implement, list, moment, operation, shape, text, type Module, type Of } from "../../kernel/index.ts";
 import { normalizeVaultPath } from "../services/files.ts";
 import type { Clash } from "./join.ts";
@@ -92,7 +93,7 @@ const passage = text(5_000_000);
 const version = shape({ id: text(100), path: text(1000), at: moment(), before: passage, yours: passage, other: passage });
 const showName = { en: "Show both versions of a passage", zh: "查看同一段落的两个版本" };
 export const bothVersions = operation({
-  id: "pages.both-versions", feature: "conflict.card", does: "read", agent: "never",
+  id: bothVersionsId, feature: "conflict.card", does: "read", agent: "never",
   name: showName,
   what: {
     en: "Shows what you wrote and the other version, for each passage of a note that was changed here and elsewhere at the same time.",
@@ -102,7 +103,7 @@ export const bothVersions = operation({
 });
 
 export const pagesPart = contract({
-  id: "pages", fixed: true,
+  id: pagesId, fixed: true,
   name: { en: "Writing into notes", zh: "写入笔记" },
   what: { en: "Joins what is written into a note at the same time.", zh: "合并同时写入同一篇笔记的内容。" },
   operations: { bothVersions },

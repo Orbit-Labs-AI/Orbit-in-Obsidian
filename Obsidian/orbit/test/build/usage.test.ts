@@ -8,6 +8,8 @@ import { mapProblem, Places } from "../../server/telemetry/source.ts";
 import { isBuild } from "../../server/telemetry/store.ts";
 import { modules } from "../../src/modules/index.ts";
 import { own } from "../../src/kernel/own.ts";
+import { pagesPart } from "../../src/platform/pages/clash.ts";
+import { createSignalBridge } from "../../src/platform/services/bridge.ts";
 import { telemetryModule } from "../../src/contracts/telemetry.ts";
 import { framesOf, type Build } from "../../src/shared/usage.ts";
 import { fixture } from "./fixture.ts";
@@ -38,7 +40,8 @@ test("--usage keeps its map outside the plugin and describes every operation inc
   const build = JSON.parse(readFileSync(join(folder, version + ".json"), "utf8")) as Build;
   ok(isBuild(build));
   strictEqual(build.version, version);
-  const list = [own, ...modules.map(m => m.of), telemetryModule];
+  ok(build.modules.includes("host") && build.modules.includes("pages") && build.operations.includes("pages.both-versions"));
+  const list = [own, createSignalBridge().module.of, pagesPart, ...modules.map(m => m.of), telemetryModule];
   deepStrictEqual(build.operations, list.flatMap(of => Object.values(of.operations ?? {}).map(op => op.id)).sort());
   ok(build.operations.includes("ops.undo"));
   strictEqual(mapProblem(JSON.parse(readFileSync(join(folder, version + ".map"), "utf8"))), undefined);

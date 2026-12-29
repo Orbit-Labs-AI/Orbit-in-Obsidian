@@ -1,3 +1,4 @@
+import { bothVersionsId, hostId, pagesId } from "../contracts/services.ts";
 import { telemetryModule } from "../contracts/telemetry.ts";
 import { reasons, type Module } from "../kernel/index.ts";
 import { own } from "../kernel/own.ts";
@@ -8,8 +9,8 @@ export function usageBuild(parts: readonly Module[], version: string) {
   const operations = contracts.flatMap(of => Object.values(of.operations ?? {}));
   return {
     version,
-    operations: operations.map(op => op.id).sort(),
-    modules: contracts.map(of => of.id).sort(),
+    operations: [...operations.map(op => op.id), bothVersionsId].sort(),
+    modules: [...contracts.map(of => of.id), hostId, pagesId].sort(),
     reasons: [...new Set([...reasons, ...operations.flatMap(op => Object.keys(op.refuses ?? {}))])].sort(),
   };
 }
