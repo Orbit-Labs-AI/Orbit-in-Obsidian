@@ -121,7 +121,6 @@ export const stays = [
 ] as const satisfies readonly StaysAsk[];
 
 export const goes = [
-  { kind: "operation", id: "board.copy-link", gate: "never", zone: "work", instead: "Change to agent may; copying a link is not on the person-only list." },
   { kind: "operation", id: "board.delete-own-view", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
   { kind: "operation", id: "board.delete-view", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
   { kind: "operation", id: "board.move-card", gate: "never", zone: "work", instead: "Change to agent may with Undo." },
@@ -134,7 +133,6 @@ export const goes = [
   { kind: "operation", id: "decision.object", gate: "never", zone: "work", instead: "Allow agents with Undo, retaining the decision’s access rules." },
   { kind: "operation", id: "decision.reword", gate: "never", zone: "work", instead: "Allow agents with Undo, retaining the decision’s access rules." },
   { kind: "operation", id: "decision.start", gate: "asks", zone: "work", instead: "Allow agents with Undo, retaining the decision’s access rules." },
-  { kind: "operation", id: "detail.copy-link", gate: "never", zone: "work", instead: "Change to agent may; copying a link is not on the person-only list." },
   { kind: "operation", id: "metrics.update-days", gate: "asks", zone: "work", instead: "Change to agent may; routine numeric counts." },
   { kind: "operation", id: "project.archive", gate: "asks", zone: "work", instead: "Change to agent may with Undo." },
   { kind: "operation", id: "project.connect", gate: "asks", zone: "work", instead: "Change to agent may with Undo; metadata only, does not publish." },

@@ -423,6 +423,7 @@ export const updateLook = operation({
 
 const kindOf = maybe(text(40, { zh: "显示哪一类：task、decision 或 review；不写就是任务", en: "What is shown: task, decision or review; tasks without it" }))
 const start = maybe(text(200, { zh: "已保存视图的编号，或自带视图的名称：today、all、mine、agents", en: "The key of a saved view, or one that is always there: today, all, mine, agents" }))
+const person = maybe(text(80, { zh: "只看这个人的任务", en: "Only the tasks of this person" }))
 
 export const openBoard = operation({
   id: "board.open", feature: "board.open", does: "read", agent: "may",
@@ -430,7 +431,7 @@ export const openBoard = operation({
   what: { zh: "打开看板，可以指定视图或筛选；只影响这一次打开。", en: "Opens the board, with a view or filters if you like, for this visit only." },
   input: shape({
     of: kindOf, start, view: maybe(boardView, { zh: "这一次怎么显示", en: "How it looks this time" }),
-    path: maybe(text(1_100, { zh: "只看与这篇笔记或这个文件夹有关的任务，写它在仓库中的路径", en: "Only the tasks about this note, or about the notes of this folder, by its path in the vault" })),
+    person, path: maybe(text(1_100, { zh: "只看与这篇笔记或这个文件夹有关的任务，写它在仓库中的路径", en: "Only the tasks about this note, or about the notes of this folder, by its path in the vault" })),
   }),
   output: shape({ shown: one({ here: { zh: "已显示", en: "Shown" }, offered: { zh: "已提示，等本人打开", en: "Offered; the person opens it" } }) }),
   refuses: { "no-view": noView, "no-kind": noKind, "no-note": said("这里没有这篇笔记或这个文件夹", "There is no such note or folder here") },
@@ -479,9 +480,10 @@ export const listViews = operation({
 })
 
 export const copyViewLink = operation({
-  id: "board.copy-link", feature: "board.visit-view", does: "reach", agent: "never", uses: [clipboard],
-  name: { zh: "复制视图的链接", en: "Copy a link to the view" }, what: { zh: "链接打开这个视图；没有保存过的样子写在链接里。", en: "The link opens this view; how it looks stands in the link if it isn't saved." },
+  id: "board.copy-link", feature: "board.visit-view", does: "reach", agent: "may", uses: [clipboard],
+  name: { zh: "复制视图的链接", en: "Copy a link to the view" }, what: { zh: "返回这个视图的链接，本人调用时也放进剪贴板；没有保存过的样子写在链接里。", en: "Returns a link to this view and puts it in the clipboard for a person; how it looks stands in the link if it isn't saved." },
   input: shape({ of: kindOf, start, view: maybe(boardView) }),
+  output: shape({ link: text(100_000, { zh: "视图的链接", en: "The link to the view" }) }),
   says: (_, language) => language === "zh" ? "复制视图的链接" : "Copy a link to the view",
 })
 
@@ -490,7 +492,6 @@ export const boardMain = view({ id: "board.main", feature: "board.open", name: {
 // A declaration without its handler does not compile, so what is still to build stands apart. Each piece moves its own into the module; the last one removes this. `takes` are inputs of an operation that is there already.
 
 export const toBuild = {
-  "board-links": { operations: { copyViewLink }, takes: { "board.open": { person: maybe(text(80, { zh: "只看这个人的任务", en: "Only the tasks of this person" })) } } },
   "board-kinds": { points: [kinds, boardPage], gives: [give(boardPage, { id: "board.page-of", feature: "board.kinds", data: {} })] },
 } as const
 
@@ -508,7 +509,7 @@ export const boardLink = way("link", openBoard, {
     if (p.review) return { open: "review", path: p.review }
     if (p.member !== undefined && !GITHUB_LOGIN.test(p.member.trim().replace(/^@/, "").toLowerCase())) return null
     const panel = p.panel ?? p.tab ?? "tasks"
-    if (panel === "tasks") return p.member && workspace === "team" ? { open: "board", view: JSON.stringify({ filters: { concerns: [personOfLogin(p.member)] } }) } : { open: "board" }
+    if (panel === "tasks") return p.member && workspace === "team" ? { open: "board", person: personOfLogin(p.member) } : { open: "board" }
     if (panel === "decisions" || panel === "choices") return { open: "decision" }
     if (panel === "reviews") return { open: "review" }
     if (["mentions", "posts", "notices", "comments", "discussions"].includes(panel)) return { open: "inbox" }
@@ -521,7 +522,7 @@ export const boardModule = contract({
   needs: [taskModule, detailModule], reads: [tasks, projects],
   collections: [looks, ownViews, views],
   points: [boardLayouts],
-  operations: { createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
+  operations: { copyViewLink, createView, deleteOwnView, deleteView, listBoard, listViews, moveCard, openBoard, refreshBoard, updateLook, updateView },
   gives: [
     way("menu", openBoard, { id: "board.about-folder", at: "file", only: ["folder"], group: "open", name: said("这个文件夹中笔记的任务", "Tasks about notes in this folder"), icon: "square-kanban" }),
     way("menu", openBoard, { id: "board.about-note", at: "file", only: ["note"], group: "open", name: aboutNote, icon: "square-kanban" }),

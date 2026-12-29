@@ -13,6 +13,12 @@ export function lookOf(kept: unknown): BoardView {
   return Object.fromEntries(Object.entries(kept).filter(([name, value]) => value !== undefined && boardView.check({ [name]: value }).ok))
 }
 
+export function stripSearch(view: BoardView | null | undefined): BoardView | null {
+  if (!view) return null
+  const { search: _, ...rest } = view
+  return Object.keys(rest).length ? rest : null
+}
+
 const parts = { group: ["group"], order: ["order"], levels: ["levels"], closed: ["done", "showCanceled", "showArchived"], fields: ["fields"] } as const satisfies Record<LayoutData["takes"][number], readonly (keyof BoardView)[]>
 /** What a layout of another module doesn't take has no effect in it; the view keeps it for the others. */
 function takenBy({ takes }: LayoutData, view: BoardView): BoardView {

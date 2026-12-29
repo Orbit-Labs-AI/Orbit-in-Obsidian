@@ -6,7 +6,7 @@ import { projects, type ProjectKey } from "../../contracts/project.ts"
 import { tasks, type TaskKey } from "../../contracts/task.ts"
 import { Refusal, type By, type Look, type Tx } from "../../kernel/index.ts"
 import { identities } from "../../shared/held.ts"
-import { forWorkspace } from "./looks.ts"
+import { forWorkspace, stripSearch } from "./looks.ts"
 import type { NoteFiles } from "./notes.ts"
 
 export interface ViewContext { readonly workspace: "solo" | "team"; readonly me: string; readonly device: string }
@@ -80,11 +80,49 @@ export const savedView = (look: Look, context: ViewContext, key: string): Saved 
 }
 
 /** The one place that knows how the board begins, for the screen, a visit, an agent and a note. */
-export function startOf(look: Look, context: ViewContext, { start, view }: { readonly start?: string | undefined; readonly view?: BoardView | undefined }): { readonly start: string; readonly view: BoardView; readonly saved?: Saved } | null {
-  const id = start ?? (view?.layout === "today" ? "today" : "all"), built = builtins(context.workspace).find(one => one.start === id), saved = built ? undefined : savedView(look, context, id)
-  return built || saved ? { start: id, view: forWorkspace({ ...built?.view ?? viewOf(saved!), ...view }, context.workspace), ...saved && { saved } } : null
+export function startOf(look: Look, context: ViewContext, { start, view, person }: { readonly start?: string | undefined; readonly view?: BoardView | undefined; readonly person?: string | undefined }): { readonly start: string; readonly view: BoardView; readonly saved?: Saved } | null {
+  const member = context.workspace === "team" ? person : undefined
+  const raw = start ?? (member ? "all" : view?.layout === "today" ? "today" : "all")
+  const id = member && raw === "today" ? "all" : raw
+  const built = builtins(context.workspace).find(one => one.start === id), saved = built ? undefined : savedView(look, context, id)
+  if (!built && !saved) return null
+  const base = { ...built?.view ?? viewOf(saved!), ...view }
+  if (!member) return { start: id, view: base, ...saved && { saved } }
+  const { assignees: _dropAssignees, ...otherFilters } = base.filters ?? {}
+  return {
+    start: id,
+    view: { ...base, ...base.layout === "today" && { layout: "list" }, filters: { ...otherFilters, concerns: [member] } },
+    ...saved && { saved },
+  }
 }
 export function ofTasks(of = "task") { if (of !== "task") throw new Refusal("no-kind", openBoard.refuses!["no-kind"]!) }
+
+export function viewLinkInput(
+  look: Look,
+  context: ViewContext,
+  input: { readonly of?: string | undefined; readonly start?: string | undefined; readonly view?: BoardView | undefined },
+): { readonly of?: string; readonly start?: string; readonly view?: BoardView } {
+  ofTasks(input.of)
+  const of = input.of !== undefined ? { of: input.of } : {}
+  const clean = input.view ? stripSearch(forWorkspace(input.view, context.workspace)) : null
+  if (clean?.layout === "today") return { ...of, start: "today" }
+  if (input.start !== undefined) {
+    if (!clean) return { ...of, start: input.start }
+    const saved = savedView(look, context, input.start)
+    if (saved) {
+      const savedClean = stripSearch(viewOf(saved)) ?? LIST
+      if (changedBetween(savedClean, clean).size === 0) return { ...of, start: input.start }
+      return { ...of, view: stripSearch(forWorkspace({ ...savedClean, ...clean }, context.workspace)) ?? clean }
+    }
+    const built = builtins(context.workspace).find(one => one.start === input.start)
+    if (built) {
+      if (changedBetween(built.view, clean).size === 0) return { ...of, start: input.start }
+      return { ...of, view: stripSearch(forWorkspace({ ...built.view, ...clean }, context.workspace)) ?? clean }
+    }
+    return { ...of, start: input.start, view: clean }
+  }
+  return clean ? { ...of, view: clean } : { ...of, start: "all" }
+}
 
 export function listViewsOf(look: Look, context: ViewContext, say: (name: Name) => string) {
   const { own, shared } = savedViews(look, context), of = "task"

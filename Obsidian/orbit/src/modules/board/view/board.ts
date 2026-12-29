@@ -1,6 +1,6 @@
-import { boardLayouts, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
+import { boardLayouts, copyViewLink, layouts, taskKind, type BoardField, type BoardView, type Chip, type Filter, type ItemRow, type LayoutData, type Name, type RowSource, type Tally, type TodayPart } from "../../../contracts/board.ts"
 import { act, amongOf, cameOf, items as itemPages, openItem, openNew, sends, showing, type Act, type ItemCode, type ItemNow, type Send, type Step } from "../../../contracts/detail.ts"
-import { ensureFile } from "../../../contracts/document.ts"
+import { ensureFile, type FileKey } from "../../../contracts/document.ts"
 import { identityChanged, identityReads, type IdentityReads } from "../../../contracts/identity.ts"
 import { countWaiting as inboxCountWaiting, inboxModule, openInbox as openInboxOp } from "../../../contracts/inbox.ts"
 import { projects as projectRecords, type Project, type ProjectKey } from "../../../contracts/project.ts"
@@ -109,7 +109,7 @@ export class Board {
     this.#call = sends(surface.stay, event => surface.screen.pressed(event))
     const { stay, life, ground, screen } = surface, { host, clock } = ground
     this.stay = stay
-    const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView } | undefined)
+    const opened = this.opened = new Opened(stay, life, this.#call, device, screen.input as { readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined, screen)
     this.view = opened.view
     const guests = derived(() => (this.guests.value ?? []).map(one => one.data))
     this.layout = derived(() => opened.today.value ? "today" : layoutOf(this.view.value, guests.value))
@@ -424,14 +424,17 @@ export class Board {
   offeredFor(item: Item): readonly ToolbarAction[] {
     return [...this.ui.lines(taskKind.of, { id: item.key }), ...this.ui.lines("item", { item: item.key })].map(({ id, label, icon, section, blocked, onPress }) => ({ id, label, icon: icon ?? "chevron-right", onPress, ...section === "danger" && { tone: "danger" as const }, ...blocked && { blocked } }))
   }
+  copyLink(input: { readonly start?: string; readonly view?: BoardView }, event?: Event) {
+    return this.#call({ by: copyViewLink, input }, event)
+  }
   /** What is known already, such as from the heading where it is begun, stands on the empty page. */
   async create(known: Readonly<Record<string, unknown>> = {}) {
     return this.stay.call(openNew, { by: taskItem.creates!.by.id, with: { ...await this.here(), ...known } as Json })
   }
   /** What a task has that is begun where the board stands: its project, or the note that it is about, which gets its key now if it had none. */
-  async here(): Promise<{ readonly project?: ProjectKey; readonly files?: readonly string[] }> {
+  async here(): Promise<{ readonly project?: ProjectKey; readonly files?: readonly FileKey[] }> {
     const { project, note } = placeOf(this.view.peek()), notes = this.notes.peek()
-    const file = note === undefined ? undefined : notes.is(note) === "unregistered" ? (await this.stay.call(ensureFile, { path: note })).out.file : notes.keyOf(note)
+    const file = note === undefined ? undefined : notes.is(note) === "unregistered" ? (await this.stay.call(ensureFile, { path: note })).out.file : notes.keyOf(note) as FileKey
     return { ...project && { project }, ...file && { files: [file] } }
   }
 
