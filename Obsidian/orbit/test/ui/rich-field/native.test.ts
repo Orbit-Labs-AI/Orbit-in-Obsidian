@@ -163,7 +163,7 @@ test("resolvesInternalLink blocks unresolved internal links and missing-note hea
   assert.equal(resolvesInternalLink(app, { type: "tag", text: "#sample" }, ""), true);
 });
 
-test("nativeCore tears down a half-made editor if set() throws and sets fresh undo history on text assignment", { tags: ["editor.live-field"] }, () => {
+test("nativeCore tears down a half-made editor if set() throws and sets fresh undo history on text assignment", () => {
   const calls: string[] = [];
   const setCalls: Array<{ text: string; fresh: boolean | undefined }> = [];
   let failOnSet = true;
