@@ -120,6 +120,10 @@
   .orbit-suggest-button + .orbit-suggest-button {
     margin-inline-start: 0;
   }
+  /* Beside the edge of a phone a list would shrink and break its names; with a width of its own Obsidian moves it into the window. */
+  .is-mobile .suggestion-container:has(.orbit-suggest-button) {
+    min-width: min(340px, calc(100vw - 24px));
+  }
   .is-mobile .orbit-suggest-button {
     min-width: 44px;
     min-height: 44px;
