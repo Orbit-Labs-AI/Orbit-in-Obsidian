@@ -90,10 +90,14 @@ export function stripOf({ host, agents, models, payers, offers, names }: Around)
     if (!runs || !says) return h(ActionRow, { key, label: words.going }, sentence(words.runs, { ...who, model, account: reading && "cannot" in reading ? whyNot(reading.cannot) : words.looking }, "side"), leave);
     const levels = models.value.find(one => one.model === runs.model)?.levels ?? [], level = says.level ?? words.itsOwn;
     const more = sentence(words.thinks, { to: says.to, level: levels.length ? wordFor(words.level, choice.wish.thinking, level, levels.map(level => ({ id: level, label: asWritten(level) })), id => wish({ thinking: id })) : level }, "side");
-    return h(ActionRow, { key, label: words.going },
-      sentence(words.runs, { ...who, model, account: says.account }, "side"),
+    const end = [
       h(UnfoldingAction, { icon: isOpen.value ? "chevron-up" : "chevron-down", words: "icon", label: words.more, pressed: isOpen.value, onPress: () => { isOpen.value = !isOpen.value; } }),
-      leave, isOpen.value && more);
+      leave,
+    ];
+    return [
+      h(ActionRow, { key, label: words.going, end }, sentence(words.runs, { ...who, model, account: says.account }, "side")),
+      isOpen.value && h(ActionRow, { key: `${key} more`, label: words.more }, more),
+    ];
   };
   return {
     going: now => {
