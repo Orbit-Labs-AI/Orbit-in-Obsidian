@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { config, finishStart, settingsTab, startsWithOrbit, type SettingsTab } from "../../../src/contracts/config.ts";
+import { beginStart, config, finishStart, settingsTab, startsWithOrbit, type SettingsTab } from "../../../src/contracts/config.ts";
 import { surroundings, themes, type Surroundings } from "../../../src/contracts/services.ts";
 import { lookPart, uiModule } from "../../../src/contracts/ui.ts";
 import { offer, Orbit } from "../../../src/kernel/index.ts";
@@ -180,7 +180,8 @@ test("update from an older version opens no window, changes no theme, and shows 
   const run = await boot({
     own: "Minimal",
     seed: async (orbit, world) => {
-      await world.finish(orbit.me.call(finishStart, { settings: ["ui.language"] }));
+      const { out } = await world.finish(orbit.me.call(beginStart, { settings: ["ui.language"] }));
+      await world.finish(orbit.me.call(finishStart, { settings: out.settings }));
     },
   });
   try {

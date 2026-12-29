@@ -12,7 +12,7 @@ import { openItem } from "../../../src/contracts/detail.ts";
 import { offer, updateSettings, type Gesture, type Item, type Module, type Setting } from "../../../src/kernel/index.ts";
 import { Orbit } from "../../../src/kernel/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
-import { forgeModules } from "./fixture.ts";
+import { asMaintainer, forgeModules } from "./fixture.ts";
 import { news as notifyNews } from "../../../src/modules/notify/news.ts";
 import { pullTransitions } from "../../../src/modules/forge/asked.ts";
 import { FakeGitHub, issue, repo, response } from "./fake-github.ts";
@@ -125,7 +125,7 @@ async function harness(opts: { repos?: string[]; workspace?: "solo" | "team"; fo
   };
   if (opts.reposInProject !== false) {
     const repos = opts.repos ?? [repo];
-    await settle(orbit.me.call(createProject, { name: "Tools", repositories: repos }));
+    await asMaintainer(orbit, () => settle(orbit.me.call(createProject, { name: "Tools", repositories: repos })));
   }
   return h;
 }

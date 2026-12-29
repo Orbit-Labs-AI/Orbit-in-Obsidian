@@ -444,3 +444,25 @@ test("ownWays passes plain unlinked delete back to Obsidian and claims delete wh
   assert.equal(await world.finish(handler!({ action: "delete", paths: ["Plain.md"], to: null, asks: true }, ac.signal)), "go on");
   assert.equal(await world.finish(handler!({ action: "delete", paths: ["Linked.md"], to: null, asks: true }, ac.signal)), "mine");
 });
+
+test("Undo after a failed delete move of a renamed note does not bring a copy back to its old path", { tags: ["lifecycle.delete", "lifecycle.restore"] }, async t => {
+  const world = new World(917);
+  const dev = new LifecycleDevice(world, [...taskModules, lifecycle]);
+  t.after(() => dev.close());
+  const { vault } = dev;
+  const path = "Scratch/Disposable.md", renamed = "Scratch/Renamed.md";
+  const body = "Exact bytes of a disposable synthetic note.\nSecond line.\n";
+  vault.seed(path, body, 1000);
+  const orbit = await dev.open();
+  const { me } = orbit;
+  const preview = (await world.finish(me.call(impact, { action: "delete", path }))).out;
+  vault.service.trash = async () => { vault.rename(path, renamed); throw new Error("locked"); };
+  const { act } = await world.finish(me.call(deleteNote, { path, stamp: preview.stamp }, { expect: preview.expect }));
+  await world.run();
+  assert.equal(vault.textOf(renamed), body);
+  assert.equal(vault.has(path), false);
+  await world.finish(me.call(undo, { act }, { press: orbit.press() }));
+  await world.run();
+  assert.equal(vault.textOf(renamed), body);
+  assert.equal(vault.has(path), false, "Undo must not create a new note at the old path of a renamed note");
+});

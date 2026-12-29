@@ -127,10 +127,11 @@ test("two maintainers import the same projects from bindings, tasks, journal and
       assert.equal(orbit.me.get(tasks, key(n))?.project, byName(side).find(([title]) => title === name)![1]);
     }
     assert.deepEqual(Object.values(orbit.me.get(projects, "project:ref")!.folders), ["Docs"]);
-    assert.deepEqual(reports[0]!.later.get("project:ref"), {
-      repositories: ["github.com/example/reference"],
-      branches: { "github.com/example/reference": "next" }, targets: { "github.com/example/reference": "public" },
-    });
+    const project = orbit.me.get(projects, "project:ref")!;
+    assert.deepEqual(project.repositories, ["example/reference"]);
+    assert.equal(project.branches["example/reference"], "next");
+    assert.equal(project.targets["example/reference"], "public");
+    assert.equal(reports[0]!.later.has(project.key), false);
     for (const file of [bindings, path, "Handbook.md"]) assert.equal(reads.filter(p => p === file).length, 1);
     assert.deepEqual((await run()).added, []);
   }
@@ -162,8 +163,10 @@ test("in a personal store a project from the task log stays renamed and a delete
   assert.deepEqual(rows.flatMap(p => [p.lead, ...p.members]), [null, null]);
   const report = reports[0]!;
   assert.deepEqual(Object.values(me.get(projects, bound)!.folders).sort(), ["", "Docs"]);
-  assert.deepEqual(report.later.get(bound), { repositories: ["github.com/orbit-synthetic/personal-notes"],
-    branches: { "github.com/orbit-synthetic/personal-notes": "main" } });
+  const project = me.get(projects, bound)!;
+  assert.deepEqual(project.repositories, ["orbit-synthetic/personal-notes"]);
+  assert.equal(project.branches["orbit-synthetic/personal-notes"], "main");
+  assert.equal(report.later.has(bound), false);
   assert.ok(!report.remarks.some(r => r.is === "unknown" && r.path === "Orbit/projects.json"));
   for (const r of report.remarks.filter(r => r.path === "Orbit/projects.json")) assert.doesNotMatch(r.says.en + r.says.zh, /team|member|assign|maintainer|成员|团队|分配/i);
   await world.finish(me.call(updateProject, { project: written, set: { name: "Notebook" } }));
