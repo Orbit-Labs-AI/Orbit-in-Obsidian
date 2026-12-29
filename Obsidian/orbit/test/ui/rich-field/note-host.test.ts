@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { history, undo } from "@codemirror/commands";
 import { Compartment, EditorState, Text, type Extension, type StateField, type TransactionSpec } from "@codemirror/state";
@@ -1580,5 +1581,24 @@ test(
 
     pane.destroy();
     host.deactivate();
+  },
+);
+
+test(
+  "resolved note marks stay solid while muted possible places stay dotted",
+  { tags: ["editor.live-field"] },
+  () => {
+    const css = readFileSync(new URL("../../../src/ui/rich-field/field.css", import.meta.url), "utf8");
+    const ruleFor = (tone: string): string => {
+      const re = new RegExp(`\\.orbit-note-mark\\[data-orbit-tone="${tone}"\\][^{]*\\{([^}]*)\\}`);
+      const match = re.exec(css);
+      assert.ok(match, `missing rule for tone ${tone}`);
+      return match[1]!;
+    };
+    const resolvedRule = ruleFor("resolved");
+    const mutedRule = ruleFor("muted");
+    assert.match(resolvedRule, /text-decoration-style:\s*solid\s*;/);
+    assert.doesNotMatch(resolvedRule, /text-decoration-style:\s*dotted\s*;/);
+    assert.match(mutedRule, /text-decoration-style:\s*dotted\s*;/);
   },
 );

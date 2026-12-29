@@ -337,7 +337,11 @@
     text-decoration-style: dashed;
     text-decoration-color: var(--text-warning);
   }
-  .orbit-note-mark[data-orbit-tone="resolved"],
+  .orbit-note-mark[data-orbit-tone="resolved"] {
+    background: var(--background-modifier-hover);
+    text-decoration-style: solid;
+    text-decoration-color: var(--text-faint);
+  }
   .orbit-note-mark[data-orbit-tone="muted"] {
     background: var(--background-modifier-hover);
     text-decoration-style: dotted;
