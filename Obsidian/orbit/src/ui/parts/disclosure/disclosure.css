@@ -48,6 +48,11 @@
     cursor: pointer;
   }
 
+  /* The sign at the end of the tabs stands on the edge of what is above and below it. */
+  .orbit-disclosure-end > .orbit-unfolding-action:last-child {
+    margin-inline-end: var(--orbit-hang);
+  }
+
   .orbit-disclosure-tab[data-open] {
     font-weight: 600;
     background: linear-gradient(var(--orbit-here), var(--orbit-here)) 0 calc(100% - 1px) / 100% 2px no-repeat;

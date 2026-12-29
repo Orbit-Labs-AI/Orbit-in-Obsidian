@@ -79,11 +79,18 @@ export function createObsidianSettingsTab(
     readonly device: SettingsTab["device"];
     readonly guide?: GuideHelp | undefined;
     readonly language?: (() => "zh" | "en") | undefined;
+    readonly whenShown?: ((open: boolean) => void) | undefined;
   },
 ): SettingsTabController {
   let currentGroups: readonly TabGroup[] = [];
   let registered = false;
   let disposed = false;
+  let shown = false;
+  const tellShown = (next: boolean) => {
+    if (shown === next) return;
+    shown = next;
+    options.whenShown?.(next);
+  };
   type Standing = { readonly draw: TabRow["draw"]; readonly nodes: readonly Node[]; readonly stop: () => void };
   const active = new Map<HTMLElement, Standing>();
   /** Obsidian empties every row before it draws it again. During an update a row that is drawn by the same `draw` gets its own elements back, with its state. */
@@ -273,14 +280,17 @@ export function createObsidianSettingsTab(
       if (typeof proto.renderTab === "function") proto.renderTab.call(this);
       else super.display();
       paintIcons();
+      tellShown(true);
     }
 
     override display(): void {
       super.display();
       paintIcons();
+      tellShown(true);
     }
 
     override hide(): void {
+      tellShown(false);
       drainActive();
       super.hide();
     }
@@ -352,6 +362,7 @@ export function createObsidianSettingsTab(
     dispose() {
       if (disposed) return;
       disposed = true;
+      tellShown(false);
       drainActive();
       if (registered) {
         registered = false;
