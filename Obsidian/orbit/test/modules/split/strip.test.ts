@@ -11,12 +11,13 @@ const pane = (section: "human" | "agent", ...folders: (readonly [string, string]
   id: "middle", name: { zh: "资料", en: "Files" }, section, order: 0, hidden: false, catchAll: true, folders: folders.map(([path, icon]) => ({ path, icon })),
 });
 const listed = (_: string, { path }: ExplorerItem) => path !== "Agents only";
-const shown = (config: PaneConfig) => foldersOf(config, root, listed).map(({ id, icon }) => icon ? `${id}=${icon}` : id);
+const shown = (config: PaneConfig, ...others: PaneConfig[]) => foldersOf(config, [config, ...others], root, listed).map(({ id, icon }) => icon ? `${id}=${icon}` : id);
 
 test("the row begins with the pane's own folders in their order, then come those that nobody has assigned, by name", { tags: ["split.folder-switcher"] }, () => {
   assert.deepEqual(shown(pane("human", ["Stations", "map-pin"], ["Gone", "archive"], ["Species/Waders", "bird"])), ["stations=map-pin", "Species=bird", "Reports 9", "Reports 10"]);
   assert.deepEqual(shown(pane("agent", ["Species", "folder"])), ["Species"]);
   assert.deepEqual(shown(pane("agent")), []);
+  assert.deepEqual(shown(pane("human"), pane("human", ["Species", "bird"])), ["Reports 9", "Reports 10", "Species=bird", "stations"], "a folder of a pane that is hidden here keeps its icon");
 });
 
 test("a folder without a chosen icon is told apart by the first letters of its name", { tags: ["split.folder-switcher"] }, () => {

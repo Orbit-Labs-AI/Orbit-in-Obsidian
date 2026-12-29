@@ -3,15 +3,20 @@ import { component, Disclosure, EmptyState, fill, h, IconRow, menu, s, state, Un
 
 const names = new Intl.Collator(undefined, { numeric: true });
 
-export function foldersOf(pane: PaneConfig, root: ExplorerItem, includes: (id: PaneId, item: ExplorerItem) => boolean): readonly IconChoice[] {
+export function foldersOf(pane: PaneConfig, panes: readonly PaneConfig[], root: ExplorerItem, includes: (id: PaneId, item: ExplorerItem) => boolean): readonly IconChoice[] {
   const here = new Map((root.children ?? []).flatMap(item => item.children && includes(pane.id, item) ? [[item.path.toLowerCase(), item.path] as const] : []));
-  const choice = (path: string, icon = "folder"): IconChoice => ({ id: path, label: [path, path], ...icon !== "folder" && { icon } });
-  const own = pane.folders.flatMap(({ path, icon }) => {
-    const key = path.split("/", 1)[0]!.toLowerCase(), at = here.get(key);
+  const keyOf = (path: string) => path.split("/", 1)[0]!.toLowerCase();
+  const icons = new Map(panes.flatMap(({ folders }) => folders.flatMap(({ path, icon }) => icon === "folder" ? [] : [[keyOf(path), icon] as const])));
+  const choice = (path: string): IconChoice => {
+    const icon = icons.get(path.toLowerCase());
+    return { id: path, label: [path, path], ...icon && { icon } };
+  };
+  const own = pane.folders.flatMap(({ path }) => {
+    const key = keyOf(path), at = here.get(key);
     here.delete(key);
-    return at ? [choice(at, icon)] : [];
+    return at ? [choice(at)] : [];
   });
-  return pane.section === "agent" ? own : [...own, ...[...here.values()].sort(names.compare).map(path => choice(path))];
+  return pane.section === "agent" ? own : [...own, ...[...here.values()].sort(names.compare).map(choice)];
 }
 
 const ORDERS: Readonly<Record<SortOrder, Words>> = {

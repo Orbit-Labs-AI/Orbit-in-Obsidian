@@ -73,8 +73,7 @@ const icon = (folder: string) => `#orbit-split-head-middle [data-choice="${folde
 const options = async (pane: string, ...words: string[]) => {
   await hand.clickOn(`#orbit-split-head-${pane} .orbit-unfolding-action`);
   for (const line of words) await hand.press(line, line);
-  await hand.key("Escape", "Escape", 27);
-  await hand.key("Escape", "Escape", 27);
+  while (await hand.run(() => !!document.querySelector(".orbit-menu"))) { await hand.key("Escape", "Escape", 27); await settle(); }
 };
 const withIcons = () => hand.run(async folders => {
   const { orbit } = (window as any).app.plugins.plugins.orbit.running;
@@ -331,7 +330,7 @@ if (scenario === "legacy") {
   };
   step("assign a folder to a new pane, rename it, move it up and hide it", async () => {
     await sidebar();
-    await hand.press("empty pane opens manager", "Pinned");
+    await options("middle", "Manage panes");
     await hand.press("create", "Add pane");
     await editName("Reading");
     await hand.clickOn('.orbit-dialog button[role="combobox"]');
@@ -356,8 +355,7 @@ if (scenario === "legacy") {
   step("the pane menu collapses its native folders", async () => {
     await hand.clickOn('[data-orbit-pane="middle"] .nav-folder-title[data-path="Notes"]');
     await hand.until("Notes opened", () => document.querySelector('[data-path="Notes/plan.md"]')?.getClientRects().length);
-    await hand.press("options", "Pane options", "left", 1);
-    await hand.press("collapse", "Collapse all");
+    await options("middle", "Collapse all");
     await hand.until("Notes closed", () => !document.querySelector('[data-path="Notes/plan.md"]')?.getClientRects().length);
   });
 } else if (scenario === "solo" || scenario === "team") {
@@ -558,14 +556,17 @@ if (scenario === "legacy") {
     assert.ok(labels.some(t => /Switch to Agent/.test(t)) && labels.some(t => /2 (files|items)|Move 2/i.test(t)), labels.join(", "));
   });
   step("the divider resizes only; unified and split return to the same sidebar", async () => {
-    const height = () => hand.run(() => document.querySelector('[data-orbit-pane="middle"]')!.clientHeight);
+    const height = () => hand.run(() => document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')!.offsetHeight);
+    const parts = () => hand.run(() => [...document.querySelector(".orbit-split")!.children].map(el => (el as HTMLElement).offsetHeight).join(" "));
+    console.log("Parts", await parts());
     const before = await height();
     await hand.run(() => document.querySelector<HTMLElement>('.orbit-split [role="separator"]:not([hidden])')!.focus());
     await hand.key("ArrowDown", "ArrowDown", 40);
     await hand.until("divider announces the new proportion", () => [...document.querySelectorAll(".orbit-split-height")].some(e => e.textContent?.includes("%")));
-    await hand.until("taller Files pane", before => document.querySelector('[data-orbit-pane="middle"]')!.clientHeight > before, before);
+    await hand.until("taller Files pane", before => document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')!.offsetHeight > before, before);
     const after = await height();
     assert.ok(after - before <= 17);
+    console.log("Parts", await parts());
     assert.equal(await hand.run(() => document.querySelectorAll('[data-orbit-pane][data-folded]').length), 0);
     const drag = async (touch: boolean, delta: number) => {
       const { x, y } = await hand.run(() => {
@@ -580,9 +581,9 @@ if (scenario === "legacy") {
       }
     };
     await drag(false, -28);
-    await hand.until("mouse adjusted height", h => Math.abs(document.querySelector('[data-orbit-pane="middle"]')!.clientHeight - h) <= 2, after - 28);
+    await hand.until("mouse adjusted height", h => Math.abs(document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')!.offsetHeight - h) <= 2, after - 28);
     await drag(true, 28);
-    await hand.until("touch adjusted height", h => Math.abs(document.querySelector('[data-orbit-pane="middle"]')!.clientHeight - h) <= 2, after);
+    await hand.until("touch adjusted height", h => Math.abs(document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')!.offsetHeight - h) <= 2, after);
     const toggle = () => hand.run(() => (window as any).app.commands.executeCommandById("orbit:split.toggle-unified"));
     await toggle();
     await hand.until("native Files", () => !document.querySelector('[data-orbit-pane]') && document.querySelectorAll('.nav-files-container').length === 1);
@@ -591,7 +592,7 @@ if (scenario === "legacy") {
     await settle();
     console.log("Height", before, after, await height(), await hand.run(() =>
       [...document.querySelectorAll<HTMLElement>("[data-orbit-pane]")].map(e => [e.clientHeight, e.getAttribute("style"), e.innerText.slice(0, 100)])));
-    await hand.until("restored height", h => Math.abs((document.querySelector('[data-orbit-pane="middle"]')?.clientHeight ?? 0) - h) <= 1, after);
+    await hand.until("restored height", h => Math.abs((document.querySelector<HTMLElement>('[data-orbit-pane="middle"]')?.offsetHeight ?? 0) - h) <= 1, after);
   });
   step("two lists and plain Files are live choices; switching off restores Files immediately", async () => {
     await setting({ "split.layout": "lists" });
@@ -722,6 +723,8 @@ if (scenario === "legacy") {
   });
 } else {
   step("the native folder menu marks, clears and restores inheritance", async () => {
+    await sidebar();
+    await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.still());
     const folder = "Notes";
     const openMenu = async () => {
       const at = await hand.run(folder => {

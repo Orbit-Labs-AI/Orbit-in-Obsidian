@@ -53,6 +53,14 @@
   }
 }
 
+.orbit-split-height {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 .orbit-split > [role=separator] {
   position: relative;
   flex: 0 0 8px;

@@ -21,7 +21,7 @@ const SHOW_KIND: Readonly<Record<AgentItemKind, Words>> = {
   record: ["显示 Agent 日志", "Show Agent logs"], audit: ["显示 Agent 笔记", "Show Agent notes"],
 };
 
-function controls(engine: SplitEngine, ui: Screens, actor: () => Stay, panes: readonly PaneConfig[], primary: PaneId, source: NativeLists, lists: Lists, includes: Includes) {
+function controls(engine: SplitEngine, ui: Screens, actor: () => Stay, panes: readonly PaneConfig[], all: readonly PaneConfig[], primary: PaneId, source: NativeLists, lists: Lists, includes: Includes) {
   const { host } = ui, { context } = engine, { follows } = source;
   const items = lists.panes.map((list, i) => {
     const { head, body, show, unfoldAll } = list, pane = panes[i]!, { id } = pane;
@@ -100,7 +100,7 @@ function controls(engine: SplitEngine, ui: Screens, actor: () => Stay, panes: re
   let folders: readonly (readonly IconChoice[])[] = [];
   return {
     update(layout: Layout, regroup: boolean) {
-      if (regroup) folders = panes.map(pane => foldersOf(pane, source.root, includes));
+      if (regroup) folders = panes.map(pane => foldersOf(pane, all, source.root, includes));
       let first = true;
       items.forEach(({ bar, shows, head, body, show }, i) => {
         const { id } = panes[i]!, wanted = layout.scope[id], scope = folders[i]!.some(folder => folder.id === wanted) ? wanted! : null;
@@ -173,7 +173,7 @@ export function mountSidebar(engine: SplitEngine, ui: Screens, explorer: NonNull
         active?.close();
         masks = next;
         lists = source.attach(ids, resolved.catchAllId, next.includes, hears);
-        active = controls(engine, ui, person, panes, resolved.catchAllId, source, lists, next.includes);
+        active = controls(engine, ui, person, panes, resolved.all, resolved.catchAllId, source, lists, next.includes);
         lists.refresh(first);
         first = undefined;
         regroup = true;
