@@ -417,7 +417,7 @@ export const dialog: readonly Proof[] = [
               title: ["任务详情", "Task detail"],
               start: {},
               width: "medium",
-              draw: () => orbit.createElement(orbit.Disclosure, { title: ["讨论", "Discussion"], open: orbit.state(true) },
+              draw: () => orbit.createElement(orbit.Disclosure, { label: ["讨论", "Discussion"], place: "proof:talk", folds: [{ id: "talk", waits: true, says: ["讨论", "Discussion"], draw: () =>
                 orbit.createElement("div", { class: "orbit orbit-native" },
                   orbit.createElement("div", { class: "orbit orbit-root" },
                     orbit.createElement(orbit.Thread, {
@@ -435,8 +435,7 @@ export const dialog: readonly Proof[] = [
                       },
                     }),
                   ),
-                ),
-              ),
+                ) }] }),
             });
           },
         }), "padding:20px");

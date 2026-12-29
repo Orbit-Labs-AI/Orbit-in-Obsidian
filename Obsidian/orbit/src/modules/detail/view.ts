@@ -242,7 +242,7 @@ export class PageView extends View {
     const step = shownOf(this.page.now.value)?.path.at(-1);
     if (!step) return undefined;
     const { title, item } = step;
-    return item ? h(ItemLink, { title, to: "task", onOpen: () => { this.go(item); } }) : [`“${title}”`, title];
+    return item ? h(ItemLink, { title, to: "task", bare: true, onOpen: () => { this.go(item); } }) : [`“${title}”`, title];
   }
   /** The one line that puts it somewhere else, among what can be added while it is nowhere yet. */
   moves(placed: boolean): readonly MenuLine[] {
@@ -350,7 +350,7 @@ export class PageView extends View {
     return fill(pair(line.words), Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, linked ? [`{${name}}`, `{${name}}`] as const : one.title]] : [[name, typeof one !== "object" ? one : "day" in one ? both(language => formatDay(one.day, language)) : authorLabel(this.#author({ person: one.person }))]])));
   }
   line(line: Line, at: number): Child {
-    const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: "task", onOpen: () => { this.go(one.item); } })]] : []));
+    const places = Object.fromEntries(Object.entries(line.with ?? {}).flatMap(([name, one]) => typeof one === "object" && "item" in one ? [[name, h(ItemLink, { title: one.title, to: "task", bare: true, onOpen: () => { this.go(one.item); } })]] : []));
     return h(AlertBar, { key: `line:${at}`, text: this.lineWords(line, true), places, tone: line.tone ?? "ink" });
   }
 
@@ -385,11 +385,13 @@ export class PageView extends View {
     const { page, screen: { ui } } = this, now = page.now.value;
     if (now?.fate !== "here") return [];
     const offered = this.offered(now.steps);
+    const act = (steps: readonly Step[]) => steps.map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: (from: From) => this.take(step, from) })), left = now.steps.filter(step => !offered.includes(step));
     return [
-      ...now.steps.filter(step => !offered.includes(step)).map(step => ({ id: `detail.${step.id}`, icon: step.icon, label: pair(step.name), ...(step.destroys && { section: "danger" as const }), onPress: (from: From) => this.take(step, from) })),
-      ...now.steps.filter(step => step.words && !step.words.needed).map(step => ({ id: `detail.${step.id}.words`, icon: "message-square-text", label: fill(words.withWords, { name: pair(step.name) }), onPress: (from: From) => this.take(step, from, true) })),
+      ...act(left.filter(step => !step.destroys)),
+      ...now.steps.filter(step => step.words && !step.words.needed).map(step => ({ id: `detail.${step.id}.words`, icon: "pencil", label: fill(words.withWords, { name: pair(step.name) }), onPress: (from: From) => this.take(step, from, true) })),
       ...this.moves(true), ...ui.lines(page.data.kind, { id: page.key }), ...ui.lines("item", { item: page.key }),
       ...this.tools().map(tool => ({ ...tool, id: `detail.${tool.id}`, section: "open" as const })),
+      ...act(left.filter(step => step.destroys)),
     ];
   }
 

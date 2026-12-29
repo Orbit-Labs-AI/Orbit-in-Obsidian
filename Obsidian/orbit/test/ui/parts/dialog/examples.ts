@@ -41,10 +41,8 @@ const chapter: Task = {
 /** The page of a task: its text, its subtasks in the same window, its facts and the talk beside it. */
 const task = ({ id, title, facts, text, parts }: Task): DialogSpec<object & { readonly [key: string]: never }> => ({
   key: `example-task:${id}`, title: asWritten(title), start: {}, width: "large",
-  path: () => createElement(ItemLink, { to: "note", title: "崇明东滩候鸟图鉴", onOpen: () => {} }),
   tools: () => taskActions(),
   draw: form => [sentence(facts, {}), sentence(text, {}), ...parts.map(part => createElement(ItemLink, { key: part.id, to: "task", title: part.title, onOpen: () => { form.go(task(part)); } }))],
-  aside: (): Child => [sentence(["沈以宁：图注的写法定了，就按第二章来。", "沈以宁: the captions follow chapter two, that is settled."], {}, "side"), sentence(["林澈：好，我今天补完前十页。", "林澈: good, I will finish the first ten pages today."], {}, "side")],
 });
 /** Opens a task and goes on at once, as after a press in it: to a subtask, or to the chat with an agent beside it. */
 const follow = (ground: Ground, to: "go" | "beside") => {
