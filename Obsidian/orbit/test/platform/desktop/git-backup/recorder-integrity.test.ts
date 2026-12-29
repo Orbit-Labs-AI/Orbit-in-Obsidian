@@ -52,7 +52,7 @@ async function computer({ folder, t }: Awaited<ReturnType<typeof home>>, name = 
       },
     },
     approved: async () => (round.changedVault ? "b" : "a").repeat(64),
-    scope: async () => "d".repeat(64),
+    scope: async () => "d".repeat(64), prepare: async () => {},
     async sign(line) {
       round.onSign?.(line);
       return { line, key: name, signature: "signed" };

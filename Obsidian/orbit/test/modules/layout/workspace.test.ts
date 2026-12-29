@@ -607,8 +607,9 @@ describe("cross-device tab handoff", { tags: ["layout.account-tabs"] }, () => {
       in: tabHandoff.id, id: key, made: true, seen: [], set: { key, person: orbit.person, device: orbit.store.device, deviceName: "Desk", form: "computer", paths: ["Old.md"] },
     }] }));
     await world.finish(orbit.leaving());
-    assert.deepEqual(orbit.me.get(tabHandoff, key)?.paths, ["Old.md"]);
-    assert.ok(!dev.disk.names().some(name => dev.disk.peek(name)?.includes("Notes/New.md")));
+    const row = orbit.me.get(tabHandoff, key);
+    assert.deepEqual([row?.paths, row?.$.private], [["Notes/New.md"], true]);
+    assert.ok(!dev.disk.names("log/").some(name => dev.disk.peek(name)?.includes("Notes/New.md")));
     await world.finish(orbit.close());
   });
 

@@ -8,6 +8,7 @@ import type { Archive, Health } from "./record.ts";
 import { Refusal } from "./schema.ts";
 import { Seen } from "./seen.ts";
 import { Directory } from "./directory.ts";
+import { rewriteLog, SCRUBBED, withoutCollections, type Reseal } from "./scrub-legacy.ts";
 
 const NAME = /^(?:private\/)?log\/([a-z0-9-]{1,40})\/(?:([a-z0-9]{12,64})-([1-9]\d*)-([1-9]\d*)|joined)\.([0-9a-f]{20})\.jsonl$/;
 async function publish(disk: Host["disk"], name: string, text: string): Promise<void> {
@@ -84,7 +85,7 @@ class Writer {
   stored = 0;
   mine: ActId | undefined;
   recovered = 0;
-  staging = "";
+  readonly staging = new Set<string>();
   writing: Promise<void> | undefined;
   readonly queue: { draft: Pending; signal: AbortSignal | undefined; done(act: Act): void; fail(error: unknown): void }[] = [];
   constructor(folder: string, name: string) { this.folder = folder; this.name = name; }
@@ -182,7 +183,7 @@ export class Log {
       const limit = Math.min(LIMIT, this.#carried(writer) ? this.#host.carrier?.most ?? LIMIT : LIMIT);
       writer.name ||= this.#host.random(12);
       const from = writer.stored + 1, batch: Act[] = [], raw: string[] = [];
-      let size = 0;
+      let size = 0, staged = "";
       try {
         for (const { draft, signal } of writer.queue) {
           if (signal?.aborted) break;
@@ -211,7 +212,7 @@ export class Log {
         const to = from + batch.length - 1;
         const name = `${writer.folder}/${this.#device}/${writer.name}-${from}-${to}.${await this.#hash(text)}.jsonl`;
         if (this.#stop.aborted || writer.queue.slice(0, batch.length).some(item => item.signal?.aborted)) continue;
-        writer.staging = name;
+        writer.staging.add(staged = name);
         await writeWhole(local, ORIGIN + sum, this.#device);
         let disk: Host["disk"] | undefined;
         try {
@@ -240,7 +241,7 @@ export class Log {
       } catch (error) {
         if (!(error instanceof Refusal) || error.code === "uncertain") { writer.name = this.#host.random(12); writer.stored = 0; }
         for (const item of writer.queue.splice(0, Math.max(1, batch.length))) item.fail(error instanceof Refusal ? error : new Refusal("failed", writer === this.personal ? "the private change could not be saved" : String(error)));
-      } finally { writer.staging = ""; }
+      } finally { writer.staging.delete(staged); }
     }
     for (const item of writer.queue.splice(0)) item.fail(new Refusal(this.copied ? "read-only" : "cancelled", "the store stopped"));
     writer.writing = undefined;
@@ -355,7 +356,7 @@ export class Log {
     }
     const fresh: string[] = [];
     for (const name of names) {
-      if (name === this.#writer(name).staging || !/\.jsonl$/i.test(name)) continue;
+      if (this.#writer(name).staging.has(name) || !/\.jsonl$/i.test(name)) continue;
       if (!name.startsWith(this.#writer(name).folder + "/") || name.split("/").some(part => !part || part === "." || part === ".." || /[\\\0]/.test(part))) { this.unread.set(name, "unrecognised log name"); continue; }
       if (changed || audit || !this.files.get(name)?.directory || this.unread.has(name)) fresh.push(name);
     }
@@ -615,8 +616,7 @@ export class Log {
       if (!replacement) {
         if (signal?.aborted || this.#stop.aborted) break;
         const writtenMarkers: string[] = [];
-        const prevStaging = writer.staging;
-        writer.staging = newName;
+        writer.staging.add(newName);
         try {
           for (const sum of newOriginSums) {
             if (!this.#markers.has(sum) && !this.captured.has(sum)) {
@@ -636,7 +636,7 @@ export class Log {
           }
           throw error;
         } finally {
-          writer.staging = prevStaging;
+          writer.staging.delete(newName);
         }
         const readBack = await targetDisk.read(newName);
         const verified = readBack !== undefined ? await this.decode(newName, readBack, true) : undefined;
@@ -669,6 +669,52 @@ export class Log {
       }
     }
     return { rewrittenFiles, removedFiles, pendingRemovals: this.pendingRemovals.size };
+  }
+
+  async scrubShared(never: ReadonlySet<string>, signal?: AbortSignal): Promise<number> {
+    if (this.copied || !never.size) return 0;
+    const { disk, local, keys } = this.#host, keep = withoutCollections(never), marks = [...never].map(id => JSON.stringify(id));
+    const reseal: Reseal = async (body, of, sum, acts, was) => {
+      const { sig } = was.seal;
+      if (!sig) return { seal: "", of, sum };
+      if (keys && was.seal.seal === keys.id) {
+        const genuine = await Promise.all(was.acts.map(act => keys.check(PURPOSE + was.body, { ...was.seal, sig }, act)));
+        if (!genuine.every(Boolean)) throw new Refusal("not-allowed", "a log group claims this device's key without its signature");
+        return { seal: keys.id, of, sum, sig: await keys.sign(PURPOSE + body) };
+      }
+      return acts.every(act => act.op === SCRUBBED) ? { seal: "", of, sum } : undefined;
+    };
+    let scrubbed = 0;
+    for (const oldName of new Set([...this.files.keys(), ...await disk.list(this.shared.folder)])) {
+      signal?.throwIfAborted();
+      if (this.#writer(oldName) !== this.shared || !/\.jsonl$/i.test(oldName) || this.shared.staging.has(oldName)) continue;
+      const entries = this.unread.has(oldName) ? undefined : this.files.get(oldName)?.directory?.entries;
+      if (entries && !entries.some(([, targets]) => targets.some(([of]) => never.has(of)))) continue;
+      const raw = await disk.read(oldName);
+      if (raw === undefined || !marks.some(mark => raw.includes(mark))) continue;
+      const result = await rewriteLog(raw.replaceAll("\r\n", "\n"), keep, text => this.#hash(text), reseal);
+      if (result === "unchanged") continue;
+      const newName = typeof result === "string" ? undefined : this.#replacementName(oldName, await this.#hash(result.text));
+      if (typeof result === "string" || !newName) throw new Refusal("failed", `${oldName} holds open tabs that cannot be removed safely`);
+      const mine = (await this.decode(oldName, raw)).acts.every(act => this.owns(act));
+      if (await disk.read(newName) !== result.text) {
+        if (mine) for (const sum of result.sums) if (!this.captured.has(sum)) await writeWhole(local, ORIGIN + sum, this.#device);
+        this.shared.staging.add(newName);
+        try { await publish(disk, newName, result.text); }
+        finally { this.shared.staging.delete(newName); }
+      }
+      const verified = await this.decode(newName, await disk.read(newName) ?? "", true);
+      if (verified.warning || verified.text !== result.text) throw new Refusal("failed", "the shared log could not be rewritten safely");
+      if (mine) for (const sum of result.sums) this.captured.add(sum);
+      this.#keep(newName, verified);
+      await disk.remove(oldName);
+      this.files.delete(oldName);
+      this.pendingRemovals.delete(oldName);
+      this.changed.add(oldName);
+      scrubbed++;
+    }
+    if (scrubbed) void Promise.resolve().then(this.#nudge);
+    return scrubbed;
   }
 
   async eraseStatus(
