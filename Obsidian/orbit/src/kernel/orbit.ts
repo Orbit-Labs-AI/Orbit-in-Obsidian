@@ -927,9 +927,9 @@ export class Orbit {
   async still(): Promise<void> { do { await this.work.rest(); await this.store.log.settle(); await this.host.clock.frame(); } while (this.work.open.jobs > 0 || this.work.open.frames > 0); }
 
   async leaving(): Promise<void> {
-    const value = Object.freeze({ until: new Date(this.host.clock.now() + 2000).toISOString() });
+    const value = Object.freeze({ until: new Date(this.host.clock.now() + 3000).toISOString() });
     try {
-      await this.work.limit(2000, this.#stop.signal, async signal => {
+      await this.work.limit(3000, this.#stop.signal, async signal => {
         const from = { by: { person: this.person }, via: "automatic", signal };
         await Promise.all([...this.#hears.get(leaving) ?? []].map(hear => this.work.watch(leaving.id, () => hear(value, from))));
         await this.store.log.settle();

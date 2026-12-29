@@ -38,7 +38,7 @@ The service tokens and their types are declared in [`src/contracts/services.ts`]
 - `net.open` follows no redirect. It rejects with `sent: false` only if no connection came about; without that mark, the server may have received the request. A phone cannot tell once it has started, so its failures carry no mark.
 - `fetch` and `open` end with `too-long` after 5 minutes without a byte from the server while somebody waits for one, and after 30 minutes in total. An answer that nobody begins to read is left after the same 5 minutes.
 - `surroundingsChanged`: observes `css-change`, body class/style mutations, `prefers-reduced-motion`, `online`/`offline`, `languagechange`, `clock.woke`, and every popout window (`window-open`/`window-close`) without polling.
-- `leaving`: fires on Obsidian `quit`, `window-close`, `pagehide`, `freeze`, and hidden `visibilitychange`. Direct listeners, kernel subscribers and pending writes share one 2-second deadline. A hanging listener does not delay the start of another save.
+- `leaving`: fires on Obsidian `quit`, `window-close`, `pagehide`, `freeze`, and hidden `visibilitychange`. Direct listeners, kernel subscribers and pending writes share one 3-second deadline. A hanging listener does not delay the start of another save.
 - `secrets`: maps every key name through a SHA-256 ID (`orbit-` + 56 hex characters) and never includes secret values or raw backend error text in errors or logs.
 - Undocumented Obsidian internals live in one table in [`src/platform/borrowed.ts`](../borrowed.ts), checked once at startup (including `app.customCss` for switching themes). If a member is missing or throws when called, only its feature is affected. The window supplies the font size if the preference fails.
 

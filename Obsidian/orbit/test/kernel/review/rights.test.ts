@@ -140,7 +140,7 @@ test("a decision sees only the caller's parents but can still check all records 
   assert.deepEqual((await world.finish(call)).out, ["parent"]);
 });
 
-test("only the owner can enumerate trash and only for records the caller may see", async () => {
+test("only the owner can enumerate trash and only for records the caller may see", { tags: ["store.deletion-receipts"] }, async () => {
   let hidden = "";
   const { world, orbit, me, make } = await start([guard({ sees: (by, _, key) => !by.agent || key !== hidden })]);
   hidden = await make("secret");

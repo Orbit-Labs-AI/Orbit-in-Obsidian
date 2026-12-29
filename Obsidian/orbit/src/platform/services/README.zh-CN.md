@@ -38,7 +38,7 @@
 - `net.open` 不跟随跳转。只有未能建立连接时，拒绝结果才带有 `sent: false`；没有此标记，就表示服务器可能已经收到请求。手机在请求开始后无法判断，因此其失败结果不带此标记。
 - 等待服务器数据时，如果 5 分钟没有收到任何字节，或总时长达到 30 分钟，`fetch` 和 `open` 都会以 `too-long` 结束。始终无人开始读取的响应，也会在这 5 分钟后关闭。
 - `surroundingsChanged`：通过 `css-change`、body 类名与样式监听、`prefers-reduced-motion`、`online`/`offline`、`languagechange`、`clock.woke` 以及所有弹出窗口（`window-open`/`window-close`）响应变化，不使用轮询。
-- `leaving`：在 Obsidian `quit`、`window-close`、`pagehide`、`freeze` 以及隐藏态 `visibilitychange` 时触发。直接监听者、内核订阅者和进行中的写入共用 2 秒期限。即使某个监听者挂起，其他保存操作仍会立即启动。
+- `leaving`：在 Obsidian `quit`、`window-close`、`pagehide`、`freeze` 以及隐藏态 `visibilitychange` 时触发。直接监听者、内核订阅者和进行中的写入共用 3 秒期限。即使某个监听者挂起，其他保存操作仍会立即启动。
 - `secrets`：通过 SHA-256 将每个密钥名映射为 `orbit-` 加 56 位十六进制字符的标识，绝不在错误或日志中暴露密钥内容或底层原始报错。
 - 借用的 Obsidian 未公开内部接口统一登记在 [`src/platform/borrowed.ts`](../borrowed.ts)，仅在启动时检查一次（包括用于切换主题的 `app.customCss`）。接口缺失或调用时抛错都只影响对应功能。如果读取字号偏好失败，就从窗口样式获取字号。
 
