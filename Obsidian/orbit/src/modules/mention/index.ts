@@ -91,8 +91,7 @@ export function wireMention(context: Context): { readonly around: Around; readon
   const around: Around = {
     offer,
     create(request, seal) {
-      const on = request.ask.about[0].on;
-      if (request.ask.wish.at || on.to === "item" && on.item.startsWith("turn:") && madeIn(on.item) !== "here") return Promise.resolve("unavailable");
+      if (request.ask.wish.at) return Promise.resolve("no-home");
       press = [...paying].find(([key]) => requestKey(key, request.ask.to) === request.ask.request)?.[1];
       try { return requests().create(request, seal); } finally { press = undefined; }
     },

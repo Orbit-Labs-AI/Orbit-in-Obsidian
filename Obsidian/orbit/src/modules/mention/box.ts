@@ -3,11 +3,12 @@ import { chats, turns, type TurnKey } from "../../contracts/alphaino.ts";
 import { comments, threads } from "../../contracts/comment.ts";
 import type { ComposerOptions } from "../../contracts/editor.ts";
 import {
-  aboutOf, namesOf, recipients, sendings, type Ask, type Asker, type AskingBox, type AskingField,
+  aboutOf, canonical, namesOf, recipients, sendings, type Ask, type Asker, type AskingBox, type AskingField,
   type Handle, type Known, type Recipient, type TermsShown, type Unfinished,
 } from "../../contracts/mention.ts";
 import { Refusal, type Gesture, type Key, type Look, type Name, type Stay } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
+import { sourceOf } from "./sendings.ts";
 import { ActionRow, Button, Native, asWritten, h, mount, sentence, state, type Host, type Life } from "../../ui/index.ts";
 
 const words = {
@@ -36,7 +37,7 @@ export function turnStanding(look: Look, source: TurnKey): Known | "hidden" {
   return look.fate(chats, row.chat) === "on-its-way" ? "unsure" : "hidden";
 }
 
-interface Pressed { readonly press: Gesture | undefined; readonly terms: TermsShown }
+interface Pressed { readonly press: Gesture | undefined; readonly terms: TermsShown; readonly choice?: string }
 interface Field {
   readonly asker: Pick<Asker, "send">;
   fileOf(path: string): Promise<Key<"file">>;
@@ -46,10 +47,12 @@ interface Field {
 }
 
 export const sendFrom = (stay: Stay, field: AskingField, via: Field): ComposerOptions["send"] => async (text, { key, picks, lapsed }) => {
-  const { press, terms } = via.press(), { asker, signal } = via;
+  const { press, terms, choice } = via.press(), { asker, signal } = via;
   try {
     const at = new Date(via.now()).toISOString(), source = field.source(key);
-    const { to, dropped } = recipients(picks, parse(text), field.otherwise(), lapsed);
+    const otherwise = field.otherwise();
+    if (choice !== undefined && choice !== canonical(otherwise)) return { failed: stay.say(whyNot("terms")) };
+    const { to, dropped } = recipients(picks, parse(text), otherwise, lapsed);
     if (source.startsWith("turn:")) {
       if (!press) return { failed: stay.say(whyNot("ask-first")) };
       if (!to.every(who => local(who, stay.me))) return { failed: stay.say(whyNot("not-shared")) };
@@ -80,11 +83,6 @@ const nameIn = ({ words: text, names, to }: Ask): string => {
   return at ? text.slice(at.from, at.to).replace(/^\[?@\{?|\}$|\]\(.*$/g, "") : to.agent;
 };
 
-function turnIn(ask: { readonly about: readonly Handle[] } | undefined): Key | null {
-  const on = ask?.about[0]?.on;
-  return on?.to === "item" && on.item.startsWith("turn:") ? on.item : null;
-}
-
 export function createBox(stay: Stay, asker: Asker, { host, line, fileOf, pressed, now }: Around): FieldBox {
   const left = state<readonly Unfinished[]>([]), trouble = state<{ readonly key: string; readonly why: Name } | null>(null);
   let turn = 0, watching = 0;
@@ -102,7 +100,7 @@ export function createBox(stay: Stay, asker: Asker, { host, line, fileOf, presse
     const clear = () => { stopComments?.(); stopThreads?.(); stopTurns?.(); stopChats?.(); };
     const stop = stay.live(sendings, {}, rows => {
       clear();
-      const sources = new Set(rows.map(row => row.source ?? turnIn(row.asks[0])));
+      const sources = new Set(rows.map(sourceOf));
       if ([...sources].some(key => key?.startsWith("comment:"))) {
         stopComments = stay.live(comments, { where: row => sources.has(row.comment) }, rows => {
           stopThreads?.();
@@ -136,7 +134,7 @@ export function createBox(stay: Stay, asker: Asker, { host, line, fileOf, presse
       let last: Pressed | undefined;
       const keep = (event: Event) => {
         if (field.busy?.()) return;
-        if (event.type === "click" || (event as KeyboardEvent).key === "Enter") last = { press: pressed(event), terms: asker.terms() };
+        if (event.type === "click" || (event as KeyboardEvent).key === "Enter") last = { press: pressed(event), terms: asker.terms(), choice: canonical(field.otherwise()) };
       };
       element.addEventListener("click", keep, true);
       element.addEventListener("keydown", keep, true);
@@ -164,7 +162,7 @@ export function createBox(stay: Stay, asker: Asker, { host, line, fileOf, presse
         if (question.$.revision !== revision || turnStanding(stay, turn) !== "here") return whyNot("changed");
         const out = await asker.send({
           key: `again:${crypto.randomUUID()}`, asker: stay.me, words: text, names: question.names, to: [to], dropped: [],
-          about: [original(turn), ...question.about, ...along], answer: "reply", source: null,
+          about: aboutOf([original(turn), ...question.about, ...along], question.names), answer: "reply", source: null,
           at: new Date(now()).toISOString(), signal: stay.signal, press, terms, leave: async () => undefined,
         });
         if ("stopped" in out) return whyNot(out.stopped, out);
@@ -176,7 +174,7 @@ export function createBox(stay: Stay, asker: Asker, { host, line, fileOf, presse
     under(source, place) {
       if (!watching++) end = watch();
       const box = mount(host, place, () => {
-        const one = left.value.find(({ sending }) => (sending.source ?? turnIn(sending.asks[0])) === source);
+        const one = left.value.find(({ sending }) => sourceOf(sending) === source);
         if (!one) return null;
         const { sending: { key }, open, why } = one;
         const said = trouble.value?.key === key ? trouble.value.why : why && whyNot("stopped" in why ? why.stopped : why.why, why);

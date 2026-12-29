@@ -2,7 +2,7 @@ import {
   asks, canonical, type Ask, type Asker, type Handle, type Offer, type Outcome, type RequestKey, type Requests, type Send, type Sending, type Stopped, type TermsShown, type Unasked, type Unfinished,
 } from "../../contracts/mention.ts";
 import { createMentionGate, type MentionGesture, type MentionTarget } from "./intent.ts";
-import { gone, standing, type Evidence, type Kept } from "./sendings.ts";
+import { gone, sourceOf, standing, type Evidence, type Kept } from "./sendings.ts";
 
 const DAYS = 7, NEVER = new AbortController().signal;
 
@@ -174,7 +174,7 @@ export class Asking implements Omit<Asker, "line" | "box"> {
   }
 
   #hindered(sending: Sending, ask: Ask, terms: Terms): string | null {
-    const around = this.#around, made = sending.source === null ? "here" : around.made(sending.source), had = this.#stored(sending.key);
+    const around = this.#around, source = sourceOf(sending), made = source === null ? "here" : around.made(source), had = this.#stored(sending.key);
     if (made === "hidden") return "changed";
     if (made !== "here") return made === "never" ? "not-sent" : made;
     if (!had || canonical(had) !== canonical(sending)) return "not-stored";
