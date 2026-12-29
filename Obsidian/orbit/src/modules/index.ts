@@ -136,5 +136,8 @@ export function declaredCommands(): readonly string[] {
   return [...ids];
 }
 export const loadTransfer = () => import("./transfer/dialog.ts");
-export const loadTransferReady = () => import("./transfer/ready.ts");
+export async function loadTransferReady() {
+  const [{ loadTransferSupport, registeredReaders }, { createOldGuardSupport }] = await Promise.all([import("./transfer/ready.ts"), import("./guard/old-turn.ts")]);
+  return { loadTransferSupport, readers: registeredReaders(modules), createOldGuardSupport };
+}
 export { inspectOrbitStore } from "./store/status.ts";

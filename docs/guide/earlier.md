@@ -11,7 +11,7 @@ When Orbit starts, it checks `community-plugins.json` and the active plugins bef
 1. Click **Orbit is asleep. Check the switch** in the status bar (or, when Orbit is running, run **Review legacy plugins** from the command palette) to open **Switch Orbit plugins**.
 2. Open **Details** to check **Legacy edition**, **Settings and drafts**, and which sync channels this device uses.
 3. Keep `community-plugins.json` local to each computer. In Obsidian Sync, turn off "Active community plugin list" and check "Installed community plugins".
-4. While Orbit is asleep, **Switch Orbit plugins** is a preview only today: automatic switching inside the dialog is not enabled yet. To wake Orbit, switch the earlier Orbit plugins (including `orbit-sync`) off in Settings → Community plugins first and leave their folders in place.
+4. If the dialog names a missing reader or a sync problem, keep using the old plugins. Once every reader is available, sync is ready, all changes are sent and the plugin list stays local, press **Switch and reload**. Orbit saves a backup before changing the list.
 
 The earliest legacy installations (`orbit-service`, `orbit-core-service`, `Orbit/store-v1.json`, or `.orbit-personal-v1`) are refused as unsupported. Switching also stops if Obsidian or an earlier plugin has unsaved work or active sync.
 

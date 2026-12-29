@@ -2,6 +2,7 @@ import { deepStrictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { stop, updateRemark, type OldPlace } from "../../../src/contracts/transfer.ts";
 import { modules } from "../../../src/modules/index.ts";
+import { registeredReaders } from "../../../src/modules/transfer/ready.ts";
 import { oldPlaces, placesOf } from "../../../src/modules/transfer/places.ts";
 
 const kit: { listAvailableStores(): string[]; readStore(name: string): { files: Map<string, Buffer>; localStorage: Record<string, unknown>; secretStorage: Record<string, string> } } =
@@ -63,7 +64,7 @@ test("whatever an old build has kept is taken over by somebody or stays for a re
 });
 
 test("each reader on the list is declared, or stands among those to build", { tags: ["transfer.import-records"] }, () => {
-  const declared = new Set(modules.flatMap(({ of }) => [of.id, ...Object.values(of.operations ?? {}).map(one => one.id), ...(of.gives ?? []).map(one => one.id)]));
+  const declared = registeredReaders(modules);
   const named = new Set(oldPlaces.flatMap(place => place.by ?? []));
   deepStrictEqual([...named].filter(id => !declared.has(id) && !toBuild.has(id)), []);
   deepStrictEqual([...toBuild].filter(id => !named.has(id) || declared.has(id)), [], "built, or no longer needed: take it off");

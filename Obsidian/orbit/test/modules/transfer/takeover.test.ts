@@ -6,8 +6,10 @@ import { Device as TestDevice, World } from "../../kit/world/world.ts";
 import transferImpl from "../../../src/modules/transfer/index.ts";
 import { switchSummary } from "../../../src/modules/transfer/dialog.ts";
 import { Switch, type Device } from "../../../src/modules/transfer/engine.ts";
+import { oldPlaces } from "../../../src/modules/transfer/places.ts";
 import { loadTransferSupport } from "../../../src/modules/transfer/ready.ts";
 import { transferDevice } from "../../../src/platform/services/transfer.ts";
+import { createFakeObsidianSyncApp } from "../../platform/obsidian-sync/fake-app.ts";
 import { PERSONAL_LEGACY_PLUGINS, TEAM_LEGACY_PLUGINS, edition } from "../../../src/modules/transfer/plugins.ts";
 import { readStore } from "../../../../orbit-testkit/old-stores/index.mjs";
 
@@ -185,6 +187,22 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.equal(edition(["orbit-board"], false), "personal");
     assert.equal(edition([...team, ...personal], false), "mixed");
   });
+  it("the real device probe follows native Sync's queue and active plugin list filter", async () => {
+    const { app, instance } = createFakeObsidianSyncApp({ allowTypes: ["unsupported"], ignoreFolders: [".obsidian"] });
+    Object.assign(app, {
+      plugins: { manifests: {}, plugins: {}, enabledPlugins: new Set() },
+      vault: { configDir: ".obsidian", getName: () => "Solo", adapter: { exists: async () => false, stat: async () => null, list: async () => ({ folders: [], files: [] }) } },
+    });
+    const device = transferDevice(app as never, new AbortController().signal, {});
+    const support = await loadTransferSupport({ details: device.readiness });
+    assert.equal(support.carrierReady?.(), true);
+    assert.equal(support.listIsLocal?.(), true);
+    instance.syncing = true;
+    assert.equal(support.allSent?.(), false);
+    instance.syncing = false;
+    instance.filter.ignoreFolders = [];
+    assert.equal(support.listIsLocal?.(), false);
+  });
   it("an off Orbit Sync counts as at rest and is not reported as active sync", () => {
     let state = "off";
     const app = {
@@ -231,6 +249,58 @@ describe("a restart chooses which Orbit runs", { tags: ["transfer.plugin-takeove
     assert.deepEqual(current["orbit:sync.run"], [{ modifiers: ["Mod", "Alt"], key: "s" }]);
     assert.equal((await d.machine.saved())?.pendingKeys, undefined);
   });
+  async function readiness() {
+    const readers = new Set(oldPlaces.flatMap(place => place.by ?? []));
+    const state = { native: "settled", legacy: "off", pending: false, sharesList: false };
+    const context = { readers, details: async () => ({ team: false, sync: true, git: false, policy: false, live: () => state }) };
+    const support = await loadTransferSupport(context);
+    const device = setup(personal);
+    const gate = new Switch({ ...device.machine, support });
+    return { readers, state, support, gate, device };
+  }
+
+  it("takes a local list only with a ready carrier and checks its health again at the press", async () => {
+    const { gate, state, support, device } = await readiness();
+    assert.equal(support.carrierReady?.(), true);
+    state.native = "unknown";
+    await assert.rejects(gate.take(), /sync/i);
+    assert.equal(device.puts.length, 0);
+    state.native = "settled";
+    await gate.take();
+    assert.deepEqual(device.puts, [plugins, "reload"]);
+  });
+  it("names the missing kind and accepts it as soon as its owner contributes the reader", async () => {
+    const { gate, readers, support } = await readiness();
+    readers.delete("review.old");
+    await assert.rejects(gate.verify(), /Reviews/);
+    readers.add("review.old");
+    assert.equal(support.recordsReady?.(), true);
+    await gate.verify();
+  });
+  it("queued uploads block the switch until everything is sent", async () => {
+    const { gate, state, support } = await readiness();
+    state.pending = true;
+    await assert.rejects(gate.verify(), { code: "pending" });
+    state.pending = false;
+    assert.equal(support.allSent?.(), true);
+  });
+  it("a plugin list shared with other devices blocks a switch even when sync is settled", async () => {
+    const { gate, state, support } = await readiness();
+    state.sharesList = true;
+    await assert.rejects(gate.verify(), { code: "shared" });
+    state.sharesList = false;
+    assert.equal(support.listIsLocal?.(), true);
+  });
+  it("reports a running sync only while the current carrier is actually working or settled", async () => {
+    const { state, support } = await readiness();
+    state.native = "working";
+    assert.equal(support.carrierRunning?.(), true);
+    assert.equal(support.allSent?.(), false);
+    state.native = "off";
+    assert.equal(support.carrierRunning?.(), false);
+    assert.equal(support.carrierReady?.(), false);
+  });
+
   it("loads TransferSupport lazily on prepare or take, never on sleep, and keeps default preview closed", async () => {
     const d = setup();
     let prepared = 0;
