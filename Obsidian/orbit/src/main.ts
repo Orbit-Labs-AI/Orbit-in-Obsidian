@@ -285,7 +285,6 @@ export default class OrbitPlugin extends Plugin {
 
   async checkDiagrams(target: string) {
     if (this.running) return (await this.running.orbit.me.call(checkDiagrams, { target })).out;
-    if (this.#diagrams) return this.#diagrams.host.check(target);
     throw new Error("Diagrams has not started.");
   }
 

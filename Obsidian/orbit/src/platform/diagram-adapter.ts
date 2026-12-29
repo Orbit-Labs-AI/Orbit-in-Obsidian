@@ -1,5 +1,5 @@
 import * as obsidian from "obsidian";
-import { Component, MarkdownRenderer, Modal, Notice, debounce, setIcon, type App, type EventRef, type TAbstractFile, type TFile, type TFolder } from "obsidian";
+import { Component, MarkdownRenderer, Modal, Notice, debounce, setIcon, type App, type EventRef, type TAbstractFile, type TFolder } from "obsidian";
 const normalizeVaultPath = (p: string): string => {
   const fn = (obsidian as { normalizePath?: (s: string) => string }).normalizePath;
   return typeof fn === "function" ? fn(p) : String(p || "").replace(/\\/g, "/").replace(/\/+/g, "/").replace(/^\/|\/$/g, "");
@@ -8,7 +8,7 @@ const loadObsidianMermaid = async (): Promise<unknown> => {
   const fn = (obsidian as { loadMermaid?: () => Promise<unknown> }).loadMermaid;
   return typeof fn === "function" ? fn() : null;
 };
-import type { DiagramCheckReport, DiagramHost, DiagramSettings } from "../contracts/diagram.ts";
+import type { DiagramCheckReport, DiagramHost, DiagramNoteRead, DiagramSettings } from "../contracts/diagram.ts";
 import type { Clipboard } from "../contracts/services.ts";
 import type { Language } from "../kernel/index.ts";
 import { createDiagramChecker } from "../shared/diagram/check.ts";
@@ -129,7 +129,7 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
   const { app, getLanguage, clipboard, onDiagnostic } = options, globalObj = options.globalObject ?? (globalThis as unknown as Record<string, unknown>), lifetime = new AbortController();
   let settings: DiagramSettings = { orbitTheme: true, fitWidth: true, fullSizeButton: true }, unloaded = false, shownLang: Language = getLanguage() === "zh" ? "zh" : "en";
   let peleOriginal: PeleEngine | null = null, restorePele: (() => void) | null = null, stopWatchPele: (() => void) | null = null;
-  let styleVersion = 0, themeEpoch = 0, fontEpoch = 0, hmSeq = 0, checkRunId = 0;
+  let styleVersion = 0, themeEpoch = 0, fontEpoch = 0, hmSeq = 0;
   let checkQueue: Promise<DiagramCheckReport> = Promise.resolve({ path: null, engine: "pele", blocks: 0, failed: 0, results: [] });
 
   const svgLru = new ByteLruCache<PeleRenderResult>(), palettes = new WeakMap<Document, { readonly epoch: number; readonly palette: HeatmapPalette; readonly key: string }>();
@@ -390,13 +390,24 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
     catch (err) { diag("warn", "renderer-error", undefined, { name: err instanceof Error ? err.name : "Error" }); }
     return peleOriginal;
   };
+  const filterFolderNode = (node: FolderNode, allow: (path: string) => boolean): FolderNode => ({
+    name: node.name,
+    path: node.path,
+    ...(node.children ? { children: node.children.filter(c => !Array.isArray(c.children) || allow(c.path)).map(c => Array.isArray(c.children) ? filterFolderNode(c, allow) : c) } : {}),
+  });
+  const filteredVault = (canSee: { readonly list: (path: string) => boolean; readonly get: (path: string) => boolean }): FolderVaultLike => {
+    const base = vaultLookup();
+    return {
+      name: base.name,
+      root: base.root ? filterFolderNode(base.root, canSee.list) : null,
+      get(path) {
+        const found = base.get(path);
+        if (!found || !Array.isArray(found.children)) return null;
+        return canSee.get(found.path) ? filterFolderNode(found, canSee.list) : null;
+      },
+    };
+  };
   const checker = createDiagramChecker({
-    readNote: async target => {
-      const f = app.vault?.getAbstractFileByPath?.(normalizeVaultPath(target)) as TAbstractFile | null;
-      if (f && !("extension" in f)) return "folder";
-      if (f && "extension" in f) return { path: f.path, text: await app.vault.cachedRead(f as TFile) };
-      return !target.includes("\n") && /\.(md|canvas)$/i.test(target.trim()) ? "not-found" : null;
-    },
     getVault: vaultLookup, getSplit: splitApi, getLabels: mapLabels, loadPele,
     mountOptions: () => mountOptions({}), styleVersion: () => styleVersion, themeOn: () => settings.orbitTheme, isUnloaded: () => unloaded,
   });
@@ -427,10 +438,8 @@ export function createObsidianDiagramAdapter(options: ObsidianDiagramAdapterOpti
       for (const map of [...folderMaps]) map.changed();
       if (all) app.workspace?.trigger?.("post-processor-change");
     },
-    check(target: string): Promise<DiagramCheckReport> {
-      const runId = ++checkRunId, running = { status: "running", runId, path: target };
-      globalObj["orbitDiagramsCheck"] = running;
-      const run = async () => { const res = await checker.check(target); if (globalObj["orbitDiagramsCheck"] === running) globalObj["orbitDiagramsCheck"] = { status: unloaded ? "cancelled" : "done", runId, ...res }; return res; };
+    check(target: string, readNote: (path: string) => Promise<DiagramNoteRead>, canSeeFolder?: { readonly list: (path: string) => boolean; readonly get: (path: string) => boolean }): Promise<DiagramCheckReport> {
+      const run = () => checker.check(target, { readNote, ...(canSeeFolder ? { getVault: () => filteredVault(canSeeFolder) } : {}) });
       return (checkQueue = checkQueue.then(run, run));
     },
     mountHeatmap(el, source, signal) { el.classList.add("orbit-diagrams-frame"); const hm = new LiveHeatmap(el, source, false); signal.addEventListener("abort", () => hm.destroy(), { once: true }); },

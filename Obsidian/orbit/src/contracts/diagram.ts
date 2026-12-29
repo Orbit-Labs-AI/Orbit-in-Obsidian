@@ -33,11 +33,17 @@ export function sanitizeLegacyDiagramSettings(raw: unknown): DiagramSettings {
   };
 }
 
+export type DiagramNoteRead = { readonly path: string; readonly text: string } | "folder" | "not-found" | null;
+
 export interface DiagramHost {
   applySettings(settings: DiagramSettings): void;
   followLanguage(): boolean;
   redrawAll(all?: boolean): void;
-  check(target: string): Promise<DiagramCheckReport>;
+  check(
+    target: string,
+    readNote: (path: string) => Promise<DiagramNoteRead>,
+    canSeeFolder?: { readonly list: (path: string) => boolean; readonly get: (path: string) => boolean },
+  ): Promise<DiagramCheckReport>;
   mountHeatmap(el: HTMLElement, source: string, signal: AbortSignal): void;
   mountFolderMap(el: HTMLElement, source: string, signal: AbortSignal): void;
 }
