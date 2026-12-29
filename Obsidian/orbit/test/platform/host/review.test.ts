@@ -173,7 +173,7 @@ function obsidian() {
   };
 }
 
-test("an empty vault, Personal 0.0.12 and an old plugin folder alone are solo", async () => {
+test("an empty vault, Personal 0.0.12 and an old plugin folder alone are solo", { tags: ["runtime.solo-workspace-mode"] }, async () => {
   const vault = obsidian();
   const open = () => location.workspace(vault, ".obsidian", "My notes");
   assert.deepEqual(await open(), { kind: "solo", name: "My notes" });
@@ -185,7 +185,7 @@ test("an empty vault, Personal 0.0.12 and an old plugin folder alone are solo", 
   assert.equal((await open()).kind, "solo");
 });
 
-test("team records or team-only settings count even when only a directory entry arrived", async () => {
+test("team records or team-only settings count even when only a directory entry arrived", { tags: ["runtime.solo-workspace-mode"] }, async () => {
   for (const path of ["Collaboration/store.json", "collaboration/team/team.json", "Collaboration/log/events",
     "Tools/obsidian/access.json", "tools/obsidian/sync.json", "COLLABORATION/store.json", "Agent/collaboration/tasks", ".mobile/plugins/orbit-identity/data.json"]) {
     const vault = obsidian();
@@ -221,7 +221,7 @@ test("only grouped store paths distinguish a team from an empty or personal Coll
   assert.equal(restarts, 1);
 });
 
-test("an empty store folder stays solo while an unreadable location is treated as team", async () => {
+test("an empty store folder stays solo while an unreadable location is treated as team", { tags: ["runtime.solo-workspace-mode"] }, async () => {
   const vault = obsidian(), open = () => location.workspace(vault, ".obsidian", "Work");
   await vault.mkdir("Tools/obsidian");
   assert.equal((await open()).kind, "solo");
@@ -276,7 +276,7 @@ test("a sign arriving during the initial scan changes the answer before recovery
   assert.equal(arrived, true);
 });
 
-test("a team sign and a Sync update while open stop writes without waiting for a second event", async () => {
+test("a team sign and a Sync update while open stop writes without waiting for a second event", { tags: ["runtime.solo-workspace-mode"] }, async () => {
   for (const path of ["Collaboration/store.json", "tools/obsidian/sync.json", ".obsidian/plugins/orbit-sync/config-state.json"]) {
     const vault = obsidian(), joined = Promise.withResolvers<void>();
     const state = location.monitor(vault, ".obsidian", "Work", joined.resolve);
@@ -323,7 +323,7 @@ test("a desktop write staged before the first sign cannot publish after it", asy
   assert.deepEqual(await readdir(join(root, "Orbit/log/me")), []);
 });
 
-test("a team sign immediately blocks both logs and a staged comment, never device drafts", async () => {
+test("a team sign immediately blocks both logs and a staged comment, never device drafts", { tags: ["runtime.solo-workspace-mode"] }, async () => {
   const vault = obsidian(), local = projection(), restarted = Promise.withResolvers<void>();
   let starts = 0;
   const state = location.monitor(vault, ".obsidian", "Work", () => { starts++; restarted.resolve(); });
@@ -474,7 +474,7 @@ const within = (ms: number, work: Promise<unknown>) => {
   return promise;
 };
 
-test("when Obsidian quits, words that are not saved yet are kept before Orbit closes", async t => {
+test("when Obsidian quits, words that are not saved yet are kept before Orbit closes", { tags: ["runtime.quit-flush"] }, async t => {
   profile(t);
   const adapter = obsidian(), { orbit, quit } = await plugin(t, adapter);
   await orbit.onload();

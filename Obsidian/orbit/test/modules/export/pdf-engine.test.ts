@@ -30,7 +30,7 @@ async function mountedNote(markup: string, files: Record<string, string> = NOTES
 }
 
 describe("the standalone PDF print engine", () => {
-  it("takes a rendered page, layout and options and gives bytes without knowing the dialog or plugin", async () => {
+  it("takes a rendered page, layout and options and gives bytes without knowing the dialog or plugin", { tags: ["export.pdf-engine"] }, async () => {
     const world = await createMockPdfWorld({ useRealEngine: true });
     try {
       const bytes = await world.clock.until(printRenderedPageToBytes(
@@ -55,7 +55,7 @@ describe("the standalone PDF print engine", () => {
     }
   });
 
-  it("renders note properties with nested values, links, tags and Obsidian property icons", async () => {
+  it("renders note properties with nested values, links, tags and Obsidian property icons", { tags: ["export.pdf-properties"] }, async () => {
     const { world, job, page } = await mountedNote("");
     try {
       world.module.engineHost.getPropertyType = (name, value) => ({
@@ -89,7 +89,7 @@ describe("the standalone PDF print engine", () => {
     }
   });
 
-  it("resolves links from embedded notes to their own headings and marks missing targets unresolved", async () => {
+  it("resolves links from embedded notes to their own headings and marks missing targets unresolved", { tags: ["export.pdf-links"] }, async () => {
     const { world, job, page } = await mountedNote(
       '<h2 data-heading="Part">Part</h2>'
       + '<span class="internal-embed markdown-embed" src="Other"><h2 data-heading="Part">Part</h2>'
@@ -116,7 +116,7 @@ describe("the standalone PDF print engine", () => {
     }
   });
 
-  it("counts shrunken table borders at printed width for Single page height and restores inline styles", async () => {
+  it("counts shrunken table borders at printed width for Single page height and restores inline styles", { tags: ["export.pdf-paper"] }, async () => {
     const { world, job, page } = await mountedNote(
       '<table class="fit" style="zoom: 0.4"><tr><td style="border-top-width: 1px; border-left-width: 1px">a</td><td>b</td></tr></table>'
       + '<table><tr><td style="border-top-width: 1px">c</td></tr></table>',
@@ -141,7 +141,7 @@ describe("the standalone PDF print engine", () => {
     }
   });
 
-  it("skips finishRenderMath when there is no math and bounds waiting when math is present", async () => {
+  it("skips finishRenderMath when there is no math and bounds waiting when math is present", { tags: ["export.pdf-engine"] }, async () => {
     const world = await createMockPdfWorld({ useRealEngine: true });
     try {
       let mathCalls = 0;
@@ -251,6 +251,33 @@ describe("the standalone PDF print engine", () => {
       assertZeroLeaks("module stop");
       assert.equal(world.resources.totalWindowsOpened, world.resources.totalWindowsClosed);
       assert.ok(world.resources.totalWindowsOpened >= 5);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("preserves inline <code> elements with entities and links when rendering a note to PDF", async () => {
+    const { world, page } = await mountedNote(
+      '<p>Call <code>fn()</code> and <code>a &lt; b</code> and <code><a href="https://x.y">site</a></code>.</p>',
+    );
+    try {
+      const codes = Array.from(page.querySelectorAll("code"));
+      assert.equal(codes.length, 3);
+      assert.equal(codes[0]!.textContent, "fn()");
+      assert.equal(codes[1]!.textContent, "a < b");
+      assert.equal(codes[2]!.querySelector("a")?.getAttribute("href"), "https://x.y");
+      assert.equal(codes[2]!.textContent, "site");
+      assert.equal(page.textContent?.includes("<code>"), false);
+
+      const bytes = await world.clock.until(printRenderedPageToBytes(
+        {
+          title: "Code Note",
+          html: page.innerHTML,
+        },
+        { ...DEFAULT_SETTINGS },
+        world.module.engineHost,
+      ));
+      assert.ok(bytes instanceof Uint8Array && bytes.byteLength > 0);
     } finally {
       world.dispose();
     }

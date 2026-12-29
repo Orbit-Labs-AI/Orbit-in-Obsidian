@@ -47,7 +47,7 @@ test("a claim never accepts a version the reviewer did not see; confirming the n
   assert.equal(a.store.lookUp.wrote(article, id, "title")?.by.person, "ben");
 });
 
-test("two people who add a tag while apart have no conflict, and a third can go on adding", async () => {
+test("two people who add a tag while apart have no conflict, and a third can go on adding", { tags: ["store.field-merge"] }, async () => {
   const a = await open(1), b = await open(2, { person: "ben" });
   await decide(a, tx => tx.create(article, { title: "new", stage: "draft" }, { key: id }));
   await b.receive(a.files());
@@ -82,7 +82,7 @@ test("a patch names only touched entries; by-person writes cannot change somebod
   await assert.rejects(decide(a, tx => tx.resolve(article, id, "choices/ben", true, row.$.revision)), { reason: "forbidden" });
 });
 
-test("only the revision that includes all current heads may settle a conflict, even by keeping the shown value", async () => {
+test("only the revision that includes all current heads may settle a conflict, even by keeping the shown value", { tags: ["store.field-merge"] }, async () => {
   const a = await open(1), b = await open(2);
   await decide(a, tx => tx.create(article, { title: "new", stage: "draft" }, { key: id }));
   await b.receive(a.files());
@@ -212,7 +212,7 @@ test("a judgement cannot cover an unreadable value and an older build cannot wri
   assert.equal(newer.store.lookUp.get(next, id)?.title, "x".repeat(120));
 });
 
-test("going on without a missing reply cannot resolve or approve it, even at the instant it returns", async () => {
+test("going on without a missing reply cannot resolve or approve it, even at the instant it returns", { tags: ["store.stop-waiting"] }, async () => {
   const a = await open(61), b = await open(62), c = await open(63);
   const make = await decide(a, tx => tx.create(article, { title: "start", stage: "draft" }, { key: id }));
   const lost = await decide(a, tx => tx.change(article, id, { title: "first reply" }));
@@ -272,7 +272,7 @@ test("a proven old predecessor can replace its own fields but not an unrelated b
   assert.ok(b.store.lookUp.get(article, id)!.$.open.some(q => q.is === "deleted-unseen"));
 });
 
-test("device-only drafts survive restart, evict only older drafts and never reach a shared log", async () => {
+test("device-only drafts survive restart, evict only older drafts and never reach a shared log", { tags: ["store.drafts"] }, async () => {
   const drafts = collection({ id: "notes.drafts", feature: "notes.draft", key: { id: text(40) }, fields: { title: text(100), body: long(5000) }, place: "device", most: 2 });
   const a = await open(1);
   for (const key of ["one", "two", "three"]) await decide(a, tx => tx.create(drafts, { title: key, body: "Draft " + key }, { key }), drafts);

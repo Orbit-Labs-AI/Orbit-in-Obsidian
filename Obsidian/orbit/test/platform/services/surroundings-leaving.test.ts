@@ -119,7 +119,7 @@ test("obsidian surroundings tracks a second popout window and detaches all liste
   assert.equal(refCount, 0);
 });
 
-test("leaving starts the draft writers and pending file drain together, without waiting for unrelated jobs", async () => {
+test("leaving starts the draft writers and pending file drain together, without waiting for unrelated jobs", { tags: ["runtime.quit-flush"] }, async () => {
   const world = new World(12);
   const device = new Device(world, []);
   const { signal } = new AbortController();
@@ -142,7 +142,7 @@ test("leaving starts the draft writers and pending file drain together, without 
   assert.equal(world.now - start, 210);
 });
 
-test("leaving gives listeners two seconds and a hanging or throwing listener holds up nobody", async () => {
+test("leaving gives listeners two seconds and a hanging or throwing listener holds up nobody", { tags: ["runtime.quit-flush"] }, async () => {
   const world = new World(11);
   const device = new Device(world, []);
   const life = new AbortController();
