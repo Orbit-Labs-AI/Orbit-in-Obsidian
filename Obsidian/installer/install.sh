@@ -5,11 +5,12 @@ umask 022
 EDITIONS="orbit team personal"
 EDITION_DEFAULT="orbit"
 PINNED_RELEASE=""
+BUNDLED=0
 edition_repo_orbit="Orbit-Labs-AI/Orbit-in-Obsidian"
 edition_name_orbit="Orbit in Obsidian"
 edition_tag_orbit="orbit-v"
 edition_plugins_orbit="orbit"
-edition_refuses_orbit="orbit-identity orbit-board orbit-decisions orbit-comments orbit-notify orbit-sync orbit-projects orbit-tweet-card orbit-split-explorer orbit-diagrams orbit-personal orbit-pdf"
+edition_refuses_orbit="orbit-identity orbit-board orbit-decisions orbit-comments orbit-notify orbit-sync orbit-projects orbit-tweet-card orbit-split-explorer orbit-diagrams orbit-personal orbit-pdf orbit-collab"
 edition_other_orbit=""
 edition_repo_team="Orbit-Labs-AI/Orbit-in-Obsidian"
 edition_name_team="Orbit in Obsidian Team"
@@ -110,6 +111,11 @@ while [[ $# -gt 0 ]]; do
     *) usage >&2; die "unknown option $1" ;;
   esac
 done
+
+if [[ $BUNDLED -eq 1 ]]; then
+  [[ "$edition" == "orbit" && "$pinned" == "$PINNED_RELEASE" ]] || die_u "This offline installer installs only $PINNED_RELEASE."
+  if [[ -z "$offline" ]]; then offline="$(dirname -- "${BASH_SOURCE[0]}")"; fi
+fi
 
 [[ " $EDITIONS " == *" $edition "* ]] || die "unknown edition $edition (known: $EDITIONS)."
 v_get() { local v="${1}_${2}"; printf '%s' "${!v:-}"; }
@@ -231,6 +237,15 @@ elif op == "compare":
     a, b = vkey(args[0]), vkey(args[1]); print("?" if a is None or b is None else (a > b) - (a < b))
 elif op == "manifest":
     v = load(args[0], {}) or {}; print(f"{v.get('id', '')}\t{v.get('version', '')}")
+elif op == "descriptor":
+    d, m, arc = load(args[0]), load(args[1]), args[2]
+    files = {args[i]: {"size": int(args[i+1]), "sha256": args[i+2]} for i in range(2, len(args), 3)}
+    v = m["version"]
+    if (type(d["schema"]) is not int or d["schema"] != 1 or d["tag"] != "orbit-v" + v
+        or d["prerelease"] is not ("-" in v) or d["archive"] != arc or arc != "orbit-" + v + ".zip"
+        or any(not m[k] or d[k] != m[k] for k in ("id", "name", "version", "minAppVersion"))
+        or d["assets"][arc] != files.pop(arc) or d["pluginFiles"] != files):
+        raise SystemExit(1)
 elif op == "check":
     it = plist(args[0]); print(next((x for x in args[1:] if x in it), ""))
 elif op == "matches":
@@ -313,6 +328,17 @@ function run(argv) {
   }
   if (op === "compare") { const a = vkey(args[0]), b = vkey(args[1]); return a && b ? String(Math.sign(cmp(a, b))) : "?"; }
   if (op === "manifest") { const v = load(args[0], {}) || {}; return (v.id || "") + "\t" + (v.version || ""); }
+  if (op === "descriptor") {
+    const d = load(args[0]), m = load(args[1]), arc = args[2], v = m.version;
+    if (d.schema !== 1 || d.tag !== "orbit-v" + v || d.prerelease !== v.includes("-") ||
+        d.archive !== arc || arc !== "orbit-" + v + ".zip" || Object.keys(d.pluginFiles).length !== 3 ||
+        ["id", "name", "version", "minAppVersion"].some(k => !m[k] || d[k] !== m[k])) throw new Error("Invalid release.json");
+    for (let i = 2; i < args.length; i += 3) {
+      const r = (i === 2 ? d.assets : d.pluginFiles)[args[i]];
+      if (Object.keys(r).length !== 2 || r.size !== Number(args[i+1]) || r.sha256 !== args[i+2]) throw new Error("Invalid digest in release.json");
+    }
+    return "";
+  }
   if (op === "check") { const it = plist(args[0]); return args.slice(1).find(x => it.includes(x)) || ""; }
   if (op === "matches") { const it = plist(args[0]), ps = args.slice(1); return it.filter(x => ps.some(p => p.endsWith("*") ? x.startsWith(p.slice(0, -1)) : x === p)).join("\n"); }
   if (op === "enable") {
@@ -703,9 +729,11 @@ apply_changes() {
   installing=0
 }
 
-need curl
 need awk
-[[ "$json_engine" == "python3" ]] || need unzip
+if [[ $uninstall -eq 0 ]]; then
+  [[ -n "$offline" ]] || need curl
+  [[ "$json_engine" == "python3" ]] || need unzip
+fi
 if [[ "$edition" == "orbit" && $uninstall -eq 0 ]]; then orbit_info; fi
 choose_vault
 config_dir="$vault/.obsidian"
@@ -763,7 +791,7 @@ asset_url() {
 if [[ -n "$offline" ]]; then
   [[ -d "$offline" ]] || die "the offline folder $offline does not exist."
   source_dir="$(real_dir "$offline")"
-  [[ -f "$source_dir/$CHECKSUMS" ]] || die_u "$source_dir has no $CHECKSUMS file.$personal_hint"
+  [[ -f "$source_dir/$CHECKSUMS" && ! -L "$source_dir/$CHECKSUMS" ]] || die_u "$source_dir has no $CHECKSUMS file.$personal_hint"
   tag="offline"
 else
   find_token
@@ -795,6 +823,25 @@ else
   fetch "$url" "$source_dir/$CHECKSUMS" "application/octet-stream" || die_u "cannot download $CHECKSUMS." 4
 fi
 
+verify_descriptor() {
+  local descriptor="$source_dir/release.json" sum name file
+  local -a records=()
+  if [[ -z "$offline" ]]; then
+    url="$(asset_url release.json)" || die_u "release $tag has no release.json." 4
+    fetch "$url" "$descriptor" "application/octet-stream" || die_u "cannot download release.json." 4
+  fi
+  [[ -f "$descriptor" && ! -L "$descriptor" ]] || die_u "release.json is missing or linked. Extract the complete installer ZIP and retry." 5
+  sum="$(awk '$2 == "release.json" {print $1}' "$source_dir/$CHECKSUMS")"
+  [[ "$sum" == "$(sha256_of "$descriptor")" ]] || die_u "release.json does not match $CHECKSUMS." 5
+  records+=("$archive" "$(wc -c < "$source_dir/$archive")" "$actual")
+  for name in "${build_files[@]}"; do
+    file="$stage/$id/$name"
+    records+=("$name" "$(wc -c < "$file")" "$(sha256_of "$file")")
+  done
+  json descriptor "$descriptor" "$stage/$id/manifest.json" "${records[@]}" 2>/dev/null ||
+    die_u "release.json does not match this build. Extract the complete installer ZIP and retry." 5
+}
+
 stage="$work/stage"; mkdir -p "$stage"; plan=()
 for id in "${plugin_ids[@]}"; do
   line="$(awk -v id="$id" -v ed="$edition" '{n = $2; sub(/^\*/, "", n)} (ed == "orbit" && n == id ".zip") || (index(n, id "-") == 1 && n ~ /^[0-9A-Za-z.+_-]+\.zip$/ && substr(n, length(id) + 2) ~ /^[0-9]/) {print $1 "\t" n}' "$source_dir/$CHECKSUMS")"
@@ -817,12 +864,14 @@ for id in "${plugin_ids[@]}"; do
   if [[ "$edition" == "orbit" ]]; then
     [[ "$pv" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die_u "$archive carries an invalid manifest version ($pv)." 5
     expected_ver=""
-    if [[ "$tag" == "${TAG_PREFIX}"* ]]; then expected_ver="${tag#"$TAG_PREFIX"}"
+    if [[ "$version" != "latest" ]]; then expected_ver="$version"
+    elif [[ "$tag" == "${TAG_PREFIX}"* ]]; then expected_ver="${tag#"$TAG_PREFIX"}"
     elif [[ "$archive" == "${id}-"*.zip ]]; then expected_ver="${archive#"${id}-"}"; expected_ver="${expected_ver%.zip}"
     fi
     if [[ -n "$expected_ver" && "$pv" != "$expected_ver" ]]; then
       die_u "$archive carries manifest version $pv, expected $expected_ver." 5
     fi
+    if [[ $BUNDLED -eq 1 || -z "$offline" || "$archive" != orbit.zip || -e "$source_dir/release.json" ]]; then verify_descriptor; fi
   fi
   plan+=("$id"$'\t'"$pv")
 done

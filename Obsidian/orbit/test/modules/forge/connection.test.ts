@@ -4,7 +4,7 @@ import { Work } from "../../../src/kernel/work.ts";
 import { settingsParts, updateSettings, type Line, type Lines as PartLines } from "../../../src/kernel/index.ts";
 import { diagnostic } from "../../../src/contracts/system.ts";
 import { clearCopies, getAccount } from "../../../src/contracts/forge-act.ts";
-import { accountPart, connectGitHub, forgeModule, readGitHub, rotate } from "../../../src/contracts/forge.ts";
+import { accountPart, connectGitHub, disconnectGitHub, forgeModule, readGitHub } from "../../../src/contracts/forge.ts";
 import { domHost } from "../../ui/dom-host.ts";
 import { Pages } from "../../ui/shell/pages.ts";
 import { repo, response } from "./fake-github.ts";
@@ -219,19 +219,19 @@ test("a connected GitHub account offers switch account beside disconnect and tel
   await change(token);
   await world.run();
   assert.deepEqual(item().name, { zh: "@alice · github.com", en: "@alice · github.com" });
-  assert.deepEqual(item().beside, { zh: "访问令牌 · 钥匙串", en: "Access token · keychain" });
+  assert.deepEqual(item().beside, { zh: "访问令牌 · 钥匙串", en: "Token · keychain" });
   assert.deepEqual(item().acts?.map(act => act.name), [
     { zh: "更换账号", en: "Switch account" },
     { zh: "断开连接", en: "Disconnect" },
   ]);
   const [switchAct, disconnectAct] = item().acts!;
   assert.ok(switchAct && "opens" in switchAct && switchAct.opens.id === connectGitHub.id && switchAct.icon === "repeat");
-  assert.ok(disconnectAct && "by" in disconnectAct && disconnectAct.by.id === rotate.id && disconnectAct.icon === "log-out");
+  assert.ok(disconnectAct && "by" in disconnectAct && disconnectAct.by.id === disconnectGitHub.id && disconnectAct.icon === "log-out");
   fake.intercept = () => response(401);
   await read();
   await world.run();
-  assert.deepEqual(item().name, { zh: "GitHub 令牌已失效", en: "GitHub token is no longer valid" });
-  assert.deepEqual(item().beside, { zh: "令牌被拒绝", en: "Token rejected" });
+  assert.deepEqual(item().name, { zh: "GitHub 令牌已失效", en: "GitHub token rejected" });
+  assert.equal(item().beside, undefined);
   assert.deepEqual(item().acts?.map(act => act.name), [{ zh: "连接 GitHub", en: "Connect GitHub" }]);
 });
 
@@ -250,7 +250,7 @@ test("the connect dialog wraps both steps in a SettingSheet, keeps the replaceme
   dom.flushFrames();
   assert.equal(dom.errors.length, 0);
   assert.ok(el.querySelector(".orbit-setting-sheet"));
-  const notice = "Currently connected @alice; connecting a new account will clear the old account’s copies on this device.";
+  const notice = "Connected @alice; a new account clears the old account’s copies.";
   assert.ok(el.textContent?.includes(notice));
   assert.ok(el.textContent?.includes("This token will go only to https://api.github.com."));
   const input = el.querySelector<HTMLInputElement>("input");

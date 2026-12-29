@@ -1,6 +1,7 @@
 {"id":"access.open","name":{"zh":"查看谁能修改这篇笔记","en":"Show who can edit this note"},"when":"a note is open; team","replaces":["team/orbit-identity/command/open-access","team/orbit-identity/command/set-document-policy"]}
 {"id":"activity.open","name":{"zh":"打开动态","en":"Open Activity"},"replaces":["team/orbit-notify/command/open-bulletin","personal/orbit-notify/command/open-activity"]}
-{"id":"alphaino.open","name":{"zh":"打开与 AlphainO 的对话","en":"Open a chat with AlphainO"}}
+{"id":"alphaino.open","name":{"zh":"打开 AlphainO","en":"Open AlphainO"}}
+{"id":"alphaino.open-new","name":{"zh":"就这里问 AlphainO","en":"Ask AlphainO about this"},"when":"a note is open"}
 {"id":"board.open","name":{"zh":"打开看板","en":"Open the board"},"replaces":["team/orbit-board/command/open-board","personal/orbit-board/command/open-board"]}
 {"id":"board.refresh","name":{"zh":"刷新看板","en":"Refresh board"},"replaces":["team/orbit-board/command/refresh-board","personal/orbit-board/command/refresh-board"]}
 {"id":"calendar.open","name":{"zh":"打开日历","en":"Open the calendar"}}
@@ -38,6 +39,11 @@
 {"id":"lifecycle.restore","name":{"zh":"恢复","en":"Restore"},"when":"an archived note is open","replaces":["team/orbit-identity/command/restore-document"]}
 {"id":"lint.open-note","name":{"zh":"检查这篇笔记","en":"Check this note"},"when":"a note is open"}
 {"id":"lint.open-vault","name":{"zh":"检查整个仓库","en":"Check the whole vault"}}
+{"id":"logs.open","name":{"zh":"打开日志与状态","en":"Open Logs and state"}}
+{"id":"logs.open-state","name":{"zh":"查看当前状态","en":"Open current state"}}
+{"id":"memory.create","name":{"zh":"新建记忆","en":"New memory"}}
+{"id":"memory.open","name":{"zh":"打开记忆","en":"Open Memory"}}
+{"id":"memory.open-new","name":{"zh":"记住这个","en":"Remember this"},"when":"a note is open"}
 {"id":"message.create","name":{"zh":"写消息","en":"Write a message"}}
 {"id":"message.open","name":{"zh":"打开消息板","en":"Open the message board"}}
 {"id":"metrics.open","name":{"zh":"打开统计","en":"Open statistics"}}

@@ -3,7 +3,7 @@ import { commentModule, getThread, visibleComment, type CommentKey } from "../..
 import { decisionModule, getDecision, type DecisionKey } from "../../contracts/decision.ts";
 import { docmodelModule, getBlocks, noteMoments, type NoteMoments, type NoteText } from "../../contracts/docmodel.ts";
 import { documentModule, fileRegister, type FileKey, type FileRegister } from "../../contracts/document.ts";
-import { entries, getEntry, plainWords, type MemoryKey } from "../../contracts/memory.ts";
+import { entries, getEntry, plainWords, type Memory, type MemoryKey } from "../../contracts/memory.ts";
 import { getDescription, getTask, taskModule, type TaskKey } from "../../contracts/task.ts";
 import { Refusal, type Context, type Eye, type Item, type Look, type Point, type Speaker } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
@@ -122,9 +122,10 @@ export function createPlaces(context: Context) {
         const choices = out.options.flatMap(one => [one.words, ...[...one.for, ...one.against].map(point => point.words)]);
         return { title: out.question, words: together(out.question, out.background, ...choices, out.outcome?.words, out.reason) };
       }
-      const key = at as MemoryKey, row = eye.get(entries, key) ?? [...eye.all(entries)].find(one => one.merged.includes(key));
+      const full = (row: Memory) => !row.$.private || eye.readPrivate();
+      const key = at as MemoryKey, row = eye.get(entries, key) ?? [...eye.all(entries)].find(one => full(one) && one.merged.includes(key));
       if (!row) return "gone";
-      const details = !row.details.length ? "" : reading ? (await reading.text(entries, row.key, "details")).text : (await as.call(getEntry, { entry: row.key })).out.details;
+      const details = !row.details.length || !full(row) ? "" : reading ? (await reading.text(entries, row.key, "details")).text : (await as.call(getEntry, { entry: row.key })).out.details;
       return { title: row.text, words: together(row.text, details) };
     } catch (error) {
       if (error instanceof Refusal) {
