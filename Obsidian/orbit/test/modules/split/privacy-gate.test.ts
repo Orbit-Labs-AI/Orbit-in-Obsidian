@@ -457,6 +457,33 @@ test("judge D3: connecting a team to a solo vault migrates all three collections
   }
 });
 
+test("revoking a maintainer blocks shared split writes but leaves device edits available", { tags: ["split.manage-panes", "split.section-rules", "split.move-section"] }, async () => {
+  const { world, orbit, dev } = await openSplit({ workspace: team, privacy: "guarded" });
+  const call = orbit.me.call;
+  const set = (folder: string) => world.finish(call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } }));
+  await set("Hidden");
+  orbit.setRole(undefined);
+  await world.finish(orbit.still());
+  await assert.rejects(set("Other"), { code: "not-allowed" });
+  const edits = changesAfter(dev);
+  const patterns = [rule("/Notes")];
+  const results = await world.finish(Promise.allSettled([
+    call(updatePane, { action: "update", pane: "upper", name: { zh: "改名", en: "Renamed" } }),
+    call(updateRules, { scope: "vault", patterns }),
+    call(switchSection, { scope: "vault", paths: ["Drafts/plan.md"], section: "agent" }),
+  ]));
+  assert.deepEqual(results.map(result => result.status === "rejected" ? result.reason.code : "committed"),
+    ["forbidden", "forbidden", "forbidden"]);
+  for (const result of results) if (result.status === "rejected") {
+    assert.match(result.reason.says.en, /maintainer/);
+    assert.match(result.reason.says.zh, /维护者/);
+  }
+  await world.finish(call(updatePane, { action: "hide", pane: "upper", scope: "device" }));
+  await world.finish(call(updateRules, { scope: "device", patterns }));
+  assert.equal((await world.finish(call(inspectPath, { path: "Notes/plan.md" }))).out.section, "agent");
+  assert.equal(edits(), "");
+});
+
 test("the installed split module consults the live transfer guard for both files and bare folder names", { tags: ["split.section-rules"] }, async () => {
   const { world, orbit, dev } = await openSplit({ workspace: team, privacy: "guarded" });
   const set = (folder: string) => world.finish(orbit.me.call(updateSettings, { for: "team", set: { [privateFolder.id]: folder } }));

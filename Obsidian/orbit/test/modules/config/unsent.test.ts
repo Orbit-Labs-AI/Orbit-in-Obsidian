@@ -24,7 +24,11 @@ function device() {
       if (full) throw new Error("full");
       disk.set(JSON.stringify(row.key), row);
     },
-    async delete(key) { writes.push("delete"); disk.delete(JSON.stringify(key)); },
+    async delete(key) {
+      writes.push("delete");
+      if (full) throw new Error("full");
+      disk.delete(JSON.stringify(key));
+    },
   };
   return {
     open: async () => { const unsent = new DeviceWords(port, clock); await unsent.ready; return unsent; },
@@ -90,6 +94,44 @@ test("migration removes the old copy only after acceptance, never copies a secre
   assert.deepEqual(open().changes(), { title: "Two", note: "One" });
   assert.equal(JSON.stringify([...dev.disk.values()]).includes("secret"), false);
 });
+
+for (const change of ["typed title", "excluded title", "deleted last field"] as const) {
+  test(`a failed draft survives refresh and retry: ${change}`, async () => {
+    const dev = device(), unsent = await dev.open(), dialog: DraftKey = ["ui", "dialog", "account"];
+    const open = (store: DeviceWords, secret: string[] = []) => new Draft("account", { title: "", note: "" },
+      keepWords({ unsent: store, keep: fakeKeep() }, dialog, { dialog: true, secret }), clock);
+    const typing = change === "typed title";
+    if (!typing) {
+      const saved = open(unsent);
+      saved.fields.title.value = "old secret";
+      if (change === "excluded title") saved.fields.note.value = "retained";
+      await saved.receipt!.wait();
+    }
+    dev.refuse(true);
+    const draft = open(unsent, typing ? [] : ["title"]);
+    if (typing) draft.fields.title.value = "new words";
+    const receipt = draft.receipt!;
+    await receipt.wait();
+    assert.equal(receipt.state.peek(), "failed");
+    const pending = unsent.read(dialog);
+    dev.refuse(false);
+    await unsent.write(key, { text: "another draft" });
+    await unsent.sync();
+    const refreshed = unsent.read(dialog);
+    const release = dev.hold();
+    draft.flush();
+    const warned = receipt.state.peek();
+    release();
+    await receipt.wait();
+    const reader = await dev.open();
+    assert.deepEqual(open(reader).changes(), typing ? { title: "new words" } : change === "excluded title" ? { note: "retained" } : {});
+    assert.deepEqual(refreshed, pending);
+    assert.equal(warned, "failed");
+    assert.equal(receipt.state.peek(), "kept");
+    if (!typing) assert.doesNotMatch(JSON.stringify(reader.read(dialog) ?? null), /title|old secret/);
+    if (change === "deleted last field") assert.equal(reader.read(dialog), undefined);
+  });
+}
 
 test("a full device refuses the draft without claiming it is safe, and the next edit tries again", async () => {
   const dev = device(), unsent = await dev.open(), keep = keepWords({ unsent, keep: fakeKeep() }, key);
