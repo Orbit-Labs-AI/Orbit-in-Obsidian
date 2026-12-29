@@ -3,11 +3,11 @@ import { offer, Refusal, type Orbit } from "../../kernel/index.ts";
 
 export function deviceCare(current: () => Orbit | undefined) {
   return offer(deviceIndexes, {
-    async inspect(signal) {
+    async rebuild(signal) {
       const orbit = current();
       if (!orbit) throw new Refusal("off", deviceIndexes.missing);
       const plan = await orbit.store.prepareIndexRebuild(signal);
-      return { ...plan, preview: orbit.host.random(32) };
+      return plan.rebuild(signal);
     },
   });
 }

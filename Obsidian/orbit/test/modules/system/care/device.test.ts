@@ -1,7 +1,7 @@
-import { deepStrictEqual, doesNotMatch, equal, ok, rejects } from "node:assert/strict";
+import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
 import { test } from "node:test";
 import { diagnostic, systemModule } from "../../../../src/contracts/system.ts";
-import { careContract, cleanDevice, inspectCleanup } from "../../../../src/contracts/system-care.ts";
+import { careContract, cleanDevice } from "../../../../src/contracts/system-care.ts";
 import { contract, implement, type Setup } from "../../../../src/kernel/index.ts";
 import { careHandlers } from "../../../../src/modules/system/care/index.ts";
 import { deviceCare } from "../../../../src/platform/services/system-care.ts";
@@ -33,34 +33,21 @@ async function start() {
   local.put("kernel/unknown.json", "not disposable");
   local.put("kernel/device.settings", "keep");
   const image = () => local.names("kernel/tasks.").find(path => path.endsWith(".json"))!;
-  const inspect = async () => (await world.finish(orbit.me.call(inspectCleanup, {}))).out;
-  const clean = (preview: string) => world.finish(orbit.me.call(cleanDevice, { preview }, { press: orbit.press() }));
-  return { world, device, orbit, task, disk, local, image, inspect, clean };
+  const clean = () => world.finish(orbit.me.call(cleanDevice, {}));
+  return { world, device, orbit, task, disk, local, image, clean };
 }
 
-test("review and cancel leave files alone; no caller path, agent or clickless cleanup", { tags: ["system.clean-device-and-rebuild"] }, async () => {
-  const { device, orbit, world, disk, local, image, inspect } = await start();
-  const before = image(), removes = local.count.remove;
-  const summary = await inspect();
-  ok(summary.indexes > 0);
-  equal(summary.bytes, Buffer.byteLength(local.peek(before)!));
-  doesNotMatch(JSON.stringify(summary), /MARK|written by|tasks\.|kernel\//);
-  equal(cleanDevice.input.check({ preview: summary.preview, path: "Notes/MARK.md" }).ok, false);
-  await rejects(world.finish(orbit.me.call(cleanDevice, { preview: summary.preview })), { code: "person-only" });
-  equal(orbit.as({ person: "me", agent: { id: "bot" } }, "agent").may(cleanDevice).yes, false);
-  equal(image(), before);
-  equal(local.count.remove, removes);
-  equal(disk.peek("Notes/MARK.md"), "written by a person");
-  await device.close();
-});
-
-test("replace just the approved index once, preserving notes, settings, pending work and records after restart", { tags: ["system.clean-device-and-rebuild"] }, async () => {
-  const { device, orbit, world, task, local, disk, image, inspect, clean } = await start();
-  const before = image(), { preview } = await inspect();
-  await clean(preview);
+test("one call rebuilds without a preview, confirmation or caller path and reports records read and elapsed time", {
+  tags: ["system.clean-device-and-rebuild"],
+}, async () => {
+  const { device, orbit, world, task, local, disk, image, clean } = await start();
+  const before = image();
+  equal(cleanDevice.input.check({ path: "Notes/MARK.md" }).ok, false);
+  equal(cleanDevice.agent, "may");
+  const { out } = await clean();
+  ok(out.read > 0 && out.ms >= 0);
   ok(image() && image() !== before);
   equal(local.peek(before), undefined);
-  await rejects(clean(preview), { code: "stale" });
   equal(orbit.me.get(tasks, task.id)?.title, "written by a person");
   equal(local.peek("kernel/device.settings"), "keep");
   equal(local.peek("kernel/unknown.json"), "not disposable");
@@ -73,17 +60,13 @@ test("replace just the approved index once, preserving notes, settings, pending 
   await device.close();
 });
 
-test("a second edit, a replaced file or a stale preview must not remove a different set", { tags: ["system.clean-device-and-rebuild"] }, async () => {
-  const { device, orbit, world, local, image, inspect, clean } = await start();
-  const first = await inspect();
-  await world.finish(orbit.me.call(createTask, { title: "a later change" }));
-  await rejects(clean(first.preview), { code: "stale" });
-  const old = await inspect();
-  await world.run(world.now + 300_000);
-  await rejects(clean(old.preview), { code: "stale" });
-  const last = await inspect(), before = image();
+test("one press still refuses unknown local files instead of erasing them", {
+  tags: ["system.clean-device-and-rebuild"],
+}, async () => {
+  const { device, local, image, clean } = await start();
+  const before = image();
   local.put(before, "somebody else's words");
-  await rejects(clean(last.preview));
+  await rejects(clean(), { code: "stale" });
   equal(local.peek(before), "somebody else's words");
   await device.close();
 });
