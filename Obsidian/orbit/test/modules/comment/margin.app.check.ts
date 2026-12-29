@@ -59,7 +59,10 @@ await walk(session, hand, "comment-margin", async () => {
   await pastFirstPage(hand);
   await size(1440);
   await hand.run(async (path: string) => {
-    await (window as any).app.workspace.openLinkText(path, "", false);
+    const { app } = window as any;
+    app.workspace.leftSplit?.collapse?.();
+    app.workspace.rightSplit?.collapse?.();
+    await app.workspace.openLinkText(path, "", false);
   }, NOTE);
   await until("editor stands", () => Boolean(document.querySelector(".cm-scroller")));
 }, [
@@ -108,7 +111,7 @@ await walk(session, hand, "comment-margin", async () => {
     await until("composer opens inside card", () => Boolean(document.querySelector(".orbit-margin-card[data-open] .orbit-composer .cm-content")));
     await hand.reach("reply composer", () => document.querySelector(".orbit-margin-card[data-open] .orbit-composer .cm-content"));
     await hand.type("Checked against the harbour log.");
-    await hand.reach("send reply", () => [...document.querySelectorAll<HTMLElement>(".orbit-margin-card[data-open] button")].find(b => b.textContent?.trim() === "Reply" || b.textContent?.trim() === "Send"));
+    await hand.reach("send reply", () => [...document.querySelectorAll<HTMLElement>(".orbit-margin-card[data-open] .orbit-composer button")].at(-1));
     await until("reply appears in open card", () => document.querySelector(".orbit-margin-card[data-open]")?.textContent?.includes("Checked against the harbour log."));
     await hand.picture("2-open-card-reply");
 
@@ -125,7 +128,7 @@ await walk(session, hand, "comment-margin", async () => {
     await until("new comment card opens in margin", () => Boolean(document.querySelector('.orbit-margin-card[data-card="new"][data-open] .orbit-composer .cm-content')));
     await hand.reach("new comment field", () => document.querySelector('.orbit-margin-card[data-card="new"][data-open] .orbit-composer .cm-content'));
     await hand.type("New margin note comment.");
-    await hand.reach("post new comment", () => [...document.querySelectorAll<HTMLElement>('.orbit-margin-card[data-card="new"][data-open] button')].find(b => b.textContent?.trim() === "Post" || b.textContent?.trim() === "Comment" || b.textContent?.trim() === "Send"));
+    await hand.reach("post new comment", () => [...document.querySelectorAll<HTMLElement>('.orbit-margin-card[data-card="new"][data-open] .orbit-composer button')].at(-1));
     await until("new comment becomes a thread", () => (document.querySelector(".orbit-margin-head")?.textContent ?? "").includes("61 open"));
 
     // Jump to the lost passage and open it without leaving the note

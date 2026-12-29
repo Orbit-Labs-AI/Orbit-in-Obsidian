@@ -50,8 +50,8 @@ export class Margins {
     const { ui, stay, keyOf, watch, listed, enter, open: openElsewhere } = this.#need;
     const { life, path, room, ground, inUse, rests } = margin;
     const around = this.#need.around(ground.host);
-    /** What the person wants in this pane; null while he has said nothing. */
-    const wants = state<boolean | null>(null), card = state<ThreadKey | typeof NEW | null>(null), begun = state<WindowInput | null>(null);
+    /** What the person wants in this pane; "peek" opened by pointer rest and folds back on its own, true/false chosen by hand, null default. */
+    const wants = state<boolean | "peek" | null>(null), card = state<ThreadKey | typeof NEW | null>(null), begun = state<WindowInput | null>(null);
     const option = <T>(of: Setting<T>, onChanged?: () => void) => {
       const now = state(stay.setting(of));
       life.own(stay.settings([of as Setting], () => {
@@ -64,8 +64,8 @@ export class Margins {
     const collapses = option(collapseMargin, () => { wants.value = null; });
     const width = option(marginWidth), resolvedToo = option(showResolved);
     const key = derived(() => keyOf(path.value) ?? null), found = state<readonly NotePassage[]>([]), noteComments = state<readonly Comment[]>([]);
-    const visible = derived(() => key.value !== null && (shows.value || wants.value === true));
-    const collapsed = derived(() => listed.value || room.value === "none" || (wants.value === null ? room.value === "moves" && collapses.value : !wants.value));
+    const visible = derived(() => key.value !== null && (shows.value || wants.value === true || wants.value === "peek"));
+    const collapsed = derived(() => listed.value || room.value === "none" || (wants.value === null ? room.value === "moves" && collapses.value : wants.value === false));
     const question = derived((): Question | null => visible.value ? { filter: { on: [key.value!], state: resolvedToo.value ? "all" : "open" }, most: Number.MAX_SAFE_INTEGER } : null);
     const answer = findThreads(stay, life, question).found;
 
@@ -147,11 +147,11 @@ export class Margins {
 
     /** Nothing collapses over a card that is open, a draft, a menu, a field or somebody's words. */
     life.effect(() => {
-      if (wants.value !== true || !collapses.value || room.value !== "moves" || inUse.value || card.value !== null || writingNow() || hasNewDraft.value) return;
-      return life.after(FOLD_MS, () => { if (!inUse.peek() && card.peek() === null && !writingNow()) wants.value = null; });
+      if (wants.value !== "peek" || !collapses.value || room.value !== "moves" || inUse.value || card.value !== null || writingNow() || hasNewDraft.value) return;
+      return life.after(FOLD_MS, () => { if (wants.peek() === "peek" && !inUse.peek() && card.peek() === null && !writingNow()) wants.value = null; });
     });
     /** Pointer rest near the edge opens the collapsed margin when auto-collapse is on (comment.margin-fold). */
-    life.effect(() => { if (rests.value && collapsed.value && !listed.value && room.value === "moves" && collapses.value) wants.value = true; });
+    life.effect(() => { if (rests.value && collapsed.value && !listed.value && room.value === "moves" && collapses.value) wants.value = "peek"; });
 
     const isHere = () => ground.win.peek() === ui.here.win.peek();
     life.own(enter({ show(wanted) {
@@ -159,9 +159,9 @@ export class Margins {
       if (!file || !on || around.about(on)?.path !== path.peek() || !isHere() || wanted.missingComment || listed.peek()) return false;
       const nowRoom = margin.roomNow(width.peek());
       if (nowRoom === "none") return false;
-      const canShow = shows.peek() || wants.peek() === true;
+      const canShow = shows.peek() || wants.peek() === true || wants.peek() === "peek";
       if (!canShow) return false;
-      const isCollapsed = wants.peek() === null ? nowRoom === "moves" && collapses.peek() : !wants.peek();
+      const isCollapsed = wants.peek() === null ? nowRoom === "moves" && collapses.peek() : wants.peek() === false;
       if (isCollapsed && thread !== null) return false;
       if (thread && !rows.peek().some(talk => talk.thread === thread && !isLost(talk))) return false;
       together(() => {
@@ -198,7 +198,7 @@ export class Margins {
         const talk = rows.peek().find(one => one.thread === id);
         if (!talk) return;
         if (!collapsed.peek() || room.peek() === "moves" && !listed.peek()) {
-          together(() => { wants.value = true; begun.value = null; card.value = talk.thread; });
+          together(() => { if (wants.peek() !== "peek") wants.value = true; begun.value = null; card.value = talk.thread; });
           return;
         }
         void openElsewhere({ on: talk.row.on as Key, thread: talk.thread });
