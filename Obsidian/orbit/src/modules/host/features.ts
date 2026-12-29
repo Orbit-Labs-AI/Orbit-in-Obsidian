@@ -1,7 +1,7 @@
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"host.atomic-write","zh":"串行且原子替换文件","en":"Serialize and atomically replace files","what":"Queue writes to the same file and replace files atomically so concurrent readers never see half-written content. Retry a failed directory flush once before reporting a failed save.","level":"advanced"},
+  {"id":"host.atomic-write","zh":"串行且原子替换文件","en":"Serialize and atomically replace files","what":"Queue writes to the same file and replace files atomically so concurrent readers never see half-written content. Use local recovery copies where directory sync is unsupported. Retry other directory sync failures once before reporting a failed save.","level":"advanced"},
   {"id":"host.cli-request","zh":"命令行发起操作请求","en":"Send a request from the command line","what":"Verify the target vault path and staged request copy, run a local JSON operation request up to 1 MiB and write the reply atomically.","level":"advanced"},
   {"id":"host.offline-default","zh":"默认离线并按需启用联网","en":"Keep network and process access optional","what":"Keep network requests and child processes disabled by default until a person enables a feature that requires them, except usage data (telemetry), which is on by default once the first page with its switch has been shown and takes effect immediately when turned off.","level":"advanced"},
   {"id":"host.safe-fetch","zh":"限制外部网页抓取地址","en":"Restrict external card network fetches","what":"Allow remote link card fetches only to verified public HTTPS addresses and refuse private-network redirects.","solo":"changed: require explicit opt-in before fetching remote links","level":"advanced"},

@@ -126,6 +126,7 @@ async function run(app: App, modules: readonly Module[], setup: Omit<Setup, "wor
     let cleanBefore = memory.writable() ? time.now() - 86_400_000 : undefined;
     const disk: Disk = {
       ...files, watch: observe,
+      get keeps() { return files.keeps; },
       async write(path, text) {
         await files.write(path, text);
         await memory.registration?.written(path, text).catch(() => tell(lost));
