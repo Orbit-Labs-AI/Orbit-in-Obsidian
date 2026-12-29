@@ -10,3 +10,24 @@ export { createObsidianProcesses, type ProcessesController, type ProcessStats } 
 export { createClipboard, createObsidianClipboard, detectImageMime, type WebClipboardLike } from "./clipboard.ts";
 export { createBrowserSaveAs, createObsidianSaveAs, sanitizeSaveName } from "./save-as.ts";
 export { createObsidianPrinting, type PrintingController } from "./printing.ts";
+export {
+  applyLinkUpdates,
+  installLinkGuard,
+  updateLinks,
+  type ApplyLinkUpdatesOptions,
+  type LinkGuardOptions,
+  type LinkMove,
+  type LinkPosition,
+  type LinkReference,
+  type LinkUpdate,
+  type LinkUpdateError,
+  type LinkUpdateMap,
+  type PropertyLinkReference,
+  type RepairedLink,
+  type RepairedNote,
+  type TextLinkReference,
+  type UnrepairedLink,
+  type UnrepairedLinkReason,
+  type UpdateLinksOptions,
+  type UpdateLinksResult,
+} from "./link-guard.ts";
