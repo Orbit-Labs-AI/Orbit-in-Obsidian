@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { cards, fetchCard } from "../kit/world/contracts/cards.ts";
 import { commentToTask, comments, postComment } from "../kit/world/contracts/comments.ts";
 import { acceptTask, changeTask, createTask, deleteTask, findTasks, moveBranch, tasks } from "../kit/world/contracts/tasks.ts";
-import { collection, contract, implement, operation, Refusal, updateSettings, shape, switchModule, text, undo, type Module, type Orbit } from "../../src/kernel/index.ts";
+import { collection, contract, implement, key, operation, Refusal, updateSettings, shape, switchModule, text, undo, whole, writes, type Module, type Orbit } from "../../src/kernel/index.ts";
 import { modules } from "../kit/world/modules/index.ts";
 import { serve, type Answer, type Port } from "../kit/world/platform/port.ts";
 import { toolsOf } from "../kit/world/platform/tools.ts";
@@ -280,4 +280,46 @@ test("a setting is checked by its declaration, travels as a record and has a nor
   deepStrictEqual(rows, [1]);
   end.abort();
   deepStrictEqual((await world.finish(orbit.me.call(findTasks, { words: "FIN" }))).out, { found: [id] });
+});
+
+test("undo of a 10,000-change update act completes in one act, reports kept records, and can be undone again in one step", { tags: ["ops.undo"] }, async () => {
+  const rows = collection({ id: "bulk.rows", feature: "bulk.edit", key: { key: key("row") }, fields: { title: text(100) } });
+  const name = { en: "Bulk", zh: "批量" };
+  const bulkCreate = operation({ id: "bulk.create", feature: "bulk.edit", does: "write", agent: "may", name, what: name, input: shape({ count: whole(1, 20_000) }), writes: [writes(rows, { create: true })], says: () => "create" });
+  const bulkUpdate = operation({ id: "bulk.update", feature: "bulk.edit", does: "write", agent: "may", name, what: name, input: shape({ count: whole(1, 20_000), title: text(100) }), writes: [writes(rows, { fields: ["title"] })], says: () => "update" });
+  const editOne = operation({ id: "bulk.one", feature: "bulk.edit", does: "write", agent: "may", name, what: name, input: shape({ id: key("row"), title: text(100) }), writes: [writes(rows, { fields: ["title"] })], says: () => "one" });
+  const bulkContract = contract({ id: "bulk", name, collections: [rows], operations: { bulkCreate, bulkUpdate, editOne } });
+  const bulkMod: Module = {
+    of: bulkContract,
+    load: async () => ({
+      default: implement(bulkContract, () => ({
+        operations: {
+          bulkCreate(tx, { count }) { for (let i = 0; i < count; i++) tx.create(rows, { title: "v0" }, { key: `row:${i}` }); },
+          bulkUpdate(tx, { count, title }) { for (let i = 0; i < count; i++) tx.change(rows, `row:${i}`, { title }); },
+          editOne(tx, { id, title }) { tx.change(rows, id, { title }); },
+        },
+      })),
+    }),
+  };
+  const { world, mac, orbit } = await start(74, [bulkMod]);
+  mac.disk.slow = mac.local.slow = 0;
+  await world.finish(orbit.me.call(bulkCreate, { count: 10_000 }));
+  const updated = await world.finish(orbit.me.call(bulkUpdate, { count: 10_000, title: "v1" }));
+  await world.finish(orbit.me.call(editOne, { id: "row:5000", title: "v2" }));
+  const undone = await world.finish(orbit.me.call(undo, { act: updated.act! }));
+  strictEqual(undone.out.undone, 9_999);
+  deepStrictEqual(undone.out.kept, ["bulk.rows/row:5000/title"]);
+  strictEqual(orbit.me.get(rows, "row:0")?.title, "v0");
+  strictEqual(orbit.me.get(rows, "row:5000")?.title, "v2");
+  strictEqual(orbit.me.get(rows, "row:9999")?.title, "v0");
+  const history = await world.finish(collect(orbit));
+  const undoActs = history.filter(a => a.undoes === updated.act);
+  strictEqual(undoActs.length, 1);
+  strictEqual(undoActs[0]!.do.length, 9_999);
+  const redone = await world.finish(orbit.me.call(undo, { act: undone.act! }));
+  strictEqual(redone.out.undone, 9_999);
+  deepStrictEqual(redone.out.kept, []);
+  strictEqual(orbit.me.get(rows, "row:0")?.title, "v1");
+  strictEqual(orbit.me.get(rows, "row:5000")?.title, "v2");
+  strictEqual(orbit.me.get(rows, "row:9999")?.title, "v1");
 });

@@ -1,10 +1,11 @@
-import type { Act, By, Change } from "./store/act.ts";
+import type { AboutPaths, Act, By, Change } from "./store/act.ts";
 import { collection, contract, operation, writes, type Collection } from "./declare.ts";
 import type { Doing, Plan } from "./gate.ts";
 import { looking } from "./gate.ts";
 import { flag, json, key as recordKey, list, maybe, named, one, privateRead, Refusal, shape, text, whole, type Json, type Of, type Solid } from "./store/schema.ts";
 import type { Store } from "./store/store.ts";
 import { GONE, same as equal, type Head } from "./store/table.ts";
+import type { Work } from "./work.ts";
 
 const fields = { values: named(json(2_000_000), 10_000) }, key = { id: text(300) };
 export const settings = collection({ id: "config.settings", feature: "config.unified-settings", key, fields });
@@ -80,14 +81,88 @@ export function personSettings(module: string, solo: boolean, person: string): s
 
 export interface UndoPlan { readonly act: Act; readonly keep: Set<string> }
 
-export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: Json) => Json, solo: boolean): Map<string, Doing> {
+const UNDO_CHUNK = 256;
+const UNDO_FALLBACK_BATCH = 64;
+const MAX_ALTERNATIVES_CHARS = 19_000;
+
+interface PriorHead {
+  readonly act: string;
+  readonly value: unknown;
+  readonly about?: AboutPaths;
+}
+
+type ChangeIndex = Map<string, Change | Change[]>;
+
+function indexActChanges(changes: readonly Change[]): ChangeIndex {
+  const index: ChangeIndex = new Map();
+  for (const change of changes) {
+    const key = change.in + "\0" + change.id;
+    const existing = index.get(key);
+    if (existing === undefined) index.set(key, change);
+    else if (Array.isArray(existing)) existing.push(change);
+    else index.set(key, [existing, change]);
+  }
+  return index;
+}
+
+function findActChange(index: ChangeIndex, col: string, id: string, path: string): Change | undefined {
+  const entry = index.get(col + "\0" + id);
+  if (!entry) return undefined;
+  if (!Array.isArray(entry)) return Object.hasOwn(entry.set, path) ? entry : undefined;
+  return entry.find(c => Object.hasOwn(c.set, path));
+}
+
+function priorHeadOf(priorAct: Act, before: Change, path: string): PriorHead {
+  const fields = before.for?.[path];
+  const about = fields && Object.fromEntries(Object.entries(fields).map(([name, ids]) => [name, ids.map(a => a === "this" ? priorAct.act : a)]));
+  return { act: priorAct.act, value: before.set[path], ...(about && { about }) };
+}
+
+async function fetchActsByFile(
+  store: Store,
+  wanted: ReadonlySet<string>,
+  signal: AbortSignal,
+  breathe: () => Promise<void>,
+  visit: (act: Act) => Promise<void>,
+): Promise<void> {
+  if (!wanted.size) return;
+  const remaining = new Set(wanted);
+  for (const [, file] of store.log.files) {
+    if (!remaining.size) break;
+    const batch = new Set<string>();
+    for (const id of remaining) if (file.holds.has(id)) batch.add(id);
+    if (!batch.size) continue;
+    for (const id of batch) remaining.delete(id);
+    const found = await store.log.findAll(batch);
+    signal.throwIfAborted();
+    for (const act of found.values()) {
+      await visit(act);
+      await breathe();
+      signal.throwIfAborted();
+    }
+  }
+  if (!remaining.size) return;
+  const leftover = [...remaining];
+  for (let i = 0; i < leftover.length; i += UNDO_FALLBACK_BATCH) {
+    const found = await store.log.findAll(new Set(leftover.slice(i, i + UNDO_FALLBACK_BATCH)));
+    signal.throwIfAborted();
+    for (const act of found.values()) {
+      await visit(act);
+      await breathe();
+      signal.throwIfAborted();
+    }
+  }
+}
+
+export function doings(store: Store, find: (name: string) => Collection<any> | undefined, check: (module: string, name: string, value: Json) => Json, solo: boolean, work?: Work): Map<string, Doing> {
   const put = (tx: Parameters<Doing["do"]>[0], layer: string, module: string, name: string, value: Json): void => {
     const table = layer === "device" ? deviceSettings : settings, id = layer === "person" ? personSettings(module, solo, tx.by.person) : module;
     if (!id) throw new Refusal("not-allowed", "a team setting needs a named person");
     const values = { [name]: value };
     if (tx.get(table, id)) tx.change(table, id, { values }); else if (value !== null) tx.create(table, { values }, { key: id });
   };
-  type Step = { readonly change: Change; readonly path: string; readonly before: Head[] | undefined };
+  type Step = { readonly change: Change; readonly path: string; before: PriorHead[] | undefined };
+  const breathe = () => work ? work.breathe() : Promise.resolve();
   return new Map<string, Doing>([
     [agree.id, { do(tx, input: Of<typeof agree.input>) {
       const row = tx.need(questions, input.question);
@@ -96,21 +171,78 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
     } }],
     [stopWaiting.id, { do: (_, input: Of<typeof stopWaiting.input>) => ({ without: store.missing(input.of, input.key) }) }],
     [undo.id, looking<{ act: string }, { undone: number; kept: readonly string[] }, never, UndoPlan & { steps: Step[] }>({
-      async look({ act: id }) {
+      async look({ act: id }, eye) {
         const act = await store.log.find(id);
         if (!act) throw privateRead();
-        const steps = await Promise.all(act.do.map(async change => {
-          const of = find(change.in);
+        const collections = new Set<string>();
+        for (let i = 0; i < act.do.length; i++) {
+          collections.add(act.do[i]!.in);
+          if (i > 0 && i % UNDO_CHUNK === 0) { await breathe(); eye.signal.throwIfAborted(); }
+        }
+        for (const name of collections) {
+          const of = find(name);
           if (of && !store.has(of)) await store.load(of);
-          if (change.made && change.in !== settings.id && change.in !== deviceSettings.id) return [{ change, path: GONE, before: [] as Head[] }];
-          return Promise.all(Object.keys(change.set).map(async path => ({ change, path, before: await prior(store, change, path) })));
-        }));
-        return { act, steps: steps.flat(), keep: new Set() };
+          eye.signal.throwIfAborted();
+        }
+        const steps: Step[] = [];
+        const needed = new Map<string, { readonly step: number; readonly slot: number }[]>();
+        const pendingSlots: (PriorHead | undefined)[][] = [];
+        const pendingStepIndexes: number[] = [];
+        for (let i = 0; i < act.do.length; i++) {
+          const change = act.do[i]!;
+          if (change.made && change.in !== settings.id && change.in !== deviceSettings.id) {
+            steps.push({ change, path: GONE, before: [] });
+          } else {
+            for (const path of Object.keys(change.set)) {
+              const over = Object.hasOwn(change.over ?? {}, path) ? change.over![path]! : [];
+              if (!over.length) {
+                steps.push({ change, path, before: [] });
+                continue;
+              }
+              const stepIndex = steps.length;
+              const slots: (PriorHead | undefined)[] = new Array(over.length);
+              steps.push({ change, path, before: undefined });
+              pendingStepIndexes.push(stepIndex);
+              pendingSlots.push(slots);
+              for (let slot = 0; slot < over.length; slot++) {
+                const priorId = over[slot]!;
+                let refs = needed.get(priorId);
+                if (!refs) needed.set(priorId, refs = []);
+                refs.push({ step: pendingSlots.length - 1, slot });
+              }
+            }
+          }
+          if (i > 0 && i % UNDO_CHUNK === 0) { await breathe(); eye.signal.throwIfAborted(); }
+        }
+        await fetchActsByFile(store, new Set(needed.keys()), eye.signal, breathe, async priorAct => {
+          const refs = needed.get(priorAct.act);
+          if (!refs) return;
+          needed.delete(priorAct.act);
+          const index = indexActChanges(priorAct.do);
+          for (let i = 0; i < refs.length; i++) {
+            const ref = refs[i]!;
+            const step = steps[pendingStepIndexes[ref.step]!]!;
+            const before = findActChange(index, step.change.in, step.change.id, step.path);
+            if (before) pendingSlots[ref.step]![ref.slot] = priorHeadOf(priorAct, before, step.path);
+            if (i > 0 && i % UNDO_CHUNK === 0) { await breathe(); eye.signal.throwIfAborted(); }
+          }
+        });
+        for (let i = 0; i < pendingSlots.length; i++) {
+          const slots = pendingSlots[i]!;
+          if (!slots.includes(undefined)) steps[pendingStepIndexes[i]!]!.before = slots as PriorHead[];
+          if (i > 0 && i % UNDO_CHUNK === 0) { await breathe(); eye.signal.throwIfAborted(); }
+        }
+        return { act, steps, keep: new Set() };
       },
       do(tx, _, { act, steps, keep }) {
         const created: { of: Collection<any>; id: string; target: string }[] = [];
-        let undone = 0;
+        let undone = 0, altChars = 0;
         const kept: string[] = [], alternatives: string[] = [];
+        const addAlt = (entry: string) => {
+          if (altChars >= MAX_ALTERNATIVES_CHARS) return;
+          alternatives.push(entry);
+          altChars += entry.length + 2;
+        };
         for (const { change, path, before } of steps) {
           const of = find(change.in), id = change.id, target = `${change.in}/${id}/${path}`;
           const leave = () => { keep.add(change.in); kept.push(target); };
@@ -120,7 +252,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           const old = before[0];
           if (before.some(h => !equal(h.value, old?.value) || !equal(h.about, old?.about))) {
             leave();
-            alternatives.push(target + ": " + before.map(h => h.stamp.act).join(", "));
+            addAlt(target + ": " + before.map(h => h.act).join(", "));
             continue;
           }
           if (old && !table.accepts(path, old.value)) { leave(); continue; }
@@ -128,7 +260,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
             const last = table.lastChanges(id).map(table.name), covered = old?.about?.["*"]?.map(table.name) ?? [];
             if (!tx.get(of, id) || (change.made ? !last.every(same) : old?.value !== true || !equal(last.sort(), covered.sort()))) {
               leave();
-              if (!change.made) alternatives.push(target + ": keep / delete");
+              if (!change.made) addAlt(target + ": keep / delete");
               continue;
             }
             if (change.made) { created.push({ of, id, target }); continue; }
@@ -145,7 +277,7 @@ export function doings(store: Store, find: (name: string) => Collection<any> | u
           undone++;
         }
         if (!undone && !kept.length) throw new Refusal("stale", "there is nothing to take back");
-        if (alternatives.length) tx.say(alternatives.join("; ").slice(0, 19_000));
+        if (alternatives.length) tx.say(alternatives.join("; ").slice(0, MAX_ALTERNATIVES_CHARS));
         return { undone, kept };
       },
     })],
