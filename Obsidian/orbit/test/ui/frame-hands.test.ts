@@ -7,6 +7,7 @@ import { createElement } from "preact";
 import { h, state } from "../../src/ui/component.ts";
 import { mount } from "../../src/ui/mount.ts";
 import { EmptyState } from "../../src/ui/parts/empty-state/empty-state.ts";
+import { Page } from "../../src/ui/parts/page/page.ts";
 import { SettingListEditor } from "../../src/ui/settings-row/settings-row.ts";
 import { absence, explain } from "../../src/ui/shell/absence.ts";
 import { registerLinks } from "../../src/ui/shell/links.ts";
@@ -223,5 +224,55 @@ describe("frame-sight", () => {
     const nextRemove = box.querySelector<HTMLButtonElement>(".orbit-setting-list-editor-entry button")!;
     nextRemove.click();
     assert.equal(env.dom.document.activeElement, box.querySelector("[data-first]"));
+  });
+
+  it("Page clears cached toolbar measurements and re-folds when host.css changes at the same width", t => {
+    const env = domHost();
+    t.after(() => env.dispose());
+    const box = env.dom.document.createElement("div");
+    env.dom.document.body.appendChild(box);
+    const css = signal(0);
+    const view = state("all");
+    const mounted = mount({ ...env.host, css }, box, () => h(Page, {
+      title: ["任务", "Tasks"],
+      views: {
+        label: ["视图", "Views"],
+        value: view,
+        options: [
+          { id: "all", label: ["全部任务", "All tasks"], icon: "list" },
+          { id: "mine", label: ["我的任务", "My tasks"], icon: "user" },
+        ],
+      },
+      tools: [{ id: "filter", label: ["筛选", "Filter"], icon: "filter", onPress: () => {} }],
+    }));
+    t.after(() => mounted.end());
+
+    const top = box.querySelector<HTMLElement>(".orbit-page-top")!;
+    const bar = box.querySelector<HTMLElement>(".orbit-page-bar")!;
+    const second = box.querySelector<HTMLElement>(".orbit-page-second")!;
+    let enlarged = false;
+    Object.defineProperty(bar, "clientWidth", { configurable: true, get: () => 600 });
+    Object.defineProperty(bar, "scrollWidth", {
+      configurable: true,
+      get: () => (enlarged && Number(top.dataset.fold ?? 0) < 1 ? 680 : 560),
+    });
+    Object.defineProperty(second, "clientWidth", { configurable: true, get: () => 600 });
+    Object.defineProperty(second, "scrollWidth", {
+      configurable: true,
+      get: () => (enlarged && Number(top.dataset.turn ?? 0) < 1 ? 660 : 540),
+    });
+
+    css.value += 1;
+    assert.equal(top.dataset.fold, "0");
+    assert.equal(top.dataset.turn, "0");
+
+    enlarged = true;
+    (env.host.hands as unknown as { value: { form: "computer"; keyboard: "keys" } }).value = { form: "computer", keyboard: "keys" };
+    assert.equal(top.dataset.fold, "0");
+    assert.equal(top.dataset.turn, "0");
+
+    css.value += 1;
+    assert.equal(top.dataset.fold, "1");
+    assert.equal(top.dataset.turn, "1");
   });
 });
