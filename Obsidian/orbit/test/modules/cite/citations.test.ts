@@ -12,13 +12,13 @@ const work: Work = { ...book, label: "tyack2024deep", made: labels(book) };
 const index = new Map([[work.label, work]]);
 const apply = (text: string, changes: readonly NoteChange[]) => [...changes].sort((a,b) => b.from-a.from).reduce((s,e)=>s.slice(0,e.from)+e.insert+s.slice(e.to),text);
 
-test("cite.look-up: offline until this device opts in, never turn a path or pasted paragraph into a question", () => {
+test("cite.look-up: offline until this device opts in, never turn a path or pasted paragraph into a question", { tags: ["cite.look-up"] }, () => {
   assert.deepEqual([askRegisters.for, askRegisters.normal], ["device", false]);
   for (const bad of ["Private/my file.md", "[[Journal]]", "See 10.1000/182 for details. More.", "line\nline", "https://example.org/path", "file:private", "a\\b", "10.1000/182?note=secret"]) assert.equal(question(bad), null);
   assert.equal(question("https://doi.org/10.1000/182")?.value,"10.1000/182");
 });
 
-test("cite.styles: four styles, stable labels and the closest folder", () => {
+test("cite.styles: four styles, stable labels and the closest folder", { tags: ["cite.styles"] }, () => {
   assert.equal(pickLabel(book,new Set()),work.label);
   assert.equal(pickLabel(book,new Set([work.label])),work.label+"a");
   assert.equal(styleAt("a/b/p.md", "plain", { a: "apa", "a/b": "ieee" }), "ieee");
@@ -30,7 +30,7 @@ test("cite.styles: four styles, stable labels and the closest folder", () => {
   }
 });
 
-test("cite.set: unsaved text stays, each citation adds a mark, one ordinary entry", () => {
+test("cite.set: unsaved text stays, each citation adds a mark, one ordinary entry", { tags: ["cite.set"] }, () => {
   const s = "Unsaved\r\n\r\nText";
   const once = apply(s,append(read(s),[work],"plain","", {from:s.length,to:s.length}));
   const twice = apply(once,append(read(once),[work],"plain","", {from:s.length,to:s.length}));
@@ -39,7 +39,7 @@ test("cite.set: unsaved text stays, each citation adds a mark, one ordinary entr
   assert.ok(twice.startsWith(s+"[^tyack2024deep][^tyack2024deep]\r\n"));
 });
 
-test("cite.bibliography: leave code, ordinary footnotes, continuations and hand edits intact", () => {
+test("cite.bibliography: leave code, ordinary footnotes, continuations and hand edits intact", { tags: ["cite.bibliography"] }, () => {
   const start = "`[^fake]` [^1] [^tyack2024deep]\n\n[^1]: side note\n\n## Books\n\n[^tyack2024deep]: ";
   const tail = " remark\n    and more";
   const s = start+entry(work,"plain")+tail;
@@ -48,19 +48,19 @@ test("cite.bibliography: leave code, ordinary footnotes, continuations and hand 
   assert.deepEqual(bibliography(read(start+"my words"),index,"apa","").left,[work.label]);
 });
 
-test("cite.adopt: keep hand-written words, replace both marks, leave lookalikes in code", () => {
+test("cite.adopt: keep hand-written words, replace both marks, leave lookalikes in code", { tags: ["cite.adopt"] }, () => {
   const s="[^n] [^n] `[^n]`\n\n[^n]: human words";
   const out=apply(s,adopt(read(s),"n",work,"plain","",false).changes);
   assert.match(out,/^\[\^tyack2024deep\] \[\^tyack2024deep\] `\[\^n\]`/);
   assert.ok(out.endsWith("human words"));
 });
 
-test("cite.same-work: identifiers agree despite case, a title is only a proposal", () => {
+test("cite.same-work: identifiers agree despite case, a title is only a proposal", { tags: ["cite.same-work"] }, () => {
   assert.equal(same(book,{...book, doi:"https://doi.org/10.1000/182"}),"same");
   assert.equal(same(book,{...book, doi:"10.1000/183"}),"maybe");
 });
 
-test("cite.files: strings, nested braces, crossrefs, a damaged record, both round trips", () => {
+test("cite.files: strings, nested braces, crossrefs, a damaged record, both round trips", { tags: ["cite.files"] }, () => {
   const data = parseFile('@string{pub="Co"}\n@bad{broken\n@book{b,title={Ocean},publisher=pub}\n@inbook{x,title={D{ee}p},crossref={b},custom={a b},author={Smith, Jo and Wu, A}}');
   assert.equal(data.errors.length,1);
   const x = data.rows[1]!;
@@ -68,13 +68,13 @@ test("cite.files: strings, nested braces, crossrefs, a damaged record, both roun
   for(const bib of [true,false]) assert.deepEqual(parseFile(serialize([x],bib)).rows[0],x);
 });
 
-test("cite.rules: all thirteen findings read actual footnotes, not code", () => {
+test("cite.rules: all thirteen findings read actual footnotes, not code", { tags: ["cite.rules"] }, () => {
   const w = {...work,also:["2"], kind:"page" as const, authors:[], notice:"retracted" as const, published:"10.1000/193",unreachable:"2024-01-01" as const};
   const note="[^tyack2024deep] [^2] ^[words] [^missing]\n\n[^2]: test\n[^tyack2024deep]: "+entry(work,"plain")+"\n[^unused]: extra\n\n## More\n";
   assert.deepEqual(new Set(problems(read(note),new Map([[work.label,w],["2",w]]),"apa","").map(x=>x.rule)),new Set(citeRules.map(x=>x.id)));
 });
 
-test("cite.check-online: DOI fallback only after 404, markup removed, retraction visible",async()=>{
+test("cite.check-online: DOI fallback only after 404, markup removed, retraction visible", { tags: ["cite.check-online"] },async()=>{
   const urls:string[]=[];
   const results=await lookup("10.1000/182",async url=>{
     urls.push(url);
@@ -84,7 +84,7 @@ test("cite.check-online: DOI fallback only after 404, markup removed, retraction
   assert.deepEqual([results[0]?.title,results[0]?.notice,results[0]?.sure],["Deep dives","retracted",true]);
 });
 
-test("cite.zotero: only local GET, no redirect, each failure rests thirty seconds",async()=>{
+test("cite.zotero: only local GET, no redirect, each failure rests thirty seconds", { tags: ["cite.zotero"] },async()=>{
   let clock=0;
   const requests:string[]=[];
   const search=zotero(()=>clock);
