@@ -1,0 +1,65 @@
+import assert from "node:assert/strict"
+import { docmodelModule, getBlocks, growingAnswers, patchNote } from "../../../src/contracts/docmodel.ts"
+import type { GrowingAnswers } from "../../../src/contracts/docmodel.ts"
+import { documentModule } from "../../../src/contracts/document.ts"
+import { agentEntry, contract, files, implement, offer, pages, Refusal } from "../../../src/kernel/index.ts"
+import type { AgentEntry, Call, Context, FileInfo, Files, Module, Of, Operation, Setup } from "../../../src/kernel/index.ts"
+import { Device, World } from "../../kit/world/world.ts"
+import { MemoryPages } from "./pages.ts"
+
+const modules: readonly Module[] = [
+  { of: docmodelModule, load: () => import("../../../src/modules/docmodel/index.ts") },
+  { of: documentModule, load: () => import("../../../src/modules/document/index.ts") },
+]
+export const DELTA = "Projects/Delta.md"
+export const TEXT = "# Delta\n\nThe coast retreats each year.\n\n## Sediment\n\nThe dam holds back 120 million tonnes.\n\n- [ ] call Anna\n- [ ] ask for the figures\n\n## Money\n\nNobody has paid yet.\n"
+
+export class Desk extends Device {
+  readonly pages: MemoryPages
+  readonly hasPages: boolean
+  constructor(world: World, notes = new MemoryPages(), hasPages = true, more: readonly Module[] = []) { super(world, [...modules, ...more], "ada"); this.pages = notes; this.hasPages = hasPages }
+  override setup(): Setup {
+    const info = (path: string): FileInfo => ({ path, bytes: this.pages.files.get(path)!.length, changed: 1, folder: false })
+    const vault: Files = {
+      all: () => [...this.pages.files.keys()].map(info), get: path => (this.pages.files.has(path) ? info(path) : undefined),
+      read: async path => this.pages.files.get(path)!, bytes: async path => new TextEncoder().encode(this.pages.files.get(path)!),
+      write: async () => false, move: async () => false, trash: async () => {},
+    }
+    const base = super.setup()
+    return { ...base, services: [...base.services!, offer(files, vault), ...(this.hasPages ? [offer(pages, this.pages)] : [])] }
+  }
+  get agent() { return this.orbit.as({ person: "ada", agent: { id: "alphaino" } } as never, "tool") }
+  finish<T>(call: Call<T, never>) { return this.world.finish(call.then(({ out }) => out)) }
+  read(input: Of<typeof getBlocks["input"]>) { return this.finish(this.agent.call(getBlocks, input)) }
+  patch(input: Of<typeof patchNote["input"]>) { return this.finish(this.agent.call(patchNote, input)) }
+  async refused(input: Of<typeof patchNote["input"]>) {
+    const why = await this.patch(input).then(() => null, (error: unknown) => error)
+    assert.ok(why instanceof Refusal, String(why))
+    return why
+  }
+}
+export async function desk(texts: Readonly<Record<string, string>> = { [DELTA]: TEXT }, hasPages = true, more: readonly Module[] = []) {
+  const one = new Desk(new World(), undefined, hasPages, more)
+  for (const [path, text] of Object.entries(texts)) one.pages.files.set(path, text)
+  await one.open()
+  return one
+}
+
+const agentModule = contract({ id: "agent", name: { en: "Agent", zh: "智能体" }, what: { en: "Runs agents.", zh: "运行智能体。" }, uses: [agentEntry] })
+/** A desk at which agents work: every run has its own end and may do only what it names. */
+export async function deskWithRuns(texts?: Readonly<Record<string, string>>) {
+  let context: Context | undefined
+  const one = await desk(texts, true, [{ of: agentModule, load: async () => ({ default: implement(agentModule, given => { context = given; return {} }) }) }])
+  await one.world.finish(one.orbit.part("agent").start())
+  const entry: AgentEntry = context!.use(agentEntry)
+  let answers: GrowingAnswers | undefined
+  one.orbit.me.items(growingAnswers, items => { answers = items[0]?.code })
+  await one.world.finish(one.orbit.part("docmodel").start())
+  await one.world.run()
+  const run = (id: string, allows: readonly Operation<any, any>[] = [getBlocks, patchNote]) => {
+    const stop = new AbortController()
+    const bounds: Parameters<AgentEntry["open"]>[0]["bounds"] = ({ operation }) => allows.includes(operation) ? { yes: true } : { yes: false, code: "not-allowed", says: { en: operation.id, zh: operation.id } }
+    return { stop, speaker: entry.open({ from: one.orbit.me, agent: { id }, signal: stop.signal, bounds }) }
+  }
+  return { one, run, answers: answers! }
+}

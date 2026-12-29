@@ -200,7 +200,7 @@ export const keepIntent = operation({
 
 export type NoteWhy =
   | "changed" | "unsure" | "gone" | "words" | "overlap" | "spills" | "broken" | "managed"
-  | "conflict" | "reused" | "busy" | "stopped" | "no-note" | "homeless" | "closed";
+  | "conflict" | "reused" | "busy" | "stopped" | "no-note" | "exists" | "homeless" | "closed";
 export interface NoteCandidate { readonly at: string; readonly text: string }
 export interface NoteRefusal {
   readonly edit: number;
@@ -251,6 +251,48 @@ export const growingAnswers = point<Record<never, never>, GrowingAnswers>({
   eager: true,
 });
 
+/** A note as it reads at this moment, with what is typed and not saved yet. Line ends are LF, and every offset counts in `text`. */
+export interface NoteText {
+  readonly path: string;
+  readonly version: string;
+  readonly text: string;
+  /** The headings in order; `from` to `to` is the whole section. */
+  readonly headings: readonly { readonly level: number; readonly title: string; readonly from: number; readonly to: number }[];
+}
+export interface NoteChange { readonly from: number; readonly to: number; readonly insert: string }
+export interface ManagedWrite {
+  /** Path of the note or its lasting key. */
+  readonly file: string;
+  /** The module that writes. Of all regions that modules keep, only its own are open to it. */
+  readonly module: string;
+  /** As in docmodel.patch: with the same key it is written once. It belongs to the module and the caller. */
+  readonly key?: string | undefined;
+  /** `none` for upkeep that a person hasn't asked for: it is no step of his undo. */
+  readonly undo: "own step" | "none";
+  /** Works the changes out from the note of the moment, at once and without waiting. It may run again if the note changes before it is written. None: nothing is written. What it throws ends the call. */
+  make(now: NoteText): readonly NoteChange[];
+}
+export interface ManagedCreate {
+  /** Path in the vault, with `.md`. Missing folders are made. */
+  readonly path: string;
+  readonly module: string;
+  readonly key?: string | undefined;
+  readonly text: string;
+}
+/** Notes for modules that work out by themselves what to write. The rights of `caller` count as in docmodel.get and docmodel.patch, and each call is refused as these are, with a Refusal. */
+export interface ManagedNotes {
+  read(request: { readonly file: string }, caller: Caller): Promise<NoteText>;
+  write(request: ManagedWrite, caller: Caller): Promise<NoteWritten>;
+  /** Refused with `exists` if a note stands there by now. `back` is empty: nothing here deletes a note. */
+  create(request: ManagedCreate, caller: Caller): Promise<NoteWritten>;
+}
+export const managedNotes = point<Record<never, never>, ManagedNotes>({
+  id: "docmodel.managed",
+  feature: "docmodel.managed-regions",
+  name: { en: "Notes for modules", zh: "供模块读写笔记" },
+  eager: true,
+});
+
 export interface NoteRegion { readonly from: number; readonly to: number }
 /** Parts of a note that a module writes by itself. Whoever else would touch them is told which operation to use. */
 export const noteRegions = point<{ readonly use: string }, (text: string) => Iterable<NoteRegion>>({
@@ -267,7 +309,7 @@ export const docmodelModule = contract({
   what: { en: "Reads notes as blocks and is the only one that writes into them, exactly where it was meant.", zh: "按块读取笔记，并作为唯一的写入途径，只改指定的位置。" },
   collections: [intents],
   operations: { getBlocks, getOutline, patchNote, keepIntent },
-  points: [growingAnswers, noteRegions],
+  points: [growingAnswers, managedNotes, noteRegions],
   gives: [give(growingAnswers, { id: "docmodel.growing", feature: "docmodel.drafts", data: {} })],
   skill: {
     en: "To change a note: docmodel.get-outline if it is long, docmodel.get for the part you need, then docmodel.patch with `since` = the version you read and `at` = the places you were given. Copy places, never make them up. Prefer `words` for a small change. If it is refused, nothing was written: the refusal gives the fresh version, place and text, so decide again with these and call once more. Never retype a whole note to change a part of it.",
