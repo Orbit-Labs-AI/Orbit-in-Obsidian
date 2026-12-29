@@ -467,7 +467,7 @@ export const getState = operation({
   feature: "logs.state",
   does: "read",
   agent: "may",
-  name: { zh: "查看当前状态", en: "Read current state" },
+  name: { zh: "读取当前状态", en: "Read current state" },
   what: { zh: "列出正在进行、等待、同步和无法继续的事项，附原因与可做的一步，最急的在前。等本人决定的事在 inbox.list。", en: "Lists what is running, waiting, syncing or blocked right now, with the reason and one action for each, the most urgent first. What waits for the person's decision is in inbox.list." },
   input: shape({
     bucket: maybe(one(stateBuckets, { zh: "只列这一类", en: "Only this group" })),

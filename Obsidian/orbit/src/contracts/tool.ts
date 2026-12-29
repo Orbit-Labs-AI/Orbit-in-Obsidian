@@ -34,7 +34,7 @@ export const getHelp = operation({
 export const change = shape({
   operation: text(200, { zh: "哪个操作，例如 task.create；名称和字段用 tool.get-help 查", en: "Which operation, such as task.create; tool.get-help tells names and fields" }),
   input: json(limits.input, { zh: "这个操作的输入", en: "The input of that operation" }),
-  expect: maybe(list(text(1_600), 50, { zh: "读到的 revision；要替换或删除别人写的内容时必须带上", en: "The revisions that you have read; without them nothing that a person wrote is replaced or deleted" })),
+  expect: maybe(list(text(1_600), 50, { zh: "读到的版本号；要替换或删除别人写的内容时必须带上", en: "The revisions that you have read; without them nothing that a person wrote is replaced or deleted" })),
 });
 export type Change = Of<typeof change>;
 /** Stands in the input of a later change for something that an earlier one returns: `{ "$step": 1, "get": "task" }`. */

@@ -7,6 +7,10 @@ import { paths } from "../imports.ts";
 const names: Readonly<Record<string, string>> = {
   "Orbit in Obsidian": "The full product name in the glossary",
   Orbit: "The product's short name",
+  MCP: "Model Context Protocol",
+  ORBIT_MCP_TOKEN: "The environment variable read by the client",
+  Cursor: "The editor offered as an example of an external program",
+  '{"$step": 1, "get": "task"}': "A literal tool input referring to the result of a previous step",
   Obsidian: "The host application",
   "Obsidian Sync": "The host's synchronization service",
   "Orbit Sync": "The legacy plugin named in the simultaneous-carrier warning",

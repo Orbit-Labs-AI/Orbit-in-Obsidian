@@ -5,12 +5,11 @@ import type { Day, Key, Of, Operation, Revision } from "../../../kernel/index.ts
 import { localDay } from "../../../shared/day.ts";
 import { foldText } from "../../../shared/match/fold.ts";
 import {
-  AlertBar, asWritten, Button, dateSlip, dayWords, EmptyState, fill, FootLine, h, list, LoadingState, menu, Page, pair, popover, sentence, state, StateMark, together,
+  AlertBar, asWritten, Beside, Button, dateSlip, dayWords, EmptyState, fill, FootLine, h, list, LoadingState, menu, Page, pair, popover, sentence, state, StateMark, together,
   type Child, type Fact, type Line, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { why, type Here } from "./here.ts";
 import type { Head } from "./index.ts";
-import { Beside } from "./parts.ts";
 import { reportDialog } from "./report-dialog.ts";
 import { runDetail } from "./run-detail.ts";
 

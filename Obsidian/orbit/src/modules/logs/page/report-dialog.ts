@@ -1,9 +1,8 @@
 import { exportReport } from "../../../contracts/logs.ts";
 import { clipboard } from "../../../contracts/services.ts";
 import type { Of } from "../../../kernel/index.ts";
-import { AlertBar, Checkbox, h, LoadingState, openDialog, state, toast, type From, type Words } from "../../../ui/index.ts";
+import { AlertBar, Checkbox, Excerpt, h, LoadingState, openDialog, state, toast, type From, type Words } from "../../../ui/index.ts";
 import { why, type Here } from "./here.ts";
-import { Excerpt } from "./parts.ts";
 
 const words = {
   title: ["复制报告", "Copy a report"], copy: ["复制", "Copy"], text: ["将要复制的文字", "The text to copy"],

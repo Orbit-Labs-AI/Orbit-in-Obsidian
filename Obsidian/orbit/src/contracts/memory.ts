@@ -45,7 +45,7 @@ export const standings = {
 export type Standing = keyof typeof standings;
 
 const at = text(limits.address, {
-  zh: "来源的位置：笔记或其中的块（docmodel.get 给出的 at）、评论、任务、决策、消息、对话中的一条，另一条记忆，或网址",
+  zh: "来源的位置：笔记或其中的块（读取笔记时返回的位置）、评论、任务、决策、消息、对话中的一条，另一条记忆，或网址",
   en: "Where it comes from: a note or a block of it as docmodel.get names it, a comment, task, decision, message, an entry of a chat, another memory, or a web address",
 });
 const quote = text(limits.quote, { zh: "那里的原话，照抄", en: "The exact words that stand there" });
@@ -110,7 +110,7 @@ export const memoryRefusals = {
   "no-name": { zh: "请写下归在哪里", en: "Say what it is about" },
   "no-person": { zh: "找不到这个人。没有账号的人写成 people/名字", en: "Nobody is known by that ID. For somebody without an account write people/NAME" },
   "no-project": { zh: "找不到这个项目", en: "This project can't be found" },
-  "no-time": { zh: "时间请写成 2026-12、2026-W52 或 2026-12-29", en: "Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29" },
+  "no-time": { zh: "时间请写成年月、年和周次或年月日，例如 2026-12 或 2026-12-29", en: "Write a stretch of time as 2026-12, 2026-W52 or 2026-12-29" },
   secret: { zh: "这像是密码或密钥。记忆会随提问发给模型，所以没有记下", en: "This looks like a password or key. Memories go to a model with your questions, so it was not kept" },
   "own-act": { zh: "共享由本人来做", en: "Sharing is up to the person himself" },
   alone: { zh: "这个工作空间里只有你一个人，没有人可以共享", en: "You are alone in this workspace, so there is nobody to share it with" },
@@ -386,7 +386,7 @@ export const setLook = operation({
   refuses: { "not-allowed": { zh: "只能由本机核对来源", en: "Only this device can record source checks" } },
 });
 
-const settingPlace = { for: "person", at: "agents/answers" } as const;
+const settingPlace = { for: "person", agent: "asks", at: "agents/answers" } as const;
 export const goesAlong = setting({
   id: "memory.along", feature: "memory.along", ...settingPlace, level: "main", order: 50, type: flag(), normal: true,
   name: { zh: "提问时带上相关记忆", en: "Let fitting memories go along" },

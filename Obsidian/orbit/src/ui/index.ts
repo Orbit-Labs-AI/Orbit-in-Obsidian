@@ -10,6 +10,7 @@ export { mount, type Mounted } from "./mount.ts";
 export { Contribution } from "./contribution.ts";
 export type { AnswerState, KernelScreen, KernelStay, Stop, Surface } from "./surface.ts";
 export type { MarginCard, MarginContent } from "./parts/margin/margin.ts";
+export { Beside, Excerpt, Opened } from "./logs.ts";
 export { Native } from "./native.ts";
 export { ActionRow } from "./parts/action-row/action-row.ts";
 export { Advanced } from "./parts/advanced/advanced.ts";

@@ -3,10 +3,9 @@ import { openNote } from "../../../contracts/detail.ts";
 import { getRun, type RunChangedRef, type RunKey, type RunOutcome, type RunReadRef } from "../../../contracts/logs.ts";
 import type { Key, Of } from "../../../kernel/index.ts";
 import {
-  ActionRow, AlertBar, asWritten, Button, Disclosure, fill, h, list, LoadingState, pair, sentence, state, type Child, type State, type ToolbarAction, type Words,
+  ActionRow, AlertBar, asWritten, Button, Disclosure, fill, h, list, LoadingState, Opened, pair, sentence, state, type Child, type State, type ToolbarAction, type Words,
 } from "../../../ui/index.ts";
 import { why, type Here } from "./here.ts";
-import { Opened } from "./parts.ts";
 
 type Run = Of<typeof getRun.output>;
 

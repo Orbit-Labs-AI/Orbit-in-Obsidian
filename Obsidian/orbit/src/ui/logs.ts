@@ -1,5 +1,7 @@
 import { createElement } from "preact";
-import { Button, component, s } from "../../../ui/index.ts";
+import { component } from "./component.ts";
+import { Button } from "./parts/button/button.ts";
+import { s } from "./schema.ts";
 
 export const Beside = component({
   id: "logs-beside",
@@ -38,4 +40,5 @@ export const Excerpt = component({
   role: "group",
   keys: [],
   states: { rest: ["一段文字", "A text"], long: ["很长时在自己里面滚动", "A long one scrolls inside itself"] },
-}, ui => ({ label, text }) => createElement("pre", { ...ui.at(), tabIndex: 0, role: "group", "aria-label": ui.say(label) }, text));
+}, ui => ({ label, text }) => createElement("pre", { ...ui.at(), tabIndex: 0, role: "group", "aria-labelledby": ui.id("label") },
+  createElement("span", { id: ui.id("label"), hidden: true }, ui.say(label)), text));

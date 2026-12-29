@@ -23,6 +23,9 @@ import { Device, World } from "../kit/world/world.ts";
 type Category = "rights" | "money-or-limit" | "sends-data" | "protection";
 
 const ASKING_SETTINGS: Readonly<Record<string, { readonly category: Category; readonly reason: string }>> = {
+  "memory.along": { category: "sends-data", reason: "Allows memories to accompany a question sent to a model." },
+  "memory.by-itself": { category: "protection", reason: "Allows agents to remember personal information while answering." },
+  "memory.most-along": { category: "money-or-limit", reason: "Changes the limit on memories that may accompany one question." },
   "agent.full-access": { category: "rights", reason: "Lets agents change records directly without asking first." },
   "agent.program-paths": { category: "rights", reason: "Sets external agent executable paths run on this device." },
   "git.program": { category: "rights", reason: "Sets the external Git executable path run on this device." },
