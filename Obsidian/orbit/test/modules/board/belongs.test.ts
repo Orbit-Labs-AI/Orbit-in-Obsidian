@@ -11,6 +11,7 @@ import { foldersOf, loadsOf, placed, placeOf, pressed } from "../../../src/modul
 import { belongsLines } from "../../../src/modules/board/view/belongs.ts"
 import { Rows } from "../../../src/modules/board/view/rows.ts"
 import { createSavedView } from "../../../src/modules/board/views.ts"
+import { calledOf } from "../../../src/modules/board/notes.ts"
 import { notesOf } from "../../../src/shared/tasks.ts"
 import { screens } from "../../../src/ui/host.ts"
 import { World } from "../../kit/world/world.ts"
@@ -87,13 +88,13 @@ test("tasks about this note: those that are about it, live in it or point into i
   await make("Nothing to do with notes")
   const { shown, titles, title, close } = await window(await show("Guide/Rings.md"))
   deepStrictEqual(titles(), ["Ask about the ring", "Draw the rings", "Tick it here"])
-  strictEqual(title(), "About Rings.md")
+  strictEqual(title(), "About Rings")
   device.vault.rename("Guide/Rings.md", "Archive/Growth rings.md")
   await world.finish(orbit.still())
-  deepStrictEqual([title(), titles().length], ["About Growth rings.md", 3])
+  deepStrictEqual([title(), titles().length], ["About Growth rings", 3])
   device.vault.remove("Archive/Growth rings.md")
   await world.finish(orbit.still())
-  deepStrictEqual([title(), titles()], ["About Growth rings.md (deleted)", ["Ask about the ring", "Draw the rings"]], "what lived in the note went with it")
+  deepStrictEqual([title(), titles()], ["About Growth rings (deleted)", ["Ask about the ring", "Draw the rings"]], "what lived in the note went with it")
   shown.narrow({})
   deepStrictEqual([title(), titles().length], ["All tasks", 4])
   close()
@@ -116,12 +117,12 @@ test("a folder shows the tasks about all notes in it, and what isn't there is re
 test("a note to which no task refers is shown empty without being registered, and the first task that is begun there is about it", { tags: ["board.about-note"] }, async () => {
   const { world, orbit, file, make, show, window, device } = await desk(), acts = await device.countActs()
   const input = await show("Quiet.md"), { shown, titles, title, close } = await window(input)
-  deepStrictEqual([title(), titles(), await device.countActs()], ["About Quiet.md", [], acts])
+  deepStrictEqual([title(), titles(), await device.countActs()], ["About Quiet", [], acts])
   const known = await world.finish(shown.here())
   deepStrictEqual(known, { files: [await file("Quiet.md")] })
   await make("Be quiet", known)
   await world.finish(orbit.still())
-  deepStrictEqual([title(), titles()], ["About Quiet.md", ["Be quiet"]])
+  deepStrictEqual([title(), titles()], ["About Quiet", ["Be quiet"]])
   close()
 })
 
@@ -140,9 +141,9 @@ test("the list at the title: each project with what is open and overdue, the not
   deepStrictEqual(lines(), ["Atlas: ", "Field guide: 2 open, 1 overdue", "No project: 1 open", "Archived projects: "])
   shown.narrow({ project: guide })
   deepStrictEqual([title(), titles()], ["Field guide", ["Draw the rings", "Sow the seeds"]])
-  deepStrictEqual(lines(), ["Atlas: ", "Field guide: 2 open, 1 overdue *", "  Rings.md: 1 open, 1 overdue", "No project: 1 open", "Archived projects: "])
+  deepStrictEqual(lines(), ["Atlas: ", "Field guide: 2 open, 1 overdue *", "  Rings: 1 open, 1 overdue", "No project: 1 open", "Archived projects: "])
   shown.narrow({ project: guide, note: rings })
-  deepStrictEqual([title(), titles()], ["About Rings.md", ["Draw the rings"]])
+  deepStrictEqual([title(), titles()], ["About Rings", ["Draw the rings"]])
   shown.narrow({ project: null })
   deepStrictEqual([title(), titles()], ["No project", ["Lost"]])
   shown.narrow({ project: atlas })
@@ -164,6 +165,25 @@ test("a note that is a task as a whole says how many open tasks there are in it 
   ok(said("The rings").includes("2 tasks in it"), said("The rings"))
   ok(!said("The quiet").includes("in it") && !said("Draw the rings").includes("in it"))
   close()
+})
+
+test("in one project the title says its name, so neither a heading nor a row repeats it; a kept view of that project has another title and keeps the heading", { tags: ["board.belongs"] }, async () => {
+  const { make, window, call, world, orbit } = await desk(), guide = (await call(createProject, { name: "Field guide" })).out.project
+  await make("Draw the rings", { project: guide })
+  const { shown, title, close } = await window({ start: "all" }), rows = new Rows(shown)
+  const heads = () => shown.shown.value!.rows.flatMap(row => row.kind === "group" ? [row.label] : []), path = () => { const [row] = rows.items(); return Boolean(rows.belongs(row!, false)) }
+  deepStrictEqual([title(), heads(), path()], ["All tasks", ["Field guide"], false])
+  shown.narrow({ project: guide })
+  deepStrictEqual([title(), heads(), path()], ["Field guide", [], false])
+  await world.finish(shown.opened.create("This week", { layout: "list", filters: { project: [guide] } }, false) as Promise<unknown>)
+  await world.finish(orbit.still())
+  deepStrictEqual([title(), heads(), path()], ["This week", ["Field guide"], false])
+  close()
+})
+
+test("notes are called as Obsidian writes them; another kind of file keeps its ending, and two of one name say their folders", { tags: ["board.about-note"] }, () => {
+  const paths = new Map([["file:a", "Guide/README.md"], ["file:b", "Plan/README.md"], ["file:c", "Guide/Waders.md"], ["file:d", "Guide/Waders.pdf"], ["file:e", "README.txt"]]), files = { pathOf: (note: string) => paths.get(note) ?? null }
+  deepStrictEqual([...calledOf(["file:a", "file:b", "file:c", "file:d", "file:e", "file:gone"], files, "elsewhere").values()], ["README (Guide)", "README (Plan)", "Waders", "Waders.pdf", "README.txt", "elsewhere"])
 })
 
 test("an agent reads the same tasks about a note as the screen shows, also by a path that had no key when the view was kept", { tags: ["board.about-note"] }, async () => {
@@ -188,10 +208,10 @@ test("Refresh reads what lies on this device again, also a record and a move of 
   for (const name of other.disk.names("log")) if (!names.includes(name)) device.disk.put(name, other.disk.peek(name)!)
   device.vault.renameSilent("Guide/Rings.md", "Guide/Growth rings.md")
   await world.finish(orbit.still())
-  deepStrictEqual([title(), titles()], ["About Rings.md", ["Draw the rings"]], "nobody has told the board")
+  deepStrictEqual([title(), titles()], ["About Rings", ["Draw the rings"]], "nobody has told the board")
   await call(refreshBoard, {})
   await world.finish(orbit.still())
-  deepStrictEqual([title(), titles()], ["About Growth rings.md", ["Colour the rings", "Draw the rings"]])
+  deepStrictEqual([title(), titles()], ["About Growth rings", ["Colour the rings", "Draw the rings"]])
   strictEqual([...me.all(tasks)].length, 2)
   close()
 })

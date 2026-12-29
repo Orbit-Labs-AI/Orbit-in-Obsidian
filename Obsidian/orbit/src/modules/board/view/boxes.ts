@@ -9,6 +9,7 @@ import {
 } from "../../../ui/index.ts"
 import { boxesOf, countOf, notesAt, rowsOf, shownOf, tickOf, withNote, type Box, type BoxRow } from "../boxes.ts"
 import { placeOf } from "../belongs.ts"
+import { awayNote, calledOf } from "../notes.ts"
 import type { Item } from "../tasks.ts"
 import { pair, type Board } from "./board.ts"
 import { narrowedOf } from "./find.ts"
@@ -207,7 +208,8 @@ const BoxList = component({
   }
   return () => {
     const { value: rows } = reading.rows, { value: failed } = reading.failed, { value: more } = reading.more, { value: far } = reading.far, files = [...new Set(rows.map(row => row.box.file))]
-    const groups: readonly Group[] = files.map(file => ({ id: file, name: asWritten(board.fileName(file)), adds: false, actions: [{ id: "open-note", icon: "file-text", label: words.open, onPress: () => open(file) }] }))
+    const called = calledOf(files, board.notes.value, awayNote[board.surface.ground.host.language.value])
+    const groups: readonly Group[] = files.map(file => ({ id: file, name: asWritten(called.get(file)!), adds: false, actions: [{ id: "open-note", icon: "file-text", label: words.open, onPress: () => open(file) }] }))
     return [
       (rows.length > 0 || !more && !failed) && list<BoxRow>({ ...own, rows, ...files.length > 1 && { group: (row: BoxRow) => row.box.file, groups } }),
       failed ? sentence(["{why} {again}", "{why} {again}"], { why: failed, again: h(Button, { label: words.again, onPress: () => reading.begin() }) })

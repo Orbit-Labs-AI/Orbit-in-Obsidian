@@ -14,6 +14,7 @@ import type { IdentityReads } from "../../../contracts/identity.ts";
 import { tasks, type TaskKey } from "../../../contracts/task.ts";
 import type { Context, Eye, Key, Look, Open, Rec, Stamp } from "../../../kernel/index.ts";
 import { authorLabel, authorOf, nameAuthor, writtenAt, type AuthorIdentity } from "../../../shared/author.ts";
+import { noteNameOf } from "../../../shared/note-name.ts";
 import type { PrivacyCheck } from "../privacy.ts";
 import { authorPerson, creditFor, myIdsFor, standingOf, unsettled, type CommentIdentity } from "../rules.ts";
 
@@ -122,11 +123,6 @@ export function sliceSafe(text: string, max: number): string {
   if (text.length <= max) return text;
   const end = max > 0 && /[\uD800-\uDBFF]/.test(text[max - 1] ?? "") && /[\uDC00-\uDFFF]/.test(text[max] ?? "") ? max - 1 : max;
   return text.slice(0, end);
-}
-
-export function noteNameOf(path: string): string {
-  const file = path.split("/").at(-1) ?? path;
-  return file.endsWith(".md") ? file.slice(0, -3) : file;
 }
 
 export function normalizePath(path: string): string {

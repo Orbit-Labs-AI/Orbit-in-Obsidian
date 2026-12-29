@@ -7,7 +7,7 @@ import { addDays, localDay } from "../../shared/day.ts"
 import { accepted, acceptorOf, concerns, heldOf, identities, type Acceptance } from "../../shared/held.ts"
 import { closed, notesOf, taskReading, type TaskIndex } from "../../shared/tasks.ts"
 import { foldersOf } from "./belongs.ts"
-import type { NoteFiles } from "./notes.ts"
+import { awayNote, calledOf, type NoteFiles } from "./notes.ts"
 import { partsOfToday } from "./today.ts"
 
 export interface Item {
@@ -107,8 +107,6 @@ export interface Naming {
   readonly say: (name: Name) => string
   readonly person: (one: Assignee) => string
   readonly personOf?: (id: string) => string
-  /** What a note is called, by its key. */
-  readonly fileOf?: (key: string) => string
   readonly notes?: NoteFiles
   readonly items?: readonly Item[]
   readonly projects: readonly Project[]
@@ -119,7 +117,7 @@ export const fold = (words: string) => words.normalize("NFKC").toLowerCase()
 /** Whether every word that was typed stands somewhere in this text, which has been folded. */
 export const holdsAll = (folded: string, search: string) => fold(search).split(/\s+/).every(word => folded.includes(word))
 
-export function sourceOf({ say, person, personOf = id => id, fileOf = key => key, notes, items = [], projects, known }: Naming, { me, today, workspace }: Pick<Asking, "me" | "today" | "workspace">): RowSource<Item> {
+export function sourceOf({ say, person, personOf = id => id, notes, items = [], projects, known }: Naming, { me, today, workspace }: Pick<Asking, "me" | "today" | "workspace">): RowSource<Item> {
   const names = new Map<string, string>(projects.map(one => [one.key, one.name])), hay = new WeakMap<Item, string>()
   const words = (options: Readonly<Record<string, Name>>) => Object.entries(options).map(([value, name]) => ({ value, label: say(name) }))
   const plain = (read: (item: Item) => Value | readonly Value[], more: Partial<Field<Item>> = {}): Field<Item> => ({ read, ...more })
@@ -132,13 +130,13 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
     if (!found) about.set(item, found = [...new Set(notesOf(item.row).map(key => notes?.keyOf(key) ?? key))])
     return found
   }
-  const parentValues = new Map<string, string>(), tagSet = new Set<string>(), fileMap = new Map<string, string>()
+  const parentValues = new Map<string, string>(), tagSet = new Set<string>(), noted = new Set<string>()
   for (const item of items) {
     if (item.acceptor && !people.has(item.acceptor)) people.set(item.acceptor, personOf(item.acceptor))
     if (item.askedBy && !people.has(item.askedBy)) people.set(item.askedBy, personOf(item.askedBy))
     if (item.subtasks.all > 0) parentValues.set(item.key, item.title)
     for (const tag of item.row.tags) tagSet.add(tag)
-    for (const note of notesIn(item)) if (!fileMap.has(note)) fileMap.set(note, fileOf(note))
+    for (const note of notesIn(item)) noted.add(note)
   }
   const personList = [...people.entries()].map(([value, label]) => ({ value, label }))
   const fields: Record<BoardField, Field<Item>> = {
@@ -150,7 +148,7 @@ export function sourceOf({ say, person, personOf = id => id, fileOf = key => key
     priority: plain(item => item.row.priority, { writable: true, values: words(priorities).reverse() }),
     waits: plain(item => item.waits),
     folder: plain(item => [...new Set(notesIn(item).flatMap(note => foldersOf(notes?.pathOf(note) ?? "")))], { multiple: true }),
-    files: plain(notesIn, { multiple: true, none: none("files"), values: [...fileMap.entries()].map(([value, label]) => ({ value, label })) }),
+    files: plain(notesIn, { multiple: true, none: none("files"), values: [...calledOf(noted, notes ?? { pathOf: () => null }, say(awayNote))].map(([value, label]) => ({ value, label })) }),
     tags: plain(item => item.row.tags, { multiple: true, none: none("tags"), values: [...tagSet].sort().map(value => ({ value, label: value })) }),
     subtasks: plain(item => item.subtasks.all),
     acceptor: plain(item => item.acceptor, { none: none("acceptor"), values: personList }),

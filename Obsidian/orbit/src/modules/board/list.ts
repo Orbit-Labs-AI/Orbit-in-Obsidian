@@ -6,10 +6,11 @@ import { Refusal, type Json, type Look } from "../../kernel/index.ts"
 import { nameAuthor } from "../../shared/author.ts"
 import { localDay } from "../../shared/day.ts"
 import { askedOf } from "./looks.ts"
+import { placeBeyond } from "./belongs.ts"
 import type { NoteFiles } from "./notes.ts"
 import { boardRows } from "./rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "./tasks.ts"
-import { ofTasks, startOf, type ViewContext } from "./views.ts"
+import { ofTasks, startOf, viewOf, type ViewContext } from "./views.ts"
 
 const itemOf = ({ key, title, status, due, project, parent, who, overdue, ready, waits, acceptor, today, row }: Item) =>
   ({ key, title, status, priority: row.priority, due, project, parent, assignees: who, tags: row.tags, archived: row.archived, revision: row.$.revision, overdue, ready, waits, ...acceptor !== null && { acceptor }, ...today !== null && { today } }) as unknown as Json
@@ -35,7 +36,7 @@ export function listBoardRows(eye: Look, context: ViewContext & { readonly say: 
     projects: [...eye.all(projectRecords)],
     known,
   }, { me, today, workspace })
-  const { rows, count, all, done, sums, hidden: { done: hiddenDone, canceled, archived, search, filters }, issues } = boardRows(items, source, askedOf(begun.view, [], context.notes))
+  const { rows, count, all, done, sums, hidden: { done: hiddenDone, canceled, archived, search, filters }, issues } = boardRows(items, source, askedOf(begun.view, [], context.notes, placeBeyond(begun.view, begun.saved && viewOf(begun.saved))))
   const picked: BoardAnswer["rows"][number][] = []
   let head: Head | null = null, seen = after === undefined, left = limit, more: string | null = null
   for (const row of rows) {

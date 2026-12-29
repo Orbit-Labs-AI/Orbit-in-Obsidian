@@ -1,6 +1,7 @@
-import { openBoard } from "../../contracts/board.ts"
+import { openBoard, type Name } from "../../contracts/board.ts"
 import type { FileKey, FileRegister, FileState } from "../../contracts/document.ts"
 import { Refusal, type Files, type Look } from "../../kernel/index.ts"
+import { noteNameOf } from "../../shared/note-name.ts"
 import type { Place } from "./belongs.ts"
 
 /** Notes as one person or one run may see them, from the register alone. A note that nothing refers to has no key yet; until then its path stands for it. */
@@ -37,4 +38,13 @@ export function placeAt(asked: string, notes: NoteFiles, eye: Pick<Look, "readPr
     if (found || notes.is(path) !== "unregistered") return { note: notes.keyOf(path) }
   }
   throw new Refusal("no-note", openBoard.refuses!["no-note"]!)
+}
+
+export const awayNote: Name = { zh: "不在这台设备上的笔记", en: "a note that isn’t on this device" }
+
+/** What people call these notes. Where two would be called the same, each says its folder as well. */
+export function calledOf(notes: Iterable<string>, files: Pick<NoteFiles, "pathOf">, away: string): ReadonlyMap<string, string> {
+  const all = [...notes].map(note => { const path = files.pathOf(note); return { note, path, name: path === null ? away : noteNameOf(path) } }), times = new Map<string, number>()
+  for (const { name } of all) times.set(name, (times.get(name) ?? 0) + 1)
+  return new Map(all.map(({ note, path, name }) => [note, times.get(name)! > 1 && path?.includes("/") ? `${name} (${path.slice(0, path.lastIndexOf("/"))})` : name]))
 }

@@ -10,12 +10,13 @@ import { asWritten, derived, fill, state, toast, type From, type Line as MenuLin
 import { askedOf, fieldsOf, layoutOf } from "../looks.ts"
 import { authorLabel, nameAuthor, type AuthorInput } from "../../../shared/author.ts"
 import { localDay } from "../../../shared/day.ts"
+import { noteNameOf } from "../../../shared/note-name.ts"
 import { stayedInTrash } from "../../../shared/tasks.ts"
 import { BoardCache, sameDeleted } from "../cache.ts"
 import { boardRows, tally, type BoardRows } from "../rows/rows.ts"
 import { knownIn, sharedNames, sourceOf, Tasks, type Item } from "../tasks.ts"
 import { placeBeyond, placed, placeOf, type Place } from "../belongs.ts"
-import { noteFiles, type NoteFiles } from "../notes.ts"
+import { awayNote, noteFiles, type NoteFiles } from "../notes.ts"
 import { builtins, viewOf } from "../views.ts"
 import { titled } from "./belongs.ts"
 import { Opened, type Back } from "./opened.ts"
@@ -33,7 +34,7 @@ const words = {
   undo: ["撤销", "Undo"], undone: ["已撤销", "Undone"], notBack: ["没有撤销：{why}", "Nothing taken back: {why}"], some: ["有些内容", "Some of it"],
   kept: ["已撤销；{fields}之后又被改过，没有动", "Undone; {fields}: changed since then and left as it is"], nothingBack: ["没有撤销：{fields}之后又被改过", "Nothing taken back: {fields} has been changed since"],
   changed: ["“{title}”刚被改过，这次没有动它，请再看一眼", "{title} has just been changed, so nothing was done; look at it again"], gone: ["“{title}”已不在这里", "{title} is no longer here"], hidden: ["找不到它了。它可能已经删除，或者你看不到它。", "This can’t be found any more. It may have been deleted, or you may not be able to see it."],
-  awayNote: ["不在这台设备上的笔记", "a note that isn’t on this device"], awayProject: ["已删除的项目", "A deleted project"],
+  awayProject: ["已删除的项目", "A deleted project"],
   came: ["“{title}”：{says}", "{title}: {says}"], saved: ["“{title}”已修改", "{title} is changed"], restored: ["“{title}”已恢复", "{title} is back"], restoredWith: ["“{title}”已恢复，连同 {n} 个子任务", "{title} is back, with {n} of its subtasks"],
   restoredLeft: ["“{title}”已恢复；{left}留在回收站", "{title} is back; {left} stayed in the trash"], restoredWithLeft: ["“{title}”已恢复，连同 {n} 个子任务；{left}留在回收站", "{title} is back, with {n} of its subtasks; {left} stayed in the trash"],
 } as const satisfies Record<string, Words>
@@ -230,11 +231,11 @@ export class Board {
       const language = host.language.value, currentTasks = this.tasks.value, projects = this.projects.value, known = this.known.value, code = this.code.value
       void this.#identity.value
       void this.#identityTick.value
-      const naming = { say: (name: Name) => name[language], person: (one: Assignee) => this.person(one), personOf: (id: string) => this.personOf(id), fileOf: (key: string) => this.fileName(key), notes: this.notes.value, items: currentTasks?.items ?? [], projects, known }
+      const naming = { say: (name: Name) => name[language], person: (one: Assignee) => this.person(one), personOf: (id: string) => this.personOf(id), notes: this.notes.value, items: currentTasks?.items ?? [], projects, known }
       const ask = { me: stay.me, today: this.today.value, workspace: stay.workspace.kind }
       return shared && currentTasks ? shared.source(currentTasks, projects, known, language, ask, code, naming) : sourceOf(naming, ask)
     })
-    this.asked = derived(() => askedOf(opened.today.value ? { layout: "today" } : this.view.value, guests.value, this.notes.value))
+    this.asked = derived(() => askedOf(opened.today.value ? { layout: "today" } : this.view.value, guests.value, this.notes.value, this.at.value))
     let fields: readonly BoardField[] = []
     this.fields = derived(() => { const now = fieldsOf(opened.today.value ? { layout: "today" } : this.view.value, stay.workspace.kind, this.people, guests.value); return same(now, fields) ? fields : fields = now })
     let drawn: BoardRows<Item> | undefined
@@ -249,7 +250,7 @@ export class Board {
         ...this.chips().map(([id, chip]) => [id, chip.filters] as const),
         ...this.alone ? [] : [["related", { concerns: [{ ref: "me" as const }] }] as const],
       ])
-      const view = askedOf(this.view.value, guests.value, this.notes.value)
+      const view = askedOf(this.view.value, guests.value, this.notes.value, this.at.value)
       const ask = { chips: chipSpecs, fields: group && !base.includes(group) ? [...base, group] : base }
       if (!currentTasks) return tally([], this.source.value, view, ask)
       return shared ? shared.counts(currentTasks, this.source.value, view, ask) : tally(currentTasks.items, this.source.value, view, ask)
@@ -308,7 +309,7 @@ export class Board {
     return this.author({ person: id }).name[lang]
   }
   /** What a note is called, by its key or by the path of one that has none. */
-  fileName(note: string) { const path = this.notes.value.pathOf(note); return path === null ? words.awayNote[this.surface.ground.host.language.value === "zh" ? 0 : 1] : path.slice(path.lastIndexOf("/") + 1) }
+  fileName(note: string) { const path = this.notes.value.pathOf(note); return path === null ? awayNote[this.surface.ground.host.language.value] : noteNameOf(path) }
   projectName(key: string): Words {
     const found = this.#projects.value?.find(one => one.key === key)
     return found ? asWritten(found.name) : words.awayProject

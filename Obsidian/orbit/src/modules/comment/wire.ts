@@ -9,6 +9,7 @@ import { Refusal, type Context, type Draw, type Json, type Key, type Look, type 
 import { screens, type Screens } from "../../ui/host.ts";
 import type { CurrentPrivacy, PrivacyCheck } from "./privacy.ts";
 import { classifyTarget, scopeOfKey } from "../../shared/privacy.ts";
+import { noteNameOf } from "../../shared/note-name.ts";
 import { state, toast, type Words } from "../../ui/index.ts";
 import { createCommentModule } from "./index.ts";
 import { noteMarksOf } from "./marks/index.ts";
@@ -18,10 +19,6 @@ import { commentWindow, drawWindow, type Meant, type WindowInput } from "./windo
 import { unsentOn } from "./window/sending.ts";
 import { words } from "./window/words.ts";
 
-const noteNameOf = (path: string): string => {
-  const file = path.split("/").at(-1) ?? path;
-  return file.endsWith(".md") ? file.slice(0, -3) : file;
-};
 
 const dialogInput = (input: WindowInput): Record<string, Json> =>
   Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined && value !== null)) as Record<string, Json>;

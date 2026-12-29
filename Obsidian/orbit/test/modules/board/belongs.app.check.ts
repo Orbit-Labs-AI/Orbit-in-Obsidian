@@ -59,10 +59,12 @@ try {
     await title(say("春季观鸟手册", "Spring bird guide"))
     await stand.rest()
     await hand.picture("2-project")
+    const again = await hand.run(name => [...document.querySelectorAll<HTMLElement>(".orbit-list-line")].filter(one => one.getClientRects().length && one.innerText.includes(name)).map(one => one.innerText), say("春季观鸟手册", "Spring bird guide"))
+    assert.deepEqual(again.filter(words => !words.startsWith(say("春季观鸟手册付印", "Spring bird guide goes to print"))), [], "the title says the project, so no row repeats it")
     await openTitle()
     await hand.picture("3-notes")
     await line(`board.at.note.${waders}`)
-    await title(say("关于 Waders.md", "About Waders.md"))
+    await title(say("关于 Waders", "About Waders"))
     await stand.rest()
     assert.equal((await tasks()).length, 2)
     await hand.picture("4-note")
@@ -74,7 +76,7 @@ try {
       await hand.press("the note in the list of files", "Quiet", "right")
       await hand.press("the entry in its menu", say("这篇笔记的任务", "Tasks about this note"))
     }
-    await title(say("关于 Quiet.md", "About Quiet.md"))
+    await title(say("关于 Quiet", "About Quiet"))
     await hand.run(() => { (window as any).app.workspace.leftSplit.collapse() })
     await stand.rest()
     await hand.picture("5-quiet")
@@ -122,9 +124,9 @@ try {
   })
   await step("a renamed note keeps its tasks, and Refresh says when it is done", async () => {
     await stand.call("board.open", { path: "Guide/Waders.md" })
-    await title(say("关于 Waders.md", "About Waders.md"))
+    await title(say("关于 Waders", "About Waders"))
     await hand.run(async () => { const { app } = window as any; await app.fileManager.renameFile(app.vault.getFileByPath("Guide/Waders.md"), "Guide/Shorebirds.md") })
-    await title(say("关于 Shorebirds.md", "About Shorebirds.md"))
+    await title(say("关于 Shorebirds", "About Shorebirds"))
     assert.equal((await tasks()).length, 2)
     await hand.run(() => { (window as any).app.commands.executeCommandById("orbit:board.refresh") })
     await hand.until("it says so", words => document.body.innerText.includes(words), say("看板已是最新", "The board is up to date"))
@@ -136,7 +138,8 @@ try {
     await openTitle()
     await hand.picture("13-dark")
   })
-  const errors = stand.app.host.consoleErrors
+  /** Obsidian itself, on an emulated phone: it says so without Orbit too, see test/modules/ui/look.app.check.ts. */
+  const itsOwn = /reading 'containerEl'\)\s+at app:\/\/obsidian\.md\/app\.js/, errors = stand.app.host.consoleErrors.filter(error => form !== "phone" || !itsOwn.test(error))
   if (errors.length) { failed += 1; console.log("✖ the console holds errors\n    " + errors.slice(0, 5).join("\n    ").slice(0, 1200)) }
 } finally { await stand.app.close() }
 process.exit(failed ? 1 : 0)

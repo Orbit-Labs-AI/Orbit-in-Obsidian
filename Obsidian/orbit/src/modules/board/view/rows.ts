@@ -3,7 +3,7 @@ import { todayParts, type BoardView, type Head, type TodayPart } from "../../../
 import { repeatWords } from "../../../shared/days/repeat.ts"
 import { asWritten, Button, Chip, Tooltip, sentence, counted, derived, fill, h, Path, StateMark, type Child, type Entries, type Fact, type From, type Group, type Live, type Moves, type Step, type Words } from "../../../ui/index.ts"
 import { begunIn } from "../begin.ts"
-import { loadsOf, type Load } from "../belongs.ts"
+import { isProject, loadsOf, type Load } from "../belongs.ts"
 import type { Item } from "../tasks.ts"
 import { pair, type Board, type Row } from "./board.ts"
 import { actionsOf, mark } from "./change.ts"
@@ -83,7 +83,7 @@ export class Rows {
 
   /** The way down to a task: whatever of it neither its heading, a column nor the row above it says. */
   belongs = ({ item }: Row, apart: boolean): Child => {
-    const { board } = this, { layout, group, levels } = board.asked.value, own = apart || levels === false, named = layout === "columns" || layout !== "today" && (group === "project" || board.fields.value.includes("project"))
+    const { board } = this, { layout, group, levels } = board.asked.value, own = apart || levels === false, named = layout === "columns" || isProject(board.at.value) || layout !== "today" && (group === "project" || board.fields.value.includes("project"))
     const project = !named && (own || item.project !== (item.path.at(-1)?.project ?? null)) ? board.projects.value.find(one => one.key === item.project) : undefined
     const steps: Step[] = [
       ...project ? [{ id: project.key, name: asWritten(project.name) }] : [],

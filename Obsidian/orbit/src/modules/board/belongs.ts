@@ -40,6 +40,8 @@ export function placeBeyond(view: BoardView, kept: BoardView = {}): Place {
   const now = placeOf(view), own = placeOf(kept)
   return now.project === own.project && now.note === own.note && now.folder === own.folder ? {} : now
 }
+/** One whole project: the title says its name, so nothing below has to. */
+export const isProject = ({ project, note, folder }: Place) => project !== undefined && note === undefined && folder === undefined
 /** The filters that say this place. */
 export const fieldsOfPlace = (place: Place): readonly string[] => Object.keys(place).map(name => FIELDS[name as keyof Place])
 
