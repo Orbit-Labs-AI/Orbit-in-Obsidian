@@ -230,17 +230,17 @@ export const atOnce = setting({
   level: "advanced",
   at: "agents/runs",
   order: 10,
-  type: whole(1, 8, { zh: "个请求", en: "requests" }),
+  type: whole(1, 8, { zh: "个子任务", en: "subtasks" }),
   normal: 2,
-  name: { zh: "同时处理的请求", en: "Requests at the same time" },
-  short: { zh: "同时处理", en: "At the same time" },
-  what: { zh: "其余请求排队，轮到时自动开始。", en: "The others wait in line and begin by themselves." },
+  name: { zh: "并行的分工子任务", en: "Parallel Swarm subtasks" },
+  short: { zh: "并行子任务", en: "Parallel subtasks" },
+  what: { zh: "这台设备每次只处理一个请求，其中最多有四个子任务并行运行。", en: "This device handles one request at a time, with at most four Swarm subtasks in parallel." },
   words: [
     { zh: "并发 同时 排队 数量", en: "parallel concurrency queue" },
     { zh: "Agent 太占电脑", en: "agents slow down my computer" },
   ],
   says: {
-    some: { zh: "这台设备同时处理 {<n> 个请求}。", en: "This device works on {<n|request|requests>} at once." },
+    some: { zh: "这台设备同时最多运行 {<n> 个分工子任务}。", en: "This device runs up to {<n|subtask|subtasks>} at once per Swarm request." },
   },
 });
 

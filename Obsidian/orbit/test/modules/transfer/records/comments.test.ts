@@ -16,8 +16,8 @@ import { Device, World } from "../../../kit/world/world.ts";
 import { listAvailableStores, oldStore } from "./source.ts";
 
 const name = { en: "Bring discussions over", zh: "接管讨论" };
-const read = operation({ id: "transfer.run", feature: "transfer.import-records", name, what: name, does: "reach", imports: true, agent: "never", input: shape({}), says: () => "run" });
-const of = contract({ id: "transfer", name, points: [oldKinds], operations: { read } });
+const read = operation({ id: "discussion-import.run", feature: "transfer.import-records", name, what: name, does: "reach", imports: true, agent: "never", input: shape({}), says: () => "run" });
+const of = contract({ id: "discussion-import", name, points: [oldKinds], operations: { read } });
 const key = (id: string) => `comment:${digest(id)}` as const;
 
 async function setup(store: string, world = new World(), personOverride?: string) {

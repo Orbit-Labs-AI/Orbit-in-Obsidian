@@ -83,8 +83,7 @@ function resolveLifecycle(decision: DecisionInput, wording: ResolvedWording): Re
       const writes = isStatusWrite(ev);
       if (writes && !replaced.has(ev.id)) standing.push(ev);
       if (writes || replaced.has(ev.id)) {
-        const parents = ev.parents ?? [];
-        for (let p = 0; p < parents.length; p++) replaced.add(parents[p]!);
+        for (const parent of ev.parents ?? []) replaced.add(parent);
       }
     }
     return standing;
@@ -99,8 +98,7 @@ function resolveLifecycle(decision: DecisionInput, wording: ResolvedWording): Re
       const p = byId.get(pid);
       if (!p) continue;
       seen.add(pid);
-      const pp = p.parents ?? [];
-      for (let i = 0; i < pp.length; i++) stack.push(pp[i]!);
+      for (const parent of p.parents ?? []) stack.push(parent);
     }
     return ordered.filter(item => seen.has(item.id));
   };
@@ -110,8 +108,7 @@ function resolveLifecycle(decision: DecisionInput, wording: ResolvedWording): Re
   let tallyChangedAtMs = baseTallyMs;
   let definitionChangedAtMs = baseDefMs;
 
-  for (let i = 0; i < ordered.length; i++) {
-    const ev = ordered[i]!;
+  for (const ev of ordered) {
     const evMs = times.get(ev.id) ?? NaN;
     if (ev.kind === "open" || ev.kind === "reopen") {
       openedAtMs = laterMoment(openedAtMs, evMs);
@@ -150,8 +147,7 @@ function resolveLifecycle(decision: DecisionInput, wording: ResolvedWording): Re
       status = "closed";
       const outcomes = new Set<string>();
       let latestWriter = standing[0]!;
-      for (let i = 0; i < standing.length; i++) {
-        const w = standing[i]!;
+      for (const w of standing) {
         closedAtMs = laterMoment(closedAtMs, closedSinceByEvent.get(w.id) ?? NaN);
         outcomes.add(w.outcome ?? "");
         if (compareMoments(times.get(w.id) ?? NaN, times.get(latestWriter.id) ?? NaN, w.id, latestWriter.id) > 0) {
@@ -239,11 +235,8 @@ function resolveDeadline(
 ): DeadlineInfo {
   const closesAt = decision.closesAt ?? "";
   const startAt = parseMoment(closesAt);
-  if (!closesAt || !Number.isFinite(startAt)) {
-    return { deadline: "", deadlineMs: null, extensions: 0, unanswered: "", earlyExtensionAtMs: null };
-  }
-  if (!options.allowExtensions) {
-    return { deadline: formatMoment(startAt), deadlineMs: startAt, extensions: 0, unanswered: "", earlyExtensionAtMs: null };
+  if (!Number.isFinite(startAt) || !options.allowExtensions) {
+    return { deadline: formatMoment(startAt), deadlineMs: Number.isFinite(startAt) ? startAt : null, extensions: 0, unanswered: "", earlyExtensionAtMs: null };
   }
 
   const sinceMs = laterMoment(openedAtMs, tallyChangedAtMs);
@@ -295,24 +288,6 @@ function resolveDeadline(
   };
 }
 
-function pickNextTransition(
-  candidates: readonly { readonly atMs: number; readonly reason: Exclude<NextChangeReason, null> }[],
-  nowMs: number,
-): { readonly nextChangeAt: number | null; readonly nextChangeReason: NextChangeReason } {
-  let bestAt = Infinity;
-  let bestReason: NextChangeReason = null;
-  for (let i = 0; i < candidates.length; i++) {
-    const c = candidates[i]!;
-    if (Number.isFinite(c.atMs) && c.atMs > nowMs && c.atMs < bestAt) {
-      bestAt = c.atMs;
-      bestReason = c.reason;
-    }
-  }
-  return Number.isFinite(bestAt)
-    ? { nextChangeAt: bestAt, nextChangeReason: bestReason }
-    : { nextChangeAt: null, nextChangeReason: null };
-}
-
 export function countDecision(
   decision: DecisionInput,
   ballots: readonly BallotEvent[] = [],
@@ -343,55 +318,7 @@ export function countDecision(
   const prepared = prepareBallots(decision.id, ballots);
   const isDraft = lifecycle.status === "draft";
 
-  if (conflicted || isDraft) {
-    const rawDeadlineMs = parseMoment(decision.closesAt);
-    const hasRawDeadline = Number.isFinite(rawDeadlineMs);
-    const closedFlag = lifecycle.status !== "open" || (hasRawDeadline && nowMs >= rawDeadlineMs);
-    const { tally } = computeTally(prepared, {
-      wording,
-      eligible,
-      quorum,
-      cutoffMs: hasRawDeadline ? rawDeadlineMs : null,
-      closedFlag,
-      conflicted,
-      held,
-      openForVoting: false,
-    });
-    let phase: DecisionPhase = "open";
-    if (isDraft) phase = "draft";
-    else if (lifecycle.status === "closed") phase = "closed";
-    else if (hasRawDeadline && nowMs >= rawDeadlineMs) phase = "ended";
-    const waiting: WaitingFor = conflicted ? "conflict" : null;
-    const transitions: { readonly atMs: number; readonly reason: Exclude<NextChangeReason, null> }[] = [];
-    if (conflicted && !isDraft && lifecycle.status === "open" && hasRawDeadline && rawDeadlineMs > nowMs) {
-      transitions.push({ atMs: rawDeadlineMs, reason: "deadline" });
-    }
-    const { nextChangeAt, nextChangeReason } = pickNextTransition(transitions, nowMs);
-
-    return {
-      id: decision.id,
-      phase,
-      counting: false,
-      conflicted,
-      archived,
-      wording: wording.state,
-      deadline: hasRawDeadline ? formatMoment(rawDeadlineMs) : "",
-      deadlineMs: hasRawDeadline ? rawDeadlineMs : null,
-      extensions: 0,
-      unanswered: "",
-      tally,
-      result: tally.result,
-      outcome: "",
-      outcomeOtherText: "",
-      decidedBy: null,
-      decidedByActor: null,
-      waiting,
-      needsRevote: [],
-      nextChangeAt,
-      nextChangeReason,
-    };
-  }
-
+  const inactive = conflicted || isDraft;
   const isClosed = lifecycle.status === "closed";
   const deadlineEvalNow = isClosed && Number.isFinite(lifecycle.closedAtMs)
     ? lifecycle.closedAtMs
@@ -406,28 +333,21 @@ export function countDecision(
     deadlineEvalNow,
     lifecycle.openedAtMs,
     lifecycle.tallyChangedAtMs,
-    { allowExtensions, graceMs, extensionMs, maxExtensions, held },
+    { allowExtensions: !inactive && allowExtensions, graceMs, extensionMs, maxExtensions, held },
   );
 
   let cutoffMs: number | null = deadlineInfo.deadlineMs;
-  if (isClosed && Number.isFinite(lifecycle.closedAtMs)) {
+  if (!inactive && isClosed && Number.isFinite(lifecycle.closedAtMs)) {
     if (cutoffMs === null || lifecycle.closedAtMs < cutoffMs) {
       cutoffMs = lifecycle.closedAtMs;
     }
   }
 
-  const hasDeadline = deadlineInfo.deadlineMs !== null;
-  const pastDeadline = hasDeadline && nowMs >= deadlineInfo.deadlineMs;
-  const inCountingGrace =
-    !isClosed &&
-    allowExtensions &&
-    graceMs > 0 &&
-    hasDeadline &&
-    nowMs >= deadlineInfo.deadlineMs &&
-    nowMs < deadlineInfo.deadlineMs + graceMs;
-
-  const closedFlag = isClosed || pastDeadline;
-  const openForVoting = !isClosed && !pastDeadline && !archived;
+  const { deadlineMs, earlyExtensionAtMs } = deadlineInfo;
+  const pastDeadline = deadlineMs !== null && nowMs >= deadlineMs;
+  const inCountingGrace = !inactive && !isClosed && allowExtensions && graceMs > 0 && pastDeadline && nowMs < deadlineMs + graceMs;
+  const closedFlag = isDraft || isClosed || pastDeadline;
+  const openForVoting = !conflicted && !closedFlag && !archived;
 
   const { tally, needsRevote } = computeTally(prepared, {
     wording,
@@ -435,7 +355,7 @@ export function countDecision(
     quorum,
     cutoffMs,
     closedFlag,
-    conflicted: false,
+    conflicted,
     held,
     openForVoting,
   });
@@ -449,7 +369,10 @@ export function countDecision(
   let waiting: WaitingFor = null;
   let tiebreakUnlocked = false;
 
-  if (isClosed) {
+  if (inactive) {
+    phase = isDraft ? "draft" : isClosed ? "closed" : pastDeadline ? "ended" : "open";
+    if (conflicted) waiting = "conflict";
+  } else if (isClosed) {
     phase = "closed";
     outcome = lifecycle.outcome;
     outcomeOtherText = lifecycle.outcomeOtherText;
@@ -457,10 +380,10 @@ export function countDecision(
     decidedByActor = lifecycle.closedBy ?? { person: decision.owner };
   } else if (inCountingGrace) {
     phase = "counting";
-  } else if (pastDeadline && deadlineInfo.deadlineMs !== null) {
+  } else if (pastDeadline && deadlineMs !== null) {
     phase = "ended";
-    const tiebreakReadyAtMs = deadlineInfo.deadlineMs + (tiebreakAfterGrace ? graceMs : 0);
-    const tiebreakUnlockAtMs = deadlineInfo.deadlineMs + graceMs;
+    const tiebreakReadyAtMs = deadlineMs + (tiebreakAfterGrace ? graceMs : 0);
+    const tiebreakUnlockAtMs = deadlineMs + graceMs;
     tiebreakUnlocked = nowMs >= tiebreakUnlockAtMs;
 
     if (result.incomplete) {
@@ -475,16 +398,13 @@ export function countDecision(
       decidedBy = "votes";
     } else if (result.tied && result.tied.length > 1) {
       const tbSinceMs = laterMoment(lifecycle.openedAtMs, laterMoment(lifecycle.definitionChangedAtMs, lifecycle.tallyChangedAtMs));
-      const minTbMs = tiebreakAfterGrace ? tiebreakReadyAtMs : deadlineInfo.deadlineMs;
       let winningTiebreak: { readonly act: NonNullable<DecisionInput["tiebreaks"]>[number]; readonly atMs: number } | null = null;
 
-      const tiebreaks = decision.tiebreaks ?? [];
-      for (let i = 0; i < tiebreaks.length; i++) {
-        const tb = tiebreaks[i]!;
+      for (const tb of decision.tiebreaks ?? []) {
         const tbMs = parseMoment(tb.at);
         if (!Number.isFinite(tbMs)) continue;
         if (Number.isFinite(tbSinceMs) && tbMs <= tbSinceMs) continue;
-        if (tbMs < minTbMs) continue;
+        if (tbMs < tiebreakReadyAtMs) continue;
         if (tb.by.person !== tieBreaker) continue;
         if (!result.tied.includes(tb.choice)) continue;
         if (isHumanActor(tb.by)) {
@@ -505,30 +425,30 @@ export function countDecision(
     }
   }
 
-  const transitions: { readonly atMs: number; readonly reason: Exclude<NextChangeReason, null> }[] = [];
-  if (!isClosed && hasDeadline && deadlineInfo.deadlineMs !== null) {
-    if (deadlineInfo.earlyExtensionAtMs !== null && deadlineInfo.earlyExtensionAtMs > nowMs) {
-      transitions.push({ atMs: deadlineInfo.earlyExtensionAtMs, reason: "grace-end" });
+  let nextChangeAt: number | null = null;
+  let nextChangeReason: NextChangeReason = null;
+  const consider = (at: number, reason: NextChangeReason) => {
+    if (Number.isFinite(at) && at > nowMs && (nextChangeAt === null || at < nextChangeAt)) {
+      nextChangeAt = at;
+      nextChangeReason = reason;
     }
-    if (phase === "open" && deadlineInfo.deadlineMs > nowMs) {
-      transitions.push({ atMs: deadlineInfo.deadlineMs, reason: "deadline" });
-    } else if (phase === "counting" && deadlineInfo.deadlineMs + graceMs > nowMs) {
-      transitions.push({ atMs: deadlineInfo.deadlineMs + graceMs, reason: "grace-end" });
-    } else if (phase === "ended" && waiting === "tiebreak" && !tiebreakUnlocked && deadlineInfo.deadlineMs + graceMs > nowMs) {
-      transitions.push({ atMs: deadlineInfo.deadlineMs + graceMs, reason: "tiebreak-unlock" });
-    }
+  };
+  if (!isClosed && deadlineMs !== null) {
+    if (earlyExtensionAtMs !== null) consider(earlyExtensionAtMs, "grace-end");
+    if (phase === "open") consider(deadlineMs, "deadline");
+    else if (phase === "counting") consider(deadlineMs + graceMs, "grace-end");
+    else if (waiting === "tiebreak" && !tiebreakUnlocked) consider(deadlineMs + graceMs, "tiebreak-unlock");
   }
-  const { nextChangeAt, nextChangeReason } = pickNextTransition(transitions, nowMs);
 
   return {
     id: decision.id,
     phase,
     counting: inCountingGrace,
-    conflicted: false,
+    conflicted,
     archived,
     wording: wording.state,
     deadline: deadlineInfo.deadline,
-    deadlineMs: deadlineInfo.deadlineMs,
+    deadlineMs,
     extensions: deadlineInfo.extensions,
     unanswered: deadlineInfo.unanswered,
     tally,

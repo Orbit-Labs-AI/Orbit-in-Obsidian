@@ -1,5 +1,6 @@
 import http from "node:http";
 import https from "node:https";
+import type { NetOpening } from "../../contracts/services.ts";
 import { Refusal } from "../../kernel/index.ts";
 import { elsewhereRefusal, openHeaders, REDIRECT_CODES, unsent, type NetTransport } from "../services/net.ts";
 
@@ -18,7 +19,7 @@ function ask(
   url: URL,
   method: string,
   headers: Record<string, string>,
-  body: string | Uint8Array | undefined,
+  body: NetOpening["body"],
   signal: AbortSignal,
   sentBefore: boolean,
 ): Promise<http.IncomingMessage> {
@@ -27,15 +28,31 @@ function ask(
     let sent = sentBefore;
     const req = (secure ? https : http).request(url, { method, headers }, resolve);
     const stop = () => req.destroy(new Error("stopped"));
-    if (signal.aborted) stop();
+    const connected = () => {
+      if (signal.aborted || req.destroyed) return;
+      if (typeof body !== "function") { sent = true; return; }
+      try {
+        const data = body();
+        if (signal.aborted || req.destroyed) return;
+        sent = true;
+        req.end(data);
+      } catch (error) {
+        reject(error);
+        req.destroy();
+      }
+    };
+    req.on("error", error => reject(sent ? error : unsent(error)));
+    req.once("socket", socket => {
+      const tls = "encrypted" in socket && socket.encrypted === true;
+      if (!socket.connecting && (!tls || "authorized" in socket && socket.authorized)) return connected();
+      const ready = tls ? "secureConnect" : "connect";
+      socket.once(ready, connected);
+      req.once("close", () => socket.off(ready, connected));
+    });
+    if (signal.aborted) return stop();
     signal.addEventListener("abort", stop, { once: true });
     req.once("close", () => signal.removeEventListener("abort", stop));
-    req.once("socket", socket => {
-      if (!socket.connecting) sent = true;
-      else socket.once(secure ? "secureConnect" : "connect", () => { sent = true; });
-    });
-    req.on("error", error => reject(sent ? error : unsent(error)));
-    req.end(body);
+    if (typeof body !== "function") req.end(body);
   });
 }
 
