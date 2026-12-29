@@ -1,7 +1,7 @@
 import { collection, contract, flag, give, list, maybe, one, operation, orNull, pages, point, shape, text, whole, writes } from "../kernel/index.ts";
 import type { Caller, Of, Operation, Words } from "../kernel/index.ts";
 
-import { touching } from "./access.ts";
+import { touching } from "./access-touches.ts";
 
 const PLACE = 2_000;
 const TEXT = 1_000_000;
@@ -292,8 +292,8 @@ export interface NoteText {
 }
 export interface NoteChange { readonly from: number; readonly to: number; readonly insert: string }
 /** For what a module writes: its own operation that is running, what it was asked for, and the caller that it got. */
-export interface ManagedWork<Input = any> {
-  readonly operation: Operation<Input, any, any>;
+export interface ManagedWork<Input = unknown> {
+  readonly operation: Operation<Input, unknown, unknown>;
   readonly input: Input;
   readonly turn: Caller;
 }
