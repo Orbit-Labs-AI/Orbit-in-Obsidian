@@ -138,6 +138,14 @@ export const WORKSPACE_SETTINGS: readonly OldSettingEntry[] = [
     "fromOld": "Keep 'lists' when stored; otherwise use 'panes'."
   },
   {
+    "edition": "both",
+    "plugin": "orbit-split-explorer",
+    "key": "splitActive",
+    "to": "split.layout",
+    "for": "device",
+    "fromOld": "Use 'single' when splitting was disabled. Otherwise retain the active layout."
+  },
+  {
     "edition": "team",
     "plugin": "orbit-sync",
     "key": "protection.privateFolder",
