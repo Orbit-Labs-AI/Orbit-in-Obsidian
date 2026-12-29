@@ -691,6 +691,18 @@ export const deleteSending = operation({
   says: (_, language) => language === "zh" ? "放弃未发出的请求" : "Discard unasked request",
 });
 
+const source = {
+  source: text(400), file: maybe(key("file")), words: text(2_000),
+  reminder: maybe(shape({ entry: text(400), round: text(400) })),
+};
+export const openConvert = operation({
+  id: "mention.open-convert", feature: "mention.convert", does: "read", agent: "may",
+  when: { workspace: "team" },
+  name: { zh: "把提及变成任务", en: "Make a task of a mention" },
+  what: { zh: "查看原文和任务标题，或选一个已有任务。", en: "Review the passage and task title, or choose an existing task." },
+  input: shape(source),
+});
+
 export const convertMention = operation({
   id: "mention.convert",
   feature: "mention.convert",
@@ -819,11 +831,7 @@ export const convertDialog = dialog({
   icon: "check-square",
   size: "medium",
   when: { workspace: "team" },
-  input: shape({
-    source: text(400),
-    file: maybe(key("file")),
-    words: text(2_000),
-  }),
+  input: openConvert.input,
 });
 
 export const openMention = operation({

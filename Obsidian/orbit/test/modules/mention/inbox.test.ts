@@ -34,9 +34,11 @@ test("the inbox keeps a single round for moved mentions; rewrites may wake it ag
   assert.deepEqual(await edit("@Ada this is my own line", { is: "typed" }), []);
   assert.deepEqual(await edit("> @Ada quoted"), []);
   assert.equal((await edit("@Crew please check")).length, 1);
-  assert.equal((await edit("@all @Ada @everyone")).length, 1);
+  const broadcast = await edit("@everyone only");
+  assert.equal(broadcast[0]?.broadcast, true);
+  assert.equal((await edit("@all @Ada @everyone"))[0]?.broadcast, false);
   const separate = await edit("@Ada first question?\n\n@Crew another question?");
-  assert.equal(separate.length, 2);
+  assert.deepEqual(separate.map(one => one.passage?.trim()).sort(), ["@Ada first question?", "@Crew another question?"]);
   const parts = app.orbit.me.get(noteCalls, file)!.parts;
   assert.equal(new Set(parts.map(part => part.source)).size, 2);
   assert.ok(parts.every(part => part.source.startsWith("mention:")));

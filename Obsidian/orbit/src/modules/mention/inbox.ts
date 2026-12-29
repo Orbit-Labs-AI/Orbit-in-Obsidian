@@ -1,12 +1,13 @@
 import { act, openNote } from "../../contracts/detail.ts";
 import { ensureFile, fileKey, type FileKey } from "../../contracts/document.ts";
 import { limits, type Found, type Listed, type WaitingSource } from "../../contracts/inbox.ts";
-import { noteCalls, rememberCall, type Address } from "../../contracts/mention.ts";
+import { mentionModule, noteCalls, openConvert, rememberCall, type Address } from "../../contracts/mention.ts";
 import { digest, filesChanged, Refusal, type Context, type Of, type Origin, type Speaker, type Write } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import type { Live } from "../../ui/index.ts";
 import { matchedPassages, propertiesOf } from "./called.ts";
 import type { Names } from "./names.ts";
+import { linkedTask } from "./places/index.ts";
 import { scan } from "./places/scan.ts";
 import { audience, type Team } from "./team.ts";
 
@@ -100,10 +101,11 @@ export class NoteInbox implements WaitingSource {
       if (person !== look.by.person) continue;
       const info = register.about(file, look);
       if (info.is !== "here" || register.privacy(info.path, look) !== "shared") continue;
-      for (const { targets, words, since, entry, round } of parts) {
-        if (!since || !targets.some(target => this.#mine(target))) continue;
+      for (const { source, targets, words, since, entry, round } of parts) {
+        if (!since || !targets.some(target => this.#mine(target)) || linkedTask(look, source, look.by.person)) continue;
         entries.push({
           entry, round, kind: "mention", item: file, where: short(info.path, limits.title),
+          broadcast: targets.every(target => target.to === "everyone"), passage: words,
           title: short(plain(words), limits.title), line: null, since, due: null, from: null, private: false, revision: null,
         });
       }
@@ -119,5 +121,11 @@ export class NoteInbox implements WaitingSource {
     return part ? { source: part.source, file, words: part.words } : null;
   }
 
-  readonly opens: NonNullable<WaitingSource["opens"]> = one => act(openNote, { file: one.item as FileKey }, []);
+  readonly opens: NonNullable<WaitingSource["opens"]> = one => {
+    const place = this.place(one);
+    if (place && "openConvert" in mentionModule.operations) return act(openConvert, {
+      ...place, words: short(place.words, 2_000), reminder: { entry: one.entry, round: one.round },
+    }, []);
+    return act(openNote, { file: one.item as FileKey }, []);
+  };
 }

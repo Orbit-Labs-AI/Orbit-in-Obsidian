@@ -65,6 +65,8 @@ const kind = one(Object.fromEntries(Object.entries(kinds).map(([id, { zh, en }])
 
 const fromWhom = shape({ person: text(80), agent: orNull(text(80)) });
 const found = {
+  broadcast: maybe(flag()),
+  passage: maybe(text(4_000)),
   entry: entryKey, round, kind,
   item: text<Key>(400, { zh: "它是哪个条目", en: "The item that it is about" }),
   title: text(limits.title), line: orNull(text(limits.line, { zh: "其中的一句话", en: "One line of what it says" })), where: orNull(text(limits.title, { zh: "在哪篇笔记或哪个条目里", en: "The note or item in which it stands" })),
