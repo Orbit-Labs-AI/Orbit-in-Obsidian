@@ -60,6 +60,9 @@ export class Writing {
   settled = 0;
 
   #due = false;
+  #pendingEdits = 0;
+  #editedAt: number | string | undefined;
+  #confirmed: Draft | undefined;
   #writingLoop: Promise<void> | undefined;
   #pauseCancel: (() => void) | undefined;
   #pauseWake: (() => void) | undefined;
@@ -132,7 +135,7 @@ export class Writing {
   load(join: (found: Draft) => void): Promise<void> {
     this.#join = join;
     if (this.#loaded && (!this.#unread || this.onItsWay)) return this.#loaded;
-    if (this.#forgetGen > 0) {
+    if (this.#forgetGen > 0 && !this.#unread) {
       this.#isLoaded = true;
       this.#unread = false;
       this.#loaded = Promise.resolve();
@@ -172,7 +175,11 @@ export class Writing {
     }
   }
 
-  adopt({ text, picks = [], lapsed = [], base, sending, question, at }: Draft): void {
+  adopt(draft: Draft): void {
+    const { text, picks = [], lapsed = [], base, sending, question, at } = draft;
+    this.#confirmed = draft;
+    this.#pendingEdits = 0;
+    this.#editedAt = at;
     this.text = text;
     this.picks = [...picks];
     this.lapsed = [...lapsed];
@@ -187,6 +194,10 @@ export class Writing {
   }
 
   touch(): void {
+    this.#pendingEdits++;
+    this.#editedAt = this.#clock.now();
+    this.#confirmed = undefined;
+    if (this.kept === "kept") this.kept = "nothing";
     if (!this.away) {
       this.sending = undefined;
       this.sendingQuestion = undefined;
@@ -239,61 +250,58 @@ export class Writing {
         await this.#loaded;
         if (targetForgetGen !== this.#forgetGen) return;
       }
-      if (!isForget && this.mine) this.read();
-      const prevKept = this.kept;
       if (!isForget && this.#unread) {
         await this.#retryRead(targetForgetGen);
         if (targetForgetGen !== this.#forgetGen) return;
-        if (this.mine) this.read();
       }
+      if (!isForget && this.mine) this.read();
       const { key, text, picks, lapsed, base, sending, sendingQuestion } = this;
       const own = !isForget && this.mine && (Boolean(sending) || (base ? text !== base.text : Boolean(text.trim())));
-      if (own) {
-        if (this.#unread) {
-          if (targetForgetGen === this.#forgetGen && this.mine) this.kept = "only here";
-        } else {
-          const draft: Draft = {
-            key: [...key] as DraftKey,
-            text,
-            at: new Date(this.#clock.now()).toISOString(),
-            ...(picks.length ? { picks } : {}),
-            ...(lapsed.length ? { lapsed } : {}),
-            ...(base ? { base } : {}),
-            ...(sending ? { sending } : {}),
-            ...(sending && sendingQuestion ? { question: sendingQuestion } : {}),
-          };
-          try {
-            await this.#store.put(draft);
-            if (targetForgetGen === this.#forgetGen && this.mine) this.kept = "kept";
-          } catch {
-            if (targetForgetGen === this.#forgetGen && this.mine) this.kept = "only here";
-          }
-        }
-      } else {
-        try {
-          if (!this.#unread) await this.#store.delete(key);
-          if (targetForgetGen === this.#forgetGen) this.kept = "nothing";
-        } catch {
-          if (targetForgetGen === this.#forgetGen) this.kept = "nothing";
-        }
+      const previous = this.#confirmed;
+      if (!isForget && previous && previous.text === text && previous.base === base
+        && previous.sending === sending && previous.question === sendingQuestion) return;
+      const pending = this.#pendingEdits;
+      const draft: Draft | undefined = own ? {
+        key: [...key] as DraftKey,
+        text,
+        at: typeof this.#editedAt === "string" ? this.#editedAt : new Date(this.#editedAt ?? this.#clock.now()).toISOString(),
+        ...(picks.length ? { picks } : {}),
+        ...(lapsed.length ? { lapsed } : {}),
+        ...(base ? { base } : {}),
+        ...(sending ? { sending } : {}),
+        ...(sending && sendingQuestion ? { question: sendingQuestion } : {}),
+      } : undefined;
+      let kept: Kept = "only here";
+      try {
+        if (!this.#unread) {
+          if (draft) await this.#store.put(draft);
+          else await this.#store.delete(key);
+          kept = draft ? "kept" : "nothing";
+        } else if (isForget) kept = "nothing";
+      } catch {
+        kept = "only here";
       }
-      if (prevKept !== this.kept) this.tell();
+      if (targetForgetGen !== this.#forgetGen || pending !== this.#pendingEdits) return;
+      this.#confirmed = kept === "kept" ? draft : undefined;
+      if (kept !== "only here") this.#pendingEdits = 0;
+      if (kept !== this.kept) {
+        this.kept = kept;
+        this.tell();
+      }
     };
     const next = this.#queue.then(task, task);
     this.#queue = next;
     return next;
   }
 
-  async flush(): Promise<void> {
+  async flush(): Promise<Kept> {
     await this.#loaded;
-    if (!this.mine) {
-      await this.#queue;
-      return;
+    if (!this.mine) await this.#queue;
+    if (this.mine || this.kept === "only here") {
+      this.stopPendingTimer();
+      await this.#enqueueSave(this.#forgetGen, !this.mine);
     }
-    this.#due = false;
-    this.#cancelPause();
-    this.read();
-    await this.#enqueueSave(this.#forgetGen, false);
+    return this.#pendingEdits ? "only here" : this.kept;
   }
 
   async confirmSent(sentText: string, base?: Base, clearViews?: () => void): Promise<boolean> {
@@ -323,6 +331,10 @@ export class Writing {
     if (options?.withdraw && this.sending) this.#withdrawnKeys.add(this.sending);
     this.#forgetGen++;
     this.settled++;
+    this.#editedAt = undefined;
+    this.#pendingEdits = 0;
+    this.#confirmed = undefined;
+    this.kept = "nothing";
     this.text = "";
     this.picks = [];
     this.lapsed = [];
@@ -354,14 +366,13 @@ export class Writings {
   }
 
   async flush(): Promise<void> {
-    await Promise.all(
-      [...this.#open.entries()].map(async ([name, known]) => {
-        await known.writing.flush();
-        if (known.users === 0 && known.writing.kept !== "only here") {
-          this.#open.delete(name);
-        }
-      }),
-    );
+    const results = await Promise.all([...this.#open].map(async ([name, known]) => {
+      const kept = await known.writing.flush();
+      if (!known.users && kept !== "only here" && this.#open.get(name) === known) this.#open.delete(name);
+      return kept;
+    }));
+    const unsaved = results.filter(kept => kept === "only here").length;
+    if (unsaved) throw new Error(`Unwritten drafts: ${unsaved}`);
   }
 
   take(key: DraftKey): { readonly writing: Writing; readonly first: boolean; readonly leave: () => Promise<void> } {
@@ -374,11 +385,10 @@ export class Writings {
     const leave = async (): Promise<void> => {
       if (left) return;
       left = true;
-      if (!known.writing.away) await known.writing.flush();
       while (known.writing.away) await known.writing.away;
-      if (known.writing.mine) await known.writing.flush();
+      const kept = await known.writing.flush();
       if (known.users === 1) known.writing.stopPendingTimer();
-      if (!--known.users && known.writing.kept !== "only here") this.#open.delete(name);
+      if (!--known.users && kept !== "only here") this.#open.delete(name);
     };
     return { writing: known.writing, first, leave };
   }
@@ -391,7 +401,8 @@ export class Writings {
     const cutoff = now - RETENTION_DAYS * DAY_MS;
     for (const { key, at } of await this.store.list()) {
       if (this.isOpen(key)) continue;
-      if (Date.parse(at) < cutoff) await this.store.delete(key);
+      const edited = Date.parse(at);
+      if (edited && edited < cutoff) await this.store.delete(key);
     }
   }
 }

@@ -1,10 +1,10 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { Guard } from "../../../contracts/guard.ts";
 import { heldReasons, stopCauses, type HeldAction, type Carrier, type CarrierPort, type CarrierState, type FilePlace, type HeldWhy, type Piece, type Transport } from "../../../contracts/sync.ts";
 import type { Clock, Name } from "../../../kernel/index.ts";
 import { GitError, openGit, type GitRepository } from "../git/index.ts";
-import { Exchange, type Step } from "./exchange.ts";
+import { Exchange, type NoteHost, type Step } from "./exchange.ts";
 import { Folder } from "./folder.ts";
 import { isPrivate, most, neverMoves } from "./left-out.ts";
 import { takeLock } from "./lock.ts";
@@ -13,14 +13,13 @@ import { explained, Trouble } from "./trouble.ts";
 
 export type { Step } from "./exchange.ts";
 
-export interface GitCarrierOptions {
+export interface GitCarrierOptions extends NoteHost {
   readonly root: string;
   readonly configDir: string;
   /** Outside the vault, on this device, carried by nothing. */
   readonly deviceDir: () => Promise<string>;
   readonly clock: Clock;
   readonly waits?: (path: string) => HeldWhy | null;
-  readonly note?: (path: string, seen: string | null, bytes: Uint8Array | null) => Promise<boolean>;
   readonly obsidianSync?: () => boolean;
   readonly passed?: (step: Step) => void | Promise<void>;
 }
@@ -242,7 +241,9 @@ export class GitCarrier implements Carrier, Transport {
       this.#show(this.#says(null));
     } catch (error) {
       if (signal.aborted) return;
-      if ((error as NodeJS.ErrnoException).code === "ENOSPC") error = new GitError("no-space");
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOSPC" || code === "EDQUOT") error = new GitError("no-space");
+      if (["ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS"].includes(code ?? "")) error = new Trouble("volume");
       const [phase] = explained(error);
       this.#asked = clock.now();
       if (error instanceof Trouble && error.kind === "policy") {
@@ -264,6 +265,8 @@ export class GitCarrier implements Carrier, Transport {
     const deviceDir = await this.#is.deviceDir(), repo = await openGit(root, signal, { deviceDir });
     let release;
     try {
+      const [work, git] = await Promise.all([stat(root), stat(repo.folder)]);
+      if (work.dev !== git.dev) throw new Trouble("volume");
       release = await takeLock(repo.folder, clock, signal, ".orbit-owner");
       if (!release) throw new Trouble("locked");
       const copy = new WorkingCopy(repo, root, deviceDir, () => this.#alone());
@@ -271,7 +274,7 @@ export class GitCarrier implements Carrier, Transport {
       this.#wasOff = false;
       const owner = this;
       const exchange = new Exchange({
-        repo, ...settings, copy, waits, passed, note: this.#is.note, port: this.#port!,
+        repo, ...settings, copy, waits, passed, note: this.#is.note, carriedMoves: this.#is.carriedMoves, port: this.#port!,
         get guard() { return owner.#guard!; }, get receive() { return owner.#receive; },
         now: () => clock.now(), folder: new Folder(root, repo.objectFormat, repo.folder, repo.common, settings.excludes),
       });
@@ -311,12 +314,22 @@ export class GitCarrier implements Carrier, Transport {
     };
     if (error) return at(...explained(error));
     if (waiting) return at("working", null);
-    if (this.#opened?.exchange.apart) return at("settled", {
+    const exchange = this.#opened?.exchange;
+    if (exchange?.apart && exchange.pendingIncoming) return at("settled", {
+      zh: "有收到的修改尚待处理，本地分支还没跟上远端。丢弃修改前请先核对，以免撤销他人的工作",
+      en: "The local branch is behind because incoming changes are pending. Review before discarding changes to avoid undoing someone else’s work",
+    });
+    if (exchange?.apart) return at("settled", {
       zh: "本地分支有独立提交或暂存修改，未跟进远端。请先核对再丢弃修改",
       en: "The local branch has separate commits or staged edits and did not follow the server. Review before discarding changes",
     });
-    const held = [...this.held()].length;
-    return at("settled", held ? { zh: held + " 个文件暂未同步", en: held === 1 ? "1 file is held back" : held + " files are held back" } : null);
+    const held = [...this.held()], first = held[0];
+    if (!first) return at("settled", null);
+    const reason = heldReasons[first[1]];
+    return at("settled", {
+      zh: held.length + " 个文件未同步。" + (held.length > 1 ? "首项原因：" : "") + reason.zh,
+      en: held.length + (held.length === 1 ? " file held back. " : " files held back. First reason: ") + reason.en,
+    });
   }
 
   #show(now: CarrierState): void {

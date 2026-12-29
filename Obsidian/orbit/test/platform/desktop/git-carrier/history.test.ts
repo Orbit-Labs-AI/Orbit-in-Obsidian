@@ -304,3 +304,165 @@ for (const boundary of ["displace", "install"]) test("a save at " + boundary + "
   assert.equal(again.carrier.place("work.txt")?.why, "uncertain");
   assert.equal(await again.read("work.txt"), "unsent");
 });
+
+test("discard while an incoming note waits never withdraws a colleague's landed work", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t, { "a.txt": "base", "Plan.md": "old" });
+  const a = await s.add("A", { waits: path => path === "Plan.md" ? "later" : null }), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  for (const path of ["a.txt", "new.txt", "Plan.md"]) await b.write(path, "peer");
+  await b.now();
+  const state = await a.now();
+  assert.deepEqual(await Promise.all(["a.txt", "new.txt", "Plan.md"].map(a.read)), ["peer", "peer", "old"]);
+  await a.git("restore", "a.txt");
+  await a.git("clean", "-fd");
+  await a.now();
+  assert.deepEqual(await Promise.all(["a.txt", "new.txt"].map(s.there)), ["peer", "peer"]);
+  for (const path of ["a.txt", "new.txt"]) assert.equal(a.carrier.place(path)?.why, "checkout");
+  assert.match(state.says?.en ?? "", /branch.*(held|wait|pending)/i);
+});
+
+test("detaching and losing the upstream have the same causes without restarting", { tags: ["sync.status-op"] }, async t => {
+  const s = await shared(t), a = await s.add("A");
+  await a.now();
+  await a.git("switch", "--detach");
+  const detached = await a.now();
+  await a.git("switch", "main");
+  await a.git("branch", "--unset-upstream");
+  const missing = await a.now();
+  assert.deepEqual([detached.cause, missing.cause], ["detached", "no-remote"]);
+});
+
+test("an editor opening after staging still owns its save after the round", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), b = await s.add("B");
+  let editor: Awaited<ReturnType<typeof fs.open>> | undefined, armed = false;
+  const a = await s.add("A", { async passed(step) {
+    if (armed && step === "written") editor = await fs.open(join(a.root, "Plan.md"), "r+");
+  } });
+  await Promise.all([a.now(), b.now()]);
+  await b.write("Plan.md", "peer");
+  await b.now();
+  armed = true;
+  await a.now();
+  assert.ok(editor);
+  try { await editor.writeFile("editor words"); } finally { await editor.close(); }
+  assert.equal(await a.read("Plan.md"), "editor words");
+  assert.equal(a.carrier.place("Plan.md")?.why, "busy");
+});
+
+test("a deletion restores a competing save to its own name", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), a = await s.add("A"), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await b.remove("Plan.md");
+  await b.now();
+  const rename = fs.rename;
+  try {
+    fs.rename = async (from, to) => {
+      if (from === join(a.root, "Plan.md")) await writeFile(from, "saved");
+      return rename(from, to);
+    };
+    syncBuiltinESMExports();
+    await a.now();
+  } finally { fs.rename = rename; syncBuiltinESMExports(); }
+  assert.equal(await a.read("Plan.md"), "saved");
+  assert.equal(a.carrier.place("Plan.md")?.why, "uncertain");
+  assert.equal(await s.there("Plan.md"), null);
+});
+
+for (const boundary of ["landed", "brought"] as const) test("a displaced save at " + boundary + " stays visible until a choice, even if the file matches the server", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), b = await s.add("B");
+  let editor: Awaited<ReturnType<typeof fs.open>> | undefined, armed = false;
+  const a = await s.add("A", { async passed(step) {
+    if (!armed || step !== boundary) return;
+    const stage = join(a.root, ".git/.orbit-landing");
+    const [id] = await readdir(stage);
+    editor = await fs.open(join(stage, id!, "prior"), "r+");
+    if (boundary === "landed") await editor.writeFile("late save");
+  } });
+  await Promise.all([a.now(), b.now()]);
+  await b.write("Plan.md", "peer");
+  await b.now();
+  armed = true;
+  await a.now();
+  assert.ok(editor);
+  try { if (boundary === "brought") await editor.writeFile("late save"); } finally { await editor.close(); }
+  const kept = (await readdir(a.root)).find(name => name.includes("Orbit kept"));
+  assert.equal(kept && await a.read(kept), "late save");
+  assert.equal(a.carrier.place("Plan.md")?.why, "uncertain");
+  await a.stop();
+  const again = await s.open("A");
+  await again.now();
+  assert.equal(again.carrier.place("Plan.md")?.why, "uncertain");
+  const question = again.carrier.choices("Plan.md")!;
+  assert.ok(await again.carrier.choose("Plan.md", question.version, "take", t.signal));
+  await again.now();
+  assert.equal(again.carrier.place("Plan.md")?.at, "elsewhere");
+  assert.equal(await s.there(kept!), null);
+});
+
+test("unstaging lets a clean checkout catch up without losing the person's changes", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), a = await s.add("A"), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  await a.write("mine.txt", "staged");
+  await a.git("add", "mine.txt");
+  await a.write("mine.txt", "newer");
+  await b.write("Plan.md", "peer");
+  await b.now();
+  await a.now();
+  assert.equal(await a.git("show", ":mine.txt"), "staged");
+  await a.git("reset");
+  await a.now();
+  assert.equal(await a.git("rev-parse", "HEAD"), await s.at(s.server, "rev-parse", "main"));
+  assert.equal(await a.read("mine.txt"), "newer");
+  assert.equal(await a.git("status", "--short"), "");
+});
+
+test("an interrupted index install follows a later peer commit on restart", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), a = await s.add("A"), b = await s.add("B");
+  await Promise.all([a.now(), b.now()]);
+  const from = await a.git("rev-parse", "HEAD");
+  await b.write("Plan.md", "peer one");
+  await b.now();
+  const rename = fs.rename;
+  const index = join(a.root, ".git/index");
+  try {
+    fs.rename = async (source, dest) => {
+      await rename(source, dest);
+      if (dest === index) throw new Error("interrupted before branch update");
+    };
+    syncBuiltinESMExports();
+    await a.now();
+  } finally { fs.rename = rename; syncBuiltinESMExports(); }
+  await a.stop();
+  assert.equal(await a.git("rev-parse", "HEAD"), from);
+  assert.equal(await a.git("show", ":Plan.md"), "peer one");
+  await b.write("later.txt", "peer two");
+  await b.now();
+  const again = await s.open("A");
+  await again.now();
+  assert.equal(await again.git("rev-parse", "HEAD"), await b.git("rev-parse", "HEAD"));
+  assert.equal(await again.git("status", "--short"), "");
+});
+
+test("a volume without hard links and a full disk never masquerade as another owner", { tags: ["sync.second-window-lock"] }, async t => {
+  const s = await shared(t);
+  await s.folder("A");
+  const link = fs.link;
+  const causes = [];
+  try {
+    for (const code of ["ENOTSUP", "EXDEV", "ENOSPC"]) {
+      fs.link = async () => { throw Object.assign(new Error(code), { code }); };
+      syncBuiltinESMExports();
+      const a = await s.open("A");
+      const state = await a.now();
+      causes.push(state.cause);
+      await a.stop();
+    }
+  } finally { fs.link = link; syncBuiltinESMExports(); }
+  assert.deepEqual(causes, ["volume", "volume", "no-space"]);
+});
+
+test("stopping a lock claim preserves cancellation", { tags: ["sync.second-window-lock"] }, async t => {
+  const s = await shared(t), a = await s.folder("A");
+  const signal = AbortSignal.abort();
+  await assert.rejects(takeLock(join(a.root, ".git"), clock(), signal), { name: "AbortError" });
+});

@@ -12,6 +12,7 @@ export type PrivacyRules = Readonly<{ folder: string | null; additional?: readon
 export const portable = (part: string) => !!part && !/[\\/:*?"<>|\u0000-\u001f]|[. ]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part);
 export const validFolder = (name: unknown): name is string => typeof name === "string" && name.length <= 200
   && (!name || name.trim() === name && !name.startsWith(".") && portable(name));
+export const ambiguousPart = (part: string) => !part || /^\.|[:\p{Cc}]|[.\s]$/u.test(part);
 const folded = (name: string) => name.trim().replace(/[. ]+$/, "").normalize("NFC").toLowerCase();
 
 export function pathPrivacy(path: string, { folder, additional = [], ignored }: PrivacyRules): "private" | "unknown" | "shared" {
@@ -21,7 +22,7 @@ export function pathPrivacy(path: string, { folder, additional = [], ignored }: 
     return name === "私有" || name === "私人" || name === "private" ||
       (folder && name === folded(folder)) || additional.some(other => other && name === folded(other));
   })) return "private";
-  if (!validFolder(folder) || !additional.every(validFolder) || ignored !== false || parts.some(part => !portable(part) || part.startsWith("."))) return "unknown";
+  if (!validFolder(folder) || !additional.every(validFolder) || ignored !== false || parts.some(ambiguousPart)) return "unknown";
   return "shared";
 }
 

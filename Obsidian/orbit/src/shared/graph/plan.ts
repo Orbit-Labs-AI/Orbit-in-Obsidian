@@ -88,9 +88,7 @@ function inputs(network: Network, options: GraphOptions, scope?: Set<number>) {
     if (network.cyclic.has(i)) cycle.push(task.id);
     if (!network.action[i]) continue;
     count++;
-    if (typeof task.estimate !== "number" || !Number.isFinite(task.estimate) || task.estimate <= 0) {
-      estimate.push(task.id);
-    }
+    if (!estimated(task)) estimate.push(task.id);
   }
   if (estimate.length) missing.push(Object.freeze({ code: "estimate", ids: Object.freeze(estimate) }));
   if (count && !options.calendar) missing.push(Object.freeze({ code: "calendar" }));
@@ -99,23 +97,19 @@ function inputs(network: Network, options: GraphOptions, scope?: Set<number>) {
   return missing;
 }
 
-export function planFor(network: Network, options: GraphOptions, goal?: string): Plan {
-  const { index, tasks } = network.relations, size = network.before.length;
-  const target = goal === undefined ? undefined : index.get(goal);
-  let scope: Set<number> | undefined;
-  if (goal !== undefined) {
-    const task = target === undefined ? undefined : at(tasks, target);
-    scope = target === undefined || !task || !isOpen(task)
-      ? new Set() : network.walk(network.exit(target), network.before);
-  }
-  const origin = options.today;
-  const missing = inputs(network, options, scope);
-  if (goal !== undefined && target === undefined) {
-    missing.push(Object.freeze({ code: "unresolved", ids: Object.freeze([goal]) }));
-  }
-  const dates = !missing.length && options.calendar ? workdays(origin, options.calendar) : undefined;
-  const begin = new Float64Array(size), duration = new Float64Array(size), finish = new Float64Array(size);
-  const last = new Int32Array(size).fill(-1), prior = new Int32Array(tasks.length).fill(-1);
+const estimated = ({ estimate }: { readonly estimate?: number }) => typeof estimate === "number" && Number.isFinite(estimate) && estimate > 0;
+
+/** All that lies before a goal; undefined for the whole work. */
+function reach(network: Network, goal: string | undefined): Set<number> | undefined {
+  if (goal === undefined) return;
+  const { index, tasks } = network.relations, target = index.get(goal);
+  return target === undefined || !isOpen(at(tasks, target)) ? new Set() : network.walk(network.exit(target), network.before);
+}
+
+/** Goes through the work in its order: when each task ends at the earliest, what decided that, and which one ends last. */
+function forward(network: Network, scope: Set<number> | undefined, length: (i: number) => number, release: (i: number) => number | undefined = () => undefined) {
+  const size = network.before.length, begin = new Float64Array(size), duration = new Float64Array(size), finish = new Float64Array(size);
+  const last = new Int32Array(size).fill(-1), prior = new Int32Array(network.relations.tasks.length).fill(-1);
   let end = -1;
   for (const i of network.order) {
     if (scope && !scope.has(i)) continue;
@@ -131,29 +125,53 @@ export function planFor(network: Network, options: GraphOptions, goal?: string):
       }
     }
     if (network.action[i]) {
-      const start = network.starts[i];
-      if (dates && start && start > origin && at(tasks, i).state !== "running") {
-        const release = dates.onOrAfter(start);
-        if (more(release, earliest)) {
-          earliest = release;
+      const released = release(i);
+      if (released !== undefined) {
+        if (more(released, earliest)) {
+          earliest = released;
           previous = -1;
-        } else if (same(release, earliest) && release > earliest) {
-          earliest = release;
-        }
+        } else if (same(released, earliest) && released > earliest) earliest = released;
       }
-      duration[i] = dates ? at(tasks, i).estimate! : 1;
+      duration[i] = length(i);
       prior[i] = previous;
       last[i] = i;
     } else last[i] = previous;
     begin[i] = earliest;
-    const value = earliest + at(duration, i);
-    finish[i] = value;
+    const value = finish[i] = earliest + at(duration, i);
     if (duration[i] && (end < 0 || more(value, at(finish, end)) || (same(value, at(finish, end)) && i < end))) end = i;
   }
+  const chain: string[] = [];
+  for (let i = end; i >= 0; i = at(prior, i)) chain.push(at(network.relations.tasks, i).id);
+  return { begin, duration, finish, end, chain: chain.reverse() };
+}
 
-  const chain: string[] = [], deciding: string[] = [], timing = new Map<string, Timing>();
-  for (let i = end; i >= 0; i = at(prior, i)) chain.push(at(tasks, i).id);
-  chain.reverse();
+/** The longest open way to a goal, from what can be done now. Start days don't shorten it, unlike the chain of a plan, which begins with the task whose start day decides. */
+export type Chain = {
+  readonly tasks: readonly string[];
+  /** The sum of its estimates, only when every task on any way to the goal has one; then it is also the longest in days. */
+  readonly days: number | null;
+};
+export function chainFor(network: Network, goal?: string): Chain {
+  const { tasks } = network.relations, scope = reach(network, goal);
+  const known = tasks.every((task, i) => scope && !scope.has(i) || !network.gaps.has(i) && !network.cyclic.has(i) && (!network.action[i] || estimated(task)));
+  const { chain, finish, end } = forward(network, scope, i => known ? at(tasks, i).estimate! : 1);
+  return Object.freeze({ tasks: Object.freeze(chain), days: known && end >= 0 ? clean(at(finish, end), at(finish, end)) : null });
+}
+
+export function planFor(network: Network, options: GraphOptions, goal?: string): Plan {
+  const { index, tasks } = network.relations, size = network.before.length;
+  const target = goal === undefined ? undefined : index.get(goal), scope = reach(network, goal);
+  const origin = options.today;
+  const missing = inputs(network, options, scope);
+  if (goal !== undefined && target === undefined) {
+    missing.push(Object.freeze({ code: "unresolved", ids: Object.freeze([goal]) }));
+  }
+  const dates = !missing.length && options.calendar ? workdays(origin, options.calendar) : undefined;
+  const { begin, duration, finish, end, chain } = forward(network, scope, i => dates ? at(tasks, i).estimate! : 1, i => {
+    const start = network.starts[i];
+    return dates && start && start > origin && at(tasks, i).state !== "running" ? dates.onOrAfter(start) : undefined;
+  });
+  const deciding: string[] = [], timing = new Map<string, Timing>();
   const frozenMissing = Object.freeze(missing);
   if (end < 0) {
     return Object.freeze({

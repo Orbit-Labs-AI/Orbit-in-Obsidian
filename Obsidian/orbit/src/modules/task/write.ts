@@ -1,9 +1,9 @@
 import {
-  createTask, finishTask, limits, restoreTask, solo as soloWords, splitTask, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
+  createTask, finishTask, limits, restoreTask, solo as soloWords, splitTask, stepBetween, submitTask, tasks, updateTask, type NewTask, type Task, type TaskAction, type TaskKey, type TaskPatch, type taskModule,
 } from "../../contracts/task.ts";
 import { noProject, projects } from "../../contracts/project.ts";
 import { Refusal, type Implementation, type Of, type Tx } from "../../kernel/index.ts";
-import { knownRank, rankAfter } from "../../shared/rank.ts";
+import { givenRank, rankAfter, ranksFrom } from "../../shared/rank.ts";
 import { closed, TaskIndex } from "../../shared/tasks.ts";
 import { accepted, identities, people } from "../../shared/held.ts";
 import { assignments, denied, rights, unknownPerson } from "./rights.ts";
@@ -17,7 +17,7 @@ const invalid = () => new Refusal("invalid", { zh: "请列出任务，每个任�
 const raise = (error: Refusal): never => { throw error; };
 
 function checkRank(rank: string | null | undefined) {
-  if (rank != null && !knownRank(rank)) throw new Refusal("invalid", { zh: "这个顺序值无效，请重新排序", en: "This isn't a place in the order. Move the task again." });
+  if (rank != null && !givenRank(rank)) throw new Refusal("invalid", { zh: "这个顺序值无效，请重新排序", en: "This isn't a place in the order. Move the task again." });
 }
 
 function unique(keys: readonly TaskKey[]) {
@@ -176,6 +176,7 @@ export function writes(work: Work): Writes {
       return { tasks: keys };
     },
     splitTask: {
+      async checkUndo(act, eye) { for (const { id } of act.do) if (!eye.deleted(tasks, id as TaskKey)) need(eye, id as TaskKey); },
       async look({ task, into }, eye) {
         if (into.every(part => part.step === undefined)) return null;
         need(eye, task);
@@ -214,7 +215,7 @@ export function writes(work: Work): Writes {
         if (!transition || Object.keys(set).length) check(tx, row, "update");
         if (transition) {
           if (closed(row)) refuse("closed");
-          const action = row.status === "in-review" ? "send-back" : status === "todo" ? row.status === "in-progress" ? "pause" : "plan" : status === "backlog" ? "put-off" : "start";
+          const action = stepBetween(row.status, status)!;
           check(tx, row, action);
           if (tx.by.agent && action === "start") start.add(key);
         }
@@ -244,8 +245,8 @@ export function writes(work: Work): Writes {
       checkRank(rank);
       if (parent) destination(tx, parent);
       const before = parent === undefined ? undefined : visibleIndex(tx);
-      const moved = new Map<TaskKey, readonly string[]>();
-      for (const key of keys) {
+      const moved = new Map<TaskKey, readonly string[]>(), ranks = rank === undefined ? [] : ranksFrom(rank, keys.length);
+      for (const [at, key] of keys.entries()) {
         const row = needVisible(tx, key);
         check(tx, row, "move");
         if (project !== row.project) named(tx, [], project);
@@ -253,7 +254,7 @@ export function writes(work: Work): Writes {
         const old = inheritedProject && tx.visible.get(projects, inheritedProject) ? inheritedProject : null;
         if (parent && parent !== row.parent) moved.set(key, [parent]);
         tx.change(tasks, key, {
-          ...(rank !== undefined && { rank }),
+          ...(rank !== undefined && { rank: ranks[at]! }),
           ...(parent !== undefined && parent !== row.parent && { parent, beforeMove: parent ? old : null, project: parent ? null : old }),
           ...(project !== undefined && { project }),
         });

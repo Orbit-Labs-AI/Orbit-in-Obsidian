@@ -6,12 +6,11 @@ import {
 import { implement, Refusal, type Moment } from "../../kernel/index.ts";
 import { screens, toast } from "../../ui/index.ts";
 import { page } from "./page.ts";
-import { turns } from "./said.ts";
+import { together, turns } from "./said.ts";
 import { statusItem } from "./status-item.ts";
 
 const absent: CarrierState = { phase: "not-set-up", waiting: 0, since: null, says: null, cause: "off" };
-const order = ["you", "orbit", "rule"];
-const batches: readonly HeldWhy[] = ["many", "unexpected"];
+const place = (why: HeldWhy) => together(why) ? 3 : ["you", "orbit", "rule"].indexOf(turns[why]);
 
 export default implement(syncModule, context => {
   let guard: Guard | null = null, telling = false;
@@ -24,7 +23,7 @@ export default implement(syncModule, context => {
   const tell = () => {
     if (telling) return;
     telling = true;
-    queueMicrotask(() => { telling = false; if (!context.signal.aborted) context.emit(syncChanged, null); });
+    void Promise.resolve().then(() => { telling = false; if (!context.signal.aborted) context.emit(syncChanged, null); });
   };
   const look = (now: Transport) => {
     const { phase, waiting, says } = now.state;
@@ -51,7 +50,7 @@ export default implement(syncModule, context => {
       } },
       syncHeld({ offset = 0 }) {
         const now = carrier(), all = [...now.held()].sort(([a, why], [b, other]) =>
-          order.indexOf(turns[why]) - order.indexOf(turns[other]) || (a < b ? -1 : a > b ? 1 : 0));
+          place(why) - place(other) || (a < b ? -1 : a > b ? 1 : 0));
         return { total: all.length, files: all.slice(offset, offset + heldPage).map(([path, why]) => {
           const { version, actions } = now.choices(path) ?? { version: "", actions: [] };
           return { path, why, says: heldReasons[why], version, actions: [...actions] };
@@ -66,12 +65,12 @@ export default implement(syncModule, context => {
         const now = context.has(transport) ? carrier() : null, state = now?.state ?? absent, held = [...now?.held() ?? []];
         const place = file === undefined ? null : now?.place(file) ?? null;
         if (file !== undefined && !place) throw new Refusal("missing", syncStatus.refuses!["missing"]!);
-        const decisions = held.filter(([, why]) => turns[why] === "you" && !batches.includes(why)).length;
+        const decisions = held.filter(([, why]) => turns[why] === "you" && !together(why)).length;
         return {
           by: [...now && context.setting(gitCarries) ? ["git" as const] : [], ...context.has(surroundings) && context.use(surroundings).carrier === "obsidian-sync" ? ["obsidian-sync" as const] : []],
           phase: state.phase, waiting: state.waiting, says: state.says, since: state.since as Moment | null, cause: state.cause ?? null,
           file: place && { at: place.at, says: place.why && heldReasons[place.why] },
-          held: held.length, asks: decisions + Number(held.some(([, why]) => batches.includes(why))),
+          held: held.length, asks: decisions + Number(held.some(([, why]) => together(why))),
         };
       },
     },

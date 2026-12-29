@@ -83,11 +83,15 @@ export async function transport(git: GitProcess, url: string, signal?: AbortSign
   return env;
 }
 
-export async function converted(git: GitProcess, paths: readonly string[], signal?: AbortSignal, source?: string): Promise<Set<string>> {
+export async function converted(git: GitProcess, paths: readonly string[], signal?: AbortSignal, source?: string, endings?: Set<string>): Promise<Set<string>> {
   if (!paths.length) return new Set();
   const input = paths.map(path => pathOf(path, true) + "\0").join("");
   const fields = (await git.read(["check-attr", ...source ? ["--source=" + source] : [], "--stdin", "-z", "filter", "working-tree-encoding", "ident", "text", "eol"], { signal, input })).toString().split("\0");
   const found = new Set<string>();
-  for (let i = 0; i + 2 < fields.length; i += 3) if (!["unspecified", "unset"].includes(fields[i + 2]!)) found.add(fields[i]!);
+  for (let i = 0; i + 2 < fields.length; i += 3) {
+    if (["unspecified", "unset"].includes(fields[i + 2]!)) continue;
+    const name = fields[i + 1]!;
+    (endings && (name === "text" || name === "eol") ? endings : found).add(fields[i]!);
+  }
   return found;
 }

@@ -58,6 +58,24 @@ test("a quiet hour starts no program; activity checks at the selected interval",
   assert.ok(await attend(1) > first);
 });
 
+test("nobody reads synced while a change still waits for its three seconds, or while sync is held", { tags: ["sync.status-bar"] }, async t => {
+  const { add, there } = await shared(t), { clock, pass } = handClock();
+  const ann = await add("Ann", { clock }), told: string[] = [];
+  await ann.now();
+  const phase = (): string => ann.carrier.state.phase;
+  assert.equal(phase(), "settled");
+  ann.carrier.watch(() => { const { phase, waiting } = ann.carrier.state; told.push(phase + " " + waiting); });
+  await ann.write("Plan.md", "two\n");
+  ann.carrier.touched("Plan.md");
+  assert.deepEqual(told, ["working 1"], "told at once, before any clock has moved");
+  const stop = new AbortController();
+  await ann.carrier.hold({ zh: "整理", en: "Tidying" }, stop.signal);
+  while (phase() !== "paused") await new Promise(done => setTimeout(done, 5));
+  await pass(60_000);
+  assert.deepEqual([phase(), ann.carrier.state.waiting, await there("Plan.md")], ["paused", 1, "one"]);
+  stop.abort();
+});
+
 test("a page goes out three seconds after the last key, and after fifteen while somebody goes on writing", { tags: ["git.auto-cycle"] }, async t => {
   const { add, there } = await shared(t), { clock, pass } = handClock();
   const ann = await add("Ann", { clock });

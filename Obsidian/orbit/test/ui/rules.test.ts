@@ -6,7 +6,7 @@ import * as ts from "typescript/ast";
 import { API } from "typescript/sync";
 import { imports } from "../../scripts/imports.ts";
 import { hostPackages } from "../../scripts/policy.ts";
-import { stock } from "../../src/ui/stock.ts";
+import { stock } from "./stock.ts";
 import { styles } from "./kit/serve.ts";
 
 const orbit = resolve(import.meta.dirname, "../..");

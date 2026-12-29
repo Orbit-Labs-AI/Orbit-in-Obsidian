@@ -203,3 +203,50 @@ test("a private folder stays here even if the guard says nothing about it", asyn
   assert.deepEqual([await there("Orbit/private/a.json"), await there("Work/私有/b.md")], [null, null]);
   assert.deepEqual(ann.carrier.place("Orbit/private/a.json"), { at: "held-back", why: "private" });
 });
+
+test("a fetched log must land and be read before anything leaves on older rules", { tags: ["sync.exact-commit"] }, async t => {
+  const s = await shared(t), log = "Orbit/log/team/policy.jsonl", secret = "Restricted/salary.txt";
+  let busy = true, received = false, attempts = 0;
+  const guard: Guard = { ...simpleGuard, privacy: path => received && path === secret ? "private" : "shared" };
+  const a = await s.add("A", { guard, waits: path => busy && path === log ? "busy" : null }), b = await s.add("B");
+  const readLog = async (paths: readonly string[]) => {
+    if (!paths.includes(log.slice(6)) || await a.read(log) !== "restrict") return;
+    if (++attempts === 1) throw new Error("store not ready");
+    received = true;
+  };
+  a.carrier.use(true, guard, readLog);
+  await Promise.all([a.now(), b.now()]);
+  await b.write(log, "restrict");
+  await b.write("arrives.txt", "from peer");
+  await b.now();
+  await a.write(secret, "private");
+  await a.write("public.txt", "public");
+  const first = await a.now();
+  assert.equal(await s.there(secret), null);
+  assert.equal(await s.there("public.txt"), null);
+  assert.equal(await a.read("arrives.txt"), "from peer");
+  assert.match(first.says?.en ?? "", /log.*nothing|nothing.*log/i);
+  busy = false;
+  await a.now();
+  assert.equal(await s.there(secret), null);
+  assert.equal(await s.there("public.txt"), null);
+  await a.stop();
+  const again = await s.open("A", { guard });
+  again.carrier.use(true, guard, readLog);
+  await again.now();
+  assert.equal(received, true);
+  assert.equal(await s.there(secret), null);
+  assert.equal(await s.there("public.txt"), "public");
+});
+
+test("nonportable names get live Git ignore answers without being sent", { tags: ["sync.skipped-files"], skip: process.platform === "win32" }, async t => {
+  let lookup: Parameters<Guard["ignoresChanged"]>[0];
+  const s = await shared(t, { ".gitignore": "*.secret\n" });
+  const a = await s.add("A", { guard: { ...simpleGuard, ignoresChanged(read) { lookup = read; } } });
+  await a.write("Why?.md", "local");
+  await a.write("Why?.secret", "private");
+  await a.now();
+  assert.deepEqual([lookup?.("Why?.md"), lookup?.("Why?.secret")], [false, true]);
+  assert.equal(await s.at(s.server, "ls-tree", "-r", "--name-only", "main"), ".gitignore");
+  assert.equal(a.carrier.place("Why?.md")?.why, "name");
+});
