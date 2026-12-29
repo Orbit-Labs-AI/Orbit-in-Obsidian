@@ -11,6 +11,7 @@ import {
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
+import { around, desk } from "../memory/fixture.ts";
 
 const books = collection({
   id: "shelf.books", feature: "shelf.edit", key: { key: key("book") },
@@ -339,6 +340,33 @@ test("only a person can lift a forgotten memory and undo cannot rewrite its trac
   assert.equal(may({ $gone: true }, orbit.me.by, undo), true);
 });
 
+test("a private forgotten memory can be undone after joining a team under a different name", { tags: ["memory.forget", "access.check"] }, async t => {
+  const world = new World();
+  const device = new Device(world, [...around, ...modules.filter(m => m.of.id === "memory")], "me", { privacy: { git: async () => "excluded" } });
+  const solo = await desk({ world, device });
+  const text = "Check the tide at the harbour.";
+  const entry = await solo.write(text);
+  await solo.call(forgetEntries, { entries: [entry] }, { expect: solo.revision(entry), press: solo.orbit.press() });
+  const lift = await solo.call(createEntry, { text });
+  await solo.close();
+
+  device.setup = () => ({ person: "ann", workspace: { kind: "team", name: "Harbour" } });
+  const team = await desk({ world, device });
+  t.after(team.close);
+  const [marker] = team.me.all(forgotten);
+  assert.ok(marker?.$.private && marker.lifted);
+  assert.equal(marker.$.made.by?.person, "me");
+  const guard = team.orbit.part("access").living!.guard!;
+  const mayUndo = (set: Change["set"], by: By = team.me.by) => guard.may({
+    operation: undo, by, via: "window", input: {}, changes: [{ in: forgotten.id, id: marker.key, seen: [], set }],
+  }).yes;
+  const agent = { person: "ann", agent: { id: "alphaino" } };
+  assert.deepEqual([mayUndo({ lifted: false }, agent), mayUndo({ $gone: true }, agent)], [false, false]);
+  assert.deepEqual([mayUndo({ lifted: false }), mayUndo({ $gone: true })], [true, true]);
+  await team.undo(lift.act!);
+  assert.equal(team.me.get(forgotten, marker.key)?.lifted, false);
+});
+
 test("only access guards, and each shared collection is accounted for by its owner or explicitly unguarded", () => {
   assert.deepEqual(modules.filter(m => m.of.guards === true).map(m => m.of.id), ["access"]);
   assert.deepEqual(modules.filter(m => m.of.guards === "shared").map(m => m.of.id), ["docmodel", "document"]);
@@ -368,8 +396,8 @@ test("only access guards, and each shared collection is accounted for by its own
     "message.drafts", "model.choices", "model.consents", "model.exchanges", "model.payers",
     "model.servers", "notify.here", "notify.told", "ops.questions", "project.projects", "review.reviews",
     "review.texts", "search.recent", "search.saved", "store.pending-erases", "sync.conflict-receipts",
-    "template.runs", "tool.approvals", "tool.plans", "transfer.devices", "transfer.personal-devices",
-    "ui.looks",
+    "sync.decisions", "sync.editing", "sync.stops", "template.runs", "tool.approvals", "tool.plans",
+    "transfer.devices", "transfer.personal-devices", "transfer.remarks", "transfer.runs", "ui.looks",
   ]);
 });
 
