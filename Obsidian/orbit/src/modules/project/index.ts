@@ -58,7 +58,7 @@ export default implement(projectModule, context => {
 
   return { gives: {
     "project.block-names": (_stay, show) => context.live(projects, {}, rows => {
-      show(rows.filter(row => !row.archived).map(row => ({
+      show(rows.filter(row => !row.archived && !row.$.private).map(row => ({
         id: row.key,
         words: { zh: row.name, en: row.name },
         ...(row.formerNames.length ? { also: row.formerNames } : {}),

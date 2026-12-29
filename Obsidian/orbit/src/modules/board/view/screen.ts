@@ -1,11 +1,11 @@
-import { kinds, layouts, type KindData } from "../../../contracts/board.ts"
+import { kinds, layouts, type BoardView, type KindData } from "../../../contracts/board.ts"
 import { createTask } from "../../../contracts/task.ts"
 import type { Screen, Stay } from "../../../kernel/index.ts"
 import {
   component, derived, EmptyState, FailedState, fill, find, h, list, LoadingState, Page, PlainField, s, state, type Child, type From, type Line, type Surface, type Words,
 } from "../../../ui/index.ts"
 import type { BoardCache } from "../cache.ts"
-import { drawKindBoard, kindSwitchLines } from "../kind.ts"
+import { KindBoard, kindSwitchLines, type KindInitial } from "../kind.ts"
 import { Board, pair, type Around, type Row } from "./board.ts"
 import { edit, steps } from "./change.ts"
 import { ChosenBar } from "./chosen.ts"
@@ -78,7 +78,7 @@ const BoardPage = component({
   ],
   states: { rest: ["平时", "At rest"] },
 }, ui => {
-  const { board, onSelectKind } = ui.props.peek(), { ground, life } = board.surface, rows = new Rows(board), typed = state(board.view.peek().search ?? ""), layout = state<string>(board.layout.peek())
+  const { board, onSelectKind } = ui.props.peek(), { ground } = board.surface, life = ui.life, rows = new Rows(board), typed = state(board.view.peek().search ?? ""), layout = state<string>(board.layout.peek())
   const otherKinds = state<readonly KindData[]>([])
   life.own(board.stay.items(kinds, all => { otherKinds.value = all.map(one => one.data) }))
   life.effect(() => { layout.value = board.layout.value })
@@ -143,17 +143,26 @@ const BoardPage = component({
 })
 
 export const draw = (surface: Surface<Screen, Stay>, device: string, ui: Around, cache?: BoardCache) => {
-  const initialOf = (surface.screen.input as { readonly of?: string } | undefined)?.of ?? "task"
+  const rawInput = surface.screen.input as { readonly of?: string; readonly start?: string; readonly view?: BoardView; readonly person?: string } | undefined
+  const initialOf = rawInput?.of ?? "task"
   const activeKind = state<string>(initialOf)
-  const board = new Board(surface, device, ui, cache)
-  const kindDraw = new Map<string, () => Child>()
-  const drawFor = (of: string) => {
-    let fn = kindDraw.get(of)
-    if (!fn) {
-      fn = drawKindBoard(surface, of, next => { activeKind.value = next })
-      kindDraw.set(of, fn)
-    }
-    return fn()
-  }
-  return () => activeKind.value === "task" ? h(BoardPage, { board, onSelectKind: next => { activeKind.value = next } }) : drawFor(activeKind.value)
+  let taskBoard: Board | undefined
+  const getBoard = () => taskBoard ??= new Board(
+    initialOf === "task" ? surface : { ...surface, screen: { ...surface.screen, input: undefined } },
+    device, ui, cache,
+  )
+  const initialKind: KindInitial | undefined = initialOf !== "task" && (rawInput?.start !== undefined || rawInput?.view !== undefined)
+    ? { ...(rawInput.start !== undefined ? { start: rawInput.start } : {}), ...(rawInput.view !== undefined ? { view: rawInput.view } : {}) }
+    : undefined
+  const onSelectKind = (next: string) => { activeKind.value = next }
+  return () => activeKind.value === "task"
+    ? h(BoardPage, { key: "kind:task", board: getBoard(), onSelectKind })
+    : h(KindBoard, {
+        key: `kind:${activeKind.value}`,
+        of: activeKind.value,
+        surface,
+        device,
+        ...(activeKind.value === initialOf && initialKind ? { initial: initialKind } : {}),
+        onSelectKind,
+      })
 }

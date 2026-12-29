@@ -39,6 +39,7 @@ interface ListedTask {
   readonly files?: readonly string[];
   readonly waits?: boolean;
   readonly archived?: boolean;
+  readonly private?: boolean;
   readonly revision?: Revision;
 }
 
@@ -65,6 +66,7 @@ function readListedTask(raw: Json, fallbackId: string): ListedTask {
   const files = asStrings(rec["files"]);
   const waits = flag("waits");
   const archived = flag("archived");
+  const isPrivate = flag("private");
   const revision = str("revision") as Revision | undefined;
   return {
     key: str("key") ?? fallbackId,
@@ -79,6 +81,7 @@ function readListedTask(raw: Json, fallbackId: string): ListedTask {
     ...(files !== undefined ? { files } : {}),
     ...(waits !== undefined ? { waits } : {}),
     ...(archived !== undefined ? { archived } : {}),
+    ...(isPrivate !== undefined ? { private: isPrivate } : {}),
     ...(revision !== undefined ? { revision } : {}),
   };
 }
@@ -135,6 +138,15 @@ const DEFAULT_FACTS_TEAM = ["assignee", "due"] as const;
 const DEFAULT_FACTS_ALONE = ["project", "due"] as const;
 
 type NamedWithWords = NamedChoice & { readonly words: Words };
+
+function isPrivateNote(here: Here): boolean {
+  if (here.workspace === "alone") return true;
+  if (!here.note) return false;
+  return here.note.split(/[\\/]/).slice(0, -1).some(part => {
+    const name = part.trim().replace(/[. ]+$/, "").normalize("NFC").toLowerCase();
+    return name === "私有" || name === "私人" || name === "private";
+  });
+}
 
 function lineOf(field: ItemField, alone: boolean): BlockLine {
   const more = {
@@ -426,6 +438,7 @@ export const tasksKindCode: KindCode<Values, BoardAnswer> = {
         of: "task",
         view: viewOf(values, here),
         limit: boardLimits.page,
+        ...(!isPrivateNote(here) ? { shared: true } : {}),
       },
     },
   }),
@@ -516,6 +529,8 @@ export const tasksKindCode: KindCode<Values, BoardAnswer> = {
         }
         continue;
       }
+      const parsed = readListedTask(one.item, one.id);
+      if (parsed.private && !isPrivateNote(here)) continue;
       totalItems += 1;
       if (current < 0) {
         groups.push({ name: null, count: data.count, rows: [] });
