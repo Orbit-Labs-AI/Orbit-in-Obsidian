@@ -120,7 +120,7 @@ test("the first page and Maintenance control the sender and the receipt shows ex
       await hand.run(dark => (window as any).app.changeTheme(dark ? "obsidian" : "moonstone"), dark);
       await hand.until("theme", dark => document.body.classList.contains("theme-dark") === dark, dark);
       await hand.run(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
-      assert.ok(await hand.run(() => [...document.querySelectorAll(".orbit-dialog")].every(el => el.scrollWidth <= el.clientWidth + 1)));
+      assert.ok(await hand.run(() => [...document.querySelectorAll(".orbit-dialog-inside")].every(el => el.scrollWidth <= el.clientWidth + 1)));
       await hand.picture(dark ? "dark" : "light");
     }
     await hand.key("Escape", "Escape", 27);
