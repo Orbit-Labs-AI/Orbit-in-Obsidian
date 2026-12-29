@@ -233,7 +233,7 @@ await it.all(async () => {
   await step("the settings after the update", async () => {
     await it.writing();
     ok("the choice is kept", await hand.run(name => [...document.querySelectorAll<HTMLElement>(".orbit-setting-row")]
-      .find(row => row.querySelector(".orbit-setting-row-name")?.textContent === name)?.querySelector("[role=switch]")?.getAttribute("aria-checked") === "false", replaceBuiltinPdf.name.en));
+      .find(row => row.querySelector(".orbit-setting-row-name")?.textContent === name)?.querySelector("[role=switch]")?.getAttribute("aria-checked") === "false", "Replace built-in PDF export"));
     await it.shot("settings");
     await hand.run(() => { window.app.setting.close(); });
     await wait(300);

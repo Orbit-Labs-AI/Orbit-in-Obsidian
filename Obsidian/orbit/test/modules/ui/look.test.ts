@@ -67,7 +67,7 @@ const says = (lines: readonly Line[]) => lines.map(line => {
 });
 type Pair = { readonly zh: string; readonly en: string };
 /** The words of the register of the settings. */
-const register = JSON.parse(readFileSync(new URL("../../../scripts/settings/parts.jsonl", import.meta.url), "utf8").split("\n").find(line => line.includes('"ui.look"'))!) as { readonly name: Pair; readonly what: Pair; readonly says: Record<"plain" | "theme" | "orbit", Pair>; readonly captions: Record<"plain" | "theme" | "orbit", Pair>; readonly notes: { readonly kept: Pair } };
+const register = JSON.parse(readFileSync(new URL("../../../scripts/settings/parts.jsonl", import.meta.url), "utf8").split("\n").find(line => line.includes('"ui.look"'))!) as { readonly name: Pair; readonly what: Pair; readonly options: Record<"plain" | "theme" | "orbit", Pair>; readonly captions: Record<"plain" | "theme" | "orbit", Pair>; readonly notes: { readonly kept: Pair } };
 const named = ({ zh, en }: Pair, text: string, english = text) => ({ zh: zh.replace("<text>", text), en: en.replace("<text>", english) });
 
 test("Orbit's look goes on whole, and one's own theme comes back as it was", { tags: ["ui.look"] }, async () => {
@@ -265,19 +265,19 @@ test("the settings say what the window wears, whoever changed it, and never mark
   assert.equal((lookPart.data as { readonly first?: number }).first, undefined);
   const plain = await device(), row = await shown(plain);
   const seen = () => row.now().map(({ says, offer }) => [says, offer]);
-  assert.deepEqual(seen(), [[register.says.plain, undefined]]);
+  assert.deepEqual(seen(), [[register.options.plain, undefined]]);
   assert.deepEqual(row.now()[0]!.choose!.map(({ sample, caption }) => [sample, caption]), [["now", register.captions.plain], [samples.light, register.captions.orbit]]);
   assert.deepEqual([lookPart.name, row.now()[0]!.what], [register.name, register.what]);
   plain.turnDark();
   await plain.world.run();
   assert.deepEqual(row.now()[0]!.choose![1]!.sample, samples.dark);
   await plain.set("orbit");
-  assert.deepEqual(seen(), [[register.says.orbit, undefined]]);
+  assert.deepEqual(seen(), [[register.options.orbit, undefined]]);
   plain.obsidian.install("Things");
   await plain.world.finish(plain.obsidian.customCss.readThemes());
   plain.obsidian.customCss.setTheme("Things");
   await plain.world.run();
-  assert.deepEqual(seen(), [[named(register.says.theme, "Things"), undefined]]);
+  assert.deepEqual(seen(), [[named(register.options.theme, "Things"), undefined]]);
   await plain.set("orbit");
   assert.deepEqual(row.now()[0]!.choose![0]!.caption, named(register.captions.theme, "Things"), "the way back is called by its name");
   const { customCss } = plain.obsidian;
@@ -285,7 +285,7 @@ test("the settings say what the window wears, whoever changed it, and never mark
   await plain.world.run(plain.world.now + 20);
   customCss.setTheme("Orbit");
   await plain.world.run();
-  assert.deepEqual(seen(), [[register.says.orbit, undefined]], "there and back before Obsidian has loaded anything");
+  assert.deepEqual(seen(), [[register.options.orbit, undefined]], "there and back before Obsidian has loaded anything");
   row.stop();
   const times = row.times();
   await plain.set("own");

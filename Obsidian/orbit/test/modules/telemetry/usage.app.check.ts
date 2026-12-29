@@ -29,8 +29,9 @@ test("the first page and Maintenance control the sender and the receipt shows ex
     assert.equal(await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.part("telemetry").state), "running");
     await resize(360);
     await hand.picture("first");
+    const zh = await hand.run(() => (window as any).app.plugins.plugins.orbit.running.orbit.stay ? document.body.innerText.includes("向开发者发送") : false);
     const turn = async (on: boolean) => {
-      await hand.click("usage switch", () => document.querySelector<HTMLElement>(".orbit-setting-sheet [role=switch]")!);
+      await hand.clickOn(".orbit-setting-sheet [role=switch]");
       await hand.until(on ? "it is on" : "it is off", on => document.querySelector(".orbit-setting-sheet [role=switch]")?.getAttribute("aria-checked") === String(on), on);
     };
     if (await hand.run(() => document.querySelector(".orbit-setting-sheet [role=switch]")?.getAttribute("aria-checked") !== "true")) await turn(true);
@@ -68,7 +69,7 @@ test("the first page and Maintenance control the sender and the receipt shows ex
       const { orbit } = (window as any).app.plugins.plugins.orbit.running;
       await orbit.me.call(orbit.named("config.open"), { page: "maintenance" });
     });
-    const see = zh ? "看看发送过什么" : "See what was sent";
+    const see = zh ? "查看" : "Show";
     await hand.until("the Maintenance action is fully on the page", text => {
       const action = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].find(button => button.innerText.trim() === text);
       if (!action) return false;

@@ -25,7 +25,7 @@ export const PAGES: readonly Page[] = [
         "level": "main",
         "parts": [{ "part": "ui.look", "after": "ui.language" }]
       },
-      { "id": "help", "level": "main" },
+      { "id": "help", "level": "main", "parts": [{ "part": "system.guide" }] },
       {
         "id": "window",
         "level": "advanced",

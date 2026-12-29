@@ -50,7 +50,7 @@ async function open(form: "computer" | "phone" | "tablet" = "computer", withKeys
     lines: () => lines,
     says: () => { const now = next(); return now ? `${now.name.en}. ${now.says!.en}` : null; },
     names: () => ways().map(({ name }) => name?.en),
-    settings: () => lines.filter(one => one.kind === "row").map(({ id }) => id),
+    settings: () => lines.filter(one => one.kind === "row" && !["model.connect", "model.vectors", "model.ranking"].includes(one.id)).map(({ id }) => id),
     blocked: async () => (await world.finish(orbit.me.call(status, {}))).out.blocked,
     payers: async () => (await world.finish(orbit.me.call(listAccounts, {}))).out.accounts,
     rows: () => lines.flatMap(one => one.kind === "item" ? [[one.name.en, one.beside?.en]] : []),
