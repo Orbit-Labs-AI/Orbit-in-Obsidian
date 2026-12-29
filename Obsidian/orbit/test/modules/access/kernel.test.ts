@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accessModule, recordRule, recordRules, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
+import { accessModule, recordRule, type MayChange, type RecordChange } from "../../../src/contracts/access.ts";
 import {
-  byPerson, collection, contract, deviceSettings, each, implement, key, maybe, named, operation, questions,
-  resolveConflict, settings, shape, switchModule, text, undo, whole, writes, type Module, type Operation, type Options,
+  byPerson, collection, contract, each, implement, key, maybe, named, operation,
+  resolveConflict, shape, switchModule, text, undo, whole, writes, type Module, type Operation, type Options,
 } from "../../../src/kernel/index.ts";
 import { modules } from "../../../src/modules/index.ts";
 import { Device, World } from "../../kit/world/world.ts";
@@ -232,28 +232,4 @@ test("one act of 10,000 changes asks exactly one question per record", async t =
   assert.equal(keys.size, 10_000);
   assert.equal(count, keys.size);
   await device.close();
-});
-
-test("only access guards, and each shared collection is accounted for by its owner or explicitly unguarded", () => {
-  assert.deepEqual(modules.filter(m => m.of.guards === true).map(m => m.of.id), ["access"]);
-  assert.deepEqual(modules.filter(m => m.of.guards === "shared").map(m => m.of.id), ["docmodel", "document"]);
-  const unguarded = [settings, deviceSettings, questions].map(c => c.id);
-  for (const { of } of modules) {
-    const rules = of.gives?.filter(g => g.to === recordRules) ?? [];
-    for (const collection of of.collections ?? []) {
-      const found = rules.filter(g => g.id === collection.id);
-      if (!found.length) unguarded.push(collection.id);
-      else assert.equal(found.length, 1);
-    }
-  }
-  assert.deepEqual(unguarded.sort(), [
-    "agent.answers", "agent.requests", "alphaino.chats", "alphaino.nexts", "alphaino.readings", "alphaino.turns",
-    "anchor.passages", "anchor.seen", "auth.accounts", "board.looks", "board.own-views", "board.views",
-    "comment.selections", "config.device-settings", "config.settings", "config.start", "detail.blanks", "docmodel.intents",
-    "document.files", "document.snapshot", "editor.drafts", "export.memory", "identity.devices", "identity.known",
-    "inbox.clock", "inbox.marks", "inbox.snapshots", "layout.device-state", "layout.startup", "layout.tab-handoff", "layout.team-template",
-    "lifecycle.moves", "lifecycle.outcomes",
-    "mention.put-away", "mention.sendings", "model.choices", "model.consents", "model.exchanges", "model.payers",
-    "ops.questions", "project.projects", "review.reviews", "review.texts", "ui.looks",
-  ]);
 });

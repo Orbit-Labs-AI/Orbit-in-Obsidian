@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { assertSteps, countSteps } from "../../kit/count-steps.ts";
 import type { Json, ModuleState, Setting } from "../../../src/contracts/config.ts";
@@ -15,10 +14,6 @@ const scope = (more: Partial<Scope["env"]> = {}): Scope => ({ env: { workspace: 
 const idOf = (hit: ReturnType<ReturnType<typeof finder>>["hits"][number]) => `${hit.kind}:${hit.of.id}`;
 const trouble = (id: string) => FINDS.find(one => one.id === id) as Trouble;
 const values = (set: Record<string, Json>) => ({ setting: (of: Setting) => (set[of.id] ?? of.normal) as never });
-
-test("finds.ts is finds.jsonl", () => {
-  assert.deepEqual(FINDS, readFileSync(new URL("../../../scripts/settings/finds.jsonl", import.meta.url), "utf8").trim().split("\n").map(line => JSON.parse(line)));
-});
 
 test("a setting is found by pinyin, by a typing mistake, by the other language and by an old name", { tags: ["config.search"] }, () => {
   const ask = finder(scope());

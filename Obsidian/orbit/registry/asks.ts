@@ -22,7 +22,7 @@ export const ASK_ZONES = [
 ] as const;
 
 export type AskZone = (typeof ASK_ZONES)[number];
-export type AskKind = "operation" | "confirm";
+export type AskKind = "operation" | "confirm" | "setting";
 export type OperationGate = "never" | "asks" | "shown";
 
 export type StaysAsk =
@@ -35,7 +35,7 @@ export type StaysAsk =
       readonly why: string;
     }
   | {
-      readonly kind: "confirm";
+      readonly kind: "confirm" | "setting";
       readonly id: string;
       readonly zone: AskZone;
       readonly rule: AskRule;
@@ -164,6 +164,36 @@ export const stays = [
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.removing", zone: "talk", rule: "irreversible", why: "Confirms once before permanently revoking a device signing key." },
   { kind: "confirm", id: "src/modules/identity/view.ts#IdentityPage.startingAnew", zone: "talk", rule: "irreversible", why: "Confirms once before replacing this device signing key and resetting trust." },
   { kind: "confirm", id: "src/modules/mention/question.ts#askPerson.layer", zone: "talk", rule: "rights", why: "Asks once before waking somebody else's agent for the first time, then remembers." },
+  { kind: "setting", id: "access.enforce-rules", zone: "talk", rule: "rights", why: "Toggles enforcement of folder edit rules and read-only protection." },
+  { kind: "setting", id: "agent.at-once", zone: "agent", rule: "money", why: "Raises the number of concurrent agent requests." },
+  { kind: "setting", id: "agent.full-access", zone: "agent", rule: "rights", why: "Lets agents change records directly without asking first." },
+  { kind: "setting", id: "agent.minutes", zone: "agent", rule: "money", why: "Raises the maximum duration of an agent run." },
+  { kind: "setting", id: "agent.program-paths", zone: "agent", rule: "rights", why: "Sets external agent executable paths run on this device." },
+  { kind: "setting", id: "agent.try-again", zone: "agent", rule: "money", why: "Automatically retries interrupted requests and may spend more." },
+  { kind: "setting", id: "card.fetch-online", zone: "content", rule: "private-to-shared", why: "Fetches link card metadata from external websites." },
+  { kind: "setting", id: "card.show-in-archive", zone: "content", rule: "private-to-shared", why: "Fetches and shows online link cards in archived notes." },
+  { kind: "setting", id: "decision.tie-breaker", zone: "work", rule: "rights", why: "Sets who holds authority to break a tied vote." },
+  { kind: "setting", id: "document.excluded-folders", zone: "core", rule: "rights", why: "Removing a folder allows Orbit to create and change notes there." },
+  { kind: "setting", id: "forge.api-address", zone: "work", rule: "private-to-shared", why: "Directs GitHub API requests and tokens to a configured server." },
+  { kind: "setting", id: "forge.auth-source", zone: "work", rule: "rights", why: "Selects which credential source authenticates GitHub requests." },
+  { kind: "setting", id: "git.ask-github-first", zone: "core", rule: "private-to-shared", why: "Sends pre-pull network requests to GitHub." },
+  { kind: "setting", id: "git.backup", zone: "core", rule: "private-to-shared", why: "Sends eligible vault changes to the approved Git backup destination." },
+  { kind: "setting", id: "git.branch", zone: "core", rule: "private-to-shared", why: "Selects which Git branch is committed and synced to the remote." },
+  { kind: "setting", id: "git.program", zone: "core", rule: "rights", why: "Sets the external Git executable path run on this device." },
+  { kind: "setting", id: "git.runner", zone: "core", rule: "private-to-shared", why: "Selects which Git runner pushes and pulls vault changes." },
+  { kind: "setting", id: "git.team-destination", zone: "core", rule: "rights", why: "Approves the single repository to which team devices may send backups." },
+  { kind: "setting", id: "guard.deletion-limit", zone: "core", rule: "irreversible", why: "Controls the mass-deletion threshold before confirmation is required." },
+  { kind: "setting", id: "guard.private-folder", zone: "core", rule: "private-to-shared", why: "Controls which additional folders stay excluded from team sync." },
+  { kind: "setting", id: "metrics.by-member", zone: "work", rule: "private-to-shared", why: "Exposes per-member statistics and comparisons to the team." },
+  { kind: "setting", id: "metrics.share-writing", zone: "work", rule: "private-to-shared", why: "Shares daily writing word counts with the team." },
+  { kind: "setting", id: "model.longest-answer", zone: "agent", rule: "money", why: "Raises or removes the per-answer token spending limit." },
+  { kind: "setting", id: "model.month-limit", zone: "agent", rule: "money", why: "Raises or removes the monthly model spending cap." },
+  { kind: "setting", id: "notify.system-banners", zone: "talk", rule: "private-to-shared", why: "Controls system banners that can expose private text on a locked screen." },
+  { kind: "setting", id: "review.enough", zone: "work", rule: "rights", why: "Controls whether one approval or every reviewer is required." },
+  { kind: "setting", id: "review.free-properties", zone: "work", rule: "rights", why: "Controls which properties may change after approval without re-review." },
+  { kind: "setting", id: "sync.git", zone: "core", rule: "private-to-shared", why: "Sends and receives vault changes through a Git remote." },
+  { kind: "setting", id: "sync.method", zone: "core", rule: "private-to-shared", why: "Selects how vault data is synced off this device." },
+  { kind: "setting", id: "telemetry.send", zone: "quality", rule: "private-to-shared", why: "Sends usage telemetry off the device." },
 ] as const satisfies readonly StaysAsk[];
 
 export const goes = [

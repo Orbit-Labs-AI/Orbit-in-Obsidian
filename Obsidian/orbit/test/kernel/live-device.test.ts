@@ -150,7 +150,7 @@ test("a watched answer that did not read a device collection or record is not re
 test("a watched answer follows device and person settings exactly once per act", { tags: ["events.workspace-stream"] }, async () => {
   const limit = setting({
     id: "pref.limit", feature: "pref.f", name: words("limit"), what: words("limit"),
-    type: whole(0, 99), normal: 1, for: "person", level: "main",
+    type: whole(0, 99), agent: "asks", normal: 1, for: "person", level: "main",
   });
   const readCtx = operation({ id: "pref.ctx", feature: "pref.f", does: "read", agent: "may", name: words("c"), what: words("c"), input: shape({}), output: whole(0, 99) });
   const readAsync = operation({ id: "pref.async", feature: "pref.f", does: "read", agent: "may", name: words("a"), what: words("a"), input: shape({}), output: whole(0, 99) });
@@ -215,7 +215,7 @@ test("a shared act triggered by a device record never publishes its local cause"
 
 test("nothing of a device record or device setting enters the common log, everywhere followers, or another device", async () => {
   const rows = collection({ id: "priv.rows", feature: "priv.f", place: "device", key: { key: key("row") }, fields: { n: whole(0, 9) } });
-  const pref = setting({ id: "priv.pref", feature: "priv.f", name: words("p"), what: words("p"), type: whole(0, 9), normal: 0, for: "device", level: "main" });
+  const pref = setting({ id: "priv.pref", feature: "priv.f", name: words("p"), what: words("p"), type: whole(0, 9), agent: "asks", normal: 0, for: "device", level: "main" });
   const created = event({ id: "priv.created", feature: "priv.f", name: words("created"), of: rows, is: "created" });
   const anyChange = fact(rows, () => true);
   const read = operation({ id: "priv.read", feature: "priv.f", does: "read", agent: "may", name: words("r"), what: words("r"), input: shape({}), output: whole(0, 9) });
