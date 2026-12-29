@@ -3,7 +3,7 @@ import { missing, oldFields, readField, readFields, titled, type Fields, type Gi
 import { linesOf, sidesOf } from "./lines.ts";
 
 const operations = ["create", "update", "delete", "migrate"] as const;
-interface Event {
+interface TaskEvent {
   readonly id: string; readonly op: typeof operations[number]; readonly at: number; readonly when: string; readonly rev: number; readonly values: Given; readonly changed: ReadonlySet<string> | null;
   readonly place: OldPlace; readonly raw: string; readonly sort: string; readonly writer: string;
 }
@@ -23,7 +23,7 @@ export interface TaskLog { readonly path: string; readonly text: string }
 export interface Gone { readonly id: string; readonly at: string; readonly place: OldPlace }
 export interface OldTasks { readonly tasks: readonly OldTask[]; readonly remarks: readonly Remark[]; readonly gone?: readonly Gone[] }
 
-function *eventsOf({ path, text }: TaskLog, remarks: Remark[], events: Event[]) {
+function *eventsOf({ path, text }: TaskLog, remarks: Remark[], events: TaskEvent[]) {
   const lines = linesOf(text), sides = sidesOf(lines), file = path.slice(path.lastIndexOf("/") + 1);
   if (sides.includes("mark")) remarks.push({ is: "version", says: says.conflict, path, ...(sides.includes("base") && { words: text }) });
   for (const [n, { text: raw, line }] of lines.entries()) {
@@ -50,7 +50,7 @@ function *eventsOf({ path, text }: TaskLog, remarks: Remark[], events: Event[]) 
 }
 
 const lists = ["labels", "related", "blockedBy", "links"];
-function givenOf(event: Event, remarks: Remark[]): Given {
+function givenOf(event: TaskEvent, remarks: Remark[]): Given {
   const given: Record<string, unknown> = { ...event.values };
   for (const field of lists) if (Array.isArray(given[field])) given[field] = (given[field] as unknown[]).map(one => typeof one === "string" ? one.trim() : one);
   for (const field of ["title", "note", "project", "cycle", "due", "parentId", "description"]) if (given[field] === null) given[field] = "";
@@ -65,14 +65,14 @@ class Story {
   fields: Fields | null = null;
   place: OldPlace | null = null;
   rev = 0;
-  gone: Event | null = null;
+  gone: TaskEvent | null = null;
   readonly wrote = new Map<OldField, Wrote>();
   readonly unseen = new Set<string>();
 }
 
 export const readTaskLogs = uninterrupted(logSteps);
 export function *logSteps(files: Iterable<TaskLog>): Generator<void, OldTasks> {
-  const remarks: Remark[] = [], events: Event[] = [], stories = new Map<string, Story>(), seen = new Set<string>();
+  const remarks: Remark[] = [], events: TaskEvent[] = [], stories = new Map<string, Story>(), seen = new Set<string>();
   for (const file of [...files].sort((a, b) => compare(a.path, b.path))) yield* eventsOf(file, remarks, events);
   events.sort((a, b) => a.at - b.at || a.rev - b.rev);
   for (const event of events) {
@@ -108,7 +108,7 @@ export function *logSteps(files: Iterable<TaskLog>): Generator<void, OldTasks> {
   return { tasks, remarks: [...told.values()], gone };
 }
 
-function follow(story: Story, event: Event, remarks: Remark[]): Fields {
+function follow(story: Story, event: TaskEvent, remarks: Remark[]): Fields {
   const { fields: former, wrote, unseen } = story, { writer, rev } = event, next = read(event, former, remarks), now = Math.max(rev || 1, former ? story.rev + 1 : 1);
   for (const field of oldFields) {
     const before = former?.[field], sign = `${writer}\0${field}`, last = wrote.get(field);
@@ -126,7 +126,7 @@ function follow(story: Story, event: Event, remarks: Remark[]): Fields {
   return next;
 }
 
-function read(event: Event, former: Fields | null, remarks: Remark[]): Fields {
+function read(event: TaskEvent, former: Fields | null, remarks: Remark[]): Fields {
   const given = givenOf(event, remarks), next: Record<string, unknown> = {};
   for (const field of oldFields) {
     const isPart = former && event.changed && field !== "updatedAt" && !event.changed.has(field), value = isPart ? undefined : given[field];
