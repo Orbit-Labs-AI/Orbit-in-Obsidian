@@ -24,6 +24,8 @@ npm ci --ignore-scripts
 npm run typecheck
 npm run check:boundaries
 npm run check:budgets
+npm run check:notices
+npm run notices
 npm run build
 npm test -- bundle
 npm run test:changed -- --base HEAD~1
@@ -32,7 +34,7 @@ node Obsidian/orbit/test/e2e/lifecycle.mjs
 node Obsidian/orbit/test/ui/shell/obsidian.app.check.ts ways
 ```
 
-`npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) enforces a single 4,000,000-byte budget for `main.js`, the other files’ individual budgets and a 5,000,000-byte sync limit per file. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
+`npm run build` replaces `Obsidian/orbit/dist/`. For another destination, use `npm run build -- --out <folder>` with a new or empty folder. Only `main.js`, `manifest.json` and, when present, `styles.css` ship. Do not commit them from the build folder. [The build](scripts/build.ts) enforces a single 4,000,000-byte budget for `main.js`, the other files’ individual budgets and a 5,000,000-byte sync limit per file, and `npm run check:budgets` also verifies [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) against the bundled dependencies and approved licenses. Put an optional `styles.css` in `src/ui/`; local `@import` rules are bundled.
 
 Pass test files or parts of filenames after `npm test --`; omit filters for all offline tests. The runner accepts `*.test.*` in TypeScript and JavaScript, including `.mjs` and `.cjs`, and finishes all batches before reporting failure. `test:changed` follows imports (including types and dynamic imports) and uses Node to resolve relative CommonJS `require()` (`createRequire(importer).resolve`) and local `new URL(..., import.meta.url)` file or directory references (`URL` and `fileURLToPath`) through helpers in this package and its siblings. Deleted files and folders still match whoever named them, and a changed `.snapshot` selects its owning test alongside any directory reader. Refer to fixtures with `new URL("./note.md", import.meta.url)`; when in doubt it selects the next enclosing suite and names every changed file without a known reader.
 
@@ -63,7 +65,7 @@ The last two commands need Obsidian Desktop. The second one takes one of the par
 - Interface: Declare views, dialogs, commands, ribbon signs, menu lines and code blocks in the contract of the module. The [shell](src/ui/shell/shell.ts) puts them into Obsidian and takes them away with the module. An operation opens a declared view or dialog with `context.use(screens).open(view, input)` from [`ui.host`](src/ui/host.ts), which also names the open note and gives the ground for a dialog of your own. A ribbon sign, a command or a menu line is offered only if its operation can run here and now, for this person, with exactly its input; a press asks again and says why if the answer has changed. If input is missing, the dialog whose `main` is the operation opens, provided that it takes what is given. A view that cannot do without input is not called when the saved one no longer fits: the person reads that it can't be found, and the ribbon sign of your module that only reads is the way back, if there is exactly one. What is not for the open workspace is never named: along `when`, `when.module` and `needs`, [`belongs`](src/ui/belongs.ts) gives the one answer. Its blocks stay plain text, its ways are not registered, and a saved view shows only Orbit's sign and a neutral sentence, also until the kernel knows the workspace; its input stays in the layout. An entry that is withdrawn while its menu stands open is refused without a name. With `needs: "note"` a command is offered only while a note is open; it stays in Obsidian's list of hotkeys, and its hotkey then says what is missing. `hotkey` is what a command begins with, unless the person has given those keys to another command. Import components and `screens` from [`src/ui/index.ts`](src/ui/index.ts) only. Lines with `at: "file"` or `at: "editor"` stand in the menus of Obsidian and receive `{ path }`. Catch a refusal that you want to explain in place with `await`; the shell says every other one in a short message. [The sample](test/ui/shell/sample.ts) shows each of these.
 - Settings: Declare a setting in the contract of its module, with a sentence for each value (`says`) and its place (`at`). Its words come from [the register](scripts/settings/register.jsonl); complaints, former settings and commands stand beside it. `npm run check:settings` checks them all. A setting with `first` also stands on the page that a new device sees once. Its ID is then in `told` of [`config.start`](src/contracts/config.ts), so whatever has to wait until somebody has read of it can ask. A command takes its name from its operation; `needs: "note"` offers it only while a note is open, and `hotkey` is what it begins with.
 - Worker: Add `src/workers/<id>.ts`. Put helpers in subfolders; only files directly under `src/workers/` become worker entries. Platform code passes the ID to [the worker factory](src/platform/worker.ts) and terminates the worker on disposal. Its code is embedded in `main.js` and runs from a Blob.
-- Dependency: Check the license, phone compatibility and bundle size. Run `npm install --save-exact --ignore-scripts <name>@<version>` at the root. Add `--save-dev` for tooling. Allow each runtime import as `npm:<specifier>` only in its owning layer, test that boundary and commit the root manifest and lockfile together.
+- Dependency: Check the license, phone compatibility and bundle size. Run `npm install --save-exact --ignore-scripts <name>@<version>` at the root. Add `--save-dev` for tooling. Allow each runtime import as `npm:<specifier>` only in its owning layer, test that boundary, run `npm run notices` when bundled dependencies change, and commit the root manifest, lockfile and [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) together.
 
 ## The server for usage data
 
@@ -80,7 +82,9 @@ The first two commands are needed once: they make the store and a pass phrase fo
 
 `npm test -- telemetry` runs its tests. Three heavier checks run by name with `node --test`: [`disk.load.check.ts`](test/server/telemetry/disk.load.check.ts) tears out, exchanges and fills a disk image, [`flood.load.check.ts`](test/server/telemetry/flood.load.check.ts) floods the server, and [`day.load.check.ts`](test/server/telemetry/day.load.check.ts) adds up the fullest days.
 
-## Third-party data notices
+## Third-party notices
+
+[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt) is generated by `npm run notices` ([scripts/notices.ts](scripts/notices.ts)) from the esbuild metafiles of `main.js` and embedded workers in `src/workers/` plus the static data entries in [scripts/notices/static.json](scripts/notices/static.json), using the shared license allowlist in [scripts/licenses.ts](scripts/licenses.ts). `npm run check:notices` and `npm run check:budgets` fail when notices drift or a bundled package lacks an approved license.
 
 Bundled linguistic tables in `src/shared/match/` carry zero npm dependencies and include data from two upstream sources, with full verbatim license texts in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt):
 

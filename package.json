@@ -14,6 +14,8 @@
     "check:boundaries": "node Obsidian/orbit/scripts/boundaries.ts",
     "check:settings": "node Obsidian/orbit/scripts/check-settings.ts",
     "check:budgets": "node Obsidian/orbit/scripts/build.ts --check",
+    "check:notices": "node Obsidian/orbit/scripts/notices.ts --check",
+    "notices": "node Obsidian/orbit/scripts/notices.ts",
     "build": "node Obsidian/orbit/scripts/build.ts",
     "test": "node Obsidian/orbit/scripts/test.ts",
     "test:changed": "node Obsidian/orbit/scripts/test.ts --changed",
