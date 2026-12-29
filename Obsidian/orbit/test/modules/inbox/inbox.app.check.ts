@@ -52,6 +52,12 @@ await walk(session, hand, "inbox", ready, [["open by command, open an item, answ
   await theme(false);
   const wide = await hand.run(selector => { const el = document.querySelector<HTMLElement>(selector)!; return el.scrollWidth - el.clientWidth; }, view + " .view-content");
   assert.ok(wide <= 1, "nothing scrolls sideways: " + wide);
+  const [bed, ground] = await hand.run((row, view) => {
+    let el = document.querySelector<HTMLElement>(view)!;
+    while (getComputedStyle(el).backgroundColor === "rgba(0, 0, 0, 0)") el = el.parentElement!;
+    return [getComputedStyle(document.querySelector(row)!).backgroundColor, getComputedStyle(el).backgroundColor];
+  }, row, view + " .view-content");
+  assert.equal(bed, ground, "the list stands on the ground of the sidebar");
 
   await focusOn(words.tide);
   await hand.key("r", "KeyR", 82);
