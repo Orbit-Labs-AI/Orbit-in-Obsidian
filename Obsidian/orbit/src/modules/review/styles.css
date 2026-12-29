@@ -26,7 +26,7 @@
     background: transparent;
   }
 
-  /* The text below never moves while somebody writes: whatever the line says, it is one line high, or two where there is little room. */
+  /* The text below never moves while somebody writes: whatever the line says, it is one line high. In a narrow pane, which a phone hides while one writes, it is as tall as its words. */
   .orbit-note-top-slot .orbit-action-row {
     flex-wrap: nowrap;
   }
@@ -72,13 +72,8 @@
 
   .orbit-note-top[data-orbit-narrow] .orbit-action-row > .orbit-sentence-pattern {
     grid-column: 2;
-    -webkit-line-clamp: 2;
+    -webkit-line-clamp: none;
     line-height: 1.35;
-  }
-
-  /* Who asks, and below it what is asked: one line each. */
-  .orbit-note-top[data-orbit-narrow] .orbit-action-row:has(> .orbit-sentence-pattern[data-size="side"]) > .orbit-sentence-pattern {
-    -webkit-line-clamp: 1;
   }
 
   .orbit-note-top[data-orbit-narrow] .orbit-action-row > :is(.orbit-state-mark, .orbit-action-row-end) {

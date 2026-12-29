@@ -18,7 +18,7 @@ const says = {
   other: { zh: "另一处同时写了别的内容。已采用较晚的一次，另一次附在这里。", en: "Another change was written at the same time. The later one was kept, and the other is preserved here." },
   late: { zh: "任务删除后，才传来较早的修改。任务仍为已删除，修改附在这里。", en: "An earlier change arrived after the task was deleted. The task remains deleted, and the change is preserved here." },
 } as const;
-export const zoneSays = { zh: "这里的时间没有写时区，已统一按 UTC 比较先后，请核对结果。", en: "A time here names no time zone. It was read as UTC, which decided what came first. Check the result." } as const;
+export const zoneSays = { zh: "这里的时间没有写时区，已统一按 UTC 比较先后，请核对结果。", en: "A timestamp here has no time zone. It was read as UTC to determine the order. Check the result." } as const;
 
 export interface TaskLog { readonly path: string; readonly text: string }
 export interface Gone { readonly rev?: number; readonly id: string; readonly at: string; readonly place: OldPlace }

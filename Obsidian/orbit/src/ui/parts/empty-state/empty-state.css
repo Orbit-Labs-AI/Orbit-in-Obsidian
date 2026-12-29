@@ -6,7 +6,6 @@
     gap: 8px;
     padding: 28px 0;
     max-inline-size: 46ch;
-    overflow-wrap: anywhere;
   }
 
   .orbit-empty-state[data-density="inline"] {
@@ -21,16 +20,8 @@
     font-size: calc(var(--orbit-text) * 1.35);
   }
 
-  .orbit-empty-state-detail {
-    color: var(--orbit-soft);
-    font-size: var(--orbit-side);
-    line-height: 1.6;
-  }
-
   .orbit-empty-state-exits {
-    display: flex;
     flex-wrap: wrap;
-    align-items: center;
     gap: 6px 10px;
     margin-block-start: 4px;
   }

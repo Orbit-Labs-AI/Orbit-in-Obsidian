@@ -264,7 +264,7 @@ export function conflictAccess(host: Host): ConflictAccess {
       return () => life.abort();
     },
     async join(batch, signal, turn) {
-      if (!active) return batch.map(({ path }) => ({ path, hold: "clash" as const }));
+      if (!active) return batch.map(({ path }) => ({ path, hold: "clash" as const, ...(turn && { retry: true as const }) }));
       return active.join(batch, AbortSignal.any([signal, active.signal]), turn);
     },
   };

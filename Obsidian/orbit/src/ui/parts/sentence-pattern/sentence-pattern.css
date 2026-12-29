@@ -12,9 +12,6 @@
   }
 
   /* What takes a value away waits at its corner until one points at it. A finger finds the same where the value is chosen. */
-  .orbit-sentence-pattern-place:has(> .orbit-unfolding-action) {
-    position: relative;
-  }
 
   .orbit-sentence-pattern-place > .orbit-unfolding-action {
     --orbit-target: 24px;

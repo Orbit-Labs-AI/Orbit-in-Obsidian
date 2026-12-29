@@ -6,7 +6,7 @@ import { documentModule, getFile, registeredFiles, type FileKey, type FileRegist
 import { entries, getEntry, memoryModule, type MemoryKey } from "../../contracts/memory.ts";
 import { getProject, projectModule, projects, type ProjectKey } from "../../contracts/project.ts";
 import { getTask, taskModule, tasks, type TaskKey } from "../../contracts/task.ts";
-import { digest, Refusal, type Context, type Eye, type Key } from "../../kernel/index.ts";
+import { digest, Refusal, type Context, type Eye, type Fate, type Key } from "../../kernel/index.ts";
 import { parse } from "../../shared/markdown/parser.ts";
 import { find, read, type Place } from "../../shared/markdown/place.ts";
 import { discussions } from "./format.ts";
@@ -25,6 +25,7 @@ type OpenedNote =
   | { readonly is: "done"; readonly standing: SourceStanding };
 
 const baseVersion = (version: string): string => version.split("~")[0]!;
+const missing = (fate: Fate): SourceStanding => ({ title: null, state: fate === "deleted" ? "gone" : "not-allowed" });
 
 export async function checkStanding(
   deps: StandingDeps,
@@ -32,11 +33,7 @@ export async function checkStanding(
   sources: readonly SourceCheck[],
 ): Promise<SourceStanding[]> {
   const { context, classify } = deps;
-  const own = eye.by.person === context.me;
   const noteCache = new Map<FileKey, Promise<OpenedNote>>();
-
-  const missingOrDenied = (existsInContext: boolean, deletedInEye: boolean): SourceStanding =>
-    deletedInEye ? { title: null, state: "gone" } : existsInContext ? { title: null, state: "not-allowed" } : { title: null, state: "gone" };
 
   async function openNote(file: FileKey): Promise<OpenedNote> {
     const cached = noteCache.get(file);
@@ -47,12 +44,7 @@ export async function checkStanding(
         return { is: "done", standing: { title: null, state: "not-allowed" } };
       }
       const row = eye.get(registeredFiles, file);
-      if (!row) {
-        return {
-          is: "done",
-          standing: missingOrDenied(context.get(registeredFiles, file) !== undefined, eye.fate(registeredFiles, file) === "deleted"),
-        };
-      }
+      if (!row) return { is: "done", standing: missing(eye.fate(registeredFiles, file)) };
       const reg = await deps.register();
       const about = reg?.about(file, eye);
       const path = (about && about.is !== "unknown" && about.path) || row.path;
@@ -60,7 +52,9 @@ export async function checkStanding(
         || (about && about.is !== "unknown" && Boolean(about.private))
         || await classify(file, path)
         || (path !== row.path && await classify(file, row.path));
-      if (!own && (hidden || !about || about.is === "unknown" || about.is === "on-its-way")) return { is: "done", standing: { title: null, state: "not-allowed" } };
+      if ((hidden || !about || about.is === "unknown" || about.is === "on-its-way") && !eye.readPrivate()) {
+        return { is: "done", standing: { title: null, state: "not-allowed" } };
+      }
       const title = titleOf(path);
       if (about?.is === "deleted" || (!about && row.gone)) return { is: "done", standing: { title, state: "gone" } };
       if (about?.is === "on-its-way") return { is: "done", standing: { title, state: "not-here" } };
@@ -70,7 +64,7 @@ export async function checkStanding(
       if (moment) {
         try {
           const note = await moment.readAs({ file }, eye);
-          if (!own && note.path !== path && await classify(file, note.path)) {
+          if (note.path !== path && await classify(file, note.path) && !eye.readPrivate()) {
             return { is: "done", standing: { title: null, state: "not-allowed" } };
           }
           return { is: "ok", path: note.path, title: titleOf(note.path), version: note.version, text: note.text };
@@ -111,9 +105,9 @@ export async function checkStanding(
 
   async function checkAnchor(address: AnchorKey): Promise<SourceStanding> {
     const row = eye.get(passages, address);
-    if (!row) return missingOrDenied(context.get(passages, address) !== undefined, eye.fate(passages, address) === "deleted");
+    if (!row) return missing(eye.fate(passages, address));
     const hidden = row.$.private || await classify(address);
-    if (hidden && !own) return { title: null, state: "not-allowed" };
+    if (hidden && !eye.readPrivate()) return { title: null, state: "not-allowed" };
     if (!row.file) return { title: null, state: "gone" };
     const opened = await openNote(row.file);
     if (opened.is === "done") return opened.standing;
@@ -147,9 +141,9 @@ export async function checkStanding(
     if (!context.isOn(taskModule)) return { title: null, state: "not-allowed" };
     if (!eye.may(getTask).yes) return { title: null, state: "not-allowed" };
     const row = eye.get(tasks, task);
-    if (!row) return missingOrDenied(context.get(tasks, task) !== undefined, eye.fate(tasks, task) === "deleted");
+    if (!row) return missing(eye.fate(tasks, task));
     const hidden = row.$.private || await classify(task);
-    if (hidden && !own) return { title: null, state: "not-allowed" };
+    if (hidden && !eye.readPrivate()) return { title: null, state: "not-allowed" };
     const same = revision === row.$.revision || revision === digest(row.$.revision);
     return { title: row.title, state: same ? "same" : "changed" };
   }
@@ -158,9 +152,9 @@ export async function checkStanding(
     if (!context.isOn(projectModule)) return { title: null, state: "not-allowed" };
     if (!eye.may(getProject).yes) return { title: null, state: "not-allowed" };
     const row = eye.get(projects, project);
-    if (!row) return missingOrDenied(context.get(projects, project) !== undefined, eye.fate(projects, project) === "deleted");
+    if (!row) return missing(eye.fate(projects, project));
     const hidden = row.$.private || await classify(project);
-    if (hidden && !own) return { title: null, state: "not-allowed" };
+    if (hidden && !eye.readPrivate()) return { title: null, state: "not-allowed" };
     const same = revision === row.$.revision || revision === digest(row.$.revision);
     return { title: row.name, state: same ? "same" : "changed" };
   }
@@ -169,13 +163,13 @@ export async function checkStanding(
     if (!context.isOn(commentModule)) return { title: null, state: "not-allowed" };
     const [row] = discussions(context, eye, address);
     if (!row) {
-      if (address.startsWith("thread:")) {
-        return missingOrDenied(context.get(threads, address as ThreadKey) !== undefined, eye.fate(threads, address as ThreadKey) === "deleted");
-      }
-      return missingOrDenied(context.get(comments, address as CommentKey) !== undefined, eye.fate(comments, address as CommentKey) === "deleted");
+      return missing(address.startsWith("thread:")
+        ? eye.fate(threads, address as ThreadKey)
+        : eye.fate(comments, address as CommentKey));
     }
     let hidden = row.private || await classify(row.key);
     for (const line of row.lines) hidden ||= line.private || await classify(line.key);
+    if (hidden && !eye.readPrivate()) return { title: null, state: "not-allowed" };
     if (row.on?.startsWith("task:")) {
       const parent = await checkTask(row.on as TaskKey, "");
       if (parent.state === "not-allowed") return { title: null, state: "not-allowed" };
@@ -183,7 +177,6 @@ export async function checkStanding(
       const parent = await openNote(row.on as FileKey);
       if (parent.is === "done" && parent.standing.state === "not-allowed") return { title: null, state: "not-allowed" };
     }
-    if (hidden && !own) return { title: null, state: "not-allowed" };
     const same = revision === row.revision || row.current.includes(revision) || row.current.includes(digest(revision));
     return { title: row.resolved ? "Resolved thread" : "Thread", state: same ? "same" : "changed" };
   }

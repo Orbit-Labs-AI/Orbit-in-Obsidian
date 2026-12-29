@@ -195,6 +195,7 @@ test("bundled startWorker integrates with createWorkersController cleanly", asyn
     "manifest.json": "{}",
     "src/main.ts": 'export { startWorker } from "./platform/worker.ts";',
     "src/platform/worker.ts": readFileSync(new URL("../../../src/platform/worker.ts", import.meta.url), "utf8"),
+    "src/shared/compressed-bytes.ts": readFileSync(new URL("../../../src/shared/compressed-bytes.ts", import.meta.url), "utf8"),
     "src/workers/double.ts": "self.onmessage = e => postMessage(e.data * 2);",
   });
   linkDependencies(root);

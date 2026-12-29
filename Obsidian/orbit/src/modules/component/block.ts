@@ -20,25 +20,13 @@ import { confirm, h, mount, state, toast, type Child, type Life, type Words } fr
 import { askKey, type Ask, type AskResult, type Questions } from "./ask.ts";
 import { createFormSession } from "./draw/form.ts";
 import { drawBlock } from "./draw/index.ts";
+import type { VoteSlot } from "./draw/vote.ts";
 import { readOldBlock, type BlockFence } from "./old.ts";
 import type { Presses } from "./press.ts";
 import {
   blockBody, calledTable, headingsOf, locateBlockInTree, placeFor, tableAt, tableBlock, type BlockRegistry, type CodeBlock,
 } from "./world.ts";
 import { drawFailed, drawLoading, drawOffModule, drawWrong } from "./wrong.ts";
-
-const MAX_HEIGHTS = 500;
-const lastHeights = new Map<string, number>();
-
-function rememberHeight(key: string, height: number): void {
-  if (!(height > 0)) return;
-  if (lastHeights.has(key)) lastHeights.delete(key);
-  lastHeights.set(key, Math.round(height));
-  if (lastHeights.size > MAX_HEIGHTS) {
-    const oldest = lastHeights.keys().next().value;
-    if (oldest !== undefined) lastHeights.delete(oldest);
-  }
-}
 
 export type WatchNear = (element: HTMLElement, life: Life, tell: (near: boolean) => void) => Stop;
 
@@ -168,6 +156,7 @@ export function mountBlock(options: BlockMountOptions): void {
 
   mount(host, screen, stay, surface => {
     const { life, ground } = surface;
+    const voteSlots = new Map<string, VoteSlot>();
     const formSession = createFormSession();
     life.own(() => formSession.dispose());
     screen.el.classList.add("orbit-block");
@@ -188,7 +177,7 @@ export function mountBlock(options: BlockMountOptions): void {
     life.own(presses.drafts.heard(() => { if (isForm) tick.value += 1; }));
 
     const applyHeldHeight = (hold: boolean) => {
-      const held = lastHeights.get(heightKey);
+      const held = registry.lastHeight(heightKey);
       screen.el.style.minBlockSize = hold && held ? `${held}px` : "";
     };
 
@@ -273,7 +262,7 @@ export function mountBlock(options: BlockMountOptions): void {
     }));
 
     life.own(life.size(screen.el, ({ height }) => {
-      if (hasDrawnContent && height > 0) rememberHeight(heightKey, height);
+      if (hasDrawnContent && height > 0) registry.rememberHeight(heightKey, height);
     }));
 
     life.own(() => {
@@ -618,7 +607,7 @@ export function mountBlock(options: BlockMountOptions): void {
             look: (_, plan) => yesTo(plan.says[lang], registry.operation(act.does)?.name, event),
           });
         },
-        go(act: Act, _event: Event) {
+        go(act: Act) {
           const op = registry.operation(act.does);
           if (!op || op.does !== "read") return;
           void Promise.resolve(stay.call(op, act.with)).catch((error: unknown) => {
@@ -643,7 +632,7 @@ export function mountBlock(options: BlockMountOptions): void {
         ...(fence === "orbit" && currentSnap.path && !archivedNow ? { onRepair } : {}),
         onOutcome: sayToast,
         fieldsService,
-        formSession,
+        formSession, voteSlots,
       });
     };
   });
