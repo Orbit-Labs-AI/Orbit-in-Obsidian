@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { runInNewContext } from "node:vm";
-import { Hand } from "./hand.ts";
+import { Hand, modulesIndex } from "./hand.ts";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+test("the sample stand-in filter matches esbuild paths with either separator", () => {
+  assert.equal(modulesIndex.test("C:\\work\\src\\modules\\index.ts"), true);
+  assert.equal(modulesIndex.test("/work/src/modules/index.ts"), true);
+  assert.equal(modulesIndex.test("/work/src/modules/index.ts?own"), false);
+});
 
 test("waiting for an editor sends a boolean over CDP, never the editor tree", async () => {
   const replies: boolean[] = [];
