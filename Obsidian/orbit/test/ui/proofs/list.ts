@@ -4,7 +4,7 @@ import type { Task } from "../gallery/ugly.ts";
 import type { Proof } from "../kit/prove.ts";
 import type { Screen } from "../kit/screen.ts";
 
-declare const orbit: Bench;
+declare const orbit: Bench & { wear(theme: string, size: string): void };
 type Row = { readonly id: string; readonly name: string; readonly of?: string; readonly under?: string; readonly done?: true };
 type Held = { rows: { value: readonly Row[]; peek(): readonly Row[] }; opened: string[]; chosen: { value: ReadonlySet<string> }; locked: { value: ReadonlySet<string> }; drawn: string[]; end(): void };
 declare const held: Held;
@@ -408,6 +408,22 @@ export const list: readonly Proof[] = [
       });
       assert.deepEqual(covered, [], `${width} px`);
     }
+  } },
+  { name: "a fact stays inside its column after the size of the text changes while the list stands", async run({ screen }) {
+    await screen.size(1100, 900, false);
+    await screen.run(() => {
+      orbit.speak("en");
+      orbit.wear("default-light", "20");
+      orbit.stand("live", () => orbit.list<Task>({ ...orbit.uglyEntries("live"), heads: true }));
+    });
+    await screen.rest(80);
+    await screen.run(() => { orbit.wear("default-light", "16"); });
+    await screen.rest(120);
+    const spills = await screen.run(() => [...document.querySelectorAll<HTMLElement>("#live .orbit-list-cell")].flatMap(cell => {
+      const time = cell.querySelector<HTMLElement>(".orbit-time");
+      return time ? [Math.round((time.getBoundingClientRect().right - cell.getBoundingClientRect().right) * 10) / 10] : [];
+    }).filter(over => over > 0.5));
+    assert.deepEqual(spills, []);
   } },
   { name: "a list goes on in a second window: it follows the scroll bar there, and its keys", async run({ screen, popout }) {
     const other = await popout();
