@@ -52,19 +52,23 @@ type Steps = readonly (readonly [string, () => Promise<void>])[];
 const pressBelow = async (label: string, words: string) => {
   await hand.until(label, words => {
     const found = [...document.querySelectorAll<HTMLElement>("button, [role=button]")].filter(one => one.getClientRects().length && one.innerText.trim() === words).at(-1);
-    found?.scrollIntoView({ block: "nearest" });
+    found?.scrollIntoView({ block: "center" });
     return !!found;
   }, words);
   await hand.press(label, words);
 };
 const into = async (field: string, words: string) => {
-  await hand.until("the field " + field, field => { const [found] = [...document.querySelectorAll<HTMLElement>(field)].slice(-1); found?.focus(); return found && document.activeElement === found; }, field);
+  await hand.until("the field " + field, field => { const [found] = [...document.querySelectorAll<HTMLInputElement>(field)].slice(-1); found?.focus(); found?.select(); return found && document.activeElement === found; }, field);
   await hand.type(words);
 };
 const closed = () => hand.until("the dialog has closed", () => !document.querySelector(".orbit-dialog"));
 const begin: Steps = [
   ["on the page Agents the person connects an account with a key, chooses a model, and agrees to what it costs and sends", async () => {
-    await hand.run(async () => { const { orbit } = (window as any).app.plugins.plugins.orbit.running; await orbit.me.call(orbit.named("config.open"), { page: "agents" }); });
+    await hand.run(async () => {
+      const { app } = window as any, { orbit } = app.plugins.plugins.orbit.running;
+      app.vault.setConfig("settingsPopoutWindow", false);
+      await orbit.me.call(orbit.named("config.open"), { page: "agents" });
+    });
     await pressBelow("connect", "Connect an account");
     await pressBelow("the provider", "Google");
     await into('.orbit-dialog input[type="text"]', "My key");
@@ -292,15 +296,15 @@ const note: Steps = [
     const closed = open + "\n```";
     await hand.until("the exact preview", (expected: string) => [...document.querySelectorAll(".orbit-agent-text")].some(box => box.textContent === expected), closed);
     await hand.until("the insertion press", shows, "Insert partial answer below the paragraph");
-    await hand.press("copy", "Copy the answer");
+    await pressBelow("copy", "Copy the answer");
     await hand.until("what was copied", () => (window as any).copied !== undefined);
     assert.equal(await hand.run(() => (window as any).copied), open);
     await reads(before);
     await hand.picture("7-open-code");
     await small("7-open-code");
-    await hand.press("insert", "Insert partial answer below the paragraph");
+    await pressBelow("insert", "Insert partial answer below the paragraph");
     await reads(before + "\n\n" + closed);
-    await hand.press("undo code", "Undo the answer");
+    await pressBelow("undo code", "Undo the answer");
     await reads(before);
     await hand.picture("8-code-undone");
   }],

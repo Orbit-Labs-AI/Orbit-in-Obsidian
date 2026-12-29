@@ -1,0 +1,68 @@
+import {
+  evaluateReview, reviewKeyOf, reviewLimits, reviewModule, reviewRefusals, reviews, reviewTextKeyOf, reviewTexts, versionOf, type ReviewDecision,
+} from "../../contracts/review.ts";
+import type { FileKey, FileRegister } from "../../contracts/document.ts";
+import { Refusal, type Archive, type Context, type Implementation, type Look, type Tx } from "../../kernel/index.ts";
+import type { Reviews } from "./read.ts";
+import { standingOf, summaryOf } from "./read.ts";
+import { entryId, filed, momentOf, noteTitle, prepare, refuse, resolveTarget, type Seen, type TargetInput } from "./state.ts";
+
+type Ops = Implementation<typeof reviewModule>["operations"];
+
+/** The text that a verdict was about, under any key that the note has had. A text that doesn't fit its version counts as missing. */
+export async function reviewedText(eye: Look & Archive, register: FileRegister | undefined, file: FileKey, version: string): Promise<string | null> {
+  for (const key of new Set([file, ...register?.keysOf(file) ?? []])) {
+    const kept = reviewTextKeyOf(key, version);
+    if (!eye.get(reviewTexts, kept)?.text.length) continue;
+    const { text } = await eye.text(reviewTexts, kept, "text");
+    if (versionOf(text) === version) return text;
+  }
+  return null;
+}
+
+export function deciding(context: Context, reads: Reviews): Pick<Ops, "approveReview" | "sendBackReview" | "checkReview"> {
+  const look = async (input: TargetInput & { readonly version?: string | undefined }, eye: Parameters<typeof prepare>[1]) => {
+    const seen = await prepare(input, eye, await reads.register(), reads.vault);
+    if (input.version && input.version !== seen.note.version) refuse("changed");
+    return seen;
+  };
+  const decide = (tx: Tx, seen: Seen, kind: ReviewDecision["kind"], reason: string) => {
+    const { file, rows } = filed(tx, seen), { raw, version, versionAt } = seen.note, now = rows.length ? reads.of(tx, seen.register, rows, version) : null;
+    const key = rows[0]?.review ?? reviewKeyOf(file), round = now?.round ?? 1, known = (now?.held.decisions ?? []).filter(one => one.round === round);
+    const entry: ReviewDecision = {
+      id: entryId(context.device, tx, kind, `${key}:${round}:${version}:${known.length}`), round, kind, version, versionAt, reason, by: tx.by.person, at: momentOf(tx),
+      supersedes: known.map(one => one.id).slice(-reviewLimits.supersedes),
+    };
+    if (rows.length) tx.change(reviews, key, { decisions: { add: [entry] } });
+    else tx.create(reviews, { file, requests: [], decisions: [entry], asked: [] }, { key });
+    const kept = reviewTextKeyOf(file, version);
+    if (!tx.get(reviewTexts, kept)) tx.create(reviewTexts, { file, version, parts: [], ...raw.length <= reviewLimits.text && { text: raw } }, { key: kept });
+    const { state } = evaluateReview({ requests: now?.held.requests ?? [], decisions: [...now?.held.decisions ?? [], entry] }, version);
+    return { review: key, file, round, state, version };
+  };
+
+  return {
+    approveReview: { look, do: (tx, { reason }, seen) => decide(tx, seen, "approve", reason?.trim() ?? "") },
+    sendBackReview: {
+      look(input, eye) { if (!input.reason.trim()) refuse("no-reason"); return look(input, eye); },
+      do: (tx, { reason }, seen) => decide(tx, seen, "send-back", reason.trim()),
+    },
+    async checkReview(input, eye) {
+      const register = await reads.register(), { vault } = reads, target = resolveTarget(input, eye, register, vault), { path, fileState, rows } = target;
+      const info = fileState === "here" && path ? vault.get(path) : undefined, currentText = info && !info.folder ? await vault.read(info.path) : null;
+      const currentVersion = currentText === null ? null : versionOf(currentText);
+      const nothing = { askedBy: null, people: [], turn: [], enough: "one", due: null, can: [] } as const;
+      if (!rows.length) return {
+        exists: false, approved: false, review: null, file: target.file, path, title: noteTitle(path, target.file ?? ""), fileState, state: null, round: null,
+        currentVersion, approvedVersion: null, reason: "", note: "", waiting: false, since: null, holding: null, others: [], ...nothing, ...input.withText && { answeredText: null, currentText }, revision: null,
+      };
+      const now = reads.of(eye, register, rows, currentVersion), file = target.file ?? now.file;
+      const answered = now.answered ?? now.approvedVersion, answeredText = input.withText && answered ? await reviewedText(eye, register, file, answered) : null;
+      return {
+        exists: true, approved: fileState === "here" && now.state === "approved" && now.approvedVersion !== null, review: now.review, file, path, title: noteTitle(path, now.review), fileState,
+        state: now.state, round: now.round, currentVersion, approvedVersion: now.approvedVersion, reason: now.reason, note: now.note, waiting: now.waiting, since: now.since,
+        holding: now.holding && summaryOf(now.holding), others: now.others.map(summaryOf), ...standingOf(now), ...input.withText && { answeredText, currentText }, revision: now.revision,
+      };
+    },
+  };
+}

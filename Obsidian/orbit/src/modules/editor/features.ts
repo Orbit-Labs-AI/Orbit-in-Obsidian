@@ -1,7 +1,7 @@
 import type { Feature } from "../../shared/registry.ts";
 
 export const features = [
-  {"id":"editor.composer","zh":"带草稿的撰写框","en":"Composer with a draft","what":"Orbit retries a failed save on exit. Only confirmed text counts as kept. A retry preserves later typing and waits for unread drafts before replacing them. At 200 drafts, a new save replaces the oldest closed draft only if it succeeds. Age-based cleanup skips undated drafts. A composer says separately whether it can ask an agent."},
+  {"id":"editor.composer","zh":"带草稿的撰写框","en":"Composer with a draft","what":"Drafts still save while agents list them. Orbit retries a failed save on exit. Only confirmed text counts as kept. A retry preserves later typing and waits for unread drafts before replacing them. At 200 drafts, a new save replaces the oldest closed draft only if it succeeds. Age-based cleanup skips undated drafts. A composer says separately whether it can ask an agent."},
   {"id":"editor.edit-in-place","zh":"就地编辑文字","en":"Edit a text where it stands","what":"A title or description stands there rendered, its links, tags and check boxes work, it becomes a field where it is clicked, and is saved when one leaves it."},
   {"id":"editor.find-drafts","zh":"找回未发送的草稿","en":"Find unsent drafts","what":"An agent lists what was written on this device and never sent, and throws a draft away after a person says yes."},
   {"id":"editor.insert-menu","zh":"用 / 插入内容","en":"Insert with /","what":"A slash lists text commands in fields and note bodies, outside properties and literal text. Enter chooses from the current query; clicking chooses the visible row. Waiting names are offered in the note itself, not in a table cell or canvas card."},

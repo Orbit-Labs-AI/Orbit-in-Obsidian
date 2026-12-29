@@ -334,28 +334,34 @@ test("a disk that fills up while the provider answers leaves an account that a l
 
 test("whenever Orbit dies, no key is left that no account knows, and no account is ready without its key", { tags: ["auth.api-key", "auth.remove-account"] }, async () => {
   const works = {
-    connect: async (it: Awaited<ReturnType<typeof open>>) => { await (await it.entry()).connect({ provider: "anthropic", label: "Second", key: other }, it.by()); },
-    replace: async (it: Awaited<ReturnType<typeof open>>, account: AccountKey) => { await (await it.entry()).replace({ account, key: third }, it.by()); },
+    connect: async (it: Awaited<ReturnType<typeof open>>, _: AccountKey, entry: KeyEntry) => { await entry.connect({ provider: "anthropic", label: "Second", key: other }, it.by()); },
+    replace: async (it: Awaited<ReturnType<typeof open>>, account: AccountKey, entry: KeyEntry) => { await entry.replace({ account, key: third }, it.by()); },
     remove: async (it: Awaited<ReturnType<typeof open>>, account: AccountKey) => { await it.orbit.me.call(deleteAccount, { account }, { press: it.orbit.press() }); },
   };
-  const seen = new Set<string>();
-  for (const [name, work] of Object.entries(works)) for (let left = 0; left < 14; left++) {
-    const it = await open({ seed: left + 1 }), { account } = await it.connect();
-    await it.entry();
-    it.here.fuse.left = left;
-    void work(it, account).catch(() => undefined);
-    await it.world.run();
-    await it.restart("killed");
-    const rows = await it.list();
-    strictEqual(it.vault.raw.size <= rows.length, true, `${name} ${left}: a key without an account`);
-    for (const { account } of await it.facts()) await it.call(checkAccount, { account });
-    for (const { state, account } of await it.facts()) if (state === "ready") ok(it.vault.raw.has(`auth/${account}`), `${name} ${left}: ready without a key`);
-    ok(rows.every(({ state }) => state !== "leaving"), `${name} ${left}: still leaving`);
-    seen.add(`${name}: ${rows.map(({ state }) => state).sort().join(" ")}`);
+  for (const [name, work] of Object.entries(works)) {
+    const seen = new Set<string>();
+    const covered = () => name === "connect" ? seen.has("missing ready") || seen.has("ready unchecked")
+      : name === "replace" ? seen.has("missing") || seen.has("unchecked")
+      : seen.has("") && seen.has("ready");
+    for (let left = 0; left < 64; left++) {
+      const it = await open({ seed: left + 1 }), { account } = await it.connect();
+      const entry = await it.entry();
+      it.here.fuse.left = left;
+      const attempt = work(it, account, entry);
+      await it.world.run();
+      const completed = !it.here.fuse.dead;
+      if (completed) await it.world.finish(attempt);
+      await it.restart("killed");
+      const rows = await it.list();
+      strictEqual(it.vault.raw.size <= rows.length, true, `${name} ${left}: a key without an account`);
+      for (const { account } of await it.facts()) await it.call(checkAccount, { account });
+      for (const { state, account } of await it.facts()) if (state === "ready") ok(it.vault.raw.has(`auth/${account}`), `${name} ${left}: ready without a key`);
+      ok(rows.every(({ state }) => state !== "leaving"), `${name} ${left}: still leaving`);
+      seen.add(rows.map(({ state }) => state).sort().join(" "));
+      if (completed && covered()) break;
+    }
+    ok(covered(), `${name} missed an intermediate state: ${JSON.stringify([...seen])}`);
   }
-  ok(seen.has("connect: missing ready") || seen.has("connect: ready unchecked"));
-  ok(seen.has("replace: missing") || seen.has("replace: unchecked"));
-  ok(seen.has("remove: ") && seen.has("remove: ready"));
 });
 
 test("the key serves one address at its own provider, for the account and key that were agreed to", { tags: ["auth.api-key"] }, async () => {

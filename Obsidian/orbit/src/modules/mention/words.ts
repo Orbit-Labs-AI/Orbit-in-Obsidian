@@ -42,6 +42,9 @@ export const words = {
   startsAt: ["{at} 开始", "it starts at {at}"],
   tool: ["会经 {tool} 发往 {to}", "{tool} sends it to {to}"],
   request: ["发送请求", "Send request"],
+  readFailed: ["无法读取之前的发送记录，没有发出请求。", "Couldn’t read what was sent before; nothing was sent."],
+  checkFailed: ["无法读取之前的发送记录，暂时不能确定是否已发出。", "Couldn’t read what was sent before, so Orbit can’t tell whether it was sent."],
+  tryAgain: ["重试", "Try again"],
 } as const satisfies Record<string, Words>;
 
 export const refusals = {
